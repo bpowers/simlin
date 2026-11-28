@@ -18,7 +18,7 @@
 // The corpus sweep (Phase 3) is the imperative shell that fills these structs
 // from real layouts.
 
-use crate::metrics::{LayoutMetrics, MetricWeights};
+use crate::cost::Cost;
 
 /// Geometric mean of strictly-positive values: `exp(mean(ln(x)))`.
 ///
@@ -334,8 +334,8 @@ fn phi(x: f64) -> f64 {
     0.5 * (1.0 + erf(x / std::f64::consts::SQRT_2))
 }
 
-/// One per-seed layout sample: the seed that produced the layout, its computed
-/// metrics, and the scalar weighted cost the optimizer minimizes.
+/// One per-seed layout sample: the seed that produced the layout and what it
+/// costs, by term and in all.
 ///
 /// `Serialize`/`Deserialize` let the corpus sweep round-trip a full
 /// [`CorpusReport`] (including these per-seed samples) through JSON, so the
@@ -344,14 +344,13 @@ fn phi(x: f64) -> f64 {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct MetricSample {
     pub seed: u64,
-    pub metrics: LayoutMetrics,
-    pub weighted_cost: f64,
+    pub cost: Cost,
+    pub total: f64,
 }
 
 /// Aggregated statistics for one model's seed sweep: the raw per-seed samples
-/// plus the center (`median_cost`), spread (`p25`, `p75`), the best-of-k
-/// production proxy, and the best/median/worst seeds (which drive Phase 3's
-/// PNG renders).
+/// plus the center (`median_cost`), spread (`p25`, `p75`), and the
+/// best/median/worst seeds (which drive the sweep's PNG renders).
 ///
 /// `Serialize`/`Deserialize` ride on [`MetricSample`]'s so a [`CorpusReport`]
 /// round-trips through JSON (see [`MetricSample`]).
@@ -361,10 +360,8 @@ pub struct ModelStats {
     /// One sample per seed.
     pub samples: Vec<MetricSample>,
     pub median_cost: f64,
-    /// `(p25, p75)` of the weighted costs.
+    /// `(p25, p75)` of the total costs.
     pub spread: (f64, f64),
-    /// Production proxy: the min weighted cost over the k production seeds.
-    pub best_of_k_cost: f64,
     pub best_seed: u64,
     pub median_seed: u64,
     pub worst_seed: u64,
@@ -391,42 +388,34 @@ pub struct CorpusReport {
 impl ModelStats {
     /// Summarize a model's per-seed samples.
     ///
-    /// `production_seeds` is the fixed seed set used for the best-of-k proxy:
-    /// `best_of_k_cost` is the min `weighted_cost` among the samples whose seed
-    /// is in that set, falling back to the global min when none of the
-    /// production seeds were sampled. The median seed is the sample whose cost
-    /// is closest to `median_cost`, breaking ties on the lowest seed (so the
-    /// chosen render is deterministic). Empty `samples` yields all-zero fields
-    /// and seeds of `0` -- no panic.
-    pub fn from_samples(
-        model: String,
-        samples: Vec<MetricSample>,
-        production_seeds: &[u64],
-    ) -> ModelStats {
+    /// The median seed is the sample whose cost is closest to `median_cost`,
+    /// breaking ties on the lowest seed (so the chosen render is
+    /// deterministic). Empty `samples` yields all-zero fields and seeds of `0`
+    /// -- no panic.
+    pub fn from_samples(model: String, samples: Vec<MetricSample>) -> ModelStats {
         if samples.is_empty() {
             return ModelStats {
                 model,
                 samples,
                 median_cost: 0.0,
                 spread: (0.0, 0.0),
-                best_of_k_cost: 0.0,
                 best_seed: 0,
                 median_seed: 0,
                 worst_seed: 0,
             };
         }
 
-        let costs: Vec<f64> = samples.iter().map(|s| s.weighted_cost).collect();
+        let costs: Vec<f64> = samples.iter().map(|s| s.total).collect();
         let median_cost = median(&costs);
         let spread = (percentile(&costs, 0.25), percentile(&costs, 0.75));
 
-        // best/worst seeds: the seeds of the global min / max weighted_cost.
+        // best/worst seeds: the seeds of the global min / max total cost.
         // Tie-break on the lowest seed so the chosen render is deterministic.
         let best_seed = samples
             .iter()
             .min_by(|x, y| {
-                x.weighted_cost
-                    .partial_cmp(&y.weighted_cost)
+                x.total
+                    .partial_cmp(&y.total)
                     .unwrap_or(std::cmp::Ordering::Equal)
                     .then(x.seed.cmp(&y.seed))
             })
@@ -435,8 +424,8 @@ impl ModelStats {
         let worst_seed = samples
             .iter()
             .max_by(|x, y| {
-                x.weighted_cost
-                    .partial_cmp(&y.weighted_cost)
+                x.total
+                    .partial_cmp(&y.total)
                     .unwrap_or(std::cmp::Ordering::Equal)
                     // For a tie on cost, max_by returns the LATER-compared-greater
                     // element; flip the seed comparison so the lowest seed wins.
@@ -450,8 +439,8 @@ impl ModelStats {
         let median_seed = samples
             .iter()
             .min_by(|x, y| {
-                let dx = (x.weighted_cost - median_cost).abs();
-                let dy = (y.weighted_cost - median_cost).abs();
+                let dx = (x.total - median_cost).abs();
+                let dy = (y.total - median_cost).abs();
                 dx.partial_cmp(&dy)
                     .unwrap_or(std::cmp::Ordering::Equal)
                     .then(x.seed.cmp(&y.seed))
@@ -459,25 +448,11 @@ impl ModelStats {
             .map(|s| s.seed)
             .unwrap_or(0);
 
-        // best-of-k: min weighted_cost among samples whose seed is a production
-        // seed; fall back to the global min when none were sampled.
-        let prod_min = samples
-            .iter()
-            .filter(|s| production_seeds.contains(&s.seed))
-            .map(|s| s.weighted_cost)
-            .fold(f64::INFINITY, f64::min);
-        let best_of_k_cost = if prod_min.is_finite() {
-            prod_min
-        } else {
-            costs.iter().cloned().fold(f64::INFINITY, f64::min)
-        };
-
         ModelStats {
             model,
             samples,
             median_cost,
             spread,
-            best_of_k_cost,
             best_seed,
             median_seed,
             worst_seed,
@@ -498,36 +473,6 @@ impl CorpusReport {
             aggregate_cost,
         }
     }
-
-    /// This report re-scored under `weights`: every sample's `weighted_cost` is
-    /// recomputed from its stored per-term metrics and every statistic is
-    /// re-derived (`production_seeds` as in [`ModelStats::from_samples`]).
-    ///
-    /// A report records costs under the weights in force when it was produced;
-    /// comparing it against a run under different weights would diff two
-    /// different objectives. Re-scoring both sides under one weight set makes a
-    /// weight change a pure re-weighting of the same layouts. A term the stored
-    /// report predates deserializes as `0` (its serde default), so a comparison
-    /// involving a newly added term is only meaningful once both sides carry it.
-    pub fn rescored(&self, weights: &MetricWeights, production_seeds: &[u64]) -> CorpusReport {
-        let per_model = self
-            .per_model
-            .iter()
-            .map(|stats| {
-                let samples = stats
-                    .samples
-                    .iter()
-                    .map(|s| MetricSample {
-                        seed: s.seed,
-                        metrics: s.metrics,
-                        weighted_cost: s.metrics.weighted_cost(weights),
-                    })
-                    .collect();
-                ModelStats::from_samples(stats.model.clone(), samples, production_seeds)
-            })
-            .collect();
-        CorpusReport::from_model_stats(per_model)
-    }
 }
 
 /// Per-model verdict from comparing a baseline against a candidate report.
@@ -545,7 +490,7 @@ pub struct ModelComparison {
     /// negative ratio means the candidate is cheaper (better).
     pub delta_ratio: f64,
     /// Two-sided Mann-Whitney U p-value over the two models' seed-sample
-    /// `weighted_cost` vectors.
+    /// `total` vectors.
     pub p_value: f64,
     /// `p_value < SIGNIFICANCE_ALPHA` AND `|delta_ratio| >=
     /// MIN_PRACTICAL_DELTA_RATIO` -- statistically separated AND practically
@@ -607,7 +552,7 @@ fn delta_ratio(baseline: f64, candidate: f64) -> f64 {
 /// counterpart to difference against). The returned `per_model` is in baseline
 /// iteration order.
 ///
-/// Per matched model: the two seed-sample `weighted_cost` vectors are run
+/// Per matched model: the two seed-sample `total` vectors are run
 /// through [`mann_whitney_u`]; `delta_ratio` is computed from the medians
 /// (`0.0` when the baseline median is `0`); `significant` requires BOTH
 /// `p_value < SIGNIFICANCE_ALPHA` and `|delta_ratio| >=
@@ -644,8 +589,8 @@ pub fn compare(baseline: &CorpusReport, candidate: &CorpusReport) -> Comparison 
             continue;
         };
 
-        let baseline_costs: Vec<f64> = base.samples.iter().map(|s| s.weighted_cost).collect();
-        let candidate_costs: Vec<f64> = cand.samples.iter().map(|s| s.weighted_cost).collect();
+        let baseline_costs: Vec<f64> = base.samples.iter().map(|s| s.total).collect();
+        let candidate_costs: Vec<f64> = cand.samples.iter().map(|s| s.total).collect();
         let mw = mann_whitney_u(&baseline_costs, &candidate_costs);
 
         let baseline_median = base.median_cost;
@@ -1000,21 +945,14 @@ mod tests {
     // --- Task 2: ModelStats / CorpusReport constructors ---
 
     /// A `LayoutMetrics` whose `node_overlap` carries `cost` and every other
-    /// term is zero, so `weighted_cost` with `node_overlap == 1.0` returns
+    /// term is zero, so `total` with `node_overlap == 1.0` returns
     /// exactly `cost`. Keeps the test fixtures readable while still exercising
     /// the real struct.
-    fn metrics_with_cost(cost: f64) -> LayoutMetrics {
-        LayoutMetrics {
-            node_overlap: cost,
-            ..LayoutMetrics::default()
-        }
-    }
-
     fn sample(seed: u64, cost: f64) -> MetricSample {
         MetricSample {
             seed,
-            metrics: metrics_with_cost(cost),
-            weighted_cost: cost,
+            cost: Cost::default(),
+            total: cost,
         }
     }
 
@@ -1034,35 +972,14 @@ mod tests {
             sample(4, 50.0),
             sample(5, 40.0),
         ];
-        // Production seeds: 3 and 5 (costs 20 and 40). Min over them is 20, which
-        // is NOT the global min (10, seed 1). This is the "best-of-k differs from
-        // the global min" case.
-        let production_seeds = [3u64, 5u64];
-        let stats = ModelStats::from_samples("m".to_string(), samples, &production_seeds);
+        let stats = ModelStats::from_samples("m".to_string(), samples);
 
         assert_eq!(stats.model, "m");
         assert_eq!(stats.median_cost, 30.0);
         assert_eq!(stats.spread, (20.0, 40.0));
-        assert_eq!(
-            stats.best_of_k_cost, 20.0,
-            "best-of-k must use production seeds"
-        );
         assert_eq!(stats.best_seed, 1, "global min cost is seed 1");
         assert_eq!(stats.worst_seed, 4, "global max cost is seed 4");
         assert_eq!(stats.median_seed, 2, "median-nearest cost is seed 2");
-    }
-
-    #[test]
-    fn test_from_samples_best_of_k_falls_back_to_global_min() {
-        // No production seed was sampled -> best_of_k_cost falls back to global
-        // min weighted_cost.
-        let samples = vec![sample(1, 10.0), sample(2, 30.0), sample(3, 20.0)];
-        let production_seeds = [100u64, 200u64];
-        let stats = ModelStats::from_samples("m".to_string(), samples, &production_seeds);
-        assert_eq!(
-            stats.best_of_k_cost, 10.0,
-            "no production seed sampled -> global min"
-        );
     }
 
     #[test]
@@ -1071,7 +988,7 @@ mod tests {
         //   seeds 5, 9 with costs 10 and 30; sorted costs [10, 30] -> median 20.
         //   |10 - 20| == |30 - 20| == 10, a tie. Lowest seed (5) must win.
         let samples = vec![sample(9, 30.0), sample(5, 10.0)];
-        let stats = ModelStats::from_samples("m".to_string(), samples, &[]);
+        let stats = ModelStats::from_samples("m".to_string(), samples);
         assert_eq!(stats.median_cost, 20.0);
         assert_eq!(stats.median_seed, 5, "tie must break on the lowest seed");
     }
@@ -1085,7 +1002,7 @@ mod tests {
         // This fails if the tie-break direction in from_samples were reversed
         // (a `.then(x.seed.cmp(&y.seed))` after max_by would pick 7).
         let samples = vec![sample(7, 50.0), sample(2, 10.0), sample(4, 50.0)];
-        let stats = ModelStats::from_samples("m".to_string(), samples, &[]);
+        let stats = ModelStats::from_samples("m".to_string(), samples);
         assert_eq!(
             stats.worst_seed, 4,
             "max-cost tie must break on the lowest seed"
@@ -1094,22 +1011,20 @@ mod tests {
 
     #[test]
     fn test_from_samples_empty_is_all_zero() {
-        let stats = ModelStats::from_samples("empty".to_string(), vec![], &[1, 2, 3]);
+        let stats = ModelStats::from_samples("empty".to_string(), vec![]);
         assert_eq!(stats.median_cost, 0.0);
         assert_eq!(stats.spread, (0.0, 0.0));
-        assert_eq!(stats.best_of_k_cost, 0.0);
         assert_eq!(stats.best_seed, 0);
         assert_eq!(stats.median_seed, 0);
         assert_eq!(stats.worst_seed, 0);
         // Finite, no NaN.
         assert!(stats.median_cost.is_finite());
         assert!(stats.spread.0.is_finite() && stats.spread.1.is_finite());
-        assert!(stats.best_of_k_cost.is_finite());
     }
 
     fn model_stats_with_median(model: &str, median: f64) -> ModelStats {
         // Build a one-sample model whose median equals `median`.
-        ModelStats::from_samples(model.to_string(), vec![sample(1, median)], &[1])
+        ModelStats::from_samples(model.to_string(), vec![sample(1, median)])
     }
 
     #[test]
@@ -1198,14 +1113,13 @@ mod tests {
 
     // --- Task 3: compare(baseline, candidate) ---
 
-    /// Build a `ModelStats` directly from a list of `(seed, cost)` pairs, with
-    /// no production seeds (best-of-k irrelevant for the comparison tests).
+    /// Build a `ModelStats` directly from a list of `(seed, cost)` pairs.
     fn model_stats_from_costs(model: &str, seed_costs: &[(u64, f64)]) -> ModelStats {
         let samples: Vec<MetricSample> = seed_costs
             .iter()
             .map(|&(seed, cost)| sample(seed, cost))
             .collect();
-        ModelStats::from_samples(model.to_string(), samples, &[])
+        ModelStats::from_samples(model.to_string(), samples)
     }
 
     #[test]
@@ -1478,53 +1392,6 @@ mod tests {
             "six consistent 20% improvements must be a significant aggregate; p={}",
             cmp.aggregate_p_value
         );
-    }
-
-    #[test]
-    fn test_rescored_recomputes_costs_under_new_weights() {
-        // A baseline seeded under one weight set must be comparable after the
-        // weights change: rescoring recomputes each sample's cost from its
-        // stored per-term metrics and re-derives every statistic.
-        let mut m = metrics_with_cost(2.0); // node_overlap = 2
-        m.crossings = 1.0;
-        let samples = vec![
-            MetricSample {
-                seed: 1,
-                metrics: m,
-                weighted_cost: 3.0,
-            },
-            MetricSample {
-                seed: 2,
-                metrics: metrics_with_cost(4.0),
-                weighted_cost: 4.0,
-            },
-        ];
-        let report = CorpusReport::from_model_stats(vec![ModelStats::from_samples(
-            "m".into(),
-            samples,
-            &[1],
-        )]);
-        let weights = MetricWeights {
-            node_overlap: 1.0,
-            crossings: 10.0,
-            ..MetricWeights::zero()
-        };
-        let rescored = report.rescored(&weights, &[1]);
-        let stats = &rescored.per_model[0];
-        assert!(close(stats.samples[0].weighted_cost, 12.0));
-        assert!(close(stats.samples[1].weighted_cost, 4.0));
-        assert_eq!(
-            stats.best_seed, 2,
-            "the cheaper sample under the new weights"
-        );
-        assert!(
-            close(stats.best_of_k_cost, 12.0),
-            "only seed 1 is a production seed"
-        );
-        assert!(close(
-            rescored.aggregate_cost,
-            geomean1p(&[stats.median_cost])
-        ));
     }
 
     #[test]

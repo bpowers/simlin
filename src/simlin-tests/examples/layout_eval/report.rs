@@ -10,8 +10,8 @@
 use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
+use simlin_layout::cost::{Cost, TERMS};
 use simlin_layout::eval_stats::{Comparison, CorpusReport, ModelStats};
-use simlin_layout::metrics::{LayoutMetrics, MetricWeights};
 
 use crate::corpus::{Reference, Tier};
 use crate::render::Render;
@@ -21,6 +21,9 @@ use crate::taste::{TasteCheck, tally};
 /// WARN-logged); the contact sheet records the gap rather than hiding it.
 pub struct ModelRenders {
     pub reference: Option<Render>,
+    /// The reference with every name sided and wrapped as our own would be: its
+    /// arrangement alone, comparable to ours whatever tool it was drawn in.
+    pub reference_named: Option<Render>,
     pub production: Option<Render>,
     pub incremental: Option<Render>,
     pub median: Option<Render>,
@@ -46,8 +49,8 @@ pub struct ModelFacts {
 pub struct RenderReport {
     pub file: String,
     pub seed: Option<u64>,
-    pub metrics: LayoutMetrics,
-    pub weighted_cost: f64,
+    pub cost: Cost,
+    pub total: f64,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -59,10 +62,8 @@ pub struct ModelReport {
     /// Number of seeds swept.
     pub m: usize,
     pub median_cost: f64,
-    /// `(p25, p75)` of the per-seed weighted costs.
+    /// `(p25, p75)` of the per-seed costs.
     pub spread: (f64, f64),
-    /// Production proxy: min weighted cost over the `LAYOUT_SEEDS` seed set.
-    pub best_of_k_cost: f64,
     pub best_seed: u64,
     pub median_seed: u64,
     pub worst_seed: u64,
@@ -74,6 +75,8 @@ pub struct ModelReport {
     #[serde(default)]
     pub taste_production: Vec<TasteCheck>,
     pub reference: Option<RenderReport>,
+    #[serde(default)]
+    pub reference_named: Option<RenderReport>,
     pub production: Option<RenderReport>,
     #[serde(default)]
     pub incremental: Option<RenderReport>,
@@ -82,8 +85,7 @@ pub struct ModelReport {
 }
 
 /// The `metrics.json` document. `baseline_comparison` diffs against the
-/// committed baseline, `run_comparison` against `LAYOUT_EVAL_COMPARE`'s run;
-/// both are re-scored under this run's weights before comparing.
+/// committed baseline, `run_comparison` against `LAYOUT_EVAL_COMPARE`'s run.
 #[derive(Serialize, Deserialize)]
 pub struct EvalReport {
     /// Models sorted worst-cost-first (highest `median_cost` at the front), the
@@ -91,7 +93,6 @@ pub struct EvalReport {
     pub models: Vec<ModelReport>,
     /// Shifted geometric mean of the per-model medians.
     pub aggregate_cost: f64,
-    pub weights: MetricWeights,
     #[serde(skip_serializing_if = "Option::is_none", default, skip_deserializing)]
     pub baseline_comparison: Option<Comparison>,
     #[serde(skip_serializing_if = "Option::is_none", default, skip_deserializing)]
@@ -102,8 +103,8 @@ fn render_report(render: &Render) -> RenderReport {
     RenderReport {
         file: render.file.clone(),
         seed: render.seed,
-        metrics: render.metrics,
-        weighted_cost: render.weighted_cost,
+        cost: render.cost.clone(),
+        total: render.cost.total(),
     }
 }
 
@@ -115,14 +116,13 @@ fn snake<T: Serialize>(value: &T) -> String {
 }
 
 /// Build the serializable report. PURE: a read over the positionally paired
-/// `(stats, renders, facts)` plus the aggregate and weights. Models are sorted
+/// `(stats, renders, facts)` plus the aggregate. Models are sorted
 /// worst-cost-first; ties break on the name so the order is deterministic.
 pub fn build_report(
     per_model: &[ModelStats],
     renders: &[ModelRenders],
     facts: &[ModelFacts],
     aggregate_cost: f64,
-    weights: &MetricWeights,
     baseline_comparison: Option<Comparison>,
     run_comparison: Option<Comparison>,
 ) -> EvalReport {
@@ -138,7 +138,6 @@ pub fn build_report(
             m: stats.samples.len(),
             median_cost: stats.median_cost,
             spread: stats.spread,
-            best_of_k_cost: stats.best_of_k_cost,
             best_seed: stats.best_seed,
             median_seed: stats.median_seed,
             worst_seed: stats.worst_seed,
@@ -147,6 +146,7 @@ pub fn build_report(
             taste_reference: fact.taste_reference.clone(),
             taste_production: fact.taste_production.clone(),
             reference: render.reference.as_ref().map(render_report),
+            reference_named: render.reference_named.as_ref().map(render_report),
             production: render.production.as_ref().map(render_report),
             incremental: render.incremental.as_ref().map(render_report),
             median: render.median.as_ref().map(render_report),
@@ -162,7 +162,6 @@ pub fn build_report(
     EvalReport {
         models,
         aggregate_cost,
-        weights: *weights,
         baseline_comparison,
         run_comparison,
     }
@@ -214,11 +213,12 @@ fn write_render_cell(
         let _ = write!(html, "<p class=\"seed\">seed {seed}</p>");
     }
     html.push_str("<table class=\"metrics\">");
-    let before_rows = before.map(|b| b.metrics.terms());
-    for (i, (name, value)) in r.metrics.terms().into_iter().enumerate() {
+    for term in TERMS {
+        let value = r.cost.term(term);
+        let name = snake(&term);
         let _ = write!(html, "<tr><td>{name}</td><td class=\"num\">{value:.4}</td>");
-        if let Some(rows) = &before_rows {
-            let old = rows[i].1;
+        if let Some(b) = before {
+            let old = b.cost.term(term);
             let class = if (value - old).abs() < 1e-9 {
                 "same"
             } else if value < old {
@@ -232,17 +232,17 @@ fn write_render_cell(
     }
     let _ = write!(
         html,
-        "<tr class=\"wcost\"><td>weighted_cost</td><td class=\"num\">{:.4}</td>",
-        r.weighted_cost
+        "<tr class=\"wcost\"><td>total</td><td class=\"num\">{:.4}</td>",
+        r.total
     );
     if let Some(b) = before {
-        let _ = write!(html, "<td class=\"num\">{:.4}</td>", b.weighted_cost);
+        let _ = write!(html, "<td class=\"num\">{:.4}</td>", b.total);
     }
     html.push_str("</tr></table></div>");
 }
 
 /// One model's taste checks as a compact row of `degradation +delta%` chips,
-/// red where the metric failed to penalize the degradation. PURE.
+/// red where the cost failed to rise. PURE.
 fn write_taste_row(html: &mut String, kind: &str, checks: &[TasteCheck]) {
     if checks.is_empty() {
         return;
@@ -279,7 +279,7 @@ fn write_taste_row(html: &mut String, kind: &str, checks: &[TasteCheck]) {
 }
 
 /// The corpus-wide taste matrix: for each degradation, how many diagrams the
-/// metric penalized it on, over references and over production layouts. PURE.
+/// cost rose on, over references and over production layouts. PURE.
 fn write_taste_summary(html: &mut String, report: &EvalReport) {
     let Some(first) = report
         .models
@@ -289,7 +289,7 @@ fn write_taste_summary(html: &mut String, report: &EvalReport) {
         return;
     };
     html.push_str(
-        "<div class=\"baseline\"><h3>Taste checks (does the metric penalize a visibly worse edit?)</h3>\
+        "<div class=\"baseline\"><h3>Taste checks (does the cost rise for a visibly worse edit?)</h3>\
          <table class=\"diff\"><tr><th>degradation</th><th>references</th><th>production</th></tr>",
     );
     for (i, check) in first.taste_production.iter().enumerate() {
@@ -368,8 +368,6 @@ pub fn render_index_html(report: &EvalReport, before: Option<&EvalReport>) -> St
          h1 { font-size: 20px; margin: 0 0 4px; }\n\
          .summary { color: #555; font-size: 13px; margin-bottom: 16px; }\n\
          code { background: #eee; padding: 1px 4px; border-radius: 4px; }\n\
-         table.weights { border-collapse: collapse; font-size: 12px; margin: 8px 0 24px; }\n\
-         table.weights td { border: 1px solid #ddd; padding: 2px 8px; }\n\
          .baseline { border: 1px solid #ddd; border-radius: 4px; background: #fff;\n\
                      padding: 8px 12px; margin: 8px 0 24px; }\n\
          .baseline h3 { font-size: 13px; margin: 0 0 6px; }\n\
@@ -417,15 +415,6 @@ pub fn render_index_html(report: &EvalReport, before: Option<&EvalReport>) -> St
         },
     );
 
-    html.push_str("<table class=\"weights\"><caption>weights</caption>");
-    for (name, value) in report.weights.terms() {
-        let _ = write!(
-            &mut html,
-            "<tr><td>{name}</td><td class=\"num\">{value:.4}</td></tr>"
-        );
-    }
-    html.push_str("</table>\n");
-
     write_taste_summary(&mut html, report);
 
     if let Some(cmp) = &report.run_comparison {
@@ -451,18 +440,23 @@ pub fn render_index_html(report: &EvalReport, before: Option<&EvalReport>) -> St
         let _ = write!(
             &mut html,
             "<p class=\"stats\">{} &middot; {} variables &middot; reference: {} &middot; \
-             median={:.4} &middot; p25/p75={:.4}/{:.4} &middot; best_of_k={:.4} &middot; M={}{timing}</p>",
+             median={:.4} &middot; p25/p75={:.4}/{:.4} &middot; M={}{timing}</p>",
             html_escape(&model.tier),
             model.variables,
             html_escape(&model.reference_kind),
             model.median_cost,
             model.spread.0,
             model.spread.1,
-            model.best_of_k_cost,
             model.m,
         );
         html.push_str("<div class=\"renders\">");
         write_render_cell(&mut html, "reference", model.reference.as_ref(), None);
+        write_render_cell(
+            &mut html,
+            "reference, names placed",
+            model.reference_named.as_ref(),
+            None,
+        );
         write_render_cell(
             &mut html,
             "production",

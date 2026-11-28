@@ -11,9 +11,8 @@
 //! through it. These tests enumerate the arms of that decision:
 //!
 //! - untouched element (aux, stock, flow, module): preserved, both when the
-//!   patch adds an element (settle path) and when it adds only a connector or
-//!   only deletes (the no-new-elements early-return path)
-//! - untouched alias: preserved on both paths
+//!   patch adds an element and when it adds only a connector or only deletes
+//! - untouched alias: preserved either way
 //! - renamed element: preserved (a rename keeps the element's geometry)
 //! - flow whose sibling on the same stock was added or removed: preserved
 //! - flow rebuilt because its attachment changed (an attached stock deleted):
@@ -305,9 +304,7 @@ fn incremental_layout_preserves_untouched_label_sides() {
     }
 }
 
-/// Both patches below produce NO new element, so incremental_layout takes
-/// its early-return path (diff_connectors + label placement without a
-/// settlement step): an equation edit that adds a connector between two
+/// Both patches below produce NO new element: an equation edit that adds a connector between two
 /// existing elements, and a deletion of a leaf aux.
 fn connector_only_patch(
     project: &datamodel::Project,
@@ -413,9 +410,8 @@ fn early_return_path_preserves_untouched_label_sides() {
 
 #[test]
 fn an_untouched_alias_keeps_its_label_side() {
-    // An imported view draws birth_rate a second time, as an alias. Neither the
-    // settle path (a new aux) nor the early-return path (a new connector only)
-    // is about the alias, so it comes back byte for byte, label side included.
+    // An imported view draws birth_rate a second time, as an alias. Neither
+    // a new aux nor a new connector is about the alias, so it comes back byte for byte, label side included.
     let project = project_with_module();
     let mut base_view = generate_layout(&project, TEST_MODEL, None).expect("initial layout");
     let (of, x, y) = base_view
@@ -452,7 +448,7 @@ fn an_untouched_alias_keeps_its_label_side() {
     };
 
     let cases = [
-        ("settle", add_dependent_aux(&project)),
+        ("a new aux", add_dependent_aux(&project)),
         ("connector-only", connector_only_patch(&project)),
     ];
     for (label, (patched, patch)) in &cases {

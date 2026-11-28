@@ -65,6 +65,14 @@ impl UidManager {
         }
     }
 
+    /// Never allocate `uid`: something refers to it, though nothing is known to
+    /// have it.
+    pub fn reserve(&mut self, uid: i32) {
+        if uid >= self.next {
+            self.next = uid.saturating_add(1);
+        }
+    }
+
     /// Update the ident associated with an existing UID, keeping the
     /// UID itself stable.  A no-op when `old_ident` is not tracked.
     pub fn rename(&mut self, old_ident: &str, new_ident: &str) {

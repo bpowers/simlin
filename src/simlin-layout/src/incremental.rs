@@ -4,700 +4,28 @@
 
 //! Incremental layout: bring an existing diagram in line with a patched model
 //! while leaving every element the patch did not touch exactly where it is --
-//! place and settle the new elements, rebuild the flows whose stock faces
+//! draw what is new and place it (`insert`), re-attach the flows whose stocks
 //! changed, and diff the connectors and clouds.
 
-use super::*;
-use simlin_diagram::common::{Rect as Bounds, merge_bounds};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-/// Compute initial positions for newly-added elements based on their
-/// dependency connections to existing elements.
-///
-/// Three placement strategies:
-/// - Connected aux/module: centroid of connected existing elements with
-///   ring spreading when multiple new elements share the same connections
-/// - Connected chain element: near connected existing elements with offset
-/// - Disconnected element: at the diagram periphery beyond existing bounds
-pub fn compute_new_element_positions(
-    state: &LayoutState,
-    metadata: &ComputedMetadata,
-    new_elements: &NewElements,
-) -> HashMap<String, Position> {
-    let mut result: HashMap<String, Position> = HashMap::new();
+use simlin_base::common::canonicalize;
+use simlin_base::datamodel::view_element::{self, FlowPoint, LabelSide, LinkShape};
+use simlin_base::datamodel::{self, ViewElement};
+use simlin_edit::editing::Point;
 
-    let new_set: HashSet<&str> = new_elements
-        .new_stocks
-        .iter()
-        .chain(&new_elements.new_flows)
-        .chain(&new_elements.new_auxes)
-        .chain(&new_elements.new_modules)
-        .map(|s| s.as_str())
-        .collect();
+use super::elements::{
+    arrayed_idents, create_element, finish_flow_geometry, linked_dependencies,
+    validate_view_completeness,
+};
+use super::metadata::ComputedMetadata;
+use super::scene::{Kind, rect_around};
+use super::state::{LayoutState, NewElements};
+use super::text::default_wrapping;
+use super::{compose, compute_dependency_metadata, generate_best_layout, insert};
 
-    // Compute bounding box of all existing positioned elements for periphery placement
-    let (bbox_min, bbox_max) = existing_bounding_box(state);
-
-    // Place new auxes and modules near connected existing elements
-    place_new_point_elements(
-        state,
-        metadata,
-        &new_elements.new_auxes,
-        &new_set,
-        &bbox_min,
-        &bbox_max,
-        &mut result,
-    );
-    place_new_point_elements(
-        state,
-        metadata,
-        &new_elements.new_modules,
-        &new_set,
-        &bbox_min,
-        &bbox_max,
-        &mut result,
-    );
-
-    // Place new stocks and flows (chain elements)
-    place_new_chain_elements(
-        state,
-        metadata,
-        new_elements,
-        &new_set,
-        &bbox_max,
-        &mut result,
-    );
-
-    result
-}
-
-/// Bounding box of variable elements (stocks, flows, auxes, modules) only.
-/// Excludes aliases, groups, and clouds so that outlier non-variable elements
-/// don't push new variable placement far from the actual model graph.
-/// Returns ((min_x, min_y), (max_x, max_y)).
-/// When no variable elements exist, returns a default origin area.
-pub(super) fn existing_bounding_box(state: &LayoutState) -> (Position, Position) {
-    let variable_uids: HashSet<i32> = state
-        .elements
-        .iter()
-        .filter(|e| {
-            matches!(
-                e,
-                ViewElement::Stock(_)
-                    | ViewElement::Flow(_)
-                    | ViewElement::Aux(_)
-                    | ViewElement::Module(_)
-            )
-        })
-        .map(|e| e.get_uid())
-        .collect();
-
-    let mut min_x = f64::MAX;
-    let mut min_y = f64::MAX;
-    let mut max_x = f64::NEG_INFINITY;
-    let mut max_y = f64::NEG_INFINITY;
-    let mut found = false;
-    for (&uid, pos) in &state.positions {
-        if !variable_uids.contains(&uid) {
-            continue;
-        }
-        found = true;
-        min_x = min_x.min(pos.x);
-        min_y = min_y.min(pos.y);
-        max_x = max_x.max(pos.x);
-        max_y = max_y.max(pos.y);
-    }
-    if !found {
-        return (
-            Position::new(DIAGRAM_ORIGIN_MARGIN, DIAGRAM_ORIGIN_MARGIN),
-            Position::new(DIAGRAM_ORIGIN_MARGIN, DIAGRAM_ORIGIN_MARGIN),
-        );
-    }
-    (Position::new(min_x, min_y), Position::new(max_x, max_y))
-}
-
-/// Collect (uid, position) pairs for existing elements connected to a given
-/// ident via dep_graph (things `ident` depends on) and reverse_dep_graph
-/// (things that depend on `ident`), excluding other new elements.
-///
-/// Returning UIDs alongside positions lets callers build grouping keys
-/// directly from stable identifiers rather than doing a position-based
-/// reverse lookup.
-fn connected_existing_positions(
-    state: &LayoutState,
-    metadata: &ComputedMetadata,
-    ident: &str,
-    new_set: &HashSet<&str>,
-) -> Vec<(i32, Position)> {
-    let mut pairs = Vec::new();
-    let mut seen = HashSet::new();
-
-    // Forward: things this element depends on
-    if let Some(deps) = metadata.dep_graph.get(ident) {
-        for dep in deps {
-            if new_set.contains(dep.as_str()) || !seen.insert(dep.as_str()) {
-                continue;
-            }
-            if let Some(uid) = state.uid_manager.get_uid(dep)
-                && let Some(&pos) = state.positions.get(&uid)
-            {
-                pairs.push((uid, pos));
-            }
-        }
-    }
-
-    // Reverse: things that depend on this element
-    if let Some(dependents) = metadata.reverse_dep_graph.get(ident) {
-        for dep in dependents {
-            if new_set.contains(dep.as_str()) || !seen.insert(dep.as_str()) {
-                continue;
-            }
-            if let Some(uid) = state.uid_manager.get_uid(dep)
-                && let Some(&pos) = state.positions.get(&uid)
-            {
-                pairs.push((uid, pos));
-            }
-        }
-    }
-
-    pairs
-}
-
-/// Centroid of a non-empty set of positions.
-fn centroid(positions: &[Position]) -> Position {
-    let n = positions.len() as f64;
-    let sum_x: f64 = positions.iter().map(|p| p.x).sum();
-    let sum_y: f64 = positions.iter().map(|p| p.y).sum();
-    Position::new(sum_x / n, sum_y / n)
-}
-
-/// Place new aux or module elements near their connected existing elements,
-/// spreading multiple elements that share the same connections into a ring.
-fn place_new_point_elements(
-    state: &LayoutState,
-    metadata: &ComputedMetadata,
-    new_idents: &[String],
-    new_set: &HashSet<&str>,
-    bbox_min: &Position,
-    bbox_max: &Position,
-    result: &mut HashMap<String, Position>,
-) {
-    if new_idents.is_empty() {
-        return;
-    }
-
-    // Group new elements by their set of connected existing element UIDs
-    // so we can spread apart those that share the same connection set.
-    let mut connection_groups: HashMap<Vec<i32>, Vec<String>> = HashMap::new();
-    let mut ident_centroids: HashMap<String, Position> = HashMap::new();
-    let mut disconnected_index: usize = 0;
-
-    for ident in new_idents {
-        let connected = connected_existing_positions(state, metadata, ident, new_set);
-        if connected.is_empty() {
-            // No connections to existing elements: place at periphery,
-            // staggering vertically so multiple disconnected inserts don't overlap.
-            let periphery_x = bbox_max.x + 150.0;
-            let center_y = (bbox_min.y + bbox_max.y) / 2.0;
-            let offset_y = disconnected_index as f64 * 80.0;
-            disconnected_index += 1;
-            result.insert(
-                ident.clone(),
-                Position::new(periphery_x, center_y + offset_y),
-            );
-            continue;
-        }
-
-        let positions: Vec<Position> = connected.iter().map(|(_, p)| *p).collect();
-        let center = centroid(&positions);
-        ident_centroids.insert(ident.clone(), center);
-
-        // Build a sorted UID key for grouping elements that share the same
-        // connection set, so they can be spread into a ring rather than stacked.
-        let mut uid_key: Vec<i32> = connected.iter().map(|(uid, _)| *uid).collect();
-        uid_key.sort();
-        uid_key.dedup();
-
-        connection_groups
-            .entry(uid_key)
-            .or_default()
-            .push(ident.clone());
-    }
-
-    // Place each group, spreading elements in a ring when multiple share
-    // the same connection set (AC4.4).
-    for group in connection_groups.values() {
-        let group_count = group.len();
-        for (i, ident) in group.iter().enumerate() {
-            let base = ident_centroids
-                .get(ident)
-                .copied()
-                .unwrap_or(Position::new(bbox_max.x + 150.0, bbox_min.y));
-
-            if group_count == 1 {
-                // Offset slightly from the centroid so SFDP has non-zero
-                // initial displacement. Without this, a new element seeded
-                // exactly on its only neighbor gets zero force and stays stacked.
-                result.insert(ident.clone(), Position::new(base.x + 50.0, base.y + 30.0));
-            } else {
-                let angle = i as f64 * 2.0 * PI / group_count.max(8) as f64;
-                let radius = 50.0;
-                result.insert(
-                    ident.clone(),
-                    Position::new(base.x + radius * angle.cos(), base.y + radius * angle.sin()),
-                );
-            }
-        }
-    }
-}
-
-/// Place new stock and flow elements.  When connected to existing
-/// structure, place near the connected elements; when disconnected,
-/// place at the diagram periphery.
-fn place_new_chain_elements(
-    state: &LayoutState,
-    metadata: &ComputedMetadata,
-    new_elements: &NewElements,
-    new_set: &HashSet<&str>,
-    bbox_max: &Position,
-    result: &mut HashMap<String, Position>,
-) {
-    let offset_x = 100.0;
-    let offset_y = 50.0;
-
-    for stock_ident in &new_elements.new_stocks {
-        let connected = connected_existing_positions(state, metadata, stock_ident, new_set);
-        if connected.is_empty() {
-            // Periphery placement
-            let pos = Position::new(bbox_max.x + 150.0, bbox_max.y + offset_y);
-            result.insert(stock_ident.clone(), pos);
-        } else {
-            let positions: Vec<Position> = connected.iter().map(|(_, p)| *p).collect();
-            let center = centroid(&positions);
-            result.insert(
-                stock_ident.clone(),
-                Position::new(center.x + offset_x, center.y + offset_y),
-            );
-        }
-    }
-
-    for flow_ident in &new_elements.new_flows {
-        // A flow between two EXISTING stocks belongs at their midpoint (the valve
-        // sits on the pipe between them), not offset to the side -- and it is
-        // pinned there during settle (see `settle_new_elements`), because as a
-        // free SFDP node with rest length k it would be pushed far from the
-        // midpoint whenever the two stocks are closer together than k.
-        if let Some(mid) = stock_to_stock_flow_midpoint(state, metadata, flow_ident, new_set) {
-            result.insert(flow_ident.clone(), mid);
-            continue;
-        }
-        let connected = connected_existing_positions(state, metadata, flow_ident, new_set);
-        if connected.is_empty() {
-            let pos = Position::new(bbox_max.x + 200.0, bbox_max.y + offset_y);
-            result.insert(flow_ident.clone(), pos);
-        } else {
-            let positions: Vec<Position> = connected.iter().map(|(_, p)| *p).collect();
-            let center = centroid(&positions);
-            result.insert(
-                flow_ident.clone(),
-                Position::new(center.x + offset_x, center.y),
-            );
-        }
-    }
-}
-
-/// The midpoint of a flow's two stocks when BOTH already exist (are not new), or
-/// `None` otherwise (a cloud flow, or a flow into/out of a new stock, which the
-/// chain/rigid-group machinery positions instead). This is the canonical valve
-/// position for an incrementally-added stock-to-stock flow.
-fn stock_to_stock_flow_midpoint(
-    state: &LayoutState,
-    metadata: &ComputedMetadata,
-    flow_ident: &str,
-    new_set: &HashSet<&str>,
-) -> Option<Position> {
-    let (from_stock, to_stock) = metadata.connected_stocks(flow_ident);
-    let from_stock = from_stock?;
-    let to_stock = to_stock?;
-    if new_set.contains(from_stock) || new_set.contains(to_stock) {
-        return None;
-    }
-    let a = state
-        .uid_manager
-        .get_uid(from_stock)
-        .and_then(|uid| state.positions.get(&uid).copied())?;
-    let b = state
-        .uid_manager
-        .get_uid(to_stock)
-        .and_then(|uid| state.positions.get(&uid).copied())?;
-    Some(chain::stock_pair_valve_position(a, b, 0, 1))
-}
-
-/// Run SFDP + annealing with existing elements pinned and only new
-/// elements free to move. This settles new elements into positions
-/// that respect the force-directed layout while preserving all
-/// existing element positions exactly.
-pub fn settle_new_elements(
-    state: &mut LayoutState,
-    config: &LayoutConfig,
-    model: &datamodel::Model,
-    metadata: &ComputedMetadata,
-    new_elements: &NewElements,
-    chains_data: &[(Vec<String>, Vec<String>, Vec<String>)],
-) -> Result<(), String> {
-    if new_elements.is_empty() {
-        return Ok(());
-    }
-
-    let new_ident_set: HashSet<&str> = new_elements
-        .new_stocks
-        .iter()
-        .chain(&new_elements.new_flows)
-        .chain(&new_elements.new_auxes)
-        .chain(&new_elements.new_modules)
-        .map(|s| s.as_str())
-        .collect();
-
-    // Isolated variables are excluded from the force graph (see
-    // `build_full_graph`), which on this incremental path means they simply
-    // stay where `compute_new_element_positions` placed them -- no parking
-    // pass, since incremental layout's contract is minimal disturbance.
-    let FullGraph {
-        graph: full_graph,
-        var_to_node,
-        isolated_vars: _,
-    } = build_full_graph(state, model, metadata)?;
-
-    // Build constrained graph: pin existing elements, make new chains rigid groups
-    let mut constrained_builder = ConstrainedGraphBuilder::new(full_graph);
-
-    // Pin all existing (non-new) nodes, plus any NEW flow that connects two
-    // existing stocks: its valve is fixed at the stock midpoint
-    // (`stock_to_stock_flow_midpoint`), so letting it float as an SFDP node
-    // (rest length k) would push it far off whenever the stocks are closer than
-    // k. The rest of a genuinely new chain still settles normally.
-    let mut pinned_node_ids: Vec<String> = var_to_node
-        .iter()
-        .filter(|(ident, _)| !new_ident_set.contains(ident.as_str()))
-        .map(|(_, node_id)| node_id.clone())
-        .collect();
-    for flow_ident in &new_elements.new_flows {
-        if stock_to_stock_flow_midpoint(state, metadata, flow_ident, &new_ident_set).is_some()
-            && let Some(node_id) = var_to_node.get(flow_ident)
-        {
-            pinned_node_ids.push(node_id.clone());
-        }
-    }
-    constrained_builder.pin(&pinned_node_ids);
-
-    // Add rigid groups for new chain elements (same pattern as run_sfdp_with_rigid_chains)
-    for (_stocks, _flows, all_vars) in chains_data {
-        let mut group_members: Vec<String> = Vec::new();
-        let mut added: HashSet<String> = HashSet::new();
-
-        for var_ident in all_vars {
-            if !new_ident_set.contains(var_ident.as_str()) {
-                continue;
-            }
-            if let Some(node_id) = var_to_node.get(var_ident)
-                && added.insert(node_id.clone())
-            {
-                group_members.push(node_id.clone());
-
-                let canonical = canonicalize(var_ident);
-                if let Some(cloud_idents) = state.flow_ident_to_clouds.get(canonical.as_ref()) {
-                    for cloud_ident in cloud_idents {
-                        if let Some(cloud_node) = var_to_node.get(cloud_ident)
-                            && added.insert(cloud_node.clone())
-                        {
-                            group_members.push(cloud_node.clone());
-                        }
-                    }
-                }
-            }
-        }
-
-        if group_members.len() > 1 {
-            constrained_builder.add_rigid_group(group_members);
-        }
-    }
-
-    let constrained_graph = constrained_builder.build();
-
-    // Seed initial positions: existing elements from state.positions,
-    // new elements from state.positions (which were set by compute_new_element_positions)
-    let mut initial_layout: Layout<String> = BTreeMap::new();
-    for (var_ident, node_id) in &var_to_node {
-        if let Some(uid) = state.uid_manager.get_uid(var_ident)
-            && let Some(&pos) = state.positions.get(&uid)
-        {
-            initial_layout.insert(node_id.clone(), pos);
-            continue;
-        }
-        if let Some(&cloud_uid) = state.cloud_ident_to_uid.get(var_ident)
-            && let Some(&pos) = state.positions.get(&cloud_uid)
-        {
-            initial_layout.insert(node_id.clone(), pos);
-        }
-    }
-
-    let sfdp_config = SfdpConfig::for_aux_placement();
-
-    let node_to_ident: HashMap<String, String> = var_to_node
-        .iter()
-        .map(|(ident, node_id)| (node_id.clone(), ident.clone()))
-        .collect();
-    let stock_inflows: HashMap<String, HashSet<String>> = metadata
-        .stock_to_inflows
-        .iter()
-        .map(|(k, v)| (k.clone(), v.iter().cloned().collect()))
-        .collect();
-    let stock_outflows: HashMap<String, HashSet<String>> = metadata
-        .stock_to_outflows
-        .iter()
-        .map(|(k, v)| (k.clone(), v.iter().cloned().collect()))
-        .collect();
-
-    let new_node_ids: HashSet<String> = var_to_node
-        .iter()
-        .filter(|(ident, _)| new_ident_set.contains(ident.as_str()))
-        .map(|(_, node_id)| node_id.clone())
-        .collect();
-
-    let build_segments = |candidate_layout: &Layout<String>| -> Vec<LineSegment> {
-        let mut segments = Vec::new();
-
-        for edge in constrained_graph.edges() {
-            let (Some(&from_pos), Some(&to_pos)) = (
-                candidate_layout.get(&edge.from),
-                candidate_layout.get(&edge.to),
-            ) else {
-                continue;
-            };
-
-            if let (Some(from_ident), Some(to_ident)) =
-                (node_to_ident.get(&edge.from), node_to_ident.get(&edge.to))
-                && is_structural_stock_flow(from_ident, to_ident, &stock_inflows, &stock_outflows)
-            {
-                continue;
-            }
-
-            segments.push(LineSegment {
-                start: from_pos,
-                end: to_pos,
-                from_node: edge.from.clone(),
-                to_node: edge.to.clone(),
-            });
-        }
-
-        for (flow_ident, tmpl) in &state.flow_templates {
-            if tmpl.offsets.len() < 2 {
-                continue;
-            }
-            let Some(node_id) = var_to_node.get(flow_ident) else {
-                continue;
-            };
-            let Some(&center) = candidate_layout.get(node_id) else {
-                continue;
-            };
-
-            let points: Vec<Position> = tmpl
-                .offsets
-                .iter()
-                .map(|offset| Position::new(center.x + offset.x, center.y + offset.y))
-                .collect();
-
-            for i in 0..points.len() - 1 {
-                segments.push(LineSegment {
-                    start: points[i],
-                    end: points[i + 1],
-                    from_node: format!("{}#{}", flow_ident, i),
-                    to_node: format!("{}#{}", flow_ident, i + 1),
-                });
-            }
-        }
-
-        segments
-    };
-
-    let mut adjacency: annealing::AdjacencyMap<String> = HashMap::new();
-    for edge in constrained_graph.edges() {
-        adjacency
-            .entry(edge.from.clone())
-            .or_default()
-            .push((edge.to.clone(), edge.weight));
-        adjacency
-            .entry(edge.to.clone())
-            .or_default()
-            .push((edge.from.clone(), edge.weight));
-    }
-
-    let max_delta_aux = config.annealing_max_delta_aux;
-    let annealing_config = config.clone();
-    let annealing_seed = config.annealing_random_seed;
-
-    let mut annealing_round: usize = 0;
-    let mut last_annealing_iter: usize = 0;
-    let mut best_cost: f64 = f64::INFINITY;
-    let mut best_layout: Option<Layout<String>> = None;
-
-    let final_layout = compute_layout_from_initial_with_callback(
-        &constrained_graph,
-        &sfdp_config,
-        &initial_layout,
-        annealing_seed,
-        &mut |iter, layout| {
-            if !should_trigger_annealing(
-                iter,
-                annealing_config.annealing_interval,
-                last_annealing_iter,
-                annealing_round,
-                annealing_config.annealing_max_rounds,
-            ) {
-                return None;
-            }
-
-            let result = run_annealing_with_filter(
-                layout,
-                build_segments,
-                // Incremental settling perturbs only the new elements around
-                // pinned existing ones; a new element must still not land on
-                // top of another node.
-                |layout: &Layout<String>| point_node_pileup_count(layout, &new_node_ids) as f64,
-                &annealing_config,
-                annealing_seed.wrapping_add(annealing_round as u64),
-                |node_id: &String| new_node_ids.contains(node_id),
-                |node_id: &String| {
-                    if new_node_ids.contains(node_id) {
-                        max_delta_aux
-                    } else {
-                        0.0
-                    }
-                },
-                &adjacency,
-            );
-
-            last_annealing_iter = iter;
-            annealing_round += 1;
-
-            if result.cost < best_cost {
-                best_cost = result.cost;
-                best_layout = Some(result.layout.clone());
-                Some(result.layout)
-            } else {
-                None
-            }
-        },
-    );
-
-    let settled_layout = if let Some(saved) = best_layout {
-        let final_crossings = annealing::count_crossings(&build_segments(&final_layout));
-        if final_crossings as f64 > best_cost {
-            saved
-        } else {
-            final_layout
-        }
-    } else {
-        final_layout
-    };
-
-    // Only update positions for new elements; existing elements stay unchanged
-    for (var_ident, node_id) in &var_to_node {
-        if !new_ident_set.contains(var_ident.as_str()) {
-            continue;
-        }
-        if let Some(&pos) = settled_layout.get(node_id)
-            && let Some(uid) = state.uid_manager.get_uid(var_ident)
-        {
-            state.positions.insert(uid, pos);
-        }
-    }
-
-    // Also update positions for clouds of new flows.  SFDP moves cloud nodes in a rigid
-    // group together with their parent flow, but the loop above skips cloud idents since
-    // they are not model variables and therefore not in new_ident_set.  Without recording
-    // the settled cloud positions here, the coordinate update loop in incremental_layout
-    // cannot apply the flow's displacement to the cloud element, leaving the cloud stranded
-    // at its creation position while the flow endpoint shifts.
-    for var_ident in var_to_node.keys() {
-        if !new_ident_set.contains(var_ident.as_str()) {
-            continue;
-        }
-        let canonical = canonicalize(var_ident);
-        if let Some(cloud_idents) = state.flow_ident_to_clouds.get(canonical.as_ref()) {
-            for cloud_ident in cloud_idents {
-                if let Some(&cloud_uid) = state.cloud_ident_to_uid.get(cloud_ident)
-                    && let Some(cloud_node) = var_to_node.get(cloud_ident)
-                    && let Some(&pos) = settled_layout.get(cloud_node)
-                {
-                    state.positions.insert(cloud_uid, pos);
-                }
-            }
-        }
-    }
-
-    Ok(())
-}
-
-/// Re-snap the stock-attached endpoints of every flow `include` selects (by
-/// uid) to stock edges after SFDP settlement.
-///
-/// SFDP may move flow valves while stocks stay pinned, causing the
-/// proportional point translation to detach endpoints from their stocks.
-/// This function restores each attached endpoint to the correct stock
-/// edge, using the flow valve position to determine which face of the
-/// stock rectangle the flow approaches from. Incremental layout selects only
-/// the flows it creates: a preserved flow comes back byte for byte.
-pub fn resnap_flow_endpoints(
-    state: &mut LayoutState,
-    config: &LayoutConfig,
-    include: impl Fn(i32) -> bool,
-) {
-    let stock_positions: HashMap<i32, Position> = state
-        .elements
-        .iter()
-        .filter_map(|e| match e {
-            ViewElement::Stock(s) => Some((s.uid, Position::new(s.x, s.y))),
-            _ => None,
-        })
-        .collect();
-
-    let half_w = config.stock_width / 2.0;
-    let half_h = config.stock_height / 2.0;
-
-    for elem in &mut state.elements {
-        if let ViewElement::Flow(f) = elem
-            && include(f.uid)
-        {
-            let valve = Position::new(f.x, f.y);
-            for pt in &mut f.points {
-                if let Some(attached_uid) = pt.attached_to_uid
-                    && let Some(stock_pos) = stock_positions.get(&attached_uid)
-                {
-                    let dx = valve.x - stock_pos.x;
-                    let dy = valve.y - stock_pos.y;
-
-                    // Determine which face the flow approaches from using
-                    // aspect-ratio-normalized comparison of dx vs dy.
-                    if half_h * dx.abs() >= half_w * dy.abs() {
-                        // Horizontal approach: snap to left or right edge.
-                        // Preserve the y position (may be off-center for
-                        // multi-flow sides), clamped into the face's span
-                        // with corner clearance.
-                        pt.x = stock_pos.x + dx.signum() * half_w;
-                        pt.y = clamp_to_face_span(pt.y, stock_pos.y, half_h);
-                    } else {
-                        // Vertical approach: snap to top or bottom edge.
-                        // Preserve the x position (may be off-center for
-                        // multi-flow sides), clamped into the face's span
-                        // with corner clearance.
-                        pt.x = clamp_to_face_span(pt.x, stock_pos.x, half_w);
-                        pt.y = stock_pos.y + dy.signum() * half_h;
-                    }
-                }
-            }
-        }
-    }
-}
+/// The seed placements are searched from.
+const SEED: u64 = 42;
 
 /// Perform three-way connector diff: compare old links in LayoutState
 /// against edges derived from the current dep_graph, then preserve
@@ -718,55 +46,22 @@ pub fn resnap_flow_endpoints(
 /// an alias; empty when it points at no variable): an imported view's
 /// connector the extraction does not explain is an author's choice that only
 /// an edit to its reader may undo.
-pub fn diff_connectors(
+pub(crate) fn diff_connectors(
     state: &mut LayoutState,
     metadata: &ComputedMetadata,
     draws: impl Fn(&str, &str) -> bool,
     keeps: impl Fn(&str) -> bool,
 ) {
-    // Compute new dependency edges from dep_graph, skipping structural flow-stock edges
-    let stock_inflows: HashMap<String, HashSet<String>> = metadata
-        .stock_to_inflows
-        .iter()
-        .map(|(k, v)| (k.clone(), v.iter().cloned().collect()))
-        .collect();
-    let stock_outflows: HashMap<String, HashSet<String>> = metadata
-        .stock_to_outflows
-        .iter()
-        .map(|(k, v)| (k.clone(), v.iter().cloned().collect()))
-        .collect();
-
     // Ordered by uid pair: each created link allocates the next uid and is
     // appended, so the edges must come out in one order however the maps hash
     // (the incremental analogue of #633).
-    let mut new_edges: BTreeMap<(i32, i32), (String, String)> = BTreeMap::new();
-
-    for (var, deps) in &metadata.dep_graph {
-        for dep in deps {
-            let from_ident = dep.as_str();
-            let to_ident = var.as_str();
-
-            if is_structural_flow_stock(from_ident, to_ident, &stock_inflows, &stock_outflows) {
-                continue;
-            }
-
-            let from_uid = match state.uid_manager.get_uid(from_ident) {
-                Some(uid) => uid,
-                None => continue,
-            };
-            let to_uid = match state.uid_manager.get_uid(to_ident) {
-                Some(uid) => uid,
-                None => continue,
-            };
-
-            if from_uid != 0 && to_uid != 0 {
-                new_edges.insert(
-                    (from_uid, to_uid),
-                    (from_ident.to_string(), to_ident.to_string()),
-                );
-            }
-        }
-    }
+    let new_edges: BTreeMap<(i32, i32), (String, String)> = linked_dependencies(metadata)
+        .filter_map(|(source, reader)| {
+            let from = state.uid_manager.get_uid(source)?;
+            let to = state.uid_manager.get_uid(reader)?;
+            Some(((from, to), (source.to_string(), reader.to_string())))
+        })
+        .collect();
 
     // Build alias UID -> primary variable UID mapping so that old links
     // targeting aliases are recognized as semantically equivalent to the
@@ -830,49 +125,43 @@ pub fn diff_connectors(
         {
             continue;
         }
-        // Added: create new link with default shape
-        let link_uid = state.uid_manager.alloc("");
-        let shape =
-            if is_structural_stock_flow(from_ident, to_ident, &stock_inflows, &stock_outflows) {
-                let arc_angle = if let (Some(&s_pos), Some(&f_pos)) =
-                    (state.positions.get(&from_uid), state.positions.get(&to_uid))
-                {
-                    calc_stock_flow_arc_angle(s_pos, f_pos)
-                } else {
-                    -45.0
-                };
-                LinkShape::Arc(arc_angle)
-            } else if metadata
-                .dep_graph
-                .get(from_ident)
-                .is_some_and(|deps| deps.contains(to_ident))
-            {
-                let arc_angle = if let (Some(&from_pos), Some(&to_pos)) =
-                    (state.positions.get(&from_uid), state.positions.get(&to_uid))
-                {
-                    calc_reciprocal_arc_angle(from_pos, to_pos)
-                } else {
-                    -45.0
-                };
-                LinkShape::Arc(arc_angle)
-            } else {
-                LinkShape::Straight
-            };
-
+        let uid = state.uid_manager.alloc("");
         state.elements.push(ViewElement::Link(view_element::Link {
-            uid: link_uid,
+            uid,
             from_uid,
             to_uid,
-            shape,
+            shape: LinkShape::Straight,
             polarity: None,
         }));
     }
 }
 
+/// Remove every ghost whose links this edit has taken away: it stood where it
+/// did for its readers. One that had none to begin with is an author's, and
+/// stays.
+fn drop_unused_ghosts(state: &mut LayoutState, old_view: &datamodel::StockFlow) {
+    fn linked<'a>(elements: impl IntoIterator<Item = &'a ViewElement>) -> HashSet<i32> {
+        elements
+            .into_iter()
+            .filter_map(|e| match e {
+                ViewElement::Link(l) => Some([l.from_uid, l.to_uid]),
+                _ => None,
+            })
+            .flatten()
+            .collect()
+    }
+    let before = linked(&old_view.elements);
+    let now = linked(&state.elements);
+    state.elements.retain(|e| match e {
+        ViewElement::Alias(a) => now.contains(&a.uid) || !before.contains(&a.uid),
+        _ => true,
+    });
+}
+
 /// Diff clouds for all flows: preserve existing clouds that are still
 /// needed, remove clouds whose flow endpoint is now connected to a
 /// stock, and create new clouds for newly-unconnected flow endpoints.
-pub fn diff_clouds(state: &mut LayoutState, metadata: &ComputedMetadata) {
+pub(crate) fn diff_clouds(state: &mut LayoutState, metadata: &ComputedMetadata) {
     // Index existing clouds by (flow_uid, is_source).
     // A source cloud is at the first flow point, a sink at the last.
     // We distinguish them by checking their position against the flow
@@ -890,9 +179,18 @@ pub fn diff_clouds(state: &mut LayoutState, metadata: &ComputedMetadata) {
 
     // Determine which clouds should exist for each flow
     let mut needed_flow_uids: HashSet<i32> = HashSet::new();
-    // Track which flows need source/sink clouds
+    // Track which flows need source/sink clouds, and which may keep one they
+    // have: where the stock is one the view leaves out, the end is the author's.
     let mut need_source: HashSet<i32> = HashSet::new();
     let mut need_sink: HashSet<i32> = HashSet::new();
+    let mut keep_source: HashSet<i32> = HashSet::new();
+    let mut keep_sink: HashSet<i32> = HashSet::new();
+    let undrawn = |stock: &str| {
+        !state
+            .uid_manager
+            .get_uid(stock)
+            .is_some_and(|uid| state.draws_stock(uid))
+    };
 
     for (flow_ident, (from_stock, to_stock)) in &metadata.flow_to_stocks {
         let flow_uid = match state.uid_manager.get_uid(flow_ident) {
@@ -900,23 +198,31 @@ pub fn diff_clouds(state: &mut LayoutState, metadata: &ComputedMetadata) {
             None => continue,
         };
         needed_flow_uids.insert(flow_uid);
-        if from_stock.is_none() {
-            need_source.insert(flow_uid);
-        }
-        if to_stock.is_none() {
-            need_sink.insert(flow_uid);
+        for (stock, need, keep) in [
+            (from_stock, &mut need_source, &mut keep_source),
+            (to_stock, &mut need_sink, &mut keep_sink),
+        ] {
+            match stock {
+                None => {
+                    need.insert(flow_uid);
+                }
+                Some(stock) if undrawn(stock) => {
+                    keep.insert(flow_uid);
+                }
+                Some(_) => {}
+            }
         }
     }
 
     // Snapshot flow endpoint positions before mutating state.elements
-    let flow_endpoints: HashMap<i32, (Position, Position)> = state
+    let flow_endpoints: HashMap<i32, (Point, Point)> = state
         .elements
         .iter()
         .filter_map(|e| match e {
             ViewElement::Flow(f) if !f.points.is_empty() => {
-                let first = Position::new(f.points[0].x, f.points[0].y);
+                let first = point_of(&f.points[0]);
                 let last_idx = f.points.len() - 1;
-                let last = Position::new(f.points[last_idx].x, f.points[last_idx].y);
+                let last = point_of(&f.points[last_idx]);
                 Some((f.uid, (first, last)))
             }
             _ => None,
@@ -941,8 +247,10 @@ pub fn diff_clouds(state: &mut LayoutState, metadata: &ComputedMetadata) {
             .get(&flow_uid)
             .cloned()
             .unwrap_or_default();
-        let wants_source = need_source.contains(&flow_uid);
-        let wants_sink = need_sink.contains(&flow_uid);
+        let needs_source = need_source.contains(&flow_uid);
+        let needs_sink = need_sink.contains(&flow_uid);
+        let wants_source = needs_source || keep_source.contains(&flow_uid);
+        let wants_sink = needs_sink || keep_sink.contains(&flow_uid);
 
         let needed_count = wants_source as usize + wants_sink as usize;
 
@@ -958,7 +266,7 @@ pub fn diff_clouds(state: &mut LayoutState, metadata: &ComputedMetadata) {
         let mut used_uids: HashSet<i32> = HashSet::new();
 
         let find_nearest =
-            |clouds: &[ViewElement], target: &Position, exclude: &HashSet<i32>| -> Option<i32> {
+            |clouds: &[ViewElement], target: &Point, exclude: &HashSet<i32>| -> Option<i32> {
                 clouds
                     .iter()
                     .filter_map(|c| match c {
@@ -1005,11 +313,11 @@ pub fn diff_clouds(state: &mut LayoutState, metadata: &ComputedMetadata) {
         let Some(&(src_pos, snk_pos)) = endpoints else {
             continue;
         };
-        for (wanted, preserved, at) in [
-            (wants_source, preserved_source, src_pos),
-            (wants_sink, preserved_sink, snk_pos),
+        for (needed, preserved, at) in [
+            (needs_source, preserved_source, src_pos),
+            (needs_sink, preserved_sink, snk_pos),
         ] {
-            if !wanted || preserved {
+            if !needed || preserved {
                 continue;
             }
             let cloud_uid = state.uid_manager.alloc("");
@@ -1020,17 +328,9 @@ pub fn diff_clouds(state: &mut LayoutState, metadata: &ComputedMetadata) {
                 y: at.y,
                 compat: None,
             }));
-            state.positions.insert(cloud_uid, at);
         }
     }
 
-    for elem in &state.elements {
-        if let ViewElement::Cloud(c) = elem
-            && !kept.contains(&c.uid)
-        {
-            state.positions.remove(&c.uid);
-        }
-    }
     state
         .elements
         .retain(|elem| !matches!(elem, ViewElement::Cloud(c) if !kept.contains(&c.uid)));
@@ -1085,83 +385,6 @@ pub fn diff_clouds(state: &mut LayoutState, metadata: &ComputedMetadata) {
     }
 }
 
-/// The face of `stock` each drawn side flow (one attached to the stock at a
-/// single end) currently sits on: the face its stock-attached endpoint lies
-/// on, by the aspect-normalized rule `resnap_flow_endpoints` uses.
-fn existing_side_flow_faces(
-    state: &LayoutState,
-    config: &LayoutConfig,
-    metadata: &ComputedMetadata,
-    stock_ident: &str,
-) -> HashMap<String, StockAttachSide> {
-    let mut faces = HashMap::new();
-    let Some(stock_uid) = state.uid_manager.get_uid(stock_ident) else {
-        return faces;
-    };
-    let Some(&stock_pos) = state.positions.get(&stock_uid) else {
-        return faces;
-    };
-    let side_flows = metadata
-        .stock_to_outflows
-        .get(stock_ident)
-        .into_iter()
-        .chain(metadata.stock_to_inflows.get(stock_ident))
-        .flatten()
-        .filter(|flow| {
-            let (from, to) = metadata.connected_stocks(flow);
-            from.is_none() || to.is_none()
-        });
-    for flow_ident in side_flows {
-        let Some(uid) = state.uid_manager.get_uid(flow_ident) else {
-            continue;
-        };
-        let attached = state.elements.iter().find_map(|e| match e {
-            ViewElement::Flow(f) if f.uid == uid => f
-                .points
-                .iter()
-                .find(|pt| pt.attached_to_uid == Some(stock_uid))
-                .map(|pt| (pt.x, pt.y)),
-            _ => None,
-        });
-        let Some((x, y)) = attached else { continue };
-        let (dx, dy) = (x - stock_pos.x, y - stock_pos.y);
-        let half_w = config.stock_width / 2.0;
-        let half_h = config.stock_height / 2.0;
-        let side = if half_h * dx.abs() >= half_w * dy.abs() {
-            if dx >= 0.0 {
-                StockAttachSide::Right
-            } else {
-                StockAttachSide::Left
-            }
-        } else if dy >= 0.0 {
-            StockAttachSide::Bottom
-        } else {
-            StockAttachSide::Top
-        };
-        faces.insert(flow_ident.clone(), side);
-    }
-    faces
-}
-
-/// Compute the valve position for a flow based on its attachment info and
-/// connected stock position.  Returns `None` if the flow has no attachment
-/// or the stock position is unknown, in which case the caller should fall
-/// back to `initial_positions`.
-fn attachment_based_flow_position(
-    state: &LayoutState,
-    config: &LayoutConfig,
-    metadata: &ComputedMetadata,
-    flow_ident: &str,
-    flow_attachments: &HashMap<String, FlowAttachment>,
-) -> Option<Position> {
-    let attachment = flow_attachments.get(flow_ident)?;
-    let (from_stock, to_stock) = metadata.connected_stocks(flow_ident);
-    let stock_name = from_stock.or(to_stock)?;
-    let stock_uid = state.uid_manager.get_uid(stock_name)?;
-    let stock_pos = state.positions.get(&stock_uid)?;
-    Some(side_flow_valve_position(*stock_pos, *attachment, config))
-}
-
 /// Assemble a [`datamodel::StockFlow`] from finalized layout state, copying
 /// metadata (name, view box, zoom, font, sketch_compat) from `template`.
 ///
@@ -1175,7 +398,7 @@ fn attachment_based_flow_position(
 /// Content that ends up outside the viewport is the editor's business (it
 /// re-centres an offscreen diagram on mount). Only a from-scratch layout
 /// synthesises a box.
-pub(super) fn build_stock_flow_from_state(
+pub(crate) fn build_stock_flow_from_state(
     state: LayoutState,
     template: &datamodel::StockFlow,
 ) -> datamodel::StockFlow {
@@ -1199,248 +422,9 @@ pub(super) fn build_stock_flow_from_state(
     }
 }
 
-/// Room between a chain set down beside the diagram and the diagram itself:
-/// enough for a row of parameters between them.
-const NEW_CHAIN_GAP: f64 = 75.0;
-
-/// Lay out each chain the patch added whole -- every one of its stocks new --
-/// the way a fresh layout lays out a chain, and set it down in free space
-/// beside the existing diagram. Returns the idents of the stocks and flows it
-/// placed: the generic placement must not create them again, and settling must
-/// hold them still, since a chain whose parameters have not arrived yet only
-/// repels what is already drawn and the force pass would push it anywhere.
-///
-/// A chain goes below the diagram or to its right. When it reads from or feeds
-/// variables already drawn, it takes whichever side is nearer them; otherwise
-/// whichever keeps the whole diagram nearer square, preferring below -- a new
-/// row, the way modelers stack sectors.
-fn place_new_chains(
-    state: &mut LayoutState,
-    config: &LayoutConfig,
-    metadata: &ComputedMetadata,
-    new_elements: &NewElements,
-) -> Result<HashSet<String>, String> {
-    let new_stocks: HashSet<&str> = new_elements.new_stocks.iter().map(String::as_str).collect();
-    let new_vars: HashSet<&str> = new_elements
-        .new_stocks
-        .iter()
-        .chain(&new_elements.new_flows)
-        .chain(&new_elements.new_auxes)
-        .chain(&new_elements.new_modules)
-        .map(String::as_str)
-        .collect();
-    let mut placed: HashSet<String> = HashSet::new();
-    for chain in &metadata.chains {
-        let whole = !chain.stocks.is_empty()
-            && chain.stocks.iter().all(|s| new_stocks.contains(s.as_str()));
-        if !whole {
-            continue;
-        }
-        let Some(diagram) = footprint_bounds(&state.elements) else {
-            continue;
-        };
-        let flows: Vec<String> = chain
-            .flows
-            .iter()
-            .filter(|f| new_vars.contains(f.as_str()))
-            .cloned()
-            .collect();
-        let first_created = state.elements.len();
-        layout_chain(
-            state,
-            config,
-            metadata,
-            &chain.stocks,
-            &flows,
-            Position::new(0.0, 0.0),
-        )?;
-        let Some(chain_box) = footprint_bounds(&state.elements[first_created..]) else {
-            continue;
-        };
-
-        let below = (
-            diagram.left - chain_box.left,
-            diagram.bottom + NEW_CHAIN_GAP - chain_box.top,
-        );
-        let right = (
-            diagram.right + NEW_CHAIN_GAP - chain_box.left,
-            diagram.top - chain_box.top,
-        );
-        let chain_vars: HashSet<&str> = chain.all_vars.iter().map(String::as_str).collect();
-        let neighbors: Vec<Position> = chain
-            .all_vars
-            .iter()
-            .flat_map(|var| {
-                metadata
-                    .dep_graph
-                    .get(var)
-                    .into_iter()
-                    .chain(metadata.reverse_dep_graph.get(var))
-                    .flatten()
-            })
-            .filter(|other| {
-                !chain_vars.contains(other.as_str()) && !new_vars.contains(other.as_str())
-            })
-            .filter_map(|other| {
-                let uid = state.uid_manager.get_uid(other)?;
-                state.positions.get(&uid).copied()
-            })
-            .collect();
-        let (dx, dy) = if neighbors.is_empty() {
-            let aspect = |(dx, dy): (f64, f64)| {
-                let union = merge_bounds(diagram, translated(&chain_box, dx, dy));
-                let (w, h) = (union.right - union.left, union.bottom - union.top);
-                w.max(h) / w.min(h).max(1.0)
-            };
-            if aspect(right) < aspect(below) - 1e-9 {
-                right
-            } else {
-                below
-            }
-        } else {
-            let n = neighbors.len() as f64;
-            let cx = neighbors.iter().map(|p| p.x).sum::<f64>() / n;
-            let cy = neighbors.iter().map(|p| p.y).sum::<f64>() / n;
-            let distance = |(dx, dy): (f64, f64)| {
-                let center_x = (chain_box.left + chain_box.right) / 2.0 + dx;
-                let center_y = (chain_box.top + chain_box.bottom) / 2.0 + dy;
-                (center_x - cx).hypot(center_y - cy)
-            };
-            if distance(right) < distance(below) - 1e-9 {
-                right
-            } else {
-                below
-            }
-        };
-
-        for elem in &mut state.elements[first_created..] {
-            translate_view_element(elem, dx, dy);
-            if let Some(pos) = state.positions.get_mut(&elem.get_uid()) {
-                *pos = Position::new(pos.x + dx, pos.y + dy);
-            }
-        }
-        placed.extend(chain.stocks.iter().cloned());
-        placed.extend(flows);
-    }
-    Ok(placed)
-}
-
-/// Set each new stock that hangs off a drawn chain -- joined by a flow to a
-/// stock already drawn -- one chain step past that neighbor, in its row: right
-/// of the stock it drains, left of the stock it feeds, fanning vertically only
-/// past a shape already drawn there -- a stock, a parameter, or a valve or
-/// cloud of a flow
-/// (`chain::find_free_stock_position`). A new stock reached only through other
-/// new stocks is placed from them in turn. Returns the idents of the stocks
-/// placed; a flow between two stocks that are now drawn takes the stock-pair
-/// valve position and is held there while the rest settles.
-fn place_chain_extensions(
-    state: &mut LayoutState,
-    config: &LayoutConfig,
-    metadata: &ComputedMetadata,
-    new_stocks: &[String],
-) -> HashSet<String> {
-    let mut pending: HashSet<&str> = new_stocks.iter().map(String::as_str).collect();
-    let mut placed: HashSet<String> = HashSet::new();
-    let drawn_position = |state: &LayoutState, ident: &str| {
-        let uid = state.uid_manager.get_uid(ident)?;
-        state.positions.get(&uid).copied()
-    };
-    for chain in &metadata.chains {
-        loop {
-            let mut progress = false;
-            for flow in &chain.flows {
-                let (Some(from), Some(to)) = metadata.connected_stocks(flow) else {
-                    continue;
-                };
-                let step = config.stock_width + config.horizontal_spacing;
-                let (anchor, target, dx) =
-                    match (drawn_position(state, from), drawn_position(state, to)) {
-                        (Some(anchor), None) if pending.contains(to) => (anchor, to, step),
-                        (None, Some(anchor)) if pending.contains(from) => (anchor, from, -step),
-                        _ => continue,
-                    };
-                // Every drawn shape blocks the spot, a side flow's valve and
-                // cloud included: a person often draws a side flow's pipe off
-                // the very face a chain continues from.
-                let occupied: Vec<Position> = state
-                    .elements
-                    .iter()
-                    .filter_map(|e| match e {
-                        ViewElement::Stock(s) => Some(Position::new(s.x, s.y)),
-                        ViewElement::Aux(a) => Some(Position::new(a.x, a.y)),
-                        ViewElement::Module(m) => Some(Position::new(m.x, m.y)),
-                        ViewElement::Flow(f) => Some(Position::new(f.x, f.y)),
-                        ViewElement::Cloud(c) => Some(Position::new(c.x, c.y)),
-                        ViewElement::Alias(a) => Some(Position::new(a.x, a.y)),
-                        ViewElement::Link(_) | ViewElement::Group(_) => None,
-                    })
-                    .collect();
-                let pos = chain::find_free_stock_position(
-                    Position::new(anchor.x + dx, anchor.y),
-                    &occupied,
-                    config,
-                );
-                let uid = state.get_or_alloc_uid(target);
-                let name = format_label_with_line_breaks(&state.display_name(target));
-                state.elements.push(ViewElement::Stock(view_element::Stock {
-                    name,
-                    uid,
-                    x: pos.x,
-                    y: pos.y,
-                    label_side: LabelSide::Bottom,
-                    compat: None,
-                }));
-                state.positions.insert(uid, pos);
-                pending.remove(target);
-                placed.insert(target.to_string());
-                progress = true;
-            }
-            if !progress {
-                break;
-            }
-        }
-    }
-    placed
-}
-
 /// `idents` less the ones in `placed`.
 fn without(idents: Vec<String>, placed: &HashSet<String>) -> Vec<String> {
     idents.into_iter().filter(|i| !placed.contains(i)).collect()
-}
-
-/// The union of what `elements` draw -- shapes, pipes, and labels at their
-/// current sides -- or `None` when they draw nothing.
-fn footprint_bounds(elements: &[ViewElement]) -> Option<Bounds> {
-    use crate::metrics::{element_label_props_for, node_shape_box, pipe_rects};
-    use simlin_diagram::label::label_bounds;
-    let mut rects: Vec<Bounds> = Vec::new();
-    for elem in elements {
-        rects.extend(node_shape_box(elem));
-        if let ViewElement::Flow(f) = elem {
-            rects.extend(pipe_rects(f));
-        }
-        let side = match elem {
-            ViewElement::Aux(a) => Some(a.label_side),
-            ViewElement::Stock(s) => Some(s.label_side),
-            ViewElement::Flow(f) => Some(f.label_side),
-            ViewElement::Module(m) => Some(m.label_side),
-            _ => None,
-        };
-        if let Some(props) = side.and_then(|side| element_label_props_for(elem, side)) {
-            rects.push(label_bounds(&props));
-        }
-    }
-    rects.into_iter().reduce(merge_bounds)
-}
-
-fn translated(r: &Bounds, dx: f64, dy: f64) -> Bounds {
-    Bounds {
-        left: r.left + dx,
-        top: r.top + dy,
-        right: r.right + dx,
-        bottom: r.bottom + dy,
-    }
 }
 
 /// Move a drawn element by `(dx, dy)`, a flow's pipe with it.
@@ -1482,19 +466,15 @@ fn translate_view_element(elem: &mut ViewElement, dx: f64, dy: f64) {
 /// radius, so the cloud reads as off the stock rather than on it.
 const DETACHED_CLOUD_GAP: f64 = 2.0;
 
-fn point_of(p: &FlowPoint) -> simlin_edit::editing::Point {
-    simlin_edit::editing::Point::new(p.x, p.y)
+fn point_of(p: &FlowPoint) -> Point {
+    Point::new(p.x, p.y)
 }
 
 /// Where a flow end that becomes a cloud goes: `p` itself when no stock body
 /// holds it (a deleted stock's face, open space), else along its pipe toward
 /// `adjacent`, past the stock's face by the cloud's radius and a gap, so the
 /// pipe keeps its line and the cloud sits off the stock it left.
-fn clear_of_stocks(
-    p: simlin_edit::editing::Point,
-    adjacent: simlin_edit::editing::Point,
-    stocks: &[simlin_edit::editing::Point],
-) -> simlin_edit::editing::Point {
+fn clear_of_stocks(p: Point, adjacent: Point, stocks: &[Point]) -> Point {
     use simlin_diagram::constants::{CLOUD_RADIUS, STOCK_HEIGHT, STOCK_WIDTH};
     const EPS: f64 = 1e-6;
     let (half_w, half_h) = (STOCK_WIDTH / 2.0, STOCK_HEIGHT / 2.0);
@@ -1524,7 +504,7 @@ fn clear_of_stocks(
         .min(exit(p.y, center.y, half_h, uy))
         .max(0.0);
     let step = leave + CLOUD_RADIUS + DETACHED_CLOUD_GAP;
-    simlin_edit::editing::Point::new(p.x + ux * step, p.y + uy * step)
+    Point::new(p.x + ux * step, p.y + uy * step)
 }
 
 /// How far past a flow end, along its end segment, a cloud may be set when no
@@ -1546,12 +526,12 @@ const MAX_CLOUD_EXTENSION: f64 = 4.0 * simlin_diagram::constants::CLOUD_RADIUS;
 /// not separate them; and one can draw a parameter on the short pipe between
 /// a stock and a valve, where only the space the stock took is clear.
 fn clear_along_pipe(
-    path: &[simlin_edit::editing::Point],
-    valve: simlin_edit::editing::Point,
+    path: &[Point],
+    valve: Point,
     shapes: &[simlin_diagram::common::Rect],
-) -> (simlin_edit::editing::Point, usize) {
+) -> (Point, usize) {
     use simlin_diagram::constants::{AUX_RADIUS, CLOUD_RADIUS};
-    use simlin_edit::editing::{Point, arc_position, point_at_arc};
+    use simlin_edit::editing::{arc_position, point_at_arc};
     /// The step, in px, at which candidate positions are tried.
     const STEP: f64 = 1.0;
     const EPS: f64 = 1e-9;
@@ -1609,10 +589,10 @@ enum RetargetedEnd {
     /// Still attached where the model says.
     Kept,
     /// Attaches to a different stock, drawn at a center.
-    Stock(i32, simlin_edit::editing::Point),
+    Stock(i32, Point),
     /// Becomes a cloud at a point, past this many of the pipe's points, which
     /// the pipe drops.
-    Cloud(simlin_edit::editing::Point, usize),
+    Cloud(Point, usize),
 }
 
 /// Re-attach a drawn flow whose stocks changed by moving only the ends that
@@ -1624,7 +604,7 @@ enum RetargetedEnd {
 /// both do, the pipe is routed afresh, around every stock. The flow keeps its
 /// uid, name and valve (unless a new cloud would cover the valve, which then
 /// takes the pipe's middle); its label side is reset to the default for its
-/// orientation, for the declutter to choose again. `expected` names the stock
+/// orientation, for `place_created` to choose again. `expected` names the stock
 /// uid each end must attach to (`None`: a cloud of its own).
 ///
 /// Returns false, touching nothing, when an end must attach to a stock with no
@@ -1634,7 +614,7 @@ fn retarget_flow(
     state: &mut LayoutState,
     flow_uid: i32,
     expected: [Option<i32>; 2],
-    stock_centers: &BTreeMap<i32, simlin_edit::editing::Point>,
+    stock_centers: &BTreeMap<i32, Point>,
 ) -> bool {
     use simlin_diagram::constants::{AUX_RADIUS, CLOUD_RADIUS};
     use simlin_edit::editing::{
@@ -1655,7 +635,7 @@ fn retarget_flow(
     if n < 2 {
         return false;
     }
-    let stocks: Vec<simlin_edit::editing::Point> = stock_centers.values().copied().collect();
+    let stocks: Vec<Point> = stock_centers.values().copied().collect();
     // Every shape but this flow's own valve and clouds, which a cloud end this
     // pass creates must not cover: another flow's cloud (one an earlier
     // re-attachment made included), a valve, a parameter.
@@ -1667,7 +647,7 @@ fn retarget_flow(
             ViewElement::Cloud(c) => c.flow_uid != flow_uid,
             _ => true,
         })
-        .filter_map(crate::metrics::node_shape_box)
+        .filter_map(drawn_shape)
         .collect();
 
     let (ends, current) = {
@@ -1689,17 +669,12 @@ fn retarget_flow(
                 None => {
                     // The pipe from this end inward, its end moved off any
                     // stock body first.
-                    let mut path: Vec<simlin_edit::editing::Point> =
-                        flow.points.iter().map(point_of).collect();
+                    let mut path: Vec<Point> = flow.points.iter().map(point_of).collect();
                     if i == 1 {
                         path.reverse();
                     }
                     path[0] = clear_of_stocks(path[0], path[1], &stocks);
-                    let (at, passed) = clear_along_pipe(
-                        &path,
-                        simlin_edit::editing::Point::new(flow.x, flow.y),
-                        &shapes,
-                    );
+                    let (at, passed) = clear_along_pipe(&path, Point::new(flow.x, flow.y), &shapes);
                     RetargetedEnd::Cloud(at, passed)
                 }
             });
@@ -1742,7 +717,7 @@ fn retarget_flow(
         .into_iter()
         .filter_map(|t| t.stock_center().and(t.uid()))
         .collect();
-    let occupied: Vec<simlin_edit::editing::Point> = state
+    let occupied: Vec<Point> = state
         .elements
         .iter()
         .filter_map(|e| match e {
@@ -1797,23 +772,28 @@ fn retarget_flow(
             .find(|p| p.attached_to_uid == Some(uid))
             .map(point_of)
     };
-    let valve = simlin_edit::editing::Point::new(next.x, next.y);
+    let valve = Point::new(next.x, next.y);
     let covered = created_clouds.iter().any(|&uid| {
         end_at(uid)
             .is_some_and(|at| (at.x - valve.x).hypot(at.y - valve.y) < CLOUD_RADIUS + AUX_RADIUS)
     });
     if covered {
-        let path: Vec<simlin_edit::editing::Point> = next.points.iter().map(point_of).collect();
+        let path: Vec<Point> = next.points.iter().map(point_of).collect();
         let middle = place_valve(&path, FlowEnd::Source, None);
         (next.x, next.y) = (middle.x, middle.y);
     }
-    let created: Vec<(i32, simlin_edit::editing::Point)> = created_clouds
+    let created: Vec<(i32, Point)> = created_clouds
         .iter()
         .filter_map(|&uid| end_at(uid).map(|at| (uid, at)))
         .collect();
-    next.label_side = match compute_flow_orientation(&next.points) {
-        FlowOrientation::Horizontal => LabelSide::Top,
-        FlowOrientation::Vertical => LabelSide::Left,
+    let (dx, dy) = (
+        next.points[last].x - next.points[0].x,
+        next.points[last].y - next.points[0].y,
+    );
+    next.label_side = if dx.abs() >= dy.abs() {
+        LabelSide::Top
+    } else {
+        LabelSide::Left
     };
 
     let ends_now: HashSet<i32> = [
@@ -1836,9 +816,6 @@ fn retarget_flow(
     state
         .elements
         .retain(|e| !matches!(e, ViewElement::Cloud(c) if removed.contains(&c.uid)));
-    for uid in &removed {
-        state.positions.remove(uid);
-    }
     for mv in &moved_clouds {
         for e in &mut state.elements {
             if let ViewElement::Cloud(c) = e
@@ -1847,18 +824,6 @@ fn retarget_flow(
                 (c.x, c.y) = (mv.at.x, mv.at.y);
             }
         }
-        state
-            .positions
-            .insert(mv.uid, Position::new(mv.at.x, mv.at.y));
-    }
-    let ident = canonicalize(&next.name).into_owned();
-    if let Some(clouds) = state.flow_ident_to_clouds.get_mut(&ident) {
-        clouds.retain(|ci| {
-            state
-                .cloud_ident_to_uid
-                .get(ci)
-                .is_none_or(|u| !removed.contains(u))
-        });
     }
     for (uid, at) in &created {
         state.elements.push(ViewElement::Cloud(view_element::Cloud {
@@ -1868,22 +833,7 @@ fn retarget_flow(
             y: at.y,
             compat: None,
         }));
-        state.positions.insert(*uid, Position::new(at.x, at.y));
-        let cloud_ident = make_cloud_node_ident(*uid);
-        state.cloud_ident_to_uid.insert(cloud_ident.clone(), *uid);
-        state
-            .cloud_ident_to_flow_ident
-            .insert(cloud_ident.clone(), ident.clone());
-        state
-            .flow_ident_to_clouds
-            .entry(ident.clone())
-            .or_default()
-            .push(cloud_ident);
     }
-    state
-        .positions
-        .insert(flow_uid, Position::new(next.x, next.y));
-    record_flow_template(state, &ident, &next);
     if let Some(slot) = state
         .elements
         .iter_mut()
@@ -1894,123 +844,14 @@ fn retarget_flow(
     true
 }
 
-/// Whether `flow`'s pipe passes through the interior of a stock that is not
-/// one of its ends.
-fn crosses_foreign_stock(
-    flow: &view_element::Flow,
-    stocks: &[(i32, simlin_edit::editing::Point)],
-) -> bool {
-    use simlin_diagram::constants::{STOCK_HEIGHT, STOCK_WIDTH};
-    const EPS: f64 = 1e-6;
-    let ends: [Option<i32>; 2] = [
-        flow.points.first().and_then(|p| p.attached_to_uid),
-        flow.points.last().and_then(|p| p.attached_to_uid),
-    ];
-    let (hw, hh) = (STOCK_WIDTH / 2.0, STOCK_HEIGHT / 2.0);
-    stocks
-        .iter()
-        .filter(|(uid, _)| !ends.contains(&Some(*uid)))
-        .any(|(_, c)| {
-            flow.points.windows(2).any(|w| {
-                let (a, b) = (&w[0], &w[1]);
-                if (a.y - b.y).abs() <= EPS {
-                    (a.y - c.y).abs() < hh - EPS
-                        && a.x.min(b.x) < c.x + hw - EPS
-                        && a.x.max(b.x) > c.x - hw + EPS
-                } else if (a.x - b.x).abs() <= EPS {
-                    (a.x - c.x).abs() < hw - EPS
-                        && a.y.min(b.y) < c.y + hh - EPS
-                        && a.y.max(b.y) > c.y - hh + EPS
-                } else {
-                    false
-                }
-            })
-        })
-}
-
-/// Re-route every flow this pass created whose pipe passes through a stock
-/// that is not one of its ends, through the editing core's router, which ranks
-/// a path through a stock as crossing and generates detours around it. The
-/// finishing pass orthogonalizes between the ends it is given and sees no
-/// other stock, so a flow between two stocks with a third drawn between them
-/// would otherwise run straight through the third, reading as attached to it.
-/// A pipe that already clears every stock keeps what the finishing pass gave
-/// it.
-fn route_created_flows_around_stocks(elements: &mut [ViewElement], created: &HashSet<i32>) {
-    use simlin_edit::editing::{FlowEnd, FlowGeometry, Point, flow_terminals, route};
-    let stocks: Vec<(i32, Point)> = elements
-        .iter()
-        .filter_map(|e| match e {
-            ViewElement::Stock(s) => Some((s.uid, Point::new(s.x, s.y))),
-            _ => None,
-        })
-        .collect();
-    let centers: Vec<Point> = stocks.iter().map(|(_, c)| *c).collect();
-    let mut updates: Vec<(usize, FlowGeometry)> = Vec::new();
-    {
-        let by_uid: HashMap<i32, &ViewElement> =
-            elements.iter().map(|e| (e.get_uid(), e)).collect();
-        for (index, elem) in elements.iter().enumerate() {
-            let ViewElement::Flow(f) = elem else { continue };
-            if !created.contains(&f.uid) || f.points.len() < 2 || !crosses_foreign_stock(f, &stocks)
-            {
-                continue;
-            }
-            let terminals = flow_terminals(f, |uid| by_uid.get(&uid).copied());
-            let terminal_stocks: Vec<i32> = [&terminals.source, &terminals.sink]
-                .into_iter()
-                .filter_map(|t| t.stock_center().and(t.uid()))
-                .collect();
-            let occupied: Vec<Point> = elements
-                .iter()
-                .filter_map(|e| match e {
-                    ViewElement::Flow(g) if g.uid != f.uid => Some(g),
-                    _ => None,
-                })
-                .flat_map(|g| [g.points.first(), g.points.last()])
-                .flatten()
-                .filter(|p| {
-                    p.attached_to_uid
-                        .is_some_and(|u| terminal_stocks.contains(&u))
-                })
-                .map(point_of)
-                .collect();
-            updates.push((
-                index,
-                route(
-                    terminals.source,
-                    terminals.sink,
-                    f,
-                    FlowEnd::Source,
-                    &occupied,
-                    centers.as_slice(),
-                ),
-            ));
-        }
-    }
-    for (index, geometry) in updates {
-        for moved in &geometry.clouds {
-            for e in elements.iter_mut() {
-                if let ViewElement::Cloud(c) = e
-                    && c.uid == moved.uid
-                {
-                    (c.x, c.y) = (moved.at.x, moved.at.y);
-                }
-            }
-        }
-        elements[index] = ViewElement::Flow(geometry.flow);
-    }
-}
-
-/// Slide the valve of every flow in `created` (the flows this pass created, or
-/// the ones it re-attached) along its pipe to the position nearest where it
-/// sits whose valve covers no other shape, when where it sits covers one: a
-/// person may have parked a parameter, or drawn another valve or cloud, exactly
-/// where placement puts a valve. The valve keeps
+/// Slide the valve of every flow in `retargeted` (the flows this pass
+/// re-attached) along its pipe to the position nearest where it sits whose
+/// valve covers no other shape, when where it sits covers one: a person may
+/// have parked a parameter, or drawn another valve or cloud, exactly where the
+/// new pipe puts the valve. The valve keeps
 /// `VALVE_CLAMP_MARGIN` from the pipe's ends; a pipe with no clear position
 /// keeps its valve.
-fn keep_created_valves_clear(elements: &mut [ViewElement], created: &HashSet<i32>) {
-    use crate::metrics::node_shape_box;
+fn keep_retargeted_valves_clear(elements: &mut [ViewElement], retargeted: &HashSet<i32>) {
     use simlin_diagram::common::Rect;
     use simlin_diagram::constants::AUX_RADIUS;
     use simlin_edit::editing::{VALVE_CLAMP_MARGIN, arc_position, path_length, point_at_arc};
@@ -2019,11 +860,11 @@ fn keep_created_valves_clear(elements: &mut [ViewElement], created: &HashSet<i32
     const STEP: f64 = 1.0;
     let shapes: Vec<(i32, Rect)> = elements
         .iter()
-        .filter_map(|e| node_shape_box(e).map(|r| (e.get_uid(), r)))
+        .filter_map(|e| drawn_shape(e).map(|r| (e.get_uid(), r)))
         .collect();
     for elem in elements.iter_mut() {
         let ViewElement::Flow(f) = elem else { continue };
-        if !created.contains(&f.uid) || f.points.len() < 2 {
+        if !retargeted.contains(&f.uid) || f.points.len() < 2 {
             continue;
         }
         let clear = |p: simlin_edit::editing::Point| {
@@ -2057,43 +898,15 @@ fn keep_created_valves_clear(elements: &mut [ViewElement], created: &HashSet<i32
     }
 }
 
-/// Record in `state`'s caches where each flow in `flows` is now drawn -- its
-/// valve position and pipe template, and its clouds' positions -- after a
-/// geometry pass moved the elements themselves. Later steps read the caches:
-/// the settled-coordinate copy translates every flow by the offset from its
-/// cached valve position, so a flow whose valve slid with a stale cache comes
-/// back to the old spot with its whole pipe, pulling the ends off their stocks
-/// and clouds.
-fn record_flow_geometry(state: &mut LayoutState, flows: &HashSet<i32>) {
-    let mut moved: Vec<view_element::Flow> = Vec::new();
-    for elem in &state.elements {
-        match elem {
-            ViewElement::Flow(f) if flows.contains(&f.uid) => {
-                state.positions.insert(f.uid, Position::new(f.x, f.y));
-                moved.push(f.clone());
-            }
-            ViewElement::Cloud(c) if flows.contains(&c.flow_uid) => {
-                state.positions.insert(c.uid, Position::new(c.x, c.y));
-            }
-            _ => {}
-        }
-    }
-    for f in &moved {
-        record_flow_template(state, &canonicalize(&f.name), f);
-    }
-}
-
 /// Move each created or rebuilt parameter, module or stock whose shape still
 /// covers another shape to the nearest clear spot: rings a parameter's radius
 /// apart around where it sits, the first clear position by ring and then by
-/// angle. The declutter's relaxation pushes footprints apart but can jam in a
-/// crowded region and leave a created element where it landed, and a variable
-/// redrawn in place as a stock takes a larger body at its old center; nothing
-/// drawn before the sync may move, so the created or rebuilt element takes the
-/// clearance. `moves` accepts the uids this pass created or rebuilt; a stock a
+/// angle. A created element in a crowded region may cost least where it covers
+/// something, and a variable redrawn in place as a stock takes a larger body at
+/// its old center; nothing drawn before the sync may move, so the created or
+/// rebuilt element takes the clearance. `moves` accepts the uids this pass created or rebuilt; a stock a
 /// flow attaches to stays, since moving it would tear the pipe.
 fn keep_created_nodes_clear(elements: &mut [ViewElement], moves: impl Fn(i32) -> bool) {
-    use crate::metrics::node_shape_box;
     use simlin_diagram::common::Rect;
     use simlin_diagram::constants::AUX_RADIUS;
     const MAX_RINGS: usize = 24;
@@ -2104,7 +917,10 @@ fn keep_created_nodes_clear(elements: &mut [ViewElement], moves: impl Fn(i32) ->
     for i in 0..elements.len() {
         if !matches!(
             elements[i],
-            ViewElement::Aux(_) | ViewElement::Module(_) | ViewElement::Stock(_)
+            ViewElement::Aux(_)
+                | ViewElement::Module(_)
+                | ViewElement::Alias(_)
+                | ViewElement::Stock(_)
         ) || !moves(elements[i].get_uid())
         {
             continue;
@@ -2117,14 +933,14 @@ fn keep_created_nodes_clear(elements: &mut [ViewElement], moves: impl Fn(i32) ->
         if attached {
             continue;
         }
-        let Some(shape) = node_shape_box(&elements[i]) else {
+        let Some(shape) = drawn_shape(&elements[i]) else {
             continue;
         };
         let others: Vec<Rect> = elements
             .iter()
             .enumerate()
             .filter(|(j, _)| *j != i)
-            .filter_map(|(_, e)| node_shape_box(e))
+            .filter_map(|(_, e)| drawn_shape(e))
             .collect();
         let clear = |dx: f64, dy: f64| {
             let moved = Rect {
@@ -2151,16 +967,6 @@ fn keep_created_nodes_clear(elements: &mut [ViewElement], moves: impl Fn(i32) ->
         if let Some((dx, dy)) = found {
             translate_view_element(&mut elements[i], dx, dy);
         }
-    }
-}
-
-/// The center of a parameter, module or stock.
-fn element_center(elem: &ViewElement) -> Option<(f64, f64)> {
-    match elem {
-        ViewElement::Aux(a) => Some((a.x, a.y)),
-        ViewElement::Module(m) => Some((m.x, m.y)),
-        ViewElement::Stock(s) => Some((s.x, s.y)),
-        _ => None,
     }
 }
 
@@ -2210,6 +1016,65 @@ fn rebow_moved_links(elements: &mut [ViewElement], old_view: &datamodel::StockFl
     }
 }
 
+/// The links this pass creates: those with a uid the view before it did not
+/// use.
+fn created_links(state: &LayoutState, old_view: &datamodel::StockFlow) -> HashSet<i32> {
+    let old: HashSet<i32> = old_view.elements.iter().map(ViewElement::get_uid).collect();
+    state
+        .elements
+        .iter()
+        .filter(|e| matches!(e, ViewElement::Link(_)))
+        .map(ViewElement::get_uid)
+        .filter(|uid| !old.contains(uid))
+        .collect()
+}
+
+/// Place the nodes in `created` and bow the `links`, with everything else held
+/// as it is, and choose the side of every name `resides` accepts.
+fn place_created(
+    state: &mut LayoutState,
+    model: &datamodel::Model,
+    created: &HashSet<i32>,
+    links: &HashSet<i32>,
+    resides: &impl Fn(i32) -> bool,
+) {
+    let renamed: HashSet<i32> = state
+        .elements
+        .iter()
+        .filter(|e| e.get_name().is_some())
+        .map(ViewElement::get_uid)
+        .filter(|uid| resides(*uid) && !created.contains(uid))
+        .collect();
+    let arrayed = arrayed_idents(model);
+    let is_arrayed = |name: &str| arrayed.contains(canonicalize(name).as_ref());
+    let names = compose::Names {
+        plain: state
+            .elements
+            .iter()
+            .filter(|e| created.contains(&e.get_uid()))
+            .filter_map(|e| e.get_name().map(|n| (e.get_uid(), n.to_string())))
+            .collect(),
+        settled: HashMap::new(),
+        is_arrayed: &is_arrayed,
+    };
+    let LayoutState {
+        elements,
+        uid_manager,
+        ..
+    } = state;
+    insert::insert(
+        elements,
+        &insert::New {
+            nodes: created,
+            links,
+            renamed: &renamed,
+        },
+        &names,
+        &mut || uid_manager.alloc(""),
+        SEED,
+    );
+}
+
 /// Apply a model patch incrementally to an existing diagram view,
 /// preserving existing element positions and only placing new or
 /// modified elements.
@@ -2237,29 +1102,26 @@ fn rebow_moved_links(elements: &mut [ViewElement], old_view: &datamodel::StockFl
 /// only its name), and every other flow, a sibling of a flow added to or
 /// removed from the same stock included, comes back byte for byte -- points,
 /// valve, label side and clouds -- even where a fresh layout would draw it
-/// differently: re-spacing a face moves pipes a human placed. A created side
-/// flow takes a face its stock's drawn side flows leave free where there is
-/// one (`classify_flow_sides`). The endpoint snap, the free-slot placement
-/// (`face_slots`) and the finishing pass (`finish_flow_geometry`) run only on
-/// the flows this pass creates, so a created flow holds the flow invariants,
-/// its stock end takes the largest free gap on its face (a flow between two
-/// parallel faces takes one line where their free gaps overlap), and its
-/// cloud is kept off the other clouds. The one repair made to an untouched
+/// differently: re-spacing a face moves pipes a human placed. A created
+/// flow is searched for with everything else the pass creates (`insert`) and
+/// held to the flow invariants (`finish_flow_geometry`). The one repair made to an untouched
 /// flow is wiring an endpoint the view left unattached to the flow's own
 /// cloud (`diff_clouds`), which moves nothing. `layout_flow_tests.rs`
 /// enumerates the arms.
 ///
+/// A new link may be drawn from a ghost of its source, one already there or one
+/// this pass adds beside its reader, where that costs a reader of the diagram
+/// less than a line across it; a ghost the edit leaves no link at goes.
+///
 /// Composition:
-/// 1. Compute metadata for the post-patch model
-/// 2. Seed LayoutState from old view
-/// 3. Process deletions and renames from the patch, and remove the
-///    elements whose kind or attachment changed so they are rebuilt
-/// 4. Identify new elements, compute initial positions
-/// 5. Create view elements and settle via pinned SFDP
-/// 6. Settle the created flows' geometry (snap, free slot, finishing pass)
-/// 7. Diff connectors/clouds
-/// 8. Polish and declutter what this pass added, apply loop curvature
-/// 9. Build StockFlow from final state
+/// 1. Read the post-patch model's dependencies and chains
+/// 2. Take the old view as it is
+/// 3. Process deletions and renames from the patch, remove the elements whose
+///    kind changed so they are rebuilt, and re-attach the flows whose stocks
+///    changed
+/// 4. Find what the view must draw and does not
+/// 5. Draw it, and diff the connectors and clouds
+/// 6. Place it (`insert`), and hold the created flows to the flow invariants
 pub fn incremental_layout(
     old_view: &datamodel::StockFlow,
     project: &datamodel::Project,
@@ -2275,9 +1137,9 @@ pub fn incremental_layout(
     }
 
     // View-only patches (UpsertView/DeleteView) don't affect model variables,
-    // so the diagram should be returned unchanged. Without this guard, the
-    // diff_connectors and optimize_labels passes would rewrite connectors and
-    // labels even though nothing structurally changed.
+    // so the diagram should be returned unchanged. Without this guard,
+    // diff_connectors would rewrite connectors even though nothing structurally
+    // changed.
     let has_variable_ops = patch.ops.iter().any(|op| {
         !matches!(
             op,
@@ -2289,20 +1151,41 @@ pub fn incremental_layout(
         return Ok(old_view.clone());
     }
 
-    let config = LayoutConfig::default();
-
     let not_found = || format!("model '{}' not found in project", model_name);
     let model = project.get_model(model_name).ok_or_else(not_found)?;
-    let metadata = compute_metadata(project, model_name, db_state).ok_or_else(not_found)?;
+    let metadata =
+        compute_dependency_metadata(project, model_name, db_state).ok_or_else(not_found)?;
 
-    // Step 2: Seed state from old view
+    let sane;
+    let old_view = match sanitized(old_view) {
+        Some(view) => {
+            sane = view;
+            &sane
+        }
+        None => old_view,
+    };
+
+    // Step 2
     let mut state = LayoutState::from_existing_view(old_view, model);
 
     // Step 3: Process deletions and renames
     for op in &patch.ops {
         match op {
             simlin_base::project_patch::ModelOperation::DeleteVariable { ident } => {
-                state.apply_deletion(ident);
+                // Deleted and declared again is restated: what is drawn of it
+                // stands, as the pipes at it do.
+                let ident = canonicalize(ident);
+                let restated = model.get_variable(&ident).is_some()
+                    && !patch.ops.iter().any(|op| {
+                        matches!(
+                            op,
+                            simlin_base::project_patch::ModelOperation::RenameVariable { to, .. }
+                                if canonicalize(to) == ident
+                        )
+                    });
+                if !restated {
+                    state.apply_deletion(&ident);
+                }
             }
             simlin_base::project_patch::ModelOperation::RenameVariable { from, to } => {
                 let new_display = state
@@ -2383,7 +1266,7 @@ pub fn incremental_layout(
     // stale element would survive.  We detect type mismatches here and remove the
     // old element so it is rebuilt with the correct type, keeping its uid (so its
     // links and aliases survive) and recording its center for the rebuild.
-    let mut kind_changed_centers: Vec<(String, Position)> = Vec::new();
+    let mut kind_changed_centers: Vec<(String, Point)> = Vec::new();
     {
         let kind_changed: Vec<String> = model
             .variables
@@ -2405,10 +1288,12 @@ pub fn incremental_layout(
             })
             .collect();
         for ident in kind_changed {
-            if let Some(uid) = state.uid_manager.get_uid(&ident)
-                && let Some(&pos) = state.positions.get(&uid)
-            {
-                kind_changed_centers.push((ident.clone(), pos));
+            let center = state.uid_manager.get_uid(&ident).and_then(|uid| {
+                let element = state.elements.iter().find(|e| e.get_uid() == uid)?;
+                element_center(element)
+            });
+            if let Some(center) = center {
+                kind_changed_centers.push((ident.clone(), center));
             }
             state.remove_for_rebuild(&ident);
         }
@@ -2451,6 +1336,15 @@ pub fn incremental_layout(
             })
             .collect();
 
+        // Whether the diagram this pass leaves will draw a stock: an end at one
+        // it does not is the author's to place, whatever it is attached to.
+        let stands = |ident: &str| {
+            draws_element(ident)
+                || state
+                    .uid_manager
+                    .get_uid(ident)
+                    .is_some_and(|uid| state.draws_stock(uid))
+        };
         let flows_to_reset: Vec<String> = state
             .elements
             .iter()
@@ -2465,33 +1359,19 @@ pub fn incremental_layout(
                 let flow_ident = uid_to_ident.get(&flow.uid)?;
                 let (expected_from, expected_to) = metadata.flow_to_stocks.get(flow_ident)?;
 
-                let expected_from_uid = expected_from
-                    .as_deref()
-                    .and_then(|s| state.uid_manager.get_uid(s));
-                let expected_to_uid = expected_to
-                    .as_deref()
-                    .and_then(|s| state.uid_manager.get_uid(s));
-
-                // Check the source endpoint (points[0]):
-                //   - None expected (cloud): endpoint must be unattached or attached to a cloud
-                //   - Some(uid) expected: the source must be attached to exactly that stock
-                let source_uid = flow.points[0].attached_to_uid;
-                let from_matches = match expected_from_uid {
-                    None => {
-                        source_uid.is_none() || source_uid.is_some_and(|u| cloud_uids.contains(&u))
+                // An end at a stock must be attached to that stock -- one this
+                // pass will draw may have no uid yet -- and an end at none to a
+                // cloud, or to nothing.
+                let matches = |expected: &Option<String>, attached: Option<i32>| match expected {
+                    Some(stock) if !stands(stock) => true,
+                    Some(stock) => {
+                        attached.is_some() && attached == state.uid_manager.get_uid(stock)
                     }
-                    Some(uid) => source_uid == Some(uid),
+                    None => attached.is_none_or(|uid| cloud_uids.contains(&uid)),
                 };
-
-                // Check the sink endpoint (points[last]):
-                //   - None expected (cloud): endpoint must be unattached or attached to a cloud
-                //   - Some(uid) expected: the sink must be attached to exactly that stock
                 let last = flow.points.len() - 1;
-                let sink_uid = flow.points[last].attached_to_uid;
-                let to_matches = match expected_to_uid {
-                    None => sink_uid.is_none() || sink_uid.is_some_and(|u| cloud_uids.contains(&u)),
-                    Some(uid) => sink_uid == Some(uid),
-                };
+                let from_matches = matches(expected_from, flow.points[0].attached_to_uid);
+                let to_matches = matches(expected_to, flow.points[last].attached_to_uid);
 
                 if from_matches && to_matches {
                     None
@@ -2504,11 +1384,11 @@ pub fn incremental_layout(
         // The stocks a re-attached pipe routes around and whose bodies a cloud
         // end stays out of: every drawn stock, plus the stocks a kind change
         // redraws in place below.
-        let stock_centers: BTreeMap<i32, simlin_edit::editing::Point> = state
+        let stock_centers: BTreeMap<i32, Point> = state
             .elements
             .iter()
             .filter_map(|e| match e {
-                ViewElement::Stock(s) => Some((s.uid, simlin_edit::editing::Point::new(s.x, s.y))),
+                ViewElement::Stock(s) => Some((s.uid, Point::new(s.x, s.y))),
                 _ => None,
             })
             .chain(kind_changed_centers.iter().filter_map(|(ident, pos)| {
@@ -2518,7 +1398,7 @@ pub fn incremental_layout(
                 )
                 .then_some(())?;
                 let uid = state.uid_manager.get_uid(ident)?;
-                Some((uid, simlin_edit::editing::Point::new(pos.x, pos.y)))
+                Some((uid, *pos))
             }))
             .collect();
         for flow_ident in flows_to_reset {
@@ -2549,34 +1429,16 @@ pub fn incremental_layout(
     // A re-attached flow keeps its valve unless a new cloud covered it, when
     // the valve took the pipe's middle, which may be where a person parked
     // something.
-    keep_created_valves_clear(&mut state.elements, &retargeted);
-    record_flow_geometry(&mut state, &retargeted);
+    keep_retargeted_valves_clear(&mut state.elements, &retargeted);
 
-    // Step 4: Identify new elements and compute initial positions
+    // Step 4
     let new_elements = state.identify_new_elements(model).filtered(draws_element);
-
-    // The face each new flow attaches on, from its stocks' current flow lists
-    // and the faces their drawn side flows already take. Only new flows read
-    // it: a preserved sibling keeps its face and slot, whatever the
-    // classification would give it now.
-    let mut incr_flow_attachments: HashMap<String, FlowAttachment> = HashMap::new();
-    for flow_ident in &new_elements.new_flows {
-        let (from_stock, to_stock) = metadata.connected_stocks(flow_ident);
-        for stock in [from_stock, to_stock].into_iter().flatten() {
-            let existing = existing_side_flow_faces(&state, &config, &metadata, stock);
-            if let Some(attachment) =
-                classify_flow_sides(stock, &metadata, &existing).remove(flow_ident)
-            {
-                incr_flow_attachments.insert(flow_ident.clone(), attachment);
-            }
-        }
-    }
 
     // Every element still standing at this point survived the patch untouched
     // (or was merely renamed): it keeps its position, and a labelled one its
     // label side, for the rest of the pass. Whatever gets created from here on
     // -- new variables, kind-changed rebuilds, flows rebuilt because their
-    // attachment changed -- is absent from this snapshot, so `declutter_part`
+    // attachment changed -- is absent from this snapshot, so `place_created`
     // below chooses its side and may move it. An alias is never created or
     // rebuilt here, so every alias keeps its side.
     let standing_uids: HashSet<i32> = state.elements.iter().map(ViewElement::get_uid).collect();
@@ -2596,9 +1458,6 @@ pub fn incremental_layout(
         .map(ViewElement::get_uid)
         .collect();
     let needs_label_placement = |uid: i32| !pinned_labels.contains(&uid);
-    // A link this pass creates has a uid the view before it did not use.
-    let old_uids: HashSet<i32> = old_view.elements.iter().map(ViewElement::get_uid).collect();
-    let created_link = |uid: i32| !old_uids.contains(&uid);
 
     // A variable whose kind changed to a stock, a parameter or a module is
     // redrawn at its old element's center: an agent turning a parameter into a
@@ -2614,7 +1473,7 @@ pub fn incremental_layout(
             continue;
         };
         let uid = state.get_or_alloc_uid(ident);
-        let name = format_label_with_line_breaks(&state.display_name(ident));
+        let name = default_wrapping(&state.display_name(ident));
         let (x, y) = (pos.x, pos.y);
         let element = match var {
             datamodel::Variable::Stock(_) => ViewElement::Stock(view_element::Stock {
@@ -2643,7 +1502,6 @@ pub fn incremental_layout(
             datamodel::Variable::Flow(_) => continue,
         };
         state.elements.push(element);
-        state.positions.insert(uid, *pos);
         rebuilt_in_place.insert(uid);
         in_place_idents.insert(ident.clone());
     }
@@ -2653,258 +1511,136 @@ pub fn incremental_layout(
         new_auxes: without(new_elements.new_auxes, &in_place_idents),
         new_modules: without(new_elements.new_modules, &in_place_idents),
     };
-    // What the polish passes may move: what this pass created, less what it
-    // redrew in place.
+    // What this pass created, less what it redrew in place.
     let moves = |uid: i32| !standing_uids.contains(&uid) && !rebuilt_in_place.contains(&uid);
 
-    if new_elements.is_empty() {
-        // No new element, so no flow is created: every flow in the view is
-        // untouched or was re-attached above, and none of the created-flow
-        // geometry passes runs. A re-attached valve or a variable redrawn in
-        // place may still have moved, so the curved links into them turn.
-        diff_connectors(&mut state, &metadata, draws_connector, keeps_connector);
-        diff_clouds(&mut state, &metadata);
-        declutter::declutter_part(&mut state.elements, needs_label_placement, |_| false);
-        keep_created_nodes_clear(&mut state.elements, |uid| rebuilt_in_place.contains(&uid));
-        for elem in &state.elements {
-            if rebuilt_in_place.contains(&elem.get_uid())
-                && let Some((x, y)) = element_center(elem)
-            {
-                state.positions.insert(elem.get_uid(), Position::new(x, y));
-            }
-        }
-        rebow_moved_links(&mut state.elements, old_view);
-        apply_loop_curvature(&mut state, &config, model, &metadata, created_link);
-        validate_view_completeness(&state, model, draws_element)?;
-        return Ok(build_stock_flow_from_state(state, old_view));
-    }
-
-    // Every flow this pass builds, whichever placement below lays it out: the
-    // flow geometry passes of step 6b run on these and on nothing else.
-    let created_flow_idents = new_elements.new_flows.clone();
-
-    // Step 4b: chains the patch added whole are laid out as chains and set
-    // down beside the diagram; the rest of what is new is placed generically.
-    let mut placed_chain_vars = place_new_chains(&mut state, &config, &metadata, &new_elements)?;
-    placed_chain_vars.extend(place_chain_extensions(
-        &mut state,
-        &config,
-        &metadata,
-        &without(new_elements.new_stocks.clone(), &placed_chain_vars),
-    ));
-    let new_elements = NewElements {
-        new_stocks: without(new_elements.new_stocks, &placed_chain_vars),
-        new_flows: without(new_elements.new_flows, &placed_chain_vars),
-        new_auxes: new_elements.new_auxes,
-        new_modules: new_elements.new_modules,
-    };
-
-    let initial_positions = compute_new_element_positions(&state, &metadata, &new_elements);
-
-    // Step 5: Create view elements for new variables and insert their
-    // initial positions into state so settlement can find them.
-    for stock_ident in &new_elements.new_stocks {
-        if let Some(&pos) = initial_positions.get(stock_ident) {
-            let uid = state.get_or_alloc_uid(stock_ident);
-            let name = state.display_name(stock_ident);
-            let formatted = format_label_with_line_breaks(&name);
-            state.elements.push(ViewElement::Stock(view_element::Stock {
-                name: formatted,
-                uid,
-                x: pos.x,
-                y: pos.y,
-                label_side: LabelSide::Bottom,
-                compat: None,
-            }));
-            state.positions.insert(uid, pos);
-        }
-    }
-
-    for flow_ident in &new_elements.new_flows {
-        // For stock-to-stock (chain) flows, use the generic seed position
-        // which places the valve between the two stocks. For cloud flows
-        // (one unattached end), use attachment-based position so top/bottom
-        // flows get their valve on the correct vertical pipe.
-        let (from_stock, to_stock) = metadata.connected_stocks(flow_ident);
-        let is_stock_to_stock = from_stock.is_some() && to_stock.is_some();
-        let pos = if is_stock_to_stock {
-            initial_positions.get(flow_ident).copied()
-        } else {
-            attachment_based_flow_position(
-                &state,
-                &config,
-                &metadata,
-                flow_ident,
-                &incr_flow_attachments,
-            )
-            .or_else(|| initial_positions.get(flow_ident).copied())
+    // Step 5: Draw what is new, anywhere: where it goes is `insert`'s to say.
+    let drawn: HashSet<String> = model
+        .variables
+        .iter()
+        .map(|v| canonicalize(v.get_ident()).into_owned())
+        .filter(|ident| {
+            new_elements.new_stocks.contains(ident)
+                || state
+                    .uid_manager
+                    .get_uid(ident)
+                    .is_some_and(|uid| state.draws_stock(uid))
+        })
+        .collect();
+    let first_created = state.elements.len();
+    for ident in new_elements
+        .new_stocks
+        .iter()
+        .chain(&new_elements.new_auxes)
+        .chain(&new_elements.new_modules)
+        .chain(&new_elements.new_flows)
+    {
+        let Some(var) = model.get_variable(ident) else {
+            continue;
         };
-        if let Some(pos) = pos {
-            let uid = state.get_or_alloc_uid(flow_ident);
-            create_flow_view_element(
-                &mut state,
-                &config,
-                &metadata,
-                flow_ident,
-                uid,
-                pos,
-                &incr_flow_attachments,
-            )?;
-        }
+        create_element(&mut state, &metadata, var, &|stock| drawn.contains(stock));
     }
-
-    // create_flow_view_element calls build_clouds_for_flow which pushes Cloud elements into
-    // state.elements but does not add their positions to state.positions.  Record those
-    // positions now so that settle_new_elements can seed proper initial positions for cloud
-    // nodes in SFDP and later update them after settling.
-    for elem in &state.elements {
-        if let ViewElement::Cloud(c) = elem {
-            state
-                .positions
-                .entry(c.uid)
-                .or_insert_with(|| Position::new(c.x, c.y));
-        }
-    }
-
-    for aux_ident in &new_elements.new_auxes {
-        if let Some(&pos) = initial_positions.get(aux_ident) {
-            let uid = state.get_or_alloc_uid(aux_ident);
-            let name = state.display_name(aux_ident);
-            let formatted = format_label_with_line_breaks(&name);
-            state.elements.push(ViewElement::Aux(view_element::Aux {
-                name: formatted,
-                uid,
-                x: pos.x,
-                y: pos.y,
-                label_side: LabelSide::Bottom,
-                compat: None,
-            }));
-            state.positions.insert(uid, pos);
-        }
-    }
-
-    for module_ident in &new_elements.new_modules {
-        if let Some(&pos) = initial_positions.get(module_ident) {
-            let uid = state.get_or_alloc_uid(module_ident);
-            let name = state.display_name(module_ident);
-            let formatted = format_label_with_line_breaks(&name);
-            state
-                .elements
-                .push(ViewElement::Module(view_element::Module {
-                    name: formatted,
-                    uid,
-                    x: pos.x,
-                    y: pos.y,
-                    label_side: LabelSide::Bottom,
-                }));
-            state.positions.insert(uid, pos);
-        }
-    }
-
-    // Step 6: Settle new elements with existing elements pinned
-    let chains_data: Vec<_> = metadata
-        .chains
+    let created: HashSet<i32> = state.elements[first_created..]
         .iter()
-        .map(|c| (c.stocks.clone(), c.flows.clone(), c.all_vars.clone()))
+        .map(ViewElement::get_uid)
         .collect();
-    settle_new_elements(
-        &mut state,
-        &config,
-        model,
-        &metadata,
-        &new_elements,
-        &chains_data,
-    )?;
 
-    // Update view element coordinates from settled positions
-    for elem in &mut state.elements {
-        let uid = elem.get_uid();
-        if let Some(&pos) = state.positions.get(&uid) {
-            match elem {
-                ViewElement::Stock(s) => {
-                    s.x = pos.x;
-                    s.y = pos.y;
-                }
-                ViewElement::Flow(f) => {
-                    let dx = pos.x - f.x;
-                    let dy = pos.y - f.y;
-                    f.x = pos.x;
-                    f.y = pos.y;
-                    for pt in &mut f.points {
-                        pt.x += dx;
-                        pt.y += dy;
-                    }
-                }
-                ViewElement::Aux(a) => {
-                    a.x = pos.x;
-                    a.y = pos.y;
-                }
-                ViewElement::Module(m) => {
-                    m.x = pos.x;
-                    m.y = pos.y;
-                }
-                ViewElement::Cloud(c) => {
-                    c.x = pos.x;
-                    c.y = pos.y;
-                }
-                _ => {}
-            }
-        }
-    }
-
-    // Step 6b: Settle the geometry of the flows this pass created, and only
-    // those: an untouched flow comes back byte for byte, even where a fresh
-    // layout would draw it differently. Each created flow's stock ends snap
-    // onto the face its valve approaches and take a slot `PIPE_SPACING` clear
-    // of the ends already on that face where the face has room
-    // (`face_slots`); the pipe is then orthogonalized and brought to the flow
-    // invariants.
-    let created_flows: HashSet<i32> = created_flow_idents
-        .iter()
-        .filter_map(|ident| state.uid_manager.get_uid(ident))
-        .collect();
-    let is_created = |uid: i32| created_flows.contains(&uid);
-    resnap_flow_endpoints(&mut state, &config, is_created);
-    face_slots::place_created_flow_ends(&mut state.elements, &created_flows);
-    finish_flow_geometry(&mut state.elements, is_created);
-    route_created_flows_around_stocks(&mut state.elements, &created_flows);
-    keep_created_valves_clear(&mut state.elements, &created_flows);
-    record_flow_geometry(&mut state, &created_flows);
-
-    // Step 7: Diff connectors and clouds
     diff_connectors(&mut state, &metadata, draws_connector, keeps_connector);
     diff_clouds(&mut state, &metadata);
 
-    // Step 8: Polish. The new free-floating elements step off crossings and
-    // off whatever they landed on, and elements created in this pass get their
-    // label sides chosen by what the metric charges. Pinned elements keep their positions and
-    // sides even if a new connector now runs through a label (hand placement
-    // wins; the human can move it).
-    polish::polish_crossings_for(&mut state.elements, moves);
-    declutter::declutter_part(&mut state.elements, needs_label_placement, moves);
+    // Step 6: Place it.
+    let links = created_links(&state, old_view);
+    place_created(&mut state, model, &created, &links, &needs_label_placement);
+    drop_unused_ghosts(&mut state, old_view);
+    let created_flows: HashSet<i32> = state
+        .elements
+        .iter()
+        .filter_map(|e| match e {
+            ViewElement::Flow(f) if created.contains(&f.uid) => Some(f.uid),
+            _ => None,
+        })
+        .collect();
+    finish_flow_geometry(&mut state.elements, |uid| created_flows.contains(&uid));
     keep_created_nodes_clear(&mut state.elements, |uid| {
         moves(uid) || rebuilt_in_place.contains(&uid)
     });
-    // The decluttered free-floating elements' positions, for the loop arcs.
-    for elem in &state.elements {
-        let (uid, x, y) = match elem {
-            ViewElement::Aux(a) => (a.uid, a.x, a.y),
-            ViewElement::Module(m) => (m.uid, m.x, m.y),
-            ViewElement::Alias(a) => (a.uid, a.x, a.y),
-            ViewElement::Stock(s) if rebuilt_in_place.contains(&s.uid) => (s.uid, s.x, s.y),
-            _ => continue,
-        };
-        if let Some(pos) = state.positions.get_mut(&uid) {
-            *pos = Position::new(x, y);
-        }
-    }
     rebow_moved_links(&mut state.elements, old_view);
-    apply_loop_curvature(&mut state, &config, model, &metadata, created_link);
 
     validate_view_completeness(&state, model, draws_element)?;
-
-    // Step 9: Build StockFlow
     Ok(build_stock_flow_from_state(state, old_view))
+}
+
+/// `view` with every number in it one a diagram can hold, or `None` where it has
+/// no others: a file may hold any float as a coordinate, and nothing can be
+/// placed among elements that are nowhere.
+fn sanitized(view: &datamodel::StockFlow) -> Option<datamodel::StockFlow> {
+    /// Further out than any diagram reaches, and no further than distances can
+    /// be squared.
+    const FARTHEST: f64 = 1e9;
+    /// The coordinates of an element, its own and its pipe's.
+    fn numbers(e: &mut ViewElement) -> Vec<&mut f64> {
+        match e {
+            ViewElement::Aux(v) => vec![&mut v.x, &mut v.y],
+            ViewElement::Stock(v) => vec![&mut v.x, &mut v.y],
+            ViewElement::Module(v) => vec![&mut v.x, &mut v.y],
+            ViewElement::Alias(v) => vec![&mut v.x, &mut v.y],
+            ViewElement::Cloud(v) => vec![&mut v.x, &mut v.y],
+            ViewElement::Group(v) => vec![&mut v.x, &mut v.y, &mut v.width, &mut v.height],
+            ViewElement::Flow(v) => {
+                let mut out = vec![&mut v.x, &mut v.y];
+                out.extend(v.points.iter_mut().flat_map(|p| [&mut p.x, &mut p.y]));
+                out
+            }
+            ViewElement::Link(v) => match &mut v.shape {
+                LinkShape::Arc(angle) => vec![angle],
+                LinkShape::MultiPoint(points) => points
+                    .iter_mut()
+                    .flat_map(|p| [&mut p.x, &mut p.y])
+                    .collect(),
+                LinkShape::Straight => Vec::new(),
+            },
+        }
+    }
+    let mut elements = view.elements.to_vec();
+    let mut found = false;
+    for e in &mut elements {
+        for v in numbers(e) {
+            if !v.is_finite() || v.abs() > FARTHEST {
+                *v = 0.0;
+                found = true;
+            }
+        }
+    }
+    found.then(|| datamodel::StockFlow {
+        elements: elements.into(),
+        ..view.clone()
+    })
+}
+
+/// The center of a drawn variable.
+fn element_center(elem: &ViewElement) -> Option<Point> {
+    match elem {
+        ViewElement::Aux(a) => Some(Point::new(a.x, a.y)),
+        ViewElement::Module(m) => Some(Point::new(m.x, m.y)),
+        ViewElement::Stock(s) => Some(Point::new(s.x, s.y)),
+        ViewElement::Flow(f) => Some(Point::new(f.x, f.y)),
+        _ => None,
+    }
+}
+
+/// The box of the shape an element draws, its name and pipe aside.
+pub(crate) fn drawn_shape(elem: &ViewElement) -> Option<simlin_diagram::common::Rect> {
+    let (x, y, kind) = match elem {
+        ViewElement::Aux(a) => (a.x, a.y, Kind::Aux),
+        ViewElement::Stock(s) => (s.x, s.y, Kind::Stock),
+        ViewElement::Module(m) => (m.x, m.y, Kind::Module),
+        ViewElement::Cloud(c) => (c.x, c.y, Kind::Cloud),
+        ViewElement::Flow(f) => (f.x, f.y, Kind::Valve),
+        ViewElement::Alias(a) => (a.x, a.y, Kind::Alias),
+        ViewElement::Link(_) | ViewElement::Group(_) => return None,
+    };
+    let (hw, hh) = kind.half_size();
+    Some(rect_around(simlin_diagram::common::Point { x, y }, hw, hh))
 }
 
 #[cfg(test)]

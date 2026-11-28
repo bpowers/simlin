@@ -8,15 +8,15 @@ use std::io::BufReader;
 
 use simlin_base::common::canonicalize;
 use simlin_base::datamodel::{self, ViewElement};
+use simlin_diagram::constants::{STOCK_HEIGHT, STOCK_WIDTH};
 use simlin_engine::analysis::analyze_model;
 use simlin_engine::db::{SimlinDb, sync_from_datamodel, sync_from_datamodel_incremental};
 use simlin_engine::test_common::TestProject;
 use simlin_formats::open_xmile;
-use simlin_layout::LayoutState;
 use simlin_layout::config::LayoutConfig;
+use simlin_layout::cost::{Term, view_cost};
 use simlin_layout::{
-    compute_layout_metadata, count_view_crossings, generate_best_layout, generate_layout,
-    generate_layout_with_config,
+    compute_layout_metadata, generate_best_layout, generate_layout, generate_layout_with_config,
 };
 
 /// The main model name in single-model XMILE files is the empty string;
@@ -323,8 +323,8 @@ fn test_layout_modules_hares_and_foxes_has_module_links() {
     }
 
     assert_eq!(
-        count_view_crossings(&view),
-        0,
+        view_cost(&view, &|_| false).term(Term::Crossings),
+        0.0,
         "reciprocal module links should be curved apart rather than crossing",
     );
 }
@@ -487,22 +487,6 @@ fn test_layout_link_uids_reference_existing_elements() {
             );
         }
     }
-}
-
-#[test]
-fn test_generate_layout_with_zero_reheat_does_not_panic() {
-    let project = load_project("test/test-models/samples/SIR/SIR.stmx");
-    let model = project.get_model(MAIN_MODEL).unwrap();
-    let config = LayoutConfig {
-        annealing_reheat_period: 0,
-        annealing_iterations: 0,
-        annealing_interval: 0,
-        annealing_max_rounds: 0,
-        ..LayoutConfig::default()
-    };
-    let view = generate_layout_with_config(&project, MAIN_MODEL, config, None)
-        .expect("layout should succeed with zero config");
-    verify_layout(&view, model, "zero_reheat");
 }
 
 #[test]
@@ -1071,197 +1055,6 @@ fn test_arrayed_loop_importance_matches_argmax_abs_aggregation() {
         "expected at least one arrayed loop's importance_series to differ from its slot-0 collapse, \
          which proves the layout uses argmax-abs aggregation rather than reading slot 0"
     );
-}
-
-#[test]
-fn test_from_existing_view_sir_round_trip() {
-    let project = load_project("test/test-models/samples/SIR/SIR.stmx");
-    let model = project.get_model(MAIN_MODEL).unwrap();
-    let generated_view =
-        generate_layout(&project, MAIN_MODEL, None).expect("layout generation should succeed");
-
-    let state = LayoutState::from_existing_view(&generated_view, model);
-
-    // Element count must match
-    assert_eq!(
-        state.elements.len(),
-        generated_view.elements.len(),
-        "from_existing_view should preserve all elements"
-    );
-
-    // Every element UID and position must match
-    for (orig, seeded) in generated_view.elements.iter().zip(state.elements.iter()) {
-        assert_eq!(orig.get_uid(), seeded.get_uid(), "UIDs must match");
-
-        // Check positions for elements with coordinates
-        let orig_pos = get_element_position(orig);
-        let seeded_pos = get_element_position(seeded);
-        assert_eq!(
-            orig_pos,
-            seeded_pos,
-            "positions must match for uid={}",
-            orig.get_uid()
-        );
-    }
-
-    // Positions map must contain entries for all elements with coordinates
-    for elem in &generated_view.elements {
-        if let Some((x, y)) = get_element_position(elem) {
-            let pos = state.positions.get(&elem.get_uid());
-            assert!(
-                pos.is_some(),
-                "positions map should contain uid={}",
-                elem.get_uid()
-            );
-            let pos = pos.unwrap();
-            assert!(
-                (pos.x - x).abs() < f64::EPSILON && (pos.y - y).abs() < f64::EPSILON,
-                "position mismatch for uid={}: ({}, {}) vs ({}, {})",
-                elem.get_uid(),
-                pos.x,
-                pos.y,
-                x,
-                y
-            );
-        }
-    }
-}
-
-#[test]
-fn test_from_existing_view_teacup_round_trip() {
-    let project = load_project("test/test-models/samples/teacup/teacup.stmx");
-    let model = project.get_model(MAIN_MODEL).unwrap();
-    let generated_view =
-        generate_layout(&project, MAIN_MODEL, None).expect("layout generation should succeed");
-
-    let state = LayoutState::from_existing_view(&generated_view, model);
-
-    assert_eq!(
-        state.elements.len(),
-        generated_view.elements.len(),
-        "from_existing_view should preserve all elements"
-    );
-
-    for (orig, seeded) in generated_view.elements.iter().zip(state.elements.iter()) {
-        assert_eq!(orig.get_uid(), seeded.get_uid(), "UIDs must match");
-    }
-
-    // Positions map must contain entries for all elements with coordinates
-    for elem in &generated_view.elements {
-        if let Some((x, y)) = get_element_position(elem) {
-            let pos = state.positions.get(&elem.get_uid());
-            assert!(
-                pos.is_some(),
-                "positions map should contain uid={}",
-                elem.get_uid()
-            );
-            let pos = pos.unwrap();
-            assert!(
-                (pos.x - x).abs() < f64::EPSILON && (pos.y - y).abs() < f64::EPSILON,
-                "position mismatch for uid={}",
-                elem.get_uid()
-            );
-        }
-    }
-}
-
-/// Extract (x, y) position from a view element, if it has coordinates.
-fn get_element_position(elem: &ViewElement) -> Option<(f64, f64)> {
-    match elem {
-        ViewElement::Aux(a) => Some((a.x, a.y)),
-        ViewElement::Stock(s) => Some((s.x, s.y)),
-        ViewElement::Flow(f) => Some((f.x, f.y)),
-        ViewElement::Module(m) => Some((m.x, m.y)),
-        ViewElement::Cloud(c) => Some((c.x, c.y)),
-        ViewElement::Alias(a) => Some((a.x, a.y)),
-        ViewElement::Group(g) => Some((g.x, g.y)),
-        ViewElement::Link(_) => None,
-    }
-}
-
-#[test]
-fn test_from_existing_view_flow_templates() {
-    let project = load_project("test/test-models/samples/SIR/SIR.stmx");
-    let model = project.get_model(MAIN_MODEL).unwrap();
-    let generated_view =
-        generate_layout(&project, MAIN_MODEL, None).expect("layout generation should succeed");
-
-    let state = LayoutState::from_existing_view(&generated_view, model);
-
-    // SIR has 2 flows, so flow_templates should be non-empty
-    assert!(
-        !state.flow_templates.is_empty(),
-        "flow_templates should be non-empty for a model with flows"
-    );
-
-    // Collect flow elements from the generated view for comparison
-    let flow_elems: Vec<_> = generated_view
-        .elements
-        .iter()
-        .filter_map(|e| {
-            if let ViewElement::Flow(f) = e {
-                Some(f)
-            } else {
-                None
-            }
-        })
-        .collect();
-
-    assert_eq!(
-        state.flow_templates.len(),
-        flow_elems.iter().filter(|f| f.points.len() >= 2).count(),
-        "should have a template for each flow with >= 2 points"
-    );
-
-    // Verify each flow template has correct offsets relative to valve center
-    for flow_elem in &flow_elems {
-        if flow_elem.points.len() < 2 {
-            continue;
-        }
-
-        let flow_ident = canonicalize(&flow_elem.name).into_owned();
-        let template = state.flow_templates.get(&flow_ident);
-        assert!(
-            template.is_some(),
-            "flow_templates should contain entry for '{}'",
-            flow_ident
-        );
-        let template = template.unwrap();
-
-        assert_eq!(
-            template.offsets.len(),
-            flow_elem.points.len(),
-            "template offset count should match flow point count for '{}'",
-            flow_ident
-        );
-
-        // Each offset should be the flow point position minus the valve center
-        for (i, (offset, pt)) in template
-            .offsets
-            .iter()
-            .zip(flow_elem.points.iter())
-            .enumerate()
-        {
-            let expected_dx = pt.x - flow_elem.x;
-            let expected_dy = pt.y - flow_elem.y;
-            assert!(
-                (offset.x - expected_dx).abs() < f64::EPSILON,
-                "offset[{}].x for '{}': expected {}, got {}",
-                i,
-                flow_ident,
-                expected_dx,
-                offset.x
-            );
-            assert!(
-                (offset.y - expected_dy).abs() < f64::EPSILON,
-                "offset[{}].y for '{}': expected {}, got {}",
-                i,
-                flow_ident,
-                expected_dy,
-                offset.y
-            );
-        }
-    }
 }
 
 /// Verify that a systems-format model with modules produces a complete,
@@ -1868,9 +1661,9 @@ fn test_layout_hiring_no_flow_overlap() {
 }
 
 /// P1: Incrementally adding a waste flow to a stock with an existing chain
-/// flow should position the waste flow below the stock (not overlapping).
+/// flow draws the waste flow across the chain (not overlapping).
 #[test]
-fn test_incremental_add_waste_flow_goes_below() {
+fn test_incremental_add_waste_flow_leaves_across_the_chain() {
     use simlin_base::datamodel;
     use simlin_base::{ModelOperation, ModelPatch};
     use simlin_layout::incremental_layout;
@@ -2025,10 +1818,10 @@ fn test_incremental_add_waste_flow_goes_below() {
         })
         .expect("chain_flow should exist");
 
-    // Waste flow should be below the stock, not at the same y as chain flow
+    // The waste flow leaves across the chain, not along its row.
     assert!(
-        waste_pos.1 > stock_a_pos.1 + 5.0,
-        "waste_flow y ({}) should be below stock_a y ({})",
+        (waste_pos.1 - stock_a_pos.1).abs() > 30.0,
+        "waste_flow y ({}) should be off stock_a's row, y ({})",
         waste_pos.1,
         stock_a_pos.1,
     );
@@ -2270,24 +2063,22 @@ fn count_layout_differences(
     (differing, a.elements.len())
 }
 
-/// A layout produced for a fixed (model, annealing_random_seed) must be
-/// bit-identical across repeated serial calls in one process (issue #633).
-/// The RNG is already seeded deterministically; the only remaining source of
-/// run-to-run drift was per-instance-random `HashMap` iteration order inside
-/// `run_sfdp_with_rigid_chains` (centroid float accumulation and aux initial
-/// placement).  SIR has auxiliaries, so it exercises the aux-placement loop.
+/// A layout produced for a fixed (model, seed) must be bit-identical across
+/// repeated calls in one process (issue #633): the searches are seeded, and
+/// nothing they do may follow the iteration order of a `HashMap`, which differs
+/// from one instance to the next.
 #[test]
 fn test_layout_deterministic_per_seed() {
     let project = load_project("test/test-models/samples/SIR/SIR.stmx");
 
     let config = LayoutConfig {
-        annealing_random_seed: 42,
+        seed: 42,
         ..Default::default()
     };
 
-    let view1 = generate_layout_with_config(&project, MAIN_MODEL, config.clone(), None)
+    let view1 = generate_layout_with_config(&project, MAIN_MODEL, &config, None)
         .expect("first layout should succeed");
-    let view2 = generate_layout_with_config(&project, MAIN_MODEL, config, None)
+    let view2 = generate_layout_with_config(&project, MAIN_MODEL, &config, None)
         .expect("second layout should succeed");
 
     let (differing, total) = count_layout_differences(&view1, &view2);
@@ -2393,7 +2184,6 @@ fn test_flow_endpoints_geometrically_attached_to_stocks() {
         "test/logistic_growth_ltm/logistic_growth.stmx",
         "test/decoupled_stocks/decoupled.stmx",
     ];
-    let config = LayoutConfig::default();
 
     for path in model_paths {
         let project = load_project(path);
@@ -2424,15 +2214,15 @@ fn test_flow_endpoints_geometrically_attached_to_stocks() {
                     continue;
                 };
                 assert!(
-                    on_rect_boundary(pt.x, pt.y, sx, sy, config.stock_width, config.stock_height),
+                    on_rect_boundary(pt.x, pt.y, sx, sy, STOCK_WIDTH, STOCK_HEIGHT),
                     "{path}: flow '{}' endpoint ({}, {}) claims attachment to the stock at \
                      ({sx}, {sy}) but does not lie on its boundary \
                      ({}x{} rect) -- the flow is visually detached",
                     flow.name,
                     pt.x,
                     pt.y,
-                    config.stock_width,
-                    config.stock_height,
+                    STOCK_WIDTH,
+                    STOCK_HEIGHT,
                 );
             }
         }
@@ -2455,7 +2245,7 @@ fn test_flow_endpoints_geometrically_attached_to_stocks() {
                 let dx = (ax - bx).abs();
                 let dy = (ay - by).abs();
                 assert!(
-                    dx >= config.stock_width || dy >= config.stock_height,
+                    dx >= STOCK_WIDTH || dy >= STOCK_HEIGHT,
                     "{path}: stocks uid={uid_a} ({ax}, {ay}) and uid={uid_b} ({bx}, {by}) \
                      overlap -- stacked stocks can never be separated downstream",
                 );
@@ -2464,7 +2254,7 @@ fn test_flow_endpoints_geometrically_attached_to_stocks() {
     }
 }
 
-/// A two-word variable added through incremental layout gets a wrapped label,
+/// A long name added through incremental layout gets a wrapped label,
 /// and that label must survive every serialization the model can be saved in
 /// (protobuf, JSON, XMILE) byte-for-byte. The layout writes the break as the
 /// literal two-character `\n` -- the storage form Stella-authored files use
@@ -2474,7 +2264,7 @@ fn test_flow_endpoints_geometrically_attached_to_stocks() {
 /// the TS editor writes (`encodeNameNewlines`). A raw newline in an XML
 /// attribute is normalized to a space on read, silently losing the break.
 #[test]
-fn test_incremental_two_word_label_round_trips_every_format() {
+fn test_incremental_wrapped_label_round_trips_every_format() {
     use simlin_base::datamodel;
     use simlin_base::{ModelOperation, ModelPatch};
     use simlin_formats::buffa::Message;
@@ -2488,7 +2278,7 @@ fn test_incremental_two_word_label_round_trips_every_format() {
     };
 
     let new_aux = datamodel::Aux {
-        ident: "from python".to_string(),
+        ident: "effective annual harvest rate fraction".to_string(),
         equation: datamodel::Equation::Scalar("1".to_string()),
         documentation: String::new(),
         units: None,
@@ -2514,7 +2304,9 @@ fn test_incremental_two_word_label_round_trips_every_format() {
         view.elements
             .iter()
             .find_map(|e| match e {
-                ViewElement::Aux(a) if canonicalize(&a.name) == "from_python" => {
+                ViewElement::Aux(a)
+                    if canonicalize(&a.name) == "effective_annual_harvest_rate_fraction" =>
+                {
                     Some(a.name.clone())
                 }
                 _ => None,
@@ -2522,9 +2314,9 @@ fn test_incremental_two_word_label_round_trips_every_format() {
             .expect("new aux is in the view")
     };
     let laid_out = label_of(&new_view);
-    assert_eq!(
-        laid_out, "from\\npython",
-        "layout wraps at the word boundary"
+    assert!(
+        laid_out.contains("\\n"),
+        "a name too long for one line is broken: {laid_out}"
     );
     assert!(
         !laid_out.contains('\n'),
@@ -2566,10 +2358,10 @@ fn test_incremental_two_word_label_round_trips_every_format() {
     // XMILE
     let xml = simlin_formats::xmile::project_to_xmile(&patched).unwrap();
     assert!(
-        xml.contains(r#"name="from\npython""#),
+        xml.contains(&format!(r#"name="{laid_out}""#)),
         "XMILE writes the literal escape, got: {}",
         xml.lines()
-            .find(|l| l.contains("from"))
+            .find(|l| l.contains("effective"))
             .unwrap_or("<no line>")
     );
     let from_xmile =

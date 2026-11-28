@@ -4,14 +4,14 @@
 
 // pattern: Functional Core
 //
-// Metamorphic taste checks for the layout-quality metric.
+// Metamorphic taste checks for the layout cost.
 //
-// A metric that is supposed to capture diagram taste must, at minimum, get
-// WORSE when a diagram is visibly degraded. Each `Degradation` below is an edit
+// A cost that is supposed to capture diagram taste must, at minimum, RISE
+// when a diagram is visibly degraded. Each `Degradation` below is an edit
 // every modeler would call a regression -- crowd the diagram, scatter its
 // parameters, drop a node on another -- applied to a view that was fine. A
-// degradation the metric does not penalize is a measured blind spot: an
-// optimizer driving the metric is free to produce exactly that defect.
+// degradation the cost does not charge is a measured blind spot: the search
+// is free to produce exactly that defect.
 //
 // The edits move only what a person would move by hand: free-floating nodes
 // (auxiliaries, modules, aliases) are displaced individually; the stock-flow
@@ -31,10 +31,8 @@ use simlin_base::datamodel::view_element::LinkShape;
 use simlin_base::datamodel::{StockFlow, ViewElement};
 use simlin_diagram::connector::get_visual_center;
 
-use super::declutter::resnap_flow_endpoints_to_stocks;
-
 /// A visibly-worse edit to a diagram. Every variant is expected to RAISE the
-/// weighted cost of a view that was not already degraded in that way.
+/// cost of a view that was not already degraded in that way.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Degradation {
     /// Shrink every position toward the view centroid by `factor` (< 1): labels
@@ -195,6 +193,47 @@ fn centroid(view: &StockFlow) -> Option<(f64, f64)> {
         pts.iter().map(|p| p.0).sum::<f64>() / n,
         pts.iter().map(|p| p.1).sum::<f64>() / n,
     ))
+}
+
+/// Re-snap every flow endpoint that is attached to a stock onto that stock's
+/// boundary, on the face its valve is toward: a uniform zoom scales stock
+/// centers, but a stock's size is fixed, so an endpoint that sat exactly on an
+/// edge would come off it.
+fn resnap_flow_endpoints_to_stocks(elements: &mut [ViewElement]) {
+    use simlin_diagram::constants::{STOCK_HEIGHT, STOCK_WIDTH};
+
+    let stocks: HashMap<i32, (f64, f64)> = elements
+        .iter()
+        .filter_map(|e| match e {
+            ViewElement::Stock(s) => Some((s.uid, (s.x, s.y))),
+            _ => None,
+        })
+        .collect();
+
+    let half_w = STOCK_WIDTH / 2.0;
+    let half_h = STOCK_HEIGHT / 2.0;
+
+    for elem in elements.iter_mut() {
+        let ViewElement::Flow(f) = elem else { continue };
+        let valve = (f.x, f.y);
+        for pt in &mut f.points {
+            let Some(uid) = pt.attached_to_uid else {
+                continue;
+            };
+            let Some(&(sx, sy)) = stocks.get(&uid) else {
+                continue;
+            };
+            let dx = valve.0 - sx;
+            let dy = valve.1 - sy;
+            if half_h * dx.abs() >= half_w * dy.abs() {
+                pt.x = sx + dx.signum() * half_w;
+                pt.y = pt.y.clamp(sy - half_h, sy + half_h);
+            } else {
+                pt.x = pt.x.clamp(sx - half_w, sx + half_w);
+                pt.y = sy + dy.signum() * half_h;
+            }
+        }
+    }
 }
 
 /// Scale every position (flow pipe points included) about `center` by `s`,

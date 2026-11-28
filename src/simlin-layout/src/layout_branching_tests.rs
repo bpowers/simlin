@@ -2,15 +2,15 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
-//! Tests for chain layout of BRANCHING stock-flow topologies: a stock whose
-//! flows connect it to two or more other stocks (compartment models, SIR-style
-//! splits). The chain BFS lays stocks out along a horizontal line; without a
-//! position-collision check every branch lands on the same spot, stacking
-//! stocks exactly on top of each other (the thyroid corpus regression: 6 stocks
-//! collapsed onto 2 positions).
+//! BRANCHING stock-flow topologies: a stock whose flows connect it to two or
+//! more other stocks (compartment models, SIR-style splits), which a layout
+//! that walks a chain along one row stacks on one spot.
+
+use std::collections::HashMap;
 
 use super::*;
 use simlin_base::datamodel;
+use simlin_base::datamodel::ViewElement;
 
 /// Name used for test models, matching `project.get_model(TEST_MODEL)`.
 const TEST_MODEL: &str = "test";
@@ -72,11 +72,7 @@ fn make_model(variables: Vec<datamodel::Variable>) -> datamodel::Model {
     }
 }
 
-/// Every pair of stocks must have non-overlapping shape boxes. A generated
-/// layout that places two stocks on (or nearly on) the same spot is broken: the
-/// declutter cannot separate them (stocks are not movable there) and the
-/// annealing cannot either (stocks are not perturbable), so stacking is
-/// permanent.
+/// Every pair of stocks must have non-overlapping shape boxes.
 fn assert_no_stock_overlap(view: &datamodel::StockFlow) {
     use simlin_diagram::constants::{STOCK_HEIGHT, STOCK_WIDTH};
     let stocks: Vec<(&str, f64, f64)> = view

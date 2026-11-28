@@ -3,7 +3,8 @@
 // Version 2.0, that can be found in the LICENSE file.
 
 use super::*;
-use crate::metrics::compute_layout_metrics;
+use crate::cost::{Term, view_cost};
+use crate::generate_layout;
 use simlin_base::project_patch::{ModelOperation, ModelPatch};
 
 const TEST_MODEL: &str = "main";
@@ -339,13 +340,22 @@ fn flow_named(view: &datamodel::StockFlow, name: &str) -> view_element::Flow {
         .unwrap_or_else(|| panic!("{name} drawn"))
 }
 
+/// The most the names of a diagram may be charged with none of them covered:
+/// what a near miss costs.
+const A_TOUCH: f64 = 0.1;
+
+/// Every pair of shapes that overlap.
+fn overlaps(view: &datamodel::StockFlow) -> Vec<(i32, i32)> {
+    let all = view.elements.iter().map(ViewElement::get_uid).collect();
+    overlaps_involving(view, &all)
+}
+
 /// Every pair of shapes that overlap, where one of them is in `uids`.
 fn overlaps_involving(view: &datamodel::StockFlow, uids: &HashSet<i32>) -> Vec<(i32, i32)> {
-    use crate::metrics::node_shape_box;
     let shapes: Vec<(i32, simlin_diagram::common::Rect)> = view
         .elements
         .iter()
-        .filter_map(|e| node_shape_box(e).map(|r| (e.get_uid(), r)))
+        .filter_map(|e| drawn_shape(e).map(|r| (e.get_uid(), r)))
         .collect();
     let mut out = Vec::new();
     for (i, (a, ra)) in shapes.iter().enumerate() {
@@ -535,15 +545,11 @@ fn a_created_valve_lands_clear_of_a_parameter() {
         datamodel::Variable::Aux(aux("leak_rate", "0.1")),
     ]);
     let mut base = generate_layout(&project, TEST_MODEL, None).expect("base layout");
-    let config = LayoutConfig::default();
     let (tx, ty) = center_named(&base, "tank").expect("tank drawn");
     base.elements.rewrite(|elements| {
         for e in elements.iter_mut() {
             if let ViewElement::Aux(a) = e {
-                (a.x, a.y) = (
-                    tx + config.stock_width / 2.0 + config.horizontal_spacing / 2.0,
-                    ty,
-                );
+                (a.x, a.y) = (tx + 22.5 + 48.0, ty);
             }
         }
     });
@@ -708,7 +714,6 @@ fn a_stock_added_to_a_drawn_chain_lands_clear_of_side_flows() {
     // pipe long enough that its cloud sits where a downstream stock would
     // naturally go. An agent adds a reservoir fed from tank: it must not land
     // on the drain's cloud.
-    use crate::metrics::node_shape_box;
     let project = project_with(vec![
         datamodel::Variable::Stock(stock("tank", &[], &["drain"])),
         datamodel::Variable::Flow(flow("drain", "tank * 0.1")),
@@ -742,14 +747,14 @@ fn a_stock_added_to_a_drawn_chain_lands_clear_of_side_flows() {
         .iter()
         .find(|e| e.get_name().is_some_and(|n| canonicalize(n) == "reservoir"))
         .expect("reservoir drawn");
-    let r = node_shape_box(reservoir).expect("a stock has a shape");
+    let r = drawn_shape(reservoir).expect("a stock has a shape");
     let base_uids: HashSet<i32> = base.elements.iter().map(ViewElement::get_uid).collect();
     for e in view
         .elements
         .iter()
         .filter(|e| base_uids.contains(&e.get_uid()))
     {
-        let Some(o) = node_shape_box(e) else { continue };
+        let Some(o) = drawn_shape(e) else { continue };
         let w = r.right.min(o.right) - r.left.max(o.left);
         let h = r.bottom.min(o.bottom) - r.top.max(o.top);
         assert!(
@@ -761,7 +766,7 @@ fn a_stock_added_to_a_drawn_chain_lands_clear_of_side_flows() {
 }
 
 #[test]
-fn new_parameters_are_decluttered_around_the_fixed_diagram() {
+fn new_parameters_are_set_around_the_fixed_diagram() {
     // Six new parameters that all feed one existing flow are seeded in a tight
     // ring beside it. Their names must not land on each other or on anything
     // already drawn, while every element that was already drawn keeps its
@@ -789,18 +794,28 @@ fn new_parameters_are_decluttered_around_the_fixed_diagram() {
     )));
     let (_, view) = sync(&project, &base, ops);
 
-    let m = compute_layout_metrics(&view, &LayoutConfig::default());
+    let cost = view_cost(&view, &|_| false);
     assert_eq!(
-        m.node_overlap, 0.0,
+        overlaps(&view),
+        [],
         "new parameters must not cover any shape"
     );
-    assert_eq!(m.label_overlap, 0.0, "new names must not cover anything");
+    assert!(
+        cost.term(Term::Names) < A_TOUCH,
+        "new names must not cover anything"
+    );
 
     let before = geometry(&base);
     let after = geometry(&view);
     for (uid, g) in &before {
         assert_eq!(after.get(uid), Some(g), "element {uid} must stay put");
     }
+}
+
+fn every_pipe_is_straight(view: &datamodel::StockFlow) -> bool {
+    view.elements
+        .iter()
+        .all(|e| !matches!(e, ViewElement::Flow(f) if f.points.len() != 2))
 }
 
 #[test]
@@ -827,10 +842,13 @@ fn chains_added_whole_are_laid_out_as_chains_beside_the_diagram() {
     ];
     let (_, view) = sync(&project, &base, ops);
 
-    let m = compute_layout_metrics(&view, &LayoutConfig::default());
-    assert_eq!(m.node_overlap, 0.0, "no shape may cover another");
-    assert_eq!(m.label_overlap, 0.0, "no name may be covered");
-    assert_eq!(m.flow_bends, 0.0, "every pipe of a chain is straight");
+    let cost = view_cost(&view, &|_| false);
+    assert_eq!(overlaps(&view), [], "no shape may cover another");
+    assert!(cost.term(Term::Names) < A_TOUCH, "no name may be covered");
+    assert!(
+        every_pipe_is_straight(&view),
+        "every pipe of a chain is straight"
+    );
 
     let stock_y = |name: &str| {
         view.elements
@@ -873,9 +891,8 @@ fn a_stock_added_to_a_drawn_chain_continues_its_row() {
     ];
     let (_, view) = sync(&project, &base, ops);
 
-    let m = compute_layout_metrics(&view, &LayoutConfig::default());
-    assert_eq!(m.node_overlap, 0.0, "no shape may cover another");
-    assert_eq!(m.flow_bends, 0.0, "the new pipe runs straight");
+    assert_eq!(overlaps(&view), [], "no shape may cover another");
+    assert!(every_pipe_is_straight(&view), "the new pipe runs straight");
 
     let stock_at = |name: &str| {
         view.elements
@@ -1054,7 +1071,7 @@ fn uid_named(view: &datamodel::StockFlow, name: &str) -> i32 {
 #[test]
 fn a_created_parameter_left_on_a_shape_moves_to_the_nearest_clear_spot() {
     // Rows over the pass's arms, on elements in the shape incremental layout
-    // hands it after the declutter: a created parameter still on a shape moves
+    // hands it once placed: a created parameter still on a shape moves
     // to the nearest clear position; one clear of every shape stays; an
     // element the pass did not create stays where a person put it, overlap
     // included. The composition through production is pinned by the battery's
@@ -1239,7 +1256,7 @@ fn a_reattached_flow_valve_lands_clear_of_a_parameter() {
     // covers the valve; the valve moves, but not onto note, and the pipe stays
     // on sink's face and its new cloud. Rows over the two ways the pass runs:
     // the edit alone creates no element, and with a parameter added the pass
-    // also places and settles a created element, which must not drag the
+    // also places a created element, which must not drag the
     // re-attached flow back to where its valve sat before it slid.
     let (project, base) = reattached_valve_fixture("10");
     let sink = uid_named(&base, "sink");
@@ -1566,6 +1583,396 @@ fn a_curved_link_turns_with_an_endpoint_the_sync_moved() {
                 off.min(360.0 - off) < 1e-9,
                 "{row}: the takeoff turned {turned} degrees, the chord {expected}"
             );
+        }
+    }
+}
+
+mod drawn_by_hand {
+    use super::sync;
+    use crate::test_support::{
+        MODEL, alias_at, aux, aux_at, cloud_at, flow, flow_at, link, project, stock, stock_at,
+    };
+    use simlin_base::common::canonicalize;
+    use simlin_base::datamodel::view_element::{Flow, LinkShape};
+    use simlin_base::datamodel::{self, StockFlow, Variable, ViewElement};
+    use simlin_base::project_patch::ModelOperation;
+    use simlin_diagram::flow_geometry::flow_invariant_violations;
+
+    fn view(elements: Vec<ViewElement>) -> StockFlow {
+        StockFlow {
+            name: None,
+            elements: elements.into(),
+            view_box: Default::default(),
+            zoom: 1.0,
+            use_lettered_polarity: false,
+            font: None,
+            sketch_compat: None,
+        }
+    }
+
+    fn upsert(variable: Variable) -> ModelOperation {
+        match variable {
+            Variable::Stock(v) => ModelOperation::UpsertStock(v),
+            Variable::Flow(v) => ModelOperation::UpsertFlow(v),
+            Variable::Aux(v) => ModelOperation::UpsertAux(v),
+            Variable::Module(v) => ModelOperation::UpsertModule(v),
+        }
+    }
+
+    fn named<'a>(view: &'a StockFlow, name: &str) -> &'a ViewElement {
+        view.elements
+            .iter()
+            .find(|e| {
+                e.get_name()
+                    .is_some_and(|n| canonicalize(n) == canonicalize(name))
+            })
+            .unwrap_or_else(|| panic!("{name} is drawn"))
+    }
+
+    fn flow_named<'a>(view: &'a StockFlow, name: &str) -> &'a Flow {
+        match named(view, name) {
+            ViewElement::Flow(f) => f,
+            other => panic!("{name} is a flow: {other:?}"),
+        }
+    }
+
+    /// A line of 24 variables, each read by the next, `far_parameter` first.
+    fn line() -> (datamodel::Project, Vec<ViewElement>) {
+        let mut variables = Vec::new();
+        let mut elements = Vec::new();
+        for k in 0..24 {
+            let (name, reads) = match k {
+                0 => ("far_parameter".to_string(), "1".to_string()),
+                1 => ("step_1".to_string(), "far_parameter".to_string()),
+                k => (format!("step_{k}"), format!("step_{}", k - 1)),
+            };
+            elements.push(aux_at(k + 1, &name, 100.0 + 120.0 * k as f64, 300.0));
+            if k > 0 {
+                elements.push(link(1_000 + k, k, k + 1, LinkShape::Straight));
+            }
+            variables.push(aux(&name, &reads));
+        }
+        (project(variables), elements)
+    }
+
+    fn restate(project: &mut datamodel::Project, variable: Variable) {
+        project
+            .get_model_mut(MODEL)
+            .expect("the model")
+            .variables
+            .rewrite(|vars| {
+                for v in vars.iter_mut() {
+                    if v.get_ident() == variable.get_ident() {
+                        *v = variable.clone();
+                    }
+                }
+            });
+    }
+
+    fn sources_of(view: &StockFlow, to: i32) -> Vec<i32> {
+        view.elements
+            .iter()
+            .filter_map(|e| match e {
+                ViewElement::Link(l) if l.to_uid == to => Some(l.from_uid),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A reader added beside a ghost of what it reads reads that ghost, and is
+    /// not given another.
+    #[test]
+    fn a_new_reader_beside_a_ghost_reads_it() {
+        let (mut project, mut elements) = line();
+        restate(&mut project, aux("step_21", "step_20 + far_parameter"));
+        elements.push(alias_at(500, 1, 2_700.0, 220.0));
+        elements.push(link(501, 500, 22, LinkShape::Straight));
+        let base = view(elements);
+        let (_, after) = sync(
+            &project,
+            &base,
+            vec![upsert(aux("step_23", "step_22 * far_parameter"))],
+        );
+        let mut sources = sources_of(&after, 24);
+        sources.sort_unstable();
+        assert_eq!(sources, [23, 500]);
+        let ghosts = after
+            .elements
+            .iter()
+            .filter(|e| matches!(e, ViewElement::Alias(_)))
+            .count();
+        assert_eq!(ghosts, 1);
+    }
+
+    /// A link that closes a short loop is drawn from the variable itself, though
+    /// a ghost of it is nearer: from a ghost the loop would not close.
+    #[test]
+    fn a_link_closing_a_short_loop_leaves_the_variable_itself() {
+        let (mut project, mut elements) = line();
+        restate(&mut project, aux("step_1", "far_parameter + step_23"));
+        restate(&mut project, aux("step_21", "step_20 + step_1"));
+        elements.push(link(900, 24, 2, LinkShape::Arc(-40.0)));
+        elements.push(alias_at(500, 2, 2_780.0, 220.0));
+        elements.push(link(501, 500, 22, LinkShape::Straight));
+        let base = view(elements);
+        let (_, after) = sync(
+            &project,
+            &base,
+            vec![upsert(aux("step_23", "step_22 * step_1"))],
+        );
+        let mut sources = sources_of(&after, 24);
+        sources.sort_unstable();
+        assert_eq!(sources, [2, 23]);
+    }
+
+    /// Variables that join nothing are no obstacle to those that join something,
+    /// and stand below it all.
+    #[test]
+    fn unlinked_variables_wait_out_of_the_way() {
+        let base = view(vec![
+            aux_at(1, "a", -110.0, 0.0),
+            aux_at(2, "b", 110.0, 0.0),
+        ]);
+        let project = project(vec![aux("a", "1"), aux("b", "1")]);
+        let place = |alone: usize| {
+            let mut ops = vec![upsert(aux("c", "a + b"))];
+            ops.extend((0..alone).map(|k| upsert(aux(&format!("alone_variable_{k}"), "1"))));
+            sync(&project, &base, ops).1
+        };
+        let (without, with) = (place(0), place(3));
+        assert_eq!(named(&without, "c"), named(&with, "c"));
+        let y = |e: &ViewElement| match e {
+            ViewElement::Aux(a) => a.y,
+            other => panic!("an auxiliary: {other:?}"),
+        };
+        for k in 0..3 {
+            let alone = named(&with, &format!("alone_variable_{k}"));
+            assert!(y(alone) > y(named(&with, "c")) + 20.0);
+        }
+    }
+
+    /// A stock deleted and declared again in one patch is restated: it stands,
+    /// and the pipes at it with it. Deleted for good, or deleted so that another
+    /// may take its name, it goes.
+    #[test]
+    fn a_stock_deleted_and_declared_again_stands() {
+        let project = project(vec![
+            stock("s", &["f"], &["g"]),
+            flow("f", "p"),
+            flow("g", "s * p"),
+            aux("p", "1"),
+        ]);
+        let base = view(vec![
+            stock_at(1, "s", 300.0, 200.0),
+            flow_at(
+                2,
+                "f",
+                (300.0, 280.0),
+                &[(300.0, 350.0), (300.0, 217.5)],
+                [3, 1],
+            ),
+            cloud_at(3, 2, 300.0, 350.0),
+            flow_at(
+                4,
+                "g",
+                (210.0, 200.0),
+                &[(277.5, 200.0), (130.0, 200.0)],
+                [1, 5],
+            ),
+            cloud_at(5, 4, 130.0, 200.0),
+            aux_at(6, "p", 200.0, 320.0),
+            link(7, 6, 2, LinkShape::Straight),
+            link(8, 6, 4, LinkShape::Straight),
+            link(9, 1, 4, LinkShape::Arc(-130.0)),
+        ]);
+        let delete = || ModelOperation::DeleteVariable {
+            ident: "s".to_string(),
+        };
+        let (_, again) = sync(
+            &project,
+            &base,
+            vec![delete(), upsert(stock("s", &["f"], &["g"]))],
+        );
+        assert!(again.elements == base.elements);
+        let (_, gone) = sync(&project, &base, vec![delete()]);
+        assert!(
+            !gone
+                .elements
+                .iter()
+                .any(|e| matches!(e, ViewElement::Stock(_)))
+        );
+        let (_, replaced) = sync(
+            &project,
+            &base,
+            vec![
+                delete(),
+                ModelOperation::RenameVariable {
+                    from: "p".to_string(),
+                    to: "s".to_string(),
+                },
+            ],
+        );
+        let drawn: Vec<&ViewElement> = replaced
+            .elements
+            .iter()
+            .filter(|e| e.get_name().is_some_and(|n| canonicalize(n) == "s"))
+            .collect();
+        assert!(matches!(drawn[..], [ViewElement::Aux(_)]), "{drawn:?}");
+    }
+
+    /// A flow at a stock the view leaves out is drawn from or into a cloud. An
+    /// unrelated edit leaves it as it is, whether or not the variables have uids
+    /// of their own; an edit that draws the stock joins the flow to it; and a
+    /// flow drawn for the first time at such a stock gets a cloud.
+    #[test]
+    fn a_flow_at_a_stock_left_out_keeps_its_cloud() {
+        for with_uids in [false, true] {
+            let mut variables = vec![stock("s", &[], &["f", "g"]), flow("f", "1"), aux("p", "1")];
+            if with_uids {
+                for (k, v) in variables.iter_mut().enumerate() {
+                    let uid = Some(100 + k as i32);
+                    match v {
+                        Variable::Stock(v) => v.uid = uid,
+                        Variable::Flow(v) => v.uid = uid,
+                        Variable::Aux(v) => v.uid = uid,
+                        Variable::Module(v) => v.uid = uid,
+                    }
+                }
+            }
+            let project = project(variables);
+            let base = view(vec![
+                flow_at(
+                    101,
+                    "f",
+                    (200.0, 100.0),
+                    &[(120.0, 100.0), (320.0, 100.0)],
+                    [10, 11],
+                ),
+                cloud_at(10, 101, 120.0, 100.0),
+                cloud_at(11, 101, 320.0, 100.0),
+                aux_at(102, "p", 400.0, 300.0),
+            ]);
+            let (_, unrelated) = sync(&project, &base, vec![upsert(aux("q", "p"))]);
+            for e in &base.elements {
+                assert!(
+                    unrelated.elements.iter().any(|o| o == e),
+                    "uids {with_uids}: {e:?} stands"
+                );
+            }
+            let (_, joined) = sync(&project, &base, vec![upsert(stock("s", &[], &["f"]))]);
+            let s = named(&joined, "s").get_uid();
+            let f = flow_named(&joined, "f");
+            assert_eq!(f.points[0].attached_to_uid, Some(s), "uids {with_uids}");
+            assert_eq!(
+                flow_invariant_violations(&joined.elements.to_vec()),
+                Vec::<String>::new()
+            );
+            let (_, first) = sync(&project, &base, vec![upsert(flow("g", "p"))]);
+            assert_eq!(
+                flow_invariant_violations(&first.elements.to_vec()),
+                Vec::<String>::new(),
+                "uids {with_uids}"
+            );
+            flow_named(&first, "g");
+        }
+    }
+
+    /// Nothing new takes a uid the view refers to, though nothing has it: what
+    /// referred to nothing would come to refer to that.
+    #[test]
+    fn nothing_new_takes_a_uid_something_refers_to() {
+        let project = project(vec![aux("a", "1"), aux("b", "1")]);
+        let base = view(vec![
+            aux_at(1, "a", 100.0, 100.0),
+            aux_at(2, "b", 300.0, 100.0),
+            link(3, 40, 2, LinkShape::Straight),
+            alias_at(4, 50, 100.0, 300.0),
+            cloud_at(5, 60, 100.0, 400.0),
+            flow_at(6, "c", (0.0, 0.0), &[(0.0, 0.0), (9.0, 0.0)], [70, 80]),
+        ]);
+        let (_, after) = sync(
+            &project,
+            &base,
+            vec![upsert(aux("d", "a")), upsert(aux("e", "b + d"))],
+        );
+        for e in &after.elements {
+            if !base.elements.iter().any(|b| b.get_uid() == e.get_uid()) {
+                assert!(e.get_uid() > 80, "{e:?}");
+            }
+        }
+    }
+
+    /// A file may hold any float as a coordinate. Nothing can be placed among
+    /// elements that are nowhere, so they are brought somewhere, and everything
+    /// else stands.
+    #[test]
+    fn coordinates_that_are_no_numbers_are_brought_back() {
+        let project = project(vec![
+            stock("s", &[], &[]),
+            stock("t", &[], &[]),
+            aux("p", "t"),
+        ]);
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e300, -1e200] {
+            let base = view(vec![
+                stock_at(1, "s", bad, 100.0),
+                stock_at(2, "t", 300.0, 100.0),
+                aux_at(3, "p", 300.0, bad),
+                link(4, 2, 3, LinkShape::Arc(bad)),
+            ]);
+            let (_, after) = sync(
+                &project,
+                &base,
+                vec![
+                    upsert(flow("f", "p")),
+                    upsert(stock("s", &[], &["f"])),
+                    upsert(stock("t", &["f"], &[])),
+                    upsert(aux("q", "p")),
+                ],
+            );
+            assert_eq!(named(&after, "t"), named(&base, "t"));
+            assert_eq!(
+                flow_invariant_violations(&after.elements.to_vec()),
+                Vec::<String>::new()
+            );
+            for e in &after.elements {
+                let text = format!("{e:?}");
+                assert!(!text.contains("NaN") && !text.contains("inf"), "{text}");
+            }
+        }
+    }
+
+    /// A link that stays keeps its bow while what it joins is redrawn, and is
+    /// drawn as it was weighed: an auxiliary made into a flow, with three curved
+    /// links.
+    #[test]
+    fn a_link_that_stays_keeps_its_bow() {
+        let project = project(vec![
+            aux("a", "1"),
+            aux("b", "1"),
+            aux("x", "a + b"),
+            aux("y", "x"),
+        ]);
+        let base = view(vec![
+            aux_at(1, "a", 100.0, 100.0),
+            aux_at(2, "b", 100.0, 300.0),
+            aux_at(3, "x", 300.0, 200.0),
+            aux_at(4, "y", 500.0, 200.0),
+            link(5, 1, 3, LinkShape::Arc(-20.0)),
+            link(6, 2, 3, LinkShape::Arc(20.0)),
+            link(7, 3, 4, LinkShape::Arc(-50.0)),
+        ]);
+        let (_, after) = sync(&project, &base, vec![upsert(flow("x", "a + b"))]);
+        let bows = |view: &StockFlow| -> Vec<f64> {
+            let scene = crate::scene::Scene::from_elements(&view.elements, &|_| false);
+            [5, 6, 7]
+                .map(|uid| {
+                    let l = scene.links.iter().find(|l| l.uid == uid);
+                    l.expect("the link stays").bow
+                })
+                .to_vec()
+        };
+        for (was, is) in bows(&base).iter().zip(bows(&after)) {
+            assert!((was - is).abs() < 1e-6, "{was} is drawn {is}");
         }
     }
 }

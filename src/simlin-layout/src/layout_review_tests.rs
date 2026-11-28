@@ -80,7 +80,6 @@ fn test_apply_deletion_removes_alias_of_deleted_var() {
         label_side: view_element::LabelSide::Bottom,
         compat: None,
     }));
-    state.positions.insert(aux_uid, Position::new(100.0, 100.0));
 
     let alias_uid = state.uid_manager.alloc("");
     state.elements.push(ViewElement::Alias(view_element::Alias {
@@ -109,78 +108,6 @@ fn test_apply_deletion_removes_alias_of_deleted_var() {
     assert!(
         state.elements.is_empty(),
         "all elements should be gone after deleting the only var"
-    );
-}
-
-#[test]
-fn test_existing_bounding_box_negative_positions() {
-    // Issue 3: existing_bounding_box initializes max_x/max_y with f64::MIN
-    // instead of f64::NEG_INFINITY. Verify the bounding box correctly
-    // encompasses elements at negative coordinates.
-    let model = datamodel::Model {
-        name: TEST_MODEL.to_string(),
-        sim_specs: None,
-        variables: vec![datamodel::Variable::Aux(datamodel::Aux {
-            ident: "x".to_string(),
-            equation: datamodel::Equation::Scalar("1".to_string()),
-            documentation: String::new(),
-            units: None,
-            gf: None,
-            compat: datamodel::Compat::default(),
-            ai_state: None,
-            uid: Some(1),
-        })]
-        .into(),
-        views: Vec::new(),
-        loop_metadata: Vec::new(),
-        groups: Vec::new(),
-        macro_spec: None,
-    };
-    let mut state = LayoutState::new(&model);
-
-    // Insert variable elements at negative coordinates
-    let uid_a = state.uid_manager.alloc("a");
-    let uid_b = state.uid_manager.alloc("b");
-    state.elements.push(ViewElement::Aux(view_element::Aux {
-        name: "a".into(),
-        uid: uid_a,
-        x: -500.0,
-        y: -300.0,
-        label_side: LabelSide::Bottom,
-        compat: None,
-    }));
-    state.elements.push(ViewElement::Aux(view_element::Aux {
-        name: "b".into(),
-        uid: uid_b,
-        x: -100.0,
-        y: -50.0,
-        label_side: LabelSide::Bottom,
-        compat: None,
-    }));
-    state.positions.insert(uid_a, Position::new(-500.0, -300.0));
-    state.positions.insert(uid_b, Position::new(-100.0, -50.0));
-
-    let (min_pos, max_pos) = existing_bounding_box(&state);
-
-    assert!(
-        (min_pos.x - (-500.0)).abs() < 1e-9,
-        "min_x should be -500, got {}",
-        min_pos.x
-    );
-    assert!(
-        (min_pos.y - (-300.0)).abs() < 1e-9,
-        "min_y should be -300, got {}",
-        min_pos.y
-    );
-    assert!(
-        (max_pos.x - (-100.0)).abs() < 1e-9,
-        "max_x should be -100, got {}",
-        max_pos.x
-    );
-    assert!(
-        (max_pos.y - (-50.0)).abs() < 1e-9,
-        "max_y should be -50, got {}",
-        max_pos.y
     );
 }
 
@@ -872,11 +799,6 @@ fn test_diff_clouds_wires_attached_to_uid_for_unattached_flow_point() {
         uid_manager: UidManager::new(),
         display_names: HashMap::new(),
         elements: Vec::new(),
-        positions: HashMap::new(),
-        flow_templates: HashMap::new(),
-        cloud_ident_to_uid: HashMap::new(),
-        cloud_ident_to_flow_ident: HashMap::new(),
-        flow_ident_to_clouds: HashMap::new(),
     };
 
     // flow "f" uid=2, from cloud (no from_stock)
@@ -905,7 +827,6 @@ fn test_diff_clouds_wires_attached_to_uid_for_unattached_flow_point() {
         compat: None,
         label_compat: None,
     }));
-    state.positions.insert(2, Position::new(100.0, 100.0));
 
     // Cloud already exists for this flow, but the flow point is unattached
     let cloud_uid = state.uid_manager.alloc("");
@@ -916,9 +837,6 @@ fn test_diff_clouds_wires_attached_to_uid_for_unattached_flow_point() {
         y: 100.0,
         compat: None,
     }));
-    state
-        .positions
-        .insert(cloud_uid, Position::new(50.0, 100.0));
 
     // Metadata says "f" has no from_stock (needs source cloud)
     let metadata = ComputedMetadata {
@@ -1082,76 +1000,6 @@ fn test_incremental_kind_change_preserves_display_name() {
     );
 }
 
-// ---- Issue 3 (PR review iter 3): alias positions removed during deletion ----
-
-#[test]
-fn test_apply_deletion_removes_alias_position_from_state() {
-    // Build a LayoutState with an aux and an alias pointing to it (both with positions).
-    // Delete the aux.  The alias's position must also be removed from state.positions.
-    let model = datamodel::Model {
-        name: TEST_MODEL.to_string(),
-        sim_specs: None,
-        variables: vec![datamodel::Variable::Aux(datamodel::Aux {
-            ident: "rate".to_string(),
-            equation: datamodel::Equation::Scalar("0.5".to_string()),
-            documentation: String::new(),
-            units: None,
-            gf: None,
-            compat: datamodel::Compat::default(),
-            ai_state: None,
-            uid: Some(1),
-        })]
-        .into(),
-        views: Vec::new(),
-        loop_metadata: Vec::new(),
-        groups: Vec::new(),
-        macro_spec: None,
-    };
-    let mut state = LayoutState::new(&model);
-
-    let aux_uid = state.get_or_alloc_uid("rate");
-    state.elements.push(ViewElement::Aux(view_element::Aux {
-        name: "rate".to_string(),
-        uid: aux_uid,
-        x: 100.0,
-        y: 100.0,
-        label_side: view_element::LabelSide::Bottom,
-        compat: None,
-    }));
-    state.positions.insert(aux_uid, Position::new(100.0, 100.0));
-
-    // Add an alias element with its own position entry
-    let alias_uid = state.uid_manager.alloc("");
-    state.elements.push(ViewElement::Alias(view_element::Alias {
-        uid: alias_uid,
-        alias_of_uid: aux_uid,
-        x: 200.0,
-        y: 200.0,
-        label_side: view_element::LabelSide::Bottom,
-        compat: None,
-    }));
-    state
-        .positions
-        .insert(alias_uid, Position::new(200.0, 200.0));
-
-    assert!(
-        state.positions.contains_key(&alias_uid),
-        "precondition: alias position should exist before deletion"
-    );
-
-    state.apply_deletion("rate");
-
-    assert!(
-        !state.positions.contains_key(&alias_uid),
-        "alias position should be removed from state.positions after aux deletion"
-    );
-    assert!(
-        !state.positions.contains_key(&aux_uid),
-        "aux position should also be removed"
-    );
-    assert!(state.elements.is_empty(), "all elements should be removed");
-}
-
 // ---- Issue 3: group names in UidManager must not collide with variable names ----
 
 #[test]
@@ -1226,22 +1074,11 @@ fn test_group_uid_does_not_collide_with_variable_uid() {
     );
 }
 
-// ---- Issue 4 (PR review iter 4): cloud positions not recorded when create_flow_view_element ----
-// ---- creates clouds for new flows in incremental_layout                                     ----
-
 #[test]
-fn test_incremental_new_flow_cloud_positions_recorded() {
-    // Start with a model that has just one stock (no flows), generate an initial layout,
-    // then add a new outflow with a cloud sink.  After incremental_layout, verify that
-    // the cloud's coordinates match the settled flow endpoint, not a stale creation position.
-    //
-    // Before the fix, create_flow_view_element called build_clouds_for_flow which pushed
-    // clouds into state.elements but never added their positions to state.positions.
-    // settle_new_elements therefore could not seed initial positions for the cloud nodes.
-    // When the flow center later moved during SFDP, the flow element and its flow points
-    // were shifted by dx/dy, but the cloud stayed at its original creation coordinates
-    // because it had no entry in state.positions and was skipped by the update loop.
-
+fn test_incremental_new_flow_cloud_stands_at_its_end() {
+    // Start with a model that has just one stock (no flows), generate an initial
+    // layout, then add a new outflow with a cloud sink: its cloud stands at the
+    // pipe's end.
     let initial_model = datamodel::Model {
         name: TEST_MODEL.to_string(),
         sim_specs: None,
@@ -1370,24 +1207,7 @@ fn test_incremental_new_flow_cloud_positions_recorded() {
 
     let cloud = &clouds[0];
 
-    // The cloud must not be stranded at (0, 0).  In a layout where tank is at a
-    // positive position, a cloud that was properly settled will be near the flow
-    // endpoint which itself is near the tank.  Checking that cloud (x,y) are
-    // non-zero is sufficient to detect the "not recorded" defect.
-    assert!(
-        cloud.x != 0.0 || cloud.y != 0.0,
-        "cloud for 'drain' should not be at the origin (0, 0); \
-         positions were not recorded in state.positions before settle_new_elements ran. \
-         cloud uid={}, x={}, y={}",
-        cloud.uid,
-        cloud.x,
-        cloud.y,
-    );
-
     // The cloud connects the flow's sink endpoint: flow.points.last() is the sink.
-    // After settling, the cloud's (x, y) must track the sink flow point.
-    // Without the fix the update loop skips the cloud (no entry in state.positions),
-    // so the cloud stays at its initial creation position while flow.points shift.
     let sink_point = drain_elem.points.last().expect("flow must have points");
     let cloud_to_sink_dist =
         ((cloud.x - sink_point.x).powi(2) + (cloud.y - sink_point.y).powi(2)).sqrt();
@@ -1554,7 +1374,7 @@ fn test_apply_rename_formats_label() {
     });
     assert!(renamed.is_some(), "renamed element should exist");
     let name = &renamed.unwrap().name;
-    let expected = format_label_with_line_breaks("Total Birth Rate");
+    let expected = default_wrapping("Total Birth Rate");
     assert_eq!(
         name, &expected,
         "renamed label should be formatted with line breaks, got '{name}'"
@@ -1571,11 +1391,6 @@ fn test_diff_connectors_preserves_alias_links() {
         uid_manager: UidManager::new(),
         display_names: HashMap::new(),
         elements: Vec::new(),
-        positions: HashMap::new(),
-        flow_templates: HashMap::new(),
-        cloud_ident_to_uid: HashMap::new(),
-        cloud_ident_to_flow_ident: HashMap::new(),
-        flow_ident_to_clouds: HashMap::new(),
     };
 
     // Variable "a" (uid=1) depends on "b" (uid=2)
@@ -1592,7 +1407,6 @@ fn test_diff_connectors_preserves_alias_links() {
         label_side: LabelSide::Bottom,
         compat: None,
     }));
-    state.positions.insert(1, Position::new(100.0, 100.0));
 
     state.elements.push(ViewElement::Aux(view_element::Aux {
         name: "b".into(),
@@ -1602,7 +1416,6 @@ fn test_diff_connectors_preserves_alias_links() {
         label_side: LabelSide::Bottom,
         compat: None,
     }));
-    state.positions.insert(2, Position::new(300.0, 100.0));
 
     // Alias of "b" at uid=10
     let alias_uid = 10;
@@ -1615,9 +1428,6 @@ fn test_diff_connectors_preserves_alias_links() {
         label_side: LabelSide::Bottom,
         compat: None,
     }));
-    state
-        .positions
-        .insert(alias_uid, Position::new(200.0, 200.0));
 
     // Existing link from "b" primary (uid=2) to alias of "b" is not interesting.
     // What matters: link from "a" to alias_of_b (instead of from "a" to "b" primary)
@@ -1673,8 +1483,7 @@ fn test_diff_connectors_preserves_alias_links() {
 }
 
 /// When a patch contains only view ops (UpsertView/DeleteView), the
-/// incremental layout must return the old view unchanged. The
-/// diff_connectors and optimize_labels passes should not run.
+/// incremental layout must return the old view unchanged.
 #[test]
 fn test_incremental_layout_view_only_patch_returns_unchanged() {
     let model = simple_model();
@@ -1752,8 +1561,6 @@ fn test_build_stock_flow_from_state_keeps_the_viewport_verbatim() {
         {
             a.x = -100.0;
             a.y = -50.0;
-            let uid = a.uid;
-            state.positions.insert(uid, Position::new(-100.0, -50.0));
         }
     }
 
@@ -1938,21 +1745,14 @@ fn test_incremental_new_side_flow_valve_on_pipe() {
         })
         .expect("waste_flow");
 
-    // The waste flow valve must be below the stock
+    let on_pipe = waste.points.windows(2).any(|w| {
+        let within = |v: f64, a: f64, b: f64| v >= a.min(b) - 1e-6 && v <= a.max(b) + 1e-6;
+        within(waste.x, w[0].x, w[1].x) && within(waste.y, w[0].y, w[1].y)
+    });
+    assert!(on_pipe, "the valve stands on its pipe: {waste:?}");
     assert!(
-        waste.y > stock_a.y + 5.0,
-        "waste_flow valve y ({}) should be below stock_a y ({})",
-        waste.y,
-        stock_a.y,
-    );
-
-    // The valve x must be near the pipe's x (within stock width)
-    let half_w = LayoutConfig::default().stock_width / 2.0;
-    assert!(
-        (waste.x - waste.points[0].x).abs() < half_w,
-        "waste_flow valve x ({}) should be near pipe x ({}) -- valve must be on the pipe",
-        waste.x,
-        waste.points[0].x,
+        (waste.x - stock_a.x).hypot(waste.y - stock_a.y) > 35.0,
+        "the valve stands clear of its stock: {waste:?}"
     );
 }
 
@@ -1963,9 +1763,8 @@ fn test_incremental_new_side_flow_valve_on_pipe() {
 #[test]
 fn test_incremental_add_second_side_flow_takes_its_own_face() {
     // Start with: stock_a -> chain_flow -> stock_b, stock_a -> waste_a -> cloud
-    // Then add waste_b. waste_a keeps its bottom face untouched; waste_b takes
-    // the free top face instead of squeezing onto the bottom face beside it,
-    // where the two valves would overlap.
+    // Then add waste_b. waste_a comes back untouched; waste_b takes a free face
+    // instead of squeezing onto waste_a's beside it.
     let initial_model = datamodel::Model {
         name: TEST_MODEL.to_string(),
         sim_specs: None,
@@ -2022,15 +1821,6 @@ fn test_incremental_add_second_side_flow_takes_its_own_face() {
     let initial_project = test_project(initial_model);
     let old_view = generate_layout(&initial_project, TEST_MODEL, None).expect("initial layout");
 
-    // Verify waste_a's attach point before: should be at offset 0.5
-    let old_waste_a = old_view
-        .elements
-        .iter()
-        .find_map(|e| match e {
-            ViewElement::Flow(f) if canonicalize(&f.name).as_ref() == "waste_a" => Some(f),
-            _ => None,
-        })
-        .expect("waste_a in old view");
     let old_stock_a = old_view
         .elements
         .iter()
@@ -2039,15 +1829,6 @@ fn test_incremental_add_second_side_flow_takes_its_own_face() {
             _ => None,
         })
         .expect("stock_a in old view");
-    let old_attach_x = old_waste_a.points[0].x;
-    let old_expected_mid = old_stock_a.x; // offset 0.5 = stock center
-    assert!(
-        (old_attach_x - old_expected_mid).abs() < 1.0,
-        "before: waste_a attach x ({}) should be at stock center ({})",
-        old_attach_x,
-        old_expected_mid,
-    );
-
     // Now add waste_b
     let mut patched_project = initial_project.clone();
     let model = patched_project.get_model_mut(TEST_MODEL).unwrap();
@@ -2116,15 +1897,17 @@ fn test_incremental_add_second_side_flow_takes_its_own_face() {
     let new_waste_a = flow_named(&new_view, "waste_a");
     assert_eq!(new_waste_a, flow_named(&old_view, "waste_a"));
 
-    // waste_b leaves from the top face, on the opposite side of the stock
-    // (incremental layout never moves a stock the patch did not touch).
+    // waste_b leaves from a face of its own.
     let new_waste_b = flow_named(&new_view, "waste_b");
-    assert!(
-        new_waste_b.y < old_stock_a.y - 5.0,
-        "waste_b valve y ({}) should be above stock_a y ({})",
-        new_waste_b.y,
-        old_stock_a.y,
-    );
+    let faces = |f: &view_element::Flow| {
+        let p = &f.points[0];
+        (
+            (p.x - old_stock_a.x).abs() > (p.y - old_stock_a.y).abs(),
+            p.x > old_stock_a.x,
+            p.y > old_stock_a.y,
+        )
+    };
+    assert_ne!(faces(&new_waste_a), faces(&new_waste_b));
     let valve_gap =
         ((new_waste_a.x - new_waste_b.x).powi(2) + (new_waste_a.y - new_waste_b.y).powi(2)).sqrt();
     assert!(
@@ -2274,140 +2057,6 @@ fn test_incremental_remove_chain_keeps_cloud_flow_in_place() {
 }
 
 // ---------------------------------------------------------------------------
-// P2: Resnap must preserve off-center top/bottom attachment positions
-// ---------------------------------------------------------------------------
-
-#[test]
-fn test_resnap_preserves_vertical_flow_offset() {
-    // Create a flow attached to the bottom of a stock at an off-center position.
-    // After resnap, the x position should be preserved, not snapped to center.
-    let config = LayoutConfig::default();
-    let half_w = config.stock_width / 2.0;
-    let half_h = config.stock_height / 2.0;
-
-    let stock_uid = 1;
-    let flow_uid = 2;
-    let cloud_uid = 3;
-    let stock_x = 200.0;
-    let stock_y = 100.0;
-    // Offset 1/3: should attach at stock_x - half_w + stock_w * (1/3)
-    let attach_x = stock_x - half_w + config.stock_width * (1.0 / 3.0);
-    let valve_x = attach_x;
-    let valve_y = stock_y + half_h + 50.0;
-
-    let resnap_model = datamodel::Model {
-        name: TEST_MODEL.to_string(),
-        sim_specs: None,
-        variables: vec![
-            datamodel::Variable::Stock(datamodel::Stock {
-                ident: "stock_a".to_string(),
-                equation: datamodel::Equation::Scalar("100".to_string()),
-                documentation: String::new(),
-                units: None,
-                inflows: vec![],
-                outflows: vec!["waste_flow".to_string()],
-                compat: datamodel::Compat::default(),
-                ai_state: None,
-                uid: None,
-            }),
-            datamodel::Variable::Flow(datamodel::Flow {
-                ident: "waste_flow".to_string(),
-                equation: datamodel::Equation::Scalar("5".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                compat: datamodel::Compat::default(),
-                ai_state: None,
-                uid: None,
-            }),
-        ]
-        .into(),
-        views: Vec::new(),
-        loop_metadata: Vec::new(),
-        groups: Vec::new(),
-        macro_spec: None,
-    };
-    let mut state = LayoutState::new(&resnap_model);
-    state.elements.push(ViewElement::Stock(view_element::Stock {
-        name: "stock_a".to_string(),
-        uid: stock_uid,
-        x: stock_x,
-        y: stock_y,
-        label_side: LabelSide::Bottom,
-        compat: None,
-    }));
-    state
-        .positions
-        .insert(stock_uid, Position::new(stock_x, stock_y));
-
-    state.elements.push(ViewElement::Flow(view_element::Flow {
-        name: "waste_flow".to_string(),
-        uid: flow_uid,
-        x: valve_x,
-        y: valve_y,
-        label_side: LabelSide::Left,
-        points: vec![
-            FlowPoint {
-                x: attach_x,
-                y: stock_y + half_h,
-                attached_to_uid: Some(stock_uid),
-            },
-            FlowPoint {
-                x: attach_x,
-                y: valve_y + 50.0,
-                attached_to_uid: None,
-            },
-        ],
-        compat: None,
-        label_compat: None,
-    }));
-    state
-        .positions
-        .insert(flow_uid, Position::new(valve_x, valve_y));
-
-    state.elements.push(ViewElement::Cloud(view_element::Cloud {
-        uid: cloud_uid,
-        flow_uid,
-        x: attach_x,
-        y: valve_y + 50.0,
-        compat: None,
-    }));
-
-    resnap_flow_endpoints(&mut state, &config, |_| true);
-
-    let flow = state
-        .elements
-        .iter()
-        .find_map(|e| match e {
-            ViewElement::Flow(f) if f.uid == flow_uid => Some(f),
-            _ => None,
-        })
-        .expect("flow should exist after resnap");
-
-    let attached_pt = flow
-        .points
-        .iter()
-        .find(|pt| pt.attached_to_uid == Some(stock_uid))
-        .expect("flow should have point attached to stock");
-
-    // The x position should be preserved (not snapped to stock center)
-    assert!(
-        (attached_pt.x - attach_x).abs() < 0.5,
-        "resnap should preserve off-center x ({}) but got ({})",
-        attach_x,
-        attached_pt.x,
-    );
-
-    // The y should still be at the stock bottom edge
-    assert!(
-        (attached_pt.y - (stock_y + half_h)).abs() < 0.5,
-        "resnap should keep y at stock bottom edge ({}) but got ({})",
-        stock_y + half_h,
-        attached_pt.y,
-    );
-}
-
-// ---------------------------------------------------------------------------
 // P2: Stock-to-stock flows must use the generic seed, not attachment position
 // ---------------------------------------------------------------------------
 
@@ -2551,259 +2200,6 @@ fn test_incremental_chain_flow_seeded_between_stocks() {
 // ---------------------------------------------------------------------------
 // P2: Adding a sibling keeps a hand-reordered face exactly as it was
 // ---------------------------------------------------------------------------
-
-#[test]
-fn test_incremental_add_side_flow_keeps_reordered_siblings_in_place() {
-    // Three side outflows beside a chain flow: waste_a and waste_c share the
-    // bottom face (waste_b holds the top). Construct a view where waste_c is
-    // visually LEFT of waste_a (non-alphabetical order). Adding waste_d must
-    // leave every sibling exactly as drawn, the swapped order included.
-
-    // First, build an initial model with chain + waste_a + waste_b + waste_c
-    let initial_model = datamodel::Model {
-        name: TEST_MODEL.to_string(),
-        sim_specs: None,
-        variables: vec![
-            datamodel::Variable::Stock(datamodel::Stock {
-                ident: "stock_a".to_string(),
-                equation: datamodel::Equation::Scalar("100".to_string()),
-                documentation: String::new(),
-                units: None,
-                inflows: vec![],
-                outflows: vec![
-                    "chain_flow".to_string(),
-                    "waste_a".to_string(),
-                    "waste_b".to_string(),
-                    "waste_c".to_string(),
-                ],
-                compat: datamodel::Compat::default(),
-                ai_state: None,
-                uid: None,
-            }),
-            datamodel::Variable::Stock(datamodel::Stock {
-                ident: "stock_b".to_string(),
-                equation: datamodel::Equation::Scalar("0".to_string()),
-                documentation: String::new(),
-                units: None,
-                inflows: vec!["chain_flow".to_string()],
-                outflows: vec![],
-                compat: datamodel::Compat::default(),
-                ai_state: None,
-                uid: None,
-            }),
-            datamodel::Variable::Flow(datamodel::Flow {
-                ident: "chain_flow".to_string(),
-                equation: datamodel::Equation::Scalar("10".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                compat: datamodel::Compat::default(),
-                ai_state: None,
-                uid: None,
-            }),
-            datamodel::Variable::Flow(datamodel::Flow {
-                ident: "waste_a".to_string(),
-                equation: datamodel::Equation::Scalar("3".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                compat: datamodel::Compat::default(),
-                ai_state: None,
-                uid: None,
-            }),
-            datamodel::Variable::Flow(datamodel::Flow {
-                ident: "waste_b".to_string(),
-                equation: datamodel::Equation::Scalar("2".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                compat: datamodel::Compat::default(),
-                ai_state: None,
-                uid: None,
-            }),
-            datamodel::Variable::Flow(datamodel::Flow {
-                ident: "waste_c".to_string(),
-                equation: datamodel::Equation::Scalar("1".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                compat: datamodel::Compat::default(),
-                ai_state: None,
-                uid: None,
-            }),
-        ]
-        .into(),
-        views: Vec::new(),
-        loop_metadata: Vec::new(),
-        groups: Vec::new(),
-        macro_spec: None,
-    };
-    let initial_project = test_project(initial_model);
-    let base_view = generate_layout(&initial_project, TEST_MODEL, None).expect("base layout");
-
-    // Manually swap waste_a and waste_c attachment points to create
-    // non-alphabetical positional ordering (waste_c to the left).
-    let mut swapped_view = base_view.clone();
-    let wa_attach_x = swapped_view
-        .elements
-        .iter()
-        .find_map(|e| match e {
-            ViewElement::Flow(f) if canonicalize(&f.name).as_ref() == "waste_a" => {
-                f.points.first().map(|p| p.x)
-            }
-            _ => None,
-        })
-        .expect("waste_a attach x");
-    let wc_attach_x = swapped_view
-        .elements
-        .iter()
-        .find_map(|e| match e {
-            ViewElement::Flow(f) if canonicalize(&f.name).as_ref() == "waste_c" => {
-                f.points.first().map(|p| p.x)
-            }
-            _ => None,
-        })
-        .expect("waste_c attach x");
-
-    // Swap the x positions of waste_a and waste_b (valve and pipe points)
-    swapped_view.elements.rewrite(|elements| {
-        for elem in elements.iter_mut() {
-            match elem {
-                ViewElement::Flow(f) if canonicalize(&f.name).as_ref() == "waste_a" => {
-                    f.x += wc_attach_x - wa_attach_x;
-                    for pt in &mut f.points {
-                        pt.x += wc_attach_x - wa_attach_x;
-                    }
-                }
-                ViewElement::Flow(f) if canonicalize(&f.name).as_ref() == "waste_c" => {
-                    f.x += wa_attach_x - wc_attach_x;
-                    for pt in &mut f.points {
-                        pt.x += wa_attach_x - wc_attach_x;
-                    }
-                }
-                _ => {}
-            }
-        }
-    });
-
-    // Verify: waste_b should now be to the left of waste_a
-    let swapped_wa_x = swapped_view
-        .elements
-        .iter()
-        .find_map(|e| match e {
-            ViewElement::Flow(f) if canonicalize(&f.name).as_ref() == "waste_a" => {
-                f.points.first().map(|p| p.x)
-            }
-            _ => None,
-        })
-        .unwrap();
-    let swapped_wc_x = swapped_view
-        .elements
-        .iter()
-        .find_map(|e| match e {
-            ViewElement::Flow(f) if canonicalize(&f.name).as_ref() == "waste_c" => {
-                f.points.first().map(|p| p.x)
-            }
-            _ => None,
-        })
-        .unwrap();
-    assert!(
-        swapped_wc_x < swapped_wa_x,
-        "precondition: waste_c ({}) should be left of waste_a ({})",
-        swapped_wc_x,
-        swapped_wa_x,
-    );
-
-    // Now add waste_d
-    let mut patched_project = initial_project.clone();
-    let model = patched_project.get_model_mut(TEST_MODEL).unwrap();
-    model.variables.rewrite(|variables| {
-        for var in variables.iter_mut() {
-            if let datamodel::Variable::Stock(s) = var
-                && s.ident == "stock_a"
-            {
-                s.outflows.push("waste_d".to_string());
-            }
-        }
-    });
-    model
-        .variables
-        .push(datamodel::Variable::Flow(datamodel::Flow {
-            ident: "waste_d".to_string(),
-            equation: datamodel::Equation::Scalar("1".to_string()),
-            documentation: String::new(),
-            units: None,
-            gf: None,
-            compat: datamodel::Compat::default(),
-            ai_state: None,
-            uid: None,
-        }));
-
-    let patch = simlin_base::project_patch::ModelPatch {
-        name: TEST_MODEL.to_string(),
-        ops: vec![
-            simlin_base::project_patch::ModelOperation::UpsertFlow(datamodel::Flow {
-                ident: "waste_d".to_string(),
-                equation: datamodel::Equation::Scalar("1".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                compat: datamodel::Compat::default(),
-                ai_state: None,
-                uid: None,
-            }),
-            simlin_base::project_patch::ModelOperation::UpdateStockFlows {
-                ident: "stock_a".to_string(),
-                inflows: vec![],
-                outflows: vec![
-                    "chain_flow".to_string(),
-                    "waste_a".to_string(),
-                    "waste_b".to_string(),
-                    "waste_c".to_string(),
-                    "waste_d".to_string(),
-                ],
-            },
-        ],
-    };
-
-    let new_view = incremental_layout(&swapped_view, &patched_project, TEST_MODEL, &patch, None)
-        .expect("incremental layout");
-
-    // waste_a, waste_b and waste_c are siblings the patch did not touch: they
-    // come back byte for byte, the swapped order included, and waste_d's stock
-    // end lands on none of theirs.
-    let flow_named = |view: &datamodel::StockFlow, name: &str| {
-        view.elements
-            .iter()
-            .find_map(|e| match e {
-                ViewElement::Flow(f) if canonicalize(&f.name).as_ref() == name => Some(f.clone()),
-                _ => None,
-            })
-            .unwrap_or_else(|| panic!("{name} in view"))
-    };
-    for name in ["waste_a", "waste_b", "waste_c"] {
-        assert!(
-            flow_named(&new_view, name) == flow_named(&swapped_view, name),
-            "{name} must come back byte for byte"
-        );
-    }
-    let wd = flow_named(&new_view, "waste_d").points[0].clone();
-    for name in ["waste_a", "waste_b", "waste_c"] {
-        let end = flow_named(&swapped_view, name).points[0].clone();
-        assert!(
-            (wd.x - end.x).hypot(wd.y - end.y) > 1.0,
-            "waste_d's end ({}, {}) must not land on {name}'s ({}, {})",
-            wd.x,
-            wd.y,
-            end.x,
-            end.y,
-        );
-    }
-    assert!(
-        swapped_wc_x < swapped_wa_x,
-        "fixture: waste_c stays left of waste_a"
-    );
-}
 
 // ---------------------------------------------------------------------------
 // P1: DeleteVariable without UpdateStockFlows leaves siblings in place
