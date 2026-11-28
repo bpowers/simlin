@@ -60,6 +60,14 @@ use simlin_base::common::CanonicalElementName;
 use simlin_base::datamodel::{self, AiState, Equation, Variable};
 use simlin_base::project_patch::{ModelOperation, ModelPatch, ProjectOperation, ProjectPatch};
 use simlin_engine::db::{LtmOverlay, SourceProject, collect_all_diagnostics};
+// The whole layout of a model nothing draws yet. This crate's own tests make the
+// quick one: they are about what an edit does to the model and its view, and
+// the thorough search would be more than half of what running them takes.
+// pysimlin's `tests/test_tools.py` edits through the shipped build.
+#[cfg(not(test))]
+use simlin_layout::generate_best_layout as lay_out_whole;
+#[cfg(test)]
+use simlin_layout::generate_layout as lay_out_whole;
 
 use super::changes::{ChangedField, ReadSnapshot, changed_fields, effective_specs, same_record};
 use super::evidence::{Described, DiagnosticIdentity, describe, display_name};
@@ -2123,7 +2131,7 @@ impl<'a> Builder<'a> {
                 &patch,
                 None,
             )?,
-            None => simlin_layout::generate_best_layout(&self.working, &self.model_name, None)?,
+            None => lay_out_whole(&self.working, &self.model_name, None)?,
         };
         self.apply(vec![ModelOperation::UpsertView {
             index: 0,
