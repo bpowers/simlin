@@ -128,4 +128,78 @@ describe('SVG rendering cross-language comparison', () => {
 </xmile>`;
     expectIdenticalSvg(new TextEncoder().encode(xmile));
   });
+
+  // The takeoffs whose arc no slope describes: exactly half a circle, whose
+  // center is on neither side of the chord, and a horizontal takeoff, either
+  // way around. Both renderers drew these the wrong way around together, so the
+  // direction is checked against the takeoff itself.
+  it('draws half circles and horizontal takeoffs along their takeoff', () => {
+    const takeoffs = [90, -90, 0, 180, -180];
+    const xmile = `<?xml version="1.0" encoding="utf-8"?>
+<xmile version="1.0" xmlns="http://docs.oasis-open.org/xmile/ns/XMILE/v1.0">
+  <header><name>arcs</name><vendor>simlin</vendor><product version="1.0">simlin</product></header>
+  <sim_specs><start>0</start><stop>1</stop><dt>1</dt></sim_specs>
+  <model>
+    <variables>
+      <aux name="a"><eqn>1</eqn></aux>
+      <aux name="b"><eqn>a</eqn></aux>
+      <aux name="c"><eqn>a</eqn></aux>
+    </variables>
+    <views>
+      <view>
+        <aux name="a" x="300" y="300"/>
+        <aux name="b" x="200" y="300"/>
+        <aux name="c" x="385" y="385"/>
+        ${takeoffs
+          .flatMap((angle) =>
+            ['b', 'c'].map((to) => `<connector angle="${angle}"><from>a</from><to>${to}</to></connector>`),
+          )
+          .join('')}
+      </view>
+    </views>
+  </model>
+</xmile>`;
+    expectIdenticalSvg(new TextEncoder().encode(xmile));
+  });
+
+  // The parity rows cannot catch a bound both renderers leave out, so the
+  // viewBox is checked against the arc itself: half a circle over a 100-wide
+  // chord, standing 50 above both of its ends.
+  it('holds an arc inside the static SVG viewBox', () => {
+    const xmile = `<?xml version="1.0" encoding="utf-8"?>
+<xmile version="1.0" xmlns="http://docs.oasis-open.org/xmile/ns/XMILE/v1.0">
+  <header><name>arc</name><vendor>simlin</vendor><product version="1.0">simlin</product></header>
+  <sim_specs><start>0</start><stop>1</stop><dt>1</dt></sim_specs>
+  <model>
+    <variables>
+      <aux name="a"><eqn>1</eqn></aux>
+      <aux name="b"><eqn>a</eqn></aux>
+    </variables>
+    <views>
+      <view>
+        <aux name="a" x="200" y="300"/>
+        <aux name="b" x="300" y="300"/>
+        <connector angle="90"><from>a</from><to>b</to></connector>
+      </view>
+    </views>
+  </model>
+</xmile>`;
+    const source = new TextEncoder().encode(xmile);
+    expectIdenticalSvg(source);
+    const projectPtr = simlin_project_open_xmile(source);
+    let tsProject: Project;
+    try {
+      const jsonBytes = simlin_project_serialize_json(projectPtr, SimlinJsonFormat.Native);
+      tsProject = projectFromJson(JSON.parse(new TextDecoder().decode(jsonBytes)));
+    } finally {
+      simlin_project_unref(projectPtr);
+    }
+    const [svg] = renderSvgToString(tsProject, 'main');
+    const viewBox = /viewBox="([^"]*)"/.exec(svg);
+    if (viewBox === null) {
+      throw new Error('the diagram must render a viewBox');
+    }
+    const [, top] = viewBox[1].split(' ').map(Number);
+    expect(top).toBe(240);
+  });
 });

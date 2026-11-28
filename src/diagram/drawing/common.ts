@@ -107,7 +107,7 @@ export const searchableName = (name: string): string => {
 // FIXME: this is sort of gross, but works.  The main use is to check
 // the result
 export const isInf = (n: number): boolean => {
-  return !isFinite(n) || n > 2e14;
+  return !isFinite(n) || Math.abs(n) > 2e14;
 };
 
 export const isZero = (n: number, tolerance = 0.0000001): boolean => {

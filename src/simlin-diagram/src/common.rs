@@ -194,7 +194,7 @@ pub fn is_zero(n: f64) -> bool {
 }
 
 pub fn is_inf(n: f64) -> bool {
-    !n.is_finite() || n > 2e14
+    !n.is_finite() || n.abs() > 2e14
 }
 
 pub fn square(n: f64) -> f64 {
@@ -472,6 +472,7 @@ mod tests {
         assert!(is_inf(f64::NEG_INFINITY));
         assert!(is_inf(f64::NAN));
         assert!(is_inf(3e14));
+        assert!(is_inf(-3e14));
         assert!(!is_inf(1e14));
         assert!(!is_inf(0.0));
     }
