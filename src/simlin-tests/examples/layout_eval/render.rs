@@ -6,12 +6,9 @@
 
 use simlin_base::datamodel;
 use simlin_diagram::{PngRenderOpts, render_svg, svg_to_png};
-use simlin_layout::config::LayoutConfig;
-use simlin_layout::metrics::{
-    Defect, DefectKind, LayoutMetrics, MetricWeights, analyze_layout, compute_layout_metrics,
-};
+use simlin_layout::cost::{Charge, Cost, Term, read_view};
 
-use crate::corpus::MAIN_MODEL;
+use crate::corpus::{MAIN_MODEL, arrayed};
 
 /// Target width for small diagrams: a textbook model rendered 1:1 is a few
 /// hundred pixels wide and its 12px labels are unreadable once a contact sheet
@@ -22,13 +19,12 @@ const TARGET_WIDTH_PX: f64 = 1200.0;
 const MAX_UPSCALE: f64 = 2.5;
 
 /// One rendered diagram: its PNG filename (relative to the out dir), the seed
-/// that produced it (`None` for the reference and for production, which picks
-/// among several seeds), and the metrics of exactly the geometry rendered.
+/// that produced it (`None` for the reference and for production), and the cost
+/// of exactly the geometry rendered.
 pub struct Render {
     pub file: String,
     pub seed: Option<u64>,
-    pub metrics: LayoutMetrics,
-    pub weighted_cost: f64,
+    pub cost: Cost,
 }
 
 /// The intrinsic width of a rendered SVG, from its `viewBox`.
@@ -49,14 +45,18 @@ fn upscale_for(w: f64) -> f64 {
     }
 }
 
-/// SVG marks for what the metric charged: one shape per defect, colored by
-/// kind, drawn over the diagram so a look at the picture shows what the score
+/// The smallest charge worth a mark: below it are the standing prices every
+/// diagram pays (a link's length, its share of the page).
+const MARKED: f64 = 0.15;
+
+/// SVG marks for what the diagram was charged: one shape per charge, colored by
+/// term, drawn over the diagram so a look at the picture shows what the cost
 /// sees -- a defect the eye finds but no mark covers is a blind spot, and a
 /// mark over something that reads fine is a false positive.
-fn defect_overlay(defects: &[Defect]) -> String {
-    let mut svg = String::from("<g class=\"eval-defects\">");
-    for d in defects {
-        let [l, t, r, b] = d.region;
+fn charge_overlay(charges: &[Charge]) -> String {
+    let mut svg = String::from("<g class=\"eval-charges\">");
+    for c in charges.iter().filter(|c| c.amount >= MARKED) {
+        let [l, t, r, b] = c.region;
         let (w, h) = ((r - l).max(0.0), (b - t).max(0.0));
         let rect = |stroke: &str, fill: &str, dash: &str| {
             format!(
@@ -71,14 +71,19 @@ fn defect_overlay(defects: &[Defect]) -> String {
                 (t + b) / 2.0
             )
         };
-        svg.push_str(&match d.kind {
-            DefectKind::NodeOverlap => rect("#d32f2f", "rgba(211,47,47,0.35)", "none"),
-            DefectKind::ConnectorThroughNode => rect("#ef6c00", "none", "3,2"),
-            DefectKind::LabelObscured => rect("#c2185b", "rgba(194,24,91,0.15)", "none"),
-            DefectKind::LabelCrossed => rect("#7b1fa2", "none", "2,2"),
-            DefectKind::Crowded => rect("#f9a825", "none", "1,2"),
-            DefectKind::Crossing => dot("#1565c0", 3.5),
-            DefectKind::LongConnector => dot("#2e7d32", 6.0),
+        svg.push_str(&match c.term {
+            Term::Shapes => rect("#d32f2f", "rgba(211,47,47,0.35)", "none"),
+            Term::Names => rect("#c2185b", "rgba(194,24,91,0.15)", "none"),
+            Term::LinkUnderShape => rect("#ef6c00", "none", "3,2"),
+            Term::LinkThroughName => rect("#7b1fa2", "none", "2,2"),
+            Term::Crossings => dot("#1565c0", 3.5),
+            Term::Pipes => dot("#c62828", 4.5),
+            Term::Angles => rect("#f9a825", "none", "1,2"),
+            Term::LinkLength => dot("#2e7d32", 6.0),
+            Term::LinkBow => dot("#00838f", 4.0),
+            Term::Loops => rect("#6d4c41", "none", "8,4"),
+            Term::Flows => rect("#37474f", "rgba(55,71,79,0.08)", "4,2"),
+            Term::NamePlacement | Term::Alignment | Term::Extent | Term::Ghosts => String::new(),
         });
     }
     svg.push_str("</g>");
@@ -136,8 +141,8 @@ pub fn render_marked(
 }
 
 /// Render `view` (installed into a clone of `project`) to `{out}/{file}` and
-/// score it; with `overlay`, also write `{stem}_defects.png` with the metric's
-/// defects drawn over it. On any failure WARN and return `None` so the sweep
+/// price it; with `overlay`, also write `{stem}_defects.png` with what it was
+/// charged for drawn over it. On any failure WARN and return `None` so the sweep
 /// continues.
 pub fn render_view(
     project: &datamodel::Project,
@@ -167,18 +172,17 @@ pub fn render_view(
             let _ = std::fs::write(format!("{out}/{stem}.view.json"), text);
         }
     }
-    if overlay && let Some(stem) = file.strip_suffix(".png") {
-        let analysis = analyze_layout(view);
-        if let Some(end) = svg.rfind("</svg>") {
-            let marked = format!("{}{}</svg>", &svg[..end], defect_overlay(&analysis.defects));
-            rasterize(&marked, &format!("{stem}_defects.png"), out);
-        }
+    let (cost, charges) = read_view(view, &arrayed(project));
+    if overlay
+        && let Some(stem) = file.strip_suffix(".png")
+        && let Some(end) = svg.rfind("</svg>")
+    {
+        let marked = format!("{}{}</svg>", &svg[..end], charge_overlay(&charges));
+        rasterize(&marked, &format!("{stem}_defects.png"), out);
     }
-    let metrics = compute_layout_metrics(view, &LayoutConfig::default());
     Some(Render {
         file: file.to_string(),
         seed,
-        metrics,
-        weighted_cost: metrics.weighted_cost(&MetricWeights::default()),
+        cost,
     })
 }

@@ -118,13 +118,17 @@ strip = false
 #     ~17% of BOTH engine test binaries' CPU. Note this `hashbrown` is the
 #     standalone crate behind indexmap and salsa, not the copy vendored into
 #     std, so `std::collections::HashMap` is unaffected.
+#   - rand and the ChaCha generator under it: a diagram's search draws several
+#     numbers for every change it tries, and unoptimized vector intrinsics are
+#     nearly half of what it takes (`perf`). Pinning them takes the workspace's tests
+#     from 199 to 156 CPU-seconds on four cores.
 #
 # The asymmetry that makes these worth it: a dependency is not recompiled by an
 # edit to a workspace crate, so a pin costs one rebuild of that dependency (and
 # whatever sits above it) and then nothing at all on the edit-compile-test loop.
 # Measured on the render stack: no change to a cold unit-test build (61.3s vs
 # 58.7s, inside run-to-run noise). Pinning a WORKSPACE crate is a different
-# trade and is deliberately not done here.
+# trade, made for one (simlin-layout, below) and otherwise not.
 [profile.dev.package.serde_json]
 opt-level = 3
 
@@ -172,3 +176,23 @@ opt-level = 3
 
 [profile.dev.package.indexmap]
 opt-level = 3
+
+[profile.dev.package.rand]
+opt-level = 3
+
+[profile.dev.package.rand_core]
+opt-level = 3
+
+[profile.dev.package.rand_chacha]
+opt-level = 3
+
+[profile.dev.package.ppv-lite86]
+opt-level = 3
+
+# The one workspace crate pinned: laying a diagram out is a numeric search, and
+# every test of an editing surface (the layout's own, the MCP and tool sessions,
+# libsimlin's) runs it. Optimized, it takes the workspace's tests from 280 to 130
+# CPU-seconds on four cores, while rebuilding the crate's test binary after an
+# edit stays at 0.7s either way.
+[profile.dev.package.simlin-layout]
+opt-level = 2

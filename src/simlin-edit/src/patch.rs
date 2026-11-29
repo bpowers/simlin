@@ -560,7 +560,9 @@ fn next_available_uid(model: &datamodel::Model) -> i32 {
         .flat_map(|v| match v {
             datamodel::View::StockFlow(sf) => sf.elements.iter(),
         })
-        .map(|e| e.get_uid())
+        // Nor one an element refers to though nothing has it: what referred to
+        // nothing would come to refer to the new variable.
+        .flat_map(|e| e.referenced_uids().into_iter().chain([e.get_uid()]))
         .max()
         .unwrap_or(0);
     max_var_uid.max(max_view_uid) + 1
@@ -4341,6 +4343,158 @@ mod tests {
                 assert_eq!(a.uid, Some(100), "new UID should be max+1 = 100");
             }
             _ => panic!("expected aux"),
+        }
+    }
+
+    /// A uid the view refers to is taken, though no element has it: a new
+    /// variable with it would become what the reference names. Rows: every
+    /// element kind, with each uid a kind can refer to.
+    #[test]
+    fn a_new_variable_takes_no_uid_the_view_refers_to() {
+        use datamodel::view_element::{self, FlowPoint, LabelSide, LinkShape};
+        use datamodel::{Rect, View, ViewElement};
+        let (x, y, label_side) = (0.0, 0.0, LabelSide::Bottom);
+        let name = String::new;
+        let link = |from_uid, to_uid| {
+            ViewElement::Link(view_element::Link {
+                uid: 7,
+                from_uid,
+                to_uid,
+                shape: LinkShape::Straight,
+                polarity: None,
+            })
+        };
+        let flow = |from, to| {
+            let point = |attached_to_uid| FlowPoint {
+                x,
+                y,
+                attached_to_uid,
+            };
+            ViewElement::Flow(view_element::Flow {
+                name: name(),
+                uid: 7,
+                x,
+                y,
+                label_side,
+                points: vec![point(from), point(None), point(to)],
+                compat: None,
+                label_compat: None,
+            })
+        };
+        let rows: Vec<(ViewElement, i32)> = vec![
+            (link(50, 1), 51),
+            (link(1, 50), 51),
+            (
+                ViewElement::Alias(view_element::Alias {
+                    uid: 7,
+                    alias_of_uid: 50,
+                    x,
+                    y,
+                    label_side,
+                    compat: None,
+                }),
+                51,
+            ),
+            (
+                ViewElement::Cloud(view_element::Cloud {
+                    uid: 7,
+                    flow_uid: 50,
+                    x,
+                    y,
+                    compat: None,
+                }),
+                51,
+            ),
+            (flow(Some(50), None), 51),
+            (flow(None, Some(50)), 51),
+            (flow(None, None), 8),
+            (
+                ViewElement::Aux(view_element::Aux {
+                    name: name(),
+                    uid: 7,
+                    x,
+                    y,
+                    label_side,
+                    compat: None,
+                }),
+                8,
+            ),
+            (
+                ViewElement::Stock(view_element::Stock {
+                    name: name(),
+                    uid: 7,
+                    x,
+                    y,
+                    label_side,
+                    compat: None,
+                }),
+                8,
+            ),
+            (
+                ViewElement::Module(view_element::Module {
+                    name: name(),
+                    uid: 7,
+                    x,
+                    y,
+                    label_side,
+                }),
+                8,
+            ),
+            (
+                ViewElement::Group(view_element::Group {
+                    uid: 7,
+                    name: name(),
+                    x,
+                    y,
+                    width: 1.0,
+                    height: 1.0,
+                    is_mdl_view_marker: false,
+                }),
+                8,
+            ),
+        ];
+        for (element, expected) in rows {
+            let row = format!("{element:?}");
+            let mut project = TestProject::new("test").build_datamodel();
+            project.models[0].views = vec![View::StockFlow(datamodel::StockFlow {
+                name: None,
+                elements: vec![element].into(),
+                view_box: Rect {
+                    x,
+                    y,
+                    width: 0.0,
+                    height: 0.0,
+                },
+                zoom: 1.0,
+                use_lettered_polarity: false,
+                font: None,
+                sketch_compat: None,
+            })];
+            let made = datamodel::Aux {
+                ident: "made".to_string(),
+                equation: Equation::Scalar("1".to_string()),
+                documentation: String::new(),
+                units: None,
+                gf: None,
+                ai_state: None,
+                uid: None,
+                compat: datamodel::Compat::default(),
+            };
+            let patch = ProjectPatch {
+                project_ops: vec![],
+                models: vec![ModelPatch {
+                    name: "main".to_string(),
+                    ops: vec![ModelOperation::UpsertAux(made)],
+                }],
+            };
+            apply_patch(&mut project, patch).unwrap();
+            let uid = project
+                .get_model("main")
+                .unwrap()
+                .get_variable("made")
+                .unwrap()
+                .get_uid();
+            assert_eq!(uid, Some(expected), "{row}");
         }
     }
 

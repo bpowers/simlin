@@ -14,6 +14,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 
 use crate::common::{Rect, calc_view_box};
+use crate::connector::connector_bounds;
 use crate::elements::{
     alias_bounds, aux_bounds, cloud_bounds, group_bounds, module_bounds, stock_bounds,
 };
@@ -75,12 +76,14 @@ impl ResolvedElement<'_> {
         }
     }
 
-    /// The box this element folds into the diagram's fit-to-content bounds.
-    /// Connectors fold nothing, matching the web canvas.
-    fn content_bounds(&self) -> Option<Rect> {
+    /// The box this element folds into the diagram's fit-to-content bounds,
+    /// matching the web canvas (`computeElementBounds`).
+    fn content_bounds(&self, is_arrayed: &dyn Fn(&str) -> bool) -> Option<Rect> {
         match self {
             ResolvedElement::Group(group) => Some(group_bounds(group)),
-            ResolvedElement::Link { .. } => None,
+            ResolvedElement::Link { link, from, to } => {
+                connector_bounds(link, from, to, is_arrayed)
+            }
             ResolvedElement::Alias {
                 alias,
                 alias_of_name,
@@ -185,7 +188,7 @@ pub fn resolve_view<'a>(
     let content_bounds = calc_view_box(
         &elements
             .iter()
-            .map(ResolvedElement::content_bounds)
+            .map(|element| element.content_bounds(&is_arrayed))
             .collect::<Vec<_>>(),
     );
     let mut elements = elements;

@@ -13,7 +13,8 @@
 //! - **Scope.** An element the edit did not touch comes back exactly as it
 //!   was. What counts as touched is derived from the two models and the patch:
 //!   a deleted variable (its element, clouds, aliases and links go), a renamed
-//!   one (only its name changes), one whose kind changed (it is rebuilt, and
+//!   one (only its name changes), a ghost the edit leaves no link at (it goes),
+//!   one whose kind changed (it is rebuilt, and
 //!   anything but a flow keeps its center, unless its new shape there would
 //!   cover another shape), and a flow whose attachment changed
 //!   (its pipe, valve and clouds may be rebuilt). A link whose dependency
@@ -54,9 +55,10 @@ use simlin_diagram::common::Rect;
 use simlin_edit::editing::invariants::{Mode, check_flow_invariants};
 
 use super::compute_dependency_metadata;
-use super::config::LayoutConfig;
+use super::cost::view_cost;
+use super::elements::arrayed_idents;
+use super::incremental::drawn_shape;
 use super::metadata::ComputedMetadata;
-use super::metrics::{MetricWeights, compute_layout_metrics, node_shape_box};
 
 /// Coordinates within this distance are the same position.
 const GEOMETRY_EPSILON: f64 = 1e-6;
@@ -348,7 +350,7 @@ fn distance(a: (f64, f64), b: (f64, f64)) -> f64 {
 }
 
 fn region_of(e: &ViewElement) -> Option<[f64; 4]> {
-    let r = node_shape_box(e)?;
+    let r = drawn_shape(e)?;
     Some([r.left, r.top, r.right, r.bottom])
 }
 
@@ -598,11 +600,16 @@ fn same_shape_kind(a: &LinkShape, b: &LinkShape) -> bool {
 
 /// Audit one edit.
 pub fn audit_edit(input: &EditInput) -> EditAudit {
-    let config = LayoutConfig::default();
-    let weights = MetricWeights::default();
+    let cost = |project: &datamodel::Project, view: &StockFlow| {
+        let arrayed = project
+            .get_model(input.model_name)
+            .map(arrayed_idents)
+            .unwrap_or_default();
+        view_cost(view, &|name| arrayed.contains(canonicalize(name).as_ref())).total()
+    };
     let mut audit = EditAudit {
-        cost_before: compute_layout_metrics(input.before_view, &config).weighted_cost(&weights),
-        cost_after: compute_layout_metrics(input.after_view, &config).weighted_cost(&weights),
+        cost_before: cost(input.before, input.before_view),
+        cost_after: cost(input.after, input.after_view),
         ..EditAudit::default()
     };
     let (Some(before), Some(after)) = (
@@ -839,6 +846,18 @@ fn scope_findings(
                         ));
                     }
                 }
+                // A ghost stands where it does for its readers: it goes with
+                // the last link the edit takes from it, and never otherwise.
+                _ if links_at(before.view, a.uid) > 0 && links_at(after.view, a.uid) == 0 => {
+                    if e1.is_some() {
+                        findings.push(Finding::new(
+                            FindingKind::DeletedElementRemains,
+                            subject,
+                            "no link reads it any more",
+                            e1.and_then(region_of),
+                        ));
+                    }
+                }
                 _ => findings.extend(unchanged_finding(e0, e1, after, "", &subject)),
             },
             ViewElement::Group(_) => {
@@ -876,14 +895,14 @@ fn scope_findings(
                         // A larger body at the old center (a parameter turned
                         // into a stock) may have to move off what it covers.
                         let rebuilt_uid = rebuilt.map(ViewElement::get_uid);
-                        let blocked = rebuilt.and_then(node_shape_box).is_some_and(|b| {
+                        let blocked = rebuilt.and_then(drawn_shape).is_some_and(|b| {
                             let (dx, dy) = (c0.0 - c1.0, c0.1 - c1.1);
                             after
                                 .view
                                 .elements
                                 .iter()
                                 .filter(|e| Some(e.get_uid()) != rebuilt_uid)
-                                .filter_map(node_shape_box)
+                                .filter_map(drawn_shape)
                                 .any(|r| {
                                     let w = r.right.min(b.right + dx) - r.left.max(b.left + dx);
                                     let h = r.bottom.min(b.bottom + dy) - r.top.max(b.top + dy);
@@ -1364,7 +1383,7 @@ fn placement_findings(before: &Side, side: &Side, changed: &HashSet<i32>, out: &
         s.view
             .elements
             .iter()
-            .filter_map(|e| node_shape_box(e).map(|r| (e.get_uid(), r)))
+            .filter_map(|e| drawn_shape(e).map(|r| (e.get_uid(), r)))
             .collect()
     };
     // The pairs the author's view already overlapped: an imported view can
@@ -1384,7 +1403,7 @@ fn placement_findings(before: &Side, side: &Side, changed: &HashSet<i32>, out: &
         .view
         .elements
         .iter()
-        .filter_map(|e| node_shape_box(e).map(|r| (e, r)))
+        .filter_map(|e| drawn_shape(e).map(|r| (e, r)))
         .collect();
     let mut reported: HashSet<(i32, i32)> = HashSet::new();
     for (e, r) in &shapes {
@@ -1457,6 +1476,14 @@ fn placement_findings(before: &Side, side: &Side, changed: &HashSet<i32>, out: &
             }
         }
     }
+}
+
+/// How many links a view draws at the element `uid`.
+fn links_at(view: &StockFlow, uid: i32) -> usize {
+    view.elements
+        .iter()
+        .filter(|e| matches!(e, ViewElement::Link(l) if l.from_uid == uid || l.to_uid == uid))
+        .count()
 }
 
 #[cfg(test)]

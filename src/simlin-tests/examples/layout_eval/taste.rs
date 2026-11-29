@@ -3,16 +3,15 @@
 // Version 2.0, that can be found in the LICENSE file.
 
 //! Metamorphic taste checks: degrade a good diagram in a way every modeler
-//! would call worse, and record whether the metric agrees. See
+//! would call worse, and record whether the cost agrees. See
 //! `layout::taste` for the degradations.
 
 use serde::{Deserialize, Serialize};
 use simlin_base::datamodel::StockFlow;
-use simlin_layout::config::LayoutConfig;
-use simlin_layout::metrics::{LayoutMetrics, MetricWeights, compute_layout_metrics};
+use simlin_layout::cost::view_cost;
 use simlin_layout::taste::{Degradation, degrade};
 
-/// The smallest relative cost increase that counts as the metric noticing a
+/// The smallest relative cost increase that counts as the cost noticing a
 /// degradation. Anything below reads as indifference.
 const NOTICE_RATIO: f64 = 0.01;
 
@@ -22,33 +21,24 @@ pub struct TasteCheck {
     pub degradation: String,
     /// `degraded / original - 1`, or `None` when the degradation did not apply.
     pub delta_ratio: Option<f64>,
-    /// Whether the metric penalized the degradation by at least `NOTICE_RATIO`.
+    /// Whether the cost charged the degradation by at least `NOTICE_RATIO`.
     pub noticed: Option<bool>,
-    /// The degraded diagram's per-term metrics: the data a weight calibration
-    /// fits against (every check is a judged pair "original beats degraded").
-    #[serde(default)]
-    pub degraded_metrics: Option<LayoutMetrics>,
 }
 
 /// Every battery degradation applied to `view`.
-pub fn run_battery(view: &StockFlow) -> Vec<TasteCheck> {
-    let cfg = LayoutConfig::default();
-    let weights = MetricWeights::default();
-    let base = compute_layout_metrics(view, &cfg).weighted_cost(&weights);
+pub fn run_battery(view: &StockFlow, is_arrayed: &dyn Fn(&str) -> bool) -> Vec<TasteCheck> {
+    let base = view_cost(view, is_arrayed).total();
     Degradation::battery()
         .iter()
         .map(|&d| {
-            let degraded_metrics =
-                degrade(view, d).map(|degraded| compute_layout_metrics(&degraded, &cfg));
+            let degraded = degrade(view, d).map(|v| view_cost(&v, is_arrayed).total());
             // A zero-cost original has no ratio to speak of: any increase is
             // "noticed", measured against a small floor.
-            let delta_ratio =
-                degraded_metrics.map(|m| (m.weighted_cost(&weights) - base) / base.max(1e-3));
+            let delta_ratio = degraded.map(|cost| (cost - base) / base.max(1e-3));
             TasteCheck {
                 degradation: d.name().to_string(),
                 delta_ratio,
                 noticed: delta_ratio.map(|r| r >= NOTICE_RATIO),
-                degraded_metrics,
             }
         })
         .collect()

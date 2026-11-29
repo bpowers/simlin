@@ -8,20 +8,18 @@ use crate::arrowhead::{
     ArrowheadGeometry, ArrowheadType, arrowhead_geometry, render_arrowhead_geometry,
 };
 use crate::common::{
-    Circle, Point, deg_to_rad, escape_xml_attr, is_inf, is_zero, js_format_number, rad_to_deg,
-    square,
+    Circle, Point, Rect, deg_to_rad, escape_xml_attr, is_inf, is_zero, js_format_number,
+    rad_to_deg, square,
 };
 use crate::constants::*;
 use simlin_base::datamodel::ViewElement;
 use simlin_base::datamodel::view_element::{self, LinkShape};
 
 /// Number of straight segments used to approximate a drawn arc connector when
-/// producing its polyline for crossing detection and metric computation. 16
-/// segments closely tracks the curve: the maximum chord-to-arc deviation for a
-/// half-circle sampled this finely is well under a pixel at typical diagram
-/// radii, which is more than enough to detect whether the arc crosses another
-/// edge. It does not affect rendered SVG (the renderer still emits a single
-/// `A` arc command); it only governs the sampled geometry the metric sees.
+/// producing its polyline for hit testing. 16 segments closely tracks the
+/// curve: the maximum chord-to-arc deviation for a half-circle sampled this
+/// finely is well under a pixel at typical diagram radii. It does not affect
+/// rendered SVG (the renderer still emits a single `A` arc command).
 pub const ARC_POLYLINE_SAMPLES: usize = 16;
 
 enum ElementShape {
@@ -411,30 +409,18 @@ fn arc_geometry(
         _ => return None,
     };
 
-    let from_theta = (from_visual.1 - circ.y).atan2(from_visual.0 - circ.x);
-    let to_theta = (to_visual.1 - circ.y).atan2(to_visual.0 - circ.x);
-    let mut span_theta = to_theta - from_theta;
-    if span_theta > deg_to_rad(180.0) {
-        span_theta -= deg_to_rad(360.0);
-    }
+    let (takeoff_x, takeoff_y) = (takeoff_angle.cos(), takeoff_angle.sin());
 
-    let mut inv = span_theta > 0.0 || span_theta <= deg_to_rad(-180.0);
+    // The arc leaves the source along its takeoff, so it runs around its circle
+    // the way the takeoff turns about the circle's center -- also where it is
+    // exactly half the circle, and the center is on neither side of the chord.
+    let inv = (from_visual.0 - circ.x) * takeoff_y - (from_visual.1 - circ.y) * takeoff_x > 0.0;
 
-    let side1 = (circ.x - from_visual.0) * (to_visual.1 - from_visual.1)
-        - (circ.y - from_visual.1) * (to_visual.0 - from_visual.0);
-    let start_a = intersect_element_arc(from, &circ, inv, is_arrayed_fn);
-    let start_r = (square(start_a.x - from_visual.0) + square(start_a.y - from_visual.1)).sqrt();
-    let takeoff_point = Point {
-        x: from_visual.0 + start_r * takeoff_angle.cos(),
-        y: from_visual.1 + start_r * takeoff_angle.sin(),
-    };
-    let side2 = (takeoff_point.x - from_visual.0) * (to_visual.1 - from_visual.1)
-        - (takeoff_point.y - from_visual.1) * (to_visual.0 - from_visual.0);
-
+    // It is the longer way around when it bulges to the side the center is on.
+    let chord = (to_visual.0 - from_visual.0, to_visual.1 - from_visual.1);
+    let side1 = (circ.x - from_visual.0) * chord.1 - (circ.y - from_visual.1) * chord.0;
+    let side2 = takeoff_x * chord.1 - takeoff_y * chord.0;
     let sweep = (side1 < 0.0) == (side2 < 0.0);
-    if sweep {
-        inv = !inv;
-    }
 
     let start = Point {
         x: from_visual.0,
@@ -462,41 +448,72 @@ fn arc_geometry(
     })
 }
 
+/// The box a connector's arc covers, its ends included: `None` for a connector
+/// drawn straight, which stays between the elements it joins, or not drawn.
+///
+/// On thousandths of a unit, so that the last bit of a trigonometric function,
+/// which the two renderers' languages may round differently, never decides
+/// which whole unit a fit-to-content edge falls on.
+pub fn connector_bounds(
+    element: &view_element::Link,
+    from: &ViewElement,
+    to: &ViewElement,
+    is_arrayed_fn: &dyn Fn(&str) -> bool,
+) -> Option<Rect> {
+    let ConnectorGeometry::Arc(g) = connector_geometry(element, from, to, is_arrayed_fn) else {
+        return None;
+    };
+    let full = 2.0 * PI;
+    let ahead = |from: f64, to: f64| {
+        let d = if g.inv { to - from } else { from - to };
+        ((d % full) + full) % full
+    };
+    let start = (g.start.y - g.circ.y).atan2(g.start.x - g.circ.x);
+    let end = (g.arc_end.y - g.circ.y).atan2(g.arc_end.x - g.circ.x);
+    let span = ahead(start, end);
+    let mut xs = vec![g.start.x, g.arc_end.x];
+    let mut ys = vec![g.start.y, g.arc_end.y];
+    // Where the arc turns back: the extremes of its circle that lie on it.
+    for (theta, x, y) in [
+        (0.0, 1.0, 0.0),
+        (PI / 2.0, 0.0, 1.0),
+        (PI, -1.0, 0.0),
+        (-PI / 2.0, 0.0, -1.0),
+    ] {
+        if ahead(start, theta) < span {
+            xs.push(g.circ.x + g.circ.r * x);
+            ys.push(g.circ.y + g.circ.r * y);
+        }
+    }
+    let tidy = |v: f64| (v * 1000.0 + 0.5).floor() / 1000.0;
+    let least = |vs: &[f64]| tidy(vs.iter().copied().fold(f64::INFINITY, f64::min));
+    let most = |vs: &[f64]| tidy(vs.iter().copied().fold(f64::NEG_INFINITY, f64::max));
+    let bounds = Rect {
+        top: least(&ys),
+        left: least(&xs),
+        right: most(&xs),
+        bottom: most(&ys),
+    };
+    let finite = [bounds.top, bounds.left, bounds.right, bounds.bottom]
+        .iter()
+        .all(|v| v.is_finite());
+    finite.then_some(bounds)
+}
+
 /// Sample the drawn SVG arc as a polyline from `g.start` to `g.arc_end` along
-/// `g.circ`, honoring the SVG large-arc (`g.sweep`) and sweep (`g.inv`) flags.
-/// Uses the standard SVG endpoint->center arc parametrization: derive the
-/// start angle and a signed sweep `delta` from the two endpoint angles, then
-/// adjust `delta` so its sign matches the sweep-flag and its magnitude matches
-/// the large-arc-flag. Returns `samples.max(2) + 1` points.
+/// `g.circ`, around it the way the SVG sweep-flag (`g.inv`) says. Its circle and
+/// that direction are the whole arc: the large-arc flag follows from them, and
+/// on exactly half a circle says nothing. Returns `samples.max(2) + 1` points.
 fn sample_arc(g: &ArcGeometry, samples: usize) -> Vec<Point> {
     let n = samples.max(2);
     let theta0 = (g.start.y - g.circ.y).atan2(g.start.x - g.circ.x);
     let theta1 = (g.arc_end.y - g.circ.y).atan2(g.arc_end.x - g.circ.x);
-    // SVG sweep-flag (g.inv) selects direction; large-arc-flag (g.sweep)
-    // selects the >180-degree arc. Normalize delta accordingly.
-    let mut delta = theta1 - theta0;
-    let two_pi = 2.0 * std::f64::consts::PI;
-    // bring delta into (-2pi, 2pi)
-    while delta <= -two_pi {
-        delta += two_pi;
-    }
-    while delta >= two_pi {
-        delta -= two_pi;
-    }
-    let sweep_positive = g.inv; // sweep-flag set => angles increase
-    if sweep_positive && delta < 0.0 {
-        delta += two_pi;
-    }
-    if !sweep_positive && delta > 0.0 {
-        delta -= two_pi;
-    }
-    let large = g.sweep; // large-arc-flag
-    if large && delta.abs() < std::f64::consts::PI {
-        delta += if delta >= 0.0 { two_pi } else { -two_pi };
-    }
-    if !large && delta.abs() > std::f64::consts::PI {
-        delta += if delta >= 0.0 { -two_pi } else { two_pi };
-    }
+    let full = 2.0 * PI;
+    let delta = if g.inv {
+        (theta1 - theta0).rem_euclid(full)
+    } else {
+        -(theta0 - theta1).rem_euclid(full)
+    };
     (0..=n)
         .map(|i| {
             let t = i as f64 / n as f64;
@@ -509,8 +526,7 @@ fn sample_arc(g: &ArcGeometry, samples: usize) -> Vec<Point> {
         .collect()
 }
 
-/// The polyline the renderer draws for a connector, as the metric/crossing
-/// code sees it. Straight links are clipped to element boundaries (matching
+/// The polyline the renderer draws for a connector. Straight links are clipped to element boundaries (matching
 /// `render_straight_line`); arcs are sampled center-to-center along the arc
 /// circle (matching `render_arc`, which draws start=from_visual to
 /// arc_end=to_visual); MultiPoint links return an empty vec because the
@@ -1157,5 +1173,114 @@ mod tests {
             "inv flag should select different points even with small arc radius, got dist={}",
             dist
         );
+    }
+
+    /// An arc leaves its source along its takeoff, whichever way its chord
+    /// runs: over every takeoff and chord on a grid that holds the exact half
+    /// circles (a takeoff square to its chord), leaving out only the straight
+    /// links and the takeoffs so near backward that no circle holds both ends.
+    #[test]
+    fn an_arc_leaves_along_its_takeoff() {
+        let mut half_circles = 0;
+        for chord in (0..360).step_by(15) {
+            let (sin, cos) = deg_to_rad(chord as f64).sin_cos();
+            // On whole coordinates, as a chord along an axis is drawn.
+            let (x, y) = ((120.0 * cos).round(), (120.0 * sin).round());
+            let from = make_aux_ve(300.0, 300.0, "a", 1);
+            let to = make_aux_ve(300.0 + x, 300.0 + y, "b", 2);
+            for takeoff in (-180..180).step_by(5) {
+                let mut bow = (takeoff as f64 - rad_to_deg(y.atan2(x))) % 360.0;
+                if bow > 180.0 {
+                    bow -= 360.0;
+                } else if bow <= -180.0 {
+                    bow += 360.0;
+                }
+                if bow.abs() < STRAIGHT_LINE_MAX || bow.abs() > 150.0 {
+                    continue;
+                }
+                half_circles += usize::from(bow.abs() == 90.0);
+                let link = view_element::Link {
+                    uid: 10,
+                    from_uid: 1,
+                    to_uid: 2,
+                    shape: LinkShape::Arc(takeoff as f64),
+                    polarity: None,
+                };
+                let pts = connector_polyline(&link, &from, &to, &not_arrayed, 64);
+                assert!(
+                    pts.len() > 2,
+                    "chord {chord}, takeoff {takeoff}: an arc is drawn"
+                );
+                let (dx, dy) = (pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+                let (sin, cos) = deg_to_rad(takeoff as f64).sin_cos();
+                let along = (dx * cos + dy * sin) / (dx * dx + dy * dy).sqrt();
+                assert!(
+                    along > 0.99,
+                    "chord {chord}, takeoff {takeoff}: leaves {dx},{dy}"
+                );
+                let end = pts[pts.len() - 1];
+                assert!((end.x - 300.0 - x).abs() < 1e-6 && (end.y - 300.0 - y).abs() < 1e-6);
+            }
+        }
+        assert!(half_circles > 0);
+    }
+
+    /// The box of an arc is the box of its drawn curve, whichever way its chord
+    /// and its takeoff run; a straight link has none.
+    #[test]
+    fn an_arcs_bounds_are_its_curves() {
+        for chord in (0..360).step_by(15) {
+            let (sin, cos) = deg_to_rad(chord as f64).sin_cos();
+            let from = make_aux_ve(300.0, 300.0, "a", 1);
+            let to = make_aux_ve(300.0 + 120.0 * cos, 300.0 + 120.0 * sin, "b", 2);
+            for bow in (-150..=150).step_by(10) {
+                let mut takeoff = (chord + bow) as f64;
+                if takeoff > 180.0 {
+                    takeoff -= 360.0;
+                }
+                let link = view_element::Link {
+                    uid: 10,
+                    from_uid: 1,
+                    to_uid: 2,
+                    shape: LinkShape::Arc(takeoff),
+                    polarity: None,
+                };
+                let bounds = connector_bounds(&link, &from, &to, &not_arrayed);
+                if is_straight_line(&link, &from, &to, &not_arrayed) {
+                    assert_eq!(bounds, None);
+                    continue;
+                }
+                let b = bounds.expect("an arc has bounds");
+                let pts = connector_polyline(&link, &from, &to, &not_arrayed, 720);
+                let least =
+                    |of: fn(&Point) -> f64| pts.iter().map(of).fold(f64::INFINITY, f64::min);
+                let most =
+                    |of: fn(&Point) -> f64| pts.iter().map(of).fold(f64::NEG_INFINITY, f64::max);
+                for (ours, curve) in [
+                    (b.left, least(|p| p.x)),
+                    (b.right, most(|p| p.x)),
+                    (b.top, least(|p| p.y)),
+                    (b.bottom, most(|p| p.y)),
+                ] {
+                    assert!(
+                        (ours - curve).abs() < 0.01,
+                        "chord {chord}, bow {bow}: {ours} for {curve}"
+                    );
+                }
+            }
+        }
+        // A link between things that draw nowhere is not drawn.
+        let multi = view_element::Link {
+            uid: 10,
+            from_uid: 1,
+            to_uid: 2,
+            shape: LinkShape::MultiPoint(Vec::new()),
+            polarity: None,
+        };
+        let (a, b) = (
+            make_aux_ve(0.0, 0.0, "a", 1),
+            make_aux_ve(90.0, 0.0, "b", 2),
+        );
+        assert_eq!(connector_bounds(&multi, &a, &b, &not_arrayed), None);
     }
 }

@@ -31,8 +31,6 @@ pub struct Knobs {
     pub write_baseline: bool,
     /// `LAYOUT_EVAL_COMPARE`: a previous run's output dir to diff against.
     pub compare_dir: Option<String>,
-    /// `LAYOUT_EVAL_DECLUTTER=0` disables the declutter pass in the seed sweep.
-    pub declutter: bool,
     /// `LAYOUT_EVAL_REPLAY_STEPS`: edits in the incremental-build replay; 0
     /// skips it.
     pub replay_steps: usize,
@@ -104,10 +102,6 @@ impl Knobs {
             compare_dir: env::var("LAYOUT_EVAL_COMPARE")
                 .ok()
                 .filter(|s| !s.trim().is_empty()),
-            declutter: !matches!(
-                env::var("LAYOUT_EVAL_DECLUTTER").unwrap_or_default().trim(),
-                "0" | "false"
-            ),
             replay_steps: env::var("LAYOUT_EVAL_REPLAY_STEPS")
                 .ok()
                 .and_then(|v| v.parse().ok())

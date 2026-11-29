@@ -71,10 +71,8 @@ pub(crate) fn render_aux(element: &view_element::Aux, is_arrayed: bool) -> Strin
 }
 
 /// The aux's bare *shape* box (the circle's bounding rect), WITHOUT its label.
-/// `aux_bounds` is this box merged with the label; quality metrics that already
-/// account for labels separately (e.g. label-vs-node overlap) need the
-/// label-free shape to avoid double-counting the label area.
-pub fn aux_shape_bounds(element: &view_element::Aux) -> Rect {
+/// `aux_bounds` is this box merged with the label.
+pub(crate) fn aux_shape_bounds(element: &view_element::Aux) -> Rect {
     let cx = element.x;
     let cy = element.y;
     let r = AUX_RADIUS;
@@ -160,7 +158,7 @@ pub(crate) fn render_stock(element: &view_element::Stock, is_arrayed: bool) -> S
 
 /// The stock's bare *shape* box (the rect), WITHOUT its label. See
 /// `aux_shape_bounds` for why the label-free shape is exposed separately.
-pub fn stock_shape_bounds(element: &view_element::Stock) -> Rect {
+pub(crate) fn stock_shape_bounds(element: &view_element::Stock) -> Rect {
     let cx = element.x;
     let cy = element.y;
     let w = STOCK_WIDTH;
@@ -236,7 +234,7 @@ pub(crate) fn render_module(element: &view_element::Module) -> String {
 
 /// The module's bare *shape* box (the rounded rect), WITHOUT its label. See
 /// `aux_shape_bounds` for why the label-free shape is exposed separately.
-pub fn module_shape_bounds(element: &view_element::Module) -> Rect {
+pub(crate) fn module_shape_bounds(element: &view_element::Module) -> Rect {
     let cx = element.x;
     let cy = element.y;
     let w = MODULE_WIDTH;

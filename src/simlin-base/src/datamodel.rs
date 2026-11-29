@@ -1618,6 +1618,21 @@ impl ViewElement {
         }
     }
 
+    /// The uids this element refers to: what it joins, belongs to or repeats.
+    /// A view may refer to a uid no element of it has.
+    pub fn referenced_uids(&self) -> Vec<i32> {
+        match self {
+            ViewElement::Link(l) => vec![l.from_uid, l.to_uid],
+            ViewElement::Alias(a) => vec![a.alias_of_uid],
+            ViewElement::Cloud(c) => vec![c.flow_uid],
+            ViewElement::Flow(f) => f.points.iter().filter_map(|p| p.attached_to_uid).collect(),
+            ViewElement::Aux(_)
+            | ViewElement::Stock(_)
+            | ViewElement::Module(_)
+            | ViewElement::Group(_) => Vec::new(),
+        }
+    }
+
     pub fn get_name(&self) -> Option<&str> {
         match self {
             ViewElement::Aux(var) => Some(var.name.as_str()),

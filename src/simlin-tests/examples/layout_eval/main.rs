@@ -5,7 +5,7 @@
 //! Layout-quality evaluation sweep (on-demand; NOT part of `cargo test`).
 //!
 //! For each corpus model: lay it out across many seeds and score each layout
-//! with the layout-quality metric (the algorithm's quality DISTRIBUTION), run
+//! by what it costs its reader (the algorithm's quality DISTRIBUTION), run
 //! the production `generate_best_layout` call once, timed (what a user GETS),
 //! replay building the model over a few edits with the diagram synced
 //! incrementally after each (what an agent or notebook user GETS), and render
@@ -17,8 +17,8 @@
 //! `edits.json` and an `edits.html` contact sheet of marked before and after
 //! renders.
 //!
-//! This is a thin imperative shell over the metric core
-//! (`layout::metrics::compute_layout_metrics`), the statistics core
+//! This is a thin imperative shell over the cost
+//! (`cost::read_view`), the statistics core
 //! (`layout::eval_stats`), and the edit audit.
 //!
 //! Usage:
@@ -32,19 +32,18 @@
 //!   LAYOUT_EVAL_SEEDS          number of seeds M to sample (default: 25)
 //!   LAYOUT_EVAL_OUT            output directory (default: repo-root target/layout-eval)
 //!   LAYOUT_EVAL_COMPARE        a previous run's output dir: diff this run against
-//!                              its corpus.json (re-scored under this run's weights)
-//!                              and show its per-term values beside this run's
+//!                              its corpus.json and show its per-term values beside
+//!                              this run's
 //!   LAYOUT_EVAL_WRITE_BASELINE 1 -> write this run's report to the committed
 //!                              baseline JSON instead of diffing against it
-//!   LAYOUT_EVAL_DECLUTTER      0 -> disable the declutter pass in the seed sweep
 //!   LAYOUT_EVAL_REPLAY_STEPS   edits in the incremental-build replay (default 4;
 //!                              0 skips the replay)
 //!   LAYOUT_EVAL_EDITS          0 -> skip the edit scenarios
 //!
 //! Baseline diff: the committed `examples/layout_eval_baseline.json` (a
-//! serialized `CorpusReport`) records a reference run. A normal run re-scores
-//! it under the current weights, compares, and embeds the per-model + paired
-//! aggregate verdicts into `metrics.json` and `index.html`.
+//! serialized `CorpusReport`) records a reference run. A normal run compares
+//! against it and embeds the per-model + paired aggregate verdicts into
+//! `metrics.json` and `index.html`.
 //!
 //! Draws with simlin-diagram's `png_render` rasterizer and opens models with
 //! simlin-formats' `file_io`, so Vensim corpus models that reference external
@@ -59,9 +58,7 @@ mod report;
 mod sweep;
 mod taste;
 
-use simlin_layout::LAYOUT_SEEDS;
 use simlin_layout::eval_stats::{Comparison, CorpusReport, ModelStats, compare};
-use simlin_layout::metrics::MetricWeights;
 
 use corpus::{ModelSpec, Reference};
 use knobs::Knobs;
@@ -118,7 +115,7 @@ fn process_model(
     let variables = corpus::variable_count(&project);
     println!("loaded {}: {variables} variables", spec.key);
 
-    let stats = sweep::sweep_model(&spec.key, &project, seeds, knobs.declutter);
+    let stats = sweep::sweep_model(&spec.key, &project, seeds);
     if stats.samples.is_empty() {
         return Err(format!(
             "no usable layout: all {} seed(s) failed to lay out",
@@ -140,6 +137,18 @@ fn process_model(
             true,
         )
     });
+    let is_arrayed = corpus::arrayed(&project);
+    let reference_named = reference_view.and_then(|sf| {
+        let named = simlin_layout::with_names_placed(sf, &is_arrayed);
+        render::render_view(
+            &project,
+            &named,
+            None,
+            &format!("{key}_reference_named.png"),
+            out,
+            false,
+        )
+    });
     let production_render = production.as_ref().and_then(|p| {
         render::render_view(
             &project,
@@ -151,7 +160,7 @@ fn process_model(
         )
     });
     let seed_render = |suffix: &str, seed: u64| {
-        sweep::seed_view(key, &project, seed, knobs.declutter).and_then(|view| {
+        sweep::seed_view(key, &project, seed).and_then(|view| {
             render::render_view(
                 &project,
                 &view,
@@ -177,6 +186,7 @@ fn process_model(
     });
     let renders = ModelRenders {
         reference,
+        reference_named,
         production: production_render,
         incremental,
         median: seed_render("median", stats.median_seed),
@@ -185,11 +195,14 @@ fn process_model(
 
     let (p25, p75) = stats.spread;
     println!(
-        "{key}: median={:.4} p25/p75={p25:.4}/{p75:.4} best_of_k={:.4} production={} (M={})",
+        "{key}: median={:.4} p25/p75={p25:.4}/{p75:.4} reference={} production={} (M={})",
         stats.median_cost,
-        stats.best_of_k_cost,
+        renders
+            .reference_named
+            .as_ref()
+            .map_or_else(|| "n/a".to_string(), |r| format!("{:.4}", r.cost.total())),
         match (&production, &renders.production) {
-            (Some(p), Some(r)) => format!("{:.4} in {:.0}ms", r.weighted_cost, p.elapsed_ms),
+            (Some(p), Some(r)) => format!("{:.4} in {:.0}ms", r.cost.total(), p.elapsed_ms),
             _ => "n/a".to_string(),
         },
         stats.samples.len(),
@@ -197,19 +210,21 @@ fn process_model(
     if let (Some(r), Some(render)) = (&replayed, &renders.incremental) {
         println!(
             "{key}: incremental={:.4} over {} edits in {:.0}ms",
-            render.weighted_cost, r.steps, r.elapsed_ms
+            render.cost.total(),
+            r.steps,
+            r.elapsed_ms
         );
     }
 
     // Taste checks run on the diagrams worth degrading: a single-view reference
     // (a stacked multi-view reference is not one diagram) and production.
     let taste_reference = match (reference_view, spec.reference) {
-        (Some(sf), Reference::Curated | Reference::Imported) => taste::run_battery(sf),
+        (Some(sf), Reference::Curated | Reference::Imported) => taste::run_battery(sf, &is_arrayed),
         _ => Vec::new(),
     };
     let taste_production = production
         .as_ref()
-        .map(|p| taste::run_battery(&p.view))
+        .map(|p| taste::run_battery(&p.view, &is_arrayed))
         .unwrap_or_default();
 
     let facts = ModelFacts {
@@ -229,25 +244,21 @@ fn process_model(
 }
 
 /// Diff `candidate` against the committed baseline (or re-seed it), printing
-/// and returning the verdicts. Both sides are scored under `weights`.
-fn baseline_comparison(
-    candidate: &CorpusReport,
-    weights: &MetricWeights,
-    knobs: &Knobs,
-) -> Option<Comparison> {
+/// and returning the verdicts. Costs are comparable only between runs priced by
+/// the same cost: after it changes, re-seed.
+fn baseline_comparison(candidate: &CorpusReport, knobs: &Knobs) -> Option<Comparison> {
     let path = baseline_path();
     if knobs.write_baseline {
         report::write_json(&path, candidate);
-        println!("note: re-seed this baseline after the metric terms change.");
+        println!("note: re-seed this baseline after the cost changes.");
         return None;
     }
-    let baseline = report::read_corpus(&path)?.rescored(weights, &LAYOUT_SEEDS);
-    let cmp = compare(&baseline, candidate);
+    let cmp = compare(&report::read_corpus(&path)?, candidate);
     report::print_comparison("committed baseline", &cmp);
     Some(cmp)
 }
 
-/// Print, per degradation, on how many diagrams the metric penalized it.
+/// Print, per degradation, on how many diagrams the cost rose.
 fn print_taste_summary(facts: &[ModelFacts]) {
     let Some(first) = facts.iter().find(|f| !f.taste_production.is_empty()) else {
         return;
@@ -300,7 +311,6 @@ fn main() {
         edits::write(&edit_reports, &knobs.out);
     }
 
-    let weights = MetricWeights::default();
     let corpus = CorpusReport::from_model_stats(per_model);
     println!(
         "corpus: aggregate_cost={:.4} ({} model(s) scored)",
@@ -310,14 +320,13 @@ fn main() {
 
     print_taste_summary(&facts);
 
-    let baseline_cmp = baseline_comparison(&corpus, &weights, &knobs);
+    let baseline_cmp = baseline_comparison(&corpus, &knobs);
     let before_report = knobs
         .compare_dir
         .as_ref()
         .and_then(|dir| report::read_eval_report(&format!("{dir}/metrics.json")));
     let run_cmp = knobs.compare_dir.as_ref().and_then(|dir| {
-        let before =
-            report::read_corpus(&format!("{dir}/corpus.json"))?.rescored(&weights, &LAYOUT_SEEDS);
+        let before = report::read_corpus(&format!("{dir}/corpus.json"))?;
         let cmp = compare(&before, &corpus);
         report::print_comparison(&format!("compared run {dir}"), &cmp);
         Some(cmp)
@@ -328,7 +337,6 @@ fn main() {
         &renders,
         &facts,
         corpus.aggregate_cost,
-        &weights,
         baseline_cmp,
         run_cmp,
     );

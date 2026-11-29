@@ -110,7 +110,7 @@ export function circleRectIntersections(circ: Circle, cx: number, cy: number, hw
   return points;
 }
 
-export function takeoffθ(props: Pick<ConnectorProps, 'element' | 'from' | 'to' | 'arcPoint'>): number {
+export function takeoffθ(props: ConnectorLine): number {
   const { element, from, to, arcPoint } = props;
 
   const fromVisual = getVisualCenter(from);
@@ -272,6 +272,9 @@ export interface ConnectorProps {
   arcPoint?: Point;
 }
 
+// What decides the line a connector is drawn along.
+type ConnectorLine = Pick<ConnectorProps, 'element' | 'from' | 'to' | 'arcPoint'>;
+
 export function intersectElementStraight(element: ViewElement, θ: number): Point {
   const { cx, cy } = getVisualCenter(element);
 
@@ -292,7 +295,7 @@ export function intersectElementStraight(element: ViewElement, θ: number): Poin
   };
 }
 
-export function isStraightLine(props: ConnectorProps): boolean {
+export function isStraightLine(props: ConnectorLine): boolean {
   const { element, arcPoint, from, to } = props;
 
   // If there's no arc defined and no arcPoint, draw a straight line
@@ -308,7 +311,7 @@ export function isStraightLine(props: ConnectorProps): boolean {
   return Math.abs(midθ - takeoffAngle) < degToRad(StraightLineMax);
 }
 
-function arcCircle(props: ConnectorProps): Circle | undefined {
+function arcCircle(props: ConnectorLine): Circle | undefined {
   const { from, to, arcPoint } = props;
 
   const fromVisual = getVisualCenter(from);
@@ -382,38 +385,96 @@ function arcCircle(props: ConnectorProps): Circle | undefined {
   return { r: cr, x: cx, y: cy };
 }
 
-export function boundStraightLine(props: ConnectorProps): Rect {
-  const { to, from } = props;
-  const fromVisual = getVisualCenter(from);
-  const toVisual = getVisualCenter(to);
-  return {
-    top: Math.min(toVisual.cy, fromVisual.cy),
-    left: Math.min(toVisual.cx, fromVisual.cx),
-    right: Math.max(toVisual.cx, fromVisual.cx),
-    bottom: Math.max(toVisual.cy, fromVisual.cy),
-  };
+interface ArcGeometry {
+  circ: Circle;
+  // The SVG path's ends: the two elements' visual centers.
+  start: Point;
+  arcEnd: Point;
+  // The SVG large-arc and sweep flags.
+  sweep: boolean;
+  inv: boolean;
 }
 
-export function boundArc(props: ConnectorProps): Rect | undefined {
+function arcGeometry(props: ConnectorLine): ArcGeometry | undefined {
+  const fromVisual = getVisualCenter(props.from);
+  const toVisual = getVisualCenter(props.to);
+
+  const takeoffAngle = takeoffθ(props);
   const circ = arcCircle(props);
-  if (!circ) {
+  if (circ === undefined) {
     return undefined;
   }
 
+  const takeoff = { x: cos(takeoffAngle), y: sin(takeoffAngle) };
+
+  // The arc leaves the source along its takeoff, so it runs around its circle
+  // the way the takeoff turns about the circle's center -- also where it is
+  // exactly half the circle, and the center is on neither side of the chord.
+  const inv = (fromVisual.cx - circ.x) * takeoff.y - (fromVisual.cy - circ.y) * takeoff.x > 0;
+
+  // It is the longer way around when it bulges to the side the center is on.
+  const chord = { x: toVisual.cx - fromVisual.cx, y: toVisual.cy - fromVisual.cy };
+  const side1 = (circ.x - fromVisual.cx) * chord.y - (circ.y - fromVisual.cy) * chord.x;
+  const side2 = takeoff.x * chord.y - takeoff.y * chord.x;
+  const sweep = side1 < 0 === side2 < 0;
+
   return {
-    top: circ.y - circ.r,
-    left: circ.x - circ.r,
-    right: circ.x + circ.r,
-    bottom: circ.y + circ.r,
+    circ,
+    start: { x: fromVisual.cx, y: fromVisual.cy },
+    arcEnd: { x: toVisual.cx, y: toVisual.cy },
+    sweep,
+    inv,
   };
 }
 
-export function connectorBounds(props: ConnectorProps): Rect | undefined {
+// The box a connector's arc covers, its ends included: undefined for a
+// connector drawn straight, which stays between the elements it joins, or not
+// drawn.
+//
+// On thousandths of a unit, so that the last bit of a trigonometric function,
+// which the two renderers' languages may round differently, never decides
+// which whole unit a fit-to-content edge falls on. (`connector_bounds` is the
+// Rust renderer's.)
+export function connectorBounds(props: ConnectorLine): Rect | undefined {
   if (isStraightLine(props)) {
-    return boundStraightLine(props);
-  } else {
-    return boundArc(props);
+    return undefined;
   }
+  const g = arcGeometry(props);
+  if (g === undefined) {
+    return undefined;
+  }
+  const { circ, start: p, arcEnd: q, inv } = g;
+  const full = 2 * PI;
+  const ahead = (from: number, to: number): number => {
+    const d = inv ? to - from : from - to;
+    return ((d % full) + full) % full;
+  };
+  const start = atan2(p.y - circ.y, p.x - circ.x);
+  const end = atan2(q.y - circ.y, q.x - circ.x);
+  const span = ahead(start, end);
+  const xs = [p.x, q.x];
+  const ys = [p.y, q.y];
+  // Where the arc turns back: the extremes of its circle that lie on it.
+  const extremes: readonly [number, number, number][] = [
+    [0, 1, 0],
+    [PI / 2, 0, 1],
+    [PI, -1, 0],
+    [-PI / 2, 0, -1],
+  ];
+  for (const [θ, x, y] of extremes) {
+    if (ahead(start, θ) < span) {
+      xs.push(circ.x + circ.r * x);
+      ys.push(circ.y + circ.r * y);
+    }
+  }
+  const tidy = (v: number): number => Math.floor(v * 1000 + 0.5) / 1000;
+  const bounds = {
+    top: tidy(Math.min(...ys)),
+    left: tidy(Math.min(...xs)),
+    right: tidy(Math.max(...xs)),
+    bottom: tidy(Math.max(...ys)),
+  };
+  return Object.values(bounds).every(isFinite) ? bounds : undefined;
 }
 
 export const Connector = React.memo(function Connector(props: ConnectorProps): React.ReactElement {
@@ -476,46 +537,12 @@ export const Connector = React.memo(function Connector(props: ConnectorProps): R
     );
   }
 
-  const fromVisual = getVisualCenter(from);
-  const toVisual = getVisualCenter(to);
-
-  const takeoffAngle = takeoffθ(props);
-  const circ = arcCircle(props);
-  if (circ === undefined) {
+  const g = arcGeometry(props);
+  if (g === undefined) {
     console.log('FIXME: arcCircle returned null');
     return <g key={element.uid} />;
   }
-
-  const fromθ = atan2(fromVisual.cy - circ.y, fromVisual.cx - circ.x);
-  const toθ = atan2(toVisual.cy - circ.y, toVisual.cx - circ.x);
-  let spanθ = toθ - fromθ;
-  if (spanθ > degToRad(180)) {
-    spanθ -= degToRad(360);
-  }
-
-  // if the sweep flag is set, we need to negate the
-  // inverse flag
-  let inv: boolean = spanθ > 0 || spanθ <= degToRad(-180);
-
-  const side1 =
-    (circ.x - fromVisual.cx) * (toVisual.cy - fromVisual.cy) - (circ.y - fromVisual.cy) * (toVisual.cx - fromVisual.cx);
-  const startA = intersectElementArc(from, circ, inv);
-  const startR = sqrt(square(startA.x - fromVisual.cx) + square(startA.y - fromVisual.cy));
-  const takeoffPoint = {
-    x: fromVisual.cx + startR * cos(takeoffAngle),
-    y: fromVisual.cy + startR * sin(takeoffAngle),
-  };
-  const side2 =
-    (takeoffPoint.x - fromVisual.cx) * (toVisual.cy - fromVisual.cy) -
-    (takeoffPoint.y - fromVisual.cy) * (toVisual.cx - fromVisual.cx);
-
-  const sweep = side1 < 0 === side2 < 0;
-
-  if (sweep) {
-    inv = !inv;
-  }
-  const start = { x: fromVisual.cx, y: fromVisual.cy };
-  const arcEnd = { x: toVisual.cx, y: toVisual.cy };
+  const { circ, start, arcEnd, sweep, inv } = g;
   const end = intersectElementArc(to, circ, !inv);
 
   const path = `M${f(start.x)},${f(start.y)}A${f(circ.r)},${f(circ.r)} 0 ${+sweep},${+inv} ${f(arcEnd.x)},${f(arcEnd.y)}`;

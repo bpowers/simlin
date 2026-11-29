@@ -2,10 +2,19 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
-use super::*;
-use simlin_base::datamodel;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-fn test_project(model: datamodel::Model) -> datamodel::Project {
+use super::*;
+use crate::incremental::{build_stock_flow_from_state, diff_clouds, diff_connectors};
+use crate::metadata::ComputedMetadata;
+use crate::state::LayoutState;
+use crate::text::default_wrapping;
+use crate::uid::UidManager;
+use simlin_base::datamodel;
+use simlin_base::datamodel::ViewElement;
+use simlin_base::datamodel::view_element::{self, FlowPoint, LabelSide, LinkShape};
+
+pub(crate) fn test_project(model: datamodel::Model) -> datamodel::Project {
     let name = model.name.clone();
     datamodel::Project {
         name: name.clone(),
@@ -20,9 +29,9 @@ fn test_project(model: datamodel::Model) -> datamodel::Project {
 
 /// Name used for test models -- matches the name in `simple_model()` and
 /// inline test models so that `project.get_model(TEST_MODEL)` finds them.
-const TEST_MODEL: &str = "test";
+pub(crate) const TEST_MODEL: &str = "test";
 
-fn simple_model() -> datamodel::Model {
+pub(crate) fn simple_model() -> datamodel::Model {
     datamodel::Model {
         name: "test".to_string(),
         sim_specs: None,
@@ -273,118 +282,6 @@ fn test_flow_points_attached() {
 }
 
 #[test]
-fn test_compute_metadata_chains() {
-    let project = test_project(simple_model());
-    let metadata = compute_metadata(&project, TEST_MODEL, None).unwrap();
-
-    // Should detect one chain: population + births + deaths
-    assert_eq!(metadata.chains.len(), 1);
-    assert_eq!(metadata.chains[0].stocks.len(), 1);
-    assert!(
-        metadata.chains[0]
-            .stocks
-            .contains(&"population".to_string())
-    );
-    assert_eq!(metadata.chains[0].flows.len(), 2);
-}
-
-#[test]
-fn test_compute_metadata_dep_graph() {
-    let project = test_project(simple_model());
-    let metadata = compute_metadata(&project, TEST_MODEL, None).unwrap();
-
-    // births depends on population and birth_rate
-    let births_deps = metadata.dep_graph.get("births").unwrap();
-    assert!(births_deps.contains("population"));
-    assert!(births_deps.contains("birth_rate"));
-}
-
-#[test]
-fn test_compute_metadata_reads_through_builtin_calls_and_tables() {
-    // A variable's reads reach rendered variables by more routes than its
-    // equation's direct heads, and a diagram must draw every one: the parse
-    // turns a builtin module call (SMTH1, DELAY3, TREND, ...) into a
-    // synthesized instance whose inputs are the call's arguments, hoists a
-    // non-identifier argument into a helper, captures an expression under
-    // PREVIOUS, and records a LOOKUP table as a referenced table rather than a
-    // read. One row per route.
-    let table = datamodel::Variable::Aux(datamodel::Aux {
-        ident: "table".to_string(),
-        equation: datamodel::Equation::Scalar(String::new()),
-        documentation: String::new(),
-        units: None,
-        gf: Some(datamodel::GraphicalFunction {
-            kind: datamodel::GraphicalFunctionKind::Continuous,
-            x_points: Some(vec![0.0, 1.0, 2.0]),
-            y_points: vec![4.0, 2.0, 0.0],
-            x_scale: datamodel::GraphicalFunctionScale { min: 0.0, max: 2.0 },
-            y_scale: datamodel::GraphicalFunctionScale { min: 0.0, max: 4.0 },
-        }),
-        ai_state: None,
-        uid: None,
-        compat: datamodel::Compat::default(),
-    });
-    let aux = |ident: &str, equation: &str| {
-        datamodel::Variable::Aux(datamodel::Aux {
-            ident: ident.to_string(),
-            equation: datamodel::Equation::Scalar(equation.to_string()),
-            documentation: String::new(),
-            units: None,
-            gf: None,
-            ai_state: None,
-            uid: None,
-            compat: datamodel::Compat::default(),
-        })
-    };
-    let rows: &[(&str, &str, &[&str])] = &[
-        ("direct reads", "a + b", &["a", "b"]),
-        ("builtin module call", "SMTH1(a, b)", &["a", "b"]),
-        (
-            "hoisted module-call argument",
-            "SMTH1(a * 2, b)",
-            &["a", "b"],
-        ),
-        ("captured PREVIOUS argument", "PREVIOUS(a + b)", &["a", "b"]),
-        ("lookup table", "LOOKUP(table, a)", &["a", "table"]),
-        (
-            "lookup table inside a module call",
-            "SMTH1(LOOKUP(table, a), b)",
-            &["a", "b", "table"],
-        ),
-    ];
-    for &(route, equation, expected) in rows {
-        let model = datamodel::Model {
-            name: TEST_MODEL.to_string(),
-            sim_specs: None,
-            variables: vec![
-                aux("a", "1"),
-                aux("b", "2"),
-                table.clone(),
-                aux("out", equation),
-            ]
-            .into(),
-            views: Vec::new(),
-            loop_metadata: Vec::new(),
-            groups: Vec::new(),
-            macro_spec: None,
-        };
-        let metadata = compute_metadata(&test_project(model), TEST_MODEL, None).unwrap();
-        let deps: Vec<&str> = metadata.dep_graph["out"]
-            .iter()
-            .map(String::as_str)
-            .collect();
-        assert_eq!(deps, expected, "{route}: `out = {equation}`");
-        for dep in expected {
-            assert!(
-                metadata.reverse_dep_graph[*dep].contains("out"),
-                "{route}: {dep} must record out as a dependent"
-            );
-        }
-        assert!(!metadata.is_constant("out"), "{route}: out reads variables");
-    }
-}
-
-#[test]
 fn test_generate_layout_links_builtin_call_inputs_and_tables() {
     // The drawn counterpart of the metadata rows above: each name typed into
     // a builtin call or a LOOKUP gets its arrow, so none of them is parked as
@@ -462,119 +359,7 @@ fn test_generate_layout_links_builtin_call_inputs_and_tables() {
     }
 }
 
-#[test]
-fn test_compute_metadata_constants() {
-    let project = test_project(simple_model());
-    let metadata = compute_metadata(&project, TEST_MODEL, None).unwrap();
-
-    // birth_rate and death_rate are constants (scalar equations with no variable references)
-    assert!(metadata.is_constant("birth_rate"));
-    assert!(metadata.is_constant("death_rate"));
-}
-
-#[test]
-fn test_detect_chains_multiple() {
-    let mut stock_to_inflows: HashMap<String, Vec<String>> = HashMap::new();
-    let mut stock_to_outflows: HashMap<String, Vec<String>> = HashMap::new();
-    let mut flow_to_stocks: HashMap<String, (Option<String>, Option<String>)> = HashMap::new();
-    let mut all_flows: BTreeSet<String> = BTreeSet::new();
-
-    // Chain 1: A -> f1 -> B
-    stock_to_inflows.insert("b".into(), vec!["f1".into()]);
-    stock_to_outflows.insert("a".into(), vec!["f1".into()]);
-    flow_to_stocks.insert("f1".into(), (Some("a".into()), Some("b".into())));
-    all_flows.insert("f1".into());
-
-    // Chain 2: C (isolated stock)
-    stock_to_inflows.insert("c".into(), vec![]);
-    stock_to_outflows.insert("c".into(), vec![]);
-
-    let chains = detect_chains(
-        &stock_to_inflows,
-        &stock_to_outflows,
-        &flow_to_stocks,
-        &all_flows,
-    );
-    assert_eq!(chains.len(), 2);
-}
-
-#[test]
-fn test_is_structural_stock_flow_matches_dep_graph_direction() {
-    // dep_graph stores stock -> flow (stock depends on its inflows/outflows).
-    // is_structural_stock_flow(from=stock, to=flow) should return true.
-    let stock_inflows: HashMap<String, HashSet<String>> =
-        HashMap::from([("population".into(), HashSet::from(["births".into()]))]);
-    let stock_outflows: HashMap<String, HashSet<String>> =
-        HashMap::from([("population".into(), HashSet::from(["deaths".into()]))]);
-
-    assert!(is_structural_stock_flow(
-        "population",
-        "births",
-        &stock_inflows,
-        &stock_outflows,
-    ));
-    assert!(is_structural_stock_flow(
-        "population",
-        "deaths",
-        &stock_inflows,
-        &stock_outflows,
-    ));
-    // Reversed direction should NOT match
-    assert!(!is_structural_stock_flow(
-        "births",
-        "population",
-        &stock_inflows,
-        &stock_outflows,
-    ));
-    // Unrelated pair should not match
-    assert!(!is_structural_stock_flow(
-        "birth_rate",
-        "births",
-        &stock_inflows,
-        &stock_outflows,
-    ));
-}
-
-#[test]
-fn test_is_structural_flow_stock_matches_connector_direction() {
-    // Connectors render as dependency -> dependent. For structural
-    // stock-flow deps, the connector goes from flow -> stock.
-    // is_structural_flow_stock(from=flow, to=stock) should return true.
-    let stock_inflows: HashMap<String, HashSet<String>> =
-        HashMap::from([("population".into(), HashSet::from(["births".into()]))]);
-    let stock_outflows: HashMap<String, HashSet<String>> =
-        HashMap::from([("population".into(), HashSet::from(["deaths".into()]))]);
-
-    assert!(is_structural_flow_stock(
-        "births",
-        "population",
-        &stock_inflows,
-        &stock_outflows,
-    ));
-    assert!(is_structural_flow_stock(
-        "deaths",
-        "population",
-        &stock_inflows,
-        &stock_outflows,
-    ));
-    // Reversed direction should NOT match
-    assert!(!is_structural_flow_stock(
-        "population",
-        "births",
-        &stock_inflows,
-        &stock_outflows,
-    ));
-}
-
-#[test]
-fn test_contains_ident_word_boundary() {
-    assert!(contains_ident("a + b * c", "b"));
-    assert!(!contains_ident("abc", "b"));
-    assert!(contains_ident("birth_rate * population", "birth_rate"));
-    assert!(!contains_ident("high_birth_rate * x", "birth_rate"));
-}
-
-fn make_aux(ident: &str, equation: &str) -> datamodel::Variable {
+pub(crate) fn make_aux(ident: &str, equation: &str) -> datamodel::Variable {
     datamodel::Variable::Aux(datamodel::Aux {
         ident: ident.to_string(),
         equation: datamodel::Equation::Scalar(equation.to_string()),
@@ -588,101 +373,6 @@ fn make_aux(ident: &str, equation: &str) -> datamodel::Variable {
         ai_state: None,
         uid: None,
     })
-}
-
-#[test]
-fn test_extract_equation_deps_simple() {
-    let var = make_aux("births", "population * birth_rate");
-    let idents: HashSet<String> = ["population", "birth_rate", "births", "death_rate"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-    let mut deps = extract_equation_deps(&var, &idents);
-    deps.sort();
-    assert_eq!(deps, vec!["birth_rate", "population"]);
-}
-
-#[test]
-fn test_extract_equation_deps_excludes_self() {
-    let var = make_aux("x", "x + y");
-    let idents: HashSet<String> = ["x", "y"].iter().map(|s| s.to_string()).collect();
-    let deps = extract_equation_deps(&var, &idents);
-    assert_eq!(deps, vec!["y"]);
-}
-
-#[test]
-fn test_extract_equation_deps_builtin_function() {
-    let var = make_aux("result", "MAX(a, b)");
-    let idents: HashSet<String> = ["a", "b", "result"].iter().map(|s| s.to_string()).collect();
-    let mut deps = extract_equation_deps(&var, &idents);
-    deps.sort();
-    assert_eq!(deps, vec!["a", "b"]);
-}
-
-#[test]
-fn test_extract_equation_deps_if_then_else() {
-    let var = make_aux("output", "IF THEN ELSE(flag > 0, alpha, beta)");
-    let idents: HashSet<String> = ["flag", "alpha", "beta", "output"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-    let mut deps = extract_equation_deps(&var, &idents);
-    deps.sort();
-    assert_eq!(deps, vec!["alpha", "beta", "flag"]);
-}
-
-#[test]
-fn test_extract_equation_deps_no_equation() {
-    let var = datamodel::Variable::Stock(datamodel::Stock {
-        ident: "stock".to_string(),
-        equation: datamodel::Equation::Scalar(String::new()),
-        documentation: String::new(),
-        units: None,
-        inflows: vec![],
-        outflows: vec![],
-        compat: datamodel::Compat {
-            visibility: datamodel::Visibility::Public,
-            ..datamodel::Compat::default()
-        },
-        ai_state: None,
-        uid: None,
-    });
-    let idents: HashSet<String> = ["stock", "x"].iter().map(|s| s.to_string()).collect();
-    let deps = extract_equation_deps(&var, &idents);
-    assert!(deps.is_empty());
-}
-
-#[test]
-fn test_extract_equation_deps_arrayed_uses_all_entries() {
-    let var = datamodel::Variable::Aux(datamodel::Aux {
-        ident: "arr".to_string(),
-        equation: datamodel::Equation::Arrayed(
-            vec!["dim".to_string()],
-            vec![
-                ("a".to_string(), "foo".to_string(), None, None),
-                ("b".to_string(), "bar".to_string(), None, None),
-            ],
-            None,
-            false,
-        ),
-        documentation: String::new(),
-        units: None,
-        gf: None,
-        compat: datamodel::Compat {
-            visibility: datamodel::Visibility::Public,
-            ..datamodel::Compat::default()
-        },
-        ai_state: None,
-        uid: None,
-    });
-    let idents: HashSet<String> = ["arr", "foo", "bar"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-
-    let mut deps = extract_equation_deps(&var, &idents);
-    deps.sort();
-    assert_eq!(deps, vec!["bar", "foo"]);
 }
 
 #[test]
@@ -981,72 +671,6 @@ fn test_connector_direction_dependency_to_dependent() {
 }
 
 #[test]
-fn test_compute_metadata_includes_isolated_flows_when_stocks_exist() {
-    let model = datamodel::Model {
-        name: TEST_MODEL.to_string(),
-        sim_specs: None,
-        variables: vec![
-            datamodel::Variable::Stock(datamodel::Stock {
-                ident: "stock".to_string(),
-                equation: datamodel::Equation::Scalar("100".to_string()),
-                documentation: String::new(),
-                units: None,
-                inflows: vec![],
-                outflows: vec!["connected_flow".to_string()],
-                compat: datamodel::Compat {
-                    visibility: datamodel::Visibility::Public,
-                    ..datamodel::Compat::default()
-                },
-                ai_state: None,
-                uid: Some(1),
-            }),
-            datamodel::Variable::Flow(datamodel::Flow {
-                ident: "connected_flow".to_string(),
-                equation: datamodel::Equation::Scalar("10".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                compat: datamodel::Compat {
-                    visibility: datamodel::Visibility::Public,
-                    ..datamodel::Compat::default()
-                },
-                ai_state: None,
-                uid: Some(2),
-            }),
-            datamodel::Variable::Flow(datamodel::Flow {
-                ident: "isolated_flow".to_string(),
-                equation: datamodel::Equation::Scalar("5".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                compat: datamodel::Compat {
-                    visibility: datamodel::Visibility::Public,
-                    ..datamodel::Compat::default()
-                },
-                ai_state: None,
-                uid: Some(3),
-            }),
-        ]
-        .into(),
-        views: Vec::new(),
-        loop_metadata: Vec::new(),
-        groups: Vec::new(),
-        macro_spec: None,
-    };
-
-    let project = test_project(model);
-    let metadata = compute_metadata(&project, TEST_MODEL, None).unwrap();
-
-    assert!(
-        metadata
-            .chains
-            .iter()
-            .any(|chain| chain.flows.contains(&"isolated_flow".to_string())),
-        "expected isolated_flow to be represented in some chain"
-    );
-}
-
-#[test]
 fn test_generate_layout_includes_isolated_flows_when_stocks_exist() {
     let model = datamodel::Model {
         name: TEST_MODEL.to_string(),
@@ -1199,7 +823,7 @@ fn test_generate_layout_includes_module_elements_and_connectors() {
         .count();
     assert_eq!(aux_count, 2, "both auxiliaries should be rendered");
 
-    // Module should have finite coordinates from SFDP
+    // Module should have finite coordinates
     for elem in &result.elements {
         if let ViewElement::Module(m) = elem {
             assert!(
@@ -1208,246 +832,6 @@ fn test_generate_layout_includes_module_elements_and_connectors() {
                 m.name
             );
         }
-    }
-}
-
-#[test]
-fn test_count_view_crossings_shared_endpoint_bidirectional_links() {
-    let view = datamodel::StockFlow {
-        name: None,
-        elements: vec![
-            ViewElement::Aux(view_element::Aux {
-                name: "a".to_string(),
-                uid: 1,
-                x: 0.0,
-                y: 0.0,
-                label_side: LabelSide::Bottom,
-                compat: None,
-            }),
-            ViewElement::Aux(view_element::Aux {
-                name: "b".to_string(),
-                uid: 2,
-                x: 10.0,
-                y: 10.0,
-                label_side: LabelSide::Bottom,
-                compat: None,
-            }),
-            ViewElement::Aux(view_element::Aux {
-                name: "c".to_string(),
-                uid: 3,
-                x: 10.0,
-                y: -10.0,
-                label_side: LabelSide::Bottom,
-                compat: None,
-            }),
-            ViewElement::Link(view_element::Link {
-                uid: 4,
-                from_uid: 1,
-                to_uid: 2,
-                shape: LinkShape::Straight,
-                polarity: None,
-            }),
-            ViewElement::Link(view_element::Link {
-                uid: 5,
-                from_uid: 3,
-                to_uid: 1,
-                shape: LinkShape::Straight,
-                polarity: None,
-            }),
-        ]
-        .into(),
-        view_box: Rect {
-            x: 0.0,
-            y: 0.0,
-            width: 100.0,
-            height: 100.0,
-        },
-        zoom: 1.0,
-        use_lettered_polarity: false,
-        font: None,
-        sketch_compat: None,
-    };
-
-    assert_eq!(count_view_crossings(&view), 0);
-}
-
-#[test]
-fn test_compute_metadata_populates_feedback_loops_from_model_metadata() {
-    let model = datamodel::Model {
-        name: TEST_MODEL.to_string(),
-        sim_specs: None,
-        variables: vec![
-            datamodel::Variable::Aux(datamodel::Aux {
-                ident: "x".to_string(),
-                equation: datamodel::Equation::Scalar("y".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                compat: datamodel::Compat {
-                    visibility: datamodel::Visibility::Public,
-                    ..datamodel::Compat::default()
-                },
-                ai_state: None,
-                uid: Some(1),
-            }),
-            datamodel::Variable::Aux(datamodel::Aux {
-                ident: "y".to_string(),
-                equation: datamodel::Equation::Scalar("x".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                compat: datamodel::Compat {
-                    visibility: datamodel::Visibility::Public,
-                    ..datamodel::Compat::default()
-                },
-                ai_state: None,
-                uid: Some(2),
-            }),
-        ]
-        .into(),
-        views: Vec::new(),
-        loop_metadata: vec![datamodel::LoopMetadata {
-            uids: vec![1, 2],
-            deleted: false,
-            name: "R1".to_string(),
-            description: String::new(),
-        }],
-        groups: Vec::new(),
-        macro_spec: None,
-    };
-
-    let project = test_project(model);
-    let metadata = compute_metadata(&project, TEST_MODEL, None).unwrap();
-    assert_eq!(metadata.feedback_loops.len(), 1);
-    assert_eq!(metadata.feedback_loops[0].name, "R1");
-    assert_eq!(
-        metadata.feedback_loops[0].causal_chain(),
-        &["x".to_string(), "y".to_string(), "x".to_string()]
-    );
-}
-
-#[test]
-fn test_chain_importance_formula() {
-    let mut stock_to_inflows: HashMap<String, Vec<String>> = HashMap::new();
-    let mut stock_to_outflows: HashMap<String, Vec<String>> = HashMap::new();
-    let mut flow_to_stocks: HashMap<String, (Option<String>, Option<String>)> = HashMap::new();
-    let mut all_flows: BTreeSet<String> = BTreeSet::new();
-
-    // Chain: s1 -> f1 -> s2 -> f2 -> (none), f3 -> s2
-    // 2 stocks + 3 flows = 2*10 + 3*5 = 35
-    stock_to_outflows.insert("s1".into(), vec!["f1".into()]);
-    stock_to_inflows.insert("s2".into(), vec!["f1".into(), "f3".into()]);
-    stock_to_outflows.insert("s2".into(), vec!["f2".into()]);
-    stock_to_inflows.insert("s1".into(), vec![]);
-    flow_to_stocks.insert("f1".into(), (Some("s1".into()), Some("s2".into())));
-    flow_to_stocks.insert("f2".into(), (Some("s2".into()), None));
-    flow_to_stocks.insert("f3".into(), (None, Some("s2".into())));
-    all_flows.extend(["f1".into(), "f2".into(), "f3".into()]);
-
-    let chains = detect_chains(
-        &stock_to_inflows,
-        &stock_to_outflows,
-        &flow_to_stocks,
-        &all_flows,
-    );
-    assert_eq!(chains.len(), 1);
-    assert!((chains[0].importance - 35.0).abs() < f64::EPSILON);
-}
-
-#[test]
-fn test_chains_sorted_descending() {
-    let mut stock_to_inflows: HashMap<String, Vec<String>> = HashMap::new();
-    let mut stock_to_outflows: HashMap<String, Vec<String>> = HashMap::new();
-    let mut flow_to_stocks: HashMap<String, (Option<String>, Option<String>)> = HashMap::new();
-    let mut all_flows: BTreeSet<String> = BTreeSet::new();
-
-    // Chain 1: 1 stock + 1 flow = 15
-    stock_to_outflows.insert("a".into(), vec!["fa".into()]);
-    stock_to_inflows.insert("a".into(), vec![]);
-    flow_to_stocks.insert("fa".into(), (Some("a".into()), None));
-    all_flows.insert("fa".into());
-
-    // Chain 2: 2 stocks + 1 flow = 25
-    stock_to_outflows.insert("b".into(), vec!["fb".into()]);
-    stock_to_inflows.insert("b".into(), vec![]);
-    stock_to_inflows.insert("c".into(), vec!["fb".into()]);
-    stock_to_outflows.insert("c".into(), vec![]);
-    flow_to_stocks.insert("fb".into(), (Some("b".into()), Some("c".into())));
-    all_flows.insert("fb".into());
-
-    let chains = detect_chains(
-        &stock_to_inflows,
-        &stock_to_outflows,
-        &flow_to_stocks,
-        &all_flows,
-    );
-    assert_eq!(chains.len(), 2);
-    assert!(
-        chains[0].importance >= chains[1].importance,
-        "chains should be sorted descending by importance: {} vs {}",
-        chains[0].importance,
-        chains[1].importance
-    );
-    assert!((chains[0].importance - 25.0).abs() < f64::EPSILON);
-    assert!((chains[1].importance - 15.0).abs() < f64::EPSILON);
-}
-
-#[test]
-fn test_isolated_flow_importance_is_5() {
-    let stock_to_inflows: HashMap<String, Vec<String>> = HashMap::new();
-    let stock_to_outflows: HashMap<String, Vec<String>> = HashMap::new();
-    let flow_to_stocks: HashMap<String, (Option<String>, Option<String>)> = HashMap::new();
-    let mut all_flows: BTreeSet<String> = BTreeSet::new();
-    all_flows.insert("lonely_flow".into());
-
-    let chains = detect_chains(
-        &stock_to_inflows,
-        &stock_to_outflows,
-        &flow_to_stocks,
-        &all_flows,
-    );
-    assert_eq!(chains.len(), 1);
-    assert!((chains[0].importance - 5.0).abs() < f64::EPSILON);
-}
-
-/// A flow two stocks list on the same side (degenerate input) has one source
-/// in the metadata (`flow_to_stocks`), so it belongs to that stock's chain
-/// only; claiming it in both chains lays it out twice.
-#[test]
-fn test_detect_chains_claims_a_flow_only_for_its_metadata_stock() {
-    let mut stock_to_inflows: HashMap<String, Vec<String>> = HashMap::new();
-    let mut stock_to_outflows: HashMap<String, Vec<String>> = HashMap::new();
-    let mut flow_to_stocks: HashMap<String, (Option<String>, Option<String>)> = HashMap::new();
-    let mut all_flows: BTreeSet<String> = BTreeSet::new();
-
-    for stock in ["a", "b"] {
-        stock_to_outflows.insert(stock.into(), vec!["f".into()]);
-        stock_to_inflows.insert(stock.into(), vec![]);
-    }
-    for stock in ["c", "d"] {
-        stock_to_inflows.insert(stock.into(), vec!["g".into()]);
-        stock_to_outflows.insert(stock.into(), vec![]);
-    }
-    flow_to_stocks.insert("f".into(), (Some("b".into()), None));
-    flow_to_stocks.insert("g".into(), (None, Some("d".into())));
-    all_flows.extend(["f".into(), "g".into()]);
-
-    let chains = detect_chains(
-        &stock_to_inflows,
-        &stock_to_outflows,
-        &flow_to_stocks,
-        &all_flows,
-    );
-    for (flow, stock) in [("f", "b"), ("g", "d")] {
-        let claiming: Vec<&StockFlowChain> = chains
-            .iter()
-            .filter(|c| c.flows.iter().any(|x| x == flow))
-            .collect();
-        assert_eq!(claiming.len(), 1, "{flow} must be in exactly one chain");
-        assert!(
-            claiming[0].stocks.iter().any(|s| s == stock),
-            "{flow} belongs to the chain of its metadata stock {stock}"
-        );
     }
 }
 
@@ -1477,1471 +861,6 @@ fn test_layout_emits_a_flow_listed_by_two_stocks_once() {
     );
 }
 
-#[test]
-fn test_ast_deps_exclude_builtins() {
-    // A variable referencing TIME (a builtin) should not produce a connector
-    // to TIME since TIME is not a model variable.
-    let model = datamodel::Model {
-        name: TEST_MODEL.to_string(),
-        sim_specs: None,
-        variables: vec![
-            datamodel::Variable::Aux(datamodel::Aux {
-                ident: "rate".to_string(),
-                equation: datamodel::Equation::Scalar("0.1".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                ai_state: None,
-                uid: Some(1),
-                compat: datamodel::Compat {
-                    visibility: datamodel::Visibility::Public,
-                    ..Default::default()
-                },
-            }),
-            datamodel::Variable::Aux(datamodel::Aux {
-                ident: "output".to_string(),
-                equation: datamodel::Equation::Scalar("rate * TIME".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                ai_state: None,
-                uid: Some(2),
-                compat: datamodel::Compat {
-                    visibility: datamodel::Visibility::Public,
-                    ..Default::default()
-                },
-            }),
-        ]
-        .into(),
-        views: Vec::new(),
-        loop_metadata: Vec::new(),
-        groups: Vec::new(),
-        macro_spec: None,
-    };
-    let project = test_project(model);
-    let metadata = compute_metadata(&project, TEST_MODEL, None).unwrap();
-
-    let output_deps = metadata.dep_graph.get("output").unwrap();
-    assert!(output_deps.contains("rate"), "output should depend on rate");
-    assert!(
-        !output_deps.contains("time"),
-        "output should NOT depend on builtin TIME"
-    );
-}
-
-#[test]
-fn test_ast_deps_no_false_positives() {
-    // String heuristic would falsely match "birth" inside "birthday".
-    // AST-based extraction should not.
-    let model = datamodel::Model {
-        name: TEST_MODEL.to_string(),
-        sim_specs: None,
-        variables: vec![
-            datamodel::Variable::Aux(datamodel::Aux {
-                ident: "birth".to_string(),
-                equation: datamodel::Equation::Scalar("10".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                ai_state: None,
-                uid: Some(1),
-                compat: datamodel::Compat {
-                    visibility: datamodel::Visibility::Public,
-                    ..Default::default()
-                },
-            }),
-            datamodel::Variable::Aux(datamodel::Aux {
-                ident: "birthday".to_string(),
-                equation: datamodel::Equation::Scalar("365".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                ai_state: None,
-                uid: Some(2),
-                compat: datamodel::Compat {
-                    visibility: datamodel::Visibility::Public,
-                    ..Default::default()
-                },
-            }),
-            datamodel::Variable::Aux(datamodel::Aux {
-                ident: "output".to_string(),
-                equation: datamodel::Equation::Scalar("birthday + 1".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                ai_state: None,
-                uid: Some(3),
-                compat: datamodel::Compat {
-                    visibility: datamodel::Visibility::Public,
-                    ..Default::default()
-                },
-            }),
-        ]
-        .into(),
-        views: Vec::new(),
-        loop_metadata: Vec::new(),
-        groups: Vec::new(),
-        macro_spec: None,
-    };
-    let project = test_project(model);
-    let metadata = compute_metadata(&project, TEST_MODEL, None).unwrap();
-
-    let output_deps = metadata.dep_graph.get("output").unwrap();
-    assert!(
-        output_deps.contains("birthday"),
-        "output should depend on birthday"
-    );
-    assert!(
-        !output_deps.contains("birth"),
-        "output should NOT falsely depend on birth (substring match)"
-    );
-}
-
-#[test]
-fn test_deps_fallback_on_compile_error() {
-    // A model with a module referencing a nonexistent submodel should
-    // gracefully fall back to string heuristic for dep extraction.
-    let model = datamodel::Model {
-        name: TEST_MODEL.to_string(),
-        sim_specs: None,
-        variables: vec![
-            datamodel::Variable::Aux(datamodel::Aux {
-                ident: "x".to_string(),
-                equation: datamodel::Equation::Scalar("1".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                ai_state: None,
-                uid: Some(1),
-                compat: datamodel::Compat {
-                    visibility: datamodel::Visibility::Public,
-                    ..Default::default()
-                },
-            }),
-            datamodel::Variable::Module(datamodel::Module {
-                ident: "m".to_string(),
-                model_name: "nonexistent_model".to_string(),
-                documentation: String::new(),
-                units: None,
-                references: Vec::new(),
-                ai_state: None,
-                uid: Some(2),
-                compat: datamodel::Compat {
-                    visibility: datamodel::Visibility::Public,
-                    ..Default::default()
-                },
-            }),
-            datamodel::Variable::Aux(datamodel::Aux {
-                ident: "y".to_string(),
-                equation: datamodel::Equation::Scalar("x + 1".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                ai_state: None,
-                uid: Some(3),
-                compat: datamodel::Compat {
-                    visibility: datamodel::Visibility::Public,
-                    ..Default::default()
-                },
-            }),
-        ]
-        .into(),
-        views: Vec::new(),
-        loop_metadata: Vec::new(),
-        groups: Vec::new(),
-        macro_spec: None,
-    };
-    let project = test_project(model);
-    let result = generate_layout(&project, TEST_MODEL, None);
-    assert!(
-        result.is_ok(),
-        "layout should succeed despite compile error, via fallback"
-    );
-}
-
-#[test]
-fn test_ltm_fallback_on_sim_error() {
-    // A model with loop_metadata but that can't be simulated should
-    // fall back to persisted loop_metadata UIDs for feedback loops.
-    let model = datamodel::Model {
-        name: TEST_MODEL.to_string(),
-        sim_specs: None,
-        variables: vec![
-            datamodel::Variable::Aux(datamodel::Aux {
-                ident: "x".to_string(),
-                equation: datamodel::Equation::Scalar("y".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                ai_state: None,
-                uid: Some(1),
-                compat: datamodel::Compat {
-                    visibility: datamodel::Visibility::Public,
-                    ..Default::default()
-                },
-            }),
-            datamodel::Variable::Aux(datamodel::Aux {
-                ident: "y".to_string(),
-                equation: datamodel::Equation::Scalar("x".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                ai_state: None,
-                uid: Some(2),
-                compat: datamodel::Compat {
-                    visibility: datamodel::Visibility::Public,
-                    ..Default::default()
-                },
-            }),
-        ]
-        .into(),
-        views: Vec::new(),
-        loop_metadata: vec![datamodel::LoopMetadata {
-            uids: vec![1, 2],
-            deleted: false,
-            name: "R1".to_string(),
-            description: String::new(),
-        }],
-        groups: Vec::new(),
-        macro_spec: None,
-    };
-    let project = test_project(model);
-    let metadata = compute_metadata(&project, TEST_MODEL, None).unwrap();
-
-    // Should have fallen back to persisted metadata since this minimal
-    // model doesn't have sim_specs and can't simulate.
-    assert_eq!(metadata.feedback_loops.len(), 1);
-    assert_eq!(metadata.feedback_loops[0].name, "R1");
-}
-
-#[test]
-fn test_compute_metadata_returns_none_for_unknown_model() {
-    let project = test_project(simple_model());
-    assert!(compute_metadata(&project, "nonexistent", None).is_none());
-}
-
-#[test]
-fn test_compute_metadata_falls_back_for_invalid_equation() {
-    // A variable with an unparseable equation should still get
-    // string-heuristic dependencies rather than being treated as a
-    // constant.
-    let model = datamodel::Model {
-        name: TEST_MODEL.to_string(),
-        sim_specs: None,
-        variables: vec![
-            datamodel::Variable::Stock(datamodel::Stock {
-                ident: "population".to_string(),
-                equation: datamodel::Equation::Scalar("100".to_string()),
-                documentation: String::new(),
-                units: None,
-                inflows: vec!["births".to_string()],
-                outflows: vec![],
-                ai_state: None,
-                uid: Some(1),
-                compat: datamodel::Compat {
-                    visibility: datamodel::Visibility::Public,
-                    ..Default::default()
-                },
-            }),
-            datamodel::Variable::Flow(datamodel::Flow {
-                ident: "births".to_string(),
-                equation: datamodel::Equation::Scalar(
-                    "population *** totally_broken_syntax".to_string(),
-                ),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                ai_state: None,
-                uid: Some(2),
-                compat: datamodel::Compat {
-                    visibility: datamodel::Visibility::Public,
-                    ..Default::default()
-                },
-            }),
-        ]
-        .into(),
-        views: Vec::new(),
-        loop_metadata: Vec::new(),
-        groups: Vec::new(),
-        macro_spec: None,
-    };
-    let project = test_project(model);
-    let metadata = compute_metadata(&project, TEST_MODEL, None).unwrap();
-
-    let births_deps = metadata.dep_graph.get("births").unwrap();
-    assert!(
-        births_deps.contains("population"),
-        "births should depend on population via string-heuristic fallback, got: {:?}",
-        births_deps,
-    );
-    assert!(
-        !metadata.constants.contains("births"),
-        "births should not be classified as a constant",
-    );
-
-    // population should also depend on births via structural inflows
-    let pop_deps = metadata.dep_graph.get("population").unwrap();
-    assert!(
-        pop_deps.contains("births"),
-        "population should depend on births via structural inflows, got: {:?}",
-        pop_deps,
-    );
-}
-
-#[test]
-fn test_compute_metadata_excludes_non_model_deps() {
-    // Equation text that mentions an identifier not in the model
-    // (simulating a module output reference like "m·out" that
-    // resolve_non_private_dependencies might pass through).
-    // The dep graph should only contain identifiers for actual
-    // rendered model variables.
-    let model = datamodel::Model {
-        name: TEST_MODEL.to_string(),
-        sim_specs: None,
-        variables: vec![
-            datamodel::Variable::Aux(datamodel::Aux {
-                ident: "x".to_string(),
-                equation: datamodel::Equation::Scalar("phantom + 1".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                ai_state: None,
-                uid: Some(1),
-                compat: datamodel::Compat {
-                    visibility: datamodel::Visibility::Public,
-                    ..Default::default()
-                },
-            }),
-            datamodel::Variable::Aux(datamodel::Aux {
-                ident: "y".to_string(),
-                equation: datamodel::Equation::Scalar("x * 2".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                ai_state: None,
-                uid: Some(2),
-                compat: datamodel::Compat {
-                    visibility: datamodel::Visibility::Public,
-                    ..Default::default()
-                },
-            }),
-        ]
-        .into(),
-        views: Vec::new(),
-        loop_metadata: Vec::new(),
-        groups: Vec::new(),
-        macro_spec: None,
-    };
-    let project = test_project(model);
-    let metadata = compute_metadata(&project, TEST_MODEL, None).unwrap();
-
-    // "phantom" is not a model variable so should not appear in the dep graph
-    let all_graph_nodes: BTreeSet<&String> = metadata
-        .dep_graph
-        .keys()
-        .chain(metadata.dep_graph.values().flat_map(|deps| deps.iter()))
-        .collect();
-    assert!(
-        !all_graph_nodes.contains(&"phantom".to_string()),
-        "dep graph should not contain non-model identifiers, got: {:?}",
-        all_graph_nodes,
-    );
-
-    // y should still depend on x (a real model variable)
-    let y_deps = metadata.dep_graph.get("y").unwrap();
-    assert!(
-        y_deps.contains("x"),
-        "y should depend on x, got: {:?}",
-        y_deps,
-    );
-
-    // x should be a constant since its only dep (phantom) was filtered
-    assert!(
-        metadata.constants.contains("x"),
-        "x should be a constant after filtering non-model deps",
-    );
-}
-
-#[test]
-fn test_resolve_model_name_returns_actual_name_for_main_alias() {
-    let model = datamodel::Model {
-        name: String::new(),
-        sim_specs: None,
-        variables: Vec::new().into(),
-        views: Vec::new(),
-        loop_metadata: Vec::new(),
-        groups: Vec::new(),
-        macro_spec: None,
-    };
-    let project = test_project(model);
-    // "main" should resolve to the empty string (the actual model name)
-    assert_eq!(resolve_model_name(&project, "main"), "");
-}
-
-#[test]
-fn test_resolve_model_name_passthrough_for_named_model() {
-    let project = test_project(simple_model());
-    assert_eq!(resolve_model_name(&project, TEST_MODEL), TEST_MODEL);
-}
-
-#[test]
-fn test_resolve_model_name_passthrough_for_unknown_model() {
-    let project = test_project(simple_model());
-    assert_eq!(resolve_model_name(&project, "nonexistent"), "nonexistent");
-}
-
-#[test]
-fn test_layout_chain() {
-    let model = datamodel::Model {
-        name: TEST_MODEL.to_string(),
-        sim_specs: None,
-        variables: vec![
-            datamodel::Variable::Stock(datamodel::Stock {
-                ident: "population".to_string(),
-                equation: datamodel::Equation::Scalar("100".to_string()),
-                documentation: String::new(),
-                units: None,
-                inflows: vec!["births".to_string()],
-                outflows: vec![],
-                compat: datamodel::Compat::default(),
-                ai_state: None,
-                uid: Some(1),
-            }),
-            datamodel::Variable::Flow(datamodel::Flow {
-                ident: "births".to_string(),
-                equation: datamodel::Equation::Scalar("10".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                compat: datamodel::Compat::default(),
-                ai_state: None,
-                uid: Some(2),
-            }),
-        ]
-        .into(),
-        views: Vec::new(),
-        loop_metadata: Vec::new(),
-        groups: Vec::new(),
-        macro_spec: None,
-    };
-
-    let config = LayoutConfig::default();
-
-    let mut metadata = ComputedMetadata::new_empty();
-    metadata
-        .flow_to_stocks
-        .insert("births".to_string(), (None, Some("population".to_string())));
-    metadata
-        .stock_to_inflows
-        .insert("population".to_string(), vec!["births".to_string()]);
-
-    let mut state = LayoutState::new(&model);
-    let stocks = vec!["population".to_string()];
-    let flows = vec!["births".to_string()];
-
-    layout_chain(
-        &mut state,
-        &config,
-        &metadata,
-        &stocks,
-        &flows,
-        Position::new(100.0, 100.0),
-    )
-    .unwrap();
-
-    // 1 stock + 1 flow + 1 cloud (births has no from_stock, so a source cloud is created)
-    let stock_count = state
-        .elements
-        .iter()
-        .filter(|e| matches!(e, ViewElement::Stock(_)))
-        .count();
-    let flow_count = state
-        .elements
-        .iter()
-        .filter(|e| matches!(e, ViewElement::Flow(_)))
-        .count();
-    let cloud_count = state
-        .elements
-        .iter()
-        .filter(|e| matches!(e, ViewElement::Cloud(_)))
-        .count();
-    assert_eq!(stock_count, 1);
-    assert_eq!(flow_count, 1);
-    assert_eq!(
-        cloud_count, 1,
-        "births has no from_stock, so one cloud expected"
-    );
-
-    // Stock and flow are present by name
-    let element_names: HashSet<String> = state
-        .elements
-        .iter()
-        .filter_map(|e| e.get_name().map(|n| canonicalize(n).into_owned()))
-        .collect();
-    assert!(
-        element_names.contains("population"),
-        "stock 'population' missing"
-    );
-    assert!(element_names.contains("births"), "flow 'births' missing");
-
-    // All elements have finite coordinates (normalization happens
-    // later in the pipeline, so pre-normalization clouds at unconnected
-    // endpoints may have negative coordinates).
-    for elem in &state.elements {
-        match elem {
-            ViewElement::Stock(s) => {
-                assert!(s.x.is_finite(), "stock {} has non-finite x", s.name);
-                assert!(s.y.is_finite(), "stock {} has non-finite y", s.name);
-            }
-            ViewElement::Flow(f) => {
-                assert!(f.x.is_finite(), "flow {} has non-finite x", f.name);
-                assert!(f.y.is_finite(), "flow {} has non-finite y", f.name);
-            }
-            ViewElement::Cloud(c) => {
-                assert!(c.x.is_finite(), "cloud {} has non-finite x", c.uid);
-                assert!(c.y.is_finite(), "cloud {} has non-finite y", c.uid);
-            }
-            _ => {}
-        }
-    }
-
-    // UIDs are unique
-    let mut uids: HashSet<i32> = HashSet::new();
-    for elem in &state.elements {
-        let uid = elem.get_uid();
-        assert!(uids.insert(uid), "duplicate UID: {}", uid);
-    }
-
-    // Flow is positioned between the stock and the cloud endpoint.
-    // With (None, Some("population")), the flow should be offset left
-    // of the stock position (inflow from cloud).
-    let stock_elem = state.elements.iter().find_map(|e| {
-        if let ViewElement::Stock(s) = e {
-            Some(s)
-        } else {
-            None
-        }
-    });
-    let flow_elem = state.elements.iter().find_map(|e| {
-        if let ViewElement::Flow(f) = e {
-            Some(f)
-        } else {
-            None
-        }
-    });
-    let stock_elem = stock_elem.expect("stock element should exist");
-    let flow_elem = flow_elem.expect("flow element should exist");
-
-    // The flow's x should differ from the stock's x (not stacked on top)
-    assert!(
-        (flow_elem.x - stock_elem.x).abs() > 1.0,
-        "flow should be offset from stock, got flow.x={} stock.x={}",
-        flow_elem.x,
-        stock_elem.x
-    );
-
-    // Flow points should reference the stock via attached_to_uid
-    let attached_uids: Vec<Option<i32>> = flow_elem
-        .points
-        .iter()
-        .map(|pt| pt.attached_to_uid)
-        .collect();
-    assert!(
-        attached_uids.contains(&Some(stock_elem.uid)),
-        "at least one flow point should be attached to the stock uid, got {:?}",
-        attached_uids
-    );
-}
-
-#[test]
-fn test_build_clouds() {
-    let model = datamodel::Model {
-        name: TEST_MODEL.to_string(),
-        sim_specs: None,
-        variables: vec![
-            datamodel::Variable::Stock(datamodel::Stock {
-                ident: "population".to_string(),
-                equation: datamodel::Equation::Scalar("100".to_string()),
-                documentation: String::new(),
-                units: None,
-                inflows: vec!["births".to_string()],
-                outflows: vec![],
-                compat: datamodel::Compat::default(),
-                ai_state: None,
-                uid: Some(1),
-            }),
-            datamodel::Variable::Flow(datamodel::Flow {
-                ident: "births".to_string(),
-                equation: datamodel::Equation::Scalar("10".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                compat: datamodel::Compat::default(),
-                ai_state: None,
-                uid: Some(2),
-            }),
-        ]
-        .into(),
-        views: Vec::new(),
-        loop_metadata: Vec::new(),
-        groups: Vec::new(),
-        macro_spec: None,
-    };
-
-    let mut metadata = ComputedMetadata::new_empty();
-    // births flows into population; no source stock, so a source cloud is needed
-    metadata
-        .flow_to_stocks
-        .insert("births".to_string(), (None, Some("population".to_string())));
-    metadata
-        .stock_to_inflows
-        .insert("population".to_string(), vec!["births".to_string()]);
-
-    let mut state = LayoutState::new(&model);
-
-    let flow_uid = state.get_or_alloc_uid("births");
-    let stock_uid = state.get_or_alloc_uid("population");
-
-    // Simulate post-layout_chain state: a flow element already exists
-    // with points at known positions.  The first point (source end) has
-    // no attached stock; the second point (sink end) is attached to the
-    // population stock.
-    let mut flow_elem = view_element::Flow {
-        name: "births".to_string(),
-        uid: flow_uid,
-        x: 75.0,
-        y: 100.0,
-        label_side: view_element::LabelSide::Top,
-        points: vec![
-            view_element::FlowPoint {
-                x: 50.0,
-                y: 100.0,
-                attached_to_uid: None,
-            },
-            view_element::FlowPoint {
-                x: 100.0,
-                y: 100.0,
-                attached_to_uid: Some(stock_uid),
-            },
-        ],
-        compat: None,
-        label_compat: None,
-    };
-
-    let clouds_before = state
-        .elements
-        .iter()
-        .filter(|e| matches!(e, ViewElement::Cloud(_)))
-        .count();
-    assert_eq!(
-        clouds_before, 0,
-        "no clouds before calling build_clouds_for_flow"
-    );
-
-    build_clouds_for_flow(&mut state, &metadata, "births", &mut flow_elem);
-
-    // Exactly one cloud should be created (source end only; sink is connected)
-    let clouds: Vec<&view_element::Cloud> = state
-        .elements
-        .iter()
-        .filter_map(|e| {
-            if let ViewElement::Cloud(c) = e {
-                Some(c)
-            } else {
-                None
-            }
-        })
-        .collect();
-    assert_eq!(
-        clouds.len(),
-        1,
-        "expected 1 cloud for the missing source endpoint"
-    );
-
-    let cloud = clouds[0];
-    // The cloud's flow_uid must reference the flow
-    assert_eq!(
-        cloud.flow_uid, flow_uid,
-        "cloud's flow_uid should match the flow"
-    );
-
-    // The cloud should be positioned at the first flow point (source end)
-    assert!(
-        (cloud.x - 50.0).abs() < f64::EPSILON,
-        "cloud x should match source flow point"
-    );
-    assert!(
-        (cloud.y - 100.0).abs() < f64::EPSILON,
-        "cloud y should match source flow point"
-    );
-
-    // The first flow point (source) should now be attached to the cloud
-    assert_eq!(
-        flow_elem.points[0].attached_to_uid,
-        Some(cloud.uid),
-        "source flow point should be attached to the new cloud"
-    );
-
-    // The second flow point (sink) should remain attached to the stock
-    assert_eq!(
-        flow_elem.points[1].attached_to_uid,
-        Some(stock_uid),
-        "sink flow point should still be attached to the stock"
-    );
-
-    // Cloud UID must be unique (different from flow and stock UIDs)
-    let mut uids: HashSet<i32> = HashSet::new();
-    uids.insert(flow_uid);
-    uids.insert(stock_uid);
-    assert!(
-        uids.insert(cloud.uid),
-        "cloud UID {} should be unique",
-        cloud.uid
-    );
-}
-
-#[test]
-fn test_build_clouds_no_cloud_for_connected_endpoint() {
-    // When both endpoints are connected to stocks, no clouds should be
-    // created at all.
-    let model = datamodel::Model {
-        name: TEST_MODEL.to_string(),
-        sim_specs: None,
-        variables: vec![
-            datamodel::Variable::Stock(datamodel::Stock {
-                ident: "source".to_string(),
-                equation: datamodel::Equation::Scalar("100".to_string()),
-                documentation: String::new(),
-                units: None,
-                inflows: vec![],
-                outflows: vec!["transfer".to_string()],
-                compat: datamodel::Compat::default(),
-                ai_state: None,
-                uid: Some(1),
-            }),
-            datamodel::Variable::Stock(datamodel::Stock {
-                ident: "sink".to_string(),
-                equation: datamodel::Equation::Scalar("0".to_string()),
-                documentation: String::new(),
-                units: None,
-                inflows: vec!["transfer".to_string()],
-                outflows: vec![],
-                compat: datamodel::Compat::default(),
-                ai_state: None,
-                uid: Some(2),
-            }),
-            datamodel::Variable::Flow(datamodel::Flow {
-                ident: "transfer".to_string(),
-                equation: datamodel::Equation::Scalar("5".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                compat: datamodel::Compat::default(),
-                ai_state: None,
-                uid: Some(3),
-            }),
-        ]
-        .into(),
-        views: Vec::new(),
-        loop_metadata: Vec::new(),
-        groups: Vec::new(),
-        macro_spec: None,
-    };
-
-    let mut metadata = ComputedMetadata::new_empty();
-    metadata.flow_to_stocks.insert(
-        "transfer".to_string(),
-        (Some("source".to_string()), Some("sink".to_string())),
-    );
-
-    let mut state = LayoutState::new(&model);
-    let flow_uid = state.get_or_alloc_uid("transfer");
-    let source_uid = state.get_or_alloc_uid("source");
-    let sink_uid = state.get_or_alloc_uid("sink");
-
-    let mut flow_elem = view_element::Flow {
-        name: "transfer".to_string(),
-        uid: flow_uid,
-        x: 75.0,
-        y: 100.0,
-        label_side: view_element::LabelSide::Top,
-        points: vec![
-            view_element::FlowPoint {
-                x: 50.0,
-                y: 100.0,
-                attached_to_uid: Some(source_uid),
-            },
-            view_element::FlowPoint {
-                x: 100.0,
-                y: 100.0,
-                attached_to_uid: Some(sink_uid),
-            },
-        ],
-        compat: None,
-        label_compat: None,
-    };
-
-    build_clouds_for_flow(&mut state, &metadata, "transfer", &mut flow_elem);
-
-    let cloud_count = state
-        .elements
-        .iter()
-        .filter(|e| matches!(e, ViewElement::Cloud(_)))
-        .count();
-    assert_eq!(
-        cloud_count, 0,
-        "no clouds when both endpoints are connected to stocks"
-    );
-}
-
-#[test]
-fn test_build_clouds_sink_cloud() {
-    // When the flow has a source stock but no sink stock, a sink cloud
-    // should be created at the last flow point.
-    let model = datamodel::Model {
-        name: TEST_MODEL.to_string(),
-        sim_specs: None,
-        variables: vec![
-            datamodel::Variable::Stock(datamodel::Stock {
-                ident: "population".to_string(),
-                equation: datamodel::Equation::Scalar("100".to_string()),
-                documentation: String::new(),
-                units: None,
-                inflows: vec![],
-                outflows: vec!["deaths".to_string()],
-                compat: datamodel::Compat::default(),
-                ai_state: None,
-                uid: Some(1),
-            }),
-            datamodel::Variable::Flow(datamodel::Flow {
-                ident: "deaths".to_string(),
-                equation: datamodel::Equation::Scalar("10".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                compat: datamodel::Compat::default(),
-                ai_state: None,
-                uid: Some(2),
-            }),
-        ]
-        .into(),
-        views: Vec::new(),
-        loop_metadata: Vec::new(),
-        groups: Vec::new(),
-        macro_spec: None,
-    };
-
-    let mut metadata = ComputedMetadata::new_empty();
-    // deaths flows out of population; no sink stock
-    metadata
-        .flow_to_stocks
-        .insert("deaths".to_string(), (Some("population".to_string()), None));
-    metadata
-        .stock_to_outflows
-        .insert("population".to_string(), vec!["deaths".to_string()]);
-
-    let mut state = LayoutState::new(&model);
-    let flow_uid = state.get_or_alloc_uid("deaths");
-    let stock_uid = state.get_or_alloc_uid("population");
-
-    let mut flow_elem = view_element::Flow {
-        name: "deaths".to_string(),
-        uid: flow_uid,
-        x: 125.0,
-        y: 100.0,
-        label_side: view_element::LabelSide::Top,
-        points: vec![
-            view_element::FlowPoint {
-                x: 100.0,
-                y: 100.0,
-                attached_to_uid: Some(stock_uid),
-            },
-            view_element::FlowPoint {
-                x: 150.0,
-                y: 100.0,
-                attached_to_uid: None,
-            },
-        ],
-        compat: None,
-        label_compat: None,
-    };
-
-    build_clouds_for_flow(&mut state, &metadata, "deaths", &mut flow_elem);
-
-    let clouds: Vec<&view_element::Cloud> = state
-        .elements
-        .iter()
-        .filter_map(|e| {
-            if let ViewElement::Cloud(c) = e {
-                Some(c)
-            } else {
-                None
-            }
-        })
-        .collect();
-    assert_eq!(clouds.len(), 1, "expected 1 cloud for the missing sink");
-
-    let cloud = clouds[0];
-    assert_eq!(cloud.flow_uid, flow_uid);
-
-    // Cloud should be at the last (sink) flow point
-    assert!(
-        (cloud.x - 150.0).abs() < f64::EPSILON,
-        "cloud x should match sink flow point"
-    );
-    assert!(
-        (cloud.y - 100.0).abs() < f64::EPSILON,
-        "cloud y should match sink flow point"
-    );
-
-    // Source flow point should remain attached to the stock
-    assert_eq!(flow_elem.points[0].attached_to_uid, Some(stock_uid));
-
-    // Sink flow point should now be attached to the cloud
-    assert_eq!(flow_elem.points[1].attached_to_uid, Some(cloud.uid));
-}
-
-#[test]
-fn test_build_connectors() {
-    let model = datamodel::Model {
-        name: TEST_MODEL.to_string(),
-        sim_specs: None,
-        variables: vec![
-            datamodel::Variable::Stock(datamodel::Stock {
-                ident: "population".to_string(),
-                equation: datamodel::Equation::Scalar("100".to_string()),
-                documentation: String::new(),
-                units: None,
-                inflows: vec!["births".to_string()],
-                outflows: vec![],
-                compat: datamodel::Compat::default(),
-                ai_state: None,
-                uid: Some(1),
-            }),
-            datamodel::Variable::Flow(datamodel::Flow {
-                ident: "births".to_string(),
-                equation: datamodel::Equation::Scalar("population * birth_rate".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                compat: datamodel::Compat::default(),
-                ai_state: None,
-                uid: Some(2),
-            }),
-            datamodel::Variable::Aux(datamodel::Aux {
-                ident: "birth_rate".to_string(),
-                equation: datamodel::Equation::Scalar("0.03".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                compat: datamodel::Compat::default(),
-                ai_state: None,
-                uid: Some(3),
-            }),
-        ]
-        .into(),
-        views: Vec::new(),
-        loop_metadata: Vec::new(),
-        groups: Vec::new(),
-        macro_spec: None,
-    };
-
-    let mut metadata = ComputedMetadata::new_empty();
-    // births depends on birth_rate and population
-    metadata.dep_graph.insert(
-        "births".to_string(),
-        vec!["birth_rate".to_string(), "population".to_string()]
-            .into_iter()
-            .collect(),
-    );
-    // population depends on births (structural inflow)
-    metadata.dep_graph.insert(
-        "population".to_string(),
-        vec!["births".to_string()].into_iter().collect(),
-    );
-    metadata
-        .stock_to_inflows
-        .insert("population".to_string(), vec!["births".to_string()]);
-    metadata
-        .flow_to_stocks
-        .insert("births".to_string(), (None, Some("population".to_string())));
-
-    let mut state = LayoutState::new(&model);
-
-    // Pre-populate positioned view elements (simulating post-layout state)
-    let pop_uid = state.get_or_alloc_uid("population");
-    let births_uid = state.get_or_alloc_uid("births");
-    let br_uid = state.get_or_alloc_uid("birth_rate");
-
-    state.elements.push(ViewElement::Stock(view_element::Stock {
-        name: "population".to_string(),
-        uid: pop_uid,
-        x: 200.0,
-        y: 100.0,
-        label_side: view_element::LabelSide::Bottom,
-        compat: None,
-    }));
-    state.positions.insert(pop_uid, Position::new(200.0, 100.0));
-
-    state.elements.push(ViewElement::Flow(view_element::Flow {
-        name: "births".to_string(),
-        uid: births_uid,
-        x: 150.0,
-        y: 100.0,
-        label_side: view_element::LabelSide::Top,
-        points: vec![
-            FlowPoint {
-                x: 100.0,
-                y: 100.0,
-                attached_to_uid: None,
-            },
-            FlowPoint {
-                x: 200.0,
-                y: 100.0,
-                attached_to_uid: Some(pop_uid),
-            },
-        ],
-        compat: None,
-        label_compat: None,
-    }));
-    state
-        .positions
-        .insert(births_uid, Position::new(150.0, 100.0));
-
-    state.elements.push(ViewElement::Aux(view_element::Aux {
-        name: "birth_rate".to_string(),
-        uid: br_uid,
-        x: 150.0,
-        y: 50.0,
-        label_side: view_element::LabelSide::Top,
-        compat: None,
-    }));
-    state.positions.insert(br_uid, Position::new(150.0, 50.0));
-
-    build_connectors(&mut state, &model, &metadata, &ReroutedEdges::new()).unwrap();
-
-    // Collect all Link elements
-    let links: Vec<&view_element::Link> = state
-        .elements
-        .iter()
-        .filter_map(|e| {
-            if let ViewElement::Link(l) = e {
-                Some(l)
-            } else {
-                None
-            }
-        })
-        .collect();
-
-    // Non-structural edge: birth_rate -> births should produce a link
-    let br_to_births = links
-        .iter()
-        .find(|l| l.from_uid == br_uid && l.to_uid == births_uid);
-    assert!(
-        br_to_births.is_some(),
-        "expected a link from birth_rate -> births"
-    );
-
-    // Structural stock-flow edge: births -> population (inflow
-    // relationship) should NOT produce a link (already represented by
-    // the flow pipe).
-    let births_to_pop = links
-        .iter()
-        .find(|l| l.from_uid == births_uid && l.to_uid == pop_uid);
-    assert!(
-        births_to_pop.is_none(),
-        "structural flow->stock edge should not produce a link"
-    );
-
-    // The stock->flow structural edge (population -> births) should
-    // create an arc link, not be skipped.  Verify it exists with an
-    // arc shape.
-    let pop_to_births = links
-        .iter()
-        .find(|l| l.from_uid == pop_uid && l.to_uid == births_uid);
-    assert!(
-        pop_to_births.is_some(),
-        "stock->flow structural edge should produce an arc link"
-    );
-    assert!(
-        matches!(pop_to_births.unwrap().shape, LinkShape::Arc(_)),
-        "stock->flow link should have arc shape"
-    );
-
-    // Every link's from_uid and to_uid should reference existing
-    // element UIDs in the state.
-    let all_uids: HashSet<i32> = state.elements.iter().map(|e| e.get_uid()).collect();
-    for link in &links {
-        assert!(
-            all_uids.contains(&link.from_uid),
-            "link from_uid {} not found in elements",
-            link.from_uid
-        );
-        assert!(
-            all_uids.contains(&link.to_uid),
-            "link to_uid {} not found in elements",
-            link.to_uid
-        );
-    }
-
-    // No duplicate links (each (from_uid, to_uid) pair appears at most once)
-    let link_pairs: HashSet<(i32, i32)> = links.iter().map(|l| (l.from_uid, l.to_uid)).collect();
-    assert_eq!(link_pairs.len(), links.len(), "duplicate links detected");
-}
-
-#[test]
-fn test_optimize_labels() {
-    let model = datamodel::Model {
-        name: TEST_MODEL.to_string(),
-        sim_specs: None,
-        variables: vec![
-            datamodel::Variable::Aux(datamodel::Aux {
-                ident: "aux_a".to_string(),
-                equation: datamodel::Equation::Scalar("aux_b".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                compat: datamodel::Compat::default(),
-                ai_state: None,
-                uid: Some(1),
-            }),
-            datamodel::Variable::Aux(datamodel::Aux {
-                ident: "aux_b".to_string(),
-                equation: datamodel::Equation::Scalar("10".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                compat: datamodel::Compat::default(),
-                ai_state: None,
-                uid: Some(2),
-            }),
-        ]
-        .into(),
-        views: Vec::new(),
-        loop_metadata: Vec::new(),
-        groups: Vec::new(),
-        macro_spec: None,
-    };
-
-    let mut metadata = ComputedMetadata::new_empty();
-    // aux_a depends on aux_b
-    metadata.dep_graph.insert(
-        "aux_a".to_string(),
-        vec!["aux_b".to_string()].into_iter().collect(),
-    );
-    // reverse: aux_b is used by aux_a
-    metadata.reverse_dep_graph.insert(
-        "aux_b".to_string(),
-        vec!["aux_a".to_string()].into_iter().collect(),
-    );
-
-    let mut state = LayoutState::new(&model);
-    let a_uid = state.get_or_alloc_uid("aux_a");
-    let b_uid = state.get_or_alloc_uid("aux_b");
-
-    // aux_a below aux_b: the connection runs downward from aux_b and
-    // upward into aux_a.  From each variable's perspective the connector
-    // leaves toward the bottom, making Bottom a poor label position and
-    // causing the optimizer to prefer Top.
-    state.elements.push(ViewElement::Aux(view_element::Aux {
-        name: "aux_a".to_string(),
-        uid: a_uid,
-        x: 100.0,
-        y: 200.0,
-        label_side: view_element::LabelSide::Bottom,
-        compat: None,
-    }));
-    state.positions.insert(a_uid, Position::new(100.0, 200.0));
-
-    state.elements.push(ViewElement::Aux(view_element::Aux {
-        name: "aux_b".to_string(),
-        uid: b_uid,
-        x: 100.0,
-        y: 100.0,
-        label_side: view_element::LabelSide::Bottom,
-        compat: None,
-    }));
-    state.positions.insert(b_uid, Position::new(100.0, 100.0));
-
-    let orig_a = (100.0_f64, 200.0_f64);
-    let orig_b = (100.0_f64, 100.0_f64);
-
-    optimize_labels(&mut state, &model, &metadata);
-
-    // At least one element's label_side should have moved away from
-    // Bottom, because each aux has a connection in the downward or
-    // upward direction that makes Bottom suboptimal.
-    let sides: Vec<view_element::LabelSide> = state
-        .elements
-        .iter()
-        .filter_map(|e| {
-            if let ViewElement::Aux(a) = e {
-                Some(a.label_side)
-            } else {
-                None
-            }
-        })
-        .collect();
-    assert_eq!(sides.len(), 2, "should still have 2 aux elements");
-    let any_changed = sides.iter().any(|&s| s != view_element::LabelSide::Bottom);
-    assert!(
-        any_changed,
-        "optimize_labels should adjust at least one label_side from the default; got {:?}",
-        sides
-    );
-
-    // Element positions must not change -- optimize_labels moves
-    // labels, not the elements themselves.
-    for elem in &state.elements {
-        if let ViewElement::Aux(a) = elem {
-            if a.name == "aux_a" {
-                assert_eq!(a.x, orig_a.0, "aux_a x should be unchanged");
-                assert_eq!(a.y, orig_a.1, "aux_a y should be unchanged");
-            } else if a.name == "aux_b" {
-                assert_eq!(a.x, orig_b.0, "aux_b x should be unchanged");
-                assert_eq!(a.y, orig_b.1, "aux_b y should be unchanged");
-            }
-        }
-    }
-}
-
-#[test]
-fn test_place_auxiliaries() {
-    let model = datamodel::Model {
-        name: TEST_MODEL.to_string(),
-        sim_specs: None,
-        variables: vec![
-            datamodel::Variable::Stock(datamodel::Stock {
-                ident: "population".to_string(),
-                equation: datamodel::Equation::Scalar("100".to_string()),
-                documentation: String::new(),
-                units: None,
-                inflows: vec!["births".to_string()],
-                outflows: vec![],
-                compat: datamodel::Compat::default(),
-                ai_state: None,
-                uid: Some(1),
-            }),
-            datamodel::Variable::Flow(datamodel::Flow {
-                ident: "births".to_string(),
-                equation: datamodel::Equation::Scalar("population * birth_rate".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                compat: datamodel::Compat::default(),
-                ai_state: None,
-                uid: Some(2),
-            }),
-            datamodel::Variable::Aux(datamodel::Aux {
-                ident: "birth_rate".to_string(),
-                equation: datamodel::Equation::Scalar("0.03".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                compat: datamodel::Compat::default(),
-                ai_state: None,
-                uid: Some(3),
-            }),
-        ]
-        .into(),
-        views: Vec::new(),
-        loop_metadata: Vec::new(),
-        groups: Vec::new(),
-        macro_spec: None,
-    };
-
-    let config = LayoutConfig::default();
-
-    let mut metadata = ComputedMetadata::new_empty();
-    // births depends on birth_rate and population
-    metadata.dep_graph.insert(
-        "births".to_string(),
-        vec!["birth_rate".to_string(), "population".to_string()]
-            .into_iter()
-            .collect(),
-    );
-    // population depends on births (structural inflow)
-    metadata.dep_graph.insert(
-        "population".to_string(),
-        vec!["births".to_string()].into_iter().collect(),
-    );
-    metadata
-        .stock_to_inflows
-        .insert("population".to_string(), vec!["births".to_string()]);
-    metadata
-        .flow_to_stocks
-        .insert("births".to_string(), (None, Some("population".to_string())));
-
-    let mut state = LayoutState::new(&model);
-
-    // Pre-populate stock and flow view elements (simulating
-    // post-layout_chain state).
-    let pop_uid = state.get_or_alloc_uid("population");
-    let births_uid = state.get_or_alloc_uid("births");
-
-    let stock_x = 200.0_f64;
-    let stock_y = 100.0_f64;
-    let flow_x = 150.0_f64;
-    let flow_y = 100.0_f64;
-
-    state.elements.push(ViewElement::Stock(view_element::Stock {
-        name: "population".to_string(),
-        uid: pop_uid,
-        x: stock_x,
-        y: stock_y,
-        label_side: view_element::LabelSide::Bottom,
-        compat: None,
-    }));
-    state
-        .positions
-        .insert(pop_uid, Position::new(stock_x, stock_y));
-
-    // A cloud at the source end of the flow (births has no from_stock)
-    let cloud_uid = state.uid_manager.alloc("");
-    state.elements.push(ViewElement::Cloud(view_element::Cloud {
-        uid: cloud_uid,
-        flow_uid: births_uid,
-        x: 100.0,
-        y: 100.0,
-        compat: None,
-    }));
-    state
-        .positions
-        .insert(cloud_uid, Position::new(100.0, 100.0));
-
-    state.elements.push(ViewElement::Flow(view_element::Flow {
-        name: "births".to_string(),
-        uid: births_uid,
-        x: flow_x,
-        y: flow_y,
-        label_side: view_element::LabelSide::Top,
-        points: vec![
-            FlowPoint {
-                x: 100.0,
-                y: 100.0,
-                attached_to_uid: Some(cloud_uid),
-            },
-            FlowPoint {
-                x: 200.0,
-                y: 100.0,
-                attached_to_uid: Some(pop_uid),
-            },
-        ],
-        compat: None,
-        label_compat: None,
-    }));
-    state
-        .positions
-        .insert(births_uid, Position::new(flow_x, flow_y));
-
-    let chains_data = vec![(
-        vec!["population".to_string()],
-        vec!["births".to_string()],
-        vec!["population".to_string(), "births".to_string()],
-    )];
-
-    place_auxiliaries(&mut state, &config, &model, &metadata, &chains_data).unwrap();
-
-    // An aux view element should be created for birth_rate
-    let aux_elems: Vec<&view_element::Aux> = state
-        .elements
-        .iter()
-        .filter_map(|e| {
-            if let ViewElement::Aux(a) = e {
-                Some(a)
-            } else {
-                None
-            }
-        })
-        .collect();
-    assert_eq!(
-        aux_elems.len(),
-        1,
-        "expected exactly one aux element for birth_rate"
-    );
-    let aux = aux_elems[0];
-    assert!(
-        canonicalize(&aux.name).contains("birth_rate"),
-        "aux element should be named birth_rate, got '{}'",
-        aux.name
-    );
-
-    // The rigid group constraint means chain elements move together
-    // as a unit.  Verify their relative spacing is preserved even if
-    // SFDP shifts the group slightly.
-    let post_stock = state
-        .elements
-        .iter()
-        .find_map(|e| {
-            if let ViewElement::Stock(s) = e {
-                (s.uid == pop_uid).then_some((s.x, s.y))
-            } else {
-                None
-            }
-        })
-        .expect("stock should exist");
-    let post_flow = state
-        .elements
-        .iter()
-        .find_map(|e| {
-            if let ViewElement::Flow(f) = e {
-                (f.uid == births_uid).then_some((f.x, f.y))
-            } else {
-                None
-            }
-        })
-        .expect("flow should exist");
-
-    let orig_dx = stock_x - flow_x;
-    let orig_dy = stock_y - flow_y;
-    let post_dx = post_stock.0 - post_flow.0;
-    let post_dy = post_stock.1 - post_flow.1;
-    assert!(
-        (orig_dx - post_dx).abs() < 1.0 && (orig_dy - post_dy).abs() < 1.0,
-        "chain relative spacing should be preserved: \
-         orig delta ({}, {}), post delta ({}, {})",
-        orig_dx,
-        orig_dy,
-        post_dx,
-        post_dy
-    );
-
-    // The aux element should have positive coordinates
-    assert!(aux.x > 0.0, "aux x should be positive, got {}", aux.x);
-    assert!(aux.y > 0.0, "aux y should be positive, got {}", aux.y);
-
-    // The aux element's UID should be unique
-    let all_uids: Vec<i32> = state.elements.iter().map(|e| e.get_uid()).collect();
-    let unique_uids: HashSet<i32> = all_uids.iter().copied().collect();
-    assert_eq!(
-        all_uids.len(),
-        unique_uids.len(),
-        "all UIDs should be unique: {:?}",
-        all_uids
-    );
-    assert!(
-        unique_uids.contains(&aux.uid),
-        "aux UID {} should be in the element set",
-        aux.uid
-    );
-    assert_ne!(aux.uid, pop_uid, "aux UID should differ from stock UID");
-    assert_ne!(aux.uid, births_uid, "aux UID should differ from flow UID");
-}
-
-#[test]
-fn test_compute_metadata_with_main_alias() {
-    let mut model = simple_model();
-    model.name = String::new();
-    let project = test_project(model);
-    let metadata = compute_metadata(&project, "main", None);
-    assert!(
-        metadata.is_some(),
-        "compute_metadata should work with 'main' alias for unnamed models"
-    );
-    let metadata = metadata.unwrap();
-    assert!(!metadata.dep_graph.is_empty());
-}
-
 /// Build a LayoutState with known elements for deletion tests.
 /// Layout: stock(uid=1) --flow(uid=2)--> with aux(uid=3) feeding
 /// into the flow via a link, plus clouds on the flow endpoints,
@@ -2951,11 +870,6 @@ fn make_deletion_state() -> LayoutState {
         uid_manager: UidManager::new(),
         display_names: HashMap::new(),
         elements: Vec::new(),
-        positions: HashMap::new(),
-        flow_templates: HashMap::new(),
-        cloud_ident_to_uid: HashMap::new(),
-        cloud_ident_to_flow_ident: HashMap::new(),
-        flow_ident_to_clouds: HashMap::new(),
     };
 
     // Register named elements
@@ -2984,7 +898,6 @@ fn make_deletion_state() -> LayoutState {
         label_side: LabelSide::Bottom,
         compat: None,
     }));
-    state.positions.insert(1, Position::new(100.0, 100.0));
 
     // Flow
     state.elements.push(ViewElement::Flow(view_element::Flow {
@@ -3008,7 +921,6 @@ fn make_deletion_state() -> LayoutState {
         compat: None,
         label_compat: None,
     }));
-    state.positions.insert(2, Position::new(50.0, 100.0));
 
     // Aux
     state.elements.push(ViewElement::Aux(view_element::Aux {
@@ -3019,7 +931,6 @@ fn make_deletion_state() -> LayoutState {
         label_side: LabelSide::Bottom,
         compat: None,
     }));
-    state.positions.insert(3, Position::new(50.0, 50.0));
 
     // Source cloud for the flow
     state.elements.push(ViewElement::Cloud(view_element::Cloud {
@@ -3029,16 +940,6 @@ fn make_deletion_state() -> LayoutState {
         y: 100.0,
         compat: None,
     }));
-    state.positions.insert(10, Position::new(0.0, 100.0));
-    state.cloud_ident_to_uid.insert("__cloud_10".into(), 10);
-    state
-        .cloud_ident_to_flow_ident
-        .insert("__cloud_10".into(), "births".into());
-    state
-        .flow_ident_to_clouds
-        .entry("births".into())
-        .or_default()
-        .push("__cloud_10".into());
 
     // Sink cloud for the flow
     state.elements.push(ViewElement::Cloud(view_element::Cloud {
@@ -3048,16 +949,6 @@ fn make_deletion_state() -> LayoutState {
         y: 100.0,
         compat: None,
     }));
-    state.positions.insert(11, Position::new(100.0, 100.0));
-    state.cloud_ident_to_uid.insert("__cloud_11".into(), 11);
-    state
-        .cloud_ident_to_flow_ident
-        .insert("__cloud_11".into(), "births".into());
-    state
-        .flow_ident_to_clouds
-        .entry("births".into())
-        .or_default()
-        .push("__cloud_11".into());
 
     // Link from birth_rate(3) to births(2)
     state.elements.push(ViewElement::Link(view_element::Link {
@@ -3088,10 +979,6 @@ fn test_apply_deletion_removes_aux_element() {
         .iter()
         .any(|e| matches!(e, ViewElement::Aux(a) if a.uid == 3));
     assert!(!has_aux, "aux element should be removed after deletion");
-    assert!(
-        !state.positions.contains_key(&3),
-        "position should be removed"
-    );
 }
 
 #[test]
@@ -3156,18 +1043,6 @@ fn test_apply_deletion_removes_clouds_for_deleted_flow() {
         cloud_count_after, 0,
         "clouds for deleted flow should be removed"
     );
-    assert!(
-        state.flow_ident_to_clouds.is_empty(),
-        "flow_ident_to_clouds should be cleaned up"
-    );
-    assert!(
-        state.cloud_ident_to_uid.is_empty(),
-        "cloud_ident_to_uid should be cleaned up"
-    );
-    assert!(
-        state.cloud_ident_to_flow_ident.is_empty(),
-        "cloud_ident_to_flow_ident should be cleaned up"
-    );
 }
 
 #[test]
@@ -3203,22 +1078,6 @@ fn test_apply_deletion_all_chain_elements() {
             .map(|e| e.get_uid())
             .collect::<Vec<_>>()
     );
-    assert!(
-        state.positions.is_empty(),
-        "all positions should be removed"
-    );
-    assert!(
-        state.cloud_ident_to_uid.is_empty(),
-        "cloud maps should be empty"
-    );
-    assert!(
-        state.cloud_ident_to_flow_ident.is_empty(),
-        "cloud flow maps should be empty"
-    );
-    assert!(
-        state.flow_ident_to_clouds.is_empty(),
-        "flow cloud maps should be empty"
-    );
 }
 
 fn make_rename_state() -> LayoutState {
@@ -3226,11 +1085,6 @@ fn make_rename_state() -> LayoutState {
         uid_manager: UidManager::new(),
         display_names: HashMap::new(),
         elements: Vec::new(),
-        positions: HashMap::new(),
-        flow_templates: HashMap::new(),
-        cloud_ident_to_uid: HashMap::new(),
-        cloud_ident_to_flow_ident: HashMap::new(),
-        flow_ident_to_clouds: HashMap::new(),
     };
 
     state.uid_manager.add(5, "old_name");
@@ -3246,7 +1100,6 @@ fn make_rename_state() -> LayoutState {
         label_side: LabelSide::Bottom,
         compat: None,
     }));
-    state.positions.insert(5, Position::new(150.0, 200.0));
 
     state
 }
@@ -3262,10 +1115,7 @@ fn test_apply_rename_updates_element_name() {
         .iter()
         .find(|e| e.get_uid() == 5)
         .expect("element should still exist");
-    assert_eq!(
-        aux.get_name(),
-        Some(format_label_with_line_breaks("New Name").as_str())
-    );
+    assert_eq!(aux.get_name(), Some(default_wrapping("New Name").as_str()));
 }
 
 #[test]
@@ -3273,13 +1123,6 @@ fn test_apply_rename_preserves_position_and_uid() {
     let mut state = make_rename_state();
 
     state.apply_rename("old_name", "new_name", "New Name");
-
-    let pos = state
-        .positions
-        .get(&5)
-        .expect("position should be preserved");
-    assert_eq!(pos.x, 150.0);
-    assert_eq!(pos.y, 200.0);
 
     let elem = state.elements.iter().find(|e| e.get_uid() == 5);
     assert!(
@@ -3334,11 +1177,6 @@ fn test_apply_rename_stock() {
         uid_manager: UidManager::new(),
         display_names: HashMap::new(),
         elements: Vec::new(),
-        positions: HashMap::new(),
-        flow_templates: HashMap::new(),
-        cloud_ident_to_uid: HashMap::new(),
-        cloud_ident_to_flow_ident: HashMap::new(),
-        flow_ident_to_clouds: HashMap::new(),
     };
 
     state.uid_manager.add(1, "population");
@@ -3353,7 +1191,6 @@ fn test_apply_rename_stock() {
         label_side: LabelSide::Bottom,
         compat: None,
     }));
-    state.positions.insert(1, Position::new(100.0, 100.0));
 
     state.apply_rename("population", "people", "People");
 
@@ -3365,9 +1202,6 @@ fn test_apply_rename_stock() {
     assert_eq!(stock.get_name(), Some("People"));
     assert_eq!(state.uid_manager.get_uid("people"), Some(1));
     assert_eq!(state.uid_manager.get_uid("population"), None);
-    let pos = state.positions.get(&1).unwrap();
-    assert_eq!(pos.x, 100.0);
-    assert_eq!(pos.y, 100.0);
 }
 
 #[test]
@@ -3376,11 +1210,6 @@ fn test_apply_rename_flow() {
         uid_manager: UidManager::new(),
         display_names: HashMap::new(),
         elements: Vec::new(),
-        positions: HashMap::new(),
-        flow_templates: HashMap::new(),
-        cloud_ident_to_uid: HashMap::new(),
-        cloud_ident_to_flow_ident: HashMap::new(),
-        flow_ident_to_clouds: HashMap::new(),
     };
 
     state.uid_manager.add(2, "births");
@@ -3395,7 +1224,6 @@ fn test_apply_rename_flow() {
         compat: None,
         label_compat: None,
     }));
-    state.positions.insert(2, Position::new(50.0, 100.0));
 
     state.apply_rename("births", "arrivals", "Arrivals");
 
@@ -3426,11 +1254,6 @@ fn make_connector_diff_state() -> (LayoutState, ComputedMetadata) {
         uid_manager: UidManager::new(),
         display_names: HashMap::new(),
         elements: Vec::new(),
-        positions: HashMap::new(),
-        flow_templates: HashMap::new(),
-        cloud_ident_to_uid: HashMap::new(),
-        cloud_ident_to_flow_ident: HashMap::new(),
-        flow_ident_to_clouds: HashMap::new(),
     };
 
     state.uid_manager.add(1, "population");
@@ -3462,7 +1285,6 @@ fn make_connector_diff_state() -> (LayoutState, ComputedMetadata) {
         label_side: LabelSide::Bottom,
         compat: None,
     }));
-    state.positions.insert(1, Position::new(200.0, 100.0));
 
     // Flow births
     state.elements.push(ViewElement::Flow(view_element::Flow {
@@ -3486,7 +1308,6 @@ fn make_connector_diff_state() -> (LayoutState, ComputedMetadata) {
         compat: None,
         label_compat: None,
     }));
-    state.positions.insert(2, Position::new(100.0, 100.0));
 
     // Aux birth_rate
     state.elements.push(ViewElement::Aux(view_element::Aux {
@@ -3497,7 +1318,6 @@ fn make_connector_diff_state() -> (LayoutState, ComputedMetadata) {
         label_side: LabelSide::Bottom,
         compat: None,
     }));
-    state.positions.insert(3, Position::new(100.0, 50.0));
 
     // Flow deaths
     state.elements.push(ViewElement::Flow(view_element::Flow {
@@ -3521,7 +1341,6 @@ fn make_connector_diff_state() -> (LayoutState, ComputedMetadata) {
         compat: None,
         label_compat: None,
     }));
-    state.positions.insert(4, Position::new(300.0, 100.0));
 
     // Aux death_rate
     state.elements.push(ViewElement::Aux(view_element::Aux {
@@ -3532,7 +1351,6 @@ fn make_connector_diff_state() -> (LayoutState, ComputedMetadata) {
         label_side: LabelSide::Bottom,
         compat: None,
     }));
-    state.positions.insert(5, Position::new(300.0, 50.0));
 
     // Link: birth_rate -> births with custom Arc shape
     state.elements.push(ViewElement::Link(view_element::Link {
@@ -3820,9 +1638,6 @@ fn test_diff_clouds_preserves_needed_clouds() {
         y: 100.0,
         compat: None,
     }));
-    state
-        .positions
-        .insert(cloud_uid, Position::new(50.0, 100.0));
 
     diff_clouds(&mut state, &metadata);
 
@@ -3835,18 +1650,6 @@ fn test_diff_clouds_preserves_needed_clouds() {
         has_births_cloud,
         "source cloud for births should be preserved"
     );
-
-    // Position of preserved cloud should be maintained
-    let preserved_cloud = state.elements.iter().find_map(|e| match e {
-        ViewElement::Cloud(c) if c.flow_uid == 2 => Some(c),
-        _ => None,
-    });
-    if let Some(c) = preserved_cloud {
-        assert!(
-            state.positions.contains_key(&c.uid),
-            "preserved cloud position should exist"
-        );
-    }
 }
 
 #[test]
@@ -3862,9 +1665,6 @@ fn test_diff_clouds_removes_unneeded_clouds() {
         y: 100.0,
         compat: None,
     }));
-    state
-        .positions
-        .insert(cloud_uid, Position::new(50.0, 100.0));
 
     // Now change metadata so births has BOTH endpoints connected
     metadata.flow_to_stocks.insert(
@@ -3874,6 +1674,10 @@ fn test_diff_clouds_removes_unneeded_clouds() {
             Some("population".to_string()),
         ),
     );
+    let uid = state.uid_manager.alloc("other_stock");
+    state
+        .elements
+        .push(test_support::stock_at(uid, "other_stock", 50.0, 100.0));
 
     diff_clouds(&mut state, &metadata);
 
@@ -3927,9 +1731,6 @@ fn test_diff_clouds_noop_when_unchanged() {
         y: 100.0,
         compat: None,
     }));
-    state
-        .positions
-        .insert(cloud_uid_births, Position::new(50.0, 100.0));
 
     // Add sink cloud for deaths (matching metadata: deaths has no to_stock)
     let cloud_uid_deaths = state.uid_manager.alloc("");
@@ -3940,9 +1741,6 @@ fn test_diff_clouds_noop_when_unchanged() {
         y: 100.0,
         compat: None,
     }));
-    state
-        .positions
-        .insert(cloud_uid_deaths, Position::new(400.0, 100.0));
 
     let cloud_count_before = state
         .elements
@@ -3975,11 +1773,6 @@ fn test_diff_clouds_preserves_correct_role_on_reduction() {
         uid_manager: UidManager::new(),
         display_names: HashMap::new(),
         elements: Vec::new(),
-        positions: HashMap::new(),
-        flow_templates: HashMap::new(),
-        cloud_ident_to_uid: HashMap::new(),
-        cloud_ident_to_flow_ident: HashMap::new(),
-        flow_ident_to_clouds: HashMap::new(),
     };
 
     state.uid_manager.add(1, "stock_a");
@@ -3994,7 +1787,6 @@ fn test_diff_clouds_preserves_correct_role_on_reduction() {
         label_side: LabelSide::Bottom,
         compat: None,
     }));
-    state.positions.insert(1, Position::new(400.0, 100.0));
 
     // Flow from (50,100) to (350,100)
     state.elements.push(ViewElement::Flow(view_element::Flow {
@@ -4018,7 +1810,6 @@ fn test_diff_clouds_preserves_correct_role_on_reduction() {
         compat: None,
         label_compat: None,
     }));
-    state.positions.insert(2, Position::new(200.0, 100.0));
 
     // Source cloud at source end (50, 100) — pushed first
     let source_cloud_uid = state.uid_manager.alloc("");
@@ -4029,9 +1820,6 @@ fn test_diff_clouds_preserves_correct_role_on_reduction() {
         y: 100.0,
         compat: None,
     }));
-    state
-        .positions
-        .insert(source_cloud_uid, Position::new(50.0, 100.0));
 
     // Sink cloud at sink end (350, 100) — pushed second
     let sink_cloud_uid = state.uid_manager.alloc("");
@@ -4042,9 +1830,6 @@ fn test_diff_clouds_preserves_correct_role_on_reduction() {
         y: 100.0,
         compat: None,
     }));
-    state
-        .positions
-        .insert(sink_cloud_uid, Position::new(350.0, 100.0));
 
     // Metadata: source end is now connected to stock_a, only sink cloud needed
     let metadata = ComputedMetadata {
@@ -4085,253 +1870,6 @@ fn test_diff_clouds_preserves_correct_role_on_reduction() {
     );
 }
 
-// -- resnap_flow_endpoints tests --
-
-/// A horizontal flow with its source endpoint at the stock's right edge
-/// should remain at the right edge after re-snap, not shift to the center.
-#[test]
-fn test_resnap_preserves_stock_edge_position() {
-    let config = LayoutConfig::default();
-    let half_w = config.stock_width / 2.0;
-
-    let mut state = LayoutState {
-        uid_manager: UidManager::new(),
-        display_names: HashMap::new(),
-        elements: Vec::new(),
-        positions: HashMap::new(),
-        flow_templates: HashMap::new(),
-        cloud_ident_to_uid: HashMap::new(),
-        cloud_ident_to_flow_ident: HashMap::new(),
-        flow_ident_to_clouds: HashMap::new(),
-    };
-
-    state.uid_manager.add(1, "stock_a");
-    state.uid_manager.add(2, "my_flow");
-
-    // Stock at (200, 100)
-    state.elements.push(ViewElement::Stock(view_element::Stock {
-        name: "stock_a".into(),
-        uid: 1,
-        x: 200.0,
-        y: 100.0,
-        label_side: LabelSide::Bottom,
-        compat: None,
-    }));
-    state.positions.insert(1, Position::new(200.0, 100.0));
-
-    // Flow with source endpoint already at stock's right edge
-    state.elements.push(ViewElement::Flow(view_element::Flow {
-        name: "my_flow".into(),
-        uid: 2,
-        x: 300.0,
-        y: 100.0,
-        label_side: LabelSide::Bottom,
-        points: vec![
-            FlowPoint {
-                x: 200.0 + half_w,
-                y: 100.0,
-                attached_to_uid: Some(1),
-            },
-            FlowPoint {
-                x: 400.0,
-                y: 100.0,
-                attached_to_uid: None,
-            },
-        ],
-        compat: None,
-        label_compat: None,
-    }));
-    state.positions.insert(2, Position::new(300.0, 100.0));
-
-    resnap_flow_endpoints(&mut state, &config, |_| true);
-
-    let flow = state
-        .elements
-        .iter()
-        .find_map(|e| match e {
-            ViewElement::Flow(f) if f.uid == 2 => Some(f),
-            _ => None,
-        })
-        .unwrap();
-
-    let pt = &flow.points[0];
-    assert!(
-        (pt.x - (200.0 + half_w)).abs() < 0.01,
-        "source endpoint should stay at stock right edge ({}), got {}",
-        200.0 + half_w,
-        pt.x
-    );
-    assert!(
-        (pt.y - 100.0).abs() < 0.01,
-        "source endpoint y should be at stock center y (100), got {}",
-        pt.y
-    );
-}
-
-/// A flow whose valve is to the left of the stock should have its
-/// endpoint snapped to the stock's left edge.
-#[test]
-fn test_resnap_snaps_to_correct_face() {
-    let config = LayoutConfig::default();
-    let half_w = config.stock_width / 2.0;
-
-    let mut state = LayoutState {
-        uid_manager: UidManager::new(),
-        display_names: HashMap::new(),
-        elements: Vec::new(),
-        positions: HashMap::new(),
-        flow_templates: HashMap::new(),
-        cloud_ident_to_uid: HashMap::new(),
-        cloud_ident_to_flow_ident: HashMap::new(),
-        flow_ident_to_clouds: HashMap::new(),
-    };
-
-    state.uid_manager.add(1, "stock_a");
-    state.uid_manager.add(2, "inflow");
-
-    // Stock at (300, 100)
-    state.elements.push(ViewElement::Stock(view_element::Stock {
-        name: "stock_a".into(),
-        uid: 1,
-        x: 300.0,
-        y: 100.0,
-        label_side: LabelSide::Bottom,
-        compat: None,
-    }));
-    state.positions.insert(1, Position::new(300.0, 100.0));
-
-    // Flow valve at (200, 100) — to the left of stock
-    // Sink endpoint at stock center (simulating the old buggy re-snap)
-    state.elements.push(ViewElement::Flow(view_element::Flow {
-        name: "inflow".into(),
-        uid: 2,
-        x: 200.0,
-        y: 100.0,
-        label_side: LabelSide::Bottom,
-        points: vec![
-            FlowPoint {
-                x: 100.0,
-                y: 100.0,
-                attached_to_uid: None,
-            },
-            FlowPoint {
-                x: 300.0,
-                y: 100.0,
-                attached_to_uid: Some(1),
-            },
-        ],
-        compat: None,
-        label_compat: None,
-    }));
-    state.positions.insert(2, Position::new(200.0, 100.0));
-
-    resnap_flow_endpoints(&mut state, &config, |_| true);
-
-    let flow = state
-        .elements
-        .iter()
-        .find_map(|e| match e {
-            ViewElement::Flow(f) if f.uid == 2 => Some(f),
-            _ => None,
-        })
-        .unwrap();
-
-    // Sink endpoint should be at the stock's LEFT edge (valve is to the left)
-    let pt = &flow.points[1];
-    assert!(
-        (pt.x - (300.0 - half_w)).abs() < 0.01,
-        "sink endpoint should be at stock left edge ({}), got {}",
-        300.0 - half_w,
-        pt.x
-    );
-    assert!(
-        (pt.y - 100.0).abs() < 0.01,
-        "sink endpoint y should be at stock center y (100), got {}",
-        pt.y
-    );
-}
-
-/// Vertical flow approaching from below should snap to the stock's bottom edge.
-#[test]
-fn test_resnap_vertical_flow_snaps_to_bottom_edge() {
-    let config = LayoutConfig::default();
-    let half_h = config.stock_height / 2.0;
-
-    let mut state = LayoutState {
-        uid_manager: UidManager::new(),
-        display_names: HashMap::new(),
-        elements: Vec::new(),
-        positions: HashMap::new(),
-        flow_templates: HashMap::new(),
-        cloud_ident_to_uid: HashMap::new(),
-        cloud_ident_to_flow_ident: HashMap::new(),
-        flow_ident_to_clouds: HashMap::new(),
-    };
-
-    state.uid_manager.add(1, "stock_a");
-    state.uid_manager.add(2, "vert_flow");
-
-    // Stock at (200, 100)
-    state.elements.push(ViewElement::Stock(view_element::Stock {
-        name: "stock_a".into(),
-        uid: 1,
-        x: 200.0,
-        y: 100.0,
-        label_side: LabelSide::Bottom,
-        compat: None,
-    }));
-    state.positions.insert(1, Position::new(200.0, 100.0));
-
-    // Vertical flow: valve at (200, 250), below the stock
-    state.elements.push(ViewElement::Flow(view_element::Flow {
-        name: "vert_flow".into(),
-        uid: 2,
-        x: 200.0,
-        y: 250.0,
-        label_side: LabelSide::Left,
-        points: vec![
-            FlowPoint {
-                x: 200.0,
-                y: 200.0,
-                attached_to_uid: Some(1),
-            },
-            FlowPoint {
-                x: 200.0,
-                y: 400.0,
-                attached_to_uid: None,
-            },
-        ],
-        compat: None,
-        label_compat: None,
-    }));
-    state.positions.insert(2, Position::new(200.0, 250.0));
-
-    resnap_flow_endpoints(&mut state, &config, |_| true);
-
-    let flow = state
-        .elements
-        .iter()
-        .find_map(|e| match e {
-            ViewElement::Flow(f) if f.uid == 2 => Some(f),
-            _ => None,
-        })
-        .unwrap();
-
-    // Source endpoint should be at the stock's bottom edge
-    let pt = &flow.points[0];
-    assert!(
-        (pt.x - 200.0).abs() < 0.01,
-        "endpoint x should be at stock center x (200), got {}",
-        pt.x
-    );
-    assert!(
-        (pt.y - (100.0 + half_h)).abs() < 0.01,
-        "endpoint y should be at stock bottom edge ({}), got {}",
-        100.0 + half_h,
-        pt.y
-    );
-}
-
 // -- identify_new_elements tests --
 
 /// Build a LayoutState with elements for stocks S1/S2 and aux A1,
@@ -4342,11 +1880,6 @@ fn test_identify_new_elements_partial_overlap() {
         uid_manager: UidManager::new(),
         display_names: HashMap::new(),
         elements: Vec::new(),
-        positions: HashMap::new(),
-        flow_templates: HashMap::new(),
-        cloud_ident_to_uid: HashMap::new(),
-        cloud_ident_to_flow_ident: HashMap::new(),
-        flow_ident_to_clouds: HashMap::new(),
     };
 
     // Register existing elements: stocks s1, s2 and aux a1
@@ -4463,11 +1996,6 @@ fn test_identify_new_elements_all_present() {
         uid_manager: UidManager::new(),
         display_names: HashMap::new(),
         elements: Vec::new(),
-        positions: HashMap::new(),
-        flow_templates: HashMap::new(),
-        cloud_ident_to_uid: HashMap::new(),
-        cloud_ident_to_flow_ident: HashMap::new(),
-        flow_ident_to_clouds: HashMap::new(),
     };
 
     state.uid_manager.add(1, "population");
@@ -4524,7 +2052,14 @@ fn test_identify_new_elements_all_present() {
     };
 
     let result = state.identify_new_elements(&model);
-    assert!(result.is_empty(), "all variables already present");
+    for idents in [
+        result.new_stocks,
+        result.new_flows,
+        result.new_auxes,
+        result.new_modules,
+    ] {
+        assert_eq!(idents, Vec::<String>::new());
+    }
 }
 
 /// When the LayoutState is empty, every model variable should be new.
@@ -4534,11 +2069,6 @@ fn test_identify_new_elements_empty_state() {
         uid_manager: UidManager::new(),
         display_names: HashMap::new(),
         elements: Vec::new(),
-        positions: HashMap::new(),
-        flow_templates: HashMap::new(),
-        cloud_ident_to_uid: HashMap::new(),
-        cloud_ident_to_flow_ident: HashMap::new(),
-        flow_ident_to_clouds: HashMap::new(),
     };
 
     let model = datamodel::Model {
@@ -4610,11 +2140,6 @@ fn test_identify_new_elements_uid_exists_but_no_element() {
         uid_manager: UidManager::new(),
         display_names: HashMap::new(),
         elements: Vec::new(),
-        positions: HashMap::new(),
-        flow_templates: HashMap::new(),
-        cloud_ident_to_uid: HashMap::new(),
-        cloud_ident_to_flow_ident: HashMap::new(),
-        flow_ident_to_clouds: HashMap::new(),
     };
 
     // UID is registered but there is no corresponding ViewElement
@@ -4645,1054 +2170,6 @@ fn test_identify_new_elements_uid_exists_but_no_element() {
         result.new_auxes,
         vec!["orphan_aux"],
         "should be new when UID exists but no element"
-    );
-}
-
-// -- compute_new_element_positions tests --
-
-/// Helper: build a LayoutState with positioned existing elements and a
-/// ComputedMetadata with the given dep_graph.  Returns (state, metadata).
-fn make_positioning_state(
-    existing: &[(&str, f64, f64, &str)], // (ident, x, y, type: "stock"|"aux"|"flow")
-    dep_graph: &[(&str, &[&str])],       // (var, deps_it_depends_on)
-) -> (LayoutState, ComputedMetadata) {
-    let mut state = LayoutState {
-        uid_manager: UidManager::new(),
-        display_names: HashMap::new(),
-        elements: Vec::new(),
-        positions: HashMap::new(),
-        flow_templates: HashMap::new(),
-        cloud_ident_to_uid: HashMap::new(),
-        cloud_ident_to_flow_ident: HashMap::new(),
-        flow_ident_to_clouds: HashMap::new(),
-    };
-
-    for (uid, &(ident, x, y, kind)) in (1_i32..).zip(existing.iter()) {
-        state.uid_manager.add(uid, ident);
-        state.positions.insert(uid, Position::new(x, y));
-
-        let elem = match kind {
-            "stock" => ViewElement::Stock(view_element::Stock {
-                name: ident.into(),
-                uid,
-                x,
-                y,
-                label_side: LabelSide::Bottom,
-                compat: None,
-            }),
-            "flow" => ViewElement::Flow(view_element::Flow {
-                name: ident.into(),
-                uid,
-                x,
-                y,
-                label_side: LabelSide::Bottom,
-                points: vec![
-                    FlowPoint {
-                        x: x - 50.0,
-                        y,
-                        attached_to_uid: None,
-                    },
-                    FlowPoint {
-                        x: x + 50.0,
-                        y,
-                        attached_to_uid: None,
-                    },
-                ],
-                compat: None,
-                label_compat: None,
-            }),
-            _ => ViewElement::Aux(view_element::Aux {
-                name: ident.into(),
-                uid,
-                x,
-                y,
-                label_side: LabelSide::Bottom,
-                compat: None,
-            }),
-        };
-        state.elements.push(elem);
-    }
-
-    let mut dg = BTreeMap::new();
-    let mut rdg = BTreeMap::new();
-    for &(var, deps) in dep_graph {
-        let dep_set: BTreeSet<String> = deps.iter().map(|s| s.to_string()).collect();
-        dg.insert(var.to_string(), dep_set);
-        for dep in deps {
-            rdg.entry(dep.to_string())
-                .or_insert_with(BTreeSet::new)
-                .insert(var.to_string());
-        }
-    }
-
-    let metadata = ComputedMetadata {
-        chains: Vec::new(),
-        feedback_loops: Vec::new(),
-        dominant_periods: Vec::new(),
-        dep_graph: dg,
-        reverse_dep_graph: rdg,
-        constants: BTreeSet::new(),
-        stock_to_inflows: HashMap::new(),
-        stock_to_outflows: HashMap::new(),
-        flow_to_stocks: HashMap::new(),
-    };
-
-    (state, metadata)
-}
-
-/// AC4.1: A new aux connected to two existing elements at (100,100)
-/// and (200,200) is placed near (150,150).
-#[test]
-fn test_new_element_positioning_aux_near_connected() {
-    let (state, metadata) = make_positioning_state(
-        &[("a", 100.0, 100.0, "aux"), ("b", 200.0, 200.0, "aux")],
-        // new_aux depends on a and b
-        &[("new_aux", &["a", "b"])],
-    );
-
-    let new_elements = NewElements {
-        new_stocks: Vec::new(),
-        new_flows: Vec::new(),
-        new_auxes: vec!["new_aux".to_string()],
-        new_modules: Vec::new(),
-    };
-
-    let positions = compute_new_element_positions(&state, &metadata, &new_elements);
-    let pos = positions
-        .get("new_aux")
-        .expect("new_aux should have a position");
-
-    // Should be within a reasonable radius of centroid (150, 150)
-    let dx = pos.x - 150.0;
-    let dy = pos.y - 150.0;
-    let dist = (dx * dx + dy * dy).sqrt();
-    assert!(
-        dist < 100.0,
-        "new_aux should be near centroid of a and b, got ({}, {}), distance {}",
-        pos.x,
-        pos.y,
-        dist
-    );
-}
-
-/// AC4.2: A new stock-flow chain connected to existing structure is
-/// positioned near the connected elements' centroid.
-#[test]
-fn test_new_element_positioning_chain_near_connected() {
-    let (state, metadata) = make_positioning_state(
-        &[("existing_stock", 300.0, 200.0, "stock")],
-        // new_flow depends on existing_stock
-        &[("new_flow", &["existing_stock"])],
-    );
-
-    let new_elements = NewElements {
-        new_stocks: vec!["new_stock".to_string()],
-        new_flows: vec!["new_flow".to_string()],
-        new_auxes: Vec::new(),
-        new_modules: Vec::new(),
-    };
-
-    let positions = compute_new_element_positions(&state, &metadata, &new_elements);
-
-    // At least the new_flow should have a position near existing_stock
-    let flow_pos = positions
-        .get("new_flow")
-        .expect("new_flow should have a position");
-    let dx = flow_pos.x - 300.0;
-    let dy = flow_pos.y - 200.0;
-    let dist = (dx * dx + dy * dy).sqrt();
-    assert!(
-        dist < 300.0,
-        "new_flow should be near existing_stock, got ({}, {}), distance {}",
-        flow_pos.x,
-        flow_pos.y,
-        dist
-    );
-}
-
-/// AC4.3: A new chain with no connections to existing structure is
-/// placed at the diagram periphery (beyond the bounding box of
-/// existing elements).
-#[test]
-fn test_new_element_positioning_chain_at_periphery() {
-    let (state, metadata) = make_positioning_state(
-        &[("s1", 100.0, 100.0, "stock"), ("s2", 300.0, 100.0, "stock")],
-        // new_stock has no dependency edges to existing elements
-        &[],
-    );
-
-    let new_elements = NewElements {
-        new_stocks: vec!["new_stock".to_string()],
-        new_flows: Vec::new(),
-        new_auxes: Vec::new(),
-        new_modules: Vec::new(),
-    };
-
-    let positions = compute_new_element_positions(&state, &metadata, &new_elements);
-
-    let pos = positions
-        .get("new_stock")
-        .expect("new_stock should have a position");
-
-    // Should be placed outside the bounding box of existing elements
-    // Existing elements span x=[100,300], y=[100,100]
-    // The new element should be beyond max_x (300)
-    assert!(
-        pos.x > 300.0 || pos.y > 100.0 || pos.x < 100.0 || pos.y < 100.0,
-        "new_stock at ({}, {}) should be outside existing bounding box [100..300, 100..100]",
-        pos.x,
-        pos.y
-    );
-}
-
-/// AC4.4: Two new auxes connected to the same existing element are
-/// spread apart (not stacked at the same position).
-#[test]
-fn test_new_element_positioning_auxes_spread_apart() {
-    let (state, metadata) = make_positioning_state(
-        &[("target", 200.0, 200.0, "aux")],
-        // Both new auxes depend on the same existing element
-        &[("aux_a", &["target"]), ("aux_b", &["target"])],
-    );
-
-    let new_elements = NewElements {
-        new_stocks: Vec::new(),
-        new_flows: Vec::new(),
-        new_auxes: vec!["aux_a".to_string(), "aux_b".to_string()],
-        new_modules: Vec::new(),
-    };
-
-    let positions = compute_new_element_positions(&state, &metadata, &new_elements);
-
-    let pos_a = positions
-        .get("aux_a")
-        .expect("aux_a should have a position");
-    let pos_b = positions
-        .get("aux_b")
-        .expect("aux_b should have a position");
-
-    let dx = pos_a.x - pos_b.x;
-    let dy = pos_a.y - pos_b.y;
-    let dist = (dx * dx + dy * dy).sqrt();
-    assert!(
-        dist > 10.0,
-        "aux_a ({}, {}) and aux_b ({}, {}) should be spread apart, but distance is {}",
-        pos_a.x,
-        pos_a.y,
-        pos_b.x,
-        pos_b.y,
-        dist
-    );
-}
-
-/// New modules connected to existing elements are placed near them.
-#[test]
-fn test_new_element_positioning_module_near_connected() {
-    let (state, metadata) = make_positioning_state(
-        &[("existing_aux", 150.0, 150.0, "aux")],
-        // new_module depends on existing_aux
-        &[("new_module", &["existing_aux"])],
-    );
-
-    let new_elements = NewElements {
-        new_stocks: Vec::new(),
-        new_flows: Vec::new(),
-        new_auxes: Vec::new(),
-        new_modules: vec!["new_module".to_string()],
-    };
-
-    let positions = compute_new_element_positions(&state, &metadata, &new_elements);
-
-    let pos = positions
-        .get("new_module")
-        .expect("new_module should have a position");
-    let dx = pos.x - 150.0;
-    let dy = pos.y - 150.0;
-    let dist = (dx * dx + dy * dy).sqrt();
-    assert!(
-        dist < 200.0,
-        "new_module should be near existing_aux, got ({}, {}), distance {}",
-        pos.x,
-        pos.y,
-        dist
-    );
-}
-
-/// Build a LayoutState and model suitable for testing settle_new_elements.
-/// `existing` elements are present in both the state and model; `new_idents`
-/// are in the model but not in the state.
-fn make_settlement_scenario(
-    existing: &[(&str, f64, f64, &str)], // (ident, x, y, "stock"|"aux"|"flow")
-    new_vars: &[(&str, &str)],           // (ident, "stock"|"aux"|"flow")
-    dep_graph: &[(&str, &[&str])],       // (var, deps_it_depends_on)
-) -> (LayoutState, datamodel::Model, ComputedMetadata) {
-    let mut state = LayoutState {
-        uid_manager: UidManager::new(),
-        display_names: HashMap::new(),
-        elements: Vec::new(),
-        positions: HashMap::new(),
-        flow_templates: HashMap::new(),
-        cloud_ident_to_uid: HashMap::new(),
-        cloud_ident_to_flow_ident: HashMap::new(),
-        flow_ident_to_clouds: HashMap::new(),
-    };
-
-    let mut variables: Vec<datamodel::Variable> = Vec::new();
-    let mut next_uid = 1;
-
-    // Add existing elements to state and model
-    for &(ident, x, y, kind) in existing {
-        let uid = next_uid;
-        next_uid += 1;
-        state.uid_manager.add(uid, ident);
-        state.positions.insert(uid, Position::new(x, y));
-        state
-            .display_names
-            .insert(ident.to_string(), ident.to_string());
-
-        let elem = match kind {
-            "stock" => ViewElement::Stock(view_element::Stock {
-                name: ident.into(),
-                uid,
-                x,
-                y,
-                label_side: LabelSide::Bottom,
-                compat: None,
-            }),
-            "flow" => ViewElement::Flow(view_element::Flow {
-                name: ident.into(),
-                uid,
-                x,
-                y,
-                label_side: LabelSide::Bottom,
-                points: vec![
-                    FlowPoint {
-                        x: x - 50.0,
-                        y,
-                        attached_to_uid: None,
-                    },
-                    FlowPoint {
-                        x: x + 50.0,
-                        y,
-                        attached_to_uid: None,
-                    },
-                ],
-                compat: None,
-                label_compat: None,
-            }),
-            _ => ViewElement::Aux(view_element::Aux {
-                name: ident.into(),
-                uid,
-                x,
-                y,
-                label_side: LabelSide::Bottom,
-                compat: None,
-            }),
-        };
-        state.elements.push(elem);
-
-        let var = match kind {
-            "stock" => datamodel::Variable::Stock(datamodel::Stock {
-                ident: ident.to_string(),
-                equation: datamodel::Equation::Scalar("0".to_string()),
-                documentation: String::new(),
-                units: None,
-                inflows: Vec::new(),
-                outflows: Vec::new(),
-                compat: datamodel::Compat::default(),
-                ai_state: None,
-                uid: Some(uid),
-            }),
-            "flow" => datamodel::Variable::Flow(datamodel::Flow {
-                ident: ident.to_string(),
-                equation: datamodel::Equation::Scalar("0".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                compat: datamodel::Compat::default(),
-                ai_state: None,
-                uid: Some(uid),
-            }),
-            _ => datamodel::Variable::Aux(datamodel::Aux {
-                ident: ident.to_string(),
-                equation: datamodel::Equation::Scalar("0".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                compat: datamodel::Compat::default(),
-                ai_state: None,
-                uid: Some(uid),
-            }),
-        };
-        variables.push(var);
-    }
-
-    // Add new variables to model only (not to state)
-    for &(ident, kind) in new_vars {
-        let uid = next_uid;
-        next_uid += 1;
-        state
-            .display_names
-            .insert(ident.to_string(), ident.to_string());
-
-        let var = match kind {
-            "stock" => datamodel::Variable::Stock(datamodel::Stock {
-                ident: ident.to_string(),
-                equation: datamodel::Equation::Scalar("0".to_string()),
-                documentation: String::new(),
-                units: None,
-                inflows: Vec::new(),
-                outflows: Vec::new(),
-                compat: datamodel::Compat::default(),
-                ai_state: None,
-                uid: Some(uid),
-            }),
-            "flow" => datamodel::Variable::Flow(datamodel::Flow {
-                ident: ident.to_string(),
-                equation: datamodel::Equation::Scalar("0".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                compat: datamodel::Compat::default(),
-                ai_state: None,
-                uid: Some(uid),
-            }),
-            _ => datamodel::Variable::Aux(datamodel::Aux {
-                ident: ident.to_string(),
-                equation: datamodel::Equation::Scalar("0".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                compat: datamodel::Compat::default(),
-                ai_state: None,
-                uid: Some(uid),
-            }),
-        };
-        variables.push(var);
-    }
-
-    let model = datamodel::Model {
-        name: "test".to_string(),
-        sim_specs: None,
-        variables: variables.into(),
-        views: Vec::new(),
-        loop_metadata: Vec::new(),
-        groups: Vec::new(),
-        macro_spec: None,
-    };
-
-    let mut dg = BTreeMap::new();
-    let mut rdg = BTreeMap::new();
-    for &(var, deps) in dep_graph {
-        let dep_set: BTreeSet<String> = deps.iter().map(|s| s.to_string()).collect();
-        dg.insert(var.to_string(), dep_set);
-        for dep in deps {
-            rdg.entry(dep.to_string())
-                .or_insert_with(BTreeSet::new)
-                .insert(var.to_string());
-        }
-    }
-
-    let metadata = ComputedMetadata {
-        chains: Vec::new(),
-        feedback_loops: Vec::new(),
-        dominant_periods: Vec::new(),
-        dep_graph: dg,
-        reverse_dep_graph: rdg,
-        constants: BTreeSet::new(),
-        stock_to_inflows: HashMap::new(),
-        stock_to_outflows: HashMap::new(),
-        flow_to_stocks: HashMap::new(),
-    };
-
-    (state, model, metadata)
-}
-
-/// AC1.2: After settlement, all pre-existing elements have identical
-/// (x, y) coordinates to their pre-settlement positions.
-#[test]
-fn test_pinned_settlement_preserves_existing_positions() {
-    let (mut state, model, metadata) = make_settlement_scenario(
-        &[
-            ("population", 200.0, 200.0, "stock"),
-            ("birth_rate", 300.0, 100.0, "aux"),
-            ("death_rate", 100.0, 300.0, "aux"),
-        ],
-        &[("vaccination_rate", "aux")],
-        &[
-            ("birth_rate", &["population"]),
-            ("death_rate", &["population"]),
-            ("vaccination_rate", &["population"]),
-        ],
-    );
-
-    let new_elements = state.identify_new_elements(&model);
-    assert_eq!(new_elements.new_auxes, vec!["vaccination_rate"]);
-
-    // Compute initial positions for new elements and seed them into state
-    let initial_positions = compute_new_element_positions(&state, &metadata, &new_elements);
-    for (ident, pos) in &initial_positions {
-        let uid = state.uid_manager.alloc(ident);
-        state.positions.insert(uid, *pos);
-    }
-
-    // Snapshot existing element positions before settlement
-    let existing_idents = ["population", "birth_rate", "death_rate"];
-    let pre_positions: HashMap<String, Position> = existing_idents
-        .iter()
-        .filter_map(|&ident| {
-            let uid = state.uid_manager.get_uid(ident)?;
-            let pos = state.positions.get(&uid)?;
-            Some((ident.to_string(), *pos))
-        })
-        .collect();
-
-    let config = LayoutConfig::default();
-    let chains_data: Vec<(Vec<String>, Vec<String>, Vec<String>)> = Vec::new();
-
-    settle_new_elements(
-        &mut state,
-        &config,
-        &model,
-        &metadata,
-        &new_elements,
-        &chains_data,
-    )
-    .expect("settle_new_elements should succeed");
-
-    // Verify all existing element positions are preserved exactly
-    for (ident, pre_pos) in &pre_positions {
-        let uid = state
-            .uid_manager
-            .get_uid(ident)
-            .expect("existing element should have uid");
-        let post_pos = state
-            .positions
-            .get(&uid)
-            .expect("existing element should still have position");
-        assert!(
-            (post_pos.x - pre_pos.x).abs() < 1e-10 && (post_pos.y - pre_pos.y).abs() < 1e-10,
-            "existing element '{}' position changed: ({}, {}) -> ({}, {})",
-            ident,
-            pre_pos.x,
-            pre_pos.y,
-            post_pos.x,
-            post_pos.y,
-        );
-    }
-}
-
-/// AC5.4: New elements have settled positions that differ from their
-/// raw initial placement (SFDP/annealing moved them).
-///
-/// We place the new element at a position intentionally far from its
-/// equilibrium (near connected existing elements) so the force-directed
-/// algorithm must move it during settlement.
-#[test]
-fn test_pinned_settlement_moves_new_elements() {
-    let (mut state, model, metadata) = make_settlement_scenario(
-        &[
-            ("population", 200.0, 200.0, "stock"),
-            ("birth_rate", 300.0, 100.0, "aux"),
-            ("death_rate", 100.0, 300.0, "aux"),
-        ],
-        &[("vaccination_rate", "aux")],
-        &[
-            ("birth_rate", &["population"]),
-            ("death_rate", &["population"]),
-            ("vaccination_rate", &["population", "birth_rate"]),
-        ],
-    );
-
-    let new_elements = state.identify_new_elements(&model);
-
-    // Seed the new element at a position far from its equilibrium:
-    // its connections are at (200,200) and (300,100), centroid ~ (250, 150),
-    // but we deliberately place it far away so SFDP forces will pull it.
-    let far_initial = Position::new(600.0, 600.0);
-    let vr_uid = state.uid_manager.alloc("vaccination_rate");
-    state.positions.insert(vr_uid, far_initial);
-
-    let config = LayoutConfig::default();
-    let chains_data: Vec<(Vec<String>, Vec<String>, Vec<String>)> = Vec::new();
-
-    settle_new_elements(
-        &mut state,
-        &config,
-        &model,
-        &metadata,
-        &new_elements,
-        &chains_data,
-    )
-    .expect("settle_new_elements should succeed");
-
-    let final_pos = state
-        .positions
-        .get(&vr_uid)
-        .expect("vaccination_rate should have final position");
-
-    assert!(
-        final_pos.x.is_finite() && final_pos.y.is_finite(),
-        "vaccination_rate should have finite position, got ({}, {})",
-        final_pos.x,
-        final_pos.y,
-    );
-
-    // SFDP should have moved the new element significantly toward its
-    // connected nodes, away from the far initial placement at (600, 600).
-    let moved =
-        (final_pos.x - far_initial.x).abs() > 1.0 || (final_pos.y - far_initial.y).abs() > 1.0;
-    assert!(
-        moved,
-        "vaccination_rate should have moved from initial ({}, {}) to ({}, {})",
-        far_initial.x, far_initial.y, final_pos.x, final_pos.y,
-    );
-}
-
-/// Settlement with no new elements is a no-op.
-#[test]
-fn test_pinned_settlement_noop_when_no_new_elements() {
-    let (mut state, model, metadata) = make_settlement_scenario(
-        &[
-            ("population", 200.0, 200.0, "stock"),
-            ("birth_rate", 300.0, 100.0, "aux"),
-        ],
-        &[],
-        &[("birth_rate", &["population"])],
-    );
-
-    let new_elements = NewElements {
-        new_stocks: Vec::new(),
-        new_flows: Vec::new(),
-        new_auxes: Vec::new(),
-        new_modules: Vec::new(),
-    };
-
-    let pre_positions = state.positions.clone();
-    let config = LayoutConfig::default();
-    let chains_data: Vec<(Vec<String>, Vec<String>, Vec<String>)> = Vec::new();
-
-    settle_new_elements(
-        &mut state,
-        &config,
-        &model,
-        &metadata,
-        &new_elements,
-        &chains_data,
-    )
-    .expect("settle_new_elements should succeed");
-
-    assert_eq!(
-        state.positions, pre_positions,
-        "positions should be unchanged when there are no new elements"
-    );
-}
-
-/// Settlement with multiple new elements preserves existing and settles all new.
-#[test]
-fn test_pinned_settlement_multiple_new_elements() {
-    let (mut state, model, metadata) = make_settlement_scenario(
-        &[("center", 200.0, 200.0, "aux")],
-        &[("new_a", "aux"), ("new_b", "aux")],
-        &[("new_a", &["center"]), ("new_b", &["center"])],
-    );
-
-    let new_elements = state.identify_new_elements(&model);
-    assert_eq!(new_elements.new_auxes.len(), 2);
-
-    let initial_positions = compute_new_element_positions(&state, &metadata, &new_elements);
-    for (ident, pos) in &initial_positions {
-        let uid = state.uid_manager.alloc(ident);
-        state.positions.insert(uid, *pos);
-    }
-
-    let pre_center_pos = *state
-        .positions
-        .get(&state.uid_manager.get_uid("center").unwrap())
-        .unwrap();
-
-    let config = LayoutConfig::default();
-    let chains_data: Vec<(Vec<String>, Vec<String>, Vec<String>)> = Vec::new();
-
-    settle_new_elements(
-        &mut state,
-        &config,
-        &model,
-        &metadata,
-        &new_elements,
-        &chains_data,
-    )
-    .expect("settle_new_elements should succeed");
-
-    // Existing position preserved
-    let post_center_pos = *state
-        .positions
-        .get(&state.uid_manager.get_uid("center").unwrap())
-        .unwrap();
-    assert!(
-        (post_center_pos.x - pre_center_pos.x).abs() < 1e-10
-            && (post_center_pos.y - pre_center_pos.y).abs() < 1e-10,
-        "existing center position changed"
-    );
-
-    // Both new elements have valid positions
-    for ident in &["new_a", "new_b"] {
-        let uid = state.uid_manager.get_uid(ident).expect("should have uid");
-        let pos = state
-            .positions
-            .get(&uid)
-            .expect("should have final position");
-        assert!(
-            pos.x.is_finite() && pos.y.is_finite(),
-            "{} should have finite position",
-            ident
-        );
-    }
-}
-
-#[test]
-fn test_module_root_and_output_refs_map_to_rendered_dependencies() {
-    let all_idents: HashSet<String> = ["area", "hares", "lynxes"]
-        .into_iter()
-        .map(str::to_string)
-        .collect();
-
-    assert_eq!(
-        rendered_dependency_ident("·area", "hares", &all_idents).as_deref(),
-        Some("area"),
-        "a leading module-root ref should map to the top-level variable",
-    );
-    assert_eq!(
-        rendered_dependency_ident("lynxes·lynxes", "hares", &all_idents).as_deref(),
-        Some("lynxes"),
-        "a module output ref should map to the rendered module element",
-    );
-    assert_eq!(
-        rendered_dependency_ident("hares·hare_density", "hares", &all_idents),
-        None,
-        "a module output ref that maps back to the dependent is a self-edge",
-    );
-}
-
-#[test]
-fn test_dependency_aware_aux_seed_offsets_single_chain_anchor() {
-    let positioned = HashMap::from([("births".to_string(), Position::new(200.0, 100.0))]);
-    let mut dep_graph = BTreeMap::new();
-    dep_graph.insert("birth_rate".to_string(), BTreeSet::new());
-    let reverse_dep_graph = BTreeMap::from([(
-        "birth_rate".to_string(),
-        BTreeSet::from(["births".to_string()]),
-    )]);
-    let flow_to_stocks = HashMap::new();
-    let ctx = AuxiliaryPlacementContext::new(&dep_graph, &reverse_dep_graph, &flow_to_stocks, &[]);
-
-    let proposal = auxiliary_initial_position(
-        "birth_rate",
-        &positioned,
-        &ctx,
-        Position::new(200.0, 100.0),
-        0,
-    )
-    .expect("birth_rate should seed from its flow anchor");
-
-    assert!(
-        (proposal.position.y - 100.0).abs() >= MIN_AUX_LANE_OFFSET - 1.0,
-        "birth_rate should be lifted off the chain axis, got {:?}",
-        proposal.position,
-    );
-}
-
-#[test]
-fn test_aux_lane_clearance_lifts_balanced_horizontal_aux() {
-    let mut layout = BTreeMap::from([
-        ("stock_node".to_string(), Position::new(100.0, 100.0)),
-        ("flow_node".to_string(), Position::new(200.0, 100.0)),
-        ("rate_node".to_string(), Position::new(300.0, 100.0)),
-    ]);
-    let var_to_node = HashMap::from([
-        ("population".to_string(), "stock_node".to_string()),
-        ("births".to_string(), "flow_node".to_string()),
-        ("birth_rate".to_string(), "rate_node".to_string()),
-    ]);
-    let dep_graph = BTreeMap::from([(
-        "birth_rate".to_string(),
-        BTreeSet::from(["population".to_string()]),
-    )]);
-    let reverse_dep_graph = BTreeMap::from([(
-        "birth_rate".to_string(),
-        BTreeSet::from(["births".to_string()]),
-    )]);
-    let flow_to_stocks = HashMap::from([("births".to_string(), (None, None))]);
-    let ctx = AuxiliaryPlacementContext::new(&dep_graph, &reverse_dep_graph, &flow_to_stocks, &[]);
-
-    enforce_auxiliary_lane_clearance(
-        &mut layout,
-        &var_to_node,
-        &ctx,
-        &HashSet::from(["birth_rate".to_string()]),
-        true,
-    );
-
-    let rate = layout
-        .get("rate_node")
-        .expect("birth_rate node should still be present");
-    assert!(
-        (rate.y - 100.0).abs() >= MIN_AUX_LANE_OFFSET - 1.0,
-        "balanced aux should be lifted off the horizontal chain axis, got {:?}",
-        rate,
-    );
-}
-
-#[test]
-fn test_aux_lane_clearance_keeps_single_flow_input_on_preferred_lane() {
-    let mut layout = BTreeMap::from([
-        ("flow_node".to_string(), Position::new(200.0, 100.0)),
-        ("rate_node".to_string(), Position::new(200.0, 20.0)),
-    ]);
-    let var_to_node = HashMap::from([
-        ("births".to_string(), "flow_node".to_string()),
-        ("birth_rate".to_string(), "rate_node".to_string()),
-    ]);
-    let dep_graph = BTreeMap::from([("birth_rate".to_string(), BTreeSet::new())]);
-    let reverse_dep_graph = BTreeMap::from([(
-        "birth_rate".to_string(),
-        BTreeSet::from(["births".to_string()]),
-    )]);
-    let flow_to_stocks = HashMap::from([("births".to_string(), (None, None))]);
-    let ctx = AuxiliaryPlacementContext::new(&dep_graph, &reverse_dep_graph, &flow_to_stocks, &[]);
-
-    enforce_auxiliary_lane_clearance(
-        &mut layout,
-        &var_to_node,
-        &ctx,
-        &HashSet::from(["birth_rate".to_string()]),
-        true,
-    );
-
-    let rate = layout
-        .get("rate_node")
-        .expect("birth_rate node should still be present");
-    assert!(
-        (rate.y - 100.0).abs() >= MIN_AUX_LANE_OFFSET - 1.0,
-        "single flow input should remain off the chain lane, got {:?}",
-        rate,
-    );
-}
-
-#[test]
-fn test_aux_lane_clearance_moves_single_flow_input_to_preferred_side() {
-    let mut layout = BTreeMap::from([
-        ("flow_node".to_string(), Position::new(200.0, 100.0)),
-        ("rate_node".to_string(), Position::new(170.0, 180.0)),
-    ]);
-    let var_to_node = HashMap::from([
-        ("births".to_string(), "flow_node".to_string()),
-        ("birth_rate".to_string(), "rate_node".to_string()),
-    ]);
-    let dep_graph = BTreeMap::from([("birth_rate".to_string(), BTreeSet::new())]);
-    let reverse_dep_graph = BTreeMap::from([(
-        "birth_rate".to_string(),
-        BTreeSet::from(["births".to_string()]),
-    )]);
-    let flow_to_stocks = HashMap::from([("births".to_string(), (None, None))]);
-    let ctx = AuxiliaryPlacementContext::new(&dep_graph, &reverse_dep_graph, &flow_to_stocks, &[]);
-
-    enforce_auxiliary_lane_clearance(
-        &mut layout,
-        &var_to_node,
-        &ctx,
-        &HashSet::from(["birth_rate".to_string()]),
-        true,
-    );
-
-    let rate = layout
-        .get("rate_node")
-        .expect("birth_rate node should still be present");
-    assert!(
-        rate.y < 100.0 - MIN_AUX_LANE_OFFSET + 1.0,
-        "single flow input should be moved above the horizontal chain lane, got {:?}",
-        rate,
-    );
-}
-
-#[test]
-fn test_aux_lane_clearance_fans_multiple_direct_flow_inputs() {
-    let mut layout = BTreeMap::from([
-        ("stock_node".to_string(), Position::new(100.0, 100.0)),
-        ("flow_node".to_string(), Position::new(200.0, 100.0)),
-        ("rate_node".to_string(), Position::new(190.0, 40.0)),
-        ("effect_node".to_string(), Position::new(210.0, 40.0)),
-    ]);
-    let var_to_node = HashMap::from([
-        ("population".to_string(), "stock_node".to_string()),
-        ("births".to_string(), "flow_node".to_string()),
-        ("birth_rate".to_string(), "rate_node".to_string()),
-        ("population_effect".to_string(), "effect_node".to_string()),
-    ]);
-    let dep_graph = BTreeMap::from([
-        ("birth_rate".to_string(), BTreeSet::new()),
-        (
-            "population_effect".to_string(),
-            BTreeSet::from(["population".to_string()]),
-        ),
-    ]);
-    let reverse_dep_graph = BTreeMap::from([
-        (
-            "birth_rate".to_string(),
-            BTreeSet::from(["births".to_string()]),
-        ),
-        (
-            "population_effect".to_string(),
-            BTreeSet::from(["births".to_string()]),
-        ),
-    ]);
-    let flow_to_stocks =
-        HashMap::from([("births".to_string(), (Some("population".to_string()), None))]);
-    let ctx = AuxiliaryPlacementContext::new(&dep_graph, &reverse_dep_graph, &flow_to_stocks, &[]);
-
-    enforce_auxiliary_lane_clearance(
-        &mut layout,
-        &var_to_node,
-        &ctx,
-        &HashSet::from(["birth_rate".to_string(), "population_effect".to_string()]),
-        true,
-    );
-
-    let rate = layout
-        .get("rate_node")
-        .expect("birth_rate node should still be present");
-    let effect = layout
-        .get("effect_node")
-        .expect("population_effect node should still be present");
-    assert!(
-        rate.x < 200.0 && effect.x > 200.0,
-        "direct flow inputs should fan to opposite sides of the flow, got rate={:?} effect={:?}",
-        rate,
-        effect,
-    );
-    assert!(
-        rate.y < 100.0 && effect.y < 100.0,
-        "direct flow inputs should stay above the horizontal chain lane, got rate={:?} effect={:?}",
-        rate,
-        effect,
-    );
-}
-
-/// When an aux references a module output via a dotted name
-/// (e.g., `my_module.the_output` which canonicalizes to `my_module·the_output`),
-/// the salsa AST path produces a dependency on the dotted form. The dep_graph
-/// filter must map that back to the module name so the layout edge is preserved.
-#[test]
-fn test_module_output_dep_preserved_with_db_state() {
-    use simlin_engine::db::{SimlinDb, sync_from_datamodel};
-
-    // Submodel: has an output variable named "the_output"
-    let submodel = datamodel::Model {
-        name: "sub".to_string(),
-        sim_specs: None,
-        variables: vec![datamodel::Variable::Aux(datamodel::Aux {
-            ident: "the_output".to_string(),
-            equation: datamodel::Equation::Scalar("42".to_string()),
-            documentation: String::new(),
-            units: None,
-            gf: None,
-            compat: datamodel::Compat {
-                visibility: datamodel::Visibility::Public,
-                ..Default::default()
-            },
-            ai_state: None,
-            uid: Some(10),
-        })]
-        .into(),
-        views: Vec::new(),
-        loop_metadata: Vec::new(),
-        groups: Vec::new(),
-        macro_spec: None,
-    };
-
-    // Main model: a module instance and an aux that references
-    // my_module.the_output (canonicalized as my_module·the_output).
-    let main_model = datamodel::Model {
-        name: TEST_MODEL.to_string(),
-        sim_specs: None,
-        variables: vec![
-            datamodel::Variable::Module(datamodel::Module {
-                ident: "my_module".to_string(),
-                model_name: "sub".to_string(),
-                documentation: String::new(),
-                units: None,
-                references: Vec::new(),
-                ai_state: None,
-                uid: Some(1),
-                compat: datamodel::Compat {
-                    visibility: datamodel::Visibility::Public,
-                    ..Default::default()
-                },
-            }),
-            datamodel::Variable::Aux(datamodel::Aux {
-                ident: "consumer".to_string(),
-                equation: datamodel::Equation::Scalar("my_module.the_output + 1".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                compat: datamodel::Compat {
-                    visibility: datamodel::Visibility::Public,
-                    ..Default::default()
-                },
-                ai_state: None,
-                uid: Some(2),
-            }),
-        ]
-        .into(),
-        views: Vec::new(),
-        loop_metadata: Vec::new(),
-        groups: Vec::new(),
-        macro_spec: None,
-    };
-
-    let project = datamodel::Project {
-        name: TEST_MODEL.to_string(),
-        sim_specs: datamodel::SimSpecs::default(),
-        dimensions: Vec::new(),
-        units: Vec::new(),
-        models: vec![main_model, submodel],
-        source: None,
-        ai_information: None,
-    };
-
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel(&db, &project);
-    let source_project = sync.project;
-
-    let metadata = compute_metadata(&project, TEST_MODEL, Some((&mut db, source_project))).unwrap();
-
-    // "consumer" should depend on "my_module" (the module variable),
-    // not the unresolvable "my_module·the_output".
-    let consumer_deps = metadata
-        .dep_graph
-        .get("consumer")
-        .expect("consumer should be in the dep graph");
-    assert!(
-        consumer_deps.contains("my_module"),
-        "consumer should depend on my_module via module output ref, got: {:?}",
-        consumer_deps,
-    );
-
-    // The reverse dep_graph should also reflect this edge.
-    let my_module_rdeps = metadata
-        .reverse_dep_graph
-        .get("my_module")
-        .expect("my_module should be in the reverse dep graph");
-    assert!(
-        my_module_rdeps.contains("consumer"),
-        "my_module reverse deps should include consumer, got: {:?}",
-        my_module_rdeps,
-    );
-
-    // consumer should NOT be classified as a constant.
-    assert!(
-        !metadata.constants.contains("consumer"),
-        "consumer has a dependency and should not be a constant",
     );
 }
 
@@ -5727,9 +2204,6 @@ mod review_tests;
 
 #[path = "layout_label_tests.rs"]
 mod label_tests;
-
-#[path = "layout_flow_side_tests.rs"]
-mod flow_side_tests;
 
 #[path = "layout_flow_geometry_tests.rs"]
 mod flow_geometry_tests;

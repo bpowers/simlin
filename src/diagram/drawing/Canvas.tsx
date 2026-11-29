@@ -45,7 +45,7 @@ import {
   Rect,
   screenToCanvasPoint,
 } from './common';
-import { Connector, ConnectorProps } from './Connector';
+import { Connector, connectorBounds, ConnectorProps } from './Connector';
 import { EditableLabel } from './EditableLabel';
 import { CanvasRenderContext, EXPORT_LABEL_FILTER_ID, type CanvasRenderContextValue } from './canvas-render-context';
 import { fauxTargetUid } from './creation-sentinels';
@@ -85,10 +85,10 @@ import {
 
 import styles from './Canvas.module.css';
 
-// Pure bounds pass over the displayed elements: every kind but a link folds in
-// its drawn box, label included, through the bounds function its renderer's
-// module exports. An alias's label shows its target's name, so the target is
-// looked up in `elementsByUid`. The engine's `resolve_view` folds the same
+// Pure bounds pass over the displayed elements: every kind folds in its drawn
+// box, label included, through the bounds function its renderer's module
+// exports. An alias's label shows its target's name and a link joins two other
+// elements, so those are looked up in `elementsByUid`. The engine's `resolve_view` folds the same
 // boxes (`tests/svg-rendering.test.ts` pins the two static renderers byte for
 // byte). A live gesture's planned elements are what is displayed, so they feed
 // the embedded-mode tight viewBox exactly as buildLayers draws them. Undefined
@@ -123,9 +123,14 @@ function computeElementBounds(
         bounds.push(aliasBounds(element, aliasOf));
         break;
       }
-      default:
-        // link: a connector folds nothing into the bounds
+      case 'link': {
+        const from = elementsByUid.get(element.fromUid);
+        const to = elementsByUid.get(element.toUid);
+        if (from !== undefined && to !== undefined) {
+          bounds.push(connectorBounds({ element, from, to }));
+        }
         break;
+      }
     }
   }
   return bounds;

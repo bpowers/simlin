@@ -1,105 +1,68 @@
-# Layout quality: the metric and the eval harness
+# Diagram layout: the cost, the search, and the eval harness
 
-Simlin generates stock-and-flow diagrams for models that have none: an agent
-building a model over MCP, a notebook user patching a model from Python, an
-imported equation file.
-This document describes how diagram quality is
-measured -- the layout-quality metric (`src/simlin-layout/src/metrics.rs`),
-its taste checks (`layout/taste.rs`), and the on-demand eval harness
-(`src/simlin-tests/examples/layout_eval/`) -- and the loop for improving the
-layout algorithm against them.
+Simlin generates stock-and-flow diagrams for models that have none: an agent building a model over MCP, a notebook user patching a model from Python, an imported equation file.
+This document describes what a good diagram is taken to be (`src/simlin-layout/src/cost.rs`), how one is found (`anneal`, `compose`, `insert`), and how to tell whether either got better (`src/simlin-tests/examples/layout_eval/`).
 
-## The metric
+A diagram is searched for, not computed.
+There is one cost, over the diagram exactly as it will be drawn, and one search, over everything a modeler decides about a diagram.
+A diagram that looks wrong is either priced wrong or not found, and the two are told apart by asking what the cost says about a better one.
+No pass tidies what the search leaves: a rule that lives outside the cost is one the search works against.
+(What an edit creates is still held to the editor's own hard rules afterward -- the flow invariants, and no created shape on another -- which a search among things that may not move cannot promise.)
 
-`compute_layout_metrics(view)` scores a diagram as a vector of terms, each `0`
-when ideal, and `weighted_cost` collapses them with `MetricWeights::default()`.
-`generate_best_layout` picks the cheapest of several seeds, so the metric is
-production code, not just an evaluation tool.
+## The scene
 
-### The scene
+`scene.rs` reads any view -- generated, hand-drawn, imported -- into what the renderer draws and nothing else: shapes at their drawn size, names at the width the diagram's font gives them, pipes as their polylines, links as the arcs `diagram::connector` draws, arrayed variables as their stack of copies.
+`scene_tests.rs` checks the links against `connector_polyline` and the names against `label_bounds`, so a change to the renderer that the scene does not follow fails there.
 
-Every term is computed over the geometry the renderer actually draws: node
-shapes at their drawn size (a flow valve is the 9px circle `render_flow` draws),
-flow pipes as 4px-thick segments, links as the exact polylines
-`diagram::connector` draws (arcs sampled along their circle), and labels at the
-boxes `diagram::label` measures.
-The declutter pass (`layout/declutter.rs`)
-avoids the same obstacles the metric charges: it pushes apart the footprints
-the metric finds overlapping, and chooses each label's side by the metric's own
-charge for that label (`metrics::LabelScene`), so what the optimizer removes is
-what the score counts.
+## The cost
 
-### Terms
+The cost is a sum of charges, each one thing a modeler would point at.
+Two links crossing costs 1, and every other charge is set against that.
+No charge is negative, so a partial sum bounds the whole from below, which the search relies on.
 
-The defect terms are RATES (means over the nodes, labels, or connectors they
-concern).
-A model's cost therefore does not grow with its size, one defect costs
-`weight / n` in a model of `n` things, the trade-off between terms is the same
-for a 10-variable model as for a 300-variable one, and the corpus aggregate is
-not dominated by the largest models.
+| term | what is charged |
+|---|---|
+| `shapes` | two shapes, or a shape and a pipe, on or close against each other |
+| `names` | a name on or close against another name, a shape, or a pipe |
+| `link_under_shape` | a link under a shape it does not join, or an arrowhead behind an arrayed variable's copies |
+| `link_through_name` | a link or a pipe through a name, its own included, and an arrowhead under a name's halo |
+| `crossings` | two links crossing, more so at a glancing angle |
+| `pipes` | a link across a pipe or along one, and two pipes crossing or running together |
+| `angles` | lines at a node too close in direction to tell apart |
+| `link_length` | a link too short to show its arrow, or long to follow |
+| `link_bow` | a link bowed more, or less, than its place asks for |
+| `loops` | a feedback loop that does not read as one: how far its outline is from a circle |
+| `flows` | a pipe that bends, runs right to left or between stocks up or down, is cramped or stretched, or meets its stock off the middle of a face; a stock filled but not from its left, or drained but not to its right |
+| `name_placement` | a name on a less usual side, or long on one line; a chain's stocks named on different sides |
+| `alignment` | related variables that share neither a row nor a column |
+| `extent` | the page the diagram takes, and its proportions |
+| `ghosts` | a variable drawn a second time, which a reader has to look up |
 
-| term | measures | weight |
-|---|---|---|
-| `node_overlap` | mean covered fraction of each node's shape by other shapes | 3.5 |
-| `label_overlap` | mean covered fraction of each label by other labels and shapes | 3.5 |
-| `node_connector_overlap` | fraction of connector length under non-incident shapes or pipes (a false causal link) | 2.0 |
-| `label_connector_overlap` | mean over labels of connector length -- links and other flows' pipes -- through the text, relative to the box's smaller side; a node's own links count half | 1.5 |
-| `crossings` | connector crossings per connector | 1.0 |
-| `crowding` | clearance deficits `(1 - gap/8px)^2` between non-cloud footprints per node, plus links too short to show their arrow per link | 1.0 |
-| `long_connectors` | mean excess of links beyond 3x the median link length | 0.5 |
-| `sprawl` | mean connector length over characteristic node size | 0.25 |
-| `loop_compactness` | isoperimetric penalty of feedback-loop polygons | 0.4 |
-| `flow_bends` | bends per flow pipe | 0.15 |
-| `misalignment` | fraction of nodes sharing no row or column with a nearby node | 0.1 |
-| `loop_straightness` | bow shortfall of loop connectors | 0.1 |
-| `edge_length_cv`, `aspect_penalty` | reported, unweighted | 0 |
+`view_cost` divides the sum by the variables drawn, so diagrams of different sizes compare.
+`read_view` returns every charge with its place on the diagram; it runs the same code as the search's inner loop with a recording sink, so the harness's overlays, the score, and what the search minimizes cannot disagree.
 
-`crowding` and `sprawl` pull in opposite directions and together set a finite
-optimum spacing: spread until neighbors have air, no further.
-A flow and the
-stock or cloud its pipe attaches to are joined by construction, so their SHAPES
-being close is exempt from crowding and from the declutter's overlap check --
-their labels are not.
+The weights are the modeling conventions of published Stella and Vensim diagrams as the corpus's references show them -- chains on a row, left to right; parameters beside what they feed; loops round; names under shapes and over arcs -- set against each other by looking at what the search found under them.
 
-### Defects
+## The search
 
-`analyze_layout(view)` returns the metrics together with every defect behind
-them, located on the diagram.
-It runs the same code as
-`compute_layout_metrics` with a recording sink, so an overlay drawn from the
-defects can never disagree with the score.
+`anneal.rs` is simulated annealing over node positions, name sides and line breaks, link bows, pipe routes, and where a chain's stocks sit, one at a time and in the groups a modeler drags as one.
+Every proposal is charged exactly: the part of the cost it can touch is summed before and after, over the scene the final score is of, and given up as soon as it cannot be accepted.
+`a_plan_is_charged_exactly_and_undone_exactly` checks that against the whole cost for every kind of proposal, on views holding every kind of element.
+A descent (`settle`) follows, trying every name side, bow, and small or aligning move until nothing improves.
 
-### Calibration
+A pipe is not drawn by its points but by what a modeler decides about it (`backbone.rs`): which face of each stock, where along it, how far out a cloud, where the valve.
+Every pipe is therefore axis-aligned and attached whatever the search moves; `every_route_draws_a_sound_pipe` checks each against the flow invariants.
 
-A weight is only as good as the judgments it reproduces.
-The weights are
-checked against two kinds of judged pairs:
+Where a search ends depends more on where it starts than on how long it runs, so `compose.rs` races: many starts briefly, the best of them longer, the best of those to the end.
+A start shapes each chain on a grid (`backbone`), then places everything by how far apart it is in the model (`arrange`).
+Parts of a diagram that share no link are drawn on their own and packed onto one page.
 
-- **Taste checks.** `layout::taste::degrade` applies edits every modeler would
-  call regressions -- crowd the diagram (`Cramp`), spread it (`Inflate`),
-  scatter free nodes (`Jitter`, `Shuffle`), park the most-used parameter across
-  the diagram (`Exile`), drop one node on another (`Stack`), flatten curved
-  links (`StraightenLinks`) -- moving only what a person drags by hand and
-  keeping each link's bow.
-  The metric must charge each.
-  The unit test
-  `test_metric_penalizes_every_degradation_of_the_exemplars` pins this on the
-  shipped default projects; the harness runs the battery over every corpus
-  reference and production layout.
-- **Visual judgments.** Reference-versus-production pairs where a person, looking
-  at the renders, finds one clearly better.
-  The reference-pair unit tests pin
-  the default projects' hand-drawn diagrams beating a generated layout.
+In a diagram too large to follow every link, `ghosts.rs` draws a variable again beside far readers of it, where the links that replaces cost more than a lookup does.
+A link on a short feedback loop is always drawn whole.
 
-The committed weights are rounded priors that a log-space fit against those
-pairs (squared hinge on a 2% margin, anchored at `crossings = 1`) moved by under
-15%.
-Judgments the terms cannot reproduce at any weights point at missing
-terms, not at weights -- today that is structural taste: chains laid out in
-rows, parameters beside their consumers, the arrangement that makes a
-hand-drawn diagram read as organized rather than merely uncluttered.
-`StraightenLinks` is deliberately not required: flattening a non-loop link is
-style, and only loops care.
+`insert.rs` sets what an edit adds into a diagram that stands: each new thing is put down where it costs least among what is already placed, and the same search then moves the new things only.
+
+Everything is decided by the seed, whatever the number of threads.
 
 ## The eval harness
 
@@ -107,142 +70,77 @@ style, and only loops care.
 cargo run --release -p simlin-tests --features instruments --example layout_eval
 ```
 
-Knobs (environment variables): `LAYOUT_EVAL_MODELS` (corpus keys),
-`LAYOUT_EVAL_TIERS` (`small,medium,large`), `LAYOUT_EVAL_EXTRA` (`key=path` ad
-hoc models), `LAYOUT_EVAL_SEEDS` (default 25), `LAYOUT_EVAL_OUT` (default
-`target/layout-eval`), `LAYOUT_EVAL_COMPARE` (a previous run's output dir),
-`LAYOUT_EVAL_WRITE_BASELINE`, `LAYOUT_EVAL_DECLUTTER=0`,
-`LAYOUT_EVAL_REPLAY_STEPS` (0 skips the replay).
+Knobs (environment variables): `LAYOUT_EVAL_MODELS` (corpus keys), `LAYOUT_EVAL_TIERS` (`small,medium,large`), `LAYOUT_EVAL_EXTRA` (`key=path` ad hoc models), `LAYOUT_EVAL_SEEDS` (default 25), `LAYOUT_EVAL_OUT` (default `target/layout-eval`), `LAYOUT_EVAL_COMPARE` (a previous run's output dir), `LAYOUT_EVAL_WRITE_BASELINE`, `LAYOUT_EVAL_REPLAY_STEPS` (0 skips the replay), `LAYOUT_EVAL_EDITS=0` (skips the edit scenarios).
 
 For each corpus model it:
 
-- sweeps the seeds, scoring each layout (the algorithm's quality distribution,
-  summarized benchstat-style in `layout::eval_stats`);
-- runs `generate_best_layout` once, timed -- the layout a user gets and what it
-  costs;
-- replays building the model from empty over a few edits
-  (`LAYOUT_EVAL_REPLAY_STEPS`, default 4) -- each stock-flow chain arriving
-  whole, then the other variables nearest the backbone first -- syncing the
-  diagram after every edit the way MCP `edit_model` and pysimlin's patch sync
-  do (`generate_best_layout` while the view is empty, `incremental_layout`
-  after), and scores the final diagram: what an agent or notebook user ends up
-  looking at, which can differ sharply from a fresh layout because incremental
-  layout preserves everything already placed;
-- renders the hand-drawn reference, the production and incremental layouts,
-  and the median and worst seeds to PNG (small diagrams upscaled so labels are
-  legible), with `*_defects.png` overlays for the reference, production, and
-  incremental diagrams and a `*.view.json` of every rendered view;
-- runs the taste battery on the reference and the production layout.
+- sweeps the seeds, pricing each layout (the algorithm's quality distribution, summarized benchstat-style in `eval_stats`);
+- runs `generate_best_layout` once, timed -- the layout a user gets and what it costs;
+- replays building the model from empty over a few edits (`LAYOUT_EVAL_REPLAY_STEPS`, default 4) -- each stock-flow chain arriving whole, then the other variables nearest the backbone first -- syncing the diagram after every edit the way MCP `edit_model` and pysimlin's patch sync do, and prices the final diagram: what an agent or notebook user ends up looking at, which can differ sharply from a fresh layout because incremental layout preserves everything already placed;
+- renders the hand-drawn reference, the same with its names placed as ours would be (`with_names_placed`), the production and incremental layouts, and the median and worst seeds to PNG, with `*_defects.png` overlays of every charge worth seeing and a `*.view.json` of every rendered view;
+- runs the taste battery on the reference and the production layout;
+- drives the edit scenarios (below).
 
-It writes `metrics.json` (per-term breakdowns, timings, taste checks),
-`corpus.json` (per-seed samples), and `index.html` (a contact sheet plus the
-corpus-wide taste matrix).
+It writes `metrics.json` (per-term breakdowns, timings, taste checks), `corpus.json` (per-seed samples), and `index.html` (a contact sheet plus the corpus-wide taste matrix).
 
 ### The corpus and its references
 
-`src/simlin-tests/examples/layout_eval/corpus.rs` grades how far each model's shipped diagram can
-be trusted:
+`src/simlin-tests/examples/layout_eval/corpus.rs` grades how far each model's shipped diagram can be trusted:
 
-- **Curated**: one view authored in Stella or Simlin, whose drawing conventions
-  the renderer reproduces; its score is directly comparable to a generated
-  layout's.
+- **Curated**: one view authored in Stella or Simlin, whose drawing conventions the renderer reproduces; its cost is directly comparable to a generated layout's.
 - **Imported**: one Vensim view.
-  Its arrangement is a trustworthy exemplar, but
-  Vensim draws a variable as its wrapped name, so the label geometry our renderer
-  imposes is not what the author saw; label-dependent terms over it are not
-  comparable.
-- **MultiView**: several views the importer stacks into one diagram with group
-  boxes -- an exemplar of decomposing a large model, not one comparable diagram.
+  Its arrangement is a trustworthy exemplar, but Vensim draws a variable as its wrapped name, so the names our renderer imposes are not what the author saw; compare the reference with its names placed instead.
+- **MultiView**: several views the importer stacks into one diagram with group boxes -- an exemplar of decomposing a large model, not one comparable diagram.
 - **None**: no shipped diagram.
 
-The corpus spans textbook models, the default projects, AI-built models, module
-and array models, and large published models, in three size tiers.
+The corpus spans textbook models, the default projects, AI-built models, module and array models, and large published models, in three size tiers.
+
+### Taste checks
+
+`taste::degrade` applies edits every modeler would call regressions -- crowd the diagram (`Cramp`), spread it (`Inflate`), scatter free nodes (`Jitter`, `Shuffle`), park the most-used parameter across the diagram (`Exile`), drop one node on another (`Stack`), flatten curved links (`StraightenLinks`) -- moving only what a person drags by hand and keeping each link's bow.
+The cost must charge each, on every layout it generated.
+It need not on every reference: a hand-drawn diagram that covers its own names may be improved by being scattered.
 
 ### Comparing runs
 
-`LAYOUT_EVAL_COMPARE=<dir>` diffs a run against an earlier run's `corpus.json`,
-re-scored under the current weights: per-model Mann-Whitney verdicts over the
-seed samples, and a paired Wilcoxon signed-rank test over the models' shifted-log
-median ratios for the aggregate.
-The contact sheet shows the earlier run's term
-values beside the current ones.
-The committed baseline
-(`src/simlin-tests/examples/layout_eval_baseline.json`, see its README) is diffed the same way on
-every run.
+`LAYOUT_EVAL_COMPARE=<dir>` diffs a run against an earlier run's `corpus.json`: per-model Mann-Whitney verdicts over the seed samples, and a paired Wilcoxon signed-rank test over the models' shifted-log median ratios for the aggregate.
+The contact sheet shows the earlier run's term values beside the current ones.
+The committed baseline (`src/simlin-tests/examples/layout_eval_baseline.json`, see its README) is diffed the same way on every run.
+Both compare the search, under one cost; they say nothing across a change to the cost.
 
 ## Evaluating edits
 
-A diagram an agent or a notebook user edits is synced after every patch by
-`incremental_layout`.
-Its quality is not one static score: a sync must leave
-alone what the edit did not touch, keep the view consistent with the model, and
-put what it creates somewhere sensible.
-`layout::edit_audit` states that
-contract from an edit's inputs and outputs alone, in three layers:
+A diagram an agent or a notebook user edits is synced after every patch by `incremental_layout`.
+Its quality is not one static score: a sync must leave alone what the edit did not touch, keep the view consistent with the model, and put what it creates somewhere sensible.
+`edit_audit` states that contract from an edit's inputs and outputs alone, in three layers:
 
 - **Scope.** An untouched element comes back exactly as it was.
-  Touched is
-  derived from the two models and the patch: a deleted variable, a renamed one
-  (only its name changes), one whose kind changed (rebuilt, keeping its center
-  unless it became a flow or its new shape there would cover another shape), a flow whose attachment changed.
-  A link whose
-  dependency survives keeps its uid, endpoints, polarity, and shape, and a link
-  drawing no dependency the model has survives unless the patch names its
-  reader.
-  A connector the view did not draw is drawn only into a variable the
-  patch names or between elements drawn for the first time, and a variable the
-  view did not draw is drawn only when the patch names it: what an author left
-  out elsewhere stays out.
-- **Consistency.** Every variable drawn once with its kind, references resolve,
-  links and drawn dependencies agree, flows attach where the stock lists say,
-  and every flow the sync created or changed holds the strict flow invariants
-  (`editing::invariants`).
-  Only findings the edit introduced count, so an
-  imported view's own inconsistencies are not charged to an edit.
-- **Placement.** What the sync created or changed does not cover another shape
-  it did not already cover before the edit, and a pipe it routed does not pass
-  through a stock that is not one of its ends.
+  Touched is derived from the two models and the patch: a deleted variable, a renamed one (only its name changes), a ghost the edit leaves no link at (it goes), one whose kind changed (rebuilt, keeping its center unless it became a flow or its new shape there would cover another shape), a flow whose attachment changed.
+  A link whose dependency survives keeps its uid, endpoints, polarity, and shape, and a link drawing no dependency the model has survives unless the patch names its reader.
+  A connector the view did not draw is drawn only into a variable the patch names or between elements drawn for the first time, and a variable the view did not draw is drawn only when the patch names it: what an author left out elsewhere stays out.
+- **Consistency.** Every variable drawn once with its kind, references resolve, links and drawn dependencies agree, flows attach where the stock lists say, and every flow the sync created or changed holds the strict flow invariants (`editing::invariants`).
+  Only findings the edit introduced count, so an imported view's own inconsistencies are not charged to an edit.
+- **Placement.** What the sync created or changed does not cover another shape it did not already cover before the edit, and a pipe it routed does not pass through a stock that is not one of its ends.
 
-It also records what it does not charge: how far rebuilt elements moved, and
-the metric's cost before and after.
+It also records what it does not charge: how far rebuilt elements moved, and the diagram's cost before and after.
 
-`layout::edit_scenarios` generates the edits for any model -- restate a
-variable, add or delete a parameter, insert an intermediate, delete a flow or a
-middle stock, detach a flow, turn an aux into a stock, rename (with the rename
-operation, and the way an agent without one does it), add a flow between two
-stocks, close a loop, extend a chain, add a side flow, add a sector, add then
-undo -- picking targets deterministically, and runs each through `apply_patch`
-and the production sync rule, auditing every step and checking that two syncs
-of one edit agree and that an edit expected to return the original view does.
+`edit_scenarios` generates the edits for any model -- restate a variable, add or delete a parameter, insert an intermediate, delete a flow or a middle stock, detach a flow, turn an aux into a stock, rename (with the rename operation, and the way an agent without one does it), add a flow between two stocks, close a loop, extend a chain, add a side flow, add a sector, add then undo -- picking targets deterministically, and runs each through `apply_patch` and the production sync rule, auditing every step and checking that two syncs of one edit agree and that an edit expected to return the original view does.
 
-The unit battery (`layout/edit_scenarios_tests.rs`) drives every scenario over
-hand-drawn and imported views and pins every finding in `KNOWN_DEFECTS`, one row
-per (fixture, scenario, finding) naming the defect: a finding no row expects
-fails, and so does a row that no longer reproduces.
-The harness runs the same
-scenarios over the whole corpus (`LAYOUT_EVAL_EDITS=0` skips them) and writes
-`edits.json` and `edits.html`, with each run's last step rendered before (removed
-elements marked) and after (created, changed, and every located finding marked).
+The unit battery (`edit_scenarios_tests.rs`) drives every scenario over hand-drawn and imported views and pins every finding in `KNOWN_DEFECTS`, one row per (fixture, scenario, finding) naming the defect: a finding no row expects fails, and so does a row that no longer reproduces.
+The harness runs the same scenarios over the whole corpus and writes `edits.json` and `edits.html`, with each run's last step rendered before (removed elements marked) and after (created, changed, and every located finding marked).
 
 ## The improvement loop
 
-1. Run the harness on the current code into one directory, and on the changed
-   code into another with `LAYOUT_EVAL_COMPARE` pointing at the first.
-2. Read the verdicts and per-term deltas, and the production timings.
-3. Look at the production renders and their defect overlays.
-   A defect the eye
-   finds that no mark covers is a blind spot in the metric; a mark over
-   something that reads fine is a false positive.
-   Either means the metric needs
-   work before its number can be trusted.
-4. Keep a change only when the numbers improve AND the pictures do.
-   A change
-   that improves the number while the picture gets worse means the metric is
-   wrong, not the diagram.
+1. Run the harness on the current code into one directory.
+2. Look at the production renders and their overlays.
+   A defect the eye finds that no mark covers is a blind spot in the cost; a mark over something that reads fine is a false positive.
+   Either means the cost needs work before its number can be trusted.
+3. A defect that is marked was not avoided: was it worth it, to the cost, for something worse elsewhere -- then a weight is wrong -- or is there a cheaper diagram the search does not reach -- then it lacks a move, a start, or time.
+   Pricing a better diagram, drawn by hand or found from another seed, answers which.
+4. Run the changed code into another directory with `LAYOUT_EVAL_COMPARE` pointing at the first, read the verdicts and timings, and look again.
+   Keep a change only when the pictures improve.
+   A change that improves the number while the picture gets worse means the cost is wrong, not the diagram.
 5. After landing an improvement, re-seed the committed baseline.
 
 The hand-drawn references are ground truth for arrangement.
-A generated layout
-scoring better than an exemplary Curated reference is a prompt to look, not a
-win: either the generator truly beat the author, or the metric is missing what
-the author got right.
+A generated layout costing less than an exemplary Curated reference is a prompt to look, not a win: either the generator truly beat the author, or the cost is missing what the author got right.

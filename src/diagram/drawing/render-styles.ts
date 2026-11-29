@@ -96,6 +96,7 @@ path.simlin-cloud {
   stroke-width: 1px;
   stroke: #000000;
   fill: #ffffff;
+  stroke-dasharray: 2px;
 }
 
 .simlin-alias.simlin-selected text {

@@ -28,8 +28,10 @@
 //!   reverse flow between offset stocks imported from XMILE): they keep the
 //!   spacing from the ends already there, their clouds stay off other clouds
 //!   and pipes, and nothing else moves
-//! - touches an unrelated element, with a new element (the settle path) and
-//!   without one (the early-return path): preserved, a diagonal pipe, an
+//! - creates a flow at a stock of a chain drawn right, left, down or up: it
+//!   stays clear of the chain's own pipe
+//! - touches an unrelated element, with a new element and without one:
+//!   preserved, a diagonal pipe, an
 //!   off-face endpoint and an off-pipe valve included
 //!
 //! Label sides are enumerated in `layout_label_tests.rs`.
@@ -38,6 +40,7 @@ use super::*;
 use simlin_base::datamodel::{self, view_element::Cloud};
 use simlin_base::project_patch::{ModelOperation, ModelPatch};
 use simlin_diagram::constants::CLOUD_RADIUS;
+use simlin_diagram::constants::{STOCK_HEIGHT, STOCK_WIDTH};
 use simlin_diagram::flow_geometry::{
     CORNER_CLEARANCE, PIPE_SPACING, VALVE_CLAMP_MARGIN, flow_invariant_violations,
 };
@@ -196,13 +199,12 @@ fn assert_preserved(
 }
 
 /// Each stock end of `ident` keeps the design plan's routing preference on its
-/// face, stated from the geometry independently of `face_slots`: at least
+/// face, stated from the geometry alone: at least
 /// `PIPE_SPACING` from every other end on that face when the face's clearance
 /// span has such a position, and otherwise as far from them as the span
 /// allows (sampled at a quarter pixel).
 fn assert_slot_keeps_spacing(view: &datamodel::StockFlow, ident: &str, row: &str) {
-    let config = LayoutConfig::default();
-    let (half_w, half_h) = (config.stock_width / 2.0, config.stock_height / 2.0);
+    let (half_w, half_h) = (STOCK_WIDTH / 2.0, STOCK_HEIGHT / 2.0);
     let f = find_flow(view, ident).unwrap();
     let stocks: HashMap<i32, (f64, f64)> = view
         .elements
@@ -592,9 +594,8 @@ fn a_flow_whose_sibling_changes_is_preserved() {
 /// there, and every pre-existing flow comes back byte for byte. Rows:
 ///
 /// - `SIR.xmile`: `relapse` from `infectious` back to `susceptible`, whose
-///   facing faces already carry `succumbing`'s ends. The pipe runs straight
-///   on one line a pipe spacing off those ends (the joint slot, pinned on its
-///   own by `face_slots::tests::place_created_flow_ends_rows`).
+///   facing faces already carry `succumbing`'s ends. Its ends keep the spacing
+///   from those.
 /// - `mark2.mdl`: two cloud outflows added at once to `risk taking behavior`,
 ///   whose face a pre-existing flow occupies. Their ends keep the spacing,
 ///   and their clouds overlap no other cloud and lie across no other pipe.
@@ -699,8 +700,6 @@ fn a_flow_created_on_an_imported_view_lands_clear_of_its_neighbours() {
         Vec::<String>::new(),
         "{row}"
     );
-    let relapse = find_flow(&new, "relapse").unwrap();
-    assert_eq!(relapse.points.len(), 2, "{row}: a straight pipe");
     assert_slot_keeps_spacing(&new, "relapse", row);
 
     const MARK2: &str = include_str!("../../../test/bobby/vdf/econ/mark2.mdl");
@@ -770,6 +769,142 @@ fn a_flow_created_on_an_imported_view_lands_clear_of_its_neighbours() {
     }
 }
 
+/// A pipe created at a stock of a chain drawn in any direction stays clear of
+/// the chain's own pipe, whichever face of the stock that one leaves by, and
+/// the chain comes back byte for byte (GH #445). Rows: the way the chain runs
+/// (right, left, down, up), the stock the pipe is created at, whether it enters
+/// or leaves it, and whether its other end is a cloud or a stock created too.
+/// The diagram is a hand-drawn one, through the XMILE importer.
+#[test]
+fn a_flow_created_on_a_chain_drawn_any_way_stays_clear_of_its_pipe() {
+    const XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<xmile version="1.0" xmlns="http://docs.oasis-open.org/xmile/ns/XMILE/v1.0">
+  <header><name>chain</name><vendor>simlin</vendor><product version="1.0">simlin</product></header>
+  <sim_specs><start>0</start><stop>3</stop><dt>1</dt></sim_specs>
+  <model>
+    <variables>
+      <stock name="a"><eqn>10</eqn><outflow>moving</outflow></stock>
+      <stock name="b"><eqn>10</eqn><inflow>moving</inflow></stock>
+      <flow name="moving"><eqn>1</eqn></flow>
+    </variables>
+    <views>
+      <view>
+        <stock x="300" y="300" name="a"/>
+        <stock x="B_X" y="B_Y" name="b"/>
+        <flow x="V_X" y="V_Y" name="moving">
+          <pts><pt x="P_X" y="P_Y"/><pt x="Q_X" y="Q_Y"/></pts>
+        </flow>
+      </view>
+    </views>
+  </model>
+</xmile>"#;
+    let segments = |f: &view_element::Flow| -> Vec<((f64, f64), (f64, f64))> {
+        f.points
+            .windows(2)
+            .map(|w| ((w[0].x, w[0].y), (w[1].x, w[1].y)))
+            .collect()
+    };
+    // Of two axis-aligned segments, the distance between their boxes.
+    let apart = |s: ((f64, f64), (f64, f64)), t: ((f64, f64), (f64, f64))| -> f64 {
+        let gap = |a0: f64, a1: f64, b0: f64, b1: f64| {
+            (a0.min(a1) - b0.max(b1))
+                .max(b0.min(b1) - a0.max(a1))
+                .max(0.0)
+        };
+        gap(s.0.0, s.1.0, t.0.0, t.1.0).hypot(gap(s.0.1, s.1.1, t.0.1, t.1.1))
+    };
+    for (way, dx, dy) in [
+        ("right", 1.0, 0.0),
+        ("left", -1.0, 0.0),
+        ("down", 0.0, 1.0),
+        ("up", 0.0, -1.0),
+    ] {
+        let at = |d: f64| ((300.0 + dx * d).to_string(), (300.0 + dy * d).to_string());
+        let face = STOCK_WIDTH / 2.0 * f64::abs(dx) + STOCK_HEIGHT / 2.0 * f64::abs(dy);
+        let mut xml = XML.to_string();
+        for (point, d) in [("B", 160.0), ("V", 80.0), ("P", face), ("Q", 160.0 - face)] {
+            let (x, y) = at(d);
+            xml = xml
+                .replace(&format!("{point}_X"), &x)
+                .replace(&format!("{point}_Y"), &y);
+        }
+        let project =
+            simlin_formats::compat::open_xmile(&mut std::io::BufReader::new(xml.as_bytes()))
+                .expect("imports");
+        let datamodel::View::StockFlow(old) = &project.models[0].views[0];
+        for at_stock in ["a", "b"] {
+            for leaves in [true, false] {
+                for to_stock in [true, false] {
+                    let row = format!("{way}, at {at_stock}, leaves {leaves}, to stock {to_stock}");
+                    let (mut inflows, mut outflows) = match at_stock {
+                        "a" => (vec![], vec!["moving"]),
+                        _ => (vec!["moving"], vec![]),
+                    };
+                    if leaves {
+                        outflows.push("made");
+                    } else {
+                        inflows.push("made");
+                    }
+                    let (far_in, far_out): (&[&str], &[&str]) = match (to_stock, leaves) {
+                        (false, _) => (&[], &[]),
+                        (true, true) => (&["made"], &[]),
+                        (true, false) => (&[], &["made"]),
+                    };
+                    let mut patched = project.clone();
+                    let model = &mut patched.models[0];
+                    let name = model.name.clone();
+                    model
+                        .variables
+                        .push(datamodel::Variable::Flow(flow("made", "1")));
+                    set_stock_flows(model, at_stock, &inflows, &outflows);
+                    let mut ops = vec![
+                        ModelOperation::UpsertFlow(flow("made", "1")),
+                        ModelOperation::UpdateStockFlows {
+                            ident: at_stock.to_string(),
+                            inflows: inflows.iter().map(|s| s.to_string()).collect(),
+                            outflows: outflows.iter().map(|s| s.to_string()).collect(),
+                        },
+                    ];
+                    if to_stock {
+                        let datamodel::Variable::Stock(far) = stock("far", far_in, far_out) else {
+                            unreachable!()
+                        };
+                        model
+                            .variables
+                            .push(datamodel::Variable::Stock(far.clone()));
+                        ops.push(ModelOperation::UpsertStock(far));
+                    }
+                    let patch = ModelPatch {
+                        name: name.clone(),
+                        ops,
+                    };
+                    let new = incremental_layout(old, &patched, &name, &patch, None)
+                        .expect("incremental layout");
+
+                    assert_preserved(old, &new, &["moving"], &row);
+                    for s in ["a", "b"] {
+                        assert_eq!(stock_named(&new, s), stock_named(old, s), "{row}");
+                    }
+                    assert_eq!(violations_of(&new, "made"), Vec::<String>::new(), "{row}");
+                    assert_slot_keeps_spacing(&new, "made", &row);
+                    let chain = find_flow(&new, "moving").unwrap();
+                    let made = find_flow(&new, "made").unwrap();
+                    for s in segments(&chain) {
+                        for t in segments(&made) {
+                            assert!(
+                                apart(s, t) >= PIPE_SPACING,
+                                "{row}: {:?} runs beside {:?}",
+                                made.points,
+                                chain.points
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// A reverse flow added between two stocks offset along their facing faces,
 /// through the XMILE importer and incremental layout: the existing flow `f1`
 /// comes back byte for byte, the created flow holds the flow invariants, and
@@ -778,11 +913,10 @@ fn a_flow_created_on_an_imported_view_lands_clear_of_its_neighbours() {
 /// and from `f1`'s pipe. Rows: stock B's offset below A across the range where
 /// the two faces' clearance spans overlap (0 to 29), with `f1`'s line at the
 /// ends and the middle of that overlap; offsets where the overlap is a sliver
-/// within a spacing of `f1`'s ends, so no joint line keeps the spacing and each
-/// end takes its own slot (B 28 below with `f1` at 114; 26 and 27 at 113; 27 at
-/// 114; 24 and 25 at 112); and Z routes crossing `f1` whose valve the finishing
-/// pass would otherwise leave on the riser near a bend or on `f1` (B 11 below
-/// at 105, 15 at 110, 19 at 114).
+/// within a spacing of `f1`'s ends, so no one line keeps the spacing at both
+/// (B 28 below with `f1` at 114; 26 and 27 at 113; 27 at 114; 24 and 25 at
+/// 112); and offsets a pipe bent between the two faces would cross `f1` at
+/// (B 11 below at 105, 15 at 110, 19 at 114).
 #[test]
 fn a_flow_created_between_offset_stocks_keeps_its_spacing() {
     const XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
@@ -913,13 +1047,11 @@ fn a_flow_created_between_offset_stocks_keeps_its_spacing() {
 
 /// The old view breaks the invariants on every flow the patch does not touch,
 /// in each way a pass could "repair": waste_a's valve is off its pipe and its
-/// stock end is off stock_a's faces (the endpoint snap), chain_flow's pipe is
-/// diagonal (the orthogonalizer), and waste_b's valve sits on its pipe 4px from
-/// an end (the laid-out valve settle). Stored geometry like that -- a hand edit,
-/// or a view saved before the invariants held -- is exactly what no pass may
-/// move on a flow the patch did not touch, with a new element (the settle
-/// path, which runs the snap and the finishing pass) and without one (the
-/// early-return path).
+/// stock end is off stock_a's faces, chain_flow's pipe is diagonal, and
+/// waste_b's valve sits on its pipe 4px from an end. Stored geometry like that
+/// -- a hand edit, or a view saved before the invariants held -- is exactly what
+/// no pass may move on a flow the patch did not touch, with a new element and
+/// without one.
 #[test]
 fn a_flow_the_patch_does_not_touch_is_preserved() {
     let base = project_of(vec![
@@ -992,7 +1124,7 @@ fn a_flow_the_patch_does_not_touch_is_preserved() {
         new.elements
             .iter()
             .any(|e| matches!(e, ViewElement::Aux(a) if canonicalize(&a.name) == "unrelated")),
-        "fixture: the patch creates an element, so the settle path runs"
+        "fixture: the patch creates an element"
     );
     assert_preserved(
         &old,

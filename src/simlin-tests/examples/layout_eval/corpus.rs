@@ -385,6 +385,24 @@ pub fn reference_view(project: &datamodel::Project) -> Option<&datamodel::StockF
     }
 }
 
+/// Whether the renderer draws a variable of the main model as a stack of copies,
+/// by the name of its element: one with an apply-to-all or arrayed equation.
+pub fn arrayed(project: &datamodel::Project) -> impl Fn(&str) -> bool + Sync + use<> {
+    let idents: std::collections::HashSet<String> = project
+        .get_model(MAIN_MODEL)
+        .into_iter()
+        .flat_map(|m| &m.variables)
+        .filter(|v| {
+            matches!(
+                v.get_equation(),
+                Some(datamodel::Equation::ApplyToAll(..) | datamodel::Equation::Arrayed(..))
+            )
+        })
+        .map(|v| simlin_base::canonicalize(v.get_ident()).into_owned())
+        .collect();
+    move |name| idents.contains(simlin_base::canonicalize(name).as_ref())
+}
+
 /// Number of model variables, the size the tiers describe.
 pub fn variable_count(project: &datamodel::Project) -> usize {
     project
