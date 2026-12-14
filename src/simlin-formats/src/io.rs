@@ -4,51 +4,49 @@
 
 use std::ffi::OsString;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::Path;
 
 /// Write `contents` to `path` atomically via a sibling temp file.
 ///
-/// Writes to `{path}.new`, fsyncs the file, renames over the target,
-/// then best-effort fsyncs the parent directory for durability.
-/// Cleans up the temp file on any error.
-///
-/// On Unix the rename is fully atomic. On Windows `fs::rename` does not
-/// overwrite an existing file, so the target is removed first; there is a
-/// brief window where neither file exists. This is a known Windows
-/// limitation -- true atomic replacement requires `MoveFileExW` with
-/// `MOVEFILE_REPLACE_EXISTING`, which std does not expose.
+/// Creates `{path}.new` exclusively, fsyncs the file, renames over the target,
+/// then best-effort fsyncs the parent directory for durability. An existing
+/// sibling is left untouched. If a later step fails, the new file is removed.
 pub fn atomic_write(path: &Path, contents: &[u8]) -> io::Result<()> {
     let mut tmp_name = OsString::from(path.as_os_str());
     tmp_name.push(".new");
     let tmp_path = Path::new(&tmp_name);
 
-    let result = write_and_rename(tmp_path, path, contents);
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if let Ok(metadata) = fs::symlink_metadata(path)
+        && metadata.is_file()
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+        // Create the replacement with permissions no broader than the original.
+        options.mode(metadata.permissions().mode() & 0o777);
+    }
+    let file = options.open(tmp_path)?;
+
+    let result = write_and_rename(file, tmp_path, path, contents);
     if result.is_err() {
         let _ = fs::remove_file(tmp_path);
     }
     result
 }
 
-fn write_and_rename(tmp: &Path, target: &Path, contents: &[u8]) -> io::Result<()> {
-    fs::write(tmp, contents)?;
-
-    // Sync the written data to disk and close the handle before renaming.
-    // The scope block ensures the File is dropped (closing the fd) before the
-    // rename below, which matters on Windows where renames over open handles
-    // can fail.
-    {
-        let file = fs::File::open(tmp)?;
-        file.sync_all()?;
-    }
-
-    // On Windows, rename does not atomically replace an existing file.
-    // Remove the target first so rename succeeds.
-    #[cfg(target_os = "windows")]
-    {
-        let _ = fs::remove_file(target);
-    }
-
+fn write_and_rename(
+    mut file: fs::File,
+    tmp: &Path,
+    target: &Path,
+    contents: &[u8],
+) -> io::Result<()> {
+    file.write_all(contents)?;
+    file.sync_all()?;
+    // Close the fd before renaming, as Windows can reject renames of open files.
+    drop(file);
     fs::rename(tmp, target)?;
 
     // Best-effort fsync on parent directory for rename durability.
@@ -103,6 +101,49 @@ mod tests {
 
         let read_back = fs::read(&target).unwrap();
         assert_eq!(read_back, b"new content");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn overwriting_a_private_file_preserves_its_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("output.txt");
+        fs::write(&target, b"old content").unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+
+        atomic_write(&target, b"new content").unwrap();
+        assert_eq!(
+            fs::metadata(target).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    #[test]
+    fn leaves_an_existing_temporary_sibling_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("output.txt");
+        let sibling = dir.path().join("output.txt.new");
+        fs::write(&target, b"old content").unwrap();
+        fs::write(&sibling, b"unrelated file").unwrap();
+
+        let error = atomic_write(&target, b"new content").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&target).unwrap(), b"old content");
+        assert_eq!(fs::read(&sibling).unwrap(), b"unrelated file");
+    }
+
+    #[test]
+    fn removes_its_temporary_file_on_rename_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("existing");
+        fs::create_dir(&target).unwrap();
+        fs::write(target.join("child"), b"keep me").unwrap();
+
+        assert!(atomic_write(&target, b"new content").is_err());
+        assert_eq!(fs::read(target.join("child")).unwrap(), b"keep me");
+        assert!(!dir.path().join("existing.new").exists());
     }
 
     #[test]
