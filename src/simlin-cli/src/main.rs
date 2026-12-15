@@ -13,8 +13,9 @@
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-use std::fs::File;
-use std::io::{BufRead, BufReader, Write};
+use std::fmt::Write as _;
+use std::fs::{self, File};
+use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::result::Result as StdResult;
 
@@ -35,6 +36,7 @@ use simlin_engine::errors::{
 };
 use simlin_formats::buffa::Message;
 use simlin_formats::data_provider::FilesystemDataProvider;
+use simlin_formats::io::atomic_write;
 use simlin_formats::{
     load_csv, load_dat, open_vensim, open_vensim_with_data, open_xmile, to_mdl_with_warnings,
     to_xmile,
@@ -651,9 +653,47 @@ fn simulate(project: &DatamodelProject, enable_ltm: bool) -> Results {
     run_datamodel_with_errors(project)
 }
 
-fn print_equations(project: &DatamodelProject, output: Option<PathBuf>) {
-    let output_path = output.unwrap_or_else(|| PathBuf::from("/dev/stdout"));
-    let mut output_file = File::create(&output_path).unwrap();
+fn write_output_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    match fs::metadata(path) {
+        Ok(metadata) if metadata.is_file() => {
+            // Require write access to the existing file before replacing it.
+            // Resolve symlinks so the replacement leaves the link in place.
+            let target = fs::canonicalize(path)?;
+            File::options().write(true).open(&target)?;
+            return atomic_write(&target, bytes);
+        }
+        Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
+        Err(_) if !fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink()) => {
+            return atomic_write(path, bytes);
+        }
+        _ => {}
+    }
+
+    // Write directly to special files and follow dangling symlinks as before.
+    let mut file = File::create(path)?;
+    file.write_all(bytes)?;
+    file.flush()
+}
+
+fn write_output(output: Option<&Path>, bytes: &[u8]) {
+    let result = match output.filter(|path| *path != Path::new("/dev/stdout")) {
+        Some(path) => write_output_file(path, bytes),
+        None => {
+            let mut stdout = io::stdout().lock();
+            stdout.write_all(bytes).and_then(|()| stdout.flush())
+        }
+    };
+    if let Err(err) = result {
+        match output {
+            Some(path) => die!("error writing to '{}': {err}", path.display()),
+            None => die!("error writing to stdout: {err}"),
+        }
+    }
+}
+
+fn format_equations(project: &DatamodelProject) -> String {
+    // All formatting writes go to a String and cannot fail with an I/O error.
+    let mut equations = String::new();
 
     let db = SimlinDb::default();
     let sync = sync_from_datamodel(&db, project);
@@ -676,12 +716,8 @@ fn print_equations(project: &DatamodelProject, output: Option<PathBuf>) {
         let var_names = source_model.variable_names(&db);
         let vars = source_model.variables(&db);
 
-        output_file
-            .write_fmt(format_args!("% {model_name}\n"))
-            .unwrap();
-        output_file
-            .write_fmt(format_args!("\\begin{{align*}}\n"))
-            .unwrap();
+        writeln!(equations, "% {model_name}").unwrap();
+        writeln!(equations, "\\begin{{align*}}").unwrap();
 
         let var_count = var_names.len();
         for (i, var_name) in var_names.iter().enumerate() {
@@ -705,11 +741,11 @@ fn print_equations(project: &DatamodelProject, output: Option<PathBuf>) {
                 .ast()
                 .map(|ast| ast.to_latex())
                 .unwrap_or_else(|| "\\varnothing".to_owned());
-            output_file
-                .write_fmt(format_args!(
-                    "\\mathrm{{{display_name}}}{subscript} & = {eqn}{continuation}\n"
-                ))
-                .unwrap();
+            writeln!(
+                equations,
+                "\\mathrm{{{display_name}}}{subscript} & = {eqn}{continuation}"
+            )
+            .unwrap();
 
             if is_stock {
                 let inflows = source_var.inflows(&db);
@@ -742,18 +778,17 @@ fn print_equations(project: &DatamodelProject, output: Option<PathBuf>) {
                 } else {
                     flow_eqn = format!("{flow_eqn} \\cdot ");
                 }
-                output_file
-                    .write_fmt(format_args!(
-                        "\\mathrm{{{display_name}}}(t) & = \\mathrm{{{display_name}}}(t - dt) + {flow_eqn} dt{continuation}\n"
-                    ))
-                    .unwrap();
+                writeln!(
+                    equations,
+                    "\\mathrm{{{display_name}}}(t) & = \\mathrm{{{display_name}}}(t - dt) + {flow_eqn} dt{continuation}"
+                )
+                .unwrap();
             }
         }
 
-        output_file
-            .write_fmt(format_args!("\\end{{align*}}\n"))
-            .unwrap();
+        writeln!(equations, "\\end{{align*}}").unwrap();
     }
+    equations
 }
 
 fn main() {
@@ -831,13 +866,11 @@ fn main() {
                 }
             };
 
-            let output_path = output.unwrap_or_else(|| PathBuf::from("/dev/stdout"));
-            let mut output_file = File::create(&output_path).unwrap();
-            output_file.write_all(&buf).unwrap();
+            write_output(output.as_deref(), &buf);
         }
         Command::Equations { input, output } => {
             let (project, _) = open_model(&input);
-            print_equations(&project, output);
+            write_output(output.as_deref(), format_equations(&project).as_bytes());
         }
         Command::Render {
             input,
@@ -848,9 +881,7 @@ fn main() {
             let (project, _) = open_model(&input);
             let buf = render_diagram(&project, &model, &to)
                 .unwrap_or_else(|err| die!("error rendering model '{}': {}", model, err));
-            let output_path = output.unwrap_or_else(|| PathBuf::from("/dev/stdout"));
-            let mut output_file = File::create(&output_path).unwrap();
-            output_file.write_all(&buf).unwrap();
+            write_output(output.as_deref(), &buf);
         }
         Command::Debug {
             input,
