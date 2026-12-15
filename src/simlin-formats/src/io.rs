@@ -20,17 +20,28 @@ pub fn atomic_write(path: &Path, contents: &[u8]) -> io::Result<()> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
-    if let Ok(metadata) = fs::symlink_metadata(path)
-        && metadata.is_file()
-    {
+    let permissions = {
         use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
-        // Create the replacement with permissions no broader than the original.
-        options.mode(metadata.permissions().mode() & 0o777);
-    }
+        match fs::symlink_metadata(path) {
+            Ok(metadata) if metadata.is_file() => {
+                // Start private. The process umask would strip permissions if we
+                // relied on the creation mode alone for the replacement.
+                options.mode(0o600);
+                Some(fs::Permissions::from_mode(
+                    metadata.permissions().mode() & 0o777,
+                ))
+            }
+            Ok(_) => None,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+            Err(err) => return Err(err),
+        }
+    };
+    #[cfg(not(unix))]
+    let permissions = None;
     let file = options.open(tmp_path)?;
 
-    let result = write_and_rename(file, tmp_path, path, contents);
+    let result = write_and_rename(file, tmp_path, path, contents, permissions);
     if result.is_err() {
         let _ = fs::remove_file(tmp_path);
     }
@@ -42,8 +53,12 @@ fn write_and_rename(
     tmp: &Path,
     target: &Path,
     contents: &[u8],
+    permissions: Option<fs::Permissions>,
 ) -> io::Result<()> {
     file.write_all(contents)?;
+    if let Some(permissions) = permissions {
+        file.set_permissions(permissions)?;
+    }
     file.sync_all()?;
     // Close the fd before renaming, as Windows can reject renames of open files.
     drop(file);
@@ -101,6 +116,23 @@ mod tests {
 
         let read_back = fs::read(&target).unwrap();
         assert_eq!(read_back, b"new content");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn overwriting_a_shared_file_keeps_group_write_access() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("shared.txt");
+        fs::write(&target, b"old content").unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o664)).unwrap();
+
+        atomic_write(&target, b"new content").unwrap();
+
+        assert_eq!(
+            fs::metadata(target).unwrap().permissions().mode() & 0o777,
+            0o664
+        );
     }
 
     #[cfg(unix)]
