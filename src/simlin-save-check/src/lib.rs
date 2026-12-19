@@ -14,8 +14,9 @@
 //! - **Structure** is the definition, and it does not depend on what one
 //!   run reaches or on whether the model runs at all. It compares:
 //!   - the simulation specs, the project's and each model's own
-//!   - each dimension's elements (named or numbered), parent, and the element
-//!     pairs its mappings relate
+//!   - each dimension's elements (named or numbered), parent (a named one's
+//!     only where an equation reads the dimension's name as a number, which is
+//!     all it decides), and the element pairs its mappings relate
 //!   - each variable's kind, dimensions and elements
 //!   - each element's equation, in its canonical form
 //!   - each variable's `:EXCEPT:` default, where the compiler applies it, and
@@ -66,7 +67,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io::BufReader;
 
-use simlin_base::ast::{Aliases, CanonicalEqn, Expr0, UnaryOp};
+use simlin_base::ast::{Aliases, CanonicalEqn, Expr0, IndexExpr0, UnaryOp};
 use simlin_base::builtins::UntypedBuiltinFn;
 use simlin_base::common::{CanonicalElementName, Result, canonicalize, join_quoted_names};
 use simlin_base::datamodel::{
@@ -1154,6 +1155,54 @@ impl Meaning {
     }
 }
 
+impl Meaning {
+    /// Whether an equation reads the dimension `name` (canonical) as a number.
+    /// The markings' own expressions are not looked at: a format that loses
+    /// them says so.
+    fn reads_as_a_number(&self, name: &str) -> bool {
+        self.models.values().any(|model| {
+            model.variables.values().any(|var| {
+                var.equations
+                    .values()
+                    .chain(&var.default)
+                    .chain(var.initials.values())
+                    .any(|equation| match equation {
+                        EquationMeaning::Parsed(eqn) => names_a_number(eqn.expr(), name),
+                        // What does not parse may read anything.
+                        EquationMeaning::Text(text) => text.contains(name),
+                    })
+            })
+        })
+    }
+}
+
+/// Whether `expr` reads `name` anywhere but as the whole of a subscript, where
+/// a dimension's name is the element being computed and no number.
+fn names_a_number(expr: &Expr0, name: &str) -> bool {
+    match expr {
+        Expr0::Const(..) => false,
+        Expr0::Var(ident, _) => canonicalize(ident.as_str()) == name,
+        Expr0::App(UntypedBuiltinFn(_, args), _) => {
+            args.iter().any(|arg| names_a_number(arg, name))
+        }
+        Expr0::Subscript(_, indices, _) => indices.iter().any(|index| match index {
+            IndexExpr0::Expr(Expr0::Var(..))
+            | IndexExpr0::Wildcard(_)
+            | IndexExpr0::StarRange(..)
+            | IndexExpr0::DimPosition(..) => false,
+            IndexExpr0::Expr(index) => names_a_number(index, name),
+            IndexExpr0::Range(first, last, _) => {
+                names_a_number(first, name) || names_a_number(last, name)
+            }
+        }),
+        Expr0::Op1(_, inner, _) => names_a_number(inner, name),
+        Expr0::Op2(_, l, r, _) => names_a_number(l, name) || names_a_number(r, name),
+        Expr0::If(c, t, f, _) => {
+            names_a_number(c, name) || names_a_number(t, name) || names_a_number(f, name)
+        }
+    }
+}
+
 // ---- Structure: how two definitions differ ----
 
 /// How the runs grade a structural change.
@@ -1261,7 +1310,10 @@ fn compare_structure(original: &Meaning, saved: &Meaning) -> Vec<Found> {
 
     for (key, dim) in dimensions {
         match saved.dimensions.get(key) {
-            Some(other) => compare_dimension(dim, other, &mut found),
+            Some(other) => {
+                let numbers = |name: &str| original.reads_as_a_number(name);
+                compare_dimension(dim, other, numbers, &mut found)
+            }
             None => found.push(Found::in_project(format!(
                 "dimension '{}' is not in the save",
                 dim.name
@@ -1310,7 +1362,16 @@ fn compare_structure(original: &Meaning, saved: &Meaning) -> Vec<Found> {
     found
 }
 
-fn compare_dimension(dim: &DimensionMeaning, saved: &DimensionMeaning, found: &mut Vec<Found>) {
+/// `reads_as_a_number` says whether an equation of the original reads a
+/// dimension's name as a number, which is all a named dimension's parent decides
+/// (`DimensionsContext::position_as_a_value`): where none does, one that only one
+/// side has changes nothing.
+fn compare_dimension(
+    dim: &DimensionMeaning,
+    saved: &DimensionMeaning,
+    reads_as_a_number: impl Fn(&str) -> bool,
+    found: &mut Vec<Found>,
+) {
     let DimensionMeaning {
         name,
         numbered,
@@ -1334,7 +1395,10 @@ fn compare_dimension(dim: &DimensionMeaning, saved: &DimensionMeaning, found: &m
             elements.join(", ")
         ));
     }
+    let parent_counts = *parent != saved.parent
+        && (*numbered || saved.numbered || reads_as_a_number(&canonicalize(name)));
     match (parent, &saved.parent) {
+        _ if !parent_counts => {}
         (Some(a), Some(b)) if a != b => say(format!(
             "dimension '{name}' is a subdimension of '{b}' in the save, not of '{a}'"
         )),
