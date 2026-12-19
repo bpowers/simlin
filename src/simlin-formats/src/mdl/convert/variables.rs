@@ -798,8 +798,8 @@ impl<'input> ConversionContext<'input> {
                 equation,
                 documentation,
                 units,
-                inflows: info.inflows.clone(),
-                outflows: info.outflows.clone(),
+                inflows: idents(&info.inflows),
+                outflows: idents(&info.outflows),
                 ai_state: None,
                 uid: None,
                 compat,
@@ -1107,8 +1107,8 @@ impl<'input> ConversionContext<'input> {
                     equation,
                     documentation,
                     units,
-                    inflows: info.inflows.clone(),
-                    outflows: info.outflows.clone(),
+                    inflows: idents(&info.inflows),
+                    outflows: idents(&info.outflows),
                     ai_state: None,
                     uid: None,
                     compat,
@@ -1491,6 +1491,15 @@ impl<'input> ConversionContext<'input> {
             y_scale,
         }
     }
+}
+
+/// Symbol names as the idents of the variables they name: a stock's flows as
+/// the flows are declared.
+fn idents(names: &[String]) -> Vec<String> {
+    names
+        .iter()
+        .map(|name| quoted_space_to_underbar(name))
+        .collect()
 }
 
 /// A lookup's points in ascending x order, as Vensim reads them whatever order

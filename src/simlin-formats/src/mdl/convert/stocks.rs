@@ -1130,15 +1130,15 @@ shared_flow = 5
             .find(|v| v.get_ident() == "stock1")
             .expect("Should have stock1");
         if let Variable::Stock(s) = stock1 {
-            // Should have a synthetic flow (contains "net flow"), not shared_flow
+            // Should have a synthetic flow (contains "net_flow"), not shared_flow
             assert!(
-                s.inflows.iter().any(|f| f.contains("net flow")),
+                s.inflows.iter().any(|f| f.contains("net_flow")),
                 "stock1 should have synthetic net flow due to shared inflow: {:?}",
                 s.inflows
             );
             // Should NOT have shared_flow directly
             assert!(
-                !s.inflows.contains(&"shared flow".to_string()),
+                !s.inflows.contains(&"shared_flow".to_string()),
                 "stock1 should not have shared_flow directly: {:?}",
                 s.inflows
             );
@@ -1170,7 +1170,7 @@ shared_flow = 5
         if let Variable::Stock(s) = stock1 {
             // Should have a synthetic flow (in inflows since we use net flow approach)
             assert!(
-                s.inflows.iter().any(|f| f.contains("net flow")),
+                s.inflows.iter().any(|f| f.contains("net_flow")),
                 "stock1 should have synthetic net flow due to shared outflow: inflows={:?}, outflows={:?}",
                 s.inflows,
                 s.outflows
