@@ -26,6 +26,7 @@
 //!     name: name.into(),
 //!     kind,
 //!     dimensions: vec![],
+//!     units: None,
 //!     clauses: vec![Clause {
 //!         at: At::Rest,
 //!         equation: Some(equation.into()),
@@ -37,6 +38,8 @@
 //! let project = Project {
 //!     main: "main".into(),
 //!     dimensions: vec![],
+//!     units: vec![],
+//!     time_units: None,
 //!     models: vec![Model {
 //!         name: "main".into(),
 //!         call: None,
@@ -85,7 +88,8 @@ pub use finding::{Finding, FindingKind, Misread, Place};
 pub use lower::{Read, Reads, reads};
 pub use parse::Span;
 pub use project::{
-    At, Call, Clause, Connection, Dimension, Elements, Kind, Mapping, Model, Project, Variable,
+    At, Call, Clause, Connection, Dimension, Elements, Kind, Mapping, Model, Project,
+    UnitDefinition, Variable,
 };
 pub use run::{Method, Run, Specs};
 pub use table::{Mode, Table};

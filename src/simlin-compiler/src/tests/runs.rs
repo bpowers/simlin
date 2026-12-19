@@ -302,6 +302,7 @@ fn an_element_with_a_comma_in_its_name() {
         name: name.into(),
         kind: Kind::Value,
         dimensions,
+        units: None,
         clauses,
     };
     let mut project = text::read("").0;

@@ -106,6 +106,7 @@ fn variable(name: &str, equation: &str, inflows: &[&str], outflows: &[&str]) -> 
         name: name.to_string(),
         kind,
         dimensions: Vec::new(),
+        units: None,
         clauses: vec![clause],
     }
 }

@@ -4,15 +4,15 @@
 
 //! A `datamodel` project as [`simlin_compiler`] reads one.
 //!
-//! What a run does not read is left out: units, documentation, diagrams, and
-//! the markings that change none of it (a non-negative one, which no engine
-//! here enforces). A model with a conveyor or a queue does not come here
+//! What simlin-compiler does not read is left out: documentation, diagrams, and
+//! the markings that change nothing (a non-negative one, which no engine here
+//! enforces). A model with a conveyor or a queue does not come here
 //! ([`super::Simulation`] says which engine runs it).
 
 use simlin_base::datamodel::{self, STDLIB_PREFIX};
 use simlin_compiler::{
     At, Call, Clause, Connection, Dimension, Elements, Kind, Mapping, Mode, Model, Project, Table,
-    Variable,
+    UnitDefinition, Variable,
 };
 
 /// `project`, to run its model `main`.
@@ -43,7 +43,17 @@ pub fn project(project: &datamodel::Project, main: &str) -> Project {
     Project {
         main: datamodel::canonical_model_name(main).into_owned(),
         dimensions: project.dimensions.iter().map(dimension).collect(),
+        units: project.units.iter().map(unit).collect(),
+        time_units: project.sim_specs.time_units.clone(),
         models,
+    }
+}
+
+pub fn unit(u: &datamodel::Unit) -> UnitDefinition {
+    UnitDefinition {
+        name: u.name.clone(),
+        equation: u.equation.clone(),
+        aliases: u.aliases.clone(),
     }
 }
 
@@ -113,6 +123,7 @@ fn variable(v: &datamodel::Variable) -> Variable {
         name: v.get_ident().to_string(),
         kind,
         dimensions,
+        units: v.get_units().cloned(),
         clauses,
     }
 }
