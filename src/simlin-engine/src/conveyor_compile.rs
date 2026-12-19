@@ -740,17 +740,19 @@ fn parse_zone(expr: &Option<String>, default: f64) -> f64 {
 /// whitespace, comments, and sign forms are classified exactly like the
 /// equation the runtime will evaluate.
 pub(crate) fn const_scalar_expr(expr: &str) -> Option<f64> {
+    use simlin_base::ast::Expr0;
+    constant_of(&Expr0::new(expr, simlin_base::lexer::LexerType::Equation).ok()??)
+}
+
+/// A number, optionally under unary signs.
+fn constant_of(ast: &simlin_base::ast::Expr0) -> Option<f64> {
     use simlin_base::ast::{Expr0, UnaryOp};
-    fn eval(ast: &Expr0) -> Option<f64> {
-        match ast {
-            Expr0::Const(_, v, _) => Some(v.value()),
-            Expr0::Op1(UnaryOp::Positive, inner, _) => eval(inner),
-            Expr0::Op1(UnaryOp::Negative, inner, _) => eval(inner).map(|v| -v),
-            _ => None,
-        }
+    match ast {
+        Expr0::Const(_, v, _) => Some(v.value()),
+        Expr0::Op1(UnaryOp::Positive, inner, _) => constant_of(inner),
+        Expr0::Op1(UnaryOp::Negative, inner, _) => constant_of(inner).map(|v| -v),
+        _ => None,
     }
-    let ast = Expr0::new(expr, simlin_base::lexer::LexerType::Equation).ok()??;
-    eval(&ast)
 }
 
 /// The outcome of probing a conveyor stock's initial `<eqn>` for the §7.2
@@ -1499,7 +1501,7 @@ pub fn expand_conveyors(
             inflow.conveyor_driven = driven_set.contains(&inflow.flow);
         }
     }
-    let limited_inflows = limited_inflows(&project.models[model_idx], &metas);
+    let (limited_inflows, unlimited_inflows) = inflows_by_limit(&project.models[model_idx], &metas);
     // A sorted view of the driven flows: the reference scans below return on the
     // first match, so iterating a sorted list keeps the diagnostic (which flow is
     // named when an equation reads more than one) deterministic across runs.
@@ -1527,8 +1529,8 @@ pub fn expand_conveyors(
     }
 
     // An inflow a conveyor may admit less of is the pass's to write as well: a
-    // reader would see what the flow asks for. One of a conveyor that admits all
-    // of it already reads the right rate.
+    // reader would see what the flow asks for. One of a conveyor with no limit
+    // is given what the belt admits of it below, before anything reads it.
     let limited_sorted: Vec<String> = limited_inflows.keys().cloned().collect();
     if let Some((var, inflow)) =
         find_driven_flow_read(&project.models[model_idx], &driven_set, &limited_sorted)
@@ -1669,12 +1671,16 @@ pub fn expand_conveyors(
             matches!(original, datamodel::Variable::Flow(_)) && driven_set.contains(&ident);
         let conveyor =
             matches!(original, datamodel::Variable::Stock(s) if s.compat.conveyor.is_some());
-        if rewritten.is_none() && !driven && !conveyor {
+        let unlimited = unlimited_inflows.contains(&ident);
+        if rewritten.is_none() && !driven && !conveyor && !unlimited {
             return None;
         }
         let mut v = original.clone();
         if let Some(new_eqn) = rewritten {
             set_variable_equation(&mut v, new_eqn);
+        }
+        if unlimited && let Some(admitted) = at_least_nothing(&v) {
+            v = admitted;
         }
         match &mut v {
             datamodel::Variable::Flow(f) if driven => {
@@ -1715,40 +1721,105 @@ pub fn expand_conveyors(
     Ok((project, metas))
 }
 
-/// Each inflow whose conveyor may admit other than what the flow's equation
-/// asks for, with that conveyor's name: one with a capacity, an inflow limit or
-/// an arrest, and a discrete one, which admits whole units (§6.3, §6.4). The
-/// inflows a conveyor or a queue drives are theirs to refuse.
-fn limited_inflows(
+/// The inflows an equation drives, by whether a reader of the flow can have what
+/// the conveyor admits: each whose conveyor may admit other than what the flow
+/// asks for, with that conveyor's name, and each whose conveyor admits all of it
+/// that is no less than nothing, which [`at_least_nothing`] can say beforehand.
+///
+/// The first are those of a conveyor with a capacity, an inflow limit or an
+/// arrest, and of a discrete one, which admits whole units (§6.3, §6.4); and one
+/// whose table goes below nothing, which is no expression to bound. The inflows
+/// a conveyor or a queue drives are theirs to refuse.
+fn inflows_by_limit(
     model: &datamodel::Model,
     metas: &[ConveyorMeta],
-) -> std::collections::BTreeMap<String, String> {
-    let mut owners = std::collections::BTreeMap::new();
+) -> (
+    std::collections::BTreeMap<String, String>,
+    std::collections::HashSet<String>,
+) {
+    let mut limited = std::collections::BTreeMap::new();
+    let mut unlimited = std::collections::HashSet::new();
     let mut queue_outflows = std::collections::HashSet::new();
+    let mut below_nothing = std::collections::HashSet::new();
+    for v in &model.variables {
+        match v {
+            datamodel::Variable::Stock(stock) if stock.compat.queue.is_some() => {
+                queue_outflows.extend(stock.outflows.iter().map(|flow| canon(flow)));
+            }
+            datamodel::Variable::Flow(flow) if may_go_below_nothing(flow) => {
+                below_nothing.insert(canon(&flow.ident));
+            }
+            _ => {}
+        }
+    }
     for v in &model.variables {
         let datamodel::Variable::Stock(stock) = v else {
             continue;
         };
-        if stock.compat.queue.is_some() {
-            queue_outflows.extend(stock.outflows.iter().map(|flow| canon(flow)));
-        }
+        let Some(conveyor) = &stock.compat.conveyor else {
+            continue;
+        };
         let name = canon(&stock.ident);
         let Some(meta) = metas.iter().find(|meta| meta.stock == name) else {
             continue;
         };
-        if meta.cap_aux.is_none()
-            && meta.inlim_aux.is_none()
-            && meta.arrest_aux.is_none()
-            && !meta.discrete
-        {
-            continue;
-        }
-        for inflow in meta.inflows.iter().filter(|inflow| !inflow.conveyor_driven) {
-            owners.insert(inflow.flow.clone(), stock.ident.clone());
+        let is = |limit: &Option<String>, no_limit: fn(f64) -> bool| {
+            limit
+                .as_ref()
+                .is_none_or(|limit| constant_limit(limit).is_some_and(no_limit))
+        };
+        let admits_all = !conveyor.discrete
+            && is(&conveyor.capacity, |v| clamp_cap(v).is_infinite())
+            && is(&conveyor.inflow_limit, |v| clamp_cap(v).is_infinite())
+            && is(&conveyor.arrest, |v| !is_nonzero(v));
+        for inflow in &meta.inflows {
+            if inflow.conveyor_driven || queue_outflows.contains(&inflow.flow) {
+                continue;
+            }
+            if admits_all && !below_nothing.contains(&inflow.flow) {
+                unlimited.insert(inflow.flow.clone());
+            } else {
+                limited.insert(inflow.flow.clone(), stock.ident.clone());
+            }
         }
     }
-    owners.retain(|flow, _| !queue_outflows.contains(flow));
-    owners
+    (limited, unlimited)
+}
+
+/// Whether a flow's value is read from a table that can be negative.
+fn may_go_below_nothing(flow: &datamodel::Flow) -> bool {
+    let below = |gf: &datamodel::GraphicalFunction| {
+        gf.kind == datamodel::GraphicalFunctionKind::Extrapolate
+            || gf.y_points.iter().any(|y| *y < 0.0)
+    };
+    flow.gf.as_ref().is_some_and(below)
+        || matches!(&flow.equation, Equation::Arrayed(_, elements, _, _)
+            if elements.iter().any(|(_, _, _, gf)| gf.as_ref().is_some_and(below)))
+}
+
+/// The number a limit's expression always is, XMILE's `INF` among them, or
+/// `None` when it can move.
+fn constant_limit(expr: &str) -> Option<f64> {
+    use simlin_base::ast::{Aliases, CanonicalEqn};
+    let constants = Aliases::Engine {
+        is_macro: &|_| false,
+    };
+    constant_of(CanonicalEqn::parse(expr, constants).ok()??.expr())
+}
+
+/// A flow with every negative rate its equation gives as 0, which is what a
+/// conveyor with no limit admits of one, or `None` when it gives none.
+fn at_least_nothing(flow: &datamodel::Variable) -> Option<datamodel::Variable> {
+    flow.map_expression_texts(|role, text| {
+        let parses = matches!(
+            simlin_base::ast::Expr0::new(text, simlin_base::lexer::LexerType::Equation),
+            Ok(Some(_))
+        );
+        let asks = role == datamodel::ExpressionRole::Equation
+            && parses
+            && const_scalar_expr(text).is_none_or(|rate| rate < 0.0);
+        asks.then(|| format!("MAX({text}, 0)"))
+    })
 }
 
 /// The scalar equation strings of a variable (one for a `Scalar`, each element
