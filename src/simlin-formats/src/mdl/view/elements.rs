@@ -65,47 +65,38 @@ fn parse_atoi(s: &str) -> i32 {
     if negative { -result } else { result }
 }
 
-/// Parse a string field, handling both quoted and unquoted strings.
+/// The next field as the file writes it, and what follows its comma.
 ///
-/// If the string starts with `"`, scans until unescaped closing `"`.
-/// Escaped quotes (`\"`) inside quoted strings are handled.
-/// If not quoted, scans until comma.
+/// A field that starts with `"` runs to the closing `"`, an escaped quote
+/// (`\"`) and a comma being part of it; any other runs to the comma. A quoted
+/// field that is never closed is the rest of the line.
+fn split_field(s: &str) -> (&str, &str) {
+    let mut end = s.find(',').unwrap_or(s.len());
+    if let Some(inside) = s.strip_prefix('"') {
+        let mut escaped = false;
+        let closing = inside.char_indices().find(|&(_, c)| {
+            let closes = c == '"' && !escaped;
+            escaped = c == '\\' && !escaped;
+            closes
+        });
+        end = closing.map_or(s.len(), |(at, _)| at + 2);
+    }
+    let rest = &s[end..];
+    (&s[..end], rest.strip_prefix(',').unwrap_or(rest))
+}
+
+/// Parse a string field that is text to a reader: without the quotes around
+/// it, an escaped quote being a quote.
 ///
 /// Returns (parsed_string, remaining_string_after_delimiter).
 pub fn parse_string_field(s: &str) -> (String, &str) {
-    if s.starts_with('"') {
-        // Quoted string: find unescaped closing quote
-        let mut result = String::new();
-        let bytes = s.as_bytes();
-        let mut i = 1; // Skip opening quote
-
-        while i < bytes.len() {
-            if bytes[i] == b'"' {
-                // Found closing quote
-                i += 1;
-                // Skip the comma after the closing quote if present
-                if i < bytes.len() && bytes[i] == b',' {
-                    i += 1;
-                }
-                return (result, &s[i..]);
-            } else if bytes[i] == b'\\' && i + 1 < bytes.len() && bytes[i + 1] == b'"' {
-                // Escaped quote
-                result.push('"');
-                i += 2;
-            } else {
-                result.push(bytes[i] as char);
-                i += 1;
-            }
+    let (field, rest) = split_field(s);
+    match field.strip_prefix('"') {
+        Some(inside) => {
+            let text = inside.strip_suffix('"').unwrap_or(inside);
+            (text.replace("\\\"", "\""), rest)
         }
-
-        // Unterminated quoted string - return what we have
-        (result, "")
-    } else {
-        // Unquoted string: find comma
-        let end = s.find(',').unwrap_or(s.len());
-        let field = &s[..end];
-        let rest = if end < s.len() { &s[end + 1..] } else { "" };
-        (field.to_string(), rest)
+        None => (field.to_string(), rest),
     }
 }
 
@@ -115,8 +106,11 @@ pub fn parse_string_field(s: &str) -> (String, &str) {
 ///
 /// - shape bit 5 (0x20): attached to valve (flow indicator)
 /// - bits bit 0: if 0 = ghost, if 1 = primary definition
+///
+/// The name is kept as the file spells it, quotes and escapes and all, which
+/// is how the equations spell it: `to_lower_space` makes one key of the two.
 pub fn parse_variable(uid: i32, fields: &str) -> Result<VensimVariable, ViewError> {
-    let (name, rest) = parse_string_field(fields);
+    let (name, rest) = split_field(fields);
     let (x, rest) = parse_int_field(rest);
     let (y, rest) = parse_int_field(rest);
     let (width, rest) = parse_int_field(rest);
@@ -129,7 +123,7 @@ pub fn parse_variable(uid: i32, fields: &str) -> Result<VensimVariable, ViewErro
 
     Ok(VensimVariable {
         uid,
-        name,
+        name: name.to_string(),
         x,
         y,
         width,

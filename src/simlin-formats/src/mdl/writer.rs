@@ -409,6 +409,17 @@ fn single_spaced(name: &str) -> String {
         .join(" ")
 }
 
+/// What the variable a view element names is called: spaces for underscores,
+/// and without the quotes a name with a period is held in, which are written
+/// back where the name needs them.
+fn unquoted_display(name: &str) -> String {
+    if is_mdl_quoted_ident(name) {
+        underbar_to_space(&name[1..name.len() - 1])
+    } else {
+        underbar_to_space(name)
+    }
+}
+
 /// Build a mapping from canonical variable ident to display name (with
 /// original casing, spaces instead of underscores) by walking view elements.
 ///
@@ -427,7 +438,7 @@ fn build_display_name_map(views: &[View]) -> HashMap<String, String> {
             };
             let canonical = simlin_base::common::canonicalize(name).into_owned();
             map.entry(canonical)
-                .or_insert_with(|| underbar_to_space(name));
+                .or_insert_with(|| unquoted_display(name));
         }
     }
     map
@@ -3140,7 +3151,7 @@ fn write_dimension_def_warn(
 /// quotes around a name holding a character that would otherwise break the
 /// comma-delimited record (`$`, `|`, `/`, ...).
 fn format_sketch_name(name: &str) -> String {
-    format_mdl_ident(name)
+    format_mdl_ident(&unquoted_display(name))
 }
 
 /// Number of `type 1` pipe-connector records `write_flow_pipe_connectors`

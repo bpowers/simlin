@@ -31,6 +31,8 @@ mod variables;
 
 pub(in crate::mdl) use dimensions::{element_owners, smallest_dimension_holding};
 pub(in crate::mdl) use external_data::is_external_data_placeholder;
+#[cfg(test)]
+pub(in crate::mdl) use helpers::variable_ident;
 use helpers::{canonical_name, get_equation_name};
 pub(crate) use types::ConvertError;
 use types::{SimSpecsBuilder, SyntheticFlow};

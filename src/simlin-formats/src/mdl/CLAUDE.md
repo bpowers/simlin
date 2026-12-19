@@ -57,6 +57,10 @@ For the design and the Vensim format notes, see [docs/design/mdl-parser.md](/doc
 - `convert.rs` -- `VensimView` -> `datamodel::View` conversion
 - `processing.rs` -- Coordinate transforms, angle calculation, flow points
 
+A sketch spells a variable's name as the equations do, quotes and escapes included, and the reader keeps that spelling (`VensimVariable::name`), so one key (`to_lower_space`) matches the two.
+The element drawn is named as its variable is, with the case the sketch gives it (`convert::element_name`), so the engine reads the two as one name; a name with a period is in quotes in both, and the writer puts back what the file said (`unquoted_display`).
+Gate: `sketch_name_tests::every_corpus_sketch_names_its_variables`.
+
 ### The reader resolves a file one way
 
 On every run, in one process or many: element ownership among dimensions of one size goes to the one declared first, alias dimensions follow declaration order, a per-element equation's dimension the LHS does not name takes its element through the first LHS dimension, in the LHS's order, that it maps to or from, or through a dimension resolved that way (`build_element_context`; GH #859), and the variables are built in name order, so the import's error is the first failing variable by name.
