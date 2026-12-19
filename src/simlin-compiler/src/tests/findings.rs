@@ -376,6 +376,56 @@ fn a_persons_function_takes_all_its_arguments() {
     ]);
 }
 
+/// In a subscript an element's name alone is one of the dimension at that place,
+/// however deep it is, and no other's: the number of that one would read the
+/// element that has it there.
+#[test]
+fn an_element_of_another_dimension_is_no_subscript() {
+    let of = |x: &str| {
+        format!(
+            "dim Row = r1 r2 r3\ndim Column = c1 c2 c3\ndim Part = r2 r3 of Row\nv[Column] = Column\nrate[Row,Column] = 10 * Row + Column\npart[Part] = Part\nc3 = 1\nx = {x}"
+        )
+    };
+    for (x, element, dimension, at) in [
+        ("rate[c2, c1]", "c2", "Row", (5, 7)),
+        ("rate[r2, r1]", "r1", "Column", (9, 11)),
+        ("rate[c2 + 1, c1]", "c2", "Row", (5, 7)),
+        ("rate[r1, 4 - MAX(c1, r2)]", "r2", "Column", (21, 23)),
+        ("rate[SMTH1(c1, 1), c1]", "c1", "Row", (11, 13)),
+        ("SUM(rate[c1, *])", "c1", "Row", (9, 11)),
+        ("SUM(rate[1:c2, c1])", "c2", "Row", (11, 13)),
+        ("part[r1]", "r1", "Part", (5, 7)),
+        // Each is of the innermost subscript that it is in.
+        ("rate[v[r1], c1]", "r1", "Column", (7, 9)),
+    ] {
+        let found = check(&text::read(&of(x)).0).findings;
+        let [one] = &found[..] else {
+            panic!("{x}: {found:?}")
+        };
+        let want = format!("'{element}' is not an element of '{dimension}'");
+        assert_eq!((one.kind, &one.message), (Subscript, &want), "{x}");
+        let span = one.place.unwrap().span;
+        assert_eq!((span.start, span.end), at, "{x}");
+    }
+    for (x, want) in [
+        ("rate[r2, c1]", 21.0),
+        ("rate[r1 + 1, c1]", 21.0),
+        ("rate[r1, 4 - MAX(c1, c2)]", 12.0),
+        ("rate[v[c2], c1]", 21.0),
+        // Its number on another is written out.
+        ("rate[Column.c2, c1]", 21.0),
+        ("rate[Column.c2 + 1, c1]", 31.0),
+        // One of a part has its number there.
+        ("part[r2 + 1]", 3.0),
+        // A variable's name is the variable, but where the dimension has it.
+        ("rate[c3, c1]", 11.0),
+        ("rate[c3 + 1, c1]", 21.0),
+        ("rate[r1, c3]", 13.0),
+    ] {
+        super::check(&[(&of(x), "x", &[want])]);
+    }
+}
+
 /// An element by its name alone is one in a subscript, at any depth, and nowhere
 /// else (XMILE 1.0 sections 2.1 and 3.7.1): what is a slip for a variable's name
 /// is no number.

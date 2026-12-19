@@ -201,7 +201,7 @@ impl Reader<'_> {
         };
         for (name, in_subscript) in names {
             let dims = &self.lower.flat.dims;
-            let is_dimension = dims.named(name).is_some() || dims.element(name).is_some();
+            let is_dimension = dims.named(name).is_some() || dims.is_element(name);
             if !(in_subscript && is_dimension) {
                 self.mention(at, name, false, &mut out.reads);
             }

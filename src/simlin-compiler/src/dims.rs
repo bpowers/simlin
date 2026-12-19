@@ -49,9 +49,6 @@ pub struct Dims {
     all: Vec<Dim>,
     by_name: Map<Sym, DimId>,
     positions: Map<(DimId, Sym), u32>,
-    /// Where each element is on the largest dimension it is on, the first
-    /// declared of one size.
-    on_largest: Map<Sym, (DimId, u32)>,
     /// For each dimension, the largest it is a part of.
     wholes: Vec<DimId>,
     maps: Vec<Vec<u32>>,
@@ -76,15 +73,8 @@ impl Dims {
                 ),
             };
             for (at, &e) in elements.iter().enumerate() {
-                dims.positions.entry((id, e)).or_insert(at as u32);
                 // An element this dimension has twice is where it is first.
-                if dims
-                    .on_largest
-                    .get(&e)
-                    .is_none_or(|p| p.0 != id && dims.len(p.0) < len)
-                {
-                    dims.on_largest.insert(e, (id, at as u32));
-                }
+                dims.positions.entry((id, e)).or_insert(at as u32);
             }
             dims.by_name.insert(name, id);
             dims.all.push(Dim {
@@ -172,11 +162,9 @@ impl Dims {
         self.positions.get(&(d, element)).copied()
     }
 
-    /// The position an element's bare name means in a subscript, as a part of
-    /// what is worked out there: where it is on the largest dimension that has
-    /// it.
-    pub fn element(&self, name: Sym) -> Option<u32> {
-        self.on_largest.get(&name).map(|p| p.1)
+    /// Whether a name is that of an element of any dimension.
+    pub fn is_element(&self, name: Sym) -> bool {
+        self.ids().any(|d| self.has(d, name).is_some())
     }
 
     /// Whether two positions on two dimensions are the same element.
@@ -540,8 +528,6 @@ mod tests {
             ["S", "T", "D", "O", "N"].map(&mut whole),
             ["d", "d", "d", "d", "n"]
         );
-        let c = names.sym("c");
-        assert_eq!(d.element(c), Some(2));
         let qualified = names.sym("t.c");
         assert_eq!(d.qualified(qualified, &names), Some(1));
     }

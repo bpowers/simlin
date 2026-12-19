@@ -82,11 +82,12 @@ impl Lower<'_> {
     /// A name standing for a value: a dimension's is where the equation is
     /// along it, and an element's its position there.
     ///
-    /// An element is one by its name alone in a subscript, however deep in what
-    /// is worked out there, and elsewhere with its dimension's name before it:
-    /// "To use subscript index names in other parts of equations, they MUST be
-    /// prefixed with the dimension name" (XMILE 1.0 section 3.7.1). A slip for a
-    /// variable's name would be a number otherwise.
+    /// By its name alone an element is one of the dimension that a subscript is
+    /// for, however deep in what is worked out there, and has its number on that.
+    /// Anywhere else it has its dimension's name before it: "To use subscript
+    /// index names in other parts of equations, they MUST be prefixed with the
+    /// dimension name" (XMILE 1.0 section 3.7.1). A slip for a variable's name,
+    /// or for another element's, would be a number otherwise.
     fn name(&mut self, cx: &Context, s: Sym, read: Read, span: Span) -> Lowered<ExprId> {
         if let Some(d) = self.flat.dims.named(s) {
             let active: Vec<DimId> = cx.active.iter().map(|a| a.dim).collect();
@@ -112,7 +113,7 @@ impl Lower<'_> {
         {
             return self.reference(cx, v, None, read, Pairing::Direct, span);
         }
-        let in_subscript = || cx.on.and_then(|_| self.flat.dims.element(s));
+        let in_subscript = || cx.on.and_then(|on| self.flat.dims.has(on, s));
         if let Some(at) = qualified.or_else(in_subscript) {
             return Ok(self.flat.exprs.number(f64::from(at) + 1.0));
         }
@@ -123,6 +124,11 @@ impl Lower<'_> {
         }
         if self.flat.dims.named(s).is_some() {
             return not_over(self.names.str(s), span);
+        }
+        if let Some(on) = cx.on.filter(|_| self.flat.dims.is_element(s)) {
+            let dimension = &self.project.dimensions[on.0 as usize].name;
+            let message = format!("'{}' is not an element of '{dimension}'", self.names.str(s));
+            return fault(FindingKind::Subscript, span, message);
         }
         let mut wrong = unknown_variable(&self.names, s, span);
         if let Err(wrong) = &mut wrong

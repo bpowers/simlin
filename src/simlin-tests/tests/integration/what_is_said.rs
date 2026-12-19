@@ -45,7 +45,7 @@ fn texts(v: &mut datamodel::Variable) -> Vec<&mut String> {
 }
 
 /// Ways to break a project, each with what it is called. One that has nothing
-/// to break in a project leaves it as it is.
+/// to break in a project leaves it as it is. Add one at the end.
 pub type Break = (
     &'static str,
     fn(&mut Project, &mut dyn FnMut(usize) -> usize),
@@ -94,6 +94,22 @@ fn one_text(
     });
 }
 
+/// Where the words of an equation are, and whether each is in a subscript.
+fn words(text: &str) -> Vec<(std::ops::Range<usize>, bool)> {
+    let is_in_word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut words = Vec::new();
+    let (mut start, mut depth) = (0, 0);
+    for part in text.split_inclusive(|c: char| !is_in_word(c)) {
+        let word = part.trim_end_matches(|c: char| !is_in_word(c));
+        if word.starts_with(char::is_alphabetic) {
+            words.push((start..start + word.len(), depth > 0));
+        }
+        depth += i32::from(part.ends_with('[')) - i32::from(part.ends_with(']'));
+        start += part.len();
+    }
+    words
+}
+
 /// Puts another word for one of the words of an equation: `instead` of it.
 fn one_word(
     project: &mut Project,
@@ -101,18 +117,9 @@ fn one_word(
     instead: impl FnOnce(&str) -> String,
 ) {
     one_text(project, pick, |text, pick| {
-        let is_in_word = |c: char| c.is_alphanumeric() || c == '_';
-        let mut words = Vec::new();
-        let mut start = 0;
-        for part in text.split_inclusive(|c: char| !is_in_word(c)) {
-            let word = part.trim_end_matches(|c: char| !is_in_word(c));
-            if word.starts_with(char::is_alphabetic) {
-                words.push(start..start + word.len());
-            }
-            start += part.len();
-        }
+        let mut words = words(text);
         if !words.is_empty() {
-            let word = words.swap_remove(pick(words.len()));
+            let word = words.swap_remove(pick(words.len())).0;
             text.replace_range(word.clone(), &instead(&text[word]));
         }
     });
@@ -123,12 +130,16 @@ fn quoted(name: &str) -> String {
     format!("\"{}\"", name.replace('\n', "\\n"))
 }
 
-/// One of the names of the project's elements, or of its variables.
-fn one_name(p: &Project, pick: &mut dyn FnMut(usize) -> usize, of_elements: bool) -> String {
-    let elements = |d: &datamodel::Dimension| match &d.elements {
+/// The names of a dimension's elements.
+fn elements(d: &datamodel::Dimension) -> Vec<String> {
+    match &d.elements {
         datamodel::DimensionElements::Named(names) => names.clone(),
         datamodel::DimensionElements::Indexed(_) => Vec::new(),
-    };
+    }
+}
+
+/// One of the names of the project's elements, or of its variables.
+fn one_name(p: &Project, pick: &mut dyn FnMut(usize) -> usize, of_elements: bool) -> String {
     let variables = |m: &datamodel::Model| -> Vec<String> {
         let names = m.variables.iter().map(|v| v.get_ident().to_string());
         names.collect()
@@ -177,6 +188,48 @@ fn an_elements_name(p: &mut Project, pick: &mut dyn FnMut(usize) -> usize) {
 fn anothers_name(p: &mut Project, pick: &mut dyn FnMut(usize) -> usize) {
     let name = one_name(p, pick, false);
     one_word(p, pick, |_| name);
+}
+
+/// Puts an element of another dimension for one in a subscript, by itself or as a
+/// part of what is worked out there.
+fn another_dimensions_element(p: &mut Project, pick: &mut dyn FnMut(usize) -> usize) {
+    let dimensions = p.dimensions.clone();
+    let has = |d: &datamodel::Dimension, name: &str| {
+        let name = canonicalize(name);
+        elements(d).iter().any(|e| canonicalize(e) == name)
+    };
+    // Few equations have any, so it is one of them all.
+    let mut all = Vec::new();
+    for (m, model) in p.models.iter().enumerate() {
+        for (v, variable) in model.variables.iter().enumerate() {
+            for (t, text) in texts(&mut variable.clone()).into_iter().enumerate() {
+                let is_one = |name: &str| dimensions.iter().any(|d| has(d, name));
+                let here = words(text)
+                    .into_iter()
+                    .filter(|(at, in_subscript)| *in_subscript && is_one(&text[at.clone()]))
+                    .map(|(at, _)| (m, v, t, at));
+                all.extend(here);
+            }
+        }
+    }
+    if all.is_empty() {
+        return;
+    }
+    let (m, v, t, at) = all.swap_remove(pick(all.len()));
+    let tail = ["", " + 1"][pick(2)];
+    p.models[m].variables.rewrite(|all| {
+        let text = texts(&mut all[v]).swap_remove(t);
+        // The dimension there has the one that is right, so none of those that
+        // have it may have the other.
+        let right = &text[at.clone()];
+        let with_right: Vec<_> = dimensions.iter().filter(|d| has(d, right)).collect();
+        let mut others: Vec<String> = dimensions.iter().flat_map(elements).collect();
+        others.retain(|e| !with_right.iter().any(|d| has(d, e)));
+        if !others.is_empty() {
+            let other = quoted(&others.swap_remove(pick(others.len())));
+            text.replace_range(at.clone(), &format!("{other}{tail}"));
+        }
+    });
 }
 
 fn swapped(p: &mut Project, pick: &mut dyn FnMut(usize) -> usize) {
@@ -362,6 +415,10 @@ pub const BREAKS: &[Break] = &[
             some[pick(some.len())](p, pick);
         }
     }),
+    (
+        "an element of another dimension",
+        another_dimensions_element,
+    ),
 ];
 
 /// A project broken in one way. `seed` picks where, by a few numbers that differ
@@ -541,38 +598,33 @@ const DIFFERS: &[Differs] = &[
     (BadDimensionName, "is not a declared dimension", One(&[MismatchedDimensions]), FIRST),
     (BadModuleInputSrc, "does not name a variable in model", One(&[UnknownDependency]), SAME),
     (CircularDependency, "depends on itself", Nothing, "a variable it goes by has another fault, which is told first; or there is an order, that of the elements, or of an array and its size"),
-    (CircularDependency, "depends on itself", One(&[MismatchedDimensions, UnknownDependency, UnrecognizedToken]), FIRST),
+    (CircularDependency, "depends on itself", One(&[MismatchedDimensions, SubscriptOutOfRange, UnknownDependency, UnrecognizedToken]), FIRST),
     (DimensionInScalarContext, "", One(&[MismatchedDimensions]), SAME),
-    (DimensionInScalarContext, "", One(&[UnknownDependency]), FIRST),
     (DoesNotExist, "is not a variable this equation can read", One(&[UnknownDependency]), SAME),
-    (DoesNotExist, "is not a variable this equation can read", Nothing, "in a subscript an element of another dimension is its number"),
+    (DoesNotExist, "is not a variable this equation can read", One(&[SubscriptOutOfRange]), SAME),
     (DoesNotExist, "is not a variable this equation can read", One(&[MismatchedDimensions]), RELATED),
-    (DoesNotExist, "is not a variable this equation can read", One(&[BadTable, CircularDependency]), FIRST),
+    (DoesNotExist, "is not a variable this equation can read", One(&[UnrecognizedToken]), "an element's text that is no equation is told before what those of the others name"),
     (EmptyEquation, "has no equation", Nothing, "an input that is given its value needs no equation"),
     (Generic, "Invalid active subscript", One(&[MismatchedDimensions]), RELATED),
     (Generic, "exists but could not translate subscript", One(&[MismatchedDimensions]), RELATED),
     (Generic, "array-valued subscript expression", One(&[MismatchedDimensions]), SAME),
-    (Generic, "array-valued subscript expression", One(&[CircularDependency]), FIRST),
     (Generic, "array-valued subscript expression", Nothing, BY_ELEMENTS),
     (LookupReferencedWithoutArgument, "is a lookup table", One(&[BadTable]), SAME),
     (MismatchedDimensions, "which the variable reading it is not", Nothing, BY_ELEMENTS),
-    (MismatchedDimensions, "which the variable reading it is not", One(&[MismatchedDimensions]), "the same in other words, or at an earlier place"),
     (MismatchedDimensions, "which the variable reading it is not", One(&[BadTable, CircularDependency]), FIRST),
     (MismatchedDimensions, "is subscripted on more dimensions than it has", Nothing, COMES_OF_IT),
-    (MismatchedDimensions, "is subscripted on more dimensions than it has", One(&[BadTable, MismatchedDimensions]), FIRST),
+    (MismatchedDimensions, "is subscripted on more dimensions than it has", One(&[BadTable, CircularDependency, MismatchedDimensions]), FIRST),
     (MismatchedDimensions, "is subscripted on more dimensions than it has", One(&[BadDimensionName]), FIRST_OF_ALL),
     (MismatchedDimensions, "is not an element of the variable's dimensions", One(&[UnknownElementSubscript]), LEFT_OUT),
     (MissingElementEquation, "", One(&[BadDimensionName, MismatchedDimensions]), FIRST_OF_ALL),
     (NotSimulatable, "DELAY (Vensim's DELAY FIXED)", Whatever, LACKS),
     (NotSimulatable, "implicit variable", One(&[UnknownDependency]), SAME),
     (NotSimulatable, "ALLOCATE AVAILABLE reads four numbers", One(&[BadBuiltinArgs]), SAME),
-    (NotSimulatable, "an allocation needs a priority for each request", One(&[MismatchedDimensions]), SAME),
-    (NotSimulatable, "an allocation needs a priority for each request", Nothing, "a dimension that is named twice is one element twice"),
-    (NotSimulatable, "an array of shape", One(&[MismatchedDimensions]), SAME),
+    (NotSimulatable, "an array operand here must be a variable", Nothing, LACKS),
     (NotSimulatable, "and here it would need one for each element of an array inside it", Nothing, LACKS),
-    (NotSimulatable, "and here it would need one for each element of an array inside it", One(&[MismatchedDimensions]), FIRST),
+    (NotSimulatable, "and here it would need one for each element of an array inside it", One(&[MismatchedDimensions, UnknownDependency]), FIRST),
     (NotSimulatable, "is read over several elements, which ones the model works out as it runs", Nothing, LACKS),
-    (NotSimulatable, "is read over several elements, which ones the model works out as it runs", One(&[CircularDependency]), LACKS),
+    (NotSimulatable, "it reads are worked out as the model runs", One(&[BadBuiltinArgs]), LACKS),
     (NotSimulatable, "no graphical function found for", Nothing, COMES_OF_IT),
     (NotSimulatable, "no graphical function found for", One(&[BadTable]), SAME),
     (TodoStarRange, "is not supported where the element varies", One(&[MismatchedDimensions]), RELATED),
@@ -586,12 +638,12 @@ const DIFFERS: &[Differs] = &[
     (UnknownBuiltin, "of order", Whatever, LACKS),
     (UnknownBuiltin, "order argument must be the literal", Whatever, LACKS),
     (UnknownBuiltin, "\"' is not a known function", Nothing, "a function or a table is called by its name in quotes too"),
-    (UnknownBuiltin, "is not a known function", One(&[BadBuiltinArgs, UnknownBuiltin, UnknownDependency]), FIRST),
+    (UnknownBuiltin, "is not a known function", One(&[BadBuiltinArgs, MismatchedDimensions, UnknownBuiltin, UnknownDependency]), FIRST),
     (UnknownDependency, "is not a variable of model", One(&[BadTable, MismatchedDimensions, UnknownDependency]), FIRST),
-    (UnknownDependency, "is not a variable of model", One(&[BadDimensionName, BadModelName]), FIRST_OF_ALL),
+    (UnknownDependency, "is not a variable of model", One(&[BadModelName]), FIRST_OF_ALL),
+    (UnknownDependency, "is not a variable of model", One(&[SubscriptOutOfRange]), SAME),
     (UnknownDependency, "is not a variable of model", One(&[UnknownElementSubscript]), LEFT_OUT),
-    (UnknownElementSubscript, "does not name an element", One(&[MismatchedDimensions]), FIRST_OF_ALL),
-    (UnrecognizedToken, "", One(&[BadDimensionName, MismatchedDimensions]), FIRST_OF_ALL),
+    (UnrecognizedToken, "", One(&[BadDimensionName]), FIRST_OF_ALL),
     (UnrecognizedToken, "", One(&[UnknownElementSubscript]), LEFT_OUT),
     (UnrecognizedToken, "", One(&[UnrecognizedToken]), "the place is that of the first word that does not belong, and not the one after"),
     (UnrecognizedToken, "", One(&[UnknownBuiltin, UnknownDependency]), "a name may have a space in it, as VECTOR SELECT has"),
@@ -603,11 +655,11 @@ const BESIDES: &[(ErrorCode, &str, &str)] = &[
     (BadDimensionName, "is a part of", "what is wrong with a dimension is told of whatever is over it"),
     (MismatchedDimensions, "is a part of", "what is wrong with a dimension is told of whatever is over it"),
     (MismatchedDimensions, "has no element for", "an array over another dimension was read by position, one element for another"),
-    (MismatchedDimensions, "is an array over", "an array where a function takes one number, which was not told"),
+    (MismatchedDimensions, "has no elements", "a dimension without elements, which was not told"),
     (BadModelName, "there is no model named", "a project without the model that is to run"),
     (CircularDependency, "depends on itself", "every circle there is, and not the first alone: some ran, with a wrong number"),
+    (BadTable, "is a lookup table: give it a value", "a table read as a value inside a module, which was not told"),
     (DuplicateVariable, "two dimensions", "which was not told"),
-    (NotSimulatable, "which table to look up in cannot change", "simlin-compiler lacks it"),
     (UnknownDependency, "is a module: name one of its variables", "a module's name read as a value, which was not told"),
     (UnknownDependency, "there is no variable named", "a macro's output that is gone, and was read as nothing"),
 ];
@@ -776,8 +828,11 @@ fn sweep(paths: &[String], places: u64) -> Swept {
         let (before, _) = look(&whole, &Both::default(), "as it is", path);
         let ways = BREAKS.len() as u64;
         let of_break = |k: u64| {
-            let (way, place) = (&BREAKS[(k % ways) as usize], k / ways);
-            let project = broken(&whole, way, nth as u64 * 31 + 1 + k);
+            let (way, place) = (k % ways, k / ways);
+            // A way that is added to the end breaks no other in another place.
+            let seed = nth as u64 * 31 + way + place * 1_000;
+            let way = &BREAKS[way as usize];
+            let project = broken(&whole, way, seed);
             let place = format!("{path}, place {place}");
             look(&project, &before, way.0, &place).1
         };
@@ -803,11 +858,12 @@ fn sweep(paths: &[String], places: u64) -> Swept {
 /// In how many places each model is broken in each way.
 const PLACES: u64 = 3;
 
-/// A module, arrays, a table, and none of them.
-const FEW: [&str; 4] = [
+/// None of them, a module, arrays, an element in a subscript, and a table.
+const FEW: [&str; 5] = [
     "test/test-models/samples/teacup/teacup.xmile",
     "test/modules_hares_and_foxes/modules_hares_and_foxes.stmx",
     "test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl",
+    "test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl",
     "test/lookup_minimal/lookup_minimal.xmile",
 ];
 
