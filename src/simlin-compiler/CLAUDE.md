@@ -27,6 +27,7 @@ The root `CLAUDE.md` holds the development rules; this file is a map of where fu
   What a model that runs has wrong all the same is a warning (`FindingKind::is_warning`): a read past the end of a dimension at every time or a lookup in an element's table without points (`lower/past_end.rs`), a connection of a module to no port, and what `lower/notes.rs` has.
 - **All there is to say is said in one go.**
   `check` looks at every model of a project, those that the main model does not use by themselves, and goes on past a fault: each clause of an equation is told of, and circles are looked for beside other faults.
+  A text that a person sees is looked at though no run has it: an input's own equation, and the one for all other elements where every element has its own.
   What is not told is what only comes of another fault, so a variable that is wrong is no fault of its readers.
 - **A finding is whose it is.**
   `Flat::finding` names the variable that a person wrote, in the model they wrote it in, once however many uses that model has.
