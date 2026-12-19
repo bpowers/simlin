@@ -3,7 +3,7 @@
 // Version 2.0, that can be found in the LICENSE file.
 
 // Connector drift on the rendered project: the controller fetches each
-// target's equation dependencies from the engine (`getIncomingLinks`) in a
+// targets' equation dependencies from the engine (`getIncomingLinksOf`) in a
 // maintenance item and computes `connectorErrors` at render time against the
 // RENDERED view, so a connector drawn by a pending edit counts immediately.
 // Engine failures degrade to no annotations.
@@ -117,7 +117,7 @@ describe('ProjectController connector drift', () => {
     await controller.dispose();
   });
 
-  it('drops only the variable whose getIncomingLinks throws', async () => {
+  it('drops only the variable that the engine has no dependencies for', async () => {
     const controller = await open(projectJson(false), {
       incomingLinks: (name: string) => {
         if (name === 'b') {

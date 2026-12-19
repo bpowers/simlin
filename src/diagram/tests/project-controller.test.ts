@@ -1329,7 +1329,7 @@ describe('ProjectController maintenance', () => {
     // The bound runs every pending kind, not just the first.
     const patchAt = calls.flatMap((c, i) => (c === 'applyPatch' ? [i] : []));
     const atBound = calls.slice(patchAt[MaintenanceEditBound - 1] + 1, patchAt[MaintenanceEditBound]);
-    for (const call of ['serializeJson:save', 'getErrors', 'getIncomingLinks', 'run']) {
+    for (const call of ['serializeJson:save', 'getErrors', 'getIncomingLinksOf', 'run']) {
       expect(atBound).toContain(call);
     }
     await controller.dispose();
@@ -1354,7 +1354,7 @@ describe('ProjectController maintenance', () => {
     });
     await controller.whenIdle();
     expect(controller.getSnapshot().cachedErrors.varErrors.has('a')).toBe(true);
-    expect(engine.calls.lastIndexOf('getIncomingLinks')).toBeGreaterThan(engine.calls.lastIndexOf('applyPatch'));
+    expect(engine.calls.lastIndexOf('getIncomingLinksOf')).toBeGreaterThan(engine.calls.lastIndexOf('applyPatch'));
     await controller.dispose();
   });
 
@@ -1986,7 +1986,7 @@ describe('ProjectController model refresh after a landed edit', () => {
     expect(opTypes(opened.engine.appliedPatches.at(-1))).toEqual(['upsertView']);
     expect(calls).toContain(SAVE);
     expect(opened.saves.length).toBe(savesBefore + 1);
-    for (const marker of ['getErrors', 'isSimulatable', 'getModel', 'getIncomingLinks', 'mainModel', 'run']) {
+    for (const marker of ['getErrors', 'isSimulatable', 'getModel', 'getIncomingLinksOf', 'mainModel', 'run']) {
       expect(calls).not.toContain(marker);
     }
     await opened.controller.dispose();
@@ -2158,6 +2158,31 @@ describe('ProjectController sim series identity', () => {
       await opened.controller.dispose();
     });
   }
+
+  it('keeps nothing of a run but the series themselves', async () => {
+    // The engine gives a run's series as parts of one buffer. A variable that no
+    // later run changes keeps its series, and must not keep that whole buffer:
+    // each edit would leave the results of every variable behind.
+    const inOneBuffer = (series: Record<string, number[]>) => {
+      const names = Object.keys(series);
+      const all = new Float64Array(names.flatMap((name) => series[name]));
+      const at = (name: string) => names.indexOf(name) * 3;
+      return { varNames: names, getSeries: (name: string) => all.subarray(at(name), at(name) + 3) };
+    };
+    const results = [first, { ...first, b: [4, 5, 7] }];
+    let call = 0;
+    const { controller } = await openController({ run: () => inOneBuffer(results[call++]) }, {}, twoAuxJson);
+    await controller.enqueueModelEdit(equationEdit);
+    await controller.whenIdle();
+    expect(call).toBe(2);
+    const { data } = controller.getSnapshot();
+    expect([...data.get('b')!.values]).toEqual([4, 5, 7]);
+    expect([...data.keys()]).toEqual(['time', 'a', 'b']);
+    for (const { time, values } of data.values()) {
+      expect([time.buffer.byteLength, values.buffer.byteLength]).toEqual([24, 24]);
+    }
+    await controller.dispose();
+  });
 
   it('a landed geometry-only edit re-renders the project with the same attached arrays and no rerun', async () => {
     const opened = await openController({ run: () => fakeRun(first) }, {}, twoAuxJson);

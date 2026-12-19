@@ -86,9 +86,9 @@ export interface FakeEngineOptions {
   // Called when a patch is accepted, after the gate: lets a test move the
   // scripted serialization to the patched state.
   onApplyPatch?: (patch: JsonProjectPatch) => void;
-  // Scripts getModel().getIncomingLinks(varName) for the connector-sync check:
-  // a per-ident dependency map, or a function. Unlisted idents yield []. When a
-  // function throws, that variable is dropped from the connector check.
+  // Scripts what getModel().getIncomingLinksOf answers for each variable: a
+  // per-ident dependency map, or a function. Unlisted idents yield []. When a
+  // function throws, the engine has no answer for that variable and leaves it out.
   incomingLinks?: Record<string, readonly string[]> | ((varName: string) => readonly string[]);
   // Forces getModel() to reject (the connector-sync skip path).
   getModelThrows?: boolean | Error;
@@ -189,8 +189,18 @@ export function makeFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
         return fakeRun({ time: [0, 1, 2], output: [1, 2, 3] });
       });
     },
-    getIncomingLinks(varName: string): Promise<readonly string[]> {
-      return tracked('getIncomingLinks', async () => resolveIncomingLinks(varName));
+    getIncomingLinksOf(varNames: readonly string[]): Promise<ReadonlyMap<string, readonly string[]>> {
+      return tracked('getIncomingLinksOf', async () => {
+        const links = new Map<string, readonly string[]>();
+        for (const name of varNames) {
+          try {
+            links.set(name, resolveIncomingLinks(name));
+          } catch {
+            // no answer for this one
+          }
+        }
+        return links;
+      });
     },
   };
 

@@ -185,10 +185,10 @@ export interface EngineApi {
 }
 
 /** The subset of the engine `Model` API the controller depends on (sim runs
- * plus the per-variable equation-dependency query used for connector-sync). */
+ * plus the equation dependencies of a list of variables, for connector-sync). */
 export interface EngineModelApi {
   run(overrides?: Record<string, number>, options?: { analyzeLtm?: boolean }): Promise<EngineRunApi>;
-  getIncomingLinks(varName: string): Promise<readonly string[]>;
+  getIncomingLinksOf(varNames: readonly string[]): Promise<ReadonlyMap<string, readonly string[]>>;
 }
 
 /** The subset of an engine `Run` the controller depends on. */
@@ -725,6 +725,9 @@ function sameFloats(a: Readonly<Float64Array>, b: Readonly<Float64Array>): boole
  * unchanged. A new Series object makes each sparkline that draws it rebuild its
  * path, which over a large model's results costs seconds; comparing the arrays
  * is cheap by comparison.
+ *
+ * What is new is copied: a run's arrays are parts of one buffer, and a variable
+ * that no later run changes would hold on to the results of every other.
  */
 function seriesReusingUnchanged(previous: ReadonlyMap<string, Series>, run: EngineRunApi): ReadonlyMap<string, Series> {
   const time = run.getSeries('time') ?? new Float64Array(0);
@@ -732,6 +735,7 @@ function seriesReusingUnchanged(previous: ReadonlyMap<string, Series>, run: Engi
   const previousTime = any.done ? undefined : any.value.time;
   const sameTime = previousTime !== undefined && sameFloats(previousTime, time);
   const next = new Map<string, Series>();
+  const kept = sameTime ? previousTime : time.slice();
   let changed = !sameTime || previous.size !== run.varNames.length;
   for (const ident of run.varNames) {
     const values = run.getSeries(ident) ?? new Float64Array(0);
@@ -739,7 +743,7 @@ function seriesReusingUnchanged(previous: ReadonlyMap<string, Series>, run: Engi
     if (sameTime && before !== undefined && sameFloats(before.values, values)) {
       next.set(ident, before);
     } else {
-      next.set(ident, { name: ident, time: sameTime ? previousTime : time, values });
+      next.set(ident, { name: ident, time: kept, values: values.slice() });
       changed = true;
     }
   }
@@ -1960,9 +1964,9 @@ export class ProjectController {
    * Fetch the active model's equation dependencies for the aux/flow/stock
    * variables on its committed view, under their committed idents (the engine
    * knows no pending rename; annotateConnectors maps them onto the rendered
-   * model). Best-effort: a failing model lookup leaves the previous
-   * dependencies in place, and a per-variable failure drops only that variable
-   * from the check.
+   * model). Best-effort: a failing lookup leaves the previous dependencies in
+   * place, and a variable the engine has no answer for drops out of the check
+   * alone.
    */
   private async refreshConnectors(engine: EngineApi): Promise<void> {
     const modelName = this.modelName;
@@ -1978,19 +1982,12 @@ export class ProjectController {
         targets.add(ident);
       }
     }
-    let engineModel: EngineModelApi;
+    let dependencies: ReadonlyMap<string, readonly string[]>;
     try {
-      engineModel = await engine.getModel(modelName);
+      const engineModel = await engine.getModel(modelName);
+      dependencies = await engineModel.getIncomingLinksOf([...targets]);
     } catch {
       return;
-    }
-    const dependencies = new Map<string, readonly string[]>();
-    for (const ident of targets) {
-      try {
-        dependencies.set(ident, await engineModel.getIncomingLinks(ident));
-      } catch {
-        // dropped from the check
-      }
     }
     if (this.disposed) {
       return;
