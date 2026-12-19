@@ -171,6 +171,9 @@ pub enum Op {
     /// The position from 1 on that a map gives for the one along an axis.
     PositionIn(AxisId, MapId),
     Load(VarId, Access),
+    /// A load that reads no element whatever its other indexes are, by the
+    /// variable and along which of its dimensions: not a number.
+    Nowhere(VarId, u32),
     Unary(Unary, ExprId),
     Binary(Binary, ExprId, ExprId),
     Ternary(Ternary, ExprId, ExprId, ExprId),
@@ -270,18 +273,17 @@ impl Exprs {
     }
 
     pub fn push(&mut self, op: Op) -> ExprId {
-        // One read of no element is not a number whatever the others are.
-        let nowhere = |a: Access| self.indexes(a).contains(&Index::At(NONE));
-        let op = if let Op::Load(_, a) = op
-            && nowhere(a)
+        let nowhere = |a: Access| self.indexes(a).iter().position(|i| *i == Index::At(NONE));
+        let op = if let Op::Load(v, a) = op
+            && let Some(dimension) = nowhere(a)
         {
-            Op::Const(f64::NAN)
+            Op::Nowhere(v, dimension as u32)
         } else {
             op
         };
         let all = |args: Args| self.args(args).iter().fold(0, |set, &x| set | self.axes(x));
         let axes = match op {
-            Op::Const(_) | Op::Clock(_) => 0,
+            Op::Const(_) | Op::Clock(_) | Op::Nowhere(..) => 0,
             Op::Position(a) | Op::PositionIn(a, _) => 1 << a,
             Op::Load(_, a) => self.access_axes(a),
             Op::Unary(_, a) => self.axes(a),
@@ -385,7 +387,7 @@ impl Exprs {
     pub fn copy(&mut self, x: ExprId, change: &mut dyn Change) -> ExprId {
         let span = self.span(x);
         let op = match self.op(x) {
-            op @ (Op::Const(_) | Op::Clock(_)) => op,
+            op @ (Op::Const(_) | Op::Clock(_) | Op::Nowhere(..)) => op,
             Op::Position(a) => change.position(a),
             Op::PositionIn(a, m) => match change.index(Index::Map(a, m)) {
                 Index::Map(a, m) => Op::PositionIn(a, m),
@@ -457,7 +459,11 @@ impl Exprs {
             }
         };
         match self.op(x) {
-            Op::Const(_) | Op::Clock(_) | Op::Position(_) | Op::PositionIn(..) => {}
+            Op::Const(_)
+            | Op::Clock(_)
+            | Op::Nowhere(..)
+            | Op::Position(_)
+            | Op::PositionIn(..) => {}
             Op::Load(_, a) => computed(a, f),
             Op::Unary(_, a) | Op::Reduce(_, _, a) => f(a),
             Op::Binary(_, a, b) => [a, b].into_iter().for_each(f),

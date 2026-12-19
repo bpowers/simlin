@@ -112,6 +112,7 @@ impl Emit<'_> {
         let own = |e: &mut Self| want.unwrap_or_else(|| e.temporary(n));
         let at = match exprs.op(x) {
             Op::Const(v) => self.constant(v),
+            Op::Nowhere(..) => self.constant(f64::NAN),
             Op::Clock(Clock::Time) => 0,
             Op::Clock(Clock::Dt) => 1,
             Op::Clock(Clock::Start) => 2,
@@ -333,7 +334,12 @@ impl Emit<'_> {
             return 0;
         }
         match self.flat.exprs.op(x) {
-            Op::Const(_) | Op::Clock(_) | Op::Position(_) | Op::PositionIn(..) | Op::Load(..) => 0,
+            Op::Const(_)
+            | Op::Nowhere(..)
+            | Op::Clock(_)
+            | Op::Position(_)
+            | Op::PositionIn(..)
+            | Op::Load(..) => 0,
             Op::Unary(Unary::Abs | Unary::Not | Unary::Int | Unary::Sqrt, a) => self.cost(a) + 1,
             Op::Unary(_, a) => self.cost(a) + 8,
             Op::Binary(op, a, b) => {

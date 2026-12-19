@@ -82,6 +82,110 @@ fn the_vm_runs_conveyors_queues_and_loops_and_nothing_else() {
     assert!(on_bytecode(LtmOverlay::On));
 }
 
+/// What every host shows for a project, each as its severity, its code and
+/// whose it is, and why there is no run of it if there is none.
+fn said(project: &datamodel::Project) -> (Vec<String>, Option<String>) {
+    let mut db = SimlinDb::default();
+    let source = db.sync(project);
+    let compilation = Compilation::new(project, "main");
+    let checked = compilation.check(&mut db, source, project, LtmOverlay::Off);
+    assert_eq!(
+        checked.diagnostics,
+        diagnostics(&db, source, project, LtmOverlay::Off)
+    );
+    let one = |d: &Diagnostic| {
+        let whose = d.variable.as_deref().unwrap_or_default();
+        format!("{:?} {} {}.{whose}", d.severity, d.code(), d.model)
+    };
+    let refused = checked.simulation.err().map(|e| e.to_string());
+    (checked.diagnostics.iter().map(one).collect(), refused)
+}
+
+/// A model that runs with a value that is no number says so, also where the
+/// bytecode compiler refuses the variable and has nothing to say of it.
+#[test]
+fn a_read_past_the_end_is_told_of_every_variable() {
+    let model = |equation: &str| {
+        let project = TestProject::new("p")
+            .named_dimension("A", &["a1", "a2"])
+            .named_dimension("R", &["r1", "r2"])
+            .array_aux("m[A]", "1")
+            .array_aux("n[A,R]", "1")
+            .array_aux("k[R]", "1")
+            .array_aux("y[A]", equation);
+        said(&project.build_datamodel())
+    };
+    for equation in [
+        "m[A + 1]",
+        "m[A + 1] + DELAY(TIME, 1)",
+        "SUM(n[A - 1, *] + 0 * k[*])",
+    ] {
+        let told = vec!["Warning subscript_out_of_range main.y".to_string()];
+        assert_eq!(model(equation), (told, None), "{equation}");
+    }
+}
+
+/// A connection to no port of a module's model is a warning, and the model runs
+/// without it (GH #1053); so is a table that is not one an error that stops
+/// only a model that uses it.
+#[test]
+fn what_nothing_uses_stops_no_model() {
+    let module = |dst: &str| {
+        let mut project = TestProject::new("p").aux("k", "5", None).build_datamodel();
+        let mut sub = TestProject::new("sub")
+            .aux("p", "2", None)
+            .build_datamodel();
+        sub.models[0].name = "sub".to_string();
+        project.models.push(sub.models.remove(0));
+        project.models[0]
+            .variables
+            .push(datamodel::Variable::Module(datamodel::Module {
+                ident: "m".to_string(),
+                model_name: "sub".to_string(),
+                documentation: String::new(),
+                units: None,
+                references: vec![datamodel::ModuleReference {
+                    src: "k".to_string(),
+                    dst: dst.to_string(),
+                }],
+                compat: datamodel::Compat::default(),
+                ai_state: None,
+                uid: None,
+            }));
+        project
+    };
+    let value = |project: &datamodel::Project| {
+        let results = crate::test_common::run_as_a_host_does(project, "main").expect("it runs");
+        crate::test_common::collect_results(&results)["m\u{b7}p"][0]
+    };
+    assert_eq!(said(&module("m\u{b7}p")), (vec![], None));
+    assert_eq!(value(&module("m\u{b7}p")), 5.0);
+    for dst in ["m\u{b7}nosuch", "p", "other\u{b7}p"] {
+        let told = vec!["Warning bad_module_input_dst main.".to_string()];
+        assert_eq!(said(&module(dst)), (told, None), "{dst}");
+        assert_eq!(value(&module(dst)), 2.0, "{dst}");
+    }
+
+    let table = |equation: &str| {
+        let falling = datamodel::GraphicalFunction {
+            kind: datamodel::GraphicalFunctionKind::Continuous,
+            x_points: Some(vec![2.0, 1.0]),
+            y_points: vec![0.0, 1.0],
+            x_scale: datamodel::GraphicalFunctionScale { min: 1.0, max: 2.0 },
+            y_scale: datamodel::GraphicalFunctionScale { min: 0.0, max: 1.0 },
+        };
+        let project = TestProject::new("p")
+            .aux_with_gf("t", "0 + 0", falling)
+            .aux("x", equation, None);
+        said(&project.build_datamodel())
+    };
+    let told = vec!["Error bad_table main.t".to_string()];
+    assert_eq!(table("1"), (told.clone(), None));
+    let (found, refused) = table("LOOKUP(t, 1)");
+    assert_eq!(found, told);
+    assert!(refused.is_some());
+}
+
 /// The names of the values of a model with a variable of this name.
 ///
 /// What is a name, and which names are one, is decided twice: by simlin-base for

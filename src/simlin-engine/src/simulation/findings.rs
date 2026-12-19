@@ -11,7 +11,10 @@
 //! - An error of the bytecode compiler's is kept if [`simlin_compiler`] finds
 //!   fault with the same variable, and dropped if it does not: then it is about
 //!   something that only the bytecode compiler lacks.
-//! - A fault that only `simlin_compiler` finds is added.
+//! - A fault that only `simlin_compiler` finds is added, and so is a warning:
+//!   the bytecode compiler gives none of a variable that it refuses.
+//! - What is wrong with a table that nothing uses stops no model, and is an
+//!   error all the same.
 //!
 //! A circle is the exception to the first: `simlin_compiler` looks for one when
 //! every equation can be read, so while one cannot, the bytecode compiler's
@@ -26,30 +29,47 @@ use simlin_compiler::{At, Finding, FindingKind, Project};
 
 use crate::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticError, DiagnosticSeverity};
 
+/// What simlin-compiler says of a model: why it refuses it, or what there is to
+/// say of it as it is.
+#[derive(Clone, Default)]
+pub struct Found {
+    pub faults: Vec<Finding>,
+    pub warnings: Vec<Finding>,
+}
+
 /// What is said of `project`, by what the bytecode compiler `told` and what
-/// simlin-compiler `found` wrong with it when it compiled the model `main`.
+/// simlin-compiler `found` when it compiled the model `main`.
 pub fn merge(
     told: Vec<Diagnostic>,
     project: &datamodel::Project,
     main: &str,
-    found: &[Finding],
+    found: &Found,
 ) -> Vec<Diagnostic> {
     // As simlin-compiler reads it, for the errors there are to judge or to place.
     let given = LazyCell::new(|| super::project::project(project, main));
     // A model is judged by itself: one that the main model does not use is not
     // compiled with it, and has errors all the same.
-    let mut by_model: HashMap<String, Vec<Finding>> = HashMap::new();
+    let mut by_model: HashMap<String, Found> = HashMap::new();
     by_model.insert(
         datamodel::canonical_model_name(main).into_owned(),
-        found.to_vec(),
+        found.clone(),
     );
-    let mut faults_of = |model: &str| -> Vec<Finding> {
+    let mut found_in = |model: &str| -> Found {
         let compile = || {
             let alone = Project {
                 main: model.to_string(),
                 ..given.clone()
             };
-            simlin_compiler::compile(&alone).err().unwrap_or_default()
+            match simlin_compiler::compile(&alone) {
+                Ok(compiled) => Found {
+                    warnings: compiled.warnings().to_vec(),
+                    ..Found::default()
+                },
+                Err(faults) => Found {
+                    faults,
+                    ..Found::default()
+                },
+            }
         };
         by_model
             .entry(canonical(model))
@@ -68,9 +88,15 @@ pub fn merge(
             if d.severity != DiagnosticSeverity::Error || !is_equations || d.model.is_empty() {
                 return true;
             }
-            let faults = faults_of(&d.model);
+            let Found { faults, warnings } = found_in(&d.model);
             let circles = faults.iter().any(|f| f.kind == FindingKind::Circle);
+            let is_table = |variable: &str| {
+                let is_it =
+                    |f: &Finding| f.kind == FindingKind::Table && is_about(f, &d.model, variable);
+                warnings.iter().any(is_it)
+            };
             match subject(d) {
+                Some(variable) if is_table(variable) => true,
                 _ if faults.is_empty() => false,
                 _ if d.code() == ErrorCode::CircularDependency && !circles => true,
                 Some(variable) => faults.iter().any(|f| is_about(f, &d.model, variable)),
@@ -79,7 +105,7 @@ pub fn merge(
         })
         .collect();
     let circle = |d: &Diagnostic| d.code() == ErrorCode::CircularDependency;
-    for f in found {
+    for f in &found.faults {
         // One about the project is what its compile says of it.
         let Some(variable) = &f.variable else {
             continue;
@@ -90,13 +116,30 @@ pub fn merge(
                     || f.kind == FindingKind::Circle && circle(d))
         };
         if !out.iter().any(is_said) {
-            let error = error(&given, f);
             out.push(Diagnostic {
                 model: f.model.clone(),
                 variable: Some(variable.clone()),
                 owner: None,
                 severity: DiagnosticSeverity::Error,
-                error,
+                error: error(&given, f),
+            });
+        }
+    }
+    for f in &found.warnings {
+        // The bytecode compiler has one for each element, and those about how
+        // modules are connected are its model's.
+        let is_said = |d: &Diagnostic| {
+            let model = canonical(&d.model) == canonical(&f.model);
+            let about = subject(d).is_none_or(|v| is_about(f, &d.model, v));
+            d.code() == super::code(f.kind) && model && about
+        };
+        if !out.iter().any(is_said) {
+            out.push(Diagnostic {
+                model: f.model.clone(),
+                variable: f.variable.clone(),
+                owner: None,
+                severity: DiagnosticSeverity::Warning,
+                error: error(&given, f),
             });
         }
     }

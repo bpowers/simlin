@@ -49,7 +49,12 @@ impl Emit<'_> {
         let exprs = &self.flat.exprs;
         let fixed = |a: Access| exprs.indexes(a).iter().all(|i| matches!(i, Index::At(_)));
         !exprs.any(x, &mut |x| match exprs.op(x) {
-            Op::Const(_) | Op::Clock(_) | Op::Unary(..) | Op::Binary(..) | Op::Ternary(..) => false,
+            Op::Const(_)
+            | Op::Nowhere(..)
+            | Op::Clock(_)
+            | Op::Unary(..)
+            | Op::Binary(..)
+            | Op::Ternary(..) => false,
             Op::Load(_, a) | Op::Lookup(_, _, a, _) => !fixed(a),
             Op::Position(_)
             | Op::PositionIn(..)
@@ -64,7 +69,9 @@ impl Emit<'_> {
     fn has_form_of(&self, x: ExprId, y: ExprId) -> bool {
         let same = |x, y| self.has_form_of(x, y);
         match (self.flat.exprs.op(x), self.flat.exprs.op(y)) {
-            (Op::Const(_), Op::Const(_)) | (Op::Load(..), Op::Load(..)) => true,
+            (Op::Const(_), Op::Const(_))
+            | (Op::Nowhere(..), Op::Nowhere(..))
+            | (Op::Load(..), Op::Load(..)) => true,
             (Op::Clock(a), Op::Clock(b)) => a == b,
             (Op::Unary(p, a), Op::Unary(q, b)) => p == q && same(a, b),
             (Op::Binary(p, a, b), Op::Binary(q, c, d)) => p == q && same(a, c) && same(b, d),
@@ -140,7 +147,7 @@ impl Emit<'_> {
             xs.iter().map(of).collect()
         };
         match exprs.op(xs[0]) {
-            Op::Const(_) | Op::Load(..) => {
+            Op::Const(_) | Op::Nowhere(..) | Op::Load(..) => {
                 let places: Vec<u32> = xs.iter().map(|&x| self.value(x, None).at).collect();
                 (self.gather(places, want), 1)
             }

@@ -96,6 +96,7 @@ impl Values {
         let list = |v: &mut Self, before: u32, n: u32| v.number(Key::List(before, n), false, false);
         let n = match flat.exprs.op(x) {
             Op::Const(v) => self.number(Key::Const(v.to_bits()), true, false),
+            Op::Nowhere(..) => self.number(Key::Const(f64::NAN.to_bits()), true, false),
             Op::Clock(c) => self.number(Key::Clock(c as u8), c != Clock::Time, false),
             Op::Position(a) => self.number(Key::Position(a, len(a)), true, false),
             // A map is as long as what it is along.

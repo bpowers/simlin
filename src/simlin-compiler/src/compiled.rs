@@ -150,6 +150,13 @@ fn unordered(project: &Project, flat: &Flat, wrong: Unordered, limits: &Limits) 
 }
 
 impl Compiled {
+    /// What there is to say of a project that runs: of a read past the end of a
+    /// dimension, a table that is not one and that nothing uses, and a
+    /// connection of a module to nothing.
+    pub fn warnings(&self) -> &[Finding] {
+        &self.flat.warnings
+    }
+
     /// Where the time is, whatever a model has by that name.
     pub const TIME: u32 = 0;
 

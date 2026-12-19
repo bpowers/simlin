@@ -8,8 +8,8 @@
 use super::*;
 use crate::finding::Place;
 use FindingKind::{
-    Arguments, Dimensions, Duplicate, NoEquation, Subscript, Syntax, Table, UnknownDimension,
-    UnknownFunction, UnknownModel, UnknownVariable, Unsupported,
+    Arguments, Dimensions, Duplicate, NoEquation, NoPort, PastEnd, Subscript, Syntax, Table,
+    UnknownDimension, UnknownFunction, UnknownModel, UnknownVariable, Unsupported,
 };
 
 /// Each finding as `model.variable kind clause[initial] start..end`.
@@ -441,4 +441,145 @@ fn an_allocation_needs_a_profile() {
             ("y[B] = ALLOCATE AVAILABLE(r[B], q[B,*], 9)", "y[u]", &[1.0]),
         ],
     );
+}
+
+/// What is said of a model that runs all the same, each as `model.variable`, its
+/// kind and a part of its message.
+#[track_caller]
+fn warns(text: &str, want: &[(&str, FindingKind, &str)]) {
+    let (compiled, _) =
+        compile(text, Limits::default()).unwrap_or_else(|f| panic!("{text}\n{f:?}"));
+    let told: Vec<(String, FindingKind, &str)> = compiled
+        .warnings()
+        .iter()
+        .map(|f| {
+            let whose = format!("{}.{}", f.model, f.variable.as_deref().unwrap_or_default());
+            (whose, f.kind, &f.message[..])
+        })
+        .collect();
+    let same = told.len() == want.len()
+        && told
+            .iter()
+            .zip(want)
+            .all(|(t, w)| t.0 == w.0 && t.1 == w.1 && t.2.contains(w.2));
+    assert!(same, "{text}\n{told:?}\nis not\n{want:?}");
+}
+
+/// A subscript that is past an end of its dimension whatever the run is.
+#[test]
+fn a_read_of_no_element_is_told() {
+    let head = "dim A = young adult old\ndim R = p q\nc[A] = A\nm[A,R] = A\nn = 1\n";
+    let first =
+        "the equation for 'young' reads 'c' where 'a' has no element, which is not a number";
+    for (equation, want) in [
+        ("d[A] = c[A - 1]", Some(first)),
+        (
+            "d[A] = c[A + 1]",
+            Some("the equation for 'old' reads 'c' where 'a' has no"),
+        ),
+        ("d[A] = c[A - 1] + DELAY(TIME, 1)", Some(first)),
+        (
+            "d[A] = SUM(m[A - 1, *])",
+            Some("the equation for 'young' reads 'm' where 'a' has no"),
+        ),
+        (
+            "d[A,R] = m[A - 1, R]",
+            Some("the equation for 'young,p' reads 'm'"),
+        ),
+        (
+            "d[A] = c[A]\nd[adult] = c[A + 2]",
+            Some("the equation for 'adult' reads 'c'"),
+        ),
+        (
+            "d = c[2 + 2]",
+            Some("the equation reads 'c' where 'a' has no element, which is not a number"),
+        ),
+        ("stock d[A] = c[A-1]", Some(first)),
+        ("d[A] = 1\ninit d = c[A - 1]", Some(first)),
+        ("d[A] = PREVIOUS(c[A - 1], 0)", Some(first)),
+        ("d[A] = SMTH1(c[A - 1], 1)", Some(first)),
+        ("d[A] = c[c[A - 1]]", Some(first)),
+        (
+            "table t[A] = (0,1) (1,2)\nt[young] = (0,1) (1,3)\nd[A] = LOOKUP(t[A - 1], 1)",
+            Some("the equation for 'young' reads 't'"),
+        ),
+        // One that the element's own place rules out is not made, whatever else
+        // the condition asks.
+        ("d[A] = IF A > 1 THEN c[A - 1] ELSE 0", None),
+        ("d[A] = IF A > 1 AND n = 1 THEN c[A - 1] ELSE 0", None),
+        ("d[A] = IF n = 1 AND A > 1 THEN c[A - 1] ELSE 0", None),
+        ("d[A] = IF A = 1 OR n = 0 THEN 0 ELSE c[A - 1]", None),
+        ("d[A] = IF NOT (A > 1) THEN 0 ELSE c[A - 1]", None),
+        (
+            "d[A,R] = IF R = 1 OR A > 1 THEN 0 ELSE m[A - 1, R]",
+            Some("the equation for 'young,q' reads 'm'"),
+        ),
+        // The model alone rules nothing out.
+        ("d[A] = IF n = 1 THEN c[A - 1] ELSE 0", Some(first)),
+        (
+            "d[A] = IF n = 1 AND A < 2 THEN c[A - 1] ELSE 0",
+            Some(first),
+        ),
+        // Which it is changes as the model runs.
+        ("d[A] = c[A - TIME]", None),
+    ] {
+        let want: Vec<_> = want.iter().map(|says| ("main.d", PastEnd, *says)).collect();
+        warns(&format!("{head}{equation}"), &want);
+    }
+    // In a module once, however many there are.
+    warns(
+        "dim A = young old\nmodule m = sub\nmodule n = sub\nmodel sub\nc[A] = A\nd[A] = c[A - 1]",
+        &[("sub.d", PastEnd, "the equation for 'young' reads 'c'")],
+    );
+}
+
+/// What is wrong with a table is an error where something is looked up in it.
+#[test]
+fn a_bad_table_stops_a_model_that_uses_it() {
+    let table = "table t = (2,0) (1,1)";
+    let says = "not in ascending order: 1 comes after 2";
+    warns(&format!("{table}\nx = 1"), &[("main.t", Table, says)]);
+    for used in ["x = LOOKUP(t, 1)", "x = t(1)", "x = LOOKUP(t, 1) + t(2)"] {
+        assert_eq!(
+            told(&format!("{table}\n{used}")),
+            ["main.t Table"],
+            "{used}"
+        );
+        assert_eq!(
+            told(&format!("{used}\n{table}")),
+            ["main.t Table"],
+            "{used}"
+        );
+    }
+    // One that a variable has beside its equation is used by it.
+    assert_eq!(told("x = (2,0) (1,1) of 1"), ["main.x Table"]);
+}
+
+/// A port is `module.name`, of an instance and of a variable that there is. A
+/// connection to anything else, or from the module itself, gives nothing its
+/// value (GH #1053).
+#[test]
+fn a_connection_to_no_port_is_told_and_does_nothing() {
+    let model = |to: &str, from: &str| {
+        let text = "k = 5\nmodule m = sub p<-k\nx = m.o\nmodel sub\np = 2\no = p";
+        let (mut project, specs) = text::read(text);
+        let module = &mut project.models[0].variables[1];
+        let crate::project::Kind::Module { inputs, .. } = &mut module.kind else {
+            unreachable!("the module is second")
+        };
+        inputs[0].port = to.to_string();
+        inputs[0].source = from.to_string();
+        let compiled = compile_within(&project, Limits::default()).unwrap();
+        let kinds: Vec<FindingKind> = compiled.warnings().iter().map(|f| f.kind).collect();
+        let mut run = Run::new(Arc::new(compiled), specs).unwrap();
+        run.to_end().unwrap();
+        (kinds, series(&run, "x")[0])
+    };
+    assert_eq!(model("m.p", "k"), (vec![], 5.0));
+    for to in ["m.nosuch", "p", "other.p", "m.m.p", "m."] {
+        assert_eq!(model(to, "k"), (vec![NoPort], 2.0), "{to}");
+    }
+    assert_eq!(model("m.p", "m.o"), (vec![NoPort], 2.0));
+    // One that is still to be filled in.
+    assert_eq!(model("", ""), (vec![], 2.0));
 }

@@ -119,6 +119,11 @@ impl Lower<'_> {
         read: Read,
         span: Span,
     ) -> Lowered<Access> {
+        if self.flat.var(v).class == Class::Table
+            && let Some((text, fault)) = self.fault_of(v)
+        {
+            self.report(v, text, fault);
+        }
         // One table is every element's, and is read by none that there is not.
         let one = self.flat.var(v).tables.1 == 1;
         if one && subscripts.is_none() {

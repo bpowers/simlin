@@ -206,6 +206,8 @@ impl Lower<'_> {
             }) = read;
         }
         if let Some(table) = &c.table {
+            self.flat.tables.push(table.clone());
+            clause.table = Some(self.flat.tables.len() as u32 - 1);
             if let Some(message) = table.fault() {
                 return Err((
                     false,
@@ -216,8 +218,6 @@ impl Lower<'_> {
                     },
                 ));
             }
-            self.flat.tables.push(table.clone());
-            clause.table = Some(self.flat.tables.len() as u32 - 1);
         }
         Ok(())
     }

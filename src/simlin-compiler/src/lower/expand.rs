@@ -213,41 +213,39 @@ impl Lower<'_> {
             return;
         };
         let inputs = inputs.clone();
-        let own = self.names.str(self.flat.var(v).name).to_string();
+        let own = format!("{}{PATH}", self.names.str(self.flat.var(v).name));
         for (source, to) in inputs {
-            // A connection is listed at both its ends. One from a variable of
-            // the module itself is what others read.
-            if self
-                .names
-                .str(source)
-                .strip_prefix(&own)
-                .is_some_and(|rest| rest.starts_with(PATH))
-            {
+            let (from, port) = (self.names.str(source), self.names.str(to));
+            // One that a person has still to fill in.
+            if from.is_empty() && port.is_empty() {
                 continue;
             }
-            if let Err(f) = self.bind(scope, child, source, to) {
+            // What is inside the module gives a port of it nothing: that is a
+            // connection as its other end lists it.
+            let inside = from.starts_with(&own);
+            let port = port.strip_prefix(&own).filter(|_| !inside);
+            let port = port.map(str::to_string).map(|name| self.names.sym(&name));
+            let model = self.flat.scopes[child as usize].model;
+            let port = port.and_then(|name| self.models[model].index.get(&name).copied());
+            let Some(port) = port else {
+                let message = format!(
+                    "the connection from '{}' to '{}' is to no variable of the model, so nothing has its value",
+                    self.names.str(source),
+                    self.names.str(to)
+                );
+                self.warn(v, FindingKind::NoPort, message);
+                continue;
+            };
+            if let Err(f) = self.bind(scope, child, source, port) {
                 self.report(v, None, Fault { span: None, ..f });
             }
         }
     }
 
-    /// Gives a port of the use of a model that is in `scope` the value of a
-    /// variable there.
-    fn bind(&mut self, scope: u32, child: u32, source: Sym, to: Sym) -> Lowered<()> {
-        let port = self
-            .names
-            .str(to)
-            .rsplit(PATH)
-            .next()
-            .unwrap_or_default()
-            .to_string();
-        let port = self.names.sym(&port);
-        let c = &self.flat.scopes[child as usize];
-        let Some(&p) = self.models[c.model].index.get(&port) else {
-            let message = format!("the model has no variable named '{}'", self.names.str(port));
-            return fault(FindingKind::UnknownVariable, Span::default(), message);
-        };
-        let port = VarId(c.first + p);
+    /// Gives a variable of the use of a model that is in `scope`, by its place
+    /// in the model, the value of a variable there.
+    fn bind(&mut self, scope: u32, child: u32, source: Sym, p: u32) -> Lowered<()> {
+        let port = VarId(self.flat.scopes[child as usize].first + p);
         self.flat.scopes[child as usize].bound.push(p);
         let dims = self.flat.var(port).dims.clone();
         let cx = self.start(scope, port, &dims, None);

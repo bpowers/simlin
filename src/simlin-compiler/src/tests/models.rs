@@ -126,11 +126,6 @@ fn modules_are_one_flat_model() {
             "there is no variable named 'x'",
         ),
         (
-            "x = 1\nmodule m = sub q<-x\nmodel sub\np = 0",
-            UnknownVariable,
-            "the model has no variable named 'q'",
-        ),
-        (
             "module m = sub\nx = m\nmodel sub\np = 0",
             UnknownVariable,
             "'m' is a module: name one of its variables",

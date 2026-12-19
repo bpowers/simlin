@@ -56,6 +56,12 @@ pub enum FindingKind {
     Circle,
     /// A graphical function that is not one, or one read as if it were a value.
     Table,
+    /// A subscript that is past an end of its dimension at every time. The
+    /// model runs, and the read is not a number.
+    PastEnd,
+    /// A connection of a module that gives no port of it a value. The model
+    /// runs without.
+    NoPort,
     /// A clock no run can be made by.
     Clock,
     /// More than there is room for.

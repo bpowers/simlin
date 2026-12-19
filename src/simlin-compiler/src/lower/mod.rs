@@ -20,6 +20,7 @@ mod expand;
 mod expression;
 mod library;
 mod models;
+mod past_end;
 mod reference;
 
 use crate::dims::Dims;
@@ -159,6 +160,8 @@ pub struct Flat {
     pub tables: Vec<Table>,
     pub dims: Dims,
     pub scopes: Vec<Scope>,
+    /// What there is to say of a project that runs all the same.
+    pub warnings: Vec<Finding>,
 }
 
 impl Flat {
@@ -353,10 +356,15 @@ pub fn lower(project: &Project, limits: Limits) -> Result<Flat, Vec<Finding>> {
     if !l.findings.is_empty() {
         return Err(in_order(project, l.findings));
     }
-    Ok(Flat {
+    l.warn_of_tables();
+    let mut flat = Flat {
         names: l.names,
         ..l.flat
-    })
+    };
+    let mut warnings = std::mem::take(&mut flat.warnings);
+    warnings.extend(past_end::reads_of_none(&flat, project));
+    flat.warnings = in_order(project, warnings);
+    Ok(flat)
 }
 
 /// Findings in the order of the project's text, each once.
@@ -502,6 +510,34 @@ impl Lower<'_> {
                 exprs.parts(x, &mut |x| todo.push((x, along)));
             }
         }
+    }
+
+    /// Says what is wrong with each table that nothing is looked up in: one
+    /// that is used is broken by now.
+    fn warn_of_tables(&mut self) {
+        for v in (0..self.flat.vars.len() as u32).map(VarId) {
+            if self.flat.var(v).class == Class::Table
+                && let Some((_, fault)) = self.fault_of(v)
+            {
+                self.warn(v, fault.kind, fault.message);
+            }
+        }
+    }
+
+    /// Records something to say of a variable, which has its value all the
+    /// same.
+    fn warn(&mut self, v: VarId, kind: FindingKind, message: String) {
+        let finding = self.flat.finding(self.project, v, kind, None, message);
+        self.flat.warnings.push(finding);
+    }
+
+    /// What is wrong with a variable as it is written, and in which of its
+    /// texts.
+    fn fault_of(&self, v: VarId) -> Option<(Option<(usize, bool)>, Fault)> {
+        let var = self.flat.var(v);
+        let scope = &self.flat.scopes[var.scope as usize];
+        let variables = &self.models[scope.model].vars;
+        variables[(v.0 - scope.first) as usize].fault.clone()
     }
 
     /// Records what is wrong with a variable, which has no value from then on.

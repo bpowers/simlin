@@ -182,8 +182,12 @@ impl Compilation {
         match &self.made {
             None => told,
             Some(made) => {
-                let found = made.as_ref().err().map_or(&[][..], |f| &f[..]);
-                findings::merge(told, project, &self.main, found)
+                let mut found = findings::Found::default();
+                match made {
+                    Ok(simulation) => found.warnings = simulation.warnings().to_vec(),
+                    Err(faults) => found.faults = faults.to_vec(),
+                }
+                findings::merge(told, project, &self.main, &found)
             }
         }
     }
@@ -297,6 +301,14 @@ impl Simulation {
         match &self.program {
             Program::Arrays(_) => None,
             Program::Bytecode(build) => Some(&build.compiled),
+        }
+    }
+
+    /// What simlin-compiler has to say of the model as it is.
+    fn warnings(&self) -> &[Finding] {
+        match &self.program {
+            Program::Arrays(a) => a.compiled.warnings(),
+            Program::Bytecode(_) => &[],
         }
     }
 
@@ -628,6 +640,8 @@ fn code(kind: simlin_compiler::FindingKind) -> ErrorCode {
         FindingKind::Subscript => ErrorCode::Generic,
         FindingKind::Circle => ErrorCode::CircularDependency,
         FindingKind::Table => ErrorCode::BadTable,
+        FindingKind::PastEnd => ErrorCode::SubscriptOutOfRange,
+        FindingKind::NoPort => ErrorCode::BadModuleInputDst,
         FindingKind::Clock => ErrorCode::BadSimSpecs,
         FindingKind::TooLarge | FindingKind::Unsupported => ErrorCode::NotSimulatable,
     }

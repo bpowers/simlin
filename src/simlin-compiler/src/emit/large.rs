@@ -62,7 +62,7 @@ impl Emit<'_> {
         let exprs = &self.flat.exprs;
         let axes = exprs.axes(x);
         match exprs.op(x) {
-            Op::Const(_) | Op::Clock(_) => {}
+            Op::Const(_) | Op::Clock(_) | Op::Nowhere(..) => {}
             Op::Load(_, access) if !exprs.is_computed(access) => {}
             op if axes >> a & 1 == 0
                 || points(&self.equation.axes, axes) <= small
