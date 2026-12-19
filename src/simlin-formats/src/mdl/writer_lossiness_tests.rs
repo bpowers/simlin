@@ -668,19 +668,28 @@ fn single_word_group_without_doc_does_not_warn() {
 
 // ---- #912: unparseable-equation fallback ----
 
+/// Vensim's spelling of `1 and 2`, which is no XMILE.
+const UNPARSEABLE: &str = "1 :AND: 2";
+
 /// The writer's last-resort fallback emits the raw XMILE equation text when
 /// `Expr0::new` cannot parse it. XMILE syntax is not MDL syntax, so that text
 /// means something different on re-import (the builtin-rename table -- `int` ->
 /// `INTEGER`, `smth1` -> `SMOOTH` -- is exactly what gets skipped, and Vensim
 /// reads an unknown call as a lookup of an undefined table). The writer cannot
-/// vouch for it, so it must say so rather than degrade silently.
+/// vouch for it, so it must say so rather than degrade silently. (Text the MDL
+/// reader cannot read either refuses the save: `refused_save_tests.rs`.)
 #[test]
 fn unparseable_equation_warns_and_names_the_variable() {
-    let project = make_project(vec![make_model(vec![make_aux("target", "1 +", None, "")])]);
+    let project = make_project(vec![make_model(vec![make_aux(
+        "target",
+        UNPARSEABLE,
+        None,
+        "",
+    )])]);
     let warnings = warnings_of(&project);
     let w = message_mentioning(&warnings, "'target'").expect("unparseable-equation warning");
     assert!(
-        w.message.contains("1 +"),
+        w.message.contains(UNPARSEABLE),
         "warning should quote the offending equation: {}",
         w.message
     );
@@ -695,7 +704,12 @@ fn unparseable_equation_warns_and_names_the_variable() {
 /// without them, so this cannot perturb the corpus round-trip ratchets.
 #[test]
 fn unparseable_equation_warning_does_not_change_emitted_text() {
-    let project = make_project(vec![make_model(vec![make_aux("target", "1 +", None, "")])]);
+    let project = make_project(vec![make_model(vec![make_aux(
+        "target",
+        UNPARSEABLE,
+        None,
+        "",
+    )])]);
     let text_only = crate::mdl::project_to_mdl(&project).expect("plain write");
     let (text_warn, warnings) = project_to_mdl_with_warnings(&project).expect("warn write");
     assert_eq!(text_only, text_warn);
@@ -750,7 +764,7 @@ fn data_equation_does_not_warn() {
 /// just the scalar aux path: a stock's INITIAL, an arrayed element equation.
 #[test]
 fn unparseable_equation_warns_from_stock_and_arrayed_paths() {
-    let mut stock = make_stock("level", "1 +", None, "");
+    let mut stock = make_stock("level", UNPARSEABLE, None, "");
     if let Variable::Stock(s) = &mut stock {
         s.inflows = vec!["filling".to_owned()];
     }
@@ -765,7 +779,7 @@ fn unparseable_equation_warns_from_stock_and_arrayed_paths() {
         ident: "arr".to_owned(),
         equation: Equation::Arrayed(
             vec!["DimA".to_owned()],
-            vec![("a1".to_owned(), "1 +".to_owned(), None, None)],
+            vec![("a1".to_owned(), UNPARSEABLE.to_owned(), None, None)],
             None,
             false,
         ),
@@ -795,15 +809,11 @@ fn unparseable_equation_warns_from_stock_and_arrayed_paths() {
 /// `Transpose` AST node -- so an equation carrying one CANNOT be represented in
 /// MDL. The export is degraded no matter what text we emit, and the writer's job
 /// in that situation is to say so.
-///
-/// It is also grouped, so the text at least denotes the tree the model has: the
-/// postfix `'` binds tighter than any infix, so the bare `a + b'` reads as
-/// transposing `b` alone.
+/// Only a transpose of a bare name opens again (as a variable of that name with
+/// its mark); any other refuses the save (`refused_save_tests.rs`).
 #[test]
-fn transpose_warns_and_is_grouped() {
-    let project = make_project(vec![make_model(vec![make_aux(
-        "moved", "(a + b)'", None, "",
-    )])]);
+fn transpose_warns() {
+    let project = make_project(vec![make_model(vec![make_aux("moved", "a'", None, "")])]);
     let (text, warnings) = project_to_mdl_with_warnings(&project).expect("write");
     let w = message_mentioning(&warnings, "'moved'").expect("transpose warning");
     assert!(
@@ -811,22 +821,7 @@ fn transpose_warns_and_is_grouped() {
         "warning should name the construct: {}",
         w.message
     );
-    assert!(
-        text.contains("(a + b)'"),
-        "the transpose operand must stay grouped, got:\n{text}"
-    );
-}
-
-/// The grouping rule is the same one `ast::paren_if_necessary` applies: any
-/// non-atomic operand, including a prefix unary.
-#[test]
-fn transpose_of_a_prefix_unary_is_grouped() {
-    let project = make_project(vec![make_model(vec![make_aux("moved", "(-a)'", None, "")])]);
-    let (text, _) = project_to_mdl_with_warnings(&project).expect("write");
-    assert!(
-        text.contains("(-a)'"),
-        "a negated transpose operand must stay grouped, got:\n{text}"
-    );
+    assert!(text.contains("moved = a'"), "{text}");
 }
 
 // ---- ROUND is a Simlin extension with no Vensim equivalent ----

@@ -25,6 +25,8 @@ mod part_number_tests;
 #[cfg(test)]
 mod pulse_tests;
 mod reader;
+#[cfg(test)]
+mod refused_save_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub mod save_compare;
 #[cfg(test)]
@@ -47,7 +49,7 @@ use crate::import_losses::ImportWarning;
 use simlin_base::common::{Error, ErrorCode, ErrorKind, Result};
 use simlin_base::datamodel::{Project, Variable};
 
-use convert::{convert_mdl_reporting, convert_mdl_with_data};
+use convert::{ConvertError, convert_mdl_reporting, convert_mdl_with_data};
 use writer::MdlWriter;
 
 /// Convert a Project to Vensim MDL text.
@@ -69,7 +71,8 @@ pub fn project_to_mdl(project: &Project) -> Result<String> {
 ///   than one non-macro model, an ordinary (non-macro) `Module` variable, or a
 ///   macro-invocation cluster whose wiring was edited into an unreconstructable
 ///   state. These would produce corrupt or meaningless `.mdl` and so fail
-///   loudly rather than warn.
+///   loudly rather than warn. So does a project whose text would not open
+///   again, naming the equation the reader cannot read.
 /// - **Warnings** (non-empty `Vec<ExportWarning>`): the export succeeded but a
 ///   construct was degraded to the closest representable form. The arms are
 ///   the `ExportWarning::new` sites in `writer.rs`; by construct:
@@ -157,7 +160,51 @@ pub fn project_to_mdl_with_warnings(project: &Project) -> Result<(String, Vec<Ex
     }
 
     let writer = MdlWriter::new();
-    writer.write_project(&crate::written_names::named_as_in_equations(project))
+    let written = writer.write_project(&crate::written_names::named_as_in_equations(project))?;
+    refuse_what_does_not_open(&written.0)?;
+    Ok(written)
+}
+
+/// Refuses a save that would not open again, naming the equation that stops it.
+/// A host writes the text over the person's file, so what the reader makes of it
+/// is asked here, before any host has it. The external data a file refers to is
+/// the host's to find, and is no fault of the text.
+fn refuse_what_does_not_open(text: &str) -> Result<()> {
+    let why = match convert_mdl_with_data(text, None) {
+        Ok(_) | Err(ConvertError::Import(_)) => return Ok(()),
+        Err(why) => why,
+    };
+    let equation = unread_equation(text).map_or_else(
+        || "it".to_owned(),
+        |equation| format!("the equation '{equation}'"),
+    );
+    Err(Error::new(
+        ErrorKind::Import,
+        ErrorCode::Generic,
+        Some(format!(
+            "the model is not saved: Vensim's format has no form for {equation}, and the file \
+             would not open again ({why})"
+        )),
+    ))
+}
+
+/// The first equation of `text` the reader cannot read, with its units if it
+/// has any, on one line.
+fn unread_equation(text: &str) -> Option<String> {
+    let mut reader = reader::EquationReader::new(text);
+    loop {
+        let from = reader.remaining();
+        if reader.next_item()?.is_err() {
+            let from = from.strip_prefix("{UTF-8}").unwrap_or(from);
+            let equation = from.split('|').next()?.splitn(3, '~').take(2);
+            let one_line = |part: &str| {
+                let words = part.split_whitespace().filter(|word| *word != "\\");
+                words.collect::<Vec<_>>().join(" ")
+            };
+            let parts: Vec<String> = equation.map(one_line).filter(|p| !p.is_empty()).collect();
+            return Some(parts.join(" ~ "));
+        }
+    }
 }
 
 /// The single non-macro ("main") model of a macro-bearing project, or

@@ -141,10 +141,11 @@ Tests: `import_loss_tests.rs` (a sketch holding one of each) and [simlin-tests/t
   Every modeler-authored free-text sink (variable units/documentation, group name/doc, `22:` unit-equivalence tokens) routes through one function, so a structural character cannot terminate a construct early and re-parse the remainder as phantom variables.
   It maps `|` -> `/` (non-whitespace, so a field-final `|` cannot become a trim-sensitive trailing space), the four section-terminator runs -> space, and per-field separators (`~` in units, `,` in a `22:` token) -> space.
   Line endings normalize to LF; the single LF->CRLF pass runs once at the end of `write_project`.
-  The **units** field is a unit *expression*: sanitization keeps it structurally safe but cannot make arbitrary text a valid unit, so such units fail re-import loudly.
+  The **units** field is a unit *expression*: sanitization keeps it structurally safe but cannot make arbitrary text a valid unit, so such units refuse the save.
 - **Export warnings** (#856).
   `project_to_mdl_with_warnings` returns `(String, Vec<ExportWarning>)`; warnings never change the emitted text.
-  `Err` is reserved for structural impossibilities (>1 non-macro model, an ordinary non-macro `Module` variable, an unreconstructable macro-invocation cluster).
+  `Err` is reserved for structural impossibilities (>1 non-macro model, an ordinary non-macro `Module` variable, an unreconstructable macro-invocation cluster) and for text that would not open again.
+  A host writes the text over the person's file, so `refuse_what_does_not_open` reads every save back before any host has it and refuses one the reader cannot read, naming the equation (`refused_save_tests.rs`); external data the text refers to is not looked for.
   The warning arms are listed on `project_to_mdl_with_warnings`: an unparseable equation (written as raw text, #912), the transpose operator (#913), a function Vensim does not have, a floored modulus forced to MODULO, an array left without subscripts, a dropped `non_negative`, conveyor/queue markers (#887), Discrete and unmarkable Extrapolate tables (#854), a one-to-many element mapping no dimension names, an arrayed variable defining only some elements, an `:EXCEPT:` default that cannot be written, an equation that computes a subscript (written once per element), multi-word group names and group docs, and loop metadata.
   The CLI prints them to STDERR.
 - **Values Vensim cannot hold**: a NaN (the reader's form of `A FUNCTION OF`) is written as `NaN`, and an ACTIVE INITIAL anywhere but the top of an equation (Vensim: it "must appear first on the right of the = sign", fn_active_initial.html) as itself; each with a warning.

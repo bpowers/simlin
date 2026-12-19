@@ -997,6 +997,34 @@ impl WriterContext {
             .map(|e| format_mdl_ident(e))
     }
 
+    /// The dimension that holds the elements of `dim` from `first` to `last`,
+    /// each a number or an element's name, and no others, in their order.
+    fn dimension_of_run(&self, dim: &str, first: &Expr0, last: &Expr0) -> Option<&str> {
+        let canonical = |name: &String| simlin_base::common::canonicalize(name).into_owned();
+        let elements: Vec<String> = self
+            .dim_named_elements(dim)?
+            .iter()
+            .map(canonical)
+            .collect();
+        let place = |end: &Expr0| match end {
+            Expr0::Const(_, n, _) => (n.value().fract() == 0.0).then(|| n.value() as usize),
+            Expr0::Var(name, _) => {
+                let name = simlin_base::common::canonicalize(name.as_str());
+                elements.iter().position(|e| *e == name).map(|at| at + 1)
+            }
+            _ => None,
+        };
+        let run = elements.get(place(first)?.checked_sub(1)?..place(last)?)?;
+        let holds = |dim: &&datamodel::Dimension| match &dim.elements {
+            DimensionElements::Named(names) => names.iter().map(canonical).eq(run.iter().cloned()),
+            DimensionElements::Indexed(_) => false,
+        };
+        self.dimensions
+            .iter()
+            .find(holds)
+            .map(|dim| dim.name.as_str())
+    }
+
     /// The project's dimension `name` (any spelling).
     fn dimension(&self, name: &str) -> Option<&datamodel::Dimension> {
         let name = simlin_base::common::canonicalize(name);
@@ -1675,11 +1703,20 @@ impl MdlPrintVisitor<'_> {
         match expr {
             IndexExpr0::Wildcard(_) => match self.ctx.dim_at(subscripted, pos) {
                 Some(dim) => format!("{}!", format_mdl_ident(dim)),
-                // No declared dimension for this position (scalar/absent var or
-                // out-of-range): leave a bare `*` -- a safe, if less faithful,
-                // fallback rather than a panic.
+                // No dimension is declared for this position (a variable the
+                // model does not have, or a position past its last): the `*`
+                // is no Vensim, and the save is refused.
                 None => "*".to_string(),
             },
+            // A run of elements that a dimension names is that dimension.
+            IndexExpr0::Range(first, last, _) => {
+                let dim = self.ctx.dim_at(subscripted, pos);
+                let run = dim.and_then(|dim| self.ctx.dimension_of_run(dim, first, last));
+                run.map_or_else(
+                    || self.walk_index(expr),
+                    |dim| format!("{}!", format_mdl_ident(dim)),
+                )
+            }
             // An element named by its position: Vensim names it.
             IndexExpr0::Expr(Expr0::Const(_, position, _)) => {
                 let position = position.value();
@@ -1903,6 +1940,15 @@ impl Visitor<String> for MdlPrintVisitor<'_> {
                 // wildcard-recovery lookup keys the same way `WriterContext`
                 // indexed the model's variables.
                 let canonical = simlin_base::common::canonicalize(id.as_str());
+                // All of a variable the model does not have, or that is no
+                // array: Vensim's `Dim!` needs a dimension and there is none to
+                // name, so the name stands alone.
+                let is_whole = args.iter().all(|i| matches!(i, IndexExpr0::Wildcard(_)));
+                if is_whole && self.ctx.dim_at(&canonical, 0).is_none() {
+                    let name = self.ctx.reference(id.as_str());
+                    self.inexact.bare.push(name.clone());
+                    return name;
+                }
                 let args: Vec<String> = args
                     .iter()
                     .enumerate()

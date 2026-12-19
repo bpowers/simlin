@@ -5191,13 +5191,13 @@ fn star_range_subscript_renders_as_bang() {
 }
 
 #[test]
-fn wildcard_subscript_without_context_falls_back_to_star() {
-    // With no model context (or an unknown/scalar variable), a wildcard stays a
-    // bare `*` rather than panicking.
+fn all_of_an_unknown_variable_is_its_name() {
+    // With no model context (or an unknown/scalar variable) there is no
+    // dimension for Vensim's `Dim!` to name.
     let ast = Expr0::new("SUM(a[*])", LexerType::Equation)
         .unwrap()
         .unwrap();
-    assert_eq!(expr0_to_mdl(&ast), "SUM(a[*])");
+    assert_eq!(expr0_to_mdl(&ast), "SUM(a)");
 }
 
 /// An end-to-end guard on three MDL renders of a wildcard reduce over an
