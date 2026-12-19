@@ -79,7 +79,8 @@ enum Program {
 struct Arrays {
     compiled: Arc<simlin_compiler::Compiled>,
     /// The column of each value by its name, and the place of each column in a
-    /// run's memory.
+    /// run's memory. The first column is the clock's time (`TIME_OFF`), which
+    /// has no name where the model has a variable of that name.
     columns: IdentMap<Ident<Canonical>, usize>,
     places: Vec<u32>,
 }
@@ -87,6 +88,7 @@ struct Arrays {
 impl Arrays {
     fn new(compiled: simlin_compiler::Compiled) -> Arrays {
         let values = compiled.values();
+        const TIME: u32 = simlin_compiler::Compiled::TIME;
         let name = |(column, (name, _)): (usize, &(String, u32))| {
             (Ident::from_unchecked(name.clone()), column)
         };
