@@ -8,28 +8,39 @@
 
 use super::{Equation, Flat, point};
 use crate::arithmetic::truthy;
-use crate::dims::NONE;
+use crate::dims::{MapId, NONE};
 use crate::finding::{Finding, FindingKind};
-use crate::ir::{AXES, Access, AxisId, Binary, ExprId, Index, Op, Ternary, Unary, VarId, bits};
+use crate::ir::{AXES, AxisId, Binary, ExprId, Index, Op, Ternary, Unary, VarId, bits};
 use crate::project::Project;
+
+/// The most positions a reference is looked at in: a hundredth of a second of
+/// them. Of one that has to be looked at in more there is no word.
+const MOST: usize = 1 << 18;
+
+/// A condition around a reference, and whether it must hold for that to be read.
+type Guard = (ExprId, bool);
 
 /// A finding for each reference that reads no element, of the first element of
 /// its variable whose equation makes it.
 pub fn reads_of_none(flat: &Flat, project: &Project) -> Vec<Finding> {
     let mut out = Vec::new();
     for (v, var) in flat.vars.iter().enumerate() {
+        let whose = VarId(v as u32);
         for range in [var.equations, var.initial] {
             for e in flat.equations(range) {
-                let mut look = Look {
-                    flat,
-                    at: [None; AXES],
-                    found: Vec::new(),
+                let mut told: Vec<(ExprId, usize)> = Vec::new();
+                let mut look = |miss: Miss, guards: &[Guard]| {
+                    let which = (miss.x, miss.dimension);
+                    if told.contains(&which) {
+                        return;
+                    }
+                    if let Some(element) = first(flat, e, &miss, guards) {
+                        told.push(which);
+                        let message = message(flat, whose, element, miss.read, miss.dimension);
+                        out.push(flat.finding(project, whose, FindingKind::PastEnd, None, message));
+                    }
                 };
-                look.through(e, &mut |element, read, axis| {
-                    let whose = VarId(v as u32);
-                    let message = message(flat, whose, element, read, axis);
-                    out.push(flat.finding(project, whose, FindingKind::PastEnd, None, message));
-                });
+                misses(flat, e.x, &mut Vec::new(), &mut look);
             }
         }
     }
@@ -61,124 +72,122 @@ fn message(flat: &Flat, v: VarId, element: u32, read: VarId, axis: usize) -> Str
     )
 }
 
-struct Look<'a> {
-    flat: &'a Flat,
-    /// Where it is along each axis that something in the equation depends on by
-    /// its position.
-    at: [Option<u32>; AXES],
-    /// The references found, by which of their indexes.
-    found: Vec<(ExprId, usize)>,
+/// A reference that reads no element along one of its variable's dimensions: at
+/// some positions along an axis, or wherever it is.
+struct Miss {
+    x: ExprId,
+    read: VarId,
+    dimension: usize,
+    at: Option<(AxisId, MapId)>,
 }
 
-impl Look<'_> {
-    /// Calls `tell` for each reference in an equation, once, with the element
-    /// whose equation makes it, the variable it reads and along which of that
-    /// one's dimensions.
-    fn through(&mut self, e: &Equation, tell: &mut dyn FnMut(u32, VarId, usize)) {
-        let exprs = &self.flat.exprs;
-        let (mut by_position, mut misses) = (0, false);
-        exprs.each(e.x, &mut |x| match exprs.op(x) {
-            Op::Position(a) | Op::PositionIn(a, _) => by_position |= 1 << a,
-            Op::Nowhere(..) => misses = true,
-            Op::Load(_, access) | Op::Lookup(_, _, access, _) => {
-                for index in exprs.indexes(access) {
-                    match *index {
-                        Index::At(NONE) => misses = true,
-                        Index::Map(a, m) if self.flat.dims.map(m).contains(&NONE) => {
-                            misses = true;
-                            by_position |= 1 << a;
-                        }
-                        _ => {}
-                    }
-                }
+/// Calls `look` for each reference in an expression that can miss, with the
+/// conditions around it.
+fn misses(flat: &Flat, x: ExprId, guards: &mut Vec<Guard>, look: &mut dyn FnMut(Miss, &[Guard])) {
+    let exprs = &flat.exprs;
+    match exprs.op(x) {
+        Op::Ternary(Ternary::If, condition, then, otherwise) => {
+            misses(flat, condition, guards, look);
+            for (arm, must) in [(then, true), (otherwise, false)] {
+                guards.push((condition, must));
+                misses(flat, arm, guards, look);
+                guards.pop();
             }
-            _ => {}
-        });
-        if !misses {
             return;
         }
-        let along: Vec<AxisId> = bits(by_position).collect();
-        let axes: Vec<_> = along.iter().map(|&a| e.axes[a as usize]).collect();
-        let points = axes.iter().map(|a| a.len).product();
-        for p in 0..points {
-            for (&a, position) in along.iter().zip(point(p, &axes)) {
-                self.at[a as usize] = Some(position);
+        Op::Nowhere(read, dimension) => {
+            let dimension = dimension as usize;
+            let miss = Miss {
+                x,
+                read,
+                dimension,
+                at: None,
+            };
+            look(miss, guards);
+        }
+        Op::Load(read, access) | Op::Lookup(_, read, access, _) => {
+            for (dimension, index) in exprs.indexes(access).iter().enumerate() {
+                let at = match *index {
+                    Index::At(NONE) => None,
+                    Index::Map(a, m) if flat.dims.map(m).contains(&NONE) => Some((a, m)),
+                    _ => continue,
+                };
+                let miss = Miss {
+                    x,
+                    read,
+                    dimension,
+                    at,
+                };
+                look(miss, guards);
             }
-            let outer = e.axes[..e.outer as usize].iter().zip(&self.at);
+        }
+        _ => {}
+    }
+    exprs.parts(x, &mut |x| misses(flat, x, guards, look));
+}
+
+/// The first element whose equation makes a read of none: at a position where
+/// it misses, among those of the axes that the conditions around it go by.
+fn first(flat: &Flat, e: &Equation, miss: &Miss, guards: &[Guard]) -> Option<u32> {
+    let mut axes = miss.at.map_or(0, |(a, _)| 1 << a);
+    for (condition, _) in guards {
+        flat.exprs.each(*condition, &mut |x| {
+            if let Op::Position(a) | Op::PositionIn(a, _) = flat.exprs.op(x) {
+                axes |= 1 << a;
+            }
+        });
+    }
+    let positions = |a: AxisId| -> Vec<u32> {
+        let all = 0..e.axes[a as usize].len;
+        match miss.at {
+            Some((b, m)) if a == b => {
+                let map = flat.dims.map(m);
+                all.filter(|&p| map[p as usize] == NONE).collect()
+            }
+            _ => all.take(MOST).collect(),
+        }
+    };
+    let along: Vec<(AxisId, Vec<u32>)> = bits(axes).map(|a| (a, positions(a))).collect();
+    let mut at = [None; AXES];
+    let mut nth = vec![0; along.len()];
+    for _ in 0..MOST {
+        for ((a, positions), &n) in along.iter().zip(&nth) {
+            at[*a as usize] = Some(positions[n]);
+        }
+        let is_ruled_out = |&(x, must): &Guard| holds(flat, &at, x) == Some(!must);
+        if !guards.iter().any(is_ruled_out) {
+            let outer = e.axes[..e.outer as usize].iter().zip(&at);
             let point = outer.fold(0, |n, (d, at)| n * d.len + at.unwrap_or(0));
             // An equation is for one element or for all until they are put in
             // order, so every point of it is an element's.
-            let element = self.flat.element(e, point);
-            self.walk(e.x, &mut |v, axis| tell(element, v, axis));
+            return Some(flat.element(e, point));
         }
+        // On along the last that has more, and those after it from the start.
+        let more = (0..along.len()).rfind(|&k| nth[k] + 1 < along[k].1.len())?;
+        nth[more] += 1;
+        nth[more + 1..].fill(0);
     }
+    None
+}
 
-    fn walk(&mut self, x: ExprId, tell: &mut dyn FnMut(VarId, usize)) {
-        let exprs = &self.flat.exprs;
-        match exprs.op(x) {
-            Op::Ternary(Ternary::If, condition, then, otherwise) => {
-                self.walk(condition, tell);
-                let holds = self.holds(condition);
-                if holds != Some(false) {
-                    self.walk(then, tell);
-                }
-                if holds != Some(true) {
-                    self.walk(otherwise, tell);
-                }
-                return;
+/// Whether a condition holds at some positions, if that is so whatever the model
+/// comes to: `A > 1 AND x` does not hold at the first `A`.
+fn holds(flat: &Flat, at: &[Option<u32>; AXES], x: ExprId) -> Option<bool> {
+    match flat.exprs.op(x) {
+        Op::Unary(Unary::Not, a) => holds(flat, at, a).map(|a| !a),
+        Op::Binary(op @ (Binary::And | Binary::Or), a, b) => {
+            // The one that decides it by itself.
+            let decides = Some(op == Binary::Or);
+            let (a, b) = (holds(flat, at, a), holds(flat, at, b));
+            if a == decides || b == decides {
+                decides
+            } else {
+                a.and(b)
             }
-            Op::Nowhere(v, dimension) => self.tell(x, v, dimension as usize, tell),
-            Op::Load(v, access) | Op::Lookup(_, v, access, _) => {
-                for i in self.misses(access) {
-                    self.tell(x, v, i, tell);
-                }
-            }
-            _ => {}
         }
-        exprs.parts(x, &mut |x| self.walk(x, tell));
-    }
-
-    fn tell(&mut self, x: ExprId, v: VarId, i: usize, tell: &mut dyn FnMut(VarId, usize)) {
-        if !self.found.contains(&(x, i)) {
-            self.found.push((x, i));
-            tell(v, i);
-        }
-    }
-
-    /// Which indexes are of no element where it is.
-    fn misses(&self, access: Access) -> Vec<usize> {
-        let is_none = |index: &Index| match *index {
-            Index::At(at) => at == NONE,
-            Index::Map(a, m) => {
-                let at = self.at[a as usize];
-                at.is_some_and(|at| self.flat.dims.map(m)[at as usize] == NONE)
-            }
-            Index::Axis(_) | Index::Computed(_) => false,
-        };
-        let indexes = self.flat.exprs.indexes(access).iter().enumerate();
-        indexes.filter(|i| is_none(i.1)).map(|i| i.0).collect()
-    }
-
-    /// Whether a condition holds where it is, if that is so whatever the model
-    /// comes to: `A > 1 AND x` does not hold at the first `A`.
-    fn holds(&self, x: ExprId) -> Option<bool> {
-        match self.flat.exprs.op(x) {
-            Op::Unary(Unary::Not, a) => self.holds(a).map(|a| !a),
-            Op::Binary(op @ (Binary::And | Binary::Or), a, b) => {
-                // The one that decides it by itself.
-                let decides = Some(op == Binary::Or);
-                let (a, b) = (self.holds(a), self.holds(b));
-                if a == decides || b == decides {
-                    decides
-                } else {
-                    a.and(b)
-                }
-            }
-            _ => {
-                let at = |a: AxisId| self.at[a as usize];
-                let value = self.flat.exprs.value_at(x, &self.flat.dims, &at);
-                value.map(truthy)
-            }
+        _ => {
+            let at = |a: AxisId| at[a as usize];
+            flat.exprs.value_at(x, &flat.dims, &at).map(truthy)
         }
     }
 }

@@ -536,6 +536,30 @@ fn a_read_of_no_element_is_told() {
     );
 }
 
+/// It is looked for where an index can miss, and among what guards that, and no
+/// longer than a compile may take: past so many points there is no word of it.
+#[test]
+fn a_read_of_no_element_in_a_large_array_is_told() {
+    let head = "dim D = 65536\ndim E = 65537\nx[D] = D\nw[E] = E\n";
+    let told = "the equation for '65536' reads 'x' where 'd' has no element";
+    warns(
+        &format!("{head}y[D] = SUM(IF E > D THEN w[*] - x[D + 1] ELSE 0)"),
+        &[("main.y", PastEnd, told)],
+    );
+    // One in the reduction's own dimension, and a guard that no point passes.
+    warns(
+        &format!("{head}y[D] = SUM(IF E > D + 1 THEN w[*] - x[D + 1] ELSE 0)"),
+        &[],
+    );
+    // There is one at the 34,463rd `D`, two thousand million points on.
+    warns(
+        &format!(
+            "{head}dim A = 2\nz[A] = A\ny[D,A] = SUM(IF D + E > 99999 THEN w[*] - z[A + 1] ELSE 0)"
+        ),
+        &[],
+    );
+}
+
 /// What is wrong with a table is an error where something is looked up in it.
 #[test]
 fn a_bad_table_stops_a_model_that_uses_it() {
