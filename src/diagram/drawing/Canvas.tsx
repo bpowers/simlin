@@ -37,10 +37,10 @@ import {
   calcViewBox,
   displayName,
   labelRadii,
-  encodeNameNewlines,
   plainDeserialize,
   plainSerialize,
   sanitizeLabelInput,
+  storedName,
   Point,
   Rect,
   screenToCanvasPoint,
@@ -236,6 +236,7 @@ export interface CanvasProps {
   // Returns an error message when the host refuses the name (it names another
   // variable or a pending create); the inline name editor then stays open and
   // shows it, and nothing is committed.
+  // `oldName` is the element's name as stored, `newName` the text typed.
   onRenameVariable: (oldName: string, newName: string) => string | undefined | void;
   onSetSelection: (selected: ReadonlySet<UID>) => void;
   // A gesture released with an edit to commit (see GestureCommit).
@@ -1398,14 +1399,14 @@ export const Canvas = React.memo(function Canvas(props: CanvasProps): React.Reac
       return;
     }
 
-    // Names persist line breaks as literal backslash-n (see displayName); the
-    // rename path encodes in rename-ops.ts (relabelVariable), the create path
-    // here. A refused name keeps the editor open with the host's message, so
-    // the user can pick another name without losing the element.
+    // A typed name is stored as storedName spells it; the rename path does that
+    // in rename-ops.ts (relabelVariable), the create path here. A refused name
+    // keeps the editor open with the host's message, so the user can pick
+    // another name without losing the element.
     const refusal =
       edit.draft !== undefined
-        ? latest.current.props.onCreateVariable({ ...element, name: encodeNameNewlines(newName) } as ViewElement)
-        : latest.current.props.onRenameVariable(displayName(element.name), newName);
+        ? latest.current.props.onCreateVariable({ ...element, name: storedName(newName) } as ViewElement)
+        : latest.current.props.onRenameVariable(element.name, newName);
     if (typeof refusal === 'string') {
       setNameError(refusal);
       return;

@@ -54,7 +54,7 @@ import { ModuleDetails } from './ModuleDetails';
 import { ErrorDetails } from './ErrorDetails';
 import { ZoomBar } from './ZoomBar';
 import { Canvas, type GestureCommit } from './drawing/Canvas';
-import { encodeNameNewlines, searchableName } from './drawing/common';
+import { displayName, encodeNameNewlines, searchableName, storedName } from './drawing/common';
 import { sameGeometry } from './gesture-planner';
 import { detectUndoRedo, isEditableElement } from './keyboard-shortcuts';
 import {
@@ -1180,7 +1180,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     // no-ops when read-only, but every op-building handler re-checks so a
     // stale-closure commit (e.g. a blur that lands after a flip to read-only)
     // can never mutate the project. Same guard on every mutation handler below.
-    if (isReadOnly() || oldName === newName) {
+    if (isReadOnly() || displayName(oldName) === newName) {
       return undefined;
     }
     const pausedRefusal = viewEditRefusal();
@@ -1194,14 +1194,14 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     }
     // Refuse a name another variable (or a pending create) already has: the
     // inline editor stays open with the message and nothing is enqueued.
-    const refusal = controller.nameError(encodeNameNewlines(newName), canonicalize(encodeNameNewlines(oldName)));
+    const refusal = controller.nameError(storedName(newName), canonicalize(encodeNameNewlines(oldName)));
     if (refusal !== undefined) {
       return refusal;
     }
     // RenameVariable never renames view elements, so a rename is an edit WITH a
     // next view: the rendered view with the element relabeled. The controller
-    // derives renameVariable from the relabeled element (the typed name raw,
-    // issue #906).
+    // derives renameVariable from the relabeled element (the typed name, not
+    // canonicalized, issue #906).
     enqueueViewEdit('rename', relabelVariable(view, oldName, newName));
     // The details panel for a just-named flow un-suppresses now, with the
     // optimistic rename, not once the edit lands.

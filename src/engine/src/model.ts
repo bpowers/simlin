@@ -11,6 +11,7 @@
  */
 
 import { EngineBackend, ModelHandle, SimEngine } from './backend';
+import { canonicalizeIdent } from './internal/canonicalize';
 import { SimlinErrorSeverity } from './internal/types';
 import { Stock, Flow, Aux, Module, Variable, TimeSpec, Link, Loop, ModelIssue, GraphicalFunction } from './types';
 import {
@@ -53,18 +54,6 @@ function parseDt(dt: string): number {
 
   const value = parseFloat(trimmed);
   return isNaN(value) ? 1 : value;
-}
-
-/**
- * Normalize a model name for comparison.
- * The engine reports canonical model names in error details (lowercase, underscored),
- * while models store their display names. This lets check() match them correctly.
- */
-function canonicalizeModelName(name: string): string {
-  return name
-    .trim()
-    .toLowerCase()
-    .replace(/[\s_]+/g, '_');
 }
 
 /** Type mask constants matching SIMLIN_VARTYPE_* from the C FFI. */
@@ -397,7 +386,7 @@ export class Model {
       return [];
     }
 
-    const canonicalName = canonicalizeModelName(actualModelName);
+    const canonicalName = canonicalizeIdent(actualModelName);
 
     // Filter to errors for this model only, using canonical comparison
     // since error details report model names in canonical form.
@@ -405,7 +394,7 @@ export class Model {
       if (!detail.modelName) {
         return false;
       }
-      return canonicalizeModelName(detail.modelName) === canonicalName;
+      return canonicalizeIdent(detail.modelName) === canonicalName;
     });
 
     return modelErrors.map((detail) => ({

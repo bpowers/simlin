@@ -11,9 +11,26 @@ import {
   Rect,
   sanitizeLabelInput,
   searchableName,
+  storedName,
 } from '../drawing/common';
 
 describe('common', () => {
+  describe('storedName', () => {
+    const cases: ReadonlyArray<[typed: string, stored: string]> = [
+      ['New Students', 'New Students'],
+      ['two\nlines', 'two\\nlines'],
+      ['Rate 2.0', '"Rate 2.0"'],
+      ['Rate\n2.0', '"Rate\\n2.0"'],
+      ['"Rate 2.0"', '"Rate 2.0"'],
+      ['5" pipe v1.0', '5" pipe v1.0'],
+    ];
+    for (const [typed, stored] of cases) {
+      it(`${JSON.stringify(typed)} is stored as ${JSON.stringify(stored)}`, () => {
+        expect(storedName(typed)).toBe(stored);
+      });
+    }
+  });
+
   describe('mergeBounds', () => {
     it('should merge two non-overlapping bounds', () => {
       const a: Rect = { top: 0, left: 0, right: 10, bottom: 10 };

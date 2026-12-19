@@ -98,6 +98,15 @@ export const encodeNameNewlines = (name: string): string => {
   return name.replace(/\n/g, '\\n');
 };
 
+// The spelling a name typed into a label is stored under: line breaks encoded,
+// and a name with a period in quotes. The engine reads a period outside quotes
+// as what separates a module from its variable, so a variable stored under such
+// a name cannot be read by any equation and stops the whole model from running.
+export const storedName = (typed: string): string => {
+  const name = encodeNameNewlines(typed);
+  return name.includes('.') && !name.includes('"') ? `"${name}"` : name;
+};
+
 // Convert a display name to a single-line searchable format.
 // Handles both actual newlines (from XMILE parsing) and escaped newlines (from edits).
 export const searchableName = (name: string): string => {
