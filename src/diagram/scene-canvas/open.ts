@@ -2,10 +2,15 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
-import { loadEngine } from '@simlin/engine/diagram-document';
+/**
+ * The new diagram editor, to be imported when it is wanted (`import()`): what
+ * it needs of the engine comes with it, and is loaded on this thread.
+ */
 
 import { SceneCanvas } from './SceneCanvas';
 import { DiagramSession, type SessionHost } from './session';
+
+export { loadEngine } from '@simlin/engine/diagram-document';
 
 /** A diagram opened for painting and editing: the session, and what mounts it. */
 export interface OpenDiagram {
@@ -13,16 +18,7 @@ export interface OpenDiagram {
   readonly SceneCanvas: typeof SceneCanvas;
 }
 
-/**
- * Loads the engine on this thread and opens a project in it. This module is
- * imported when it is wanted (`import()`), since importing it is what loads the
- * engine beside the worker's. `project` is asked once the engine is there.
- */
-export async function openDiagram(
-  host: SessionHost,
-  project: () => { readonly committed: Readonly<Uint8Array>; readonly modelName: string },
-): Promise<OpenDiagram> {
-  await loadEngine();
-  const { committed, modelName } = project();
+/** Opens a project, with the engine loaded. */
+export function openDiagram(host: SessionHost, committed: Readonly<Uint8Array>, modelName: string): OpenDiagram {
   return { session: new DiagramSession(host, committed, modelName), SceneCanvas };
 }

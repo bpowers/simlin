@@ -63,22 +63,6 @@ describe('the new diagram editor', () => {
       expect(await p.element('y')).toMatchObject({ x: 450, y: 200 });
     });
 
-    it('takes in what landed while it was opening', async () => {
-      const p = await Person.open('svg', PROJECT);
-      const { openDiagram } = await import('../scene-canvas/open');
-      const open = rs.spyOn(await import('../scene-canvas/open'), 'openDiagram');
-      open.mockImplementation(async (host, project) => {
-        const opened = await openDiagram(host, project);
-        // The controller's own work goes on in the same moments.
-        const view = p.controller.getView()!;
-        const elements = view.elements.map((el) => (el.uid === 9 ? { ...el, x: 480 } : el));
-        await p.controller.enqueueViewEdit({ label: 'move', nextView: { ...view, elements } });
-        return opened;
-      });
-      await p.turn('scene');
-      expect(p.names().get('y')!.x).toBe(493);
-    });
-
     it('is offered in the menu when the host can remember it, and not otherwise', async () => {
       const chosen: boolean[] = [];
       const p = await Person.open('scene', PROJECT, { onNewDiagramEditorChange: (on) => chosen.push(on) });

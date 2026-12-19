@@ -254,6 +254,23 @@ test('an edit the worker refuses goes back, says so, and leaves what was saved',
   await expect.poll(async () => element(await site.saved('refused'), 'one')).toMatchObject({ x: 420, y: 500 });
 });
 
+test('the canvas takes up the page`s theme as it changes', async ({ page }) => {
+  await site.keep('themed', {
+    stocks: [{ name: 'one', initialEquation: '1', inflows: [], outflows: [] }],
+    views: [{ viewBox, elements: [{ type: 'stock', uid: 1, name: 'one', x: 400, y: 300, labelSide: 'bottom' }] }],
+  } as unknown as JsonModel);
+  await site.open(page, 'themed', true);
+  // What is painted inside the stock's lower left corner, clear of its results.
+  const inside = () =>
+    canvas(page).evaluate((el: HTMLCanvasElement) => [...el.getContext('2d')!.getImageData(381, 315, 1, 1).data]);
+  await expect.poll(inside).toEqual([255, 255, 255, 255]);
+  await page.waitForTimeout(1500);
+  await page.evaluate(() => document.body.setAttribute('data-theme', 'dark'));
+  await expect.poll(async () => (await inside()).slice(0, 3).every((c) => c < 90)).toBe(true);
+  await page.evaluate(() => document.body.removeAttribute('data-theme'));
+  await expect.poll(inside).toEqual([255, 255, 255, 255]);
+});
+
 test('the menu turns it on and off in the middle of things, and the browser remembers', async ({ page }) => {
   await site.keep('switched', {
     auxiliaries: [{ name: 'one', equation: '1' }],

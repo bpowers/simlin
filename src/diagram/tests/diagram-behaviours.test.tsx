@@ -685,6 +685,16 @@ for (const canvas of ['svg', 'scene'] as readonly CanvasKind[]) {
       expect(p.windows).toEqual([{ x: 7, y: 8, zoom: 1 }]);
     });
 
+    it('V7: what is searched for is selected and brought to the middle of what the panel leaves', async () => {
+      const p = await open();
+      p.search('y');
+      expect(p.selections).toEqual([['y']]);
+      expect(p.details()).toBeDefined();
+      // The panel is 420 wide in a window of 1024.
+      expect(p.windows).toEqual([{ x: (1000 - 420) / 2 - 450, y: 500 - 200, zoom: 1 }]);
+      expect(p.names().get('y')!.selected).toBe(true);
+    });
+
     it('V10: a resize moves the diagram by a quarter of the change', async () => {
       const p = await open();
       p.resize(1200, 900);

@@ -143,7 +143,7 @@ The arithmetic is `drawing/viewport.ts`, and `viewport.test.ts` tests each funct
 - **V6. The host is told once,** when a pan, coast, pinch or burst of wheel events has settled, never for each frame, and it is not an edit.
   Tested: `canvas-gestures-pan-zoom.test.tsx`, `canvas-gestures-wheel.test.tsx`, `editor-viewport.test.ts`, `project-controller.test.ts`.
 - **V7. A window moved by the host** (a search result, a module opened or closed, the zoom buttons) is taken at once and ends a pan or pinch under way.
-  Tested: `canvas-gestures-pan-zoom.test.tsx`, `canvas-gestures-wheel.test.tsx`; the Editor's centring on a search result beside the panel, no test.
+  Tested: `canvas-gestures-pan-zoom.test.tsx`, `canvas-gestures-wheel.test.tsx`, and the Editor's centring on a search result beside the panel, `diagram-behaviours.test.tsx`.
 - **V8. Opening** puts the diagram's middle at the part of the window it was at when stored, or in the center when nothing is stored.
   Tested: `canvas-zoom-validity.test.tsx`, `canvas-gestures-offscreen.test.tsx`.
 - **V9. A diagram that would be almost out of sight** when opened is centered, once, and not when the host carried the window over.

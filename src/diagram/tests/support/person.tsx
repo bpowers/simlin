@@ -569,6 +569,20 @@ export class Person {
     await this.untilDrawn();
   }
 
+  /** Types into the search box, and takes the first thing it offers. */
+  search(text: string): void {
+    const box = this.root.querySelector('input[role="combobox"]')!;
+    act(() => {
+      fireEvent.change(box, { target: { value: text } });
+    });
+    for (const key of ['ArrowDown', 'Enter']) {
+      act(() => {
+        fireEvent.keyDown(box, { key });
+      });
+    }
+    this.frame();
+  }
+
   // --- names
 
   private field(): HTMLElement | null {

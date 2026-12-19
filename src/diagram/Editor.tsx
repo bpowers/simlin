@@ -14,7 +14,7 @@ import SpeedDial, { CloseReason, SpeedDialAction, SpeedDialIcon } from './compon
 import Button from './components/Button';
 import { canonicalize } from '@simlin/core/canonicalize';
 
-import { Project as EngineProject } from '@simlin/engine';
+import { Project as EngineProject, ready as engineReady } from '@simlin/engine';
 import type { JsonProjectPatch, JsonModelOperation, JsonSimSpecs } from '@simlin/engine';
 import {
   Project,
@@ -416,6 +416,8 @@ interface EditorRefs {
   // render in those windows.
   controller: ProjectController | undefined;
   unsubscribe: (() => void) | undefined;
+  // Resolves once the project has been opened, or could not be.
+  opening: Promise<void> | undefined;
   // The new diagram editor, while it is open (see newDiagramEditor).
   diagram: OpenDiagram | undefined;
   // Tracks the navResetSeq we last reacted to so the nav-reset effect clears
@@ -542,6 +544,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     refs.current = {
       controller: undefined,
       unsubscribe: undefined,
+      opening: undefined,
       diagram: undefined,
       lastNavResetSeq: 0,
       nextErrorKey: 1,
@@ -671,7 +674,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     // and connector check itself, and the controller guards its own
     // dispose-races (see ProjectController.dispose), so no Editor-side timer or
     // unmounted flag is needed here.
-    void controller.openInitialProject();
+    r.opening = controller.openInitialProject();
 
     return () => {
       // componentWillUnmount: remove the keydown listener, unsubscribe (before
@@ -726,16 +729,17 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
   }, []);
 
   // ---- The new diagram editor ----------------------------------------------
-  // Opened once the project is, and closed when it is turned off, when the
-  // engine on this thread cannot go on, and on unmount. Its module is imported
-  // here because importing it loads the engine a second time, beside the
-  // worker's.
+  // Opened with the project, and closed when it is turned off, when the engine
+  // on this thread cannot go on, and on unmount. Its module is imported here
+  // because importing it loads the engine a second time, beside the worker's.
+  // That is done while the worker opens the project, so the first drawing waits
+  // for the longer of the two, but not before the worker has its own: of two
+  // streams of one wasm file at once, the browser can abort one.
   const [diagram, setDiagram] = React.useState<OpenDiagram | 'lost' | undefined>(undefined);
   const wantsDiagram = !!props.newDiagramEditor && !props.embedded;
-  const isOpen = state.controllerSnapshot.committed !== undefined;
   React.useEffect(() => {
     const controller = r.controller;
-    if (!wantsDiagram || !isOpen || controller === undefined) {
+    if (!wantsDiagram || controller === undefined) {
       return;
     }
     let closed = false;
@@ -747,39 +751,30 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
         setDiagram('lost');
       }
     };
-    import('./scene-canvas/open')
-      .then(({ openDiagram }) =>
-        openDiagram(
-          {
-            submit: (edit) => controller.enqueueEnginePatch(edit),
-            onError: appendModelError,
-            onLost: lose,
-          },
-          () => {
-            const { committed, modelName: shown } = controller.getSnapshot();
-            return { committed: defined(committed), modelName: shown };
-          },
-        ),
-      )
-      .then((opened) => {
-        if (closed) {
-          opened.session.dispose();
-          return;
-        }
-        r.diagram = opened;
-        // What the controller took in while this was opening.
-        const { committed, modelName: shown } = controller.getSnapshot();
-        opened.session.follow(defined(committed), shown);
-        setDiagram(opened);
-      })
-      .catch(lose);
+    const open = async (): Promise<void> => {
+      await engineReady();
+      const { loadEngine, openDiagram } = await import('./scene-canvas/open');
+      await Promise.all([loadEngine(), r.opening]);
+      const { committed, modelName: shown } = controller.getSnapshot();
+      if (closed || committed === undefined) {
+        // Turned off meanwhile, or the project did not open, which was told.
+        return;
+      }
+      r.diagram = openDiagram(
+        { submit: (edit) => controller.enqueueEnginePatch(edit), onError: appendModelError, onLost: lose },
+        committed,
+        shown,
+      );
+      setDiagram(r.diagram);
+    };
+    open().catch(lose);
     return () => {
       closed = true;
       r.diagram?.session.dispose();
       r.diagram = undefined;
       setDiagram(undefined);
     };
-  }, [wantsDiagram, isOpen]);
+  }, [wantsDiagram]);
 
   // ---- Post-commit effect: onSelectionChanged (componentDidUpdate part 1) --
   // Fire onSelectionChanged whenever the committed selection actually changed,
