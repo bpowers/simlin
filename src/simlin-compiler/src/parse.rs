@@ -341,8 +341,8 @@ impl Parser<'_> {
     /// A name or a keyword at `i`, and its length.
     fn word(&mut self, i: usize) -> Parsed<(Token, usize)> {
         let rest = &self.text[i..];
-        let starts = |c: char| c == '_' || c.is_xid_start();
-        let is_in = |c: char| c == '_' || c == '.' || c.is_xid_continue();
+        let starts = |c: char| c == '_' || UnicodeXID::is_xid_start(c);
+        let is_in = |c: char| c == '_' || c == '.' || UnicodeXID::is_xid_continue(c);
         let len = if rest.starts_with(starts) {
             rest.find(|c| !is_in(c)).unwrap_or(rest.len())
         } else {
