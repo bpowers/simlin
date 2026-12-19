@@ -534,8 +534,8 @@ fn build_tables(
 ///   empty-or-sentinel and a variable-level `gf` is present.
 /// * **Arrayed (per-element)** -- lookup-only iff the variable holds a table
 ///   *somewhere* (a variable-level `gf` or any per-element one) and EVERY
-///   element equation, plus the EXCEPT default when there is one, is
-///   empty-or-sentinel: a pure per-element table holder.
+///   element equation, plus the EXCEPT default when there is one that applies,
+///   is empty-or-sentinel: a pure per-element table holder.
 ///
 /// The empty-or-sentinel rule mirrors `mdl::writer::is_lookup_only_equation`,
 /// so BOTH the canonical empty-equation form (what both the XMILE and MDL
@@ -554,12 +554,14 @@ pub fn is_lookup_only(
         Equation::Scalar(s) | Equation::ApplyToAll(_, s) => gf.is_some() && is_empty_or_sentinel(s),
         // The per-element gf is the 4th tuple field
         // `(subscript, equation, gf_equation, gf)`.
-        Equation::Arrayed(_, elements, default, _) => {
+        Equation::Arrayed(_, elements, default, applies) => {
             let has_tables = gf.is_some() || elements.iter().any(|(_, _, _, gf)| gf.is_some());
             has_tables
                 && !elements.is_empty()
                 && elements.iter().all(|(_, e, _, _)| is_empty_or_sentinel(e))
-                && default.as_deref().map(is_empty_or_sentinel).unwrap_or(true)
+                && default
+                    .as_deref()
+                    .is_none_or(|d| !applies || is_empty_or_sentinel(d))
         }
     }
 }
@@ -1306,6 +1308,17 @@ mod is_lookup_only_tests {
                 arrayed(&[("a", "", true)], Some("x")),
                 false,
                 false,
+            ),
+            (
+                "arrayed all empty, EXCEPT default that does not apply",
+                match arrayed(&[("a", "", true)], Some("x")) {
+                    datamodel::Equation::Arrayed(dims, elements, default, _) => {
+                        datamodel::Equation::Arrayed(dims, elements, default, false)
+                    }
+                    other => other,
+                },
+                false,
+                true,
             ),
             (
                 "arrayed with no elements at all",
