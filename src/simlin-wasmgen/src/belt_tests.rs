@@ -4606,6 +4606,20 @@ fn covid_leak_fixture_is_blocked_by_the_driven_flow_read_rule() {
     assert_shared_dispatch_refusal(&project, ErrorCode::ConveyorDrivenFlowRead);
 }
 
+/// A belt that is full admits less than its inflow asks for, and an equation that
+/// reads the flow would see what was asked for, on either backend: the model a person
+/// writes to report how many got in is refused by both.
+#[test]
+fn a_reader_of_a_limited_inflow_is_refused() {
+    let minimal = include_str!("../../../test/conveyors/minimal_conveyor.xmile");
+    let read = minimal.replace(
+        "</variables>",
+        r#"<aux name="reader"><eqn>matriculating * 2</eqn></aux></variables>"#,
+    );
+    assert!(read != minimal && lower(&parse(minimal)).is_ok());
+    assert_shared_dispatch_refusal(&parse(&read), ErrorCode::ConveyorDrivenFlowRead);
+}
+
 /// Assert that BOTH backends refuse `project` for the same shared-dispatch reason,
 /// identified by `code`.
 ///
