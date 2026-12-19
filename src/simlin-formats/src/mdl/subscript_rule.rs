@@ -128,6 +128,19 @@ pub fn arrayed_names_without_subscripts(mdl: &str) -> Vec<String> {
     found
 }
 
+/// Whether a save's `warnings` say that `bare`, one of
+/// [`arrayed_names_without_subscripts`] of it, was left so.
+pub fn is_said(bare: &str, warnings: &[super::ExportWarning]) -> bool {
+    let Some((variable, name)) = bare.split_once(": ") else {
+        return false;
+    };
+    let said = format!("the equation for '{variable}' reads ");
+    warnings.iter().any(|warning| {
+        let message = &warning.message;
+        message.starts_with(&said) && message.contains(&format!("'{name}'"))
+    })
+}
+
 /// Call `found` with every name `expr` reads or calls without subscripts.
 fn names_without_subscripts(expr: &Expr<'_>, found: &mut impl FnMut(&str)) {
     match expr {
