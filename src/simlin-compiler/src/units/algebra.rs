@@ -13,6 +13,16 @@ pub struct UnitId(u32);
 
 pub const DIMENSIONLESS: UnitId = UnitId(0);
 
+/// What agrees with every unit, and so does all that is made of it: the units
+/// of a part that is told to be wrong, and of one that is made of too many
+/// different units to go on with.
+pub const ANY: UnitId = UnitId(1);
+
+/// The most different base units that one is made of. Nobody writes one near it,
+/// and a long chain of products would otherwise take its length squared.
+pub const MOST: usize = 100;
+pub const TOO_MANY: &str = "this is made of more than 100 different units";
+
 /// Things and their exponents, in order of the things, none to the power 0.
 pub type Powers = Vec<(u32, i32)>;
 
@@ -44,8 +54,6 @@ pub struct Units {
     ids: Map<Powers, UnitId>,
     /// Products worked out before: of the first and the second to a power.
     products: Map<(UnitId, UnitId, i32), UnitId>,
-    /// How many powers `all` has written down.
-    size: usize,
 }
 
 impl Default for Units {
@@ -53,10 +61,10 @@ impl Default for Units {
         Units {
             bases: Vec::new(),
             named: Map::default(),
-            all: vec![Powers::new()],
+            // `DIMENSIONLESS`, and `ANY`, which no powers lead to.
+            all: vec![Powers::new(), Powers::new()],
             ids: Map::from_iter([(Powers::new(), DIMENSIONLESS)]),
             products: Map::default(),
-            size: 0,
         }
     }
 }
@@ -66,8 +74,10 @@ impl Units {
         &self.all[unit.0 as usize]
     }
 
+    /// How many powers are written down.
+    #[cfg(test)]
     pub fn size(&self) -> usize {
-        self.size
+        self.all.iter().map(Vec::len).sum()
     }
 
     /// The name of a base unit, or none for one that stands for units still to
@@ -77,11 +87,13 @@ impl Units {
     }
 
     fn of_powers(&mut self, powers: Powers) -> UnitId {
+        if powers.len() > MOST {
+            return ANY;
+        }
         if let Some(&unit) = self.ids.get(&powers) {
             return unit;
         }
         let unit = UnitId(self.all.len() as u32);
-        self.size += powers.len();
         self.all.push(powers.clone());
         self.ids.insert(powers, unit);
         unit
@@ -115,6 +127,9 @@ impl Units {
         if a == DIMENSIONLESS && n == 1 {
             return b;
         }
+        if a == ANY || b == ANY {
+            return ANY;
+        }
         if let Some(&unit) = self.products.get(&(a, b, n)) {
             return unit;
         }
@@ -139,7 +154,7 @@ impl Units {
 
     /// The unit whose `n`th power is `a`, if there is one.
     pub fn root(&mut self, a: UnitId, n: i32) -> Option<UnitId> {
-        if n.unsigned_abs() == 1 {
+        if n.unsigned_abs() == 1 || a == ANY {
             return Some(self.power(a, n));
         }
         let one = |&(base, e): &(u32, i32)| (e % n == 0).then(|| (base, e / n));

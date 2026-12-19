@@ -137,6 +137,63 @@ fn the_parts_of_a_conveyor_have_units() {
             "students: in its capacity, the terms of a sum should have the same units, but have 'person' and 'month'"
         ]
     );
+    // It is in none of the texts that a host shows as the stock's.
+    assert_eq!(
+        check(&inside)[0].location().map(|l| (l.start, l.end)),
+        Some((0, 0))
+    );
+}
+
+/// A leak whose fraction is its own equation, as Stella writes it: that is no
+/// equation of the flow's, which has the units of any other flow.
+#[test]
+fn a_leaks_equation_is_its_fraction() {
+    let leak = |is_rate: bool, equation: &str, units: Option<&str>| {
+        let mut project = belt(
+            Some("person"),
+            is_rate,
+            ["month", "person", "person/month", "dmnl"],
+        );
+        project.models[0].variables.rewrite(|all| {
+            for v in all {
+                if let datamodel::Variable::Flow(f) = v
+                    && f.ident == "leaving"
+                {
+                    f.compat.leakage.as_mut().expect("it leaks").fraction = None;
+                    f.equation = datamodel::Equation::Scalar(equation.to_string());
+                    f.units = units.map(String::from);
+                }
+            }
+        });
+        let of_leak = |d: &Diagnostic| d.location().map(|l| (l.start, l.end));
+        let places: Vec<_> = check(&project).iter().map(of_leak).collect();
+        (told(&project), places)
+    };
+    let flow = Some("person/month");
+    for units in [flow, None] {
+        assert_eq!(leak(false, "leaks", units).0, [""; 0], "{units:?}");
+        assert_eq!(leak(true, "leaks / len", units).0, [""; 0], "{units:?}");
+        assert_eq!(
+            leak(true, "leaks", units).0,
+            ["leaving: its leak rate computes to units 'dmnl', but it should have '1/month'"]
+        );
+        // A host shows that text, so the place in it is told.
+        let inside = leak(false, "leaks * (cap + len)", units);
+        assert_eq!(inside.1, [Some((9, 18))]);
+        assert_eq!(
+            inside.0,
+            [
+                "leaving: in its leak fraction, the terms of a sum should have the same units, but have 'person' and 'month'"
+            ]
+        );
+    }
+    // Its own units are still those of a flow of the stock.
+    assert_eq!(
+        leak(false, "leaks", Some("month")).0,
+        [
+            "leaving: this flow has units 'month', but the stock 'students' it fills or drains needs 'person/month'"
+        ]
+    );
 }
 
 /// A module of a library's model is told of as the function it is.
@@ -225,6 +282,10 @@ fn a_row_says_where_it_is_and_how_bad() {
     });
     let wrong = "x: in its initial equation, the equation computes to units 'widget^2', but the variable's specified units are 'widget'";
     assert_eq!(told(&project), [wrong]);
+    assert_eq!(
+        check(&project)[0].location().map(|l| (l.start, l.end)),
+        Some((0, 0))
+    );
 }
 
 #[test]

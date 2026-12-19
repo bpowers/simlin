@@ -7,12 +7,13 @@
 
 use std::collections::HashSet;
 
-use super::algebra::{DIMENSIONLESS, UnitId, Units};
+use super::algebra::{ANY, DIMENSIONLESS, UnitId, Units};
 use super::check::{At, Checker, Why};
 use crate::finding::{Finding, FindingKind, Place};
 use crate::ir::{Binary, ExprId, Op, Ternary, VarId};
 use crate::lower::{Class, Target, Text};
 use crate::names::PATH;
+use crate::parse::Span;
 
 /// Whose a false claim is.
 struct Whose {
@@ -29,12 +30,34 @@ impl Checker<'_> {
     /// and gives back the units.
     pub fn tell(mut self) -> (Units, Vec<Finding>) {
         self.telling = true;
+        let untrue = std::mem::take(&mut self.untrue);
+        self.told = untrue.iter().map(|one| one.1).collect();
+        // What a function makes of an argument that is wrong is off by the same
+        // units, which is no other mistake.
+        let mut of_arguments = HashSet::new();
+        for &(at, _, off) in &untrue {
+            if self.is_argument(at.var) {
+                let told = self.whose(at).told;
+                of_arguments.extend([(told, off), (told, self.units.power(off, -1))]);
+            }
+        }
         let mut all = Vec::new();
-        for (at, why, off) in std::mem::take(&mut self.untrue) {
+        for (at, why, off) in untrue {
             self.at = at;
             let whose = self.whose(at);
+            if of_arguments.contains(&(whose.told, off)) && !self.is_argument(at.var) {
+                continue;
+            }
             let is_inside = whose.told != whose.origin;
-            let mut message = self.describe(at, why, off);
+            let Some(mut message) = self.describe(at, why, off) else {
+                continue;
+            };
+            let place = whose.text.filter(|_| !is_inside).zip(self.span_of(why));
+            let place = place.map(|(text, span)| Place {
+                clause: text.clause as usize,
+                initial: text.initial,
+                span,
+            });
             if is_inside {
                 let origin = self.flat.var(whose.origin);
                 let (function, name) = (
@@ -49,34 +72,29 @@ impl Checker<'_> {
             // not say what its units are, soon puts everything around it in the
             // wrong. The first is where to look.
             let once = if is_inside {
-                self.flat.var(whose.origin).scope.to_string()
+                (self.flat.var(whose.origin).scope.to_string(), None)
             } else if self.is_said(whose.told) {
-                message.clone()
+                let at = place.map(|p| (p.clause, p.initial, p.span.start, p.span.end));
+                (message.clone(), at)
             } else {
-                String::new()
+                Default::default()
             };
-            all.push((whose, is_inside, once, message, self.place_of(why)));
+            all.push((whose.told, is_inside, once, message, place));
         }
-        all.sort_by_key(|one| one.0.told);
+        all.sort_by_key(|one| one.0);
         let mut findings = Vec::new();
         let (mut told, mut told_of_functions) = (HashSet::new(), HashSet::new());
-        for (whose, is_inside, once, message, x) in all {
-            let var = self.flat.var(whose.told);
+        for (v, is_inside, once, message, place) in all {
+            let var = self.flat.var(v);
             let model = self.flat.scopes[var.scope as usize].model;
             // A mistake in a function is one, however many calls of it have it.
             let is_new = self.project.gives_units(model)
                 && told.insert((model, var.name, once))
                 && (!is_inside || told_of_functions.insert((model, message.clone())));
             if is_new {
-                let text = whose.text.filter(|_| !is_inside).zip(x);
-                let place = text.map(|(text, x)| Place {
-                    clause: text.clause as usize,
-                    initial: text.initial,
-                    span: self.flat.exprs.span(x),
-                });
                 let project = self.project.project;
                 let kind = FindingKind::Units;
-                findings.push(self.flat.finding(project, whose.told, kind, place, message));
+                findings.push(self.flat.finding(project, v, kind, place, message));
             }
         }
         (self.units, findings)
@@ -107,11 +125,19 @@ impl Checker<'_> {
         Whose { told, origin, text }
     }
 
-    /// The part of an equation that a claim is about.
-    fn place_of(&self, why: Why) -> Option<ExprId> {
+    /// Whether a variable is an input of a function where that is called.
+    fn is_argument(&self, v: VarId) -> bool {
+        let by = self.flat.scopes[self.flat.var(v).scope as usize].by;
+        self.is_port[v.0 as usize] && by.is_some_and(|by| self.flat.var(by).class != Class::Module)
+    }
+
+    /// Where the part of an equation is that a claim is about.
+    fn span_of(&self, why: Why) -> Option<Span> {
+        let exprs = &self.flat.exprs;
         match why {
-            Why::Equation(x) | Why::Parts(x, ..) | Why::Fallback(x, _) => Some(x),
-            Why::DelayTime(x) | Why::Root(x, _) => Some(x),
+            Why::Equation(x) | Why::Parts(x, ..) | Why::Fallback(x, _) => Some(exprs.span(x)),
+            Why::DelayTime(x) | Why::Root(x, _) => Some(exprs.span(x)),
+            Why::Arms(x, i) => Some(exprs.passed_over(x)[i as usize].span),
             Why::Flow(_) => None,
         }
     }
@@ -123,9 +149,15 @@ impl Checker<'_> {
         path.rsplit(PATH).next().unwrap_or_default()
     }
 
-    fn describe(&mut self, at: At, why: Why, off: UnitId) -> String {
+    /// What is wrong, if it is not what something else that is told has done.
+    fn describe(&mut self, at: At, why: Why, off: UnitId) -> Option<String> {
         let flat = self.flat;
         let sides = self.sides(at.var, why);
+        // Nor is it known to be wrong where the two have too many units between
+        // them to compare, and one of the two is not known.
+        if sides.contains(&Some(ANY)) || off == ANY && sides.contains(&None) {
+            return None;
+        }
         let show = |unit| self.units.show(unit, &self.project.definitions.names);
         let (sides, off) = (sides.map(|unit| unit.map(show)), show(off));
         // The two sides in a sentence, or where one of them is not known, the two
@@ -135,20 +167,20 @@ impl Checker<'_> {
             _ => format!("the units of {both} differ by a factor of '{off}'"),
         };
         let var = flat.var(at.var);
-        match why {
+        Some(match why {
             Why::Equation(_) if self.is_port[at.var.0 as usize] => {
                 let input = flat.names.str(var.name);
-                let by = flat.scopes[var.scope as usize].by;
-                if by.is_some_and(|by| flat.var(by).class == Class::Module) {
+                if !self.is_argument(at.var) {
                     let what = format!("its input '{input}'");
                     let both = format!("{what} and what that is given");
-                    return differ(&format!("{what} is given units"), "has", &both);
+                    differ(&format!("{what} is given units"), "has", &both)
+                } else {
+                    let function = self.function(var.scope);
+                    let what = format!("the argument '{input}' of {function}");
+                    let needs = format!("{function} needs");
+                    let both = format!("{what} and what {needs}");
+                    differ(&format!("{what} has units"), &needs, &both)
                 }
-                let function = self.function(var.scope);
-                let what = format!("the argument '{input}' of {function}");
-                let needs = format!("{function} needs");
-                let both = format!("{what} and what {needs}");
-                differ(&format!("{what} has units"), &needs, &both)
             }
             Why::Equation(_) if var.class == Class::Previous => match &sides {
                 [Some(a), Some(b)] => {
@@ -173,6 +205,12 @@ impl Checker<'_> {
                 let both = format!("the equation and {both}");
                 differ("the equation computes to units", other, &both)
             }
+            Why::Arms(..) => match &sides {
+                [Some(a), Some(b)] => {
+                    format!("IF branches have different units: then '{a}', else '{b}'")
+                }
+                _ => differ("", "", "the branches of IF"),
+            },
             Why::Parts(x, ..) | Why::Fallback(x, _) => {
                 let what = self.parts(x);
                 match (flat.exprs.op(x), &sides) {
@@ -225,7 +263,7 @@ impl Checker<'_> {
                     &format!("this flow and what the stock '{stock}' needs of it"),
                 )
             }
-        }
+        })
     }
 
     /// What each side of a claim comes to now, where that is known.
@@ -247,6 +285,14 @@ impl Checker<'_> {
                 sides
             }
             Why::Parts(_, a, b) => [self.found(|c| c.walk(a)), self.found(|c| c.walk(b))],
+            Why::Arms(x, i) => {
+                let over = flat.exprs.passed_over(x)[i as usize];
+                let mut sides = [self.found(|c| c.taken(x)), self.found(|c| c.walk(over.arm))];
+                if over.is_then {
+                    sides.reverse();
+                }
+                sides
+            }
             Why::Fallback(x, b) => {
                 let Op::Ternary(_, over, under, _) = flat.exprs.op(x) else {
                     unreachable!("it is a SAFEDIV")
@@ -265,13 +311,18 @@ impl Checker<'_> {
                 self.found(|c| Some(c.over_time(stock))),
             ],
             Why::Root(x, root) => {
-                let (Op::Unary(_, of) | Op::Binary(_, of, _)) = flat.exprs.op(x) else {
-                    unreachable!("it is a root or a power")
+                let (of, twice) = match flat.exprs.op(x) {
+                    Op::Binary(_, of, power) => (of, self.twice(power).unwrap_or(1)),
+                    Op::Unary(_, of) => (of, 1),
+                    _ => unreachable!("it is a root or a power"),
                 };
+                let of = self.found(|c| c.walk(of));
                 let root = self.of.get(root as usize).copied().flatten();
                 let square = root.map(|r| self.units.power(r, 2));
-                let square = square.filter(|&s| self.is_certain(s));
-                [self.found(|c| c.walk(of)), square]
+                match square.filter(|&s| self.is_certain(s)) {
+                    None => [of, None],
+                    square => [of.map(|of| self.units.power(of, twice)), square],
+                }
             }
         }
     }

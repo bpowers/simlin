@@ -1290,6 +1290,7 @@ leak rate: `1/t`; `<sample>` and `<arrest>`: dimensionless (both are
 dimensionless, so requiring `t` would reject valid sample expressions).
 Driven
 flows (primary outflow, leaks, admitted inflows) carry `S/t` like any flow.
+The equation of a leak-marked flow is its fraction (section 3.3), so it is held to the fraction's units and not to the flow's.
 
 **VM lifecycle**: `Vm::reset` re-initializes the conveyor side table exactly as
 it re-runs initials (the belt is derived state — same pattern as the

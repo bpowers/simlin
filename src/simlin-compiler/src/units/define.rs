@@ -8,7 +8,7 @@
 //! built-in ones that it does not claim for itself, and any other name, which is
 //! a base unit of its own (XMILE 1.0 section 3.3.6).
 
-use super::algebra::{DIMENSIONLESS, UnitId, Units};
+use super::algebra::{ANY, DIMENSIONLESS, TOO_MANY, UnitId, Units};
 use crate::finding::FindingKind;
 use crate::names::{Map, Names, Sym};
 use crate::parse::{Span, number_length};
@@ -259,6 +259,9 @@ impl Definitions {
             r.at += 1;
             let by = self.factor(r)?;
             unit = self.units.times(unit, by, if op == '*' { 1 } else { -1 });
+            if unit == ANY {
+                return r.wrong(TOO_MANY);
+            }
         }
         Ok(unit)
     }

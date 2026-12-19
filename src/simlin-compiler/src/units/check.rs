@@ -9,7 +9,9 @@
 //! product of unknown units that has to come to nothing. Nothing is tried twice,
 //! so all of it takes time in proportion to the equations.
 
-use super::algebra::{DIMENSIONLESS, Powers, UnitId, Units, include};
+use std::collections::HashSet;
+
+use super::algebra::{ANY, DIMENSIONLESS, Powers, UnitId, Units, include};
 use super::{Said, Units as Project};
 use crate::ir::{
     Access, ArrayFunction, Axis, Binary, ExprId, Index, Op, Reducer, Ternary, Unary, VarId, points,
@@ -19,12 +21,15 @@ use crate::names::Map;
 use crate::project::{Kind, Variable};
 
 /// What a claim says are the same.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Why {
     /// A variable's equation, and the variable.
     Equation(ExprId),
     /// Two parts of the first.
     Parts(ExprId, ExprId, ExprId),
+    /// The arm of an `IF` that is always taken, and the second, which is not: by
+    /// its place among those that were passed over for the first.
+    Arms(ExprId, u32),
     /// The quotient of a `SAFEDIV`, and the second, which it gives for none.
     Fallback(ExprId, ExprId),
     /// How long a `DELAY` is, and the time.
@@ -79,6 +84,9 @@ pub struct Checker<'a> {
     /// Set when every claim is made, and expressions are walked again to say
     /// what their units are.
     pub telling: bool,
+    /// The claims that are told to be false: what one is about is not to put what
+    /// it is a part of in the wrong as well.
+    pub told: HashSet<Why>,
     pub claims: Vec<Claim>,
     pub unknowns: Powers,
     /// Room to work out a claim's unknowns in.
@@ -106,6 +114,7 @@ impl<'a> Checker<'a> {
             },
             is_port: vec![false; count],
             telling: false,
+            told: HashSet::new(),
             claims: Vec::with_capacity(count),
             unknowns: Powers::with_capacity(count * 2),
             room: Powers::new(),
@@ -215,7 +224,7 @@ impl<'a> Checker<'a> {
     /// What an equation computes has the units of its variable.
     fn equation(&mut self, x: ExprId) {
         let v = self.at.var.0;
-        if let Some(unit) = self.walk(x) {
+        if let Some(unit) = self.walk(x).filter(|&unit| unit != ANY) {
             let is_free = !self.is_port[v as usize] && !self.in_terms.contains_key(&v);
             if self.of[v as usize].is_none() && self.factors.is_empty() && is_free {
                 self.of[v as usize] = Some(unit);
@@ -267,8 +276,20 @@ impl<'a> Checker<'a> {
 
     /// The units of an expression, its unknown factors left at the end of
     /// `factors`. None for a number, which has whatever units are wanted of it:
-    /// `MAX(0, land)` is land, though `1 dmnl + land` would be a mistake.
+    /// `MAX(0, land)` is land, though `1 dmnl + land` would be a mistake. And
+    /// `ANY` for one with something in it that is told of already.
     pub fn walk(&mut self, x: ExprId) -> Option<UnitId> {
+        let from = self.factors.len();
+        let mut unit = self.taken(x);
+        for (i, over) in self.flat.exprs.passed_over(x).iter().enumerate() {
+            unit = self.agree(from, unit, over.arm, Why::Arms(x, i as u32));
+        }
+        unit
+    }
+
+    /// The units of an expression, whatever those are that it was taken in place
+    /// of.
+    pub fn taken(&mut self, x: ExprId) -> Option<UnitId> {
         let from = self.factors.len();
         let exprs = &self.flat.exprs;
         match exprs.op(x) {
@@ -303,18 +324,12 @@ impl<'a> Checker<'a> {
                 }
                 Binary::Pow => {
                     self.visit(b);
-                    match exprs.op(b) {
-                        Op::Const(n)
-                            if (n * 2.0).fract() == 0.0 && n.abs() < f64::from(i32::MAX / 2) =>
-                        {
-                            let unit = self.walk(a)?;
-                            self.half_powers(from, unit, (n * 2.0) as i32, x)
-                        }
-                        _ => {
-                            self.visit(a);
-                            None
-                        }
-                    }
+                    let Some(twice) = self.twice(b) else {
+                        self.visit(a);
+                        return None;
+                    };
+                    let unit = self.walk(a)?;
+                    self.half_powers(from, unit, twice, x)
                 }
                 Binary::Lt
                 | Binary::Le
@@ -440,14 +455,22 @@ impl<'a> Checker<'a> {
         let (Some(left), Some(right)) = (unit, other) else {
             return unit.or(other);
         };
-        if self.claim(from, middle, left, right, why) {
+        let is_wrong = left == ANY || right == ANY || self.told.contains(&why);
+        if !is_wrong && self.claim(from, middle, left, right, why) {
             self.factors.truncate(middle);
             return unit;
         }
-        // That is told of, and what it is a part of is not to be blamed for it
-        // as well: it may as well be a number.
         self.factors.truncate(from);
-        None
+        Some(ANY)
+    }
+
+    /// Twice a power, if it is a number and that is a whole one.
+    pub fn twice(&self, power: ExprId) -> Option<i32> {
+        let Op::Const(n) = self.flat.exprs.op(power) else {
+            return None;
+        };
+        let is_half = (n * 2.0).fract() == 0.0 && n.abs() < f64::from(i32::MAX / 2);
+        is_half.then_some((n * 2.0) as i32)
     }
 
     /// The units met since `from`, to the power of half of `twice`. Where that
@@ -462,11 +485,15 @@ impl<'a> Checker<'a> {
             return Some(unit);
         }
         if from == self.factors.len() {
+            let unit = self.settled(unit);
             let root = self.units.root(unit, 2);
+            if !self.is_certain(unit) {
+                return Some(root.unwrap_or(unit));
+            }
             if root.is_none() && !self.telling {
                 self.untrue.push((self.at, Why::Root(x, NOBODY), unit));
             }
-            return root;
+            return root.or(Some(ANY));
         }
         let mut root = NOBODY;
         if !self.telling {
@@ -484,7 +511,8 @@ impl<'a> Checker<'a> {
     /// Claims that `left`, with the factors from `from` on, is the same as
     /// `right`, with those from `middle` on, and says whether that may be so.
     fn claim(&mut self, from: usize, middle: usize, left: UnitId, right: UnitId, why: Why) -> bool {
-        if self.telling || (from == self.factors.len() && left == right) {
+        let is_same = from == self.factors.len() && left == right;
+        if self.telling || is_same || left == ANY || right == ANY {
             return true;
         }
         let known = self.units.times(left, right, -1);

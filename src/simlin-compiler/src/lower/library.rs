@@ -192,7 +192,10 @@ fn delay_n(name: &str, order: u32) -> Model {
     let mut variables: Vec<Variable> = rows.iter().map(|r| variable(r.0, r.1, r.2, r.3)).collect();
     // A quotient that is a whole number but for its last bit is that number.
     let steps = "int(delay_time/time_step + 0.000001)";
-    let stages = format!("init(max(1, min({order}, {steps})))");
+    // It is the 1 there that says how many has no units, and so that the delay
+    // time has those of the time step.
+    let one = "time_step/time_step";
+    let stages = format!("init(max({one}, min({order}, {steps})))");
     variables.push(variable("stages", &stages, &[], &[]));
     variables.push(variable("out_0", "0", &[], &[]));
     for k in 1..=order {

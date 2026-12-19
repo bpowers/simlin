@@ -55,6 +55,22 @@ const NAMED: &[(&str, &[&str], &[&str], &str)] = &[
          model's row: `defaults` is the delay of a risk, dmnl, and declared 1/month",
     ),
     (
+        "test/conveyors/covid19_severity.stmx",
+        &[
+            "contagious_deaths",
+            "non_contagious_deaths",
+            "tested_contagious_deaths",
+            "tested_non_contagious_deaths",
+            "testing_assymptomatic",
+            "testing_not_contagious",
+            "testing_symptomatic",
+            "testing_symptomatic_not_contagious",
+        ],
+        &[],
+        "they are leaks of a conveyor, whose equation is the rate that leaks and not the flow \
+         (XMILE 4.3), so they are right, and no more is wrong with the model",
+    ),
+    (
         "test/metasd/covid19-us-homer/homer v8/Covid19US v8.mdl",
         &[],
         &[
@@ -278,7 +294,12 @@ fn sweep(paths: &[String], all: bool) -> usize {
         let Some(project) = open(path) else { continue };
         opened += 1;
         let (old, new, _) = sides(&project);
-        if models(&old) != models(&new) {
+        // A model that nothing is said of any more had rows that name variables,
+        // all of which are listed.
+        let has_named = |m: &&str| old.iter().any(|r| r.model == **m && r.variable.is_some());
+        let is_same = models(&new).is_subset(&models(&old))
+            && models(&old).difference(&models(&new)).all(has_named);
+        if !is_same {
             wrong.push(format!("{path}: of other models: {old:#?} and {new:#?}"));
         }
         let (named, by_new) = (variables(&old), variables(&new));
@@ -353,24 +374,27 @@ fn every_corpus_model_has_the_same_said_of_its_units() {
     assert!(opened >= 480, "{opened} models opened");
 }
 
+/// What the older pass names of Workforce when every stock has a flow that there
+/// is none of: it takes its units from one stock, which counts tasks, and holds
+/// the others to them.
+const OF_A_FLOW_OF_NOTHING: [&str; 2] = ["expert-hours_worked_per_week", "hiring"];
+
 /// Why a row of the older pass is not there for a project that is broken in some
 /// way, if there is a reason. `is_wrong` is whether something else is wrong with
 /// the variable's equation.
 fn excused(path: &str, what: &str, row: &Row, is_wrong: bool) -> Option<&'static str> {
     let variable = row.variable.as_deref()?;
     let named = NAMED.iter().find(|n| n.0 == path);
-    match what {
-        // A table that cannot be read is no reason to hold what is looked up in
-        // it to what it gives, which has other units.
-        "a table that falls" => Some("it was taken for a variable with no table"),
-        // The model has one flow of no variable for every stock.
-        "a flow of nothing" if row.text.contains("computes to units") => {
-            Some("the flow that there is not had units, from one stock, for all the others")
-        }
-        _ if is_wrong => Some("its equation is wrong, and that is told"),
-        _ if named.is_some_and(|n| n.1.contains(&variable)) => Some("it is listed"),
-        _ => None,
+    if is_wrong {
+        return Some("its equation is wrong, and that is told");
     }
+    if named.is_some_and(|n| n.1.contains(&variable)) {
+        return Some("it is listed");
+    }
+    let is_of_nothing = what == "a flow of nothing"
+        && path.ends_with("/workforce.mdl")
+        && OF_A_FLOW_OF_NOTHING.contains(&variable);
+    is_of_nothing.then_some("the units of a flow that there is none of")
 }
 
 /// Holds every way to break some files to [`excused`], and says how many of the

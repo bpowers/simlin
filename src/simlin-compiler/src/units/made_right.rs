@@ -101,7 +101,7 @@ impl Maker {
         if depth == 0 {
             return self.leaf(unit);
         }
-        let kind = self.random.below(36);
+        let kind = self.random.below(39);
         let mut one = |unit| self.of(unit, depth - 1);
         match kind {
             0 => format!("({} + {})", one(unit), one(unit)),
@@ -200,6 +200,10 @@ impl Maker {
                 self.add(name.clone(), unit, format!("{name}[q] = 1 * {b}"), true);
                 format!("{name}[INT(TIME)]")
             }
+            // One branch of these is never taken.
+            36 => format!("(IF 1 THEN {} ELSE {})", one(unit), one(unit)),
+            37 => format!("(IF 1 > 2 THEN {} ELSE {})", one(unit), one(unit)),
+            38 => format!("DELAYN({}, {}, 2, {})", one(unit), one(DAY), one(unit)),
             _ if unit == DAY => "(TIME - INITIAL_TIME)".to_string(),
             _ => self.leaf(unit),
         }

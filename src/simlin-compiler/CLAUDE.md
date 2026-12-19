@@ -42,7 +42,10 @@ What holds there:
   A stock keeps its flows whatever is wrong with it (`Checker::flows_of`).
 - **What is right by how it is made is never told of** (`units/made_right.rs`: random models that are put together to have the units they say, any of them left out).
   When a rule is added, add it to the generator there.
-- **One mistake is told once**, however many elements, calls and uses of a model have it.
+- **One mistake is told once**, however many calls and uses of a model have it, and two are two: an element's own equation that is wrong has a finding of its own.
+  A part that is told to be wrong has the unit `ANY`, which agrees with whatever it is a part of; so has a product of more than `MOST` different units.
+- **The branch of an `IF` that is never taken is checked too**, since a person turns a part of a model off that way.
+  It is no part of the equation (`Exprs::passed_over`), so the machine does not have it.
 
 ## What holds
 

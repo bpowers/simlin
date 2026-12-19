@@ -14,6 +14,7 @@
 use crate::arithmetic::{self, truthy};
 use crate::dims::{DimId, Dims, MapId, NONE};
 use crate::finding::Limits;
+use crate::names::Map;
 use crate::parse::Span;
 use crate::table::Mode;
 
@@ -206,6 +207,19 @@ pub struct Exprs {
     /// worked out to is before the first, by its place in `indexes`.
     before: Vec<(u32, bool)>,
     lists: Vec<ExprId>,
+    /// By the arm of an `IF` that is its value whatever else is so, the one that
+    /// is not. Only a person has a use for that: it is no part of an equation.
+    passed_over: Map<ExprId, Vec<PassedOver>>,
+}
+
+/// The arm of an `IF` that is never taken, as its condition is a constant.
+#[derive(Clone, Copy, Debug)]
+pub struct PassedOver {
+    pub arm: ExprId,
+    /// Whether it is the one for a condition that holds.
+    pub is_then: bool,
+    /// Where the `IF` is.
+    pub span: Span,
 }
 
 impl Exprs {
@@ -358,16 +372,24 @@ impl Exprs {
 
     /// `IF`: one arm alone where the condition is a constant.
     pub fn choose(&mut self, condition: ExprId, then: ExprId, otherwise: ExprId) -> ExprId {
-        match self.known(condition) {
-            Some(v) => {
-                if truthy(v) {
-                    then
-                } else {
-                    otherwise
-                }
-            }
-            None => self.push(Op::Ternary(Ternary::If, condition, then, otherwise)),
-        }
+        let Some(v) = self.known(condition) else {
+            return self.push(Op::Ternary(Ternary::If, condition, then, otherwise));
+        };
+        let is_then = !truthy(v);
+        let (taken, arm) = if is_then {
+            (otherwise, then)
+        } else {
+            (then, otherwise)
+        };
+        let span = self.here;
+        let all = self.passed_over.entry(taken).or_default();
+        all.push(PassedOver { arm, is_then, span });
+        taken
+    }
+
+    /// The arms that were passed over for one.
+    pub fn passed_over(&self, taken: ExprId) -> &[PassedOver] {
+        self.passed_over.get(&taken).map_or(&[], |all| all)
     }
 
     /// The value of an expression that reads nothing but positions, at a point:

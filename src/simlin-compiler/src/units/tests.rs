@@ -6,8 +6,8 @@
 //! said of it.
 
 use super::Units;
+use super::algebra::{MOST, TOO_MANY};
 use super::define::Definitions;
-use super::solve::MOST;
 use crate::finding::{Finding, Limits};
 use crate::lower::Models;
 use crate::project::{Project, UnitDefinition};
@@ -99,6 +99,13 @@ fn what_an_equation_computes_is_held_to_what_is_said() {
                     "x: the equation computes to units 'w/day', but the variable's specified units are 'w'",
                 ],
             ),
+            // What is compared is true or not, which is no number of anything.
+            (
+                "x = a > 1 ~ w",
+                &[
+                    "x: the equation computes to units 'dmnl', but the variable's specified units are 'w'",
+                ],
+            ),
             (
                 "x = IF a > 0 THEN a ELSE b ~ w",
                 &["x: IF branches have different units: then 'w', else 'g'"],
@@ -131,6 +138,106 @@ fn what_an_equation_computes_is_held_to_what_is_said() {
                 &[
                     "x: the terms of a sum should have the same units, but have 'w' and 'g'",
                     "y: the equation computes to units 'w', but the variable's specified units are 'g'",
+                ],
+            ),
+        ],
+    );
+}
+
+/// What a mistake is a part of is not to be blamed for it as well, whether the
+/// units in it were said or are found later. Two mistakes are two.
+#[test]
+fn a_mistake_is_told_once() {
+    let sum = "x: the terms of a sum should have the same units, but have 'w' and 'g'";
+    let square = "x: the argument 'i' of square has units 'w', but square needs 'dmnl'";
+    let head = "clock day\na = 1 ~ w\nb = 2 ~ g\nt = 5 ~ day\nlate = 1\nz = late ~ w";
+    for (equation, wanted) in [
+        ("a + b - b ~ w", &[sum][..]),
+        ("MAX(a + b, b) ~ w", &[sum]),
+        ("(a + b) * t ~ w*day", &[sum]),
+        ("t / (a + b) ~ day/w", &[sum]),
+        ("SQRT(a + b) ~ w", &[sum]),
+        ("ABS((a + b)^2) ~ w", &[sum]),
+        ("IF t > 1 THEN a + b ELSE b ~ w", &[sum]),
+        ("late + b ~ g", &[sum]),
+        ("(late + b) * t - b ~ g", &[sum]),
+        (
+            "SQRT(a) + b ~ w",
+            &[
+                "x: the argument to SQRT has units 'w', which is not a perfect square, so its square root has no valid units",
+            ],
+        ),
+        ("square(a) ~ w", &[square]),
+        ("t / square(a) ~ day/w", &[square]),
+        (
+            "outer(a) ~ w",
+            &["x: the argument 'j' of outer has units 'w', but outer needs 'dmnl'"],
+        ),
+        (
+            "square(a) ~ g",
+            &[
+                "x: the equation computes to units 'dmnl', but the variable's specified units are 'g'",
+                square,
+            ],
+        ),
+        (
+            "(a + b) * MAX(a, b) ~ w",
+            &[
+                sum,
+                "x: the arguments of MAX should have the same units, but have 'w' and 'g'",
+            ],
+        ),
+        ("(a + b) - (a + b) ~ w", &[sum, sum]),
+    ] {
+        let functions = "model square(i) = o\ni = 0\no = i * i ~ i\nmodel outer(j) = o\nj = 0\no = square(j) ~ j";
+        hold(&[(&format!("{head}\nx = {equation}\n{functions}"), wanted)]);
+    }
+    // And it says nothing of what is in it that has no units of its own.
+    hold_with(
+        head,
+        &[
+            (
+                "x = a + b\ny = x ~ w\nv = x ~ g",
+                &[
+                    sum,
+                    "v: the equation computes to units 'w', but the variable's specified units are 'g'",
+                ],
+            ),
+            (
+                "k = 2\nx = DELAY(a, (a + b) * k) ~ w\ny = k ~ w\nv = k ~ g",
+                &[
+                    sum,
+                    "v: the equation computes to units 'w', but the variable's specified units are 'g'",
+                ],
+            ),
+        ],
+    );
+}
+
+/// An `IF` whose condition is a number has the units of the branch that is taken,
+/// and the other has to have them too: that is how a part of a model is turned
+/// off.
+#[test]
+fn the_branch_that_is_never_taken_is_checked() {
+    let head = "a = 1 ~ w\nb = 2 ~ g";
+    let branches = "x: IF branches have different units: then 'w', else 'g'";
+    hold_with(
+        head,
+        &[
+            ("x = IF 1 THEN a ELSE a * 2 ~ w", &[]),
+            ("x = IF 1 THEN a ELSE b ~ w", &[branches]),
+            ("x = IF 0 THEN a ELSE b ~ g", &[branches]),
+            ("x = 2 * (IF 1 > 2 THEN a ELSE b) ~ g", &[branches]),
+            (
+                "x = IF 0 THEN a + b ELSE a ~ w",
+                &["x: the terms of a sum should have the same units, but have 'w' and 'g'"],
+            ),
+            ("x = IF 1 THEN (IF 1 THEN a ELSE a) ELSE b ~ w", &[branches]),
+            ("x = IF 1 THEN (IF 1 THEN a ELSE b) ELSE a ~ w", &[branches]),
+            (
+                "x = IF 1 THEN 5 ELSE b ~ w",
+                &[
+                    "x: the equation computes to units 'g', but the variable's specified units are 'w'",
                 ],
             ),
         ],
@@ -238,7 +345,17 @@ fn powers_and_roots() {
                 "r: what a square root is taken of has units 'm', but what is made of the root wants 'm^2'",
             ],
         ),
-        // A square of units that nobody gave cannot be a length.
+        // Of what is found later.
+        (
+            "clock day\na = 4 ~ m*m\nx = SMTH1(a, TIME)^1.5 ~ kg",
+            &[
+                "x: what a square root is taken of has units 'm^6', but what is made of the root wants 'kg^2'",
+            ],
+        ),
+        (
+            "clock day\na = 4 ~ m*m\nx = SMTH1(a, TIME)^1.5 / SMTH1(a, TIME) ~ kg",
+            &["x: the equation computes to units 'm', but the variable's specified units are 'kg'"],
+        ),
         (
             "l = 1 ~ m\na = 4\nr = a * a + l",
             &["r: the terms of a sum should have the same units, but differ by a factor of '1/m'"],
@@ -334,10 +451,11 @@ fn an_array_has_one_unit() {
                     "x: the equation computes to units 'w/day', but the variable's specified units are 'w'",
                 ],
             ),
-            // The same thing wrong with each element is one thing.
+            // Each element's own equation that is wrong has to be put right.
             (
-                "x[a] = rate ~ w\nx[b] = rate\nx[c] = rate * 1",
+                "x[a] = rate ~ w\nx[b] = 1\nx[c] = rate * 1",
                 &[
+                    "x: the equation computes to units 'w/day', but the variable's specified units are 'w'",
                     "x: the equation computes to units 'w/day', but the variable's specified units are 'w'",
                 ],
             ),
@@ -477,6 +595,11 @@ fn functions_are_checked_where_they_are_called() {
             &["x: PREVIOUS fallback has units 'g' but expected 'w'"],
         )],
     );
+    one("DELAYN(a, t, 3, a)", &[]);
+    one(
+        "DELAYN(a, bad, 3, a)",
+        &["x: the argument 'delay_time' of delayn3 has units 'g', but delayn3 needs 'year'"],
+    );
     one("DELAY(a, t, a)", &[]);
     one(
         "DELAY(a, t, bad)",
@@ -595,6 +718,14 @@ fn a_module_is_checked_once_and_what_it_is_given_where_it_is_used() {
                 "part.bad: the equation computes to units 'w', but the variable's specified units are 'g'",
             ],
         ),
+        // Two models are two, though what is wrong with each reads the same.
+        (
+            "a = 1 ~ w\nx = a ~ g\nmodule m = part\nmodel part\na = 1 ~ w\nx = a ~ g",
+            &[
+                "x: the equation computes to units 'w', but the variable's specified units are 'g'",
+                "part.x: the equation computes to units 'w', but the variable's specified units are 'g'",
+            ],
+        ),
         // Only the models that give units are told of.
         (
             &format!("b = 1\nmodule m = part in<-b\n{part}"),
@@ -695,7 +826,7 @@ fn a_finding_points_at_the_text() {
             &["a + PREVIOUS(a, b * 2)", "b * 2"],
         ),
         ("x = SMTH1(a * 2, b * 3)", &["SMTH1(a * 2, b * 3)", "b * 3"]),
-        ("x = a + SQRT(a) * 3", &["a + SQRT(a) * 3", "SQRT(a)"]),
+        ("x = a + SQRT(a) * 3", &["SQRT(a)"]),
         (
             "x[p] = 1\nx[q] = 1 * PREVIOUS(b, a)",
             &["1 * PREVIOUS(b, a)", "a"],
@@ -715,6 +846,8 @@ fn a_finding_points_at_the_text() {
         };
         assert_eq!(at(&text::read(&text).0), wanted, "{equation}");
     }
+    let text = format!("{head}\nx = 2 * (IF 1 THEN a ELSE b) ~ w");
+    assert_eq!(at(&text::read(&text).0), ["IF 1 THEN a ELSE b"]);
     // In a call of what has a module of its own in it.
     let with_module = "model twice(b) = twice
         b = 0
@@ -779,8 +912,34 @@ fn a_long_chain_of_products_is_not_written_out() {
     let mut models = Models::new(&project, Limits::default());
     let main = models.main().expect("it has a main model");
     units.check(&models.lower(main).flat);
-    let size = units.definitions.units.size();
-    assert!((MOST..MOST * 2).contains(&size), "{size}");
+    // Two that come to more than one can have between them are told of if both
+    // are known, and not if they are not.
+    let count = MOST * 2 / 3;
+    for is_known in [true, false] {
+        let mut names = vec!["last".to_string()];
+        let mut product = |name: &str| {
+            let own: Vec<String> = (0..count).map(|i| format!("{name}{i}")).collect();
+            let product = own.join(" * ");
+            names.splice(0..0, own);
+            product + " * last"
+        };
+        let mut text = format!("s = p + q\np = {}\nq = {}\n", product("p"), product("q"));
+        for name in names {
+            let units = if is_known {
+                format!(" ~ {name}")
+            } else {
+                String::new()
+            };
+            text += &format!("{name} = 1{units}\n");
+        }
+        let found = said(&(text + "w = 1 ~ w"));
+        assert_eq!(found.len(), usize::from(is_known), "{found:?}");
+        let sum = "s: the terms of a sum should have the same units, but have '";
+        assert!(found.iter().all(|f| f.starts_with(sum)), "{found:?}");
+    }
+    // Written out they would be nine million.
+    let (size, variables) = (units.definitions.units.size(), 9000);
+    assert!(size > variables && size < variables * MOST, "{size}");
 }
 
 fn read(declared: &[UnitDefinition], text: &str) -> String {
@@ -807,6 +966,9 @@ fn texts_of_units() {
         unit("people", None, &["person", "persons"]),
         unit("s", None, &["Second", "seconds"]),
     ];
+    assert!(TOO_MANY.contains(&format!(" {MOST} ")));
+    let many: Vec<String> = (0..=MOST).map(|i| format!("u{i}")).collect();
+    let many = many.join("*");
     for (text, wanted) in [
         ("m^2/s", "meter^2/s"),
         ("person * people * persons", "people^3"),
@@ -854,6 +1016,7 @@ fn texts_of_units() {
         ("(m", "2..3: a `)` belongs here"),
         ("(m \u{20ac}", "3..6: a `)` belongs here"),
         ("m {or} s", "7..8: a `*` or `/` belongs between two units"),
+        (&many, &format!("394..395: {TOO_MANY}")),
     ] {
         assert_eq!(read(&declared, text), wanted, "{text}");
     }

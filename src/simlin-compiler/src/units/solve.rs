@@ -9,11 +9,6 @@ use std::collections::VecDeque;
 use super::algebra::{DIMENSIONLESS, UnitId};
 use super::check::{Checker, Claim, Why};
 
-/// The most powers of base units that may be written down for the sake of
-/// variables that nobody gave any. No model comes near it. Without it a chain of
-/// products that was made for the purpose would take its length squared.
-pub const MOST: usize = 1 << 20;
-
 /// What is looked at next: a claim that is ready, or an unknown that nothing has
 /// given.
 enum Next {
@@ -83,7 +78,6 @@ impl Checker<'_> {
                     }
                 }
                 Some(Next::Unknown(v)) if self.of[v].is_some() => None,
-                Some(Next::Unknown(_)) if self.units.size() >= MOST => break,
                 Some(Next::Unknown(v)) => Some((v, self.units.stand_in())),
             };
             let Some((v, unit)) = found else { continue };

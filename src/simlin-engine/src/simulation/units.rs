@@ -14,6 +14,7 @@ use simlin_base::datamodel::{self, UnitMap};
 use simlin_compiler::{At, Clause, Finding, FindingKind, Kind, Project, Variable};
 
 use super::findings;
+use crate::conveyor_compile::{LeakFractionSource, leak_fraction_source};
 use crate::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticError, DiagnosticSeverity};
 
 /// Everything there is to say of the units of a project: its definitions of
@@ -91,9 +92,14 @@ impl UnitReader {
     }
 }
 
-/// A part of a conveyor that has an equation of its own: the variable to tell of
-/// it, and what it is.
-type Part = (String, &'static str);
+/// A part of a conveyor that has an equation of its own.
+struct Part {
+    /// The variable to tell of it.
+    of: String,
+    what: &'static str,
+    /// Whether its text is what a host shows as that variable's equation.
+    is_shown: bool,
+}
 
 /// What the name of a variable that holds a part starts with. No name that a
 /// person can write does.
@@ -102,6 +108,11 @@ const PART: &str = "$part ";
 /// Adds a variable for each part of a conveyor, whose units are those that the
 /// part has to have (`docs/design/conveyors.md`, section 9.8). What a conveyor
 /// samples and is stopped by are conditions, and have none.
+///
+/// The equation of a leak is a part too, and not the flow's, which the conveyor
+/// works out: XMILE has the leak say "the leakage fraction for this conveyor
+/// outflow" (section 4.3, `docs/reference/xmile-v1.0.html`), and Stella writes it
+/// as the flow's own equation (`docs/design/conveyors.md`, section 3.3).
 ///
 /// A conveyor that does not say what its units are has none to hold them to.
 fn add_parts(project: &datamodel::Project, given: &mut Project) -> Vec<Part> {
@@ -113,9 +124,7 @@ fn add_parts(project: &datamodel::Project, given: &mut Project) -> Vec<Part> {
             let datamodel::Variable::Stock(stock) = v else {
                 continue;
             };
-            let units = stock.units.as_deref().unwrap_or_default().trim();
-            let Some(conveyor) = stock.compat.conveyor.as_ref().filter(|_| !units.is_empty())
-            else {
+            let Some(conveyor) = &stock.compat.conveyor else {
                 continue;
             };
             let dimensions = match &stock.equation {
@@ -123,56 +132,92 @@ fn add_parts(project: &datamodel::Project, given: &mut Project) -> Vec<Part> {
                 datamodel::Equation::ApplyToAll(dims, _)
                 | datamodel::Equation::Arrayed(dims, ..) => dims.clone(),
             };
-            let mut add = |of: &str, what, equation: &str, units: String| {
-                into.variables.push(Variable {
-                    name: format!("{PART}{}", parts.len()),
-                    kind: Kind::Value,
-                    dimensions: dimensions.clone(),
-                    units: Some(units),
-                    clauses: vec![Clause {
-                        at: At::Rest,
-                        equation: Some(equation.to_string()),
-                        initial: None,
-                        table: None,
-                    }],
-                });
-                parts.push((of.to_string(), what));
+            let part = |equation: &str| Variable {
+                name: String::new(),
+                kind: Kind::Value,
+                dimensions: dimensions.clone(),
+                units: None,
+                clauses: vec![Clause {
+                    at: At::Rest,
+                    equation: Some(equation.to_string()),
+                    initial: None,
+                    table: None,
+                }],
             };
-            let me = &stock.ident;
-            add(me, "transit time", &conveyor.transit_time, time.clone());
-            if let Some(capacity) = &conveyor.capacity {
-                add(me, "capacity", capacity, units.to_string());
-            }
-            if let Some(limit) = &conveyor.inflow_limit {
-                add(me, "inflow limit", limit, format!("({units})/({time})"));
-            }
+            let mut fractions = Vec::new();
             for flow in &stock.outflows {
                 let Some(datamodel::Variable::Flow(flow)) = model.get_variable(flow) else {
                     continue;
                 };
-                let leak = flow.compat.leakage.as_ref();
-                let Some(fraction) = leak.and_then(|l| l.fraction.as_ref()) else {
+                let own = into.variables.iter_mut().find(|v| v.name == flow.ident);
+                let Some((leak, own)) = flow.compat.leakage.as_ref().zip(own) else {
                     continue;
                 };
-                if conveyor.exponential_leak {
-                    add(&flow.ident, "leak rate", fraction, format!("1/({time})"));
-                } else {
-                    add(&flow.ident, "leak fraction", fraction, "dmnl".to_string());
+                let driven = own.clauses.iter().map(|c| Clause {
+                    at: c.at.clone(),
+                    equation: None,
+                    initial: None,
+                    table: None,
+                });
+                let driven = Variable {
+                    clauses: driven.collect(),
+                    ..own.clone()
+                };
+                let own = std::mem::replace(own, driven);
+                match leak_fraction_source(Some(leak), &flow.equation) {
+                    LeakFractionSource::Explicit(text) => {
+                        fractions.push((&flow.ident, part(text), false));
+                    }
+                    LeakFractionSource::FlowEquation(_) => fractions.push((&flow.ident, own, true)),
+                    LeakFractionSource::Absent => {}
                 }
+            }
+            let units = stock.units.as_deref().unwrap_or_default().trim();
+            if units.is_empty() {
+                continue;
+            }
+            let mut add = |of: &str, what, is_shown, equation, units: String| {
+                into.variables.push(Variable {
+                    name: format!("{PART}{}", parts.len()),
+                    kind: Kind::Value,
+                    units: Some(units),
+                    ..equation
+                });
+                let of = of.to_string();
+                parts.push(Part { of, what, is_shown });
+            };
+            let me = &stock.ident;
+            let transit = part(&conveyor.transit_time);
+            add(me, "transit time", false, transit, time.clone());
+            if let Some(capacity) = &conveyor.capacity {
+                add(me, "capacity", false, part(capacity), units.to_string());
+            }
+            if let Some(limit) = &conveyor.inflow_limit {
+                let units = format!("({units})/({time})");
+                add(me, "inflow limit", false, part(limit), units);
+            }
+            for (flow, fraction, is_shown) in fractions {
+                let (what, units) = if conveyor.exponential_leak {
+                    ("leak rate", format!("1/({time})"))
+                } else {
+                    ("leak fraction", "dmnl".to_string())
+                };
+                add(flow, what, is_shown, fraction, units);
             }
         }
     }
     parts
 }
 
-/// A finding of a variable that holds a part, as one of what it is a part of. It
-/// has no place in a text that a host shows. What the units are that it has to
-/// have is not for it to say wrong.
+/// A finding of a variable that holds a part, as one of what it is a part of,
+/// with its place if a host shows the text it is in. What the units are that it
+/// has to have is not for it to say wrong.
 fn of_part(f: Finding, parts: &[Part]) -> Option<Finding> {
     let number = f.variable.as_deref().and_then(|v| v.strip_prefix(PART));
-    let Some((of, what)) = number.and_then(|n| parts.get(n.parse::<usize>().ok()?)) else {
+    let Some(part) = number.and_then(|n| parts.get(n.parse::<usize>().ok()?)) else {
         return Some(f);
     };
+    let what = part.what;
     let message = f
         .message
         .replace("the equation computes", &format!("its {what} computes"))
@@ -183,8 +228,8 @@ fn of_part(f: Finding, parts: &[Part]) -> Option<Finding> {
         message
     };
     (f.kind == FindingKind::Units).then(|| Finding {
-        variable: Some(of.clone()),
-        place: None,
+        variable: Some(part.of.clone()),
+        place: f.place.filter(|_| part.is_shown),
         message,
         ..f
     })
