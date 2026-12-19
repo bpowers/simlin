@@ -910,10 +910,22 @@ impl<'module> Compiler<'module> {
             Expr::Subscript(base, indices, bounds, _) => {
                 // Dynamic subscript with potential range indices
                 // First, push a full view for the base array using explicit bounds
-                let n_dims = bounds.len().min(4) as u8;
                 let mut dims = [0u16; 4];
-                for (i, &bound) in bounds.iter().take(4).enumerate() {
-                    dims[i] = bound as u16;
+                if bounds.len() > dims.len() {
+                    return sim_err!(
+                        NotSimulatable,
+                        format!(
+                            "'{}' has {} dimensions, and an array read at a subscript worked \
+                             out as the model runs can have at most {}",
+                            base.name,
+                            bounds.len(),
+                            dims.len()
+                        )
+                    );
+                }
+                let n_dims = bounds.len() as u8;
+                for (dim, &bound) in dims.iter_mut().zip(bounds) {
+                    *dim = bound as u16;
                 }
                 let dim_list_id = self.dim_lists.len() as DimListId;
                 self.dim_lists.push((n_dims, dims));
@@ -953,6 +965,9 @@ impl<'module> Compiler<'module> {
                             });
                             singles_processed += 1; // Track collapse for subsequent indices
                         }
+                        // The whole of the axis, which the view has already.
+                        SubscriptIndex::Range(Expr::Const(start, _), Expr::Const(end, _))
+                            if *start == 1.0 && *end == bounds[i] as f64 => {}
                         SubscriptIndex::Range(start, end) => {
                             // Same propagation contract as the Single arm above:
                             // a range bound can carry a recoverable lowering Err.
@@ -1048,6 +1063,11 @@ impl<'module> Compiler<'module> {
                 // at a time, so a read inside another's would take the indices
                 // already gathered for its own. They come off last axis first.
                 assert!(indices.len() == bounds.len());
+                if super::fold::names_no_element(indices, bounds) {
+                    let id = self.curr_code.intern_literal(f64::NAN);
+                    self.push(SymbolicOpcode::LoadConstant { id });
+                    return Ok(Some(()));
+                }
                 for idx in indices {
                     let SubscriptIndex::Single(expr) = idx else {
                         return sim_err!(

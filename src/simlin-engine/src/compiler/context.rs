@@ -1487,7 +1487,8 @@ impl Context<'_> {
             dimensions_ctx: self.dimensions_ctx,
             active_dimension: self.active_dimension.as_deref(),
         };
-        let Some(mut operations) = normalize_subscripts3(indices, &config) else {
+        let indices = self.known_indices(indices, dims);
+        let Some(mut operations) = normalize_subscripts3(&indices, &config) else {
             return Ok(None);
         };
 
@@ -1509,6 +1510,61 @@ impl Context<'_> {
         }
 
         Ok(Some(operations))
+    }
+
+    /// `indices` with each one the active element alone decides (`Age - 1`,
+    /// where the equation is for every `Age`) written as the number it comes
+    /// to, which is an element the view can start at. A number that names no
+    /// element stays as written: the run reads it, as not a number.
+    fn known_indices<'i>(
+        &self,
+        indices: &'i [IndexExpr3],
+        dims: &[Dimension],
+    ) -> std::borrow::Cow<'i, [IndexExpr3]> {
+        let known = |i: usize, index: &IndexExpr3| -> Option<IndexExpr3> {
+            let IndexExpr3::Expr(expr) = index else {
+                return None;
+            };
+            if matches!(expr, Expr3::Const(..) | Expr3::Var(..)) || !self.reads_no_variable(expr) {
+                return None;
+            }
+            let lowered = self.lower_from_expr3(expr).ok()?;
+            let Expr::Const(value, loc) = super::fold::fold_constants(lowered) else {
+                return None;
+            };
+            let position = super::fold::element_at(value, dims.get(i)?.len())? + 1;
+            Some(IndexExpr3::Expr(Expr3::Const(
+                position.to_string(),
+                ast::Literal::new(position as f64),
+                loc,
+            )))
+        };
+        let mut out = std::borrow::Cow::Borrowed(indices);
+        for (i, index) in indices.iter().enumerate() {
+            if let Some(index) = known(i, index) {
+                out.to_mut()[i] = index;
+            }
+        }
+        out
+    }
+
+    /// Whether `expr` is worked out from numbers and the active element's
+    /// positions alone.
+    fn reads_no_variable(&self, expr: &Expr3) -> bool {
+        match expr {
+            Expr3::Const(..) => true,
+            Expr3::Var(id, ..) => self.is_dimension_name(id.as_str()),
+            Expr3::Subscript(..) => false,
+            Expr3::App(builtin, ..) => builtin
+                .args()
+                .into_iter()
+                .all(|arg| self.reads_no_variable(arg)),
+            Expr3::Op1(_, inner, ..) => self.reads_no_variable(inner),
+            Expr3::Op2(_, l, r, ..) => self.reads_no_variable(l) && self.reads_no_variable(r),
+            Expr3::If(c, t, f, ..) => {
+                self.reads_no_variable(c) && self.reads_no_variable(t) && self.reads_no_variable(f)
+            }
+        }
     }
 
     /// The context [`build_view_from_ops`] resolves an `ActiveDimRef` against.
@@ -2027,7 +2083,8 @@ impl Context<'_> {
     /// The one special case is a dynamic RANGE (`data[start:end]` with
     /// variable bounds) read per element of an apply-to-all body: a range is
     /// not a scalar subscript, so it lowers to a per-element conditional --
-    /// load `data[start + i]` while `start + i <= end`, NaN past the end.
+    /// load `data[start + i]` while `start + i <= end`, NaN past the end. In an
+    /// array builtin's operand it stays a range.
     fn lower_dynamic_subscript(
         &self,
         id: &Ident<Canonical>,
@@ -2041,6 +2098,7 @@ impl Context<'_> {
             .any(|idx| matches!(idx, IndexExpr3::Range(..)));
 
         if has_dynamic_range
+            && !self.preserve_wildcards_for_iteration
             && indices.len() == 1
             && dims.len() == 1
             && let Some(active_subscripts) = &self.active_subscript
@@ -2113,7 +2171,48 @@ impl Context<'_> {
             .enumerate()
             .map(|(i, arg)| self.lower_index_expr3(arg, id, i, dims, &orig_dims, loc))
             .collect();
-        Ok(Expr::Subscript(base, args?, orig_dims, loc))
+        let args = super::fold::fold_indices(args?);
+
+        // An array-producing builtin writes one element for each it is given,
+        // into room made before the run. A row whose place the run works out
+        // has a length nothing here states, unless the row is no element's at
+        // all, which is not a number throughout.
+        if self.promote_active_dim_ref
+            && args
+                .iter()
+                .any(|arg| matches!(arg, SubscriptIndex::Range(..)))
+            && !super::fold::names_no_element(&args, &orig_dims)
+        {
+            return sim_err!(
+                NotSimulatable,
+                format!(
+                    "the elements of '{}' it reads are worked out as the model runs, and a \
+                     function that sorts, ranks, maps or shares an array has to know how many \
+                     elements it is given; give them a variable of their own",
+                    id.as_str()
+                )
+            );
+        }
+        Ok(Expr::Subscript(base, args, orig_dims, loc))
+    }
+
+    /// The elements of `dim` that the star range `*:range` keeps, as the
+    /// 1-based ends of a run of them, or `None` for a subrange whose elements
+    /// do not lie side by side.
+    fn kept_run(&self, range: &CanonicalDimensionName, dim: &Dimension) -> Option<(usize, usize)> {
+        if range == dim.canonical_name() {
+            return Some((1, dim.len()));
+        }
+        if let Some(Dimension::Indexed(_, size)) = self.dimensions_ctx.get(range) {
+            return Some((1, *size as usize));
+        }
+        let relation = self
+            .dimensions_ctx
+            .get_subdimension_relation(range, dim.canonical_name())?;
+        relation.is_contiguous().then(|| {
+            let start = relation.start_offset();
+            (start + 1, start + relation.parent_offsets.len())
+        })
     }
 
     /// The snapshot storage a bare `PREVIOUS`/`INIT` argument `ident` reads
@@ -2305,6 +2404,24 @@ impl Context<'_> {
         loc: Loc,
     ) -> Result<SubscriptIndex> {
         match idx {
+            // An array builtin's operand ranges over the axis, whatever the
+            // subscripts beside it, exactly as it does where they are all known
+            // (`preserves_axes_for_iteration`). A scalar equation refuses it
+            // below, so a reducer over a row the run picks has no link score
+            // that leaves out what picks the row
+            // (`db::ltm_char_tests::reducer_index_nested_freeze_preserves_loud_failure_not_silent_compile`).
+            IndexExpr3::StarRange(range, star_loc)
+                if self.preserve_wildcards_for_iteration
+                    && self.active_dimension.is_some()
+                    && self.kept_run(range, &dims[i]).is_some() =>
+            {
+                let (start, end) = self.kept_run(range, &dims[i]).expect("checked above");
+                Ok(SubscriptIndex::Range(
+                    Expr::Const(start as f64, *star_loc),
+                    Expr::Const(end as f64, *star_loc),
+                ))
+            }
+
             IndexExpr3::StarRange(subdim_name, star_loc) => {
                 // StarRange in dynamic context - need to resolve the current element
                 if self.active_dimension.is_none() {
@@ -2516,6 +2633,13 @@ impl Context<'_> {
                 // A2A dimension reference in dynamic context
                 if self.active_dimension.is_none() {
                     return Err(unpaired_read(id.as_str(), std::iter::once(&dims[i]), loc));
+                }
+                // An array-producing builtin reads the axis whole.
+                if self.promote_active_dim_ref {
+                    return Ok(SubscriptIndex::Range(
+                        Expr::Const(1.0, *dim_loc),
+                        Expr::Const(dim.len() as f64, *dim_loc),
+                    ));
                 }
                 let active_dims = self.active_dimension.as_ref().unwrap();
                 let active_subscripts = self.active_subscript.as_ref().unwrap();

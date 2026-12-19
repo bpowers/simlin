@@ -53,15 +53,25 @@ fn assert_computes(project: &Project, expected: &[(&str, &[f64])]) {
     let vm = vm_results_for_special(project, "main");
     let wasm =
         wasm_results_for_special(project, "main").expect("the wasm backend lowers the model");
-    for (backend, results) in [("vm", &vm), ("wasm", &wasm)] {
-        for (name, want) in expected {
-            let got = series(results, name);
-            let same = got.len() == want.len()
-                && got.iter().zip(*want).all(|(got, want)| {
-                    (got.is_nan() && want.is_nan()) || (got - want).abs() < 1e-9
-                });
-            assert!(same, "{backend}: {name} is {got:?}, not {want:?}");
-        }
+    assert_holds("vm", &vm, expected);
+    assert_holds("wasm", &wasm, expected);
+}
+
+/// [`assert_computes`] for a model the wasm backend refuses.
+fn assert_computes_on_the_vm_alone(project: &Project, expected: &[(&str, &[f64])]) {
+    assert_holds("vm", &vm_results_for_special(project, "main"), expected);
+    assert!(wasm_results_for_special(project, "main").is_err());
+}
+
+fn assert_holds(backend: &str, results: &Results, expected: &[(&str, &[f64])]) {
+    for (name, want) in expected {
+        let got = series(results, name);
+        let same = got.len() == want.len()
+            && got
+                .iter()
+                .zip(*want)
+                .all(|(got, want)| (got.is_nan() && want.is_nan()) || (got - want).abs() < 1e-9);
+        assert!(same, "{backend}: {name} is {got:?}, not {want:?}");
     }
 }
 
@@ -145,7 +155,8 @@ fn nested_modules_and_the_main_model_each_read_their_own_arrays() {
     );
 }
 
-const E: &str = r#"<dim name="E"><elem name="p"/><elem name="q"/><elem name="r"/></dim>"#;
+const E: &str = r#"<dim name="E"><elem name="p"/><elem name="q"/><elem name="r"/></dim>
+<dim name="Late"><elem name="q"/><elem name="r"/></dim>"#;
 
 /// Three elements each of `v` (0, 1, 2), `w` (1, 2, 3) and `y` (10, 20, 30),
 /// then `variables`.
@@ -266,4 +277,135 @@ fn arrays_in_two_orders_are_lined_up_by_dimension() {
     // equation works out has nothing to turn.
     assert_computes(&of("MAX(m[*,*] - n')"), &[("t", &[-66.0; 3])]);
     assert_refused(&of("SUM((m[*,*] * 2)')"), "t", "transpose");
+}
+
+/// `m[E, D]` is 11, 12, 13; 21, 22, 23; 31, 32, 33 and `k[D]` 3, 2, 1, beside
+/// a moving `i` of 1, 2, 3, then `variables`.
+fn over_e_and_d(variables: &str) -> Project {
+    over_e(&format!(
+        r#"<aux name="m"><dimensions><dim name="E"/><dim name="D"/></dimensions><eqn>E * 10 + D</eqn></aux>
+<aux name="k"><dimensions><dim name="D"/></dimensions><eqn>4 - D</eqn></aux>
+<aux name="i"><eqn>1 + TIME</eqn></aux>
+{variables}"#
+    ))
+}
+
+/// An aux `t` over `dims` (`E`, `D`, `E,D`, or none).
+fn aux_t(dims: &str, equation: &str) -> String {
+    let equation = equation.replace('<', "&lt;").replace('>', "&gt;");
+    if dims.is_empty() {
+        return format!(r#"<aux name="t"><eqn>{equation}</eqn></aux>"#);
+    }
+    let dims: String = dims
+        .split(',')
+        .map(|dim| format!(r#"<dim name="{dim}"/>"#))
+        .collect();
+    format!(r#"<aux name="t"><dimensions>{dims}</dimensions><eqn>{equation}</eqn></aux>"#)
+}
+
+/// A dimension written `*` is summed whole, whatever stands beside it and
+/// whether or not the equation goes over that dimension too: a row the element
+/// computes, and one the model picks as it runs.
+#[test]
+fn a_star_beside_a_computed_index_is_the_whole_dimension() {
+    let nan = f64::NAN;
+    let row_before = |first: f64| {
+        let mut out = Vec::new();
+        for (e, v) in [("p", first), ("q", 36.0), ("r", 66.0)] {
+            for d in ["a", "b", "c"] {
+                out.push((format!("t[{e},{d}]"), [v; 3]));
+            }
+        }
+        out
+    };
+    let holds = |dims: &str, eqn: &str, want: &[(String, [f64; 3])]| {
+        let want: Vec<(&str, &[f64])> = want.iter().map(|(n, v)| (n.as_str(), &v[..])).collect();
+        assert_computes(&over_e_and_d(&aux_t(dims, eqn)), &want);
+    };
+    holds("E,D", "SUM(m[E - 1, *])", &row_before(nan));
+    holds(
+        "E,D",
+        "IF E = 1 THEN 0 ELSE SUM(m[E - 1, *])",
+        &row_before(0.0),
+    );
+    holds(
+        "E,D",
+        "IF E > 1 THEN SUM(m[E - 1, *] + 0 * k[*]) ELSE 5",
+        &row_before(5.0),
+    );
+    for d in ["a", "b", "c"] {
+        holds(
+            "D",
+            "SUM(m[i, *])",
+            &[(format!("t[{d}]"), [36.0, 66.0, 96.0])],
+        );
+        // The largest of the column `i` picks, in an equation over the other
+        // dimension.
+        holds(
+            "D",
+            "MAX(m[*, i])",
+            &[(format!("t[{d}]"), [31.0, 32.0, 33.0])],
+        );
+    }
+}
+
+/// In an equation for one number a row the model picks is refused.
+#[test]
+fn a_scalar_sum_of_a_moving_row_is_refused() {
+    assert_refused(
+        &over_e_and_d(&aux_t("", "SUM(m[i, *])")),
+        "t",
+        "'m' is arrayed over 'd'",
+    );
+}
+
+/// Part of a dimension, or a range whose end moves, is summed as far as it
+/// goes. The wasm backend works out every element's place before the run, and
+/// refuses both.
+#[test]
+fn part_of_a_dimension_beside_a_computed_index_is_summed_as_far_as_it_goes() {
+    for (dims, t, eqn, want) in [
+        ("D", "t[b]", "SUM(m[*:Late, i])", [52.0, 54.0, 56.0]),
+        ("D", "t[b]", "SUM(k[1:i])", [3.0, 5.0, 6.0]),
+        ("", "t", "SUM(k[1:i])", [3.0, 5.0, 6.0]),
+    ] {
+        assert_computes_on_the_vm_alone(&over_e_and_d(&aux_t(dims, eqn)), &[(t, &want)]);
+    }
+}
+
+/// The same for a function that sorts, ranks or shares a row, whose dimension
+/// is named rather than starred. It has to know the row's length, and one
+/// the model picks as it runs does not say it.
+#[test]
+fn a_function_over_a_computed_row_reads_all_of_it() {
+    let nan = f64::NAN;
+    for eqn in [
+        "VECTOR SORT ORDER(m[E - 1, D], 0)",
+        "VECTOR SORT ORDER(m[E - 1, *], 0)",
+    ] {
+        assert_computes(
+            &over_e_and_d(&aux_t("E,D", eqn)),
+            &[
+                ("t[p,a]", &[nan; 3]),
+                ("t[q,a]", &[2.0; 3]),
+                ("t[q,b]", &[1.0; 3]),
+                ("t[q,c]", &[0.0; 3]),
+                ("t[r,a]", &[2.0; 3]),
+            ],
+        );
+    }
+    for eqn in [
+        "VECTOR SORT ORDER(m[i, D], 1)",
+        "RANK(m[i, D], 1)",
+        "VECTOR ELM MAP(k[a], m[i, D])",
+        "ALLOCATE_BY_PRIORITY(m[i, D], k[D], 3, 1, 40)",
+        "ALLOCATE_BY_PRIORITY(k[D], m[i, D], 3, 1, 4)",
+        "VECTOR SORT ORDER(k[1:i], 1)",
+    ] {
+        assert_refused(
+            &over_e_and_d(&aux_t("D", eqn)),
+            "t",
+            "how many elements it is given",
+        );
+    }
 }
