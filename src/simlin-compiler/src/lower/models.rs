@@ -44,7 +44,8 @@ pub enum VarKind {
 
 #[derive(Default)]
 pub struct Clause {
-    /// The element it is for; `None` for all that no other clause is for.
+    /// The element it is for, `NONE` if there is none such; `None` for all that
+    /// no other clause is for.
     pub element: Option<u32>,
     pub equation: Option<NodeId>,
     pub initial: Option<NodeId>,
@@ -179,7 +180,11 @@ impl Lower<'_> {
         clause: &mut Clause,
     ) -> Result<(), (bool, Fault)> {
         if let At::Element(names) = &c.at {
-            clause.element = Some(self.element(names, dims).map_err(|f| (false, f))?);
+            let element = self.element(names, dims);
+            clause.element = Some(element);
+            if element == NONE {
+                return Ok(());
+            }
         }
         for (text, initial) in [(&c.equation, false), (&c.initial, true)] {
             let Some(text) = text else { continue };
@@ -217,8 +222,9 @@ impl Lower<'_> {
         Ok(())
     }
 
-    /// The place of the element that names with commas between them are of.
-    fn element(&mut self, text: &str, dims: &[Axis]) -> Lowered<u32> {
+    /// The place of the element that names with commas between them are of, or
+    /// `NONE`.
+    fn element(&mut self, text: &str, dims: &[Axis]) -> u32 {
         let names: Vec<Sym> = between_commas(text).map(|n| self.names.sym(n)).collect();
         let on = |(&n, d): (&Sym, &Axis)| {
             self.flat
@@ -228,19 +234,13 @@ impl Lower<'_> {
         };
         let at: Vec<u32> = names.iter().zip(dims).map(on).collect();
         if names.len() != dims.len() || at.contains(&NONE) {
-            let message = format!("[{text}] is not an element of the variable's dimensions");
-            return Err(Fault {
-                kind: FindingKind::Subscript,
-                span: None,
-                message,
-            });
+            return NONE;
         }
         // Where the variable has more elements than there is a number for,
         // using it says so.
-        Ok(at
-            .iter()
+        at.iter()
             .zip(dims)
-            .fold(0u32, |e, (i, d)| e.saturating_mul(d.len).saturating_add(*i)))
+            .fold(0u32, |e, (i, d)| e.saturating_mul(d.len).saturating_add(*i))
     }
 
     /// Nothing but its own parts is in an equation that has no more than a

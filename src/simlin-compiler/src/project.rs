@@ -118,6 +118,8 @@ pub enum At {
     /// Every element that no other clause is for.
     Rest,
     /// One element, by its names in the order of the variable's dimensions,
-    /// with commas between.
+    /// with commas between. A clause for an element that there is none of is
+    /// left out: it is what an edit of a dimension leaves behind, and changes
+    /// nothing.
     Element(String),
 }

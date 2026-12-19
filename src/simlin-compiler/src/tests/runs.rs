@@ -5,7 +5,7 @@
 //! A run that stops and goes on, and numbers it is given.
 
 use super::*;
-use crate::project::{At, Clause, Dimension, Elements, Kind, Project, Variable};
+use crate::project::{At, Clause, Dimension, Elements, Kind, Variable};
 use crate::run::Method;
 
 const POND: &str = "run 0 to 10 by 0.5 save 1\nrate = 0.2\nfish0 = 5\nstock fish = fish0 + births\nbirths = fish * rate\nstill = rate * 10\nlast = PREVIOUS(fish, -1)\nlate = DELAY(fish, 2, 0)";
@@ -325,13 +325,6 @@ fn an_element_with_a_comma_in_its_name() {
     assert_eq!(
         (series(&run, "x[a,_b,c]")[0], series(&run, "x[c,c]")[0]),
         (3.0, 4.0)
-    );
-    let mut wrong: Project = project.clone();
-    wrong.models[0].variables[0].clauses[0] = clause("c,c,c", "3");
-    let found = compile_within(&wrong, Limits::default()).unwrap_err();
-    assert!(
-        found[0].message.contains("[c,c,c] is not an element"),
-        "{found:?}"
     );
 }
 

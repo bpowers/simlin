@@ -241,6 +241,10 @@ fn reductions() {
             // An element with an equation of its own, and the rest.
             ("y[D] = x[D] * 10\ny[b] = 5", "y[b]", &[5.0]),
             ("y[D] = x[D] * 10\ny[b] = 5", "y[c]", &[40.0]),
+            // An equation for an element there is none of is left out.
+            ("y[D] = x[D] * 10\ny[old] = 5", "y[b]", &[20.0]),
+            ("y[a] = 7\ny[old] = no such thing", "y[a]", &[7.0]),
+            ("y[a] = 7\ny[a,b] = 5", "y[b]", &[0.0]),
         ],
     );
 }
