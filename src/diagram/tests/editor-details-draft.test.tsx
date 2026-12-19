@@ -180,10 +180,10 @@ describe('Editor details-panel drafts', () => {
     });
   }
 
-  function openPanel(): RenderResult {
+  function openPanel(over: Partial<EditorProps> = {}): RenderResult {
     let result!: RenderResult;
     act(() => {
-      result = render(React.createElement(Editor, makeProps()));
+      result = render(React.createElement(Editor, { ...makeProps(), ...over } as EditorProps));
     });
     act(() => {
       canvasProps!.onSetSelection(new Set([1]));
@@ -259,6 +259,88 @@ describe('Editor details-panel drafts', () => {
     await appendUnits(container, ' per year');
     press();
     expect(modelEdits).toHaveLength(2);
+  });
+
+  it('a draft is unsaved while it differs, and leaving submits it before the project is closed', async () => {
+    const said: unknown[] = [];
+    rs.spyOn(ProjectController.prototype, 'close').mockImplementation(async () => {
+      said.push(`closed with ${modelEdits.length}`);
+      return true;
+    });
+    const { container, unmount } = openPanel({ onUnsaved: (unsaved) => said.push(unsaved), onClose: () => {} });
+    await appendUnits(container, '!');
+    expect(said).toEqual([true]);
+    const editor = unitsEditor(container);
+    await act(async () => {
+      Transforms.delete(editor, { at: SlateEditor.end(editor, []), distance: 1, unit: 'character', reverse: true });
+      editor.onChange();
+      await Promise.resolve();
+    });
+    expect(said).toEqual([true, false]);
+    await appendUnits(container, ' per year');
+    act(() => unmount());
+    expect(said.slice(0, 4)).toEqual([true, false, true, 'closed with 1']);
+    const patch = modelEdits[0].buildPatch(baseProject());
+    expect(patch.models![0].ops).toEqual([{ type: 'setUnits', payload: { ident: 'x', units: 'people per year' } }]);
+  });
+
+  for (const [label, text, half, simSpecs] of [
+    ['Start Time', '3', '', { startTime: 3 }],
+    ['Stop Time', '55', '', { endTime: 55 }],
+    ['dt', '0.5', '0', { dt: '0.5' }],
+    ['Time Units', 'years', undefined, { timeUnits: 'years' }],
+  ] as const) {
+    it(`what is typed as the ${label} in the menu is unsaved while it differs, and leaving submits it once`, async () => {
+      const said: unknown[] = [];
+      rs.spyOn(ProjectController.prototype, 'close').mockImplementation(async () => {
+        said.push(`closed with ${modelEdits.length}`);
+        return true;
+      });
+      const { getByLabelText, unmount } = openPanel({
+        onUnsaved: (unsaved) => said.push(unsaved),
+        onClose: () => {},
+      });
+      const field = getByLabelText(label) as HTMLInputElement;
+      const before = field.value;
+      const type = (value: string): boolean => fireEvent.change(field, { target: { value } });
+      act(() => field.focus());
+      expect(said).toEqual([]);
+      if (half !== undefined) {
+        // Not a value yet: a click elsewhere would not submit it either.
+        type(half);
+        expect(said).toEqual([]);
+      }
+      type(text);
+      type(before);
+      expect(said).toEqual([true, false]);
+      type(text);
+      act(() => unmount());
+      expect(said.slice(2, 4)).toEqual([true, 'closed with 1']);
+      const patch = modelEdits[0].buildPatch(baseProject()) as unknown as {
+        projectOps: Array<{ payload: { simSpecs: unknown } }>;
+      };
+      expect(patch.projectOps[0].payload.simSpecs).toMatchObject(simSpecs);
+    });
+  }
+
+  it('a time that a click elsewhere submitted is not submitted again by leaving', async () => {
+    const { getByLabelText, unmount } = openPanel({ onUnsaved: () => {}, onClose: () => {} });
+    rs.spyOn(ProjectController.prototype, 'close').mockResolvedValue(true);
+    const [stop, start] = [getByLabelText('Stop Time'), getByLabelText('Start Time')];
+    act(() => stop.focus());
+    fireEvent.change(stop, { target: { value: '55' } });
+    act(() => start.focus());
+    expect(modelEdits).toHaveLength(1);
+    fireEvent.change(start, { target: { value: '3' } });
+    act(() => unmount());
+    expect(modelEdits).toHaveLength(2);
+  });
+
+  it('a host that shows another version of the project instead gets no draft on the unmount', async () => {
+    const { container, unmount } = openPanel();
+    await appendUnits(container, ' per year');
+    act(() => unmount());
+    expect(modelEdits).toEqual([]);
   });
 
   it('a press inside the panel does not flush', async () => {

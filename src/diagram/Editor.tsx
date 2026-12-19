@@ -396,6 +396,18 @@ interface EditorPropsBase {
   // the page. A host whose page reload would not reload the project (or would
   // discard more than the Editor) supplies its own.
   onReload?: () => void;
+  // The initial project has changes that were never saved: they are, at once.
+  initialProjectUnsaved?: boolean;
+  // Told when there starts and stops being something that `onSave` has not
+  // taken: text typed in the details panel or the menu, an edit on its way
+  // to the engine, or a save that has not gone well.
+  // It is told after the unmount as well, while `onClose` says it is closing.
+  onUnsaved?: (unsaved: boolean) => void;
+  // For a host that can go on without the Editor: on unmount what is not saved
+  // yet is, through `onSave`, and this is given the end of it, true if all of it
+  // was. Without it the unmount drops what is on its way, which is right for a
+  // host that unmounts to show another version of the project.
+  onClose?: (closed: Promise<boolean>) => void;
 }
 
 export type EditorProps = EditorPropsBase & ProjectInputProps;
@@ -448,6 +460,11 @@ interface EditorRefs {
   // registerDraftFlush). A canvas press calls it before the gesture starts; it
   // returns true when it submitted a changed draft.
   draftFlush: (() => boolean) | undefined;
+  // Whether the panel holds a draft, and what tells the host of what is unsaved.
+  hasDraft: boolean;
+  // Commits what is typed in one of the menu's fields, while it is worth it.
+  menuDraft: (() => void) | undefined;
+  tellUnsaved: (() => void) | undefined;
   // The latest pending model-only submission per target (model, label,
   // variable), until it settles. A panel's flush on a canvas press and its blur
   // afterwards submit the same draft; a submission identical to the LATEST
@@ -501,6 +518,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
           ? { format: 'protobuf', data: p.initialProjectBinary }
           : { format: 'json', data: p.initialProjectJson },
       initialViewport: p.initialViewport,
+      initialProjectUnsaved: p.initialProjectUnsaved,
       // The concrete engine Project/Model/Run structurally satisfy the
       // controller's EngineApi surface; cast through unknown to bridge the
       // nominal type difference.
@@ -549,6 +567,9 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
       liveSnapshotUrl: undefined,
       gestureLive: false,
       draftFlush: undefined,
+      hasDraft: false,
+      menuDraft: undefined,
+      tellUnsaved: undefined,
       pendingModelEdits: new Map<string, { readonly content: string; readonly landed: Promise<boolean> }>(),
       pendingPanelSubmissions: new Map<string, PendingSubmission>(),
       heldPanelKey: undefined,
@@ -634,6 +655,15 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     // identity drive the re-render; an unchanged snapshot is a no-op. Seed
     // state from the (fresh) snapshot in case makeController ran just above.
     setState({ controllerSnapshot: controller.getSnapshot() });
+    let unsaved = false;
+    const tellUnsaved = (): void => {
+      if ((controller.getSnapshot().unsaved || r.hasDraft || r.menuDraft !== undefined) !== unsaved) {
+        unsaved = !unsaved;
+        latest.current.props.onUnsaved?.(unsaved);
+      }
+    };
+    r.tellUnsaved = tellUnsaved;
+    tellUnsaved();
     r.unsubscribe = controller.subscribe(() => {
       const c = r.controller;
       if (c) {
@@ -643,6 +673,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
         }
         setState({ controllerSnapshot: snapshot });
       }
+      tellUnsaved();
     });
 
     // NOTE: the read-only indication is deliberately NOT appended here. It
@@ -695,13 +726,26 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
         releaseEditorRoot(root);
       }
 
+      const { onClose } = latest.current.props;
+      if (onClose) {
+        // As a click elsewhere submits what is typed in the panel or the menu,
+        // so does leaving. They are still there: a parent is cleaned up first.
+        r.draftFlush?.();
+        r.menuDraft?.();
+      }
       if (r.unsubscribe) {
-        r.unsubscribe();
+        // While it is closing the host still hears what is not saved; the
+        // controller drops the subscription when it is done.
+        if (!onClose) {
+          r.unsubscribe();
+        }
         r.unsubscribe = undefined;
       }
       const controllerToDispose = r.controller;
       r.controller = undefined;
-      if (controllerToDispose) {
+      if (controllerToDispose && onClose) {
+        onClose(controllerToDispose.close());
+      } else if (controllerToDispose) {
         // dispose() resolves by contract (it swallows engine-teardown errors),
         // but attach a catch defensively so a rejected teardown can never
         // become an unhandled rejection that crashes the host.
@@ -1570,6 +1614,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
         dt={dt}
         timeUnits={simSpec.timeUnits || ''}
         onSimSpecCommit={handleSimSpecCommit}
+        registerDraft={registerMenuDraft}
         onDownloadXmile={handleDownloadXmile}
         onDelete={onDelete}
         newDiagramEditor={!!latest.current.props.newDiagramEditor}
@@ -2559,7 +2604,20 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
   }, []);
 
   const handleDraftStateChange = React.useCallback((hasDraft: boolean): void => {
+    r.hasDraft = hasDraft;
+    r.tellUnsaved?.();
     setStateRaw((prev) => (prev.panelHasDraft === hasDraft ? prev : { ...prev, panelHasDraft: hasDraft }));
+  }, []);
+
+  const registerMenuDraft = React.useCallback((commit: () => void): (() => void) => {
+    r.menuDraft = commit;
+    r.tellUnsaved?.();
+    return () => {
+      if (r.menuDraft === commit) {
+        r.menuDraft = undefined;
+        r.tellUnsaved?.();
+      }
+    };
   }, []);
 
   const handleReload = React.useCallback((): void => {

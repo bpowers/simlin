@@ -61,8 +61,8 @@ export class Site {
 
   private answer(request: http.IncomingMessage, response: http.ServerResponse): void {
     const url = new URL(request.url!, this.url).pathname;
-    const json = (value: unknown): void => {
-      response.writeHead(200, { 'content-type': 'application/json' });
+    const json = (value: unknown, status = 200): void => {
+      response.writeHead(status, { 'content-type': 'application/json' });
       response.end(JSON.stringify(value));
     };
     if (url === '/api/user') {
@@ -78,7 +78,12 @@ export class Site {
       const parts: Buffer[] = [];
       request.on('data', (part: Buffer) => parts.push(part));
       request.on('end', () => {
-        const saved = JSON.parse(Buffer.concat(parts).toString()) as { projectPB: string };
+        const saved = JSON.parse(Buffer.concat(parts).toString()) as { currVersion: number; projectPB: string };
+        // As the server does (src/server/api.ts): only over the version it has.
+        if (saved.currVersion !== project.version) {
+          json({ error: 'error saving model: changes based on old version. refresh page to reload' }, 409);
+          return;
+        }
         project.data = new Uint8Array(Buffer.from(saved.projectPB, 'base64'));
         project.version += 1;
         this.saves++;

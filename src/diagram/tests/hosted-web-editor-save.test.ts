@@ -7,7 +7,7 @@
 // resolved-undefined as "save failed, retry with the next edit", but a rejection
 // used to escape before the failure was even recorded (issue #928) -- a proxy
 // HTML error page or an empty body made response.json() throw out of the non-2xx
-// branch. Failures are classified (conflict/unauthorized/other) so the shell can
+// branch. Failures are classified (conflict/unauthorized/too-large/lost/other) so the shell can
 // offer the right recovery. The function is framework-free and calls the global
 // `fetch` directly (native fetch throws "Illegal invocation" when called as a
 // method of any object but the global), so these tests stub `globalThis.fetch`.
@@ -142,7 +142,7 @@ describe('saveProject', () => {
 
     expect(result.kind).toBe('error');
     if (result.kind === 'error') {
-      expect(result.reason).toBe('other');
+      expect(result.reason).toBe('lost');
       expect(result.message).toContain('connection refused');
     }
   });
@@ -154,7 +154,7 @@ describe('saveProject', () => {
 
     expect(result.kind).toBe('error');
     if (result.kind === 'error') {
-      expect(result.reason).toBe('other');
+      expect(result.reason).toBe('lost');
     }
   });
 
@@ -165,8 +165,33 @@ describe('saveProject', () => {
 
     expect(result.kind).toBe('error');
     if (result.kind === 'error') {
-      expect(result.reason).toBe('other');
+      expect(result.reason).toBe('lost');
       expect(result.message).toContain('malformed');
     }
+  });
+
+  test('has the browser finish a save after the page is closed, as far as it takes them: 64 KiB at a time', async () => {
+    const answers: Array<(response: Response | Error) => void> = [];
+    const fetchMock = installFetch(
+      () =>
+        new Promise((resolve, reject) => {
+          answers.push((response) => (response instanceof Error ? reject(response) : resolve(response)));
+        }),
+    );
+    const kept = (): unknown[] => fetchMock.mock.calls.map(([, init]) => (init as RequestInit).keepalive);
+    // Base64 takes four letters for three bytes: 40,000 of them with 30,000.
+    const save = (bytes: number): Promise<unknown> =>
+      saveProject(endpoint, { data: new Uint8Array(bytes) } as unknown as ProtobufProjectData, 6);
+
+    const first = save(30_000);
+    const second = save(30_000);
+    const small = save(10_000);
+    expect(kept()).toEqual([true, false, true]);
+    answers.forEach((answer) => answer(new Error('no network')));
+    await Promise.all([first, second, small]);
+    const again = [save(48_000), save(50_000)];
+    expect(kept().slice(3)).toEqual([true, false]);
+    answers.slice(3).forEach((answer) => answer(jsonResponse(200, { version: 7 })));
+    await Promise.all(again);
   });
 });
