@@ -28,7 +28,8 @@ use crate::finding::Finding;
 use crate::ir::{
     AXES, Access, Axis, Binary, Clock, ExprId, Index, Op, Reducer, Ternary, Unary, VarId, points,
 };
-use crate::lower::{Class, Flat};
+use crate::lower::{Class, Equation, Flat};
+use crate::names::Map;
 use crate::run::{History, Run};
 use crate::table::Mode;
 
@@ -197,8 +198,10 @@ struct Walk<'a> {
     least: Vec<f64>,
     most: Vec<f64>,
     known: u32,
-    /// The variable that is thought to move.
+    /// The variable that is thought to move, and of each part of the equation that
+    /// is walked through which ways it goes then and what it can be.
     moves: VarId,
+    parts: Map<VarId, (Goes, Range)>,
     /// The clock's time over a run.
     time: Range,
     /// What each variable can be, all its elements together.
@@ -218,6 +221,7 @@ impl<'a> Walk<'a> {
             most,
             known,
             moves: VarId(NONE),
+            parts: Map::default(),
             time,
             of: vec![ANY; flat.vars.len()],
             axes: &[],
@@ -238,8 +242,13 @@ impl<'a> Walk<'a> {
                 out.extend(these.iter().map(|l| by_weight(l, UP)));
                 continue;
             };
-            let equation = &self.flat.equations[links.equations[e as usize] as usize];
-            self.axes = &equation.axes;
+            let equations = links.equations[e as usize].iter();
+            let all: Vec<_> = equations
+                .map(|&e| &self.flat.equations[e as usize])
+                .collect();
+            let Some((equation, parts)) = all.split_last() else {
+                unreachable!("an equation comes after its parts")
+            };
             // Of all elements together, which nearly always settles it for each.
             let mut all = EITHER;
             self.moves = VarId(NONE);
@@ -247,10 +256,16 @@ impl<'a> Walk<'a> {
                 let v = self.ready.owner[l.from as usize];
                 if self.moves != v {
                     self.moves = v;
-                    all = self.goes(equation.x, &ANYWHERE, (v, NONE));
+                    self.parts.clear();
+                    for part in parts {
+                        let goes = self.anywhere(part, v);
+                        let range = self.range(part.x, &ANYWHERE);
+                        self.parts.insert(part.var, (goes, range));
+                    }
+                    all = self.anywhere(equation, v);
                 }
                 let mut goes = all;
-                if !goes.is_settled() && self.work < WORK {
+                if !goes.is_settled() && parts.is_empty() && self.work < WORK {
                     let slot = self.ready.compiled.program().slots[v.0 as usize];
                     let points = &links.points[l.points.0 as usize..l.points.1 as usize];
                     goes = Goes::default();
@@ -268,6 +283,17 @@ impl<'a> Walk<'a> {
             }
         }
         out
+    }
+
+    /// Which ways an equation goes at any of its elements, as any of a variable's
+    /// goes up.
+    fn anywhere(&mut self, equation: &'a Equation, v: VarId) -> Goes {
+        self.axes = &equation.axes;
+        if self.work < WORK {
+            self.goes(equation.x, &ANYWHERE, (v, NONE))
+        } else {
+            EITHER
+        }
     }
 
     /// What each variable's equations let it be.
@@ -387,6 +413,9 @@ impl<'a> Walk<'a> {
         if v == self.moves && self.is_known(v) {
             return self.of[v.0 as usize].side();
         }
+        if let Some((_, range)) = self.parts.get(&v) {
+            return *range;
+        }
         let indexes = self.flat.exprs.indexes(access);
         let is_anywhere = indexes.iter().all(|&i| self.position(i, at).is_none());
         if is_anywhere || !self.is_known(v) {
@@ -446,7 +475,7 @@ impl<'a> Walk<'a> {
                     return EITHER;
                 }
                 if v != source.0 {
-                    return Goes::default();
+                    return self.parts.get(&v).map_or(Goes::default(), |p| p.0);
                 }
                 let mut is_it = source.1 == NONE;
                 if !is_it {

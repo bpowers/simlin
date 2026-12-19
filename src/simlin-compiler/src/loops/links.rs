@@ -9,6 +9,8 @@
 //! are grouped first, and only links between places that feed each other are
 //! laid out, so an array that feeds no loop costs nothing.
 
+use std::collections::BTreeMap;
+
 use super::split::{Role, Terms};
 use crate::dims::NONE;
 use crate::emit::Again;
@@ -65,9 +67,8 @@ pub struct Links {
     pub links: Vec<Link>,
     pub moves: Vec<Move>,
     pub points: Vec<u32>,
-    /// The equations that are worked out again, as indexes into
-    /// `Flat::equations`.
-    pub equations: Vec<u32>,
+    /// The equations that are worked out again ([`Found::again`]).
+    pub equations: Vec<Vec<u32>>,
     /// For each place of a row, the group of places that feed each other it is
     /// in, or [`NONE`].
     pub group: Vec<u32>,
@@ -199,8 +200,9 @@ pub fn all_values(flat: &Flat) -> Vec<bool> {
 /// [`How`] has them, and the links themselves, found before those equations have
 /// instructions.
 pub struct Found {
-    /// Indexes into `Flat::equations`.
-    pub again: Vec<u32>,
+    /// Indexes into `Flat::equations`: each equation last, after those of its
+    /// [parts](Role::Part) in order.
+    pub again: Vec<Vec<u32>>,
     families: Vec<(How, Vec<Pair>)>,
     group: Vec<u32>,
     cut: bool,
@@ -221,6 +223,7 @@ pub fn find(
     let mut f = Finder {
         flat,
         p,
+        roles,
         on,
         again: Vec::new(),
         families: Vec::new(),
@@ -256,18 +259,16 @@ pub fn find(
             element => own + element,
         };
         let done = |point| to(point) == NONE || summed[to(point) as usize];
-        if !on[v] || (0..equation.points()).all(done) {
+        // A part is no node: what it reads is read by the equation it is of.
+        let is_node = on[v] && roles[v] != Role::Part;
+        if !is_node || (0..equation.points()).all(done) {
             continue;
         }
         let mut added = Vec::new();
-        if sum(
-            flat,
-            equation,
-            equation.x,
-            1.0,
-            roles[v] == Role::Net,
-            &mut added,
-        ) {
+        let is_net = roles[v] == Role::Net;
+        if sum(flat, equation, equation.x, 1.0, is_net, &mut added)
+            && !added.iter().any(|r| f.is_part(r))
+        {
             f.equation(equation, How::Sum, None, added, &to);
         } else {
             f.equation(equation, How::Run(0), Some(e), reads(flat, equation), &to);
@@ -307,12 +308,12 @@ pub fn find(
     }
     f.families.retain(|f| !f.1.is_empty());
     // Only what is left has to be worked out.
-    let mut again: Vec<u32> = Vec::new();
+    let mut again: Vec<Vec<u32>> = Vec::new();
     for (how, _) in &mut f.families {
         if let How::Run(e) | How::Terms(e) = how {
-            let equation = f.again[*e as usize];
-            if again.last() != Some(&equation) {
-                again.push(equation);
+            let equations = &f.again[*e as usize];
+            if again.last() != Some(equations) {
+                again.push(equations.clone());
             }
             *e = again.len() as u32 - 1;
         }
@@ -328,47 +329,130 @@ pub fn find(
 struct Finder<'a> {
     flat: &'a Flat,
     p: &'a Program,
+    roles: &'a [Role],
     on: &'a [bool],
-    again: Vec<u32>,
+    again: Vec<Vec<u32>>,
     families: Vec<(How, Vec<Pair>)>,
     laid_out: u64,
     cut: bool,
 }
 
-impl Finder<'_> {
+/// A [part](Role::Part) of an equation.
+struct Part {
+    /// Its own equation, an index into `Flat::equations`.
+    equation: u32,
+    /// Each of its elements with each point of the whole that depends on it, in
+    /// order.
+    wanted: Vec<(u32, u32)>,
+}
+
+impl Part {
+    /// The points of the whole that depend on an element.
+    fn wanted(&self, element: u32) -> impl Iterator<Item = u32> + '_ {
+        let first = self.wanted.partition_point(|w| w.0 < element);
+        let same = self.wanted[first..].iter();
+        same.take_while(move |w| w.0 == element).map(|w| w.1)
+    }
+}
+
+impl<'a> Finder<'a> {
+    fn is_part(&self, read: &Read) -> bool {
+        self.roles[read.of.0 as usize] == Role::Part
+    }
+
+    /// The parts of an equation that can be on a loop, each before those that it
+    /// has itself, given what the equation reads. What they read is added to that,
+    /// with the number of the one that does, from one on. It counts for as much as
+    /// they do, which is the same for all: an equation with parts is no plain sum.
+    fn parts(&self, equation: &'a Equation, all: &mut Vec<(usize, Read)>) -> Vec<Part> {
+        let mut parts: Vec<Part> = Vec::new();
+        // A part is made after those that it has, so whatever reads the last of
+        // them is known.
+        let mut open: BTreeMap<VarId, Vec<(u32, u32)>> = BTreeMap::new();
+        let mut seen = 0;
+        loop {
+            let is_open = |r: &Read| self.is_part(r) && self.on[r.of.0 as usize];
+            for (by, read) in all[seen..].iter().filter(|(_, r)| is_open(r)) {
+                let wanted = open.entry(read.of).or_default();
+                match by.checked_sub(1).map(|by| &parts[by]) {
+                    None => pairs(self.flat, equation, read, &mut |point, element| {
+                        wanted.push((element, point));
+                    }),
+                    Some(by) => {
+                        let equation = &self.flat.equations[by.equation as usize];
+                        pairs(self.flat, equation, read, &mut |own, element| {
+                            wanted.extend(by.wanted(own).map(|point| (element, point)));
+                        });
+                    }
+                }
+            }
+            seen = all.len();
+            let (Some((v, mut wanted)), Some(weight)) =
+                (open.pop_last(), all.first().map(|r| r.1.weight))
+            else {
+                return parts;
+            };
+            wanted.sort_unstable();
+            wanted.dedup();
+            let equation = self.flat.var(v).equations.0;
+            parts.push(Part { equation, wanted });
+            let more = reads(self.flat, &self.flat.equations[equation as usize]);
+            all.extend(
+                more.into_iter()
+                    .map(|r| (parts.len(), Read { weight, ..r })),
+            );
+        }
+    }
+
     /// Adds an equation's links, those from one variable together. `to` is the
-    /// place that what it gives at a point goes to, or is a part of.
+    /// place that what it gives at a point goes to, or is a part of, and each link
+    /// counts for as much as what is read.
     fn equation(
         &mut self,
-        equation: &Equation,
+        equation: &'a Equation,
         how: How,
         again: Option<u32>,
-        mut reads: Vec<Read>,
+        reads: Vec<Read>,
         to: &dyn Fn(u32) -> u32,
     ) {
-        reads.retain(|r| self.on[r.of.0 as usize]);
+        let mut reads: Vec<(usize, Read)> = reads.into_iter().map(|r| (0, r)).collect();
+        let parts = self.parts(equation, &mut reads);
+        reads.retain(|(_, r)| self.on[r.of.0 as usize] && !self.is_part(r));
         if reads.is_empty() {
             return;
         }
         let number = self.again.len() as u32;
-        self.again.extend(again);
+        if let Some(own) = again {
+            let parts = parts.iter().rev().map(|p| p.equation);
+            self.again.push(parts.chain([own]).collect());
+        }
         let how = match how {
             How::Run(_) => How::Run(number),
             How::Terms(_) => How::Terms(number),
             how => how,
         };
-        reads.sort_by_key(|r| r.of);
-        for same in reads.chunk_by(|a, b| a.of == b.of) {
-            let more: u64 = same.iter().map(|r| many(self.flat, equation, r)).sum();
+        reads.sort_by_key(|(_, r)| r.of);
+        let part = |by: usize| by.checked_sub(1).map(|by| &parts[by]);
+        let by_whom =
+            |by: usize| part(by).map_or(equation, |p| &self.flat.equations[p.equation as usize]);
+        for same in reads.chunk_by(|a, b| a.1.of == b.1.of) {
+            let many = |(by, r): &(usize, Read)| {
+                let reader = by_whom(*by);
+                let each = part(*by).map_or(1, |p| {
+                    (p.wanted.len() as u64).div_ceil(u64::from(reader.points().max(1)))
+                });
+                each * many(self.flat, reader, r)
+            };
+            let more: u64 = same.iter().map(many).sum();
             if self.laid_out + more > MOST {
                 self.cut = true;
                 continue;
             }
             self.laid_out += more;
-            let from = self.p.slots[same[0].of.0 as usize].at;
+            let from = self.p.slots[same[0].1.of.0 as usize].at;
             let mut found: Vec<Pair> = Vec::with_capacity(more as usize);
-            for read in same {
-                pairs(self.flat, equation, read, &mut |point, element| {
+            for (by, read) in same {
+                let mut add = |point, element| {
                     let to = to(point);
                     if to != NONE {
                         found.push(Pair {
@@ -379,7 +463,13 @@ impl Finder<'_> {
                             wanted: true,
                         });
                     }
-                });
+                };
+                match part(*by) {
+                    None => pairs(self.flat, equation, read, &mut add),
+                    Some(part) => pairs(self.flat, by_whom(*by), read, &mut |own, element| {
+                        part.wanted(own).for_each(|point| add(point, element));
+                    }),
+                }
             }
             found.sort_by_key(|l| (l.from, l.to, l.point));
             // A place that is read twice is one link: every read of it moves

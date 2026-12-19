@@ -181,7 +181,8 @@ impl<'a> Machine<'a> {
     }
 
     /// The same with the sources of some links as `moved` has them, which are
-    /// then put back. Gives nothing where none was another number.
+    /// then put back, and so are the equation's parts. Gives nothing where none
+    /// was another number.
     pub fn run_moved<'m>(
         &mut self,
         e: u32,
@@ -197,10 +198,21 @@ impl<'a> Machine<'a> {
             self.saved.push(old);
             memory[place as usize] = new;
         }
+        let ready = self.ready;
+        let parts = || {
+            let flat = ready.compiled.flat();
+            let all = ready.links.equations[e as usize].split_last();
+            all.into_iter().flat_map(|(_, parts)| parts).flat_map(|&e| {
+                let v = flat.equations[e as usize].var;
+                let slot = ready.compiled.program().slots[v.0 as usize];
+                slot.at..slot.at + slot.len
+            })
+        };
+        self.saved.extend(parts().map(|p| memory[p as usize]));
         let given = changed.then(|| {
             self.run(e, memory);
         });
-        for (place, old) in sources(links).zip(&self.saved) {
+        for (place, old) in sources(links).chain(parts()).zip(&self.saved) {
             memory[place as usize] = *old;
         }
         let n = self.ready.again.equations[e as usize].1 as usize;

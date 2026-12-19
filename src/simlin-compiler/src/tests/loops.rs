@@ -1290,6 +1290,78 @@ fn ways_that_cancel_but_for_rounding_are_no_effect() {
     near(&of("z").share[1..], &[1.0; 6]);
 }
 
+/// An equation too long to be worked out in one go is taken apart into variables
+/// that nobody wrote. Its links and loops are those of a short one that means the
+/// same, with the same scores and signs, and no such variable is on them.
+#[test]
+fn a_long_equation_has_the_loops_of_a_short_one() {
+    let sum = |term: &str, n: usize| vec![term; n].join(" + ");
+    let deep = |inner: &str, n: usize| {
+        let (open, close) = ("ABS(".repeat(n), ")".repeat(n));
+        format!("{open}{inner}{close}")
+    };
+    for (long, short) in [
+        (sum("0.0004 * s", 250), "0.1 * s".to_string()),
+        (
+            format!("{} - 0.02 * s", sum("0.0004 * s + 0.0001 * o", 260)),
+            "0.104 * s + 0.026 * o - 0.02 * s".to_string(),
+        ),
+        (
+            format!("{} + SUM(p[*])", sum("0.0004 * s", 250)),
+            "0.1 * s + SUM(p[*])".to_string(),
+        ),
+        (
+            format!("0.1 * {} - 0.01 * o", deep("s", 150)),
+            "0.1 * ABS(s) - 0.01 * o".to_string(),
+        ),
+        (
+            format!("0.1 * SMTH1({}, 3)", sum("0.004 * s", 250)),
+            "0.1 * SMTH1(1.0 * s, 3)".to_string(),
+        ),
+    ] {
+        let of = |flow: &str| {
+            let text = format!(
+                "dim R = a b\nrun 0 to 9 by 1\nstock s = 10 + f\nstock o = 5 + g\ng = 0.05 * o + 0.01 * s\nstock p[R] = R + h\nh[R] = 0.01 * p + 0.001 * s\nf = {flow}"
+            );
+            let history = history(&text);
+            let mut structure = LoopSearch::of_structure(&history).unwrap();
+            assert!(structure.advance(u64::MAX));
+            (
+                loops_of(&history),
+                structure.finish(&[]),
+                links(&history).unwrap(),
+            )
+        };
+        let short_flow = short.clone();
+        let ((long, long_made, long_links), (short, short_made, short_links)) =
+            (of(&long), of(&short));
+        for (long, short) in [(&long, &short), (&long_made, &short_made)] {
+            assert_eq!(
+                chains(long),
+                chains(short),
+                "{short_flow} {}",
+                long.structure
+            );
+            for f in &short.families {
+                let same = long
+                    .families
+                    .iter()
+                    .find(|l| names(l) == names(f) && l.loops == f.loops);
+                let same = same.unwrap_or_else(|| panic!("{:?}", chains(long)));
+                assert_eq!(same.sign, f.sign, "{:?}", names(f));
+                near(&same.score, &f.score);
+                near(&same.share, &f.share);
+            }
+        }
+        assert_eq!(long_links.links.len(), short_links.links.len());
+        for (long, short) in long_links.links.iter().zip(&short_links.links) {
+            let ends = |l: &Link| (l.from.clone(), l.to.clone(), l.sign);
+            assert_eq!(ends(long), ends(short));
+            near(&long.score, &short.score);
+        }
+    }
+}
+
 /// The shares of the links into a variable add up to one, whatever they go
 /// through; a constant is a link that never acts.
 #[test]

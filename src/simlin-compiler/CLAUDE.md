@@ -79,6 +79,7 @@ What holds there:
 - **Nothing is deeper than the stack of a browser.**
   Every pass follows an expression on the stack, so the parser refuses one that is nested deeper than `DEEPEST`, which says what that rests on; a stack that overflows breaks the whole wasm module.
   A sum has no depth: whoever goes through a tree goes through the terms of a chain one after another (`Ast::terms`), and an expression that gets tall all the same is held in a variable of its own (`Lower::held`).
+  `Limits::tallest` says how tall, and tests lower it to take every equation apart.
   `the_deepest_there_can_be` runs each form at the limit on a small stack, here and for units, and `src/engine/tests/deep-equations.test.ts` does it with the module as built.
 - **What Vensim, Stella or XMILE does is cited or marked unverified** where the code depends on it.
 
@@ -89,6 +90,7 @@ It makes the run again from its `History`, by a program of its own, and gives a 
 Nothing is asked of a run before it is made, and one that nobody asks for its loops pays nothing.
 
 - `split.rs` gives a variable to each thing that a loop counts as a step (a net flow, a reduction inside an equation, what a `PREVIOUS` takes), and finds the terms of sums; `links.rs` finds every link from what the equations read, and which can be scored together; `score.rs` works each target's own equation out again over the step before with one source moved.
+  A part of a tall equation (`Role::Part`) is no step: it is worked out with the equation that reads it, so a long equation has the links of a short one.
 - `edges.rs` has those links as a search has them, with macros' insides left out; `search.rs` finds every loop whose links act at one time, within a limit of work, and `strong.rs` the strongest at each row where that is too many; `tally.rs` adds up what is seen, and `choose.rs` picks what is worth telling.
   What is told is families, some two hundred at most, with their loops as far as there is room for their scores (`Ask::told`).
 - `report.rs` puts names to loops, families and links; `periods.rs` says which of some loops led and when.

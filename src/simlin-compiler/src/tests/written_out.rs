@@ -1301,6 +1301,12 @@ fn check_both(seed: u64) -> bool {
     // To the last bit: a reduction that goes a position at a time adds in the same
     // order, and what is shared is what each would work out by itself.
     same("in loops", values(compile(&arrays, in_loops()), given), 0.0);
+    // A condition that has a part is not known before the run, so that what it
+    // never chooses can still wait for itself.
+    let parts = values(compile(&arrays, in_parts()), given);
+    if !is(&parts, FindingKind::Circle) {
+        same("in parts", parts, 0.0);
+    }
     same(
         "with nothing shared",
         values(compile_alone(&arrays), given),

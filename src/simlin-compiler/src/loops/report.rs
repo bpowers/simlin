@@ -392,7 +392,7 @@ impl Ready {
         let (flat, v) = (self.compiled.flat(), self.owner[place as usize]);
         let var = flat.var(v);
         match (self.roles[v.0 as usize], self.is_written(place)) {
-            (Role::Net | Role::Taken, _) | (_, true) => return None,
+            (Role::Net | Role::Taken | Role::Part, _) | (_, true) => return None,
             (Role::Reducer(function), _) => return Some(function.name().into()),
             (Role::Model, _) => {}
         }

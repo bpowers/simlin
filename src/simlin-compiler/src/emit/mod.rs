@@ -72,7 +72,8 @@ pub fn emit(flat: &Flat, plan: &Plan, limits: &Limits) -> Program {
 }
 
 /// Equations to work out once more, each by itself, over the memory of a program
-/// at any step. They share nothing with the program's own.
+/// at any step. They share nothing with the program's own. Some have others before
+/// them, whose values then go where they always do.
 #[derive(Clone, Default, Debug)]
 pub struct Again {
     /// For each equation asked for, its instructions and how many values they
@@ -91,7 +92,7 @@ pub fn emit_again(
     plan: &Plan,
     limits: &Limits,
     own: &[bool],
-    again: &[u32],
+    again: &[Vec<u32>],
 ) -> (Program, Again) {
     program(flat, plan, limits, true, own, again)
 }
@@ -124,7 +125,7 @@ fn program(
     limits: &Limits,
     shares: bool,
     own: &[bool],
-    again: &[u32],
+    again: &[Vec<u32>],
 ) -> (Program, Again) {
     let same = if shares {
         names_for(flat, own)
@@ -233,7 +234,7 @@ fn program(
     }
     // What is kept is of the step that worked it out.
     e.kept.clear();
-    let again = again.iter().map(|&i| e.by_itself(i)).collect();
+    let again = again.iter().map(|all| e.by_themselves(all)).collect();
     e.finish(again)
 }
 
@@ -390,14 +391,21 @@ impl<'a> Emit<'a> {
         }
     }
 
-    /// Instructions that put an equation's values side by side in the first
-    /// temporaries, and how many those are.
-    fn by_itself(&mut self, i: u32) -> (Vec<Instruction>, u32) {
-        self.begin(i);
-        let axes = set_of(self.equation.outer as usize);
-        let n = self.size(axes);
-        let to = self.temporary(n);
-        self.into(self.equation.x, axes, to);
+    /// Instructions that work out some equations in order and put the values of
+    /// the last side by side in the first temporaries, and how many those are.
+    fn by_themselves(&mut self, all: &[u32]) -> (Vec<Instruction>, u32) {
+        let mut n = 0;
+        for (left, &i) in (0..all.len()).rev().zip(all) {
+            self.begin(i);
+            if left > 0 {
+                self.assign(self.program.slots[self.equation.var.0 as usize].at);
+                continue;
+            }
+            let axes = set_of(self.equation.outer as usize);
+            n = self.size(axes);
+            let to = self.temporary(n);
+            self.into(self.equation.x, axes, to);
+        }
         (std::mem::take(&mut self.out), n)
     }
 

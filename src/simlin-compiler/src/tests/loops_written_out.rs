@@ -307,7 +307,13 @@ fn adds_up(told: &Loops) -> Result<(), String> {
 /// is one that can be held to it.
 fn check(seed: u64) -> Option<usize> {
     let (arrays, written_out) = scored_as_written(seed)?;
-    let (compiled, specs) = compile(&arrays, Limits::default()).ok()?;
+    // Whether an equation is one or taken apart is nothing that shows.
+    let limits = if seed.is_multiple_of(2) {
+        in_parts()
+    } else {
+        Limits::default()
+    };
+    let (compiled, specs) = compile(&arrays, limits).ok()?;
     let mut run = Run::new(compiled, specs).unwrap();
     let (at, given) = given(seed);
     run.to_step(at as f64).unwrap();

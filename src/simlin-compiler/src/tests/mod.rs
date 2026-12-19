@@ -37,6 +37,14 @@ fn in_loops() -> Limits {
     }
 }
 
+/// Limits that take every equation apart at each few operations.
+fn in_parts() -> Limits {
+    Limits {
+        tallest: 3,
+        ..Limits::default()
+    }
+}
+
 fn compile(text: &str, limits: Limits) -> Result<(Arc<Compiled>, Specs), Vec<Finding>> {
     let (project, specs) = text::read(text);
     Ok((Arc::new(compile_within(&project, limits)?), specs))
@@ -79,9 +87,10 @@ type Row<'a> = (&'a str, &'a str, &'a [f64]);
 #[track_caller]
 fn check(rows: &[Row]) {
     check_within(Limits::default(), rows);
-    // However a reduction is gone through, and with nothing shared, it gives
-    // the same.
+    // However a reduction is gone through, taken apart and with nothing shared, it
+    // gives the same.
     check_within(in_loops(), rows);
+    check_within(in_parts(), rows);
     check_by(compile_alone, rows);
 }
 

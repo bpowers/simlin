@@ -17,7 +17,9 @@
 //! of their own can be moved together ([`Terms`]).
 
 use crate::function::Function;
-use crate::ir::{AXES, AxisId, AxisSet, ExprId, Op, Reducer, Renumber, VarId, bits, points};
+use crate::ir::{
+    AXES, Access, AxisId, AxisSet, ExprId, Op, Reducer, Renumber, VarId, bits, points,
+};
 use crate::lower::{Class, Equation, Flat, Target, Var, set_of};
 use crate::names::Map;
 use crate::order::Often;
@@ -26,8 +28,11 @@ use crate::share::Values;
 /// What made a variable, where it was not in the project as compiled.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Role {
-    /// Any variable of the compiled project, written or not.
+    /// Any other variable of the compiled project, written or not.
     Model,
+    /// A part of an equation that is too tall to be followed as one. It is worked
+    /// out with the equation that reads it, and is no step on any way.
+    Part,
     /// The net flow of a stock.
     Net,
     /// What a state takes, where that is more than a variable, and a reduction
@@ -70,8 +75,21 @@ struct Split<'a> {
 /// Splits the equations of the variables that `on` holds. Says what made each
 /// variable there is then, and has the terms of the sums among them.
 pub fn split(flat: &mut Flat, on: &[bool]) -> (Vec<Role>, Vec<Terms>) {
+    // What gives a whole array is made too, but is all of its equation.
+    let is_array = |e: &Equation| matches!(flat.exprs.op(e.x), Op::Array(..));
+    let is_part = |var: &Var| {
+        let is_value = var.made && var.class == Class::Value;
+        is_value && !flat.equations(var.equations).iter().any(is_array)
+    };
+    let role = |var| {
+        if is_part(var) {
+            Role::Part
+        } else {
+            Role::Model
+        }
+    };
     let mut s = Split {
-        roles: vec![Role::Model; flat.vars.len()],
+        roles: flat.vars.iter().map(role).collect(),
         known: Map::default(),
         values: Values::new(flat),
         often: vec![Often::Step; flat.vars.len()],
@@ -107,13 +125,18 @@ impl Split<'_> {
         let role = match (class, self.flat.exprs.op(x)) {
             (_, op) if reduction(op).is_some() && !is_node => reduction(op).map(Role::Reducer),
             (Class::Value, _) | (_, Op::Const(_) | Op::Nowhere(..)) => None,
-            (_, Op::Load(_, a)) if !self.flat.exprs.is_computed(a) => None,
+            (_, Op::Load(v, a)) if self.is_place(v, a) => None,
             (Class::Stock, _) => Some(Role::Net),
             _ => Some(Role::Taken),
         };
         if let Some(role) = role {
             self.hoist(e, x, role);
         }
+    }
+
+    /// Whether a read is of places that are nodes, known as they stand.
+    fn is_place(&self, v: VarId, access: Access) -> bool {
+        self.roles[v.0 as usize] != Role::Part && !self.flat.exprs.is_computed(access)
     }
 
     /// Hoists the reductions in `x`, the innermost first, but not `x`.
@@ -188,7 +211,7 @@ impl Split<'_> {
         // The elements of a variable as they are are scored by their weights.
         match exprs.op(of) {
             Op::Const(_) | Op::Nowhere(..) => return None,
-            Op::Load(_, a) if !exprs.is_computed(a) => return None,
+            Op::Load(v, a) if self.is_place(v, a) => return None,
             _ => {}
         }
         let own = exprs.axes(of);

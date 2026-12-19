@@ -150,6 +150,9 @@ pub(crate) struct Limits {
     /// time. An eighth of it will do where there are 128 times as many points
     /// and it is memory that matters.
     pub at_a_position: u64,
+    /// How tall an expression may be before it gets a variable of its own. No
+    /// model that a person writes has one.
+    pub tallest: u32,
 }
 
 impl FindingKind {
@@ -177,6 +180,7 @@ impl Default for Limits {
             steps: 1e8,
             at_once: 1 << 15,
             at_a_position: 64,
+            tallest: 100,
         }
     }
 }

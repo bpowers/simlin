@@ -18,10 +18,6 @@ use crate::ir::{
 use crate::names::Sym;
 use crate::parse::{Node, NodeId, Span};
 
-/// How tall an expression may be before it gets a variable of its own. No model
-/// that a person writes has one.
-const TALLEST: u32 = 100;
-
 /// The equations of a variable that is made on the way.
 #[derive(Clone, Copy, Default)]
 struct Made {
@@ -630,7 +626,7 @@ impl Lower<'_> {
     pub fn held(&mut self, cx: &Context, x: ExprId) -> Lowered<ExprId> {
         // What gives a whole array stays the whole of its equation.
         let is_whole = matches!(self.flat.exprs.op(x), Op::Array(..));
-        if self.flat.exprs.height(x) < TALLEST || is_whole {
+        if self.flat.exprs.height(x) < self.limits.tallest || is_whole {
             return Ok(x);
         }
         let made = Made {
