@@ -212,40 +212,21 @@ fn reject_snapshot_priority_profile(profile: &Expr) -> Result<()> {
     Ok(())
 }
 
-/// Whether an allocation can tell which priority is whose: the priorities (or,
-/// with `with_columns`, the profiles, of at least four columns each) are over
-/// the elements the requests are over, or over the requesters alone, the last
-/// dimension of the requests, for every row of them to share.
-///
-/// Otherwise the allocation would read one requester's priority for another,
-/// and it is refused.
-fn check_allocation_operands(requests: &Expr, priorities: &Expr, with_columns: bool) -> Result<()> {
-    let dims = |operand: &Expr| super::find_expr_array_view(operand).map(|view| view.dims);
-    // A scalar has no elements to pair, and reads as an array of one.
-    let (Some(requests), Some(mut priorities)) = (dims(requests), dims(priorities)) else {
-        return Ok(());
-    };
-    if with_columns {
-        let columns = priorities.pop().unwrap_or(0);
-        if columns < 4 {
-            return sim_err!(
-                NotSimulatable,
-                format!(
-                    "ALLOCATE AVAILABLE reads four numbers for each requester (type, priority, \
-                     width, extra) along the last dimension of its priority profile, from the \
-                     element named there on, and there are {columns}"
-                )
-            );
-        }
-    }
-    if priorities == requests || priorities[..] == requests[requests.len().saturating_sub(1)..] {
+/// Whether an `ALLOCATE AVAILABLE` profile has the four numbers it reads for each
+/// requester.
+fn check_profile_columns(profile: &Expr) -> Result<()> {
+    let columns = super::find_expr_array_view(profile)
+        .and_then(|view| view.dims.last().copied())
+        .unwrap_or(0);
+    if columns >= 4 {
         return Ok(());
     }
     sim_err!(
         NotSimulatable,
         format!(
-            "an allocation needs a priority for each request, and the requests are {requests:?} \
-             and the priorities {priorities:?}"
+            "ALLOCATE AVAILABLE reads four numbers for each requester (type, priority, width, \
+             extra) along the last dimension of its priority profile, from the element named \
+             there on, and there are {columns}"
         )
     )
 }
@@ -1899,7 +1880,7 @@ impl<'module> Compiler<'module> {
                             reject_snapshot_priority_profile(profile)?;
                             self.walk_expr_as_view(requests)?;
                             self.walk_expr_as_view(profile)?;
-                            check_allocation_operands(requests, profile, true)?;
+                            check_profile_columns(profile)?;
                             self.walk_expr(avail)?.unwrap();
                             self.push(SymbolicOpcode::AllocateAvailable {
                                 write_temp_id: *id as TempId,
@@ -1914,7 +1895,6 @@ impl<'module> Compiler<'module> {
                             // the view dimensions of the requests/priority arrays.
                             self.walk_expr_as_view(requests)?;
                             self.walk_expr_as_view(priority)?;
-                            check_allocation_operands(requests, priority, false)?;
                             self.walk_expr(width)?.unwrap();
                             self.walk_expr(supply)?.unwrap();
                             self.push(SymbolicOpcode::AllocateByPriority {

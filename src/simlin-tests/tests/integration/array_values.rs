@@ -958,3 +958,55 @@ fn an_array_function_over_a_part_of_a_dimension_works_along_the_part() {
         assert_computes(&farms(dims, equation), &expected);
     }
 }
+
+/// An allocation reads its requests and its priorities place by place, so
+/// priorities over a dimension that has the requesters in another order are
+/// refused, which would serve one requester by another's priority; priorities
+/// over one with each of them in the same place are read.
+#[test]
+fn an_allocation_by_priorities_in_another_order_is_refused() {
+    let farms = |variables: &str| {
+        xmile(
+            r#"<dim name="Farm"><elem name="f1"/><elem name="f2"/><elem name="f3"/></dim>
+<dim name="Order"><elem name="f3"/><elem name="f1"/><elem name="f2"/></dim>
+<dim name="Again"><elem name="f1"/><elem name="f2"/><elem name="f3"/></dim>
+<dim name="Owner"><elem name="o1"/><elem name="o2"/><elem name="o3"/><simlin:mapping target="Farm"/></dim>
+<dim name="Turned"><elem name="u1"/><elem name="u2"/><elem name="u3"/>
+<simlin:mapping target="Farm"><simlin:elem from="u1" to="f3"/><simlin:elem from="u2" to="f2"/><simlin:elem from="u3" to="f1"/></simlin:mapping></dim>
+<dim name="Row" size="3"/><dim name="Col" size="3"/>"#,
+            &format!(
+                r#"<aux name="demand"><dimensions><dim name="Farm"/></dimensions><eqn>10</eqn></aux>
+<aux name="want"><dimensions><dim name="Row"/><dim name="Col"/></dimensions><eqn>10</eqn></aux>
+<aux name="first"><dimensions><dim name="Col"/></dimensions><eqn>4 - Col</eqn></aux>
+<aux name="turned"><dimensions><dim name="Col"/><dim name="Row"/></dimensions><eqn>4 - Col</eqn></aux>
+{variables}"#
+            ),
+            "",
+        )
+    };
+    let over = |dim: &str| {
+        farms(&format!(
+            r#"<aux name="prio"><dimensions><dim name="{dim}"/></dimensions><eqn>10 - {dim}</eqn></aux>
+{}"#,
+            aux_t("Farm", "ALLOCATE_BY_PRIORITY(demand[*], prio[*], 0, 1, 10)")
+        ))
+    };
+    for dim in ["Farm", "Again", "Owner"] {
+        assert_computes(&over(dim), &[("t[f1]", &[10.0; 3]), ("t[f3]", &[0.0; 3])]);
+    }
+    for dim in ["Order", "Turned"] {
+        assert_refused(&over(dim), "t", "in the same order");
+    }
+    // Two numbered dimensions of one length have their elements in the same
+    // places, but not those of the rows and the columns of a square.
+    let of = |equation: &str| farms(&aux_t("Row,Col", equation));
+    assert_computes(
+        &of("ALLOCATE_BY_PRIORITY(want[*,*], first[*], 0, 1, 10)"),
+        &[("t[2,1]", &[10.0; 3]), ("t[2,3]", &[0.0; 3])],
+    );
+    assert_refused(
+        &of("ALLOCATE_BY_PRIORITY(want[*,*], turned[*,*], 0, 1, 10)"),
+        "t",
+        "in the same order",
+    );
+}

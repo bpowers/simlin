@@ -2489,7 +2489,106 @@ impl Context<'_> {
             self.with_array_operand(named_axes)
                 .expand_pp_view_for_allocate(pp, lowered_pp)?;
         }
+        match &lowered {
+            BuiltinFn::AllocateAvailable(requests, profiles, _) => {
+                self.check_allocation_operands(requests, profiles, true)?
+            }
+            BuiltinFn::AllocateByPriority(requests, priorities, ..) => {
+                self.check_allocation_operands(requests, priorities, false)?
+            }
+            _ => {}
+        }
         Ok(lowered)
+    }
+
+    /// Whether an allocation can tell which priority is whose: the priorities
+    /// (or, with `with_columns`, the profiles, their last dimension the columns)
+    /// are over the dimensions the requests are over, or over the requesters
+    /// alone, the last dimension of the requests, for every row of them to
+    /// share.
+    ///
+    /// The two are read place by place, so a dimension of another name has to
+    /// have each requester's element in the same place. Otherwise the
+    /// allocation would read one requester's priority for another, and it is
+    /// refused.
+    fn check_allocation_operands(
+        &self,
+        requests: &Expr,
+        priorities: &Expr,
+        with_columns: bool,
+    ) -> Result<()> {
+        let axes = |operand: &Expr| {
+            let view = super::find_expr_array_view(operand)?;
+            Some(
+                view.dim_names
+                    .into_iter()
+                    .zip(view.dims)
+                    .collect::<Vec<_>>(),
+            )
+        };
+        // A scalar has no elements to pair, and reads as an array of one.
+        let (Some(requests), Some(mut priorities)) = (axes(requests), axes(priorities)) else {
+            return Ok(());
+        };
+        if with_columns {
+            // Codegen refuses a profile that is not a view of enough columns,
+            // each for its own reason.
+            if priorities.pop().is_none_or(|(_, columns)| columns < 4) {
+                return Ok(());
+            }
+        }
+        let requesters = &requests[requests.len().saturating_sub(1)..];
+        if [&requests[..], requesters]
+            .iter()
+            .any(|requests| self.pair_place_by_place(requests, &priorities))
+        {
+            return Ok(());
+        }
+        let over = |axes: &[(String, usize)]| match axes {
+            [] => "one number".to_string(),
+            axes => {
+                let axes: Vec<String> = axes.iter().map(|(d, n)| format!("{d} ({n})")).collect();
+                format!("over {}", axes.join(", "))
+            }
+        };
+        sim_err!(
+            NotSimulatable,
+            format!(
+                "an allocation needs a priority for each request, in the same order; the \
+                 requests are {} and the priorities are {}",
+                over(&requests),
+                over(&priorities)
+            )
+        )
+    }
+
+    /// Whether the axes `one` and `other`, each a dimension's name and a length,
+    /// have the same element in every place: the same dimensions, or a dimension
+    /// that is only in the one beside one that is only in the other and whose
+    /// elements it holds, or a mapping relates to them, in the same order.
+    fn pair_place_by_place(&self, one: &[(String, usize)], other: &[(String, usize)]) -> bool {
+        let has = |axes: &[(String, usize)], name: &str| axes.iter().any(|(axis, _)| axis == name);
+        let same_places = |a: &str, b: &str, len: usize| {
+            let dim = |name| {
+                self.dimensions_ctx
+                    .get(&CanonicalDimensionName::from_raw(name))
+                    .filter(|dim| dim.len() == len)
+            };
+            let (Some(a), Some(b)) = (dim(a), dim(b)) else {
+                return false;
+            };
+            (0..len).all(|place| {
+                a.element_name(place)
+                    .and_then(|element| self.dimensions_ctx.resolve_mapped_read(b, a, &element))
+                    .and_then(|element| b.get_offset(&element))
+                    == Some(place)
+            })
+        };
+        one.len() == other.len()
+            && one.iter().zip(other).all(|((a, len), (b, other_len))| {
+                len == other_len
+                    && (a == b || !has(other, a) && !has(one, b) && same_places(a, b, *len))
+            })
     }
 
     /// Lower `VECTOR ELM MAP`, whose source is an element and not an array: the
