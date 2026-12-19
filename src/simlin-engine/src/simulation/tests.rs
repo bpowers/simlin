@@ -255,6 +255,17 @@ fn a_refusal_says_what_is_wrong_and_nothing_else() {
             .contains("there is no dimension named 'gone'")
     );
 
+    // Every one is named, the first few with what is wrong.
+    let mut project = TestProject::new("p").aux("fine", "1", None);
+    for name in ["a", "b", "c", "e", "f"] {
+        project = project.aux(name, "nosuch", None);
+    }
+    let (_, refused) = said(&project.build_datamodel());
+    let refused = refused.unwrap();
+    let of = |name| format!("{name}: there is no variable named 'nosuch'; ");
+    let first: String = ["a", "b", "c"].map(of).concat();
+    assert_eq!(refused, first + "and also in e, f");
+
     // One in another model, by which that is.
     let mut project = TestProject::new("p").build_datamodel();
     let mut sub = TestProject::new("s")

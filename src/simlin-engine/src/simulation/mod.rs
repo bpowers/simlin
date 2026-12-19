@@ -609,6 +609,7 @@ fn not_settable<T>(what: &str) -> Result<T> {
 ///
 /// Each finding has a diagnostic of its own ([`diagnostics`]), of which this is
 /// a summary, by the code that says so: a host that lists them leaves it out.
+/// The first few are whole, and of the others it has the names.
 fn refusal(main: &str, findings: &[Finding]) -> Error {
     let main = datamodel::canonical_model_name(main);
     let one = |f: &Finding| match &f.variable {
@@ -618,9 +619,11 @@ fn refusal(main: &str, findings: &[Finding]) -> Error {
         Some(variable) => format!("{variable}: {}", f.message),
         None => f.message.clone(),
     };
-    let mut all: Vec<String> = findings.iter().take(3).map(one).collect();
-    if findings.len() > all.len() {
-        all.push(format!("and {} more", findings.len() - all.len()));
+    let (first, rest) = findings.split_at(findings.len().min(3));
+    let mut all: Vec<String> = first.iter().map(one).collect();
+    let rest: Vec<&str> = rest.iter().filter_map(|f| f.variable.as_deref()).collect();
+    if !rest.is_empty() {
+        all.push(format!("and also in {}", rest.join(", ")));
     }
     let details = Some(all.join("; "));
     Error::new(ErrorKind::Simulation, ErrorCode::NotSimulatable, details)
