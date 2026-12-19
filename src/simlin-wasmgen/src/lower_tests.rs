@@ -4503,7 +4503,7 @@ fn lookup_array_invalid_view_fills_temp_with_nan() {
 // written temp region against the VM's own arm logic (`vm.rs:2631-2794`),
 // which gathers requests/profiles from the views and calls
 // `simlin_base::alloc::allocate_available`. The oracle below reproduces that gather
-// (the `pp_cols`/defaults for AllocateAvailable, the rectangular-profile
+// (row by row; the four columns for AllocateAvailable, the rectangular-profile
 // synthesis for AllocateByPriority) and calls the same `allocate_available`,
 // so a passing test proves the wasm opcode == the VM opcode element-for-element.
 // The full `Vm::new(sim).run_to_end()` parity on a real model lives in
@@ -4564,42 +4564,49 @@ fn run_allocate_by_priority(
     run_and_read_temps(&context, code, vec![width, supply], &seed_run(0, data), n)
 }
 
-/// The VM `AllocateAvailable` oracle (`vm.rs:2631-2721`): gather requests +
-/// the flattened profile array from the views, build the per-requester
-/// `(ptype, ppriority, pwidth, pextra)` tuples via the `pp_cols`/defaults logic,
-/// then call `simlin_base::alloc::allocate_available`.
+/// The elements of `view` over `data`, in row-major order.
+fn vm_view_values(view: &StaticArrayView, data: &[f64]) -> Vec<f64> {
+    (0..view.to_runtime_view(0).size())
+        .map(|i| vm_view_element(view, data, i))
+        .collect()
+}
+
+/// What an allocation gives: each row of the requests' last dimension shared
+/// out on its own by `simlin_base::alloc::allocate_available`, by its own row of
+/// `profiles` or by the one row there is.
+fn allocated_by_rows(
+    requests_view: &StaticArrayView,
+    profiles: &[(f64, f64, f64, f64)],
+    avail: f64,
+    data: &[f64],
+) -> Vec<f64> {
+    let n = usize::from(*requests_view.dims.last().unwrap());
+    vm_view_values(requests_view, data)
+        .chunks(n)
+        .enumerate()
+        .flat_map(|(row, requests)| {
+            let first = if profiles.len() == n { 0 } else { row * n };
+            simlin_base::alloc::allocate_available(requests, &profiles[first..first + n], avail)
+        })
+        .collect()
+}
+
+/// `AllocateAvailable`'s result: a profile is the four columns of its row.
 fn vm_allocate_available_oracle(
     requests_view: &StaticArrayView,
     profile_view: &StaticArrayView,
     avail: f64,
     data: &[f64],
 ) -> Vec<f64> {
-    let requests: Vec<f64> = (0..requests_view.to_runtime_view(0).size())
-        .map(|i| vm_view_element(requests_view, data, i))
+    let columns = usize::from(*profile_view.dims.last().unwrap());
+    let profiles: Vec<_> = vm_view_values(profile_view, data)
+        .chunks(columns)
+        .map(|p| (p[0], p[1], p[2], p[3]))
         .collect();
-    let n = requests.len();
-    let pp_size = profile_view.to_runtime_view(0).size();
-    let pp_values: Vec<f64> = (0..pp_size)
-        .map(|i| vm_view_element(profile_view, data, i))
-        .collect();
-    let pp_cols = if !pp_values.is_empty() && n > 0 && pp_size.is_multiple_of(n) {
-        pp_size / n
-    } else {
-        4
-    };
-    let profiles: Vec<(f64, f64, f64, f64)> = (0..n)
-        .map(|i| {
-            let base = i * pp_cols;
-            let g = |k: usize, dflt: f64| pp_values.get(base + k).copied().unwrap_or(dflt);
-            (g(0, 0.0), g(1, 0.0), g(2, 1.0), g(3, 0.0))
-        })
-        .collect();
-    simlin_base::alloc::allocate_available(&requests, &profiles, avail)
+    allocated_by_rows(requests_view, &profiles, avail, data)
 }
 
-/// The VM `AllocateByPriority` oracle (`vm.rs:2723-2794`): gather requests +
-/// priorities, synthesize rectangular profiles `(1, priorities[i] or 0, width,
-/// 0)`, then call `simlin_base::alloc::allocate_available` with `supply`.
+/// `AllocateByPriority`'s result: every profile is rectangular and `width` wide.
 fn vm_allocate_by_priority_oracle(
     requests_view: &StaticArrayView,
     priority_view: &StaticArrayView,
@@ -4607,17 +4614,11 @@ fn vm_allocate_by_priority_oracle(
     supply: f64,
     data: &[f64],
 ) -> Vec<f64> {
-    let requests: Vec<f64> = (0..requests_view.to_runtime_view(0).size())
-        .map(|i| vm_view_element(requests_view, data, i))
+    let profiles: Vec<_> = vm_view_values(priority_view, data)
+        .into_iter()
+        .map(|priority| (1.0, priority, width, 0.0))
         .collect();
-    let n = requests.len();
-    let priorities: Vec<f64> = (0..priority_view.to_runtime_view(0).size())
-        .map(|i| vm_view_element(priority_view, data, i))
-        .collect();
-    let profiles: Vec<(f64, f64, f64, f64)> = (0..n)
-        .map(|i| (1.0, priorities.get(i).copied().unwrap_or(0.0), width, 0.0))
-        .collect();
-    simlin_base::alloc::allocate_available(&requests, &profiles, supply)
+    allocated_by_rows(requests_view, &profiles, supply, data)
 }
 
 /// Assert the emitted `AllocateAvailable` matches the VM oracle (NaN as NaN,
@@ -4713,17 +4714,62 @@ fn allocate_available_partial_bisection_across_profile_types_matches_vm() {
     }
 }
 
+/// Two rows of three requesters are two allocations, by a profile or a
+/// priority for each request or by one row of them for both.
 #[test]
-fn allocate_available_pp_cols_defaults_when_not_divisible_matches_vm() {
-    // When pp_size is not a multiple of n, pp_cols falls back to 4 and the
-    // out-of-range profile fields take the defaults (0,0,1,0). Here n=3 but the
-    // profile view is 1-D of size 5 (not a multiple of 3), so pp_cols=4 and
-    // every requester reads past the end -> all-default profiles.
-    let requests = dense_view(0, &[3]);
-    let profile = dense_view(3, &[5]);
-    let data = vec![3.0, 2.0, 4.0, 9.0, 9.0, 9.0, 9.0, 9.0];
-    for avail in [0.5, 4.0, 100.0] {
-        assert_allocate_available_matches(&requests, &profile, avail, &data, 3);
+fn each_row_of_requests_is_shared_out_on_its_own() {
+    let requests = dense_view(0, &[2, 3]);
+    let mut data = vec![3.0, 2.0, 4.0, 5.0, 1.0, 6.0];
+    for (priority, width) in [
+        (1.0, 1.0),
+        (2.0, 1.5),
+        (3.0, 1.0),
+        (3.5, 2.0),
+        (2.5, 1.0),
+        (1.0, 0.5),
+    ] {
+        data.extend_from_slice(&[1.0, priority, width, 0.0]);
+    }
+    data.extend_from_slice(&[1.0, 2.0, 3.0, 2.5, 2.2, 0.5]);
+    for avail in [1.0, 5.0, 8.0, 100.0] {
+        for profile in [dense_view(6, &[2, 3, 4]), dense_view(6, &[3, 4])] {
+            assert_allocate_available_matches(&requests, &profile, avail, &data, 6);
+        }
+        for priority in [dense_view(30, &[2, 3]), dense_view(30, &[3])] {
+            assert_allocate_by_priority_matches(&requests, &priority, 1.5, avail, &data, 6);
+        }
+    }
+    // Each row gets all of the supply there is.
+    let got = run_allocate_by_priority(requests, dense_view(30, &[3]), 1.5, 5.0, &data, 6);
+    assert!((got[..3].iter().sum::<f64>() - 5.0).abs() < 1e-9);
+    assert!((got[3..].iter().sum::<f64>() - 5.0).abs() < 1e-9);
+}
+
+/// Priorities that are not the requesters' own (which the compiler refuses
+/// before the program is lowered) are refused.
+#[test]
+fn an_allocation_by_other_priorities_is_refused() {
+    for (opcode, other) in [
+        (Opcode::AllocateAvailable { write_temp_id: 0 }, [3, 1]),
+        (Opcode::AllocateAvailable { write_temp_id: 0 }, [2, 4]),
+        (Opcode::AllocateByPriority { write_temp_id: 0 }, [1, 2]),
+    ] {
+        let mut context = ByteCodeContext::default();
+        context.set_temp_info(vec![0], 3);
+        let requests = context.add_static_view(dense_view(0, &[3]));
+        let other = context.add_static_view(dense_view(3, &other));
+        let code = vec![
+            Opcode::LoadConstant { id: 0 },
+            Opcode::LoadConstant { id: 0 },
+            Opcode::PushStaticView { view_id: requests },
+            Opcode::PushStaticView { view_id: other },
+            opcode,
+        ];
+        let mut f = Function::new([]);
+        assert!(matches!(
+            emit_bytecode(&bc(vec![1.0], code), &ctx_with_arrays(&context), &mut f),
+            Err(WasmGenError::Unsupported(_))
+        ));
     }
 }
 

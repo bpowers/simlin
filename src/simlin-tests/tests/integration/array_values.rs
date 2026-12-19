@@ -98,7 +98,8 @@ fn assert_refused(project: &Project, variable: &str, why: &str) {
     );
 }
 
-const D: &str = r#"<dim name="D"><elem name="a"/><elem name="b"/><elem name="c"/></dim>"#;
+const D: &str = r#"<dim name="D"><elem name="a"/><elem name="b"/><elem name="c"/></dim>
+<dim name="P"><elem name="kind"/><elem name="priority"/><elem name="width"/><elem name="extra"/></dim>"#;
 
 /// A sub-model may compute an array of its own that no equation of the main
 /// model needs room for: `SUM(v[*] * v[*])` holds the three products while it
@@ -535,4 +536,113 @@ fn vector_select_pairs_every_element_of_two_dimensions() {
         "t",
         "VECTOR SELECT pairs the elements",
     );
+}
+
+/// An allocation shares among the elements of the last dimension of its
+/// requests, once for each element of the others, by the priorities of the
+/// element being computed. `ALLOCATE BY PRIORITY`'s curve is `width` wide in
+/// all, so with priorities three apart and a width of 2 whoever is first is
+/// served in full before the next gets anything.
+#[test]
+fn each_element_of_the_other_dimensions_is_an_allocation_of_its_own() {
+    // The requests are m's rows (36, 66 and 96 in all) or k (3, 2, 1).
+    let priorities = r#"<aux name="first"><dimensions><dim name="D"/></dimensions><eqn>3 * D</eqn></aux>
+<aux name="by_e"><dimensions><dim name="E"/><dim name="D"/></dimensions><eqn>IF E = 2 THEN 9 - 3 * D ELSE 3 * D</eqn></aux>
+<aux name="profile"><dimensions><dim name="E"/><dim name="D"/><dim name="P"/></dimensions><eqn>IF P = 1 THEN 1 ELSE IF P = 2 THEN by_e[E, D] ELSE IF P = 3 THEN 2 ELSE 0</eqn></aux>"#;
+    let with = |dims: &str, eqn: &str| {
+        let mut project = over_e_and_d(&format!("{priorities}{}", aux_t(dims, eqn)));
+        project
+            .dimensions
+            .push(simlin_base::datamodel::Dimension::named(
+                "P".to_string(),
+                ["kind", "priority", "width", "extra"]
+                    .map(str::to_string)
+                    .to_vec(),
+            ));
+        project
+    };
+    type Row = (&'static str, &'static str, &'static [(&'static str, f64)]);
+    let rows: [Row; 7] = [
+        // 20 to each row, the third column first: all 13 of p's, 7 of its 12;
+        // 20 of q's 23, 20 of r's 33.
+        (
+            "E,D",
+            "ALLOCATE_BY_PRIORITY(m[E, D], first[D], 3, 2, 20)",
+            &[
+                ("t[p,a]", 0.0),
+                ("t[p,b]", 7.0),
+                ("t[p,c]", 13.0),
+                ("t[q,c]", 20.0),
+                ("t[r,b]", 0.0),
+            ],
+        ),
+        // The same requests for every element of E, each by priorities of its
+        // own: q serves the first column first.
+        (
+            "E,D",
+            "ALLOCATE_BY_PRIORITY(k[D], by_e[E, D], 3, 2, 4)",
+            &[
+                ("t[p,a]", 1.0),
+                ("t[p,c]", 1.0),
+                ("t[q,a]", 3.0),
+                ("t[q,b]", 1.0),
+                ("t[q,c]", 0.0),
+            ],
+        ),
+        (
+            "E,D",
+            "ALLOCATE_BY_PRIORITY(k[D], first[D], 3, 2, E)",
+            &[
+                ("t[p,b]", 0.0),
+                ("t[p,c]", 1.0),
+                ("t[q,b]", 1.0),
+                ("t[r,b]", 2.0),
+                ("t[r,a]", 0.0),
+            ],
+        ),
+        // A dimension of the equation's that neither has.
+        (
+            "D,E",
+            "ALLOCATE_BY_PRIORITY(k[D], first[D], 3, 2, 2)",
+            &[("t[c,p]", 1.0), ("t[b,r]", 1.0), ("t[a,q]", 0.0)],
+        ),
+        (
+            "E,D",
+            "ALLOCATE_AVAILABLE(k[D], profile[E, D, kind], 4)",
+            &[
+                ("t[p,a]", 1.0),
+                ("t[p,c]", 1.0),
+                ("t[q,a]", 3.0),
+                ("t[q,c]", 0.0),
+            ],
+        ),
+        // Every row at once, summed for each element of E.
+        (
+            "E",
+            "SUM(ALLOCATE_BY_PRIORITY(m[E, *], first[*], 3, 2, 20))",
+            &[("t[p]", 20.0), ("t[r]", 20.0)],
+        ),
+        (
+            "",
+            "SUM(ALLOCATE_BY_PRIORITY(m[*, *], first[*], 3, 2, 20))",
+            &[("t", 60.0)],
+        ),
+    ];
+    for (dims, eqn, want) in rows {
+        let want: Vec<(&str, [f64; 3])> = want.iter().map(|&(n, v)| (n, [v; 3])).collect();
+        let want: Vec<(&str, &[f64])> = want.iter().map(|(n, v)| (*n, &v[..])).collect();
+        assert_computes(&with(dims, eqn), &want);
+    }
+    for (eqn, why) in [
+        (
+            "ALLOCATE_BY_PRIORITY(k[D], w[*:Late], 3, 2, 4)",
+            "a priority for each request",
+        ),
+        (
+            "ALLOCATE_AVAILABLE(k[D], profile[E, D, width], 4)",
+            "reads four numbers",
+        ),
+    ] {
+        assert_refused(&with("E,D", eqn), "t", why);
+    }
 }

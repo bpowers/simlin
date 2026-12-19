@@ -610,10 +610,9 @@ impl Materializer<'_> {
         }
         // ALLOCATE AVAILABLE's priority-profile argument is deliberately NOT
         // materialized. Its view is rewritten during lowering by
-        // `context::Context::expand_pp_view_for_allocate`, which re-expands a
-        // collapsed reference such as `pp[D,1]` back to the variable's full
-        // requester x XPriority array because the allocator always reads all
-        // four profile columns. That helper only understands a direct variable
+        // `context::Context::expand_pp_view_for_allocate`, which widens a
+        // collapsed reference such as `pp[D,1]` to the columns from the one it
+        // names because the allocator always reads all four profile columns. That helper only understands a direct variable
         // reference, so a computed profile array has no defined shape here:
         // materializing `pp[D,1] + adj[D,1]` would silently hand the VM a
         // one-column-per-requester temp. Leaving it alone keeps the loud

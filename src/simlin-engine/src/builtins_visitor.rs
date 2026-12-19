@@ -541,7 +541,7 @@ impl<'a> BuiltinVisitor<'a> {
     /// them relates to through a declared mapping or subdimension. That is the
     /// spelling `context.rs` resolves per element in scalar position and
     /// promotes to the whole array inside a vector builtin's array-operand
-    /// position (`with_vector_builtin_wildcards`), and the question is put to
+    /// position (`with_array_operand`), and the question is put to
     /// the same matcher under the same projection the compiler's
     /// `Subscript3Config::active_dim_ref` uses to resolve it
     /// (`match_axes_partial` under `DirectMappingsOnly`), so a snapshot reads

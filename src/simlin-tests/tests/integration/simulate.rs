@@ -3204,6 +3204,15 @@ fn simulates_vector_simple_mdl() {
     simulate_mdl_path("../../test/sdeverywhere/models/vector_simple/vector_simple.mdl");
 }
 
+/// ALLOCATE BY PRIORITY over one, two, three and four dimensions, against
+/// Vensim.
+#[test]
+fn simulates_allocate_by_priority_mdl() {
+    simulate_mdl_path(
+        "../../test/test-models/tests/allocate_by_priority/test_allocate_by_priority.mdl",
+    );
+}
+
 #[test]
 fn simulates_allocate_mdl() {
     simulate_mdl_path("../../test/sdeverywhere/models/allocate/allocate.mdl");

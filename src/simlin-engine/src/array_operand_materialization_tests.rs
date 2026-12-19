@@ -51,7 +51,7 @@
 //! already-compiling control, and *every* shape is exercised at one position
 //! (`VECTOR SORT ORDER` arg0). The two spellings of an apply-to-all reference
 //! -- `vals[d]`, which only means "the whole array" after `context.rs`'s
-//! `with_vector_builtin_wildcards` promotion, and `vals[*]` -- are a third
+//! `with_array_operand` promotion, and `vals[*]` -- are a third
 //! axis, covered at `VECTOR SORT ORDER` arg0 and `RANK` arg0, the two arms the
 //! issue reports separately.
 //!
@@ -556,8 +556,8 @@ fn allocate_positions() {
 #[test]
 fn deliberately_unmaterialized_positions() {
     // ALLOCATE AVAILABLE's priority-profile argument: its view is rewritten
-    // by `context::expand_pp_view_for_allocate`, which re-expands a collapsed
-    // `pp[d,1]` to the variable's full requester x XPriority array. That
+    // by `context::expand_pp_view_for_allocate`, which widens a collapsed
+    // `pp[d,1]` to the columns from the one it names. That
     // helper only understands a direct variable reference, so materializing a
     // computed profile would silently hand the VM a one-column-per-requester
     // temp.

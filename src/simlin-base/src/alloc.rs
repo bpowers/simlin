@@ -37,6 +37,10 @@ pub fn normal_cdf(x: f64) -> f64 {
 /// The price p decreases as supply tightens. Higher ppriority means higher priority,
 /// so requesters with higher ppriority maintain their allocation at lower prices.
 /// The survival function (1 - CDF) is used: fraction = P(priority >= p).
+///
+/// The width of the rectangular and the triangular curve is all of it, half on
+/// each side of the priority: Vensim's runs in
+/// `test/test-models/tests/allocate_available` and `allocate_by_priority`.
 pub fn alloc_curve(
     p: f64,
     request: f64,
@@ -55,7 +59,7 @@ pub fn alloc_curve(
         }
         1 => {
             // Rectangular: survival function of uniform distribution
-            let half_width = pwidth;
+            let half_width = pwidth / 2.0;
             let lo = ppriority - half_width;
             let hi = ppriority + half_width;
             if p <= lo {
@@ -68,7 +72,7 @@ pub fn alloc_curve(
         }
         2 => {
             // Triangular: survival function of triangular distribution
-            let half_width = pwidth;
+            let half_width = pwidth / 2.0;
             let lo = ppriority - half_width;
             let hi = ppriority + half_width;
             if p <= lo {

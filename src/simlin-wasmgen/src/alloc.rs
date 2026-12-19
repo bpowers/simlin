@@ -320,8 +320,8 @@ fn emit_curve_fixed(f: &mut Function) {
     f.instruction(&Ins::Select); // 1.0 if p<=ppriority else 0.0
 }
 
-/// Branch 1: rectangular survival. `lo = ppriority - pwidth; hi = ppriority +
-/// pwidth; if p <= lo { 1 } else if p >= hi { 0 } else { (hi - p)/(hi - lo) }`.
+/// Branch 1: rectangular survival. `lo = ppriority - pwidth/2; hi = ppriority +
+/// pwidth/2; if p <= lo { 1 } else if p >= hi { 0 } else { (hi - p)/(hi - lo) }`.
 /// `lo`/`hi` are recomputed inline at each use (matching the Rust let-bindings'
 /// values; the FP result is identical) to avoid extra scratch locals.
 fn emit_curve_rectangular(f: &mut Function) {
@@ -497,22 +497,26 @@ fn emit_curve_ces(f: &mut Function, pow_idx: u32) {
     f.instruction(&Ins::End);
 }
 
-/// Push `ppriority - pwidth` (the rectangular/triangular `lo`).
+/// Push `ppriority - pwidth/2` (the rectangular/triangular `lo`).
 fn emit_lo(f: &mut Function) {
     f.instruction(&Ins::LocalGet(CURVE_PPRIORITY));
     f.instruction(&Ins::LocalGet(CURVE_PWIDTH));
+    f.instruction(&f64_const(2.0));
+    f.instruction(&Ins::F64Div);
     f.instruction(&Ins::F64Sub);
 }
 
-/// Push `ppriority + pwidth` (the rectangular/triangular `hi`).
+/// Push `ppriority + pwidth/2` (the rectangular/triangular `hi`).
 fn emit_hi(f: &mut Function) {
     f.instruction(&Ins::LocalGet(CURVE_PPRIORITY));
     f.instruction(&Ins::LocalGet(CURVE_PWIDTH));
+    f.instruction(&f64_const(2.0));
+    f.instruction(&Ins::F64Div);
     f.instruction(&Ins::F64Add);
 }
 
-/// Push `(hi - p) / (hi - lo)` where `lo = ppriority - pwidth`, `hi = ppriority
-/// + pwidth`. `hi - lo == 2*pwidth`, but the Rust reference computes `(hi - lo)`
+/// Push `(hi - p) / (hi - lo)` where `lo = ppriority - pwidth/2`, `hi = ppriority
+/// + pwidth/2`. `hi - lo` is `pwidth`, but the Rust reference computes `(hi - lo)`
 /// from the let-bound `hi`/`lo`, so reproduce that exact subtraction.
 fn emit_hi_minus_p_over_hi_minus_lo(f: &mut Function) {
     // hi - p
@@ -1040,21 +1044,14 @@ fn f64_memarg_off(offset: u64) -> wasm_encoder::MemArg {
     }
 }
 
-// ── opcode lowering arms (vm.rs:2631-2794) ───────────────────────────────────
+// ── opcode lowering arms (`Vm`'s `AllocateAvailable`/`AllocateByPriority`) ───
 
-/// Lower `AllocateAvailable { write_temp_id }`, mirroring `vm.rs:2631-2721`. The
+/// Lower `AllocateAvailable { write_temp_id }`, mirroring the VM's arm. The
 /// views are `profile_view = top`, `requests_view = top-1`; `avail` is the f64
-/// on top of the wasm operand stack (the VM pops it). Gathers the `n =
-/// requests_view.size()` request values + the per-requester profile tuples into
-/// the allocation scratch region, `call`s the [`emit_allocate_available`] helper,
-/// then copies the `n` results into temp `write_temp_id`. An invalid input view
-/// fills the whole destination temp region with NaN.
-///
-/// `pp_cols` reproduces the VM's `if !pp_values.is_empty() && n>0 &&
-/// pp_size%n==0 { pp_size/n } else { 4 }`, and each profile field
-/// `(ptype, ppriority, pwidth, pextra)` is read from `pp_values[i*pp_cols + j]`
-/// with the VM's defaults `(0.0, 0.0, 1.0, 0.0)` when the index is out of range
-/// -- all resolved at compile time (the view sizes and indices are static).
+/// on top of the wasm operand stack (the VM pops it). Each row of the requests'
+/// last dimension is shared out by the requesters' profiles, the first four
+/// columns of the profile view's last dimension ([`emit_allocate_rows`]). An
+/// invalid input view fills the whole destination temp region with NaN.
 pub(crate) fn emit_allocate_available_op(
     requests_view: &ViewDesc,
     profile_view: &ViewDesc,
@@ -1062,80 +1059,37 @@ pub(crate) fn emit_allocate_available_op(
     ctx: &EmitCtx,
     f: &mut Function,
 ) -> Result<(), WasmGenError> {
-    // A dynamically-subscripted view is fine: the per-element gather routes
-    // through `emit_view_element_load`, which folds the view's runtime offset
-    // addend and per-element validity guard, and the op-level gate below takes
-    // the VM's whole-op `!is_valid -> fill_temp_nan` short-circuit.
-
     // Pop `avail` (top) into the scratch f64 before the gate, so both gate arms
     // are operand-balanced.
     let avail = ctx.scratch_local;
     f.instruction(&Ins::LocalSet(avail));
 
-    let n = requests_view.size();
-    let pp_size = profile_view.size();
-    // pp_cols: pp_size/n when the flattened profile array divides evenly into n
-    // requesters, else 4 (vm.rs:2680-2685).
-    let pp_cols = if pp_size > 0 && n > 0 && pp_size.is_multiple_of(n) {
-        pp_size / n
-    } else {
-        4
-    };
-
-    emit_with_validity_gate(
-        &[requests_view, profile_view],
+    let columns = profile_view.dims.last().map_or(1, |&n| usize::from(n));
+    if columns < 4 {
+        return Err(WasmGenError::Unsupported(format!(
+            "wasmgen: AllocateAvailable over a profile of {columns} columns"
+        )));
+    }
+    emit_allocate_rows(
+        requests_view,
+        profile_view,
+        profile_view.size() / columns,
+        avail,
         write_temp_id,
         ctx,
         f,
-        |ctx, f| {
-            // Gather requests[i] -> scratch req region.
-            let (req_base, prof_base, out_base) = alloc_scratch_layout(ctx, n);
-            for i in 0..n {
-                f.instruction(&Ins::I32Const(0));
-                emit_view_element_load(requests_view, i, ctx, f)?;
-                f.instruction(&Ins::F64Store(memarg(
-                    req_base + (i as u64) * u64::from(SLOT_SIZE),
-                )));
-            }
-
-            // Build per-requester profile tuples (ptype, ppriority, pwidth, pextra)
-            // from pp_values[i*pp_cols + j], defaulting (0,0,1,0) out of range.
-            const DEFAULTS: [f64; 4] = [0.0, 0.0, 1.0, 0.0];
-            for i in 0..n {
-                for (j, &default) in DEFAULTS.iter().enumerate() {
-                    let prof_addr =
-                        prof_base + (i as u64) * (PROFILE_BYTES as u64) + (j as u64) * 8;
-                    f.instruction(&Ins::I32Const(0));
-                    let flat = i * pp_cols + j;
-                    if flat < pp_size {
-                        emit_view_element_load(profile_view, flat, ctx, f)?;
-                    } else {
-                        f.instruction(&f64_const(default));
-                    }
-                    f.instruction(&Ins::F64Store(memarg(prof_addr)));
-                }
-            }
-
-            // allocate_available(req_base, n, prof_base, avail, out_base)
-            f.instruction(&Ins::I32Const(req_base as i32));
-            f.instruction(&Ins::I32Const(n as i32));
-            f.instruction(&Ins::I32Const(prof_base as i32));
-            f.instruction(&Ins::LocalGet(avail));
-            f.instruction(&Ins::I32Const(out_base as i32));
-            f.instruction(&Ins::Call(ctx.helpers.allocate_available));
-
-            // Copy out[i] -> temp[write_temp_id][i].
-            emit_copy_out_to_temp(out_base, n, write_temp_id, ctx, f)
+        |requester, field, f| {
+            emit_view_element_load(profile_view, requester * columns + field, ctx, f)
         },
     )
 }
 
-/// Lower `AllocateByPriority { write_temp_id }`, mirroring `vm.rs:2723-2794`. The
+/// Lower `AllocateByPriority { write_temp_id }`, mirroring the VM's arm. The
 /// views are `priority_view = top`, `requests_view = top-1`; the operand stack
 /// holds `supply` on top and `width` beneath (the VM pops `supply` then
-/// `width`). Gathers requests, synthesizes rectangular profiles `(1.0,
-/// priorities[i] or 0.0, width, 0.0)`, `call`s [`emit_allocate_available`] with
-/// `supply` as the available amount, then copies results into the temp.
+/// `width`). As [`emit_allocate_available_op`], with the profile `(1.0,
+/// priority, width, 0.0)` for each requester and `supply` as the available
+/// amount.
 pub(crate) fn emit_allocate_by_priority_op(
     requests_view: &ViewDesc,
     priority_view: &ViewDesc,
@@ -1143,72 +1097,98 @@ pub(crate) fn emit_allocate_by_priority_op(
     ctx: &EmitCtx,
     f: &mut Function,
 ) -> Result<(), WasmGenError> {
-    // A dynamically-subscripted view is handled by `emit_view_element_load`
-    // (runtime offset + per-element validity) and the op-level gate below; see
-    // `emit_allocate_available_op`.
-
     // Pop `supply` (top) then `width` into scratch f64s, before the gate.
     let supply = ctx.scratch_local;
     let width = ctx.vector_f64_locals[0];
     f.instruction(&Ins::LocalSet(supply));
     f.instruction(&Ins::LocalSet(width));
 
-    let n = requests_view.size();
-    let pri_size = priority_view.size();
+    emit_allocate_rows(
+        requests_view,
+        priority_view,
+        priority_view.size(),
+        supply,
+        write_temp_id,
+        ctx,
+        f,
+        |requester, field, f| {
+            match field {
+                0 => f.instruction(&f64_const(1.0)),
+                1 => return emit_view_element_load(priority_view, requester, ctx, f),
+                2 => f.instruction(&Ins::LocalGet(width)),
+                _ => f.instruction(&f64_const(0.0)),
+            };
+            Ok(())
+        },
+    )
+}
 
+/// Share the f64 in local `avail` among each row of the requests' last
+/// dimension: gather the row's requests and its requesters' profiles into the
+/// allocation scratch region, `call` the [`emit_allocate_available`] helper, and
+/// copy its results to the row's slots of temp `write_temp_id`.
+///
+/// `profile_field(requester, field, f)` pushes one of a requester's four
+/// profile numbers. There are `n_profiles` of them: one for each request, or
+/// one row of them that every row of requests shares.
+///
+/// A dynamically-subscripted view is fine: the per-element gather routes
+/// through `emit_view_element_load`, which folds the view's runtime offset
+/// addend and per-element validity guard, and the op-level gate takes the VM's
+/// whole-op `!is_valid -> fill_temp_nan` short-circuit.
+#[allow(clippy::too_many_arguments)]
+fn emit_allocate_rows(
+    requests_view: &ViewDesc,
+    other_view: &ViewDesc,
+    n_profiles: usize,
+    avail: u32,
+    write_temp_id: u8,
+    ctx: &EmitCtx,
+    f: &mut Function,
+    profile_field: impl Fn(usize, usize, &mut Function) -> Result<(), WasmGenError>,
+) -> Result<(), WasmGenError> {
+    let size = requests_view.size();
+    let n = requests_view.dims.last().map_or(1, |&n| usize::from(n));
+    if n_profiles != n && n_profiles != size {
+        return Err(WasmGenError::Unsupported(format!(
+            "wasmgen: an allocation of {size} requests by {n_profiles} priorities"
+        )));
+    }
     emit_with_validity_gate(
-        &[requests_view, priority_view],
+        &[requests_view, other_view],
         write_temp_id,
         ctx,
         f,
         |ctx, f| {
             let (req_base, prof_base, out_base) = alloc_scratch_layout(ctx, n);
-            // Gather requests[i].
-            for i in 0..n {
-                f.instruction(&Ins::I32Const(0));
-                emit_view_element_load(requests_view, i, ctx, f)?;
-                f.instruction(&Ins::F64Store(memarg(
-                    req_base + (i as u64) * u64::from(SLOT_SIZE),
-                )));
-            }
-
-            // Rectangular profiles: (ptype=1, ppriority=priorities[i] or 0, pwidth=
-            // width, pextra=0). Fields 0/3 are the constants 1.0/0.0; field 1 is the
-            // priority view element (default 0.0 out of range); field 2 is the
-            // runtime `width` local.
-            for i in 0..n {
-                let base = prof_base + (i as u64) * (PROFILE_BYTES as u64);
-                // ptype = 1.0
-                f.instruction(&Ins::I32Const(0));
-                f.instruction(&f64_const(1.0));
-                f.instruction(&Ins::F64Store(memarg(base)));
-                // ppriority = priorities[i] or 0.0
-                f.instruction(&Ins::I32Const(0));
-                if i < pri_size {
-                    emit_view_element_load(priority_view, i, ctx, f)?;
-                } else {
-                    f.instruction(&f64_const(0.0));
+            for row in (0..size).step_by(n.max(1)) {
+                let first_profile = if n_profiles == n { 0 } else { row };
+                for i in 0..n {
+                    f.instruction(&Ins::I32Const(0));
+                    emit_view_element_load(requests_view, row + i, ctx, f)?;
+                    f.instruction(&Ins::F64Store(memarg(
+                        req_base + (i as u64) * u64::from(SLOT_SIZE),
+                    )));
+                    for field in 0..4 {
+                        f.instruction(&Ins::I32Const(0));
+                        profile_field(first_profile + i, field, f)?;
+                        f.instruction(&Ins::F64Store(memarg(
+                            prof_base + (i as u64) * (PROFILE_BYTES as u64) + (field as u64) * 8,
+                        )));
+                    }
                 }
-                f.instruction(&Ins::F64Store(memarg(base + 8)));
-                // pwidth = width (runtime)
-                f.instruction(&Ins::I32Const(0));
-                f.instruction(&Ins::LocalGet(width));
-                f.instruction(&Ins::F64Store(memarg(base + 16)));
-                // pextra = 0.0
-                f.instruction(&Ins::I32Const(0));
-                f.instruction(&f64_const(0.0));
-                f.instruction(&Ins::F64Store(memarg(base + 24)));
+
+                // allocate_available(req_base, n, prof_base, avail, out_base)
+                f.instruction(&Ins::I32Const(req_base as i32));
+                f.instruction(&Ins::I32Const(n as i32));
+                f.instruction(&Ins::I32Const(prof_base as i32));
+                f.instruction(&Ins::LocalGet(avail));
+                f.instruction(&Ins::I32Const(out_base as i32));
+                f.instruction(&Ins::Call(ctx.helpers.allocate_available));
+
+                emit_copy_out_to_temp(out_base, row, n, write_temp_id, ctx, f)?;
             }
-
-            // allocate_available(req_base, n, prof_base, supply, out_base)
-            f.instruction(&Ins::I32Const(req_base as i32));
-            f.instruction(&Ins::I32Const(n as i32));
-            f.instruction(&Ins::I32Const(prof_base as i32));
-            f.instruction(&Ins::LocalGet(supply));
-            f.instruction(&Ins::I32Const(out_base as i32));
-            f.instruction(&Ins::Call(ctx.helpers.allocate_available));
-
-            emit_copy_out_to_temp(out_base, n, write_temp_id, ctx, f)
+            Ok(())
         },
     )
 }
@@ -1226,16 +1206,18 @@ fn alloc_scratch_layout(ctx: &EmitCtx, n: usize) -> (u64, u64, u64) {
 }
 
 /// Copy the `n` allocations the helper wrote at `out_base` into temp
-/// `write_temp_id` (`temp[temp_off + i] = out[i]`). Unrolled over `n`.
+/// `write_temp_id` from element `first` on (`temp[temp_off + first + i] =
+/// out[i]`). Unrolled over `n`.
 fn emit_copy_out_to_temp(
     out_base: u64,
+    first: usize,
     n: usize,
     write_temp_id: u8,
     ctx: &EmitCtx,
     f: &mut Function,
 ) -> Result<(), WasmGenError> {
     for i in 0..n {
-        let temp_addr = temp_element_byte_addr(ctx, write_temp_id, i as u32)?;
+        let temp_addr = temp_element_byte_addr(ctx, write_temp_id, (first + i) as u32)?;
         f.instruction(&Ins::I32Const(0));
         f.instruction(&Ins::I32Const(0));
         f.instruction(&Ins::F64Load(memarg(

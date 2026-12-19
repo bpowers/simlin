@@ -79,6 +79,24 @@ fn no_such_position(ident: &str, position: usize, len: usize) -> String {
     format!("@{position} is out of range for '{ident}', whose dimension has {len} elements")
 }
 
+/// What a subscript that names one of the equation's own dimensions
+/// (`vals[DimA]`, in an equation over `DimA`) leaves of its axis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NamedAxes {
+    /// The element being computed: everywhere but in the operand of a builtin
+    /// that produces an array, a reducer's operand included.
+    Element,
+    /// All of it: the operand of a builtin that sorts, ranks or maps, whose
+    /// result is computed once and read element by element.
+    Whole,
+    /// All of it where it is the equation's dimension at this position, and the
+    /// element being computed for the others: an allocation, which shares
+    /// along the dimension its requests end in, once for each element of the
+    /// rest (`Context::allocated_along`). `None` where the requests end in no
+    /// dimension of the equation.
+    Along(Option<usize>),
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct Context<'a> {
     pub(crate) core: ContextCore<'a>,
@@ -88,11 +106,9 @@ pub(crate) struct Context<'a> {
     /// When true, wildcards should always be preserved for iteration (inside SUM, etc.)
     /// rather than being collapsed based on active_dimension matching.
     pub(crate) preserve_wildcards_for_iteration: bool,
-    /// When true, ActiveDimRef subscripts are promoted to Wildcard so the full
-    /// dimension view is preserved.  This is needed for array-producing builtins
-    /// (VectorSortOrder, VectorElmMap, etc.) but NOT for array reducers (SUM,
-    /// MEAN, etc.) where ActiveDimRef should resolve to a concrete offset.
-    pub(crate) promote_active_dim_ref: bool,
+    /// What a subscript that names one of the equation's own dimensions leaves
+    /// of its axis.
+    pub(crate) named_axes: NamedAxes,
     /// The fragment's temp allocator. [`Context::new`] creates one per
     /// fragment (one `compiler::Var::new` call) and every context derived from
     /// it -- per-element, wildcard-preserving, transposed -- shares it, so each
@@ -147,7 +163,7 @@ impl Context<'_> {
             active_subscript: None,
             is_initial,
             preserve_wildcards_for_iteration: false,
-            promote_active_dim_ref: false,
+            named_axes: NamedAxes::Element,
             temps: Rc::new(TempAllocator::default()),
             positional_reads: Rc::default(),
         }
@@ -164,7 +180,7 @@ impl Context<'_> {
             active_subscript,
             is_initial: self.is_initial,
             preserve_wildcards_for_iteration: self.preserve_wildcards_for_iteration,
-            promote_active_dim_ref: self.promote_active_dim_ref,
+            named_axes: self.named_axes,
             temps: Rc::clone(&self.temps),
             positional_reads: Rc::clone(&self.positional_reads),
         }
@@ -1116,27 +1132,103 @@ impl Context<'_> {
             active_subscript: self.active_subscript.clone(),
             is_initial: self.is_initial,
             preserve_wildcards_for_iteration: true,
-            promote_active_dim_ref: false,
+            named_axes: NamedAxes::Element,
             temps: Rc::clone(&self.temps),
             positional_reads: Rc::clone(&self.positional_reads),
         }
     }
 
-    /// Create a context for array-producing vector builtins (VectorSortOrder,
-    /// VectorElmMap, VectorSelect, AllocateAvailable).  Like
-    /// `with_preserved_wildcards`, but also promotes ActiveDimRef to Wildcard so
-    /// references like `vals[DimA]` inside these builtins keep their full array
-    /// view.
-    fn with_vector_builtin_wildcards(&self) -> Self {
+    /// Create a context for the operand of a builtin that produces an array.
+    /// Like `with_preserved_wildcards`, but a subscript naming a dimension of
+    /// the equation keeps its axis as `named_axes` says.
+    fn with_array_operand(&self, named_axes: NamedAxes) -> Self {
         Context {
-            core: self.core,
-            active_dimension: self.active_dimension.clone(),
-            active_subscript: self.active_subscript.clone(),
-            is_initial: self.is_initial,
-            preserve_wildcards_for_iteration: true,
-            promote_active_dim_ref: true,
-            temps: Rc::clone(&self.temps),
-            positional_reads: Rc::clone(&self.positional_reads),
+            named_axes,
+            ..self.with_preserved_wildcards()
+        }
+    }
+
+    /// Whether this is the operand of a builtin that produces an array.
+    fn in_array_producer(&self) -> bool {
+        self.named_axes != NamedAxes::Element
+    }
+
+    /// Whether a subscript naming the equation's dimension at `active` keeps
+    /// its whole axis.
+    fn keeps_whole(&self, active: usize) -> bool {
+        match self.named_axes {
+            NamedAxes::Element => false,
+            NamedAxes::Whole => true,
+            NamedAxes::Along(along) => along == Some(active),
+        }
+    }
+
+    /// The equation's dimension an allocation shares along: the one the last
+    /// subscript of its requests names, or, where that is a `*`, the one the
+    /// star ranges over.
+    ///
+    /// Vensim allocates along the last subscript, once for each combination of
+    /// the others: in `test/test-models/tests/allocate_by_priority`,
+    /// `allocation3D[dim3,dim2,dim] = ALLOCATE BY PRIORITY(demands3[dim],
+    /// priorities3[dim2,dim], ..)` shares among the elements of `dim`, by the
+    /// priorities of its own `dim2`. Requests worked out in place are read by
+    /// the reference in them with the most subscripts.
+    fn allocated_along(&self, requests: &Expr3) -> Option<usize> {
+        fn widest<'e>(
+            expr: &'e Expr3,
+            best: &mut Option<(&'e Ident<Canonical>, &'e [IndexExpr3])>,
+        ) {
+            match expr {
+                Expr3::Subscript(id, indices, ..) => {
+                    if best.is_none_or(|(_, most)| indices.len() > most.len()) {
+                        *best = Some((id, indices));
+                    }
+                }
+                Expr3::App(builtin, ..) => {
+                    builtin.args().into_iter().for_each(|arg| widest(arg, best))
+                }
+                Expr3::Op1(_, inner, ..) => widest(inner, best),
+                Expr3::Op2(_, l, r, ..) => {
+                    widest(l, best);
+                    widest(r, best);
+                }
+                Expr3::If(c, t, f, ..) => {
+                    widest(t, best);
+                    widest(f, best);
+                    widest(c, best);
+                }
+                Expr3::Const(..) | Expr3::Var(..) => {}
+            }
+        }
+        let active_dims = self.active_dimension.as_deref()?;
+        let mut best = None;
+        widest(requests, &mut best);
+        let (id, indices) = best?;
+        let dims = self.dims_of(id)?;
+        let last = match self.normalize_subscript_ops(id, indices, dims) {
+            Ok(Some(mut operations)) => operations.pop(),
+            // A row the model picks as it runs still says what its last
+            // subscript is.
+            _ => {
+                let (last, dim) = (indices.last()?, dims.last()?);
+                self.normalize_subscript_ops(
+                    id,
+                    std::slice::from_ref(last),
+                    std::slice::from_ref(dim),
+                )
+                .ok()?
+                .and_then(|mut operations| operations.pop())
+            }
+        };
+        match last? {
+            IndexOp::ActiveDimRef { active, .. } => Some(active),
+            IndexOp::Wildcard => {
+                let ranged = dims.last()?.canonical_name();
+                active_dims
+                    .iter()
+                    .position(|dim| dim.canonical_name() == ranged)
+            }
+            _ => None,
         }
     }
 
@@ -1613,13 +1705,13 @@ impl Context<'_> {
         }
 
         if self.preserves_axes_for_iteration(operations) {
-            // Only an ARRAY-PRODUCING builtin promotes an `ActiveDimRef` back
-            // to a whole-axis wildcard; a reducer keeps the concrete offset
+            // Only an ARRAY-PRODUCING builtin reads an `ActiveDimRef` as the
+            // whole axis; a reducer keeps the concrete offset
             // `build_view_from_ops` resolved.
             let preserved_ops: Vec<IndexOp> = operations
                 .iter()
                 .map(|op| match op {
-                    IndexOp::ActiveDimRef { .. } if self.promote_active_dim_ref => {
+                    IndexOp::ActiveDimRef { active, .. } if self.keeps_whole(*active) => {
                         IndexOp::Wildcard
                     }
                     other => other.clone(),
@@ -1674,10 +1766,10 @@ impl Context<'_> {
                 IndexOp::Wildcard | IndexOp::SparseRange { .. } | IndexOp::Range { .. }
             )
         });
-        let has_active_dim_ref = operations
-            .iter()
-            .any(|op| matches!(op, IndexOp::ActiveDimRef { .. }));
-        has_axis_ops || (self.promote_active_dim_ref && has_active_dim_ref)
+        has_axis_ops
+            || operations.iter().any(
+                |op| matches!(op, IndexOp::ActiveDimRef { active, .. } if self.keeps_whole(*active)),
+            )
     }
 
     /// A source reference whose axes all collapsed to ONE element.
@@ -1697,8 +1789,7 @@ impl Context<'_> {
         view: &ArrayView,
         loc: Loc,
     ) -> Expr {
-        if self.promote_active_dim_ref
-            && operations.iter().any(|op| matches!(op, IndexOp::Single(_)))
+        if self.in_array_producer() && operations.iter().any(|op| matches!(op, IndexOp::Single(_)))
         {
             return Expr::StaticSubscript(base.clone(), view.clone(), loc);
         }
@@ -1788,7 +1879,7 @@ impl Context<'_> {
             match_axes_partial(&view_axes, &axes_of(active_dims), self.dimensions_ctx);
         let every_axis_paired = supplied_by.iter().all(Option::is_some);
 
-        // Inside an array-producing builtin (`promote_active_dim_ref`) an arity
+        // Inside an array-producing builtin (`in_array_producer`) an arity
         // mismatch is expected: the source array lives in a different dimension
         // space than the output (`d[DimA,B1]` partially collapses to DimA only,
         // which differs from a DimA x DimB output).
@@ -1803,10 +1894,7 @@ impl Context<'_> {
                 loc,
             )
         };
-        if !every_axis_paired
-            && !self.promote_active_dim_ref
-            && view.dims.len() != active_dims.len()
-        {
+        if !every_axis_paired && !self.in_array_producer() && view.dims.len() != active_dims.len() {
             return Err(unpaired_at(&|view_idx| supplied_by[view_idx].is_none()));
         }
 
@@ -2009,7 +2097,7 @@ impl Context<'_> {
                 && target_offset.is_some()
                 && !range_view_dims.contains(&view_idx)
                 && !self.preserve_wildcards_for_iteration
-                && !self.promote_active_dim_ref
+                && !self.in_array_producer()
             {
                 self.positional_reads
                     .borrow_mut()
@@ -2177,7 +2265,7 @@ impl Context<'_> {
         // into room made before the run. A row whose place the run works out
         // has a length nothing here states, unless the row is no element's at
         // all, which is not a number throughout.
-        if self.promote_active_dim_ref
+        if self.in_array_producer()
             && args
                 .iter()
                 .any(|arg| matches!(arg, SubscriptIndex::Range(..)))
@@ -2259,10 +2347,11 @@ impl Context<'_> {
     /// Which context lowers each argument is the table's `ArgKind`. A
     /// reducer's array operand (`Array { whole: false }`) keeps wildcards for
     /// iteration while an active-dimension reference still pins its axis, so
-    /// `SUM(matrix[DimA, *])` sums one row per element. A vector builtin's
-    /// array operand (`Array { whole: true }`) also promotes active-dimension
-    /// references back to wildcards, so `vals[DimA]` inside
-    /// `VECTOR SORT ORDER` keeps its full array view. A scalar, and a lookup's
+    /// `SUM(matrix[DimA, *])` sums one row per element. An array-producing
+    /// builtin's array operand (`Array { whole: true }`) also reads
+    /// active-dimension references as whole axes, so `vals[DimA]` inside
+    /// `VECTOR SORT ORDER` keeps its full array view; an allocation reads one
+    /// of them so ([`NamedAxes::Along`]). A scalar, and a lookup's
     /// table reference, lower in the enclosing context. A `PREVIOUS`/`INIT`
     /// argument that is a bare name additionally goes through
     /// [`Self::snapshot_storage`], which is where the name's kind decides what
@@ -2281,13 +2370,19 @@ impl Context<'_> {
             _ => None,
         };
 
+        let named_axes = match builtin {
+            B::AllocateAvailable(requests, ..) | B::AllocateByPriority(requests, ..) => {
+                NamedAxes::Along(self.allocated_along(requests))
+            }
+            _ => NamedAxes::Whole,
+        };
         let mut whole_ctx: Option<Context<'_>> = None;
         let mut lowered = builtin.try_map_ref_with_kinds(|arg, kind| match kind {
             ArgKind::Array { whole: false } => {
                 self.with_preserved_wildcards().lower_from_expr3(arg)
             }
             ArgKind::Array { whole: true } => whole_ctx
-                .get_or_insert_with(|| self.with_vector_builtin_wildcards())
+                .get_or_insert_with(|| self.with_array_operand(named_axes))
                 .lower_from_expr3(arg),
             ArgKind::Scalar => self.lower_from_expr3(arg),
             // Inside an apply-to-all body a lookup's table lowers like a
@@ -2332,60 +2427,46 @@ impl Context<'_> {
         // ALLOCATE AVAILABLE reads all four XPriority columns for each
         // requester, while the Vensim convention spells the argument collapsed
         // (`pp[region, ptype]` means "the priority vector starting from
-        // ptype"), so the lowered profile is re-expanded to the variable's
-        // full requester x XPriority array.
+        // ptype"), so the lowered profile is widened to the columns from there.
         if let (
             simlin_base::builtins::BuiltinFn::AllocateAvailable(_, pp, _),
             BuiltinFn::AllocateAvailable(_, lowered_pp, _),
         ) = (builtin, &mut lowered)
         {
-            self.expand_pp_view_for_allocate(pp, lowered_pp)?;
+            self.with_array_operand(named_axes)
+                .expand_pp_view_for_allocate(pp, lowered_pp)?;
         }
         Ok(lowered)
     }
 
-    /// For ALLOCATE AVAILABLE's pp argument, ensure the full variable array
-    /// is accessible.  The Vensim convention pp[requester_dim, ptype] means
-    /// "the priority vector starting at ptype", but ALLOCATE AVAILABLE reads
-    /// all XPriority columns for each requester.  If lowering produced a
-    /// StaticSubscript that collapsed some dimensions (e.g. only region but
-    /// not XPriority), replace it with a full-variable view.
+    /// For ALLOCATE AVAILABLE's pp argument, whose convention
+    /// `pp[requester_dim, ptype]` means "the priority vector starting at
+    /// ptype": the columns of the last axis from the one it names, where it
+    /// names one. The other subscripts read what they read in any allocation's
+    /// operand.
     fn expand_pp_view_for_allocate(&self, expr3: &Expr3, lowered: &mut Expr) -> Result<()> {
-        // Only expand if the lowered expression is a subscripted variable
-        // with fewer dimensions than the full variable.
-        let (current_ndims, loc) = match &*lowered {
-            Expr::StaticSubscript(_, view, loc) => (view.dims.len(), *loc),
-            Expr::Var(_, loc) => (0, *loc),
-            _ => return Ok(()),
-        };
-
-        // Find the variable identifier from the Expr3 to look up full dimensions
-        let var_ident = match expr3 {
-            Expr3::Subscript(id, _, _, _) => id,
-            Expr3::Var(id, _, _) => id,
-            _ => return Ok(()),
-        };
-
-        let Some(full_dims) = self.dims_of(var_ident) else {
+        let Expr3::Subscript(id, indices, _, loc) = expr3 else {
             return Ok(());
         };
-
-        if current_ndims >= full_dims.len() {
+        let dims = self.subscript_dims(id, *loc)?;
+        let Some(mut operations) = self.normalize_subscript_ops(id, indices, dims)? else {
             return Ok(());
+        };
+        if let (Some(last), Some(columns)) = (operations.last_mut(), dims.last())
+            && let IndexOp::Single(first) = *last
+        {
+            *last = IndexOp::Range {
+                start: first,
+                end: columns.len(),
+                axis: None,
+            };
+            let base = self.get_base_ref(id)?;
+            if let Some(widened) =
+                self.lower_static_subscript(id, &operations, dims, &base, *loc)?
+            {
+                *lowered = widened;
+            }
         }
-
-        // The view has fewer dimensions than the full variable -- some were
-        // collapsed by per-element subscript evaluation.  Rebuild with a
-        // full contiguous view because ALLOCATE AVAILABLE needs the complete
-        // priority profile array (all requesters' profiles) to perform
-        // simultaneous allocation.  Any explicit subscripts that restricted
-        // dimensions are intentionally overridden: the allocator requires
-        // the full array regardless of the calling element's context.
-        let base = self.get_base_ref(var_ident)?;
-        let dim_sizes: Vec<usize> = full_dims.iter().map(|d| d.len()).collect();
-        let dim_names: Vec<String> = full_dims.iter().map(|d| d.name().to_string()).collect();
-        let view = ArrayView::contiguous_with_names(dim_sizes, dim_names);
-        *lowered = Expr::StaticSubscript(base, view, loc);
         Ok(())
     }
 
@@ -2634,13 +2715,6 @@ impl Context<'_> {
                 if self.active_dimension.is_none() {
                     return Err(unpaired_read(id.as_str(), std::iter::once(&dims[i]), loc));
                 }
-                // An array-producing builtin reads the axis whole.
-                if self.promote_active_dim_ref {
-                    return Ok(SubscriptIndex::Range(
-                        Expr::Const(1.0, *dim_loc),
-                        Expr::Const(dim.len() as f64, *dim_loc),
-                    ));
-                }
                 let active_dims = self.active_dimension.as_ref().unwrap();
                 let active_subscripts = self.active_subscript.as_ref().unwrap();
 
@@ -2671,17 +2745,25 @@ impl Context<'_> {
                 let by_name = active_dims
                     .iter()
                     .zip(active_subscripts)
-                    .filter(|(ad, _)| ad.canonical_name().as_str() == name.as_str());
+                    .enumerate()
+                    .filter(|(_, (ad, _))| ad.canonical_name().as_str() == name.as_str());
                 let by_mapping = active_dims
                     .iter()
                     .zip(active_subscripts)
-                    .filter(|(ad, _)| ad.canonical_name().as_str() != name.as_str())
-                    .filter(|(ad, _)| {
+                    .enumerate()
+                    .filter(|(_, (ad, _))| ad.canonical_name().as_str() != name.as_str())
+                    .filter(|(_, (ad, _))| {
                         let adn = ad.canonical_name();
                         self.dimensions_ctx.has_mapping_to(&sub_dim_name, adn)
                             || self.dimensions_ctx.has_mapping_to(adn, &sub_dim_name)
                     });
-                for (active_dim, active_subscript) in by_name.chain(by_mapping) {
+                for (active, (active_dim, active_subscript)) in by_name.chain(by_mapping) {
+                    if self.keeps_whole(active) {
+                        return Ok(SubscriptIndex::Range(
+                            Expr::Const(1.0, *dim_loc),
+                            Expr::Const(dim.len() as f64, *dim_loc),
+                        ));
+                    }
                     if let Some(offset) = self.dimensions_ctx.resolve_dimension_subscript(
                         dim,
                         &sub_dim_name,
