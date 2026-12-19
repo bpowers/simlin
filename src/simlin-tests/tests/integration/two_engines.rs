@@ -22,7 +22,10 @@ use simlin_base::Results;
 use simlin_base::common::{Canonical, ErrorCode, Ident};
 use simlin_base::datamodel::{self, Project};
 use simlin_engine::Vm;
-use simlin_engine::db::{LtmOverlay, SimlinDb, sync_from_datamodel_incremental};
+use simlin_engine::db::{
+    Diagnostic, DiagnosticCategory, DiagnosticSeverity, LtmOverlay, SimlinDb,
+    collect_all_diagnostics, sync_from_datamodel_incremental,
+};
 use simlin_engine::queue_compile::compile_sim;
 use simlin_engine::simulation::{Run, Simulation};
 use simlin_formats::FilesystemDataProvider;
@@ -485,4 +488,89 @@ fn every_corpus_model_is_the_same_on_both_engines_or_is_listed() {
     // Fewer means that the walk or a reader broke, and that this checks
     // nothing.
     assert!(both >= 400, "{both} models ran on both engines");
+}
+
+/// Whether a row is about an equation, whose errors are for the engine that
+/// runs the model to judge.
+fn is_equation_error(d: &Diagnostic) -> bool {
+    use DiagnosticCategory::{Assembly, Equation, Model};
+    d.severity == DiagnosticSeverity::Error
+        && !d.model.is_empty()
+        && matches!(d.category(), Equation | Model | Assembly)
+}
+
+/// The errors that simlin-compiler alone finds in the corpus: the file, the
+/// variable, and a part of what is said.
+const ONLY_NEW_SAYS: &[(&str, &str, &str)] = &[
+    (
+        "test/ai-information/WithModulesAndArrays.stmx",
+        "z in module",
+        "'module_1' is a module",
+    ),
+    (
+        "test/ltm_dynamic_range_unsupported/model.stmx",
+        "total",
+        "a range whose ends change",
+    ),
+];
+
+#[test]
+#[ignore = "every corpus model checked by both compilers; run under the gates profile"]
+fn what_is_said_of_every_corpus_model() {
+    let mut added = Vec::new();
+    let (mut kept, mut dropped) = (0, 0);
+    for path in corpus() {
+        let Some(project) = open(&path) else { continue };
+        let main = project
+            .default_model()
+            .map_or("main", |m| &m.name)
+            .to_string();
+        let mut db = SimlinDb::default();
+        let source = sync_from_datamodel_incremental(&mut db, &project, None).project;
+        let told = collect_all_diagnostics(&db, source, LtmOverlay::Off);
+        let checked = Simulation::check(&mut db, source, &project, &main, LtmOverlay::Off);
+        let said = checked.diagnostics;
+        if is_special(&project) {
+            assert_eq!(told, said, "{path}: the bytecode VM runs it");
+            continue;
+        }
+        // The warnings, the units and the project's own rows are as they were.
+        let rest = |all: &[Diagnostic]| -> Vec<Diagnostic> {
+            all.iter()
+                .filter(|d| !is_equation_error(d))
+                .cloned()
+                .collect()
+        };
+        assert_eq!(rest(&told), rest(&said), "{path}");
+        let errors: Vec<&Diagnostic> = said.iter().filter(|d| is_equation_error(d)).collect();
+        let told: Vec<&Diagnostic> = told.iter().filter(|d| is_equation_error(d)).collect();
+        for d in errors.iter().filter(|d| !told.contains(d)) {
+            let reason = d.reason().unwrap_or_default().to_string();
+            added.push((path.clone(), d.variable.clone().unwrap_or_default(), reason));
+        }
+        kept += told.iter().filter(|d| errors.contains(d)).count();
+        dropped += told.iter().filter(|d| !errors.contains(d)).count();
+        match checked.simulation {
+            Ok(_) => assert!(
+                errors.iter().all(|d| d.model != main),
+                "{path}: {errors:#?}"
+            ),
+            Err(error) => assert!(
+                !errors.is_empty() || error.details.is_some(),
+                "{path} is refused and nothing says why: {error:?}"
+            ),
+        }
+    }
+    println!("{kept} errors kept, {dropped} dropped");
+    let expected = |row: &(String, String, String)| {
+        ONLY_NEW_SAYS
+            .iter()
+            .any(|e| (e.0, e.1) == (&row.0, &row.1) && row.2.contains(e.2))
+    };
+    assert!(
+        added.iter().all(expected) && added.len() == ONLY_NEW_SAYS.len(),
+        "{added:#?}"
+    );
+    // The point of it: today's compiler's word on what only it lacks is gone.
+    assert!(dropped > 50, "{dropped} dropped");
 }

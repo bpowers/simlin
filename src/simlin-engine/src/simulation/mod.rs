@@ -16,7 +16,10 @@
 //! ([`crate::queue_compile::compile_sim`]): the code generator that makes
 //! WebAssembly of it, and the analysis of loops.
 
+mod findings;
 mod project;
+
+pub use findings::diagnostics;
 
 use std::sync::Arc;
 
@@ -26,6 +29,7 @@ use simlin_base::results::{Method, Results, Specs};
 use simlin_base::sim_err;
 
 use crate::db::{LtmOverlay, SimlinDb, SourceProject};
+use crate::diagnostic::Diagnostic;
 use crate::queue_compile::SimBuild;
 use crate::vm::Vm;
 
@@ -36,7 +40,7 @@ use crate::vm::Vm;
 /// That it is any model, and not only the one that runs, is since one in
 /// another model is an error that the bytecode compiler words
 /// (`ConveyorInSubmodelUnsupported` and its like).
-fn runs_on_bytecode(project: &datamodel::Project, overlay: LtmOverlay) -> bool {
+pub fn runs_on_bytecode(project: &datamodel::Project, overlay: LtmOverlay) -> bool {
     let is_special = |v: &datamodel::Variable| match v {
         datamodel::Variable::Stock(s) => s.compat.conveyor.is_some() || s.compat.queue.is_some(),
         datamodel::Variable::Flow(f) => f.compat.overflow,
@@ -47,6 +51,13 @@ fn runs_on_bytecode(project: &datamodel::Project, overlay: LtmOverlay) -> bool {
             .models
             .iter()
             .any(|m| m.variables.iter().any(is_special))
+}
+
+/// Everything a host asks of a project that was changed: whether its model
+/// `main` runs, and what there is to say of it.
+pub struct Checked {
+    pub simulation: Result<Simulation>,
+    pub diagnostics: Vec<Diagnostic>,
 }
 
 /// A model that is ready to run, any number of times. A clone shares it.
@@ -102,12 +113,11 @@ impl Simulation {
                 program: Program::Bytecode(Arc::new(build)),
             });
         }
-        Self::compile_arrays(project, main).map_err(|findings| {
-            // What the bytecode compiler says is what is said where both
-            // refuse.
-            let old = crate::db::compile_project_incremental(db, source, main, overlay);
-            old.err().unwrap_or_else(|| in_words(&findings))
-        })
+        let given = project::project(project, main);
+        match simlin_compiler::compile(&given) {
+            Ok(compiled) => Ok(Self::of_arrays(project, main, compiled)),
+            Err(findings) => Err(refusal(db, source, main, &findings)),
+        }
     }
 
     /// The same without a database, where none is needed: `None` where the
@@ -121,27 +131,64 @@ impl Simulation {
         if runs_on_bytecode(project, overlay) {
             return None;
         }
-        Self::compile_arrays(project, main).ok()
+        let compiled = simlin_compiler::compile(&project::project(project, main)).ok()?;
+        Some(Self::of_arrays(project, main, compiled))
     }
 
-    fn compile_arrays(
+    /// Compiles a model of a project that no database holds.
+    pub fn compile_alone(project: &datamodel::Project, main: &str) -> Result<Simulation> {
+        let mut db = SimlinDb::default();
+        let sync = crate::db::sync_from_datamodel_incremental(&mut db, project, None);
+        Self::compile(&mut db, sync.project, project, main, LtmOverlay::Off)
+    }
+
+    /// Compiles the model `main` to run without loops, and gathers what there
+    /// is to say of the project, the advice of the analysis of loops too if
+    /// `overlay` asks for it.
+    pub fn check(
+        db: &mut SimlinDb,
+        source: SourceProject,
         project: &datamodel::Project,
         main: &str,
-    ) -> std::result::Result<Simulation, Vec<simlin_compiler::Finding>> {
-        let compiled = simlin_compiler::compile(&project::project(project, main))?;
+        overlay: LtmOverlay,
+    ) -> Checked {
+        let told = crate::db::collect_all_diagnostics(db, source, overlay);
+        // Specs that no run can be made under are a reason too.
+        let runs = |simulation: Simulation| simulation.run().map(|_| simulation);
+        if runs_on_bytecode(project, LtmOverlay::Off) {
+            let simulation = Self::compile(db, source, project, main, LtmOverlay::Off);
+            return Checked {
+                simulation: simulation.and_then(runs),
+                diagnostics: told,
+            };
+        }
+        let given = project::project(project, main);
+        let (simulation, findings) = match simlin_compiler::compile(&given) {
+            Ok(compiled) => (runs(Self::of_arrays(project, main, compiled)), Vec::new()),
+            Err(findings) => (Err(refusal(db, source, main, &findings)), findings),
+        };
+        Checked {
+            simulation,
+            diagnostics: findings::merge(told, &given, findings),
+        }
+    }
+
+    fn of_arrays(
+        project: &datamodel::Project,
+        main: &str,
+        compiled: simlin_compiler::Compiled,
+    ) -> Simulation {
         // A model may have specs of its own.
-        let specs = project
+        let main = datamodel::canonical_model_name(main);
+        let model = project
             .models
             .iter()
-            .rfind(|m| {
-                datamodel::canonical_model_name(&m.name) == datamodel::canonical_model_name(main)
-            })
-            .and_then(|m| m.sim_specs.as_ref())
-            .unwrap_or(&project.sim_specs);
-        Ok(Simulation {
-            specs: Specs::from(specs),
+            .rfind(|m| datamodel::canonical_model_name(&m.name) == main);
+        let specs = model.and_then(|m| m.sim_specs.as_ref());
+        Simulation {
+            specs: Specs::from(specs.unwrap_or(&project.sim_specs)),
             program: Program::Arrays(Arc::new(Arrays::new(compiled))),
-        })
+        }
     }
 
     /// The specs the model has, which [`Simulation::run`] runs under.
@@ -163,6 +210,15 @@ impl Simulation {
     pub fn has_loop_scores(&self, overlay: LtmOverlay) -> bool {
         overlay == LtmOverlay::On
             && matches!(&self.program, Program::Bytecode(build) if !build.special)
+    }
+
+    /// The bytecode, where the VM runs it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn bytecode(&self) -> Option<&Arc<crate::vm::CompiledSimulation>> {
+        match &self.program {
+            Program::Arrays(_) => None,
+            Program::Bytecode(build) => Some(&build.compiled),
+        }
     }
 
     /// How many numbers a row of its results has.
@@ -223,7 +279,7 @@ impl Simulation {
                     },
                 };
                 let run = simlin_compiler::Run::new(arrays.compiled.clone(), clock)
-                    .map_err(|finding| in_words(&[finding]))?;
+                    .map_err(|finding| in_words(&finding))?;
                 Machine::Arrays {
                     run: Box::new(run),
                     arrays: arrays.clone(),
@@ -292,7 +348,7 @@ impl Run {
     /// count tells them apart.
     pub fn run_until_step(&mut self, step: f64) -> Result<()> {
         match &mut self.machine {
-            Machine::Arrays { run, .. } => run.to_step(step).map_err(|f| in_words(&[f])),
+            Machine::Arrays { run, .. } => run.to_step(step).map_err(|f| in_words(&f)),
             Machine::Bytecode(vm) => vm.run_until_step(step),
         }
     }
@@ -300,7 +356,7 @@ impl Run {
     /// Works out the values at the start, if the run is still before it.
     pub fn run_initials(&mut self) -> Result<()> {
         match &mut self.machine {
-            Machine::Arrays { run, .. } => run.start().map_err(|f| in_words(&[f])),
+            Machine::Arrays { run, .. } => run.start().map_err(|f| in_words(&f)),
             Machine::Bytecode(vm) => vm.run_initials(),
         }
     }
@@ -432,14 +488,42 @@ fn not_settable<T>(what: &str) -> Result<T> {
     sim_err!(BadOverride, message)
 }
 
-/// What is wrong with a project, as one error: the first finding, by its kind.
-fn in_words(findings: &[simlin_compiler::Finding]) -> Error {
-    let first = &findings[0];
-    let details = match &first.variable {
-        Some(variable) => format!("{variable}: {}", first.message),
-        None => first.message.clone(),
+/// Why a model that simlin-compiler refuses does not compile, as one error: the
+/// bytecode compiler's where it refuses the model too, since those are the
+/// words that people know.
+///
+/// What is wrong with a variable has a diagnostic of its own ([`diagnostics`]),
+/// which this is a summary of. What is wrong with the project is said here
+/// alone.
+fn refusal(
+    db: &SimlinDb,
+    source: SourceProject,
+    main: &str,
+    findings: &[simlin_compiler::Finding],
+) -> Error {
+    let old = crate::db::compile_project_incremental(db, source, main, LtmOverlay::Off);
+    if let Err(error) = old {
+        return error;
+    }
+    if let Some(finding) = findings.iter().find(|f| f.variable.is_none()) {
+        return in_words(finding);
+    }
+    let one = |f: &simlin_compiler::Finding| in_words(f).details.unwrap_or_default();
+    let mut all: Vec<String> = findings.iter().take(3).map(one).collect();
+    if findings.len() > all.len() {
+        all.push(format!("and {} more", findings.len() - all.len()));
+    }
+    let details = Some(all.join("; "));
+    Error::new(ErrorKind::Simulation, ErrorCode::NotSimulatable, details)
+}
+
+/// One finding as an error, by its kind.
+fn in_words(finding: &simlin_compiler::Finding) -> Error {
+    let details = match &finding.variable {
+        Some(variable) => format!("{variable}: {}", finding.message),
+        None => finding.message.clone(),
     };
-    Error::new(ErrorKind::Simulation, code(first.kind), Some(details))
+    Error::new(ErrorKind::Simulation, code(finding.kind), Some(details))
 }
 
 /// The code of a kind of finding.
