@@ -212,6 +212,117 @@ fn reject_snapshot_priority_profile(profile: &Expr) -> Result<()> {
     Ok(())
 }
 
+/// The table a lookup's first argument names, and the element of it to read.
+///
+/// Both come straight off the reference: `name` is the variable that owns the
+/// slot and `element_offset` is the element within it. A reference whose base is
+/// not the variable's own (a cross-module `m·x`, whose owner in this model is the
+/// module variable) can only fail the `table_base_ids` lookup of
+/// `Compiler::walk_lookup`.
+fn extract_table_info(table_expr: &Expr) -> Result<(Ident<Canonical>, Expr)> {
+    match table_expr {
+        Expr::Var(var, loc) => {
+            // Either a scalar table or an element of an arrayed
+            // table (a static subscript that compiled down to a
+            // direct element reference).
+            Ok((
+                var.name.clone(),
+                Expr::Const(var.element_offset as f64, *loc),
+            ))
+        }
+        Expr::StaticSubscript(base, view, loc) => {
+            // Static subscript - element offset is precomputed in the ArrayView
+            // Reject ranges/wildcards - only single element selection is valid
+            if view.size() > 1 {
+                return sim_err!(
+                    BadTable,
+                    "range subscripts not supported in lookup tables".to_string()
+                );
+            }
+            Ok((
+                base.name.clone(),
+                Expr::Const((base.element_offset + view.offset) as f64, *loc),
+            ))
+        }
+        Expr::Subscript(base, subscript_indices, dim_sizes, _loc) => {
+            // Subscripted table reference - compute element_offset
+            // For a multi-dimensional subscript, compute linear offset
+            // offset = sum(index_i * stride_i) where stride_i = product of sizes[i+1..]
+            let mut offset_expr: Option<Expr> = None;
+            let mut stride = 1usize;
+
+            // Process indices in reverse order to compute strides correctly
+            for (i, sub_idx) in subscript_indices.iter().enumerate().rev() {
+                let idx_expr = match sub_idx {
+                    SubscriptIndex::Single(expr) => {
+                        // Convert to 0-based index by subtracting 1
+                        let one = Expr::Const(1.0, expr.get_loc());
+                        Expr::Op2(
+                            BinaryOp::Sub,
+                            Box::new(expr.clone()),
+                            Box::new(one),
+                            expr.get_loc(),
+                        )
+                    }
+                    SubscriptIndex::Range(_, _) => {
+                        return sim_err!(
+                            BadTable,
+                            "range subscripts not supported in lookup tables".to_string()
+                        );
+                    }
+                };
+
+                // Multiply by stride if not innermost dimension
+                let term = if stride == 1 {
+                    idx_expr
+                } else {
+                    let stride_const = Expr::Const(stride as f64, idx_expr.get_loc());
+                    Expr::Op2(
+                        BinaryOp::Mul,
+                        Box::new(idx_expr),
+                        Box::new(stride_const),
+                        *_loc,
+                    )
+                };
+
+                // Add to running offset
+                offset_expr = Some(match offset_expr {
+                    None => term,
+                    Some(prev) => Expr::Op2(BinaryOp::Add, Box::new(prev), Box::new(term), *_loc),
+                });
+
+                // Update stride for next dimension
+                stride *= dim_sizes.get(i).copied().unwrap_or(1);
+            }
+
+            // A dynamically-subscripted table reference is always
+            // to the whole table variable: the index expression
+            // selects the element. `base.element_offset` is
+            // therefore 0, and a non-zero one (a cross-module
+            // `m·x`) has no representable table identity here --
+            // the previous exact-base offset scan rejected it too.
+            if !base.is_whole_var() {
+                return sim_err!(
+                    BadTable,
+                    "subscripted lookup table reference must name a \
+                     variable of this model"
+                        .to_string()
+                );
+            }
+            Ok((
+                base.name.clone(),
+                offset_expr.unwrap_or(Expr::Const(0.0, *_loc)),
+            ))
+        }
+        _ => {
+            sim_err!(
+                BadTable,
+                "unsupported expression type for lookup table reference".to_string()
+            )
+        }
+    }
+}
+
 /// Whether an `ALLOCATE AVAILABLE` profile has the four numbers it reads for each
 /// requester.
 fn check_profile_columns(profile: &Expr) -> Result<()> {
@@ -1103,6 +1214,12 @@ impl<'module> Compiler<'module> {
     /// value in a single-value position is an `Err`, not an `Ok(None)`: the
     /// `TempArray` arm refuses it outside an iteration body, so the operand
     /// sites inherit the refusal through `?` and none of them decides it.
+    ///
+    /// It recurses once per operand of a long expression, so every arm that
+    /// holds more than a few values is a function of its own, out of line:
+    /// `a + b + ...` of a hundred terms then costs a hundred small frames
+    /// (`simlin-tools`' `a_long_equation_is_cut_and_says_so` overflows the stack
+    /// under the address sanitizer otherwise).
     fn walk_expr(&mut self, expr: &Expr) -> Result<Option<()>> {
         let result = match expr {
             Expr::Const(value, _) => {
@@ -1115,40 +1232,7 @@ impl<'module> Compiler<'module> {
                 Some(())
             }
             Expr::Subscript(base, indices, bounds, _) => {
-                // Every index's value goes on the stack before the first is
-                // taken off it, because an index may read a subscript of its
-                // own (`m[i, y[j]]`): the VM gathers the indices of one read
-                // at a time, so a read inside another's would take the indices
-                // already gathered for its own. They come off last axis first.
-                assert!(indices.len() == bounds.len());
-                for idx in indices {
-                    let SubscriptIndex::Single(expr) = idx else {
-                        let why = if super::fold::names_no_element(indices, bounds) {
-                            "at a subscript that names none of its elements for some element of \
-                             the equation; read it only where it does (IF Age > 1 THEN ...)"
-                        } else {
-                            "over several elements, which ones the model works out as it runs; \
-                             give those elements a variable of their own"
-                        };
-                        return sim_err!(
-                            NotSimulatable,
-                            format!(
-                                "inside a larger array expression '{}' is read {why}",
-                                base.name
-                            )
-                        );
-                    };
-                    // An index is an arbitrary expression, so its refusal is
-                    // propagated rather than unwrapped (GH #363).
-                    self.walk_expr(expr)?.unwrap();
-                }
-                for &bound in bounds.iter().rev() {
-                    self.push(SymbolicOpcode::PushSubscriptIndex {
-                        bounds: bound as VariableOffset,
-                    });
-                }
-                self.push(SymbolicOpcode::LoadSubscript { var: base.clone() });
-                Some(())
+                return self.walk_subscript(base, indices, bounds);
             }
             Expr::StaticSubscript(base, view, loc) => {
                 if self.in_iteration {
@@ -1216,506 +1300,7 @@ impl<'module> Compiler<'module> {
                 });
                 Some(())
             }
-            Expr::App(builtin, _) => {
-                // Helper to extract table info from table expression.
-                //
-                // The table's identity and the element within it both come
-                // straight off the reference: `name` is the variable that owns
-                // the slot and `element_offset` is the element within it --
-                // which is what the offset-range scan this used to do
-                // reconstructed. A reference whose base is not the variable's
-                // own (a cross-module `m·x`, whose owner in this model is the
-                // module variable) can only fail the `table_base_ids` lookup
-                // below, exactly as the scan's exact-base match used to fail.
-                fn extract_table_info(table_expr: &Expr) -> Result<(Ident<Canonical>, Expr)> {
-                    match table_expr {
-                        Expr::Var(var, loc) => {
-                            // Either a scalar table or an element of an arrayed
-                            // table (a static subscript that compiled down to a
-                            // direct element reference).
-                            Ok((
-                                var.name.clone(),
-                                Expr::Const(var.element_offset as f64, *loc),
-                            ))
-                        }
-                        Expr::StaticSubscript(base, view, loc) => {
-                            // Static subscript - element offset is precomputed in the ArrayView
-                            // Reject ranges/wildcards - only single element selection is valid
-                            if view.size() > 1 {
-                                return sim_err!(
-                                    BadTable,
-                                    "range subscripts not supported in lookup tables".to_string()
-                                );
-                            }
-                            Ok((
-                                base.name.clone(),
-                                Expr::Const((base.element_offset + view.offset) as f64, *loc),
-                            ))
-                        }
-                        Expr::Subscript(base, subscript_indices, dim_sizes, _loc) => {
-                            // Subscripted table reference - compute element_offset
-                            // For a multi-dimensional subscript, compute linear offset
-                            // offset = sum(index_i * stride_i) where stride_i = product of sizes[i+1..]
-                            let mut offset_expr: Option<Expr> = None;
-                            let mut stride = 1usize;
-
-                            // Process indices in reverse order to compute strides correctly
-                            for (i, sub_idx) in subscript_indices.iter().enumerate().rev() {
-                                let idx_expr = match sub_idx {
-                                    SubscriptIndex::Single(expr) => {
-                                        // Convert to 0-based index by subtracting 1
-                                        let one = Expr::Const(1.0, expr.get_loc());
-                                        Expr::Op2(
-                                            BinaryOp::Sub,
-                                            Box::new(expr.clone()),
-                                            Box::new(one),
-                                            expr.get_loc(),
-                                        )
-                                    }
-                                    SubscriptIndex::Range(_, _) => {
-                                        return sim_err!(
-                                            BadTable,
-                                            "range subscripts not supported in lookup tables"
-                                                .to_string()
-                                        );
-                                    }
-                                };
-
-                                // Multiply by stride if not innermost dimension
-                                let term = if stride == 1 {
-                                    idx_expr
-                                } else {
-                                    let stride_const =
-                                        Expr::Const(stride as f64, idx_expr.get_loc());
-                                    Expr::Op2(
-                                        BinaryOp::Mul,
-                                        Box::new(idx_expr),
-                                        Box::new(stride_const),
-                                        *_loc,
-                                    )
-                                };
-
-                                // Add to running offset
-                                offset_expr = Some(match offset_expr {
-                                    None => term,
-                                    Some(prev) => Expr::Op2(
-                                        BinaryOp::Add,
-                                        Box::new(prev),
-                                        Box::new(term),
-                                        *_loc,
-                                    ),
-                                });
-
-                                // Update stride for next dimension
-                                stride *= dim_sizes.get(i).copied().unwrap_or(1);
-                            }
-
-                            // A dynamically-subscripted table reference is always
-                            // to the whole table variable: the index expression
-                            // selects the element. `base.element_offset` is
-                            // therefore 0, and a non-zero one (a cross-module
-                            // `m·x`) has no representable table identity here --
-                            // the previous exact-base offset scan rejected it too.
-                            if !base.is_whole_var() {
-                                return sim_err!(
-                                    BadTable,
-                                    "subscripted lookup table reference must name a \
-                                     variable of this model"
-                                        .to_string()
-                                );
-                            }
-                            Ok((
-                                base.name.clone(),
-                                offset_expr.unwrap_or(Expr::Const(0.0, *_loc)),
-                            ))
-                        }
-                        _ => {
-                            sim_err!(
-                                BadTable,
-                                "unsupported expression type for lookup table reference"
-                                    .to_string()
-                            )
-                        }
-                    }
-                }
-
-                // lookups are special: one opcode family, read in the mode the
-                // call names or, for a plain application, the mode of the
-                // table's kind (`lookup_mode`).
-                if let BuiltinFn::Lookup(table_expr, index, _loc)
-                | BuiltinFn::LookupForward(table_expr, index, _loc)
-                | BuiltinFn::LookupBackward(table_expr, index, _loc)
-                | BuiltinFn::LookupExtrapolate(table_expr, index, _loc) = builtin
-                {
-                    let (table_ident, element_offset_expr) = extract_table_info(table_expr)?;
-
-                    // Look up the base_gf for this table variable
-                    let base_gf = *self.table_base_ids.get(&table_ident).ok_or_else(|| {
-                        simlin_base::Error::new(
-                            ErrorKind::Simulation,
-                            ErrorCode::BadTable,
-                            Some(format!("no graphical function found for '{table_ident}'")),
-                        )
-                    })?;
-
-                    // Get the table count for bounds checking
-                    let table_count = self
-                        .module
-                        .tables
-                        .get(&table_ident)
-                        .map(|tables| tables.len() as u16)
-                        .unwrap_or(1);
-
-                    // A constant, in-range element offset is resolved here so
-                    // no `LoadConstant` push is emitted for it (every scalar
-                    // table takes this path, its offset being a literal 0).
-                    // A variable with one table applies it at each of its
-                    // elements, so an offset within the variable reads that
-                    // table; one outside it is NaN, as for any other table.
-                    let elements = self
-                        .module
-                        .var_sizes
-                        .get(&VarRef {
-                            name: table_ident.clone(),
-                            element_offset: 0,
-                        })
-                        .copied()
-                        .unwrap_or(1);
-                    let elem = if table_count == 1 {
-                        const_element_offset(
-                            &element_offset_expr,
-                            u16::try_from(elements).unwrap_or(u16::MAX),
-                        )
-                        .map(|_| 0)
-                    } else {
-                        const_element_offset(&element_offset_expr, table_count)
-                    };
-                    if let Some(elem) = elem {
-                        let mode = self.lookup_mode(builtin, &table_ident, Some(elem))?;
-                        self.walk_expr(index)?.unwrap();
-                        self.push(SymbolicOpcode::LookupDirect {
-                            base_gf,
-                            table_count,
-                            elem,
-                            mode,
-                        });
-                        return Ok(Some(()));
-                    }
-                    // Emit: push element_offset, push lookup_index, Lookup { base_gf, table_count, mode }
-                    //
-                    // No model that compiles reaches this arm today. An index
-                    // computed as the model runs is refused at lowering (the
-                    // table argument's index is not among the equation's
-                    // dependencies; `db::ltm_char_tests` records the limit), a
-                    // constant index past the dimension is refused as out of
-                    // bounds, and a variable cannot hold more tables than
-                    // `LookupDirect`'s element operand counts. The mode is
-                    // decided as for any call that picks its table at run time,
-                    // so the arm is right when lowering does admit one.
-                    let mode = self.lookup_mode(builtin, &table_ident, None)?;
-                    self.walk_expr(&element_offset_expr)?.unwrap();
-                    self.walk_expr(index)?.unwrap();
-                    self.push(SymbolicOpcode::Lookup {
-                        base_gf,
-                        table_count,
-                        mode,
-                    });
-                    return Ok(Some(()));
-                };
-
-                // so are module builtins
-                if let BuiltinFn::IsModuleInput(ident, _loc) = builtin {
-                    let id = if self.module.inputs.contains(&*canonicalize(ident)) {
-                        self.curr_code.intern_literal(1.0)
-                    } else {
-                        self.curr_code.intern_literal(0.0)
-                    };
-                    self.push(SymbolicOpcode::LoadConstant { id });
-                    return Ok(Some(()));
-                };
-
-                // PREVIOUS(x, init) and INIT(x) compile to dedicated opcodes that
-                // read from curr[] (previous timestep) or the initial-value
-                // buffer, respectively.  Handle them before the general
-                // builtin dispatch because they do not use CallBuiltin.
-                //
-                // Both opcodes read a fixed slot, so the argument must have
-                // resolved to a static location: either a scalar variable
-                // (Expr::Var) or a statically-resolved single-element array
-                // reference (Expr::StaticSubscript whose view collapsed to a
-                // scalar -- e.g. `arr[Dim.elem]` or `arr[2]`). The latter is
-                // what the builtins-visitor lets through instead of
-                // synthesizing a helper aux when every subscript index is a
-                // compile-time constant (`static_slot`).
-                //
-                // An ARRAY-valued argument takes the other route (GH #995):
-                // `snapshot_static_view` turns it into a view over the same
-                // snapshot buffer the opcodes read, which inside a `BeginIter`
-                // body is one of the pre-pushed source views and is loaded per
-                // element like any other array operand. Outside an iteration
-                // there is no per-element context to load into, so that shape is
-                // reachable only through `walk_expr_as_view`.
-                // Outside an iteration an array-valued call has nowhere to
-                // go, whatever else its shape asks (a fallback the view
-                // cannot carry): that is the refusal, a read of many where
-                // one is consumed.
-                if !self.in_iteration && super::snapshot_view_arg(builtin).is_some() {
-                    return Err(snapshot_in_scalar_position(builtin));
-                }
-                if let Some(static_view) =
-                    self.snapshot_static_view(builtin, SnapshotPosition::IterationBody)?
-                {
-                    let offset = self.find_iter_view_offset(&static_view).unwrap_or_else(|| {
-                        unreachable!(
-                            "snapshot view not found in pre-pushed set - \
-                             collect_iter_source_views_impl and walk_expr should visit same nodes"
-                        )
-                    });
-                    self.push(SymbolicOpcode::LoadIterViewAt { offset });
-                    return Ok(Some(()));
-                }
-                match builtin {
-                    BuiltinFn::Previous(arg, fallback) => {
-                        self.walk_expr(fallback)?.unwrap();
-                        match static_slot(arg.as_ref()) {
-                            Some(var) => {
-                                self.push(SymbolicOpcode::SymLoadPrev { var });
-                            }
-                            None => {
-                                return sim_err!(
-                                    NotSimulatable,
-                                    "PREVIOUS requires a variable reference after helper rewriting"
-                                        .to_string()
-                                );
-                            }
-                        }
-                        return Ok(Some(()));
-                    }
-                    BuiltinFn::Init(arg) => {
-                        let var = match static_slot(arg.as_ref()) {
-                            Some(var) => var,
-                            None => {
-                                return sim_err!(
-                                    NotSimulatable,
-                                    "INIT requires a variable reference argument".to_string()
-                                );
-                            }
-                        };
-                        self.push(SymbolicOpcode::SymLoadInitial { var });
-                        return Ok(Some(()));
-                    }
-                    _ => {}
-                }
-
-                // What each builtin compiles TO is per-variant semantics and
-                // stays enumerated here: the fixed-slot globals and constants,
-                // the array reducers (one opcode each), VECTOR SELECT, the
-                // array-producing builtins (an `AssignTemp`-only shape), and
-                // the `Apply` family with the VM function implementing each.
-                // How many operands an `Apply` takes is not: its arguments are
-                // pushed in call order below, and the three builtins whose
-                // trailing operand the source may omit get the default the VM
-                // reads in that position.
-                let func = match builtin {
-                    BuiltinFn::Time
-                    | BuiltinFn::TimeStep
-                    | BuiltinFn::StartTime
-                    | BuiltinFn::FinalTime => {
-                        let off = match builtin {
-                            BuiltinFn::Time => TIME_OFF,
-                            BuiltinFn::TimeStep => DT_OFF,
-                            BuiltinFn::StartTime => INITIAL_TIME_OFF,
-                            BuiltinFn::FinalTime => FINAL_TIME_OFF,
-                            _ => unreachable!(),
-                        } as u16;
-                        self.push(SymbolicOpcode::LoadGlobalVar { off });
-                        return Ok(Some(()));
-                    }
-                    // Emitted by the early returns above.
-                    BuiltinFn::Lookup(_, _, _)
-                    | BuiltinFn::LookupForward(_, _, _)
-                    | BuiltinFn::LookupBackward(_, _, _)
-                    | BuiltinFn::LookupExtrapolate(_, _, _)
-                    | BuiltinFn::IsModuleInput(_, _)
-                    | BuiltinFn::Previous(_, _)
-                    | BuiltinFn::Init(_) => unreachable!(),
-                    BuiltinFn::Inf | BuiltinFn::Pi => {
-                        let lit = match builtin {
-                            BuiltinFn::Inf => f64::INFINITY,
-                            BuiltinFn::Pi => std::f64::consts::PI,
-                            _ => unreachable!(),
-                        };
-                        let id = self.curr_code.intern_literal(lit);
-                        self.push(SymbolicOpcode::LoadConstant { id });
-                        return Ok(Some(()));
-                    }
-                    BuiltinFn::Max(a, None) => {
-                        return self.emit_array_reduce(a, SymbolicOpcode::ArrayMax {});
-                    }
-                    BuiltinFn::Min(a, None) => {
-                        return self.emit_array_reduce(a, SymbolicOpcode::ArrayMin {});
-                    }
-                    BuiltinFn::Size(arg) => {
-                        return self.emit_array_reduce(arg, SymbolicOpcode::ArraySize {});
-                    }
-                    BuiltinFn::Stddev(arg) => {
-                        return self.emit_array_reduce(arg, SymbolicOpcode::ArrayStddev {});
-                    }
-                    BuiltinFn::Sum(arg) => {
-                        return self.emit_array_reduce(arg, SymbolicOpcode::ArraySum {});
-                    }
-                    BuiltinFn::Mean(args) => {
-                        if args.len() == 1 {
-                            // MEAN is variadic (Vec<Expr>), unlike other array-reduce
-                            // builtins which take Box<Expr>. Single-arg MEAN can receive
-                            // scalar expressions (Op2, etc.) that walk_expr_as_view
-                            // can't handle, so we match on expression type first.
-                            // The five shapes `walk_expr_as_view` accepts: the
-                            // four storage views, plus an array-valued
-                            // `PREVIOUS`/`INIT` (a view over a snapshot buffer,
-                            // GH #995). An array that is none of them is one
-                            // the materializer declined, and is refused as in
-                            // any reducer. Anything else is a genuine scalar
-                            // expression and averages as one.
-                            let is_view = matches!(
-                                &args[0],
-                                Expr::StaticSubscript(..)
-                                    | Expr::TempArray(..)
-                                    | Expr::Var(..)
-                                    | Expr::Subscript(..)
-                            ) || matches!(&args[0], Expr::App(b, _) if super::snapshot_view_arg(b).is_some());
-                            let mut views = Vec::new();
-                            let is_array = !super::collect_expr_array_views(&args[0], &mut views)
-                                || views.iter().any(|view| !view.dims.is_empty());
-                            if is_view || is_array {
-                                return self
-                                    .emit_array_reduce(&args[0], SymbolicOpcode::ArrayMean {});
-                            }
-                            self.walk_expr(&args[0])?.unwrap();
-                            return Ok(Some(()));
-                        }
-
-                        // Multi-argument scalar mean: (arg1 + arg2 + ... + argN) / N
-                        let id = self.curr_code.intern_literal(0.0);
-                        self.push(SymbolicOpcode::LoadConstant { id });
-
-                        for arg in args.iter() {
-                            self.walk_expr(arg)?.unwrap();
-                            self.push(SymbolicOpcode::Op2 { op: Op2::Add });
-                        }
-
-                        let id = self.curr_code.intern_literal(args.len() as f64);
-                        self.push(SymbolicOpcode::LoadConstant { id });
-                        self.push(SymbolicOpcode::Op2 { op: Op2::Div });
-                        return Ok(Some(()));
-                    }
-                    BuiltinFn::VectorSelect(sel, expr, max_val, action, _err) => {
-                        // The opcode pairs the two element by element, and
-                        // `array_operand` has laid out over the same elements
-                        // every two arrays that can be.
-                        let elements = |operand: &Expr| {
-                            super::find_expr_array_view(operand)
-                                .map(|view| (view.dims, view.dim_names))
-                        };
-                        if elements(sel) != elements(expr)
-                            || super::is_a_moving_run(sel)
-                            || super::is_a_moving_run(expr)
-                        {
-                            return sim_err!(
-                                NotSimulatable,
-                                "VECTOR SELECT pairs the elements of its two arrays by dimension, \
-                                 and which elements one of them has is worked out as the model \
-                                 runs, or it names a dimension twice; give that one a variable \
-                                 of its own"
-                                    .to_string()
-                            );
-                        }
-                        self.walk_expr_as_view(sel)?;
-                        self.walk_expr_as_view(expr)?;
-                        self.walk_expr(max_val)?.unwrap();
-                        self.walk_expr(action)?.unwrap();
-                        self.push(SymbolicOpcode::VectorSelect {});
-                        self.push(SymbolicOpcode::PopView {});
-                        self.push(SymbolicOpcode::PopView {});
-                        return Ok(Some(()));
-                    }
-                    // Array-producing builtins write a temp through an opcode
-                    // of their own and are emitted only from an `AssignTemp`
-                    // (below). Reached here when the equation wasn't hoisted
-                    // (e.g., mixed builtin types in an Arrayed equation).
-                    BuiltinFn::Rank(_, _)
-                    | BuiltinFn::VectorElmMap(_, _)
-                    | BuiltinFn::VectorSortOrder(_, _)
-                    | BuiltinFn::AllocateAvailable(_, _, _)
-                    | BuiltinFn::AllocateByPriority(_, _, _, _, _) => {
-                        return sim_err!(
-                            TodoArrayBuiltin,
-                            "array-producing builtin outside AssignTemp context".to_owned()
-                        );
-                    }
-                    BuiltinFn::Abs(_) => BuiltinId::Abs,
-                    BuiltinFn::Arccos(_) => BuiltinId::Arccos,
-                    BuiltinFn::Arcsin(_) => BuiltinId::Arcsin,
-                    BuiltinFn::Arctan(_) => BuiltinId::Arctan,
-                    BuiltinFn::Cos(_) => BuiltinId::Cos,
-                    BuiltinFn::Exp(_) => BuiltinId::Exp,
-                    BuiltinFn::Int(_) => BuiltinId::Int,
-                    BuiltinFn::Round(_) => BuiltinId::Round,
-                    BuiltinFn::Ln(_) => BuiltinId::Ln,
-                    BuiltinFn::Log10(_) => BuiltinId::Log10,
-                    BuiltinFn::Max(_, Some(_)) => BuiltinId::Max,
-                    BuiltinFn::Min(_, Some(_)) => BuiltinId::Min,
-                    BuiltinFn::Pulse(_, _, _) => BuiltinId::Pulse,
-                    BuiltinFn::Quantum(_, _) => BuiltinId::Quantum,
-                    BuiltinFn::Ramp(_, _, _) => BuiltinId::Ramp,
-                    BuiltinFn::Rem(_, _) => BuiltinId::Rem,
-                    BuiltinFn::SafeDiv(_, _, _) => BuiltinId::SafeDiv,
-                    BuiltinFn::Sign(_) => BuiltinId::Sign,
-                    BuiltinFn::Sin(_) => BuiltinId::Sin,
-                    BuiltinFn::Sshape(_, _, _) => BuiltinId::Sshape,
-                    BuiltinFn::Sqrt(_) => BuiltinId::Sqrt,
-                    BuiltinFn::Step(_, _) => BuiltinId::Step,
-                    BuiltinFn::Tan(_) => BuiltinId::Tan,
-                    BuiltinFn::Trunc(_) => BuiltinId::Trunc,
-                };
-
-                // Operands in call order. `Apply` pops exactly
-                // `BuiltinId::arity()` of them, so nothing is padded. An
-                // operand is an arbitrary user expression (e.g. a
-                // `PREVIOUS(...)` the LTM partial path emits), so its lowering
-                // can fail recoverably; propagate via `?` rather than
-                // unwrapping the `Result`.
-                for arg in builtin.args() {
-                    self.walk_expr(arg)?.unwrap();
-                }
-                // An omitted trailing operand takes the value the VM reads in
-                // that position: `PULSE`'s width and `SAFEDIV`'s
-                // divide-by-zero result default to 0, and a 2-arg `RAMP` ends
-                // at `final_time`, which lives at the fixed absolute slot
-                // FINAL_TIME_OFF (an implicit global, not a body variable). It
-                // must be read with LoadGlobalVar -- an absolute-slot load with
-                // no `module_off` relocation -- exactly like
-                // BuiltinFn::FinalTime. A module-relative LoadVar happens to
-                // alias `final_time` only at the root model (where slot 3 IS
-                // final_time); inside a submodule it reads an unrelated body
-                // slot (or drops the fragment when that slot has no symbolic
-                // mapping).
-                match builtin {
-                    BuiltinFn::Pulse(_, _, None) | BuiltinFn::SafeDiv(_, _, None) => {
-                        let id = self.curr_code.intern_literal(0.0);
-                        self.push(SymbolicOpcode::LoadConstant { id });
-                    }
-                    BuiltinFn::Ramp(_, _, None) => {
-                        self.push(SymbolicOpcode::LoadGlobalVar {
-                            off: FINAL_TIME_OFF as u16,
-                        });
-                    }
-                    _ => {}
-                }
-
-                self.push(SymbolicOpcode::Apply { func });
-                Some(())
-            }
+            Expr::App(builtin, _) => return self.walk_builtin(builtin),
             Expr::EvalModule(ident, model_name, input_set, args) => {
                 for arg in args.iter() {
                     // Module input args are user expressions; propagate a
@@ -1829,203 +1414,652 @@ impl<'module> Compiler<'module> {
                 None
             }
             Expr::AssignTemp(id, rhs, view) => {
-                // Array-producing builtins bypass the BeginIter loop entirely
-                if let Expr::App(builtin, _) = rhs.as_ref() {
-                    match builtin {
-                        BuiltinFn::VectorElmMap(source, offset) => {
-                            // Genuine Vensim resolves the mapping over the
-                            // source *variable's* full storage; capture its
-                            // total element count before the (possibly
-                            // sliced) source view is pushed so the VM can
-                            // apply the out-of-range -> :NA: bound and the
-                            // per-element base correctly.
-                            let full_source_len = self.full_source_len(source);
-                            check_elm_map_source(source, offset, full_source_len)?;
-                            self.walk_expr_as_view(source)?;
-                            self.walk_expr_as_view(offset)?;
-                            self.push(SymbolicOpcode::VectorElmMap {
-                                write_temp_id: *id as TempId,
-                                full_source_len,
-                            });
-                            self.push(SymbolicOpcode::PopView {});
-                            self.push(SymbolicOpcode::PopView {});
-                            return Ok(None);
-                        }
-                        BuiltinFn::VectorSortOrder(array, direction) => {
-                            self.walk_expr_as_view(array)?;
-                            self.walk_expr(direction)?.unwrap();
-                            self.push(SymbolicOpcode::VectorSortOrder {
-                                write_temp_id: *id as TempId,
-                            });
-                            self.push(SymbolicOpcode::PopView {});
-                            return Ok(None);
-                        }
-                        BuiltinFn::Rank(array, direction) => {
-                            self.walk_expr_as_view(array)?;
-                            self.walk_expr(direction)?.unwrap();
-                            self.push(SymbolicOpcode::Rank {
-                                write_temp_id: *id as TempId,
-                            });
-                            self.push(SymbolicOpcode::PopView {});
-                            return Ok(None);
-                        }
-                        // Per-element arrayed-GF lookup (GH #580 Bug B):
-                        // `g[D!](index)` where each element of `g` carries its
-                        // own table. The hoisting pass (`mod.rs`) wraps this in
-                        // an `AssignTemp` whose view is the GF array's view, so
-                        // here we push that array as a view (for the element
-                        // count + per-element flat offsets), evaluate the
-                        // shared scalar `index`, and emit `LookupArray` to fill
-                        // the temp -- the array analogue of the scalar `Lookup`
-                        // arm below. The result temp is then consumed as a view
-                        // by the wrapping reducer / vector op.
-                        BuiltinFn::Lookup(table_expr, index, _loc)
-                        | BuiltinFn::LookupForward(table_expr, index, _loc)
-                        | BuiltinFn::LookupBackward(table_expr, index, _loc)
-                        | BuiltinFn::LookupExtrapolate(table_expr, index, _loc) => {
-                            let (table_ident, base_gf, table_count) =
-                                self.arrayed_lookup_table_info(table_expr)?;
-                            let mode = self.lookup_mode(builtin, &table_ident, None)?;
-                            self.walk_expr_as_view(table_expr)?;
-                            self.walk_expr(index)?.unwrap();
-                            self.push(SymbolicOpcode::LookupArray {
-                                base_gf,
-                                table_count,
-                                mode,
-                                write_temp_id: *id as TempId,
-                            });
-                            self.push(SymbolicOpcode::PopView {});
-                            return Ok(None);
-                        }
-                        BuiltinFn::AllocateAvailable(requests, profile, avail) => {
-                            reject_snapshot_priority_profile(profile)?;
-                            self.walk_expr_as_view(requests)?;
-                            self.walk_expr_as_view(profile)?;
-                            check_profile_columns(profile)?;
-                            self.walk_expr(avail)?.unwrap();
-                            self.push(SymbolicOpcode::AllocateAvailable {
-                                write_temp_id: *id as TempId,
-                            });
-                            self.push(SymbolicOpcode::PopView {});
-                            self.push(SymbolicOpcode::PopView {});
-                            return Ok(None);
-                        }
-                        BuiltinFn::AllocateByPriority(requests, priority, _size, width, supply) => {
-                            // _size is a Vensim compatibility parameter that is
-                            // always ignored -- the array size is determined from
-                            // the view dimensions of the requests/priority arrays.
-                            self.walk_expr_as_view(requests)?;
-                            self.walk_expr_as_view(priority)?;
-                            self.walk_expr(width)?.unwrap();
-                            self.walk_expr(supply)?.unwrap();
-                            self.push(SymbolicOpcode::AllocateByPriority {
-                                write_temp_id: *id as TempId,
-                            });
-                            self.push(SymbolicOpcode::PopView {});
-                            self.push(SymbolicOpcode::PopView {});
-                            return Ok(None);
-                        }
-                        _ => {} // fall through to existing BeginIter logic
-                    }
-                }
-
-                // AssignTemp evaluates an array expression element-by-element and stores to temp
-                //
-                // OPTIMIZED Bytecode pattern (hoisted view pushes):
-                // 1. PushStaticView (OUTPUT temp's view - determines iteration size)
-                // 2. BeginIter { write_temp_id, has_write_temp: true }
-                //    - This captures view_stack.last() as the iteration view
-                // 3. PushStaticView for each source view (a, b, etc.) - pushed ONCE
-                // 4. [Loop body start]
-                //    - Compile RHS in iteration context
-                //      (each StaticSubscript/TempArray emits LoadIterViewAt with offset)
-                //    - StoreIterElement
-                // 5. NextIterOrJump { jump_back }
-                // 6. EndIter
-                // 7. PopView for each source view
-                // 8. PopView (output view)
-                //
-                // IMPORTANT: Source views must be pushed AFTER BeginIter because BeginIter
-                // uses view_stack.last() to determine iteration bounds. If source views
-                // were pushed before BeginIter, it would use the wrong view for iteration.
-
-                // 1. Collect all source views referenced in RHS (deduplicated)
-                let source_views = self.collect_iter_source_views(rhs);
-                let n_source_views = source_views.len();
-
-                // Guard: LoadIterViewAt uses u8 for stack offset, limiting to 255 source views
-                if n_source_views > u8::MAX as usize {
-                    return sim_err!(
-                        Generic,
-                        format!(
-                            "Expression references {} distinct array views, exceeding the maximum of 255",
-                            n_source_views
-                        )
-                    );
-                }
-
-                // 2. Push the OUTPUT temp's view for iteration size
-                let output_static_view = self.array_view_to_static_temp(*id, view);
-                let output_view_id = self.add_static_view(output_static_view);
-                self.push(SymbolicOpcode::PushStaticView {
-                    view_id: output_view_id,
-                });
-
-                // 3. Begin iteration - MUST be before source views are pushed
-                // BeginIter captures view_stack.last() as the iteration view
-                self.push(SymbolicOpcode::BeginIter {
-                    write_temp_id: *id as TempId,
-                    has_write_temp: true,
-                });
-
-                // 4. Push all source views AFTER BeginIter and record their stack offsets
-                // After this, view_stack looks like: [output_view, src1, src2, ...]
-                // So src1 is at offset n_source_views, src2 at n_source_views-1, etc.
-                let mut iter_views_with_offsets: Vec<(SymbolicStaticView, u8)> =
-                    Vec::with_capacity(n_source_views);
-
-                for (i, src_view) in source_views.into_iter().enumerate() {
-                    let view_id = self.add_static_view(src_view.clone());
-                    self.push(SymbolicOpcode::PushStaticView { view_id });
-                    // Offset is counted from top: last pushed is at offset 1
-                    // First pushed source view will be at offset n_source_views after all are pushed
-                    let offset = (n_source_views - i) as u8;
-                    iter_views_with_offsets.push((src_view, offset));
-                }
-
-                // Record loop body start position
-                let loop_start = self.curr_code.len();
-
-                // 5. Compile RHS in iteration context with pre-pushed views
-                self.in_iteration = true;
-                self.iter_source_views = Some(iter_views_with_offsets);
-                self.walk_expr(rhs)?.unwrap();
-                self.iter_source_views = None;
-                self.in_iteration = false;
-
-                // Store the result to temp
-                self.push(SymbolicOpcode::StoreIterElement {});
-
-                // Calculate jump offset (negative, back to loop start)
-                let next_iter_pos = self.curr_code.len();
-                let jump_back = (loop_start as isize - next_iter_pos as isize) as i16;
-
-                self.push(SymbolicOpcode::NextIterOrJump { jump_back });
-                self.push(SymbolicOpcode::EndIter {});
-
-                // 6. Pop all source views (in reverse order of push)
-                for _ in 0..n_source_views {
-                    self.push(SymbolicOpcode::PopView {});
-                }
-
-                // 7. Pop output view
-                self.push(SymbolicOpcode::PopView {});
-
-                // AssignTemp doesn't produce a value on the stack
+                self.walk_assign_temp(*id, rhs, view)?;
                 None
             }
         };
         Ok(result)
+    }
+
+    /// The [`Expr::AssignTemp`] arm of [`Self::walk_expr`], which leaves no value.
+    #[inline(never)]
+    fn walk_assign_temp(&mut self, id: u32, rhs: &Expr, view: &ArrayView) -> Result<()> {
+        // Array-producing builtins bypass the BeginIter loop entirely
+        if let Expr::App(builtin, _) = rhs {
+            match builtin {
+                BuiltinFn::VectorElmMap(source, offset) => {
+                    // Genuine Vensim resolves the mapping over the
+                    // source *variable's* full storage; capture its
+                    // total element count before the (possibly
+                    // sliced) source view is pushed so the VM can
+                    // apply the out-of-range -> :NA: bound and the
+                    // per-element base correctly.
+                    let full_source_len = self.full_source_len(source);
+                    check_elm_map_source(source, offset, full_source_len)?;
+                    self.walk_expr_as_view(source)?;
+                    self.walk_expr_as_view(offset)?;
+                    self.push(SymbolicOpcode::VectorElmMap {
+                        write_temp_id: id as TempId,
+                        full_source_len,
+                    });
+                    self.push(SymbolicOpcode::PopView {});
+                    self.push(SymbolicOpcode::PopView {});
+                    return Ok(());
+                }
+                BuiltinFn::VectorSortOrder(array, direction) => {
+                    self.walk_expr_as_view(array)?;
+                    self.walk_expr(direction)?.unwrap();
+                    self.push(SymbolicOpcode::VectorSortOrder {
+                        write_temp_id: id as TempId,
+                    });
+                    self.push(SymbolicOpcode::PopView {});
+                    return Ok(());
+                }
+                BuiltinFn::Rank(array, direction) => {
+                    self.walk_expr_as_view(array)?;
+                    self.walk_expr(direction)?.unwrap();
+                    self.push(SymbolicOpcode::Rank {
+                        write_temp_id: id as TempId,
+                    });
+                    self.push(SymbolicOpcode::PopView {});
+                    return Ok(());
+                }
+                // Per-element arrayed-GF lookup (GH #580 Bug B):
+                // `g[D!](index)` where each element of `g` carries its
+                // own table. The hoisting pass (`mod.rs`) wraps this in
+                // an `AssignTemp` whose view is the GF array's view, so
+                // here we push that array as a view (for the element
+                // count + per-element flat offsets), evaluate the
+                // shared scalar `index`, and emit `LookupArray` to fill
+                // the temp -- the array analogue of the scalar
+                // [`Self::walk_lookup`]. The result temp is then consumed as a view
+                // by the wrapping reducer / vector op.
+                BuiltinFn::Lookup(table_expr, index, _loc)
+                | BuiltinFn::LookupForward(table_expr, index, _loc)
+                | BuiltinFn::LookupBackward(table_expr, index, _loc)
+                | BuiltinFn::LookupExtrapolate(table_expr, index, _loc) => {
+                    let (table_ident, base_gf, table_count) =
+                        self.arrayed_lookup_table_info(table_expr)?;
+                    let mode = self.lookup_mode(builtin, &table_ident, None)?;
+                    self.walk_expr_as_view(table_expr)?;
+                    self.walk_expr(index)?.unwrap();
+                    self.push(SymbolicOpcode::LookupArray {
+                        base_gf,
+                        table_count,
+                        mode,
+                        write_temp_id: id as TempId,
+                    });
+                    self.push(SymbolicOpcode::PopView {});
+                    return Ok(());
+                }
+                BuiltinFn::AllocateAvailable(requests, profile, avail) => {
+                    reject_snapshot_priority_profile(profile)?;
+                    self.walk_expr_as_view(requests)?;
+                    self.walk_expr_as_view(profile)?;
+                    check_profile_columns(profile)?;
+                    self.walk_expr(avail)?.unwrap();
+                    self.push(SymbolicOpcode::AllocateAvailable {
+                        write_temp_id: id as TempId,
+                    });
+                    self.push(SymbolicOpcode::PopView {});
+                    self.push(SymbolicOpcode::PopView {});
+                    return Ok(());
+                }
+                BuiltinFn::AllocateByPriority(requests, priority, _size, width, supply) => {
+                    // _size is a Vensim compatibility parameter that is
+                    // always ignored -- the array size is determined from
+                    // the view dimensions of the requests/priority arrays.
+                    self.walk_expr_as_view(requests)?;
+                    self.walk_expr_as_view(priority)?;
+                    self.walk_expr(width)?.unwrap();
+                    self.walk_expr(supply)?.unwrap();
+                    self.push(SymbolicOpcode::AllocateByPriority {
+                        write_temp_id: id as TempId,
+                    });
+                    self.push(SymbolicOpcode::PopView {});
+                    self.push(SymbolicOpcode::PopView {});
+                    return Ok(());
+                }
+                _ => {} // fall through to existing BeginIter logic
+            }
+        }
+
+        // AssignTemp evaluates an array expression element-by-element and stores to temp
+        //
+        // OPTIMIZED Bytecode pattern (hoisted view pushes):
+        // 1. PushStaticView (OUTPUT temp's view - determines iteration size)
+        // 2. BeginIter { write_temp_id, has_write_temp: true }
+        //    - This captures view_stack.last() as the iteration view
+        // 3. PushStaticView for each source view (a, b, etc.) - pushed ONCE
+        // 4. [Loop body start]
+        //    - Compile RHS in iteration context
+        //      (each StaticSubscript/TempArray emits LoadIterViewAt with offset)
+        //    - StoreIterElement
+        // 5. NextIterOrJump { jump_back }
+        // 6. EndIter
+        // 7. PopView for each source view
+        // 8. PopView (output view)
+        //
+        // IMPORTANT: Source views must be pushed AFTER BeginIter because BeginIter
+        // uses view_stack.last() to determine iteration bounds. If source views
+        // were pushed before BeginIter, it would use the wrong view for iteration.
+
+        // 1. Collect all source views referenced in RHS (deduplicated)
+        let source_views = self.collect_iter_source_views(rhs);
+        let n_source_views = source_views.len();
+
+        // Guard: LoadIterViewAt uses u8 for stack offset, limiting to 255 source views
+        if n_source_views > u8::MAX as usize {
+            return sim_err!(
+                Generic,
+                format!(
+                    "Expression references {} distinct array views, exceeding the maximum of 255",
+                    n_source_views
+                )
+            );
+        }
+
+        // 2. Push the OUTPUT temp's view for iteration size
+        let output_static_view = self.array_view_to_static_temp(id, view);
+        let output_view_id = self.add_static_view(output_static_view);
+        self.push(SymbolicOpcode::PushStaticView {
+            view_id: output_view_id,
+        });
+
+        // 3. Begin iteration - MUST be before source views are pushed
+        // BeginIter captures view_stack.last() as the iteration view
+        self.push(SymbolicOpcode::BeginIter {
+            write_temp_id: id as TempId,
+            has_write_temp: true,
+        });
+
+        // 4. Push all source views AFTER BeginIter and record their stack offsets
+        // After this, view_stack looks like: [output_view, src1, src2, ...]
+        // So src1 is at offset n_source_views, src2 at n_source_views-1, etc.
+        let mut iter_views_with_offsets: Vec<(SymbolicStaticView, u8)> =
+            Vec::with_capacity(n_source_views);
+
+        for (i, src_view) in source_views.into_iter().enumerate() {
+            let view_id = self.add_static_view(src_view.clone());
+            self.push(SymbolicOpcode::PushStaticView { view_id });
+            // Offset is counted from top: last pushed is at offset 1
+            // First pushed source view will be at offset n_source_views after all are pushed
+            let offset = (n_source_views - i) as u8;
+            iter_views_with_offsets.push((src_view, offset));
+        }
+
+        // Record loop body start position
+        let loop_start = self.curr_code.len();
+
+        // 5. Compile RHS in iteration context with pre-pushed views
+        self.in_iteration = true;
+        self.iter_source_views = Some(iter_views_with_offsets);
+        self.walk_expr(rhs)?.unwrap();
+        self.iter_source_views = None;
+        self.in_iteration = false;
+
+        // Store the result to temp
+        self.push(SymbolicOpcode::StoreIterElement {});
+
+        // Calculate jump offset (negative, back to loop start)
+        let next_iter_pos = self.curr_code.len();
+        let jump_back = (loop_start as isize - next_iter_pos as isize) as i16;
+
+        self.push(SymbolicOpcode::NextIterOrJump { jump_back });
+        self.push(SymbolicOpcode::EndIter {});
+
+        // 6. Pop all source views (in reverse order of push)
+        for _ in 0..n_source_views {
+            self.push(SymbolicOpcode::PopView {});
+        }
+
+        // 7. Pop output view
+        self.push(SymbolicOpcode::PopView {});
+
+        Ok(())
+    }
+
+    /// The [`Expr::Subscript`] arm of [`Self::walk_expr`]: a read of one element.
+    #[inline(never)]
+    fn walk_subscript(
+        &mut self,
+        base: &VarRef,
+        indices: &[SubscriptIndex],
+        bounds: &[usize],
+    ) -> Result<Option<()>> {
+        // Every index's value goes on the stack before the first is
+        // taken off it, because an index may read a subscript of its
+        // own (`m[i, y[j]]`): the VM gathers the indices of one read
+        // at a time, so a read inside another's would take the indices
+        // already gathered for its own. They come off last axis first.
+        assert!(indices.len() == bounds.len());
+        for idx in indices {
+            let SubscriptIndex::Single(expr) = idx else {
+                let why = if super::fold::names_no_element(indices, bounds) {
+                    "at a subscript that names none of its elements for some element of \
+                     the equation; read it only where it does (IF Age > 1 THEN ...)"
+                } else {
+                    "over several elements, which ones the model works out as it runs; \
+                     give those elements a variable of their own"
+                };
+                return sim_err!(
+                    NotSimulatable,
+                    format!(
+                        "inside a larger array expression '{}' is read {why}",
+                        base.name
+                    )
+                );
+            };
+            // An index is an arbitrary expression, so its refusal is
+            // propagated rather than unwrapped (GH #363).
+            self.walk_expr(expr)?.unwrap();
+        }
+        for &bound in bounds.iter().rev() {
+            self.push(SymbolicOpcode::PushSubscriptIndex {
+                bounds: bound as VariableOffset,
+            });
+        }
+        self.push(SymbolicOpcode::LoadSubscript { var: base.clone() });
+        Ok(Some(()))
+    }
+
+    /// The [`Expr::App`] arm of [`Self::walk_expr`].
+    #[inline(never)]
+    fn walk_builtin(&mut self, builtin: &BuiltinFn) -> Result<Option<()>> {
+        // lookups are special: one opcode family, read in the mode the
+        // call names or, for a plain application, the mode of the
+        // table's kind (`lookup_mode`).
+        if let Some((table_expr, index)) = builtin.lookup_args() {
+            return self.walk_lookup(builtin, table_expr, index);
+        }
+
+        // so are module builtins
+        if let BuiltinFn::IsModuleInput(ident, _loc) = builtin {
+            let id = if self.module.inputs.contains(&*canonicalize(ident)) {
+                self.curr_code.intern_literal(1.0)
+            } else {
+                self.curr_code.intern_literal(0.0)
+            };
+            self.push(SymbolicOpcode::LoadConstant { id });
+            return Ok(Some(()));
+        };
+
+        // PREVIOUS(x, init) and INIT(x) compile to dedicated opcodes that
+        // read from curr[] (previous timestep) or the initial-value
+        // buffer, respectively.  Handle them before the general
+        // builtin dispatch because they do not use CallBuiltin.
+        //
+        // Both opcodes read a fixed slot, so the argument must have
+        // resolved to a static location: either a scalar variable
+        // (Expr::Var) or a statically-resolved single-element array
+        // reference (Expr::StaticSubscript whose view collapsed to a
+        // scalar -- e.g. `arr[Dim.elem]` or `arr[2]`). The latter is
+        // what the builtins-visitor lets through instead of
+        // synthesizing a helper aux when every subscript index is a
+        // compile-time constant (`static_slot`).
+        //
+        // An ARRAY-valued argument takes the other route (GH #995):
+        // `snapshot_static_view` turns it into a view over the same
+        // snapshot buffer the opcodes read, which inside a `BeginIter`
+        // body is one of the pre-pushed source views and is loaded per
+        // element like any other array operand. Outside an iteration
+        // there is no per-element context to load into, so that shape is
+        // reachable only through `walk_expr_as_view`.
+        // Outside an iteration an array-valued call has nowhere to
+        // go, whatever else its shape asks (a fallback the view
+        // cannot carry): that is the refusal, a read of many where
+        // one is consumed.
+        if !self.in_iteration && super::snapshot_view_arg(builtin).is_some() {
+            return Err(snapshot_in_scalar_position(builtin));
+        }
+        if let Some(static_view) =
+            self.snapshot_static_view(builtin, SnapshotPosition::IterationBody)?
+        {
+            let offset = self.find_iter_view_offset(&static_view).unwrap_or_else(|| {
+                unreachable!(
+                    "snapshot view not found in pre-pushed set - \
+                     collect_iter_source_views_impl and walk_expr should visit same nodes"
+                )
+            });
+            self.push(SymbolicOpcode::LoadIterViewAt { offset });
+            return Ok(Some(()));
+        }
+        match builtin {
+            BuiltinFn::Previous(arg, fallback) => {
+                self.walk_expr(fallback)?.unwrap();
+                match static_slot(arg.as_ref()) {
+                    Some(var) => {
+                        self.push(SymbolicOpcode::SymLoadPrev { var });
+                    }
+                    None => {
+                        return sim_err!(
+                            NotSimulatable,
+                            "PREVIOUS requires a variable reference after helper rewriting"
+                                .to_string()
+                        );
+                    }
+                }
+                return Ok(Some(()));
+            }
+            BuiltinFn::Init(arg) => {
+                let var = match static_slot(arg.as_ref()) {
+                    Some(var) => var,
+                    None => {
+                        return sim_err!(
+                            NotSimulatable,
+                            "INIT requires a variable reference argument".to_string()
+                        );
+                    }
+                };
+                self.push(SymbolicOpcode::SymLoadInitial { var });
+                return Ok(Some(()));
+            }
+            _ => {}
+        }
+
+        // What each builtin compiles TO is per-variant semantics and
+        // stays enumerated here: the fixed-slot globals and constants,
+        // the array reducers (one opcode each), VECTOR SELECT, the
+        // array-producing builtins (an `AssignTemp`-only shape), and
+        // the `Apply` family with the VM function implementing each.
+        // How many operands an `Apply` takes is not: its arguments are
+        // pushed in call order below, and the three builtins whose
+        // trailing operand the source may omit get the default the VM
+        // reads in that position.
+        let func = match builtin {
+            BuiltinFn::Time | BuiltinFn::TimeStep | BuiltinFn::StartTime | BuiltinFn::FinalTime => {
+                let off = match builtin {
+                    BuiltinFn::Time => TIME_OFF,
+                    BuiltinFn::TimeStep => DT_OFF,
+                    BuiltinFn::StartTime => INITIAL_TIME_OFF,
+                    BuiltinFn::FinalTime => FINAL_TIME_OFF,
+                    _ => unreachable!(),
+                } as u16;
+                self.push(SymbolicOpcode::LoadGlobalVar { off });
+                return Ok(Some(()));
+            }
+            // Emitted by the early returns above.
+            BuiltinFn::Lookup(_, _, _)
+            | BuiltinFn::LookupForward(_, _, _)
+            | BuiltinFn::LookupBackward(_, _, _)
+            | BuiltinFn::LookupExtrapolate(_, _, _)
+            | BuiltinFn::IsModuleInput(_, _)
+            | BuiltinFn::Previous(_, _)
+            | BuiltinFn::Init(_) => unreachable!(),
+            BuiltinFn::Inf | BuiltinFn::Pi => {
+                let lit = match builtin {
+                    BuiltinFn::Inf => f64::INFINITY,
+                    BuiltinFn::Pi => std::f64::consts::PI,
+                    _ => unreachable!(),
+                };
+                let id = self.curr_code.intern_literal(lit);
+                self.push(SymbolicOpcode::LoadConstant { id });
+                return Ok(Some(()));
+            }
+            BuiltinFn::Max(a, None) => {
+                return self.emit_array_reduce(a, SymbolicOpcode::ArrayMax {});
+            }
+            BuiltinFn::Min(a, None) => {
+                return self.emit_array_reduce(a, SymbolicOpcode::ArrayMin {});
+            }
+            BuiltinFn::Size(arg) => {
+                return self.emit_array_reduce(arg, SymbolicOpcode::ArraySize {});
+            }
+            BuiltinFn::Stddev(arg) => {
+                return self.emit_array_reduce(arg, SymbolicOpcode::ArrayStddev {});
+            }
+            BuiltinFn::Sum(arg) => {
+                return self.emit_array_reduce(arg, SymbolicOpcode::ArraySum {});
+            }
+            BuiltinFn::Mean(args) => return self.walk_mean(args),
+            BuiltinFn::VectorSelect(sel, expr, max_val, action, _err) => {
+                return self.walk_vector_select(sel, expr, max_val, action);
+            }
+            // Array-producing builtins write a temp through an opcode
+            // of their own and are emitted only from an `AssignTemp`
+            // (`walk_assign_temp`). Reached here when it wasn't hoisted
+            // (e.g., mixed builtin types in an Arrayed equation).
+            BuiltinFn::Rank(_, _)
+            | BuiltinFn::VectorElmMap(_, _)
+            | BuiltinFn::VectorSortOrder(_, _)
+            | BuiltinFn::AllocateAvailable(_, _, _)
+            | BuiltinFn::AllocateByPriority(_, _, _, _, _) => {
+                return sim_err!(
+                    TodoArrayBuiltin,
+                    "array-producing builtin outside AssignTemp context".to_owned()
+                );
+            }
+            BuiltinFn::Abs(_) => BuiltinId::Abs,
+            BuiltinFn::Arccos(_) => BuiltinId::Arccos,
+            BuiltinFn::Arcsin(_) => BuiltinId::Arcsin,
+            BuiltinFn::Arctan(_) => BuiltinId::Arctan,
+            BuiltinFn::Cos(_) => BuiltinId::Cos,
+            BuiltinFn::Exp(_) => BuiltinId::Exp,
+            BuiltinFn::Int(_) => BuiltinId::Int,
+            BuiltinFn::Round(_) => BuiltinId::Round,
+            BuiltinFn::Ln(_) => BuiltinId::Ln,
+            BuiltinFn::Log10(_) => BuiltinId::Log10,
+            BuiltinFn::Max(_, Some(_)) => BuiltinId::Max,
+            BuiltinFn::Min(_, Some(_)) => BuiltinId::Min,
+            BuiltinFn::Pulse(_, _, _) => BuiltinId::Pulse,
+            BuiltinFn::Quantum(_, _) => BuiltinId::Quantum,
+            BuiltinFn::Ramp(_, _, _) => BuiltinId::Ramp,
+            BuiltinFn::Rem(_, _) => BuiltinId::Rem,
+            BuiltinFn::SafeDiv(_, _, _) => BuiltinId::SafeDiv,
+            BuiltinFn::Sign(_) => BuiltinId::Sign,
+            BuiltinFn::Sin(_) => BuiltinId::Sin,
+            BuiltinFn::Sshape(_, _, _) => BuiltinId::Sshape,
+            BuiltinFn::Sqrt(_) => BuiltinId::Sqrt,
+            BuiltinFn::Step(_, _) => BuiltinId::Step,
+            BuiltinFn::Tan(_) => BuiltinId::Tan,
+            BuiltinFn::Trunc(_) => BuiltinId::Trunc,
+        };
+
+        // Operands in call order. `Apply` pops exactly
+        // `BuiltinId::arity()` of them, so nothing is padded. An
+        // operand is an arbitrary user expression (e.g. a
+        // `PREVIOUS(...)` the LTM partial path emits), so its lowering
+        // can fail recoverably; propagate via `?` rather than
+        // unwrapping the `Result`.
+        for arg in builtin.args() {
+            self.walk_expr(arg)?.unwrap();
+        }
+        // An omitted trailing operand takes the value the VM reads in
+        // that position: `PULSE`'s width and `SAFEDIV`'s
+        // divide-by-zero result default to 0, and a 2-arg `RAMP` ends
+        // at `final_time`, which lives at the fixed absolute slot
+        // FINAL_TIME_OFF (an implicit global, not a body variable). It
+        // must be read with LoadGlobalVar -- an absolute-slot load with
+        // no `module_off` relocation -- exactly like
+        // BuiltinFn::FinalTime. A module-relative LoadVar happens to
+        // alias `final_time` only at the root model (where slot 3 IS
+        // final_time); inside a submodule it reads an unrelated body
+        // slot (or drops the fragment when that slot has no symbolic
+        // mapping).
+        match builtin {
+            BuiltinFn::Pulse(_, _, None) | BuiltinFn::SafeDiv(_, _, None) => {
+                let id = self.curr_code.intern_literal(0.0);
+                self.push(SymbolicOpcode::LoadConstant { id });
+            }
+            BuiltinFn::Ramp(_, _, None) => {
+                self.push(SymbolicOpcode::LoadGlobalVar {
+                    off: FINAL_TIME_OFF as u16,
+                });
+            }
+            _ => {}
+        }
+
+        self.push(SymbolicOpcode::Apply { func });
+        Ok(Some(()))
+    }
+
+    /// A lookup of one table: the call `builtin`, of `table_expr` at `index`.
+    #[inline(never)]
+    fn walk_lookup(
+        &mut self,
+        builtin: &BuiltinFn,
+        table_expr: &Expr,
+        index: &Expr,
+    ) -> Result<Option<()>> {
+        let (table_ident, element_offset_expr) = extract_table_info(table_expr)?;
+
+        // Look up the base_gf for this table variable
+        let base_gf = *self.table_base_ids.get(&table_ident).ok_or_else(|| {
+            simlin_base::Error::new(
+                ErrorKind::Simulation,
+                ErrorCode::BadTable,
+                Some(format!("no graphical function found for '{table_ident}'")),
+            )
+        })?;
+
+        // Get the table count for bounds checking
+        let table_count = self
+            .module
+            .tables
+            .get(&table_ident)
+            .map(|tables| tables.len() as u16)
+            .unwrap_or(1);
+
+        // A constant, in-range element offset is resolved here so
+        // no `LoadConstant` push is emitted for it (every scalar
+        // table takes this path, its offset being a literal 0).
+        // A variable with one table applies it at each of its
+        // elements, so an offset within the variable reads that
+        // table; one outside it is NaN, as for any other table.
+        let elements = self
+            .module
+            .var_sizes
+            .get(&VarRef {
+                name: table_ident.clone(),
+                element_offset: 0,
+            })
+            .copied()
+            .unwrap_or(1);
+        let elem = if table_count == 1 {
+            const_element_offset(
+                &element_offset_expr,
+                u16::try_from(elements).unwrap_or(u16::MAX),
+            )
+            .map(|_| 0)
+        } else {
+            const_element_offset(&element_offset_expr, table_count)
+        };
+        if let Some(elem) = elem {
+            let mode = self.lookup_mode(builtin, &table_ident, Some(elem))?;
+            self.walk_expr(index)?.unwrap();
+            self.push(SymbolicOpcode::LookupDirect {
+                base_gf,
+                table_count,
+                elem,
+                mode,
+            });
+            return Ok(Some(()));
+        }
+        // Emit: push element_offset, push lookup_index, Lookup { base_gf, table_count, mode }
+        //
+        // No model that compiles reaches this arm today. An index
+        // computed as the model runs is refused at lowering (the
+        // table argument's index is not among the equation's
+        // dependencies; `db::ltm_char_tests` records the limit), a
+        // constant index past the dimension is refused as out of
+        // bounds, and a variable cannot hold more tables than
+        // `LookupDirect`'s element operand counts. The mode is
+        // decided as for any call that picks its table at run time,
+        // so the arm is right when lowering does admit one.
+        let mode = self.lookup_mode(builtin, &table_ident, None)?;
+        self.walk_expr(&element_offset_expr)?.unwrap();
+        self.walk_expr(index)?.unwrap();
+        self.push(SymbolicOpcode::Lookup {
+            base_gf,
+            table_count,
+            mode,
+        });
+        Ok(Some(()))
+    }
+
+    /// `MEAN`, of an array or of a list of numbers.
+    #[inline(never)]
+    fn walk_mean(&mut self, args: &[Expr]) -> Result<Option<()>> {
+        if args.len() == 1 {
+            // MEAN is variadic (Vec<Expr>), unlike other array-reduce
+            // builtins which take Box<Expr>. Single-arg MEAN can receive
+            // scalar expressions (Op2, etc.) that walk_expr_as_view
+            // can't handle, so we match on expression type first.
+            // The five shapes `walk_expr_as_view` accepts: the
+            // four storage views, plus an array-valued
+            // `PREVIOUS`/`INIT` (a view over a snapshot buffer,
+            // GH #995). An array that is none of them is one
+            // the materializer declined, and is refused as in
+            // any reducer. Anything else is a genuine scalar
+            // expression and averages as one.
+            let is_view = matches!(
+                &args[0],
+                Expr::StaticSubscript(..)
+                    | Expr::TempArray(..)
+                    | Expr::Var(..)
+                    | Expr::Subscript(..)
+            ) || matches!(&args[0], Expr::App(b, _) if super::snapshot_view_arg(b).is_some());
+            let mut views = Vec::new();
+            let is_array = !super::collect_expr_array_views(&args[0], &mut views)
+                || views.iter().any(|view| !view.dims.is_empty());
+            if is_view || is_array {
+                return self.emit_array_reduce(&args[0], SymbolicOpcode::ArrayMean {});
+            }
+            self.walk_expr(&args[0])?.unwrap();
+            return Ok(Some(()));
+        }
+
+        // Multi-argument scalar mean: (arg1 + arg2 + ... + argN) / N
+        let id = self.curr_code.intern_literal(0.0);
+        self.push(SymbolicOpcode::LoadConstant { id });
+
+        for arg in args.iter() {
+            self.walk_expr(arg)?.unwrap();
+            self.push(SymbolicOpcode::Op2 { op: Op2::Add });
+        }
+
+        let id = self.curr_code.intern_literal(args.len() as f64);
+        self.push(SymbolicOpcode::LoadConstant { id });
+        self.push(SymbolicOpcode::Op2 { op: Op2::Div });
+        Ok(Some(()))
+    }
+
+    /// `VECTOR SELECT`, which leaves one value.
+    #[inline(never)]
+    fn walk_vector_select(
+        &mut self,
+        sel: &Expr,
+        expr: &Expr,
+        max_val: &Expr,
+        action: &Expr,
+    ) -> Result<Option<()>> {
+        // The opcode pairs the two element by element, and
+        // `array_operand` has laid out over the same elements
+        // every two arrays that can be.
+        let elements = |operand: &Expr| {
+            super::find_expr_array_view(operand).map(|view| (view.dims, view.dim_names))
+        };
+        if elements(sel) != elements(expr)
+            || super::is_a_moving_run(sel)
+            || super::is_a_moving_run(expr)
+        {
+            return sim_err!(
+                NotSimulatable,
+                "VECTOR SELECT pairs the elements of its two arrays by dimension, \
+                 and which elements one of them has is worked out as the model \
+                 runs, or it names a dimension twice; give that one a variable \
+                 of its own"
+                    .to_string()
+            );
+        }
+        self.walk_expr_as_view(sel)?;
+        self.walk_expr_as_view(expr)?;
+        self.walk_expr(max_val)?.unwrap();
+        self.walk_expr(action)?.unwrap();
+        self.push(SymbolicOpcode::VectorSelect {});
+        self.push(SymbolicOpcode::PopView {});
+        self.push(SymbolicOpcode::PopView {});
+        Ok(Some(()))
     }
 
     fn push(&mut self, op: SymbolicOpcode) {
