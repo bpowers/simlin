@@ -7,7 +7,7 @@
 //! element that no equation is for, and an equation that is still to be written.
 
 use super::models::{Model, ModelVar, VarKind};
-use super::{Lower, point, set_of};
+use super::{Lower, listed, point, set_of};
 use crate::dims::NONE;
 use crate::finding::{Finding, FindingKind};
 use crate::ir::{Axis, points};
@@ -109,7 +109,7 @@ impl Lower<'_> {
             if !twice.is_empty() {
                 let names = twice.iter().map(|&f| format!("'{}'", self.names.str(f)));
                 let names: Vec<String> = names.collect();
-                lists.push(format!("{} twice among its {what}", names.join(" and ")));
+                lists.push(format!("{} twice among its {what}", listed(&names)));
             }
         }
         (!lists.is_empty())

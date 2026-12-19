@@ -721,6 +721,15 @@ impl Lower<'_> {
     }
 }
 
+/// A list of things as a sentence has it.
+fn listed(all: &[String]) -> String {
+    match all {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
 /// The set of the first `n` axes.
 pub fn set_of(n: usize) -> AxisSet {
     (1 << n) - 1

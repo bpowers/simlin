@@ -214,6 +214,23 @@ pub fn names_in(text: &str, names: &mut Names) -> Vec<(Sym, bool)> {
     }
 }
 
+/// The length of the word `s` starts with: a name without quotes, with periods
+/// in it, or a keyword.
+fn word_length(s: &str) -> usize {
+    let starts = |c: char| c == '_' || UnicodeXID::is_xid_start(c);
+    let is_in = |c: char| c == '_' || c == '.' || UnicodeXID::is_xid_continue(c);
+    if s.starts_with(starts) {
+        s.find(|c| !is_in(c)).unwrap_or(s.len())
+    } else {
+        0
+    }
+}
+
+/// Whether an equation can have all of a text as one word.
+pub fn is_word(text: &str) -> bool {
+    !text.is_empty() && word_length(text) == text.len()
+}
+
 /// The length of the number `s` starts with. It may be of what is no number, as
 /// `1e` is, which reading it then says.
 fn number_length(s: &[u8]) -> usize {
@@ -376,13 +393,7 @@ impl<'a> Parser<'a> {
     /// A name or a keyword at `i`, and its length.
     fn word(&mut self, i: usize) -> Parsed<(Token, usize)> {
         let rest = &self.text[i..];
-        let starts = |c: char| c == '_' || UnicodeXID::is_xid_start(c);
-        let is_in = |c: char| c == '_' || c == '.' || UnicodeXID::is_xid_continue(c);
-        let len = if rest.starts_with(starts) {
-            rest.find(|c| !is_in(c)).unwrap_or(rest.len())
-        } else {
-            0
-        };
+        let len = word_length(rest);
         if len == 0 {
             let c = rest.chars().next().map_or(1, char::len_utf8);
             return self.error_at(i, i + c, "this character has no meaning here");

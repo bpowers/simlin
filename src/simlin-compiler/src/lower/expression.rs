@@ -8,12 +8,13 @@ use super::equation::{Active, Context, Where};
 use super::fault;
 use super::models::unknown_variable;
 use super::reference::{Read, Star, not_over};
-use super::{FindingKind, Lower, Lowered, library};
+use super::{FindingKind, Lower, Lowered, library, listed};
 use crate::dims::{DimId, NONE, Pairing};
 use crate::function::Function;
 use crate::ir::{Axis, Binary, Clock, ExprId, Op, Ternary, Unary};
-use crate::names::{HIDDEN, Sym};
-use crate::parse::{Node, NodeId, Span};
+use crate::names::{HIDDEN, PATH, Sym};
+use crate::parse::{Node, NodeId, Span, is_word};
+use crate::project::Elements;
 use crate::table::Mode;
 
 impl Lower<'_> {
@@ -79,7 +80,13 @@ impl Lower<'_> {
     }
 
     /// A name standing for a value: a dimension's is where the equation is
-    /// along it.
+    /// along it, and an element's its position there.
+    ///
+    /// An element is one by its name alone in a subscript, however deep in what
+    /// is worked out there, and elsewhere with its dimension's name before it:
+    /// "To use subscript index names in other parts of equations, they MUST be
+    /// prefixed with the dimension name" (XMILE 1.0 section 3.7.1). A slip for a
+    /// variable's name would be a number otherwise.
     fn name(&mut self, cx: &Context, s: Sym, read: Read, span: Span) -> Lowered<ExprId> {
         if let Some(d) = self.flat.dims.named(s) {
             let active: Vec<DimId> = cx.active.iter().map(|a| a.dim).collect();
@@ -105,7 +112,8 @@ impl Lower<'_> {
         {
             return self.reference(cx, v, None, read, Pairing::Direct, span);
         }
-        if let Some(at) = qualified.or_else(|| self.flat.dims.element(s)) {
+        let in_subscript = || cx.on.and_then(|_| self.flat.dims.element(s));
+        if let Some(at) = qualified.or_else(in_subscript) {
             return Ok(self.flat.exprs.number(f64::from(at) + 1.0));
         }
         // What the clock's names mean in quotes, where the model has no
@@ -116,7 +124,43 @@ impl Lower<'_> {
         if self.flat.dims.named(s).is_some() {
             return not_over(self.names.str(s), span);
         }
-        unknown_variable(&self.names, s, span)
+        let mut wrong = unknown_variable(&self.names, s, span);
+        if let Err(wrong) = &mut wrong
+            && let Some(how) = self.as_an_element(s)
+        {
+            wrong.message = format!("{}; {how}", wrong.message);
+        }
+        wrong
+    }
+
+    /// How an element's name is written where it is to be a value, for a name
+    /// that is an element's.
+    fn as_an_element(&self, s: Sym) -> Option<String> {
+        let dims = &self.flat.dims;
+        // As the project has them, and as an equation can.
+        let spelled = |name: &str| name.split_whitespace().collect::<Vec<_>>().join("_");
+        let mut whose = "";
+        let mut written = Vec::new();
+        for (d, declared) in dims.ids().zip(&self.project.dimensions) {
+            if let (Some(at), Elements::Names(names)) = (dims.has(d, s), &declared.elements) {
+                let (dim, element) = (spelled(&declared.name), spelled(&names[at as usize]));
+                let path = format!("{dim}.{element}");
+                written.push(if is_word(&path) {
+                    path
+                } else {
+                    format!("\"{dim}{PATH}{element}\"")
+                });
+                whose = &declared.name;
+            }
+        }
+        match &written[..] {
+            [] => None,
+            [one] => Some(format!("the element of '{whose}' is written {one}")),
+            all => Some(format!(
+                "the elements of that name are written {}",
+                listed(all)
+            )),
+        }
     }
 
     /// The number that the name of the dimension `d` stands for, by where `a`, a

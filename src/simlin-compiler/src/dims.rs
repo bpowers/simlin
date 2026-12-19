@@ -167,8 +167,14 @@ impl Dims {
         self.positions.get(&(d, names.get(element)?)).copied()
     }
 
-    /// The position an element's bare name means as a value: where it is on the
-    /// largest dimension that has it.
+    /// Where a named element is on a dimension, by its name alone.
+    pub fn has(&self, d: DimId, element: Sym) -> Option<u32> {
+        self.positions.get(&(d, element)).copied()
+    }
+
+    /// The position an element's bare name means in a subscript, as a part of
+    /// what is worked out there: where it is on the largest dimension that has
+    /// it.
     pub fn element(&self, name: Sym) -> Option<u32> {
         self.on_largest.get(&name).map(|p| p.1)
     }

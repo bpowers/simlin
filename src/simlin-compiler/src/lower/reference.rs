@@ -9,7 +9,7 @@ use super::equation::{Active, Context, Where};
 use super::expand::too_many_axes;
 use super::expression::{are_given, several};
 use super::models::unknown_variable;
-use super::{Class, Fault, Inner, Lower, Lowered, fault};
+use super::{Class, Fault, Inner, Lower, Lowered, fault, listed};
 use crate::dims::{DimId, MapId, NONE, Pairing};
 use crate::finding::{FindingKind, Misread};
 use crate::ir::{AXES, Access, Axis, AxisId, AxisSet, ExprId, Index, Op, VarId, bits};
@@ -759,7 +759,7 @@ impl Lower<'_> {
                 let message = format!(
                     "{} is an array over {} where one value belongs",
                     self.name_in(cx.scope, v),
-                    over.join(" and ")
+                    listed(&over)
                 );
                 let wrong = Fault::of_all(FindingKind::Dimensions, message).at(span);
                 return Err(self.unpaired(cx, v, &without, wrong));

@@ -8,7 +8,7 @@
 use super::*;
 use crate::compiled::check;
 use crate::finding::{Misread, Place};
-use crate::project::At;
+use crate::project::{At, Elements};
 use FindingKind::{
     Arguments, Dimensions, Duplicate, NoElement, NoEquation, NoPoints, NoPort, PastEnd, Subscript,
     Syntax, Table, UnknownDimension, UnknownFunction, UnknownModel, UnknownVariable, Unsupported,
@@ -336,6 +336,94 @@ fn what_is_wrong_with_arrays() {
         (found[0].kind, &found[0].message[..]),
         (UnknownModel, "there is no model named 'other'")
     );
+}
+
+/// An element by its name alone is one in a subscript, at any depth, and nowhere
+/// else (XMILE 1.0 sections 2.1 and 3.7.1): what is a slip for a variable's name
+/// is no number.
+#[test]
+fn an_element_by_its_name_alone_is_no_value() {
+    let head = "dim Sales Region = North_East south\ndim Area = south west\ndim Odd = 1st a-b\nx[Sales Region] = 10 * Sales_Region\nmodel f(p) = p\np = 0";
+    // The equation is the main model's, which is first.
+    let of = |equation: &str| {
+        let (own, rest) = head.split_once("\nmodel").unwrap();
+        format!("{own}\n{equation}\nmodel{rest}")
+    };
+    let hint = |name: &str, how: &str| format!("there is no variable named '{name}'; {how}");
+    for (equation, want) in [
+        (
+            "y = North_East * 2",
+            hint(
+                "north_east",
+                "the element of 'Sales Region' is written Sales_Region.North_East",
+            ),
+        ),
+        (
+            "y = 1 + MAX(\"North East\", 1)",
+            hint(
+                "north_east",
+                "the element of 'Sales Region' is written Sales_Region.North_East",
+            ),
+        ),
+        (
+            "y[Area] = IF Area = south THEN 1 ELSE 0",
+            hint(
+                "south",
+                "the elements of that name are written Sales_Region.south and Area.south",
+            ),
+        ),
+        (
+            "y = SMTH1(west, 1)",
+            hint("west", "the element of 'Area' is written Area.west"),
+        ),
+        (
+            "y = f(west)",
+            hint("west", "the element of 'Area' is written Area.west"),
+        ),
+        (
+            "y = x[1] + west",
+            hint("west", "the element of 'Area' is written Area.west"),
+        ),
+        (
+            "y = \"1st\"",
+            hint("1st", "the element of 'Odd' is written Odd.1st"),
+        ),
+        (
+            "y = \"a-b\"",
+            hint("a-b", "the element of 'Odd' is written \"Odd\u{b7}a-b\""),
+        ),
+    ] {
+        let mut project = text::read(&of(equation)).0;
+        // As a person names one.
+        if let Elements::Names(names) = &mut project.dimensions[0].elements {
+            names[0] = "North East".to_string();
+        }
+        let found = check(&project).findings;
+        let [one] = &found[..] else {
+            panic!("{equation}: {found:?}")
+        };
+        assert_eq!(
+            (one.kind, &one.message),
+            (UnknownVariable, &want),
+            "{equation}"
+        );
+    }
+    for (equation, want) in [
+        ("y = x[North_East]", 10.0),
+        ("y = x[south - 1]", 10.0),
+        ("y = x[MAX(north_east, south)]", 20.0),
+        ("y = x[f(north_east)]", 10.0),
+        ("y = x[PREVIOUS(south, south)]", 20.0),
+        ("y = x[x[north_east] / 10]", 10.0),
+        ("y = SUM(x[north_east:south])", 30.0),
+        ("y = Sales_Region.south * 3", 6.0),
+        ("y = Area.south * 3", 3.0),
+        ("y = \"Odd\u{b7}a-b\" * 3 + Odd.1st", 7.0),
+        // A variable of the name is what it is.
+        ("y = west * 2\nwest = 7", 14.0),
+    ] {
+        super::check(&[(&of(equation), "y", &[want])]);
+    }
 }
 
 #[test]
