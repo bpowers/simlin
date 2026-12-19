@@ -69,17 +69,18 @@ describeWithEngine('engine memory while a project is edited', () => {
       await undoRedo('redo');
     };
 
-    // The first edits grow the memory to what one edit and one undo need, and the
-    // next to what an edit after an undo does.
+    // The first edits grow the memory to what one edit and one undo need.
     await session(20, 6);
-    await session(30, 6);
     const before = getMemory().buffer.byteLength;
     const seriesBefore = controller.getSnapshot().data;
-    await session(40, 25);
+    // Many edits and no undo between them, which opens the project anew and lets
+    // go of everything the edits left.
+    await session(40, 60);
     // Each edit really ran the model.
     expect(controller.getSnapshot().data).not.toBe(seriesBefore);
     expect(errors).toEqual([]);
-    // One run's results are over 1 MiB, so this is less than one kept simulation.
+    // Less than one kept simulation, whose results are over 1 MiB, and less than
+    // 20 KiB for each edit.
     expect(getMemory().buffer.byteLength - before).toBeLessThan(1024 * 1024);
 
     await controller.dispose();

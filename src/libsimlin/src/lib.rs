@@ -58,10 +58,12 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 // dlmalloc, dispose 0.52x, the allocation-free run is unchanged, and the whole
 // open-compile-run pipeline 0.83-0.85x. The costs are +5% peak `memory.size`
 // (wasmalloc keeps at least one 64 KiB page per size class in use) and about
-// 9 KiB of optimized bundle.
+// 9 KiB of optimized bundle. `allocator` has what is added to it.
+#[cfg(target_arch = "wasm32")]
+mod allocator;
 #[cfg(target_arch = "wasm32")]
 #[global_allocator]
-static GLOBAL: wasmalloc::WasmAlloc = wasmalloc::WasmAlloc::new();
+static GLOBAL: allocator::Allocator = allocator::Allocator::new();
 
 use anyhow::{Error as AnyError, Result};
 use std::collections::HashMap;
