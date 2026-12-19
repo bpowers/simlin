@@ -63,19 +63,20 @@ pub struct Checked {
 }
 
 /// A model that is ready to run, any number of times. A clone shares it.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Simulation {
     specs: Specs,
     program: Program,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 enum Program {
     Arrays(Arc<Arrays>),
     Bytecode(Arc<SimBuild>),
 }
 
 /// What simlin-compiler makes of a model, with its values as columns.
+#[derive(Debug)]
 struct Arrays {
     compiled: Arc<simlin_compiler::Compiled>,
     /// The column of each value by its name, and the place of each column in a
@@ -87,14 +88,20 @@ struct Arrays {
 
 impl Arrays {
     fn new(compiled: simlin_compiler::Compiled) -> Arrays {
-        let values = compiled.values();
         const TIME: u32 = simlin_compiler::Compiled::TIME;
-        let name = |(column, (name, _)): (usize, &(String, u32))| {
-            (Ident::from_unchecked(name.clone()), column)
-        };
+        let values = compiled.values();
+        let mut places = Vec::with_capacity(values.len() + 1);
+        if values.first().is_none_or(|v| v.1 != TIME) {
+            places.push(TIME);
+        }
+        let first = places.len();
+        places.extend(values.iter().map(|v| v.1));
+        let columns = values.into_iter().zip(first..);
         Arrays {
-            columns: values.iter().enumerate().map(name).collect(),
-            places: values.iter().map(|v| v.1).collect(),
+            columns: columns
+                .map(|((name, _), column)| (Ident::from_unchecked(name), column))
+                .collect(),
+            places,
             compiled: Arc::new(compiled),
         }
     }
@@ -139,8 +146,11 @@ impl Simulation {
         Some(Self::of_arrays(project, main, compiled))
     }
 
-    /// Compiles a model of a project that no database holds.
+    /// Compiles a model of a project that no database holds, without loops.
     pub fn compile_alone(project: &datamodel::Project, main: &str) -> Result<Simulation> {
+        if let Some(simulation) = Self::compile_contents(project, main, LtmOverlay::Off) {
+            return Ok(simulation);
+        }
         let mut db = SimlinDb::default();
         let sync = crate::db::sync_from_datamodel_incremental(&mut db, project, None);
         Self::compile(&mut db, sync.project, project, main, LtmOverlay::Off)
@@ -302,19 +312,31 @@ impl Simulation {
     }
 }
 
+/// A run of the model `main` of `project`, which `db` holds as `source`:
+/// [`Simulation::compile`], for a caller that makes one run.
+pub fn build_sim(
+    db: &mut SimlinDb,
+    source: SourceProject,
+    project: &datamodel::Project,
+    main: &str,
+    overlay: LtmOverlay,
+) -> Result<Run> {
+    Simulation::compile(db, source, project, main, overlay)?.run()
+}
+
 /// A run of a [`Simulation`], which can stop at any step, be read and given
 /// other numbers, and go on.
 ///
 /// Its clock is counted in steps ([`Specs`]), and rests at a step that it has
 /// not taken: its stocks as the last step left them, everything else worked out
 /// from those. After the last step that is one step past the stop time.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Run {
     specs: Specs,
     machine: Machine,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 enum Machine {
     Arrays {
         run: Box<simlin_compiler::Run>,

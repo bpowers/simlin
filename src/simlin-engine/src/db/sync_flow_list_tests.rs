@@ -111,8 +111,8 @@ fn a_file_with_a_repeated_inflow_integrates_it_once() {
     TestProject::from_datamodel(project).assert_vm_result("s", &[0.0, 1.0, 2.0, 3.0]);
 }
 
-/// Each named series of `project` through `queue_compile::build_sim`, the
-/// dispatch every VM-backed production caller funnels through, or the refusal.
+/// Each named series of `project` through `queue_compile::compile_sim`, the
+/// way every model with one is built, or the refusal.
 fn special_stock_series(
     project: &datamodel::Project,
     names: &[&str],
@@ -120,7 +120,7 @@ fn special_stock_series(
     let mut db = crate::db::SimlinDb::default();
     let source_project = db.sync(project);
     let main = project.models[0].name.clone();
-    let mut vm = crate::queue_compile::build_sim(
+    let mut vm = crate::queue_compile::build_vm_in(
         &mut db,
         source_project,
         project,

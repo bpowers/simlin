@@ -37,10 +37,9 @@ use schemars::JsonSchema;
 
 use simlin_base::common::ErrorCode;
 use simlin_base::datamodel;
-use simlin_engine::db::{
-    Diagnostic, DiagnosticCategory, DiagnosticSeverity, LtmOverlay, collect_all_diagnostics,
-};
+use simlin_engine::db::{Diagnostic, DiagnosticCategory, DiagnosticSeverity, LtmOverlay};
 use simlin_engine::errors::format_diagnostic_with_datamodel;
+use simlin_engine::simulation::diagnostics;
 
 use super::{ResolvedModel, Workspace};
 
@@ -242,12 +241,12 @@ impl Evidence {
         resolved: &ResolvedModel<'_>,
     ) -> Vec<DiagnosticReport> {
         let model_name = simlin_base::canonicalize(&resolved.model.name).into_owned();
-        let diagnostics: Vec<Diagnostic> =
-            collect_all_diagnostics(ws.db, resolved.source_project, LtmOverlay::Off)
+        let own: Vec<Diagnostic> =
+            diagnostics(ws.db, resolved.source_project, ws.project, LtmOverlay::Off)
                 .into_iter()
                 .filter(|d| d.model.is_empty() || simlin_base::canonicalize(&d.model) == model_name)
                 .collect();
-        let described: Vec<Described> = diagnostics
+        let described: Vec<Described> = own
             .iter()
             .map(|diagnostic| describe(diagnostic, ws.project, resolved.model))
             .collect();

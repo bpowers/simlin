@@ -81,6 +81,7 @@ use simlin_base::datamodel::{
 };
 use simlin_engine::db::VariableCode;
 use simlin_engine::errors::code_and_reason;
+use simlin_engine::simulation::Simulation;
 use simlin_formats::buffa::Message;
 use simlin_formats::data_provider::DataProvider;
 
@@ -1849,10 +1850,11 @@ fn main_model(project: &Project) -> Option<&str> {
 
 fn simulate(project: &Project) -> std::result::Result<simlin_base::Results, String> {
     let main = main_model(project).ok_or_else(|| "it has no model to simulate".to_string())?;
-    let mut vm =
-        simlin_engine::queue_compile::build_vm(project, main).map_err(|e| e.to_string())?;
-    vm.run_to_end().map_err(|e| e.to_string())?;
-    Ok(vm.into_results())
+    let mut run = Simulation::compile_alone(project, main)
+        .and_then(|simulation| simulation.run())
+        .map_err(|e| e.to_string())?;
+    run.run_to_end().map_err(|e| e.to_string())?;
+    Ok(run.into_results())
 }
 
 /// The canonical idents of the variables of the model a host simulates.
@@ -2069,9 +2071,10 @@ fn settle(
 fn errors(project: &Project) -> BTreeSet<(Option<String>, Option<String>, String)> {
     let mut db = simlin_engine::db::SimlinDb::default();
     let sync = simlin_engine::db::sync_from_datamodel_incremental(&mut db, project, None);
-    simlin_engine::db::collect_all_diagnostics(
+    simlin_engine::simulation::diagnostics(
         &db,
         sync.project,
+        project,
         simlin_engine::db::LtmOverlay::Off,
     )
     .iter()

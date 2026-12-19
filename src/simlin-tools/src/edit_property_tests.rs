@@ -254,13 +254,8 @@ fn judge(project: &datamodel::Project) -> Judged {
     }
     let name = project.models[0].name.clone();
     let mut non_finite = BTreeSet::new();
-    let simulates = match simlin_engine::queue_compile::build_sim(
-        &mut db,
-        source,
-        project,
-        &name,
-        LtmOverlay::Off,
-    ) {
+    let simulates = match simlin_engine::build_sim(&mut db, source, project, &name, LtmOverlay::Off)
+    {
         Ok(mut vm) => match vm.run_to_end() {
             Ok(()) => {
                 let results = vm.into_results();

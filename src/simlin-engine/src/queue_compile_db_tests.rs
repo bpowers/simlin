@@ -58,7 +58,7 @@ fn set_edited_equation(project: &mut datamodel::Project, eqn: &str) {
 /// conveyor/queue model, via `expand_queues`' pre-expansion check (as
 /// `overflow_on_a_queues_first_outflow_is_rejected_through_the_dispatch` shows).
 ///
-/// Exercised below through each entry point that compiles it -- `build_sim`,
+/// Exercised below through each entry point that compiles it -- the VM's,
 /// `compile_sim`, and the wasm backend -- all of which bottom out in
 /// `compile_project_incremental`, where the check now lives.
 const OVERFLOW_WITHOUT_QUEUE: &str = r#"<?xml version="1.0" encoding="utf-8"?>
@@ -74,19 +74,19 @@ const OVERFLOW_WITHOUT_QUEUE: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 
 // ── The `<overflow/>`-on-a-flow dispatch hole ──────────────────────────
 
-/// `build_sim` must reject a stray `<overflow/>` even though its stock-marker
+/// The VM's build must reject a stray `<overflow/>` even though its stock-marker
 /// scan routes the model down the ordinary compile branch. The three existing
 /// `validate_overflow_markers` tests call `expand_queues` directly, a function
 /// production never reaches for this model.
 #[test]
-fn overflow_marker_without_queue_is_rejected_by_build_sim() {
+fn overflow_marker_without_queue_is_rejected_by_the_vms_build() {
     let project = parse(OVERFLOW_WITHOUT_QUEUE);
     let main = project.models[0].name.clone();
 
     let mut db = SimlinDb::default();
     let sp = db.sync(&project);
 
-    let err = build_sim(&mut db, sp, &project, &main, crate::db::LtmOverlay::Off)
+    let err = build_vm_in(&mut db, sp, &project, &main, crate::db::LtmOverlay::Off)
         .expect_err("a stray <overflow/> must be rejected on the ordinary dispatch branch");
     assert_eq!(err.code, ErrorCode::QueueOverflowNotOnQueue);
     assert!(
@@ -105,11 +105,8 @@ fn overflow_marker_without_queue_is_rejected_by_compile_sim() {
     let mut db = SimlinDb::default();
     let sp = db.sync(&project);
 
-    // `SimBuild` is deliberately not `Debug` (a `CompiledSimulation`'s debug
-    // formatting is feature-gated), so unwrap the error half explicitly.
     let err = compile_sim(&mut db, sp, &project, &main, crate::db::LtmOverlay::Off)
-        .err()
-        .expect("stray <overflow/> rejected");
+        .expect_err("stray <overflow/> rejected");
     assert_eq!(err.code, ErrorCode::QueueOverflowNotOnQueue);
 }
 
@@ -139,7 +136,7 @@ fn overflow_marker_in_a_submodel_is_rejected() {
 
     let mut db = SimlinDb::default();
     let sp = db.sync(&project);
-    let err = build_sim(&mut db, sp, &project, &main, crate::db::LtmOverlay::Off)
+    let err = build_vm_in(&mut db, sp, &project, &main, crate::db::LtmOverlay::Off)
         .expect_err("a sub-model <overflow/> must be rejected");
     assert_eq!(err.code, ErrorCode::QueueOverflowNotOnQueue);
     assert!(err.details.as_deref().unwrap_or("").contains("drain"));
@@ -169,7 +166,7 @@ fn overflow_on_a_queues_first_outflow_is_rejected_through_the_dispatch() {
 
     let mut db = SimlinDb::default();
     let sp = db.sync(&project);
-    let err = build_sim(&mut db, sp, &project, &main, crate::db::LtmOverlay::Off)
+    let err = build_vm_in(&mut db, sp, &project, &main, crate::db::LtmOverlay::Off)
         .expect_err("an overflow on the first outflow must be rejected");
     assert_eq!(err.code, ErrorCode::QueueOverflowNotOnQueue);
     assert!(
@@ -200,7 +197,7 @@ fn unrelated_edit_reuses_expanded_inputs_and_fragments() {
 
     let mut db = SimlinDb::default();
     let sp = db.sync(&project);
-    let mut vm = build_sim(&mut db, sp, &project, &main, crate::db::LtmOverlay::Off)
+    let mut vm = build_vm_in(&mut db, sp, &project, &main, crate::db::LtmOverlay::Off)
         .expect("first conveyor build");
     vm.run_to_end().expect("first run");
 
@@ -245,7 +242,7 @@ fn unrelated_edit_reuses_expanded_inputs_and_fragments() {
     set_edited_equation(&mut project2, "42");
 
     let sp2 = db.sync(&project2);
-    let mut vm2 = build_sim(&mut db, sp2, &project2, &main, crate::db::LtmOverlay::Off)
+    let mut vm2 = build_vm_in(&mut db, sp2, &project2, &main, crate::db::LtmOverlay::Off)
         .expect("second conveyor build");
     vm2.run_to_end().expect("second run");
 
@@ -323,7 +320,7 @@ fn repeated_builds_do_not_accumulate_expanded_inputs() {
 
     let mut db = SimlinDb::default();
     let sp = db.sync(&project);
-    build_sim(&mut db, sp, &project, &main, crate::db::LtmOverlay::Off).expect("build");
+    build_vm_in(&mut db, sp, &project, &main, crate::db::LtmOverlay::Off).expect("build");
 
     let (first_id, first_var_count) = {
         let expanded = db.expanded_source_project().expect("expanded slot");
@@ -347,7 +344,7 @@ fn repeated_builds_do_not_accumulate_expanded_inputs() {
         let mut p = project.clone();
         set_edited_equation(&mut p, &format!("{i}"));
         let sp = db.sync(&p);
-        build_sim(&mut db, sp, &p, &main, crate::db::LtmOverlay::Off).expect("rebuild");
+        build_vm_in(&mut db, sp, &p, &main, crate::db::LtmOverlay::Off).expect("rebuild");
 
         let expanded = db.expanded_source_project().expect("expanded slot");
         assert_eq!(
@@ -375,7 +372,7 @@ fn ordinary_model_has_no_expanded_slot() {
     let main = project.models[0].name.clone();
     let mut db = SimlinDb::default();
     let sp = db.sync(&project);
-    build_sim(&mut db, sp, &project, &main, crate::db::LtmOverlay::Off).expect("ordinary build");
+    build_vm_in(&mut db, sp, &project, &main, crate::db::LtmOverlay::Off).expect("ordinary build");
     assert!(
         db.expanded_source_project().is_none(),
         "an ordinary model must not pay for a second SourceProject"
@@ -420,7 +417,7 @@ fn conveyor_ordinary_toggles_reuse_one_expanded_input_set() {
     let mut db = SimlinDb::default();
 
     let sp = db.sync(&project);
-    let mut vm = build_sim(&mut db, sp, &project, &main, crate::db::LtmOverlay::Off)
+    let mut vm = build_vm_in(&mut db, sp, &project, &main, crate::db::LtmOverlay::Off)
         .expect("conveyor build");
     vm.run_to_end().expect("run");
     let baseline = vm
@@ -432,7 +429,8 @@ fn conveyor_ordinary_toggles_reuse_one_expanded_input_set() {
     for round in 0..3 {
         // Ordinary build: the slot is retained (stale, unread), not released.
         let sp = db.sync(&plain);
-        build_sim(&mut db, sp, &plain, &main, crate::db::LtmOverlay::Off).expect("ordinary build");
+        build_vm_in(&mut db, sp, &plain, &main, crate::db::LtmOverlay::Off)
+            .expect("ordinary build");
         let retained = db
             .expanded_source_project()
             .unwrap_or_else(|| panic!("round {round}: the expanded slot must be retained"));
@@ -444,7 +442,7 @@ fn conveyor_ordinary_toggles_reuse_one_expanded_input_set() {
 
         // Back to the conveyor: re-syncs onto the SAME inputs.
         let sp = db.sync(&project);
-        let mut vm = build_sim(&mut db, sp, &project, &main, crate::db::LtmOverlay::Off)
+        let mut vm = build_vm_in(&mut db, sp, &project, &main, crate::db::LtmOverlay::Off)
             .expect("conveyor rebuild");
         vm.run_to_end().expect("run");
         assert_eq!(
@@ -487,7 +485,7 @@ fn diagnostics_come_from_the_unexpanded_project() {
     // The expansion succeeds (an unknown reference is a compile-time, not an
     // expansion-time, failure), so the expanded inputs land in the db and the
     // expanded compile then fails.
-    build_sim(&mut db, sp, &project, &main, crate::db::LtmOverlay::Off)
+    build_vm_in(&mut db, sp, &project, &main, crate::db::LtmOverlay::Off)
         .expect_err("unknown reference fails to compile");
     let after = collect_all_diagnostics(&db, sp, crate::db::LtmOverlay::Off);
 
@@ -541,7 +539,7 @@ fn rejected_staged_patch_does_not_poison_the_expanded_slot() {
     let mut db = SimlinDb::default();
     let sp = db.sync(&project);
     let baseline = {
-        let mut vm = build_sim(&mut db, sp, &project, &main, crate::db::LtmOverlay::Off)
+        let mut vm = build_vm_in(&mut db, sp, &project, &main, crate::db::LtmOverlay::Off)
             .expect("baseline build");
         vm.run_to_end().expect("baseline run");
         vm.get_series(&Ident::new("students"))
@@ -562,7 +560,7 @@ fn rejected_staged_patch_does_not_poison_the_expanded_slot() {
         }
     });
     let (staged_sp, prev) = db.sync_staged(&staged);
-    let mut staged_vm = build_sim(
+    let mut staged_vm = build_vm_in(
         &mut db,
         staged_sp,
         &staged,
@@ -580,7 +578,7 @@ fn rejected_staged_patch_does_not_poison_the_expanded_slot() {
     db.restore(&project, prev);
 
     let sp2 = db.current_source_project().expect("restored");
-    let mut vm = build_sim(&mut db, sp2, &project, &main, crate::db::LtmOverlay::Off)
+    let mut vm = build_vm_in(&mut db, sp2, &project, &main, crate::db::LtmOverlay::Off)
         .expect("post-rollback build");
     vm.run_to_end().expect("post-rollback run");
     let after = vm.get_series(&Ident::new("students")).expect("students");
@@ -620,7 +618,7 @@ fn duplicate_variable_outranks_a_stray_overflow_marker() {
     let main = project.models[0].name.clone();
     let mut db = SimlinDb::default();
     let sp = db.sync(&project);
-    let err =
-        build_sim(&mut db, sp, &project, &main, crate::db::LtmOverlay::Off).expect_err("rejected");
+    let err = build_vm_in(&mut db, sp, &project, &main, crate::db::LtmOverlay::Off)
+        .expect_err("rejected");
     assert_eq!(err.code, ErrorCode::DuplicateVariable);
 }

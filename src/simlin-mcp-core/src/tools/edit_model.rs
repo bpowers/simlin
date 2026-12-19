@@ -331,9 +331,10 @@ pub async fn edit_model<A: ProjectAccess>(
         let pre_db = simlin_engine::db::SimlinDb::default();
         let pre_sync = simlin_engine::db::sync_from_datamodel(&pre_db, &project);
         let pre_source_project = pre_sync.project;
-        let all_diags = simlin_engine::db::collect_all_diagnostics(
+        let all_diags = simlin_engine::simulation::diagnostics(
             &pre_db,
             pre_source_project,
+            &project,
             simlin_engine::db::LtmOverlay::On,
         );
         simlin_engine::errors::collect_formatted_errors(
@@ -382,9 +383,10 @@ pub async fn edit_model<A: ProjectAccess>(
 
     // Collect post-edit diagnostics under the LTM overlay (GH #662), so LTM
     // advisory Warnings reach the caller.
-    let all_diagnostics = simlin_engine::db::collect_all_diagnostics(
+    let all_diagnostics = simlin_engine::simulation::diagnostics(
         &db,
         source_project,
+        &project,
         simlin_engine::db::LtmOverlay::On,
     );
     let post_formatted = simlin_engine::errors::collect_formatted_errors(

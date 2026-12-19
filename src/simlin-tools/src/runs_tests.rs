@@ -252,16 +252,12 @@ fn a_plan_of_run_specs_alone_stages_nothing() {
     };
     assert_eq!(bits(&results), bits(&expected));
 
-    probed.reset();
-    run(
-        &mut probed,
-        &RunPlan {
-            equations: vec![equation("production", "10")],
-            ..RunPlan::default()
-        },
-    );
+    let equations = RunPlan {
+        equations: vec![equation("production", "10")],
+        ..RunPlan::default()
+    };
     assert!(
-        bodies(&probed) > 0,
+        equations.stages(&project, &model.name),
         "an equation is compiled in a staged copy"
     );
 

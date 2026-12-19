@@ -381,8 +381,9 @@ fn run_ltm_pipeline(
     // The discovery-mode flag is set by the caller (analyze_model) before this
     // function is called, and restored after it returns.
 
-    // `build_sim` routes a conveyor/queue model through its special expansion
-    // build path -- so the model compiles and runs correctly rather than tripping
+    // Where loops are asked for, `build_sim` compiles to bytecode
+    // (`queue_compile::compile_sim`), which routes a conveyor/queue model
+    // through its special expansion build path -- so the model compiles and runs correctly rather than tripping
     // the ordinary path's NotExpanded guard (which would otherwise surface here
     // as a spurious `analysis_error`) -- while an ordinary model still compiles
     // through the incremental path under the LTM overlay. The special path
