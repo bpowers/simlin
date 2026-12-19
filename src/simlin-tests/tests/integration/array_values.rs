@@ -1192,3 +1192,79 @@ fn a_mapping_of_a_value_kept_beside_the_equation_is_refused() {
         &[("t[p]", &[0.0, 10.0, 10.0]), ("t[r]", &[0.0, 30.0, 30.0])],
     );
 }
+
+/// `RANK`, which is Vensim's `VECTOR RANK`, ranks along the last subscript, once
+/// for each element of the others, and ascending for any direction above 0.
+///
+/// The numbers are Vensim's: the first time step of its run in
+/// `test/test-models/tests/vector_order` (`revenue RANK2B` and its siblings in
+/// `output.tab`), of the revenues in `input.xlsx`. That model reads them from the
+/// spreadsheet, which the MDL reader does not, so they are written out here. Of a
+/// direction that is neither 0 nor 1 no run is checked in; that it is by its sign
+/// is Vensim's documentation of the function (GH #1026).
+#[test]
+fn a_rank_goes_along_the_last_dimension_as_vensims_does() {
+    let project = mdl(
+        "Region: A, B, C ~~|\ncompany: company1, company2, company3, company4, company5 ~~|
+revenue2B[Region, company] = 140, 5788, 5685, 4946, 5890; 8036, 3975, 1449, 9261, 8141; 8050, 6614, 927, 1263, 4399; ~~|
+revenue2A[company, Region] = 140, 8036, 8050; 5788, 3975, 6614; 5685, 1449, 927; 4946, 9261, 1263; 5890, 8141, 4399; ~~|
+RANK2B[Region, company] = VECTOR RANK(revenue2B[Region, company], 1) ~~|
+RANK neg2B[Region, company] = VECTOR RANK(revenue2B[Region, company], 0) ~~|
+RANK2A[company, Region] = VECTOR RANK(revenue2A[company, Region], 1) ~~|
+RANK neg2A[company, Region] = VECTOR RANK(revenue2A[company, Region], 0) ~~|
+RANK by 2[Region, company] = VECTOR RANK(revenue2B[Region, company], 2) ~~|
+RANK by half[Region, company] = VECTOR RANK(revenue2B[Region, company], 0.4) ~~|
+RANK by less[Region, company] = VECTOR RANK(revenue2B[Region, company], -2) ~~|
+RANK of one[company] = VECTOR RANK(revenue2B[B, company], 1) ~~|
+all ranks = SUM(VECTOR RANK(revenue2B[Region!, company!], 1)) ~~|",
+    );
+    let regions = ["a", "b", "c"];
+    let companies: Vec<String> = (1..=5).map(|i| format!("company{i}")).collect();
+    let by_region: Vec<String> = regions
+        .iter()
+        .flat_map(|r| companies.iter().map(move |c| format!("[{r},{c}]")))
+        .collect();
+    let by_company: Vec<String> = companies
+        .iter()
+        .flat_map(|c| regions.iter().map(move |r| format!("[{c},{r}]")))
+        .collect();
+    let ascending: &[f64] = &[
+        1.0, 4.0, 3.0, 2.0, 5.0, 3.0, 2.0, 1.0, 5.0, 4.0, 5.0, 4.0, 1.0, 2.0, 3.0,
+    ];
+    let descending: &[f64] = &[
+        5.0, 2.0, 3.0, 4.0, 1.0, 3.0, 4.0, 5.0, 1.0, 2.0, 1.0, 2.0, 5.0, 4.0, 3.0,
+    ];
+    let turned: &[f64] = &[
+        1.0, 2.0, 3.0, 2.0, 1.0, 3.0, 3.0, 2.0, 1.0, 2.0, 3.0, 1.0, 2.0, 3.0, 1.0,
+    ];
+    let turned_descending: &[f64] = &[
+        3.0, 2.0, 1.0, 2.0, 3.0, 1.0, 1.0, 2.0, 3.0, 2.0, 1.0, 3.0, 2.0, 1.0, 3.0,
+    ];
+    let mut expected: Vec<(String, [f64; 3])> = Vec::new();
+    for (name, elements, ranks) in [
+        ("rank2b", &by_region, ascending),
+        ("rank_neg2b", &by_region, descending),
+        ("rank2a", &by_company, turned),
+        ("rank_neg2a", &by_company, turned_descending),
+        ("rank_by_2", &by_region, ascending),
+        ("rank_by_half", &by_region, ascending),
+        ("rank_by_less", &by_region, descending),
+        (
+            "rank_of_one",
+            &companies.iter().map(|c| format!("[{c}]")).collect(),
+            &ascending[5..10],
+        ),
+    ] {
+        assert_eq!(elements.len(), ranks.len(), "{name}");
+        for (element, rank) in elements.iter().zip(ranks) {
+            expected.push((format!("{name}{element}"), [*rank; 3]));
+        }
+    }
+    // The ranks of three rows of five.
+    expected.push(("all_ranks".to_string(), [45.0; 3]));
+    let expected: Vec<(&str, &[f64])> = expected
+        .iter()
+        .map(|(name, ranks)| (name.as_str(), &ranks[..]))
+        .collect();
+    assert_computes(&project, &expected);
+}

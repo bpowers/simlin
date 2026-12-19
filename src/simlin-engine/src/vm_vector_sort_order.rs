@@ -2,11 +2,11 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
-//! Genuine-Vensim VECTOR SORT ORDER opcode evaluation.
+//! Genuine-Vensim VECTOR SORT ORDER and VECTOR RANK opcode evaluation.
 //!
 //! Extracted from `vm.rs` (a sibling module purely for the per-file line
 //! cap, like `vm_vector_elm_map`). The hot interpreter loop dispatches
-//! `Opcode::VectorSortOrder` straight here.
+//! `Opcode::VectorSortOrder` and `Opcode::Rank` straight here.
 
 use smallvec::SmallVec;
 
@@ -54,49 +54,101 @@ pub fn vector_sort_order(
     temp_storage: &mut [f64],
     context: &ByteCodeContext,
 ) {
-    if !input_view.is_valid {
+    let out = context.temp_offsets[write_temp_id as usize];
+    let done = each_sorted_row(
+        input_view,
+        direction == 1,
+        regions,
+        temp_storage,
+        context,
+        |temps, row, place, element| temps[out + row + place] = element as f64,
+    );
+    if !done {
         Vm::fill_temp_nan(temp_storage, context, write_temp_id);
-        return;
     }
+}
 
+/// `RANK`, which is Vensim's `VECTOR RANK`: where each element stands, from 1,
+/// among its row -- the last dimension, once for each element of the others.
+/// Its run in `test/test-models/tests/vector_order` ranks `revenue2B[Region,
+/// company]` over the companies of each region, and `revenue2A[company, Region]`
+/// over the regions of each company.
+///
+/// Any direction above 0 is ascending, by Vensim's documentation of the
+/// function (GH #1026); the run has 1 and 0. Ties keep the order of the source,
+/// as in [`vector_sort_order`]. XMILE's own `RANK(A, n)` is another function.
+pub fn vector_rank(
+    input_view: &RuntimeView,
+    direction: f64,
+    write_temp_id: TempId,
+    regions: ChunkRegions<'_>,
+    temp_storage: &mut [f64],
+    context: &ByteCodeContext,
+) {
+    let out = context.temp_offsets[write_temp_id as usize];
+    let done = each_sorted_row(
+        input_view,
+        direction > 0.0,
+        regions,
+        temp_storage,
+        context,
+        |temps, row, place, element| temps[out + row + element] = (place + 1) as f64,
+    );
+    if !done {
+        Vm::fill_temp_nan(temp_storage, context, write_temp_id);
+    }
+}
+
+/// Sort each row of `input_view` and give `write` what it found: the temps, the
+/// row's first slot, and each place in sorted order with the element of the row
+/// that has it, both from 0. `false`, and nothing written, for a view of no
+/// element.
+fn each_sorted_row(
+    input_view: &RuntimeView,
+    ascending: bool,
+    regions: ChunkRegions<'_>,
+    temp_storage: &mut [f64],
+    context: &ByteCodeContext,
+    write: impl Fn(&mut [f64], usize, usize, usize),
+) -> bool {
+    if !input_view.is_valid {
+        return false;
+    }
     let size = input_view.size();
     let n_dims = input_view.dims.len();
     // The innermost (last-declared) dimension is the sorted axis; outer dims
-    // select independent rows. A scalar/empty view (n_dims == 0) has no axis
-    // to sort and `size == 1` would write a single 0; treat the whole view as
-    // one row in that degenerate case so `inner == size`.
+    // select independent rows. A scalar view (n_dims == 0) has no axis to sort
+    // and is one row.
     let inner = if n_dims == 0 {
         size
     } else {
         input_view.dims[n_dims - 1] as usize
     };
 
-    let temp_off = context.temp_offsets[write_temp_id as usize];
-
     // Iterate in row-major logical order (last dim fastest). Each contiguous
-    // block of `inner` iterations is one row; rank within the block and write
-    // 0-based in-row source positions back to the same block's temp slots.
+    // block of `inner` iterations is one row.
     let mut indices: SmallVec<[u16; 4]> = smallvec::smallvec![0; n_dims];
     let mut row: SmallVec<[(f64, usize); 32]> = SmallVec::with_capacity(inner.max(1));
-    let mut i = 0usize;
-    while i < size {
+    let mut first = 0usize;
+    while first < size {
         row.clear();
-        for local_idx in 0..inner {
+        for element in 0..inner {
             let flat_off = input_view.flat_offset(&indices);
             let val = Vm::read_view_element(input_view, flat_off, regions, temp_storage, context);
-            row.push((val, local_idx));
+            row.push((val, element));
             increment_indices(&mut indices, &input_view.dims);
         }
 
-        if direction == 1 {
+        if ascending {
             row.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
         } else {
             row.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
         }
 
-        for (rank, &(_, local_idx)) in row.iter().enumerate() {
-            temp_storage[temp_off + i + rank] = local_idx as f64;
+        for (place, &(_, element)) in row.iter().enumerate() {
+            write(temp_storage, first, place, element);
         }
-        i += inner;
+        first += inner;
     }
+    true
 }

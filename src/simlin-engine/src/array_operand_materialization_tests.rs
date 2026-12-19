@@ -2825,7 +2825,7 @@ fn a_repeated_dimension_read_directly_reads_each_axis() {
     // move them.)
     for (name, eqn, expected) in [
         ("sqred_sum", "SUM(VECTOR SORT ORDER(square[d,d], 1))", 9.0),
-        ("sqred_mean", "MEAN(RANK(square[d,d], 1))", 5.0),
+        ("sqred_mean", "MEAN(RANK(square[d,d], 1))", 2.0),
         ("sqred_max", "MAX(VECTOR SORT ORDER(square[d,d], 1))", 2.0),
         ("sqred_size", "SIZE(VECTOR SORT ORDER(square[d,d], 1))", 9.0),
     ] {
