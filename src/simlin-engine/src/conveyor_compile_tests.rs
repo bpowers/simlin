@@ -2259,6 +2259,8 @@ fn an_equation_may_read_the_inflow_of_a_conveyor_without_limits() {
             .map(|_| ())
             .expect_err(&format!("{limits} {asked}"));
         assert_eq!(err.code, ErrorCode::ConveyorDrivenFlowRead, "{limits}");
+        let why = err.get_details().unwrap_or_default();
+        assert_eq!(why.contains("table"), asked.contains("gf"), "{why}");
     }
 }
 
@@ -2284,6 +2286,60 @@ fn a_reader_of_an_arrayed_inflow_reads_what_each_belt_admitted() {
     assert_eq!(series[3].last(), Some(&40.0));
     for pair in series.chunks(2) {
         assert!(pair[0].iter().zip(&pair[1]).all(|(f, r)| f * 2.0 == *r));
+    }
+}
+
+/// A flow with a table is what the table gives, and its equation only says
+/// where to read it, so one into a conveyor with no limit is the flow the same
+/// equation and table give anywhere else: with a reader or without, for one
+/// table and for the table of a single element.
+#[test]
+fn a_flow_read_from_a_table_enters_a_conveyor_as_the_table_has_it() {
+    let table =
+        r#"<gf><xscale min="-5" max="5"/><yscale min="0" max="9"/><ypts>1,2,3,4,5</ypts></gf>"#;
+    let reader = r#"<aux name="reader"><eqn>in_f * 2</eqn></aux>"#;
+    let each = r#"<aux name="reader"><dimensions><dim name="D"/></dimensions><eqn>in_f[D] * 2</eqn></aux>"#;
+    let one = format!("<eqn>TIME - 5</eqn>{table}");
+    let by_element = format!(
+        r#"<dimensions><dim name="D"/></dimensions><element subscript="a"><eqn>TIME - 5</eqn>{table}</element>
+<element subscript="b"><eqn>5 - TIME</eqn></element>"#
+    );
+    let d = r#"<dimensions><dim name="D"/></dimensions>"#;
+    for (dims, flow, reader, elements) in [
+        ("", &one, "", vec![""]),
+        ("", &one, reader, vec![""]),
+        (d, &by_element, "", vec!["[a]", "[b]"]),
+        (d, &by_element, each, vec!["[a]", "[b]"]),
+    ] {
+        let xml = wrap_model(&format!(
+            r#"
+    <stock name="belt">{dims}<eqn>0</eqn><inflow>in_f</inflow><outflow>out_f</outflow>
+      <conveyor><len>4</len></conveyor></stock>
+    <flow name="in_f">{flow}</flow>
+    <flow name="out_f">{dims}<eqn>0</eqn></flow>
+    <aux name="alone">{flow}</aux>{reader}"#
+        ))
+        .replace(
+            "<model><variables>",
+            r#"<dimensions><dim name="D"><elem name="a"/><elem name="b"/></dim></dimensions><model><variables>"#,
+        );
+        for element in elements {
+            let of = |name: &str| run_series(&xml, &[&format!("{name}{element}")]).remove(0);
+            let (flow, alone) = (of("in_f"), of("alone"));
+            for (step, (flow, alone)) in flow.iter().zip(&alone).enumerate() {
+                assert_eq!(*flow, alone.max(0.0), "in_f{element} at step {step}");
+            }
+            if !reader.is_empty() {
+                assert!(of("reader").iter().zip(&flow).all(|(r, f)| *r == f * 2.0));
+            }
+            if element != "[b]" {
+                // From 1 at the start, a quarter of a month at a time.
+                assert_eq!((flow[0], alone[20]), (1.0, 3.0));
+                // Nothing leaves in the first four months.
+                let entered: f64 = alone[..8].iter().map(|rate| rate * 0.25).sum();
+                assert!((of("belt")[8] - entered).abs() < 1e-9, "belt{element}");
+            }
+        }
     }
 }
 

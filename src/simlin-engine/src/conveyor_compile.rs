@@ -1537,13 +1537,20 @@ pub fn expand_conveyors(
     {
         return Err((
             ErrorCode::ConveyorDrivenFlowRead,
-            format!(
-                "variable '{var}' reads '{inflow}', and conveyor '{}' may admit less than \
-                 that flow asks for; what it admits is computed after the flows phase and \
-                 cannot be read by another equation. To read what is asked for, give it a \
-                 variable of its own",
-                limited_inflows[&inflow]
-            ),
+            match &limited_inflows[&inflow] {
+                Limit::Conveyor(conveyor) => format!(
+                    "variable '{var}' reads '{inflow}', and conveyor '{conveyor}' may admit \
+                     less than that flow asks for; what it admits is computed after the flows \
+                     phase and cannot be read by another equation. To read what is asked for, \
+                     give it a variable of its own"
+                ),
+                Limit::Table(conveyor) => format!(
+                    "variable '{var}' reads '{inflow}', whose table can go below 0, and \
+                     conveyor '{conveyor}' admits none of a negative rate, so what is read is \
+                     not what enters it. Keep the table at 0 or above, or read a variable of \
+                     its own that has the table"
+                ),
+            },
         ));
     }
 
@@ -1679,8 +1686,8 @@ pub fn expand_conveyors(
         if let Some(new_eqn) = rewritten {
             set_variable_equation(&mut v, new_eqn);
         }
-        if unlimited && let Some(admitted) = at_least_nothing(&v) {
-            v = admitted;
+        if unlimited && let datamodel::Variable::Flow(flow) = &mut v {
+            bound_at_nothing(flow);
         }
         match &mut v {
             datamodel::Variable::Flow(f) if driven => {
@@ -1721,20 +1728,26 @@ pub fn expand_conveyors(
     Ok((project, metas))
 }
 
+/// Why a conveyor may admit other than what an inflow's equation asks for, with
+/// the conveyor's name.
+enum Limit {
+    /// It has a capacity, an inflow limit or an arrest, or is discrete, and then
+    /// admits whole units (§6.3, §6.4).
+    Conveyor(String),
+    /// The flow's own table can go below nothing, and is no expression to bound.
+    Table(String),
+}
+
 /// The inflows an equation drives, by whether a reader of the flow can have what
 /// the conveyor admits: each whose conveyor may admit other than what the flow
-/// asks for, with that conveyor's name, and each whose conveyor admits all of it
-/// that is no less than nothing, which [`at_least_nothing`] can say beforehand.
-///
-/// The first are those of a conveyor with a capacity, an inflow limit or an
-/// arrest, and of a discrete one, which admits whole units (§6.3, §6.4); and one
-/// whose table goes below nothing, which is no expression to bound. The inflows
-/// a conveyor or a queue drives are theirs to refuse.
+/// asks for, with why, and each whose conveyor admits all of it that is no less
+/// than nothing, which [`bound_at_nothing`] can say beforehand. The inflows a
+/// conveyor or a queue drives are theirs to refuse.
 fn inflows_by_limit(
     model: &datamodel::Model,
     metas: &[ConveyorMeta],
 ) -> (
-    std::collections::BTreeMap<String, String>,
+    std::collections::BTreeMap<String, Limit>,
     std::collections::HashSet<String>,
 ) {
     let mut limited = std::collections::BTreeMap::new();
@@ -1776,10 +1789,13 @@ fn inflows_by_limit(
             if inflow.conveyor_driven || queue_outflows.contains(&inflow.flow) {
                 continue;
             }
-            if admits_all && !below_nothing.contains(&inflow.flow) {
-                unlimited.insert(inflow.flow.clone());
+            let flow = inflow.flow.clone();
+            if !admits_all {
+                limited.insert(flow, Limit::Conveyor(stock.ident.clone()));
+            } else if below_nothing.contains(&flow) {
+                limited.insert(flow, Limit::Table(stock.ident.clone()));
             } else {
-                limited.insert(inflow.flow.clone(), stock.ident.clone());
+                unlimited.insert(flow);
             }
         }
     }
@@ -1807,19 +1823,33 @@ fn constant_limit(expr: &str) -> Option<f64> {
     constant_of(CanonicalEqn::parse(expr, constants).ok()??.expr())
 }
 
-/// A flow with every negative rate its equation gives as 0, which is what a
-/// conveyor with no limit admits of one, or `None` when it gives none.
-fn at_least_nothing(flow: &datamodel::Variable) -> Option<datamodel::Variable> {
-    flow.map_expression_texts(|role, text| {
+/// Give a flow 0 for every negative rate its equation gives, which is what a
+/// conveyor with no limit admits of one. An equation beside a table says where to
+/// read the table and not what the rate is, and is left alone: a table that can
+/// be negative is refused to readers ([`may_go_below_nothing`]).
+fn bound_at_nothing(flow: &mut datamodel::Flow) {
+    let bound = |text: &mut String| {
         let parses = matches!(
             simlin_base::ast::Expr0::new(text, simlin_base::lexer::LexerType::Equation),
             Ok(Some(_))
         );
-        let asks = role == datamodel::ExpressionRole::Equation
-            && parses
-            && const_scalar_expr(text).is_none_or(|rate| rate < 0.0);
-        asks.then(|| format!("MAX({text}, 0)"))
-    })
+        if parses && const_scalar_expr(text).is_none_or(|rate| rate < 0.0) {
+            *text = format!("MAX({text}, 0)");
+        }
+    };
+    if flow.gf.is_some() {
+        return;
+    }
+    match &mut flow.equation {
+        Equation::Scalar(text) | Equation::ApplyToAll(_, text) => bound(text),
+        Equation::Arrayed(_, elements, default, _) => {
+            elements
+                .iter_mut()
+                .filter(|(_, _, _, gf)| gf.is_none())
+                .for_each(|(_, text, _, _)| bound(text));
+            default.iter_mut().for_each(bound);
+        }
+    }
 }
 
 /// The scalar equation strings of a variable (one for a `Scalar`, each element
