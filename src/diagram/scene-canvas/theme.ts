@@ -1,0 +1,44 @@
+// Copyright 2026 The Simlin Authors. All rights reserved.
+// Use of this source code is governed by the Apache License,
+// Version 2.0, that can be found in the LICENSE file.
+
+/** The colours of a diagram, by what they are for. */
+export interface DiagramTheme {
+  readonly black: string;
+  readonly white: string;
+  readonly cloud: string;
+  readonly connector: string;
+  readonly field: string;
+  readonly textLight: string;
+  readonly textMuted: string;
+  readonly selected: string;
+  readonly targetGood: string;
+  readonly targetBad: string;
+  readonly warning: string;
+  readonly selectionBox: string;
+  readonly font: string;
+}
+
+const TOKENS: Readonly<Record<keyof DiagramTheme, string>> = {
+  black: '--color-black',
+  white: '--color-white',
+  cloud: '--color-cloud-stroke',
+  connector: '--color-connector',
+  field: '--color-field-bg',
+  textLight: '--color-text-light',
+  textMuted: '--color-text-muted',
+  selected: '--color-selected',
+  targetGood: '--color-target-good',
+  targetBad: '--color-target-bad',
+  warning: '--color-indicator-warning',
+  selectionBox: '--color-drag-selection',
+  font: '--font-family-base',
+};
+
+/** The theme an element is in: the tokens of `theme.css` as they apply to it. */
+export function themeOf(element: Element): DiagramTheme {
+  const style = window.getComputedStyle(element);
+  return Object.fromEntries(
+    Object.entries(TOKENS).map(([name, token]) => [name, style.getPropertyValue(token).trim()]),
+  ) as unknown as DiagramTheme;
+}

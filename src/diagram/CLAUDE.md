@@ -184,6 +184,18 @@ A host that needs its own keys never to reach the Editor should ensure focus res
 - `tests/support/gesture-fixtures.ts` -- Planner scenes loaded through the production `modelFromJson` (a variable per named element, stock lists derived from the view's attachments, optional arrayed auxes), element builders, `planInput` with the Canvas's defaults, and `committedReport` (strict flow invariants over the flows a plan routed, plus referential integrity).
 - `canvas-gesture-harness.tsx` -- Mounts the real Canvas in jsdom with pointer helpers; by default it applies each `onCommitGesture` commit to its view, model and selection as the Editor would (throwing if the commit's base view is not the rendered one), and never bumps anything on a selection.
 
+### Painting the engine's scene (`scene-canvas/`)
+
+A second way to draw and edit a diagram: the engine says what to draw (`docs/design/diagram-scene.md`) and what a gesture does, and this directory paints it on one HTML canvas.
+Nothing here works out geometry, hit testing or an edit; where it seems to need to, the engine's `simlin-diagram` or `simlin-edit` is the place.
+
+- `picture.ts` -- What is drawn: a scene, with a drag's frame over it.
+  Letting go keeps the frame as part of the scene, so an edit builds no new one; `tests/scene-canvas-picture.test.ts` holds that to a scene built afresh after every kind of drag.
+- `paint.ts` -- Paints a picture on a 2D context: the colours and widths of each of the contract's paints, results, warning dots, the selection, a drop target, the selection box.
+  Paths are kept by the shape they are of, so a frame builds only what it changes.
+- `sparkline.ts` -- The lines of a variable's results, thinned to what can be seen at the greatest zoom.
+- `theme.ts` -- The colours, read from the tokens of `theme.css` as they apply to the canvas.
+
 ### Drawing (`drawing/`)
 
 - `Canvas.tsx` -- Main canvas and rendering engine: the imperative shell over `gesture-planner/`, a `React.memo` function component.
