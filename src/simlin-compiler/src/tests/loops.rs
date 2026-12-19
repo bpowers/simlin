@@ -700,6 +700,7 @@ fn a_sign_is_known_without_a_run_where_the_equations_settle_it() {
         ("s * (two / (half + EXP(other)))", up),
         ("s * (two / (0 - EXP(other)))", down),
         ("s * (two / other)", none),
+        ("s * (two / MIN(other, half))", none),
         ("s * ABS(other)", up),
         ("s * ABS(MIN(other, 1))", up),
         ("s * (ABS(other) - half)", none),
@@ -742,6 +743,7 @@ fn a_sign_is_known_without_a_run_where_the_equations_settle_it() {
         ("IF EXP(other) >= 0 THEN s ELSE 0 - s", up),
         ("IF two < 1 AND other > 1 THEN s ELSE 0 - s", down),
         ("IF two > 1 OR other > 1 THEN s ELSE 0 - s", up),
+        ("IF two > 1 AND 1 + EXP(other) THEN s ELSE 0 - s", up),
         ("IF two < 1 OR other > 1 THEN s ELSE 0 - s", none),
         // Powers.
         ("s ^ 2", none),
@@ -879,18 +881,25 @@ fn a_constant_that_was_changed_settles_a_sign_only_if_its_sign_stayed() {
 }
 
 /// One element that raises an equation and another that lowers it are two links, by
-/// which each element's loop has a sign of its own.
+/// which each element's loop has a sign of its own; and so has one that is multiplied
+/// by where it is.
 #[test]
 fn a_sign_is_of_the_element_that_is_read() {
-    let text = "dim R = a b\nrun 0 to 6 by 1\nstock p[R] = R + f\nf[R.a] = p[R.a] - p[R.b]\nf[R.b] = 0 - p[R.b]";
-    let mut search = LoopSearch::of_structure(&ready(text).history()).unwrap();
-    assert!(search.advance(u64::MAX));
-    let told = search.finish(&[]);
-    let mut signs: Vec<(String, Sign)> = Vec::new();
-    signs.extend(told.loops.iter().map(|l| (l.chain[1].name.clone(), l.sign)));
-    signs.sort_by(|a, b| a.0.cmp(&b.0));
-    let each = [("p[a]", Sign::Plus), ("p[b]", Sign::Minus)];
-    assert_eq!(signs, each.map(|(name, sign)| (name.to_string(), sign)));
+    let of_others = "f[R.a] = p[R.a] - p[R.b]\nf[R.b] = 0 - p[R.b]";
+    for (flow, signs) in [
+        (of_others, [Sign::Plus, Sign::Minus]),
+        ("f[R] = (R - 1.5) * p", [Sign::Minus, Sign::Plus]),
+    ] {
+        let text = format!("dim R = a b\nrun 0 to 6 by 1\nstock p[R] = R + f\n{flow}");
+        let mut search = LoopSearch::of_structure(&ready(&text).history()).unwrap();
+        assert!(search.advance(u64::MAX));
+        let told = search.finish(&[]);
+        let of = |stock: &str| -> Vec<Sign> {
+            let own = told.loops.iter().filter(|l| l.chain[1].name == stock);
+            own.map(|l| l.sign).collect()
+        };
+        assert_eq!([of("p[a]"), of("p[b]")], signs.map(|s| vec![s]), "{flow}");
+    }
 }
 
 /// A loop through a function has the sign that the function shows, by however many

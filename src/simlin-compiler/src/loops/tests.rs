@@ -253,28 +253,30 @@ fn a_node_back_to_itself_is_a_loop_if_it_holds_something() {
 /// and so is one that the model has a name for.
 #[test]
 fn the_loop_that_leads_at_a_row_keeps_its_place() {
-    // Ten loops through node 0; the last acts only at row 5, where it is all
-    // there is.
+    // Ten loops through node 0; the first and the last act only at a row each, where
+    // each is nearly all there is, whichever of the others was seen before it.
     let mut edges = Edges::new(20, false);
     for k in 1..=10u32 {
         let score = move |t: usize| match t {
             0 => 0.0,
-            5 => f64::from(u8::from(k == 10)),
-            _ if k == 10 => 0.0,
+            5 if k == 10 => 1000.0,
+            7 if k == 1 => 1000.0,
+            _ if k == 1 || k == 10 => 0.0,
             _ => f64::from(k),
         };
         edges.push(0, k, Of::Link(2 * k), (0..20).map(score));
         edges.push(k, 0, Of::Link(2 * k + 1), (0..20).map(|_| 1.0));
     }
     let ask = Ask {
-        most: 3,
+        most: 4,
         ..Ask::default()
     };
     // Named by its variables, whichever comes first.
     let found = find(edges, &nodes(11), &[vec![2, 0]], ask);
-    assert_eq!((found.found, found.worth, found.cycles.len()), (10, 10, 3));
-    assert!(found.cycles.iter().any(|c| c.share[5] == 1.0));
-    assert!(found.cycles.iter().any(|c| c.score[1] == 2.0));
+    assert_eq!((found.found, found.worth, found.cycles.len()), (10, 10, 4));
+    let has = |what: &dyn Fn(&Cycle) -> bool| found.cycles.iter().any(what);
+    assert!(has(&|c| c.share[5] > 0.9) && has(&|c| c.share[7] > 0.9));
+    assert!(has(&|c| c.score[1] == 2.0) && has(&|c| c.score[1] == 9.0));
 }
 
 /// Past the limit on what is held for them, families are of the loops told,
