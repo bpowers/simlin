@@ -176,20 +176,48 @@ impl Lower<'_> {
                 FindingKind::UnknownModel,
                 format!("there is no model named '{}'", self.names.str(target)),
             )),
-            Some(m) if path.contains(m) => {
-                Some((FindingKind::Circle, "this module contains itself".into()))
+            Some(&m) if path.contains(&m) => {
+                let way = self.way_round(&path, m);
+                // The model that runs has a word of it too, as it is what does not
+                // run. What a function makes is told of its caller anyway.
+                if path.len() > 1 && maker.is_none() {
+                    self.circle.get_or_insert_with(|| way.clone());
+                }
+                let message = format!("this module contains itself{way}");
+                Some((FindingKind::Circle, message))
             }
             Some(_) if path.len() >= DEEPEST => Some((FindingKind::Unsupported, too_deep_models())),
             Some(&m) => {
                 let prefix = format!("{}{PATH}", self.name_of(v));
+                let is_of_whole = path.len() == 1;
                 let child = self.expand(m, prefix, outer, path, maker);
                 self.flat.scopes[scope as usize].children.push((i, child));
-                None
+                let circle = if is_of_whole {
+                    self.circle.take()
+                } else {
+                    None
+                };
+                circle.map(|way| {
+                    let message = format!("a module in this one contains itself{way}");
+                    (FindingKind::Circle, message)
+                })
             }
         };
         if let Some((kind, message)) = wrong {
             self.report(v, None, &Fault::of_all(kind, message));
         }
+    }
+
+    /// The models from `m` on, which are used inside each other, and `m` again:
+    /// nothing for one that is in itself, which says it all.
+    fn way_round(&self, path: &[usize], m: usize) -> String {
+        let from = path.iter().position(|&p| p == m).unwrap_or(0);
+        if from + 1 == path.len() {
+            return String::new();
+        }
+        let name = |&m: &usize| self.project.models.get(m).map_or("", |m| &m.name[..]);
+        let way: Vec<&str> = path[from..].iter().chain([&m]).map(name).collect();
+        format!(": {}", way.join(" \u{2192} "))
     }
 
     /// Binds a module's ports to what is connected to them.
@@ -203,32 +231,43 @@ impl Lower<'_> {
             return;
         };
         let inputs = inputs.clone();
-        let own = format!("{}{PATH}", self.names.str(self.flat.var(v).name));
+        let module = self.names.str(self.flat.var(v).name).to_string();
+        let own = format!("{module}{PATH}");
         for (source, to) in inputs {
-            let (from, port) = (self.names.str(source), self.names.str(to));
-            // One that a person has still to fill in.
-            if from.is_empty() && port.is_empty() {
-                continue;
-            }
-            // What is inside the module gives a port of it nothing: that is a
-            // connection as its other end lists it.
-            let inside = from.starts_with(&own);
-            let port = port.strip_prefix(&own).filter(|_| !inside);
-            let port = port.map(str::to_string).map(|name| self.names.sym(&name));
+            let (from, to) = (self.names.str(source), self.names.str(to));
+            let (from, to) = (from.to_string(), to.to_string());
+            let its = format!("its connection from '{from}' to '{to}'");
             let model = self.flat.scopes[child as usize].model;
+            let port = to.strip_prefix(&own).map(|name| self.names.sym(name));
             let port = port.and_then(|name| self.models[model].index.get(&name).copied());
-            let Some(port) = port else {
-                let message = format!(
-                    "the connection from '{}' to '{}' is to no variable of the model, so nothing has its value",
-                    self.names.str(source),
-                    self.names.str(to)
-                );
-                self.warn(v, FindingKind::NoPort, message);
-                continue;
+            let nothing = match port {
+                // One that a person has still to fill in.
+                _ if from.is_empty() && to.is_empty() => continue,
+                _ if to.is_empty() => format!("its connection from '{from}' is to nothing"),
+                // It is as its other end lists it: a port has nothing of it.
+                _ if from.starts_with(&own) => {
+                    format!("{its} has no effect: what it is from is in '{module}' itself")
+                }
+                Some(port) => {
+                    if from.is_empty() {
+                        let message = format!("its connection to '{to}' is from nothing");
+                        let nothing = Fault::of_all(FindingKind::UnknownVariable, message);
+                        self.report(v, None, &nothing);
+                    } else if let Err(mut f) = self.bind(scope, child, source, port) {
+                        f.message = format!("in {its}, {}", f.message);
+                        self.report(v, None, &f.nowhere());
+                    }
+                    continue;
+                }
+                None => match to.strip_prefix(&own) {
+                    Some(name) => format!(
+                        "{its} has no effect: the model '{}' has no input '{name}'",
+                        self.project.models[model].name
+                    ),
+                    None => format!("{its} has no effect: '{to}' is not in '{module}'"),
+                },
             };
-            if let Err(f) = self.bind(scope, child, source, port) {
-                self.report(v, None, &f.nowhere());
-            }
+            self.warn(v, FindingKind::NoPort, nothing);
         }
     }
 
@@ -261,7 +300,9 @@ impl Lower<'_> {
     ) -> Lowered<ExprId> {
         let path = self.flat.scopes[cx.scope as usize].path.clone();
         if path.contains(&model) {
-            return fault(FindingKind::Circle, span, "this function calls itself");
+            let way = self.way_round(&path, model);
+            let message = format!("this function calls itself{way}");
+            return fault(FindingKind::Circle, span, message);
         }
         if path.len() >= DEEPEST {
             return fault(FindingKind::Unsupported, span, too_deep_models());

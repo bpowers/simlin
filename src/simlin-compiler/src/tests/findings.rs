@@ -8,7 +8,7 @@
 use super::*;
 use crate::compiled::check;
 use crate::finding::{Misread, Place};
-use crate::project::{At, Elements};
+use crate::project::{At, Elements, Kind};
 use FindingKind::{
     Arguments, Dimensions, Duplicate, NoElement, NoEquation, NoPoints, NoPort, PastEnd, Subscript,
     Syntax, Table, Unfinished, UnknownDimension, UnknownFunction, UnknownModel, UnknownVariable,
@@ -785,7 +785,7 @@ fn a_connection_to_no_port_is_told_and_does_nothing() {
         let text = "k = 5\nmodule m = sub p<-k\nx = m.o\nmodel sub\np = 2\no = p";
         let (mut project, specs) = text::read(text);
         let module = &mut project.models[0].variables[1];
-        let crate::project::Kind::Module { inputs, .. } = &mut module.kind else {
+        let Kind::Module { inputs, .. } = &mut module.kind else {
             unreachable!("the module is second")
         };
         inputs[0].port = to.to_string();
@@ -803,6 +803,82 @@ fn a_connection_to_no_port_is_told_and_does_nothing() {
     assert_eq!(model("m.p", "m.o"), (vec![NoPort], 2.0));
     // One that is still to be filled in.
     assert_eq!(model("", ""), (vec![], 2.0));
+}
+
+/// Which connection of a module it is that is wrong, and what is wrong with it.
+#[test]
+fn a_connection_that_is_wrong_is_named() {
+    for (from, to, want) in [
+        (
+            "nosuch",
+            "m.p",
+            "in its connection from 'nosuch' to 'm\u{b7}p', there is no variable named 'nosuch'",
+        ),
+        (
+            "n",
+            "m.p",
+            "in its connection from 'n' to 'm\u{b7}p', 'n' is a module: name one of its variables",
+        ),
+        ("", "m.p", "its connection to 'm\u{b7}p' is from nothing"),
+        ("k", "", "its connection from 'k' is to nothing"),
+        (
+            "k",
+            "m.nosuch",
+            "its connection from 'k' to 'm\u{b7}nosuch' has no effect: the model 'sub' has no input 'nosuch'",
+        ),
+        (
+            "k",
+            "p",
+            "its connection from 'k' to 'p' has no effect: 'p' is not in 'm'",
+        ),
+        (
+            "m.o",
+            "m.p",
+            "its connection from 'm\u{b7}o' to 'm\u{b7}p' has no effect: what it is from is in 'm' itself",
+        ),
+    ] {
+        let model =
+            format!("k = 5\nmodule m = sub {to}<-{from}\nmodule n = sub\nmodel sub\np = 1\no = p");
+        let mut project = text::read(&model).0;
+        let module = &mut project.models[0].variables[1];
+        let Kind::Module { inputs, .. } = &mut module.kind else {
+            unreachable!("it is a module")
+        };
+        (inputs[0].source, inputs[0].port) = (from.to_string(), to.to_string());
+        let found = check(&project).findings;
+        let said: Vec<_> = found
+            .iter()
+            .map(|f| (f.variable.as_deref(), &f.message[..]))
+            .collect();
+        assert_eq!(said, [(Some("m"), want)], "{from} to {to}");
+    }
+}
+
+/// Models that are inside each other are told of where the circle closes, by
+/// the way round it, and in the model that runs, which has no other word of it.
+#[test]
+fn models_in_a_circle_are_told_by_the_way_round() {
+    let it = "Circle: this module contains itself";
+    for (model, want) in [
+        ("module m = main", vec![format!("main.m {it}")]),
+        (
+            "module m = sub\nmodel sub\nmodule up = main",
+            vec![
+                "main.m Circle: a module in this one contains itself: main \u{2192} sub \u{2192} main".to_string(),
+                format!("sub.up {it}: main \u{2192} sub \u{2192} main"),
+            ],
+        ),
+        (
+            "module x = A\nmodule y = A\nmodel A\nmodule m = B\nmodel B\nmodule n = C\nmodel C\nmodule o = B",
+            vec![
+                "main.x Circle: a module in this one contains itself: B \u{2192} C \u{2192} B".to_string(),
+                "main.y Circle: a module in this one contains itself: B \u{2192} C \u{2192} B".to_string(),
+                format!("C.o {it}: B \u{2192} C \u{2192} B"),
+            ],
+        ),
+    ] {
+        assert_eq!(all(model), want, "{model}");
+    }
 }
 
 /// All that is said of a project, each as `told` has it with its message after.

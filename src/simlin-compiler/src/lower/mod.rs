@@ -410,6 +410,9 @@ struct Lower<'a> {
     /// is room for: then nothing more is made.
     size: u64,
     full: bool,
+    /// The way round a circle of models, till the module of the model that runs
+    /// which it is in is told of it.
+    circle: Option<String>,
 }
 
 /// A model as a flat list, and all that is wrong with it but for the order of
@@ -449,6 +452,7 @@ impl<'a> Lower<'a> {
             hidden: 0,
             size: 0,
             full: false,
+            circle: None,
         };
         l.check_dimensions();
         for m in &project.models {

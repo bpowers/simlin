@@ -193,7 +193,7 @@ fn functions_that_are_models() {
         (
             "y = f(1)\nmodel f(x) = o\nx = 0\no = g(x)\nmodel g(x) = o\nx = 0\no = f(x)",
             Circle,
-            "this function calls itself",
+            "this function calls itself: f \u{2192} g \u{2192} f",
         ),
         (
             "y = f(1, 2)\nmodel f(x) = o\nx = 0\no = x",
