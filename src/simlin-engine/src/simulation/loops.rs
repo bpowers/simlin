@@ -711,9 +711,9 @@ fn search(mut search: LoopSearch, kept: &[Vec<String>], go_on: &mut dyn FnMut() 
 }
 
 impl Simulation {
-    /// The loops that the model's equations make, with the sign of each where a
-    /// run starts. None where the bytecode VM runs the model
-    /// ([`Compilation::loops`]).
+    /// The loops that the model's equations make, with the sign that those settle of
+    /// each, and undetermined where they settle none. None where the bytecode VM
+    /// runs the model ([`Compilation::loops`]).
     pub fn loops(&self) -> Result<LoopAnalysis> {
         let Program::Arrays(arrays) = &self.program else {
             return Ok(LoopAnalysis::default());
@@ -774,8 +774,8 @@ impl Simulation {
         })
     }
 
-    /// The links between the model's variables, with the sign of each where a run
-    /// starts. None where the bytecode VM runs the model.
+    /// The links between the model's variables, with the sign that the equations
+    /// settle of each. None where the bytecode VM runs the model.
     pub fn links(&self) -> Result<Vec<ModelLink>> {
         match self.run()?.history() {
             Some(history) => {
@@ -846,8 +846,10 @@ impl Run {
 pub struct ModelLink {
     pub from: String,
     pub to: String,
-    /// The sign that the run gave it, or where it gave none the one that trying
-    /// it where a run starts does. Unknown is one that has both.
+    /// The sign that the run showed. Of a link by which it moved nothing it is the
+    /// one that the equation has with the values that there were, and without a run
+    /// the one that the equation settles whatever they come to be. Unknown where
+    /// there is none of these, and where it goes both ways.
     pub polarity: LinkPolarity,
     /// How much of the target's change it made at each saved row, if there is a
     /// run.
@@ -940,9 +942,10 @@ impl Compilation {
         }))
     }
 
-    /// The links between the model's variables, with the sign of each where a run
-    /// starts. One that does not compile has them too, as far as its equations can
-    /// be read, and their signs are not known. `project` is the one it is of.
+    /// The links between the model's variables, with the sign that the equations
+    /// settle of each. One that does not compile has them too, as far as its
+    /// equations can be read, and their signs are not known. `project` is the one
+    /// it is of.
     pub fn links(&self, project: &datamodel::Project) -> Vec<ModelLink> {
         if let Ok(simulation) = self.simulation() {
             if simulation.has_loop_scores() {
@@ -975,6 +978,20 @@ impl Compilation {
         let mut links: Vec<ModelLink> = ends.map(link).collect();
         links.sort_by(|a, b| (&a.from, &a.to).cmp(&(&b.from, &b.to)));
         links
+    }
+}
+
+impl Compilation {
+    /// The same links as a run of the model as it is has them ([`links_of`]), or
+    /// where there is none to be had as [`Compilation::links`] does.
+    pub fn links_in_a_run(&self, project: &datamodel::Project) -> Vec<ModelLink> {
+        let run = || {
+            let mut run = self.simulation()?.run()?;
+            run.run_to_end()?;
+            run.history().map(|history| links_of(&history)).transpose()
+        };
+        let links = run().unwrap_or(None);
+        links.unwrap_or_else(|| self.links(project))
     }
 }
 

@@ -1128,7 +1128,7 @@
                 "type": "string"
               },
               "polarity": {
-                "description": "The sign of the causal link where the model's runs start; `?` where it\npulls both ways or neither there, and for a read that is no causal link\n(a table looked up, a read made only at the start).",
+                "description": "The sign of the causal link in the model's run; `?` where it pulls both\nways, where the model does not run and its equation does not settle it, and\nfor a read that is no causal link (a table looked up, a read made only at\nthe start).",
                 "$ref": "#/$defs/LinkPolarityName"
               },
               "startOnly": {
@@ -2981,7 +2981,7 @@
                 "const": "run"
               },
               {
-                "description": "The model's structure, because no loop was active in the run: loops\nwith the polarity each has where the run starts, and no dominance.",
+                "description": "The model's structure, because no loop was active in the run: loops\nwith the polarity their equations settle, and no dominance.",
                 "type": "string",
                 "const": "structure"
               }
@@ -3154,7 +3154,7 @@
                 "type": "string"
               },
               "polarity": {
-                "description": "The sign of the link from this variable to the next: the run's, when\nthe run scored the link, so `?` there means its sign changed over the\nrun; otherwise the one it has where the run starts.",
+                "description": "The sign of the link from this variable to the next: the run's, when\nthe run scored the link, so `?` there means its sign changed over the\nrun; otherwise the one its equation settles, and `?` when it settles none.",
                 "$ref": "#/$defs/LinkPolarityName"
               },
               "via": {
@@ -5282,7 +5282,7 @@
                 ]
               },
               {
-                "description": "`variable` reads `reads`, through a link of `polarity` (the sign it has\nwhere the model's runs start) when given.",
+                "description": "`variable` reads `reads`, through a link of `polarity` (the sign it has in\nthe model's run) when given.",
                 "type": "object",
                 "properties": {
                   "cites": {

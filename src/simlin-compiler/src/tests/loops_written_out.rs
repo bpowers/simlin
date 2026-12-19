@@ -15,7 +15,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::reader::{Link, Scored, mark, scores};
 use super::written_out::{given, scored_as_written};
 use super::*;
-use crate::loops::{LoopSearch, links};
+use crate::loops::{LoopSearch, Sign, links};
+use crate::run::History;
 
 fn acts(v: f64) -> bool {
     v != 0.0 && !v.is_nan()
@@ -285,10 +286,37 @@ fn check(seed: u64) -> Option<usize> {
         fail(format!("there is no {:?}", ours.loops[i]));
     }
 
+    // A sign that the equations settle is the one that every step shows.
+    let before = History {
+        step: 0,
+        ..run.history()
+    };
+    let shown = links(&run.history()).unwrap().links;
+    for (settled, shown) in links(&before).unwrap().links.iter().zip(&shown) {
+        let ends = |l: &crate::loops::Link| (l.from.clone(), l.to.clone());
+        assert_eq!(ends(settled), ends(shown));
+        let is_other = settled.sign != Sign::Mixed && shown.sign != settled.sign;
+        if is_other && shown.score.iter().any(|&s| s != 0.0) {
+            fail(format!("{settled:?} is settled, and here {shown:?}"));
+        }
+    }
+    let mut structure = LoopSearch::of_structure(&run.history()).unwrap();
+    assert!(structure.advance(u64::MAX));
+    let settled: BTreeMap<u64, Sign> = structure
+        .finish(&[])
+        .families
+        .iter()
+        .map(|f| (f.id, f.sign))
+        .collect();
+    for shown in &ours.families {
+        let settled = settled.get(&shown.id).filter(|s| **s != Sign::Mixed);
+        if settled.is_some_and(|s| *s != shown.sign) {
+            fail(format!("{settled:?} is settled, and here {shown:?}"));
+        }
+    }
+
     // The links between variables, whatever the elements.
-    let ours_of: BTreeMap<(String, String), Vec<f64>> = links(&run.history())
-        .unwrap()
-        .links
+    let ours_of: BTreeMap<(String, String), Vec<f64>> = shown
         .into_iter()
         .map(|l| ((l.from, l.to), at_clear(&l.score)))
         .collect();

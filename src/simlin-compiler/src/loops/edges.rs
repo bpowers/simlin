@@ -31,6 +31,9 @@ pub struct Node {
 #[derive(Default)]
 pub struct Edges {
     pub rows: usize,
+    /// Whether the scores say no more than which sign each edge has, by one that is
+    /// the same at every row, or by both where it has none ([`unsettled`]).
+    pub signs: bool,
     pub words: usize,
     pub from: Vec<u32>,
     pub to: Vec<u32>,
@@ -54,14 +57,46 @@ pub enum Of {
     Pair(u32, u32),
 }
 
+/// How many rows it takes to tell signs by: enough that what has none has both by
+/// chance too, for as many loops as are told.
+pub const TRIES: usize = 33;
+
+/// The scores of what is of either sign, a plus at some rows and a minus at others
+/// as `key` says.
+pub fn unsettled(key: u64, size: f64) -> impl Iterator<Item = f64> {
+    let mut bits = (key + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    bits ^= bits >> 29;
+    let one = move |t| {
+        if bits >> (t % 64) & 1 == 1 {
+            size
+        } else {
+            -size
+        }
+    };
+    (0..TRIES).map(move |t| if t == 0 { 0.0 } else { one(t) })
+}
+
+/// Adds one more way of going the same way to those that `all` stands for, where
+/// only signs matter. One that does nothing beside the others is not counted, and
+/// if two are of different signs the whole has none.
+fn agree(all: &mut Vec<f64>, one: &[f64], key: u64) {
+    let (size, more) = (all[1].abs(), one[1].abs());
+    if more > 2.0 * size {
+        all.copy_from_slice(one);
+    } else if size <= 2.0 * more && all.iter().zip(one).any(|(a, b)| a * b < 0.0) {
+        *all = unsettled(key, size).collect();
+    }
+}
+
 fn acts(v: f64) -> bool {
     v != 0.0 && !v.is_nan()
 }
 
 impl Edges {
-    pub fn new(rows: usize) -> Edges {
+    pub fn new(rows: usize, signs: bool) -> Edges {
         Edges {
             rows,
+            signs,
             words: rows.div_ceil(64),
             ..Edges::default()
         }
@@ -297,6 +332,10 @@ impl Ways<'_> {
                 self.best.push((way, vec![0.0; score.len()]));
                 self.best.len() - 1
             });
+            if self.edges.signs {
+                agree(&mut self.best[i].1, &score, i as u64);
+                continue;
+            }
             let best = self.best[i].1.iter_mut().zip(&score);
             best.filter(|(b, s)| s.abs() > b.abs())
                 .for_each(|(b, s)| *b = *s);
@@ -352,7 +391,7 @@ pub fn collapse(edges: Edges, nodes: &[Node], budget: &mut Budget) -> (Edges, bo
         known: Map::default(),
         budget,
     };
-    let mut kept = Edges::new(edges.rows);
+    let mut kept = Edges::new(edges.rows, edges.signs);
     for (e, (from, to)) in edges.ends().enumerate() {
         let series = edges.series(e as u32);
         match (hidden(from), hidden(to)) {
@@ -372,7 +411,11 @@ pub fn collapse(edges: Edges, nodes: &[Node], budget: &mut Budget) -> (Edges, bo
         let Some(((way, series), rest)) = same.split_first_mut() else {
             continue;
         };
-        for (_, more) in rest {
+        for (other, more) in rest {
+            if edges.signs {
+                agree(series, more, u64::from(other.part));
+                continue;
+            }
             series.iter_mut().zip(more).for_each(|(sum, s)| *sum += *s);
         }
         if way.from != way.to || holds[way.part as usize] {

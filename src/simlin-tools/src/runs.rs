@@ -51,6 +51,7 @@ use simlin_engine::simulation::{self, Simulation, diagnostics};
 
 use super::evidence::{QUOTE_CHARS, window};
 use super::loops::LoopAnalysis;
+use super::model_reads::Polarities;
 use super::outline::IntegrationMethod;
 use super::{Session, ToolError, Workspace, resolve_model};
 
@@ -351,6 +352,9 @@ pub(crate) struct Run {
     pub made: Option<(Simulation, History)>,
     /// The run's loop analysis, once asked for.
     pub loops: OnceLock<Arc<LoopAnalysis>>,
+    /// The polarity of each of its links, once asked for
+    /// (`model_reads::polarities`).
+    pub polarities: OnceLock<Polarities>,
 }
 
 impl Run {
@@ -363,6 +367,7 @@ impl Run {
             results: ran.results,
             made: ran.made,
             loops: OnceLock::new(),
+            polarities: OnceLock::new(),
         }
     }
 

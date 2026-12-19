@@ -729,10 +729,11 @@ class Model:
     def loops(self) -> tuple[Loop, ...]:
         """The feedback loops that the model's equations make, without a run.
 
-        Each has the polarity it has where a run starts, found by moving its
-        variables a little there, and ``UNDETERMINED`` where that does not tell. The
-        loops that the elements of an array have alike are one loop, by the names of
-        its variables without their elements.
+        Each has the polarity that the equations settle whatever a run does, and is
+        ``UNDETERMINED`` where they settle none, as where a stock is multiplied by
+        another: a run says what those are. The loops that the elements of an array
+        have alike are one loop, by the names of its variables without their
+        elements.
 
         :attr:`Run.loops` has the same loops by the same numbers (:attr:`Loop.id`), with
         what each did.

@@ -180,13 +180,14 @@ fn serialize_project(
         SourceFormat::SdaiJson => {
             let mut sdai_model = simlin_formats::json_sdai::SdaiModel::from(project);
             // Preserve the existing simlin-mcp semantic: relationships are
-            // generated from the post-edit model's links, not preserved from
-            // whatever was in the source file.  A project without a model has
+            // generated from the post-edit model's links, each with the sign it
+            // has in a run of it, not preserved from whatever was in the source
+            // file.  A project without a model has
             // none, which the SD-AI conformance evaluator expects to be
             // regenerated independently.
             if let Some(model) = project.models.first() {
                 let links = simlin_engine::simulation::Compilation::new(project, &model.name)
-                    .links(project)
+                    .links_in_a_run(project)
                     .into_iter()
                     .map(|link| ((link.from, link.to), link.polarity))
                     .collect();

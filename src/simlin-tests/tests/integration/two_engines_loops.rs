@@ -436,9 +436,9 @@ const TIES: &str = "of two loops as strong as each other the one that ranks high
 const AT_THE_START: &str = "what is read only as the model starts is no link";
 const ITSELF: &str = "a value that is kept from the step before is no link of a variable to itself";
 const NEVER_READ: &str = "a branch that is never taken, and the length of an array";
-/// Then what a sign or a score is where the text of an equation does not say.
-const WHERE_IT_STARTS: &str = "a number that never changes multiplies or divides one that is \
-                               below zero where the run starts";
+/// Then what a sign or a score is.
+const BELOW_ZERO: &str = "the bytecode compiler takes a number that changes for one above zero, \
+                          where it is below in the run";
 const TWO_WAYS: &str = "a link is all the ways between two variables, and not the strongest";
 const FIRST_STEP: &str = "a `PREVIOUS` has nothing to read of the step before the first";
 /// And what the bytecode compiler has wrong.
@@ -457,13 +457,11 @@ use What::*;
 /// Every model for which the two differ, one row a line.
 #[rustfmt::skip]
 const EXPECTED: &[Row] = &[
-    ("test/ai-information/GeneratedByAIThenEdited.stmx", &[(OnlyOld, 1), (Share, 1), (Total, 8), (Periods, 2), (LinkSign, 2)], &[STOCK_INSIDE, WHERE_IT_STARTS]),
-    ("test/arms_race_3party/arms_race.stmx", &[(LinkSign, 1)], &[WHERE_IT_STARTS]),
+    ("test/ai-information/GeneratedByAIThenEdited.stmx", &[(OnlyOld, 1), (Share, 1), (Total, 8), (Periods, 2), (LinkSign, 1)], &[STOCK_INSIDE, BELOW_ZERO]),
     ("test/array_sum_simple/array_sum_simple.xmile", &[(LinkOnlyOld, 1)], &[NEVER_READ]),
-    ("test/bobby/vdf/econ/mark2.mdl", &[(ModelSign, 1), (LinkSign, 2)], &[WHERE_IT_STARTS]),
     ("test/builtin_init/builtin_init.stmx", &[(LinkOnlyOld, 1)], &[AT_THE_START]),
     ("test/cross_agg_ltm/cross_agg.stmx", &[(OnlyOld, 4), (Total, 3), (ModelOnlyOld, 4)], &[SUM_ONCE]),
-    ("test/land_model/land_model.stmx", &[(Periods, 77), (LinkOnlyOld, 3), (LinkSign, 2)], &[TIES, AT_THE_START, WHERE_IT_STARTS]),
+    ("test/land_model/land_model.stmx", &[(Periods, 77), (LinkOnlyOld, 3), (LinkSign, 2)], &[TIES, AT_THE_START, BELOW_ZERO]),
     ("test/metasd/FREE/FREE6/FREE6-original/free 6.mdl", &[(OnlyNew, 223), (OnlyOld, 9), (Periods, 9), (LinkOnlyOld, 2)], &[NO_NUMBER, AT_THE_START]),
     ("test/metasd/WRLD3-03/wrld3-03.mdl", &[(Total, 109), (Periods, 2)], &[STOCK_INSIDE]),
     ("test/modules_hares_and_foxes/modules_hares_and_foxes.stmx", &[(OnlyNew, 4), (Share, 1), (ModelOnlyNew, 4), (Periods, 14)], &[IN_MODULES]),
@@ -477,14 +475,13 @@ const EXPECTED: &[Row] = &[
     ("test/test-models/samples/bpowers-hares_and_lynxes_modules/model.stmx", &[(OnlyNew, 4), (Share, 1), (ModelOnlyNew, 4), (Periods, 14)], &[IN_MODULES]),
     ("test/test-models/samples/bpowers-hares_and_lynxes_modules/model.xmile", &[(OnlyNew, 4), (Share, 1), (ModelOnlyNew, 4), (Periods, 14)], &[IN_MODULES]),
     ("test/test-models/samples/bpowers-hares_and_lynxes_modules/model_legacy.stmx", &[(OnlyNew, 4), (Share, 1), (ModelOnlyNew, 4), (Periods, 14)], &[IN_MODULES]),
-    ("test/test-models/samples/pendulum/Single_Pendulum.mdl", &[(LinkSign, 2)], &[WHERE_IT_STARTS]),
     ("test/test-models/tests/initial_function/test_initial.mdl", &[(LinkOnlyOld, 1)], &[AT_THE_START]),
     ("test/test-models/tests/initial_function/test_initial.stmx", &[(LinkOnlyOld, 1)], &[AT_THE_START]),
     ("test/test-models/tests/initial_function/test_initial.xmile", &[(LinkOnlyOld, 1)], &[AT_THE_START]),
     ("test/test-models/tests/sample_if_true/test_sample_if_true.mdl", &[(LinkOnlyOld, 11)], &[ITSELF, AT_THE_START]),
     ("test/test-models/tests/subscript_switching/subscript_switching.mdl", &[(OnlyNew, 84), (Total, 5)], &[NOT_SCORED]),
     ("test/vector_snapshot_operand/vector_snapshot_operand.xmile", &[(LinkOnlyOld, 1)], &[AT_THE_START]),
-    ("test/xmutil_test_models/C-LEARN v77 for Vensim.mdl", &[(LinkOnlyOld, 162), (LinkScore, 2), (LinkSign, 1)], &[AT_THE_START, ITSELF, TWO_WAYS, WHERE_IT_STARTS]),
+    ("test/xmutil_test_models/C-LEARN v77 for Vensim.mdl", &[(LinkOnlyOld, 162), (LinkScore, 2)], &[AT_THE_START, ITSELF, TWO_WAYS]),
 ];
 
 /// What the sweep saw: how many models it compared, and in them the loops and

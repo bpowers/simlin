@@ -35,7 +35,7 @@ Each `Loop` has:
   - `LoopPolarity.MOSTLY_BALANCING` -- mixed signs but balancing dominates above the same threshold (Bux)
   - `LoopPolarity.UNDETERMINED` -- mixed signs with neither side dominant enough to clear the threshold (U)
 
-  `Run.loops` can return any of the five; `Model.loops` reports the sign a loop has where a run starts, so never the `MOSTLY_*` variants.
+  `Run.loops` can return any of the five; `Model.loops` reports a sign only where the equations settle it whatever a run does, and `UNDETERMINED` otherwise, so never the `MOSTLY_*` variants.
 - `behavior_time_series` -- NumPy array of signed relative loop scores in `[-1, 1]` per timestep (from `Run.loops` and `Model.analyze()`; `None` for structural loops from `Model.loops`). Each value is the loop's share of its cycle partition's total absolute loop score, sign preserved (a balancing loop reads negative), so `abs(...)` is comparable across loops
 
 ### Importance Methods

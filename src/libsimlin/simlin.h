@@ -461,12 +461,12 @@ extern "C" {
 
 // Get the feedback loops that a model's equations make.
 //
-// No simulation is needed. Each loop's sign is found by trying its links where a
-// run starts, a little and then far, and then with what is zero there taken as
-// one; it is Undetermined, with a confidence of 0, where a link pulls both ways
-// or neither. The loops that the elements of an array have alike are
-// one, by the names of its variables without their elements. There are no
-// periods.
+// No simulation is needed. A loop has the sign that its equations settle whatever
+// comes of a run: a constant counts by its value, and of what else changes only
+// what its own equation says. Where they do not settle it, as where a stock is
+// multiplied by another, it is Undetermined, with a confidence of 0, and a run
+// says what it was. The loops that the elements of an array have alike are one, by
+// the names of its variables without their elements. There are no periods.
 //
 // An id is a letter and a number, `r1` or `b2`. The number is the loop's own, here
 // and in every run of the model, and the letter is what the loop is here, or was

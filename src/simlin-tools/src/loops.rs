@@ -29,8 +29,8 @@
 //! keeps its id across runs and edits for as long as it exists, from a run and
 //! from structure alike.
 //!
-//! A link's sign is the one the run gives it, and from structure the one that
-//! trying it where the run starts does.
+//! A link's sign is the one the run gives it, and from structure the one that its
+//! equation has with the values of the run, where those settle one.
 //!
 //! A run in which no loop is active -- a model at rest, or whose stocks move by
 //! nothing but the rounding of what they are computed from, which makes scores of
@@ -130,7 +130,7 @@ pub enum LoopBasis {
     /// and the polarity the run shows.
     Run,
     /// The model's structure, because no loop was active in the run: loops
-    /// with the polarity each has where the run starts, and no dominance.
+    /// with the polarity their equations settle, and no dominance.
     Structure,
 }
 
@@ -327,7 +327,7 @@ pub struct ChainLink {
     pub variable: String,
     /// The sign of the link from this variable to the next: the run's, when
     /// the run scored the link, so `?` there means its sign changed over the
-    /// run; otherwise the one it has where the run starts.
+    /// run; otherwise the one its equation settles, and `?` when it settles none.
     pub polarity: LinkPolarityName,
     /// The builtins or macros the link passes through in the next variable's
     /// equation (`smth1`, `delay3`), when it does: such a link carries a
@@ -1161,19 +1161,25 @@ fn cut(
     let mut links: Vec<(String, String)> = before.difference(&after).cloned().collect();
     links.sort();
 
-    // The loops of the model as it is: from its structure when that enumerates
-    // them, else those of its current run.
-    ws.yield_point()?;
-    let structure = compilation.loops(ws.project).ok();
-    let listed = structure.filter(|l| l.has_every_loop_of_the_model() || run.made.is_none());
-    let mut loops = match listed {
-        Some(structure) => ModelNames::new(model).loops_of(&structure.never_acted(), false),
-        None => {
-            let current = runs.current(ws, model)?;
-            analysis_of(runs, ws, model, &current)?.loops.clone()
+    // The loops of the model as it is, which its current run has with their signs,
+    // those that did nothing in it too where the model's are all known.
+    let mut loops = match runs.current(ws, model) {
+        Ok(current) => {
+            let of = analysis_of(runs, ws, model, &current)?;
+            let all = of.loops.iter().chain(of.inactive.iter().flatten());
+            all.cloned().collect()
+        }
+        Err(refusal) if refusal.is_interrupted() => return Err(refusal),
+        Err(_) => {
+            let structure = compilation.loops(ws.project).unwrap_or_default();
+            ModelNames::new(model).loops_of(&structure.never_acted(), false)
         }
     };
     loops.retain(|l| links.iter().any(|(from, to)| l.has_link(from, to)));
+    // What they did in that run is no part of this one.
+    for l in &mut loops {
+        (l.rel, l.share) = (vec![], None);
+    }
     loops.sort_by(|a, b| a.chain.len().cmp(&b.chain.len()).then(a.key.cmp(&b.key)));
     Ok(Cut { links, loops })
 }

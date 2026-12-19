@@ -65,6 +65,9 @@ pub struct Links {
     pub links: Vec<Link>,
     pub moves: Vec<Move>,
     pub points: Vec<u32>,
+    /// The equations that are worked out again, as indexes into
+    /// `Flat::equations`.
+    pub equations: Vec<u32>,
     /// For each place of a row, the group of places that feed each other it is
     /// in, or [`NONE`].
     pub group: Vec<u32>,
@@ -398,6 +401,7 @@ impl Found {
     /// The links, given the instructions of the equations worked out again.
     pub fn links(self, again: &Again) -> Links {
         let mut out = Links {
+            equations: self.again,
             group: self.group,
             cut: self.cut,
             ..Links::default()

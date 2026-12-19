@@ -58,7 +58,7 @@ fn random(
     links: usize,
     rows: usize,
 ) -> (Edges, Vec<(u32, u32)>, Vec<Vec<f64>>) {
-    let (mut edges, mut ends, mut series) = (Edges::new(rows), Vec::new(), Vec::new());
+    let (mut edges, mut ends, mut series) = (Edges::new(rows, false), Vec::new(), Vec::new());
     while ends.len() < links {
         let (a, b) = (r.below(n) as u32, r.below(n) as u32);
         let mut score = |t: usize| {
@@ -199,7 +199,7 @@ fn a_search_that_is_cut_short_finds_the_strongest() {
 fn a_search_that_is_too_much_stops_and_says_so() {
     let n = 30;
     let all = |rows: usize| {
-        let mut edges = Edges::new(rows);
+        let mut edges = Edges::new(rows, false);
         for (a, b) in (0..n).flat_map(|a| (0..n).map(move |b| (a, b))) {
             if a != b {
                 edges.push(a, b, Of::Link(0), (0..rows).map(|t| t.min(1) as f64));
@@ -234,7 +234,7 @@ fn a_search_that_is_too_much_stops_and_says_so() {
 #[test]
 fn a_node_back_to_itself_is_a_loop_if_it_holds_something() {
     for (stock, loops) in [(true, 1), (false, 0)] {
-        let mut edges = Edges::new(3);
+        let mut edges = Edges::new(3, false);
         edges.push(0, 1, Of::Link(0), [0.0, -1.0, -1.0].into_iter());
         edges.push(1, 0, Of::Link(1), [0.0, 1.0, 1.0].into_iter());
         let mut nodes = nodes(2);
@@ -255,7 +255,7 @@ fn a_node_back_to_itself_is_a_loop_if_it_holds_something() {
 fn the_loop_that_leads_at_a_row_keeps_its_place() {
     // Ten loops through node 0; the last acts only at row 5, where it is all
     // there is.
-    let mut edges = Edges::new(20);
+    let mut edges = Edges::new(20, false);
     for k in 1..=10u32 {
         let score = move |t: usize| match t {
             0 => 0.0,

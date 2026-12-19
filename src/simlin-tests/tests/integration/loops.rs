@@ -8,10 +8,13 @@
 
 use std::collections::HashMap;
 
-use simlin_engine::loops::{LoopAnalysis, LoopPolarity, LoopSummary, analyze};
-use simlin_engine::simulation::Compilation;
+use simlin_engine::loops::{
+    LinkPolarity, LoopAnalysis, LoopPolarity, LoopSummary, analyze, links_of,
+};
+use simlin_engine::simulation::{Compilation, Simulation};
 
-use crate::two_engines::open;
+use crate::test_helpers::corpus;
+use crate::two_engines::{is_special, open};
 
 fn loops_of(path: &str) -> LoopAnalysis {
     let project = open(path).expect("the model opens");
@@ -233,4 +236,109 @@ fn every_loop_of_world3_is_looked_at() {
     let peaks = list.loops.iter().filter(aging);
     let peak = peaks.map(|l| peak_and_mean_share(l).0).fold(0.0, f64::max);
     assert!(peak > 0.2, "{peak}");
+}
+
+/// How many links and loops of a model have a sign without a run, how many have
+/// none, and each whose sign a run shows to be another, or to be both.
+#[derive(Default)]
+struct Signs {
+    stated: usize,
+    unknown: usize,
+    wrong: Vec<String>,
+}
+
+impl Signs {
+    fn add(&mut self, what: String, stated: Option<bool>, shown: Option<Option<bool>>) {
+        let Some(sign) = stated else {
+            self.unknown += 1;
+            return;
+        };
+        self.stated += 1;
+        if let Some(shown) = shown
+            && shown != Some(sign)
+        {
+            self.wrong.push(format!("{what} {stated:?} and {shown:?}"));
+        }
+    }
+}
+
+fn signs_of(path: &str) -> Option<Signs> {
+    let project = open(path).filter(|p| !is_special(p))?;
+    let main = &project.default_model()?.name;
+    let simulation = Simulation::compile(&project, main).ok()?;
+    let mut run = simulation.run().ok()?;
+    run.run_to_end().ok()?;
+    let mut signs = Signs::default();
+    let plus = |p: LinkPolarity| match p {
+        LinkPolarity::Positive => Some(true),
+        LinkPolarity::Negative => Some(false),
+        LinkPolarity::Unknown => None,
+    };
+    let shown = links_of(&run.history()?).ok()?;
+    for (stated, shown) in simulation.links().ok()?.iter().zip(&shown) {
+        assert_eq!((&stated.from, &stated.to), (&shown.from, &shown.to));
+        let acts = shown.score.iter().flatten().any(|s| *s != 0.0);
+        let what = format!("{} -> {}", stated.from, stated.to);
+        signs.add(
+            what,
+            plus(stated.polarity),
+            acts.then(|| plus(shown.polarity)),
+        );
+    }
+    let plus = |p: LoopPolarity| match p {
+        LoopPolarity::Reinforcing => Some(true),
+        LoopPolarity::Balancing => Some(false),
+        _ => None,
+    };
+    let shown = run.loops(&simulation).ok()?;
+    for l in simulation.loops().ok()?.by_family().loops {
+        let shown = shown
+            .find(&l.id)
+            .ok()
+            .filter(|l| l.share.iter().any(|s| *s != 0.0));
+        let what = l.variables().join(" > ");
+        signs.add(what, plus(l.polarity), shown.map(|l| plus(l.polarity)));
+    }
+    Some(signs)
+}
+
+/// A sign that is stated of a model before it runs is the one that every run
+/// shows: over the corpus no link and no loop has another in the model's own.
+#[test]
+#[ignore = "every corpus model run; run under the gates profile"]
+fn a_sign_stated_without_a_run_holds_in_the_run() {
+    use rayon::prelude::*;
+    let paths = corpus();
+    let of = paths.par_iter().filter_map(|p| Some((p, signs_of(p)?)));
+    let of: Vec<(&String, Signs)> = of.collect();
+    let (stated, unknown) = of
+        .iter()
+        .fold((0, 0), |sum, (_, s)| (sum.0 + s.stated, sum.1 + s.unknown));
+    println!(
+        "{} models, {stated} signs and {unknown} without one",
+        of.len()
+    );
+    let wrong: Vec<String> = of
+        .iter()
+        .filter(|(_, s)| !s.wrong.is_empty())
+        .map(|(path, s)| {
+            format!(
+                "{path}: {} of {}, such as {}",
+                s.wrong.len(),
+                s.stated,
+                s.wrong[0]
+            )
+        })
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "{} models:\n  {}",
+        wrong.len(),
+        wrong.join("\n  ")
+    );
+    assert!(
+        of.len() >= 390 && stated >= 2_900,
+        "{} models, {stated} signs",
+        of.len()
+    );
 }

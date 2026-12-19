@@ -15,7 +15,7 @@ import { describe, it, expect, beforeAll, afterAll } from '@rstest/core';
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { Project, Run, configureWasm, ready, resetWasm } from '../src';
+import { Loop, Project, Run, configureWasm, ready, resetWasm } from '../src';
 import { expectScoresClose, linksByKey } from './ltm-test-helpers';
 
 async function loadWasm(): Promise<void> {
@@ -84,11 +84,13 @@ describe('LTM on the wasm engine (public API)', () => {
     expect(plain.links).toEqual([]);
 
     const analyzed = await model.run({}, { engine, analyzeLtm: true });
-    // The model's loops, by the same ids. Those of a vm run come with the most
-    // important first: the limit rules longer than the growth.
-    const byId = [...analyzed.loops].sort((a, b) => (a.id > b.id ? -1 : 1));
-    expect(byId).toEqual(await model.loops());
-    expect(analyzed.loops.map((l) => l.id)).toEqual(engine === 'vm' ? ['b2', 'r1'] : ['r1', 'b2']);
+    // The model's loops, by the same numbers. Those of a vm run come with the most
+    // important first, the limit ruling longer than the growth, and with what each
+    // was, which the equations do not settle.
+    const byNumber = (loops: readonly Loop[]) =>
+      loops.map((l) => [l.id.slice(1), l.variables] as const).sort((a, b) => (a[0] > b[0] ? 1 : -1));
+    expect(byNumber(analyzed.loops)).toEqual(byNumber(await model.loops()));
+    expect(analyzed.loops.map((l) => l.id)).toEqual(engine === 'vm' ? ['b2', 'r1'] : ['u1', 'u2']);
     expect(analyzed.links.length).toBeGreaterThan(0);
   });
 

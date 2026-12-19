@@ -97,13 +97,20 @@ fn an_id_is_the_same_loop_in_every_run() {
     let structure = simulation(&crowded().build_datamodel()).loops().unwrap();
     assert!(!structure.has_scores() && structure.is_complete());
     let by_structure = structure.by_family();
-    let all = ["b1: deaths people", "r2: births people"];
-    assert_eq!(told(&by_structure), all);
+    // The people are squared in what holds them back, and nothing in the equations
+    // says that they are not below zero, so what that loop is waits for a run.
+    let by_equations = ["r2: births people", "u1: deaths people"];
+    assert_eq!(told(&by_structure), by_equations);
+    let known = |l: &LoopSummary| (l.polarity, l.polarity_confidence);
+    let known: Vec<_> = by_structure.loops.iter().map(known).collect();
+    let (none, up) = (LoopPolarity::Undetermined, LoopPolarity::Reinforcing);
+    assert_eq!(known, [(none, 0.0), (up, 1.0)]);
     assert!(by_structure.periods.is_empty());
     assert!(by_structure.loops.iter().all(|l| l.share.is_empty()));
 
     let run = loops_of(&crowded());
     assert!(run.has_scores() && run.is_complete() && run.counts() == (2, 2));
+    let all = ["b1: deaths people", "r2: births people"];
     assert_eq!(told(&run.by_family()), all);
     assert_eq!(told(&run.by_element()), all);
     assert_eq!(run.never_acted().loops, []);
@@ -208,8 +215,8 @@ fn separate_elements_are_one_line_or_one_each() {
     assert_eq!(
         told(&run.never_acted()),
         [
-            "b1[west]: deaths[west] people[west]",
             "r2[west]: births[west] people[west]",
+            "u1[west]: deaths[west] people[west]",
         ]
     );
     assert!(run.has_every_loop_of_the_model());
@@ -536,8 +543,8 @@ fn links_have_signs_and_in_a_run_scores() {
             "births people Positive",
             "deaths people Negative",
             "people births Positive",
-            "people deaths Positive",
-            "rate births Positive",
+            "people deaths Unknown",
+            "rate births Unknown",
         ]
     );
     let unscored = |l: &ModelLink| l.score.is_none() && l.relative_score.is_none();
@@ -545,7 +552,10 @@ fn links_have_signs_and_in_a_run_scores() {
     let mut run = simulation.run().unwrap();
     run.run_to_end().unwrap();
     let scored = links_of(&run.history().unwrap()).unwrap();
-    assert_eq!(of(&scored), of(&links));
+    // It shows that the people are never below zero, and with that what more of
+    // the rate would do, though the rate never moved.
+    let shown = of(&links).join("; ").replace("Unknown", "Positive");
+    assert_eq!(of(&scored).join("; "), shown);
     // Two links into the stock, and a constant that never moves beside the one
     // that does.
     let inputs: Vec<usize> = scored.iter().map(|l| l.scored_input_count).collect();
@@ -555,6 +565,32 @@ fn links_have_signs_and_in_a_run_scores() {
 
     let compilation = Compilation::new(&project, "main");
     assert_eq!(compilation.links(&project), links);
+    assert_eq!(compilation.links_in_a_run(&project), scored);
+}
+
+/// A link that was nearly all the time of one sign has that sign, and one whose
+/// elements go different ways has none.
+#[test]
+fn a_link_that_is_mostly_of_a_sign_has_it() {
+    let project = TestProject::new("signs")
+        .with_sim_time(0.0, 20.0, 1.0)
+        .aux("x", "TIME", None)
+        .aux("g", "IF TIME < 10 THEN 1 ELSE -0.004", None)
+        .aux("y", "IF TIME < 10 THEN 0 ELSE 50 * TIME", None)
+        .aux("up", "x * g + y", None)
+        .aux("down", "0 - x * g - y", None)
+        .named_dimension("region", &["north", "south"])
+        .array_with_ranges("rate[region]", vec![("north", "1"), ("south", "-1")])
+        .array_aux("each[region]", "x * rate")
+        .build_datamodel();
+    let links = Compilation::new(&project, "main").links_in_a_run(&project);
+    let of = |to: &str| {
+        let link = links.iter().find(|l| l.from == "x" && l.to == to);
+        link.unwrap().polarity
+    };
+    assert_eq!(of("up"), LinkPolarity::Positive);
+    assert_eq!(of("down"), LinkPolarity::Negative);
+    assert_eq!(of("each"), LinkPolarity::Unknown);
 }
 
 /// A model that the VM runs has the loops of its structure that pass no conveyor,
@@ -633,6 +669,7 @@ fn a_model_that_does_not_compile_says_why_it_has_no_loops() {
         ends(&whole.links(&crowded().build_datamodel()))
     );
     assert!(links.iter().all(|l| l.polarity == LinkPolarity::Unknown));
+    assert_eq!(compilation.links_in_a_run(&project), links);
 }
 
 #[test]

@@ -13,6 +13,7 @@ use super::links::{By, How};
 use super::periods::{self, Period};
 use super::score::{self, Scores};
 use super::search::{Ask, Search};
+use super::settled;
 use super::split::Role;
 use crate::finding::Finding;
 use crate::function::Function;
@@ -21,7 +22,7 @@ use crate::names::Map;
 use crate::run::{History, Run};
 
 /// A sign over a run.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Sign {
     Plus,
     /// Both, and plus for 99 parts of 100 or more.
@@ -32,6 +33,21 @@ pub enum Sign {
     Mixed,
     /// It never acted.
     None,
+}
+
+impl Sign {
+    /// The sign of two things together: none that is known where they are of
+    /// different ones, and what never acted is not counted.
+    fn with(self, other: Sign) -> Sign {
+        use Sign::*;
+        match (self, other) {
+            (None, one) | (one, None) => one,
+            (a, b) if a == b => a,
+            (Plus | MostlyPlus, Plus | MostlyPlus) => MostlyPlus,
+            (Minus | MostlyMinus, Minus | MostlyMinus) => MostlyMinus,
+            _ => Mixed,
+        }
+    }
 }
 
 /// One variable on a loop.
@@ -113,8 +129,10 @@ pub struct Group {
 /// The loops of a run, or those a model's equations make.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Loops {
-    /// Whether these are the loops of the structure: signs are then from trying
-    /// each link where the run starts, and there are no scores and no shares.
+    /// Whether these are the loops of the structure: signs are then those that the
+    /// equations settle, by the values of the run if there is one,
+    /// [`Sign::Mixed`] where they settle none, and there are no scores and no
+    /// shares.
     pub structure: bool,
     /// The time of each row that scores and shares are at, or would be were
     /// these the loops of the run.
@@ -166,7 +184,7 @@ impl LoopSearch {
         let ready = Ready::new(&history.compiled, false)?;
         let (run, scores) = score::scores(&ready, history)?;
         if ready.is_still(&run) {
-            return LoopSearch::by_structure(ready, history, scores.times);
+            return LoopSearch::by_structure(ready, history, Some(&run), scores.times);
         }
         Ok(LoopSearch {
             search: Search::new(ready.edges(&scores), &ready.nodes(), ask),
@@ -180,16 +198,17 @@ impl LoopSearch {
     /// numbers that a history begins with.
     pub fn of_structure(history: &History) -> Result<LoopSearch, Box<Finding>> {
         let ready = Ready::new(&history.compiled, false)?;
-        LoopSearch::by_structure(ready, history, Vec::new())
+        LoopSearch::by_structure(ready, history, None, Vec::new())
     }
 
     fn by_structure(
         ready: Ready,
         history: &History,
+        run: Option<&Run>,
         times: Vec<f64>,
     ) -> Result<LoopSearch, Box<Finding>> {
         let nodes = ready.nodes();
-        let scores = score::tried(&ready, &nodes, history)?;
+        let scores = settled::settled(&ready, &nodes, history, run)?;
         let ask = Ask::of_structure();
         Ok(LoopSearch {
             search: Search::new(ready.edges(&scores), &nodes, ask),
@@ -248,7 +267,7 @@ impl Ready {
 
     /// The links that acted, to search for loops.
     fn edges(&self, scores: &Scores) -> Edges {
-        let mut edges = Edges::new(scores.rows);
+        let mut edges = Edges::new(scores.rows, scores.signs);
         for (i, l) in self.links.links.iter().enumerate() {
             if l.from != l.to {
                 let series = scores.series(i).iter().copied();
@@ -398,6 +417,13 @@ impl Ready {
             })
         };
         let mut names: Map<u32, String> = Map::default();
+        let sign = |sides| {
+            if structure {
+                settled_sign(sides)
+            } else {
+                sign(sides)
+            }
+        };
         let tell = |c: &choose::Cycle| {
             let (sign, confidence) = sign(choose::sides(&c.share));
             Loop {
@@ -572,14 +598,26 @@ pub(super) fn sign((plus, minus): (f64, f64)) -> (Sign, f64) {
     (sign, confidence)
 }
 
+/// The sign of what the equations let have a plus, or a minus: none is known of
+/// what could have both, however little of the one.
+fn settled_sign((plus, minus): (f64, f64)) -> (Sign, f64) {
+    match (plus > 0.0, minus > 0.0) {
+        (true, false) => (Sign::Plus, 1.0),
+        (false, true) => (Sign::Minus, 1.0),
+        _ => (Sign::Mixed, 0.0),
+    }
+}
+
 /// A link between two variables that a person wrote, whatever it goes through
 /// on the way.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Link {
     pub from: String,
     pub to: String,
-    /// The sign that the run shows, or where it shows none the one found by
-    /// trying the link where the run starts.
+    /// The sign that the run shows. Of what it did not move it is the one that the
+    /// target's equation settles by the values that there were, and without a run
+    /// the one that it settles by itself. [`Sign::Mixed`] where there is none of
+    /// these, and where elements of an array go different ways.
     pub sign: Sign,
     /// How much of the target's change the source makes at each row, by all the
     /// ways from the one to the other. Of arrays it is what all the elements of
@@ -604,26 +642,25 @@ pub struct Links {
 /// they have signs alone.
 pub fn links(history: &History) -> Result<Links, Box<Finding>> {
     let ready = Ready::new(&history.compiled, true)?;
-    let tried = score::tried(&ready, &ready.nodes(), history)?;
-    let (_, scores) = score::scores(&ready, history)?;
-    let (tried, followed) = ready.made(&tried);
+    let (run, scores) = score::scores(&ready, history)?;
+    let run = (history.step > 0).then_some(&run);
+    let settled = settled::settled(&ready, &ready.nodes(), history, run)?;
+    let (settled, followed) = ready.made(&settled);
     let (made, whole) = ready.made(&scores);
     let flat = ready.compiled.flat();
     let mut links: BTreeMap<(u32, u32), Link> = BTreeMap::new();
-    for (place, made) in tried {
+    for (place, made) in settled {
         let to = ready.owner[place as usize].0;
         for (from, [up, down]) in made {
-            let (tried, _) = sign((up.iter().sum(), down.iter().sum()));
             let link = links.entry((from, to)).or_insert_with(|| Link {
                 from: flat.name(VarId(from)),
                 to: flat.name(VarId(to)),
-                sign: tried,
+                sign: Sign::None,
                 score: vec![0.0; scores.rows],
                 share: vec![0.0; scores.rows],
             });
-            if link.sign != tried {
-                link.sign = Sign::Mixed;
-            }
+            let (sign, _) = settled_sign((up.iter().sum(), down.iter().sum()));
+            link.sign = link.sign.with(sign);
         }
     }
     // What all the variables make of each place, and how many places of a variable
@@ -648,25 +685,28 @@ pub fn links(history: &History) -> Result<Links, Box<Finding>> {
         (to, made, total)
     };
     let made: Vec<_> = made.into_iter().map(of_place).collect();
+    let mut shown: Map<(u32, u32), Sign> = Map::default();
     for (to, made, total) in made {
         let acting = &acting[&to];
         for (from, score) in made {
             let Some(link) = links.get_mut(&(from, to)) else {
                 continue;
             };
+            let of = score.iter().zip(&total);
+            let share: Vec<f64> = of.map(|(s, t)| number(s / t)).collect();
             for (t, s) in score.iter().enumerate().filter(|(_, s)| **s != 0.0) {
                 link.score[t] += s / acting[t];
-                link.share[t] += number(s / total[t]) / acting[t];
+                link.share[t] += share[t] / acting[t];
             }
+            // Elements that go different ways are of no one sign, however few.
+            let shown = shown.entry((from, to)).or_insert(Sign::None);
+            *shown = shown.with(sign(choose::sides(&share)).0);
         }
+    }
+    for (ends, shown) in shown.into_iter().filter(|s| s.1 != Sign::None) {
+        links.get_mut(&ends).expect("it has a score").sign = shown;
     }
     let mut links: Vec<Link> = links.into_values().collect();
-    for link in &mut links {
-        let (shown, _) = sign(choose::sides(&link.share));
-        if shown != Sign::None {
-            link.sign = shown;
-        }
-    }
     links.sort_by(|a, b| (&a.from, &a.to).cmp(&(&b.from, &b.to)));
     Ok(Links {
         times: scores.times,

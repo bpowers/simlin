@@ -64,7 +64,7 @@ impl Default for Ask {
 }
 
 impl Ask {
-    /// What is asked of a search of the structure ([`super::score::tried`]):
+    /// What is asked of a search of the structure ([`super::settled`]):
     /// every loop is as good as any, but a shorter one is stronger, and every
     /// row is like the next. A large model has more loops by its structure than
     /// anyone can count, which is known as soon as there are more than can be

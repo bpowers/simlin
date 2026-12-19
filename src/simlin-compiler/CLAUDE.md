@@ -92,14 +92,17 @@ Nothing is asked of a run before it is made, and one that nobody asks for its lo
 - `edges.rs` has those links as a search has them, with macros' insides left out; `search.rs` finds every loop whose links act at one time, within a limit of work, and `strong.rs` the strongest at each row where that is too many; `tally.rs` adds up what is seen, and `choose.rs` picks what is worth telling.
 - `report.rs` puts names to loops, families and links; `periods.rs` says which loops led and when.
 
-A `LoopSearch` is of a run, or of what the equations make (`of_structure`): those have no scores, and the sign of each link is what moving its source where the run starts shows: a little, then far, then with what is zero there taken as one (`score.rs`, `tried`).
-A function there is one link however many it has inside, and of its ways one that shows something goes before one that shows nothing.
+A `LoopSearch` is of a run, or of what the equations make (`of_structure`): those have no scores, and `settled.rs` says which links have a sign.
+A function there is one link however many it has inside, and of its ways one that does something goes before one that does nothing.
 Where nothing moves in a run it is of the structure too.
 
 What holds there:
 
 - **A score of exactly zero is no effect.**
   With nothing moved an equation worked out again gives the run's own value to the last bit, whatever the run's program shares, so what does not act is not taken for something that does.
+- **A sign is stated without a run only where the equation settles it** (`settled.rs`): the target can only go one way as the source goes up, with a constant for its value and whatever else changes for anything that its own equation can give.
+  Never try the equation at a point: that is a sign at the point, and a run can show the other.
+  Of a run, what it did not move is settled in the same way by the values that it had.
 - **Two sources are moved together only where no value reads both,** wanted as links or not (`links.rs`, `apart`).
 - **A loop passes a reduction once.**
   A reduction in a person's equation is a node wherever it stands: at the top, in an argument, in what a `PREVIOUS` takes.

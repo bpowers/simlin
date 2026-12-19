@@ -140,7 +140,7 @@ Do not add a re-export shim for that surface -- a second spelling of the same ty
 - **`src/analysis.rs`** - The feedback loops of a model and of a run, and the links they are made of (`simlin_engine::loops`):
   - Nothing is asked of a simulation before it is made: the loops of a run are worked out when one of these is first called, from what the run was made from (`SimState::history`), and kept (`SimState::loops`) until the run moves or a value is set.
     A run that nobody asks for its loops pays nothing.
-  - `simlin_analyze_get_loops(model)` - the loops that the model's equations make, with the sign each has where a run starts.
+  - `simlin_analyze_get_loops(model)` - the loops that the model's equations make, each with the sign that those settle, and Undetermined where they settle none.
   - `simlin_analyze_get_loops_runtime(sim)` - the loops of what a simulation has run so far, with the sign each showed, who led when (`periods`), and last the model's loops that never acted.
     Both list the loops that an array's elements have alike as one (`LoopAnalysis::by_family`), by ids that mean one loop on both and in every run of a model; `complete` is whether they are all.
   - `simlin_analyze_get_relative_loop_score`, `simlin_analyze_get_loop_score`, `simlin_analyze_get_loop_element_count` - one loop, by its id: `r1`, or `r1[Boston]` for the one of an element; the number says which, whatever the letter.

@@ -2975,8 +2975,8 @@ unsafe fn setup_logistic_sign_flip_sim() -> (*mut SimlinProject, *mut SimlinMode
 /// runtime surface (`simlin_analyze_get_loops_runtime`) disagree exactly when
 /// the runtime loop score expresses a sign the static analysis could not.
 ///
-/// For the logistic fixture the single loop is Reinforcing where the run starts,
-/// which is where the structure is tried, and in the run it straddles zero:
+/// For the logistic fixture the equations do not settle what the single loop is,
+/// and in the run it straddles zero:
 /// reinforcing while the stock climbs through `K/2`, balancing as it saturates. A
 /// smooth logistic's scores do not favor either by 0.99, so the run says
 /// Undetermined, with a confidence strictly between 0 and 1 that only a series of
@@ -3011,16 +3011,12 @@ fn runtime_loops_reclassify_sign_flipping_loop() {
                 SimlinLoopPolarity::Undetermined => "U",
             }
         };
-        assert!(
-            struct_loop.polarity == SimlinLoopPolarity::Reinforcing,
-            "where the run starts, more stock is more growth"
-        );
-        assert_eq!(struct_loop.polarity_confidence, 1.0);
+        assert!(struct_loop.polarity == SimlinLoopPolarity::Undetermined);
+        assert_eq!(struct_loop.polarity_confidence, 0.0);
 
-        // Runtime surface: the same loop, but reclassified from the loop_score
+        // Runtime surface: the same loop, classified from the loop_score
         // series.  The trajectory spends time on both the reinforcing and the
-        // balancing arm, so the label is no longer the bare Undetermined of
-        // the structural surface AND the confidence is a genuine ratio.
+        // balancing arm, so the confidence is a genuine ratio.
         err = ptr::null_mut();
         let runtime = simlin_analyze_get_loops_runtime(sim, &mut err);
         assert!(err.is_null());
@@ -3033,7 +3029,7 @@ fn runtime_loops_reclassify_sign_flipping_loop() {
         let rt_slice = std::slice::from_raw_parts((*runtime).loops, (*runtime).count);
         let rt_loop = &rt_slice[0];
         let rt_id = CStr::from_ptr(rt_loop.id).to_str().unwrap().to_string();
-        assert_eq!((&struct_id[..], &rt_id[..]), ("r1", "u1"));
+        assert_eq!((&struct_id[..], &rt_id[..]), ("u1", "u1"));
 
         // The runtime score genuinely flips sign, so the classification is one
         // of the mixed-sign outcomes (Rux/Bux when one arm dominates >= 0.99,
@@ -3167,10 +3163,10 @@ fn competing_sign_flip_through_the_c_abi(
             .find(|l| is_flipping_loop(l))
             .expect("the flipping loop");
 
-        // The loop id is stable across the two surfaces.
+        // The loop's number is the same on the two surfaces.
         let struct_id = CStr::from_ptr(struct_loop.id).to_str().unwrap();
         let rt_id = CStr::from_ptr(rt_loop.id).to_str().unwrap();
-        assert_eq!(struct_id, rt_id);
+        assert_eq!(struct_id[1..], rt_id[1..]);
 
         let out = (
             struct_loop.polarity,
@@ -3189,14 +3185,14 @@ fn competing_sign_flip_through_the_c_abi(
 }
 
 /// The Rux arm through the C ABI: the inflow loop flips, and is
-/// `MostlyReinforcing` at the real (>= 0.99, < 1.0) confidence against a
-/// structural Reinforcing/1.0 baseline.
+/// `MostlyReinforcing` at the real (>= 0.99, < 1.0) confidence, where its
+/// equations settle no sign.
 #[test]
 fn runtime_loops_report_definite_rux() {
     let (structural, structural_confidence, runtime, confidence) =
         competing_sign_flip_through_the_c_abi("inflow");
-    assert!(structural == SimlinLoopPolarity::Reinforcing);
-    assert_eq!(structural_confidence, 1.0);
+    assert!(structural == SimlinLoopPolarity::Undetermined);
+    assert_eq!(structural_confidence, 0.0);
     assert!(
         runtime == SimlinLoopPolarity::MostlyReinforcing,
         "an overwhelmingly-positive mixed-sign relative series must surface as \
@@ -3210,14 +3206,14 @@ fn runtime_loops_report_definite_rux() {
 }
 
 /// The Bux arm through the C ABI: the outflow loop flips, and is
-/// `MostlyBalancing` at the same confidence against a structural
-/// Balancing/1.0 baseline (an outflow's link to its stock is Negative).
+/// `MostlyBalancing` at the same confidence (an outflow's link to its stock is
+/// Negative), where its equations settle no sign.
 #[test]
 fn runtime_loops_report_definite_bux() {
     let (structural, structural_confidence, runtime, confidence) =
         competing_sign_flip_through_the_c_abi("outflow");
-    assert!(structural == SimlinLoopPolarity::Balancing);
-    assert_eq!(structural_confidence, 1.0);
+    assert!(structural == SimlinLoopPolarity::Undetermined);
+    assert_eq!(structural_confidence, 0.0);
     assert!(
         runtime == SimlinLoopPolarity::MostlyBalancing,
         "an overwhelmingly-negative mixed-sign relative series must surface as \

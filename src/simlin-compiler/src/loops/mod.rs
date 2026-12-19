@@ -23,6 +23,7 @@ mod periods;
 mod report;
 mod score;
 mod search;
+mod settled;
 mod split;
 mod strong;
 mod tally;
@@ -51,6 +52,9 @@ struct Ready {
     /// The equations that links are scored by.
     again: Again,
     links: links::Links,
+    /// The equations that give a value, as indexes into `Flat::equations`, each
+    /// after those of what it reads.
+    order: Vec<u32>,
     /// What made each variable.
     roles: Vec<Role>,
     /// The variable each place is of, [`NONE`] where it is of none that a link
@@ -94,6 +98,7 @@ impl Ready {
         }
         Ok(Ready {
             links: found.links(&again),
+            order: plan.once.iter().chain(&plan.step).copied().collect(),
             compiled: Arc::new(compiled.with(flat, program)),
             again,
             roles,

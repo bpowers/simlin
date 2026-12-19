@@ -1,15 +1,12 @@
-"""Static polarity of a loop through a module's input port.
+"""The polarity of a loop through an input of a function that has stocks inside.
 
-The engine composes the sub-model's own link polarities along every pathway
-from the entry port to the output the parent reads, so the pre-simulation
-``Model.loops`` label of a loop through a delay-time port is the sign the
-runtime series shows -- a DELAY3's delay time reaches its output through
-``stock / (delay_time / 3)``, a balancing link.
+A loop through what goes into a delay is of a sign that the equations settle. One
+through the delay's time goes by ``stock / (delay_time / 3)``, which falls as the
+time grows only while the stock inside is above zero: a run shows that, and no
+equation says it.
 """
 
 from __future__ import annotations
-
-import pytest
 
 import simlin
 from simlin import LoopPolarity
@@ -30,13 +27,15 @@ def _delay_time_loop_model(flow_equation: str) -> simlin.Model:
 
 
 class TestModuleInputPortPolarity:
-    def test_delay3_delay_time_loop_is_balancing_before_and_after_simulation(self) -> None:
+    def test_a_delay_time_loop_is_balancing_in_a_run(self) -> None:
         model = _delay_time_loop_model("DELAY3(inp, tau)")
         structural = model.loops
         assert len(structural) == 1
-        assert structural[0].id == "b1"
-        assert structural[0].polarity == LoopPolarity.BALANCING
-        assert structural[0].polarity_confidence == pytest.approx(1.0)
+        # What a longer delay does depends on whether what goes in is above zero, and
+        # nothing in the equations says that a stock inside the delay is.
+        assert structural[0].id == "u1"
+        assert structural[0].polarity == LoopPolarity.UNDETERMINED
+        assert structural[0].polarity_confidence == 0.0
 
         run = model.run(analyze_loops=True)
         assert run.ltm_mode == "exhaustive"

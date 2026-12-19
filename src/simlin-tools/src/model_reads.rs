@@ -5,10 +5,13 @@
 //! What each variable of a model reads, and what reads it.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use simlin_base::datamodel;
-use simlin_engine::ltm::LinkPolarity;
+use simlin_engine::loops::{LinkPolarity, ModelLink, links_of};
 use simlin_engine::simulation::Compilation;
+
+use super::runs::Run;
 
 /// One read of a model, as [`model_reads`] reports it: `to` reads `from`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,23 +127,38 @@ fn names_of_option(
     names.collect()
 }
 
-/// The polarity of each causal link of a model where its runs start, by what is
-/// read and its reader, a module as one variable. A read that is no causal link
-/// has none: one made only when the model starts, or of a table.
+/// The polarity of each causal link of a model, by what is read and its reader, a
+/// module as one variable.
+pub(crate) type Polarities = Arc<HashMap<(String, String), LinkPolarity>>;
+
+/// The polarities of a model's links. They are what its `current` run shows, and
+/// where the run moved nothing by a link what the equation makes of the values it
+/// had; of a model that does not run, what the equations settle. A read that is no
+/// causal link has none: one made only when the model starts, or of a table.
 pub(crate) fn polarities(
     project: &datamodel::Project,
     model: &datamodel::Model,
-) -> HashMap<(String, String), LinkPolarity> {
+    current: Option<&Run>,
+) -> Polarities {
+    let made = current.and_then(|run| Some((run, &run.made.as_ref()?.1)));
+    let Some((run, history)) = made else {
+        return by_link(Compilation::new(project, &model.name).links(project));
+    };
+    let of_run = || by_link(links_of(history).unwrap_or_default());
+    run.polarities.get_or_init(of_run).clone()
+}
+
+fn by_link(links: Vec<ModelLink>) -> Polarities {
     let head = |name: &str| name.split('\u{b7}').next().unwrap_or(name).to_string();
     let mut all: HashMap<(String, String), LinkPolarity> = HashMap::new();
-    for link in Compilation::new(project, &model.name).links(project) {
+    for link in links {
         let polarity = all.entry((head(&link.from), head(&link.to)));
         let polarity = polarity.or_insert(link.polarity);
         if *polarity != link.polarity {
             *polarity = LinkPolarity::Unknown;
         }
     }
-    all
+    Arc::new(all)
 }
 
 /// The variables of a model whose reads no reader can know: an expression

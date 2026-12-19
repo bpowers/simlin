@@ -17,9 +17,10 @@ fn reads_of(project: &datamodel::Project) -> Vec<ModelRead> {
     model_reads(project, &project.models[0])
 }
 
-/// The polarities of `project`'s first model.
-fn polarities_of(project: &datamodel::Project) -> HashMap<(String, String), LinkPolarity> {
-    polarities(project, &project.models[0])
+/// The polarities of `project`'s first model, which does not run as far as they
+/// know.
+fn polarities_of(project: &datamodel::Project) -> Polarities {
+    polarities(project, &project.models[0], None)
 }
 
 /// The causal links of `project`'s first model as the bytecode compiler has them,
@@ -80,7 +81,7 @@ fn a_stock_reads_its_flows_and_its_initial_value_only_at_the_start() {
     for (from, to, polarity) in [
         ("growth", "level", Some(LinkPolarity::Positive)),
         ("decay", "level", Some(LinkPolarity::Negative)),
-        ("lifetime", "decay", Some(LinkPolarity::Negative)),
+        ("rate", "growth", Some(LinkPolarity::Unknown)),
         ("s0", "level", None),
     ] {
         let pair = (from.to_string(), to.to_string());

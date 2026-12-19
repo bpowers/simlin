@@ -590,7 +590,7 @@ fn scores_do_not_depend_on_units() {
 }
 
 /// At rest there are no scores, and the loops are the ones that the equations
-/// make, signed by trying each link.
+/// make, with the signs that those settle.
 #[test]
 fn a_model_at_rest_is_told_by_its_structure() {
     let text = |start: &str| {
@@ -610,8 +610,8 @@ fn a_model_at_rest_is_told_by_its_structure() {
         all.sort_by(|a, b| a.0.cmp(&b.0));
         all
     };
-    // `odd` grows on both sides of where `t` stands. What it multiplies is held
-    // back though it is nothing there.
+    // `odd` grows on both sides of 7, and is never below zero. `s` is in a square,
+    // and could be below zero for all that its equations say, but is not here.
     assert_eq!(
         said(&rest),
         [
@@ -635,29 +635,161 @@ fn a_model_at_rest_is_told_by_its_structure() {
     }
 }
 
-/// A loop that does nothing where a run starts has the sign that it has further
-/// on, or where there is something of what there is none of yet. One that turns
-/// has none.
+/// The sign that is known of a loop before anything runs: the one that its
+/// equations settle, whatever comes of a run, and none otherwise. A constant counts
+/// by its value, and what else changes by what its own equation can give.
 #[test]
-fn a_loop_that_starts_with_nothing_has_a_sign() {
+fn a_sign_is_known_without_a_run_where_the_equations_settle_it() {
+    let (up, down, none) = (Sign::Plus, Sign::Minus, Sign::Mixed);
     for (flow, sign) in [
-        ("MIN(10, 0.1 * s)", Sign::Plus),
-        ("0 - MIN(10, 0.1 * s)", Sign::Minus),
-        ("MAX(0, 2 * s - 9000)", Sign::Plus),
-        ("rate * s * none", Sign::Plus),
-        ("(400 - s) * none", Sign::Minus),
-        ("LOOKUP(flat, s)", Sign::Plus),
-        ("ABS(s - 500)", Sign::Mixed),
-        ("none * 0 * s", Sign::Mixed),
+        ("two * s", up),
+        ("s * (0 - two)", down),
+        ("s / two", up),
+        ("nothing * s", none),
+        ("s + s - 3 * s", none),
+        // What it is multiplied or divided by: another stock, or something that is
+        // never below zero whatever that stock is.
+        ("s * other", none),
+        ("s * s", none),
+        ("s * EXP(other)", up),
+        ("s * rises", up),
+        ("s * wide", none),
+        ("s * TIME", up),
+        ("s * (TIME - 3)", none),
+        ("two / s", none),
+        ("two / EXP(s)", down),
+        ("SAFEDIV(s, two)", up),
+        ("SAFEDIV(two, s)", none),
+        // A gap that is closed in a constant time, and in one that changes.
+        ("(9 - s) / two", down),
+        ("(9 - s) / other", none),
+        ("(9 - s) / MAX(other, 1)", down),
+        // Of the largest of two that go different ways it depends on which it is.
+        ("MAX(9 - s, s - 9)", none),
+        ("MAX(9 - s, 3)", down),
+        ("MIN(s, 2 * s)", up),
+        // A condition that is a constant takes one side; one that is not can go from
+        // side to side, up or down.
+        ("IF two > 1 THEN s ELSE 0 - s", up),
+        ("IF other > 1 THEN s ELSE 0 - s", none),
+        ("IF other > 1 THEN s ELSE 2 * s", up),
+        ("IF s > 3 THEN 5 ELSE 2", up),
+        ("IF s > 3 THEN 2 ELSE 5", down),
+        ("IF s <= 3 THEN 2 ELSE 5", up),
+        ("IF s = 3 THEN 2 ELSE 5", none),
+        ("IF s > 3 AND two > 1 THEN 5 ELSE 2", up),
+        ("IF s THEN 5 ELSE 2", none),
+        ("IF NOT(s > 3) THEN 5 ELSE 2", down),
+        ("IF s > 30 THEN 0.2 * (10 - s) ELSE 0.3 * (s - 10)", none),
+        // Powers.
+        ("s ^ 2", none),
+        ("s ^ 3", up),
+        ("s ^ 0.5", up),
+        ("EXP(s) ^ 2", up),
+        ("EXP(s) ^ (0 - 1)", down),
+        ("two ^ s", up),
+        ("half ^ s", down),
+        ("other ^ s", none),
+        // Functions of one thing.
+        ("ABS(s)", none),
+        ("ABS(EXP(s))", up),
+        ("SIN(s)", none),
+        ("INT(s) + ARCTAN(s) + SQRT(s) + LN(s)", up),
+        ("ARCCOS(s)", down),
+        ("s MOD 3", none),
+        ("LOOKUP(rising, s)", up),
+        ("LOOKUP(falling, s)", down),
+        ("LOOKUP(hump, s)", none),
+        ("LOOKUP(level, s)", none),
+        ("LOOKUP(rising, 0 - s)", down),
+        ("STEP(s, 3) + PULSE(s, 1, 2) + RAMP(s, 1, 4)", up),
+        ("RAMP(s, 4, 1)", none),
+        ("STEP(2, s)", none),
+        // Over an array, and through what is of one.
+        ("SUM(s * many[*])", up),
+        ("SUM(s * mixed[*])", none),
+        ("s * mixed[R.a] + s * mixed[R.b]", up),
+        ("s * mixed[R.c]", down),
+        ("MEAN(s * many[*]) + MAX(s * many[*])", up),
+        ("PROD(EXP(s) * many[*])", up),
+        ("PROD(s * many[*])", none),
+        ("STDDEV(s * many[*])", none),
+        ("many[INT(s)]", none),
+        ("many[INT(other)] * s", up),
+        // Through a state, and through a function that has several.
+        ("PREVIOUS(s, 0) + DELAY(s, two, 0)", up),
+        ("9 - SMTH1(s, two)", down),
+        ("SMTH1(s, other)", none),
     ] {
         let text = format!(
-            "run 0 to 4 by 1\ntable flat = (0,3) (1000,3) (5000,9)\nnone = 0\nrate = 0.2\nstock s = 500 + f\nf = {flow}"
+            "dim R = a b c\nrun 0 to 6 by 1\ntwo = 2\nhalf = 0.5\nnothing = 0\nmany[R] = R\nmixed[R.a] = 1\nmixed[R.b] = 2\nmixed[R.c] = -1\ntable rising = (0,3) (5,3) (9,7)\ntable falling = (0,3) (5,1) (9,1)\ntable hump = (0,3) (5,4) (9,1)\ntable level = (0,3) (5,3)\nrises = LOOKUP(rising, other)\nwide = 2 * other\nstock other = 1 + drift\ndrift = 0.3\nstock s = 5 + f\nf = {flow}"
         );
-        let mut search = LoopSearch::of_structure(&history(&text)).unwrap();
+        let mut search = LoopSearch::of_structure(&ready(&text).history()).unwrap();
         assert!(search.advance(u64::MAX));
         let told = search.finish(&[]);
-        assert_eq!(chains(&told), ["f s"]);
-        assert_eq!(told.loops[0].sign, sign, "{flow}");
+        let signs: std::collections::HashSet<Sign> = told.loops.iter().map(|l| l.sign).collect();
+        assert_eq!(signs, [sign].into(), "{flow}: {:?}", chains(&told));
+        let links = links(&ready(&text).history()).unwrap().links;
+        let link = links
+            .iter()
+            .find(|l| (&l.from[..], &l.to[..]) == ("s", "f"));
+        assert_eq!(link.unwrap().sign, sign, "{flow}");
+    }
+}
+
+/// What a run does not move has the sign that its target's equation settles by the
+/// values that there were: a constant above all, which stays on its side of zero.
+#[test]
+fn a_link_that_never_acts_has_the_sign_of_what_the_run_was() {
+    let (up, down, none) = (Sign::Plus, Sign::Minus, Sign::Mixed);
+    for (flow, sign, before) in [
+        ("k * s", up, none),
+        ("k * (s - 5)", up, none),
+        // The stock goes from 1 to 7.
+        ("k * (s - 2)", none, none),
+        ("(9 - s) / k", down, none),
+        ("k * k", up, up),
+        ("9 - k", down, down),
+        ("IF k > 1 THEN k ELSE 0 - k", none, none),
+        ("IF s > 0 THEN k ELSE 0 - k", up, none),
+        ("IF s < 0 OR s <= 0 THEN 0 - k ELSE k", up, none),
+        ("IF s >= 1 AND NOT(s < 1) THEN k ELSE 0 - k", up, none),
+        ("IF s > 3 OR s > 5 THEN k ELSE 0 - k", none, none),
+        ("other * k", none, none),
+    ] {
+        let first = if flow.contains("- 5") { 6 } else { 1 };
+        let text = format!(
+            "run 0 to 3 by 1\nk = 2\nstock s = {first} + grow\ngrow = 2\nstock other = 1 + drift\ndrift = -1\nf = {flow}"
+        );
+        let sign_of = |history: &History| {
+            let links = links(history).unwrap().links;
+            let link = links
+                .iter()
+                .find(|l| (&l.from[..], &l.to[..]) == ("k", "f"));
+            link.unwrap().sign
+        };
+        assert_eq!(sign_of(&history(&text)), sign, "{flow}");
+        assert_eq!(sign_of(&ready(&text).history()), before, "{flow}");
+    }
+    // At rest it is the loops that never act.
+    let text = "run 0 to 9 by 1\nstock s = 10 + in - out\nin = 0.5 * s\nout = 0.05 * s * s";
+    let told = loops(text);
+    let signs: Vec<Sign> = told.loops.iter().map(|l| l.sign).collect();
+    assert_eq!((told.structure, &signs[..]), (true, &[down, up][..]));
+}
+
+/// A constant that a run was given another value of on the way is all that it was.
+#[test]
+fn a_constant_that_was_changed_settles_a_sign_only_if_its_sign_stayed() {
+    for (later, sign) in [(2.0, Sign::Plus), (-2.0, Sign::Mixed)] {
+        let mut run =
+            ready("run 0 to 6 by 1\nk = 1\ntwice = 2 * k\nstock s = 5 + f\nf = twice * s");
+        run.to_step(3.0).unwrap();
+        assert!(run.set(place(&run, "k"), later));
+        run.to_end().unwrap();
+        let mut search = LoopSearch::of_structure(&run.history()).unwrap();
+        assert!(search.advance(u64::MAX));
+        assert_eq!(search.finish(&[]).loops[0].sign, sign);
     }
 }
 
@@ -866,6 +998,41 @@ fn a_run_is_made_again_as_it_was() {
     let again = loops_of(&given.history());
     let written = loops(&format!("{head}\nbirth = 0.6"));
     assert_eq!(again.loops, written.loops);
+}
+
+/// A link between arrays has a sign where all their elements agree on it, and none
+/// where one does not, however little that one is of it all. One that turns for a
+/// moment is mostly what it was the rest of the time.
+#[test]
+fn a_link_whose_elements_go_different_ways_has_no_sign() {
+    let of = |rates: [f64; 3]| {
+        let [a, b, c] = rates;
+        let text = format!(
+            "dim R = a b c\nrun 0 to 5 by 1\nk[R.a] = {a}\nk[R.b] = {b}\nk[R.c] = {c}\nstock s[R] = 10 + f\nf[R] = s * k\nmany = SUM(s[*] * k[*])"
+        );
+        let before = links(&ready(&text).history()).unwrap().links;
+        let find = |to: &str| {
+            let of = before.iter().find(|l| l.from == "s" && l.to == to);
+            (of.unwrap().sign, link(&text, "s", to).sign)
+        };
+        (find("f"), find("many"))
+    };
+    let (up, down, none) = (Sign::Plus, Sign::Minus, Sign::Mixed);
+    assert_eq!(of([0.1, 0.1, 0.2]), ((up, up), (up, up)));
+    // The stocks that shrink go down, and with them what they are multiplied by.
+    assert_eq!(of([-0.1, -0.1, -0.2]), ((down, down), (down, down)));
+    // What the elements of a sum make together, whichever way each goes, a run can
+    // tell.
+    assert_eq!(of([0.1, 0.1, -0.001]), ((none, none), (none, up)));
+
+    let turns = |last: f64| {
+        let text = format!(
+            "run 0 to 20 by 1\nx = TIME\ng = IF TIME < 10 THEN 1 ELSE {last}\ny = IF TIME < 10 THEN 0 ELSE 50 * TIME\nz = x * g + y"
+        );
+        link(&text, "x", "z").sign
+    };
+    assert_eq!(turns(-0.004), Sign::MostlyPlus);
+    assert_eq!(turns(-4.0), Sign::Mixed);
 }
 
 /// The shares of the links into a variable add up to one, whatever they go
