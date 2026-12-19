@@ -1081,55 +1081,41 @@ fn an_active_initial_inside_an_equation_is_warned_of() {
     }
 }
 
+/// A default that is no expression, a reference to external data or text that
+/// does not parse, is written for the elements it defines as it stands.
+/// Hand-built: the MDL reader keeps such a default only with every element in a
+/// slot, but a datamodel from elsewhere (XMILE, an edit) need not.
 #[test]
-fn an_except_default_written_as_elements_names_the_elements_it_loses() {
-    // A default that reads external data has no :EXCEPT: equation; the
-    // elements only it defines are not written, and the warning names them.
-    // Hand-built: the MDL reader keeps such a default only with every element
-    // in a slot, but a datamodel from elsewhere (XMILE, an edit) need not.
-    let z = arrayed_aux(
-        "z",
-        &["DimA"],
-        vec![("A1", "1")],
-        Some("{GET DIRECT DATA('data.csv', 'B', '2', 'C')}"),
-        true,
-    );
-    let project = project_with_dims(
-        vec![make_model(vec![z])],
-        vec![named_dim("DimA", &["A1", "A2", "A3"])],
-    );
-    let (_, warnings) = project_to_mdl_with_warnings(&project).expect("write");
-    let warned = message_mentioning(&warnings, "default is not kept").expect("a warning");
-    assert!(
-        warned
-            .message
-            .contains("the 2 elements only the default defines (a2; a3) are not written")
-            && !warned.message.contains("table's input"),
-        "{warnings:?}"
-    );
-}
-
-#[test]
-fn the_elements_a_dropped_default_defines_are_named_a_few_and_counted() {
-    // Four dimensions of 100 elements: the warning names a few of the
-    // elements only the default defines and counts the rest, never building
-    // the 100 million keys.
-    let names: Vec<String> = (1..=100).map(|i| format!("e{i}")).collect();
-    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-    let dims = ["D1", "D2", "D3", "D4"];
-    let z = arrayed_aux(
-        "z",
-        &dims,
-        vec![("e1,e1,e1,e1", "1")],
-        Some("{GET DIRECT DATA('data.csv', 'B', '2', 'C')}"),
-        true,
-    );
-    let project = project_with_dims(
-        vec![make_model(vec![z])],
-        dims.iter().map(|d| named_dim(d, &refs)).collect(),
-    );
-    let (_, warnings) = project_to_mdl_with_warnings(&project).expect("write");
-    let warned = message_mentioning(&warnings, "default is not kept").expect("a warning");
-    assert!(warned.message.len() < 1000, "{}", warned.message.len());
-    assert!(warned.message.contains("99999999"), "{}", warned.message);
+fn an_except_default_that_is_no_expression_is_written_as_it_stands() {
+    let data = "{GET DIRECT DATA('data.csv', 'B', '2', 'C')}";
+    let rows = [
+        (
+            vec![("A1", "1")],
+            data,
+            "z[DimA] :EXCEPT: [A1]:=\n\tGET DIRECT DATA(",
+        ),
+        (vec![], data, "z[DimA]:=\n\tGET DIRECT DATA("),
+        (
+            vec![("A1", "1")],
+            UNPARSEABLE,
+            "z[DimA] :EXCEPT: [A1]=\n\t1 :AND: 2",
+        ),
+        (vec![], UNPARSEABLE, "z[DimA]=\n\t1 :AND: 2"),
+    ];
+    for (elements, default, written) in rows {
+        let mut z = arrayed_aux("z", &["DimA"], elements.clone(), Some(default), true);
+        z.set_documentation("what z is");
+        let project = project_with_dims(
+            vec![make_model(vec![z])],
+            vec![named_dim("DimA", &["A1", "A2", "A3"])],
+        );
+        let (save, warnings) = project_to_mdl_with_warnings(&project).expect("write");
+        let save = save.replace("\r\n", "\n");
+        assert!(save.contains(written), "{save}");
+        assert!(save.contains("what z is"), "{save}");
+        assert!(message_mentioning(&warnings, "default is not kept").is_none());
+        if !elements.is_empty() {
+            assert!(save.contains("z[A1]=\n\t1\n"), "{save}");
+        }
+    }
 }

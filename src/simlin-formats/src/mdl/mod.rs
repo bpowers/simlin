@@ -94,8 +94,7 @@ pub fn project_to_mdl(project: &Project) -> Result<String> {
 ///     names (emitted as a plain name mapping); a variable that defines only
 ///     some elements of its dimensions (read back over the dimensions of
 ///     exactly the elements it defines); an `:EXCEPT:` default that could not
-///     be written (its dimensions' elements unknown, external data, an
-///     equation that does not parse, or one that defines every element); an
+///     be written (its dimensions' elements unknown, or no element taking it); an
 ///     equation that computes a subscript (`x[Age - 1]`), which Vensim does
 ///     not allow (written once per element, and read back so);
 ///   - groups: a multi-word group name (the reader truncates the banner at the
