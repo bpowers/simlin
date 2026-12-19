@@ -801,8 +801,9 @@ fn a_range_whose_ends_move() {
 }
 
 /// What an allocation is: nobody gets more than was asked for, together they get
-/// no more than there is, and they get all of it but for what whole numbers
-/// leave over. Whatever the curves are, how far apart, and how little there is.
+/// no more than there is, and they get all of it but for what whole numbers and
+/// a fixed quantity leave over. Whatever the curves are, how far apart, and how
+/// little there is.
 #[test]
 fn an_allocation_gives_out_what_there_is() {
     let mut random = Random(0x9e37_79b9_7f4a_7c15);
@@ -811,17 +812,17 @@ fn an_allocation_gives_out_what_there_is() {
         let mut text = "dim D = a b c\ndim K = kind priority width extra".to_string();
         let mut asked = Vec::new();
         for d in ["a", "b", "c"] {
-            let request = random.pick(&[0.0, 1.0, 10.0, 100.0, 1e6, -5.0]);
-            asked.push(f64::max(request, 0.0));
+            let request = random.pick(&[0.0, 0.25, 1.0, 10.0, 100.5, 1e6, -5.0]);
             let kind = random.below(6) + whole;
+            asked.push((f64::max(request, 0.0), kind));
             let priority = random.pick(&["0", "1", "5", "5", "-3", "100"]);
             let width = random.pick(&["0", "0.1", "1", "30"]);
-            let extra = random.pick(&["0.5", "1", "3"]);
+            let extra = random.pick(&["0", "0.5", "1", "3"]);
             text += &format!(
                 "\nr[{d}] = {request}\np[{d},kind] = {kind}\np[{d},priority] = {priority}\np[{d},width] = {width}\np[{d},extra] = {extra}"
             );
         }
-        let wanted: f64 = asked.iter().sum();
+        let wanted: f64 = asked.iter().map(|a| a.0).sum();
         let available = wanted * random.pick(&[0.0, 1e-7, 1e-4, 0.3, 0.999, 1.2]);
         text += &format!("\ny[D] = ALLOCATE AVAILABLE(r[D], p[D,kind], {available})");
         let (compiled, specs) = compile(&text, Limits::default()).unwrap();
@@ -829,22 +830,28 @@ fn an_allocation_gives_out_what_there_is() {
         run.to_end().unwrap();
         let given = ["y[a]", "y[b]", "y[c]"].map(|y| series(&run, y)[0]);
         let near = 1e-9 * available.max(1.0);
-        for (given, asked) in given.iter().zip(&asked) {
+        let short = available < wanted;
+        for (given, (asked, kind)) in given.iter().zip(&asked) {
             assert!(*given >= 0.0 && *given <= asked + near, "{text}\n{given}");
+            let whole = *kind < 10 || !short || given.fract() == 0.0;
+            assert!(whole, "{text}\n{given}");
+            let fixed = *kind != 0 || *given == 0.0 || given == asked;
+            assert!(fixed, "{text}\n{given}");
         }
         let all: f64 = given.iter().sum();
         assert!(all <= available + near, "{text}\n{given:?} is {all}");
-        if whole == 0 {
+        if asked.iter().all(|(_, kind)| (1..=5).contains(kind)) {
             assert!(
                 all >= available.min(wanted) - near,
                 "{text}\n{given:?} is {all}"
             );
         }
     }
-    // The reviewer's two, and a curve that no price brings down.
+    // Far past the priorities, and by curves that no price brings down, which
+    // are all cut alike.
     let three = "dim D = a b c\ndim K = 4\nr[D] = 100\ny = SUM(ALLOCATE AVAILABLE(r[*], p[*,1], 10))\np[D,K] = IF K = 1 THEN 5 ELSE IF K = 2 THEN 1 ELSE IF K = 3 THEN 1 ELSE #";
     let near = |extra: &str| three.replace('#', extra) + "\nz = ROUND(y * 1000000) / 1000000";
-    check(&[(&near("1"), "z", &[10.0]), (&near("0"), "z", &[NAN])]);
+    check(&[(&near("1"), "z", &[10.0]), (&near("0"), "z", &[10.0])]);
 }
 
 /// Every action there is, on the selection 1, 0, 3, -2 and the values 2, 4, 6,

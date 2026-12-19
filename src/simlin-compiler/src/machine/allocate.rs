@@ -12,16 +12,15 @@ use super::Memory;
 pub type Profile = [f64; 4];
 
 /// Shares `available` among the requests at the one price where the demands add
-/// up to it.
+/// up to it. No more is given out than there is, whatever the curves are.
 ///
 /// Where a curve is a step there may be no such price: just below one the
 /// demands are more than there is, and just above it less. Then those that are
 /// on the step share what the others leave, in proportion to what they lose by
-/// it, so what is given out is what there is. What Vensim does there is
-/// unverified: no run checked in has a step. A curve in whole numbers gives what
-/// it does above the price, and leaves the rest.
-///
-/// Curves that no price brings under what there is have no answer.
+/// it; in whole numbers, less what does not come to one. A fixed quantity (kind
+/// 0) is given whole or not at all. Where no price brings the demands under what
+/// there is, as with an elasticity of 0, all are cut alike. What Vensim does in
+/// any of these is unverified: no run checked in has one.
 pub fn allocate(d: &Memory, requests: &Memory, profiles: &[Profile], available: f64) {
     let give = |share: &dyn Fn(f64, &Profile) -> f64| {
         let each = d.iter().zip(requests).zip(profiles);
@@ -43,16 +42,13 @@ pub fn allocate(d: &Memory, requests: &Memory, profiles: &[Profile], available: 
     let mut low = priorities().fold(f64::INFINITY, f64::min);
     let mut high = priorities().fold(f64::NEG_INFINITY, f64::max);
     // Out to where there is less demand than there is to give, and to where
-    // there is as much, each time twice as far.
+    // there is as much, each time twice as far. There may be no such place.
     let mut reach = 1.0;
-    while !falls_short(high) {
-        if !high.is_finite() {
-            return give(&|_, _| f64::NAN);
-        }
+    while !falls_short(high) && high < f64::INFINITY {
         (low, high, reach) = (high, high + reach, reach * 2.0);
     }
     reach = 1.0;
-    while falls_short(low) {
+    while falls_short(low) && low > f64::NEG_INFINITY {
         (low, high, reach) = (low - reach, low, reach * 2.0);
     }
     for _ in 0..100 {
@@ -66,15 +62,28 @@ pub fn allocate(d: &Memory, requests: &Memory, profiles: &[Profile], available: 
             break;
         }
     }
-    let left = (available - total(high)) / (total(low) - total(high));
+    let (most, least) = (total(low), total(high));
+    if most <= available {
+        return give(&|r, p| demand(low, r, p));
+    }
+    // How much of the step there is enough for, or how much of everything.
+    let (part, cut) = if least > available {
+        (0.0, available / least)
+    } else {
+        ((available - least) / (most - least), 1.0)
+    };
     give(&|r, p| {
         let above = demand(high, r, p);
-        if p[0] >= 10.0 {
-            above
-        } else {
-            above + left * (demand(low, r, p) - above)
-        }
+        let part = if is_fixed(p[0]) { 0.0 } else { part };
+        let share = (above + part * (demand(low, r, p) - above)) * cut;
+        if p[0] >= 10.0 { share.floor() } else { share }
     });
+}
+
+/// Whether a kind of curve is that of a fixed quantity, in fractions or in whole
+/// numbers.
+fn is_fixed(kind: f64) -> bool {
+    !(1..=5).contains(&(kind as i32 % 10))
 }
 
 /// How much of a request a price leaves, by the requester's demand curve.

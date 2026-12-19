@@ -1011,18 +1011,6 @@ const DIFFERENT: &[Parting] = &[
         p.named_dimension("b", &["b1", "b2"])
             .array_aux("b[b]", "b * 13")
     }),
-    // Profiles that are 0 at the first step, three steps at one price. Those who
-    // are on a step share what there is, where the bytecode gives nothing out.
-    ("allocate_available(request[d], frozen[d,1], supply)", |p| {
-        p.indexed_dimension("xp", 4)
-            .array_aux("request[D]", "10")
-            .array_aux("frozen[D,xp]", "0")
-            .aux("supply", "15", None)
-            .array_aux(
-                "y[D]",
-                "allocate_available(request[d], frozen[d,1], supply)",
-            )
-    }),
 ];
 
 /// What a run of `project`'s model `main` gives, made as every host makes it,
