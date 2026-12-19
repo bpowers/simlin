@@ -1080,3 +1080,79 @@ class TestVarFromDict:
         d: dict[str, Any] = {"type": "bogus", "name": "x"}
         with pytest.raises(SimlinRuntimeError, match="unknown variable type"):
             structure_variable(d)
+
+
+class TestCheckUnits:
+    """check_units() lists every unit problem the engine reports, and nothing else.
+
+    The rows cover the three kinds the engine has (``UnitErrorKind``): a
+    mismatch within an equation, one between variables, and units that are wrong
+    in themselves, whose error codes are the parser's own.
+    """
+
+    @staticmethod
+    def _model(tmp_path: Path, **equations: tuple[str, str]) -> Model:
+        """A model of auxiliaries, each given as (equation, units)."""
+        project = {
+            "name": "units",
+            "simSpecs": {"startTime": 0, "endTime": 1, "dt": "1"},
+            "models": [
+                {
+                    "name": "main",
+                    "auxiliaries": [
+                        {"name": name, "equation": equation, "units": units}
+                        for name, (equation, units) in equations.items()
+                    ],
+                }
+            ],
+        }
+        path = tmp_path / "units.sd.json"
+        path.write_text(json.dumps(project))
+        return simlin.load(path)
+
+    @pytest.mark.parametrize(
+        ("equations", "expected"),
+        [
+            pytest.param(
+                {"apples": ("3", "apple"), "fruit": ("apples * 2", "pear")},
+                [("fruit", "computes to units 'apple'")],
+                id="an equation and its declared units disagree",
+            ),
+            pytest.param(
+                {
+                    "apples": ("3", "apple"),
+                    "pears": ("2", "pear"),
+                    "fruit": ("apples + pears", "apple"),
+                },
+                [("fruit", "'apple' and 'pear' don't")],
+                id="an equation adds different units",
+            ),
+            pytest.param(
+                {"a": ("3", "apple"), "b": ("2", "pear"), "c": ("a", ""), "d": ("b + c", "")},
+                [("", "are inconsistent with each other")],
+                id="units worked out across variables disagree",
+            ),
+            pytest.param(
+                {"a": ("3", "widget (")},
+                [("a", "ends unexpectedly")],
+                id="units that do not parse",
+            ),
+            pytest.param(
+                {"a": ("3", "each(widget)")},
+                [("a", "cannot contain a function call")],
+                id="units that call a function",
+            ),
+            pytest.param({"a": ("3", "apple"), "b": ("a", "apple")}, [], id="units that agree"),
+            pytest.param({"a": ("no_such_name", "apple")}, [], id="an error that is not of units"),
+        ],
+    )
+    def test_lists_unit_problems(
+        self,
+        tmp_path: Path,
+        equations: dict[str, tuple[str, str]],
+        expected: list[tuple[str, str]],
+    ) -> None:
+        issues = self._model(tmp_path, **equations).check_units()
+        for variable, reason in expected:
+            assert any(i.variable == variable and reason in i.message for i in issues), issues
+        assert bool(issues) == bool(expected)
