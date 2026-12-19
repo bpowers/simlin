@@ -409,3 +409,45 @@ fn a_function_over_a_computed_row_reads_all_of_it() {
         );
     }
 }
+
+/// A smooth, a lag or a starting value of each element of an array is an array
+/// the model has to keep, which an equation cannot do inside a sum: it is
+/// refused, where it would otherwise be one element's. Written out as a
+/// variable it is right, and so is one of a whole array the model has, or of
+/// one number.
+#[test]
+fn what_is_kept_for_each_element_inside_a_sum_is_refused() {
+    for dims in ["E", "E,D", "D", ""] {
+        for (eqn, func) in [
+            ("SUM(SMTH1(v[*] + TIME, 2))", "smth1"),
+            ("SUM(PREVIOUS(v[*] * w[*]))", "previous"),
+            ("SUM(INIT(v[*] + w[*]))", "init"),
+            ("MAX(INIT(m[*, i]))", "init"),
+            ("SUM(INIT(w[INT(v[*:Late])]))", "init"),
+            ("SUM(v[*] * PREVIOUS(SUM(m[*, *]) + w[*], 0))", "previous"),
+            ("VECTOR SELECT(v[*], DELAY1(w[*], 2), 0, 0, 0)", "delay1"),
+        ] {
+            assert_refused(
+                &over_e_and_d(&aux_t(dims, eqn)),
+                "t",
+                &format!("'{func}' has one value for each element of the equation"),
+            );
+        }
+    }
+    let project = over_e_and_d(
+        r#"<aux name="kept"><dimensions><dim name="E"/></dimensions><eqn>INIT(w[E] + TIME)</eqn></aux>
+<aux name="apart"><dimensions><dim name="E"/></dimensions><eqn>SUM(kept[*])</eqn></aux>
+<aux name="stored"><dimensions><dim name="E"/></dimensions><eqn>SUM(PREVIOUS(w[*]))</eqn></aux>
+<aux name="number"><dimensions><dim name="E"/></dimensions><eqn>SUM(w[*] * INIT(1 + SUM(w[*])))</eqn></aux>
+<aux name="own"><dimensions><dim name="E"/></dimensions><eqn>PREVIOUS(v[*] * w[*])</eqn></aux>"#,
+    );
+    assert_computes(
+        &project,
+        &[
+            ("apart[p]", &[6.0; 3]),
+            ("stored[q]", &[0.0, 6.0, 6.0]),
+            ("number[r]", &[42.0; 3]),
+            ("own[r]", &[0.0, 6.0, 6.0]),
+        ],
+    );
+}

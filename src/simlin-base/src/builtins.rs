@@ -676,6 +676,17 @@ impl BuiltinSig {
         BY_NAME.get(name).copied()
     }
 
+    /// Whether argument `position` of a call that passes `count` of them is an
+    /// array operand, from the name alone: what [`BuiltinFn::arg_kinds`] says
+    /// of the typed call.
+    pub fn takes_an_array_at(&self, position: usize, count: usize) -> bool {
+        if self.unary_reduces && count == 1 {
+            return true;
+        }
+        let kind = self.arg_kinds.get(position).or(self.arg_kinds.last());
+        matches!(kind, Some(ArgKind::Array { .. }))
+    }
+
     /// Whether the builtin is one of the `LOOKUP` family: its first argument
     /// is the table it reads ([`ArgKind::Table`]), its second the index. The
     /// one statement of which builtins those are, so a pass that treats a

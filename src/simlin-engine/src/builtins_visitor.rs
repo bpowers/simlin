@@ -13,7 +13,7 @@ use crate::capture::{
 use crate::snapshot_arg::{SnapshotAccess, SnapshotArg, SnapshotIndex};
 use crate::variable::ElementScope;
 use simlin_base::ast::{Ast, Expr0, IndexExpr0, Literal};
-use simlin_base::builtins::{UntypedBuiltinFn, is_builtin_fn};
+use simlin_base::builtins::{BuiltinSig, UntypedBuiltinFn, is_builtin_fn};
 use simlin_base::common::{
     Canonical, CanonicalDimensionName, CanonicalElementName, EquationError, Ident, IdentMap,
     IdentSet, RawIdent, canonicalize,
@@ -347,6 +347,9 @@ pub struct BuiltinVisitor<'a> {
     vars: IndexMap<Ident<Canonical>, ImplicitVar>,
     n: usize,
     self_allowed: bool,
+    /// The walk is inside an operand some builtin reads as an array, where a
+    /// `*` ranges over its axis rather than naming the element being computed.
+    in_array_operand: bool,
     /// The parent's declared axes, when the body being walked is an
     /// apply-to-all body or one slot of one: what a subscript naming one of
     /// them spans, what a structural capture applies over, and the axes a
@@ -385,6 +388,7 @@ impl<'a> BuiltinVisitor<'a> {
             vars: Default::default(),
             n: 0,
             self_allowed: false,
+            in_array_operand: false,
             dimensions: Vec::new(),
             dimension_names: Vec::new(),
             active_subscript: None,
@@ -698,6 +702,27 @@ impl<'a> BuiltinVisitor<'a> {
         Ok(reference)
     }
 
+    /// Refuse to move `arg`, an argument of `func`, into a helper when it
+    /// ranges over an axis of its own: `SUM(SMTH1(x[*], 3))` smooths each
+    /// element of `x`, and a helper holds one value for each element of the
+    /// EQUATION, where the `*` would name that element.
+    fn refuse_a_ranging_argument(&self, func: &str, arg: &Expr0) -> Result<(), EquationError> {
+        if !self.in_array_operand || !ranges_over_an_axis(arg) {
+            return Ok(());
+        }
+        let loc = arg.get_loc();
+        eqn_err!(
+            NotSimulatable,
+            loc.start,
+            loc.end,
+            format!(
+                "'{func}' has one value for each element of the equation, and here it would need \
+                 one for each element of an array inside it; give '{func}' and what it reads a \
+                 variable of their own, with an element for each"
+            )
+        )
+    }
+
     /// File one helper this walk synthesized -- the only writer of `vars`.
     /// `capture::insert_implicit_var` owns the rule for two helpers claiming
     /// one name: a repeat is idempotent, a different helper is refused before
@@ -773,6 +798,7 @@ impl<'a> BuiltinVisitor<'a> {
                 // means one element's value under the active element.
                 Var(name, _) if !self.arg_needs_element_scope(&name) => name.as_str().to_string(),
                 arg => {
+                    self.refuse_a_ranging_argument(func, &arg)?;
                     let hoisted =
                         HoistedArg::new(self.variable_name, self.n, i, arg, self.element_scope());
                     let src = hoisted.ident().to_string();
@@ -802,6 +828,14 @@ impl<'a> BuiltinVisitor<'a> {
         Ok(Var(RawIdent::new_from_str(&output), loc))
     }
 
+    /// The builtin `func` calls, unless a project macro stands in its place.
+    fn array_builtin(&self, func: &str) -> Option<&'static BuiltinSig> {
+        match self.macro_registry.resolve_call(func, self.enclosing_model) {
+            MacroCallResolution::Expand(_) => None,
+            _ => BuiltinSig::by_name(func),
+        }
+    }
+
     fn walk(&mut self, expr: Expr0) -> Result<Expr0, EquationError> {
         use Expr0::*;
         use std::mem;
@@ -817,8 +851,19 @@ impl<'a> BuiltinVisitor<'a> {
             App(UntypedBuiltinFn(func, args), loc) => {
                 let orig_self_allowed = self.self_allowed;
                 self.self_allowed |= func == "previous" || func == "size";
-                let args: Result<Vec<Expr0>, EquationError> =
-                    args.into_iter().map(|e| self.walk(e)).collect();
+                let outer = self.in_array_operand;
+                let builtin = self.array_builtin(&func);
+                let count = args.len();
+                let args: Result<Vec<Expr0>, EquationError> = args
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, arg)| {
+                        self.in_array_operand =
+                            outer || builtin.is_some_and(|sig| sig.takes_an_array_at(i, count));
+                        self.walk(arg)
+                    })
+                    .collect();
+                self.in_array_operand = outer;
                 self.self_allowed = orig_self_allowed;
                 let args = args?;
 
@@ -907,6 +952,7 @@ impl<'a> BuiltinVisitor<'a> {
                         } else {
                             CaptureKind::Init
                         };
+                        self.refuse_a_ranging_argument(&func, &arg0)?;
                         self.hoist_capture(kind, arg0)?
                     } else {
                         arg0
@@ -965,6 +1011,32 @@ impl<'a> BuiltinVisitor<'a> {
         };
 
         Ok(result)
+    }
+}
+
+/// Whether `expr` has a value for each element of some axis when it stands in an
+/// array operand: a `*`, a star range or a range of its own, outside any array
+/// operand inside it, which reads that one whole.
+fn ranges_over_an_axis(expr: &Expr0) -> bool {
+    match expr {
+        Expr0::Const(..) | Expr0::Var(..) => false,
+        Expr0::Subscript(_, indices, _) => indices.iter().any(|index| match index {
+            IndexExpr0::Wildcard(_) | IndexExpr0::StarRange(..) | IndexExpr0::Range(..) => true,
+            IndexExpr0::DimPosition(..) => false,
+            IndexExpr0::Expr(expr) => ranges_over_an_axis(expr),
+        }),
+        Expr0::App(UntypedBuiltinFn(func, args), _) => {
+            let sig = BuiltinSig::by_name(func);
+            args.iter().enumerate().any(|(i, arg)| {
+                !sig.is_some_and(|sig| sig.takes_an_array_at(i, args.len()))
+                    && ranges_over_an_axis(arg)
+            })
+        }
+        Expr0::Op1(_, inner, _) => ranges_over_an_axis(inner),
+        Expr0::Op2(_, l, r, _) => ranges_over_an_axis(l) || ranges_over_an_axis(r),
+        Expr0::If(c, t, f, _) => {
+            ranges_over_an_axis(c) || ranges_over_an_axis(t) || ranges_over_an_axis(f)
+        }
     }
 }
 
