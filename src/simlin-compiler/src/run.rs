@@ -80,7 +80,8 @@ impl Grid {
                 "a run from {start} to {stop} by {dt} would take {steps} steps, and the most there can be is {most}"
             ));
         }
-        let every = save.max(dt) / dt;
+        // A quotient too large for a number is of a run that saves one row.
+        let every = (save.max(dt) / dt).min(f64::MAX);
         let every = if (every - every.round()).abs() <= STEP_TOLERANCE {
             every.round()
         } else {
@@ -489,6 +490,8 @@ mod tests {
         // The stop is between two steps.
         saves(0.0, 1.0, 0.3, 0.3, 3, &[0.0, 1.0, 2.0, 3.0]);
         saves(0.0, 1.0, 1.0, 1e300, 1, &[0.0]);
+        // More steps between two rows than there are numbers.
+        saves(0.0, 1.0, 0.5, 1e308, 2, &[0.0]);
     }
 
     #[test]

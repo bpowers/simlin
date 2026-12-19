@@ -1,7 +1,7 @@
 # simlin-compiler
 
 A system dynamics compiler that does its work in one batch, and the machine that runs what it makes.
-It depends on nothing, has no unsafe code, and reads no files: a host gives it a project as plain data (`project.rs`) and gets back a compiled project or every finding there is.
+It depends on `unicode-xid` alone (what a letter is, in any script), has no unsafe code, and reads no files: a host gives it a project as plain data (`project.rs`) and gets back a compiled project or every finding there is.
 [simlin-engine](/src/simlin-engine/CLAUDE.md) is what the products compile and run with, and [its simulation module](/src/simlin-engine/src/simulation/mod.rs) is the one place that uses this crate.
 The root `CLAUDE.md` holds the development rules; this file is a map of where functionality lives (paths are relative to this crate's `src/`) and of the standing invariants code in this crate keeps.
 

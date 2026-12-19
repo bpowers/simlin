@@ -9,5 +9,9 @@ description = "Compiles a system dynamics project in one batch and runs it on an
 [lib]
 crate-type = ["rlib"]
 
+[dependencies]
+# What a letter is, in every script a name can be written in.
+unicode-xid = "0.2"
+
 [lints.rust]
 unsafe_code = "forbid"

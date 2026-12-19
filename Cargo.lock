@@ -2366,6 +2366,9 @@ dependencies = [
 [[package]]
 name = "simlin-compiler"
 version = "0.1.0"
+dependencies = [
+ "unicode-xid",
+]
 
 [[package]]
 name = "simlin-diagram"

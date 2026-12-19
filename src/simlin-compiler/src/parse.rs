@@ -7,6 +7,8 @@
 //! Every equation of a project is parsed into one [`Ast`]; a node is an index
 //! into it.
 
+use unicode_xid::UnicodeXID;
+
 use crate::function::Function;
 use crate::ir::Binary;
 use crate::names::{Names, Sym};
@@ -339,9 +341,13 @@ impl Parser<'_> {
     /// A name or a keyword at `i`, and its length.
     fn word(&mut self, i: usize) -> Parsed<(Token, usize)> {
         let rest = &self.text[i..];
-        let len = rest
-            .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.'))
-            .unwrap_or(rest.len());
+        let starts = |c: char| c == '_' || c.is_xid_start();
+        let is_in = |c: char| c == '_' || c == '.' || c.is_xid_continue();
+        let len = if rest.starts_with(starts) {
+            rest.find(|c| !is_in(c)).unwrap_or(rest.len())
+        } else {
+            0
+        };
         if len == 0 {
             let c = rest.chars().next().map_or(1, char::len_utf8);
             return self.error_at(i, i + c, "this character has no meaning here");

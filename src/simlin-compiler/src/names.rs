@@ -215,13 +215,20 @@ impl Names {
 /// The canonical form of a name as written: trimmed, in lower case, each run of
 /// space (a written `\n` included) one underscore, and a period outside quotes
 /// [`PATH`].
+///
+/// A host that looks a name up in the results has to spell it as this does, and
+/// simlin-base has the same function for that.
 pub fn canonicalize(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut rest = raw.trim();
     while !rest.is_empty() {
         // The next part of it that is in quotes, or that is not. A quote that
         // is never closed is a character.
-        let closing = rest.strip_prefix('"').and_then(|inside| inside.find('"'));
+        let closing = rest.strip_prefix('"').and_then(|inside| {
+            let mut quotes = inside.match_indices('"').map(|(at, _)| at);
+            let closes = quotes.find(|&at| !inside[..at].ends_with('\\'));
+            closes.or_else(|| inside.strip_suffix('"').map(str::len))
+        });
         let (part, end) = match closing {
             Some(n) => (&rest[1..n + 1], n + 2),
             None => {
@@ -237,31 +244,30 @@ pub fn canonicalize(raw: &str) -> String {
 }
 
 fn canonicalize_part(part: &str, quoted: bool, out: &mut String) {
+    let start = out.len();
+    let escapes = part.contains('\\').then(|| part.replace("\\\\", "\\"));
+    let part = escapes.as_deref().unwrap_or(part);
     let mut chars = part.chars().peekable();
     let mut in_space = false;
     while let Some(c) = chars.next() {
-        let next = chars.peek().copied();
-        let written_break = c == '\\' && matches!(next, Some('n' | 'r'));
-        if c.is_whitespace() || written_break {
-            if written_break {
-                chars.next();
-            }
-            if !in_space {
-                out.push('_');
-            }
-            in_space = true;
-            continue;
+        let written_break = c == '\\' && matches!(chars.peek(), Some('n' | 'r'));
+        if written_break {
+            chars.next();
         }
-        in_space = false;
+        let is_space = written_break || matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{a0}');
         match c {
-            '\\' if next == Some('\\') => {
-                chars.next();
-                out.push('\\');
-            }
+            _ if is_space && in_space => {}
+            _ if is_space => out.push('_'),
             '.' => out.push(if quoted { QUOTED_PERIOD } else { PATH }),
-            c if c.is_ascii() => out.push(c.to_ascii_lowercase()),
-            c => out.extend(c.to_lowercase()),
+            c => out.push(c.to_ascii_lowercase()),
         }
+        in_space = is_space;
+    }
+    // The small form of a letter can depend on those beside it.
+    if !part.is_ascii() {
+        let small = out[start..].to_lowercase();
+        out.truncate(start);
+        out.push_str(&small);
     }
 }
 

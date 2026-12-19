@@ -18,6 +18,8 @@
 
 mod findings;
 mod project;
+#[cfg(test)]
+mod tests;
 
 pub use findings::diagnostics;
 
