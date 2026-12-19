@@ -68,6 +68,12 @@ fn whose_fault_it_is_and_where() {
             "y = f(1) + f(2)\nmodel f(p) = o\np = 0\no = p + q",
             vec!["f.o UnknownVariable 0 4..5"],
         ),
+        // Of a dimension, whoever is over it.
+        (
+            "dim D = a b\ndim P = b c of D\nx[P] = P",
+            vec!["main.x Dimensions"],
+        ),
+        ("dim D = a b\ndim P = b c of D\nx[D] = D", vec![]),
         // A model that is not used is not looked into.
         ("x = 1\nmodel sub\ny = q", vec![]),
         // The equation that calls for what cannot be made, and not the name of
@@ -181,6 +187,17 @@ fn what_is_wrong_is_said() {
             "dim D = a b\ndim d = p q",
             Duplicate,
             "two dimensions are named 'd'",
+        ),
+        // By which of its places an element is then numbered nobody has said.
+        (
+            "dim D = a b\ndim P = b c of D\nx[P] = P",
+            Dimensions,
+            "the dimension 'P' is a part of 'd', which does not have all of its elements",
+        ),
+        (
+            "dim N = 2\ndim P = 3 of N\nx[P] = P",
+            Dimensions,
+            "the dimension 'P' is a part of 'n', which does not have all of its elements",
         ),
         ("x = SUM(3 + *)", Syntax, "a value belongs here"),
         (

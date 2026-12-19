@@ -118,7 +118,16 @@ impl Lower<'_> {
                         dim,
                         len: self.flat.dims.len(dim),
                     });
-                    continue;
+                    let Some(of) = self.flat.dims.no_part_of(dim) else {
+                        continue;
+                    };
+                    let of = self.names.str(self.flat.dims.name(of));
+                    (
+                        FindingKind::Dimensions,
+                        format!(
+                            "the dimension '{d}' is a part of '{of}', which does not have all of its elements"
+                        ),
+                    )
                 }
                 Some(_) => (
                     FindingKind::Dimensions,
