@@ -18,7 +18,6 @@ mod backbone;
 mod compose;
 pub mod config;
 pub mod cost;
-mod detect_ltm_loops;
 #[cfg(any(test, feature = "layout_eval"))]
 pub mod edit_audit;
 #[cfg(any(test, feature = "layout_eval"))]
@@ -51,7 +50,7 @@ use self::elements::{
 };
 pub use self::incremental::incremental_layout;
 use self::metadata::ComputedMetadata;
-pub use self::metadata::{compute_dependency_metadata, compute_layout_metadata, compute_metadata};
+pub use self::metadata::compute_metadata;
 use self::state::LayoutState;
 
 /// `view` with every name sided and wrapped as a diagram drawn here would have
@@ -154,7 +153,7 @@ pub fn generate_layout_with_config(
 ) -> Result<datamodel::StockFlow, String> {
     let not_found = || format!("model '{}' not found in project", model_name);
     let model = project.get_model(model_name).ok_or_else(not_found)?;
-    let metadata = compute_dependency_metadata(project, model_name).ok_or_else(not_found)?;
+    let metadata = compute_metadata(project, model_name).ok_or_else(not_found)?;
     fresh_layout(model, &metadata, config)
 }
 

@@ -225,61 +225,6 @@ fn test_compute_metadata_includes_isolated_flows_when_stocks_exist() {
 }
 
 #[test]
-fn test_compute_metadata_populates_feedback_loops_from_model_metadata() {
-    let model = datamodel::Model {
-        name: TEST_MODEL.to_string(),
-        sim_specs: None,
-        variables: vec![
-            datamodel::Variable::Aux(datamodel::Aux {
-                ident: "x".to_string(),
-                equation: datamodel::Equation::Scalar("y".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                compat: datamodel::Compat {
-                    visibility: datamodel::Visibility::Public,
-                    ..datamodel::Compat::default()
-                },
-                ai_state: None,
-                uid: Some(1),
-            }),
-            datamodel::Variable::Aux(datamodel::Aux {
-                ident: "y".to_string(),
-                equation: datamodel::Equation::Scalar("x".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                compat: datamodel::Compat {
-                    visibility: datamodel::Visibility::Public,
-                    ..datamodel::Compat::default()
-                },
-                ai_state: None,
-                uid: Some(2),
-            }),
-        ]
-        .into(),
-        views: Vec::new(),
-        loop_metadata: vec![datamodel::LoopMetadata {
-            uids: vec![1, 2],
-            deleted: false,
-            name: "R1".to_string(),
-            description: String::new(),
-        }],
-        groups: Vec::new(),
-        macro_spec: None,
-    };
-
-    let project = test_project(model);
-    let metadata = compute_metadata(&project, TEST_MODEL).unwrap();
-    assert_eq!(metadata.feedback_loops.len(), 1);
-    assert_eq!(metadata.feedback_loops[0].name, "R1");
-    assert_eq!(
-        metadata.feedback_loops[0].causal_chain(),
-        &["x".to_string(), "y".to_string(), "x".to_string()]
-    );
-}
-
-#[test]
 fn test_chain_importance_formula() {
     let mut stock_to_inflows: HashMap<String, Vec<String>> = HashMap::new();
     let mut stock_to_outflows: HashMap<String, Vec<String>> = HashMap::new();
@@ -584,61 +529,6 @@ fn test_deps_fallback_on_compile_error() {
         result.is_ok(),
         "layout should succeed despite compile error, via fallback"
     );
-}
-
-#[test]
-fn test_ltm_fallback_on_sim_error() {
-    // A model with loop_metadata but that can't be simulated should
-    // fall back to persisted loop_metadata UIDs for feedback loops.
-    let model = datamodel::Model {
-        name: TEST_MODEL.to_string(),
-        sim_specs: None,
-        variables: vec![
-            datamodel::Variable::Aux(datamodel::Aux {
-                ident: "x".to_string(),
-                equation: datamodel::Equation::Scalar("y".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                ai_state: None,
-                uid: Some(1),
-                compat: datamodel::Compat {
-                    visibility: datamodel::Visibility::Public,
-                    ..Default::default()
-                },
-            }),
-            datamodel::Variable::Aux(datamodel::Aux {
-                ident: "y".to_string(),
-                equation: datamodel::Equation::Scalar("x".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                ai_state: None,
-                uid: Some(2),
-                compat: datamodel::Compat {
-                    visibility: datamodel::Visibility::Public,
-                    ..Default::default()
-                },
-            }),
-        ]
-        .into(),
-        views: Vec::new(),
-        loop_metadata: vec![datamodel::LoopMetadata {
-            uids: vec![1, 2],
-            deleted: false,
-            name: "R1".to_string(),
-            description: String::new(),
-        }],
-        groups: Vec::new(),
-        macro_spec: None,
-    };
-    let project = test_project(model);
-    let metadata = compute_metadata(&project, TEST_MODEL).unwrap();
-
-    // Should have fallen back to persisted metadata since this minimal
-    // model doesn't have sim_specs and can't simulate.
-    assert_eq!(metadata.feedback_loops.len(), 1);
-    assert_eq!(metadata.feedback_loops[0].name, "R1");
 }
 
 #[test]
