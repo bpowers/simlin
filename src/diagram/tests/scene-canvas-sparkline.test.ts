@@ -37,6 +37,7 @@ describe('sparkline', () => {
   for (const [what, all] of [
     ['a rising line', [series(time, (i) => i)]],
     ['a line below 0', [series(time, (i) => -3 - Math.sin(i))]],
+    ['a line far below 0', [series(time, (i) => -240 + i / 40)]],
     ['a line at 0', [series(time, () => 0)]],
     ['a line for each element, on one scale', [series(time, (i) => i), series(time, (i) => -2 * i)]],
   ] as const) {
@@ -44,6 +45,9 @@ describe('sparkline', () => {
       const drawn = sparkline(all, 43, 33)!;
       const [axis, ...lines] = drawnBySvg(all, 43, 33);
       expect(axis[0][1]).toBeCloseTo(drawn.axis, 4);
+      // The scale holds 0, so its line is in the slot, whatever the values are.
+      expect(drawn.axis).toBeGreaterThanOrEqual(0);
+      expect(drawn.axis).toBeLessThanOrEqual(33);
       expect(drawn.lines).toHaveLength(lines.length);
       drawn.lines.forEach((line, l) => {
         expect(line.length / 2).toBe(lines[l].length);

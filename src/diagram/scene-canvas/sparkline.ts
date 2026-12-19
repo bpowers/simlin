@@ -47,7 +47,7 @@ export function sparkline(series: readonly Series[], width: number, height: numb
   if (!(xSpan > 0) || yMax === -Infinity) {
     return undefined;
   }
-  const ySpan = yMax - yMin || 1;
+  const ySpan = Math.max(0, yMax) - yMin || 1;
   const x = (t: number): number => (width * (t - xMin)) / xSpan;
   const y = (v: number): number => height - (height * (v - yMin)) / ySpan;
   const columns = Math.ceil(width * PointsPerUnit);
