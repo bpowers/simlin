@@ -13,6 +13,7 @@ For product design context (users, brand, design principles, tokens), see [docs/
   Surfaces /session exchange failures as `loginError` on the Login screen (the server answers a JSON `{error}` envelope; parsing is defensive so a proxy's non-JSON body can't make the failure look like a silent no-op, issue #927), and passes `user?.id` to `HostedWebEditor` as `authenticatedUserId` -- the change-signal that lets a deep link to a private project retry a load that raced session restoration (issue #933)
 - `Home.tsx` -- Home/dashboard page
 - `Login.tsx` -- Authentication UI
+- `SigningOut.tsx` -- Signing out while a project that was left is not saved: says that it waits, and after `PatienceMs`, or when the save fails, asks whether to stay signed in or to go without the changes
 - `UnsavedNotice.tsx` -- Tells the signed-in user of a project that was left and could not be saved, on whatever page they are, and leads back to it with its changes.
   `e2e/leaving.spec.ts` leaves projects and closes tabs with a slow engine, a slow server and one that refuses.
 - `NewProject.tsx` -- New project creation flow

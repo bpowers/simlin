@@ -18,7 +18,7 @@ import { holdWorker, Site } from './site';
 
 let site: Site;
 /** How the server takes a save, and what it did, in turn. */
-const server = { delay: 0, refuse: 0, loseAnswer: false, asked: [] as string[] };
+const server = { delay: 0, refuse: 0, silent: false, loseAnswer: false, asked: [] as string[] };
 
 test.beforeAll(async () => {
   site = await Site.start();
@@ -39,7 +39,7 @@ test.beforeAll(async () => {
     } else {
       setTimeout(() => {
         // Given up by the browser before it was through.
-        if (request.destroyed) {
+        if (request.destroyed || server.silent) {
           return;
         }
         server.asked.push('save');
@@ -62,7 +62,7 @@ test.afterAll(async () => {
   await site.stop();
 });
 test.beforeEach(() => {
-  Object.assign(server, { delay: 0, refuse: 0, loseAnswer: false, asked: [] });
+  Object.assign(server, { delay: 0, refuse: 0, silent: false, loseAnswer: false, asked: [] });
 });
 
 const viewBox = { x: 0, y: 0, width: 1280, height: 900 };
@@ -271,14 +271,42 @@ test('a save whose answer is lost is known to be saved', async ({ page }) => {
   expect(await closeTab(page, true)).toBe(false);
 });
 
+async function signOut(page: Page): Promise<void> {
+  await page.locator('button[aria-haspopup=true]').click();
+  await page.getByRole('menuitem', { name: 'Logout' }).click();
+}
+
 test('signing out waits for the project that was just left', async ({ page }) => {
   await site.keep('out', model());
   await site.open(page, 'out', false);
   server.delay = 1000;
   await drag(page, [400, 300], [450, 380]);
   await exit(page);
-  await page.locator('button[aria-haspopup=true]').click();
-  await page.getByRole('menuitem', { name: 'Logout' }).click();
+  await signOut(page);
+  await expect(page.getByRole('dialog')).toContainText('Saving your last changes');
   await expect.poll(() => server.asked).toEqual(['save', 'sign out']);
   expect(await place('out')).toEqual([450, 380]);
+});
+
+test('signing out asks when a save fails, or does not end', async ({ page }) => {
+  await site.keep('stuck', model());
+  await site.open(page, 'stuck', false);
+  Object.assign(server, { delay: 800, refuse: 503 });
+  await drag(page, [400, 300], [450, 380]);
+  await exit(page);
+  await signOut(page);
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('could not be saved');
+  await dialog.getByRole('button', { name: 'Stay signed in' }).click();
+  await page.getByRole('link', { name: 'Go back to them' }).click();
+  Object.assign(server, { delay: 0, refuse: 0, silent: true });
+  await expect(editor(page)).toBeVisible();
+  await exit(page);
+  await signOut(page);
+  await expect(dialog).toContainText('Saving your last changes');
+  await expect(dialog).toContainText('are not saved yet', { timeout: 8000 });
+  expect(server.asked).not.toContain('sign out');
+  await dialog.getByRole('button', { name: 'Sign out without them' }).click();
+  await expect.poll(() => server.asked).toContain('sign out');
+  expect(await closeTab(page, true)).toBe(false);
 });
