@@ -300,27 +300,23 @@ impl Lower<'_> {
             return unknown_variable(&self.names, output, span);
         };
         let used = xs.iter().fold(0, |set, &x| set | self.flat.exprs.axes(x));
-        let outer: Vec<Axis> = bits(used).map(|a| self.axes[a as usize]).collect();
+        let outer: Vec<Axis> = bits(used).map(|a| self.axes[a]).collect();
         let called = self.names.str(name).trim_start_matches(HIDDEN).to_string();
         let prefix = format!("{}{PATH}", self.hidden_name(cx.me, &called));
         // Expanding a model that has modules lowers what they are connected to,
         // which is not a part of this equation.
-        let (axes, rows) = (
-            std::mem::take(&mut self.axes),
-            std::mem::take(&mut self.rows),
-        );
-        let in_use = (self.taken, self.inside);
+        let around = std::mem::take(&mut self.axes);
         let owner = self.flat.var(cx.me).owner;
         let scope = self.expand(model, prefix, outer.clone(), path, Some(owner));
-        (self.axes, self.rows, (self.taken, self.inside)) = (axes, rows, in_use);
+        self.axes = around;
         let first = self.flat.scopes[scope as usize].first;
         // The parameters are over the axes used, which come first in their
         // equations.
         let mut renumber = Renumber([0; AXES]);
-        let mut axes = Vec::with_capacity(self.axes.len());
-        for a in bits(used).chain(bits(set_of(self.axes.len()) & !used)) {
+        let mut axes = Vec::with_capacity(self.axes.all.len());
+        for a in bits(used).chain(bits(set_of(self.axes.all.len()) & !used)) {
             renumber.0[a as usize] = axes.len() as AxisId;
-            axes.push(self.axes[a as usize]);
+            axes.push(self.axes[a]);
         }
         for (p, x) in bound.into_iter().zip(xs) {
             self.flat.scopes[scope as usize].bound.push(p);

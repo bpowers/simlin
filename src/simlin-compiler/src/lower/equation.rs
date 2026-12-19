@@ -6,7 +6,7 @@
 
 use super::models::VarKind;
 use super::reference::Read;
-use super::{Class, Equation, Fault, Flat, Lower, Lowered, Range, Target, set_of};
+use super::{Axes, Class, Equation, Fault, Flat, Lower, Lowered, Range, Target, set_of};
 use crate::dims::{DimId, NONE, Pairing};
 use crate::finding::FindingKind;
 use crate::function::Function;
@@ -68,16 +68,21 @@ type Failed = (Option<(usize, bool)>, Fault);
 impl Lower<'_> {
     /// Begins an equation of `me`: for every element of `dims`, or for one.
     pub fn start(&mut self, scope: u32, me: VarId, dims: &[Axis], element: Option<u32>) -> Context {
-        self.axes.clear();
-        self.rows.clear();
-        let at: Vec<Where> = match element {
-            None => {
-                self.axes.extend_from_slice(dims);
-                (0..dims.len()).map(|a| Where::Axis(a as AxisId)).collect()
-            }
-            Some(e) => point(e, dims).into_iter().map(Where::Element).collect(),
+        let (all, at): (_, Vec<Where>) = match element {
+            None => (
+                dims.to_vec(),
+                (0..dims.len()).map(|a| Where::Axis(a as AxisId)).collect(),
+            ),
+            Some(e) => (
+                Vec::new(),
+                point(e, dims).into_iter().map(Where::Element).collect(),
+            ),
         };
-        (self.taken, self.inside) = (set_of(self.axes.len()), 0);
+        self.axes = Axes {
+            taken: set_of(all.len()),
+            all,
+            ..Axes::default()
+        };
         // A port of a module is in the module's scope and its equation in the
         // one around it: both are in one expansion.
         let outer = self.flat.scopes[self.flat.var(me).scope as usize]
@@ -108,7 +113,7 @@ impl Lower<'_> {
         Equation {
             var,
             target,
-            axes: self.axes.clone(),
+            axes: self.axes.all.clone(),
             outer,
             x,
             written: false,

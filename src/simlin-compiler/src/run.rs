@@ -435,8 +435,8 @@ impl Run {
             }
             self.memory[0] = time + dt * along;
         }
+        // The last stage goes no further, so the time is the step's again.
         let weights: f64 = stages.iter().map(|s| s.0).sum();
-        self.memory[0] = time;
         self.memory[at].copy_from_slice(&self.stocks);
         self.phase(Phase::Step);
         for (i, (stock, sum)) in self.stocks.iter().zip(&self.slopes).enumerate() {

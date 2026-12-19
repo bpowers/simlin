@@ -88,7 +88,8 @@ impl Lower<'_> {
             }
             if read != Read::Each {
                 let len = self.flat.dims.len(d);
-                let axis = self.row(&Star::all(Axis { dim: d, len }), &mut Vec::new(), span)?;
+                let axis =
+                    self.go_along(&Star::all(Axis { dim: d, len }), &mut Vec::new(), span)?;
                 let at = Where::Axis(axis);
                 return self.position(cx, d, Active { dim: d, at }, span);
             }

@@ -113,23 +113,21 @@ impl Emit<'_> {
         let (a, _) = self.moving.expect("only in a loop does anything move");
         let indexes = self.flat.exprs.indexes(access);
         let by_place = |i: &Index| matches!(i, Index::Axis(b) | Index::Map(b, _) if *b == a);
-        let mut by = vec![0; self.axis_len(a) as usize];
-        let mut stride = 1;
-        for (i, d) in indexes.iter().zip(&self.flat.var(v).dims).rev() {
-            for (k, by) in by.iter_mut().enumerate().filter(|_| by_place(i)) {
-                let e = if let Index::Map(_, m) = *i {
-                    self.flat.dims.map(m)[k]
-                } else {
-                    k as u32
+        // How far on it is at each, or that there is none.
+        let far = |k: u32| {
+            let dims = &self.flat.var(v).dims;
+            let mut indexes = indexes.iter().zip(dims);
+            indexes.try_fold(0, |far, (i, d)| {
+                let e = match *i {
+                    Index::Map(b, m) if b == a => self.flat.dims.map(m)[k as usize],
+                    Index::Axis(b) if b == a => k,
+                    _ => 0,
                 };
-                *by = if e == NONE || *by == NOWHERE {
-                    NOWHERE
-                } else {
-                    *by + e * stride
-                };
-            }
-            stride *= d.len;
-        }
+                (e != NONE).then(|| far * d.len + e)
+            })
+        };
+        let by = (0..self.axis_len(a)).map(|k| far(k).unwrap_or(NOWHERE));
+        let by = by.collect();
         let rest: Vec<Index> = indexes
             .iter()
             .map(|i| if by_place(i) { Index::At(0) } else { *i })

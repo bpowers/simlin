@@ -8,7 +8,7 @@
 use super::equation::{Active, Context, Where};
 use super::expand::too_many_axes;
 use super::models::unknown_variable;
-use super::{Class, Lower, Lowered, fault};
+use super::{Class, Inner, Lower, Lowered, fault};
 use crate::dims::{DimId, MapId, NONE, Pairing};
 use crate::finding::FindingKind;
 use crate::ir::{AXES, Access, Axis, AxisId, AxisSet, ExprId, Index, Op, VarId, bits};
@@ -22,7 +22,7 @@ pub enum Read {
     Each,
     /// Under a reduction: what the equation is over is where it is, and the
     /// rest is gone through.
-    Rows,
+    Through,
     /// By a function that takes arrays: as under a reduction, and a dimension
     /// that is named and that the equation is not over is gone through too.
     Elements,
@@ -226,21 +226,21 @@ impl Lower<'_> {
             return self.pair_stars(cx, v, dims, stars, claimed, indexes, span);
         }
         // A range whose ends move has an axis of its own.
-        let mut used: Vec<AxisId> = self.ranges.iter().map(|r| r.0).collect();
-        let before = self.rows.clone();
+        let mut used: Vec<AxisId> = self.axes.inner.ranges.iter().map(|r| r.0).collect();
+        let before = self.axes.inner.through.clone();
         for (i, star) in stars {
             let (a, map) = match self.partner(star, &mut used) {
                 Some(found) => found,
-                None => (self.row(star, &mut used, span)?, star.map),
+                None => (self.go_along(star, &mut used, span)?, star.map),
             };
             indexes[*i] = map.map_or(Index::Axis(a), |m| Index::Map(a, m));
         }
         // An axis of its own beside one of the same dimension that it left
         // alone: every pair of the two would be taken, which nobody said.
         for a in used.iter().filter(|a| !before.contains(a)) {
-            let here = self.axes[*a as usize];
+            let here = self.axes[*a];
             let there = before.iter().filter(|b| !used.contains(b));
-            let mut there = there.map(|b| self.axes[*b as usize]);
+            let mut there = there.map(|b| self.axes[*b]);
             if let Some(other) = there.find(|other| other.dim == here.dim) {
                 let message = format!(
                     "these are gone through together, and are {} elements of '{}' and {}: give each as many",
@@ -262,13 +262,16 @@ impl Lower<'_> {
             dim: star.dim,
             len: star.len,
         };
-        let is_one = |a: &AxisId| !used.contains(a) && self.axes[*a as usize] == over;
-        if self.partners == 0 || star.range.is_some() || self.rows.iter().any(is_one) {
+        let is_one = |a: &AxisId| !used.contains(a) && self.axes[*a] == over;
+        if self.axes.inner.partners == 0
+            || star.range.is_some()
+            || self.axes.inner.through.iter().any(is_one)
+        {
             return None;
         }
-        for a in bits(self.partners).filter(|a| !used.contains(a)) {
+        for a in bits(self.axes.inner.partners).filter(|a| !used.contains(a)) {
             let dims = &mut self.flat.dims;
-            let dim = self.axes[a as usize].dim;
+            let dim = self.axes[a].dim;
             if dims.pair(&[star.dim], &[dim], Pairing::Full)[0].is_none() {
                 continue;
             }
@@ -597,7 +600,12 @@ impl Lower<'_> {
                 }
                 _ => self.expression(&inside, n, read)?,
             };
-            let each = self.rows.iter().fold(0, |set, &a| set | 1 << a);
+            let each = self
+                .axes
+                .inner
+                .through
+                .iter()
+                .fold(0, |set, &a| set | 1 << a);
             if self.flat.exprs.axes(*place) & each != 0 {
                 return fault(
                     FindingKind::Dimensions,
@@ -607,8 +615,8 @@ impl Lower<'_> {
             }
         }
         let a = self.axis(d, span)?;
-        self.rows.push(a);
-        self.ranges.push((a, places));
+        self.axes.inner.through.push(a);
+        self.axes.inner.ranges.push((a, places));
         Ok(Subscript::At(Index::Axis(a)))
     }
 
@@ -627,7 +635,7 @@ impl Lower<'_> {
         let axes = self.flat.exprs.axes(x);
         if axes.count_ones() <= 1 {
             let axis = axes.checked_ilog2().map(|a| a as AxisId);
-            let len = axis.map_or(1, |a| self.axes[a as usize].len);
+            let len = axis.map_or(1, |a| self.axes[a].len);
             let at = |i| {
                 let along = |a| (Some(a) == axis).then_some(i);
                 let value = self.flat.exprs.value_at(x, &self.flat.dims, &along);
@@ -752,21 +760,23 @@ impl Lower<'_> {
     /// new one. Two dimensions are two, though they be of one length: what an
     /// equation means is not to change with a length. `used` are the axes of
     /// the reference's other dimensions.
-    pub fn row(&mut self, star: &Star, used: &mut Vec<AxisId>, span: Span) -> Lowered<AxisId> {
+    pub fn go_along(&mut self, star: &Star, used: &mut Vec<AxisId>, span: Span) -> Lowered<AxisId> {
         let over = Axis {
             dim: star.dim,
             len: star.len,
         };
         let open = self
-            .rows
+            .axes
+            .inner
+            .through
             .iter()
             .copied()
-            .find(|a| !used.contains(a) && self.axes[*a as usize] == over);
+            .find(|a| !used.contains(a) && self.axes[*a] == over);
         let a = match open {
             Some(a) => a,
             None => {
                 let a = self.axis(over, span)?;
-                self.rows.push(a);
+                self.axes.inner.through.push(a);
                 a
             }
         };
@@ -776,49 +786,42 @@ impl Lower<'_> {
 
     /// An axis to use until it is given back: one that was, or a new one.
     pub fn axis(&mut self, axis: Axis, span: Span) -> Lowered<AxisId> {
-        let busy = self.taken | self.inside;
-        let a = match (0..self.axes.len()).find(|&a| busy >> a & 1 == 0 && self.axes[a] == axis) {
+        let free = |a: &usize| self.axes.taken >> a & 1 == 0 && self.axes.all[*a] == axis;
+        let a = match (0..self.axes.all.len()).find(free) {
             Some(a) => a,
             None => return self.new_axis(axis, span),
         };
-        self.taken |= 1 << a;
+        self.axes.taken |= 1 << a;
         Ok(a as AxisId)
     }
 
     /// A new axis, which comes after all there are.
     pub fn new_axis(&mut self, axis: Axis, span: Span) -> Lowered<AxisId> {
-        if self.axes.len() + 1 >= AXES {
+        if self.axes.all.len() + 1 >= AXES {
             return fault(FindingKind::Unsupported, span, too_many_axes());
         }
-        self.axes.push(axis);
-        let a = self.axes.len() - 1;
-        self.taken |= 1 << a;
+        self.axes.all.push(axis);
+        let a = self.axes.all.len() - 1;
+        self.axes.taken |= 1 << a;
         Ok(a as AxisId)
     }
 
     /// Gives back the axes of a reduction or an array function that is made.
     pub fn give_back(&mut self, axes: AxisSet) {
-        self.taken &= !axes;
-        self.inside |= axes;
+        self.axes.taken &= !axes;
     }
 
-    /// Lowers under a reduction or an array function of its own, and says which
-    /// axes it goes through. They are in use until it is made and they are
+    /// Lowers under a reduction or an array function of its own, and gives what
+    /// that goes through. Its axes are in use until it is made and they are
     /// given back.
     pub fn under(
         &mut self,
         lower: impl FnOnce(&mut Self) -> Lowered<ExprId>,
-    ) -> Lowered<(ExprId, AxisSet)> {
-        let around = (
-            std::mem::take(&mut self.rows),
-            std::mem::take(&mut self.inside),
-            std::mem::take(&mut self.partners),
-        );
+    ) -> Lowered<(ExprId, Inner)> {
+        let around = std::mem::take(&mut self.axes.inner);
         let x = lower(self);
-        self.partners = around.2;
-        let rows = std::mem::replace(&mut self.rows, around.0);
-        self.inside |= around.1;
-        Ok((x?, rows.iter().fold(0, |set, &a| set | 1 << a)))
+        let inner = std::mem::replace(&mut self.axes.inner, around);
+        Ok((x?, inner))
     }
 }
 

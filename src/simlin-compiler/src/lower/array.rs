@@ -32,31 +32,25 @@ struct Made {
     not: AxisSet,
 }
 
-fn set_of_axes(axes: &[AxisId]) -> AxisSet {
-    axes.iter().fold(0, |set, &a| set | 1 << a)
-}
-
 impl Lower<'_> {
     pub fn reduction(&mut self, cx: &Context, function: Function, arg: NodeId) -> Lowered<ExprId> {
         let inside = Context {
             alone: matches!(self.ast.node(arg), Node::Index(..)),
             ..cx.clone()
         };
-        let around = std::mem::take(&mut self.ranges);
-        let reduced = self.under(|l| {
-            let x = l.expression(&inside, arg, Read::Rows)?;
-            if function != Function::Stddev || l.ranges.is_empty() {
+        let (x, inner) = self.under(|l| {
+            let x = l.expression(&inside, arg, Read::Through)?;
+            if function != Function::Stddev || l.axes.inner.ranges.is_empty() {
                 return Ok(x);
             }
             let mean = l.reduction(cx, Function::Mean, arg)?;
             let away = l.flat.exprs.binary(Binary::Sub, x, mean);
             Ok(l.flat.exprs.binary(Binary::Mul, away, away))
-        });
-        let ranges = std::mem::replace(&mut self.ranges, around);
-        let (x, along) = reduced?;
+        })?;
+        let along = inner.along();
         self.give_back(along);
-        if !ranges.is_empty() {
-            return Ok(self.within(function, x, along, &ranges));
+        if !inner.ranges.is_empty() {
+            return Ok(self.within(function, x, along, &inner.ranges));
         }
         let reducer = match function {
             Function::Sum => Reducer::Sum,
@@ -66,9 +60,7 @@ impl Lower<'_> {
             Function::Min => Reducer::Min,
             Function::Stddev => Reducer::Stddev,
             _ => {
-                let size = bits(along)
-                    .map(|a| f64::from(self.axes[a as usize].len))
-                    .product();
+                let size = bits(along).map(|a| f64::from(self.axes[a].len)).product();
                 return Ok(self.flat.exprs.number(size));
             }
         };
@@ -91,7 +83,7 @@ impl Lower<'_> {
         ranges: &[(AxisId, [ExprId; 2])],
     ) -> ExprId {
         let ranged = ranges.iter().fold(0, |set, r| set | 1 << r.0);
-        let whole = bits(along & !ranged).map(|a| f64::from(self.axes[a as usize].len));
+        let whole = bits(along & !ranged).map(|a| f64::from(self.axes[a].len));
         let whole = whole.product();
         let e = &mut self.flat.exprs;
         let [zero, one, none, whole] = [0.0, 1.0, f64::NAN, whole].map(|n| e.number(n));
@@ -135,12 +127,13 @@ impl Lower<'_> {
     /// values.
     pub fn select(&mut self, cx: &Context, args: &[NodeId], read: Read) -> Lowered<ExprId> {
         let mut xs = Vec::with_capacity(args.len());
-        let (_, along) = self.under(|l| {
+        let (_, inner) = self.under(|l| {
             for &a in &args[..2] {
-                xs.push(l.expression(cx, a, Read::Rows)?);
+                xs.push(l.expression(cx, a, Read::Through)?);
             }
             Ok(xs[0])
         })?;
+        let along = inner.along();
         for &a in &args[2..] {
             xs.push(self.expression(cx, a, read)?);
         }
@@ -179,19 +172,20 @@ impl Lower<'_> {
         let mut xs = vec![0; args.len()];
         let mut moved = None;
         let mut own = 0;
-        let (_, gone_through) = self.under(|l| {
+        let (_, inner) = self.under(|l| {
             let inside;
-            (inside, moved) = l.through(cx, goes, span)?;
+            (inside, moved) = l.with_own_axis(cx, goes, span)?;
             xs[0] = l.expression(&inside, args[0], Read::Elements)?;
-            own = set_of_axes(&l.rows);
+            own = l.axes.inner.along();
             if arrays == 2 {
                 // Whose priority is whose goes by the requesters' names.
-                l.partners = own;
+                l.axes.inner.partners = own;
                 xs[1] = l.expression(&inside, args[1], Read::Elements)?;
             }
             Ok(xs[0])
         })?;
-        let is_last = |a: &AxisId| shape.last() == Some(&self.axes[usize::from(*a)].dim);
+        let gone_through = inner.along();
+        let is_last = |a: &AxisId| shape.last() == Some(&self.axes[*a].dim);
         let along = match moved {
             Some((_, a)) => Some(a),
             None => bits(own).filter(is_last).last(),
@@ -222,7 +216,7 @@ impl Lower<'_> {
         if function == ArrayFunction::AllocateAvailable {
             profile = self.profile(&mut xs[1], span)?;
             let across = self.flat.exprs.axes(xs[1]) & (gone_through | profile) & !own;
-            let columns: u32 = bits(across).map(|a| self.axes[a as usize].len).product();
+            let columns: u32 = bits(across).map(|a| self.axes[a].len).product();
             if columns != 4 {
                 let message = format!(
                     "a requester's profile is 4 numbers -- its kind, priority, width and one more -- and these are {columns}"
@@ -294,17 +288,18 @@ impl Lower<'_> {
     /// run checked in shows it: unverified.
     fn map(&mut self, cx: &Context, args: &[NodeId], read: Read, span: Span) -> Lowered<ExprId> {
         let (mut offset, mut extent) = (0, 0);
-        let by = if read == Read::Rows {
+        let by = if read == Read::Through {
             Read::Elements
         } else {
             read
         };
-        let (source, own) = self.under(|l| {
+        let (source, inner) = self.under(|l| {
             offset = l.expression(cx, args[1], by)?;
             let source;
             (source, extent) = l.map_source(cx, args[0], read, by, span)?;
             Ok(source)
         })?;
+        let own = inner.along();
         let extent = self.flat.exprs.number(f64::from(extent));
         let list = self.flat.exprs.list(&[source, offset, extent]);
         let made = Made {
@@ -420,7 +415,7 @@ impl Lower<'_> {
     /// It is the one that goes with the last of the first argument's `shape`,
     /// and is given by its place in the equation, with the axis. An equation's
     /// others are where they are, each element's row by itself.
-    fn through(
+    fn with_own_axis(
         &mut self,
         cx: &Context,
         shape: &[DimId],
@@ -439,7 +434,7 @@ impl Lower<'_> {
             return Ok((inside, None));
         };
         let (dim, len) = (active[j], self.flat.dims.len(active[j]));
-        let a = self.row(&Star::all(Axis { dim, len }), &mut Vec::new(), span)?;
+        let a = self.go_along(&Star::all(Axis { dim, len }), &mut Vec::new(), span)?;
         inside.active[j].at = Where::Axis(a);
         Ok((inside, Some((j, a))))
     }
@@ -657,15 +652,15 @@ impl Lower<'_> {
         // Its own axes come first. Reductions inside the expressions have axes
         // of their own.
         let mut renumber = Renumber([0; AXES]);
-        let mut axes = Vec::with_capacity(self.axes.len());
+        let mut axes = Vec::with_capacity(self.axes.all.len());
         let end = made.end.map_or(0, |a| 1 << a);
         for a in bits(used & !made.last)
             .chain(bits(made.last & !end))
             .chain(made.end)
-            .chain(bits(set_of(self.axes.len()) & !used))
+            .chain(bits(set_of(self.axes.all.len()) & !used))
         {
             renumber.0[a as usize] = axes.len() as AxisId;
-            axes.push(self.axes[a as usize]);
+            axes.push(self.axes[a]);
         }
         let outer = used.count_ones();
         let dims = axes[..outer as usize].to_vec();

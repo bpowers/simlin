@@ -81,7 +81,7 @@ pub fn emit_alone(flat: &Flat, plan: &Plan, limits: &Limits) -> Program {
 
 fn program(flat: &Flat, plan: &Plan, limits: &Limits, shares: bool) -> Program {
     let same = if shares {
-        aliases(flat, plan)
+        aliases(flat)
     } else {
         vec![None; flat.vars.len()]
     };
@@ -248,7 +248,7 @@ fn layout(flat: &Flat, plan: &Plan, same: &[Option<(VarId, u32)>]) -> Program {
 
 /// The variables that are another by a second name, and where in the other they
 /// start: they need no place of their own.
-fn aliases(flat: &Flat, plan: &Plan) -> Vec<Option<(VarId, u32)>> {
+fn aliases(flat: &Flat) -> Vec<Option<(VarId, u32)>> {
     let mut same = vec![None; flat.vars.len()];
     for (v, var) in flat.vars.iter().enumerate() {
         if var.class != Class::Value
@@ -268,9 +268,7 @@ fn aliases(flat: &Flat, plan: &Plan) -> Vec<Option<(VarId, u32)>> {
             .equations(from.equations)
             .iter()
             .any(|e| flat.is_number(e));
-        // What is computed at every step is in every row, and only that.
-        let as_often = from.class != Class::Value || plan.often[v] == plan.often[of.0 as usize];
-        if equation.target != Target::All || has_numbers || !as_often {
+        if equation.target != Target::All || has_numbers {
             continue;
         }
         // The last of its indexes are the variable's own axes in order, and

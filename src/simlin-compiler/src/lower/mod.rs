@@ -281,6 +281,46 @@ const TABLE: u64 = 8;
 /// How many models deep one may be used in another.
 const DEEPEST: usize = 32;
 
+/// The axes of the equation being lowered. An equation that is lowered on the
+/// way to another has its own, all of them.
+#[derive(Default)]
+struct Axes {
+    /// Every one there is, the equation's own first.
+    all: Vec<Axis>,
+    /// Those in use: the equation's own, and those of what is being lowered.
+    taken: AxisSet,
+    inner: Inner,
+}
+
+impl std::ops::Index<AxisId> for Axes {
+    type Output = Axis;
+
+    fn index(&self, a: AxisId) -> &Axis {
+        &self.all[a as usize]
+    }
+}
+
+/// What the innermost reduction or array function goes through.
+#[derive(Default)]
+struct Inner {
+    /// The axes it goes through, in the order it met them.
+    through: Vec<AxisId>,
+    /// Of those, the ones along which it has ranges whose ends change as the
+    /// model runs: the axis of each, which is all of its dimension, and the
+    /// first and the last element, from 1 on.
+    ranges: Vec<(AxisId, [ExprId; 2])>,
+    /// The axes of the requests, while an allocation's priorities are lowered: a
+    /// dimension of those goes with the one of these that has its elements.
+    partners: AxisSet,
+}
+
+impl Inner {
+    /// The set of the axes it goes through.
+    fn along(&self) -> AxisSet {
+        self.through.iter().fold(0, |set, &a| set | 1 << a)
+    }
+}
+
 struct Lower<'a> {
     project: &'a Project,
     limits: Limits,
@@ -294,23 +334,7 @@ struct Lower<'a> {
     calls: Map<Sym, usize>,
     flat: Flat,
     findings: Vec<Finding>,
-    /// The axes of the equation being lowered.
-    axes: Vec<Axis>,
-    /// The axes the innermost reduction iterates, in the order it met them.
-    rows: Vec<AxisId>,
-    /// The ranges along which the innermost reduction goes whose ends change as
-    /// the model runs: the axis of each, which is all of its dimension, and the
-    /// first and the last place, from 1 on.
-    ranges: Vec<(AxisId, [ExprId; 2])>,
-    /// The axes in use: the equation's own, and those of what is being lowered.
-    taken: AxisSet,
-    /// The axes of the requests, while an allocation's priorities are lowered: a
-    /// dimension of those goes with the one of these that has its elements.
-    partners: AxisSet,
-    /// The axes that were used and given back inside the innermost reduction,
-    /// which cannot be its own: its loop would be around another over the same
-    /// axis.
-    inside: AxisSet,
+    axes: Axes,
     /// The variables whose equations are still to be lowered.
     todo: Vec<VarId>,
     /// How many expansions have been given names.
@@ -338,12 +362,7 @@ pub fn lower(project: &Project, limits: Limits) -> Result<Flat, Vec<Finding>> {
             ..Flat::default()
         },
         findings: Vec::new(),
-        axes: Vec::new(),
-        rows: Vec::new(),
-        taken: 0,
-        partners: 0,
-        ranges: Vec::new(),
-        inside: 0,
+        axes: Axes::default(),
         todo: Vec::new(),
         hidden: 0,
         size: 0,
