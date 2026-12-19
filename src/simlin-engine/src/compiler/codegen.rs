@@ -1547,6 +1547,26 @@ impl<'module> Compiler<'module> {
                         return Ok(Some(()));
                     }
                     BuiltinFn::VectorSelect(sel, expr, max_val, action, _err) => {
+                        // The opcode pairs the two element by element, and
+                        // `array_operand` has laid out over the same elements
+                        // every two arrays that can be.
+                        let elements = |operand: &Expr| {
+                            super::find_expr_array_view(operand)
+                                .map(|view| (view.dims, view.dim_names))
+                        };
+                        if elements(sel) != elements(expr)
+                            || super::is_a_moving_run(sel)
+                            || super::is_a_moving_run(expr)
+                        {
+                            return sim_err!(
+                                NotSimulatable,
+                                "VECTOR SELECT pairs the elements of its two arrays by dimension, \
+                                 and which elements one of them has is worked out as the model \
+                                 runs, or it names a dimension twice; give that one a variable \
+                                 of its own"
+                                    .to_string()
+                            );
+                        }
                         self.walk_expr_as_view(sel)?;
                         self.walk_expr_as_view(expr)?;
                         self.walk_expr(max_val)?.unwrap();

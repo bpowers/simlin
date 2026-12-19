@@ -3287,51 +3287,9 @@ fn array_size_over_huge_view_is_free() {
 // `VectorSelect` reduces two views (a selector mask + an expression array) to
 // ONE scalar pushed on the stack. `VectorElmMap` maps a source array through a
 // per-element offset array into a `write_temp_id` temp region. Both are run
-// under DLR-FT and cross-checked against the VM: VectorSelect against a faithful
-// oracle of the `vm.rs:2444-2502` arm, VectorElmMap against the sibling
-// `simlin_engine::vm_oracle::vector_elm_map` function directly.
+// under DLR-FT and cross-checked against the VM's own functions,
+// `simlin_engine::vm_oracle::{vector_select, vector_elm_map}`.
 // ════════════════════════════════════════════════════════════════════════
-
-/// The VM `VectorSelect` oracle (mirroring `vm.rs:2444-2502`): zip the two views
-/// to the shorter size, collect `expr` where `is_truthy(sel)`, then dispatch the
-/// action (1=min, 2=mean, 3=max, 4=product, else sum) with the empty-selection
-/// fallback to `max_value`.
-fn vm_vector_select_oracle(
-    sel_view: &StaticArrayView,
-    expr_view: &StaticArrayView,
-    sel_data: &[f64],
-    expr_data: &[f64],
-    max_value: f64,
-    action: i32,
-) -> f64 {
-    let sel_rv = sel_view.to_runtime_view(0);
-    let expr_rv = expr_view.to_runtime_view(0);
-    let size = sel_rv.size().min(expr_rv.size());
-    let mut selected: Vec<f64> = Vec::new();
-    let mut sel_idx: SmallVec<[u16; 4]> = smallvec::smallvec![0; sel_rv.dims.len()];
-    let mut expr_idx: SmallVec<[u16; 4]> = smallvec::smallvec![0; expr_rv.dims.len()];
-    for _ in 0..size {
-        let sel_off = sel_rv.flat_offset(&sel_idx);
-        let sel_val = sel_data[sel_rv.base_off as usize + sel_off];
-        if simlin_engine::vm_oracle::is_truthy(sel_val) {
-            let expr_off = expr_rv.flat_offset(&expr_idx);
-            selected.push(expr_data[expr_rv.base_off as usize + expr_off]);
-        }
-        simlin_engine::vm_oracle::increment_indices(&mut sel_idx, &sel_rv.dims);
-        simlin_engine::vm_oracle::increment_indices(&mut expr_idx, &expr_rv.dims);
-    }
-    if selected.is_empty() {
-        max_value
-    } else {
-        match action {
-            1 => selected.iter().cloned().fold(f64::INFINITY, f64::min),
-            2 => selected.iter().sum::<f64>() / selected.len() as f64,
-            3 => selected.iter().cloned().fold(f64::NEG_INFINITY, f64::max),
-            4 => selected.iter().product(),
-            _ => selected.iter().sum(),
-        }
-    }
-}
 
 /// Run `PushStaticView(sel); PushStaticView(expr); VectorSelect` over a `curr`
 /// slab. The two views are pushed sel-then-expr so `expr_view = top`,
@@ -3371,133 +3329,84 @@ fn run_vector_select(
     )
 }
 
-/// Assert the emitted `VectorSelect` matches the VM oracle for `action`, on the
-/// shared `sel`/`expr` fixture seeded from `data` (sel slots 0..4, expr 4..8).
-fn assert_vector_select_matches(action: f64, max_value: f64) {
-    let sel = dense_view(0, &[4]);
-    let expr = dense_view(4, &[4]);
-    let data = [1.0, 0.0, 1.0, 1.0, 10.0, 20.0, 30.0, 40.0];
-    let got = run_vector_select(sel.clone(), expr.clone(), 0, 4, &data, max_value, action);
-    let want = vm_vector_select_oracle(&sel, &expr, &data, &data, max_value, action.round() as i32);
-    if want.is_nan() {
-        assert!(got.is_nan(), "action {action}: expected NaN, got {got}");
-    } else {
-        assert_eq!(got, want, "action {action}: got {got}, want {want}");
-    }
-}
-
-#[test]
-fn vector_select_sum_matches_vm() {
-    // sel = [1, 0, 1, 1] (mask), expr = [10, 20, 30, 40], action 5 (sum).
-    // Selected = [10, 30, 40] -> 80.
-    assert_vector_select_matches(5.0, -1.0);
-    let sel = dense_view(0, &[4]);
-    let expr = dense_view(4, &[4]);
-    let data = [1.0, 0.0, 1.0, 1.0, 10.0, 20.0, 30.0, 40.0];
-    let got = run_vector_select(sel, expr, 0, 4, &data, -1.0, 5.0);
-    assert_eq!(got, 80.0);
+/// Assert the emitted `VectorSelect` over `pairs` of `(selection, value)`
+/// yields what the VM does, for every action Vensim has, two it does not and
+/// one that rounds, and return the results in that order.
+fn assert_vector_select_matches(pairs: &[(f64, f64)], missing: f64) -> Vec<f64> {
+    let n = pairs.len();
+    let data: Vec<f64> = pairs
+        .iter()
+        .map(|pair| pair.0)
+        .chain(pairs.iter().map(|pair| pair.1))
+        .collect();
+    let actions = (-1..=11).map(f64::from).chain([2.6]);
+    actions
+        .map(|action| {
+            let got = run_vector_select(
+                dense_view(0, &[n as u16]),
+                dense_view(n as u32, &[n as u16]),
+                0,
+                n as u32,
+                &data,
+                missing,
+                action,
+            );
+            let want = simlin_engine::vm_oracle::vector_select(
+                pairs.iter().copied(),
+                action.round() as i32,
+                missing,
+            );
+            assert!(
+                (got.is_nan() && want.is_nan()) || (got - want).abs() <= 1e-12 * want.abs(),
+                "action {action} over {pairs:?}: got {got}, want {want}"
+            );
+            got
+        })
+        .collect()
 }
 
 #[test]
 fn vector_select_each_action_matches_vm() {
-    // 1=min, 2=mean, 3=max, 4=product, and a few "else -> sum" actions. The
-    // selected set is [10, 30, 40]: min 10, mean 80/3, max 40, product 12000,
-    // sum 80.
-    for action in [1.0, 2.0, 3.0, 4.0, 0.0, 5.0, 7.0] {
-        assert_vector_select_matches(action, -1.0);
-    }
+    let got = assert_vector_select_matches(&[(1.0, 10.0), (0.0, 20.0), (3.0, 30.0)], -1.0);
+    // Action 0 is the sum of selection times value, 9 the greatest value alone,
+    // and 2.6 is read as 3, the greatest of the weighted.
+    assert_eq!((got[1], got[10], got[13]), (100.0, 30.0, 90.0));
+    assert!(got[0].is_nan() && got[12].is_nan());
 }
 
 #[test]
-fn vector_select_empty_selection_returns_max_value() {
-    // An all-false mask selects nothing, so the result is `max_value` for every
-    // action (the VM's `if selected.is_empty() { max_value }`).
-    let sel = dense_view(0, &[4]);
-    let expr = dense_view(4, &[4]);
-    // Mask all zero.
-    let data = [0.0, 0.0, 0.0, 0.0, 10.0, 20.0, 30.0, 40.0];
-    for action in [1.0, 2.0, 3.0, 4.0, 5.0] {
-        let got = run_vector_select(sel.clone(), expr.clone(), 0, 4, &data, 123.5, action);
-        let want = vm_vector_select_oracle(&sel, &expr, &data, &data, 123.5, action.round() as i32);
-        assert_eq!(
-            got, want,
-            "action {action}: empty selection must be max_value"
-        );
-        assert_eq!(got, 123.5);
-    }
+fn vector_select_empty_selection_returns_the_missing_value() {
+    let got = assert_vector_select_matches(&[(0.0, 10.0), (0.0, 20.0)], 123.5);
+    assert_eq!(got, vec![123.5; 14]);
 }
 
 #[test]
-fn vector_select_nan_in_mask_is_truthy_like_vm() {
-    // is_truthy(NaN) is true (approx_eq(NaN, 0) is false), so a NaN mask entry
-    // SELECTS its expr value, exactly as the VM does. Mask = [NaN, 0, 1]:
-    // selects expr[0] and expr[2].
-    let sel = dense_view(0, &[3]);
-    let expr = dense_view(3, &[3]);
-    let data = [f64::NAN, 0.0, 1.0, 100.0, 200.0, 300.0];
-    for action in [1.0, 3.0, 5.0] {
-        let got = run_vector_select(sel.clone(), expr.clone(), 3, 3, &data, -1.0, action);
-        let want = vm_vector_select_oracle(&sel, &expr, &data, &data, -1.0, action.round() as i32);
-        assert_eq!(
-            got, want,
-            "action {action}: NaN mask entry must select its expr"
-        );
-    }
+fn vector_select_reads_not_a_number_as_the_vm_does() {
+    // A NaN selection is truthy, so it selects; a NaN value is ignored by the
+    // least and the greatest and spreads through the rest.
+    assert_vector_select_matches(&[(f64::NAN, 100.0), (0.0, 200.0), (1.0, 300.0)], -1.0);
+    let got = assert_vector_select_matches(&[(1.0, 10.0), (1.0, f64::NAN), (1.0, 40.0)], -1.0);
+    assert_eq!((got[3], got[4]), (10.0, 40.0));
+    assert!(got[1].is_nan() && got[7].is_nan());
 }
 
 #[test]
-fn vector_select_zip_stops_at_shorter_view() {
-    // sel has 4 elements, expr has 2: the VM zips to min(4, 2) = 2, so only the
-    // first two (sel, expr) pairs are considered. Mask [1, 1, ...] selects
-    // expr[0], expr[1]; the trailing sel entries never read a (nonexistent)
-    // expr element.
-    let sel = dense_view(0, &[4]);
-    let expr = dense_view(4, &[2]);
-    let data = [1.0, 1.0, 1.0, 1.0, 7.0, 11.0];
-    let got = run_vector_select(sel.clone(), expr.clone(), 0, 4, &data, -1.0, 5.0);
-    let want = vm_vector_select_oracle(&sel, &expr, &data, &data, -1.0, 5);
-    assert_eq!(got, want);
-    assert_eq!(got, 18.0, "sum of the first two expr values");
-}
-
-#[test]
-fn vector_select_nan_expr_value_ignored_by_minmax_like_vm() {
-    // A selected expr value of NaN is ignored by min/max (the VM folds with
-    // `f64::min`/`f64::max`, which return the non-NaN operand), so wasm `f64.min`/
-    // `f64.max` (NaN-propagating) would diverge -- this pins the faithful
-    // NaN-ignoring fold. Selected = [10, NaN, 40]: min 10, max 40 (NOT NaN);
-    // sum/mean/product DO see the NaN (VM uses `+`/`*`, which propagate).
-    let sel = dense_view(0, &[3]);
-    let expr = dense_view(3, &[3]);
-    let data = [1.0, 1.0, 1.0, 10.0, f64::NAN, 40.0];
-    // min and max must be exactly 10 and 40 (NaN ignored).
-    assert_eq!(
-        run_vector_select(sel.clone(), expr.clone(), 3, 3, &data, -1.0, 1.0),
-        10.0
-    );
-    assert_eq!(
-        run_vector_select(sel.clone(), expr.clone(), 3, 3, &data, -1.0, 3.0),
-        40.0
-    );
-    // sum/product propagate the NaN, matching the VM (cross-checked vs oracle).
-    for action in [2.0, 4.0, 5.0] {
-        assert_vector_select_nan_expr(&sel, &expr, &data, action);
-    }
-}
-
-fn assert_vector_select_nan_expr(
-    sel: &StaticArrayView,
-    expr: &StaticArrayView,
-    data: &[f64],
-    action: f64,
-) {
-    let got = run_vector_select(sel.clone(), expr.clone(), 3, 3, data, -1.0, action);
-    let want = vm_vector_select_oracle(sel, expr, data, data, -1.0, action.round() as i32);
-    if want.is_nan() {
-        assert!(got.is_nan(), "action {action}: expected NaN, got {got}");
-    } else {
-        assert_eq!(got, want, "action {action}");
-    }
+fn vector_select_over_views_of_two_sizes_is_refused() {
+    let mut context = ByteCodeContext::default();
+    let sel = context.add_static_view(dense_view(0, &[4]));
+    let expr = context.add_static_view(dense_view(4, &[2]));
+    let code = vec![
+        Opcode::LoadConstant { id: 0 },
+        Opcode::LoadConstant { id: 0 },
+        Opcode::PushStaticView { view_id: sel },
+        Opcode::PushStaticView { view_id: expr },
+        Opcode::VectorSelect {},
+    ];
+    let mut f = Function::new([]);
+    assert!(matches!(
+        emit_bytecode(&bc(vec![0.0], code), &ctx_with_arrays(&context), &mut f),
+        Err(WasmGenError::Unsupported(_))
+    ));
 }
 
 // ── VectorElmMap parity vs the sibling VM function ────────────────────────

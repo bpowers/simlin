@@ -99,12 +99,14 @@ mod vm;
 pub mod vm_oracle {
     pub use crate::vm::{ChunkRegions, increment_indices, is_truthy, lookup_in_mode, pulse};
     pub use crate::vm_vector_elm_map::vector_elm_map;
+    pub use crate::vm_vector_select::vector_select;
     pub use crate::vm_vector_sort_order::vector_sort_order;
 }
 // Bytecode-composition profiling for CompiledSimulation; a diagnostics-only
 // sibling of `vm` kept separate purely for the per-file line cap.
 mod vm_profile;
 mod vm_vector_elm_map;
+mod vm_vector_select;
 mod vm_vector_sort_order;
 
 pub use self::queue_compile::build_sim;

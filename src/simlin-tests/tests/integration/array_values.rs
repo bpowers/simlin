@@ -484,3 +484,55 @@ fn a_conditional_is_summed_over_the_dimensions_of_both_its_arms() {
         assert_computes(&over_e_and_d(&aux_t(dims, eqn)), &want);
     }
 }
+
+/// VECTOR SELECT pairs its two arrays by dimension: elements of one they share,
+/// and every pair of elements of two they do not.
+#[test]
+fn vector_select_pairs_every_element_of_two_dimensions() {
+    // m's rows are 11..13, 21..23, 31..33; v is 0, 1, 2; k is 3, 2, 1.
+    for (dims, t, eqn, want) in [
+        // (1 + 2) * (3 + 2 + 1)
+        ("", "t", "VECTOR SELECT(v[*], k[*], 0, 0, 0)", 18.0),
+        // each selected element of v with each of k: the mean of k
+        ("", "t", "VECTOR SELECT(v[*], k[*], 0, 10, 0)", 2.0),
+        // v picks rows q and r of m: 66 + 2 * 96
+        ("", "t", "VECTOR SELECT(v[*], m[*, *], 0, 0, 0)", 258.0),
+        ("", "t", "VECTOR SELECT(m[*, *], v[*], 0, 0, 0)", 258.0),
+        // one row or column of m, by the equation's own element
+        (
+            "E",
+            "t[q]",
+            "VECTOR SELECT(k[*], m[E, *], 0, 0, 0)",
+            63.0 + 44.0 + 23.0,
+        ),
+        (
+            "D",
+            "t[b]",
+            "VECTOR SELECT(v[*], m[*, D], 0, 6, 0)",
+            22.0 + 32.0,
+        ),
+        (
+            "D",
+            "t[b]",
+            "VECTOR SELECT(v[*], m[*, D] - D, 0, 9, 0)",
+            30.0,
+        ),
+        ("E", "t[q]", "VECTOR SELECT(v[E], k[*], -1, 0, 0)", 6.0),
+        ("E", "t[p]", "VECTOR SELECT(v[E], k[*], -1, 0, 0)", -1.0),
+        // a selection that is a number: every value counts twice
+        ("", "t", "VECTOR SELECT(2, k[*], 0, 0, 0)", 12.0),
+        ("", "t", "VECTOR SELECT(v[*], w[i], 0, 6, 0)", 2.0),
+    ] {
+        let want: &[f64] = if eqn.contains("w[i]") {
+            &[2.0, 4.0, 6.0]
+        } else {
+            &[want; 3]
+        };
+        assert_computes(&over_e_and_d(&aux_t(dims, eqn)), &[(t, want)]);
+    }
+    assert_refused(
+        &over_e_and_d(&aux_t("D", "VECTOR SELECT(k[*], m[i, *], 0, 0, 0)")),
+        "t",
+        "VECTOR SELECT pairs the elements",
+    );
+}

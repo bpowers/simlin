@@ -491,11 +491,6 @@ const EXPECTED: &[(&str, Class, &str)] = &[
         "a named cell range is read as a column",
     ),
     (
-        "test/test-models/tests/vector_select/test_vector_select.mdl",
-        Class::Differs,
-        "VECTOR SELECT gives another value; cause not established",
-    ),
-    (
         "test/test-models/tests/with_lookup/test_with_lookup.mdl",
         Class::DoesNotImport,
         "a named cell range is read as a cell",

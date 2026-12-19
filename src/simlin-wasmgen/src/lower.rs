@@ -1737,9 +1737,8 @@ fn emit_ops(
                 }
                 let expr_view = state.view_stack[n - 1].clone();
                 let sel_view = state.view_stack[n - 2].clone();
-                // The gather unrolls over `min(sel, expr)` elements.
-                let size = sel_view.size().min(expr_view.size());
-                state.charge_unroll(size)?;
+                // The gather unrolls over the elements.
+                state.charge_unroll(sel_view.size())?;
                 super::vector::emit_vector_select(&sel_view, &expr_view, ctx, f)?;
             }
             Opcode::VectorElmMap {

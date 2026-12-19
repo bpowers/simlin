@@ -1294,6 +1294,13 @@ fn union_array_views(views: Vec<ArrayView>) -> Option<ArrayView> {
     (!dims.is_empty()).then(|| ArrayView::contiguous_with_names(dims, names))
 }
 
+/// Whether `expr` reads several elements at a subscript worked out as the
+/// model runs (`x[i:j]`, `m[i, *]`), so nothing before the run says which.
+pub(super) fn is_a_moving_run(expr: &Expr) -> bool {
+    matches!(expr, Expr::Subscript(_, indices, _, _)
+        if indices.iter().any(|index| matches!(index, SubscriptIndex::Range(..))))
+}
+
 /// True when `view` names one dimension more than once (`matrix[d,d]`).
 ///
 /// Such a view is a perfectly good ARRAY -- nine well-defined cells -- and this

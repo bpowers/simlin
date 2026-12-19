@@ -3335,52 +3335,42 @@ mod compiler_limit_tests {
 mod vector_select_action_tests {
     use crate::test_common::TestProject;
 
-    // Helper: build a project with selection array [1,0,1] and expression array [2,4,6].
-    // Selected elements (where selection != 0) are 2 and 6.
-    // action 0 = VSSUM: 2+6 = 8
-    // action 1 = VSMIN: min(2,6) = 2
-    // action 2 = VSMEAN: (2+6)/2 = 4
-    // action 3 = VSMAX: max(2,6) = 6
-    // action 4 = VSPROD: 2*6 = 12
-    fn make_project(name: &str, action: u32) -> TestProject {
-        TestProject::new(name)
-            .indexed_dimension("D", 3)
-            .array_with_ranges("sel[D]", vec![("1", "1"), ("2", "0"), ("3", "1")])
-            .array_with_ranges("expr[D]", vec![("1", "2"), ("2", "4"), ("3", "6")])
-            .scalar_aux(
-                "result",
-                &format!("vector_select(sel[*], expr[*], 0, {action}, 0)"),
+    /// Every action, over the selection [1, 0, 3, -2] and the values
+    /// [2, 4, 6, 0.5]: the weighted values are 2, 18 and -1, the values alone
+    /// 2, 6 and 0.5, and 2^1 * 6^3 * 0.5^-2 is 1728. The numbers are Vensim's
+    /// (`vm_vector_select`), whose own run
+    /// `simlin-tests::mdl_vensim_truth` holds the engine to; an action it does
+    /// not have is not a number.
+    #[test]
+    fn each_action_combines_the_selected_elements() {
+        let weighted = [19.0, -36.0, -1.0, 18.0, 19.0 / 3.0];
+        let alone = [8.5, 6.0, 0.5, 6.0, 8.5 / 3.0];
+        let mut project = TestProject::new("vs_actions")
+            .indexed_dimension("D", 4)
+            .array_with_ranges(
+                "sel[D]",
+                vec![("1", "1"), ("2", "0"), ("3", "3"), ("4", "-2")],
             )
-    }
-
-    #[test]
-    fn vssum() {
-        let project = make_project("vssum", 0);
-        project.assert_vm_result("result", &[8.0, 8.0]);
-    }
-
-    #[test]
-    fn vsmin() {
-        let project = make_project("vsmin", 1);
-        project.assert_vm_result("result", &[2.0, 2.0]);
-    }
-
-    #[test]
-    fn vsmean() {
-        let project = make_project("vsmean", 2);
-        project.assert_vm_result("result", &[4.0, 4.0]);
-    }
-
-    #[test]
-    fn vsmax() {
-        let project = make_project("vsmax", 3);
-        project.assert_vm_result("result", &[6.0, 6.0]);
-    }
-
-    #[test]
-    fn vsprod() {
-        let project = make_project("vsprod", 4);
-        project.assert_vm_result("result", &[12.0, 12.0]);
+            .array_with_ranges(
+                "expr[D]",
+                vec![("1", "2"), ("2", "4"), ("3", "6"), ("4", "0.5")],
+            );
+        let expected = weighted
+            .into_iter()
+            .chain([1728.0])
+            .chain(alone)
+            .enumerate();
+        for (action, _) in expected.clone() {
+            project = project.scalar_aux(
+                &format!("result_{action}"),
+                &format!("vector_select(sel[*], expr[*], 0, {action}, 0)"),
+            );
+        }
+        project = project.scalar_aux("result_11", "vector_select(sel[*], expr[*], 0, 11, 0)");
+        for (action, want) in expected {
+            project.assert_vm_result(&format!("result_{action}"), &[want, want]);
+        }
+        assert!(project.vm_result("result_11")[0].is_nan());
     }
 
     #[test]
@@ -4026,42 +4016,30 @@ mod different_builtin_override_tests {
 mod vector_op_invalid_view_tests {
     use crate::test_common::TestProject;
 
+    /// Which elements a run with moving ends has is not known before the run,
+    /// so nothing says which of the other array's each is paired with.
     #[test]
-    fn vector_select_empty_view_returns_max_value() {
-        // A reversed dynamic range (start > end) creates an empty (zero-element)
-        // view. With no elements to select, VECTOR SELECT returns max_value.
-        let project = TestProject::new("vsel_invalid")
-            .indexed_dimension("D", 3)
-            .array_aux("sel[D]", "1")
-            .array_aux("data[D]", "D * 10")
-            .scalar_const("high_idx", 5.0)
-            .scalar_const("low_idx", 1.0)
-            .scalar_aux(
-                "result",
-                "vector_select(sel[high_idx:low_idx], data[*], -999, 0, 0)",
+    fn vector_select_over_a_moving_run_is_refused() {
+        for eqn in [
+            "vector_select(sel[low_idx:high_idx], data[*], -999, 0, 0)",
+            "vector_select(sel[*], data[low_idx:high_idx], -999, 0, 0)",
+        ] {
+            let errors = TestProject::new("vsel_moving")
+                .indexed_dimension("D", 3)
+                .array_aux("sel[D]", "1")
+                .array_aux("data[D]", "D * 10")
+                .scalar_aux("low_idx", "1 + TIME")
+                .scalar_const("high_idx", 3.0)
+                .scalar_aux("result", eqn)
+                .error_diagnostics();
+            assert!(
+                errors.contains(&(
+                    "main.result".to_string(),
+                    simlin_base::common::ErrorCode::NotSimulatable
+                )),
+                "{eqn}: {errors:?}"
             );
-
-        project.assert_compiles_incremental();
-        project.assert_vm_scalar_result("result", -999.0);
-    }
-
-    #[test]
-    fn vector_select_empty_expr_view_returns_max_value() {
-        // Empty view on the expr (second) argument also yields max_value
-        // because zip semantics stop at the shorter (zero-length) array.
-        let project = TestProject::new("vsel_invalid_expr")
-            .indexed_dimension("D", 3)
-            .array_aux("sel[D]", "1")
-            .array_aux("data[D]", "D * 10")
-            .scalar_const("high_idx", 5.0)
-            .scalar_const("low_idx", 1.0)
-            .scalar_aux(
-                "result",
-                "vector_select(sel[*], data[high_idx:low_idx], -999, 0, 0)",
-            );
-
-        project.assert_compiles_incremental();
-        project.assert_vm_scalar_result("result", -999.0);
+        }
     }
 }
 

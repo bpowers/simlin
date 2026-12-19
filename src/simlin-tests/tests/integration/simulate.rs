@@ -3192,6 +3192,13 @@ fn simulates_quantum_mdl() {
     simulate_mdl_path("../../test/sdeverywhere/models/quantum/quantum.mdl");
 }
 
+/// VECTOR SELECT, every action, over one and two dimensions, against Vensim.
+#[test]
+fn simulates_vector_select_mdl() {
+    simulate_mdl_path("../../test/test-models/tests/vector_select/test_vector_select.mdl");
+}
+
+/// Its expected values are worked out by hand, not Vensim's.
 #[test]
 fn simulates_vector_simple_mdl() {
     simulate_mdl_path("../../test/sdeverywhere/models/vector_simple/vector_simple.mdl");

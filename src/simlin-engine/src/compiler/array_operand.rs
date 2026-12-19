@@ -598,6 +598,16 @@ impl Materializer<'_> {
     /// single-argument `MEAN(matrix[E,*] * 2)` materializes like every other
     /// reducer.
     fn materialize_view_operands(&mut self, builtin: BuiltinFn, group: usize) -> BuiltinFn {
+        if let BuiltinFn::VectorSelect(selection, values, missing, action, error) = builtin {
+            let (selection, values) = self.lay_out_together(*selection, *values, group);
+            return BuiltinFn::VectorSelect(
+                Box::new(selection),
+                Box::new(values),
+                missing,
+                action,
+                error,
+            );
+        }
         // ALLOCATE AVAILABLE's priority-profile argument is deliberately NOT
         // materialized. Its view is rewritten during lowering by
         // `context::Context::expand_pp_view_for_allocate`, which re-expands a
@@ -655,6 +665,43 @@ impl Materializer<'_> {
                 }
             }
         })
+    }
+
+    /// VECTOR SELECT's selection and values, each over every combination of the
+    /// elements of the dimensions either ranges over, in one order, so the
+    /// opcode pairs them element by element.
+    ///
+    /// Vensim pairs them so: a dimension both operands mark is one index, and
+    /// each a dimension only one marks is paired with every element of the
+    /// other (`test/test-models/tests/vector_select`: `Aout2` selects over
+    /// `dim1` and combines values over `dim2`). An operand that is already over
+    /// all of them is left as it is; another is written out into a temp, whose
+    /// loop repeats it along the dimensions it lacks.
+    ///
+    /// Two shapes that cannot be joined, and a run of elements the model works
+    /// out as it runs, are left for codegen to refuse.
+    fn lay_out_together(&mut self, selection: Expr, values: Expr, group: usize) -> (Expr, Expr) {
+        let views = [&selection, &values]
+            .into_iter()
+            .filter_map(super::find_expr_array_view)
+            .collect();
+        let Some(over) = super::join_array_views(views) else {
+            return (selection, values);
+        };
+        let mut lay_out = |operand: Expr| {
+            let laid_out = super::find_expr_array_view(&operand)
+                .is_some_and(|view| view.dims == over.dims && view.dim_names == over.dim_names);
+            if laid_out {
+                self.materialize_view_operand(operand, group)
+            } else if super::is_a_moving_run(&operand) {
+                operand
+            } else {
+                let view =
+                    ArrayView::contiguous_with_names(over.dims.clone(), over.dim_names.clone());
+                self.materialize_at(operand, view, None, group)
+            }
+        };
+        (lay_out(selection), lay_out(values))
     }
 
     /// Move `operand` into a temp of its own and return the `TempArray`

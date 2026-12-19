@@ -3034,62 +3034,28 @@ impl Vm {
                 // =========================================================
                 Opcode::VectorSelect {} => {
                     let action = stack.pop().round() as i32;
-                    let max_value = stack.pop();
-
-                    let expr_view = &view_stack[view_stack.len() - 1];
-                    let sel_view = &view_stack[view_stack.len() - 2];
-
-                    if !sel_view.is_valid || !expr_view.is_valid {
-                        stack.push(f64::NAN);
+                    let missing = stack.pop();
+                    let values = &view_stack[view_stack.len() - 1];
+                    let selection = &view_stack[view_stack.len() - 2];
+                    let result = if !selection.is_valid || !values.is_valid {
+                        f64::NAN
                     } else {
-                        // Zip semantics: stop at the shorter array
-                        let size = sel_view.size().min(expr_view.size());
-                        let n_dims = sel_view.dims.len();
-
-                        let mut selected: SmallVec<[f64; 32]> = SmallVec::new();
-                        let mut sel_indices: SmallVec<[u16; 4]> = smallvec::smallvec![0; n_dims];
-                        let mut expr_indices: SmallVec<[u16; 4]> =
-                            smallvec::smallvec![0; expr_view.dims.len()];
-
-                        for _ in 0..size {
-                            let sel_off = sel_view.flat_offset(&sel_indices);
-                            let sel_val = Self::read_view_element(
-                                sel_view,
-                                sel_off,
+                        // Both views are over the same elements in the same
+                        // order (`codegen` refuses a call where they are not).
+                        let read = |view: &RuntimeView, i: usize| {
+                            Self::read_view_element(
+                                view,
+                                view.offset_for_iter_index(i),
                                 regions!(),
                                 temp_storage,
                                 context,
-                            );
-
-                            if is_truthy(sel_val) {
-                                let expr_off = expr_view.flat_offset(&expr_indices);
-                                let expr_val = Self::read_view_element(
-                                    expr_view,
-                                    expr_off,
-                                    regions!(),
-                                    temp_storage,
-                                    context,
-                                );
-                                selected.push(expr_val);
-                            }
-
-                            increment_indices(&mut sel_indices, &sel_view.dims);
-                            increment_indices(&mut expr_indices, &expr_view.dims);
-                        }
-
-                        let result = if selected.is_empty() {
-                            max_value
-                        } else {
-                            match action {
-                                1 => selected.iter().cloned().fold(f64::INFINITY, f64::min),
-                                2 => selected.iter().sum::<f64>() / selected.len() as f64,
-                                3 => selected.iter().cloned().fold(f64::NEG_INFINITY, f64::max),
-                                4 => selected.iter().product(),
-                                _ => selected.iter().sum(),
-                            }
+                            )
                         };
-                        stack.push(result);
-                    }
+                        let pairs =
+                            (0..selection.size()).map(|i| (read(selection, i), read(values, i)));
+                        crate::vm_vector_select::vector_select(pairs, action, missing)
+                    };
+                    stack.push(result);
                 }
 
                 // Genuine-Vensim VECTOR ELM MAP -- rule + citations on
