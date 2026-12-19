@@ -650,6 +650,8 @@ fn a_map_in_a_reduction_is_a_variable_first() {
                 "y",
                 &[NAN, 10.0, 20.0],
             ),
+            // One that is known to be none before the run.
+            ("y = VECTOR ELM MAP(x[2 - 2], 1)", "y", &[NAN]),
             (
                 "i = TIME\ny = VECTOR ELM MAP(x[i], 1)",
                 "y",
@@ -973,6 +975,18 @@ fn a_priority_goes_with_the_request_of_its_name() {
                 "y[Row,Col] = ALLOCATE BY PRIORITY(want[*,*], turned[*,*], 0, 1, 10)",
                 "y[2,3]",
                 &[10.0],
+            ),
+            // By a part of the priorities' own dimension that has the requesters
+            // in another order: `f2` has 9 and `f3` 5.
+            (
+                "dim Some = f2 f3 of Farm\ndim Back = f3 f2\nprio[Farm] = IF Farm = 2 THEN 9 ELSE 5\nof[Some] = 10\ny[Some] = ROUND(ALLOCATE BY PRIORITY(of[Some], prio[Back], 0, 1, 15))",
+                "y[f2]",
+                &[10.0],
+            ),
+            (
+                "dim Some = f2 f3 of Farm\ndim Back = f3 f2\nprio[Farm] = IF Farm = 2 THEN 9 ELSE 5\nof[Some] = 10\ny[Some] = ROUND(ALLOCATE BY PRIORITY(of[Some], prio[Back], 0, 1, 15))",
+                "y[f3]",
+                &[5.0],
             ),
             (
                 "dim Kind = kind priority width extra\npp[Order,Kind] = IF Kind = 2 THEN IF Order = 2 THEN 9 ELSE 1 ELSE 1\ny[Farm] = ALLOCATE AVAILABLE(demand[Farm], pp[Order,kind], 10)",
