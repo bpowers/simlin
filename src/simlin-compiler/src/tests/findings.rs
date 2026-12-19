@@ -151,6 +151,27 @@ fn what_is_wrong_is_said() {
             Duplicate,
             "two variables are named 'X2'",
         ),
+        // Of whatever kind the two are.
+        (
+            "table g = (0,1) (1,2)\ntable G = (0,5) (1,6)\nx = LOOKUP(g, 1)",
+            Duplicate,
+            "two variables are named 'G'",
+        ),
+        (
+            "module m = sub\nmodule M = sub\nx = m.y\nmodel sub\ny = 1",
+            Duplicate,
+            "two variables are named 'M'",
+        ),
+        (
+            "table t[Nosuch] = (0,1) (1,2)\nx = LOOKUP(t, 1)",
+            UnknownDimension,
+            "there is no dimension named 'Nosuch'",
+        ),
+        (
+            "table t = (0,1) (1,2) of 0 +",
+            Syntax,
+            "the equation ends unexpectedly",
+        ),
         (
             "model sub\nmodel Sub",
             Duplicate,

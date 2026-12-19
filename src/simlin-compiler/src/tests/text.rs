@@ -195,7 +195,10 @@ fn variable(dims: &[Dimension], all: &mut Vec<Variable>, kind: &str, line: &str)
         return v.clauses[0].initial = Some(right.to_string());
     }
     let named = strings(subscripts, ',');
-    let whole = named.iter().all(|s| dims.iter().any(|d| d.name == *s));
+    // One over `Nosuch` is over a dimension that nobody declared.
+    let whole = named
+        .iter()
+        .all(|s| s == "Nosuch" || dims.iter().any(|d| d.name == *s));
     let (mut equation, mut flows) = (right.to_string(), (Vec::new(), Vec::new()));
     if kind == "stock" {
         let mut w = words(right).into_iter();

@@ -122,17 +122,21 @@ impl Lower<'_> {
     }
 
     /// Lowers the equations of a variable that a model has. Those that are
-    /// bound to something outside have theirs.
+    /// bound to something outside have theirs, and a table and a module have
+    /// none; but whatever a variable is, what is wrong with it as it is written
+    /// is said.
     pub fn lower_var(&mut self, v: VarId) {
         let var = self.flat.var(v);
         let s = &self.flat.scopes[var.scope as usize];
         let (model, i) = (s.model, (v.0 - s.first) as usize);
-        if !matches!(var.class, Class::Value) || s.bound.contains(&(i as u32)) {
+        if var.class == Class::Broken {
             return;
         }
+        let has_own = var.class == Class::Value && !s.bound.contains(&(i as u32));
         let lowered = match self.models[model].vars[i].fault.clone() {
             Some(wrong) => Err(wrong),
-            None => self.equations_of(v, model, i),
+            None if has_own => self.equations_of(v, model, i),
+            None => return,
         };
         if let Err((text, wrong)) = lowered {
             self.report(v, text, wrong);
