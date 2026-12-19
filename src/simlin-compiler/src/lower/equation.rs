@@ -49,7 +49,7 @@ pub enum Where {
 }
 
 impl Where {
-    fn index(self) -> Index {
+    pub fn index(self) -> Index {
         match self {
             Where::Axis(a) => Index::Axis(a),
             Where::Element(e) => Index::At(e),

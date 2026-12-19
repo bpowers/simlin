@@ -8035,14 +8035,14 @@ fn two_arms_each_materializing_a_temp_inside_a_recurrence_compile_in_both_orders
     for (what, d1, d2, expected) in [
         (
             "forward: a[d2] reads a[d1]",
-            "SUM(VECTOR SORT ORDER(input[D], 1))",
-            "a[d1] + SUM(VECTOR SORT ORDER(input[D], 1) * 1)",
+            "SUM(VECTOR SORT ORDER(input[D!], 1))",
+            "a[d1] + SUM(VECTOR SORT ORDER(input[D!], 1) * 1)",
             [1.0, 2.0],
         ),
         (
             "backward: a[d1] reads a[d2]",
-            "a[d2] + SUM(VECTOR SORT ORDER(input[D], 1) * 1)",
-            "SUM(VECTOR SORT ORDER(input[D], 1))",
+            "a[d2] + SUM(VECTOR SORT ORDER(input[D!], 1) * 1)",
+            "SUM(VECTOR SORT ORDER(input[D!], 1))",
             [2.0, 1.0],
         ),
     ] {
@@ -8094,8 +8094,8 @@ fn a_private_materialization_beside_a_shared_one_stays_in_its_element() {
              dRest: d2, d3 ~~|\n\
              v[D] = 1, 2, 3 ~~|\n\
              w[D] = 1, 2, 3 ~~|\n\
-             a[d1] = SUM(VECTOR SORT ORDER(v[D], 1)) + SUM(VECTOR SORT ORDER(w[D] * a[d3], 1)) ~~|\n\
-             a[dRest] = SUM(VECTOR SORT ORDER(v[D], 1)) ~~|\n",
+             a[d1] = SUM(VECTOR SORT ORDER(v[D!], 1)) + SUM(VECTOR SORT ORDER(w[D!] * a[d3], 1)) ~~|\n\
+             a[dRest] = SUM(VECTOR SORT ORDER(v[D!], 1)) ~~|\n",
             [6.0, 3.0, 3.0],
         ),
         (
@@ -8103,7 +8103,7 @@ fn a_private_materialization_beside_a_shared_one_stays_in_its_element() {
             "D: d1, d2, d3 ~~|\n\
              dRest: d2, d3 ~~|\n\
              v[D] = 1, 2, 3 ~~|\n\
-             a[dRest] = SUM(VECTOR SORT ORDER(v[D] * a[d1], 1)) ~~|\n\
+             a[dRest] = SUM(VECTOR SORT ORDER(v[D!] * a[d1], 1)) ~~|\n\
              a[d1] = 7 ~~|\n",
             [7.0, 3.0, 3.0],
         ),

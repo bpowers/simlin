@@ -2952,7 +2952,7 @@ fn an_elm_map_costs_one_value_for_each_offset() {
     }
 }
 
-/// `VECTOR SORT ORDER(vals[d], 1)` inside an equation over `d` reads the whole
+/// `VECTOR SORT ORDER(vals[*], 1)` inside an equation over `d` reads the whole
 /// of `vals` whichever element is active, so it is sorted once; the
 /// element-varying `vals[d]` beside it materializes nothing.
 ///
@@ -2961,7 +2961,7 @@ fn an_elm_map_costs_one_value_for_each_offset() {
 #[test]
 fn a_sort_order_over_the_iterated_axis_is_materialized_once_per_equation() {
     let project =
-        fixture("sort_once").array_aux("out[d]", "SUM(VECTOR SORT ORDER(vals[d], 1)) + vals[d]");
+        fixture("sort_once").array_aux("out[d]", "SUM(VECTOR SORT ORDER(vals[*], 1)) + vals[d]");
     assert_eq!(
         materialized_temps(&project, "out"),
         1,

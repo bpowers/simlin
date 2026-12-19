@@ -305,6 +305,7 @@ impl Model {
             }
             5 if self.random.one_in(2) => {
                 let by = X::Call("INT", Box::new(self.cell(1, 0)), "");
+                let by = self.near(by);
                 vec![self.offset(v, false, by)]
             }
             5 => vec![self.ranged(v)],
@@ -363,6 +364,28 @@ impl Model {
             4 => X::Call("MAX", Box::new(x), ", 2"),
             _ => x,
         }
+    }
+
+    /// `by`, or what is halfway to the number before it, which a map takes for
+    /// the one that is further from 0.
+    fn near(&mut self, by: X) -> X {
+        if self.random.one_in(3) {
+            two("-", by, X::Text("0.5".into()))
+        } else {
+            by
+        }
+    }
+
+    /// The ranks of a variable of the equation's dimensions, where there is one,
+    /// at the equation's element.
+    fn own_row(&mut self, me: usize) -> X {
+        let dims = self.vars[me].dims.clone();
+        let of = (0..me).find(|&w| !dims.is_empty() && self.vars[w].dims == dims);
+        let Some(w) = of else {
+            return self.number();
+        };
+        let row = self.called(X::Read(w, (0..dims.len()).map(Ix::Own).collect()));
+        X::Rank(Box::new(row), None)
     }
 
     /// A map by some offsets from the element that a read of a variable finds.
@@ -486,10 +509,18 @@ impl Model {
                 }
             }
             _ => {
-                let x = match self.random.below(6) {
+                let x = match self.random.below(7) {
                     0 => {
-                        let by = self.read(me, true);
-                        self.offset(me, true, X::Call("INT", Box::new(by), ""))
+                        let by = X::Call("INT", Box::new(self.read(me, true)), "");
+                        let by = self.near(by);
+                        self.offset(me, true, by)
+                    }
+                    2 => {
+                        // Along the equation's last dimension, in a reduction
+                        // that may be over the same one.
+                        let row = self.own_row(me);
+                        let each = self.read(me, true);
+                        two(self.random.pick(&["+", "*"]), each, row)
                     }
                     1 => {
                         let x = self.read(me, true);
@@ -678,7 +709,11 @@ impl Model {
                     self.reference(*v, ix, over),
                     go(by)
                 ),
-                Some(at) => self.counted(*v, ix, &go(by), over, at),
+                Some(at) => {
+                    let by = go(by);
+                    let whole = format!("(SIGN({by}) * INT(ABS({by}) + 0.5))");
+                    self.counted(*v, ix, &whole, over, at)
+                }
             },
             X::Rank(x, reduced) => {
                 let Some(at) = at else {

@@ -650,6 +650,13 @@ fn a_map_in_a_reduction_is_a_variable_first() {
                 "y",
                 &[NAN, 10.0, 20.0],
             ),
+            // The offset is rounded by itself, wherever it is counted from.
+            ("y = VECTOR ELM MAP(x[c], -1.5)", "y", &[10.0]),
+            (
+                "i = 3 + 0 * TIME\ny = VECTOR ELM MAP(x[i], -1.5)",
+                "y",
+                &[10.0],
+            ),
             // One that is known to be none before the run.
             ("y = VECTOR ELM MAP(x[2 - 2], 1)", "y", &[NAN]),
             (
@@ -872,6 +879,43 @@ fn a_row_for_each_element_of_the_other_dimensions() {
             ("y[R,F] = RANK(v[R,F], -2)", "y[a,c2]", &[2.0]),
             ("y[F] = RANK(v[B,F], 1)", "y[c4]", &[5.0]),
             ("y = SUM(RANK(v[*,*], 1))", "y", &[45.0]),
+            // The dimension it goes along is the equation's, so a reduction over
+            // another has the equation's place in it.
+            (
+                "one[R] = 1\ny[F] = SUM(one[*] * RANK(v[A,F], 1))",
+                "y[c2]",
+                &[12.0],
+            ),
+            (
+                "one[R] = 1\nfew[F] = v[A,F]\ny[F] = SUM(one[*] * RANK(few, 0))",
+                "y[c2]",
+                &[6.0],
+            ),
+            (
+                "one[R] = 1\ny[F] = SUM(one[*] * VECTOR SORT ORDER(v[A,F], 1))",
+                "y[c2]",
+                &[9.0],
+            ),
+            ("y[F] = SUM(RANK(v[*,F], 1))", "y[c1]", &[9.0]),
+            // A star is the reduction's, though the equation is over the same
+            // dimension: beside it `F` is where the equation is.
+            ("y[F] = SUM(RANK(v[A,*], 1))", "y[c1]", &[15.0]),
+            ("y[F] = SUM(RANK(v[A,*] + v[A,F], 1))", "y[c1]", &[15.0]),
+            (
+                "y[F] = SUM(RANK(RANK(v[A,*], 1), 0) * v[A,*])",
+                "y[c1]",
+                &[2.0 * 5788.0 + 5.0 * 140.0 + 3.0 * 5685.0 + 4.0 * 4946.0 + 5890.0],
+            ),
+            (
+                "y[R,F] = SUM(w[*,R] * 0 + RANK(v[R,F], 1))",
+                "y[b,c1]",
+                &[15.0],
+            ),
+            (
+                "one[R] = 1\ny[F] = ROUND(SUM(one[*] * ALLOCATE BY PRIORITY(v[A,F] / 100, first[F], 3, 1, 100)) * 1000) / 1000",
+                "y[c5]",
+                &[176.7],
+            ),
             // The region is the equation's, in a reduction too.
             ("y[R] = SUM(RANK(v[R,*], 1))", "y[b]", &[15.0]),
             ("y[R] = SUM(VECTOR SORT ORDER(v[R,*], 1))", "y[b]", &[10.0]),

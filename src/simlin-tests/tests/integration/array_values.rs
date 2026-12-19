@@ -1013,11 +1013,6 @@ fn an_array_function_over_a_part_of_a_dimension_works_along_the_part() {
             &[("t[f3]", 2.0), ("t[f4]", 1.0)],
         ),
         (
-            "Late",
-            "SUM(VECTOR SORT ORDER(prio[Late], 1) * demand[*:Late])",
-            &[("t[f3]", 10.0), ("t[f4]", 10.0)],
-        ),
-        (
             "Early",
             "VECTOR SORT ORDER(numbered[Early], 1)",
             &[("t[1]", 1.0), ("t[2]", 0.0)],
@@ -1036,6 +1031,16 @@ fn an_array_function_over_a_part_of_a_dimension_works_along_the_part() {
             expected.iter().map(|(name, v)| (*name, &v[..])).collect();
         assert_computes(&farms(dims, equation), &expected);
     }
+    // Named, the part is the equation's element of the order, and only the star
+    // is what the sum goes along: 20 times the place of each. The bytecode goes
+    // along both at once.
+    let project = farms(
+        "Late",
+        "SUM(VECTOR SORT ORDER(prio[Late], 1) * demand[*:Late])",
+    );
+    assert_a_host_computes(&project, &[("t[f3]", &[20.0; 3]), ("t[f4]", &[0.0; 3])]);
+    let vm = vm_results_for_special(&project, "main");
+    assert_holds("vm", &vm, &[("t[f3]", &[10.0; 3]), ("t[f4]", &[10.0; 3])]);
 }
 
 /// Bytecode reads an allocation's requests and its priorities place by place, so
