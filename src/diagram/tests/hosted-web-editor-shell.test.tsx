@@ -20,7 +20,7 @@ import { describe, test, expect, beforeEach, afterEach, rs } from '@rstest/core'
 import type { MockInstance } from '@rstest/core';
 
 import * as React from 'react';
-import { render, act } from '@testing-library/react';
+import { render, act, cleanup } from '@testing-library/react';
 
 import { fromUint8Array } from '@simlin/core/base64';
 import type { ProtobufProjectData } from '../Editor';
@@ -32,6 +32,8 @@ interface CapturedEditorProps {
   onDeleteProject?: () => Promise<void>;
   readOnlyMode?: boolean;
   initialProjectVersion: number;
+  newDiagramEditor?: boolean;
+  onNewDiagramEditorChange?: (on: boolean) => void;
 }
 
 let captured: CapturedEditorProps | undefined;
@@ -101,6 +103,38 @@ describe('HostedWebEditor shell glue', () => {
 
     expect(captured).toBeDefined();
     expect(captured!.initialProjectVersion).toBe(5);
+  });
+
+  describe('the choice of the new diagram editor', () => {
+    const loaded = async (): Promise<void> => {
+      cleanup();
+      await renderLoaded(async () => loadedResponse(5));
+    };
+    afterEach(() => window.localStorage.clear());
+
+    test('is off to begin with, holds at once, and is remembered in the browser', async () => {
+      await loaded();
+      expect(captured!.newDiagramEditor).toBe(false);
+      act(() => captured!.onNewDiagramEditorChange!(true));
+      expect(captured!.newDiagramEditor).toBe(true);
+      await loaded();
+      expect(captured!.newDiagramEditor).toBe(true);
+      act(() => captured!.onNewDiagramEditorChange!(false));
+      await loaded();
+      expect(captured!.newDiagramEditor).toBe(false);
+    });
+
+    test('holds for the page when the browser refuses to remember', async () => {
+      for (const method of ['getItem', 'setItem'] as const) {
+        rs.spyOn(Storage.prototype, method).mockImplementation(() => {
+          throw new DOMException('denied', 'SecurityError');
+        });
+      }
+      await loaded();
+      expect(captured!.newDiagramEditor).toBe(false);
+      act(() => captured!.onNewDiagramEditorChange!(true));
+      expect(captured!.newDiagramEditor).toBe(true);
+    });
   });
 
   describe('handleSave', () => {
