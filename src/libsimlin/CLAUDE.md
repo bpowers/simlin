@@ -147,7 +147,7 @@ Do not add a re-export shim for that surface -- a second spelling of the same ty
     The share says nothing of a loop alone in its partition (it is one whatever the loop does); the score does.
   - `simlin_analyze_discover_loops(model, budget_ms)` - a run of the model as it is and its loops in one call, each element's loop by itself (`LoopAnalysis::by_element`) but where elements meet in a total.
   - `simlin_analyze_get_links(sim)`, and `simlin_model_get_links(model)` without a run - the links between the model's variables; one through a `SMTH1`, a macro or a sum inside an equation is one link.
-  - `simlin_analyze_links_from_wasm_results` and `simlin_analyze_rel_loop_score_from_wasm_results` - the same of a run that a wasm module made: the run is made again from the rows it saved (`Simulation::made_again`), and refused where they cannot say when a value was set.
+  - `simlin_analyze_links_from_wasm_results` and `simlin_analyze_rel_loop_score_from_wasm_results` - the same of a run that a wasm module made: the run is made again from the rows it saved (`Simulation::made_again`), and refused where they cannot say when a value was set, or where it does not come to the same rows.
   - A model with a conveyor or a queue has no scores: its loops are those of its structure that pass none.
   - `loops_of_run` lets go of the simulation's lock before it asks the project for anything (`src/lock_order.rs`).
   - `enable_ltm`, `include_internal`, `agg_recovery_truncated` and `simlin_sim_get_ltm_mode` choose nothing; their documentation in the header says what each still tells.

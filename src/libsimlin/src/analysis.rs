@@ -519,9 +519,10 @@ unsafe fn run_from_wasm(
 /// Gets the links between a model's variables with their scores, as
 /// `simlin_analyze_get_links` does, of a run that a WebAssembly module made.
 ///
-/// The run is made again from the numbers in the slab, so the model has to be as
-/// it was when the module was compiled, and a value that was set while the module
-/// ran can only be told where every step is saved.
+/// The run is made again from the numbers in the slab, and refused where it does
+/// not come to what the slab has: the model has to be as it was when the module was
+/// compiled, and a value that was set while the module ran can only be told where
+/// every step is saved.
 ///
 /// # Safety
 /// - `model` must be a valid pointer to a `SimlinModel`.

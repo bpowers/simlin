@@ -536,6 +536,50 @@ fn a_run_is_made_again_from_its_results() {
     );
 }
 
+/// A number that is given before the start is there when the stocks start, and one
+/// that is given at the start is not; the results tell the two apart. Results of
+/// another model give no run.
+#[test]
+fn a_run_made_again_starts_from_what_it_started_from() {
+    let project = crowded()
+        .aux("first", "10", None)
+        .stock("tally", "first * 100", &["births"], &[], None)
+        .flow("scaled", "tally * rate * first / 1000", None)
+        .build_datamodel();
+    let simulation = simulation(&project);
+    let first = simlin_base::common::Ident::new("first");
+    let start = |is_before: bool| {
+        let mut run = simulation.run().unwrap();
+        if !is_before {
+            run.run_initials().unwrap();
+        }
+        run.set_value(&first, 20.0).unwrap();
+        run.run_to_end().unwrap();
+        run
+    };
+    for is_before in [true, false] {
+        let run = start(is_before);
+        let links = links_of(&run.history().unwrap()).unwrap();
+        let results = run.into_results();
+        let tally = results.offsets[&simlin_base::common::Ident::new("tally")];
+        assert_eq!(results.data[tally], if is_before { 2000.0 } else { 1000.0 });
+        let again = simulation.made_again(&results).unwrap();
+        assert_eq!(links_of(&again.history().unwrap()).unwrap(), links);
+        assert_eq!(again.into_results().data, results.data);
+    }
+
+    // A model that was edited since: nothing says what the loops of that run were.
+    let other = crowded()
+        .aux("first", "10", None)
+        .stock("tally", "first * 100", &["births"], &[], None)
+        .flow("scaled", "tally * rate * first / 1001", None)
+        .build_datamodel();
+    let results = start(true).into_results();
+    let refused = self::simulation(&other).made_again(&results).unwrap_err();
+    let why = "the results are not what a run of the model as it is saves";
+    assert_eq!(refused.reason(), why);
+}
+
 /// The links of a model that was not run have signs alone, and those of a run what
 /// each made. Whichever engine runs the model, what is linked is listed.
 #[test]
