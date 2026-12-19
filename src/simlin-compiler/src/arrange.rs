@@ -22,8 +22,8 @@ struct Kept {
 }
 
 impl Kept {
-    /// Where the element that is at `e` goes.
-    fn place(&self, e: u32) -> u32 {
+    /// The number that element `e` has then.
+    fn number(&self, e: u32) -> u32 {
         let at = point(e, &self.old);
         self.from
             .iter()
@@ -61,10 +61,10 @@ pub fn arrange(flat: &mut Flat, first: Vec<(VarId, Vec<usize>)>) {
             changed.remove(&v);
         }
     }
-    // A function of a row has the row last in what it makes.
+    // A function of a line has the line last in what it makes.
     for e in &flat.equations {
-        if let Op::Array(_, row, _) = flat.exprs.op(e.x)
-            && row != 0
+        if let Op::Array(_, line, _) = flat.exprs.op(e.x)
+            && line != 0
         {
             changed.remove(&e.var);
         }
@@ -85,11 +85,11 @@ pub fn arrange(flat: &mut Flat, first: Vec<(VarId, Vec<usize>)>) {
         let Some(kept) = changed.get(&flat.equations[e].var) else {
             continue;
         };
-        let place = |e: u32| if e == NONE { NONE } else { kept.place(e) };
+        let number = |e: u32| if e == NONE { NONE } else { kept.number(e) };
         match flat.equations[e].target {
-            Target::One(element) => flat.equations[e].target = Target::One(kept.place(element)),
+            Target::One(element) => flat.equations[e].target = Target::One(kept.number(element)),
             Target::Part(p) => {
-                let part = flat.parts[p as usize].iter().map(|&e| place(e)).collect();
+                let part = flat.parts[p as usize].iter().map(|&e| number(e)).collect();
                 flat.parts.push(part);
                 flat.equations[e].target = Target::Part(flat.parts.len() as u32 - 1);
             }

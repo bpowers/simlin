@@ -84,12 +84,12 @@ pub(crate) struct Limits {
     /// The most steps a run may take, which is minutes of a small model.
     pub steps: f64,
     /// The most points a reduction goes through all at once. A larger one goes
-    /// along one of its axes a place at a time.
+    /// along one of its axes a position at a time.
     pub at_once: u64,
-    /// The fewest points there have to be at a place for that to take less
+    /// The fewest points there have to be at a position for that to take less
     /// time. An eighth of it will do where there are 128 times as many points
     /// and it is memory that matters.
-    pub at_a_place: u64,
+    pub at_a_position: u64,
 }
 
 impl Default for Limits {
@@ -99,7 +99,7 @@ impl Default for Limits {
             saved: 100_000_000,
             steps: 1e8,
             at_once: 1 << 15,
-            at_a_place: 64,
+            at_a_position: 64,
         }
     }
 }

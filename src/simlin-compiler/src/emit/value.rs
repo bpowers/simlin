@@ -13,7 +13,7 @@ use crate::program::{A, B, C, Code};
 use crate::table::Mode;
 
 impl Emit<'_> {
-    /// The axes an operation's value is over: in a loop there is one place at a
+    /// The axes an operation's value is over: in a loop there is one position at a
     /// time along its axis.
     pub(super) fn axes(&self, x: ExprId) -> AxisSet {
         self.flat.exprs.axes(x) & !self.moving.map_or(0, |(a, _)| 1 << a)
@@ -188,8 +188,8 @@ impl Emit<'_> {
                 d
             }
             Op::Reduce(reducer, along, of) => {
-                match exprs.along(x, &self.equation.axes, self.limits) {
-                    Some(a) => self.reduce_by_place(reducer, along, of, a, axes, want),
+                match exprs.loop_axis(x, &self.equation.axes, self.limits) {
+                    Some(a) => self.reduce_in_a_loop(reducer, along, of, a, axes, want),
                     None => {
                         let v = self.value(of, None);
                         let v = self.over_rows(v, axes, along);

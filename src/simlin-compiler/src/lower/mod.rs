@@ -140,12 +140,12 @@ pub struct Scope {
     prefix: String,
     /// The models being expanded, this one last.
     path: Vec<usize>,
-    /// The variables, by place in the model, that take their value from
+    /// The variables, by index in the model, that take their value from
     /// outside.
     bound: Vec<u32>,
     /// The dimensions of the equation it is expanded in.
     outer: Vec<Axis>,
-    /// The modules in it, by place in the model, and the scope of each.
+    /// The modules in it, by index in the model, and the scope of each.
     children: Vec<(u32, u32)>,
 }
 
@@ -316,7 +316,7 @@ struct Inner {
 
 impl Inner {
     /// The set of the axes it goes through.
-    fn along(&self) -> AxisSet {
+    fn axes(&self) -> AxisSet {
         self.through.iter().fold(0, |set, &a| set | 1 << a)
     }
 }
@@ -390,7 +390,7 @@ pub fn lower(project: &Project, limits: Limits) -> Result<Flat, Vec<Finding>> {
 pub fn in_order(project: &Project, mut findings: Vec<Finding>) -> Vec<Finding> {
     let key = |f: &Finding| {
         let model = project.models.iter().position(|m| m.name == f.model);
-        let place = |v: &String| {
+        let number = |v: &String| {
             project.models[model?]
                 .variables
                 .iter()
@@ -398,7 +398,7 @@ pub fn in_order(project: &Project, mut findings: Vec<Finding>) -> Vec<Finding> {
         };
         (
             model,
-            f.variable.as_ref().and_then(place),
+            f.variable.as_ref().and_then(number),
             f.place.map(|p| (p.clause, p.initial, p.span.start)),
         )
     };
@@ -478,7 +478,7 @@ impl Lower<'_> {
 
     /// Makes sure there is room for what the equations work with: each
     /// operation gives a value for every point of its axes, and a reduction
-    /// goes through all it combines, unless it goes a place at a time along one
+    /// goes through all it combines, unless it goes a position at a time along one
     /// axis.
     fn check_work(&mut self) {
         let exprs = &self.flat.exprs;
@@ -503,16 +503,19 @@ impl Lower<'_> {
                 } else {
                     0
                 };
-                let along = along | exprs.along(x, &e.axes, &self.limits).map_or(0, |a| 1 << a);
-                // What is read a place at a time is by a list of where each
-                // place is.
-                let places = if along == 0 {
+                let along = along
+                    | exprs
+                        .loop_axis(x, &e.axes, &self.limits)
+                        .map_or(0, |a| 1 << a);
+                // What is read a position at a time is by a list of where each
+                // position is.
+                let lists = if along == 0 {
                     0
                 } else {
                     points(&e.axes, along)
                 };
                 let values = points(&e.axes, (exprs.axes(x) | own) & !along);
-                total = total.saturating_add(values).saturating_add(places);
+                total = total.saturating_add(values).saturating_add(lists);
                 if total > self.limits.numbers {
                     let (v, span) = (e.var, exprs.span(x));
                     let message = too_large(&self.limits);

@@ -25,10 +25,10 @@ const NAN: f64 = f64::NAN;
 
 /// Limits that send every reduction through a loop along one of its axes,
 /// whatever its size.
-fn by_place() -> Limits {
+fn in_loops() -> Limits {
     Limits {
         at_once: 0,
-        at_a_place: 0,
+        at_a_position: 0,
         ..Limits::default()
     }
 }
@@ -77,7 +77,7 @@ fn check(rows: &[Row]) {
     check_within(Limits::default(), rows);
     // However a reduction is gone through, and with nothing shared, it gives
     // the same.
-    check_within(by_place(), rows);
+    check_within(in_loops(), rows);
     check_by(compile_alone, rows);
 }
 

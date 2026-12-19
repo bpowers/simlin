@@ -61,8 +61,8 @@ pub enum Code {
     Select,
     /// The arguments' places in `places[b..]`; `c` elements to a group.
     Array(ArrayFunction),
-    /// `d[i]` goes into a line of values as long as `b[i]`, and what comes out
-    /// goes to `d[i]`; lines from `c` on. A line starts full of `a[i]`.
+    /// `d[i]` goes into a delay as long as `b[i]`, and what comes out goes to
+    /// `d[i]`; delays from `c` on. One starts full of `a[i]`.
     Shift,
     /// `d[i] = a[i] + b[i] * dt`
     Advance,
@@ -111,9 +111,9 @@ pub struct Program {
     /// Lists of places in memory that instructions name.
     pub places: Vec<u32>,
     pub tables: Vec<Table>,
-    /// How many hints and lines the instructions number.
+    /// How many hints and delays the instructions number.
     pub hints: u32,
-    pub lines: u32,
+    pub delays: u32,
     /// The memory as a run starts, constants in place.
     pub image: Vec<f64>,
     /// Where each variable is.

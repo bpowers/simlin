@@ -113,7 +113,7 @@ fn what_there_is_no_room_for() {
 /// 20 by 30 points, gone through at once and by place: in one order, so with
 /// the same bits.
 #[test]
-fn a_reduction_by_place_gives_the_same_bits() {
+fn a_reduction_in_a_loop_gives_the_same_bits() {
     let head = "run 0 to 1 by 1\ndim D = 20\ndim E = 30\ndim F = 3\ndim O = 1\nw[E] = E + TIME\nx[D] = D\nm[D,E] = D * 1000 + E + TIME\nn[E,D] = E * 1000 + D\nk[F] = F\no[O] = 2\n";
     let rows = [
         "y = SUM(x[*] * w[*])",
@@ -174,7 +174,7 @@ fn a_reduction_by_place_gives_the_same_bits() {
     };
     for row in rows {
         let text = format!("{head}{row}");
-        assert_eq!(bits(&text, by_place()), bits(&text, at_once), "{row}");
+        assert_eq!(bits(&text, in_loops()), bits(&text, at_once), "{row}");
     }
     // In numbers a person can check.
     let pairs = |f: fn(f64, f64) -> f64| {
@@ -183,7 +183,7 @@ fn a_reduction_by_place_gives_the_same_bits() {
             .fold(0.0, |s, x| s + x)
     };
     check_within(
-        by_place(),
+        in_loops(),
         &[
             (
                 &format!("{head}y = SUM(1 / (x[*] + w[*] * 0.1))"),

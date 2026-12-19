@@ -19,7 +19,7 @@ use crate::table::Mode;
 
 /// An operation, with all that it works on: an index into [`Exprs`].
 pub type ExprId = u32;
-/// An axis of an equation: its place among them.
+/// An axis of an equation: its number among them.
 pub type AxisId = u8;
 /// A set of axes, a bit for each.
 pub type AxisSet = u32;
@@ -368,7 +368,7 @@ impl Exprs {
             Op::Position(a) => f64::from(at(a)?) + 1.0,
             Op::PositionIn(a, m) => match dims.map(m)[at(a)? as usize] {
                 NONE => f64::NAN,
-                place => f64::from(place) + 1.0,
+                position => f64::from(position) + 1.0,
             },
             Op::Unary(op, a) => arithmetic::unary(op, go(a)?),
             Op::Binary(op, a, b) => arithmetic::binary(op, go(a)?, go(b)?),
@@ -491,31 +491,31 @@ impl Exprs {
         found
     }
 
-    /// The axis that a large reduction goes along one place at a time, so that
+    /// The axis that a large reduction goes along one position at a time, so that
     /// what it combines is never there all at once. It is the outermost of
-    /// those it combines that has places to go along, which keeps the order
+    /// those it combines that has positions to go along, which keeps the order
     /// they are combined in, and so the bits.
-    pub fn along(&self, x: ExprId, axes: &[Axis], limits: &Limits) -> Option<AxisId> {
+    pub fn loop_axis(&self, x: ExprId, axes: &[Axis], limits: &Limits) -> Option<AxisId> {
         let Op::Reduce(reducer, set, of) = self.op(x) else {
             return None;
         };
         let a = bits(set).find(|&a| axes[a as usize].len > 1)?;
         let all = points(axes, self.axes(of) | set);
-        let at_a_place = all / u64::from(axes[a as usize].len);
-        // With little to do at a place, telling the machine what it is takes
+        let at_a_position = all / u64::from(axes[a as usize].len);
+        // With little to do at a position, telling the machine what it is takes
         // longer than doing it. That is worth it only where there are so many
         // points that they would take much memory.
-        let large = all > limits.at_once && at_a_place >= limits.at_a_place
-            || all > limits.at_once * 128 && at_a_place >= limits.at_a_place / 8;
+        let large = all > limits.at_once && at_a_position >= limits.at_a_position
+            || all > limits.at_once * 128 && at_a_position >= limits.at_a_position / 8;
         // A standard deviation goes through what it combines twice.
         (large && reducer != Reducer::Stddev && self.moves(of, a)).then_some(a)
     }
 
-    /// Whether an expression can be had for one place along an axis at a time:
-    /// what it reads by that place is a plain read.
+    /// Whether an expression can be had for one position along an axis at a
+    /// time: what it reads by that position is a plain read.
     fn moves(&self, x: ExprId, a: AxisId) -> bool {
-        let by_place = |i: &Index| matches!(i, Index::Axis(b) | Index::Map(b, _) if *b == a);
-        let own = |access: Access| self.indexes(access).iter().any(by_place);
+        let is_along = |i: &Index| matches!(i, Index::Axis(b) | Index::Map(b, _) if *b == a);
+        let own = |access: Access| self.indexes(access).iter().any(is_along);
         let one = self.axes(x) >> a & 1 == 0
             || match self.op(x) {
                 Op::Load(_, access) => !(own(access) && self.is_computed(access)),
@@ -570,7 +570,7 @@ impl Change for Renumber {
     }
 }
 
-/// Fixes some axes at one place each, and gives the rest other numbers.
+/// Fixes some axes at one position each, and gives the rest other numbers.
 pub struct Pin<'a> {
     /// Where the first axes are fixed, [`NONE`] for one that is not.
     pub at: &'a [u32],
@@ -579,14 +579,14 @@ pub struct Pin<'a> {
 }
 
 impl Pin<'_> {
-    fn place(&self, a: AxisId) -> Option<u32> {
+    fn fixed(&self, a: AxisId) -> Option<u32> {
         self.at.get(a as usize).copied().filter(|&p| p != NONE)
     }
 }
 
 impl Change for Pin<'_> {
     fn position(&mut self, a: AxisId) -> Op {
-        self.place(a).map_or_else(
+        self.fixed(a).map_or_else(
             || self.rest.position(a),
             |at| Op::Const(f64::from(at) + 1.0),
         )
@@ -596,7 +596,7 @@ impl Change for Pin<'_> {
         let (Index::Axis(a) | Index::Map(a, _)) = i else {
             return i;
         };
-        match (self.place(a), i) {
+        match (self.fixed(a), i) {
             (None, _) => self.rest.index(i),
             (Some(at), Index::Map(_, m)) => Index::At(self.dims.map(m)[at as usize]),
             (Some(at), _) => Index::At(at),
@@ -605,7 +605,7 @@ impl Change for Pin<'_> {
 
     fn set(&mut self, axes: AxisSet) -> AxisSet {
         let left = bits(axes)
-            .filter(|&a| self.place(a).is_none())
+            .filter(|&a| self.fixed(a).is_none())
             .fold(0, |set, a| set | 1 << a);
         self.rest.set(left)
     }

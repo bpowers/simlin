@@ -122,8 +122,8 @@ impl Lower<'_> {
     /// The number that the name of the dimension `d` stands for, by where `a`, a
     /// dimension of the equation or of what it is in, is along itself.
     ///
-    /// It is the element's place in `d` (XMILE 1.0 section 3.7.1), or for a part
-    /// that is declared to be of another dimension its place there (Vensim's
+    /// It is the element's position in `d` (XMILE 1.0 section 3.7.1), or for a part
+    /// that is declared to be of another dimension its position there (Vensim's
     /// output in test/test-models/tests/conditional_subscripts,
     /// subscript_definition and subscript_logicals). In a subscript that one is
     /// counted along what is subscripted, where that has the element.

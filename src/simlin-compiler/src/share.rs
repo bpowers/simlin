@@ -26,7 +26,7 @@ pub struct Value {
 }
 
 /// What makes two values the same: the operation, and the numbers of what it
-/// works on. An axis is by its place and its length, since a value is over all
+/// works on. An axis is by its number and its length, since a value is over all
 /// of them.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Key {

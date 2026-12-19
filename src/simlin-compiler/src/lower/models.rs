@@ -15,7 +15,7 @@ use crate::project::{self, At, Kind, Variable};
 
 /// A model, read.
 pub struct Model {
-    /// Its variables by name, as places in `vars`.
+    /// Its variables by name, as indexes into `vars`.
     pub index: Map<Sym, u32>,
     pub vars: Vec<ModelVar>,
     /// The variables that are its parameters and its value, for one that is
@@ -63,7 +63,7 @@ fn between_commas(text: &str) -> impl Iterator<Item = &str> {
 }
 
 impl Lower<'_> {
-    /// Reads a model, and gives its place among those read.
+    /// Reads a model, and gives its index among those read.
     pub fn read_model(&mut self, m: &project::Model) -> usize {
         let mut model = Model {
             index: Map::default(),
@@ -231,7 +231,7 @@ impl Lower<'_> {
         Ok(())
     }
 
-    /// The place of the element that names with commas between them are of, or
+    /// The number of the element that names with commas between them are of, or
     /// `NONE`.
     fn element(&mut self, text: &str, dims: &[Axis]) -> u32 {
         let names: Vec<Sym> = between_commas(text).map(|n| self.names.sym(n)).collect();

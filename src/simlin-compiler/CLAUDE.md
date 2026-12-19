@@ -13,7 +13,7 @@ The root `CLAUDE.md` holds the development rules; this file is a map of where fu
     `library.rs` has the functions that are models without a project's having them (`TREND`, `SMTHN`, ...).
   - `equation.rs` is a variable's clauses, `expression.rs` a tree, `reference.rs` which elements a reference reads, `array.rs` what has a variable made for it: `PREVIOUS`, `INIT`, `DELAY`, and the functions that give arrays.
 - `order.rs`: what is computed when, and in what order, taking apart the equations of variables whose elements wait for each other; `arrange.rs` then keeps such arrays with that dimension first.
-- `share.rs`, `emit/`: the ordered equations to a `program.rs`: values that are wanted twice are worked out once, equations for elements in one form together (`alike.rs`), and large reductions a place at a time (`large.rs`).
+- `share.rs`, `emit/`: the ordered equations to a `program.rs`: values that are wanted twice are worked out once, equations for elements in one form together (`alike.rs`), and large reductions a position at a time (`large.rs`).
 - `machine.rs`: runs a program's instructions over one memory of numbers.
 - `run.rs`: the one run loop, which can stop at any step, be read and given other numbers, and go on.
   Running to the end is that loop with no step to stop at.
@@ -34,9 +34,22 @@ The root `CLAUDE.md` holds the development rules; this file is a map of where fu
 - **Sharing changes no bit.**
   `emit_alone` makes a program in which no equation shares anything with another, for the tests alone; their rows and every random model run as both.
 - **An argument means what a variable that holds it would.**
-  An array function's arguments are lowered where the dimensions it goes along are at axes of its own (`array.rs`, `through`), so everything in them moves together.
+  An array function's arguments are lowered where the dimensions it goes along are at axes of its own (`array.rs`, `with_own_axis`), so everything in them moves together.
 - **All sizes have a limit** (`finding.rs`, `Limits`), counted before the memory is asked for, and each has a sentence.
   A test sets its own limits; no test builds a large model to reach one.
 - **What Vensim, Stella or XMILE does is cited or marked unverified** where the code depends on it.
+
+## The words
+
+Each has one meaning in the code and its comments.
+
+- A **place** is an address in the machine's memory.
+  (A finding's `Place` is where in a text it is.)
+- A **position** is where something is along one dimension or one axis: from 0 on in the code, from 1 on in an equation.
+- An **element** is its number in the whole array, the last dimension going fastest.
+- A **row** is what a run saves at one step.
+  A **line** is what a sort, a rank or an allocation works on, along the last dimension of its argument.
+- An **axis** is one of an equation's own numbering, and a dimension is one of the model's: an equation can have two axes over one dimension.
+  A reduction **goes through** its axes.
 
 Rows of small models in a few lines of text (`tests/text.rs`) are how most of it is tested: `tests/` has a file for each subject.

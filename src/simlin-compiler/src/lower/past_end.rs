@@ -64,7 +64,7 @@ fn message(flat: &Flat, v: VarId, element: u32, read: VarId, axis: usize) -> Str
 struct Look<'a> {
     flat: &'a Flat,
     /// Where it is along each axis that something in the equation depends on by
-    /// its place.
+    /// its position.
     at: [Option<u32>; AXES],
     /// The references found, by which of their indexes.
     found: Vec<(ExprId, usize)>,
@@ -76,9 +76,9 @@ impl Look<'_> {
     /// one's dimensions.
     fn through(&mut self, e: &Equation, tell: &mut dyn FnMut(u32, VarId, usize)) {
         let exprs = &self.flat.exprs;
-        let (mut places, mut misses) = (0, false);
+        let (mut by_position, mut misses) = (0, false);
         exprs.each(e.x, &mut |x| match exprs.op(x) {
-            Op::Position(a) | Op::PositionIn(a, _) => places |= 1 << a,
+            Op::Position(a) | Op::PositionIn(a, _) => by_position |= 1 << a,
             Op::Nowhere(..) => misses = true,
             Op::Load(_, access) | Op::Lookup(_, _, access, _) => {
                 for index in exprs.indexes(access) {
@@ -86,7 +86,7 @@ impl Look<'_> {
                         Index::At(NONE) => misses = true,
                         Index::Map(a, m) if self.flat.dims.map(m).contains(&NONE) => {
                             misses = true;
-                            places |= 1 << a;
+                            by_position |= 1 << a;
                         }
                         _ => {}
                     }
@@ -97,18 +97,18 @@ impl Look<'_> {
         if !misses {
             return;
         }
-        let along: Vec<AxisId> = bits(places).collect();
+        let along: Vec<AxisId> = bits(by_position).collect();
         let axes: Vec<_> = along.iter().map(|&a| e.axes[a as usize]).collect();
         let points = axes.iter().map(|a| a.len).product();
         for p in 0..points {
-            for (&a, place) in along.iter().zip(point(p, &axes)) {
-                self.at[a as usize] = Some(place);
+            for (&a, position) in along.iter().zip(point(p, &axes)) {
+                self.at[a as usize] = Some(position);
             }
             let outer = e.axes[..e.outer as usize].iter().zip(&self.at);
-            let place = outer.fold(0, |n, (d, at)| n * d.len + at.unwrap_or(0));
+            let point = outer.fold(0, |n, (d, at)| n * d.len + at.unwrap_or(0));
             // An equation is for one element or for all until they are put in
             // order, so every point of it is an element's.
-            let element = self.flat.element(e, place);
+            let element = self.flat.element(e, point);
             self.walk(e.x, &mut |v, axis| tell(element, v, axis));
         }
     }

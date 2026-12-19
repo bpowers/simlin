@@ -242,7 +242,7 @@ impl Lower<'_> {
         }
     }
 
-    /// Gives a variable of the use of a model that is in `scope`, by its place
+    /// Gives a variable of the use of a model that is in `scope`, by its index
     /// in the model, the value of a variable there.
     fn bind(&mut self, scope: u32, child: u32, source: Sym, p: u32) -> Lowered<()> {
         let port = VarId(self.flat.scopes[child as usize].first + p);

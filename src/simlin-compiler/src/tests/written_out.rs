@@ -1079,9 +1079,9 @@ fn check_both(seed: u64) -> bool {
     if !no_room(&written_out) {
         same("written out", written_out, 1e-9);
     }
-    // To the last bit: a reduction that goes a place at a time adds in the same
+    // To the last bit: a reduction that goes a position at a time adds in the same
     // order, and what is shared is what each would work out by itself.
-    same("by place", values(compile(&arrays, by_place()), given), 0.0);
+    same("in loops", values(compile(&arrays, in_loops()), given), 0.0);
     same(
         "with nothing shared",
         values(compile_alone(&arrays), given),

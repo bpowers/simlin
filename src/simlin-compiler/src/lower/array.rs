@@ -47,7 +47,7 @@ impl Lower<'_> {
             let away = l.flat.exprs.binary(Binary::Sub, x, mean);
             Ok(l.flat.exprs.binary(Binary::Mul, away, away))
         })?;
-        let along = inner.along();
+        let along = inner.axes();
         self.give_back(along);
         if !inner.ranges.is_empty() {
             return Ok(self.within(function, x, along, &inner.ranges));
@@ -68,11 +68,11 @@ impl Lower<'_> {
     }
 
     /// A reduction along ranges whose ends the model works out: of all of each
-    /// dimension, where a place outside its range gives what changes nothing.
+    /// dimension, where a position outside its range gives what changes nothing.
     /// For a deviation `x` is the square of each one's distance from the mean.
     ///
     /// An end is cut to a whole number, and one that is no number is before the
-    /// first. Of no place at all a sum is 0 and a product 1, as of any array, and
+    /// first. Of nothing at all a sum is 0 and a product 1, as of any array, and
     /// there is no mean and no largest. XMILE says none of this (1.0, section
     /// 3.7.1.2).
     fn within(
@@ -133,7 +133,7 @@ impl Lower<'_> {
             }
             Ok(xs[0])
         })?;
-        let along = inner.along();
+        let along = inner.axes();
         for &a in &args[2..] {
             xs.push(self.expression(cx, a, read)?);
         }
@@ -142,12 +142,12 @@ impl Lower<'_> {
         Ok(self.flat.exprs.push(Op::Select(along, xs)))
     }
 
-    /// A function that sorts, ranks or shares a row: a variable of its own over
+    /// A function that sorts, ranks or shares a line: a variable of its own over
     /// the dimensions that its first argument goes through.
     ///
-    /// The row is along the last of them, and there is one for each element of
+    /// The line is along the last of them, and there is one for each element of
     /// the others (Vensim's output in test/test-models/tests/vector_order,
-    /// allocate_available and allocate_by_priority). One number is a row of one.
+    /// allocate_available and allocate_by_priority). One number is a line of one.
     pub fn array_function(
         &mut self,
         cx: &Context,
@@ -176,7 +176,7 @@ impl Lower<'_> {
             let inside;
             (inside, moved) = l.with_own_axis(cx, goes, span)?;
             xs[0] = l.expression(&inside, args[0], Read::Elements)?;
-            own = l.axes.inner.along();
+            own = l.axes.inner.axes();
             if arrays == 2 {
                 // Whose priority is whose goes by the requesters' names.
                 l.axes.inner.partners = own;
@@ -184,20 +184,20 @@ impl Lower<'_> {
             }
             Ok(xs[0])
         })?;
-        let gone_through = inner.along();
+        let gone_through = inner.axes();
         let is_last = |a: &AxisId| shape.last() == Some(&self.axes[*a].dim);
         let along = match moved {
             Some((_, a)) => Some(a),
             None => bits(own).filter(is_last).last(),
         };
-        let row: AxisSet = along.map_or(0, |a| 1 << a);
+        let line: AxisSet = along.map_or(0, |a| 1 << a);
         // No model is known to come here, and no test does. One that did would
         // have each number sorted by itself, and nothing would say so.
-        if row == 0 && own != 0 {
+        if line == 0 && own != 0 {
             return fault(
                 FindingKind::Unsupported,
                 span,
-                "which dimension the row is along is not clear: give the array a variable of its own",
+                "which dimension this goes along is not clear: give the array a variable of its own",
             );
         }
         if function == ArrayFunction::AllocateByPriority
@@ -224,7 +224,7 @@ impl Lower<'_> {
                 return fault(FindingKind::Arguments, span, message);
             }
         }
-        if arrays == 2 && self.flat.exprs.axes(xs[1]) & row != row {
+        if arrays == 2 && self.flat.exprs.axes(xs[1]) & line != line {
             return fault(
                 FindingKind::Dimensions,
                 span,
@@ -233,7 +233,7 @@ impl Lower<'_> {
         }
         let list = self.flat.exprs.list(&xs);
         let made = Made {
-            now: Some(self.flat.exprs.push(Op::Array(function, row, list))),
+            now: Some(self.flat.exprs.push(Op::Array(function, line, list))),
             last: own,
             end: along,
             not: gone_through & !own | profile,
@@ -299,7 +299,7 @@ impl Lower<'_> {
             (source, extent) = l.map_source(cx, args[0], read, by, span)?;
             Ok(source)
         })?;
-        let own = inner.along();
+        let own = inner.axes();
         let extent = self.flat.exprs.number(f64::from(extent));
         let list = self.flat.exprs.list(&[source, offset, extent]);
         let made = Made {
@@ -413,8 +413,8 @@ impl Lower<'_> {
     /// in has more than variables for these arguments.
     ///
     /// It is the one that goes with the last of the first argument's `shape`,
-    /// and is given by its place in the equation, with the axis. An equation's
-    /// others are where they are, each element's row by itself.
+    /// and is given by its number in the equation, with the axis. An equation's
+    /// others are where they are, each element's line by itself.
     fn with_own_axis(
         &mut self,
         cx: &Context,
@@ -590,8 +590,8 @@ impl Lower<'_> {
             Some(&a) => self.expression(cx, a, read)?,
             None => now,
         };
-        // Both variables are over the same axes, so that an element's place in
-        // one is its place in the other.
+        // Both variables are over the same axes, so that an element's number in
+        // one is its number in the other.
         let last = [now, time, first]
             .iter()
             .fold(0, |set, &x| set | self.flat.exprs.axes(x));

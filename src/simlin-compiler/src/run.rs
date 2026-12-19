@@ -191,7 +191,7 @@ impl Run {
         let stocks = vec![0.0; p.stocks.len as usize];
         let kept = Kept {
             hints: vec![0; p.hints as usize],
-            lines: vec![(Vec::new(), 0); p.lines as usize],
+            delays: vec![(Vec::new(), 0); p.delays as usize],
         };
         Ok(Run {
             memory: vec![0.0; p.image.len()],
@@ -347,7 +347,7 @@ impl Run {
         } = self.specs;
         self.memory[..4].copy_from_slice(&[start, dt, start, stop]);
         self.kept.hints.fill(0);
-        self.kept.lines.fill((Vec::new(), 0));
+        self.kept.delays.fill((Vec::new(), 0));
         self.phase(Phase::Start);
         if let Some(wrong) = self.compiled.crowded(&self.memory) {
             return Err(wrong);
@@ -421,7 +421,7 @@ impl Run {
         let (time, dt) = (self.memory[0], self.specs.dt);
         self.stocks.copy_from_slice(&self.memory[at.clone()]);
         self.slopes.fill(0.0);
-        for (k, &(weight, along)) in stages.iter().enumerate() {
+        for (k, &(weight, far)) in stages.iter().enumerate() {
             if k > 0 {
                 self.phase(Phase::Step);
             }
@@ -431,9 +431,9 @@ impl Run {
                 // The first is not added to 0, which would lose the sign of a
                 // -0.
                 *sum = if k == 0 { slope } else { *sum + weight * slope };
-                self.memory[at.start + i] = stock + slope * along;
+                self.memory[at.start + i] = stock + slope * far;
             }
-            self.memory[0] = time + dt * along;
+            self.memory[0] = time + dt * far;
         }
         // The last stage goes no further, so the time is the step's again.
         let weights: f64 = stages.iter().map(|s| s.0).sum();

@@ -25,7 +25,7 @@ pub enum Often {
     Step,
 }
 
-/// The equations in the order they are evaluated, as places in
+/// The equations in the order they are evaluated, as indexes into
 /// `Flat::equations`. Those that are only a number are in none of the lists
 /// ([`Flat::is_number`]).
 #[derive(Clone, Default, Debug)]
@@ -199,7 +199,7 @@ impl Order<'_> {
     /// Variables that read each other may still have an order among their
     /// elements.
     fn by_element(&mut self, phase: Phase, group: &[u32]) -> Result<Vec<u32>, Unordered> {
-        // Along a dimension that every equation reads at its own place, all the
+        // Along a dimension that every equation reads at its own position, all the
         // elements can go at once.
         let along = self.shifted(phase, group);
         let flat = &self.flat;
@@ -246,7 +246,7 @@ impl Order<'_> {
                         else {
                             continue;
                         };
-                        // An equation for all elements reads its own place
+                        // An equation for all elements reads its own position
                         // wherever it names its own axis.
                         let names_own = e.target == Target::All
                             && *index == Index::Axis(i as AxisId)
@@ -254,7 +254,7 @@ impl Order<'_> {
                         let is_own = |k: u32| {
                             let (element, at) = (flat.element(e, k), point(k, axes));
                             let read = match *index {
-                                Index::At(place) => Some(place),
+                                Index::At(p) => Some(p),
                                 Index::Axis(a) => at.get(a as usize).copied(),
                                 Index::Map(a, m) => {
                                     at.get(a as usize).map(|&p| flat.dims.map(m)[p as usize])
@@ -425,7 +425,7 @@ fn elements(flat: &Flat, e: &Equation, v: VarId, access: Access, f: &mut dyn FnM
         found.clear();
         found.push(0u32);
         for (index, d) in indexes.iter().zip(dims) {
-            let place = match *index {
+            let position = match *index {
                 Index::At(p) => p,
                 Index::Axis(a) => at[a as usize],
                 Index::Map(a, m) => flat.dims.map(m)[at[a as usize] as usize],
@@ -438,10 +438,10 @@ fn elements(flat: &Flat, e: &Equation, v: VarId, access: Access, f: &mut dyn FnM
                     continue;
                 }
             };
-            if place == NONE {
+            if position == NONE {
                 found.clear();
             }
-            found.iter_mut().for_each(|f| *f = *f * d.len + place);
+            found.iter_mut().for_each(|f| *f = *f * d.len + position);
         }
         found.iter().for_each(|&element| f(element));
     }

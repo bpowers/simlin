@@ -34,7 +34,7 @@ pub struct Star {
     pub dim: DimId,
     pub len: u32,
     pub map: Option<MapId>,
-    /// The places from and to which it goes, for a range.
+    /// The positions from and to which it goes, for a range.
     pub range: Option<(u32, u32)>,
 }
 
@@ -50,7 +50,7 @@ impl Star {
     }
 }
 
-/// What one subscript of a reference comes to: a place, or a part of the
+/// What one subscript of a reference comes to: an index, or a part of the
 /// dimension to go through.
 enum Subscript {
     At(Index),
@@ -203,7 +203,7 @@ impl Lower<'_> {
         Ok(self.flat.exprs.access(&indexes))
     }
 
-    /// Gives what a reference goes through its places among `indexes`: where
+    /// Gives what a reference goes through its part of `indexes`: where
     /// one value belongs, that of the equation's element, and otherwise an axis
     /// of the reduction it is in. `claimed` are the equation's dimensions that
     /// the reference has named already.
@@ -313,7 +313,7 @@ impl Lower<'_> {
                 Some(j) => {
                     let a = cx.active[j];
                     let map = self.flat.dims.read(d.dim, a.dim, a.dim, &self.names);
-                    Subscript::At(self.along(a, map, *d, v, false, span)?)
+                    Subscript::At(self.index_on(a, map, *d, v, false, span)?)
                 }
                 None => Subscript::Star(Star::all(*d)),
             });
@@ -324,7 +324,7 @@ impl Lower<'_> {
     /// The index that a dimension of the equation gives on `d`, by the element
     /// that each of its positions reads there. One that reads none is a fault,
     /// unless it `may_miss`: then it reads as not a number.
-    fn along(
+    fn index_on(
         &mut self,
         a: Active,
         map: Option<MapId>,
@@ -333,14 +333,12 @@ impl Lower<'_> {
         may_miss: bool,
         span: Span,
     ) -> Lowered<Index> {
-        let places = map.map(|m| self.flat.dims.map(m));
-        let missing = match (places, a.at) {
+        let positions = map.map(|m| self.flat.dims.map(m));
+        let missing = match (positions, a.at) {
             (None, Where::Element(e)) => Some(e),
             (None, Where::Axis(_)) => Some(0),
-            (Some(places), Where::Element(e)) => (places[e as usize] == NONE).then_some(e),
-            (Some(places), Where::Axis(_)) => {
-                places.iter().position(|&p| p == NONE).map(|e| e as u32)
-            }
+            (Some(on), Where::Element(e)) => (on[e as usize] == NONE).then_some(e),
+            (Some(on), Where::Axis(_)) => on.iter().position(|&p| p == NONE).map(|e| e as u32),
         };
         if let Some(e) = missing.filter(|_| !may_miss) {
             let element = self.flat.dims.element_name(a.dim, e, &self.names);
@@ -351,14 +349,14 @@ impl Lower<'_> {
             );
             return fault(FindingKind::Dimensions, span, message);
         }
-        let (Some(m), Some(places)) = (map, places) else {
+        let (Some(m), Some(positions)) = (map, positions) else {
             return Ok(Index::At(NONE));
         };
         Ok(match a.at {
-            Where::Element(e) => Index::At(places[e as usize]),
+            Where::Element(e) => Index::At(positions[e as usize]),
             Where::Axis(axis) => {
-                let straight = places.iter().enumerate().all(|(i, &p)| i as u32 == p)
-                    && places.len() as u32 <= d.len;
+                let straight = positions.iter().enumerate().all(|(i, &p)| i as u32 == p)
+                    && positions.len() as u32 <= d.len;
                 if straight {
                     Index::Axis(axis)
                 } else {
@@ -393,7 +391,7 @@ impl Lower<'_> {
                     && let Some(map) = self.flat.dims.read(d.dim, a.dim, a.dim, &self.names)
                     && !self.flat.dims.map(map).contains(&NONE)
                 {
-                    return Ok(Subscript::At(self.along(
+                    return Ok(Subscript::At(self.index_on(
                         a,
                         Some(map),
                         d,
@@ -402,7 +400,7 @@ impl Lower<'_> {
                         span,
                     )?));
                 }
-                // One value can be read by its place on the variable's own
+                // One value can be read by its position on the variable's own
                 // dimension. What goes through an array has no use for one, and
                 // may well mean all of the dimension.
                 if read != Read::Each {
@@ -501,7 +499,9 @@ impl Lower<'_> {
             claimed.push(j);
             let a = cx.active[j];
             let map = self.flat.dims.read(d.dim, spelled, a.dim, &self.names);
-            return Ok(Some(Subscript::At(self.along(a, map, d, v, false, span)?)));
+            return Ok(Some(Subscript::At(
+                self.index_on(a, map, d, v, false, span)?,
+            )));
         }
         if self.find(cx.scope, name).is_some() {
             return Ok(None);
@@ -592,9 +592,9 @@ impl Lower<'_> {
             alone: false,
             ..cx.clone()
         };
-        let mut places = [0; 2];
-        for (place, n) in places.iter_mut().zip(ends) {
-            *place = match self.ast.node(n) {
+        let mut bounds = [0; 2];
+        for (bound, n) in bounds.iter_mut().zip(ends) {
+            *bound = match self.ast.node(n) {
                 Node::Name(_) if let Some(at) = self.fixed(d, n) => {
                     self.flat.exprs.number(f64::from(at) + 1.0)
                 }
@@ -606,7 +606,7 @@ impl Lower<'_> {
                 .through
                 .iter()
                 .fold(0, |set, &a| set | 1 << a);
-            if self.flat.exprs.axes(*place) & each != 0 {
+            if self.flat.exprs.axes(*bound) & each != 0 {
                 return fault(
                     FindingKind::Dimensions,
                     span,
@@ -616,7 +616,7 @@ impl Lower<'_> {
         }
         let a = self.axis(d, span)?;
         self.axes.inner.through.push(a);
-        self.axes.inner.ranges.push((a, places));
+        self.axes.inner.ranges.push((a, bounds));
         Ok(Subscript::At(Index::Axis(a)))
     }
 
@@ -624,7 +624,7 @@ impl Lower<'_> {
     /// equation's element decides it.
     fn computed(&mut self, x: ExprId, d: Axis) -> Index {
         // As the machine does it as the model runs (`Code::Place`).
-        let place = |v: f64| {
+        let position = |v: f64| {
             let at = v.floor();
             if at >= 1.0 && at <= f64::from(d.len) {
                 at as u32 - 1
@@ -639,7 +639,7 @@ impl Lower<'_> {
             let at = |i| {
                 let along = |a| (Some(a) == axis).then_some(i);
                 let value = self.flat.exprs.value_at(x, &self.flat.dims, &along);
-                value.map(place)
+                value.map(position)
             };
             if let Some(known) = (0..len).map(at).collect::<Option<Vec<u32>>>() {
                 return axis.map_or(Index::At(known[0]), |a| {
@@ -650,7 +650,7 @@ impl Lower<'_> {
         Index::Computed(x)
     }
 
-    /// The place, from 0 on, that a subscript written as a number or as an
+    /// The position, from 0 on, that a subscript written as a number or as an
     /// element's name is. It may be past the end, and 0 and less are the first.
     pub fn fixed(&self, d: Axis, n: NodeId) -> Option<u32> {
         match self.ast.node(n) {
@@ -697,11 +697,11 @@ impl Lower<'_> {
             pairs = pair((0..active.len()).collect());
         }
         for (k, ((i, star), pair)) in stars.iter().zip(&pairs).enumerate() {
-            // A range of another dimension is lined up by place, cut short or
+            // A range of another dimension is lined up by position, cut short or
             // missing at the end where it does not match (XMILE 1.0 section
             // 3.7.1.2).
-            let by_place = star.range.is_some() && stars.len() == cx.active.len();
-            let Some(j) = pair.or(by_place.then_some(k)) else {
+            let by_position = star.range.is_some() && stars.len() == cx.active.len();
+            let Some(j) = pair.or(by_position.then_some(k)) else {
                 // What an equation makes on the way has a name that nobody
                 // wrote.
                 let name = self.name_of(v);
@@ -718,7 +718,7 @@ impl Lower<'_> {
             let d = dims[*i];
             let map = match star.range {
                 // The equation's element by its name, where the range has it,
-                // else by its place in the range.
+                // else by its position in the range.
                 Some((start, end)) => {
                     let named = self
                         .flat
@@ -750,7 +750,7 @@ impl Lower<'_> {
                     }),
             };
             let map = map.map(|m| self.flat.dims.intern(m));
-            indexes[*i] = self.along(a, map, d, v, star.range.is_some(), span)?;
+            indexes[*i] = self.index_on(a, map, d, v, star.range.is_some(), span)?;
         }
         Ok(())
     }
@@ -843,7 +843,7 @@ fn on_dimension(at: u32, d: Axis, span: Span) -> Lowered<u32> {
     }
 }
 
-/// What is said of a dimension's name where the equation is not at any place
+/// What is said of a dimension's name where the equation is not at any position
 /// along it.
 pub fn not_over<T>(dim: &str, span: Span) -> Lowered<T> {
     fault(

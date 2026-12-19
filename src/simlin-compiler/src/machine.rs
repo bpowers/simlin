@@ -27,7 +27,7 @@ pub struct Kept {
     pub hints: Vec<u32>,
     /// For each element of a fixed delay, the values it has taken in and not
     /// yet given back, and where the next goes.
-    pub lines: Vec<(Vec<f64>, usize)>,
+    pub delays: Vec<(Vec<f64>, usize)>,
 }
 
 /// Memory whose numbers can be read and written through any number of
@@ -252,7 +252,7 @@ fn other(i: &Instruction, m: &Memory, at: &mut usize, shared: &Shared, kept: &mu
                 *at = i.d as usize;
             }
         }
-        Code::Shift => shift(m, i, &mut kept.lines),
+        Code::Shift => shift(m, i, &mut kept.delays),
         Code::Select => select(m, i, shared.places),
         Code::Array(f) => array(f, m, i, shared.places),
         Code::Advance => {
@@ -369,7 +369,7 @@ fn select(m: &Memory, i: &Instruction, places: &[u32]) {
     }
 }
 
-/// The places of some values in order, those that are not numbers last. Ones
+/// Where some values are when they are in order, those that are not numbers last. Ones
 /// that are equal keep their order; what Vensim does with them is unverified.
 fn in_order(xs: &Memory, up: bool) -> Vec<usize> {
     let mut at: Vec<usize> = (0..xs.len()).collect();
@@ -398,7 +398,7 @@ fn array(function: ArrayFunction, m: &Memory, i: &Instruction, places: &[u32]) {
         let group = |arg: u32, width: usize| run_of(m, arg + (k * width) as u32, width);
         let one = |arg: u32| m[arg as usize + k].get();
         match function {
-            // A row with no number in it, as one that there is not, has no order.
+            // A line with no number in it, as one that there is not, has no order.
             ArrayFunction::SortOrder | ArrayFunction::Rank
                 if group(args[0], size).iter().all(|x| x.get().is_nan()) =>
             {
@@ -466,22 +466,22 @@ pub fn held([_, dt, start, stop]: [f64; 4], time: f64) -> f64 {
 /// Takes in a value for each element and gives back the one that went in the
 /// delay time ago, `d` holding the first value until there is one. The delay is
 /// what it was the first time.
-fn shift(m: &Memory, i: &Instruction, lines: &mut [(Vec<f64>, usize)]) {
+fn shift(m: &Memory, i: &Instruction, delays: &mut [(Vec<f64>, usize)]) {
     let clock = [0, 1, 2, 3].map(|c| m[c].get());
     for k in 0..i.n as usize {
-        let (line, at) = &mut lines[i.c as usize + k];
+        let (held_back, at) = &mut delays[i.c as usize + k];
         let d = &m[i.d as usize + k];
         let (last, time) = (m[i.a as usize + k].get(), m[i.b as usize + k].get());
         if time.is_nan() {
             d.set(time);
             continue;
         }
-        if line.is_empty() {
-            line.resize(held(clock, time) as usize, last);
+        if held_back.is_empty() {
+            held_back.resize(held(clock, time) as usize, last);
         }
-        line[*at] = d.get();
-        *at = (*at + 1) % line.len();
-        d.set(line[*at]);
+        held_back[*at] = d.get();
+        *at = (*at + 1) % held_back.len();
+        d.set(held_back[*at]);
     }
 }
 

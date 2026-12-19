@@ -51,7 +51,7 @@ pub struct Dims {
     positions: Map<(DimId, Sym), u32>,
     /// Where each element is on the largest dimension it is on, the first
     /// declared of one size.
-    places: Map<Sym, (DimId, u32)>,
+    on_largest: Map<Sym, (DimId, u32)>,
     /// For each dimension, the largest it is a part of.
     wholes: Vec<DimId>,
     maps: Vec<Vec<u32>>,
@@ -76,11 +76,11 @@ impl Dims {
                 dims.positions.entry((id, e)).or_insert(at as u32);
                 // An element this dimension has twice is where it is first.
                 if dims
-                    .places
+                    .on_largest
                     .get(&e)
                     .is_none_or(|p| p.0 != id && dims.len(p.0) < len)
                 {
-                    dims.places.insert(e, (id, at as u32));
+                    dims.on_largest.insert(e, (id, at as u32));
                 }
             }
             dims.by_name.insert(name, id);
@@ -167,10 +167,10 @@ impl Dims {
     /// The position an element's bare name means as a value: where it is on the
     /// largest dimension that has it.
     pub fn element(&self, name: Sym) -> Option<u32> {
-        self.places.get(&name).map(|p| p.1)
+        self.on_largest.get(&name).map(|p| p.1)
     }
 
-    /// Whether two places on two dimensions are the same element.
+    /// Whether two positions on two dimensions are the same element.
     pub fn is_same_element(&self, (a, i): (DimId, u32), (b, j): (DimId, u32)) -> bool {
         match (
             self.get(a).elements.get(i as usize),
@@ -181,7 +181,7 @@ impl Dims {
         }
     }
 
-    /// The name of the element at a place on a dimension.
+    /// The name of the element at a position on a dimension.
     pub fn element_name(&self, d: DimId, at: u32, names: &Names) -> String {
         match self.get(d).elements.get(at as usize) {
             Some(&e) => names.str(e).to_string(),
@@ -222,13 +222,13 @@ impl Dims {
     /// Where each element of `child` is on `parent`, when every one of them is
     /// there.
     pub fn within(&mut self, child: DimId, parent: DimId) -> Option<MapId> {
-        let place = |at: u32| match self.get(child).elements.get(at as usize) {
+        let position = |at: u32| match self.get(child).elements.get(at as usize) {
             Some(&e) if child != parent => self.positions[&(parent, e)],
             _ => at,
         };
         let map: Option<Vec<u32>> = self
             .is_within(child, parent)
-            .then(|| (0..self.len(child)).map(place).collect());
+            .then(|| (0..self.len(child)).map(position).collect());
         map.map(|m| self.intern(m))
     }
 

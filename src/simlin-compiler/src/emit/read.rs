@@ -87,7 +87,7 @@ impl Emit<'_> {
         let dims = &self.flat.var(v).dims;
         let mut out = Vec::with_capacity(self.size(axes) as usize);
         self.each_point(axes, |point| {
-            let place = |at, (i, d): (&Index, &Axis)| {
+            let add = |at, (i, d): (&Index, &Axis)| {
                 let e = match *i {
                     Index::At(e) => e,
                     Index::Axis(a) => point[a as usize],
@@ -100,19 +100,19 @@ impl Emit<'_> {
                 indexes
                     .iter()
                     .zip(dims)
-                    .try_fold(0, place)
+                    .try_fold(0, add)
                     .map_or(NAN_AT, |at| base + at),
             );
         });
         out
     }
 
-    /// A read in a loop, by the place it is at along its axis: that says how
-    /// far on to read, and the other indexes where from.
+    /// A read in a loop, by the position it is at along its axis: that says
+    /// how far on to read, and the other indexes where from.
     fn load_moving(&mut self, v: VarId, access: Access, axes: AxisSet, want: Option<u32>) -> u32 {
         let (a, _) = self.moving.expect("only in a loop does anything move");
         let indexes = self.flat.exprs.indexes(access);
-        let by_place = |i: &Index| matches!(i, Index::Axis(b) | Index::Map(b, _) if *b == a);
+        let is_along = |i: &Index| matches!(i, Index::Axis(b) | Index::Map(b, _) if *b == a);
         // How far on it is at each, or that there is none.
         let far = |k: u32| {
             let dims = &self.flat.var(v).dims;
@@ -130,14 +130,14 @@ impl Emit<'_> {
         let by = by.collect();
         let rest: Vec<Index> = indexes
             .iter()
-            .map(|i| if by_place(i) { Index::At(0) } else { *i })
+            .map(|i| if is_along(i) { Index::At(0) } else { *i })
             .collect();
         let places = self.places(v, &rest, axes, self.program.slots[v.0 as usize].at);
         self.read_moving(places, by, want)
     }
 
-    /// Reads from `places`, each as much further on as `by` has for the place a
-    /// loop is at.
+    /// Reads from `places`, each as much further on as `by` has for the position
+    /// a loop is at.
     pub(super) fn read_moving(&mut self, places: Vec<u32>, by: Vec<u32>, want: Option<u32>) -> u32 {
         let (_, at) = self.moving.expect("only in a loop does anything move");
         let n = places.len() as u32;

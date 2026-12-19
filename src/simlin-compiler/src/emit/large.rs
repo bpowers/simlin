@@ -16,7 +16,7 @@ const BEFORE: u64 = 1 << 16;
 impl Emit<'_> {
     /// A reduction of `x` in a loop along `a`, one of the axes `along` that it
     /// combines.
-    pub(super) fn reduce_by_place(
+    pub(super) fn reduce_in_a_loop(
         &mut self,
         reducer: Reducer,
         along: AxisSet,

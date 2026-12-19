@@ -53,7 +53,7 @@ struct Emit<'a> {
     values: Values,
     /// Where each value is kept that is, by its number, once it is there.
     kept: Vec<Option<u32>>,
-    /// The axis a loop is going along, if it is in one, and where its place
+    /// The axis a loop is going along, if it is in one, and where its position
     /// along it is kept.
     moving: Option<(AxisId, u32)>,
     /// What was worked out before the loops of this equation, over all its
@@ -173,9 +173,9 @@ fn program(flat: &Flat, plan: &Plan, limits: &Limits, shares: bool) -> Program {
                 }
             }
             if var.class == Class::Delayed {
-                let (time, lines) = (e.program.slots[var.tables.0 as usize].at, e.program.lines);
-                e.push(Code::Shift, 0, var.len, next, slot.at, time, lines);
-                e.program.lines += var.len;
+                let (time, delays) = (e.program.slots[var.tables.0 as usize].at, e.program.delays);
+                e.push(Code::Shift, 0, var.len, next, slot.at, time, delays);
+                e.program.delays += var.len;
             }
         }
         let out = std::mem::take(&mut e.out);
@@ -285,14 +285,14 @@ fn aliases(flat: &Flat) -> Vec<Option<(VarId, u32)>> {
         let straight = own
             .into_iter()
             .all(|(a, ((i, d), own))| *i == Index::Axis(a as AxisId) && own.len == d.len);
-        let place = |at, (i, d): (&Index, &Axis)| {
+        let add = |at, (i, d): (&Index, &Axis)| {
             if let Index::At(e) = i {
                 Some(at * d.len + e)
             } else {
                 None
             }
         };
-        let at = indexes[..fixed].iter().zip(&from.dims).try_fold(0, place);
+        let at = indexes[..fixed].iter().zip(&from.dims).try_fold(0, add);
         same[v] = at.filter(|_| straight).map(|at| (of, at * var.len));
     }
     same

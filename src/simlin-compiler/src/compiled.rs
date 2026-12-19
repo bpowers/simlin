@@ -199,8 +199,8 @@ impl Compiled {
                     on[k] = p;
                     names.push(self.flat.dims.element_name(d.dim, p, &self.flat.names));
                 }
-                let place = var.dims.iter().zip(on).fold(0, |n, (d, p)| n * d.len + p);
-                out.push((format!("{name}[{}]", names.join(",")), at + place));
+                let element = var.dims.iter().zip(on).fold(0, |n, (d, p)| n * d.len + p);
+                out.push((format!("{name}[{}]", names.join(",")), at + element));
             }
         }
         let clock = ["time", "dt", "initial_time", "final_time"]

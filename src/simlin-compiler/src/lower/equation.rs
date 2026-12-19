@@ -328,7 +328,7 @@ impl Lower<'_> {
     }
 
     /// An equation for each element of an array where the one for all of them
-    /// is a number at each, by the element's place: then every one is a number
+    /// is a number at each, by the element's position: then every one is a number
     /// that is there from the start, and that a run may be given another of.
     fn numbers(&mut self, v: VarId, x: ExprId, dims: &[Axis]) -> Option<Vec<Equation>> {
         /// An array of more is worked out like any other. An equation for each
@@ -369,17 +369,17 @@ impl Lower<'_> {
     }
 }
 
-/// The position along each dimension of an element's place in the whole.
-pub fn point(mut place: u32, dims: &[Axis]) -> Vec<u32> {
+/// The position along each dimension of an element of the whole.
+pub fn point(mut element: u32, dims: &[Axis]) -> Vec<u32> {
     let mut at = vec![0; dims.len()];
     for (at, d) in at.iter_mut().zip(dims).rev() {
-        *at = place % d.len;
-        place /= d.len;
+        *at = element % d.len;
+        element /= d.len;
     }
     at
 }
 
-/// An equation with outer axes fixed at a place each, `NONE` for one that goes
+/// An equation with outer axes fixed at a position each, `NONE` for one that goes
 /// on being iterated: an equation for the elements that are left.
 pub fn pin(flat: &mut Flat, equation: &Equation, at: &[u32]) -> Equation {
     let mut rest = Renumber([0; AXES]);
@@ -387,14 +387,14 @@ pub fn pin(flat: &mut Flat, equation: &Equation, at: &[u32]) -> Equation {
     // Where on the equation's outer axes each point that is left is.
     let mut left = vec![0];
     for (a, axis) in equation.axes.iter().enumerate() {
-        let place = at.get(a).copied().unwrap_or(NONE);
-        if place == NONE {
+        let position = at.get(a).copied().unwrap_or(NONE);
+        if position == NONE {
             rest.0[a] = axes.len() as AxisId;
             axes.push(*axis);
         }
         if a < at.len() {
             let len = axis.len;
-            left = match place {
+            left = match position {
                 NONE => left
                     .iter()
                     .flat_map(|p| (0..len).map(move |i| p * len + i))
