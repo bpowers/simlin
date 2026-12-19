@@ -76,6 +76,7 @@ mod results_tsv_tests;
 mod rk_integration_tests;
 #[cfg(test)]
 mod round_builtin_tests;
+pub mod simulation;
 mod snapshot_arg;
 #[cfg(test)]
 mod subscript_out_of_range_tests;

@@ -27,6 +27,7 @@ test-support = []
 
 [dependencies]
 simlin-base = { version = "0.1", path = "../simlin-base" }
+simlin-compiler = { version = "0.1", path = "../simlin-compiler" }
 smallvec = { version = "1", features = [ "union" ] }
 ed25519 = { version = "2", optional = true }
 base64 = { version = "0.22", optional = true }

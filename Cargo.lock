@@ -2405,6 +2405,7 @@ dependencies = [
  "salsa",
  "serde",
  "simlin-base",
+ "simlin-compiler",
  "simlin-edit",
  "simlin-formats",
  "smallvec",

@@ -16,7 +16,7 @@ What every simlin crate is built on: the data model and the patches to it, ident
 
 ### `src/simlin-compiler` (Rust)
 A compiler that does its work in one batch, and the machine that runs what it makes: a project as plain data in, a compiled project or every finding out, and a run that can stop at any step and go on.
-It depends on nothing, and no other crate uses it yet.
+It depends on nothing; simlin-engine gives it models and runs what it makes.
 
 ### `src/simlin-diagram` (Rust)
 A model's stock-and-flow diagram drawn: as SVG, as PNG and as the scene display list a host draws, with the exact geometry of each element.
@@ -117,7 +117,7 @@ The allowed dependency graph is enforced by `scripts/check-deps.py` reading from
 - `simlin-diagram` -> `simlin-base`
 - `simlin-formats` -> `simlin-base`, `simlin-diagram`
 - `simlin-edit` -> `simlin-base`, `simlin-diagram`, `simlin-formats`
-- `simlin-engine` -> `simlin-base`
+- `simlin-engine` -> `simlin-base`, `simlin-compiler`
 - `simlin-layout` -> `simlin-engine`, `simlin-edit`, `simlin-diagram`, `simlin-base`
 - `simlin-wasmgen` -> `simlin-base`, `simlin-engine`
 - `simlin-save-check` -> `simlin-engine`, `simlin-formats`, `simlin-base`

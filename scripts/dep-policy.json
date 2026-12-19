@@ -5,7 +5,7 @@
     "simlin-diagram": ["simlin-base"],
     "simlin-formats": ["simlin-base", "simlin-diagram"],
     "simlin-edit": ["simlin-base", "simlin-diagram", "simlin-formats"],
-    "simlin-engine": ["simlin-base"],
+    "simlin-engine": ["simlin-base", "simlin-compiler"],
     "simlin-wasmgen": ["simlin-base", "simlin-engine"],
     "simlin-layout": ["simlin-base", "simlin-diagram", "simlin-edit", "simlin-engine"],
     "simlin-save-check": ["simlin-base", "simlin-formats", "simlin-engine"],

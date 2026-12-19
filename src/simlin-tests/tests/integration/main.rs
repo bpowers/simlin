@@ -64,6 +64,7 @@ mod simulate_ltm_wasm;
 mod simulate_systems;
 mod stored_projects;
 mod systems_roundtrip;
+mod two_engines;
 mod unit_alias_module_inference;
 mod vdf_alias_decoder;
 mod vdf_data_grid;
