@@ -800,6 +800,38 @@ fn a_range_whose_ends_move() {
     );
 }
 
+/// What goes along one dimension in a reduction goes together: all of it with
+/// all of it, and a slice with one of its length, by place. A slice beside a
+/// longer one, or beside all, says nothing of what goes with what.
+#[test]
+fn slices_that_go_together_have_one_length() {
+    let head = "dim D = a b c\ndim E = p q\nx[D] = D\ny[D] = D * 10\nm[D,D] = x[@1] * 10 + x[@2]\nn[D,E] = 1\nz[E] = E";
+    check_with(
+        head,
+        &[
+            ("s = SUM(x[1:2] * y[1:2])", "s", &[50.0]),
+            ("s = SUM(x[1:2] * y[2:3])", "s", &[80.0]),
+            // One array along two dimensions, and another along the one of its
+            // length, whichever is first.
+            ("s = SUM(m[1:2,*] * x[*])", "s", &[208.0]),
+            ("s = SUM(x[*] * m[1:2,*])", "s", &[208.0]),
+            ("s = SUM(m[1:2,*])", "s", &[102.0]),
+            // Two dimensions are two, and every pair of theirs is meant.
+            ("s = SUM(x[1:2] * z[*])", "s", &[9.0]),
+        ],
+    );
+    let says = "are gone through together, and are 2 elements of 'd' and 3";
+    for (equation, says) in [
+        ("s = SUM(x[1:2] * y[*])", says),
+        ("s = SUM(x[*] * y[1:2])", "are 3 elements of 'd' and 2"),
+        ("s = SUM(x[1:2] * y[1:3])", says),
+        ("s = MAX(x[2:3] + n[*,p])", says),
+        ("s = SUM(RANK(x[1:2] * y[*], 1))", says),
+    ] {
+        refuse_with(head, &[(equation, Dimensions, says)]);
+    }
+}
+
 /// What an allocation is: nobody gets more than was asked for, together they get
 /// no more than there is, and they get all of it but for what whole numbers and
 /// a fixed quantity leave over. Whatever the curves are, how far apart, and how

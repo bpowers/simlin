@@ -227,12 +227,29 @@ impl Lower<'_> {
         }
         // A range whose ends move has an axis of its own.
         let mut used: Vec<AxisId> = self.ranges.iter().map(|r| r.0).collect();
+        let before = self.rows.clone();
         for (i, star) in stars {
             let (a, map) = match self.partner(star, &mut used) {
                 Some(found) => found,
                 None => (self.row(star, &mut used, span)?, star.map),
             };
             indexes[*i] = map.map_or(Index::Axis(a), |m| Index::Map(a, m));
+        }
+        // An axis of its own beside one of the same dimension that it left
+        // alone: every pair of the two would be taken, which nobody said.
+        for a in used.iter().filter(|a| !before.contains(a)) {
+            let here = self.axes[*a as usize];
+            let there = before.iter().filter(|b| !used.contains(b));
+            let mut there = there.map(|b| self.axes[*b as usize]);
+            if let Some(other) = there.find(|other| other.dim == here.dim) {
+                let message = format!(
+                    "these are gone through together, and are {} elements of '{}' and {}: give each as many",
+                    other.len,
+                    self.names.str(self.flat.dims.name(here.dim)),
+                    here.len
+                );
+                return fault(FindingKind::Dimensions, span, message);
+            }
         }
         Ok(())
     }
