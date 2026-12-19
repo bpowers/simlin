@@ -60,7 +60,7 @@ interface Inside {
   readonly drag: Drag | undefined;
   readonly modelName: string;
   readonly disposed: boolean;
-  readonly document: DiagramDocument;
+  readonly document: DiagramDocument | undefined;
 }
 
 const SIZE = 1000;
@@ -149,7 +149,7 @@ export class Person {
         ...more,
       }) as unknown as EditorProps;
     let session: DiagramSession | undefined;
-    const inside = DiagramSession.prototype as unknown as { redraw: () => void };
+    const inside = DiagramSession.prototype as unknown as { redraw: (document: DiagramDocument) => void };
     const { redraw } = inside;
     const join = (opened: DiagramSession): void => {
       session = opened;
@@ -157,9 +157,9 @@ export class Person {
         person.session = opened;
       }
     };
-    rs.spyOn(inside, 'redraw').mockImplementation(function (this: unknown) {
+    rs.spyOn(inside, 'redraw').mockImplementation(function (this: unknown, document) {
       join(this as DiagramSession);
-      redraw.call(this);
+      redraw.call(this, document);
     });
     const wrapper = strict ? React.StrictMode : undefined;
     const result = render(<Editor {...props({})} />, { wrapper });
@@ -292,7 +292,7 @@ export class Person {
   frame(ms = 16): void {
     this.clock.frame(ms);
     const session = this.session as unknown as Inside | undefined;
-    if (session !== undefined && !session.disposed && session.drag === undefined) {
+    if (session?.document !== undefined && !session.disposed && session.drag === undefined) {
       expect([...session.picture.elements()]).toEqual(session.document.scene(session.modelName).elements);
       this.checks++;
     }

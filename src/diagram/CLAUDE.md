@@ -205,9 +205,10 @@ It is mounted in place of `drawing/Canvas.tsx` while the Editor's `newDiagramEdi
 - `NameEditor.tsx` -- A text field over the label being named.
 - `session.ts` -- The copy of the project that a person's hand edits (`@simlin/engine/diagram-document`, on the main thread), and the picture of the model shown.
   An edit lands in it at once and goes to the controller as the engine's own patch (`ProjectController.enqueueEnginePatch`), so no part of an edit is worked out in TypeScript.
-  Once nothing is under way it is held to the controller's `committed` bytes and takes those where they differ: that one rule covers a refused edit, undo, and an edit made in a panel.
+  Once no edit is on its way (`ProjectSnapshot.editsQueued`) it is held to the controller's `committed` bytes and takes those where they differ: that one rule covers a refused edit, undo, and an edit made in a panel.
+  A copy is only ever opened then, by the Editor and after a breakdown alike: one that lacks an edit on its way gives what it makes next the uid of what that edit makes, and routes a flow to where that edit's stock was.
   A new element is sent together with its first name, so making one is one step of undo and giving up the name leaves no trace.
-  When the engine breaks down on this thread the project is opened again; when that fails too, the host is told to draw another way.
+  When the engine breaks down on this thread, what was drawn stays and answers to nothing until the project can be opened again; when that fails too, the host is told to draw another way.
 - `picture.ts` -- What is drawn: a scene, with a drag's frame over it.
   Letting go keeps the frame as part of the scene, so an edit builds no new one; `tests/scene-canvas-picture.test.ts` holds that to a scene built afresh after every kind of drag.
 - `paint.ts` -- Paints a picture on a 2D context: the colours and widths of each of the contract's paints, results, warning dots, the selection, a drop target, the selection box.

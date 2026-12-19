@@ -61,10 +61,11 @@ interface Unnamed {
  *
  * An edit lands here at once and goes to the controller as the patch it is,
  * which the engine in the worker applies to the project itself. The two copies
- * are the same engine given the same edits, so they agree when nothing is under
+ * are the same engine given the same edits, so they agree when nothing is on its
  * way; `follow` holds them to it. Whatever they differ by then (an edit that was
  * refused, an undo, an equation typed in a panel) is settled by taking the
- * controller's.
+ * controller's. A copy is only ever opened then: one that lacks an edit on its
+ * way would make the next one on top of it.
  *
  * A new element is drawn at once and sent with its first name, so that making
  * one is a single step of undo, and giving up its name leaves no trace.
@@ -75,28 +76,37 @@ export class DiagramSession {
   onChange: (change: SessionChange) => void = () => {};
 
   private readonly host: SessionHost;
-  private document: DiagramDocument;
+  /** Undefined after the engine broke down, until the project can be opened again. */
+  private document: DiagramDocument | undefined;
   private modelName: string;
   private committed: Readonly<Uint8Array>;
   /** Whether the copy is known to be what `committed` holds. */
   private inStep = true;
-  private underWay = 0;
+  /** Whether the controller has edits that `committed` does not hold yet. */
+  private editsQueued = false;
   private unnamed: Unnamed | undefined;
   private drag: Drag | undefined;
   private disposed = false;
 
+  /** Opens a project that no edit is on its way to. */
   constructor(host: SessionHost, committed: Readonly<Uint8Array>, modelName: string) {
     this.host = host;
     this.committed = committed;
     this.modelName = modelName;
-    this.document = DiagramDocument.open(committed as Uint8Array);
-    this.redraw();
+    this.open();
+  }
+
+  private open(): void {
+    this.document = DiagramDocument.open(this.committed as Uint8Array);
+    this.inStep = true;
+    this.redraw(this.document);
   }
 
   // --- what is shown
 
-  /** Follows the controller: what its project holds, and which model it shows. */
-  follow(committed: Readonly<Uint8Array>, modelName: string): void {
+  /** Follows the controller: what its project holds, which model it shows, and whether edits are on their way. */
+  follow(committed: Readonly<Uint8Array>, modelName: string, editsQueued: boolean): void {
+    this.editsQueued = editsQueued;
     const moved = modelName !== this.modelName;
     if (moved) {
       this.drop();
@@ -106,27 +116,31 @@ export class DiagramSession {
     if (committed !== this.committed) {
       this.committed = committed;
       this.inStep = false;
+    }
+    if (this.document === undefined) {
+      this.reopen();
+    } else {
       this.catchUp();
     }
     if (moved) {
-      this.attempt(() => this.redraw());
+      this.attempt((document) => this.redraw(document));
       this.onChange('moved');
     }
   }
 
-  private redraw(): void {
-    this.picture.replace(this.document.scene(this.modelName));
+  private redraw(document: DiagramDocument): void {
+    this.picture.replace(document.scene(this.modelName));
   }
 
   // --- gestures
 
   hitTest(x: number, y: number, reach: number): Hit | undefined {
-    return this.attempt(() => this.document.hitTest(this.modelName, x, y, reach));
+    return this.attempt((document) => document.hitTest(this.modelName, x, y, reach));
   }
 
   /** A press let go where it was. What it does is done; what it selects is the caller's to pass on. */
   tap(press: Press): Outcome | undefined {
-    const outcome = this.attempt(() => this.document.tap(this.modelName, press));
+    const outcome = this.attempt((document) => document.tap(this.modelName, press));
     this.settle(outcome);
     return outcome;
   }
@@ -134,7 +148,7 @@ export class DiagramSession {
   /** Whether a press starts a drag that `move` and `release` go on with. */
   begin(press: Press): boolean {
     this.drop();
-    this.drag = this.attempt(() => this.document.drag(this.modelName, press));
+    this.drag = this.attempt((document) => document.drag(this.modelName, press));
     return this.drag !== undefined;
   }
 
@@ -188,7 +202,7 @@ export class DiagramSession {
       return;
     }
     const { patch, label, handoff } = outcome;
-    const before = handoff === null ? undefined : this.attempt(() => this.document.copy());
+    const before = handoff === null ? undefined : this.attempt((document) => document.copy());
     if (!this.landOrSay(patch, drawn)) {
       before?.dispose();
     } else if (handoff !== null && before !== undefined) {
@@ -203,7 +217,7 @@ export class DiagramSession {
       this.drop();
       this.onChange('replaced');
     }
-    const patch = this.attempt(() => this.document.planDelete(this.modelName, uids));
+    const patch = this.attempt((document) => document.planDelete(this.modelName, uids));
     if (patch !== undefined && this.landOrSay(patch)) {
       this.submit('delete', patch);
     }
@@ -253,7 +267,7 @@ export class DiagramSession {
     }
     let rename: JsonProjectPatch | undefined;
     if (name !== sanitizeLabelInput(before)) {
-      rename = this.attempt(() => this.document.planRename(this.modelName, ident, storedName(name)));
+      rename = this.attempt((document) => document.planRename(this.modelName, ident, storedName(name)));
       const refusal = rename && this.land(rename);
       if (refusal !== undefined) {
         return refusal.duplicate
@@ -278,10 +292,10 @@ export class DiagramSession {
       return;
     }
     this.unnamed = undefined;
-    this.attempt(() => {
-      this.document.replace(unnamed.before);
+    this.attempt((document) => {
+      document.replace(unnamed.before);
       unnamed.before.dispose();
-      this.redraw();
+      this.redraw(document);
     });
     this.catchUp();
     this.onChange('edited');
@@ -293,9 +307,9 @@ export class DiagramSession {
    */
   private land(patch: JsonProjectPatch, drawn = false): Refusal | undefined {
     let refusal: Refusal | undefined;
-    const landed = this.attempt(() => {
+    const landed = this.attempt((document) => {
       try {
-        this.document.apply(patch);
+        document.apply(patch);
       } catch (e: unknown) {
         if (!(e instanceof SimlinError)) {
           throw e;
@@ -307,7 +321,7 @@ export class DiagramSession {
       if (drawn) {
         this.picture.keep();
       } else {
-        this.redraw();
+        this.redraw(document);
       }
       return true;
     });
@@ -316,9 +330,7 @@ export class DiagramSession {
   }
 
   private submit(label: string, patch: JsonProjectPatch): void {
-    this.underWay++;
     void this.host.submit({ label, modelName: this.modelName, patch }).then((landed) => {
-      this.underWay--;
       if (!landed && this.unnamed !== undefined) {
         // It was made on top of what the project does not have.
         this.unnamed.before.dispose();
@@ -330,15 +342,15 @@ export class DiagramSession {
 
   // --- staying in step
 
-  /** Takes the controller's project where the copy differs from it, once no edit is under way. */
+  /** Takes the controller's project where the copy differs from it, once no edit is on its way. */
   private catchUp(): void {
-    if (this.inStep || this.disposed || this.underWay > 0 || this.unnamed !== undefined) {
+    if (this.inStep || this.editsQueued || this.unnamed !== undefined) {
       return;
     }
-    this.attempt(() => {
-      if (!uint8ArraysEqual(this.document.serialize(), this.committed as Uint8Array)) {
+    this.attempt((document) => {
+      if (!uint8ArraysEqual(document.serialize(), this.committed as Uint8Array)) {
         const before = JSON.stringify(this.picture.kept());
-        this.document.dispose();
+        document.dispose();
         this.document = DiagramDocument.open(this.committed as Uint8Array);
         const scene = this.document.scene(this.modelName);
         // A window that was stored, or an equation, changes nothing that is
@@ -356,50 +368,61 @@ export class DiagramSession {
   // --- the engine breaking down
 
   /**
-   * Runs an engine call. An error is an answer: nothing happened. A call that
-   * breaks down (a panic, no more memory) leaves the copy unusable, so it is
-   * opened again from what the controller has: edits on their way are still the
-   * controller's to land, and show again once they have. Not being able to
-   * open and draw it is the end of it on this thread.
+   * Runs an engine call on the copy. An error is an answer: nothing happened. A
+   * call that breaks down (a panic, no more memory) leaves the copy unusable.
+   * What was drawn stays, and answers to nothing, until the project can be
+   * opened again. Edits on their way are the controller's, and land.
    */
-  private attempt<T>(call: () => T): T | undefined {
-    if (this.disposed) {
+  private attempt<T>(call: (document: DiagramDocument) => T): T | undefined {
+    if (this.document === undefined || this.disposed) {
       return undefined;
     }
     try {
-      return call();
+      return call(this.document);
     } catch (e: unknown) {
       console.error('the diagram engine failed:', e, getPanicMessage() ?? '');
       if (e instanceof SimlinError) {
         return undefined;
       }
     }
+    // What the broken copy holds is not given back: releasing it could break
+    // down as well.
+    this.document = undefined;
+    this.drag = undefined;
+    this.unnamed = undefined;
+    this.picture.clear();
+    this.host.onError('Something went wrong in the diagram, and your last change may not have been made');
+    if (this.editsQueued) {
+      this.onChange('replaced');
+    } else {
+      this.reopen();
+    }
+    return undefined;
+  }
+
+  /**
+   * Opens the project again after a breakdown, once no edit is on its way. Not
+   * being able to open and draw it is the end of it on this thread.
+   */
+  private reopen(): void {
+    if (this.editsQueued || this.disposed) {
+      return;
+    }
     try {
-      // What the broken copy holds is not given back: releasing it could break
-      // down as well.
-      this.drag = undefined;
-      this.unnamed = undefined;
-      this.document = DiagramDocument.open(this.committed as Uint8Array);
-      this.inStep = true;
-      this.redraw();
-      this.host.onError('Something went wrong in the diagram, and your last change may not have been made');
+      this.open();
       this.onChange('replaced');
     } catch (e: unknown) {
       console.error('the diagram could not be opened again:', e);
       this.disposed = true;
       this.host.onLost();
     }
-    return undefined;
   }
 
   dispose(): void {
-    if (this.disposed) {
-      return;
-    }
     this.drop();
-    this.attempt(() => {
+    this.attempt((document) => {
       this.unnamed?.before.dispose();
-      this.document.dispose();
+      document.dispose();
     });
     this.disposed = true;
   }

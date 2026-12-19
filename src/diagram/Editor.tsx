@@ -639,7 +639,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
       if (c) {
         const snapshot = c.getSnapshot();
         if (snapshot.committed !== undefined) {
-          r.diagram?.session.follow(snapshot.committed, snapshot.modelName);
+          r.diagram?.session.follow(snapshot.committed, snapshot.modelName, snapshot.editsQueued);
         }
         setState({ controllerSnapshot: snapshot });
       }

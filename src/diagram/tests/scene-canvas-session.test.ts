@@ -152,8 +152,8 @@ describe('DiagramSession', () => {
       'main',
     );
     controller.subscribe(() => {
-      const { committed, modelName } = controller.getSnapshot();
-      session.follow(committed!, shown ?? modelName);
+      const { committed, modelName, editsQueued } = controller.getSnapshot();
+      session.follow(committed!, shown ?? modelName, editsQueued);
     });
     session.onChange = (change) => {
       replaced += change === 'replaced' ? 1 : 0;
@@ -166,7 +166,8 @@ describe('DiagramSession', () => {
       replaced: () => replaced,
       show: (modelName) => {
         shown = modelName;
-        session.follow(controller.getSnapshot().committed!, modelName);
+        const { committed, editsQueued } = controller.getSnapshot();
+        session.follow(committed!, modelName, editsQueued);
       },
       hold: undefined,
       refuse: 0,
@@ -552,11 +553,18 @@ describe('DiagramSession', () => {
       const at = place(named(desk, 'fish_stock'));
       drag(desk, at, by(at, 40, -30));
       breakDown('hitTest', 1);
-      desk.session.hitTest(0, 0, 0);
-      expect(place(named(desk, 'fish_stock'))).toEqual(at);
+      expect(desk.session.hitTest(at.x, at.y, 40)).toBeUndefined();
+      // What was drawn stays, and there is no copy to do anything with.
+      expect(place(named(desk, 'fish_stock'))).toEqual(by(at, 40, -30));
+      expect(desk.session.hitTest(at.x + 40, at.y - 30, 0)).toBeUndefined();
+      expect(desk.session.begin(press(desk, at.x + 40, at.y - 30))).toBe(false);
+      desk.session.delete([named(desk, 'fish_stock').uid]);
+      expect(desk.lost()).toBe(0);
       release();
       await settled(desk);
       expect(place(named(desk, 'fish_stock'))).toEqual(by(at, 40, -30));
+      expect(desk.session.hitTest(at.x + 40, at.y - 30, 0)?.uid).toBe(named(desk, 'fish_stock').uid);
+      expect(desk.patches).toHaveLength(1);
     });
 
     it('gives up when the project cannot be drawn again', async () => {

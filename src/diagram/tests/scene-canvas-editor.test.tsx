@@ -167,13 +167,44 @@ describe('the new diagram editor', () => {
         throw new WebAssembly.RuntimeError('unreachable');
       });
       p.key('Delete');
+      // Whether the project can be opened again shows once the edit is through.
+      go();
       p.canvas = 'svg';
       await p.untilDrawn();
       expect(document.body.textContent).toContain('so the diagram is shown the usual way');
-      go();
       expect(await p.element('y')).toMatchObject({ x: 480, y: 200 });
       p.drag(X, by(X, 0, 60));
       expect(await p.element('x')).toMatchObject({ x: 200, y: 260 });
+    });
+
+    it('the project is opened again only once no edit is on its way, and nothing is made meanwhile', async () => {
+      rs.spyOn(console, 'error').mockImplementation(() => {});
+      const p = await Person.open('scene', PROJECT);
+      const go = p.holdEngine();
+      p.tool('Variable');
+      p.click(NOTHING);
+      await p.name('first');
+      rs.spyOn(DiagramDocument.prototype, 'hitTest').mockImplementationOnce(() => {
+        throw new WebAssembly.RuntimeError('unreachable');
+      });
+      p.hover({ x: 700, y: 700 });
+      expect(document.body.textContent).toContain('Something went wrong in the diagram');
+      // It stays as it was seen, and takes nothing that would land beside it.
+      expect(p.names().has('first')).toBe(true);
+      p.click({ x: 900, y: 500 });
+      expect(p.naming()).toBeUndefined();
+      p.drag(Y, by(Y, 0, 90));
+      expect(p.names().get('y')).toMatchObject({ x: 463, y: 203 });
+
+      go();
+      await p.settled();
+      expect(p.names().has('first')).toBe(true);
+      p.click({ x: 900, y: 500 });
+      await p.name('second');
+      await p.settled();
+      const elements = await p.elements();
+      expect(['first', 'second'].map((name) => elements.find((el) => named(el) === name)?.uid)).toEqual([22, 23]);
+      expect(await p.element('y')).toMatchObject({ x: 450, y: 200 });
     });
 
     it('that is also so when it cannot open the project at all', async () => {
