@@ -14,6 +14,10 @@ The one exception: changes to protobuf files must follow standard best practices
 What every simlin crate is built on: the data model and the patches to it, identifiers, errors, dimensions, the equation lexer, parser and AST, the builtin functions, the standard library of module functions, and the results of a run.
 - `builtins.rs` defines builtin functions (including `PREVIOUS`, `INIT`); stateful module functions (TREND, SMOOTH3) are model definitions in `stdlib/*.stmx`, generated into `stdlib.gen.rs`
 
+### `src/simlin-compiler` (Rust)
+A compiler that does its work in one batch, and the machine that runs what it makes: a project as plain data in, a compiled project or every finding out, and a run that can stop at any step and go on.
+It depends on nothing, and no other crate uses it yet.
+
 ### `src/simlin-diagram` (Rust)
 A model's stock-and-flow diagram drawn: as SVG, as PNG and as the scene display list a host draws, with the exact geometry of each element.
 
@@ -109,6 +113,7 @@ The allowed dependency graph is enforced by `scripts/check-deps.py` reading from
 ### Rust
 
 - `simlin-base` -> (none)
+- `simlin-compiler` -> (none)
 - `simlin-diagram` -> `simlin-base`
 - `simlin-formats` -> `simlin-base`, `simlin-diagram`
 - `simlin-edit` -> `simlin-base`, `simlin-diagram`, `simlin-formats`

@@ -1,0 +1,13 @@
+[package]
+name = "simlin-compiler"
+version = "0.1.0"
+authors = ["Bobby Powers <bobbypowers@gmail.com>"]
+license = "Apache-2.0"
+edition = "2024"
+description = "Compiles a system dynamics project in one batch and runs it on an array register machine"
+
+[lib]
+crate-type = ["rlib"]
+
+[lints.rust]
+unsafe_code = "forbid"

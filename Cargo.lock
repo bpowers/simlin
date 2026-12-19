@@ -2364,6 +2364,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "simlin-compiler"
+version = "0.1.0"
+
+[[package]]
 name = "simlin-diagram"
 version = "0.1.0"
 dependencies = [

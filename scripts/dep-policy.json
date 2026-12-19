@@ -1,6 +1,7 @@
 {
   "rust": {
     "simlin-base": [],
+    "simlin-compiler": [],
     "simlin-diagram": ["simlin-base"],
     "simlin-formats": ["simlin-base", "simlin-diagram"],
     "simlin-edit": ["simlin-base", "simlin-diagram", "simlin-formats"],
