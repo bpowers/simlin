@@ -1271,6 +1271,42 @@ fn element_graph_rank_arg_reads_all_elements_for_ranked_axis_spellings() {
     }
 }
 
+/// A rank is over what it ranks whatever asks for it. The equation of one
+/// element reads its own slot, so the edges lead into that element alone; one
+/// with no dimensions reads the rank whole, so every slot leads to it.
+#[test]
+fn element_graph_of_a_rank_one_element_or_none_asks_for() {
+    let regions = |name: &str| {
+        TestProject::new(name)
+            .named_dimension("Region", &["north", "south"])
+            .array_aux("pop[Region]", "100")
+    };
+    let agg = crate::ltm_agg::synthetic_agg_name(0);
+
+    let one = regions("rank_one_element").array_with_ranges(
+        "grow[Region]",
+        vec![("north", "RANK(pop[*], 1)"), ("south", "1")],
+    );
+    let result = element_edges(&one);
+    assert_edge(&result, "pop[south]", &format!("{agg}[north]"));
+    assert_edge(&result, &format!("{agg}[north]"), "grow[north]");
+    assert_no_edge(&result, &format!("{agg}[south]"), "grow[south]");
+
+    for (equation, runs) in [
+        ("VECTOR SELECT(RANK(pop[*], 1), pop[*], 0, 0, 0)", true),
+        // An array where one value belongs, which the compiler refuses.
+        ("RANK(pop[*], 1)", false),
+        ("RANK(pop, 1)", false),
+    ] {
+        let none = regions("rank_no_element").aux("grow", equation, None);
+        let result = element_edges(&none);
+        for slot in ["north", "south"] {
+            assert_edge(&result, &format!("{agg}[{slot}]"), "grow");
+        }
+        assert_eq!(none.run_vm().is_ok(), runs, "{equation}");
+    }
+}
+
 /// GH #796 review: when multi-source RANK chooses its helper dimensions from
 /// a canonical source, mapped sibling sources must still feed those helper
 /// slots. The non-canonical `b[State]` rows map positionally to `Region`, so
