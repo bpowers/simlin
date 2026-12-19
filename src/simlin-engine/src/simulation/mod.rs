@@ -649,6 +649,7 @@ fn code(kind: simlin_compiler::FindingKind) -> ErrorCode {
     use simlin_compiler::FindingKind;
     match kind {
         FindingKind::Syntax => ErrorCode::UnrecognizedToken,
+        FindingKind::Unfinished => ErrorCode::UnrecognizedEof,
         FindingKind::UnknownVariable => ErrorCode::UnknownDependency,
         FindingKind::UnknownFunction => ErrorCode::UnknownBuiltin,
         FindingKind::UnknownDimension => ErrorCode::BadDimensionName,

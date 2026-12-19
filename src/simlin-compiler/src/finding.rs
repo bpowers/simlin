@@ -74,6 +74,8 @@ pub struct Place {
 pub enum FindingKind {
     /// A text that is not an equation, or is too deep for one.
     Syntax,
+    /// A text that ends where an equation has to go on.
+    Unfinished,
     UnknownVariable,
     UnknownFunction,
     UnknownDimension,

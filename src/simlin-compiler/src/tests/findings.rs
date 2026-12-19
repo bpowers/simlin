@@ -11,7 +11,8 @@ use crate::finding::{Misread, Place};
 use crate::project::{At, Elements};
 use FindingKind::{
     Arguments, Dimensions, Duplicate, NoElement, NoEquation, NoPoints, NoPort, PastEnd, Subscript,
-    Syntax, Table, UnknownDimension, UnknownFunction, UnknownModel, UnknownVariable, Unsupported,
+    Syntax, Table, Unfinished, UnknownDimension, UnknownFunction, UnknownModel, UnknownVariable,
+    Unsupported,
 };
 
 /// Each finding as `model.variable kind clause[initial] start..end`.
@@ -52,7 +53,7 @@ fn whose_fault_it_is_and_where() {
         ),
         (
             "dim D = a b\nx[a] = 1\nx[b] = 2 +",
-            vec!["main.x Syntax 1 3..4"],
+            vec!["main.x Unfinished 1 2..3"],
         ),
         (
             "x = 1\ninit x = 1 + f(2)",
@@ -180,7 +181,7 @@ fn what_is_wrong_is_said() {
         ),
         (
             "table t = (0,1) (1,2) of 0 +",
-            Syntax,
+            Unfinished,
             "the equation ends unexpectedly",
         ),
         (
@@ -856,7 +857,7 @@ fn the_equation_of_an_input_is_looked_at_too() {
         ("0", ""),
         ("{none}", ""),
         ("k2 * 2", "sub.p UnknownVariable 0 0..2"),
-        ("2 +", "sub.p Syntax 0 3..4"),
+        ("2 +", "sub.p Unfinished 0 2..3"),
         ("p", "sub.p Circle"),
     ] {
         assert_eq!(of(own, given), (true, want.to_string()), "{own}");
@@ -865,7 +866,7 @@ fn the_equation_of_an_input_is_looked_at_too() {
     }
     // Once, and where something reads it, what stops the model.
     let not_given = format!("{given}\nmodule n = sub");
-    let want = "sub.p Syntax 0 3..4".to_string();
+    let want = "sub.p Unfinished 0 2..3".to_string();
     assert_eq!(of("2 +", &not_given), (false, want));
 }
 
@@ -876,7 +877,7 @@ fn everything_that_is_wrong_is_said_at_once() {
         // Each of an array's texts, and once for all the elements it is for.
         (
             "dim D = a b c\nx[D] = 1 + p\nx[a] = 2 +\nx[b] = 3 *",
-            vec!["main.x Syntax 1 3..4", "main.x Syntax 2 3..4"],
+            vec!["main.x Unfinished 1 2..3", "main.x Unfinished 2 2..3"],
         ),
         (
             "dim D = a b c\nx[D] = 1 + p\nx[a] = q",
@@ -1051,7 +1052,7 @@ fn what_a_model_is_written_like_is_told() {
         // An equation that cannot be read is one all the same.
         (
             "dim D = a b\nx[a] = 1\nx[b] = 1 +",
-            vec!["Syntax 1 3..4: the equation ends unexpectedly".to_string()],
+            vec!["Unfinished 1 2..3: the equation ends unexpectedly".to_string()],
         ),
         // A table of its own is what an element is.
         ("dim D = a b\ntable t[a] = (0,1)\ntable t[b] = (0,1)", vec![]),

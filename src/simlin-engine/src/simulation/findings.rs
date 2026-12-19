@@ -82,18 +82,6 @@ fn error(given: &Project, f: &Finding) -> DiagnosticError {
     });
     let mut span = f.place.map(|p| p.span).unwrap_or_default();
     let is_initial = f.place.is_some_and(|p| p.initial);
-    let text = clause.and_then(|c| {
-        if is_initial {
-            c.initial.as_ref()
-        } else {
-            c.equation.as_ref()
-        }
-    });
-    let is_at_end = text.is_some_and(|t| span.start as usize >= t.len());
-    let code = match code {
-        ErrorCode::UnrecognizedToken if is_at_end => ErrorCode::UnrecognizedEof,
-        code => code,
-    };
     // The text of an initial equation is not the one a host shows.
     if is_initial {
         message = format!("in its initial equation, {message}");

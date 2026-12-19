@@ -229,6 +229,22 @@ fn a_fault_has_its_place_in_the_text_that_is_shown() {
     assert_eq!(place(&project, "x"), (None, None, said));
 }
 
+/// An equation that stops too soon is told of at the last thing that is written,
+/// which a host can underline, whatever space and comments come after.
+#[test]
+fn an_equation_that_ends_too_soon_is_underlined() {
+    for text in ["1 +", "1 + ", "1 +\n", "1 + {soon}"] {
+        let project = TestProject::new("p").aux("x", text, None);
+        let all = diagnostics(&project.build_datamodel());
+        let at = all[0].location().map(|l| (l.start, l.end));
+        assert_eq!(
+            (all.len(), all[0].code(), at),
+            (1, ErrorCode::UnrecognizedEof, Some((2, 3))),
+            "{text:?}"
+        );
+    }
+}
+
 /// An equation that is still to be written is told of, but not that of an input
 /// that a module gives its value.
 #[test]

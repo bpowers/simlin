@@ -46,15 +46,14 @@ fn a_parse_error_is_reported_with_the_text_it_points_at() {
         "{d}"
     );
 
-    // An error at the end of the text has no span to quote, so the reason
-    // quotes the text it is at the end of.
+    // One of a text that ends too soon is at the last thing that is written.
     let mut project = inventory().build_datamodel();
     set_equation(&mut project, "shipments", "orders +");
     let mut host = Host::new(project);
     let reported = diagnostics(&mut host, &mut Session::new("main"));
     let d = on(&reported, "shipments");
     assert_eq!(d["code"], "unrecognized_eof");
-    assert_eq!(d["reason"], "in `orders +`");
+    assert_eq!(d["reason"], "at `+` in `orders +`");
 }
 
 #[test]

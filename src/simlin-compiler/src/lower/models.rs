@@ -132,7 +132,7 @@ impl Lower<'_> {
         for (k, c) in v.clauses.iter().enumerate() {
             let mut clause = Clause::default();
             for (initial, f) in self.read_clause(c, &dims, &mut clause) {
-                if f.kind == FindingKind::Syntax {
+                if matches!(f.kind, FindingKind::Syntax | FindingKind::Unfinished) {
                     garbled.push((k, initial));
                 }
                 faults.extend((!of_dimensions).then_some((Some((k, initial)), f)));
@@ -205,10 +205,12 @@ impl Lower<'_> {
                 Ok(read) if initial => clause.initial = read,
                 Ok(read) => clause.equation = read,
                 Err(e) => {
-                    wrong.push((
-                        initial,
-                        Fault::of_all(FindingKind::Syntax, e.message).at(e.span),
-                    ));
+                    let kind = if e.is_unfinished {
+                        FindingKind::Unfinished
+                    } else {
+                        FindingKind::Syntax
+                    };
+                    wrong.push((initial, Fault::of_all(kind, e.message).at(e.span)));
                 }
             }
         }

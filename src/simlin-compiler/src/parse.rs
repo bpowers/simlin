@@ -68,6 +68,8 @@ pub struct Ast {
 pub struct ParseError {
     pub span: Span,
     pub message: &'static str,
+    /// Whether all there is may be the start of an equation.
+    pub is_unfinished: bool,
 }
 
 impl Ast {
@@ -152,7 +154,8 @@ struct Parser<'a> {
     token: Token,
     start: u32,
     end: u32,
-    /// Where the token before this one ended.
+    /// Where the token before this one started and ended.
+    last_start: u32,
     last_end: u32,
     /// How many expressions the one being read is inside.
     depth: u32,
@@ -178,7 +181,9 @@ pub fn parse(text: &str, names: &mut Names, ast: &mut Ast) -> Parsed<Option<Node
         return p.error("there is more here than one expression");
     }
     if p.ast.depths[n as usize] > DEEPEST {
-        return p.error("this is too long for one expression");
+        let whole = p.ast.span(n);
+        let (start, end) = (whole.start as usize, whole.end as usize);
+        return p.error_at(start, end, "this is too long for one expression");
     }
     Ok(Some(n))
 }
@@ -283,25 +288,26 @@ impl<'a> Parser<'a> {
             token: Token::End,
             start: 0,
             end: 0,
+            last_start: 0,
             last_end: 0,
             depth: 0,
         }
     }
 
-    /// Fault with the token it is at.
+    /// Fault with the token it is at. A text that ends where something belongs
+    /// is at fault in its last token, whatever space and comments come after:
+    /// past the end there is nothing to show.
     fn error<T>(&self, message: &'static str) -> Parsed<T> {
-        let ends = self.token == Token::End && message.ends_with("belongs here");
-        let message = if ends {
-            "the equation ends unexpectedly"
-        } else {
-            message
-        };
+        if self.token != Token::End {
+            return self.error_at(self.start as usize, self.end as usize, message);
+        }
         Err(ParseError {
             span: Span {
-                start: self.start,
-                end: self.end.max(self.start + 1),
+                start: self.last_start,
+                end: self.last_end,
             },
-            message,
+            message: "the equation ends unexpectedly",
+            is_unfinished: true,
         })
     }
 
@@ -312,6 +318,7 @@ impl<'a> Parser<'a> {
                 end: end as u32,
             },
             message,
+            is_unfinished: false,
         })
     }
 
@@ -336,7 +343,7 @@ impl<'a> Parser<'a> {
 
     /// Goes on to the next token.
     fn next(&mut self) -> Parsed<()> {
-        self.last_end = self.end;
+        (self.last_start, self.last_end) = (self.start, self.end);
         let i = self.skip_space(self.end as usize)?;
         let s = &self.text.as_bytes()[i..];
         let then = s.get(1).copied();
@@ -734,9 +741,16 @@ mod tests {
     #[test]
     fn errors_point_at_the_text() {
         check(&[
-            ("1 +", "3..4: the equation ends unexpectedly"),
+            ("1 +", "2..3: the equation ends unexpectedly"),
+            ("1 + ", "2..3: the equation ends unexpectedly"),
+            ("1 +\n\n", "2..3: the equation ends unexpectedly"),
+            ("1 + {more to come}", "2..3: the equation ends unexpectedly"),
+            (
+                "max(\u{e9}t\u{e9}, ",
+                "9..10: the equation ends unexpectedly",
+            ),
             ("a b", "2..3: there is more here than one expression"),
-            ("(a", "2..3: the equation ends unexpectedly"),
+            ("(a", "1..2: the equation ends unexpectedly"),
             ("(a]", "2..3: `)` belongs here"),
             ("f(a]", "3..4: `)` belongs here"),
             ("x[a)", "3..4: `]` belongs here"),

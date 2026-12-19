@@ -1404,7 +1404,7 @@ fn a_detail_names_the_element_it_is_about() {
             })
             .collect();
         assert!(
-            rows.contains(&(Some("y".into()), Some("seattle".into()), 3, 4)),
+            rows.contains(&(Some("y".into()), Some("seattle".into()), 2, 3)),
             "the parse error in Seattle's own equation names Seattle: {rows:?}"
         );
         assert!(

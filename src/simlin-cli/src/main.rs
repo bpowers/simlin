@@ -1344,8 +1344,8 @@ mod diagnostic_reporting_tests {
             .find(|m| m.contains("unrecognized_eof"))
             .unwrap_or_else(|| panic!("expected a parse diagnostic: {messages:?}"));
         assert_eq!(
-            parse_message.lines().next(),
-            Some("    1 +"),
+            parse_message.lines().take(2).collect::<Vec<_>>(),
+            ["    1 +", "      ~"],
             "the parse error must lead with the equation it could not parse: {parse_message:?}"
         );
     }
