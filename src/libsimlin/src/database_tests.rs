@@ -28,9 +28,10 @@ use crate::entry_point_tests::{
 };
 use crate::*;
 
-/// The table's row for `name`, the one use of it.
+/// The table's row for the plain use of `name`.
 fn entry_point(name: &str) -> &'static EntryPoint {
-    let mut rows = ALL.iter().filter(|row| row.name == name);
+    let plain = |row: &&EntryPoint| row.name == name && row.case.is_empty();
+    let mut rows = ALL.iter().filter(plain);
     let row = rows.next().expect("the entry point has a row");
     assert!(rows.next().is_none(), "{name} has one row");
     row
@@ -96,6 +97,8 @@ fn a_copy_of_a_compiled_project_builds_a_database_of_its_own_only_when_queried()
             expected,
             "the copy simulates the contents it was copied with"
         );
+        assert!(!(*copy).has_db(), "a simulation needs no database");
+        entry_point("simlin_project_get_errors").run_plainly(copy);
         assert!((*copy).has_db());
         simlin_project_unref(copy);
         simlin_project_unref(original);
@@ -290,8 +293,8 @@ fn a_first_query_waits_for_the_datamodel_and_builds_from_the_contents_it_is_rele
 /// The lock that hands out the database releases, when it drops, the memos
 /// the entry point's queries superseded (`DbLock`, `SimlinDb::
 /// release_replaced_memos`): 117 MiB on C-LEARN under LTM after one rename,
-/// which otherwise stays resident until the next edit. A simulation shares
-/// its compiled program with the salsa memo that assembled it, so the
+/// which otherwise stays resident until the next edit. A simulation with loops
+/// shares its compiled program with the salsa memo that assembled it, so the
 /// program a later compile supersedes is freed exactly when the release
 /// runs, and a weak reference to it says whether it has.
 #[test]
@@ -300,16 +303,17 @@ fn a_superseded_compiled_program_is_freed_by_the_entry_point_that_replaced_it() 
         let proj = open(true);
         let model = main_model(proj);
         let mut err = ptr::null_mut();
-        let sim = simlin_sim_new(model, false, &mut err);
+        let sim = simlin_sim_new(model, true, &mut err);
         expect_no_error(err, "creating a simulation");
         let superseded = Arc::downgrade(
             (*sim)
                 .state
                 .lock()
                 .unwrap()
-                .compiled
+                .simulation
                 .as_ref()
-                .expect("the model compiles"),
+                .and_then(|simulation| simulation.bytecode())
+                .expect("the model compiles to bytecode"),
         );
         simlin_sim_unref(sim);
         assert!(
@@ -333,7 +337,7 @@ fn a_superseded_compiled_program_is_freed_by_the_entry_point_that_replaced_it() 
         );
         expect_no_error(collected, "collecting the edit's errors");
         expect_no_error(err, "the edit");
-        let sim = simlin_sim_new(model, false, &mut err);
+        let sim = simlin_sim_new(model, true, &mut err);
         expect_no_error(err, "creating a simulation of the edited model");
         let freed = superseded.upgrade().is_none();
         simlin_sim_unref(sim);

@@ -2431,8 +2431,8 @@ void simlin_sim_get_value(SimlinSim *sim,
 // The value persists across `simlin_sim_reset`. Call `simlin_sim_clear_values`
 // to remove all overrides and restore compiled defaults.
 //
-// Can be called even when the VM has been consumed by `simlin_sim_run_to_end`;
-// the value will be stored and applied to the next VM created on reset.
+// Can be called after `simlin_sim_run_to_end` too: the value is kept, and set
+// in the run that a reset makes.
 //
 // # Safety
 // - `sim` must be a valid pointer to a SimlinSim
@@ -2454,10 +2454,9 @@ void simlin_sim_clear_values(SimlinSim *sim, SimlinError **out_error);
 // `simlin_sim_set_value` for the persistent-override contract).
 //
 // The offset is validated the same way `simlin_sim_set_value` validates a
-// name: only an overridable constant -- a constant of the compiled program
-// that no conveyor/queue pass writes, `SimState::is_overridable_offset` --
-// is writable; any computed variable's offset rejects with `BadOverride` so
-// saved simulation output cannot be silently rewritten.
+// name: only a number written in the model is writable; any computed
+// variable's offset rejects with `BadOverride` so saved simulation output
+// cannot be silently rewritten.
 //
 // # Safety
 // - `sim` must be a valid pointer to a SimlinSim
@@ -2469,7 +2468,7 @@ void simlin_sim_set_value_by_offset(SimlinSim *sim,
 // Gets the column offset for a variable by name
 //
 // Returns the column offset for a variable name at the current context, or -1 if not found.
-// This canonicalizes the name and resolves in the VM if present, otherwise in results.
+// This canonicalizes the name and resolves in the run if present, otherwise in results.
 // Intended for debugging/tests to verify name->offset resolution.
 //
 // # Safety

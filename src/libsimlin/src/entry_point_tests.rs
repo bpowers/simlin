@@ -1104,8 +1104,16 @@ unsafe fn run_compile_to_wasm(call: &Call) -> String {
 }
 
 unsafe fn run_sim_new(call: &Call) -> String {
+    run_sim_new_asking(call, false)
+}
+
+unsafe fn run_sim_new_with_loops(call: &Call) -> String {
+    run_sim_new_asking(call, true)
+}
+
+unsafe fn run_sim_new_asking(call: &Call, loops: bool) -> String {
     let mut err = ptr::null_mut();
-    let sim = call.entry(|| simlin_sim_new(call.model, false, &mut err));
+    let sim = call.entry(|| simlin_sim_new(call.model, loops, &mut err));
     expect_no_error(err, "creating a simulation");
     simlin_sim_run_to_end(sim, &mut err);
     expect_no_error(err, "running the simulation");
@@ -1580,7 +1588,7 @@ pub(crate) const ALL: &[EntryPoint] = &[
     row(
         "simlin_project_is_simulatable",
         "",
-        with_db(Db::Reader),
+        CONTENTS,
         Writes::Nothing,
         run_is_simulatable,
     ),
@@ -1823,12 +1831,13 @@ pub(crate) const ALL: &[EntryPoint] = &[
         Writes::Nothing,
         run_compile_to_wasm,
     ),
+    row("simlin_sim_new", "", CONTENTS, Writes::Nothing, run_sim_new),
     row(
         "simlin_sim_new",
-        "",
+        "with loops asked for",
         with_db(Db::Reader),
         Writes::Nothing,
-        run_sim_new,
+        run_sim_new_with_loops,
     ),
     row(
         "simlin_analyze_get_loops",

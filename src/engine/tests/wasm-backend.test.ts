@@ -32,13 +32,9 @@ function loadTeacupXmile(): Uint8Array {
   return fs.readFileSync(xmilePath);
 }
 
-// A model the wasm backend cannot compile: `summed = SUM(source[lo:hi])` uses a
-// runtime view range `[lo:hi]` whose bounds reference scalar auxes (not
-// constants and not dimension elements), so the range cannot be constant-folded
-// and codegen emits the `ViewRangeDynamic` opcode, which wasmgen reports as
-// Unsupported (GH #612). The VM runs the same model fine. This was verified
-// against the engine: the VM ran it and `compile_datamodel_to_wasm` returned
-// "wasmgen: ViewRangeDynamic (dim 0) needs a runtime view size; not supported".
+// A model that runs and that the wasm backend cannot compile: an exact delay
+// (`DELAY`) has no bytecode, which is what the backend generates code from. Its
+// input is 1 + 2 + 3 at every step, and 6 before there is any.
 const WASM_UNSUPPORTED_XMILE = `<?xml version="1.0" encoding="utf-8"?>
 <xmile version="1.0" xmlns="http://docs.oasis-open.org/xmile/ns/XMILE/v1.0">
     <header>
@@ -65,9 +61,7 @@ const WASM_UNSUPPORTED_XMILE = `<?xml version="1.0" encoding="utf-8"?>
                 <element subscript="c"><eqn>3</eqn></element>
                 <dimensions><dim name="Dim"/></dimensions>
             </aux>
-            <aux name="lo"><eqn>1</eqn></aux>
-            <aux name="hi"><eqn>3</eqn></aux>
-            <aux name="summed"><eqn>SUM(source[lo:hi])</eqn></aux>
+            <aux name="summed"><eqn>DELAY(SUM(source[*]), 1, 6)</eqn></aux>
         </variables>
     </model>
 </xmile>`;
@@ -104,7 +98,6 @@ describe('DirectBackend wasm engine: sim creation and disposal (Task 3)', () => 
       expect(() => backend.simRunToEnd(sim)).not.toThrow();
       const series = backend.simGetSeries(sim, 'summed');
       expect(series).toBeInstanceOf(Float64Array);
-      // SUM(source[1:3]) = 1 + 2 + 3 = 6 at every step.
       expect(series[0]).toBeCloseTo(6, 9);
       backend.simDispose(sim);
       backend.modelDispose(modelHandle);

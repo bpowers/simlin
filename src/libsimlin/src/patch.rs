@@ -13,6 +13,7 @@ use simlin_base::common::ErrorCode;
 use std::ptr;
 
 use simlin_engine::errors;
+use simlin_engine::simulation::Simulation;
 
 pub use crate::ffi_error::ErrorDetail as ErrorDetailData;
 use crate::ffi_error::SimlinError;
@@ -254,23 +255,16 @@ impl ErrorDetailBuilder {
 
 // ── error collection ───────────────────────────────────────────────────
 
-/// Collect all error details from the salsa accumulator diagnostics.
-///
-/// Uses only `collect_all_diagnostics` (the tracked accumulator path).
-/// If a VM validation error is provided, it is appended to the result.
-/// The caller is responsible for running `compile_project_incremental`
-/// separately and passing the result here.
+/// Every error detail of a checked project: a row for each diagnostic, and the
+/// build's own error unless a diagnostic says it.
 ///
 /// The `datamodel` parameter enables snippet/squiggle formatting by
 /// providing variable equation text for equation and unit errors.
-pub(crate) fn gather_error_details_with_db(
-    db: &simlin_engine::db::SimlinDb,
-    project: simlin_engine::db::SourceProject,
-    vm_error: Option<&simlin_base::Error>,
+pub(crate) fn error_details(
+    checked: &simlin_engine::simulation::Checked,
     datamodel: &simlin_base::datamodel::Project,
-    overlay: simlin_engine::db::LtmOverlay,
 ) -> Vec<ErrorDetailData> {
-    let diags = simlin_engine::db::collect_all_diagnostics(db, project, overlay);
+    let diags = &checked.diagnostics;
     let mut all_errors: Vec<ErrorDetailData> = diags
         .iter()
         .map(|d| {
@@ -280,12 +274,11 @@ pub(crate) fn gather_error_details_with_db(
         })
         .collect();
 
-    // A compile that failed because variables' fragments did not compile is
-    // `NotSimulatable`, naming them all in one project-wide row. Each of those
-    // fragments files the reason it failed as a diagnostic of its variable
-    // (`db::fragment_compile`), so once an Error-severity diagnostic is
-    // reported, that row only repeats them, as a second problem a host would
-    // list beside the real one. The command line drops it for the same reason
+    // A build that failed because of its variables is `NotSimulatable`, naming
+    // them all in one project-wide row. Each has a diagnostic of its own that
+    // says why, so once an Error-severity diagnostic is reported, that row only
+    // repeats them, as a second problem a host would list beside the real one.
+    // The command line drops it for the same reason
     // (`simulation_error_is_redundant`). Any other build error is reported.
     let explained = |error: &simlin_base::Error| {
         error.code == ErrorCode::NotSimulatable
@@ -293,7 +286,7 @@ pub(crate) fn gather_error_details_with_db(
                 .iter()
                 .any(|d| d.severity == simlin_engine::db::DiagnosticSeverity::Error)
     };
-    if let Some(error) = vm_error.filter(|error| !explained(error)) {
+    if let Some(error) = checked.simulation.as_ref().err().filter(|e| !explained(e)) {
         let formatted = errors::format_simulation_error("main", error);
         all_errors.push(ErrorDetailBuilder::from_formatted(formatted));
     }
@@ -302,7 +295,7 @@ pub(crate) fn gather_error_details_with_db(
 }
 
 /// The code reported for a rejected patch: the first Error-severity diagnostic,
-/// else the VM validation error.
+/// else the build's error.
 ///
 /// "First" is now deterministic. `collect_all_diagnostics` emits the
 /// project-level failures (bad unit declarations, an invalid macro set) ahead of
@@ -479,32 +472,17 @@ pub(crate) unsafe fn apply_project_patch_internal(
     #[cfg(test)]
     invoke_patch_test_hook(PatchHookPoint::StagedSyncWhileDbLocked, project_ref);
 
-    // Collect diagnostics from the tracked accumulator path. A patch is
+    // Whether it compiles, and what there is to say of it. A patch is
     // validated against the model as written (no LTM overlay): the overlay's
     // advisories belong to `simlin_project_get_errors`, and an LTM-only
     // rejection must never veto an edit to a model that simulates fine.
     let overlay = simlin_engine::db::LtmOverlay::Off;
-    let staged_diags = simlin_engine::db::collect_all_diagnostics(&db, staged_sp, overlay);
-
-    // Attempt compilation + VM validation to detect assembly-level errors
-    // that are not captured by per-variable diagnostics. `build_sim` routes a
-    // staged conveyor/queue datamodel through its special expansion build path,
-    // so a valid special-stock edit is not rejected (and rolled back) by the
-    // ordinary compile path's NotExpanded guard.
-    let sim_error =
-        simlin_engine::build_sim(&mut db, staged_sp, &staged_datamodel, "main", overlay).err();
-
-    let all_errors = gather_error_details_with_db(
-        &db,
-        staged_sp,
-        sim_error.as_ref(),
-        &staged_datamodel,
-        overlay,
-    );
+    let checked = Simulation::check(&mut db, staged_sp, &staged_datamodel, "main", overlay);
+    let all_errors = error_details(&checked, &staged_datamodel);
 
     // Check for blocking errors (not including unit warnings, which are handled separately)
     let maybe_first_code = if !allow_errors {
-        first_error_code(&staged_diags, sim_error.as_ref())
+        first_error_code(&checked.diagnostics, checked.simulation.as_ref().err())
     } else {
         None
     };
@@ -512,7 +490,7 @@ pub(crate) unsafe fn apply_project_patch_internal(
     // Check for NEW unit warnings in models that were previously clean.
     // If a model already had unit warnings, further changes to it are allowed.
     let new_unit_warning = if !allow_errors && maybe_first_code.is_none() {
-        let models_with_new_warnings = collect_models_with_unit_warnings(&staged_diags);
+        let models_with_new_warnings = collect_models_with_unit_warnings(&checked.diagnostics);
         // Find models that now have warnings but didn't before
         models_with_new_warnings
             .difference(&models_with_existing_warnings)

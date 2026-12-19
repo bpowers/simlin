@@ -16,10 +16,12 @@ use std::os::raw::c_char;
 use std::ptr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use simlin_engine::simulation::Simulation;
+
 use crate::ffi;
 use crate::ffi_error::{FfiError, SimlinError};
 use crate::ffi_try;
-use crate::patch::gather_error_details_with_db;
+use crate::patch::error_details;
 use crate::{
     build_simlin_error, clear_out_error, drop_c_string, require_project, store_anyhow_error,
     store_error, store_warnings, SimlinErrorCode, SimlinModel, SimlinProject,
@@ -1211,20 +1213,24 @@ pub unsafe extern "C" fn simlin_project_is_simulatable(
         }
     };
 
-    // `build_sim` reads the contents as well as the db, to route a
-    // conveyor/queue model through its special expansion build path rather
-    // than trip the `Conveyor/QueueNotExpanded` guard on the ordinary one.
+    let overlay = simlin_engine::db::LtmOverlay::Off;
+    let contents = proj.contents();
+    if !simlin_engine::simulation::runs_on_bytecode(&contents, overlay) {
+        return Simulation::compile_contents(&contents, model_name, overlay)
+            .is_some_and(|simulation| simulation.run().is_ok());
+    }
     let (contents, mut db_locked) = proj.lock_contents_and_db();
     let Some(source_project) = db_locked.current_source_project() else {
         return false;
     };
-    simlin_engine::build_sim(
+    Simulation::compile(
         &mut db_locked,
         source_project,
         &contents,
         model_name,
-        simlin_engine::db::LtmOverlay::Off,
+        overlay,
     )
+    .and_then(|simulation| simulation.run())
     .is_ok()
 }
 
@@ -1259,42 +1265,19 @@ pub unsafe extern "C" fn simlin_project_get_errors(
         None => return ptr::null_mut(),
     };
 
-    // Compilability is an INTRINSIC property of the project, assessed with LTM
-    // OFF. LTM is an analysis overlay, not part of whether the model is a
-    // valid, runnable simulation -- so the compile/VM-validation channel must
-    // never be computed under the overlay, or an LTM-only failure (a synthetic
-    // fragment the compiler refuses, say) would masquerade as a project error
-    // on a model that simulates fine. `build_sim`
-    // additionally routes a conveyor/queue model through its special expansion
-    // build path (also LTM-off), so a valid special-stock model is not
-    // mis-reported as a project error by the ordinary path's NotExpanded guard.
-    let vm_error = simlin_engine::build_sim(
+    // Whether the model compiles is assessed without loops: they are an
+    // analysis of a model, not a part of whether it is a valid one. What the
+    // analysis has to say is asked for once any simulation of this project
+    // requested it (GH #466), and a project that never did pays nothing for it.
+    let ltm_requested = proj.ltm_requested.load(Ordering::Acquire);
+    let checked = Simulation::check(
         &mut db_locked,
         source_project,
         &contents,
         "main",
-        simlin_engine::db::LtmOverlay::Off,
-    )
-    .err();
-
-    // The LTM *diagnostics* (auto-flip-to-discovery advisory, synthetic-fragment
-    // compile failures, GH #311 partial-equation warnings) accumulate via
-    // `model_all_diagnostics` -> `model_ltm_variables`, independent of whether
-    // the LTM-enabled assembly would succeed -- so harvesting them only needs
-    // the `collect_all_diagnostics` pass asked for under the overlay, NOT a
-    // recompile that feeds `vm_error`. If any simulation on this project
-    // requested LTM, collect the overlay's diagnostics (GH #466); the overlay
-    // is an argument, so this neither disturbs the plain variant nor
-    // re-verifies the database. A project that never requested LTM pays no
-    // LTM synthesis cost.
-    let ltm_requested = proj.ltm_requested.load(Ordering::Acquire);
-    let all_errors = gather_error_details_with_db(
-        &db_locked,
-        source_project,
-        vm_error.as_ref(),
-        &contents,
         simlin_engine::db::LtmOverlay::from(ltm_requested),
     );
+    let all_errors = error_details(&checked, &contents);
 
     if all_errors.is_empty() {
         return ptr::null_mut();
