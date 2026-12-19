@@ -306,8 +306,9 @@ pub struct Vm {
     // however many steps came before it; past `specs.final_step()` the run is
     // over.
     step: u64,
-    // Temp array storage (allocated once, reused across evals)
-    // Indexed by temp_offsets from ByteCodeContext
+    // Temp array storage (allocated once, reused across evals), shared by
+    // every model of the simulation and indexed by the `temp_offsets` of the
+    // one being evaluated
     temp_storage: Vec<f64>,
     // Reusable stacks (allocated once, cleared before each top-level call)
     stack: Stack,
@@ -895,9 +896,19 @@ impl Vm {
         }
         let data: Box<[f64]> = vec![0.0; len].into_boxed_slice();
 
-        // Allocate temp storage based on context temp info
-        let temp_total_size = root_module.context.temp_total_size;
-        let temp_storage = vec![0.0; temp_total_size];
+        // One buffer for the temp arrays of every model in the simulation,
+        // sized for the one that needs the most. They can share it: a model's
+        // temps are written and read inside one variable's code, and an
+        // `EvalModule` is a variable's code of its own, so no temp is live
+        // while another model's equations run.
+        let temp_storage = vec![
+            0.0;
+            sim.modules
+                .values()
+                .map(|module| module.context.temp_total_size)
+                .max()
+                .unwrap_or(0)
+        ];
 
         // Collect stock offsets for RK integration (empty for Euler)
         let stock_offsets = match specs.method {
