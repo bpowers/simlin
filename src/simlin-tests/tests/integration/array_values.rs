@@ -1292,3 +1292,54 @@ all ranks = SUM(VECTOR RANK(revenue2B[Region!, company!], 1)) ~~|",
         .collect();
     assert_computes(&project, &expected);
 }
+
+/// One number given to a function of an array is an array of one: it ranks 1,
+/// its sort order is 0, and an allocation shares among one, at each element of
+/// the equation that asks and in one with no dimensions.
+#[test]
+fn a_function_of_an_array_given_one_number_has_one_answer() {
+    // `i` is 1, 2, 3; `m[q, b]` is 22 and `y[q]` 20.
+    for (equation, want) in [
+        ("RANK(i, 1)", [1.0; 3]),
+        ("RANK(y[q], 1)", [1.0; 3]),
+        ("VECTOR SORT ORDER(i, 1) + 5", [5.0; 3]),
+        ("VECTOR SORT ORDER(m[q, b], 0)", [0.0; 3]),
+        ("ALLOCATE_BY_PRIORITY(y[q], i, 1, 1, 8)", [8.0; 3]),
+        ("ALLOCATE_BY_PRIORITY(i, i, 1, 1, 40)", [1.0, 2.0, 3.0]),
+        ("ALLOCATE_AVAILABLE(y[q], one[*], 8)", [8.0; 3]),
+        // A value is weighed by its selection.
+        ("VECTOR SELECT(i, i, 7, 0, 0)", [1.0, 4.0, 9.0]),
+        ("VECTOR SELECT(i, y[q], 7, 0, 0)", [20.0, 40.0, 60.0]),
+        ("VECTOR SELECT(1, k[*], 7, 0, 0)", [6.0; 3]),
+        ("SUM(RANK(i, 1))", [1.0; 3]),
+    ] {
+        for (dims, elements) in [("E", vec!["t[p]", "t[q]", "t[r]"]), ("", vec!["t"])] {
+            let project = over_e_and_d(&format!(
+                r#"<aux name="one"><dimensions><dim name="P"/></dimensions><eqn>1</eqn></aux>{}"#,
+                aux_t(dims, equation)
+            ));
+            let expected: Vec<(&str, &[f64])> =
+                elements.iter().map(|name| (*name, &want[..])).collect();
+            assert_computes(&project, &expected);
+        }
+    }
+    // A number that is no variable's is refused where an array belongs.
+    for equation in ["VECTOR SELECT(0, y[q], 7, 0, 0)", "RANK(3, 1)"] {
+        assert_refused(
+            &over_e_and_d(&aux_t("E", equation)),
+            "t",
+            "an array operand here must be",
+        );
+    }
+    // One priority is not one for each request, nor three of them one's.
+    for equation in [
+        "ALLOCATE_BY_PRIORITY(y[*], i, 3, 1, 8)",
+        "ALLOCATE_BY_PRIORITY(i, y[*], 3, 1, 8)",
+    ] {
+        assert_refused(
+            &over_e_and_d(&aux_t("E", equation)),
+            "t",
+            "a priority for each request",
+        );
+    }
+}

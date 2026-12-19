@@ -521,18 +521,14 @@ impl Materializer<'_> {
             return None;
         }
         // The shape comes from the builtin's shaping argument
-        // (`ResultKind::Array::shape_from`). `VECTOR ELM MAP` writes one value
-        // for one offset; for another whose argument carries no view of its
-        // own, the enclosing variable's shape is the only one available.
-        let shape = super::find_expr_array_view(expr);
-        if matches!(builtin, BuiltinFn::VectorElmMap(..)) {
-            return Some(
-                shape
-                    .filter(|view| !view.dims.is_empty())
-                    .unwrap_or_else(one_value),
-            );
+        // (`ResultKind::Array::shape_from`), and one number there is an array of
+        // one: the function writes one value, whatever the equation is over. For
+        // an argument whose shape cannot be told the enclosing variable's is the
+        // only one available.
+        if super::is_one_number(expr) {
+            return Some(one_value());
         }
-        Some(shape.unwrap_or_else(|| self.fallback_view()))
+        Some(super::find_expr_array_view(expr).unwrap_or_else(|| self.fallback_view()))
     }
 
     /// Move an array VALUE into a temp and return the read that replaces it.
@@ -845,7 +841,7 @@ impl Materializer<'_> {
 }
 
 /// The shape of a temp that holds one number: what `VECTOR ELM MAP` gives for
-/// one offset. Its axis has no name, so nothing pairs it with a dimension.
+/// one offset, and any function of an array for one number. Its axis has no name, so nothing pairs it with a dimension.
 fn one_value() -> ArrayView {
     ArrayView::contiguous(vec![1])
 }

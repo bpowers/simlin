@@ -2566,7 +2566,11 @@ impl Context<'_> {
         priorities: &Expr,
         with_columns: bool,
     ) -> Result<()> {
+        // One number has no axes, and is an array of one.
         let axes = |operand: &Expr| {
+            if super::is_one_number(operand) {
+                return Some(Vec::new());
+            }
             let view = super::find_expr_array_view(operand)?;
             Some(
                 view.dim_names
@@ -2575,7 +2579,6 @@ impl Context<'_> {
                     .collect::<Vec<_>>(),
             )
         };
-        // A scalar has no elements to pair, and reads as an array of one.
         let (Some(requests), Some(mut priorities)) = (axes(requests), axes(priorities)) else {
             return Ok(());
         };
