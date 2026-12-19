@@ -30,8 +30,8 @@ use crate::access::ProjectAccess;
 use crate::errors::AccessError;
 use crate::open::resolve_model_name;
 use crate::types::{
-    DominantPeriodOutput, ErrorOutput, LoopDominanceSummary, PartitionOutput, model_snapshot,
-    preflight_export,
+    DominantPeriodOutput, ErrorOutput, LoopDominanceSummary, PartitionOutput, check_sim_specs,
+    model_snapshot, preflight_export,
 };
 
 // ── Curated input types ───────────────────────────────────────────────
@@ -200,6 +200,8 @@ pub struct EditModelInput {
     pub dry_run: Option<bool>,
 
     /// Optional simulation spec changes to apply before variable operations.
+    /// `method` is euler, rk2 or rk4, and `dt` a number or a fraction such as
+    /// 1/4; what is left out stays as it is.
     #[serde(default)]
     pub sim_specs: Option<ejson::SimSpecs>,
 
@@ -348,9 +350,11 @@ pub async fn edit_model<A: ProjectAccess>(
     };
 
     if let Some(given) = input.sim_specs {
+        check_sim_specs(&given)?;
+        let specs = sim_specs_over(given, &project);
         apply(
             &mut project,
-            build_patch(&model_name, Some(given.into()), Vec::new()),
+            build_patch(&model_name, Some(specs), Vec::new()),
         )?;
     }
     let (operations, upsert_warnings) = apply_operations(
@@ -566,6 +570,31 @@ fn install_synced_view(
             .push(simlin_base::datamodel::View::StockFlow(layout)),
     }
     None
+}
+
+/// The simulation settings `given` asks for: what it leaves out is as the root
+/// model runs now, since a caller who moves the end of the run has said
+/// nothing of its time step or integration method.
+fn sim_specs_over(given: ejson::SimSpecs, project: &Project) -> SimSpecs {
+    let current = project
+        .default_model()
+        .and_then(|model| model.sim_specs.as_ref())
+        .unwrap_or(&project.sim_specs);
+    // A field left out reads as the JSON type's empty value.
+    let (has_dt, has_method) = (!given.dt.is_empty(), !given.method.is_empty());
+    let given = SimSpecs::from(given);
+    SimSpecs {
+        start: given.start,
+        stop: given.stop,
+        dt: if has_dt { given.dt } else { current.dt.clone() },
+        save_step: given.save_step.or_else(|| current.save_step.clone()),
+        sim_method: if has_method {
+            given.sim_method
+        } else {
+            current.sim_method
+        },
+        time_units: given.time_units.or_else(|| current.time_units.clone()),
+    }
 }
 
 /// Applies an edit's operations in order, and returns them as they landed,

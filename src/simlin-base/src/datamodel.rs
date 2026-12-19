@@ -2004,6 +2004,19 @@ pub enum SimMethod {
     RungeKutta4,
 }
 
+impl SimMethod {
+    /// The method files and tools call `name`, whatever its case; None for one
+    /// Simlin does not have.
+    pub fn named(name: &str) -> Option<SimMethod> {
+        match name.trim().to_lowercase().as_str() {
+            "euler" => Some(SimMethod::Euler),
+            "rk2" => Some(SimMethod::RungeKutta2),
+            "rk4" => Some(SimMethod::RungeKutta4),
+            _ => None,
+        }
+    }
+}
+
 /// The default SimMethod is Euler
 impl Default for SimMethod {
     fn default() -> Self {

@@ -126,6 +126,27 @@ pub(crate) fn preflight_export(
     }
 }
 
+/// Refuses simulation settings that say something Simlin would not run: the
+/// JSON reader takes an unknown method as Euler's and a time step that is no
+/// number as 1, which a caller would not see.
+pub(crate) fn check_sim_specs(specs: &ejson::SimSpecs) -> Result<(), AccessError> {
+    let refuse = |reason: String| Err(AccessError::ParseError(anyhow::anyhow!(reason)));
+    if !specs.method.is_empty() && datamodel::SimMethod::named(&specs.method).is_none() {
+        return refuse(format!(
+            "simSpecs: there is no integration method '{}'; use euler, rk2 or rk4",
+            specs.method
+        ));
+    }
+    let dt = specs.dt.strip_prefix("1/").unwrap_or(&specs.dt);
+    if !dt.is_empty() && dt.parse::<f64>().is_err() {
+        return refuse(format!(
+            "simSpecs: dt '{}' is not a number or a fraction such as 1/4",
+            specs.dt
+        ));
+    }
+    Ok(())
+}
+
 /// The sim-specs a new model gets when the caller supplies none: a sensible
 /// end-time, a small dt for accuracy, a save-step that aligns with dt
 /// boundaries, and the most universally accepted integrator (Euler).

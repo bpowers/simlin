@@ -1289,14 +1289,7 @@ impl ToXml<XmlWriter> for SimSpecs {
 /// Gear should be used if the product supports it. Otherwise, use rk4" (XMILE
 /// 1.0 section 3.4.1). None when Simlin has none of them.
 fn sim_method_from_attribute(value: &str) -> Option<datamodel::SimMethod> {
-    value
-        .split(',')
-        .find_map(|name| match name.trim().to_lowercase().as_str() {
-            "euler" => Some(datamodel::SimMethod::Euler),
-            "rk2" => Some(datamodel::SimMethod::RungeKutta2),
-            "rk4" => Some(datamodel::SimMethod::RungeKutta4),
-            _ => None,
-        })
+    value.split(',').find_map(datamodel::SimMethod::named)
 }
 
 impl From<SimSpecs> for datamodel::SimSpecs {

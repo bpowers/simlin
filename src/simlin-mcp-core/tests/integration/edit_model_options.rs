@@ -14,6 +14,7 @@ use simlin_base::datamodel::{self, Compat, Equation, Variable, Visibility};
 use simlin_mcp_core::access::ProjectAccess;
 use simlin_mcp_core::errors::AccessError;
 use simlin_mcp_core::test_support::TestFileSystemAccess;
+use simlin_mcp_core::tools::create_model::create_model;
 use simlin_mcp_core::tools::edit_model::{EditModelOutput, edit_model};
 
 /// A copy of the repository's `file`, to edit.
@@ -303,4 +304,67 @@ async fn an_upsert_says_what_does_not_fit_the_new_definition() {
             ..Compat::default()
         }
     );
+}
+
+/// `simSpecs` are changes too: what the caller leaves out stays the model's.
+#[tokio::test]
+async fn simulation_settings_the_caller_leaves_out_stay_as_they_were() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut project = every_option();
+    project.sim_specs = datamodel::SimSpecs {
+        start: 0.0,
+        stop: 4.0,
+        dt: datamodel::Dt::Reciprocal(3.0),
+        save_step: Some(datamodel::Dt::Dt(1.0)),
+        sim_method: datamodel::SimMethod::RungeKutta4,
+        time_units: Some("weeks".to_string()),
+    };
+    let path = write(dir.path(), &project);
+    let settings = |specs: serde_json::Value| edit(&path, serde_json::json!({ "simSpecs": specs }));
+    settings(serde_json::json!({ "startTime": 0.0, "endTime": 8.0 }))
+        .await
+        .expect("the edit lands");
+    let mut expected = project.sim_specs.clone();
+    expected.stop = 8.0;
+    assert_eq!(read(&path).await.sim_specs, expected);
+
+    settings(serde_json::json!({
+        "startTime": 1.0, "endTime": 9.0, "dt": "0.5", "saveStep": 2.0, "method": "Euler", "timeUnits": "days",
+    }))
+    .await
+    .expect("the edit lands");
+    let given = datamodel::SimSpecs {
+        start: 1.0,
+        stop: 9.0,
+        dt: datamodel::Dt::Dt(0.5),
+        save_step: Some(datamodel::Dt::Dt(2.0)),
+        sim_method: datamodel::SimMethod::Euler,
+        time_units: Some("days".to_string()),
+    };
+    assert_eq!(read(&path).await.sim_specs, given);
+}
+
+/// A setting the engine has no such method or time step for is refused: the
+/// JSON reader would take it as Euler's method, or a step of 1.
+#[tokio::test]
+async fn simulation_settings_that_say_nothing_simlin_runs_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write(dir.path(), &every_option());
+    let before = std::fs::read(&path).unwrap();
+    for (setting, value) in [("method", "gear"), ("dt", "1/four"), ("dt", "a quarter")] {
+        let mut specs = serde_json::json!({ "startTime": 0.0, "endTime": 8.0 });
+        specs[setting] = value.into();
+        let refused = edit(&path, serde_json::json!({ "simSpecs": specs })).await;
+        let Err(AccessError::ParseError(reason)) = refused else {
+            panic!("{setting} {value} is refused");
+        };
+        assert!(reason.to_string().contains(value), "{reason}");
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+
+        let created = dir.path().join("new.sd.json");
+        let input = serde_json::json!({ "projectPath": created, "simSpecs": specs });
+        let input = serde_json::from_value(input).expect("the tool's input");
+        assert!(create_model(&TestFileSystemAccess, input).await.is_err());
+        assert!(!created.exists());
+    }
 }
