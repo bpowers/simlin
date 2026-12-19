@@ -202,7 +202,7 @@ describe('High-Level API', () => {
       const project = await openTestProject();
 
       const model = await project.mainModel();
-      const loops = await model.loops();
+      const { loops } = await model.loops();
       expect(Array.isArray(loops)).toBe(true);
 
       await project.dispose();

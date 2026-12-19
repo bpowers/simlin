@@ -1095,13 +1095,9 @@ fn listing(names: &[String]) -> String {
 
 /// The cycle of the loop this session calls `id`.
 fn loop_key(session: &Session, id: &str) -> Result<Vec<String>, String> {
-    session
-        .evidence
-        .loop_key(id.trim())
-        .map(<[String]>::to_vec)
-        .ok_or_else(|| {
-            format!("no loop has the id '{id}' in this session: loop ids come from analyze_loops")
-        })
+    session.evidence.loop_key(id.trim()).ok_or_else(|| {
+        format!("no loop has the id '{id}' in this session: loop ids come from analyze_loops")
+    })
 }
 
 /// The run `name` names ("current" when absent), made at the current

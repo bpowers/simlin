@@ -13,7 +13,7 @@
  */
 
 import { ErrorDetail, SimlinJsonFormat } from './internal/types';
-import { Loop, Link } from './types';
+import { Link, LoopList } from './types';
 import { JsonProjectPatch } from './json-types';
 import { WasmConfig, WasmSourceProvider } from '@simlin/engine/internal/wasm';
 
@@ -91,7 +91,7 @@ export interface EngineBackend {
   /** `modelGetIncomingLinks` of each name, and null for one it has no answer for. */
   modelGetIncomingLinksOf(handle: ModelHandle, varNames: readonly string[]): MaybePromise<(string[] | null)[]>;
   modelGetLinks(handle: ModelHandle): MaybePromise<Link[]>;
-  modelGetLoops(handle: ModelHandle): MaybePromise<Loop[]>;
+  modelGetLoops(handle: ModelHandle): MaybePromise<LoopList>;
   modelGetLatexEquation(handle: ModelHandle, ident: string): MaybePromise<string | null>;
   modelGetVarJson(handle: ModelHandle, varName: string): MaybePromise<Uint8Array>;
   modelGetVarNames(handle: ModelHandle, typeMask?: number, filter?: string | null): MaybePromise<string[]>;
@@ -111,6 +111,6 @@ export interface EngineBackend {
   simGetVarNames(handle: SimHandle): MaybePromise<string[]>;
   simGetResults(handle: SimHandle): MaybePromise<SimResults>;
   simGetLinks(handle: SimHandle): MaybePromise<Link[]>;
-  /** The loops of what was run so far; on the wasm engine, those of the model's structure. */
-  simGetLoops(handle: SimHandle): MaybePromise<Loop[]>;
+  /** The loops of what was run so far. */
+  simGetLoops(handle: SimHandle): MaybePromise<LoopList>;
 }

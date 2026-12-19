@@ -40,56 +40,9 @@ async fn read_model_returns_clean_xmile_snapshot() {
         );
     }
     let value = serde_json::to_value(&output).unwrap();
-    // Every loop of a tiny model is seen, so the flag is false and off the wire.
-    assert!(
-        !output.loops.truncated,
-        "tiny fixture must not report truncation"
-    );
-    assert!(
-        value.get("truncated").is_none(),
-        "a false truncated must be elided from the wire shape"
-    );
-    // `enumerationComplete` is ALWAYS on the wire: its interesting value is
-    // `false`, so a client that cannot see the field cannot tell a whole answer
-    // from one cut short.
-    assert!(output.loops.enumeration_complete);
     assert_eq!(
-        value.get("enumerationComplete"),
-        Some(&serde_json::Value::Bool(true)),
-        "enumerationComplete must always appear on the wire shape"
-    );
-    assert_eq!(
-        output.loops.retained_loops,
-        output.loops.loop_dominance.len()
-    );
-    assert_eq!(
-        value["retainedLoops"].as_u64(),
-        Some(output.loops.loop_dominance.len() as u64),
-        "retainedLoops must always appear on the wire shape"
-    );
-    let universe = output
-        .loops
-        .universe_loops
-        .expect("an exact run names a universe");
-    assert!(universe >= output.loops.loop_dominance.len());
-    assert_eq!(value["universeLoops"].as_u64(), Some(universe as u64));
-
-    // The other arm of `universeLoops`: elided when the search was cut short. No
-    // model small enough for this suite has so many loops, so it is set on the
-    // output that this call made; that the engine says so of one is its own
-    // test's (`simlin_engine::loops`).
-    let mut sampled = output;
-    sampled.loops.universe_loops = None;
-    sampled.loops.enumeration_complete = false;
-    let sampled_value = serde_json::to_value(&sampled).unwrap();
-    assert!(
-        sampled_value.get("universeLoops").is_none(),
-        "a sampled analysis must not put a universe count on the wire"
-    );
-    assert_eq!(
-        sampled_value.get("enumerationComplete"),
-        Some(&serde_json::Value::Bool(false)),
-        "a false enumerationComplete stays on the wire -- it is the whole signal"
+        (&value["complete"], &value["totalLoops"]),
+        (&serde_json::json!(true), &serde_json::json!(2))
     );
     // The polarityConfidence field is present on each loopDominance entry.
     let first_loop = &value["loopDominance"][0];
@@ -403,7 +356,7 @@ async fn read_model_reports_a_loop_through_many_variables() {
     let output = read_model(&TestFileSystemAccess, input).await.unwrap();
     assert!(output.errors.is_empty(), "{:?}", output.errors);
     assert!(output.warnings.is_empty(), "{:?}", output.warnings);
-    assert!(output.loops.enumeration_complete);
+    assert!(output.loops.complete);
     let longest = output
         .loops
         .loop_dominance
@@ -427,7 +380,7 @@ async fn read_model_says_that_a_conveyors_loops_have_no_scores() {
     };
     let output = read_model(&TestFileSystemAccess, input).await.unwrap();
     assert!(output.loops.loop_dominance.is_empty());
-    assert!(!output.loops.enumeration_complete);
+    assert!(!output.loops.complete);
     assert!(output.loops.analysis_error.is_none());
     assert!(!output.loops.time.is_empty(), "it is run all the same");
     let codes: Vec<&str> = output.warnings.iter().map(|w| w.code.as_str()).collect();

@@ -135,8 +135,8 @@ describe('DirectBackend', () => {
 
     it('should get loops', () => {
       const modelHandle = backend.projectGetModel(projectHandle, null);
-      const loops = backend.modelGetLoops(modelHandle);
-      expect(Array.isArray(loops)).toBe(true);
+      const { loops, total, complete } = backend.modelGetLoops(modelHandle);
+      expect([loops.length, total, complete]).toEqual([1, 1, true]);
       for (const loop of loops) {
         // All five polarity variants are valid (GH #495); the structural
         // surface only ever emits R/B/U, but the read path must accept Rux/Bux.
@@ -147,8 +147,7 @@ describe('DirectBackend', () => {
           LoopPolarity.MostlyReinforcing,
           LoopPolarity.MostlyBalancing,
         ]).toContain(loop.polarity);
-        // polarity_confidence rides at the f64 offset the 40-byte LOOP_SIZE
-        // layout exposes; it must decode to a finite ratio in [0, 1].
+        // polarity_confidence rides at an f64 offset; it must decode to a finite ratio in [0, 1].
         expect(typeof loop.polarityConfidence).toBe('number');
         expect(Number.isFinite(loop.polarityConfidence)).toBe(true);
         expect(loop.polarityConfidence).toBeGreaterThanOrEqual(0);

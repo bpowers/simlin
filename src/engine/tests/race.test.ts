@@ -80,7 +80,7 @@ describe('race conditions', () => {
     expect(names.length).toBeGreaterThan(0);
     expect(simulatable).toBe(true);
     expect(errors).toBeInstanceOf(Array);
-    expect(loops).toBeInstanceOf(Array);
+    expect(loops.loops).toBeInstanceOf(Array);
     expect(protobuf).toBeInstanceOf(Uint8Array);
     expect(protobuf.length).toBeGreaterThan(0);
   });

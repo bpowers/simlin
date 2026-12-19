@@ -272,7 +272,7 @@ fn the_loop_that_leads_at_a_row_keeps_its_place() {
     };
     // Named by its variables, whichever comes first.
     let found = find(edges, &nodes(11), &[vec![2, 0]], ask);
-    assert_eq!((found.found, found.worth, found.cycles.len()), (10, 10, 4));
+    assert_eq!((found.found, found.worth, found.cycles.len()), (10, 10, 3));
     assert!(found.cycles.iter().any(|c| c.share[5] == 1.0));
     assert!(found.cycles.iter().any(|c| c.score[1] == 2.0));
 }

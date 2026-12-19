@@ -85,22 +85,22 @@ Variables use XMILE equation syntax. Key functions and their behavior:
 
 ReadModel returns loop analysis data from the Loops That Matter (LTM) algorithm:
 
-- `loopDominance`: Array of the feedback loops that acted in the run, at most 200. In a model whose stocks do not move, it is the loops of the model's equations. Each loop has:
-  - `loopId`: Identifier of the loop, such as `r1` or `b2`, or `r1[north]` for the loop of one element of an array. The letter is what the loop was in this run (r reinforcing, b balancing, u undetermined). The number is the loop's own in every run of a model whose loops can all be listed; where `retainedLoops` is more than are listed here the numbers are of this one answer
+- `loopDominance`: Array of the feedback loops, at most some 200: those that acted in the run, and last those of the model that did not, with an `importance` of zero throughout. Each loop has:
+  - `loopId`: Identifier of the loop, such as `r1` or `b2`. The letter is what the loop was in this run (r reinforcing, b balancing, u undetermined). The number is the loop's own in every run of a model whose loops can all be listed; in a model with too many for that the numbers are of this one answer, so compare loops of two answers by `variables`
   - `name`: Human-assigned name (null if unnamed)
   - `polarity`: one of "reinforcing", "balancing", "mostly_reinforcing", "mostly_balancing", or "undetermined". "reinforcing" / "balancing" are emitted when every loop-score sample shares one sign. "mostly_reinforcing" / "mostly_balancing" (Rux / Bux in the LTM literature) are emitted when the loop expresses both polarities during simulation but one side dominates with confidence at or above the 0.99 threshold from Schoenberg & Eberlein (2020). "undetermined" covers genuinely mixed-sign loops below that threshold.
   - `polarityConfidence`: the confidence ratio in [0, 1] behind `polarity` -- how much more of one sign than of the other the loop was in the run: 1.0 for a single-signed loop, at or above 0.99 for a "mostly_*" loop, below that for "undetermined".
   - `variables`: Ordered list of variable names around the loop
+  - `loops` and `elements`: Present for the loops that the elements of an array have alike, which are one entry with variable names without subscripts. `loops` is how many it stands for, and `elements` has each by itself, the most important first, as an entry of its own (`r1[north]`, with its subscripted `variables`, `polarity` and `importance`). The entry's `importance` is that of all of them together, or where the elements do not feed each other the mean of theirs, and an element's is then its share of what went on among that element's stocks
   - `importance`: Array of signed relative loop scores (-1 to 1) per simulation timestep. This is the loop's share of its cycle partition's total absolute loop score, with the sign of the loop's contribution preserved (a balancing loop reads negative). `abs(importance)` is the fraction of partition activity this loop drives at that timestep. Loops arrive already ranked: loops that compete with other loops in their cycle partition come first (ordered by mean `abs(importance)`), and loops trivially alone in their partition -- whose relative score is exactly 1 by construction, e.g. an isolated stock-decay loop, carrying no information -- come last. Treat the list order as the dominance ranking; re-ranking by raw mean `abs(importance)` would re-surface the trivially-isolated loops at the top
 
-- `enumerationComplete`: Whether every loop that acted was looked at. `false` means that there were too many, and `loopDominance` has the strongest that were found by following the strongest links -- a loop's absence from it is then not evidence the model lacks it, so say so rather than concluding the model has no such feedback. Always present.
-- `retainedLoops`: How many loops ever held a thousandth of what went on in their partition. When this exceeds the length of `loopDominance`, you are looking at a subset of them -- each step's leading loop in every partition and the most important of the others -- presented in importance order but not a strict most-important-first prefix, so an omitted loop can outrank a reported one.
-- `truncated`: Present (and `true`) when the search was cut short, as `enumerationComplete` being `false` says too. Absent otherwise.
-- `universeLoops`: How many loops acted -- the population each loop's `importance` is a share of. Absent when `enumerationComplete` is false, because nobody counted them (which is a different claim from zero).
+- `complete`: Whether `loopDominance` leaves none out but loops that never held a thousandth of what went on in their partition. When it is `false` a loop's absence is not evidence the model lacks it, so say so rather than concluding the model has no such feedback. Always present.
+- `totalLoops`: How many entries there would be with none left out. When it exceeds the length of `loopDominance`, you are looking at a subset ("200 of 556 loops") -- the leading loops of every partition and step, and the most important of the others -- so an omitted loop can outrank a reported one. Absent when nobody counted them: there were too many to look at, and `loopDominance` has the strongest that were found by following the strongest links.
+- `scoredEvery`: Present when the run was too long to score each step for so many loops: the first of every so many steps was, and `importance` at the others is that of the last one scored, so a lead changes hands no nearer than that.
 
-- `dominantLoopsByPeriod`: Time intervals showing which loop dominates, computed per cycle partition (a loop's importance is its share WITHIN its partition, so dominance across partitions is not comparable). The list carries one period timeline per partition, in the order of the loops. A partition where elements of an array meet in a total (a `SUM` that every element reads) has no periods, since each element's loop is a small part of what limits them all and none of them leads; its loops are one entry for all elements, with variable names without subscripts. Each period has:
+- `dominantLoopsByPeriod`: Time intervals showing which loop dominates, computed per cycle partition (a loop's importance is its share WITHIN its partition, so dominance across partitions is not comparable). The list carries one period timeline per partition, in the order of the loops. A partition where elements of an array meet in a total (a `SUM` that every element reads) has no periods, since each element's loop is a small part of what limits them all and none of them leads. Each period has:
   - `startTime`, `endTime`: Time range
-  - `dominantLoops`: Names of the loops that dominate during this period
+  - `dominantLoops`: The `loopId`s of the loops that dominate during this period
   - `partition`: Index into `partitions` naming which cycle partition this period describes (the same index space as each loop's `partition`); absent for loops with no partition metadata
 
 ### Naming loops with setLoopName
@@ -122,7 +122,7 @@ Loops are discovered automatically but start unnamed. Use `setLoopName` in EditM
 }
 ```
 
-The `variables` field lists the variable names that form the loop (order does not matter -- the engine matches by set membership). After naming, the loop's `name` field and `dominantLoopsByPeriod` entries will use the assigned name.
+The `variables` field lists the variable names that form the loop (order does not matter -- the engine matches by set membership). After naming, the loop's `name` field has the assigned name.
 
 ## Errors
 

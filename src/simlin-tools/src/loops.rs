@@ -17,17 +17,20 @@
 //! most important others. A loop is reported with its session id, its polarity
 //! as the run shows it, its chain from a stock around to the start with each
 //! link's sign (marked with the builtins and macros it goes through), and its mean
-//! share. Where elements of an array meet in a total none of their loops leads:
-//! each is a small part of what limits them all, so they are one loop, by its
-//! variables, and the partition has no timeline. The
-//! answer keeps to the outline's budget by listing fewer: the partitions and
-//! their leaders first, then the other loops ([`Selection`]).
+//! share. The answer keeps to the outline's budget by listing fewer: the partitions
+//! and their leaders first, then the other loops ([`Selection`]).
+//!
+//! The loops that the elements of an array have alike are one loop, by its
+//! variables, with the strongest elements' among its `elements`; copies of a
+//! partition that elements each have are one partition. Where elements meet in a
+//! total none of their loops leads: each is a small part of what limits them all, and
+//! the partition has no timeline.
 //!
 //! Loop ids (`L1`, `L2`, ...) are the session's, keyed by the loop's cycle -- its
-//! variables in order from the first by name, each element of an arrayed
-//! variable by itself, with the builtins between them ([`key_of`]) -- so a loop
-//! keeps its id across runs and edits for as long as it exists, from a run and
-//! from structure alike.
+//! variables in order from the first by name, with the builtins between them
+//! ([`key_of`]) -- so a loop keeps its id across runs and edits for as long as it
+//! exists, from a run and from structure alike. The loop of one element is that id
+//! with the element, `L1[north]`.
 //!
 //! A link's sign is the one the run gives it, and from structure the one that its
 //! equation has with the values of the run, where those settle one.
@@ -54,13 +57,13 @@ use serde::{Deserialize, Serialize};
 use schemars::JsonSchema;
 
 use simlin_base::datamodel::{self, Variable};
-use simlin_engine::loops::{self as engine, LinkPolarity, LoopList, LoopPolarity, StepSign};
+use simlin_engine::loops::{self as engine, LinkPolarity, LoopPolarity, StepSign};
 use simlin_engine::ltm_dominance::{
     LEAD_TIE, MeanShares, leader_by_step, leader_timeline, strongest,
 };
 use simlin_engine::simulation::Compilation;
 
-use super::evidence::Evidence;
+use super::evidence::{Evidence, of_element};
 use super::runs::{self, CURRENT, Run, RunStore};
 use super::series::round;
 use super::variables::LinkPolarityName;
@@ -92,6 +95,10 @@ pub(crate) const MAX_LOOPS: usize = 8;
 /// its stocks, and whole when asked for by id.
 pub(crate) const MAX_CHAIN: usize = 12;
 
+/// The most elements a loop of an array names, and one that was asked for by id.
+pub(crate) const MAX_ELEMENTS: usize = 4;
+pub(crate) const MAX_ELEMENTS_BY_ID: usize = 40;
+
 /// The most loops one call asks for by id.
 pub(crate) const MAX_LOOPS_BY_ID: usize = 4;
 
@@ -113,9 +120,10 @@ pub struct AnalyzeLoopsInput {
     /// named, as in `population[north]`), and the partitions they are in.
     #[serde(default)]
     pub through: Option<String>,
-    /// Loops to report whole, by the ids earlier answers gave them: each with
-    /// its full chain, in its partition, and no dominance timeline. At most
-    /// 4, and not with `through`.
+    /// Loops to report whole, by the ids earlier answers gave them, or the one
+    /// that an element of an array has (`L1[north]`): each with its full chain,
+    /// in its partition, and no dominance timeline. At most 4, and not with
+    /// `through`.
     #[serde(default)]
     #[cfg_attr(feature = "schema", schemars(length(max = 4)))]
     pub loops: Vec<String>,
@@ -183,7 +191,8 @@ pub struct AnalyzeLoopsOutput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub through: Option<String>,
     /// The loops the analysis has (those through `through`, when given): the
-    /// loops active in the run, or, from structure, the model's.
+    /// loops active in the run, or, from structure, the model's. The loops that
+    /// the elements of an array have alike are one.
     pub found: usize,
     /// Whether those are every such loop. False when the analysis left out
     /// loops that never held a thousandth of their partition's activity;
@@ -224,7 +233,9 @@ pub struct AnalyzeLoopsOutput {
 }
 
 /// A cycle partition: stocks connected by feedback, and the loops among them,
-/// which compete for dominance with each other and no others.
+/// which compete for dominance with each other and no others. Where the elements
+/// of an array each have such stocks of their own, those of all of them are one
+/// partition, and what is said of its loops is what holds of an element on average.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -237,7 +248,7 @@ pub struct PartitionReport {
     #[serde(skip_serializing_if = "is_zero")]
     pub other_stocks: usize,
     /// How many of its loops the analysis has (through `through`, when
-    /// given).
+    /// given), those of an array's elements as one.
     pub loop_count: usize,
     /// Which loops led, span by span: the run's saved steps from its start to
     /// its end, cut at the steps the lead changed, in at most 12 spans (the
@@ -297,10 +308,20 @@ pub struct LoopReport {
     /// How many variables the loop passes through.
     pub length: usize,
     /// How many loops it stands for, where the elements of an array have the
-    /// same one and meet in a total: its variables are then named without
-    /// elements, and its share is that of all of them together.
+    /// same one: its variables are then named without elements, and its share is
+    /// that of all of them together, or where each element's competes only with
+    /// others of that element, the mean of theirs.
     #[serde(skip_serializing_if = "is_one")]
     pub loops: usize,
+    /// The strongest of those loops, each by its element; at most 4, or 40 of a
+    /// loop asked for by id. The loop of an element is asked for, and cited, by
+    /// this loop's id with the element: `L1[north]`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub elements: Vec<ElementLoop>,
+    /// How many of those loops `elements` does not list: weaker ones, or, from
+    /// structure, any others.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub other_elements: usize,
     /// The loop from a stock (when it has one) around to where it started:
     /// each step is a variable and the sign of the link from it to the next
     /// step's variable, the last step's link returning to the first. Absent
@@ -314,6 +335,23 @@ pub struct LoopReport {
     /// Its share of the partition's loop activity, from 0 to 1, averaged over
     /// the steps at which the partition was active: the shares of a
     /// partition's loops sum to 1. Absent for loops from structure.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub share: Option<f64>,
+}
+
+/// The loop that one element of an array has, of those that its elements have
+/// alike.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ElementLoop {
+    /// The element (`north`; `north,young` over two dimensions), or for a loop
+    /// that goes through several, each in turn (`north > south`).
+    pub element: String,
+    pub polarity: LoopPolarityName,
+    /// Its share of the loop activity among the stocks that it feeds, from 0 to 1,
+    /// averaged over the steps at which they were active; 0 for one that was not
+    /// active in the run. Absent for loops from structure.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub share: Option<f64>,
 }
@@ -396,8 +434,13 @@ pub(crate) struct LoopAnalysis {
     /// Whether the search for the run's loops was cut short: these are the
     /// strongest it found.
     cut_short: bool,
-    /// How many loops were worth keeping, when there were more than are kept.
-    capped_from: Option<usize>,
+    /// Whether more loops were worth keeping than are kept, and how many were if
+    /// they were counted.
+    is_capped: bool,
+    worth: Option<usize>,
+    /// The run's loops were scored at its first saved step and at every so many
+    /// after it.
+    scored_every: usize,
     /// How many of the run's loops are left out for never holding a thousandth
     /// of their partition's activity.
     negligible: usize,
@@ -430,7 +473,8 @@ impl LoopAnalysis {
     pub(crate) fn bytes(&self) -> usize {
         let text = |names: &[String]| names.iter().map(String::len).sum::<usize>();
         let of_loop = |l: &AnalyzedLoop| {
-            l.rel.len() * std::mem::size_of::<f64>()
+            size_of::<AnalyzedLoop>()
+                + l.rel.len() * std::mem::size_of::<f64>()
                 + text(&l.key)
                 + l.chain
                     .iter()
@@ -438,12 +482,11 @@ impl LoopAnalysis {
                     .sum::<usize>()
         };
         let cut = self.cut.iter().flat_map(|cut| &cut.loops);
+        let loops = self.loops.iter().chain(self.inactive.iter().flatten());
         self.times.len() * std::mem::size_of::<f64>()
-            + self
-                .loops
-                .iter()
-                .chain(self.inactive.iter().flatten())
+            + loops
                 .chain(cut)
+                .flat_map(AnalyzedLoop::each)
                 .map(of_loop)
                 .sum::<usize>()
             + self
@@ -457,7 +500,7 @@ impl LoopAnalysis {
     /// model: what an absence can be shown from.
     fn complete(&self) -> bool {
         match self.basis {
-            LoopBasis::Run => !self.cut_short && self.capped_from.is_none() && self.negligible == 0,
+            LoopBasis::Run => !self.cut_short && !self.is_capped && self.negligible == 0,
             LoopBasis::Structure => self.enumerated && !self.conveyors,
         }
     }
@@ -470,10 +513,24 @@ impl LoopAnalysis {
         self.complete() || self.inactive.is_some()
     }
 
-    /// The loops a loop competes with for dominance, itself among them.
+    /// The loop of the run, or of the structure, whose cycle is `key`: one of those
+    /// listed, or that of an element of an array.
+    fn find(&self, key: &[String]) -> Option<&AnalyzedLoop> {
+        self.loops
+            .iter()
+            .flat_map(|l| l.each())
+            .find(|l| l.key == key)
+    }
+
+    /// The loops a loop competes with for dominance, itself among them: that of an
+    /// element with the others among the stocks that it feeds.
     fn peers<'a>(&'a self, l: &'a AnalyzedLoop) -> Vec<&'a AnalyzedLoop> {
-        let loops = self.loops.iter();
-        loops.filter(|o| o.partition == l.partition).collect()
+        if !l.is_of_element() {
+            let loops = self.loops.iter();
+            return loops.filter(|o| o.partition == l.partition).collect();
+        }
+        let loops = self.loops.iter().flat_map(|l| l.by_element());
+        loops.filter(|o| o.group == l.group).collect()
     }
 
     /// Whether loops can lead in the partition `p` indexes.
@@ -501,8 +558,11 @@ pub(crate) struct AnalyzedLoop {
     /// The cycle from a stock.
     chain: Vec<ChainStep>,
     /// How many loops it stands for: more than one where the elements of an
-    /// array have the same and meet in a total.
+    /// array have the same.
     loops: usize,
+    /// Those, the strongest first, as far as the engine tells them, each with the
+    /// key of this one and its element.
+    elements: Vec<AnalyzedLoop>,
     polarity: LoopPolarityName,
     /// The signed partition-relative score at each saved step; empty from
     /// structure.
@@ -511,10 +571,39 @@ pub(crate) struct AnalyzedLoop {
     /// from structure, and for a loop in no partition.
     share: Option<f64>,
     partition: Option<usize>,
+    /// What tells the loops that it competes with ([`engine::LoopSummary::group`]).
+    group: Option<u32>,
     name: Option<String>,
 }
 
 impl AnalyzedLoop {
+    /// The loop, and those of an array's elements that it stands for.
+    fn each(&self) -> impl Iterator<Item = &AnalyzedLoop> {
+        std::iter::once(self).chain(&self.elements)
+    }
+
+    /// Those that it stands for, or itself if it is one loop.
+    fn by_element(&self) -> impl Iterator<Item = &AnalyzedLoop> {
+        let is_one = self.elements.is_empty();
+        self.each().skip(usize::from(!is_one))
+    }
+
+    /// Whether it is one of those that a loop stands for.
+    fn is_of_element(&self) -> bool {
+        self.element().is_some()
+    }
+
+    /// The element of an array that it is of, if a loop stands for it.
+    fn element(&self) -> Option<&str> {
+        let mark = self.key.last()?.strip_prefix('[')?;
+        mark.strip_suffix(']')
+    }
+
+    /// Whether it did anything in the run.
+    fn has_acted(&self) -> bool {
+        self.rel.iter().any(|&s| s != 0.0)
+    }
+
     /// Whether the loop goes through `ident` (canonical): a variable, at any
     /// element, or with a subscript one element.
     fn goes_through(&self, ident: &str) -> bool {
@@ -522,10 +611,12 @@ impl AnalyzedLoop {
             Some((variable, element)) => {
                 let element = super::series::element_key(element.trim_end_matches(']'));
                 let node = format!("{variable}[{element}]");
-                // One that stands for the loops of all elements goes through each.
-                let is_it =
-                    |step: &ChainStep| step.node == node || self.loops > 1 && step.node == variable;
-                self.chain.iter().any(is_it)
+                // One of which not every element's loop is told may go through any.
+                let is_whole = self.elements.len() == self.loops;
+                let is_it = |step: &ChainStep| {
+                    step.node == node || self.loops > 1 && !is_whole && step.node == variable
+                };
+                self.each().any(|l| l.chain.iter().any(is_it))
             }
             None => self
                 .chain
@@ -565,7 +656,7 @@ fn key_of(of: &engine::LoopSummary, twin: usize) -> Vec<String> {
 
 /// The variables that a loop's key names, in order, without their elements.
 pub(crate) fn variables_in(key: &[String]) -> impl Iterator<Item = &str> {
-    let variables = key.iter().filter(|node| !node.starts_with('('));
+    let variables = key.iter().filter(|node| !node.starts_with(['(', '[']));
     variables.map(|node| variable_of(node))
 }
 
@@ -625,7 +716,7 @@ pub(crate) fn analyze_loops(
             session
                 .evidence
                 .loop_key(id)
-                .map(|key| (id.to_string(), key.to_vec()))
+                .map(|key| (id.to_string(), key))
                 .ok_or_else(|| {
                     ToolError::new(format!(
                         "no loop has the id '{id}' in this session: loop ids come from \
@@ -741,11 +832,18 @@ fn report_by_id_of(
     for (id, key) in keys {
         let whole = |l: &AnalyzedLoop| loop_report(l, id.clone(), &names, Detail::Whole);
         let has_key = |l: &&AnalyzedLoop| l.key == *key;
-        if let Some(l) = analysis.loops.iter().find(has_key) {
-            reports.push((l.partition, whole(l)));
-        } else if let Some(l) = analysis.inactive.iter().flatten().find(has_key) {
+        let idle = analysis.inactive.iter().flatten();
+        let of_cut = analysis.cut.iter().flat_map(|c| &c.loops);
+        let is_of_run = analysis.basis == LoopBasis::Run;
+        if let Some(l) = analysis.find(key) {
+            if is_of_run && !l.has_acted() {
+                inactive.push(whole(l));
+            } else {
+                reports.push((l.partition, whole(l)));
+            }
+        } else if let Some(l) = idle.flat_map(AnalyzedLoop::each).find(has_key) {
             inactive.push(whole(l));
-        } else if let Some(l) = analysis.cut.iter().flat_map(|c| &c.loops).find(has_key) {
+        } else if let Some(l) = of_cut.flat_map(AnalyzedLoop::each).find(has_key) {
             cut.push(whole(l));
         } else {
             absent.push(id.clone());
@@ -899,11 +997,10 @@ pub(crate) fn leaders_after(
 /// The polarity the analysis gives the loop whose cycle is `key`, if it has
 /// the loop.
 pub(crate) fn polarity_of(analysis: &LoopAnalysis, key: &[String]) -> Option<LoopPolarityName> {
-    analysis
-        .loops
-        .iter()
-        .find(|l| l.key == key)
-        .map(|l| l.polarity)
+    let is_of_run = analysis.basis == LoopBasis::Run;
+    let found = analysis.find(key);
+    let found = found.filter(|l| l.has_acted() || !is_of_run);
+    found.map(|l| l.polarity)
 }
 
 /// How an answer says that the loop whose cycle is `key`, one of the model's
@@ -912,8 +1009,11 @@ pub(crate) fn polarity_of(analysis: &LoopAnalysis, key: &[String]) -> Option<Loo
 /// or among those the analysis left out, which it cannot tell apart; `None`
 /// for a loop the structure does not list either.
 pub(crate) fn unreported(analysis: &LoopAnalysis, key: &[String], run: &str) -> Option<String> {
-    let listed = analysis.inactive.iter().flatten().any(|l| l.key == key);
-    listed.then(|| {
+    let idle = analysis.inactive.iter().flatten();
+    let mut idle = idle.flat_map(AnalyzedLoop::each);
+    // That of an element whose others acted is with them.
+    let is_beside = analysis.find(key).is_some_and(|l| !l.has_acted());
+    (is_beside || idle.any(|l| l.key == key)).then(|| {
         if analysis.complete() {
             format!("inactive in run '{run}'")
         } else {
@@ -955,7 +1055,9 @@ pub(crate) fn leadership(
     from: f64,
     to: f64,
 ) -> Option<Leadership> {
-    let target = analysis.loops.iter().find(|l| l.key == key)?;
+    let is_of_run = analysis.basis == LoopBasis::Run;
+    let target = analysis.find(key);
+    let target = target.filter(|l| l.has_acted() || !is_of_run)?;
     if !analysis.can_lead(target.partition) {
         return Some(Leadership {
             share: 0.0,
@@ -1042,30 +1144,37 @@ fn analyze(
     if is_stopped.get() {
         return Err(ToolError::interrupted());
     }
+    Ok(kept(found, model, run.made.is_none()))
+}
+
+/// What is kept of the loops of a run of `model`, or where none acted of its
+/// structure.
+fn kept(found: engine::LoopAnalysis, model: &datamodel::Model, conveyors: bool) -> LoopAnalysis {
     let names = ModelNames::new(model);
-    let list = if found.has_scores() {
-        found.by_element()
-    } else {
-        found.never_acted()
-    };
+    let list = found.list();
+    let is_whole = list.is_whole();
     let every = found.has_every_loop_of_the_model();
     let is_of_run = found.has_scores();
-    let mut inactive = if is_of_run && every {
-        names.loops_of(&found.never_acted(), false)
-    } else {
-        vec![]
-    };
+    let (loops, idle): (Vec<_>, Vec<_>) = list
+        .loops
+        .into_iter()
+        .partition(|l| !is_of_run || l.has_acted());
+    let mut inactive = names.loops_of(&idle, false);
     inactive.sort_by(|a, b| a.chain.len().cmp(&b.chain.len()).then(a.key.cmp(&b.key)));
+    // Those told of stand for each of their elements' loops, whatever it did.
     let (acted, worth) = found.counts();
-    let kept: usize = list.loops.iter().map(|l| l.loops).sum();
-    let worth = worth.max(kept);
-    Ok(LoopAnalysis {
+    let told: usize = loops.iter().map(|l| l.loops).sum();
+    let is_seen = found.is_complete();
+    LoopAnalysis {
         basis: if is_of_run {
             LoopBasis::Run
         } else {
             LoopBasis::Structure
         },
-        loops: names.loops_of(&list, is_of_run),
+        worth: list.total.map(|total| total - idle.len()),
+        is_capped: is_of_run && is_seen && !is_whole,
+        scored_every: found.every,
+        loops: names.loops_of(&loops, is_of_run),
         partitions: list
             .partitions
             .into_iter()
@@ -1074,19 +1183,18 @@ fn analyze(
                 meets: p.meets,
             })
             .collect(),
-        times: found.time.clone(),
-        cut_short: is_of_run && !found.is_complete(),
-        capped_from: (is_of_run && worth > kept).then_some(worth),
+        times: found.time,
+        cut_short: is_of_run && !is_seen,
         negligible: if is_of_run {
-            acted.saturating_sub(worth)
+            acted.saturating_sub(worth.max(told))
         } else {
             0
         },
         enumerated: every,
-        conveyors: run.made.is_none(),
+        conveyors,
         inactive: (is_of_run && every).then_some(inactive),
         cut: None,
-    })
+    }
 }
 
 /// Whether every stock of `model`, each element of an arrayed one, never leaves
@@ -1172,13 +1280,16 @@ fn cut(
         Err(refusal) if refusal.is_interrupted() => return Err(refusal),
         Err(_) => {
             let structure = compilation.loops(ws.project).unwrap_or_default();
-            ModelNames::new(model).loops_of(&structure.never_acted(), false)
+            ModelNames::new(model).loops_of(&structure.list().loops, false)
         }
     };
     loops.retain(|l| links.iter().any(|(from, to)| l.has_link(from, to)));
     // What they did in that run is no part of this one.
     for l in &mut loops {
         (l.rel, l.share) = (vec![], None);
+        for l in &mut l.elements {
+            (l.rel, l.share) = (vec![], None);
+        }
     }
     loops.sort_by(|a, b| a.chain.len().cmp(&b.chain.len()).then(a.key.cmp(&b.key)));
     Ok(Cut { links, loops })
@@ -1223,18 +1334,15 @@ impl<'a> ModelNames<'a> {
     }
 
     /// The loops the engine lists, each from a stock around, with the shares they
-    /// have if they are those that acted in a run.
-    fn loops_of(&self, list: &LoopList, acted: bool) -> Vec<AnalyzedLoop> {
+    /// have if they are those of a run.
+    fn loops_of(&self, list: &[engine::LoopSummary], of_run: bool) -> Vec<AnalyzedLoop> {
         let mut twins: HashMap<Vec<String>, usize> = HashMap::new();
         let sign = |sign: StepSign| match sign {
             StepSign::Plus | StepSign::MostlyPlus => LinkPolarity::Positive,
             StepSign::Minus | StepSign::MostlyMinus => LinkPolarity::Negative,
             StepSign::Mixed | StepSign::None => LinkPolarity::Unknown,
         };
-        let of = list.loops.iter().map(|l| {
-            let twin = twins.entry(key_of(l, 0)).or_default();
-            let key = key_of(l, *twin);
-            *twin += 1;
+        let one = |l: &engine::LoopSummary, key: Vec<String>| {
             let mut chain: Vec<ChainStep> = l
                 .chain
                 .iter()
@@ -1250,11 +1358,27 @@ impl<'a> ModelNames<'a> {
                 key,
                 chain,
                 loops: l.loops,
+                elements: vec![],
                 polarity: l.polarity.into(),
-                rel: if acted { l.share.clone() } else { vec![] },
-                share: acted.then_some(l.mean),
+                rel: if of_run { l.share.clone() } else { vec![] },
+                share: of_run.then_some(l.mean),
                 partition: l.partition,
+                group: l.group,
                 name: l.name.clone(),
+            }
+        };
+        let of = list.iter().map(|l| {
+            let twin = twins.entry(key_of(l, 0)).or_default();
+            let key = key_of(l, *twin);
+            *twin += 1;
+            // The engine's id of an element's loop ends in the element.
+            let element = |e: &engine::LoopSummary| {
+                let element = e.id.split_once('[').map_or("", |(_, rest)| rest);
+                one(e, of_element(&key, element.trim_end_matches(']')))
+            };
+            AnalyzedLoop {
+                elements: l.elements.iter().map(element).collect(),
+                ..one(l, key.clone())
             }
         });
         of.collect()
@@ -1710,12 +1834,32 @@ enum Detail {
 
 fn loop_report(l: &AnalyzedLoop, id: String, names: &ModelNames<'_>, detail: Detail) -> LoopReport {
     let whole = detail == Detail::Whole || l.chain.len() <= MAX_CHAIN;
+    let share = |l: &AnalyzedLoop| match detail {
+        Detail::Overview | Detail::Whole => l.share.map(rounded_share),
+        Detail::Elsewhere => None,
+    };
+    let most = if detail == Detail::Whole {
+        MAX_ELEMENTS_BY_ID
+    } else {
+        MAX_ELEMENTS
+    };
+    let elements = l.elements.iter().take(most).map(|e| ElementLoop {
+        element: e.element().unwrap_or_default().to_string(),
+        polarity: e.polarity,
+        share: share(e),
+    });
+    let elements: Vec<ElementLoop> = elements.collect();
     LoopReport {
         id,
         name: l.name.clone(),
         polarity: l.polarity,
         length: l.chain.len(),
         loops: l.loops,
+        other_elements: match l.loops {
+            1 => 0,
+            n => n.saturating_sub(elements.len()),
+        },
+        elements,
         chain: whole.then(|| {
             l.chain
                 .iter()
@@ -1735,10 +1879,7 @@ fn loop_report(l: &AnalyzedLoop, id: String, names: &ModelNames<'_>, detail: Det
                 .map(|step| names.display(&step.node))
                 .collect()
         },
-        share: match detail {
-            Detail::Overview | Detail::Whole => l.share.map(rounded_share),
-            Detail::Elsewhere => None,
-        },
+        share: share(l),
     }
 }
 
@@ -1800,30 +1941,39 @@ fn note(
                         .to_string(),
                 );
             }
-            let kept: usize = analysis.loops.iter().map(|l| l.loops).sum();
             let loops = |n: usize| match n {
                 1 => "1 loop".to_string(),
                 n => format!("{n} loops"),
             };
-            let their = |n: usize| if n == 1 { "its" } else { "their" };
-            match (analysis.capped_from, analysis.negligible) {
-                (None, 0) => {}
-                (Some(retained), 0) => notes.push(format!(
-                    "The analysis keeps the {kept} most important of the run's {retained} loops."
-                )),
-                (None, negligible) => notes.push(format!(
-                    "The analysis leaves out {} that never held a thousandth of {} \
-                     partition's activity.",
-                    loops(negligible),
-                    their(negligible)
-                )),
-                (Some(retained), negligible) => notes.push(format!(
-                    "Of the run's {} loops, {negligible} never held a thousandth of {} \
-                     partition's activity; the analysis keeps the {kept} most important of \
-                     the other {retained}.",
-                    retained + negligible,
-                    their(negligible)
-                )),
+            if analysis.is_capped {
+                notes.push(format!(
+                    "The analysis keeps {} of {}: those that did the most in each partition and \
+                     at each time, then the most important others.",
+                    loops(analysis.loops.len()),
+                    match analysis.worth {
+                        Some(worth) => format!("the {worth} that the run has"),
+                        None => "those that the run has, which nobody counted".to_string(),
+                    }
+                ));
+            }
+            if analysis.negligible > 0 {
+                notes.push(format!(
+                    "The analysis leaves out {} that never held a thousandth of {} partition's \
+                     activity.",
+                    loops(analysis.negligible),
+                    if analysis.negligible == 1 {
+                        "its"
+                    } else {
+                        "their"
+                    }
+                ));
+            }
+            if analysis.scored_every > 1 {
+                notes.push(format!(
+                    "The run is long, and its loops were scored at one of every {} of its saved \
+                     steps: when the lead changes is known no nearer than that.",
+                    analysis.scored_every
+                ));
             }
             let meeting: Vec<&str> = analysis
                 .partitions
@@ -1836,8 +1986,7 @@ fn note(
                 notes.push(format!(
                     "In the partition{} with {first}{}, elements of an array meet in a total, and \
                      no loop is said to lead: each element's loop through the total carries only \
-                     its own part of what limits them all. The loops that every element has \
-                     alike are listed as one there.",
+                     its own part of what limits them all.",
                     if meeting.len() == 1 { "" } else { "s" },
                     match meeting.len() {
                         1 => String::new(),

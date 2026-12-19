@@ -28,7 +28,7 @@ use simlin_engine::errors::{
     FormattedError, FormattedErrorKind, FormattedErrors, collect_formatted_errors,
     format_simulation_error,
 };
-use simlin_engine::loops::{LoopAnalysis, LoopPolarity};
+use simlin_engine::loops::{LoopAnalysis, LoopPolarity, LoopSummary};
 use simlin_engine::simulation::{Compilation, loop_advice};
 use simlin_formats::buffa::Message;
 use simlin_formats::data_provider::FilesystemDataProvider;
@@ -572,7 +572,7 @@ fn handle_simulation_error(err: &Error, formatted: &FormattedErrors) {
 /// The loops of a run for a person to read: a line for each, with its share of
 /// what the loops it competes with did, and then which led and when.
 fn loop_report(analysis: &LoopAnalysis) -> Vec<String> {
-    let list = analysis.by_family();
+    let list = analysis.list();
     let mut lines = vec![match (list.loops.len(), list.total) {
         (0, Some(0)) => "# The model has no feedback loops.".to_string(),
         (0, _) => "# No feedback loop is known.".to_string(),
@@ -588,7 +588,7 @@ fn loop_report(analysis: &LoopAnalysis) -> Vec<String> {
             analysis.time.len()
         ));
     }
-    for l in &list.loops {
+    let what_it_did = |l: &LoopSummary| {
         let polarity = match l.polarity {
             LoopPolarity::Reinforcing => "reinforcing",
             LoopPolarity::MostlyReinforcing => "mostly reinforcing",
@@ -596,18 +596,23 @@ fn loop_report(analysis: &LoopAnalysis) -> Vec<String> {
             LoopPolarity::MostlyBalancing => "mostly balancing",
             LoopPolarity::Undetermined => "undetermined",
         };
-        let name = l.name.iter().map(|name| format!(" \"{name}\""));
-        let share = if analysis.has_scores() {
-            format!(", {:.1}%", l.mean * 100.0)
+        if analysis.has_scores() {
+            format!("({polarity}, {:.1}%)", l.mean * 100.0)
         } else {
-            String::new()
-        };
+            format!("({polarity})")
+        }
+    };
+    for l in &list.loops {
+        let name = l.name.iter().map(|name| format!(" \"{name}\""));
         lines.push(format!(
-            "{}{} := {} ({polarity}{share})",
+            "{}{} := {} {}",
             l.id,
             name.collect::<String>(),
-            l.variables().join(" -> ")
+            l.variables().join(" -> "),
+            what_it_did(l)
         ));
+        let elements = l.elements.iter();
+        lines.extend(elements.map(|e| format!("  {} {}", e.id, what_it_did(e))));
     }
     for (p, partition) in list.partitions.iter().enumerate() {
         let led = list
@@ -1236,6 +1241,25 @@ mod diagnostic_reporting_tests {
         assert!(lines[led + 1].starts_with("1 to ") && lines[led + 1].ends_with(": r2"));
         assert!(lines[led + 2].ends_with(" to 40: b1"), "{lines:#?}");
         assert!(!lines.iter().any(|l| l.contains("Scored at")));
+
+        // The loops of an array's elements are one, with each after it.
+        let regions = simlin_engine::test_common::TestProject::new("regions")
+            .with_sim_time(0.0, 10.0, 1.0)
+            .named_dimension("region", &["north", "south"])
+            .array_stock("people[region]", "10", &["births"], &[], None)
+            .array_flow("births[region]", "people * 0.1", None)
+            .build_datamodel();
+        let (_, loops) = with_loops(&regions).expect("it runs");
+        let lines = loop_report(&loops.expect("its loops were asked for"));
+        let listed = [
+            "# 1 feedback loop:",
+            "r1 := births -> people (reinforcing, 100.0%)",
+            "  r1[north] (reinforcing, 100.0%)",
+            "  r1[south] (reinforcing, 100.0%)",
+            "# Led in people[north], people[south]:",
+            "1 to 10: r1",
+        ];
+        assert_eq!(lines, listed);
 
         // Of more loops than are listed it is said how many there are, and of more
         // than could be looked at that there are more.

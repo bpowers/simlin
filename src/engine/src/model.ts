@@ -13,7 +13,7 @@
 import { EngineBackend, ModelHandle, SimEngine } from './backend';
 import { canonicalizeIdent } from './internal/canonicalize';
 import { SimlinErrorSeverity } from './internal/types';
-import { Stock, Flow, Aux, Module, Variable, TimeSpec, Link, Loop, ModelIssue, GraphicalFunction } from './types';
+import { Stock, Flow, Aux, Module, Variable, TimeSpec, Link, LoopList, ModelIssue, GraphicalFunction } from './types';
 import {
   JsonStock,
   JsonFlow,
@@ -293,9 +293,10 @@ export class Model {
   }
 
   /**
-   * Structural feedback loops (no behavior data).
+   * The feedback loops that the model's equations make, without a run, each with the
+   * sign that those settle.
    */
-  async loops(): Promise<readonly Loop[]> {
+  async loops(): Promise<LoopList> {
     this.checkDisposed();
     return await this.backend.modelGetLoops(this._handle);
   }

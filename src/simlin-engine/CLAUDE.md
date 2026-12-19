@@ -56,11 +56,13 @@ There is no mode, and no list of loops that a host has to choose between because
   The letter is of the run: the loop that is `r1` in one can be `b1` in another, and `LoopAnalysis::find` goes by the number alone.
   This holds only where the structure's loops can all be listed: where there are more, its own are `s1`, `s2`, ... and a run's are numbered by how much they matter in it, which says nothing of another run.
   `r1[north]` is the loop of one element, with the letter of what that one was.
-- **The loops that an array's elements have alike are one** in `LoopAnalysis::by_family`, which the model's loops, a run's, and the CLI show.
-  `by_element` has each element's by itself, for `simlin_analyze_discover_loops`, the MCP servers and the agent tools, but where elements meet in a total: simlin-compiler says where that is (`Group::meets`), no loop leads there, and they stay one.
+- **There is one list** (`LoopAnalysis::list`), which every host shows: the loops that an array's elements have alike are one entry, with each element's in it by itself, scores and all (`LoopSummary::elements`).
+  Partitions and periods are of the entries; `LoopSummary::group` says which elements' loops are measured against each other, and `LoopAnalysis::periods` when each of some such loops led.
+  simlin-compiler says where elements of an array meet in a total (`Group::meets`), and no loop leads there.
 - **What the model calls a loop** is known by the loop's variables as a set, a module as one of them (`given_names`), and a loop with a name is always listed if it acted.
-- **A loop that did not act is not left out**: `never_acted` has the model's others, where they can all be listed, and a run in which nothing moves has the model's loops and `has_scores` is false.
-- **An answer that is not whole says so** (`is_complete`, `has_every_loop_of_the_model`, `counts`).
+- **A loop that did not act is not left out**: the model's others come last, where they can all be listed (`LoopSummary::has_acted`), and a run in which nothing moves has the model's loops and `has_scores` is false.
+- **An answer that is not whole says so**: `LoopList::total` is how many entries there would be with none left out, `LoopList::is_whole` whether that is what is listed, and `LoopAnalysis::every` which saved rows were scored.
+  Every host says each of these where it shows loops.
 - A model with a conveyor or a queue has no scores.
   Its loops are those of its structure that pass none, and they and its links are what the bytecode compiler has (`Compilation::loops`, `Compilation::links`).
   The links of a model that does not compile are what its variables read, with no signs.

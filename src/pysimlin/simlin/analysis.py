@@ -142,6 +142,11 @@ class Link:
     residual: a link that is NaN at only SOME steps counts here yet leaves
     its siblings momentarily unopposed at those steps."""
 
+    scored_every: int = 1
+    """Which steps :attr:`score` is of: the first and every so many after it, where to
+    score each step of a long run would be too much. A step between two of them has
+    the score of the first."""
+
     def __str__(self) -> str:
         """Return a human-readable string representation."""
         pol_str = str(self.polarity)
@@ -280,7 +285,7 @@ def links_by_target(links: Iterable[Link]) -> dict[str, tuple[Link, ...]]:
 
 @dataclass(frozen=True)
 class Partition:
-    """One cycle partition referenced by a discovery result's loops.
+    """One cycle partition referenced by the loops of an :class:`Analysis`.
 
     A cycle partition is a group of stocks connected by feedback (a strongly
     connected component of the stock-to-stock reachability graph). Relative
@@ -302,7 +307,7 @@ class Partition:
 @dataclass(frozen=True)
 class Loop:
     """
-    Represents a feedback loop.
+    Represents a feedback loop, or those that the elements of an array have alike.
 
     When obtained from Model.loops (structural), behavior_time_series is None.
     When obtained from a run (Run.loops, Model.analyze), it is the loop's share of
@@ -356,6 +361,22 @@ class Loop:
     over the loop list; they identify partitions within ONE result only and are not
     stable across runs or model edits -- key on :attr:`Partition.stocks` for a
     durable identity."""
+
+    score: NDArray[np.float64] | None = None
+    """The loop's score at each step, the product of the scores of its links, before
+    it is made a share of its partition: what says something of a loop that is alone
+    in its partition, whose share is 1 whatever it does. None for structural loops."""
+
+    loop_count: int = 1
+    """How many loops it is: more than one for those that the elements of an array
+    have alike."""
+
+    elements: tuple[Loop, ...] = ()
+    """Those by themselves, the most important first and last those that never acted:
+    empty for one loop. There are fewer than :attr:`loop_count` where some did too
+    little to speak of or were too many. The share of each is of what went on among
+    the stocks that it feeds, and where those are its own that of all of them
+    together is the mean of theirs."""
 
     def __str__(self) -> str:
         """Return a human-readable string representation."""
@@ -425,18 +446,18 @@ class Loop:
 
 @dataclass(frozen=True)
 class Analysis:
-    """The loops of a run of a model as it is (:meth:`Model.analyze`), the loop of
-    each element of an array by itself, with what each did and when each led.
-    """
+    """The feedback loops of a run (:attr:`Run.analysis`, :meth:`Model.analyze`) or of
+    a model that was not run, with what each did and when each led."""
 
     loops: tuple[Loop, ...]
-    """The loops that acted, at most 200: first those that share their cycle
-    partition with another, by mean ``abs`` share (descending), and then those ALONE
-    in their partition, whose share is exactly ``±1`` at every step at which they
-    act *by construction*. Each carries its signed share at every step
-    (``behavior_time_series``) and its ``partition`` index."""
+    """The loops, at most some 200: those that acted, first those that share their
+    cycle partition with another, by mean ``abs`` share (descending), and then those
+    ALONE in their partition, whose share is exactly ``±1`` at every step at which they
+    act *by construction*; and last those of the model that never acted in the run,
+    with a share of zero. The loops that the elements of an array have alike are one,
+    with each by itself in its :attr:`Loop.elements`."""
 
-    dominant_periods: tuple[DominantPeriod, ...]
+    dominant_periods: tuple[DominantPeriod, ...] = ()
     """Intervals where a specific set of loops dominates behavior, computed
     PER CYCLE PARTITION: the tuple carries one timeline per partition, in the order
     of :attr:`partitions`. The periods of a loop alone in its partition are reported
@@ -444,35 +465,30 @@ class Analysis:
     drop them. A partition where elements of an array meet in a total has none,
     since no loop is said to lead there."""
 
-    truncated: bool = False
-    """True when not every loop was looked at: there were too many, or the
-    ``timeout`` elapsed. ``loops`` then has the strongest that were found, and shares
-    are of the loops that were seen."""
-
-    agg_recovery_truncated: bool = False
-    """Always False: the loops through a total are found like any other."""
-
     partitions: tuple[Partition, ...] = ()
     """The cycle partitions referenced by ``loops`` (each loop's
     ``partition`` indexes this tuple). Dense, in first-appearance order over
     the ranked loop list; result-scoped."""
 
-    enumeration_complete: bool = False
-    """True when every loop that acted was seen. Check this before reading an
-    absent loop as evidence the model has none.
+    complete: bool = False
+    """True when no loop was left out but those that never held a thousandth of what
+    went on in their partition. Check this before reading an absent loop as evidence
+    the model has none.
 
     Also False when :attr:`analysis_error` is set, so check that first."""
 
-    retained_loops: int = 0
-    """How many loops ever held a thousandth of what went on in their partition.
-    More than ``loops`` stands for when there were more than are listed, and
-    ``loops`` then has each step's leading loop in every partition and the most
-    important of the others."""
+    total: int | None = None
+    """How many loops there would be with none left out. More than ``loops`` has where
+    there are too many to list: ``loops`` then has the leading loops of each partition
+    and each step, and the most important of the others. None where nobody counted
+    them, since there were too many to look at or the ``timeout`` elapsed: ``loops``
+    then has the strongest that were found, and shares are of the loops that were
+    seen. None and 0 are different claims: 0 means that the model has no loop."""
 
-    universe_loops: int | None = None
-    """How many loops acted at all, which each loop's importance is a share of.
-    None when ``enumeration_complete`` is False, since nobody counted them. None and
-    0 are different claims: 0 means that no loop acted."""
+    scored_every: int = 1
+    """Which steps the scores are of: the first and every so many after it, where to
+    score each step of a long run would be too much. A step between two of them has
+    the score of the first, so a lead changes hands no nearer than that."""
 
     analysis_error: str | None = None
     """Why there is no analysis, when the model does not compile or run. Every

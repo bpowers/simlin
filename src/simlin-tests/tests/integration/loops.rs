@@ -43,7 +43,7 @@ fn the_shares_are_stellas() {
     }
     assert_eq!(theirs.len(), 2);
     let analysis = loops_of("test/logistic_growth_ltm/logistic_growth.stmx");
-    let list = analysis.by_family();
+    let list = analysis.list();
     assert_eq!(list.loops.len(), 2);
     for l in &list.loops {
         // Stella numbers the loops of each sign by themselves.
@@ -174,8 +174,18 @@ fn clearn_leading_loops_keep_their_shares() {
     let analysis = loops_of("test/xmutil_test_models/C-LEARN v77 for Vensim.mdl");
     assert!(analysis.is_complete());
     assert_eq!(analysis.counts(), (162, 153));
-    let list = analysis.by_element();
-    assert_eq!((list.loops.len(), list.partitions.len()), (153, 15));
+    let list = analysis.list();
+    assert_eq!((list.loops.len(), list.is_whole()), (39, true));
+    let mut each: Vec<&LoopSummary> = Vec::new();
+    for l in &list.loops {
+        each.extend(if l.loops == 1 {
+            vec![l]
+        } else {
+            l.elements.iter().collect()
+        });
+    }
+    each.sort_by(|a, b| b.mean.total_cmp(&a.mean));
+    assert_eq!(each.len(), 153);
 
     let mut wrong = Vec::new();
     for (rank, row) in CLEARN_LEADING_LOOPS.iter().enumerate() {
@@ -183,7 +193,7 @@ fn clearn_leading_loops_keep_their_shares() {
             let at = format!("{} at {element}", row.name);
             let nodes: Vec<String> = row.path.iter().map(|v| format!("{v}[{element}]")).collect();
             let is_it = |l: &&LoopSummary| same_cycle(&l.variables(), &nodes);
-            let Some(found) = list.loops.iter().find(is_it) else {
+            let Some(found) = each.iter().copied().find(is_it) else {
                 wrong.push(format!("{at}: not among the loops told"));
                 continue;
             };
@@ -192,9 +202,10 @@ fn clearn_leading_loops_keep_their_shares() {
                 "{at}: {:?} with peak share {peak:.4}, mean share {mean:.4}",
                 found.polarity
             );
-            // The loops of its partition before it are the rows above its own.
-            let before = list.loops.iter().take_while(|l| l.id != found.id);
-            let before = before.filter(|l| l.partition == found.partition).count();
+            // The loops that it competes with and that come before it are the rows
+            // above its own.
+            let before = each.iter().take_while(|l| l.id != found.id);
+            let before = before.filter(|l| l.group == found.group).count();
             if before != rank {
                 wrong.push(format!(
                     "{at}: number {} in its partition, not {}",
@@ -231,7 +242,7 @@ fn every_loop_of_world3_is_looked_at() {
     let analysis = loops_of("test/metasd/WRLD3-03/wrld3-03.mdl");
     assert!(analysis.is_complete());
     assert_eq!(analysis.counts(), (150_827, 2_592));
-    let list = analysis.by_family();
+    let list = analysis.list();
     assert_eq!(list.loops.len(), 200);
     let aging = |l: &&LoopSummary| l.variables().iter().any(|v| v == "maturation_14_to_15");
     let peaks = list.loops.iter().filter(aging);
@@ -256,7 +267,7 @@ fn a_long_run_is_scored_at_some_of_its_rows_and_at_the_right_times() {
         .build_datamodel();
     let analysis = analyze(&Compilation::new(&project, "main"), None);
     assert_eq!((analysis.every, analysis.time.len()), (2, 20_001));
-    let list = analysis.by_family();
+    let list = analysis.list();
     assert_eq!(list.loops.len(), 2);
     assert!(list.loops.iter().all(|l| l.share.len() == 20_001));
     // The people grow to a thousand, and the deaths that hold them there do more
@@ -331,7 +342,7 @@ fn signs_of(path: &str) -> Option<Signs> {
         _ => None,
     };
     let shown = run.loops(&simulation).ok()?;
-    for l in simulation.loops().ok()?.by_family().loops {
+    for l in simulation.loops().ok()?.list().loops {
         let shown = shown
             .find(&l.id)
             .ok()

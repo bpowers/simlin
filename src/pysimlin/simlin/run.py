@@ -15,7 +15,7 @@ from .types import TimeSpec
 if TYPE_CHECKING:
     from numpy.typing import NDArray
 
-    from .analysis import Loop
+    from .analysis import Analysis, Loop
     from .sim import Sim
 
 
@@ -66,15 +66,6 @@ class DominantPeriod:
             True if the loop is in dominant_loops, False otherwise
         """
         return loop_id in self.dominant_loops
-
-
-@dataclass(frozen=True)
-class RunLoops:
-    """What a simulation says of its loops, all of one analysis."""
-
-    loops: tuple[Loop, ...]
-    dominant_periods: tuple[DominantPeriod, ...]
-    complete: bool
 
 
 class Run:
@@ -130,7 +121,7 @@ class Run:
         # was simulated with.
         self._overrides = dict(overrides)
         self._cached_results: pd.DataFrame | None = None
-        self._cached_analysis: RunLoops | None = None
+        self._cached_analysis: Analysis | None = None
         self._cached_time_spec: TimeSpec | None = None
         self._cached_ltm_mode: str | None = None
 
@@ -146,7 +137,7 @@ class Run:
         there avoids computing loop surfaces the caller may never touch.
         """
         _ = self.results
-        _ = self._analysis
+        _ = self.analysis
         _ = self.time_spec
         _ = self.ltm_mode
 
@@ -210,9 +201,7 @@ class Run:
         The loops that the elements of an array have alike are one loop, by the
         names of its variables without their elements, and its share is what those
         of all elements are together, or where the elements do not feed each other
-        the mean of what each is. The loop of one element is read by
-        :meth:`Sim.get_relative_loop_score` with an ``element``, and
-        :meth:`Model.analyze` lists them one by one.
+        the mean of what each is. Each by itself is in its :attr:`Loop.elements`.
 
         A loop's id is the one it has in :attr:`Model.loops`, so it is the same
         loop in every run of a model. Only a model with more loops than can be
@@ -228,22 +217,26 @@ class Run:
             >>> most_important = max(run.loops, key=lambda l: l.average_importance() or 0)
             >>> print(f"Most important: {most_important.id}")
         """
-        return self._analysis.loops
+        return self.analysis.loops
 
     @property
     def loops_complete(self) -> bool:
-        """Whether every loop that acted in this run was seen.
+        """Whether :attr:`loops` leaves none out (:attr:`Analysis.complete`).
 
-        ``False`` for a run with too many loops to look at them all, and
-        :attr:`loops` then has the strongest that were found by following the
-        strongest links at each step.
+        ``False`` for a run with more loops than are listed, of which
+        :attr:`Analysis.total` says how many there are if that is known.
         """
-        return self._analysis.complete
+        return self.analysis.complete
 
     @property
-    def _analysis(self) -> RunLoops:
+    def analysis(self) -> Analysis:
+        """The loops of this run with all there is to say of them: when each led,
+        which compete, how many there are and which steps were scored.
+
+        They are worked out when they are first asked for.
+        """
         if self._cached_analysis is None:
-            self._cached_analysis = self._sim._run_loops()
+            self._cached_analysis = self._sim._analyze()
         return self._cached_analysis
 
     @property
@@ -268,7 +261,7 @@ class Run:
             ...         f"p{period.partition}: {period.dominant_loops}"
             ...     )
         """
-        return self._analysis.dominant_periods
+        return self.analysis.dominant_periods
 
     @property
     def overrides(self) -> dict[str, float]:

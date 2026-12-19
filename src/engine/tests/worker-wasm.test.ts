@@ -309,9 +309,9 @@ describe('WorkerBackend LTM on the wasm engine (Phase 6)', () => {
       await backend.simRunToEnd(sim);
       const nodeSim = oracle.simNew(nodeModel, true, engine);
       oracle.simRunToEnd(nodeSim);
-      const loops = await backend.simGetLoops(sim);
-      expect(loops.length).toBe(2);
-      expect(loops).toEqual(oracle.simGetLoops(nodeSim));
+      const list = await backend.simGetLoops(sim);
+      expect(list.loops.map((l) => l.id)).toEqual(['b2', 'r1']);
+      expect(list).toEqual(oracle.simGetLoops(nodeSim));
     }
   });
 

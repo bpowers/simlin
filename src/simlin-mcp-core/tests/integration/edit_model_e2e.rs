@@ -150,31 +150,14 @@ async fn edit_says_whether_its_loops_are_all_of_them() {
         !output.loops.loop_dominance.is_empty(),
         "the edited model has a reinforcing loop"
     );
-    assert!(
-        output.loops.enumeration_complete,
-        "a two-variable loop is enumerated exactly"
-    );
-    assert_eq!(
-        output.loops.retained_loops,
-        output.loops.loop_dominance.len()
-    );
-    let universe = output
-        .loops
-        .universe_loops
-        .expect("an exact run names its universe");
-    assert!(universe >= output.loops.loop_dominance.len());
+    assert!(output.loops.complete, "a two-variable loop is all there is");
+    assert_eq!(output.loops.total_loops, Some(1));
 
     let value = serde_json::to_value(&output).unwrap();
     assert_eq!(
-        value.get("enumerationComplete"),
-        Some(&serde_json::Value::Bool(true)),
-        "enumerationComplete must always appear on the wire shape"
+        (&value["complete"], &value["totalLoops"]),
+        (&serde_json::json!(true), &serde_json::json!(1))
     );
-    assert_eq!(
-        value["retainedLoops"].as_u64(),
-        Some(output.loops.retained_loops as u64)
-    );
-    assert_eq!(value["universeLoops"].as_u64(), Some(universe as u64));
 }
 
 #[tokio::test]

@@ -1454,7 +1454,7 @@ fn loops_through_modules_compete_with_those_inside_them() {
     unsafe {
         let (proj, model, sim) = open_arrayed_sim_with_ltm(&buf);
         let mut err: *mut SimlinError = ptr::null_mut();
-        let loops = simlin_analyze_get_loops_runtime(sim, &mut err);
+        let loops = simlin_analyze_get_loops_runtime(sim, 0, &mut err);
         assert!(err.is_null());
         let partitions = std::slice::from_raw_parts((*loops).partitions, (*loops).partition_count);
         let stocks: std::collections::BTreeSet<Vec<String>> = partitions
@@ -2227,11 +2227,8 @@ fn test_two_a2a_subsystems_per_slot_rel_score_round_trips() {
 }
 
 /// Build a tiny reinforcing-loop project (population grows proportionally to
-/// itself) and open it via the protobuf FFI, returning `(project, model)`.
-///
-/// population[t] is a stock fed by `births = population * growth_rate`, so the
-/// discovery finds a single reinforcing loop
-/// `population -> births -> population` with a non-trivial importance series.
+/// itself) and open it via the protobuf FFI, returning `(project, model)`: it has
+/// one loop, `population -> births -> population`.
 unsafe fn open_reinforcing_loop_model() -> (*mut SimlinProject, *mut SimlinModel) {
     let test_project = TestProject::new("main")
         .with_sim_time(0.0, 20.0, 1.0)
@@ -2256,6 +2253,45 @@ unsafe fn open_reinforcing_loop_model() -> (*mut SimlinProject, *mut SimlinModel
     (proj, model)
 }
 
+/// A loop as a caller has it, with those of its elements.
+struct ToldLoop {
+    id: String,
+    variables: Vec<String>,
+    score: Vec<f64>,
+    relative_score: Vec<f64>,
+    loop_count: usize,
+    elements: Vec<ToldLoop>,
+}
+
+/// The loops of a list, which it frees.
+unsafe fn told_loops(loops: *mut SimlinLoops) -> Vec<ToldLoop> {
+    let list = &*loops;
+    let series = |at: *const f64, len: usize| match len {
+        0 => Vec::new(),
+        _ => std::slice::from_raw_parts(at, len).to_vec(),
+    };
+    let one = |l: &SimlinLoop| ToldLoop {
+        id: CStr::from_ptr(l.id).to_str().unwrap().to_string(),
+        variables: c_string_array(l.variables, l.var_count),
+        score: series(l.score, l.score_len),
+        relative_score: series(l.relative_score, l.relative_score_len),
+        loop_count: l.loop_count,
+        elements: Vec::new(),
+    };
+    let all = (0..list.count).map(|i| {
+        let l = &*list.loops.add(i);
+        assert!(l.first_element + l.element_count <= list.element_count);
+        let own = l.first_element..l.first_element + l.element_count;
+        ToldLoop {
+            elements: own.map(|e| one(&*list.elements.add(e))).collect(),
+            ..one(l)
+        }
+    });
+    let all = all.collect();
+    simlin_free_loops(loops);
+    all
+}
+
 /// Collect the C string array at `(ptr, count)` into owned Rust strings.
 unsafe fn c_string_array(ptr: *mut *mut c_char, count: usize) -> Vec<String> {
     if ptr.is_null() || count == 0 {
@@ -2271,162 +2307,72 @@ unsafe fn c_string_array(ptr: *mut *mut c_char, count: usize) -> Vec<String> {
         .collect()
 }
 
+/// The loops of a run have the series that are to be had of each by its id, and it
+/// is said how many there are and that they are all, when each led and among which
+/// stocks. Those of the model have no series.
 #[test]
-fn discover_loops_returns_loops_periods_and_importance() {
+fn a_runs_loops_have_their_scores_and_say_that_they_are_all() {
     unsafe {
         let (proj, model) = open_reinforcing_loop_model();
-
         let mut err: *mut SimlinError = ptr::null_mut();
-        // budget_ms = 0 => unlimited; the model is tiny so this completes.
-        let result = simlin_analyze_discover_loops(model, 0, &mut err);
-        assert!(err.is_null(), "discovery should not error");
-        assert!(!result.is_null(), "discovery result must not be NULL");
-
-        let res = &*result;
-        assert!(
-            !res.truncated,
-            "an unbudgeted run on a tiny model must not be truncated"
-        );
-        // The cross-agg reducer-loop recovery budget (GH #696) is a structural
-        // completeness signal distinct from the wall-clock `truncated`; a tiny
-        // scalar model has no cross-agg loops to recover, so it must be false.
-        assert!(
-            !res.agg_recovery_truncated,
-            "a tiny scalar model must not report agg-recovery truncation"
-        );
-        assert!(
-            res.loop_count > 0,
-            "discovery should find at least one loop in a reinforcing model"
-        );
-
-        // Each discovered loop carries an id, a closed variable chain, and a
-        // per-step importance series.
-        let loops = std::slice::from_raw_parts(res.loops, res.loop_count);
-        for lp in loops {
-            let id = CStr::from_ptr(lp.id).to_string_lossy().into_owned();
-            assert!(!id.is_empty(), "loop id must not be empty");
-            assert!(
-                lp.var_count >= 2,
-                "loop {id} must have at least two variables in its chain"
-            );
-            let vars = c_string_array(lp.variables, lp.var_count);
-            assert!(
-                vars.iter().any(|v| v == "population"),
-                "loop {id} should include population, got {vars:?}"
-            );
-            assert!(
-                lp.importance_len > 0,
-                "loop {id} must have a non-empty importance series"
-            );
-            let importance = std::slice::from_raw_parts(lp.importance, lp.importance_len);
-            assert!(
-                importance.iter().all(|v| v.is_finite()),
-                "loop {id} importance series must be finite"
-            );
-        }
-
-        // Dominant periods cover the simulation with valid bounds.
-        assert!(
-            res.period_count > 0,
-            "a model with loops should produce at least one dominant period"
-        );
-        let periods = std::slice::from_raw_parts(res.periods, res.period_count);
-        for p in periods {
-            assert!(p.start <= p.end, "period start must not exceed its end");
-            let names = c_string_array(p.dominant_loops, p.dominant_loop_count);
-            assert!(
-                !names.is_empty(),
-                "a dominant period must name at least one loop"
-            );
-            // GH #998: each period says which cycle partition it describes;
-            // this single-stock model has exactly partition 0.
-            assert_eq!(
-                p.partition, 0,
-                "every period on this one-partition model must be tagged 0"
-            );
-        }
-
-        // Partition metadata: the single-stock model has exactly one cycle
-        // partition, every loop indexes it, and its stock list names the
-        // model's stock.
-        assert_eq!(
-            res.partition_count, 1,
-            "a single-stock model has exactly one cycle partition"
-        );
-        let partitions = std::slice::from_raw_parts(res.partitions, res.partition_count);
+        let sim = simlin_sim_new(model, false, &mut err);
+        expect_no_error(err, "creating a simulation");
+        simlin_sim_run_to_end(sim, &mut err);
+        expect_no_error(err, "running it");
+        let loops = simlin_analyze_get_loops_runtime(sim, 0, &mut err);
+        expect_no_error(err, "its loops");
+        assert_eq!(((*loops).total, (*loops).complete), (1, true));
+        assert_eq!((*loops).scored_every, 1);
+        let partitions = std::slice::from_raw_parts((*loops).partitions, (*loops).partition_count);
+        assert_eq!(partitions.len(), 1);
         let stocks = c_string_array(partitions[0].stocks, partitions[0].stock_count);
-        assert_eq!(stocks, vec!["population".to_string()]);
         assert_eq!(
-            partitions[0].loop_count, res.loop_count,
-            "all returned loops belong to the single partition"
+            (stocks, partitions[0].loop_count),
+            (vec!["population".to_string()], 1)
         );
-        for lp in loops {
-            assert_eq!(
-                lp.partition, 0,
-                "every loop must index the single (dense index 0) partition"
-            );
-        }
+        let periods = std::slice::from_raw_parts((*loops).periods, (*loops).period_count);
+        assert_eq!(periods.len(), 1);
+        let led = c_string_array(periods[0].dominant_loops, periods[0].dominant_loop_count);
+        assert_eq!((led, periods[0].partition), (vec!["r1".to_string()], 0));
+        assert_eq!((periods[0].start, periods[0].end), (1.0, 20.0));
 
-        simlin_free_discovery_result(result);
+        let told = told_loops(loops);
+        assert_eq!((told.len(), &told[0].id[..]), (1, "r1"));
+        assert_eq!(told[0].variables, ["births", "population"]);
+        assert_eq!((told[0].loop_count, told[0].elements.len()), (1, 0));
+        assert_eq!(told[0].score, read_raw_loop_series(sim, "r1").unwrap());
+        assert_eq!(
+            told[0].relative_score,
+            read_relative_loop_series(sim, "r1").unwrap()
+        );
+        assert_eq!(told[0].score.len(), 21);
+        assert!(told[0].relative_score[1..].iter().all(|s| *s == 1.0));
+
+        let structure = simlin_analyze_get_loops(model, &mut err);
+        expect_no_error(err, "the model's loops");
+        assert_eq!(((*structure).total, (*structure).complete), (1, true));
+        assert_eq!((*structure).period_count, 0);
+        let structure = told_loops(structure);
+        assert!(structure[0].score.is_empty() && structure[0].relative_score.is_empty());
+
+        simlin_sim_unref(sim);
         simlin_model_unref(model);
         simlin_project_unref(proj);
     }
 }
 
-/// AC6.1: the three completeness counters reach the C surface.
-///
-/// On an unbudgeted tiny model discovery is EXACT, so `enumeration_complete`
-/// is set, `universe_loops` names the enumerated candidate universe rather
-/// than the `-1` that means "the fallback sampled", and `retained_loops`
-/// equals `loop_count` because the 200-loop cap cannot bind on a model whose
-/// universe is a single cycle. The tripped arms are covered by
-/// `discover_loops_tiny_budget_truncates` (fallback) and by the engine's own
-/// `a_capped_run_reports_the_pre_cap_retained_count` (cap), which needs a
-/// test-only cap override this FFI does not expose.
+/// Of more loops than are listed it is said how many there are; and of a search that
+/// had no more time than a millisecond that nobody knows, with what was seen by
+/// then. That is not kept for who asks next.
 #[test]
-fn discover_loops_reports_enumeration_completeness() {
-    unsafe {
-        let (proj, model) = open_reinforcing_loop_model();
-
-        let mut err: *mut SimlinError = ptr::null_mut();
-        let result = simlin_analyze_discover_loops(model, 0, &mut err);
-        assert!(err.is_null(), "discovery should not error");
-        assert!(!result.is_null());
-
-        let res = &*result;
-        assert!(
-            res.enumeration_complete,
-            "an unbudgeted run on a tiny model enumerates its whole universe"
-        );
-        // population -> births -> population is the model's only cycle.
-        assert_eq!(
-            res.universe_loops, 1,
-            "the universe is the single reinforcing cycle"
-        );
-        assert_eq!(res.loop_count, 1);
-        assert_eq!(
-            res.retained_loops, res.loop_count,
-            "nothing is capped away on a one-loop model"
-        );
-
-        simlin_free_discovery_result(result);
-        simlin_model_unref(model);
-        simlin_project_unref(proj);
-    }
-}
-
-/// Ten stocks that all feed each other have half a million loops, which takes far
-/// longer than a millisecond to look through: what was seen by then is told, and
-/// that it is not all.
-#[test]
-fn discover_loops_tiny_budget_truncates() {
+fn loops_that_are_not_all_say_so() {
     unsafe {
         let stocks: Vec<String> = (0..10).map(|i| format!("s{i}")).collect();
-        let mut dense = TestProject::new("main").with_sim_time(0.0, 3.0, 1.0);
+        let mut dense = TestProject::new("main").with_sim_time(0.0, 5.0, 1.0);
         for (i, stock) in stocks.iter().enumerate() {
             let others = (0..10).filter(|&j| j != i);
             let sum: Vec<String> = others
-                .map(|j| format!("s{j} * 0.0{}", 1 + (i + j) % 8))
+                .map(|j| format!("s{j} * {}0.0{}", ["", "-"][j % 2], 2 + (i + 2 * j) % 3))
                 .collect();
             let flow = format!("f{i}");
             dense =
@@ -2437,124 +2383,27 @@ fn discover_loops_tiny_budget_truncates() {
         let project = engine_serde::serialize(&dense.build_datamodel()).unwrap();
         let (proj, model) = open_project_and_model(&project.encode_to_vec());
         let mut err: *mut SimlinError = ptr::null_mut();
-        let result = simlin_analyze_discover_loops(model, 1, &mut err);
-        assert!(err.is_null(), "it is no error to be stopped");
-        let res = &*result;
-        assert!(res.truncated && !res.enumeration_complete);
-        assert_eq!(res.universe_loops, -1, "nobody counted them");
-        assert!(res.loop_count > 0, "what was seen is told");
-        simlin_free_discovery_result(result);
-        simlin_model_unref(model);
-        simlin_project_unref(proj);
-    }
-}
-
-#[test]
-fn discover_loops_null_model_errors_without_panic() {
-    unsafe {
-        let mut err: *mut SimlinError = ptr::null_mut();
-        let result = simlin_analyze_discover_loops(ptr::null_mut(), 0, &mut err);
-        assert!(result.is_null(), "null model must yield a null result");
-        assert!(!err.is_null(), "null model must surface an error");
-        simlin_error_free(err);
-
-        // Freeing a null result is a no-op.
-        simlin_free_discovery_result(ptr::null_mut());
-    }
-}
-
-/// A model that CANNOT be analyzed for LTM at all (here a flow reading a
-/// variable that does not exist, so nothing compiles) must surface
-/// `analysis_error` non-NULL rather than returning a successful-looking
-/// empty/sampled result:
-/// `simlin_analyze_discover_loops` itself still succeeds (this is a
-/// STRUCTURAL fact about the model, not an FFI error), but the discovery
-/// result reports "analysis never ran" -- `enumeration_complete == false`
-/// AND `universe_loops == -1`, the SAME shape a genuinely sampled fallback
-/// run reports, which is exactly why `analysis_error` has to be the field a
-/// caller checks first.
-#[test]
-fn discover_loops_reports_analysis_error_when_ltm_never_ran() {
-    unsafe {
-        let test_project = TestProject::new("main")
-            .with_sim_time(0.0, 10.0, 1.0)
-            .stock("population", "100", &["births"], &[], None)
-            .flow("births", "population * nonexistent_variable", None);
-        let datamodel_project = test_project.build_datamodel();
-        let project = engine_serde::serialize(&datamodel_project).unwrap();
-        let buf = project.encode_to_vec();
-
-        let mut err: *mut SimlinError = ptr::null_mut();
-        let proj = simlin_project_open_protobuf(buf.as_ptr(), buf.len(), &mut err);
-        assert!(err.is_null());
-        assert!(!proj.is_null());
-        let mut err_model: *mut SimlinError = ptr::null_mut();
-        let model = simlin_project_get_model(proj, ptr::null(), &mut err_model);
-        assert!(err_model.is_null());
-        assert!(!model.is_null());
-
-        err = ptr::null_mut();
-        let result = simlin_analyze_discover_loops(model, 0, &mut err);
+        let sim = simlin_sim_new(model, false, &mut err);
+        expect_no_error(err, "creating a simulation");
+        simlin_sim_run_to_end(sim, &mut err);
+        expect_no_error(err, "running it");
+        let mut ask = |budget_ms: u32| {
+            let loops = simlin_analyze_get_loops_runtime(sim, budget_ms, &mut err);
+            expect_no_error(err, "it is no error to be stopped");
+            let said = ((*loops).count, (*loops).total, (*loops).complete);
+            simlin_free_loops(loops);
+            said
+        };
+        let (count, total, complete) = ask(1);
+        assert!(count > 0 && total == -1 && !complete);
+        let (count, total, complete) = ask(0);
         assert!(
-            err.is_null(),
-            "an unanalyzable model is a discovery RESULT, not an FFI error"
+            count == 200 && total > 200 && !complete,
+            "{count} of {total}"
         );
-        assert!(!result.is_null());
+        assert_eq!(ask(1), (count, total, complete), "they are known by now");
 
-        let res = &*result;
-        assert!(
-            !res.analysis_error.is_null(),
-            "an unresolved reference cannot be compiled for LTM analysis"
-        );
-        let msg = CStr::from_ptr(res.analysis_error)
-            .to_string_lossy()
-            .into_owned();
-        // The message names the variable that failed to compile, never the
-        // reference it could not resolve.
-        assert!(
-            msg.contains("births"),
-            "analysis_error must name the failing variable (births), got: {msg}"
-        );
-        assert_eq!(res.loop_count, 0, "analysis never reached candidates");
-        assert_eq!(res.period_count, 0);
-        assert_eq!(res.partition_count, 0);
-        assert_eq!(res.retained_loops, 0);
-        assert!(
-            !res.enumeration_complete,
-            "analysis never ran, so this is false by construction (not a \
-             genuine sample verdict)"
-        );
-        assert_eq!(
-            res.universe_loops, -1,
-            "the never-ran case reports the SAME -1 sentinel a sampled run \
-             would -- analysis_error is what distinguishes them"
-        );
-
-        simlin_free_discovery_result(result);
-        simlin_model_unref(model);
-        simlin_project_unref(proj);
-    }
-}
-
-/// The healthy-model control for the test above: a model LTM CAN analyze
-/// must leave `analysis_error` NULL.
-#[test]
-fn discover_loops_healthy_model_has_no_analysis_error() {
-    unsafe {
-        let (proj, model) = open_reinforcing_loop_model();
-
-        let mut err: *mut SimlinError = ptr::null_mut();
-        let result = simlin_analyze_discover_loops(model, 0, &mut err);
-        assert!(err.is_null());
-        assert!(!result.is_null());
-
-        let res = &*result;
-        assert!(
-            res.analysis_error.is_null(),
-            "a healthy, analyzable model must not report analysis_error"
-        );
-
-        simlin_free_discovery_result(result);
+        simlin_sim_unref(sim);
         simlin_model_unref(model);
         simlin_project_unref(proj);
     }
@@ -2802,7 +2651,7 @@ fn a_named_loop_has_its_name_and_its_scores() {
         let mut ids = Vec::new();
         for loops in [
             simlin_analyze_get_loops(model, &mut err),
-            simlin_analyze_get_loops_runtime(sim, &mut err),
+            simlin_analyze_get_loops_runtime(sim, 0, &mut err),
         ] {
             assert!(err.is_null());
             assert!((*loops).complete);
@@ -3018,7 +2867,7 @@ fn runtime_loops_reclassify_sign_flipping_loop() {
         // series.  The trajectory spends time on both the reinforcing and the
         // balancing arm, so the confidence is a genuine ratio.
         err = ptr::null_mut();
-        let runtime = simlin_analyze_get_loops_runtime(sim, &mut err);
+        let runtime = simlin_analyze_get_loops_runtime(sim, 0, &mut err);
         assert!(err.is_null());
         assert!(!runtime.is_null());
         assert_eq!(
@@ -3154,7 +3003,7 @@ fn competing_sign_flip_through_the_c_abi(
             .expect("the flipping loop");
 
         err = ptr::null_mut();
-        let runtime = simlin_analyze_get_loops_runtime(sim, &mut err);
+        let runtime = simlin_analyze_get_loops_runtime(sim, 0, &mut err);
         assert!(err.is_null());
         assert!(!runtime.is_null());
         assert_eq!((*runtime).count, 2);
@@ -3250,7 +3099,7 @@ fn runtime_loops_without_run_errors() {
 
         // No run -> no Results -> error, NULL return, no panic.
         err = ptr::null_mut();
-        let runtime = simlin_analyze_get_loops_runtime(sim, &mut err);
+        let runtime = simlin_analyze_get_loops_runtime(sim, 0, &mut err);
         assert!(runtime.is_null(), "un-run sim must not return loops");
         assert!(!err.is_null(), "un-run sim must report an error");
         simlin_error_free(err);
@@ -3332,20 +3181,17 @@ fn an_arrays_loops_are_one_with_a_loop_for_each_element() {
     unsafe {
         let (proj, model, sim) = open_arrayed_sim_with_ltm(&buf);
         let mut err: *mut SimlinError = ptr::null_mut();
-        let told = |loops: *mut SimlinLoops| -> Vec<(String, Vec<String>)> {
-            let all = std::slice::from_raw_parts((*loops).loops, (*loops).count);
-            let mut all: Vec<_> = all
-                .iter()
-                .map(|l| {
-                    let id = CStr::from_ptr(l.id).to_str().unwrap().to_string();
-                    (id, c_string_array(l.variables, l.var_count))
-                })
-                .collect();
-            simlin_free_loops(loops);
+        let told = |loops: &[ToldLoop]| -> Vec<(String, Vec<String>)> {
+            let all = loops.iter().map(|l| (l.id.clone(), l.variables.clone()));
+            let mut all: Vec<_> = all.collect();
             all.sort();
             all
         };
-        let structure = told(simlin_analyze_get_loops(model, &mut err));
+        let structure = told_loops(simlin_analyze_get_loops(model, &mut err));
+        assert!(structure
+            .iter()
+            .all(|l| l.elements.len() == 2 && l.loop_count == 2));
+        let structure = told(&structure);
         assert!(err.is_null());
         let vars = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
         assert_eq!(
@@ -3355,14 +3201,31 @@ fn an_arrays_loops_are_one_with_a_loop_for_each_element() {
                 ("r2".to_string(), vars(&["growth", "pool", "scale"])),
             ]
         );
-        let runtime = simlin_analyze_get_loops_runtime(sim, &mut err);
+        let runtime = simlin_analyze_get_loops_runtime(sim, 0, &mut err);
         assert!(err.is_null());
         // The pools meet in a total, so no loop is said to have led.
         assert_eq!(
             ((*runtime).partition_count, (*runtime).period_count),
             (1, 0)
         );
-        assert_eq!(told(runtime), structure);
+        let runtime = told_loops(runtime);
+        assert_eq!(told(&runtime), structure);
+        // Each has those of its elements in it, with what is to be had of each by
+        // its id.
+        for l in &runtime {
+            assert_eq!((l.loop_count, l.elements.len()), (2, 2));
+            for e in &l.elements {
+                let element = e.id.strip_prefix(&l.id).unwrap();
+                assert!(["[a]", "[b]"].contains(&element), "{}", e.id);
+                assert!(e.variables.contains(&format!("pool{element}")));
+                assert_eq!(
+                    e.relative_score,
+                    read_relative_loop_series(sim, &e.id).unwrap()
+                );
+                assert_eq!(e.score, read_raw_loop_series(sim, &e.id).unwrap());
+                assert_eq!((e.loop_count, e.elements.len()), (1, 0));
+            }
+        }
         let mut sum = vec![0.0; 7];
         for (id, _) in &structure {
             let whole = read_relative_loop_series(sim, id).unwrap();
@@ -3428,7 +3291,7 @@ fn a_simulation_keeps_its_loops_when_the_project_is_edited() {
 
         let runtime_polarity_of = |id: &str| -> (SimlinLoopPolarity, f64) {
             let mut err: *mut SimlinError = ptr::null_mut();
-            let runtime = simlin_analyze_get_loops_runtime(sim, &mut err);
+            let runtime = simlin_analyze_get_loops_runtime(sim, 0, &mut err);
             expect_no_error(err, "get_loops_runtime");
             assert!(!runtime.is_null());
             let slice = std::slice::from_raw_parts((*runtime).loops, (*runtime).count);

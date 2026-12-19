@@ -34,9 +34,9 @@ Native async-fn-in-trait (AFIT) avoids the heap allocation `async-trait` would f
   `read_model` and `edit_model` both run the model and find the loops of the run (`LoopsOutput::of`, over `simlin_engine::loops::analyze`), and say what they found in the same fields.
   `analysisError` says why there are none when the model does not compile or run, instead of an empty `loopDominance` (GH #660).
   They add the advice on loops (`simulation::loop_advice`) to what there is to say of the project, so `warnings` says of a model with a conveyor or a queue that its loops have no scores (GH #662).
-  `enumerationComplete` says whether every loop that acted was looked at, `universeLoops` how many that was, and `retainedLoops` how many ever held a thousandth of what went on in their partition; `truncated` is there when the search was cut short.
-  `enumerationComplete` is ALWAYS serialized: what matters about it is `false`, and a client that cannot see the field takes a part for the whole.
-  `retainedLoops` is too, since `0` is a statement; `universeLoops` is left out when `enumerationComplete` is false, because nobody counted the loops, which is a different claim from there being none.
+  The loops that the elements of an array have alike are one of `loopDominance`, with each by itself in its `elements`.
+  `complete` says whether none was left out and `totalLoops` how many there are, left out where nobody counted them; `scoredEvery` is there when only some steps of a long run were scored.
+  `complete` is ALWAYS serialized: what matters about it is `false`, and a client that cannot see the field takes a part for the whole.
   An upsert replaces every field the tool has, omitted ones included, and keeps what it has none for (`keep_unsaid`: the variable's options, its elements' ACTIVE INITIALs, who made it), so an agent cannot destroy what it had no way to say.
   What an upsert cannot keep, because the variable becomes another kind or has another shape, is a warning prefixed `upsert:`.
   `simSpecs` changes the settings it gives and any may be left out (`SimSpecsChange`); settings no run can be made by, of an edit or a new model, are refused for the engine's own reason (`check_a_run`, over `Specs::refusal`).

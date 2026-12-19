@@ -534,8 +534,9 @@ Rahmandad, 2020). It is worked out when you first ask for it:
   the same cycle partition (see below), so they rank loops by dominance.
 - `run.dominant_periods` -- contiguous intervals in which one set of
   same-polarity loops explains the majority of behavior.
-- `run.loops_complete` -- whether every loop that acted was looked at (see
-  "Loops of Large Models" below).
+- `run.analysis` -- the same loops with all there is to say of them: when each
+  led, how many there are, and whether they are all listed (see "Loops of Large
+  Models" below).
 
 ```python
 run = model.run()
@@ -558,11 +559,19 @@ the same numbers, with no behavior series. A loop has a polarity there only
 where the equations settle it whatever the run does, and is `UNDETERMINED`
 otherwise.
 
-The loops that the elements of an array have alike are one loop here.
-`model.analyze()` lists each element's loop by itself (`r1[north]`), and
-`sim.get_relative_loop_score("r1", element="north")` reads one. Where the
-elements of an array meet in a total, no loop is said to lead and there are no
-dominant periods: each element's loop is a small part of what limits them all.
+The loops that the elements of an array have alike are one loop, and its
+`elements` has each by itself (`r1[north]`), with a score and an importance of
+its own:
+
+```python
+for loop in run.loops:
+    for one in loop.elements:
+        print(f"{one.id}: {one.average_importance():.3f}")
+```
+
+Where the elements of an array meet in a total, no loop is said to lead and
+there are no dominant periods: each element's loop is a small part of what limits
+them all.
 
 #### Loop Polarity
 
@@ -583,19 +592,21 @@ balancing = [l for l in run.loops if l.polarity == LoopPolarity.BALANCING]
 
 ### Loops of Large Models
 
-A model can have more loops than anyone can read. `run.loops` and
-`Model.analyze()` then list the ones that mattered: at most 200, with every
-step's leading loop in each partition and the most important of the others.
-`Model.analyze()` says how the list was made:
+A model can have more loops than anyone can read. `run.loops` then lists the ones
+that mattered: some 200, with the leading loops of each partition and each step
+and the most important of the others. `run.analysis` says how many there are;
+`model.analyze()` is that of the model run as it is, and takes a `timeout` for the
+search:
 
 <!-- pysimlin-test: skip -->
 ```python
 model = simlin.load("wrld3-03.mdl")   # World3: 311 variables
 analysis = model.analyze()
 
-print(f"{analysis.universe_loops} loops acted")
-if not analysis.enumeration_complete:
-    print("not every loop was looked at")
+if analysis.complete:
+    print(f"all {analysis.total} loops")
+else:
+    print(f"{len(analysis.loops)} of {analysis.total or 'more than were counted'} loops")
 
 for loop in analysis.loops[:3]:
     chain = " -> ".join(loop.variables[:3])
@@ -607,10 +618,10 @@ Output for World3, the *Limits to Growth* model
 in the Simlin repository), whose 15 stocks all feed each other:
 
 ```
-150827 loops acted
+200 of 2592 loops
 b1 (B) importance 0.023: agricultural_input_per_hectare -> persistent_pollution_generation_agriculture -> persistent_pollution_generation_rate ...
-r1 (R) importance 0.015: agricultural_input_per_hectare -> persistent_pollution_generation_agriculture -> persistent_pollution_generation_rate ...
-r2 (R) importance 0.013: food -> food_per_capita -> food_ratio ...
+r2 (R) importance 0.015: agricultural_input_per_hectare -> persistent_pollution_generation_agriculture -> persistent_pollution_generation_rate ...
+r3 (R) importance 0.013: food -> food_per_capita -> food_ratio ...
 ```
 
 `analysis.loops` is ranked most-important-first, except that loops with no
@@ -622,13 +633,16 @@ of loops the per-timestep dominant sets are fine-grained -- ranking by
 `average_importance()` and reading the top loops' variable chains is
 usually the more legible summary.
 
-`analysis.enumeration_complete` says whether every loop that acted was looked
-at. On a model with too many for that, or when the `timeout` elapsed, it is
-`False`: the loops are then the strongest that were found by following the
-strongest links, and a loop missing from them is not evidence the model lacks
-it. `analysis.universe_loops` is how many loops acted (`None` when nobody
-counted them all, a different claim from `0`), and `analysis.retained_loops` is
-how many of them ever held a thousandth of what went on in their partition.
+`analysis.complete` says whether none was left out, but for loops that never held
+a thousandth of what went on in their partition. Where it is `False`, a loop
+missing from the list is not evidence the model lacks it. `analysis.total` is how
+many there are, or `None` where nobody counted them: there were too many to look
+at, or the `timeout` elapsed, and the loops are then the strongest that were found
+by following the strongest links.
+
+A long run with many loops is not scored at every step: `analysis.scored_every`
+says that the first of every so many steps was, and the steps between have the
+scores of the last one that was.
 
 If there are specific loops you always want listed, name them with
 `patch.set_loop_name()` inside `model.edit()`.

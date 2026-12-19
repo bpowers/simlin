@@ -10,7 +10,6 @@ use super::Ready;
 use super::choose::{self, Found};
 use super::edges::{Budget, Edges, Node, Of, collapse};
 use super::links::{By, How};
-use super::periods::{self, Period};
 use super::score::{self, Saved, Scores};
 use super::search::{Ask, Search};
 use super::settled;
@@ -123,7 +122,6 @@ pub struct Group {
     /// Whether elements of an array meet in a total here, and then no loop is
     /// said to lead ([`Ready::meets`]).
     pub meets: bool,
-    pub periods: Vec<Period>,
 }
 
 /// The loops of a run, or those a model's equations make.
@@ -147,12 +145,12 @@ pub struct Loops {
     pub families: Vec<Family>,
     pub groups: Vec<Group>,
     /// How many loops ever acted, and how many of those were worth telling: at
-    /// some row a thousandth of what went on in their group. At most two hundred
-    /// are told.
+    /// some row a thousandth of what went on in their group.
     pub found: usize,
     pub worth: usize,
     /// How many families were worth telling, of which at most two hundred are
-    /// told too: nothing where they were not all seen, or too many to add up.
+    /// told, with their loops as far as there is room: nothing where they were not
+    /// all seen, or too many to add up.
     pub lines: Option<usize>,
     /// `false` where there were too many loops to see all: these are then of the
     /// strongest at each row, as far as they were found by following the
@@ -191,6 +189,11 @@ impl LoopSearch {
     pub(crate) fn of_run_within(history: &History, ask: Ask) -> Result<LoopSearch, Box<Finding>> {
         let ready = Ready::new(&history.compiled, false)?;
         let (run, scores) = score::scores(&ready, history, ask.scores)?;
+        // A series that is told has every row that was saved.
+        let ask = Ask {
+            told: ask.told / scores.saved.every,
+            ..ask
+        };
         if ready.is_still(&run) {
             return LoopSearch::by_structure(ready, history, Some(&run), scores.saved);
         }
@@ -427,7 +430,6 @@ impl Ready {
                     stocks: Vec::new(),
                     loops: found.tallies[g as usize].loops,
                     meets: self.meets(g),
-                    periods: Vec::new(),
                 });
                 groups.len() - 1
             })
@@ -482,15 +484,7 @@ impl Ready {
                 groups[g].stocks.push(self.name(place));
             }
         }
-        for (g, group) in groups.iter_mut().enumerate() {
-            group.stocks.sort();
-            if structure || group.meets {
-                continue;
-            }
-            let of = loops.iter().enumerate().filter(|(_, l)| l.group == g);
-            let shares: Vec<(usize, &[f64])> = of.map(|(i, l)| (i, &l.share[..])).collect();
-            group.periods = periods::periods(&shares);
-        }
+        groups.iter_mut().for_each(|g| g.stocks.sort());
         Loops {
             structure,
             every: saved.every.max(1),

@@ -5,18 +5,7 @@
 // Analysis functions (loops, links and their scores)
 
 import { getExports, getMemory } from '@simlin/engine/internal/wasm';
-import {
-  free,
-  stringToWasm,
-  wasmToString,
-  allocOutPtr,
-  readOutPtr,
-  allocOutUsize,
-  readOutUsize,
-  readFloat64Array,
-  malloc,
-  copyToWasm,
-} from './memory';
+import { free, wasmToString, allocOutPtr, readOutPtr, readFloat64Array, copyToWasm } from './memory';
 import {
   SimlinModelPtr,
   SimlinSimPtr,
@@ -25,7 +14,9 @@ import {
   SimlinLinkPolarity,
   SimlinLoopPolarity,
   Link,
+  Links,
   Loop,
+  Loops,
 } from './types';
 import {
   simlin_error_free,
@@ -35,12 +26,12 @@ import {
   SimlinError,
 } from './error';
 
-/** Calls a function that takes a handle and gives a structure or an error. */
-function callForPtr(name: string, handle: number): number {
-  const fn = getExports()[name] as (handle: number, outErr: number) => number;
+/** Calls a function that gives a structure, or an error through its last argument. */
+function callForPtr(name: string, ...args: number[]): number {
+  const fn = getExports()[name] as (...args: number[]) => number;
   const outErrPtr = allocOutPtr();
   try {
-    const result = fn(handle, outErrPtr);
+    const result = fn(...args, outErrPtr);
     const errPtr = readOutPtr(outErrPtr);
 
     if (errPtr !== 0) {
@@ -68,12 +59,35 @@ export function simlin_analyze_get_loops(model: SimlinModelPtr): SimlinLoopsPtr 
 
 /**
  * Get the feedback loops of what a simulation has run so far, the most important
- * first, with the sign that each showed.
+ * first, with the sign and the scores of each.
  * @param sim Simulation pointer
  * @returns Loops pointer
  */
 export function simlin_analyze_get_loops_runtime(sim: SimlinSimPtr): SimlinLoopsPtr {
-  return callForPtr('simlin_analyze_get_loops_runtime', sim);
+  const noBudget = 0;
+  return callForPtr('simlin_analyze_get_loops_runtime', sim, noBudget);
+}
+
+/**
+ * Get the feedback loops of a run that a per-model wasm module made, as
+ * `simlin_analyze_get_loops_runtime` does of a simulation; the arguments are those
+ * of `simlin_analyze_links_from_wasm_results`.
+ * @returns Loops pointer (caller frees with `simlin_free_loops`)
+ */
+export function simlin_analyze_loops_from_wasm_results(
+  model: SimlinModelPtr,
+  slab: Uint8Array,
+  layoutBytes: Uint8Array,
+): SimlinLoopsPtr {
+  const slabPtr = copyToWasm(slab);
+  const layoutPtr = copyToWasm(layoutBytes);
+  try {
+    const name = 'simlin_analyze_loops_from_wasm_results';
+    return callForPtr(name, model, slabPtr, slab.length, layoutPtr, layoutBytes.length);
+  } finally {
+    free(slabPtr);
+    free(layoutPtr);
+  }
 }
 
 /**
@@ -96,27 +110,7 @@ export function simlin_free_loops(loops: SimlinLoopsPtr): void {
  * @returns Links pointer
  */
 export function simlin_analyze_get_links(sim: SimlinSimPtr, includeInternal = true): SimlinLinksPtr {
-  const exports = getExports();
-  const fn = exports.simlin_analyze_get_links as (sim: number, includeInternal: number, outErr: number) => number;
-
-  const outErrPtr = allocOutPtr();
-
-  try {
-    const result = fn(sim, includeInternal ? 1 : 0, outErrPtr);
-    const errPtr = readOutPtr(outErrPtr);
-
-    if (errPtr !== 0) {
-      const code = simlin_error_get_code(errPtr);
-      const message = simlin_error_get_message(errPtr) ?? 'Unknown error';
-      const details = readAllErrorDetails(errPtr);
-      simlin_error_free(errPtr);
-      throw new SimlinError(message, code, details);
-    }
-
-    return result;
-  } finally {
-    free(outErrPtr);
-  }
+  return callForPtr('simlin_analyze_get_links', sim, includeInternal ? 1 : 0);
 }
 
 /**
@@ -143,38 +137,21 @@ export function simlin_analyze_links_from_wasm_results(
   layoutBytes: Uint8Array,
   includeInternal = true,
 ): SimlinLinksPtr {
-  const exports = getExports();
-  const fn = exports.simlin_analyze_links_from_wasm_results as (
-    model: number,
-    slabPtr: number,
-    slabLen: number,
-    layoutPtr: number,
-    layoutLen: number,
-    includeInternal: number,
-    outErr: number,
-  ) => number;
-
   const slabPtr = copyToWasm(slab);
   const layoutPtr = copyToWasm(layoutBytes);
-  const outErrPtr = allocOutPtr();
-
   try {
-    const result = fn(model, slabPtr, slab.length, layoutPtr, layoutBytes.length, includeInternal ? 1 : 0, outErrPtr);
-    const errPtr = readOutPtr(outErrPtr);
-
-    if (errPtr !== 0) {
-      const code = simlin_error_get_code(errPtr);
-      const message = simlin_error_get_message(errPtr) ?? 'Unknown error';
-      const details = readAllErrorDetails(errPtr);
-      simlin_error_free(errPtr);
-      throw new SimlinError(message, code, details);
-    }
-
-    return result;
+    return callForPtr(
+      'simlin_analyze_links_from_wasm_results',
+      model,
+      slabPtr,
+      slab.length,
+      layoutPtr,
+      layoutBytes.length,
+      includeInternal ? 1 : 0,
+    );
   } finally {
     free(slabPtr);
     free(layoutPtr);
-    free(outErrPtr);
   }
 }
 
@@ -189,69 +166,15 @@ export function simlin_free_links(links: SimlinLinksPtr): void {
   fn(links);
 }
 
-/**
- * Get relative loop score for a specific loop.
- *
- * It is the loop's share of what all the loops of its partition did at each step.
- * A loop alone in its partition has a share of one whatever it does.
- *
- * @param sim Simulation pointer
- * @param loopId Loop identifier
- * @param stepCount Number of steps
- * @returns Float64Array with loop scores
- */
-export function simlin_analyze_get_relative_loop_score(
-  sim: SimlinSimPtr,
-  loopId: string,
-  stepCount: number,
-): Float64Array {
-  const exports = getExports();
-  const fn = exports.simlin_analyze_get_relative_loop_score as (
-    sim: number,
-    loopId: number,
-    results: number,
-    len: number,
-    outWritten: number,
-    outErr: number,
-  ) => void;
-
-  const loopIdPtr = stringToWasm(loopId);
-  const resultsPtr = malloc(stepCount * 8); // f64 array
-  const outWrittenPtr = allocOutUsize();
-  const outErrPtr = allocOutPtr();
-
-  try {
-    fn(sim, loopIdPtr, resultsPtr, stepCount, outWrittenPtr, outErrPtr);
-    const errPtr = readOutPtr(outErrPtr);
-
-    if (errPtr !== 0) {
-      const code = simlin_error_get_code(errPtr);
-      const message = simlin_error_get_message(errPtr) ?? 'Unknown error';
-      const details = readAllErrorDetails(errPtr);
-      simlin_error_free(errPtr);
-      throw new SimlinError(message, code, details);
-    }
-
-    const written = readOutUsize(outWrittenPtr);
-    // Use readFloat64Array to avoid alignment issues with Float64Array
-    return readFloat64Array(resultsPtr, written);
-  } finally {
-    free(loopIdPtr);
-    free(resultsPtr);
-    free(outWrittenPtr);
-    free(outErrPtr);
-  }
-}
-
 // Struct sizes for wasm32 target (expected values)
 // SimlinLoop: id: ptr(4), variables: ptr(4), var_count: usize(4), polarity: u32(4),
 // name: ptr(4), then a 4-byte pad so polarity_confidence: f64(8) lands 8-byte
-// aligned at offset 24, then partition: i32(4) at offset 32 and a 4-byte tail pad
-// (the struct's 8-byte alignment from the f64) = 40 bytes total. `partition`
-// (GH #685) grew the struct additively past its old 32-byte size;
-// validateStructSizes asserts this against simlin_sizeof_loop() so any
-// miscalculation fails loudly.
-const LOOP_SIZE = 40;
+// aligned at offset 24, then partition: i32(4) at offset 32, score: ptr(4),
+// score_len: usize(4), relative_score: ptr(4), relative_score_len: usize(4),
+// loop_count: usize(4), first_element: usize(4) at offset 56, element_count: usize(4)
+// = 64 bytes total. validateStructSizes asserts this against simlin_sizeof_loop()
+// so any miscalculation fails loudly.
+const LOOP_SIZE = 64;
 // SimlinLink: from: ptr(4), to: ptr(4), polarity: u32(4), score: ptr(4),
 // score_len: usize(4), relative_score: ptr(4), relative_score_len: usize(4),
 // scored_input_count: usize(4) (GH #998) = 32 bytes
@@ -316,102 +239,102 @@ export function validateStructSizes(): void {
   }
 }
 
-/**
- * Read loops from a SimlinLoops pointer.
- * @param loopsPtr Loops pointer
- * @returns Array of Loop objects
- */
-export function readLoops(loopsPtr: SimlinLoopsPtr): Loop[] {
-  if (loopsPtr === 0) return [];
-  ensureStructSizesValidated();
+/** The list that a structure begins with: where it is, and how many are in it. */
+function listAt(view: DataView, ptr: number): readonly [ptr: number, count: number] {
+  return [view.getUint32(ptr, true), view.getUint32(ptr + 4, true)];
+}
 
-  const memory = getMemory();
-  const view = new DataView(memory.buffer);
+/** The numbers of a list, or null for one that there is none of. */
+function seriesAt(view: DataView, ptr: number): Float64Array | null {
+  const [at, count] = listAt(view, ptr);
+  // Use readFloat64Array to avoid alignment issues with Float64Array
+  return at !== 0 && count > 0 ? readFloat64Array(at, count) : null;
+}
 
-  // Read count from SimlinLoops struct
-  const arrayPtr = view.getUint32(loopsPtr, true);
-  const count = view.getUint32(loopsPtr + 4, true);
-
+/** Loops of a list, whose elements' are given by where they are among `elements`. */
+function readLoopArray(
+  view: DataView,
+  [arrayPtr, count]: readonly [ptr: number, count: number],
+  elements: readonly Loop[],
+): Loop[] {
   const loops: Loop[] = [];
   for (let i = 0; i < count; i++) {
     const ptr = arrayPtr + i * LOOP_SIZE;
-
-    const idPtr = view.getUint32(ptr, true);
-    const varsPtr = view.getUint32(ptr + 4, true);
-    const varCount = view.getUint32(ptr + 8, true);
-    const polarity = view.getUint32(ptr + 12, true) as SimlinLoopPolarity;
-    const namePtr = view.getUint32(ptr + 16, true);
-    // 4-byte pad at ptr + 20 aligns the f64 polarity_confidence to offset 24.
-    const polarityConfidence = view.getFloat64(ptr + 24, true);
-    // partition is a SIGNED i32 at offset 32; -1 means no parent-level
-    // partition (mapped to null below). The rest of the SimlinLoops container
-    // (partitions, periods, whether the loops are all there are) is left unread
-    // here -- no TS/diagram consumer needs it yet; it is available via the C ABI
-    // and pysimlin.
-    const partition = view.getInt32(ptr + 32, true);
-
-    // Read variable names
+    const [varsPtr, varCount] = listAt(view, ptr + 4);
     const variables: string[] = [];
     for (let j = 0; j < varCount; j++) {
-      const varNamePtr = view.getUint32(varsPtr + j * 4, true);
-      const name = wasmToString(varNamePtr);
+      const name = wasmToString(view.getUint32(varsPtr + j * PTR_SIZE, true));
       if (name !== null) variables.push(name);
     }
-
-    const id = wasmToString(idPtr) ?? '';
-    // namePtr is NULL (0) for an enumerated loop with no modeler-assigned name.
-    const name = namePtr !== 0 ? wasmToString(namePtr) : null;
-    loops.push({ id, variables, polarity, name, polarityConfidence, partition: partition < 0 ? null : partition });
+    const namePtr = view.getUint32(ptr + 16, true);
+    const partition = view.getInt32(ptr + 32, true);
+    const [firstElement, elementCount] = listAt(view, ptr + 56);
+    loops.push({
+      id: wasmToString(view.getUint32(ptr, true)) ?? '',
+      variables,
+      polarity: view.getUint32(ptr + 12, true) as SimlinLoopPolarity,
+      // NULL (0) for a loop with no modeler-assigned name.
+      name: namePtr !== 0 ? wasmToString(namePtr) : null,
+      // A 4-byte pad at ptr + 20 aligns the f64 to offset 24.
+      polarityConfidence: view.getFloat64(ptr + 24, true),
+      // -1 for a loop that is in no partition.
+      partition: partition < 0 ? null : partition,
+      score: seriesAt(view, ptr + 36),
+      relativeScore: seriesAt(view, ptr + 44),
+      loopCount: view.getUint32(ptr + 52, true),
+      elements: elements.slice(firstElement, firstElement + elementCount),
+    });
   }
-
   return loops;
+}
+
+/**
+ * Read loops from a SimlinLoops pointer.
+ *
+ * The partitions and the periods over which each loop led are left unread: no
+ * consumer in TypeScript needs them yet, and the C ABI and pysimlin have them.
+ * @param loopsPtr Loops pointer
+ * @returns The loops, and whether and of how many they are all
+ */
+export function readLoops(loopsPtr: SimlinLoopsPtr): Loops {
+  if (loopsPtr === 0) return { loops: [], complete: false, total: null, scoredEvery: 1 };
+  ensureStructSizesValidated();
+
+  const view = new DataView(getMemory().buffer);
+  // SimlinLoops: loops, partitions and periods, each a pointer and a count, then
+  // complete: bool(1) at offset 24, total: i32(4) at 28, scored_every: usize(4), and
+  // elements as a pointer and a count.
+  const total = view.getInt32(loopsPtr + 28, true);
+  return {
+    loops: readLoopArray(view, listAt(view, loopsPtr), readLoopArray(view, listAt(view, loopsPtr + 36), [])),
+    complete: view.getUint8(loopsPtr + 24) !== 0,
+    total: total < 0 ? null : total,
+    scoredEvery: view.getUint32(loopsPtr + 32, true),
+  };
 }
 
 /**
  * Read links from a SimlinLinks pointer.
  * @param linksPtr Links pointer
- * @returns Array of Link objects
+ * @returns The links, and which steps their scores are of
  */
-export function readLinks(linksPtr: SimlinLinksPtr): Link[] {
-  if (linksPtr === 0) return [];
+export function readLinks(linksPtr: SimlinLinksPtr): Links {
+  if (linksPtr === 0) return { links: [], scoredEvery: 1 };
   ensureStructSizesValidated();
 
-  const memory = getMemory();
-  const view = new DataView(memory.buffer);
-
-  // Read count from SimlinLinks struct
-  const arrayPtr = view.getUint32(linksPtr, true);
-  const count = view.getUint32(linksPtr + 4, true);
-
+  const view = new DataView(getMemory().buffer);
+  const [arrayPtr, count] = listAt(view, linksPtr);
   const links: Link[] = [];
   for (let i = 0; i < count; i++) {
     const ptr = arrayPtr + i * LINK_SIZE;
-
-    const fromPtr = view.getUint32(ptr, true);
-    const toPtr = view.getUint32(ptr + 4, true);
-    const polarity = view.getUint32(ptr + 8, true) as SimlinLinkPolarity;
-    const scorePtr = view.getUint32(ptr + 12, true);
-    const scoreLen = view.getUint32(ptr + 16, true);
-    const relScorePtr = view.getUint32(ptr + 20, true);
-    const relScoreLen = view.getUint32(ptr + 24, true);
-    const scoredInputCount = view.getUint32(ptr + 28, true);
-
-    const from = wasmToString(fromPtr) ?? '';
-    const to = wasmToString(toPtr) ?? '';
-
-    let score: Float64Array | null = null;
-    if (scorePtr !== 0 && scoreLen > 0) {
-      // Use readFloat64Array to avoid alignment issues with Float64Array
-      score = readFloat64Array(scorePtr, scoreLen);
-    }
-
-    let relativeScore: Float64Array | null = null;
-    if (relScorePtr !== 0 && relScoreLen > 0) {
-      relativeScore = readFloat64Array(relScorePtr, relScoreLen);
-    }
-
-    links.push({ from, to, polarity, score, relativeScore, scoredInputCount });
+    links.push({
+      from: wasmToString(view.getUint32(ptr, true)) ?? '',
+      to: wasmToString(view.getUint32(ptr + 4, true)) ?? '',
+      polarity: view.getUint32(ptr + 8, true) as SimlinLinkPolarity,
+      score: seriesAt(view, ptr + 12),
+      relativeScore: seriesAt(view, ptr + 20),
+      scoredInputCount: view.getUint32(ptr + 28, true),
+    });
   }
-
-  return links;
+  return { links, scoredEvery: view.getUint32(linksPtr + 8, true) };
 }

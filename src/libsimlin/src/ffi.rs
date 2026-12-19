@@ -53,8 +53,8 @@ pub struct SimlinResults {
 /// expressed both signs over a simulation but one dominates with high
 /// confidence; they are reported here verbatim rather than coalesced down to
 /// `Reinforcing`/`Balancing` (GH #495).  The companion
-/// `SimlinLoop.polarity_confidence` / `SimlinDiscoveredLoop.polarity_confidence`
-/// carries the `[0.0, 1.0]` confidence ratio behind the classification.
+/// `SimlinLoop.polarity_confidence` carries the `[0.0, 1.0]` confidence ratio
+/// behind the classification.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SimlinLoopPolarity {
@@ -146,10 +146,14 @@ impl TryFrom<u32> for SimlinJsonFormat {
     }
 }
 
-/// A single feedback loop
+/// A feedback loop, or those that the elements of an array have alike as one.
 #[repr(C)]
 pub struct SimlinLoop {
+    /// `r1`, `b2`, `u3`, or `r1[north]` for the loop of one element
+    /// (`simlin_analyze_get_loops`).
     pub id: *mut c_char,
+    /// The variables around the loop, each once (`var_count` of them): with their
+    /// elements for one loop, and without for those of an array taken as one.
     pub variables: *mut *mut c_char,
     pub var_count: usize,
     pub polarity: SimlinLoopPolarity,
@@ -162,6 +166,27 @@ pub struct SimlinLoop {
     /// of the model. It is of this one result: the names of a partition's stocks
     /// are what two results have in common.
     pub partition: i32,
+    /// The loop's score at each saved step (`score_len` of them), or NULL where
+    /// there is none: of a model that was not run, or has a conveyor or a queue. A
+    /// step at which a score is not defined is NaN.
+    pub score: *mut f64,
+    pub score_len: usize,
+    /// That over the sizes of the scores of every loop that it is measured against,
+    /// from -1 to 1, or NULL where `score` is: below zero where it counteracted
+    /// change, and zero where it did nothing. A loop alone has a share of one
+    /// whatever it does, and `score` says more of it.
+    pub relative_score: *mut f64,
+    pub relative_score_len: usize,
+    /// How many loops it is: more than one for those that the elements of an array
+    /// have alike.
+    pub loop_count: usize,
+    /// Those by themselves, the most important first: `element_count` of
+    /// `SimlinLoops.elements`, from `first_element` on. None for one loop, and fewer
+    /// than `loop_count` where some did too little to speak of, or were too many.
+    /// The share of each is of what went on among the stocks that it feeds, and
+    /// where those are its own that of all of them is the mean of theirs.
+    pub first_element: usize,
+    pub element_count: usize,
 }
 
 /// List of loops returned by analysis
@@ -171,18 +196,31 @@ pub struct SimlinLoops {
     pub count: usize,
     /// The partitions that the loops are in, in the order the loops first come to
     /// them.
-    pub partitions: *mut SimlinDiscoveredPartition,
+    pub partitions: *mut SimlinPartition,
     pub partition_count: usize,
     /// Which loops led and when, partition by partition: none for the loops of a
     /// model that was not run, nor in a partition where elements of an array meet
     /// in a total.
     pub periods: *mut SimlinDominantPeriod,
     pub period_count: usize,
-    /// Whether these are all the loops there are: of the run those that acted, and
-    /// of a model those that its equations make. Where they are not, there were
-    /// too many to look at, and these are the strongest that were found of a run
-    /// or the shortest of a model.
+    /// Whether none was left out: `total` is known and is `count`. A loop that
+    /// never was a thousandth of what went on in its partition is not told of
+    /// either way.
     pub complete: bool,
+    /// How many there would be with all of them, or -1 where nobody counted them:
+    /// there were too many to look at, or whoever asked had no more time. Where it
+    /// is more than `count` (at most some 200 are listed) these are the strongest
+    /// of each partition and of each step, and then the most important others; of a
+    /// model that was not run they are the shortest.
+    pub total: i32,
+    /// The scores are of the first saved step and of every so many after it: 1
+    /// where each was scored, and more where that would have been too much. A step
+    /// that was not scored has the values of the last one before it that was.
+    pub scored_every: usize,
+    /// The loops of single elements that `loops` stand for, those of each one after
+    /// those of the last (`SimlinLoop.first_element`).
+    pub elements: *mut SimlinLoop,
+    pub element_count: usize,
 }
 
 /// What a variable has on another, through all the ways that it has: what a model
@@ -212,37 +250,14 @@ pub struct SimlinLink {
 pub struct SimlinLinks {
     pub links: *mut SimlinLink,
     pub count: usize,
-}
-
-/// A loop of a run, with its share of what went on at every saved step.
-#[repr(C)]
-pub struct SimlinDiscoveredLoop {
-    /// `r1`, `b2`, `u3`, or `r1[north]` for the loop of one element of an array
-    /// (`simlin_analyze_get_loops`).
-    pub id: *mut c_char,
-    /// The variables around the loop, each once (`var_count` of them), with their
-    /// elements.
-    pub variables: *mut *mut c_char,
-    pub var_count: usize,
-    pub polarity: SimlinLoopPolarity,
-    /// The loop's share of all that the loops of its partition did at each saved
-    /// step (`importance_len` of them), from -1 to 1: below zero where it
-    /// counteracted change, and zero where it did nothing.
-    pub importance: *mut f64,
-    pub importance_len: usize,
-    /// The name that the model gives the loop (`SetLoopName`), or NULL.
-    pub name: *mut c_char,
-    /// Its place in `SimlinDiscoveryResult.partitions`, or -1 for a loop that
-    /// passes no stock of the model.
-    pub partition: i32,
-    /// How much of what the loop did was of one sign, from 0 to 1.
-    pub polarity_confidence: f64,
+    /// As `SimlinLoops.scored_every`, of the links' scores.
+    pub scored_every: usize,
 }
 
 /// Stocks that feed each other. A loop's share is of what went on in its own
 /// partition, so only the loops of one partition compare.
 #[repr(C)]
-pub struct SimlinDiscoveredPartition {
+pub struct SimlinPartition {
     /// The names of the stocks, each element of an array by itself, in order
     /// (`stock_count` of them).
     pub stocks: *mut *mut c_char,
@@ -268,37 +283,4 @@ pub struct SimlinDominantPeriod {
     /// Its place in the partitions of the same result, or -1 for a loop that is in
     /// none.
     pub partition: i32,
-}
-
-/// The loops of one run of a model, when each led, and whether they are all of
-/// them.
-#[repr(C)]
-pub struct SimlinDiscoveryResult {
-    pub loops: *mut SimlinDiscoveredLoop,
-    pub loop_count: usize,
-    pub periods: *mut SimlinDominantPeriod,
-    pub period_count: usize,
-    /// The partitions that the loops are in, in the order the loops first come to
-    /// them.
-    pub partitions: *mut SimlinDiscoveredPartition,
-    pub partition_count: usize,
-    /// Whether the search was cut short, by `budget_ms` or by the engine's own
-    /// bounds: `loops` is then the strongest of those that were seen.
-    pub truncated: bool,
-    /// Always false: `truncated` says all there is to say.
-    pub agg_recovery_truncated: bool,
-    /// Whether every loop that acted in the run was seen, so that one that is not
-    /// listed did not matter: `loops` leaves out those that were never a
-    /// thousandth of what went on in their partition, and what is over a cap. False
-    /// where there is an `analysis_error`.
-    pub enumeration_complete: bool,
-    /// How many loops were a thousandth of what went on in their partition at some
-    /// step: more than `loop_count` where the cap left some out.
-    pub retained_loops: usize,
-    /// How many loops acted in the run at all, or -1 where `enumeration_complete`
-    /// is false.
-    pub universe_loops: i64,
-    /// Why there are no loops, where the model does not compile or does not run, or
-    /// NULL. Look at it first: every other field is then empty.
-    pub analysis_error: *mut c_char,
 }

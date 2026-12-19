@@ -88,7 +88,7 @@ pub use experiment::{
 };
 pub use loops::{
     AnalyzeLoopsInput, AnalyzeLoopsOutput, ChainLink, CutLink, CutReport, DominanceSpan,
-    InactiveLoops, LoopBasis, LoopPolarityName, LoopReport, LoopShare, OmittedLoops,
+    ElementLoop, InactiveLoops, LoopBasis, LoopPolarityName, LoopReport, LoopShare, OmittedLoops,
     PartitionReport,
 };
 pub use outline::{

@@ -822,7 +822,7 @@ fn a_persons_work_on_a_project_waits_for_no_tool_call() {
             assert!(err.is_null());
             simlin_sim_run_to_end(sim, &mut err);
             assert!(err.is_null());
-            let loops = simlin_analyze_get_loops_runtime(sim, &mut err);
+            let loops = simlin_analyze_get_loops_runtime(sim, 0, &mut err);
             assert!(err.is_null() && (*loops).count == 1);
             simlin_free_loops(loops);
             simlin_sim_unref(sim);

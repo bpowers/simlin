@@ -10,7 +10,7 @@
  * used, and loop/link analysis. It has no WASM references.
  */
 
-import { Link, Loop } from './types';
+import { Link, LoopList } from './types';
 
 /**
  * Data needed to construct a Run.
@@ -18,7 +18,7 @@ import { Link, Loop } from './types';
 export interface RunData {
   varNames: string[];
   results: Map<string, Float64Array>;
-  loops: readonly Loop[];
+  loops: LoopList | null;
   links: readonly Link[];
   stepCount: number;
   overrides: Record<string, number>;
@@ -33,7 +33,7 @@ export interface RunData {
 export class Run {
   private _varNames: string[];
   private _results: Map<string, Float64Array>;
-  private _loops: readonly Loop[];
+  private _loops: LoopList | null;
   private _links: readonly Link[];
   private _stepCount: number;
   private _overrides: Record<string, number>;
@@ -95,10 +95,10 @@ export class Run {
   }
 
   /**
-   * Get the feedback loops of the run, the most important first: empty unless it
+   * Get the feedback loops of the run, the most important first: null unless it
    * was made with `analyzeLtm`. `Model.loops()` has the model's without a run.
    */
-  get loops(): readonly Loop[] {
+  get loops(): LoopList | null {
     return this._loops;
   }
 

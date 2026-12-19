@@ -14,8 +14,6 @@ import threading
 import warnings
 from typing import TYPE_CHECKING, Any, Self, TypeVar
 
-import numpy as np
-
 from ._dt import parse_dt
 from ._ffi import (
     _register_finalizer,
@@ -30,7 +28,7 @@ from ._ffi import (
     string_to_c,
 )
 from ._widget_core import user_stacklevel
-from .analysis import Analysis, Link, LinkPolarity, Loop, LoopPolarity, Partition
+from .analysis import Analysis, Link, LinkPolarity
 from .diagram import Diagram
 from .errors import (
     ErrorKind,
@@ -75,6 +73,7 @@ if TYPE_CHECKING:
     from pathlib import Path
     from types import TracebackType
 
+    from .analysis import Loop, Partition
     from .project import Project
     from .run import Run
     from .sim import Sim
@@ -661,60 +660,16 @@ class Model:
             units=sim_specs.get("timeUnits") or None,
         )
 
-    def _get_loops_and_partitions(self) -> tuple[list[Loop], list[Partition]]:
-        """Read the model's loops AND their cycle partitions from a single FFI
-        call, so a loop's ``partition`` index and the ``Partition`` it names come
-        from the same result (the indices are result-scoped -- see
-        :attr:`Loop.partition`).
-        """
+    def _structure(self) -> Analysis:
+        """The loops that the model's equations make, with their partitions."""
+        from ._loops import take_loops
+
         with self._lock:
             self._check_alive()
             err_ptr = ffi.new("SimlinError **")
             loops_ptr = lib.simlin_analyze_get_loops(self._ptr, err_ptr)
             check_out_error(err_ptr, "Get loops")
-
-        if loops_ptr == ffi.NULL:
-            return [], []
-
-        try:
-            loops: list[Loop] = []
-            for i in range(loops_ptr.count):
-                c_loop = loops_ptr.loops[i]
-
-                variables = []
-                for j in range(c_loop.var_count):
-                    var_name = c_to_string(c_loop.variables[j])
-                    if var_name:
-                        variables.append(var_name)
-
-                loop = Loop(
-                    id=c_to_string(c_loop.id) or f"loop_{i}",
-                    variables=tuple(variables),
-                    polarity=LoopPolarity(c_loop.polarity),
-                    polarity_confidence=float(c_loop.polarity_confidence),
-                    name=c_to_string(c_loop.name),
-                    # The result-scoped index into the partitions list below, or
-                    # -1 for none.
-                    partition=None if c_loop.partition < 0 else int(c_loop.partition),
-                )
-                loops.append(loop)
-
-            partitions: list[Partition] = []
-            for i in range(loops_ptr.partition_count):
-                c_part = loops_ptr.partitions[i]
-                stocks = []
-                for j in range(c_part.stock_count):
-                    stock = c_to_string(c_part.stocks[j])
-                    if stock:
-                        stocks.append(stock)
-                partitions.append(
-                    Partition(stocks=tuple(stocks), loop_count=int(c_part.loop_count))
-                )
-
-            return loops, partitions
-
-        finally:
-            lib.simlin_free_loops(loops_ptr)
+        return take_loops(loops_ptr)
 
     def get_loops(self) -> list[Loop]:
         """The feedback loops that the model's equations make (:attr:`loops`).
@@ -722,8 +677,7 @@ class Model:
         Returns:
             List of Loop objects
         """
-        loops, _partitions = self._get_loops_and_partitions()
-        return loops
+        return list(self._structure().loops)
 
     @property
     def loops(self) -> tuple[Loop, ...]:
@@ -733,7 +687,7 @@ class Model:
         ``UNDETERMINED`` where they settle none, as where a stock is multiplied by
         another: a run says what those are. The loops that the elements of an array
         have alike are one loop, by the names of its variables without their
-        elements.
+        elements, with each by itself in its :attr:`Loop.elements`.
 
         :attr:`Run.loops` has the same loops by the same numbers (:attr:`Loop.id`), with
         what each did.
@@ -761,32 +715,23 @@ class Model:
         Returns:
             Tuple of Partition objects.
         """
-        _loops, partitions = self._get_loops_and_partitions()
-        return tuple(partitions)
+        return self._structure().partitions
 
     def analyze(self, timeout: float | None = None) -> Analysis:
-        """Run the model as it is and list the loops of each element by itself.
-
-        These are the loops of :attr:`Run.loops` for the base case, but that the
-        loop of each element of an array is one of its own, ``r1[north]``, in the
-        partition of the stocks that feed each other with it, and with a timeline
-        of its own. Only where elements of an array meet in a total are their loops
-        one, without periods. A loop that never acted is not among them.
+        """The loops of the model run as it is: :attr:`Run.analysis` of
+        :attr:`base_case`, with a limit on the time to spend looking for them.
 
         Check the result in this order:
 
         * ``analysis_error`` is non-``None`` when the model does not compile or
           run, and every other field is then empty.
-        * ``enumeration_complete`` is True when every loop that acted was seen.
-          Otherwise there were too many, or the ``timeout`` elapsed, and ``loops``
-          has the strongest that were found: a loop missing from it is not evidence
-          that the model lacks it.
-        * ``universe_loops`` is how many loops acted, or ``None`` when nobody
-          counted them all (``None`` and ``0`` are different claims).
-        * ``retained_loops`` is how many loops ever held a thousandth of what went
-          on in their partition. When it exceeds what ``loops`` has, ``loops`` is a
-          SUBSET of them, with every step's leading loop in each partition and the
-          most important of the others.
+        * ``complete`` is True when no loop that says anything was left out.
+          Otherwise a loop missing from ``loops`` is not evidence that the model
+          lacks it.
+        * ``total`` is then how many there are, of which ``loops`` has the leading
+          loops of each partition and each step and the most important of the
+          others, or ``None`` when nobody counted them: there were too many to look
+          at, or the ``timeout`` elapsed.
 
         Args:
             timeout: Maximum seconds to spend looking for loops, or ``None`` for no
@@ -800,113 +745,22 @@ class Model:
 
         Example:
             >>> analysis = model.analyze(timeout=5.0)
-            >>> if analysis.truncated:
-            ...     print("not every loop was looked at")
+            >>> if not analysis.complete:
+            ...     print(f"{len(analysis.loops)} of {analysis.total or 'too many'} loops")
             >>> for loop in analysis.loops:
             ...     print(loop.id, loop.average_importance())
         """
-        from .run import DominantPeriod
-
         if timeout is not None and timeout < 0:
             raise ValueError(f"timeout must be non-negative, got {timeout}")
 
-        # The FFI takes a millisecond budget where 0 means unlimited; map a
-        # None/absent timeout to 0 and round a fractional-millisecond positive
-        # timeout up to at least 1ms so a tiny positive value never silently
-        # becomes "unlimited".
-        budget_ms = 0 if timeout is None else max(1, round(timeout * 1000.0))
-
-        with self._lock:
-            self._check_alive()
-            err_ptr = ffi.new("SimlinError **")
-            result_ptr = lib.simlin_analyze_discover_loops(self._ptr, budget_ms, err_ptr)
-            check_out_error(err_ptr, "Discover loops")
-
-        if result_ptr == ffi.NULL:
-            # No result to describe: nothing ran, so nothing is claimed about
-            # completeness either (`enumeration_complete` False,
-            # `universe_loops` None -- the "no universe reported" value).
-            return Analysis(loops=(), dominant_periods=(), truncated=False, partitions=())
-
         try:
-            loops: list[Loop] = []
-            for i in range(result_ptr.loop_count):
-                c_loop = result_ptr.loops[i]
-
-                variables = []
-                for j in range(c_loop.var_count):
-                    var_name = c_to_string(c_loop.variables[j])
-                    if var_name:
-                        variables.append(var_name)
-
-                behavior_ts = None
-                if c_loop.importance_len > 0 and c_loop.importance != ffi.NULL:
-                    behavior_ts = np.frombuffer(
-                        ffi.buffer(c_loop.importance, c_loop.importance_len * 8),
-                        dtype=np.float64,
-                    ).copy()
-
-                loops.append(
-                    Loop(
-                        id=c_to_string(c_loop.id) or f"loop_{i}",
-                        variables=tuple(variables),
-                        polarity=LoopPolarity(c_loop.polarity),
-                        polarity_confidence=float(c_loop.polarity_confidence),
-                        behavior_time_series=behavior_ts,
-                        name=c_to_string(c_loop.name),
-                        partition=None if c_loop.partition < 0 else int(c_loop.partition),
-                    )
-                )
-
-            periods: list[DominantPeriod] = []
-            for i in range(result_ptr.period_count):
-                c_period = result_ptr.periods[i]
-                dominant_loops = []
-                for j in range(c_period.dominant_loop_count):
-                    loop_id = c_to_string(c_period.dominant_loops[j])
-                    if loop_id:
-                        dominant_loops.append(loop_id)
-                periods.append(
-                    DominantPeriod(
-                        dominant_loops=tuple(dominant_loops),
-                        start_time=float(c_period.start),
-                        end_time=float(c_period.end),
-                        partition=None if c_period.partition < 0 else int(c_period.partition),
-                    )
-                )
-
-            partitions: list[Partition] = []
-            for i in range(result_ptr.partition_count):
-                c_partition = result_ptr.partitions[i]
-                stocks = []
-                for j in range(c_partition.stock_count):
-                    stock = c_to_string(c_partition.stocks[j])
-                    if stock:
-                        stocks.append(stock)
-                partitions.append(
-                    Partition(
-                        stocks=tuple(stocks),
-                        loop_count=int(c_partition.loop_count),
-                    )
-                )
-
-            # `universe_loops` rides the FFI as an int64 with -1 meaning
-            # "the fallback sampled, so there is no universe" -- decoded back
-            # to None here so a caller never mistakes the sentinel for a count.
-            universe_loops = int(result_ptr.universe_loops)
-            return Analysis(
-                loops=tuple(loops),
-                dominant_periods=tuple(periods),
-                truncated=bool(result_ptr.truncated),
-                agg_recovery_truncated=bool(result_ptr.agg_recovery_truncated),
-                partitions=tuple(partitions),
-                enumeration_complete=bool(result_ptr.enumeration_complete),
-                retained_loops=int(result_ptr.retained_loops),
-                universe_loops=None if universe_loops < 0 else universe_loops,
-                analysis_error=c_to_string(result_ptr.analysis_error),
-            )
-        finally:
-            lib.simlin_free_discovery_result(result_ptr)
+            run = self.base_case
+        except SimlinRuntimeError as error:
+            return Analysis(loops=(), analysis_error=str(error))
+        if timeout is None:
+            return run.analysis
+        # The engine takes 0 for no limit, which no positive timeout may round to.
+        return run._sim._analyze(budget_ms=max(1, round(timeout * 1000.0)))
 
     def simulate(
         self,

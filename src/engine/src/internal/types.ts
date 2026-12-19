@@ -172,6 +172,13 @@ export interface Link {
   scoredInputCount: number;
 }
 
+// The links of a SimlinLinks, and which steps their scores are of: the first
+// and every so many after it.
+export interface Links {
+  links: Link[];
+  scoredEvery: number;
+}
+
 // Loop structure - matches SimlinLoop in simlin.h
 export interface Loop {
   id: string;
@@ -188,4 +195,20 @@ export interface Loop {
   // parent-level partition. Indices are dense, first-appearance order; not
   // stable across edits -- key on the partition stock set for durable identity.
   partition: number | null;
+  // Its score at each saved step and its share of what went on in its partition;
+  // null for a loop of a model that was not run.
+  score: Float64Array | null;
+  relativeScore: Float64Array | null;
+  // How many loops it is, and those of an array's elements by themselves.
+  loopCount: number;
+  elements: Loop[];
+}
+
+// The loops of a SimlinLoops, and what it says of them.
+export interface Loops {
+  loops: Loop[];
+  complete: boolean;
+  // How many there would be with none left out, or null where nobody counted.
+  total: number | null;
+  scoredEvery: number;
 }

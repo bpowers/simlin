@@ -83,7 +83,8 @@ For build/test/lint commands, see [docs/dev/commands.md](/docs/dev/commands.md).
   The decode half is unit-tested by the pure `decodeWasmError` tests.
 - `Sim.getLinks` and `Run.links` on a wasm sim hand the rows its module saved to `simlin_analyze_links_from_wasm_results`, which makes the run again to ask for its links, so they are those of the same run on the engine.
   The wasm sim retains its model pointer (`simlin_model_ref`/`unref` paired with `simNew`/`dispose`) so the from-wasm analysis FFI has a valid handle.
-  `Sim.getLoops` has the run's loops with the signs they showed, and on a wasm sim the model's (`simlin_analyze_get_loops`).
+  `Sim.getLoops` is the run's loops in the same way (`simlin_analyze_loops_from_wasm_results`).
+  A `LoopList` says of how many loops it is a part (`total`, `complete`) and which steps were scored (`scoredEvery`); the loops of an array's elements are one, with each in its `elements`.
   `enableLtm`, or `analyzeLtm` of `Model.run`, says that a `Run` is to have its loops and links; either can be asked of any `Sim`.
   A model that the wasm backend cannot lower is refused with the `WasmGenError` and never run on another engine instead.
 

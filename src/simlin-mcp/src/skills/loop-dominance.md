@@ -27,7 +27,8 @@ for loop in run.loops:
 Each `Loop` has:
 
 - `id` -- Loop identifier string (e.g., `"r1"`, `"b2"`, `"u3"`). The letter is what the loop was in this run: reinforcing, balancing or undetermined. The number is the loop's own in every run of the model, so `r1` in one run and `b1` in another are one loop, unless the ids in `model.loops` begin with `s`: that is a model with more loops than can be listed, which has them numbered anew in each run, by how much they mattered; compare those by `variables`
-- `variables` -- Tuple of variable names forming the loop. The loops that the elements of an array have alike are one loop, by the names without elements; `model.analyze()` lists each element's by itself (`"r1[north]"`)
+- `variables` -- Tuple of variable names forming the loop. The loops that the elements of an array have alike are one loop, by the names without elements
+- `elements` -- For such a loop, a tuple of each element's by itself (`"r1[north]"`), the most important first, each a `Loop` with a polarity, a score and an importance of its own; empty otherwise. `loop_count` is how many it stands for
 - `polarity` -- One of five `LoopPolarity` variants:
   - `LoopPolarity.REINFORCING` -- every loop-score sample is positive (R)
   - `LoopPolarity.BALANCING` -- every loop-score sample is negative (B)
@@ -36,7 +37,7 @@ Each `Loop` has:
   - `LoopPolarity.UNDETERMINED` -- mixed signs with neither side dominant enough to clear the threshold (U)
 
   `Run.loops` can return any of the five; `Model.loops` reports a sign only where the equations settle it whatever a run does, and `UNDETERMINED` otherwise, so never the `MOSTLY_*` variants.
-- `behavior_time_series` -- NumPy array of signed relative loop scores in `[-1, 1]` per timestep (from `Run.loops` and `Model.analyze()`; `None` for structural loops from `Model.loops`). Each value is the loop's share of its cycle partition's total absolute loop score, sign preserved (a balancing loop reads negative), so `abs(...)` is comparable across loops
+- `behavior_time_series` -- NumPy array of signed relative loop scores in `[-1, 1]` per timestep (`None` for structural loops from `Model.loops`). Each value is the loop's share of its cycle partition's total absolute loop score, sign preserved (a balancing loop reads negative), so `abs(...)` is comparable across loops
 
 ### Importance Methods
 
@@ -102,7 +103,7 @@ plt.savefig("loop_dominance.png")
 Shade the plot background to show which loops dominate in each period:
 
 ```python
-colors = {"R1": "lightcoral", "B1": "lightblue", "B2": "lightgreen"}
+colors = {"r1": "lightcoral", "b2": "lightblue", "b3": "lightgreen"}
 
 fig, ax = plt.subplots(figsize=(10, 4))
 ax.plot(time, run.results["population"])
@@ -137,7 +138,11 @@ for loop in model.loops:
 
 ## Large Models
 
-`run.loops` has at most 200 loops: each step's leading loop in every partition and the most important of the others. `run.loops_complete` is `False` when there were too many loops to look at them all; a loop missing from the list is then not evidence that the model lacks it.
+`run.loops` has some 200 loops at most: the leading loops of every partition and step and the most important of the others. `run.analysis` says how that list was made:
+
+- `run.analysis.complete` -- `False` when loops were left out; a loop missing from the list is then not evidence that the model lacks it
+- `run.analysis.total` -- how many loops there are ("200 of 2592 loops"), or `None` when there were too many to count them
+- `run.analysis.scored_every` -- more than 1 when a long run was scored at the first of every so many steps; a lead then changes hands no nearer than that
 
 ## Finding the Most Important Loop
 

@@ -9,7 +9,6 @@ guards Python-level invariants.
 from __future__ import annotations
 
 import threading
-from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Self
 
 import numpy as np
@@ -23,7 +22,7 @@ from ._ffi import (
     lib,
     string_to_c,
 )
-from .analysis import Link, LinkPolarity, Loop, LoopPolarity, LtmMode
+from .analysis import Link, LinkPolarity, LtmMode
 from .errors import SimlinRuntimeError
 
 if TYPE_CHECKING:
@@ -31,8 +30,9 @@ if TYPE_CHECKING:
 
     from numpy.typing import NDArray
 
+    from .analysis import Analysis, Loop
     from .model import Model
-    from .run import DominantPeriod, Run, RunLoops
+    from .run import Run
 
 
 class Sim:
@@ -296,6 +296,8 @@ class Sim:
         Returns:
             List of Link objects with optional score data
         """
+        from ._loops import series
+
         with self._lock:
             self._check_alive()
             err_ptr = ffi.new("SimlinError **")
@@ -313,29 +315,16 @@ class Sim:
             for i in range(links_ptr.count):
                 c_link = links_ptr.links[i]
 
-                # Convert score array if present
-                score = None
-                if c_link.score_len > 0 and c_link.score != ffi.NULL:
-                    score = np.zeros(c_link.score_len, dtype=np.float64)
-                    for j in range(c_link.score_len):
-                        score[j] = c_link.score[j]
-
-                # Convert the relative-score array if present (GH #652). It is
-                # populated exactly when the raw score is, and has the same
-                # length; it is the comparable [-1, 1] series for ranking.
-                relative_score = None
-                if c_link.relative_score_len > 0 and c_link.relative_score != ffi.NULL:
-                    relative_score = np.zeros(c_link.relative_score_len, dtype=np.float64)
-                    for j in range(c_link.relative_score_len):
-                        relative_score[j] = c_link.relative_score[j]
-
                 link = Link(
                     from_var=c_to_string(getattr(c_link, "from")) or "",
                     to_var=c_to_string(c_link.to) or "",
                     polarity=LinkPolarity(c_link.polarity),
-                    score=score,
-                    relative_score=relative_score,
+                    score=series(c_link.score, c_link.score_len),
+                    # Populated exactly when the raw score is (GH #652): the
+                    # comparable [-1, 1] series for ranking.
+                    relative_score=series(c_link.relative_score, c_link.relative_score_len),
                     scored_input_count=int(c_link.scored_input_count),
+                    scored_every=int(links_ptr.scored_every),
                 )
                 links.append(link)
 
@@ -353,75 +342,24 @@ class Sim:
         has the polarity its equations give it. The numbers in the ids are those of
         :attr:`Model.loops` (see :attr:`Loop.id`).
 
-        :attr:`Run.loops` has the same loops, with the share of each at every step.
+        :attr:`Run.analysis` has the same loops with all there is to say of them.
 
         Raises:
             SimlinRuntimeError: If the simulation has no results (never run).
         """
-        return self._read_loops()[0]
+        return list(self._analyze().loops)
 
-    def _run_loops(self) -> RunLoops:
-        """The loops with the share of each, and when each led."""
-        from .run import RunLoops
-
-        # One analysis answers every call below, so nothing may move the
-        # simulation between them.
-        with self._lock:
-            loops, periods, complete = self._read_loops()
-            scored: list[Loop] = []
-            for loop in loops:
-                try:
-                    shares = self.get_relative_loop_score(loop.id)
-                except SimlinRuntimeError:
-                    # The loops of a model with a conveyor or a queue have none.
-                    scored.append(loop)
-                    continue
-                scored.append(replace(loop, behavior_time_series=shares))
-        return RunLoops(tuple(scored), tuple(periods), complete)
-
-    def _read_loops(self) -> tuple[list[Loop], list[DominantPeriod], bool]:
-        """The loops of the run so far, when each led, and whether they are all."""
-        from .run import DominantPeriod
+    def _analyze(self, budget_ms: int = 0) -> Analysis:
+        """The loops of the run so far, looked for no longer than ``budget_ms``
+        milliseconds, or as long as it takes for 0."""
+        from ._loops import take_loops
 
         with self._lock:
             self._check_alive()
             err_ptr = ffi.new("SimlinError **")
-            loops_ptr = lib.simlin_analyze_get_loops_runtime(self._ptr, err_ptr)
+            loops_ptr = lib.simlin_analyze_get_loops_runtime(self._ptr, budget_ms, err_ptr)
             check_out_error(err_ptr, "Get runtime loops")
-
-        try:
-            loops = []
-            for i in range(loops_ptr.count):
-                c_loop = loops_ptr.loops[i]
-                names = (c_to_string(c_loop.variables[j]) for j in range(c_loop.var_count))
-                loops.append(
-                    Loop(
-                        id=c_to_string(c_loop.id) or f"loop_{i}",
-                        variables=tuple(name for name in names if name),
-                        polarity=LoopPolarity(c_loop.polarity),
-                        polarity_confidence=float(c_loop.polarity_confidence),
-                        name=c_to_string(c_loop.name),
-                        partition=None if c_loop.partition < 0 else int(c_loop.partition),
-                    )
-                )
-            periods = []
-            for i in range(loops_ptr.period_count):
-                c_period = loops_ptr.periods[i]
-                ids = (
-                    c_to_string(c_period.dominant_loops[j])
-                    for j in range(c_period.dominant_loop_count)
-                )
-                periods.append(
-                    DominantPeriod(
-                        dominant_loops=tuple(id for id in ids if id),
-                        start_time=float(c_period.start),
-                        end_time=float(c_period.end),
-                        partition=None if c_period.partition < 0 else int(c_period.partition),
-                    )
-                )
-            return loops, periods, bool(loops_ptr.complete)
-        finally:
-            lib.simlin_free_loops(loops_ptr)
+        return take_loops(loops_ptr)
 
     def get_ltm_mode(self) -> LtmMode:
         """Whether this simulation was asked for its loops, and they have scores.

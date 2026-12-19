@@ -23,7 +23,7 @@ use simlin_engine::db::{
     LtmMode, LtmOverlay, SimlinDb, SourceProject, model_detected_loops, model_ltm_mode,
     model_ltm_variables, set_project_ltm_discovery_mode, sync_from_datamodel_incremental,
 };
-use simlin_engine::loops::{self, LoopAnalysis, LoopPolarity};
+use simlin_engine::loops::{self, LoopAnalysis, LoopPolarity, LoopSummary};
 use simlin_engine::ltm::LinkPolarity;
 use simlin_engine::simulation::{Compilation, Simulation};
 
@@ -132,28 +132,45 @@ fn word(polarity: LoopPolarity) -> &'static str {
     }
 }
 
-/// The loops that acted, as simlin-compiler has them, and the families that are
-/// one entry because their elements meet in a total.
+/// The loops that acted, as simlin-compiler has them: each element's by itself, as
+/// the bytecode compiler has them, but where elements meet in a total, and what goes
+/// round in those.
 fn new_side(of: &LoopAnalysis) -> (Side, BTreeSet<Vec<String>>) {
-    let list = of.by_element();
+    let list = of.list();
     let mut loops = Loops::new();
-    let mut keys = BTreeMap::new();
     let mut together = BTreeSet::new();
+    // By what they are measured against.
+    let mut groups: BTreeMap<Option<u32>, Vec<&LoopSummary>> = BTreeMap::new();
+    let key = |l: &LoopSummary| turned(l.variables().iter().map(|n| in_module(n)).collect());
     for l in list.loops.iter().filter(|_| of.has_scores()) {
-        let key = turned(l.variables().iter().map(|n| in_module(n)).collect());
-        if l.partition.is_some_and(|p| list.partitions[p].meets) {
-            together.insert(no_element(&key));
+        let meets = l.partition.is_some_and(|p| list.partitions[p].meets);
+        let mut each: Vec<&LoopSummary> = l.elements.iter().collect();
+        if meets || each.is_empty() {
+            each = vec![l];
         }
-        let told = loops.entry(key.clone()).or_default();
-        told.add(l.loops, word(l.polarity), &l.share, l.partition);
-        keys.insert(l.id.clone(), key);
+        for l in each.into_iter().filter(|l| l.has_acted()) {
+            let key = key(l);
+            if meets {
+                together.insert(no_element(&key));
+            } else {
+                groups.entry(l.group).or_default().push(l);
+            }
+            let told = loops.entry(key).or_default();
+            let group = l.group.map(|g| g as usize);
+            told.add(l.loops, word(l.polarity), &l.share, group);
+        }
     }
-    let periods = list.periods.iter().filter(|_| of.has_scores()).map(|p| {
-        let mut leaders: Vec<_> = p.dominant_loops.iter().map(|id| keys[id].clone()).collect();
-        leaders.sort();
-        (p.start.to_string(), p.end.to_string(), leaders)
-    });
-    let periods = periods.collect();
+    let mut periods = Periods::new();
+    for within in groups.values_mut() {
+        within.sort_by(|a, b| b.mean.total_cmp(&a.mean));
+        for p in of.periods(within) {
+            let led = p.dominant_loops.iter();
+            let led = led.filter_map(|id| within.iter().find(|l| l.id == *id));
+            let mut leaders: Vec<_> = led.map(|l| key(l)).collect();
+            leaders.sort();
+            periods.insert((p.start.to_string(), p.end.to_string(), leaders));
+        }
+    }
     (Side { loops, periods }, together)
 }
 
@@ -322,7 +339,7 @@ fn structure(
         entry.1.insert(word(polarity));
     };
     let (mut new, mut old) = (Known::new(), Known::new());
-    for l in ours.by_family().loops {
+    for l in ours.list().loops {
         add(&mut new, &l.variables(), l.loops, l.polarity);
     }
     let elements = &model_ltm_variables(db, model, source).loop_partitions;
@@ -538,8 +555,6 @@ const IN_MODULES: &str = "the loops inside a person's modules are there, and cou
 const STOCK_INSIDE: &str = "a loop whose only stock is inside a function counts with the others";
 const TIES: &str = "of two loops as strong as each other the one that ranks higher leads, \
                     where the bytecode compiler goes by the last bit of their scores";
-const TOLD: &str = "of more loops than are told, those of an array's elements that each stand \
-                    alone are told by one of them";
 /// Then links that nothing passes as the model runs.
 const AT_THE_START: &str = "what is read only as the model starts is no link";
 const ITSELF: &str = "a value that is kept from the step before is no link of a variable to itself";
@@ -573,7 +588,7 @@ const EXPECTED: &[Row] = &[
     ("test/builtin_init/builtin_init.stmx", &[(LinkOnlyOld, 1)], &[AT_THE_START]),
     ("test/cross_agg_ltm/cross_agg.stmx", &[(OnlyOld, 4), (Total, 3), (ModelOnlyOld, 4)], &[SUM_ONCE]),
     ("test/land_model/land_model.stmx", &[(Periods, 77), (LinkOnlyOld, 3), (LinkSign, 2)], &[TIES, AT_THE_START, BELOW_ZERO]),
-    ("test/metasd/FREE/FREE6/FREE6-original/free 6.mdl", &[(OnlyNew, 216), (OnlyOld, 3), (Periods, 3), (LinkOnlyOld, 2)], &[NO_NUMBER, TOLD, AT_THE_START]),
+    ("test/metasd/FREE/FREE6/FREE6-original/free 6.mdl", &[(OnlyNew, 216), (LinkOnlyOld, 2)], &[NO_NUMBER, AT_THE_START]),
     ("test/metasd/WRLD3-03/wrld3-03.mdl", &[(Total, 109), (Periods, 2)], &[STOCK_INSIDE]),
     ("test/modules_hares_and_foxes/modules_hares_and_foxes.stmx", &[(OnlyNew, 4), (Share, 1), (ModelOnlyNew, 4), (Periods, 14)], &[IN_MODULES]),
     ("test/previous/model.stmx", &[(LinkOnlyOld, 1), (LinkScore, 1)], &[ITSELF, FIRST_STEP]),

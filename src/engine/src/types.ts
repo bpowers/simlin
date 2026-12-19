@@ -600,16 +600,18 @@ export interface Link {
    * trivial groups (GH #998).
    */
   readonly scoredInputCount: number;
+  /** Which steps the scores are of, as {@link LoopList.scoredEvery} says of loops'. */
+  readonly scoredEvery: number;
 }
 
 /**
- * A feedback loop in the model.
+ * A feedback loop in the model, or those that the elements of an array have alike.
  */
 export interface Loop {
   /**
    * Loop identifier, such as `r1` or `b2`. The letter is what the loop is here, or
    * was in this run; the number is the loop's own in every run of a model whose
-   * loops can all be listed.
+   * loops can all be listed. The loop of one element of an array is `r1[north]`.
    */
   readonly id: string;
   /**
@@ -638,6 +640,43 @@ export interface Loop {
    * the partition's stock set for a durable identity.
    */
   readonly partition: number | null;
+  /** The loop's score at each saved step, if there is a run. */
+  readonly score?: Float64Array;
+  /**
+   * That over the sizes of the scores of every loop that it is measured against,
+   * from -1 to 1. A loop alone in its partition has a share of one whatever it
+   * does, and {@link score} says more of it.
+   */
+  readonly relativeScore?: Float64Array;
+  /** How many loops it is: more than one for those of an array's elements. */
+  readonly loopCount: number;
+  /**
+   * Those by themselves, the most important first: empty for one loop, and fewer
+   * than {@link loopCount} where some did too little to speak of or there were too
+   * many. The share of each is of what went on among the stocks that it feeds.
+   */
+  readonly elements: readonly Loop[];
+}
+
+/** The loops of a model or of a run, and whether they are all. */
+export interface LoopList {
+  /** The most important first; of a model that was not run, the shortest. */
+  readonly loops: readonly Loop[];
+  /**
+   * Whether none was left out but loops that never were a thousandth of what went
+   * on in their partition.
+   */
+  readonly complete: boolean;
+  /**
+   * How many there would be with none left out, of which at most some 200 are
+   * listed, or null where nobody counted them: there were too many to look at.
+   */
+  readonly total: number | null;
+  /**
+   * Scores are of the first saved step and of every so many after it: 1 where each
+   * was scored. A step that was not has the values of the last one that was.
+   */
+  readonly scoredEvery: number;
 }
 
 /**

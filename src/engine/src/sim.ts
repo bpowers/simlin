@@ -11,7 +11,7 @@
  */
 
 import { EngineBackend, SimHandle, SimEngine } from './backend';
-import { Link, Loop } from './types';
+import { Link, LoopList } from './types';
 import { Model } from './model';
 import { Run } from './run';
 
@@ -203,11 +203,9 @@ export class Sim {
 
   /**
    * Get the feedback loops of what was run so far, the most important first, with
-   * the sign that each showed. On the wasm engine they are those of the model's
-   * structure, as `Model.loops()` has them.
-   * @returns Array of Loop objects
+   * the sign and the scores that each showed.
    */
-  async getLoops(): Promise<Loop[]> {
+  async getLoops(): Promise<LoopList> {
     this.checkDisposed();
     return await this.backend.simGetLoops(this._handle);
   }
@@ -230,7 +228,7 @@ export class Sim {
     // on either engine: on a large model they take longer than the run, and the
     // editor makes a run after every edit and reads neither.
     const analyzed = this.ltmEnabled;
-    const [loops, links] = analyzed ? await Promise.all([this.getLoops(), this.getLinks()]) : [[], []];
+    const [loops, links] = analyzed ? await Promise.all([this.getLoops(), this.getLinks()]) : [null, []];
 
     return new Run({
       varNames,

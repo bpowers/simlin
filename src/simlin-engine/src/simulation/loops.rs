@@ -15,11 +15,9 @@
 //!   has more loops than its structure can list, a run's are numbered by how much
 //!   they matter in it, which says nothing of another run, and those of the
 //!   structure are `s1`, `s2`, ...
-//! - **Lists.** The loops that the elements of an array have alike are one entry
-//!   ([`LoopAnalysis::by_family`]), and `r1[north]` is the one of an element. A
-//!   caller that wants each element's loop on its own has
-//!   [`LoopAnalysis::by_element`], which still gives one entry for the elements
-//!   that meet in a total, where none of them is said to lead.
+//! - **One list.** The loops that the elements of an array have alike are one entry
+//!   ([`LoopAnalysis::list`]), with each element's in it by itself: `r1[north]`,
+//!   with a score and a share of its own.
 //!
 //! A model with a conveyor or a queue has no scores
 //! ([`super::runs_on_bytecode`]): its loops are those of its structure that pass
@@ -58,12 +56,22 @@ pub struct LoopSummary {
     pub chain: Vec<Step>,
     /// How many loops it is.
     pub loops: usize,
+    /// Those by themselves, the most important first and last those that never
+    /// acted: empty for one loop. Fewer than there are where some did too little to
+    /// speak of, or there was no room for all.
+    pub elements: Vec<LoopSummary>,
     /// Its place in [`LoopList::partitions`]. A loop that passes no stock of the
     /// model may have none.
     pub partition: Option<usize>,
+    /// What tells the loops that it is measured against: those of the same number,
+    /// in every list of the model. None for the loops of elements that go their own
+    /// way, taken together.
+    pub group: Option<u32>,
     /// Its score at each saved row, and its share of all that the loops of its
     /// partition did then, from -1 to 1: zero where it did nothing, and empty
-    /// where nothing was scored.
+    /// where nothing was scored. The share of an element's is of what went on among
+    /// the stocks that it feeds, which are its own where elements go their own way;
+    /// that of them all is then the mean of theirs.
     pub score: Vec<f64>,
     pub share: Vec<f64>,
     /// The mean of its share's size over the rows at which its partition acts.
@@ -73,6 +81,11 @@ pub struct LoopSummary {
 impl LoopSummary {
     pub fn variables(&self) -> Vec<String> {
         self.chain.iter().map(|s| s.name.clone()).collect()
+    }
+
+    /// Whether it did anything in the run.
+    pub fn has_acted(&self) -> bool {
+        self.share.iter().any(|s| *s != 0.0)
     }
 
     /// The variables of the model itself that it goes through, a module as one of
@@ -88,7 +101,7 @@ fn own_variables(chain: &[Step]) -> BTreeSet<String> {
 }
 
 /// Stocks that feed each other, whose loops compete, and copies of them for the
-/// elements of an array where those are listed as one.
+/// elements of an array that go their own way.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LoopPartition {
     /// By name, each element of an array by itself.
@@ -202,15 +215,27 @@ impl Named {
             )
         };
         let numbers = loops.families.iter().map(&mut number).collect();
-        let name = |f: &Family| {
+        // A file has a loop by its variables and not by the way it goes round them.
+        // Where there is one each way both have the name, told apart by that.
+        let of_given = |f: &Family| {
             let variables = own_variables(&f.chain);
-            let given = given.iter().find(|g| g.0 == variables);
-            given.map(|g| g.1.clone())
+            given.iter().position(|g| g.0 == variables)
+        };
+        let of: Vec<Option<usize>> = loops.families.iter().map(of_given).collect();
+        let name = |(f, named): (&Family, &Option<usize>)| {
+            let name = &given[(*named)?].1;
+            if of.iter().filter(|n| *n == named).count() == 1 {
+                return Some(name.clone());
+            }
+            let bare = |s: &Step| s.name.split('\u{b7}').next().unwrap_or(&s.name).to_string();
+            let mut round: Vec<String> = f.chain.iter().map(bare).collect();
+            round.dedup();
+            Some(format!("{name} ({})", round.join(", ")))
         };
         let size = |f: &Family| known.get(&f.id).map_or(f.loops, |k| k.1);
         Named {
             numbers,
-            names: loops.families.iter().map(name).collect(),
+            names: loops.families.iter().zip(&of).map(name).collect(),
             sizes: loops.families.iter().map(size).collect(),
             whole,
             loops,
@@ -308,31 +333,10 @@ impl<'a> Entry<'a> {
         let group = self.family().groups.first()?;
         Some(self.of.loops.groups[*group].id)
     }
-
-    /// Whether any other loop is measured against it, and the mean of its share:
-    /// what lists are ordered by.
-    fn rank(&self) -> (bool, f64) {
-        let of = &self.of.loops;
-        if let Some(l) = self.only {
-            return (of.loops[l].competes, of.loops[l].mean);
-        }
-        let family = self.family();
-        let all = family.groups.iter().map(|&g| of.groups[g].loops);
-        (all.sum::<usize>() > family.loops, family.mean)
-    }
 }
 
-/// What a partition of a list is of.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Part {
-    /// One group of variables that feed each other, by its number.
-    Group(u32),
-    /// Every group that loops of the same families are in, by one of them.
-    Copies(u32),
-}
-
-/// Groups that have families in common, which a list by family shows as one: the
-/// copies of a model that the elements of an array are.
+/// Groups that have families in common, which a list shows as one: the copies of a
+/// model that the elements of an array are.
 struct Copies<'a> {
     groups: BTreeMap<u32, &'a Group>,
     /// One of the groups that each is shown with.
@@ -373,10 +377,9 @@ impl<'a> Copies<'a> {
             .map(|(_, group)| *group)
     }
 
-    /// Whether elements of an array meet in a total in any that is shown with a
-    /// group.
-    fn meets(&self, group: Option<u32>) -> bool {
-        group.is_some_and(|g| self.of(self.root(g)).any(|g| g.meets))
+    /// Whether elements of an array meet in a total in any that is shown with one.
+    fn meets(&self, root: u32) -> bool {
+        self.of(root).any(|g| g.meets)
     }
 }
 
@@ -415,7 +418,7 @@ impl LoopAnalysis {
 
     /// The loops, those that the elements of an array have alike as one, and
     /// after them the loops of the model that never acted.
-    pub fn by_family(&self) -> LoopList {
+    pub fn list(&self) -> LoopList {
         let families = Self::families(&self.acted, true);
         let idle = Self::families(self.model.as_deref(), false);
         let is_idle = |e: &Entry| self.acted_family(e.family().id).is_none();
@@ -425,32 +428,23 @@ impl LoopAnalysis {
             (None, Some(model)) => model.loops.lines.filter(|_| model.whole),
             (None, None) => None,
         };
-        let mut list = self.list(families.chain(idle).collect());
-        list.total = total;
-        list
+        self.listed(families.chain(idle).collect(), total)
     }
 
-    /// The loops that acted, each element's by itself. Only where elements meet
-    /// in a total are they one: each is then a small part of what limits them
-    /// all, and none of them says more than that.
-    pub fn by_element(&self) -> LoopList {
-        self.list(self.elements(Self::families(&self.acted, true)))
-    }
-
-    /// The loops of the model that never acted, in the same way: of a model that
-    /// was not run, or in which nothing moved, all of them.
-    pub fn never_acted(&self) -> LoopList {
-        let model = Self::families(self.model.as_deref(), false);
-        let mut idle = self.elements(model);
-        idle.retain(|e| match (self.acted_family(e.family().id), e.only) {
-            (Some((acted, f)), Some(l)) => {
-                let element = e.of.element(l, true);
-                let told = &acted.loops.families[f].told;
-                told.iter().all(|&l| acted.element(l, true) != element)
-            }
-            (acted, _) => acted.is_none(),
+    /// When each of some loops led that are measured against each other, the most
+    /// important first: those of a partition, or the elements' of one group.
+    pub fn periods(&self, loops: &[&LoopSummary]) -> Vec<DominantPeriod> {
+        let shares = loops.iter().enumerate();
+        let shares: Vec<(usize, &[f64])> = shares.map(|(i, l)| (i, &l.share[..])).collect();
+        let periods = found::periods(&shares).into_iter();
+        let of = periods.map(|period| DominantPeriod {
+            start: self.time[period.first],
+            end: self.time[period.last],
+            dominant_loops: period.loops.iter().map(|&l| loops[l].id.clone()).collect(),
+            combined_score: period.share,
+            partition: loops[period.loops[0]].partition,
         });
-        self.list(idle)
+        of.collect()
     }
 
     /// One loop, by its id.
@@ -533,31 +527,31 @@ impl LoopAnalysis {
         Some((acted, family?))
     }
 
-    /// Families as the loops of each element, but for those whose elements meet in
-    /// a total: the most important first.
-    fn elements<'a>(&self, families: impl Iterator<Item = Entry<'a>>) -> Vec<Entry<'a>> {
-        let families: Vec<Entry> = families.collect();
-        let copies = Copies::new(&families);
-        let mut entries: Vec<Entry> = Vec::new();
-        for entry in families {
-            let told = &entry.family().told;
-            if copies.meets(entry.group()) || told.is_empty() {
-                entries.push(entry);
-                continue;
-            }
-            entries.extend(told.iter().map(|&l| Entry {
-                only: Some(l),
-                ..entry
-            }));
+    /// The loops of an entry by themselves. Of one that acted those of its elements
+    /// that did nothing are among the model's, if all that did are told.
+    fn elements(&self, entry: &Entry, partition: Option<usize>) -> Vec<LoopSummary> {
+        if entry.only.is_some() || entry.of.sizes[entry.family] == 1 {
+            return Vec::new();
         }
-        // The compiler has loops in order, by more than what is looked at here.
-        entries.sort_by_key(|e| e.only);
-        entries.sort_by(|a, b| {
-            let ((a_competes, a_mean), (b_competes, b_mean)) = (a.rank(), b.rank());
-            let competes = b_competes.cmp(&a_competes);
-            competes.then(b_mean.total_cmp(&a_mean))
-        });
-        entries
+        let family = entry.family();
+        let one = |of: &Entry, l: usize| {
+            let only = Some(l);
+            self.summary(&Entry { only, ..*of }, partition)
+        };
+        let mut all: Vec<LoopSummary> = family.told.iter().map(|&l| one(entry, l)).collect();
+        if entry.acted && family.told.len() == family.loops {
+            let mut model = Self::families(self.model.as_deref(), false);
+            if let Some(idle) = model.find(|e| e.family().id == family.id) {
+                let has = |l: usize| {
+                    let element = idle.of.element(l, true);
+                    let mut told = family.told.iter();
+                    told.any(|&l| entry.of.element(l, true) == element)
+                };
+                let told = idle.family().told.iter().filter(|l| !has(**l));
+                all.extend(told.map(|&l| one(&idle, l)));
+            }
+        }
+        all
     }
 
     fn summary(&self, entry: &Entry, partition: Option<usize>) -> LoopSummary {
@@ -599,7 +593,13 @@ impl LoopAnalysis {
             polarity,
             chain: chain.clone(),
             loops: if entry.only.is_some() { 1 } else { size },
+            elements: self.elements(entry, partition),
             partition,
+            group: match (one, &family.groups[..]) {
+                (Some(l), _) => Some(of.loops.groups[l.group].id),
+                (None, [one]) => Some(of.loops.groups[*one].id),
+                _ => None,
+            },
             score: if entry.acted { score.clone() } else { none() },
             share: if entry.acted {
                 share.iter().map(finite).collect()
@@ -611,80 +611,39 @@ impl LoopAnalysis {
     }
 
     /// Puts entries, in the order they have, with what each competes with.
-    fn list(&self, entries: Vec<Entry>) -> LoopList {
+    fn listed(&self, entries: Vec<Entry>, total: Option<usize>) -> LoopList {
         let copies = Copies::new(&entries);
-        let mut list = LoopList::default();
-        let mut parts: Vec<Part> = Vec::new();
-        let mut known: HashMap<Part, usize> = HashMap::new();
-        // The entry that each loop told of a run is.
-        let mut entry_of: HashMap<usize, usize> = HashMap::new();
+        let mut list = LoopList {
+            total,
+            ..LoopList::default()
+        };
+        let mut roots: Vec<u32> = Vec::new();
         for entry in &entries {
-            let of = &entry.of.loops;
-            let part = match entry.only {
-                Some(l) => Some(Part::Group(of.groups[of.loops[l].group].id)),
-                None => entry.group().map(|g| Part::Copies(copies.root(g))),
-            };
-            let partition = part.map(|part| {
-                *known.entry(part).or_insert_with(|| {
-                    parts.push(part);
-                    parts.len() - 1
+            let root = entry.group().map(|g| copies.root(g));
+            let partition = root.map(|root| {
+                let known = roots.iter().position(|r| *r == root);
+                known.unwrap_or_else(|| {
+                    roots.push(root);
+                    roots.len() - 1
                 })
             });
-            if let Some(l) = entry.only.filter(|_| entry.acted) {
-                entry_of.insert(l, list.loops.len());
-            }
             list.loops.push(self.summary(entry, partition));
         }
-        for (p, &part) in parts.iter().enumerate() {
-            let within: Vec<&LoopSummary> = list
-                .loops
-                .iter()
-                .filter(|l| l.partition == Some(p))
-                .collect();
-            let (mut stocks, meets): (Vec<String>, bool) = match part {
-                Part::Group(id) => (copies.groups[&id].stocks.clone(), false),
-                Part::Copies(root) => {
-                    let stocks = copies.of(root).flat_map(|g| g.stocks.iter().cloned());
-                    (stocks.collect(), copies.meets(Some(root)))
-                }
+        for (p, &root) in roots.iter().enumerate() {
+            let within = list.loops.iter().enumerate();
+            let within = within.filter(|(_, l)| l.partition == Some(p));
+            let stocks = copies.of(root).flat_map(|g| g.stocks.iter().cloned());
+            let mut partition = LoopPartition {
+                stocks: stocks.collect(),
+                loop_count: within.clone().count(),
+                meets: copies.meets(root),
             };
-            stocks.sort();
-            let periods = match part {
-                _ if meets || !self.has_scores() => Vec::new(),
-                Part::Group(id) => {
-                    let periods = copies.groups[&id].periods.iter();
-                    let own = |p: &found::Period| found::Period {
-                        loops: p.loops.iter().map(|l| entry_of[l]).collect(),
-                        ..p.clone()
-                    };
-                    periods.map(own).collect()
-                }
-                Part::Copies(_) => {
-                    let of = list.loops.iter().enumerate();
-                    let of = of.filter(|(_, l)| l.partition == Some(p));
-                    let shares: Vec<(usize, &[f64])> = of.map(|(i, l)| (i, &l.share[..])).collect();
-                    found::periods(&shares)
-                }
-            };
-            let loop_count = within.len();
-            list.periods.extend(periods.iter().map(|period| {
-                DominantPeriod {
-                    start: self.time[period.first],
-                    end: self.time[period.last],
-                    dominant_loops: period
-                        .loops
-                        .iter()
-                        .map(|&l| list.loops[l].id.clone())
-                        .collect(),
-                    combined_score: period.share,
-                    partition: Some(p),
-                }
-            }));
-            list.partitions.push(LoopPartition {
-                stocks,
-                loop_count,
-                meets,
-            });
+            partition.stocks.sort();
+            if !partition.meets {
+                let within: Vec<&LoopSummary> = within.map(|(_, l)| l).collect();
+                list.periods.extend(self.periods(&within));
+            }
+            list.partitions.push(partition);
         }
         list
     }
@@ -982,14 +941,15 @@ pub fn analyzed_model<'a>(
 /// Runs a model as it is and finds the loops of the run, for as long as `budget`
 /// allows. Where the model does not run the analysis says why.
 pub fn analyze(compilation: &Compilation, budget: Option<Duration>) -> LoopAnalysis {
-    let begun = Instant::now();
+    // Where there is no clock, as in a browser, nobody has a budget.
+    let until = budget.map(|budget| Instant::now() + budget);
     let run = || {
         let simulation = compilation.simulation()?;
         let mut run = simulation.run()?;
         run.run_to_end()?;
         match run.history() {
             Some(history) => {
-                let mut go_on = || budget.is_none_or(|b| begun.elapsed() < b);
+                let mut go_on = || until.is_none_or(|until| Instant::now() < until);
                 simulation.loops_of(&history, &mut go_on)
             }
             None => Ok(LoopAnalysis {
@@ -1032,7 +992,7 @@ impl Compilation {
     pub fn links(&self, project: &datamodel::Project) -> Vec<ModelLink> {
         if let Ok(simulation) = self.simulation() {
             if simulation.has_loop_scores() {
-                // A clock that no run can be made by has no start to try them at.
+                // No run can be made by some clocks, and then no constant has a value.
                 if let Ok(links) = simulation.links() {
                     return links;
                 }
@@ -1136,7 +1096,6 @@ fn of_structure(detected: &crate::db::DetectedLoopsResult) -> LoopAnalysis {
         stocks: p.stocks.clone(),
         loops: p.loop_count,
         meets: false,
-        periods: Vec::new(),
     };
     let named = Named {
         numbers: (1..=detected.loops.len()).collect(),

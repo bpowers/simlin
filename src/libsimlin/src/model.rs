@@ -580,7 +580,7 @@ pub unsafe extern "C" fn simlin_model_get_links(
     clear_out_error(out_error);
     let links = require_model(model).and_then(|model| crate::analysis::links_of_model(model));
     match links {
-        Ok(links) => crate::analysis::owned_links_to_ffi(links),
+        Ok(links) => crate::analysis::owned_links_to_ffi(links, 1),
         Err(err) => {
             store_anyhow_error(out_error, err);
             ptr::null_mut()

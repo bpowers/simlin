@@ -1022,9 +1022,9 @@ models -- and a loop through such a boundary is labelled `Undetermined`
 (confidence 0.0) even when its simulated loop score is single-signed at every
 active step.
 Runtime reclassification is therefore a *post-simulation*
-concern, and the surfaces handle it differently:
+concern.
 
-- **Discovery (`analyze_model` / MCP / `simlin_analyze_discover_loops`)**: the
+- **Discovery (`analyze_model`)**: the
   `FoundLoop` path in `ltm_finding.rs` derives each loop's polarity from
   `from_runtime_scores` over the loop's partition-relative series once
   `rank_truncate_and_id` has the partition totals.
@@ -1033,41 +1033,17 @@ concern, and the surfaces handle it differently:
   classification, so every discovered loop carries a runtime label.
   Fully
   reclassified.
-- **pysimlin `Run.loops`**: sources polarity / confidence / partition straight
-  from the engine primitive (bound as `Sim.get_loops_runtime` ->
-  `reclassify_loops_from_results`, GH #679/#685, the all-slots Rust source of
-  truth) and attaches the per-step relative-score series on top.
-  There is no
-  Python-side reclassification: the classification rules live in exactly one
-  place, the Rust engine (`ltm/types.rs`).
-- **libsimlin / WASM / TS `simlin_analyze_get_loops`**: **intentionally
-  structural-only**.
-  The FFI takes only a `SimlinModel` (no simulation
-  `Results` in hand), so it reports the structural label with a
-  `polarity_confidence` of 1.0 or 0.0, and never `MostlyReinforcing`/
-  `MostlyBalancing`.
-  A consumer reading
-  loop polarity from `get_loops` must expect the structural label, not the
-  runtime one.
-- **libsimlin `simlin_analyze_get_loops_runtime`**: takes a run `SimlinSim`
-  and returns the same loops reclassified by
-  `reclassify_loops_from_results` (the primitive pysimlin's `Run.loops`
-  binds), all five polarity variants verbatim.
-  The TypeScript engine does not bind it yet (GH #731).
 
 `db::analysis::reclassify_loops_from_results(loops, results, loop_partitions)`
 is the **canonical in-engine reclassification primitive** -- it normalizes
 every loop's `$⁚ltm⁚loop_score⁚{id}` slot(s) in a `Results` through
 `ltm_post::compute_rel_loop_scores` and applies `from_runtime_scores` to the
 relative series to overwrite `polarity`/`polarity_confidence`.
-Its production
-caller is libsimlin's `simlin_analyze_get_loops_runtime` (and through it
-pysimlin's `Run.loops`).
 
 The **loop id never changes** under reclassification.
 Loop detection and the
 deterministic `r{n}`/`b{n}`/`u{n}` id assignment happen at compile time before
-any simulation, and the FFI id->score correspondence plus salsa caching depend
+any simulation, and the correspondence of id and score plus salsa caching depend
 on the id being stable: a loop detected as `u1` keeps the id `u1` even when its
 runtime polarity is `Reinforcing`.
 Only the polarity *field* reflects the
@@ -1082,8 +1058,6 @@ each slot normalized in its own partition, so a loop that is reinforcing in
 one element and balancing in another classifies `Undetermined`
 (`exhaustive_a2a_loop_with_opposite_signed_elements_is_undetermined` pins
 this at confidence 0 for two isolated one-stock elements of opposite sign).
-pysimlin `Run.loops` is built on this primitive, so it reports exactly this
-all-slots classification.
 Discovery uses one scalar score series per
 `FoundLoop` (its links are element-level, so a discovered loop is always
 scalar).
@@ -1487,10 +1461,9 @@ Over the materialized loops:
    the underlying SCC numbering renumbers when stocks are added or renamed, so a
    consumer needing durable identity keys on the stock-name set.
    The metadata
-   flows through `analysis::ModelAnalysis::partitions`, the FFI
-   `SimlinDiscoveredPartition`, and pysimlin's `Analysis.partitions` /
-   `Loop.partition`, so callers can group loops by feedback subsystem --
-   importance is only comparable within a partition.
+   flows through `analysis::ModelAnalysis::partitions`, so callers can group
+   loops by feedback subsystem -- importance is only comparable within a
+   partition.
 
 ### What a caller can tell about completeness
 
@@ -1505,10 +1478,7 @@ Over the materialized loops:
 | `truncated` | Whether the fallback sweep stopped early (deadline or candidate budget). Its loops cover only the steps it processed; the per-step series of the loops it DID find are complete, since each loop is rescored over every step once its path is known. |
 | `agg_recovery_truncated` | Whether cross-agg petal stitching hit its loop-count budget, so some reducer loops are absent (GH #696) -- structurally incomplete, distinct from the wall-clock signal. |
 
-Five of the six reach `analysis::ModelAnalysis`, and from there libsimlin,
-pysimlin, and the MCP read/edit outputs (`enumerationComplete` is always on the
-MCP wire, since its interesting value is `false` and an elided field would leave
-a client unable to tell an exact analysis from a sampled one).
+Five of the six reach `analysis::ModelAnalysis`.
 `fallback_candidates` stays engine-internal: it exists so the two generators'
 candidate VOLUMES are directly comparable in `src/simlin-tests/examples/ltm_discovery_bench` and
 `src/simlin-tests/examples/ltm_fallback_eval`, which is a measurement question rather than a
@@ -2077,7 +2047,7 @@ The loop-id → cycle-partition mapping is cached as
 different cycle partitions (the slot's stocks differ).
 Relative loop scores are
 derived post-simulation by `ltm_post::compute_rel_loop_scores` -- the one
-owner every reader (`libsimlin::analysis`, the layout's importance series)
+owner every reader (discovery, and the tests that compare scores)
 goes through -- which normalizes each slot against the sum of absolute scores
 over every member of the slot's partition: the loop's sibling slots, other
 arrayed loops' slots and scalar loops alike.
@@ -2306,9 +2276,7 @@ enumerated post-simulation, after the pins are already compiled), so every
 scored pin loop is emitted.
 Per-slot cycle partitions are registered through the same
 `partition_for_loop` resolution enumerated loops use, so post-simulation
-relative-score normalization (`ltm_post`) and the FFI's subscripted access
-(`simlin_analyze_get_relative_loop_score("pin1[elem]")`,
-`simlin_analyze_get_loop_element_count`) work identically for pins and
+relative-score normalization (`ltm_post`) works identically for pins and
 enumerated loops.
 
 ## Current Limitations

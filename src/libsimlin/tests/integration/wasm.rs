@@ -15,9 +15,10 @@
 
 mod compile;
 
+use std::ffi::CStr;
 use std::ptr;
 
-use crate::common::open_project_from_datamodel;
+use crate::common::{expect_no_error, open_project_from_datamodel};
 use checked::{Store, Stored};
 use simlin::*;
 use simlin_engine::test_common::TestProject;
@@ -1234,117 +1235,49 @@ fn links_from_wasm_match_vm() {
     }
 }
 
-/// Read the rel-loop-score series for `loop_id` from a VM-backed sim through
-/// the existing FFI.  Mirrors the helper pattern in `tests/analysis.rs`.
-unsafe fn vm_rel_loop_series(sim: *mut SimlinSim, loop_id: &str, n_chunks: usize) -> Vec<f64> {
-    let mut scores = vec![0.0_f64; n_chunks];
-    let id_c = std::ffi::CString::new(loop_id).unwrap();
-    let mut written: usize = 0;
-    let mut err: *mut SimlinError = ptr::null_mut();
-    simlin_analyze_get_relative_loop_score(
-        sim,
-        id_c.as_ptr(),
-        scores.as_mut_ptr(),
-        scores.len(),
-        &mut written,
-        &mut err,
-    );
-    assert!(
-        err.is_null(),
-        "VM rel-loop-score for '{loop_id}' must succeed"
-    );
-    scores.truncate(written);
-    scores
-}
-
-/// Read the rel-loop-score series for `loop_id` from the from-wasm FFI.
-unsafe fn from_wasm_rel_loop_series(run: &WasmRun, loop_id: &str, n_chunks: usize) -> Vec<f64> {
-    let mut scores = vec![0.0_f64; n_chunks];
-    let id_c = std::ffi::CString::new(loop_id).unwrap();
-    let mut written: usize = 0;
-    let mut err: *mut SimlinError = ptr::null_mut();
-    simlin_analyze_rel_loop_score_from_wasm_results(
-        run.model,
-        run.slab_bytes.as_ptr(),
-        run.slab_bytes.len(),
-        run.layout_bytes_ptr,
-        run.layout_bytes_len,
-        id_c.as_ptr(),
-        scores.as_mut_ptr(),
-        scores.len(),
-        &mut written,
-        &mut err,
-    );
-    assert!(
-        err.is_null(),
-        "from-wasm rel-loop-score for '{loop_id}' must succeed"
-    );
-    scores.truncate(written);
-    scores
-}
-
-/// The shares that `simlin_analyze_rel_loop_score_from_wasm_results` gives are
-/// those of a simulation of the same model, for every loop it has. How an id names
-/// the loop of one element is `find`'s business, which both go through.
+/// The loops of a run that a blob made are those of a simulation of the same model,
+/// with their scores.
 #[test]
-fn rel_loop_score_from_wasm_matches_vm() {
+fn loops_from_wasm_match_a_simulations() {
     unsafe {
         let run = compile_and_run_logistic_growth();
-
         let mut err: *mut SimlinError = ptr::null_mut();
-        let loops = simlin_analyze_get_loops(run.model, &mut err);
-        assert!(err.is_null(), "analyze_get_loops must succeed");
-        assert!(!loops.is_null());
-        let loop_count = (*loops).count;
-        assert!(
-            loop_count > 0,
-            "logistic-growth must expose at least one loop"
+        let from_wasm = simlin_analyze_loops_from_wasm_results(
+            run.model,
+            run.slab_bytes.as_ptr(),
+            run.slab_bytes.len(),
+            run.layout_bytes_ptr,
+            run.layout_bytes_len,
+            &mut err,
         );
-        let slice = std::slice::from_raw_parts((*loops).loops, loop_count);
-        let loop_ids: Vec<String> = slice
-            .iter()
-            .map(|l| std::ffi::CStr::from_ptr(l.id).to_str().unwrap().to_string())
-            .collect();
-        simlin_free_loops(loops);
+        expect_no_error(err, "the loops of the blob's run");
+        let sim = simlin_sim_new(run.model, false, &mut err);
+        expect_no_error(err, "creating a simulation");
+        simlin_sim_run_to_end(sim, &mut err);
+        expect_no_error(err, "running it");
+        let of_sim = simlin_analyze_get_loops_runtime(sim, 0, &mut err);
+        expect_no_error(err, "its loops");
 
-        let model_name = std::ffi::CString::new("main").unwrap();
-        let mut err: *mut SimlinError = ptr::null_mut();
-        let vm_model = simlin_project_get_model(run.project, model_name.as_ptr(), &mut err);
-        assert!(err.is_null());
-        let mut err: *mut SimlinError = ptr::null_mut();
-        let vm_sim = simlin_sim_new(vm_model, true, &mut err);
-        assert!(err.is_null());
-        let mut err: *mut SimlinError = ptr::null_mut();
-        simlin_sim_run_to_end(vm_sim, &mut err);
-        assert!(err.is_null());
-        let mut step_count: usize = 0;
-        let mut err: *mut SimlinError = ptr::null_mut();
-        simlin_sim_get_stepcount(vm_sim, &mut step_count, &mut err);
-        assert!(err.is_null());
-
-        let mut any_nonzero = false;
-        for loop_id in &loop_ids {
-            let vm = vm_rel_loop_series(vm_sim, loop_id, step_count);
-            let from_wasm = from_wasm_rel_loop_series(&run, loop_id, step_count);
-            assert_eq!(
-                vm.len(),
-                from_wasm.len(),
-                "step-count mismatch for loop '{loop_id}'"
-            );
-            for (i, (v, w)) in vm.iter().zip(from_wasm.iter()).enumerate() {
-                assert!(
-                    (v - w).abs() < 1e-6,
-                    "loop '{loop_id}' rel-score step {i}: vm={v} wasm={w}"
-                );
-                if v.abs() > 0.0 {
-                    any_nonzero = true;
-                }
+        assert_eq!(((*of_sim).count, (*of_sim).period_count), (2, 2));
+        assert_eq!(((*from_wasm).count, (*from_wasm).period_count), (2, 2));
+        assert!((*from_wasm).complete && (*from_wasm).total == 2);
+        for i in 0..2 {
+            let (a, b) = (&*(*from_wasm).loops.add(i), &*(*of_sim).loops.add(i));
+            assert_eq!(CStr::from_ptr(a.id), CStr::from_ptr(b.id));
+            assert_eq!(a.polarity, b.polarity);
+            for (a, b, len) in [
+                (a.score, b.score, a.score_len),
+                (a.relative_score, b.relative_score, a.relative_score_len),
+            ] {
+                let of = |at: *const f64| std::slice::from_raw_parts(at, len);
+                assert!(len > 1 && of(a).iter().any(|s| *s != 0.0));
+                let near = |(a, b): (&f64, &f64)| (a - b).abs() < 1e-6;
+                assert!(of(a).iter().zip(of(b)).all(near));
             }
         }
-        assert!(
-            any_nonzero,
-            "expected at least one nonzero rel-loop-score sample across all loops"
-        );
+        simlin_free_loops(from_wasm);
+        simlin_free_loops(of_sim);
+        simlin_sim_unref(sim);
     }
 }
 

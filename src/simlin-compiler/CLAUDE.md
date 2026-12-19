@@ -85,12 +85,13 @@ What holds there:
 ## Loops
 
 `loops/` works out which feedback loops drive a run, and when ([the method](/docs/reference/ltm--loops-that-matter.md)).
-It makes the run again from its `History`, by a program of its own, and gives a host plain data: `Loops` (loops, families, groups, periods) from a `LoopSearch`, and `Links`.
+It makes the run again from its `History`, by a program of its own, and gives a host plain data: `Loops` (loops, families, groups) from a `LoopSearch`, and `Links`.
 Nothing is asked of a run before it is made, and one that nobody asks for its loops pays nothing.
 
 - `split.rs` gives a variable to each thing that a loop counts as a step (a net flow, a reduction inside an equation, what a `PREVIOUS` takes), and finds the terms of sums; `links.rs` finds every link from what the equations read, and which can be scored together; `score.rs` works each target's own equation out again over the step before with one source moved.
 - `edges.rs` has those links as a search has them, with macros' insides left out; `search.rs` finds every loop whose links act at one time, within a limit of work, and `strong.rs` the strongest at each row where that is too many; `tally.rs` adds up what is seen, and `choose.rs` picks what is worth telling.
-- `report.rs` puts names to loops, families and links; `periods.rs` says which loops led and when.
+  What is told is families, some two hundred at most, with their loops as far as there is room for their scores (`Ask::told`).
+- `report.rs` puts names to loops, families and links; `periods.rs` says which of some loops led and when.
 
 A `LoopSearch` is of a run, or of what the equations make (`of_structure`): those have no scores, and `settled.rs` says which links have a sign.
 A function there is one link however many it has inside, and of its ways one that does something goes before one that does nothing.

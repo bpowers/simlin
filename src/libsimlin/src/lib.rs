@@ -126,9 +126,8 @@ pub use tools::*;
 
 use contents::ModelReads;
 pub use ffi::{
-    SimlinDiscoveredLoop, SimlinDiscoveryResult, SimlinDominantPeriod, SimlinJsonFormat,
-    SimlinLink, SimlinLinkPolarity, SimlinLinks, SimlinLoop, SimlinLoopPolarity, SimlinLoops,
-    SimlinLtmMode, SimlinSaveFormat,
+    SimlinDominantPeriod, SimlinJsonFormat, SimlinLink, SimlinLinkPolarity, SimlinLinks,
+    SimlinLoop, SimlinLoopPolarity, SimlinLoops, SimlinLtmMode, SimlinPartition, SimlinSaveFormat,
 };
 pub use ffi_error::{ErrorDetail as ErrorDetailData, FfiError, SimlinError};
 use lock_order::{OrderedMutex, Rank};
@@ -734,10 +733,12 @@ pub(crate) unsafe fn drop_f64_array(ptr: *mut f64, count: usize) {
     let _ = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, count));
 }
 
-pub(crate) unsafe fn drop_loop(loop_item: &mut SimlinLoop) {
+pub(crate) unsafe fn drop_loop(loop_item: SimlinLoop) {
     drop_c_string(loop_item.id);
     drop_c_string_array(loop_item.variables, loop_item.var_count);
     drop_c_string(loop_item.name);
+    drop_f64_array(loop_item.score, loop_item.score_len);
+    drop_f64_array(loop_item.relative_score, loop_item.relative_score_len);
 }
 
 pub(crate) unsafe fn drop_link(link: &mut SimlinLink) {
@@ -747,14 +748,7 @@ pub(crate) unsafe fn drop_link(link: &mut SimlinLink) {
     drop_f64_array(link.relative_score, link.relative_score_len);
 }
 
-pub(crate) unsafe fn drop_discovered_loop(loop_item: &mut ffi::SimlinDiscoveredLoop) {
-    drop_c_string(loop_item.id);
-    drop_c_string_array(loop_item.variables, loop_item.var_count);
-    drop_f64_array(loop_item.importance, loop_item.importance_len);
-    drop_c_string(loop_item.name);
-}
-
-pub(crate) unsafe fn drop_discovered_partition(partition: &mut ffi::SimlinDiscoveredPartition) {
+pub(crate) unsafe fn drop_partition(partition: &mut ffi::SimlinPartition) {
     drop_c_string_array(partition.stocks, partition.stock_count);
 }
 

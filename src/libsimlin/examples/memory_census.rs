@@ -20,8 +20,7 @@
 //! - `simulate`: compile and run, then read the series a diagram's sparklines
 //!   draw, as a host does after opening.
 //! - `diagnostics`: `simlin_project_get_errors` after the first run.
-//! - `loops`: structural loops, a Loops That Matter run with its links, and
-//!   loop discovery.
+//! - `loops`: the loops of the model, a run with its links, and its loops.
 //! - `undo`: `--edits N` (default 50) edits landed the way a host lands them
 //!   -- apply the edit's patch, copy the project for undo, render the scene,
 //!   simulate, fetch diagnostics -- keeping every copy, as an undo history
@@ -591,17 +590,15 @@ unsafe fn workload_loops(options: &Options) {
         links
     });
     held_by("the LTM links", || simlin_free_links(links));
+    let loops = step("loops of the run", || {
+        let loops = simlin_analyze_get_loops_runtime(ltm.sim, 0, &mut err);
+        check(err, "loops of the run");
+        loops
+    });
+    held_by("the loops of the run", || simlin_free_loops(loops));
     held_by("the LTM run", || drop(ltm));
     step("get_errors (LTM requested)", || {
         diagnostics(session.project)
-    });
-    let discovered = step("loop discovery (10 s budget)", || {
-        let result = simlin_analyze_discover_loops(session.model, 10_000, &mut err);
-        check(err, "loop discovery");
-        result
-    });
-    held_by("the discovery result", || {
-        simlin_free_discovery_result(discovered)
     });
     held_by("the plain run", || drop(run));
     let before = live();

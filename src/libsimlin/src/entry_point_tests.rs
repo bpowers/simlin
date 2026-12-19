@@ -1074,19 +1074,6 @@ unsafe fn run_structural_loops(call: &Call) -> String {
     format!("{:?} / {:?}", loop_ids(loops), take_error(err))
 }
 
-unsafe fn run_discover_loops(call: &Call) -> String {
-    let mut err = ptr::null_mut();
-    let result = call.entry(|| simlin_analyze_discover_loops(call.model, 0, &mut err));
-    let count = if result.is_null() {
-        None
-    } else {
-        let count = (*result).loop_count;
-        simlin_free_discovery_result(result);
-        Some(count)
-    };
-    format!("{count:?} / {:?}", take_error(err))
-}
-
 /// A wasm layout of the fixture compiled under LTM, and a slab of zeros its
 /// size: what the from-wasm analyses read. Compiled on a project of its own,
 /// so the row's project is as it was when its entry point runs.
@@ -1120,26 +1107,20 @@ unsafe fn run_links_from_wasm(call: &Call) -> String {
     format!("{:?} / {:?}", link_pairs(links), take_error(err))
 }
 
-unsafe fn run_rel_loop_score_from_wasm(call: &Call) -> String {
+unsafe fn run_loops_from_wasm(call: &Call) -> String {
     let (slab, layout) = wasm_results();
-    let loop_id = CString::new("r1").unwrap();
-    let mut scores = vec![0.0; 11];
-    let (mut written, mut err) = (0, ptr::null_mut());
-    call.entry(|| {
-        simlin_analyze_rel_loop_score_from_wasm_results(
+    let mut err = ptr::null_mut();
+    let loops = call.entry(|| {
+        simlin_analyze_loops_from_wasm_results(
             call.model,
             slab.as_ptr(),
             slab.len(),
             layout.as_ptr(),
             layout.len(),
-            loop_id.as_ptr(),
-            scores.as_mut_ptr(),
-            scores.len(),
-            &mut written,
             &mut err,
         )
     });
-    format!("{written} / {:?}", take_error(err))
+    format!("{:?} / {:?}", loop_ids(loops), take_error(err))
 }
 
 /// A simulation of `main` under LTM, run to its end: what the analyses of a
@@ -1156,7 +1137,7 @@ unsafe fn run_sim(model: *mut SimlinModel) -> *mut SimlinSim {
 unsafe fn run_loops_runtime(call: &Call) -> String {
     let sim = run_sim(call.model);
     let mut err = ptr::null_mut();
-    let loops = call.entry(|| simlin_analyze_get_loops_runtime(sim, &mut err));
+    let loops = call.entry(|| simlin_analyze_get_loops_runtime(sim, 0, &mut err));
     simlin_sim_unref(sim);
     format!("{:?} / {:?}", loop_ids(loops), take_error(err))
 }
@@ -1800,13 +1781,6 @@ pub(crate) const ALL: &[EntryPoint] = &[
         run_structural_loops,
     ),
     row(
-        "simlin_analyze_discover_loops",
-        "",
-        CONTENTS,
-        Writes::Nothing,
-        run_discover_loops,
-    ),
-    row(
         "simlin_analyze_links_from_wasm_results",
         "",
         CONTENTS,
@@ -1814,11 +1788,11 @@ pub(crate) const ALL: &[EntryPoint] = &[
         run_links_from_wasm,
     ),
     row(
-        "simlin_analyze_rel_loop_score_from_wasm_results",
+        "simlin_analyze_loops_from_wasm_results",
         "",
         CONTENTS,
         Writes::Nothing,
-        run_rel_loop_score_from_wasm,
+        run_loops_from_wasm,
     ),
     row(
         "simlin_analyze_get_loops_runtime",
@@ -2065,10 +2039,6 @@ const PROJECT_HANDLES: [&str; 3] = ["SimlinProject", "SimlinModel", "SimlinToolS
 /// claim, which no test observes.
 const REACHES_NO_PROJECT: &[(&str, &str)] = &[
     ("simlin_free_loops", "frees a loop list it is handed"),
-    (
-        "simlin_free_discovery_result",
-        "frees a discovery result it is handed",
-    ),
     ("simlin_free_links", "frees a link list it is handed"),
     (
         "simlin_sim_get_ltm_mode",

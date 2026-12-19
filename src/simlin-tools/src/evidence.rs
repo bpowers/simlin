@@ -26,7 +26,9 @@
 //! same loop read from any run, at any revision, from a run's scores or from
 //! structure, has one id; the same nodes in the other direction are another
 //! loop; and so are two loops between the same variables of which one passes
-//! through a builtin (`level - SMTH1(level, 3)`).
+//! through a builtin (`level - SMTH1(level, 3)`). The loops that the elements of an
+//! array have alike are one, by its variables without elements, and the one of an
+//! element has that id with the element: `L1[north]`.
 
 use std::collections::HashMap;
 
@@ -131,6 +133,23 @@ struct DiagnosticKey {
     occurrence: usize,
 }
 
+/// The key of the loop that an element of an array has, of those of `key`: `north`,
+/// or `north > south` for one that goes through both, however it is spelled.
+pub(crate) fn of_element(key: &[String], element: &str) -> Vec<String> {
+    let each = element.split('>').map(super::series::element_key);
+    let mark = format!("[{}]", each.collect::<Vec<_>>().join(" > "));
+    key.iter().cloned().chain([mark]).collect()
+}
+
+/// The parts of a loop's key: what those of all elements have, and which element's
+/// it is as its id has it, or nothing.
+fn and_element(key: &[String]) -> (&[String], &str) {
+    match key.split_last() {
+        Some((mark, all)) if mark.starts_with('[') => (all, mark),
+        _ => (key, ""),
+    }
+}
+
 /// The ids a session has given out.
 #[derive(Default, Clone)]
 pub(crate) struct Evidence {
@@ -167,23 +186,30 @@ impl Evidence {
         format!("T{number}")
     }
 
-    /// The cycle, in canonical rotation, of the loop this session calls `id`.
-    pub(crate) fn loop_key(&self, id: &str) -> Option<&[String]> {
+    /// The cycle, in canonical rotation, of the loop this session calls `id`: of
+    /// that of an element of an array ([`of_element`]), whether or not it has one.
+    pub(crate) fn loop_key(&self, id: &str) -> Option<Vec<String>> {
+        let (id, element) = match id.split_once('[') {
+            Some((id, rest)) => (id.trim_end(), Some(rest.strip_suffix(']')?)),
+            None => (id, None),
+        };
         let number: u32 = id.strip_prefix('L')?.parse().ok()?;
-        self.loops
-            .iter()
-            .find(|&(_, &n)| n == number)
-            .map(|(key, _)| key.as_slice())
+        let (key, _) = self.loops.iter().find(|&(_, &n)| n == number)?;
+        Some(match element {
+            Some(element) => of_element(key, element),
+            None => key.clone(),
+        })
     }
 
     /// The id of the loop whose cycle, in canonical rotation, is `key`.
     pub(crate) fn loop_id(&mut self, key: &[String]) -> String {
+        let (key, element) = and_element(key);
         let next = &mut self.next_loop;
         let number = *self.loops.entry(key.to_vec()).or_insert_with(|| {
             *next += 1;
             *next
         });
-        format!("L{number}")
+        format!("L{number}{element}")
     }
 
     /// The ids loops would be given, without giving any: for fitting an
@@ -287,8 +313,9 @@ pub(crate) struct LoopIdPreview<'a> {
 
 impl LoopIdPreview<'_> {
     pub(crate) fn loop_id(&mut self, key: &[String]) -> String {
+        let (key, element) = and_element(key);
         if let Some(number) = self.evidence.loops.get(key) {
-            return format!("L{number}");
+            return format!("L{number}{element}");
         }
         let position = match self.unnamed.iter().position(|k| k == key) {
             Some(position) => position,
@@ -297,7 +324,8 @@ impl LoopIdPreview<'_> {
                 self.unnamed.len() - 1
             }
         };
-        format!("L{}", self.evidence.next_loop as usize + position + 1)
+        let number = self.evidence.next_loop as usize + position + 1;
+        format!("L{number}{element}")
     }
 }
 

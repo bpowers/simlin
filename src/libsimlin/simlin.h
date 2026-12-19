@@ -29,8 +29,8 @@
 // expressed both signs over a simulation but one dominates with high
 // confidence; they are reported here verbatim rather than coalesced down to
 // `Reinforcing`/`Balancing` (GH #495).  The companion
-// `SimlinLoop.polarity_confidence` / `SimlinDiscoveredLoop.polarity_confidence`
-// carries the `[0.0, 1.0]` confidence ratio behind the classification.
+// `SimlinLoop.polarity_confidence` carries the `[0.0, 1.0]` confidence ratio
+// behind the classification.
 typedef enum {
   SIMLIN_LOOP_POLARITY_REINFORCING = 0,
   SIMLIN_LOOP_POLARITY_BALANCING = 1,
@@ -208,9 +208,13 @@ typedef struct SimlinGesture SimlinGesture;
 // model it was made for.
 typedef struct SimlinToolSession SimlinToolSession;
 
-// A single feedback loop
+// A feedback loop, or those that the elements of an array have alike as one.
 typedef struct {
+  // `r1`, `b2`, `u3`, or `r1[north]` for the loop of one element
+  // (`simlin_analyze_get_loops`).
   char *id;
+  // The variables around the loop, each once (`var_count` of them): with their
+  // elements for one loop, and without for those of an array taken as one.
   char **variables;
   uintptr_t var_count;
   SimlinLoopPolarity polarity;
@@ -223,6 +227,27 @@ typedef struct {
   // of the model. It is of this one result: the names of a partition's stocks
   // are what two results have in common.
   int32_t partition;
+  // The loop's score at each saved step (`score_len` of them), or NULL where
+  // there is none: of a model that was not run, or has a conveyor or a queue. A
+  // step at which a score is not defined is NaN.
+  double *score;
+  uintptr_t score_len;
+  // That over the sizes of the scores of every loop that it is measured against,
+  // from -1 to 1, or NULL where `score` is: below zero where it counteracted
+  // change, and zero where it did nothing. A loop alone has a share of one
+  // whatever it does, and `score` says more of it.
+  double *relative_score;
+  uintptr_t relative_score_len;
+  // How many loops it is: more than one for those that the elements of an array
+  // have alike.
+  uintptr_t loop_count;
+  // Those by themselves, the most important first: `element_count` of
+  // `SimlinLoops.elements`, from `first_element` on. None for one loop, and fewer
+  // than `loop_count` where some did too little to speak of, or were too many.
+  // The share of each is of what went on among the stocks that it feeds, and
+  // where those are its own that of all of them is the mean of theirs.
+  uintptr_t first_element;
+  uintptr_t element_count;
 } SimlinLoop;
 
 // Stocks that feed each other. A loop's share is of what went on in its own
@@ -234,7 +259,7 @@ typedef struct {
   uintptr_t stock_count;
   // How many of the listed loops are in it.
   uintptr_t loop_count;
-} SimlinDiscoveredPartition;
+} SimlinPartition;
 
 // A time over which the same loops led in a partition: the fewest whose shares
 // have one sign and come to half of what went on there. Partitions follow each
@@ -260,18 +285,31 @@ typedef struct {
   uintptr_t count;
   // The partitions that the loops are in, in the order the loops first come to
   // them.
-  SimlinDiscoveredPartition *partitions;
+  SimlinPartition *partitions;
   uintptr_t partition_count;
   // Which loops led and when, partition by partition: none for the loops of a
   // model that was not run, nor in a partition where elements of an array meet
   // in a total.
   SimlinDominantPeriod *periods;
   uintptr_t period_count;
-  // Whether these are all the loops there are: of the run those that acted, and
-  // of a model those that its equations make. Where they are not, there were
-  // too many to look at, and these are the strongest that were found of a run
-  // or the shortest of a model.
+  // Whether none was left out: `total` is known and is `count`. A loop that
+  // never was a thousandth of what went on in its partition is not told of
+  // either way.
   bool complete;
+  // How many there would be with all of them, or -1 where nobody counted them:
+  // there were too many to look at, or whoever asked had no more time. Where it
+  // is more than `count` (at most some 200 are listed) these are the strongest
+  // of each partition and of each step, and then the most important others; of a
+  // model that was not run they are the shortest.
+  int32_t total;
+  // The scores are of the first saved step and of every so many after it: 1
+  // where each was scored, and more where that would have been too much. A step
+  // that was not scored has the values of the last one before it that was.
+  uintptr_t scored_every;
+  // The loops of single elements that `loops` stand for, those of each one after
+  // those of the last (`SimlinLoop.first_element`).
+  SimlinLoop *elements;
+  uintptr_t element_count;
 } SimlinLoops;
 
 // Opaque model structure
@@ -288,62 +326,6 @@ typedef struct {
 typedef struct {
   uint8_t _private[0];
 } SimlinSim;
-
-// A loop of a run, with its share of what went on at every saved step.
-typedef struct {
-  // `r1`, `b2`, `u3`, or `r1[north]` for the loop of one element of an array
-  // (`simlin_analyze_get_loops`).
-  char *id;
-  // The variables around the loop, each once (`var_count` of them), with their
-  // elements.
-  char **variables;
-  uintptr_t var_count;
-  SimlinLoopPolarity polarity;
-  // The loop's share of all that the loops of its partition did at each saved
-  // step (`importance_len` of them), from -1 to 1: below zero where it
-  // counteracted change, and zero where it did nothing.
-  double *importance;
-  uintptr_t importance_len;
-  // The name that the model gives the loop (`SetLoopName`), or NULL.
-  char *name;
-  // Its place in `SimlinDiscoveryResult.partitions`, or -1 for a loop that
-  // passes no stock of the model.
-  int32_t partition;
-  // How much of what the loop did was of one sign, from 0 to 1.
-  double polarity_confidence;
-} SimlinDiscoveredLoop;
-
-// The loops of one run of a model, when each led, and whether they are all of
-// them.
-typedef struct {
-  SimlinDiscoveredLoop *loops;
-  uintptr_t loop_count;
-  SimlinDominantPeriod *periods;
-  uintptr_t period_count;
-  // The partitions that the loops are in, in the order the loops first come to
-  // them.
-  SimlinDiscoveredPartition *partitions;
-  uintptr_t partition_count;
-  // Whether the search was cut short, by `budget_ms` or by the engine's own
-  // bounds: `loops` is then the strongest of those that were seen.
-  bool truncated;
-  // Always false: `truncated` says all there is to say.
-  bool agg_recovery_truncated;
-  // Whether every loop that acted in the run was seen, so that one that is not
-  // listed did not matter: `loops` leaves out those that were never a
-  // thousandth of what went on in their partition, and what is over a cap. False
-  // where there is an `analysis_error`.
-  bool enumeration_complete;
-  // How many loops were a thousandth of what went on in their partition at some
-  // step: more than `loop_count` where the cap left some out.
-  uintptr_t retained_loops;
-  // How many loops acted in the run at all, or -1 where `enumeration_complete`
-  // is false.
-  int64_t universe_loops;
-  // Why there are no loops, where the model does not compile or does not run, or
-  // NULL. Look at it first: every other field is then empty.
-  char *analysis_error;
-} SimlinDiscoveryResult;
 
 // What a variable has on another, through all the ways that it has: what a model
 // keeps inside itself, as a delay does, is no variable of it.
@@ -370,6 +352,8 @@ typedef struct {
 typedef struct {
   SimlinLink *links;
   uintptr_t count;
+  // As `SimlinLoops.scored_every`, of the links' scores.
+  uintptr_t scored_every;
 } SimlinLinks;
 
 // A press, resolved by the host: where it landed (model coordinates), what it
@@ -466,7 +450,8 @@ extern "C" {
 // what its own equation says. Where they do not settle it, as where a stock is
 // multiplied by another, it is Undetermined, with a confidence of 0, and a run
 // says what it was. The loops that the elements of an array have alike are one, by
-// the names of its variables without their elements. There are no periods.
+// the names of its variables without their elements, with each by itself among its
+// `elements`. There are no periods.
 //
 // An id is a letter and a number, `r1` or `b2`. The number is the loop's own, here
 // and in every run of the model, and the letter is what the loop is here, or was
@@ -480,8 +465,14 @@ extern "C" {
 // - The returned SimlinLoops must be freed with simlin_free_loops
 SimlinLoops *simlin_analyze_get_loops(SimlinModel *model, SimlinError **out_error);
 
-// Get the feedback loops of what a simulation has run so far, with the sign each
-// showed and the periods over which each led.
+// Get the feedback loops of what a simulation has run so far, with the sign and
+// the scores of each and the periods over which each led.
+//
+// They are listed as `simlin_analyze_get_loops` lists them, and are kept for the
+// next call until the simulation moves on or a value is set. `budget_ms` bounds
+// the time spent looking for them; 0 is no bound but the engine's own, and the only
+// one that a WebAssembly build takes, which has no clock. When it runs out the loops
+// are the strongest of those that were seen, and `total` is -1.
 //
 // The most important loops come first, and last those of the model that never
 // acted in this run. A loop that showed both signs is MostlyReinforcing or
@@ -499,42 +490,15 @@ SimlinLoops *simlin_analyze_get_loops(SimlinModel *model, SimlinError **out_erro
 // # Safety
 // - `sim` must be a valid pointer to a SimlinSim that has been run.
 // - The returned SimlinLoops must be freed with simlin_free_loops.
-SimlinLoops *simlin_analyze_get_loops_runtime(SimlinSim *sim, SimlinError **out_error);
+SimlinLoops *simlin_analyze_get_loops_runtime(SimlinSim *sim,
+                                              uint32_t budget_ms,
+                                              SimlinError **out_error);
 
 // Frees a SimlinLoops structure
 //
 // # Safety
 // - `loops` must be a valid pointer returned by simlin_analyze_get_loops
 void simlin_free_loops(SimlinLoops *loops);
-
-// Run a model as it is and return the loops of the run (with the share of each
-// at every saved step), the periods over which each led, and whether they are
-// all of them, as one `SimlinDiscoveryResult`.
-//
-// The loop of each element of an array is one of its own, `r1[north]`, in the
-// partition of the stocks that feed each other with it. Only where elements meet
-// in a total are their loops one, without periods.
-//
-// `budget_ms` bounds the time spent looking; `0` is no bound but the engine's
-// own. When it runs out `truncated` is set and the loops are the strongest of
-// those that were seen.
-//
-// A model that does not run gives a result with no loops and `analysis_error`.
-//
-// # Safety
-// - `model` must be a valid pointer to a `SimlinModel`.
-// - The returned `SimlinDiscoveryResult` must be freed with
-//   `simlin_free_discovery_result`.
-SimlinDiscoveryResult *simlin_analyze_discover_loops(SimlinModel *model,
-                                                     uint64_t budget_ms,
-                                                     SimlinError **out_error);
-
-// Frees a `SimlinDiscoveryResult` returned by `simlin_analyze_discover_loops`.
-//
-// # Safety
-// - `result` must be a valid pointer returned by `simlin_analyze_discover_loops`
-//   (or NULL, in which case this is a no-op).
-void simlin_free_discovery_result(SimlinDiscoveryResult *result);
 
 // Gets the links between a model's variables, with the score of each at every
 // step that the simulation has saved so far; before it has run, the sign of each
@@ -597,27 +561,20 @@ SimlinLinks *simlin_analyze_links_from_wasm_results(SimlinModel *model,
 // - `links` must be valid pointer returned by simlin_analyze_get_links
 void simlin_free_links(SimlinLinks *links);
 
-// Gets the share of a loop at each step that a WebAssembly module saved, as
-// `simlin_analyze_get_relative_loop_score` does of a simulation; how the run is
-// had from the module is as in `simlin_analyze_links_from_wasm_results`.
+// Gets the feedback loops of a run that a WebAssembly module made, as
+// `simlin_analyze_get_loops_runtime` does of a simulation; how the run is had from
+// the module is as in `simlin_analyze_links_from_wasm_results`.
 //
 // # Safety
 // - `model`, `slab_ptr` and `layout_ptr` are as for
 //   `simlin_analyze_links_from_wasm_results`.
-// - `loop_id` must be a valid null-terminated C string.
-// - `results_ptr` must point to a writable array of at least `len` doubles.
-// - `out_written` must be a writable `*mut usize`.
-// - `out_error` may be null or a writable `**mut SimlinError`.
-void simlin_analyze_rel_loop_score_from_wasm_results(SimlinModel *model,
-                                                     const uint8_t *slab_ptr,
-                                                     uintptr_t slab_len,
-                                                     const uint8_t *layout_ptr,
-                                                     uintptr_t layout_len,
-                                                     const char *loop_id,
-                                                     double *results_ptr,
-                                                     uintptr_t len,
-                                                     uintptr_t *out_written,
-                                                     SimlinError **out_error);
+// - The returned `SimlinLoops` must be freed with `simlin_free_loops`.
+SimlinLoops *simlin_analyze_loops_from_wasm_results(SimlinModel *model,
+                                                    const uint8_t *slab_ptr,
+                                                    uintptr_t slab_len,
+                                                    const uint8_t *layout_ptr,
+                                                    uintptr_t layout_len,
+                                                    SimlinError **out_error);
 
 // Gets the share of a loop at each step that a simulation has saved so far: its
 // score over the sum of the sizes of the scores of every loop of its partition,

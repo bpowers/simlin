@@ -15,7 +15,7 @@ import { describe, it, expect, beforeAll, afterAll } from '@rstest/core';
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { Loop, Project, Run, configureWasm, ready, resetWasm } from '../src';
+import { LoopList, Project, Run, configureWasm, ready, resetWasm } from '../src';
 import { expectScoresClose, linksByKey } from './ltm-test-helpers';
 
 async function loadWasm(): Promise<void> {
@@ -80,19 +80,83 @@ describe('LTM on the wasm engine (public API)', () => {
   it.each(['vm', 'wasm'] as const)('a %s run has loops and links only where it is asked for them', async (engine) => {
     const model = await project.mainModel();
     const plain = await model.run({}, { engine });
-    expect(plain.loops).toEqual([]);
+    expect(plain.loops).toBeNull();
     expect(plain.links).toEqual([]);
 
     const analyzed = await model.run({}, { engine, analyzeLtm: true });
-    // The model's loops, by the same numbers. Those of a vm run come with the most
-    // important first, the limit ruling longer than the growth, and with what each
-    // was, which the equations do not settle.
-    const byNumber = (loops: readonly Loop[]) =>
+    // The model's loops, by the same numbers, with the most important first, the limit
+    // ruling longer than the growth, and with what each was, which the equations do
+    // not settle.
+    const byNumber = ({ loops }: LoopList) =>
       loops.map((l) => [l.id.slice(1), l.variables] as const).sort((a, b) => (a[0] > b[0] ? 1 : -1));
-    expect(byNumber(analyzed.loops)).toEqual(byNumber(await model.loops()));
-    expect(analyzed.loops.map((l) => l.id)).toEqual(engine === 'vm' ? ['b2', 'r1'] : ['u1', 'u2']);
+    const list = analyzed.loops!;
+    const structure = await model.loops();
+    expect(byNumber(list)).toEqual(byNumber(structure));
+    expect(structure.loops.map((l) => [l.id, l.score])).toEqual([
+      ['u1', undefined],
+      ['u2', undefined],
+    ]);
+    expect(list.loops.map((l) => l.id)).toEqual(['b2', 'r1']);
+    expect([list.complete, list.total, list.scoredEvery]).toEqual([true, 2, 1]);
+    for (let step = 1; step < analyzed.stepCount; step++) {
+      const shares = list.loops.map((l) => l.relativeScore![step]);
+      expect(shares[0]).toBeLessThanOrEqual(0);
+      expect(Math.abs(shares[0]) + Math.abs(shares[1])).toBeCloseTo(1, 9);
+    }
+    expect(list.loops.every((l) => l.score!.length === analyzed.stepCount)).toBe(true);
     expect(analyzed.links.length).toBeGreaterThan(0);
+    expect(analyzed.links.every((l) => l.scoredEvery === 1)).toBe(true);
   });
+
+  // The loops that an array's elements have alike are one, with each in it; and of
+  // more loops than are listed it is said how many there are.
+  it.each(['vm', 'wasm'] as const)(
+    'a %s run lists families of loops, and says how many it leaves out',
+    async (engine) => {
+      const flow = (i: number) => {
+        const terms = [...Array(9).keys()].filter((j) => j !== i);
+        return terms.map((j) => `s${j} * ${j % 2 ? '-' : ''}0.0${2 + ((i + 2 * j) % 3)}`).join(' + ');
+      };
+      const all = [...Array(9).keys()];
+      const dense = await Project.openJson(
+        JSON.stringify({
+          name: 'dense',
+          simSpecs: { startTime: 0, endTime: 5, dt: '1' },
+          dimensions: [{ name: 'region', elements: ['north', 'south'] }],
+          models: [
+            {
+              name: 'main',
+              stocks: [
+                ...all.map((i) => ({ name: `s${i}`, initialEquation: '10', inflows: [`f${i}`], outflows: [] })),
+                {
+                  name: 'people',
+                  inflows: ['births'],
+                  outflows: [],
+                  arrayedEquation: { dimensions: ['region'], equation: '10' },
+                },
+              ],
+              flows: [
+                ...all.map((i) => ({ name: `f${i}`, equation: flow(i) })),
+                { name: 'births', arrayedEquation: { dimensions: ['region'], equation: 'people * 0.1' } },
+              ],
+            },
+          ],
+        }),
+      );
+      const sim = await (await dense.mainModel()).simulate({}, { engine });
+      await sim.runToEnd();
+      const list = await sim.getLoops();
+      expect([list.loops.length, list.complete]).toEqual([200, false]);
+      expect(list.total).toBeGreaterThan(200);
+      const births = list.loops.find((l) => l.variables.includes('births'))!;
+      expect([births.variables, births.loopCount]).toEqual([['births', 'people'], 2]);
+      expect(births.elements.map((l) => [l.id, l.variables, l.elements])).toEqual(
+        ['north', 'south'].map((e) => [`${births.id}[${e}]`, [`births[${e}]`, `people[${e}]`], []]),
+      );
+      expect(births.elements.every((l) => l.relativeScore!.length === 6 && l.relativeScore![5] === 1)).toBe(true);
+      await dense.dispose();
+    },
+  );
 
   it('wasm getLinks scores match VM', async () => {
     const model = await project.mainModel();

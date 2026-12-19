@@ -16,20 +16,22 @@
 
 use std::collections::HashSet;
 
-use super::choose::{Found, around, choose, related, tell};
+use super::choose::{Found, around, pick};
 use super::edges::{Budget, Edges, Node, collapse};
 use super::links::grouped;
 use super::strong::Strong;
-use super::tally::{Kin, Seen, Tally};
+use super::tally::{Seen, Tally};
 use crate::dims::NONE;
-use crate::names::Map;
 
 /// What is asked of a search, and what it may cost. The same limits give the
 /// same answer on every machine.
 #[derive(Clone, Copy, Debug)]
 pub struct Ask {
-    /// How many loops are told at most, and how many families.
+    /// How many families are told at most.
     pub most: usize,
+    /// How many numbers the scores of the loops told may be: 32 MB, and as much
+    /// again for their shares.
+    pub told: usize,
     /// How much of its group's activity a loop has to be at some row to be worth
     /// telling (the papers' cutoff too: the reference, section 12.8).
     pub worth: f64,
@@ -55,6 +57,7 @@ impl Default for Ask {
     fn default() -> Self {
         Ask {
             most: 200,
+            told: 4_000_000,
             worth: 0.001,
             work: 100_000_000,
             kept: 4_000_000,
@@ -514,45 +517,23 @@ impl Search {
         tallies.iter_mut().for_each(Tally::settle);
         let (nodes, edges) = (&self.nodes, &self.edges);
         let paths: Vec<&[u32]> = starts.windows(2).map(|w| &maybe[w[0]..w[1]]).collect();
-        let (worth, single, mut cycles) = choose(edges, nodes, &paths, &tallies, &self.ask);
-        for variables in kept {
+        let around = |variables: &Vec<u32>| {
             let budget = &mut Budget::new(self.ask.work);
-            for path in around(edges, self.first, nodes, variables, budget) {
-                let turned = edges.turned(&path);
-                if cycles.iter().all(|c| edges.turned(&c.path) != turned) {
-                    cycles.push(tell(edges, nodes, &path, &tallies));
-                }
-            }
-        }
-        // A loop is told without its family having been added up where the
-        // families were too many, and where the search never came to one that is
-        // kept: it is then of those told.
-        let is_counted = self.complete && families.is_some();
-        let mut families = families.unwrap_or_default();
-        let mut of_told: Map<(u32, u64), Kin> = Map::default();
-        for c in &cycles {
-            let (mark, is_of_array) = edges.mark_of(&c.path);
-            let family = (c.group, mark);
-            if is_of_array && !families.contains_key(&family) {
-                let kin = of_told.entry(family).or_default();
-                kin.add(edges.rows, &c.path, 0, &c.score);
-            }
-        }
-        families.extend(of_told);
-        let (of_arrays, families) = related(edges, families, &cycles, &tallies, &self.ask);
-        // One that is told by its name need not be worth it.
-        let lines = is_counted.then(|| (single + of_arrays).max(families.len()));
+            around(edges, self.first, nodes, variables, budget)
+        };
+        let kept: Vec<Vec<u32>> = kept.iter().flat_map(around).collect();
+        let picked = pick(edges, nodes, &paths, &tallies, families, &kept, &self.ask);
         let mut edges = self.edges;
         let ends = edges.from.iter_mut().chain(&mut edges.to);
         ends.for_each(|p| *p = self.places[*p as usize]);
         Found {
             edges,
-            cycles,
-            families,
+            cycles: picked.cycles,
+            families: picked.families,
             tallies,
             found,
-            worth,
-            lines,
+            worth: picked.worth,
+            lines: picked.lines.filter(|_| self.complete),
             complete: self.complete,
         }
     }

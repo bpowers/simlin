@@ -58,6 +58,7 @@ import {
   simlin_analyze_get_loops_runtime,
   simlin_analyze_get_links,
   simlin_analyze_links_from_wasm_results,
+  simlin_analyze_loops_from_wasm_results,
   readLoops,
   readLinks,
   simlin_free_loops,
@@ -79,9 +80,9 @@ import {
   SimlinJsonFormat,
   SimlinLinkPolarity,
   ErrorDetail,
-  Link as LowLevelLink,
+  Loop as LowLevelLoop,
 } from './internal/types';
-import { Loop, Link, LoopPolarity, LinkPolarity } from './types';
+import { Loop, LoopList, Link, LoopPolarity, LinkPolarity } from './types';
 import { JsonProjectPatch } from './json-types';
 import {
   configureWasm as wasmConfigureWasm,
@@ -132,37 +133,44 @@ function convertLinkPolarity(raw: SimlinLinkPolarity): LinkPolarity {
   }
 }
 
+function convertLoop({ score, relativeScore, ...loop }: LowLevelLoop): Loop {
+  return {
+    ...loop,
+    polarity: loop.polarity as unknown as LoopPolarity,
+    score: score ?? undefined,
+    relativeScore: relativeScore ?? undefined,
+    elements: loop.elements.map(convertLoop),
+  };
+}
+
 /**
- * Convert loops read from WASM memory to the public Loop type.
+ * Convert loops read from WASM memory to the public types.
  * Frees the native loops pointer after reading.
  */
-function convertLoops(loopsPtr: number): Loop[] {
+function convertLoops(loopsPtr: number): LoopList {
   try {
-    return readLoops(loopsPtr).map((loop) => ({ ...loop, polarity: loop.polarity as unknown as LoopPolarity }));
+    const list = readLoops(loopsPtr);
+    return { ...list, loops: list.loops.map(convertLoop) };
   } finally {
     simlin_free_loops(loopsPtr);
   }
 }
 
 function convertLinks(linksPtr: number): Link[] {
-  if (linksPtr === 0) {
-    return [];
-  }
-  let links: Link[] = [];
   try {
-    const rawLinks = readLinks(linksPtr);
-    links = rawLinks.map((link: LowLevelLink) => ({
+    const { links, scoredEvery } = readLinks(linksPtr);
+    return links.map((link) => ({
       from: link.from,
       to: link.to,
       polarity: convertLinkPolarity(link.polarity),
       score: link.score ?? undefined,
       relativeScore: link.relativeScore ?? undefined,
       scoredInputCount: link.scoredInputCount,
+      scoredEvery,
     }));
   } finally {
     simlin_free_links(linksPtr);
   }
-  return links;
 }
 
 type HandleKind = 'project' | 'model' | 'sim';
@@ -450,7 +458,7 @@ export class DirectBackend implements EngineBackend {
     return convertLinks(linksPtr);
   }
 
-  modelGetLoops(handle: ModelHandle): Loop[] {
+  modelGetLoops(handle: ModelHandle): LoopList {
     return convertLoops(simlin_analyze_get_loops(this.getModelPtr(handle)));
   }
 
@@ -752,38 +760,35 @@ export class DirectBackend implements EngineBackend {
     return { varNames, stepCount, values };
   }
 
+  /**
+   * The rows that a wasm sim has saved, copied out of the blob's memory. libsimlin
+   * makes the run again from the numbers in them and scores that as it does one of
+   * its own. They are counted by the live `saved_steps` counter (which
+   * `simGetStepCount` reads), not the blob's `nChunks` capacity, so that a fresh,
+   * just-reset or partially-run sim brings no uninitialized or stale rows into the
+   * analysis, matching the strided `simGetSeries` contract above. `.slice()` is
+   * load-bearing: it makes a copy that does not alias the blob's ArrayBuffer.
+   */
+  private wasmSavedRows(handle: SimHandle, entry: HandleEntry): Uint8Array {
+    const { resultsOffset, nSlots } = entry.wasmLayout!;
+    const length = this.simGetStepCount(handle) * nSlots * 8;
+    return new Uint8Array(entry.wasmExports!.memory.buffer, resultsOffset, length).slice();
+  }
+
   simGetLinks(handle: SimHandle): Link[] {
     const entry = this.getEntry(handle as number, 'sim');
     if (entry.engine === 'wasm') {
-      // Marshal the saved rows of the blob's result slab + the layout bytes
-      // back to libsimlin, which makes the run again from the numbers in them
-      // and scores it as it does one of its own. The slab is sized by the live
-      // `saved_steps` counter (which `simGetStepCount` reads), not the blob's
-      // `nChunks` capacity, so a fresh, just-reset, or partially-run sim
-      // does not include uninit/stale tail rows in the analysis -- matching
-      // the strided `simGetSeries` contract above. `.slice()` is load-bearing:
-      // it produces a JS-side independent copy so the slab is decoupled from
-      // the live blob memory before we marshal it into libsimlin (copyToWasm),
-      // preventing any aliasing between the blob's ArrayBuffer and the
-      // libsimlin allocation.
-      const { resultsOffset, nSlots } = entry.wasmLayout!;
-      const savedSteps = this.simGetStepCount(handle);
-      const slabBytes = new Uint8Array(
-        entry.wasmExports!.memory.buffer,
-        resultsOffset,
-        savedSteps * nSlots * 8,
-      ).slice();
-      const linksPtr = simlin_analyze_links_from_wasm_results(entry.wasmModelPtr!, slabBytes, entry.wasmLayoutBytes!);
-      return convertLinks(linksPtr);
+      const rows = this.wasmSavedRows(handle, entry);
+      return convertLinks(simlin_analyze_links_from_wasm_results(entry.wasmModelPtr!, rows, entry.wasmLayoutBytes!));
     }
-    const linksPtr = simlin_analyze_get_links(entry.ptr);
-    return convertLinks(linksPtr);
+    return convertLinks(simlin_analyze_get_links(entry.ptr));
   }
 
-  simGetLoops(handle: SimHandle): Loop[] {
+  simGetLoops(handle: SimHandle): LoopList {
     const entry = this.getEntry(handle as number, 'sim');
     if (entry.engine === 'wasm') {
-      return convertLoops(simlin_analyze_get_loops(entry.wasmModelPtr!));
+      const rows = this.wasmSavedRows(handle, entry);
+      return convertLoops(simlin_analyze_loops_from_wasm_results(entry.wasmModelPtr!, rows, entry.wasmLayoutBytes!));
     }
     return convertLoops(simlin_analyze_get_loops_runtime(entry.ptr));
   }

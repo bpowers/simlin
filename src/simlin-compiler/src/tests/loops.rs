@@ -9,7 +9,9 @@
 use std::collections::HashSet;
 
 use super::*;
-use crate::loops::{Ask, Family, Link, Loop, LoopSearch, Loops, Sign, links, links_within};
+use crate::loops::{
+    Ask, Family, Link, Loop, LoopSearch, Loops, Period, Sign, links, links_within, periods,
+};
 use crate::run::History;
 
 /// The whole run of a model.
@@ -352,6 +354,13 @@ fn each_family_has_an_id_of_its_own() {
     assert_eq!(ids.len(), 2365);
 }
 
+/// When the loops of a group led.
+fn led(told: &Loops, group: usize) -> Vec<Period> {
+    let of = told.loops.iter().enumerate();
+    let of = of.filter(|(_, l)| l.group == group);
+    periods(&of.map(|(i, l)| (i, &l.share[..])).collect::<Vec<_>>())
+}
+
 /// One population that grows to a limit is led by the loop that limits it from
 /// about row 50 on. Split into parts, which together do exactly the same, the
 /// loops that limit each part carry less and less of it, so nobody is said to
@@ -363,7 +372,8 @@ fn nothing_leads_where_elements_meet_in_a_total() {
     let one = loops(&format!(
         "{clock}stock pop = 10 + grow\ngrow = 0.1 * pop * room\nroom = 1 - pop / 1000"
     ));
-    let last = one.groups[0].periods.last().unwrap();
+    let periods = led(&one, 0);
+    let last = periods.last().unwrap();
     assert_eq!(one.loops[last.loops[0]].sign, Sign::Minus);
     assert!(
         (45..60).contains(&last.first) && last.last == 80,
@@ -382,7 +392,7 @@ fn nothing_leads_where_elements_meet_in_a_total() {
         let groups = &parts.groups;
         assert_eq!(groups.len(), if meets { 1 } else { 4 }, "{limit}");
         for g in groups {
-            assert_eq!((g.meets, g.periods.is_empty()), (meets, meets), "{limit}");
+            assert_eq!(g.meets, meets, "{limit}");
         }
         assert_eq!(parts.families.len(), 2, "{limit}");
     }
@@ -390,12 +400,7 @@ fn nothing_leads_where_elements_meet_in_a_total() {
     let apart = loops(&format!(
         "{clock}stock pop[R] = 2.5 + grow\ngrow[R] = 0.1 * pop[R]\ntotal = SUM(pop[*])"
     ));
-    assert!(
-        apart
-            .groups
-            .iter()
-            .all(|g| !g.meets && g.periods.len() == 1)
-    );
+    assert!(apart.groups.iter().all(|g| !g.meets));
 }
 
 /// A total that only one element feeds and is fed by is no meeting of elements,
@@ -406,9 +411,7 @@ fn a_total_that_one_element_waits_for_is_no_meeting() {
         "run 0 to 20 by 1\ndim R = a b c\nstock pop[R] = 10 + grow\ngrow[a] = 0.1 * pop[a] * (1 - SUM(pop[*]) / 1000)\ngrow[b] = 0.1 * pop[b]\ngrow[c] = 1",
     );
     assert_eq!(told.groups.len(), 2);
-    for g in &told.groups {
-        assert_eq!((g.meets, g.periods.len()), (false, 1));
-    }
+    assert!(told.groups.iter().all(|g| !g.meets));
 }
 
 /// Loops that have a group to themselves say nothing by their share, which is one
@@ -1092,7 +1095,7 @@ fn a_loop_that_is_all_that_drives_its_stock_is_told_before_others() {
     for most in [3, 5, 8] {
         let some = told(most);
         assert_eq!(
-            (some.loops.len(), some.worth, some.lines),
+            (some.families.len(), some.worth, some.lines),
             (most, 15, Some(11))
         );
         let has = |stock: &str| {
@@ -1104,10 +1107,27 @@ fn a_loop_that_is_all_that_drives_its_stock_is_told_before_others() {
         // The strongest of the three that all feed each other.
         let first = all.loops.iter().find(|l| !of_element(l)).unwrap();
         assert!(some.loops.iter().any(|l| l.chain == first.chain), "{most}");
-        let elements = some.loops.iter().filter(|l| of_element(l)).count();
-        assert!(elements >= 1 && (most > 3 || elements == 1), "{elements}");
-        assert!(some.families.len() <= most.max(3));
+        // And the stronger of the two that each element has, with all its elements.
+        let of_arrays = some.families.iter().filter(|f| f.loops == 3);
+        let of_arrays: Vec<usize> = of_arrays.map(|f| f.told.len()).collect();
+        assert!(
+            !of_arrays.is_empty() && of_arrays.iter().all(|&n| n == 3),
+            "{of_arrays:?}"
+        );
+        assert!(most > 3 || of_arrays.len() == 1);
     }
+    // Where there is no room for every element's loop, each family has its first,
+    // and it is known how many there are.
+    let ask = Ask {
+        told: 13 * all.times.len(),
+        ..Ask::default()
+    };
+    let mut search = LoopSearch::of_run_within(&history, ask).unwrap();
+    assert!(search.advance(u64::MAX));
+    let some = search.finish(&[]);
+    assert_eq!((some.loops.len(), some.families.len()), (13, 11));
+    assert!(some.families.iter().all(|f| !f.told.is_empty()));
+    assert_eq!(some.families.iter().map(|f| f.loops).sum::<usize>(), 15);
 }
 
 /// Where to score every row would be too much, one in so many is, and every series
@@ -1158,8 +1178,8 @@ fn a_row_that_was_not_scored_has_the_value_of_the_last_one_that_was() {
         check(&some.share, &all.share, some_links.every);
     }
     let of = |loops: &Loops| -> Vec<(usize, usize)> {
-        let periods = loops.groups[0].periods.iter();
-        periods.map(|p| (p.first, p.last)).collect()
+        let periods = led(loops, 0);
+        periods.iter().map(|p| (p.first, p.last)).collect()
     };
     let (all, periods) = (of(&all), of(&some));
     assert_eq!((all.len(), periods.len()), (2, 2));

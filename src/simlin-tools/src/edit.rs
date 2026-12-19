@@ -1153,7 +1153,7 @@ fn no_loop(project: &datamodel::Project, model_name: &str, variables: &[String])
     }
     let compilation = Compilation::new(project, model_name);
     let loops = match compilation.loops(project) {
-        Ok(loops) => loops.by_family().loops,
+        Ok(loops) => loops.list().loops,
         Err(err) => {
             return Some(format!(
                 "the loops of a model that does not compile are not known ({})",
@@ -2009,7 +2009,7 @@ impl<'a> Builder<'a> {
         let model = self.model()?;
         let mut seen = BTreeSet::new();
         // What is inside a module is the module's.
-        super::loops::variables_in(key)
+        super::loops::variables_in(&key)
             .map(|name| name.split('\u{b7}').next().unwrap_or(name))
             .filter(|name| seen.insert(name.to_string()))
             .map(|name| {

@@ -33,10 +33,10 @@ fn loops_of(of: &TestProject) -> LoopAnalysis {
     loops_given(of, &[])
 }
 
-/// Each entry as its id and its variables.
-fn told(list: &LoopList) -> Vec<String> {
+/// Each as its id and its variables.
+fn told(loops: &[LoopSummary]) -> Vec<String> {
     let of = |l: &LoopSummary| format!("{}: {}", l.id, l.variables().join(" "));
-    let mut all: Vec<String> = list.loops.iter().map(of).collect();
+    let mut all: Vec<String> = loops.iter().map(of).collect();
     all.sort();
     all
 }
@@ -96,11 +96,11 @@ fn all_to_all(n: usize) -> TestProject {
 fn an_id_is_the_same_loop_in_every_run() {
     let structure = simulation(&crowded().build_datamodel()).loops().unwrap();
     assert!(!structure.has_scores() && structure.is_complete());
-    let by_structure = structure.by_family();
+    let by_structure = structure.list();
     // The people are squared in what holds them back, and nothing in the equations
     // says that they are not below zero, so what that loop is waits for a run.
     let by_equations = ["r2: births people", "u1: deaths people"];
-    assert_eq!(told(&by_structure), by_equations);
+    assert_eq!(told(&by_structure.loops), by_equations);
     let known = |l: &LoopSummary| (l.polarity, l.polarity_confidence);
     let known: Vec<_> = by_structure.loops.iter().map(known).collect();
     let (none, up) = (LoopPolarity::Undetermined, LoopPolarity::Reinforcing);
@@ -111,9 +111,10 @@ fn an_id_is_the_same_loop_in_every_run() {
     let run = loops_of(&crowded());
     assert!(run.has_scores() && run.is_complete() && run.counts() == (2, 2));
     let all = ["b1: deaths people", "r2: births people"];
-    assert_eq!(told(&run.by_family()), all);
-    assert_eq!(told(&run.by_element()), all);
-    assert_eq!(run.never_acted().loops, []);
+    let list = run.list();
+    assert_eq!(told(&list.loops), all);
+    let is_one = |l: &LoopSummary| l.has_acted() && l.loops == 1 && l.elements.is_empty();
+    assert!(list.loops.iter().all(is_one));
 
     // With a rate below zero the loop of the births holds the people back. It has
     // the same number, by which it is found whatever it was elsewhere, and the
@@ -125,24 +126,24 @@ fn an_id_is_the_same_loop_in_every_run() {
     assert_eq!(births.id, "b2");
     assert_eq!(other.find("b2"), Ok(births));
     let both = ["b1: deaths people", "b2: births people"];
-    assert_eq!(told(&other.by_family()), both);
-    let led = other.by_family().periods;
+    let list = other.list();
+    assert_eq!(told(&list.loops), both);
+    let led = list.periods;
     assert!(led.iter().all(|p| p.dominant_loops == ["b2"]), "{led:?}");
 
     // Without births their loop does nothing. It is listed last, with nothing to
-    // its share, and is one of those that never acted.
+    // its share.
     let none = loops_given(&crowded(), &[("rate", 0.0)]);
-    let list = none.by_family();
+    let list = none.list();
     let last = &list.loops[1];
     assert_eq!(
         (&last.id[..], last.mean, last.partition),
         ("r2", 0.0, Some(0))
     );
-    assert_eq!(last.share, vec![0.0; 121]);
+    assert_eq!((&last.share, last.has_acted()), (&vec![0.0; 121], false));
     assert_eq!(last.polarity, LoopPolarity::Reinforcing, "by its structure");
     assert_eq!((list.total, list.is_whole()), (Some(2), true));
-    assert_eq!(told(&none.by_element()), ["b1: deaths people"]);
-    assert_eq!(told(&none.never_acted()), ["r2: births people"]);
+    assert!(list.loops[0].id == "b1" && list.loops[0].has_acted());
 }
 
 /// The periods of a list are by the times of the rows, and each partition's.
@@ -158,7 +159,7 @@ fn periods_begin_and_end_at_the_rows_times() {
         .collect();
     let analysis = analyze(&Compilation::new(&project, "main"), None);
     assert_eq!(analysis.time, rows);
-    let periods = analysis.by_family().periods;
+    let periods = analysis.list().periods;
     let led: Vec<&[String]> = periods.iter().map(|p| &p.dominant_loops[..]).collect();
     assert_eq!(led, [["r2".to_string()], ["b1".to_string()]]);
     assert_eq!(
@@ -168,86 +169,106 @@ fn periods_begin_and_end_at_the_rows_times() {
     let at = |time: f64| rows.iter().position(|&t| t == time);
     let (end, start) = (at(periods[0].end), at(periods[1].start));
     assert!(end.is_some() && end.map(|e| e + 1) == start);
-    assert_eq!(periods, analysis.by_element().periods);
 }
 
-/// Elements that go their own way have one line in a list by family, with the
-/// mean of what those that act do, and one each in a list by element.
+/// Elements that go their own way are one line, with the mean of what those that
+/// act do, and in it each by itself, those that never acted last.
 #[test]
-fn separate_elements_are_one_line_or_one_each() {
+fn separate_elements_are_one_line_with_each_in_it() {
     let run = loops_of(&regions());
-    let by_family = run.by_family();
-    assert_eq!(told(&by_family), ["b1: deaths people", "r2: births people"]);
+    let list = run.list();
+    let both = ["b1: deaths people", "r2: births people"];
+    assert_eq!(told(&list.loops), both);
     let stocks = ["people[north]", "people[south]", "people[west]"];
-    assert_eq!(by_family.partitions.len(), 1);
-    assert!(by_family.partitions[0].stocks == stocks[..2] && !by_family.partitions[0].meets);
-    assert!(by_family.loops.iter().all(|l| l.loops == 3));
+    assert_eq!(list.partitions.len(), 1);
+    assert!(list.partitions[0].stocks == stocks[..2] && !list.partitions[0].meets);
+    assert_eq!(list.partitions[0].loop_count, 2);
+    assert!(list.loops.iter().all(|l| l.loops == 3));
 
-    let by_element = run.by_element();
+    let of = |id: &str| list.loops.iter().find(|l| l.id == id).unwrap();
     assert_eq!(
-        told(&by_element),
+        told(&of("r2").elements),
+        [
+            "r2[north]: births[north] people[north]",
+            "r2[south]: births[south] people[south]",
+            "r2[west]: births[west] people[west]",
+        ]
+    );
+    // The west stands still, so its loops never act, and are known all the same:
+    // by what the equations say, which leaves open what its deaths would do.
+    assert_eq!(
+        told(&of("b1").elements),
         [
             "b1[north]: deaths[north] people[north]",
             "b1[south]: deaths[south] people[south]",
-            "r2[north]: births[north] people[north]",
-            "r2[south]: births[south] people[south]",
-        ]
-    );
-    assert_eq!(by_element.partitions.len(), 2);
-    // Each says when its own changed hands.
-    for (p, partition) in by_element.partitions.iter().enumerate() {
-        let periods = by_element.periods.iter().filter(|x| x.partition == Some(p));
-        let led: Vec<&str> = periods
-            .flat_map(|x| &x.dominant_loops)
-            .map(|s| &s[..])
-            .collect();
-        let element = &partition.stocks[0]["people".len()..];
-        assert_eq!(led, [format!("r2{element}"), format!("b1{element}")]);
-        assert_eq!(partition.loop_count, 2);
-    }
-    let both = by_family.loops.iter().find(|l| l.id == "r2").unwrap();
-    let each = |id: &str| run.find(id).unwrap().share;
-    for (t, share) in both.share.iter().enumerate() {
-        let mean = (each("r2[north]")[t] + each("r2[south]")[t]) / 2.0;
-        assert!((share - mean).abs() < 1e-12);
-    }
-
-    // The west stands still, so its loops never act, and are known all the same.
-    assert_eq!(
-        told(&run.never_acted()),
-        [
-            "r2[west]: births[west] people[west]",
             "u1[west]: deaths[west] people[west]",
         ]
     );
     assert!(run.has_every_loop_of_the_model());
-    assert_eq!(run.find("r2[west]").unwrap().share, vec![0.0; 121]);
+    // What one element does is measured against what else is of that element, and
+    // when each led is to be had of those alone.
+    assert!(list.loops.iter().all(|l| l.group.is_none()));
+    for place in ["north", "south"] {
+        let (births, deaths) = (format!("r2[{place}]"), format!("b1[{place}]"));
+        let own = |family: &str, id: &str| {
+            let mut all = of(family).elements.iter();
+            all.find(|l| l.id == id).unwrap()
+        };
+        let both = [own("r2", &births), own("b1", &deaths)];
+        assert!(both[0].group.is_some() && both[0].group == both[1].group);
+        let led = run.periods(&both).into_iter().map(|p| p.dominant_loops);
+        assert_eq!(led.collect::<Vec<_>>(), [[births], [deaths]]);
+    }
+    let of_births = |i: usize| of("r2").elements[i].group;
+    assert_ne!(of_births(0), of_births(1));
+    for l in &list.loops {
+        let [strong, weak, idle] = &l.elements[..] else {
+            panic!("{:?}", l.elements)
+        };
+        assert!(strong.mean >= weak.mean && strong.has_acted() && weak.has_acted());
+        assert_eq!((&idle.share, idle.mean), (&vec![0.0; 121], 0.0));
+        for one in &l.elements {
+            assert_eq!((one.loops, one.partition), (1, l.partition));
+            assert!(one.elements.is_empty());
+            let found = run.find(&one.id).unwrap();
+            assert_eq!((&found.score, &found.share), (&one.score, &one.share));
+        }
+        for t in 0..121 {
+            let mean = |of: fn(&LoopSummary) -> &Vec<f64>| (of(strong)[t] + of(weak)[t]) / 2.0;
+            assert!((l.share[t] - mean(|l| &l.share)).abs() < 1e-12);
+            assert!((l.score[t] - mean(|l| &l.score)).abs() < 1e-12);
+        }
+    }
 }
 
-/// Where elements meet in a total their loops are one line in either list, and
-/// none of them is said to lead.
+/// Where elements meet in a total none of their loops is said to lead: each is a
+/// small part of what limits them all.
 #[test]
-fn elements_that_meet_in_a_total_are_one_line_and_none_leads() {
+fn no_loop_leads_where_elements_meet_in_a_total() {
     let run = loops_of(&shared());
-    for list in [run.by_family(), run.by_element()] {
-        assert_eq!(
-            told(&list).len(),
-            3,
-            "births, deaths by the people, and by the total"
-        );
-        assert!(
-            list.loops.iter().all(|l| l.loops == 2 || l.loops == 4),
-            "{:?}",
-            told(&list)
-        );
-        assert_eq!((list.partitions.len(), list.periods.len()), (1, 0));
-        assert!(list.partitions[0].meets);
-        for t in 1..121 {
-            let sum: f64 = list.loops.iter().map(|l| l.share[t].abs()).sum();
+    let list = run.list();
+    assert_eq!(
+        list.loops.len(),
+        3,
+        "births, deaths by the people, and by the total"
+    );
+    let sizes = |l: &LoopSummary| (l.loops == 2 || l.loops == 4) && l.elements.len() == l.loops;
+    assert!(list.loops.iter().all(sizes), "{:?}", told(&list.loops));
+    assert_eq!((list.partitions.len(), list.periods.len()), (1, 0));
+    assert!(list.partitions[0].meets);
+    for t in 1..121 {
+        // They are all measured against the same.
+        for sum in [
+            list.loops.iter().map(|l| l.share[t].abs()).sum::<f64>(),
+            list.loops
+                .iter()
+                .flat_map(|l| &l.elements)
+                .map(|l| l.share[t].abs())
+                .sum(),
+        ] {
             assert!((sum - 1.0).abs() < 1e-9);
         }
     }
-    // Each element's can still be asked for.
     let north = run.find("r2[north]").unwrap();
     assert_eq!(north.variables(), ["births[north]", "people[north]"]);
 }
@@ -294,10 +315,11 @@ fn a_loop_across_elements_is_named_by_them() {
         .array_flow("in[place]", "level[(place MOD 3) + 1] * 0.05", None)
         .array_flow("out[place]", "level[((place + 1) MOD 3) + 1] * 0.03", None);
     let run = loops_of(&project);
-    let list = run.by_element();
-    let ids: BTreeSet<&str> = list.loops.iter().map(|l| &l.id[..]).collect();
-    assert_eq!(ids.len(), list.loops.len(), "{ids:?}");
-    for l in &list.loops {
+    let list = run.list();
+    let all: Vec<&LoopSummary> = list.loops.iter().flat_map(|l| &l.elements).collect();
+    let ids: BTreeSet<&str> = all.iter().map(|l| &l.id[..]).collect();
+    assert_eq!(ids.len(), all.len(), "{ids:?}");
+    for l in all {
         assert_eq!(run.find(&l.id).as_ref().map(|f| &f.chain), Ok(&l.chain));
     }
     assert!(ids.iter().any(|id| id.contains(" > ")), "{ids:?}");
@@ -310,14 +332,14 @@ fn a_model_with_too_many_loops_to_number_numbers_those_of_each_run() {
     let project = all_to_all(6);
     let structure = simulation(&project.build_datamodel()).loops().unwrap();
     assert!(!structure.is_complete() && !structure.has_every_loop_of_the_model());
-    assert_eq!(structure.by_family().total, None, "nobody counted them");
-    let shortest = structure.by_family().loops;
+    assert_eq!(structure.list().total, None, "nobody counted them");
+    let shortest = structure.list().loops;
     assert!(shortest.iter().all(|l| l.id.starts_with('s')));
     assert_eq!(shortest[0].chain.len(), 4);
 
     let run = loops_of(&project);
     assert!(run.is_complete() && run.counts().0 == 409);
-    let list = run.by_element();
+    let list = run.list();
     assert_eq!(list.loops.len(), run.counts().1, "those worth telling");
     for (i, l) in list.loops.iter().enumerate() {
         let (kind, number) = l.id.split_at(1);
@@ -328,14 +350,16 @@ fn a_model_with_too_many_loops_to_number_numbers_those_of_each_run() {
     assert!(run.find("s1").is_err() && structure.find("r1").is_err());
     assert_eq!(structure.find("s2").map(|l| l.id), Ok("s2".to_string()));
     assert!(list.loops.windows(2).all(|w| w[0].mean >= w[1].mean));
-    assert!(run.never_acted().loops.is_empty(), "they are not known");
-    let list = run.by_family();
+    assert!(
+        list.loops.iter().all(|l| l.has_acted()),
+        "no other is known"
+    );
     assert_eq!(list.total, Some(run.counts().1));
     assert!(list.is_whole());
 
     // Where there are more than are listed it is said how many there are.
     let run = loops_of(&all_to_all(9));
-    let list = run.by_family();
+    let list = run.list();
     assert!(run.is_complete() && !list.is_whole() && list.loops.len() == 200);
     assert_eq!(list.total, Some(run.counts().1));
 }
@@ -355,7 +379,7 @@ fn a_search_that_is_stopped_says_so() {
     let stopped = stopped.unwrap();
     assert_eq!(asked, 1);
     assert!(stopped.has_scores() && !stopped.is_complete());
-    let list = stopped.by_family();
+    let list = stopped.list();
     assert!(!list.loops.is_empty() && !list.is_whole() && list.total.is_none());
 }
 
@@ -366,10 +390,11 @@ fn a_run_at_rest_has_the_loops_of_the_structure() {
     let still = loops_given(&crowded(), &[("rate", 0.004)]);
     assert!(!still.has_scores() && still.is_complete());
     assert_eq!(still.time.len(), 121);
-    let list = still.by_family();
-    assert_eq!(told(&list), ["b1: deaths people", "r2: births people"]);
+    let list = still.list();
+    let both = ["b1: deaths people", "r2: births people"];
+    assert_eq!(told(&list.loops), both);
     assert!(list.loops.iter().all(|l| l.share == vec![0.0; 121]));
-    assert!(list.periods.is_empty() && still.by_element().loops.is_empty());
+    assert!(list.periods.is_empty() && list.is_whole());
 
     // One whose stocks move and whose loops do not is the same.
     let apart = TestProject::new("apart")
@@ -380,7 +405,7 @@ fn a_run_at_rest_has_the_loops_of_the_structure() {
         .flow("arrivals", "1", None);
     let still = loops_of(&apart);
     assert!(!still.has_scores() && still.is_complete());
-    assert_eq!(told(&still.never_acted()), ["b1: change level"]);
+    assert_eq!(told(&still.list().loops), ["b1: change level"]);
 
     // So is one with a stock that moves and is on a loop, through which nothing
     // passes.
@@ -391,7 +416,7 @@ fn a_run_at_rest_has_the_loops_of_the_structure() {
     let pushed = loops_of(&pushed);
     assert!(!pushed.has_scores() && pushed.is_complete());
     assert_eq!(pushed.time.len(), 11);
-    assert_eq!(pushed.never_acted().loops.len(), 1);
+    assert_eq!(pushed.list().loops.len(), 1);
 }
 
 /// The names that a model gives loops, by the numbers of their variables in no
@@ -476,7 +501,7 @@ fn a_loop_has_the_name_the_model_gives_it() {
     model.loop_metadata = vec![named(vec![2, 1], "Round", false)];
     let run = analyze(&Compilation::new(&project, "main"), None);
     let round: Vec<(Vec<String>, Option<String>)> = run
-        .by_family()
+        .list()
         .loops
         .into_iter()
         .map(|l| (l.variables(), l.name))
@@ -488,6 +513,47 @@ fn a_loop_has_the_name_the_model_gives_it() {
         Some("Round".into())
     )));
     assert!(round.contains(&(of(&["tank\u{b7}fill", "tank\u{b7}level"]), None)));
+}
+
+/// Two loops can go through the same variables, one each way round. A file has one
+/// name for both, so each has it with the way it goes.
+#[test]
+fn loops_that_go_opposite_ways_round_have_names_that_tell_them_apart() {
+    let mut project = TestProject::new("opposite")
+        .with_sim_time(0.0, 10.0, 1.0)
+        .stock("a", "10", &["fa"], &[], None)
+        .stock("b", "20", &["fb"], &[], None)
+        .stock("c", "30", &["fc"], &[], None)
+        .flow("fa", "0.02 * b + 0.03 * c", None)
+        .flow("fb", "0.04 * a + 0.05 * c", None)
+        .flow("fc", "0.01 * a + 0.06 * b", None)
+        .build_datamodel();
+    let model = &mut project.models[0];
+    let mut uids = Vec::new();
+    model.variables.rewrite(|all| {
+        for (uid, v) in (1..).zip(all) {
+            match v {
+                datamodel::Variable::Stock(s) => s.uid = Some(uid),
+                datamodel::Variable::Flow(f) => f.uid = Some(uid),
+                _ => panic!("{v:?}"),
+            }
+            uids.push(uid);
+        }
+    });
+    model.loop_metadata = vec![datamodel::LoopMetadata {
+        uids,
+        deleted: false,
+        name: "Round".to_string(),
+        description: String::new(),
+    }];
+    let list = analyze(&Compilation::new(&project, "main"), None).list();
+    let mut names: Vec<String> = list.loops.iter().filter_map(|l| l.name.clone()).collect();
+    names.sort();
+    let both = ["Round (a, fb, b, fc, c, fa)", "Round (a, fc, c, fb, b, fa)"];
+    assert_eq!(
+        (list.loops.len(), &names[..]),
+        (5, &both.map(str::to_string)[..])
+    );
 }
 
 /// A run made elsewhere is made again from what it saved, whatever it was given at
@@ -513,7 +579,7 @@ fn a_run_is_made_again_from_its_results() {
         let again = simulation.made_again(&run.into_results()).unwrap();
         let of_again = again.loops(&simulation).unwrap();
         assert_eq!(of_again.time, loops.time);
-        assert_eq!(of_again.by_family(), loops.by_family());
+        assert_eq!(of_again.list(), loops.list());
     }
 
     project.sim_specs.save_step = Some(datamodel::Dt::Dt(1.0));
@@ -681,7 +747,7 @@ fn a_model_with_a_conveyor_has_the_loops_that_pass_none() {
     let compilation = Compilation::new(&project, "main");
     let loops = compilation.loops(&project).unwrap();
     assert!(!loops.has_scores() && !loops.is_complete());
-    let list = loops.by_family();
+    let list = loops.list();
     assert_eq!(list.loops.len(), 2);
     assert_eq!(list.partitions[0].stocks, ["people"]);
     assert!(
@@ -711,7 +777,7 @@ fn a_model_that_does_not_compile_says_why_it_has_no_loops() {
     let analysis = analyze(&compilation, None);
     let why = analysis.error.as_deref().unwrap_or_default();
     assert!(why.contains("broken") && why.contains("nothing"), "{why}");
-    assert!(!analysis.is_complete() && analysis.by_family().loops.is_empty());
+    assert!(!analysis.is_complete() && analysis.list().loops.is_empty());
     assert!(compilation.loops(&project).is_err());
     // Its links are those of what can be read, and their signs are not known.
     let links = compilation.links(&project);

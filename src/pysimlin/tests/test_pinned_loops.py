@@ -125,10 +125,13 @@ class TestNamedLoopOfAnArray:
         run = model.run(analyze_loops=True)
         named = [loop for loop in run.loops if loop.name == "regional growth"]
         assert [loop.variables for loop in named] == [("births", "population")]
-        elements = {loop.id for loop in model.analyze().loops if loop.name == "regional growth"}
-        loop_id = named[0].id
+        elements = named[0].elements
+        assert {loop.name for loop in elements} == {"regional growth"}
         # LA is at equilibrium (births == deaths), so its loops never act.
-        assert elements == {f"{loop_id}[nyc]", f"{loop_id}[boston]"}
+        acts = {loop.id: bool(np.any(loop.behavior_time_series != 0.0)) for loop in elements}
+        of = {region: f"{named[0].id}[{region}]" for region in ("nyc", "boston", "la")}
+        assert acts == {of["nyc"]: True, of["boston"]: True, of["la"]: False}
+        assert elements[-1].id == of["la"]
 
     def test_each_elements_loop_is_read_by_it(self, arrayed_population_ltm_path) -> None:
         model = _named_loop_of_an_array_model(arrayed_population_ltm_path)

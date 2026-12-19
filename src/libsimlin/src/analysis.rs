@@ -13,23 +13,24 @@ use anyhow::Result;
 use simlin_base::common::{Canonical, Ident, IdentMap};
 use simlin_engine::loops::{
     LinkPolarity, LoopAnalysis, LoopList, LoopPartition, LoopPolarity, LoopSummary, ModelLink,
+    RunLinks,
 };
 use simlin_engine::simulation::{Compilation, Run, Simulation};
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_double};
 use std::ptr;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use crate::ffi::{
-    SimlinDiscoveredLoop, SimlinDiscoveredPartition, SimlinDiscoveryResult, SimlinDominantPeriod,
-    SimlinLink, SimlinLinkPolarity, SimlinLinks, SimlinLoop, SimlinLoopPolarity, SimlinLoops,
-    SimlinLtmMode,
+    SimlinDominantPeriod, SimlinLink, SimlinLinkPolarity, SimlinLinks, SimlinLoop,
+    SimlinLoopPolarity, SimlinLoops, SimlinLtmMode, SimlinPartition,
 };
 use crate::ffi_error::{FfiError, SimlinError};
 use crate::{
-    clear_out_error, drop_c_string, drop_c_string_array, drop_discovered_loop,
-    drop_discovered_partition, drop_link, drop_loop, ffi_error_from_engine, require_model,
-    require_sim, store_anyhow_error, SimlinErrorCode, SimlinModel, SimlinSim,
+    clear_out_error, drop_c_string_array, drop_link, drop_loop, drop_partition,
+    ffi_error_from_engine, require_model, require_sim, store_anyhow_error, SimlinErrorCode,
+    SimlinModel, SimlinSim,
 };
 
 /// Stores the error of a `Result` for the caller, and gives what is returned with
@@ -64,9 +65,10 @@ unsafe fn loops_of_model(model: &SimlinModel) -> Result<LoopAnalysis> {
     Ok(loops.map_err(|e| ffi_error_from_engine(&e))?)
 }
 
-/// The loops of what a simulation has run so far. Those of a model with a
-/// conveyor or a queue have no scores, and are the ones of its structure.
-unsafe fn loops_of_run(sim: &SimlinSim) -> Result<Arc<LoopAnalysis>> {
+/// The loops of what a simulation has run so far, looked for no longer than
+/// `budget`. Those of a model with a conveyor or a queue have no scores, and are
+/// the ones of its structure.
+unsafe fn loops_of_run(sim: &SimlinSim, budget: Option<Duration>) -> Result<Arc<LoopAnalysis>> {
     {
         let mut state = sim.state.lock().unwrap();
         if let Some(known) = &state.loops {
@@ -77,9 +79,16 @@ unsafe fn loops_of_run(sim: &SimlinSim) -> Result<Arc<LoopAnalysis>> {
             return fail(SimlinErrorCode::Generic, message);
         };
         if let Some(history) = state.history() {
-            let loops = simulation.loops_of(&history, &mut || true);
+            let until = budget.map(|budget| Instant::now() + budget);
+            let mut in_time = true;
+            let mut go_on = || {
+                in_time = until.is_none_or(|until| Instant::now() < until);
+                in_time
+            };
+            let loops = simulation.loops_of(&history, &mut go_on);
             let loops = Arc::new(loops.map_err(|e| ffi_error_from_engine(&e))?);
-            state.loops = Some(loops.clone());
+            // One who has more time gets more of them.
+            state.loops = in_time.then(|| loops.clone());
             return Ok(loops);
         }
     }
@@ -129,7 +138,7 @@ fn strings<'a>(items: impl IntoIterator<Item = &'a String>) -> (*mut *mut c_char
 }
 
 /// Links for a caller, who frees them with `simlin_free_links`.
-pub(crate) fn owned_links_to_ffi(links: Vec<ModelLink>) -> *mut SimlinLinks {
+pub(crate) fn owned_links_to_ffi(links: Vec<ModelLink>, scored_every: usize) -> *mut SimlinLinks {
     let link = |link: ModelLink| {
         let (score, score_len) = array(link.score.unwrap_or_default());
         let (relative_score, relative_score_len) = array(link.relative_score.unwrap_or_default());
@@ -149,7 +158,11 @@ pub(crate) fn owned_links_to_ffi(links: Vec<ModelLink>) -> *mut SimlinLinks {
         }
     };
     let (links, count) = array(links.into_iter().map(link));
-    Box::into_raw(Box::new(SimlinLinks { links, count }))
+    Box::into_raw(Box::new(SimlinLinks {
+        links,
+        count,
+        scored_every,
+    }))
 }
 
 fn polarity(polarity: LoopPolarity) -> SimlinLoopPolarity {
@@ -167,10 +180,10 @@ fn index(partition: Option<usize>) -> i32 {
     partition.map_or(-1, |p| i32::try_from(p).unwrap_or(-1))
 }
 
-fn partitions(partitions: &[LoopPartition]) -> (*mut SimlinDiscoveredPartition, usize) {
+fn partitions(partitions: &[LoopPartition]) -> (*mut SimlinPartition, usize) {
     array(partitions.iter().map(|partition| {
         let (stocks, stock_count) = strings(&partition.stocks);
-        SimlinDiscoveredPartition {
+        SimlinPartition {
             stocks,
             stock_count,
             loop_count: partition.loop_count,
@@ -192,21 +205,41 @@ fn periods(list: &LoopList) -> (*mut SimlinDominantPeriod, usize) {
     }))
 }
 
+/// A loop for a caller, whose elements' are in the list of them from
+/// `first_element` on.
+fn loop_to_ffi(l: &LoopSummary, first_element: usize) -> SimlinLoop {
+    let (variables, var_count) = strings(&l.variables());
+    let (score, score_len) = array(l.score.iter().copied());
+    let (relative_score, relative_score_len) = array(l.share.iter().copied());
+    SimlinLoop {
+        id: c_string(&l.id),
+        variables,
+        var_count,
+        polarity: polarity(l.polarity),
+        name: c_string_or_null(&l.name),
+        polarity_confidence: l.polarity_confidence,
+        partition: index(l.partition),
+        score,
+        score_len,
+        relative_score,
+        relative_score_len,
+        loop_count: l.loops,
+        first_element,
+        element_count: l.elements.len(),
+    }
+}
+
 /// Loops for a caller, who frees them with `simlin_free_loops`.
 fn loops_to_ffi(analysis: &LoopAnalysis) -> *mut SimlinLoops {
-    let list = analysis.by_family();
+    let list = analysis.list();
+    let mut first = 0;
     let (loops, count) = array(list.loops.iter().map(|l| {
-        let (variables, var_count) = strings(&l.variables());
-        SimlinLoop {
-            id: c_string(&l.id),
-            variables,
-            var_count,
-            polarity: polarity(l.polarity),
-            name: c_string_or_null(&l.name),
-            polarity_confidence: l.polarity_confidence,
-            partition: index(l.partition),
-        }
+        let told = loop_to_ffi(l, first);
+        first += l.elements.len();
+        told
     }));
+    let elements = list.loops.iter().flat_map(|l| &l.elements);
+    let (elements, element_count) = array(elements.map(|e| loop_to_ffi(e, 0)));
     let (partitions, partition_count) = partitions(&list.partitions);
     let (periods, period_count) = periods(&list);
     Box::into_raw(Box::new(SimlinLoops {
@@ -216,7 +249,11 @@ fn loops_to_ffi(analysis: &LoopAnalysis) -> *mut SimlinLoops {
         partition_count,
         periods,
         period_count,
-        complete: analysis.is_complete(),
+        complete: list.is_whole(),
+        total: index(list.total),
+        scored_every: analysis.every,
+        elements,
+        element_count,
     }))
 }
 
@@ -227,7 +264,8 @@ fn loops_to_ffi(analysis: &LoopAnalysis) -> *mut SimlinLoops {
 /// what its own equation says. Where they do not settle it, as where a stock is
 /// multiplied by another, it is Undetermined, with a confidence of 0, and a run
 /// says what it was. The loops that the elements of an array have alike are one, by
-/// the names of its variables without their elements. There are no periods.
+/// the names of its variables without their elements, with each by itself among its
+/// `elements`. There are no periods.
 ///
 /// An id is a letter and a number, `r1` or `b2`. The number is the loop's own, here
 /// and in every run of the model, and the letter is what the loop is here, or was
@@ -248,8 +286,14 @@ pub unsafe extern "C" fn simlin_analyze_get_loops(
     or_store(loops, out_error, ptr::null_mut())
 }
 
-/// Get the feedback loops of what a simulation has run so far, with the sign each
-/// showed and the periods over which each led.
+/// Get the feedback loops of what a simulation has run so far, with the sign and
+/// the scores of each and the periods over which each led.
+///
+/// They are listed as `simlin_analyze_get_loops` lists them, and are kept for the
+/// next call until the simulation moves on or a value is set. `budget_ms` bounds
+/// the time spent looking for them; 0 is no bound but the engine's own, and the only
+/// one that a WebAssembly build takes, which has no clock. When it runs out the loops
+/// are the strongest of those that were seen, and `total` is -1.
 ///
 /// The most important loops come first, and last those of the model that never
 /// acted in this run. A loop that showed both signs is MostlyReinforcing or
@@ -270,9 +314,17 @@ pub unsafe extern "C" fn simlin_analyze_get_loops(
 #[no_mangle]
 pub unsafe extern "C" fn simlin_analyze_get_loops_runtime(
     sim: *mut SimlinSim,
+    budget_ms: u32,
     out_error: *mut *mut SimlinError,
 ) -> *mut SimlinLoops {
-    let loops = require_sim(sim).and_then(|sim| Ok(loops_to_ffi(&*loops_of_run(sim)?)));
+    let budget = (budget_ms > 0).then(|| Duration::from_millis(budget_ms.into()));
+    let loops = require_sim(sim).and_then(|sim| {
+        if budget.is_some() && cfg!(target_family = "wasm") {
+            let message = "a WebAssembly build has no clock to bound the time by";
+            return fail(SimlinErrorCode::Generic, message);
+        }
+        Ok(loops_to_ffi(&*loops_of_run(sim, budget)?))
+    });
     or_store(loops, out_error, ptr::null_mut())
 }
 
@@ -286,119 +338,15 @@ pub unsafe extern "C" fn simlin_free_loops(loops: *mut SimlinLoops) {
         return;
     }
     let loops = Box::from_raw(loops);
-    for loop_item in take_back(loops.loops, loops.count).iter_mut() {
-        drop_loop(loop_item);
+    let mut all = take_back(loops.loops, loops.count).into_vec();
+    all.extend(take_back(loops.elements, loops.element_count).into_vec());
+    all.into_iter().for_each(|l| drop_loop(l));
+    for partition in take_back(loops.partitions, loops.partition_count).iter_mut() {
+        drop_partition(partition);
     }
-    free_partitions(loops.partitions, loops.partition_count);
-    free_periods(loops.periods, loops.period_count);
-}
-
-unsafe fn free_partitions(partitions: *mut SimlinDiscoveredPartition, count: usize) {
-    for partition in take_back(partitions, count).iter_mut() {
-        drop_discovered_partition(partition);
-    }
-}
-
-unsafe fn free_periods(periods: *mut SimlinDominantPeriod, count: usize) {
-    for period in take_back(periods, count).iter() {
+    for period in take_back(loops.periods, loops.period_count).iter() {
         drop_c_string_array(period.dominant_loops, period.dominant_loop_count);
     }
-}
-
-/// Run a model as it is and return the loops of the run (with the share of each
-/// at every saved step), the periods over which each led, and whether they are
-/// all of them, as one `SimlinDiscoveryResult`.
-///
-/// The loop of each element of an array is one of its own, `r1[north]`, in the
-/// partition of the stocks that feed each other with it. Only where elements meet
-/// in a total are their loops one, without periods.
-///
-/// `budget_ms` bounds the time spent looking; `0` is no bound but the engine's
-/// own. When it runs out `truncated` is set and the loops are the strongest of
-/// those that were seen.
-///
-/// A model that does not run gives a result with no loops and `analysis_error`.
-///
-/// # Safety
-/// - `model` must be a valid pointer to a `SimlinModel`.
-/// - The returned `SimlinDiscoveryResult` must be freed with
-///   `simlin_free_discovery_result`.
-#[no_mangle]
-pub unsafe extern "C" fn simlin_analyze_discover_loops(
-    model: *mut SimlinModel,
-    budget_ms: u64,
-    out_error: *mut *mut SimlinError,
-) -> *mut SimlinDiscoveryResult {
-    let discover = |model: &SimlinModel| {
-        let (_, compilation) = compiled(model)?;
-        let budget = (budget_ms > 0).then(|| std::time::Duration::from_millis(budget_ms));
-        let analysis = simlin_engine::loops::analyze(&compilation, budget);
-        Ok(discovery_to_ffi(&analysis))
-    };
-    let result = require_model(model).and_then(discover);
-    or_store(result, out_error, ptr::null_mut())
-}
-
-/// The loops of a run for a caller, who frees them with
-/// `simlin_free_discovery_result`.
-fn discovery_to_ffi(analysis: &LoopAnalysis) -> *mut SimlinDiscoveryResult {
-    let list = analysis.by_element();
-    let (loops, loop_count) = array(list.loops.iter().map(|l| {
-        let (variables, var_count) = strings(&l.variables());
-        let (importance, importance_len) = array(l.share.iter().copied());
-        SimlinDiscoveredLoop {
-            id: c_string(&l.id),
-            variables,
-            var_count,
-            polarity: polarity(l.polarity),
-            importance,
-            importance_len,
-            name: c_string_or_null(&l.name),
-            partition: index(l.partition),
-            polarity_confidence: l.polarity_confidence,
-        }
-    }));
-    let (partitions, partition_count) = partitions(&list.partitions);
-    let (periods, period_count) = periods(&list);
-    let (found, worth) = analysis.counts();
-    let complete = analysis.error.is_none() && analysis.is_complete();
-    Box::into_raw(Box::new(SimlinDiscoveryResult {
-        loops,
-        loop_count,
-        periods,
-        period_count,
-        partitions,
-        partition_count,
-        truncated: analysis.has_scores() && !complete,
-        agg_recovery_truncated: false,
-        enumeration_complete: complete,
-        retained_loops: worth,
-        universe_loops: if complete {
-            i64::try_from(found).unwrap_or(i64::MAX)
-        } else {
-            -1
-        },
-        analysis_error: c_string_or_null(&analysis.error),
-    }))
-}
-
-/// Frees a `SimlinDiscoveryResult` returned by `simlin_analyze_discover_loops`.
-///
-/// # Safety
-/// - `result` must be a valid pointer returned by `simlin_analyze_discover_loops`
-///   (or NULL, in which case this is a no-op).
-#[no_mangle]
-pub unsafe extern "C" fn simlin_free_discovery_result(result: *mut SimlinDiscoveryResult) {
-    if result.is_null() {
-        return;
-    }
-    let result = Box::from_raw(result);
-    for loop_item in take_back(result.loops, result.loop_count).iter_mut() {
-        drop_discovered_loop(loop_item);
-    }
-    free_periods(result.periods, result.period_count);
-    free_partitions(result.partitions, result.partition_count);
-    drop_c_string(result.analysis_error);
 }
 
 /// Gets the links between a model's variables, with the score of each at every
@@ -430,11 +378,14 @@ pub unsafe extern "C" fn simlin_analyze_get_links(
         let links = match history {
             Some(history) => {
                 let of = simlin_engine::loops::links_of(&history);
-                of.map_err(|e| ffi_error_from_engine(&e))?.links
+                of.map_err(|e| ffi_error_from_engine(&e))?
             }
-            None => links_of_model(&*sim.model)?,
+            None => RunLinks {
+                links: links_of_model(&*sim.model)?,
+                every: 1,
+            },
         };
-        Ok(owned_links_to_ffi(links))
+        Ok(owned_links_to_ffi(links.links, links.every))
     };
     or_store(require_sim(sim).and_then(links), out_error, ptr::null_mut())
 }
@@ -550,7 +501,7 @@ pub unsafe extern "C" fn simlin_analyze_links_from_wasm_results(
         };
         let links = simlin_engine::loops::links_of(&history);
         let links = links.map_err(|e| ffi_error_from_engine(&e))?;
-        Ok(owned_links_to_ffi(links.links))
+        Ok(owned_links_to_ffi(links.links, links.every))
     });
     or_store(links, out_error, ptr::null_mut())
 }
@@ -680,37 +631,30 @@ unsafe fn find(analysis: &LoopAnalysis, loop_id: *const c_char) -> Result<LoopSu
     found.or_else(|message| fail(SimlinErrorCode::DoesNotExist, message))
 }
 
-/// Gets the share of a loop at each step that a WebAssembly module saved, as
-/// `simlin_analyze_get_relative_loop_score` does of a simulation; how the run is
-/// had from the module is as in `simlin_analyze_links_from_wasm_results`.
+/// Gets the feedback loops of a run that a WebAssembly module made, as
+/// `simlin_analyze_get_loops_runtime` does of a simulation; how the run is had from
+/// the module is as in `simlin_analyze_links_from_wasm_results`.
 ///
 /// # Safety
 /// - `model`, `slab_ptr` and `layout_ptr` are as for
 ///   `simlin_analyze_links_from_wasm_results`.
-/// - `loop_id` must be a valid null-terminated C string.
-/// - `results_ptr` must point to a writable array of at least `len` doubles.
-/// - `out_written` must be a writable `*mut usize`.
-/// - `out_error` may be null or a writable `**mut SimlinError`.
+/// - The returned `SimlinLoops` must be freed with `simlin_free_loops`.
 #[no_mangle]
-pub unsafe extern "C" fn simlin_analyze_rel_loop_score_from_wasm_results(
+pub unsafe extern "C" fn simlin_analyze_loops_from_wasm_results(
     model: *mut SimlinModel,
     slab_ptr: *const u8,
     slab_len: usize,
     layout_ptr: *const u8,
     layout_len: usize,
-    loop_id: *const c_char,
-    results_ptr: *mut c_double,
-    len: usize,
-    out_written: *mut usize,
     out_error: *mut *mut SimlinError,
-) {
+) -> *mut SimlinLoops {
     let run = run_from_wasm(model, slab_ptr, slab_len, layout_ptr, layout_len);
-    let copied = run.and_then(|(simulation, run)| {
+    let loops = run.and_then(|(simulation, run)| {
         let analysis = run.loops(&simulation);
         let analysis = analysis.map_err(|e| ffi_error_from_engine(&e))?;
-        Series::Share.copy(&analysis, loop_id, results_ptr, len, out_written)
+        Ok(loops_to_ffi(&analysis))
     });
-    or_store(copied, out_error, ())
+    or_store(loops, out_error, ptr::null_mut())
 }
 
 /// Gets the share of a loop at each step that a simulation has saved so far: its
@@ -736,7 +680,7 @@ pub unsafe extern "C" fn simlin_analyze_get_relative_loop_score(
     out_written: *mut usize,
     out_error: *mut *mut SimlinError,
 ) {
-    let analysis = require_sim(sim).and_then(|sim| loops_of_run(sim));
+    let analysis = require_sim(sim).and_then(|sim| loops_of_run(sim, None));
     let copied =
         analysis.and_then(|a| Series::Share.copy(&a, loop_id, results_ptr, len, out_written));
     or_store(copied, out_error, ())
@@ -778,7 +722,7 @@ pub unsafe extern "C" fn simlin_analyze_get_loop_score(
     out_written: *mut usize,
     out_error: *mut *mut SimlinError,
 ) {
-    let analysis = require_sim(sim).and_then(|sim| loops_of_run(sim));
+    let analysis = require_sim(sim).and_then(|sim| loops_of_run(sim, None));
     let copied =
         analysis.and_then(|a| Series::Score.copy(&a, loop_id, results_ptr, len, out_written));
     or_store(copied, out_error, ())
@@ -816,10 +760,39 @@ pub unsafe extern "C" fn simlin_analyze_get_loop_element_count(
                 let loops = simulation.loops().map_err(|e| ffi_error_from_engine(&e))?;
                 find(&loops, loop_id)?
             }
-            None => find(&*loops_of_run(sim)?, loop_id)?,
+            None => find(&*loops_of_run(sim, None)?, loop_id)?,
         };
         *out_element_count = found.loops;
         Ok(())
     };
     or_store(require_sim(sim).and_then(count), out_error, ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use simlin_engine::test_common::TestProject;
+
+    /// Of a run of which only some steps were scored a caller is told which.
+    #[test]
+    fn a_caller_is_told_which_steps_were_scored() {
+        let project = TestProject::new("grows")
+            .with_sim_time(0.0, 9.0, 1.0)
+            .stock("level", "10", &["growth"], &[], None)
+            .flow("growth", "level * 0.1", None)
+            .build_datamodel();
+        let simulation = Simulation::compile(&project, "main").unwrap();
+        let mut run = simulation.run().unwrap();
+        run.run_to_end().unwrap();
+        let mut loops = run.loops(&simulation).unwrap();
+        loops.every = 3;
+        unsafe {
+            let loops = loops_to_ffi(&loops);
+            assert_eq!((*loops).scored_every, 3);
+            simlin_free_loops(loops);
+            let links = owned_links_to_ffi(vec![], 4);
+            assert_eq!((*links).scored_every, 4);
+            simlin_free_links(links);
+        }
+    }
 }

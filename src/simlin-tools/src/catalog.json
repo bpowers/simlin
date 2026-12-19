@@ -2936,7 +2936,7 @@
     },
     {
       "name": "analyze_loops",
-      "description": "Finds the feedback loops that drove a run, and when: for each group of stocks feedback connects, which loops led over the run and with what share, and the loops themselves, each with an id (L1, L2, ...) that later calls and claims can cite, its polarity (reinforcing or balancing) and its chain of links with their signs. Loops, their polarity and their dominance come from here. A run that holds still, as a model at equilibrium does, has no active loop: its loops come from structure, and an experiment that disturbs it shows which dominates. For an experiment that replaced equations, names the loops it cut.",
+      "description": "Finds the feedback loops that drove a run, and when: for each group of stocks feedback connects, which loops led over the run and with what share, and the loops themselves, each with an id (L1, L2, ...) that later calls and claims can cite, its polarity (reinforcing or balancing) and its chain of links with their signs. The loops that the elements of an array have alike are one, with the strongest elements' shares in it, and L1[north] is the one of an element. Loops, their polarity and their dominance come from here. A run that holds still, as a model at equilibrium does, has no active loop: its loops come from structure, and an experiment that disturbs it shows which dominates. For an experiment that replaced equations, names the loops it cut.",
       "effect": "read",
       "inputSchema": {
         "additionalProperties": false,
@@ -2960,7 +2960,7 @@
             "default": null
           },
           "loops": {
-            "description": "Loops to report whole, by the ids earlier answers gave them: each with\nits full chain, in its partition, and no dominance timeline. At most\n4, and not with `through`.",
+            "description": "Loops to report whole, by the ids earlier answers gave them, or the one\nthat an element of an array has (`L1[north]`): each with its full chain,\nin its partition, and no dominance timeline. At most 4, and not with\n`through`.",
             "type": "array",
             "items": {
               "type": "string"
@@ -2988,7 +2988,7 @@
             ]
           },
           "PartitionReport": {
-            "description": "A cycle partition: stocks connected by feedback, and the loops among them,\nwhich compete for dominance with each other and no others.",
+            "description": "A cycle partition: stocks connected by feedback, and the loops among them,\nwhich compete for dominance with each other and no others. Where the elements\nof an array each have such stocks of their own, those of all of them are one\npartition, and what is said of its loops is what holds of an element on average.",
             "type": "object",
             "properties": {
               "stocks": {
@@ -3005,7 +3005,7 @@
                 "minimum": 0
               },
               "loopCount": {
-                "description": "How many of its loops the analysis has (through `through`, when\ngiven).",
+                "description": "How many of its loops the analysis has (through `through`, when\ngiven), those of an array's elements as one.",
                 "type": "integer",
                 "format": "uint",
                 "minimum": 0
@@ -3098,7 +3098,20 @@
                 "minimum": 0
               },
               "loops": {
-                "description": "How many loops it stands for, where the elements of an array have the\nsame one and meet in a total: its variables are then named without\nelements, and its share is that of all of them together.",
+                "description": "How many loops it stands for, where the elements of an array have the\nsame one: its variables are then named without elements, and its share is\nthat of all of them together, or where each element's competes only with\nothers of that element, the mean of theirs.",
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              },
+              "elements": {
+                "description": "The strongest of those loops, each by its element; at most 4, or 40 of a\nloop asked for by id. The loop of an element is asked for, and cited, by\nthis loop's id with the element: `L1[north]`.",
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/ElementLoop"
+                }
+              },
+              "otherElements": {
+                "description": "How many of those loops `elements` does not list: weaker ones, or, from\nstructure, any others.",
                 "type": "integer",
                 "format": "uint",
                 "minimum": 0
@@ -3144,6 +3157,31 @@
               "mostly_reinforcing",
               "mostly_balancing",
               "undetermined"
+            ]
+          },
+          "ElementLoop": {
+            "description": "The loop that one element of an array has, of those that its elements have\nalike.",
+            "type": "object",
+            "properties": {
+              "element": {
+                "description": "The element (`north`; `north,young` over two dimensions), or for a loop\nthat goes through several, each in turn (`north > south`).",
+                "type": "string"
+              },
+              "polarity": {
+                "$ref": "#/$defs/LoopPolarityName"
+              },
+              "share": {
+                "description": "Its share of the loop activity among the stocks that it feeds, from 0 to 1,\naveraged over the steps at which they were active; 0 for one that was not\nactive in the run. Absent for loops from structure.",
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "double"
+              }
+            },
+            "required": [
+              "element",
+              "polarity"
             ]
           },
           "ChainLink": {
@@ -3288,7 +3326,7 @@
             ]
           },
           "found": {
-            "description": "The loops the analysis has (those through `through`, when given): the\nloops active in the run, or, from structure, the model's.",
+            "description": "The loops the analysis has (those through `through`, when given): the\nloops active in the run, or, from structure, the model's. The loops that\nthe elements of an array have alike are one.",
             "type": "integer",
             "format": "uint",
             "minimum": 0
