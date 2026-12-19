@@ -2051,6 +2051,48 @@ describe('ProjectController results before the rest', () => {
     await controller.dispose();
   });
 
+  it('a project whose run brings the engine down opens all the same, once', async () => {
+    const json = validProjectJson({
+      auxiliaries: [{ name: 'a', equation: '1' }],
+      mainViewElements: [{ type: 'aux', uid: 1, name: 'a', x: 0, y: 0 }],
+    });
+    let down = false;
+    const gone = <T>(answer: T): T => {
+      if (down) {
+        throw new Error('the engine is gone');
+      }
+      return answer;
+    };
+    const engine = makeFakeEngine({
+      json: () => gone(json),
+      protobuf: () => gone(snap(1)),
+      run: () => {
+        down = true;
+        return gone(fakeRun({ time: [0, 1] }));
+      },
+    });
+    const { config, errors, saves } = makeControllerConfig({ engine, format: 'json' });
+    const opens: Uint8Array[] = [];
+    const controller = new ProjectController({
+      ...config,
+      openProtobuf: async (data) => {
+        opens.push(data);
+        return makeFakeEngine({ json });
+      },
+    });
+    await controller.openInitialProject();
+    await controller.whenIdle();
+    const { project, engineUnavailable } = controller.getSnapshot();
+    expect(project?.models.get('main')?.variables.has('a')).toBe(true);
+    expect(engineUnavailable).toBe(false);
+    expect(errors.map((e) => e.message)).toContain('the engine is gone');
+    // Nothing was changed, so there is nothing to take back: it is not opened
+    // again, which would run it again.
+    expect(opens).toHaveLength(0);
+    expect(saves).toHaveLength(0);
+    await controller.dispose();
+  });
+
   it('a controller disposed while the run is made shows nothing and lands nothing', async () => {
     const gate = makeGate();
     let wait = false;
