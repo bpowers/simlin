@@ -19,6 +19,8 @@ mod element_value_tests;
 mod except_tests;
 mod external_data;
 #[cfg(test)]
+mod flow_dimension_tests;
+#[cfg(test)]
 mod flow_name_tests;
 mod helpers;
 #[cfg(test)]

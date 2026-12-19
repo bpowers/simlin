@@ -13,11 +13,11 @@ use simlin_engine::db::{
     LtmOverlay, SimlinDb, compile_project_incremental, sync_from_datamodel_incremental,
 };
 
-const CONTROL: &str =
+pub(super) const CONTROL: &str =
     "INITIAL TIME = 0 ~~|\nFINAL TIME = 1 ~~|\nTIME STEP = 1 ~~|\nSAVEPER = TIME STEP ~~|\n";
 
 /// `name`'s elements and their values at `step`, in name order.
-fn values(source: &str, name: &str, step: usize) -> Vec<(String, f64)> {
+pub(super) fn values(source: &str, name: &str, step: usize) -> Vec<(String, f64)> {
     let project = parse_mdl(source).expect("the source reads");
     let mut db = SimlinDb::default();
     let sync = sync_from_datamodel_incremental(&mut db, &project, None);

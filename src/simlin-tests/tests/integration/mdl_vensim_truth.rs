@@ -461,11 +461,6 @@ const EXPECTED: &[(&str, Class, &str)] = &[
         "a dimension's name as a value is the element's position in it, where Vensim's is its position in the dimension that owns the element (dim1 = dim3 over the same elements in another order)",
     ),
     (
-        "test/test-models/tests/subscript_switching/subscript_switching.mdl",
-        Class::DoesNotSimulate,
-        "a reference whose dimensions the engine does not match to its equation's",
-    ),
-    (
         "test/test-models/tests/subscripted_delays/test_subscripted_delays.mdl",
         Class::DoesNotSimulate,
         "DELAY N of order 6",

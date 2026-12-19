@@ -25,7 +25,7 @@ For the design and the Vensim format notes, see [docs/design/mdl-parser.md](/doc
 - `control.rs` -- The control variables, folded to the sim specs' numbers where their equations are constants
 - `variables.rs` -- Variable type detection (stock/flow/aux) and building; EXCEPT default_equation handling, GET DIRECT resolution.
   - **Element keys are canonical** (`canonical_element_key`, over `CanonicalElementName::from_subscript`, as every reader of a datamodel stores them); the spelling of an element is its dimension's, which is what the writer writes.
-  - **A variable's dimensions are the dimensions of the elements its equations define** (`settle_dimensions`, the one owner for a variable and its synthetic net flow, over `dimensions::axis_dimension`): per axis, a dimension a left-hand side names that holds exactly the defined elements, else the smallest declared dimension holding them all, the first declared of several that size (GH #1059).
+  - **A variable's dimensions are the dimensions of the elements its equations define** (`agreed_dimensions`, the one owner for a variable and its synthetic net flow, over `dimensions::axis_dimension`): per axis, a dimension a left-hand side names that holds exactly the defined elements, else the smallest declared dimension holding them all, the first declared of several that size (GH #1059).
     That Vensim runs a variable whose equations define only some elements of a dimension over those elements is Vensim's (`test/test-models/tests/except_subranges`, whose `my var2` Vensim saves over X and Z only); which of several dimensions holding them it is over is Simlin's rule, since Vensim keeps no dimension per variable.
     An axis no declared dimension holds leaves the variable unarrayed.
     Rows: `convert/axis_dimension_tests.rs`.
@@ -43,6 +43,7 @@ For the design and the Vensim format notes, see [docs/design/mdl-parser.md](/doc
     Rows: `convert/apply_to_all_tests.rs`; corpus gate `simulate::simulates_vector_mdl_genuine` (`vector.mdl` against real-Vensim `vector.dat`).
   - **An empty right-hand side is no equation** (`""`), the same as a lookup-only table's.
 - `stocks.rs` -- Stock/flow linking via is_all_plus_minus algorithm and the synthetic net flow.
+  A flow is the stock's own only where the engine reads the two over the same elements (`flow_is_over`); a stock over part of its flow's dimension, or over another of the same elements, takes a net flow that reads the flow element by element (`convert/flow_dimension_tests.rs`).
   Every name the reader writes outside an equation -- a variable's own, a flow in a stock's list, a group's member -- is an ident (`helpers::variable_ident`), so the engine reads one name for one variable (`convert/flow_name_tests.rs`).
 - `dimensions.rs` -- Dimension/subscript building with range expansion and `DimensionMapping` construction; `axis_dimension` and `smallest_dimension_holding`, the reader's dimension rule, which the writer asks too
 - `external_data.rs` -- GET DIRECT DATA/CONSTANTS/LOOKUPS/SUBSCRIPT resolution via `DataProvider` trait
