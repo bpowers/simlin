@@ -123,8 +123,8 @@ The other files named below drive the real canvas.
   Tested: `editable-label.test.tsx`, `canvas-gestures-name-edit-lifecycle.test.tsx`, `canvas-gestures-elements.test.tsx`.
 - **N7. Giving up a new element's first name** leaves no element.
   Tested: `canvas-gestures-name-edit-lifecycle.test.tsx`, `canvas-gestures-elements.test.tsx`.
-- **N8. A name that is taken** is refused in the editor, which stays open.
-  Tested: `canvas-host-affordances.test.tsx`, `editor-engine-races.test.ts`.
+- **N8. A name that is taken** is refused in the editor, which stays open and has the keyboard after a press on the canvas.
+  Tested: `canvas-host-affordances.test.tsx`, `editor-engine-races.test.ts`, and the keyboard, `src/app/e2e/new-diagram-editor.spec.ts`.
 - **N9. Names are kept as typed,** trimmed, without blank lines; an empty one gives up; one closed as it was opened renames nothing; one with a period is stored in quotes.
   Tested: `common.test.ts`, `rename-ops.test.ts`, `editor-names-engine.test.ts`.
 - **N10. A name editor whose element is gone** closes quietly.
@@ -202,6 +202,8 @@ A link's polarity and a link of several points are stored and not drawn; arrow k
 - A finger's tap on nothing clears the selection; on the SVG canvas it leaves it.
 - A drag that starts with Shift or Command on something selected moves the selection; on the SVG canvas it takes that out of the selection and starts no drag.
 - A name being typed is finished by a click on anything beside the canvas, which also does what it does; on the SVG canvas the first click there only finishes the name.
+- A refused name does not hold the keyboard: a click beside the canvas goes where it went, and an undo, a delete, the menu or another model lets the name go, with a new element kept under the name it was drawn with.
+  On the SVG canvas the field keeps the keyboard until the name is put right or given up.
 - An undo while a name is typed takes that name back, and with it an element that was being given its first one; on the SVG canvas it takes back the edit before and leaves the name open.
 - Making an element and naming it is one step of undo, also for a flow, and an element whose first name is given up was never sent.
 - A double click on an alias's name renames the variable it stands for; on the SVG canvas it changes nothing.

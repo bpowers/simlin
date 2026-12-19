@@ -114,6 +114,7 @@ export const SceneCanvas = React.memo(function SceneCanvas(props: SceneCanvasPro
         box: () => surface.getBoundingClientRect(),
         capture: (pointerId) => surface.setPointerCapture(pointerId),
         focus: () => box.focus({ preventScroll: true }),
+        focusName: () => box.querySelector('textarea')?.focus({ preventScroll: true }),
         onGrip: (grip) => {
           surface.style.cursor = grip ? 'grab' : '';
         },

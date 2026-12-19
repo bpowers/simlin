@@ -52,6 +52,8 @@ export interface Surface {
   readonly box: () => { readonly left: number; readonly top: number };
   readonly capture: (pointerId: number) => void;
   readonly focus: () => void;
+  /** Gives the keyboard back to the open name editor. */
+  readonly focusName: () => void;
   /** Whether the pointer is on an end that can be taken hold of. */
   readonly onGrip: (grip: boolean) => void;
   readonly draw: (view: View, size: Size, marks: Pick<Marks, 'selection' | 'target' | 'box' | 'naming'>) => void;
@@ -596,10 +598,16 @@ export class Hand {
 
   // --- names
 
-  /** Finishes the name by the canvas's own means: Enter, or a press on it. */
+  /**
+   * Finishes the name by the canvas's own means: Enter, or a press on it. One
+   * that is refused gets the keyboard back, to be put right or given up: until
+   * then the canvas does nothing else.
+   */
   finishName(): void {
     if (this.session.finishName()) {
       this.nameClosed();
+    } else {
+      this.surface.focusName();
     }
   }
 

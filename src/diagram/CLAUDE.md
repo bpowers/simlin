@@ -208,7 +208,7 @@ It is mounted in place of `drawing/Canvas.tsx` while the Editor's `newDiagramEdi
   Once no edit is on its way (`ProjectSnapshot.editsQueued`) it is held to the controller's `committed` bytes and takes those where they differ: that one rule covers a refused edit, undo, and an edit made in a panel.
   A copy is only ever opened then, by the Editor and after a breakdown alike: one that lacks an edit on its way gives what it makes next the uid of what that edit makes, and routes a flow to where that edit's stock was.
   A new element is sent together with its first name, so making one is one step of undo and giving up the name leaves no trace.
-  The name being typed is the session's (`naming`), because whatever comes next has to finish it first: the field losing the keyboard, and an undo, a delete, another model or the end of the session by `leaveName`.
+  The name being typed is the session's (`naming`), because whatever comes next has to finish it first: the field losing the keyboard, and an undo, a delete, the menu (the way out of the project), another model or the end of the session by `leaveName`.
   A name that is refused stays open for the first of these and is let go for the others, and its element keeps the name it was drawn with.
   When the engine breaks down on this thread, what was drawn stays and answers to nothing until the project can be opened again; when that fails too, the host is told to draw another way.
 - `picture.ts` -- What is drawn: a scene, with a drag's frame over it.

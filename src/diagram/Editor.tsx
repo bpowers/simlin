@@ -1810,6 +1810,9 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
   };
 
   const handleShowDrawer = React.useCallback((): void => {
+    // The menu is the way out of the project, where a name that was refused
+    // would take its new element with it.
+    r.diagram?.session.leaveName();
     setState({
       drawerOpen: true,
     });
@@ -1821,6 +1824,8 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     if (!controller || !view) {
       return;
     }
+    // A name being typed belongs to the model that is being left.
+    r.diagram?.session.leaveName();
     // The controller owns the navigation stack and the active model; it guards
     // against drilling into a model the project doesn't contain (undefined
     // outcome). On success it returns the selection the Editor should adopt

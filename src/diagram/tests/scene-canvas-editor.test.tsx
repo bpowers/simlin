@@ -520,7 +520,7 @@ describe('the new diagram editor', () => {
       const p = await Person.open('scene', PROJECT);
       const taken = async (): Promise<void> => {
         await typed(p, 'a first name', 'X');
-        p.button('Menu');
+        p.button('Zoom In');
         expect(p.naming()).toBe('X');
         expect(p.root.querySelector('[role="alert"]')!.textContent).toBe("A variable named 'X' already exists");
       };
@@ -538,6 +538,44 @@ describe('the new diagram editor', () => {
       expect(p.naming()).toBeUndefined();
       expect(await names(p)).toEqual(['New Variable', 'x', 'y']);
     });
+
+    it('that is taken gets the keyboard back by a press on the diagram, and can be given up', async () => {
+      const p = await Person.open('scene', PROJECT);
+      await typed(p, 'a first name', 'X');
+      const field = document.activeElement;
+      const search = p.root.querySelector<HTMLElement>('input[role="combobox"]')!;
+      p.clickOn(search);
+      expect(document.activeElement).toBe(search);
+      p.click({ x: 300, y: 700 });
+      expect(p.naming()).toBe('X');
+      expect(document.activeElement).toBe(field);
+      p.escape();
+      expect(p.naming()).toBeUndefined();
+      expect(await names(p)).toEqual(['x', 'y', 'z']);
+    });
+
+    // Its element is a person's work even when its name could not be given, and
+    // the menu is the way out of the project.
+    for (const [where, go] of [
+      ['the menu is opened', (p: Person) => p.button('Menu')],
+      [
+        'a model is opened from its panel',
+        (p: Person) => {
+          p.search('m');
+          expect(p.naming()).toBe('X');
+          p.button('Open Model');
+        },
+      ],
+    ] as const) {
+      it(`that is taken is let go when ${where}, and its new element is kept`, async () => {
+        const p = await Person.open('scene', PROJECT);
+        await typed(p, 'a first name', 'X');
+        go(p);
+        expect(p.naming()).toBeUndefined();
+        await p.settled();
+        expect(await names(p)).toEqual(['New Variable', 'x', 'y', 'z']);
+      });
+    }
 
     it('opened and left as it was stands in the way of nothing', async () => {
       const p = await Person.open('scene', PROJECT);

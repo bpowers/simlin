@@ -268,6 +268,36 @@ test('a name being typed is in what is downloaded and in what is left', async ({
   expect((await site.saved('typed')).auxiliaries.map(({ name }) => name).sort()).toEqual(['also caught', 'caught']);
 });
 
+test('a name that is taken gets the keyboard back by a press, and its element is kept by leaving', async ({ page }) => {
+  await site.keep('taken', {
+    auxiliaries: [{ name: 'one', equation: '1' }],
+    views: [{ viewBox, elements: [{ type: 'aux', uid: 1, name: 'one', x: 400, y: 300, labelSide: 'bottom' }] }],
+  } as unknown as JsonModel);
+  await site.open(page, 'taken', true);
+  await tool(page, 'Variable');
+  await page.mouse.click(600, 500);
+  await page.keyboard.type('one');
+  await page.getByRole('combobox').click();
+  await expect(page.getByRole('alert')).toHaveText("A variable named 'one' already exists");
+  await expect(nameField(page)).not.toBeFocused();
+  await page.mouse.click(300, 700);
+  await expect(nameField(page)).toBeFocused();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' more');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await site.saved('taken')).auxiliaries.map(({ name }) => name)).toContain('one more');
+
+  await page.mouse.click(700, 600);
+  await page.keyboard.type('one');
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await expect(nameField(page)).toHaveCount(0);
+  await page.getByRole('link', { name: 'Exit' }).click();
+  await expect(page).toHaveURL(`${site.url}/`);
+  await expect
+    .poll(async () => (await site.saved('taken')).auxiliaries.map(({ name }) => name).sort())
+    .toEqual(['New Variable', 'one', 'one more']);
+});
+
 test('an edit the worker refuses goes back, says so, and leaves what was saved', async ({ page }) => {
   await site.keep('refused', {
     auxiliaries: [
