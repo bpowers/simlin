@@ -79,6 +79,25 @@ fn no_such_position(ident: &str, position: usize, len: usize) -> String {
     format!("@{position} is out of range for '{ident}', whose dimension has {len} elements")
 }
 
+/// Write a view of a whole variable as one that lists the elements it has.
+///
+/// It reads the same ones. `VECTOR ELM MAP` counts from the first element of a
+/// view that is all of its variable, and from the element of the offset's own
+/// along the axes of any other (`crate::vm_vector_elm_map`), which is what a
+/// reducer's terms ask for.
+fn list_the_elements(source: &mut Expr) {
+    match source {
+        Expr::StaticSubscript(_, view, _) if !view.dims.is_empty() && view.is_contiguous() => {
+            view.sparse.push(ast::SparseInfo {
+                dim_index: 0,
+                parent_offsets: (0..view.dims[0]).collect(),
+            });
+        }
+        Expr::App(BuiltinFn::Previous(arg, _) | BuiltinFn::Init(arg), _) => list_the_elements(arg),
+        _ => {}
+    }
+}
+
 /// What a subscript that names one of the equation's own dimensions
 /// (`vals[DimA]`, in an equation over `DimA`) leaves of its axis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2605,6 +2624,11 @@ impl Context<'_> {
     /// it is the array of its values, counted from the first
     /// (`super::array_operand`).
     ///
+    /// Under a reducer a `*` is the element of each term, as it is in
+    /// `SUM(x[*] * w[*])` and as Vensim's `x[D!]` is, so `SUM(VECTOR ELM MAP(
+    /// x[*], off[*]))` counts each from its own. Anywhere else a source that is
+    /// `*` throughout is counted from its first element.
+    ///
     /// Inside another function's array (`VECTOR SORT ORDER(VECTOR ELM MAP(x[a],
     /// off[D]), 1)`) a name is what it is in the rest of that array. A source
     /// that would be another element for each offset there is refused: the array
@@ -2626,7 +2650,10 @@ impl Context<'_> {
         };
         let source = match read_of(source) {
             Some(id) => {
-                let lowered = at_the_element.lower_from_expr3(source)?;
+                let mut lowered = at_the_element.lower_from_expr3(source)?;
+                if self.preserve_wildcards_for_iteration && !self.in_array_producer() {
+                    list_the_elements(&mut lowered);
+                }
                 if self.in_array_producer() && lowered != ctx.lower_from_expr3(source)? {
                     return sim_err!(
                         NotSimulatable,

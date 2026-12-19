@@ -809,6 +809,39 @@ total[Row] = SUM(VECTOR ELM MAP(m[Row, a], off[Part!])) ~~|");
             "SUM(VECTOR ELM MAP(y[p], v[E]))",
             &[("t[p]", &[10.0; 3]), ("t[r]", &[30.0; 3])],
         ),
+        // Under a reducer a `*` is the element of each term, as it is in
+        // `SUM(y[*] * w[*])`, of a whole variable and of a row alike.
+        (
+            "",
+            "SUM(VECTOR ELM MAP(y[*], 0 * v[*]))",
+            &[("t", &[60.0; 3])],
+        ),
+        (
+            "",
+            "SUM(VECTOR ELM MAP(m[*, *], 0 * m[*, *]))",
+            &[("t", &[198.0; 3])],
+        ),
+        (
+            "E",
+            "SUM(VECTOR ELM MAP(m[E, *], 0 * k[*]))",
+            &[("t[p]", &[36.0; 3]), ("t[r]", &[96.0; 3])],
+        ),
+        (
+            "",
+            "SUM(VECTOR ELM MAP(y[*], 1 - w[*]))",
+            &[("t", &[30.0; 3])],
+        ),
+        (
+            "",
+            "SUM(VECTOR ELM MAP(PREVIOUS(y[*]), 0 * v[*]))",
+            &[("t", &[0.0, 60.0, 60.0])],
+        ),
+        // Of a whole variable anywhere else it is the first.
+        (
+            "E",
+            "VECTOR ELM MAP(y[*], v[*])",
+            &[("t[p]", &[10.0; 3]), ("t[r]", &[30.0; 3])],
+        ),
         (
             "",
             "VECTOR ELM MAP(y[q], i - 1)",
@@ -848,6 +881,13 @@ total[Row] = SUM(VECTOR ELM MAP(m[Row, a], off[Part!])) ~~|");
             "",
             "SUM(VECTOR ELM MAP(y[1 + v[*]], 0))",
             "reads several elements of 'y'",
+        ),
+        // Each term has a row and a column to be counted from, and an offset
+        // for the column alone.
+        (
+            "",
+            "SUM(VECTOR ELM MAP(m[*, *], k[*]))",
+            "its first argument is all of 'e'",
         ),
     ] {
         assert_refused(&over_e_and_d(&aux_t(dims, eqn)), "t", why);
