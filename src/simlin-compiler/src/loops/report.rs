@@ -188,10 +188,11 @@ impl LoopSearch {
         history: &History,
         times: Vec<f64>,
     ) -> Result<LoopSearch, Box<Finding>> {
-        let scores = score::tried(&ready, history)?;
+        let nodes = ready.nodes();
+        let scores = score::tried(&ready, &nodes, history)?;
         let ask = Ask::of_structure();
         Ok(LoopSearch {
-            search: Search::new(ready.edges(&scores), &ready.nodes(), ask),
+            search: Search::new(ready.edges(&scores), &nodes, ask),
             ready,
             times,
             structure: true,
@@ -603,7 +604,7 @@ pub struct Links {
 /// they have signs alone.
 pub fn links(history: &History) -> Result<Links, Box<Finding>> {
     let ready = Ready::new(&history.compiled, true)?;
-    let tried = score::tried(&ready, history)?;
+    let tried = score::tried(&ready, &ready.nodes(), history)?;
     let (_, scores) = score::scores(&ready, history)?;
     let (tried, followed) = ready.made(&tried);
     let (made, whole) = ready.made(&scores);

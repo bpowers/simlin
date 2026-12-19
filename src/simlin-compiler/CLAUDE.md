@@ -93,6 +93,7 @@ Nothing is asked of a run before it is made, and one that nobody asks for its lo
 - `report.rs` puts names to loops, families and links; `periods.rs` says which loops led and when.
 
 A `LoopSearch` is of a run, or of what the equations make (`of_structure`): those have no scores, and the sign of each link is what moving its source where the run starts shows: a little, then far, then with what is zero there taken as one (`score.rs`, `tried`).
+A function there is one link however many it has inside, and of its ways one that shows something goes before one that shows nothing.
 Where nothing moves in a run it is of the structure too.
 
 What holds there:

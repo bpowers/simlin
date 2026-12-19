@@ -661,6 +661,32 @@ fn a_loop_that_starts_with_nothing_has_a_sign() {
     }
 }
 
+/// A loop through a function has the sign that the function shows, by however many
+/// stocks, and where some of the ways through it do nothing: `DELAYN` has one for
+/// each number of stocks that a run may have, and takes one of them.
+#[test]
+fn a_loop_through_a_function_has_the_sign_of_what_the_function_does() {
+    for function in [
+        "SMTHN(s, 4, 900)",
+        "DELAY3(s, 4)",
+        "DELAYN(s, 4, 2)",
+        "DELAYN(s, 4, 6)",
+    ] {
+        for (sum, sign) in [("0.1 *", Sign::Plus), ("20 -", Sign::Minus)] {
+            let text = format!("run 0 to 20 by 1\nstock s = 10 + f\nf = {sum} {function}");
+            let history = history(&text);
+            let mut search = LoopSearch::of_structure(&history).unwrap();
+            assert!(search.advance(u64::MAX));
+            let told = search.finish(&[]);
+            let signs: Vec<Sign> = told.loops.iter().map(|l| l.sign).collect();
+            assert_eq!(signs, [sign], "{text}");
+            let links = links(&ready(&text).history()).unwrap().links;
+            let link = links.iter().find(|l| l.to == "f").unwrap();
+            assert_eq!((&link.from[..], link.sign), ("s", sign), "{text}");
+        }
+    }
+}
+
 /// A family and a group are told apart by numbers that every run and the
 /// structure of a model agree on.
 #[test]

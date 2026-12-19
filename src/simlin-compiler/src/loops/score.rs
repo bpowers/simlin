@@ -13,6 +13,7 @@
 //! which is what tells a loop that acts from one that does not.
 
 use super::Ready;
+use super::edges::Node;
 use super::links::{How, Link, Move};
 use crate::dims::NONE;
 use crate::finding::Finding;
@@ -286,10 +287,11 @@ const MOVED: [[f64; 4]; 2] = [[1e-3, -1e-3, 0.1, -0.1], [1.0, -0.5, 99.0, -0.99]
 /// one, which is how a person reads such an equation.
 ///
 /// Every link has a score of one half at each row, so that a longer loop scores
-/// less and nothing else tells two apart. A sign that depends on how far, or
-/// that nothing shows, is both: plus at some rows and minus at others, no two
-/// such links alike, so that no product of them seems to have one.
-pub fn tried(ready: &Ready, history: &History) -> Result<Scores, Box<Finding>> {
+/// less and nothing else tells two apart. A function is one link, however many it
+/// has inside, and what shows nothing is the last of its ways. A sign that depends
+/// on how far, or that nothing shows, is both: plus at some rows and minus at
+/// others, no two such links alike, so that no product of them seems to have one.
+pub fn tried(ready: &Ready, nodes: &[Node], history: &History) -> Result<Scores, Box<Finding>> {
     let mut run = ready.run(history)?;
     run.start()?;
     let program = ready.compiled.program();
@@ -304,12 +306,18 @@ pub fn tried(ready: &Ready, history: &History) -> Result<Scores, Box<Finding>> {
     let mut states = [start, some].map(|memory| (memory.clone(), memory));
     let mut again = Machine::new(ready);
     let mut of = Vec::with_capacity(ready.links.links.len() * TRIES);
+    let mut push = |l: &Link, seen: (bool, bool)| {
+        let [from, to] = [l.from, l.to].map(|p| nodes[p as usize].hidden);
+        let size = if to { 1.0 } else { 0.5 };
+        let is_nothing = (from || to) && seen == (false, false);
+        push(&mut of, seen, if is_nothing { size * 1e-3 } else { size });
+    };
     for m in &ready.links.moves {
         let these = &ready.links.links[m.links.0 as usize..m.links.1 as usize];
         let (How::Run(e) | How::Terms(e)) = m.how else {
             these
                 .iter()
-                .for_each(|l| push(&mut of, l.weight > 0.0, l.weight < 0.0));
+                .for_each(|l| push(l, (l.weight > 0.0, l.weight < 0.0)));
             continue;
         };
         let points = |l: &Link| &ready.links.points[l.points.0 as usize..l.points.1 as usize];
@@ -347,8 +355,7 @@ pub fn tried(ready: &Ready, history: &History) -> Result<Scores, Box<Finding>> {
                 }
             }
         }
-        seen.iter()
-            .for_each(|&(with, against)| push(&mut of, with, against));
+        these.iter().zip(seen).for_each(|(l, seen)| push(l, seen));
     }
     Ok(Scores {
         of,
@@ -357,8 +364,9 @@ pub fn tried(ready: &Ready, history: &History) -> Result<Scores, Box<Finding>> {
     })
 }
 
-/// Adds the scores of a link that was seen to have one sign or the other.
-fn push(of: &mut Vec<f64>, with: bool, against: bool) {
+/// Adds the scores of a link that was seen to have one sign or the other, of that
+/// size.
+fn push(of: &mut Vec<f64>, (with, against): (bool, bool), size: f64) {
     let mut bits = (of.len() as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
     bits ^= bits >> 29;
     of.push(0.0);
@@ -368,6 +376,6 @@ fn push(of: &mut Vec<f64>, with: bool, against: bool) {
         } else {
             with
         };
-        if up { 0.5 } else { -0.5 }
+        if up { size } else { -size }
     }));
 }
