@@ -9,7 +9,7 @@
  * Maps opaque integer handles to WASM pointers.
  */
 
-import { EngineBackend, ProjectHandle, ModelHandle, SimHandle, SimEngine } from './backend';
+import { EngineBackend, ProjectHandle, ModelHandle, SimHandle, SimEngine, SimResults } from './backend';
 import {
   simlin_project_open_protobuf,
   simlin_project_open_json,
@@ -62,7 +62,7 @@ import {
   simlin_free_loops,
   simlin_free_links,
 } from './internal/analysis';
-import { readAllErrorDetails, simlin_error_free } from './internal/error';
+import { SimlinError, readAllErrorDetails, simlin_error_free } from './internal/error';
 import {
   simlin_model_compile_to_wasm,
   parseWasmLayout,
@@ -417,6 +417,21 @@ export class DirectBackend implements EngineBackend {
     return simlin_model_get_incoming_links(this.getModelPtr(handle), varName);
   }
 
+  modelGetIncomingLinksOf(handle: ModelHandle, varNames: readonly string[]): (string[] | null)[] {
+    return varNames.map((name) => {
+      try {
+        return this.modelGetIncomingLinks(handle, name);
+      } catch (e: unknown) {
+        // The engine refusing a name says nothing of the others. Anything else,
+        // a trap above all, is not about the name.
+        if (e instanceof SimlinError) {
+          return null;
+        }
+        throw e;
+      }
+    });
+  }
+
   modelGetLinks(handle: ModelHandle): Link[] {
     const linksPtr = simlin_model_get_links_fn(this.getModelPtr(handle));
     return convertLinks(linksPtr);
@@ -734,6 +749,14 @@ export class DirectBackend implements EngineBackend {
       return names;
     }
     return simlin_sim_get_var_names_fn(entry.ptr);
+  }
+
+  simGetResults(handle: SimHandle): SimResults {
+    const varNames = this.simGetVarNames(handle);
+    const stepCount = this.simGetStepCount(handle);
+    const values = new Float64Array(varNames.length * stepCount);
+    varNames.forEach((name, i) => values.set(this.simGetSeries(handle, name), i * stepCount));
+    return { varNames, stepCount, values };
   }
 
   simGetLinks(handle: SimHandle): Link[] {

@@ -54,6 +54,17 @@ pub fn is_truthy(n: f64) -> bool {
     !is_false
 }
 
+/// What is left of `l` with `r` taken from it a whole number of times, in the
+/// sign of `r`: the floored modulus of XMILE 1.0 section 3.3.1.
+fn modulo(l: f64, r: f64) -> f64 {
+    let left = l % r;
+    if left != 0.0 && (left < 0.0) != (r < 0.0) {
+        left + r
+    } else {
+        left
+    }
+}
+
 /// The single authority for binary-op runtime semantics. `pub(crate)` because
 /// the compiler's constant-folding pass (`compiler::fold`) calls it to compute
 /// folded literals -- folding MUST be bit-identical to what this interpreter
@@ -67,7 +78,7 @@ pub(crate) fn eval_op2(op: Op2, l: f64, r: f64) -> f64 {
         Op2::Exp => l.powf(r),
         Op2::Mul => l * r,
         Op2::Div => l / r,
-        Op2::Mod => l.rem_euclid(r),
+        Op2::Mod => modulo(l, r),
         Op2::Gt => (l > r) as i8 as f64,
         Op2::Gte => (l >= r) as i8 as f64,
         Op2::Lt => (l < r) as i8 as f64,
@@ -4002,10 +4013,18 @@ mod is_truthy_and_eval_op2_tests {
     }
 
     #[test]
-    fn eval_op2_mod_negative() {
-        // rem_euclid always returns a non-negative result
-        assert_eq!(2.0, eval_op2(Op2::Mod, -7.0, 3.0));
-        assert_eq!(1.0, eval_op2(Op2::Mod, -2.0, 3.0));
+    fn eval_op2_mod_has_the_sign_of_the_divisor() {
+        for (l, r, left) in [
+            (-7.0, 3.0, 2.0),
+            (-2.0, 3.0, 1.0),
+            (7.0, -3.0, -2.0),
+            (-7.0, -3.0, -1.0),
+            (6.0, -3.0, 0.0),
+            (1e17, 3.0, 1.0),
+        ] {
+            assert_eq!(left, eval_op2(Op2::Mod, l, r), "{l} MOD {r}");
+        }
+        assert!(eval_op2(Op2::Mod, 7.0, 0.0).is_nan());
     }
 
     #[test]

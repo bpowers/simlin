@@ -242,6 +242,12 @@ fn presented_variable(diag: &db::Diagnostic) -> Option<&str> {
 fn format_diagnostic_inner(diag: &db::Diagnostic, var: Option<&Variable>) -> FormattedError {
     let word = severity_word(diag.severity);
     let model = &diag.model;
+    // One with no model is about the project.
+    let of_model = (!model.is_empty()).then(|| model.clone());
+    let place = of_model.as_ref().map_or_else(
+        || "the project".to_string(),
+        |model| format!("model '{model}'"),
+    );
     let presented = presented_variable(diag);
     let var_name = presented.unwrap_or("<unknown>");
     let code = diag.code();
@@ -283,11 +289,11 @@ fn format_diagnostic_inner(diag: &db::Diagnostic, var: Option<&Variable>) -> For
             code_and_reason(code, diag.reason())
         ),
         DiagnosticError::Model(_) => format!(
-            "{word} in model '{model}': {}",
+            "{word} in {place}: {}",
             code_and_reason(code, diag.reason())
         ),
         DiagnosticError::Assembly(message) => {
-            format!("{noun}{word} in model '{model}': {message}")
+            format!("{noun}{word} in {place}: {message}")
         }
         DiagnosticError::Unit(UnitError::InferenceError {
             sources,
@@ -306,17 +312,25 @@ fn format_diagnostic_inner(diag: &db::Diagnostic, var: Option<&Variable>) -> For
                 _ => format!("involving {}", involved.join(", ")),
             };
             format!(
-                "{noun}{word} in model '{model}' {subject}: {}",
+                "{noun}{word} in {place} {subject}: {}",
                 code_and_reason(code, raw.as_deref())
+            )
+        }
+        // The declaration of a unit, whose name is where a variable's would be,
+        // and is in the reason.
+        DiagnosticError::Equation(_) | DiagnosticError::Unit(_) if of_model.is_none() => {
+            format!(
+                "{noun}{word} in {place}: {}",
+                code_and_reason(code, diag.reason())
             )
         }
         DiagnosticError::Equation(_) | DiagnosticError::Unit(_) => match element {
             Some(element) => format!(
-                "{noun}{word} in model '{model}' variable '{var_name}' element '{element}': {}",
+                "{noun}{word} in {place} variable '{var_name}' element '{element}': {}",
                 code_and_reason(code, diag.reason())
             ),
             None => format!(
-                "{noun}{word} in model '{model}' variable '{var_name}': {}",
+                "{noun}{word} in {place} variable '{var_name}': {}",
                 code_and_reason(code, diag.reason())
             ),
         },
@@ -331,7 +345,7 @@ fn format_diagnostic_inner(diag: &db::Diagnostic, var: Option<&Variable>) -> For
     FormattedError {
         code,
         message: combine_snippet_and_summary(snippet, summary),
-        model_name: Some(model.clone()),
+        model_name: of_model,
         variable_name: presented.map(str::to_owned),
         start_offset,
         end_offset,
@@ -553,7 +567,7 @@ mod tests {
         assert_eq!(error.severity, DiagnosticSeverity::Error);
         let message = error.message.as_ref().expect("message missing");
         assert!(
-            message.contains("units error in model"),
+            message.contains("units error in the project: "),
             "an Error-severity unit definition error keeps the error word: {message}"
         );
     }

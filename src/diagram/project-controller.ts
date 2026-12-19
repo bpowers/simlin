@@ -27,6 +27,11 @@
 //   runs) is coalesced to one pending run per kind and runs when no edit-class
 //   item is queued, or after MaintenanceEditBound consecutive edit-class items
 //   or MaintenanceTimeBoundMs of continuous edit work.
+// - Results are what the user waits for, so while a model's last run was quick
+//   (QuickRunBoundMs) the next one goes ahead of the annotations; and after a
+//   model-only edit with nothing queued behind it, ahead of reading the project
+//   back too. The edit has not landed until it is read back: its results are only
+//   shown early, and if it fails after all, the project it leaves is run again.
 // - A failed view edit truncates every later view edit and undo/redo (each was
 //   planned on its optimistic view), bumps the token, renders committed, and
 //   reports one error naming how many later edits were discarded. Model-only
@@ -100,6 +105,13 @@ export const MaxUndoSize = 5;
  */
 export const MaintenanceEditBound = 5;
 export const MaintenanceTimeBoundMs = 5000;
+
+/**
+ * How long a model's last run may have taken for the next to go before the edit
+ * that asks for it is read back, saved and annotated. All of those wait for it,
+ * so a slower one comes last.
+ */
+export const QuickRunBoundMs = 250;
 
 /**
  * Cached, model-scoped error derivation for the active model. The Editor reads
@@ -185,10 +197,10 @@ export interface EngineApi {
 }
 
 /** The subset of the engine `Model` API the controller depends on (sim runs
- * plus the per-variable equation-dependency query used for connector-sync). */
+ * plus the equation dependencies of a list of variables, for connector-sync). */
 export interface EngineModelApi {
   run(overrides?: Record<string, number>, options?: { analyzeLtm?: boolean }): Promise<EngineRunApi>;
-  getIncomingLinks(varName: string): Promise<readonly string[]>;
+  getIncomingLinksOf(varNames: readonly string[]): Promise<ReadonlyMap<string, readonly string[]>>;
 }
 
 /** The subset of an engine `Run` the controller depends on. */
@@ -725,6 +737,9 @@ function sameFloats(a: Readonly<Float64Array>, b: Readonly<Float64Array>): boole
  * unchanged. A new Series object makes each sparkline that draws it rebuild its
  * path, which over a large model's results costs seconds; comparing the arrays
  * is cheap by comparison.
+ *
+ * What is new is copied: a run's arrays are parts of one buffer, and a variable
+ * that no later run changes would hold on to the results of every other.
  */
 function seriesReusingUnchanged(previous: ReadonlyMap<string, Series>, run: EngineRunApi): ReadonlyMap<string, Series> {
   const time = run.getSeries('time') ?? new Float64Array(0);
@@ -732,6 +747,7 @@ function seriesReusingUnchanged(previous: ReadonlyMap<string, Series>, run: Engi
   const previousTime = any.done ? undefined : any.value.time;
   const sameTime = previousTime !== undefined && sameFloats(previousTime, time);
   const next = new Map<string, Series>();
+  const kept = sameTime ? previousTime : time.slice();
   let changed = !sameTime || previous.size !== run.varNames.length;
   for (const ident of run.varNames) {
     const values = run.getSeries(ident) ?? new Float64Array(0);
@@ -739,7 +755,7 @@ function seriesReusingUnchanged(previous: ReadonlyMap<string, Series>, run: Engi
     if (sameTime && before !== undefined && sameFloats(before.values, values)) {
       next.set(ident, before);
     } else {
-      next.set(ident, { name: ident, time: sameTime ? previousTime : time, values });
+      next.set(ident, { name: ident, time: kept, values: values.slice() });
       changed = true;
     }
   }
@@ -747,9 +763,11 @@ function seriesReusingUnchanged(previous: ReadonlyMap<string, Series>, run: Engi
 }
 
 type MaintenanceKind = 'save' | 'errors' | 'connectors' | 'sim';
-// The order pending maintenance runs in: user data first, then the annotations
-// the diagram shows, then the (potentially slow) simulation.
-const MAINTENANCE_ORDER: readonly MaintenanceKind[] = ['save', 'errors', 'connectors', 'sim'];
+// The orders pending maintenance runs in: user data first, then a simulation that
+// is known to be quick, then the annotations the diagram shows, then one that may
+// be slow. A run asks for the errors again, which one after it answers for both.
+const QUICK_RUN_ORDER: readonly MaintenanceKind[] = ['save', 'sim', 'errors', 'connectors'];
+const SLOW_RUN_ORDER: readonly MaintenanceKind[] = ['save', 'errors', 'connectors', 'sim'];
 
 interface ItemBase {
   readonly settle: (landed: boolean) => void;
@@ -819,6 +837,7 @@ export class ProjectController {
   private errorDetails: readonly ErrorDetail[] = [];
   private simulatable: boolean | undefined = undefined;
   private data: ReadonlyMap<string, Series> = new Map<string, Series>();
+  private lastRunMs = Infinity;
   // `data` grouped per variable, derived once per run that changes `data`
   // (groupSeriesByIdent, reusing unchanged variables' arrays). Every render
   // attaches these same arrays: the diagram's sparklines memoize on array
@@ -1371,7 +1390,7 @@ export class ProjectController {
       const streakExpired =
         this.editStreak >= MaintenanceEditBound || this.now() - this.editStreakStart >= MaintenanceTimeBoundMs;
       if (this.maintenance.size > 0 && this.editStreak > 0 && streakExpired) {
-        const kinds = MAINTENANCE_ORDER.filter((kind) => this.maintenance.has(kind));
+        const kinds = this.maintenanceOrder().filter((kind) => this.maintenance.has(kind));
         this.editStreak = 0;
         return async () => {
           for (const kind of kinds) {
@@ -1387,11 +1406,15 @@ export class ProjectController {
       return () => this.runItem(item);
     }
     this.editStreak = 0;
-    const kind = MAINTENANCE_ORDER.find((k) => this.maintenance.has(k));
+    const kind = this.maintenanceOrder().find((k) => this.maintenance.has(k));
     if (kind === undefined) {
       return undefined;
     }
     return () => this.runMaintenance(kind);
+  }
+
+  private maintenanceOrder(): readonly MaintenanceKind[] {
+    return this.lastRunMs <= QuickRunBoundMs ? QUICK_RUN_ORDER : SLOW_RUN_ORDER;
   }
 
   private async runItem(item: QueueItem): Promise<void> {
@@ -1499,6 +1522,16 @@ export class ProjectController {
       this.fail(item, err.message ?? `Unknown error during ${item.label}`);
       return false;
     }
+    // What a patch the engine planned does to the model shows only once the
+    // project is read back, so such an edit never runs before that.
+    const planned = item.patch !== undefined;
+    const changesModel = !planned && patchChangesModel(patch);
+    if (changesModel) {
+      this.requestMaintenance('sim');
+    }
+    if (!planned) {
+      await this.runBeforeReadBack(item, patch, engine);
+    }
     if (this.disposed) {
       return false;
     }
@@ -1522,9 +1555,9 @@ export class ProjectController {
         return false;
       }
     }
-    if (
-      item.patch !== undefined ? !sameVariables(committed, this.committed, item.modelName) : patchChangesModel(patch)
-    ) {
+    if (changesModel) {
+      this.requestMaintenance('save', 'errors', 'connectors');
+    } else if (planned && !sameVariables(committed, this.committed, item.modelName)) {
       this.requestMaintenance('save', 'errors', 'connectors', 'sim');
     } else {
       // Only views changed. A view feeds no simulation, no diagnostic and no
@@ -1535,6 +1568,31 @@ export class ProjectController {
       this.requestMaintenance('save');
     }
     return true;
+  }
+
+  /**
+   * Run the model a patch was just applied to and show its results, before the
+   * project is read back, if a run is pending and is known to be quick. Only for
+   * a model-only edit: until the read back, the rendered model has the variables
+   * it had, and a diagram edit renames, creates and deletes them. Only for the
+   * last of a burst, which costs one run. And not for a change of the project
+   * itself, as of the settings of its run: how long the last run took says
+   * nothing of the next, and the save would wait for it.
+   */
+  private async runBeforeReadBack(item: EditItem, patch: JsonProjectPatch, engine: EngineApi): Promise<void> {
+    const isLast = this.queue.length === 1;
+    const isOfProject = (patch.projectOps ?? []).length > 0;
+    const isQuick = this.lastRunMs <= QuickRunBoundMs && !isOfProject;
+    if (this.disposed || item.nextView !== undefined || !isLast || !isQuick || !this.maintenance.has('sim')) {
+      return;
+    }
+    try {
+      await this.runSim(engine);
+      this.maintenance.delete('sim');
+    } catch {
+      // The engine did not answer. Reading the project back says what is wrong,
+      // and if that goes well the run is still pending.
+    }
   }
 
   private patchFor(item: EditItem, committed: Project): JsonProjectPatch {
@@ -1960,9 +2018,9 @@ export class ProjectController {
    * Fetch the active model's equation dependencies for the aux/flow/stock
    * variables on its committed view, under their committed idents (the engine
    * knows no pending rename; annotateConnectors maps them onto the rendered
-   * model). Best-effort: a failing model lookup leaves the previous
-   * dependencies in place, and a per-variable failure drops only that variable
-   * from the check.
+   * model). Best-effort: a failing lookup leaves the previous dependencies in
+   * place, and a variable the engine has no answer for drops out of the check
+   * alone.
    */
   private async refreshConnectors(engine: EngineApi): Promise<void> {
     const modelName = this.modelName;
@@ -1978,19 +2036,12 @@ export class ProjectController {
         targets.add(ident);
       }
     }
-    let engineModel: EngineModelApi;
+    let dependencies: ReadonlyMap<string, readonly string[]>;
     try {
-      engineModel = await engine.getModel(modelName);
+      const engineModel = await engine.getModel(modelName);
+      dependencies = await engineModel.getIncomingLinksOf([...targets]);
     } catch {
       return;
-    }
-    const dependencies = new Map<string, readonly string[]>();
-    for (const ident of targets) {
-      try {
-        dependencies.set(ident, await engineModel.getIncomingLinks(ident));
-      } catch {
-        // dropped from the check
-      }
     }
     if (this.disposed) {
       return;
@@ -2012,6 +2063,7 @@ export class ProjectController {
       return;
     }
     const model = await engine.mainModel();
+    const started = this.now();
     let run: EngineRunApi;
     try {
       run = await model.run();
@@ -2025,6 +2077,7 @@ export class ProjectController {
         return;
       }
     }
+    this.lastRunMs = this.now() - started;
     if (this.disposed) {
       return;
     }

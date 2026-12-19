@@ -584,17 +584,18 @@ fn arrayed(equations: [&str; 2], tables: bool, default: Option<(&str, bool)>) ->
 }
 
 /// A variable is a table alone by the compiler's own rule
-/// (`variable::is_lookup_only`), which reads every arm and the default,
-/// applied or not: an empty equation and the MDL sentinel `0+0` both say so,
-/// and a default with an equation, even one that fills no element, says it is
-/// computed.
+/// (`variable::is_lookup_only`), which reads every arm and a default that
+/// applies: an empty equation and the MDL sentinel `0+0` both say so, and a
+/// default with an equation says it is computed.
 #[test]
 fn a_table_alone_is_one_however_it_is_written() {
     let alone = arrayed(["", ""], true, None);
     assert!(compare(&alone, &arrayed(["0+0", "0+0"], true, None)).is_empty());
     assert!(compare(&alone, &arrayed(["", "0+0"], true, Some(("", false)))).is_empty());
 
-    let changes = compare(&alone, &arrayed(["", ""], true, Some(("12345", false))));
+    assert!(compare(&alone, &arrayed(["", ""], true, Some(("12345", false)))).is_empty());
+
+    let changes = compare(&alone, &arrayed(["", ""], true, Some(("12345", true))));
     assert_eq!(
         reasons(&changes)[0],
         "'t' is computed in the save, where it is a table alone",
@@ -1112,7 +1113,7 @@ fn the_simulated_model_pairs_whatever_the_save_calls_it() {
 #[test]
 fn a_table_alone_is_named_on_either_side() {
     let alone = arrayed(["", ""], true, None);
-    let computed = arrayed(["", ""], true, Some(("12345", false)));
+    let computed = arrayed(["", ""], true, Some(("12345", true)));
     for (original, saved, reason) in [
         (
             &alone,

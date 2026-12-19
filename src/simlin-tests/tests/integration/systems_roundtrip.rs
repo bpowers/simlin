@@ -8,10 +8,9 @@
 //! to systems format, re-parses the written output, re-translates, and
 //! simulates -- comparing results against expected CSV output.
 
-use simlin_engine::Vm;
 use simlin_engine::db::{SimlinDb, compile_project_incremental, sync_from_datamodel_incremental};
 
-use crate::test_helpers::ensure_results;
+use crate::test_helpers::{ensure_results, try_simulated};
 
 /// Full round-trip: parse -> translate -> write -> parse -> translate -> simulate.
 /// Compares simulation output against expected CSV data.
@@ -43,24 +42,9 @@ fn roundtrip_systems_file(txt_path: &str, csv_path: &str, rounds: u64) {
     // Simulate the round-tripped model
     let expected = simlin_formats::compat::load_csv(csv_path, b',')
         .unwrap_or_else(|e| panic!("failed to load {csv_path}: {e}"));
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, &project2, None);
-    let compiled = compile_project_incremental(
-        &db,
-        sync.project,
-        "main",
-        simlin_engine::db::LtmOverlay::Off,
-    )
-    .unwrap_or_else(|e| {
-        panic!("VM compilation failed for round-tripped {txt_path}: {e:?}\nwritten:\n{written}")
+    let results = try_simulated(&project2).unwrap_or_else(|e| {
+        panic!("{txt_path} does not run once written: {e}\nwritten:\n{written}")
     });
-    let mut vm = Vm::new(compiled).unwrap_or_else(|e| {
-        panic!("VM creation failed for round-tripped {txt_path}: {e}\nwritten:\n{written}")
-    });
-    vm.run_to_end().unwrap_or_else(|e| {
-        panic!("VM execution failed for round-tripped {txt_path}: {e}\nwritten:\n{written}")
-    });
-    let results = vm.into_results();
     ensure_results(&expected, &results);
 }
 

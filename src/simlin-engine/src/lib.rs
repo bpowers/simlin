@@ -76,6 +76,7 @@ mod results_tsv_tests;
 mod rk_integration_tests;
 #[cfg(test)]
 mod round_builtin_tests;
+pub mod simulation;
 mod snapshot_arg;
 #[cfg(test)]
 mod subscript_out_of_range_tests;
@@ -109,7 +110,7 @@ mod vm_vector_elm_map;
 mod vm_vector_select;
 mod vm_vector_sort_order;
 
-pub use self::queue_compile::build_sim;
+pub use self::simulation::build_sim;
 pub use self::variable::{
     DepClassification, DepLag, DepOccurrence, SourceVariableKind, Variable, is_lookup_only,
     parse_table,

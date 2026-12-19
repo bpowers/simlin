@@ -32,9 +32,7 @@ fn value_of(equation: &str) -> f64 {
         .aux("b", "-3", None)
         .aux("x", equation, None)
         .build_datamodel();
-    let mut vm = crate::queue_compile::build_vm(&project, "main").expect("the model compiles");
-    vm.run_to_end().expect("the model runs");
-    let results = vm.into_results();
+    let results = crate::test_common::run_as_a_host_does(&project, "main").expect("the model runs");
     let at = results.offsets[&Ident::new("x")];
     results.iter().next().expect("a first step")[at]
 }

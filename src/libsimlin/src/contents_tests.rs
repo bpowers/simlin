@@ -52,6 +52,64 @@ fn a_copy_outlives_the_project_it_was_copied_from() {
     }
 }
 
+/// Keeps a compile of the model in the contents, as an entry point does.
+fn compile(contents: &mut ProjectContents, name: &str) {
+    let datamodel = contents.shared();
+    let made = simlin_engine::simulation::Compilation::new(&datamodel, name);
+    contents.keep_compilation(&datamodel, name, made);
+}
+
+/// What a host asks after an edit -- what is wrong, whether the model runs, and
+/// a run of it -- is answered by the one compile that the edit made. A compile
+/// of what the contents were is not kept.
+#[test]
+fn an_edit_and_what_is_asked_after_it_are_one_compile() {
+    unsafe {
+        let proj = open(true);
+        let kept = || -> Option<Compilation> {
+            let contents = (*proj).datamodel.lock().unwrap();
+            contents.compilation("main").cloned()
+        };
+        assert!(kept().is_none(), "opening a project compiles nothing");
+        let before = (*proj).datamodel.lock().unwrap().shared();
+        let set = |equation: &str| {
+            let aux = json!({"name": "answer", "equation": equation});
+            let ops = json!([{"type": "upsertAux", "payload": {"aux": aux}}]);
+            let patch = json!({"models": [{"name": "main", "ops": ops}]});
+            expect_no_error(apply_patch(proj, &patch, false, true), "the edit");
+        };
+        set("6 * 7");
+        let made = kept().expect("the edit's compile is kept");
+        let made = made.simulation().expect("the model runs").clone();
+
+        let mut err: *mut SimlinError = ptr::null_mut();
+        assert!(simlin_project_get_errors(proj, &mut err).is_null());
+        assert!(simlin_project_is_simulatable(proj, ptr::null(), &mut err));
+        let model = main_model(proj);
+        let sim = simlin_sim_new(model, false, &mut err);
+        expect_no_error(err, "a new simulation");
+        let state = (*sim).state.lock().unwrap();
+        let of_sim = state.simulation.as_ref().expect("the model runs");
+        assert!(made.shares(of_sim), "the new simulation is the edit's");
+        drop(state);
+        assert!(made.shares(kept().unwrap().simulation().unwrap()));
+
+        // One that was being compiled while the project changed.
+        let late = Compilation::new(&before, "main");
+        let mut contents = (*proj).datamodel.lock().unwrap();
+        contents.keep_compilation(&before, "main", late);
+        assert!(made.shares(contents.compilation("main").unwrap().simulation().unwrap()));
+        drop(contents);
+
+        set("no such thing");
+        let refused = kept().expect("a refusal is kept too");
+        assert!(refused.simulation().is_none() && !refused.needs_database());
+        simlin_sim_unref(sim);
+        simlin_model_unref(model);
+        simlin_project_unref(proj);
+    }
+}
+
 #[test]
 fn a_mutable_borrow_drops_every_index_and_a_shared_borrow_keeps_them() {
     unsafe {
@@ -65,10 +123,12 @@ fn a_mutable_borrow_drops_every_index_and_a_shared_borrow_keeps_them() {
         contents.models.push(other);
         for name in ["main", "other"] {
             contents.hit_index(name).expect("the model has a view");
+            compile(&mut contents, name);
         }
         let revision = contents.revision();
         let _: &simlin_base::datamodel::Project = &contents;
         assert!(contents.has_hit_index("main") && contents.has_hit_index("other"));
+        assert!(contents.compilation("main").is_some() && contents.compilation("other").is_some());
         assert_eq!(
             contents.revision(),
             revision,
@@ -76,6 +136,7 @@ fn a_mutable_borrow_drops_every_index_and_a_shared_borrow_keeps_them() {
         );
         let _: &mut simlin_base::datamodel::Project = &mut contents;
         assert!(!contents.has_hit_index("main") && !contents.has_hit_index("other"));
+        assert!(contents.compilation("main").is_none() && contents.compilation("other").is_none());
         assert_eq!(
             contents.revision(),
             revision + 1,
@@ -95,19 +156,20 @@ fn a_replacement_by_the_datamodel_it_holds_changes_nothing() {
         let proj = open(true);
         let mut contents = (*proj).datamodel.lock().unwrap();
         contents.hit_index("main").expect("main has a view");
+        compile(&mut contents, "main");
         let revision = contents.revision();
 
         let held = contents.shared();
         assert!(contents.holds(&held));
         contents.replace(held);
         assert_eq!(contents.revision(), revision);
-        assert!(contents.has_hit_index("main"));
+        assert!(contents.has_hit_index("main") && contents.compilation("main").is_some());
 
         let equal = Arc::new((**contents).clone());
         assert!(!contents.holds(&equal));
         contents.replace(equal);
         assert_eq!(contents.revision(), revision + 1);
-        assert!(!contents.has_hit_index("main"));
+        assert!(!contents.has_hit_index("main") && contents.compilation("main").is_none());
         drop(contents);
         simlin_project_unref(proj);
     }

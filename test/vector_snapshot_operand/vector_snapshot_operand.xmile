@@ -168,10 +168,10 @@
                 </dimensions>
             </aux>
             <aux name="mapped">
-                <doc>VECTOR ELM MAP whose SOURCE is the previous array: element
-                     i is prev_vals[offs[i]] over the source variable's full
-                     storage.</doc>
-                <eqn>VECTOR ELM MAP(PREVIOUS(vals[North]), offs[Region])</eqn>
+                <doc>VECTOR ELM MAP over the variable that holds the previous
+                     array: element i is captured[offs[i]]. A map counts along
+                     a variable, so its source is not a function of one.</doc>
+                <eqn>VECTOR ELM MAP(captured[North], offs[Region])</eqn>
                 <dimensions>
                     <dim name="Region"/>
                 </dimensions>

@@ -81,11 +81,13 @@ Do not add a re-export shim for that surface -- a second spelling of the same ty
     The agent tools keep their runs fresh by the same key, so a session's `"current"` run is of the contents at this key.
     A key compares contents within one build of the library and is never stored across launches
   - `simlin_project_get_dimensions()` - The project's dimensions as JSON in a `simlin_malloc` buffer, in declaration order and each in the native project JSON's shape (`simlin_formats::json::Dimension`: elements in their declared order or a size, a subdimension's parent, `mapsTo` and `mappings`), read from the shared contents without serializing the project
-  - `simlin_project_is_simulatable()` - Check compilability
+  - `simlin_project_is_simulatable()` - Check compilability.
+    What simlin-compiler makes of a model is kept with the contents until they change (`SimlinProject::compilation`, `ProjectContents`), so this, `simlin_project_get_errors`, `simlin_sim_new` and the patch before them are one compile
   - `simlin_project_get_errors()` - Collect all diagnostics.
-    Project compilability is an INTRINSIC property, assessed with LTM OFF: the compile/VM-validation channel (`vm_error`) is always computed with the LTM overlay `Off` (`simlin_engine::db::LtmOverlay`), so an LTM-only failure (a synthetic fragment the compiler refuses) never masquerades as a project error on a model that simulates fine without LTM.
+    They are the engine's `Compilation::check`: what is wrong with a model by the engine that runs it.
+    Project compilability is an INTRINSIC property, assessed with LTM OFF, so an LTM-only failure (a synthetic fragment the compiler refuses) never masquerades as a project error on a model that simulates fine without LTM.
     LTM is an analysis overlay, not part of whether the model is a valid simulation.
-    Separately, the LTM *diagnostics* (auto-flip-to-discovery advisory, synthetic-fragment compile failures, the GH #311 partial-equation warnings) accumulate via `model_all_diagnostics` -> `model_ltm_variables` independent of assembly success, so when the project's `ltm_requested` latch is set (any prior `simlin_sim_new` with `enable_ltm=true`) `get_errors` runs the `collect_all_diagnostics` harvest with the overlay `On` -- NOT a recompile that feeds `vm_error` -- so those advisories reach the caller (GH #466; `simlin-mcp-core` harvests the same way, GH #662).
+    Separately, the LTM *diagnostics* (auto-flip-to-discovery advisory, synthetic-fragment compile failures, the GH #311 partial-equation warnings) accumulate via `model_all_diagnostics` -> `model_ltm_variables` independent of assembly success, so when the project's `ltm_requested` latch is set (any prior `simlin_sim_new` with `enable_ltm=true`) `get_errors` asks for the diagnostics with the overlay `On` -- NOT for a compile with it -- so those advisories reach the caller (GH #466; `simlin-mcp-core` harvests the same way, GH #662).
     The overlay is an argument of every query rather than a salsa input, so the `Off` and `On` harvests are memoized side by side and a concurrent sim creation never observes a partial LTM state; salsa memoizes the LTM synthesis from the `sim_new` compile, so the `On` harvest revalidates rather than recomputes.
     A project that never requested LTM harvests `Off` and pays no LTM synthesis cost (preserving the scoping the engine's `test_ltm_disabled_gate_suppresses_auto_flip_warning` pins).
     The `ltm_requested` latch is a set-once `AtomicBool` on `SimlinProject`.
@@ -97,19 +99,16 @@ Do not add a re-export shim for that surface -- a second spelling of the same ty
 
 - **`src/simulation.rs`** - Create, run, and query simulations:
   - `simlin_sim_new()` - Compile and create a simulation.
-    It calls the engine's unified dispatch `queue_compile::compile_sim(db, source_project, datamodel, model_name, overlay)` on the contents and the db synced to them (`SimlinProject::lock_contents_and_db`: the datamodel lock is released before the compile, so a hit test or a revision read does not wait for it), and reads the returned `SimBuild`.
-    There are TWO build paths inside it, chosen by the model's contents.
-    An ordinary model compiles via `compile_project_incremental`, where LTM and non-LTM share one incremental salsa pipeline and the `LtmOverlay` argument (from `enable_ltm`) selects LTM variable generation.
-    A model that contains a conveyor or a queue (`conveyor_compile::project_has_conveyor` / `queue_compile::project_has_queue`) instead takes the special-stock build path, which expands each belt/FIFO into hidden auxes plus driven flows and a native VM pass, then compiles that expanded project **incrementally**, in the same `SimlinDb`'s second input slot.
-    It does not participate in LTM -- the expanded project is a separate `SourceProject` compiled with the overlay `Off`, so no instrumentation is generated; conveyor/queue plus LTM is a documented degradation, not a supported combination, and `SimBuild.special` is what tells `simlin_sim_new` to skip the loop-partition snapshot (so `simlin_sim_get_ltm_mode` reports `Disabled`).
-    `enable_ltm = true` still latches `ltm_requested` so `get_errors` surfaces the degradation warning.
-    A model holding both a conveyor and a queue carries both plan sets out of the single build; the plan sets are cached on `SimState` only for a special-stock model, since `reset()` must re-attach them.
-    The ordinary incremental path deliberately rejects an un-expanded conveyor or queue rather than silently simulating it as a plain stock
+    It makes the engine's `Simulation` and a `Run` of it, and which of the engine's two compilers is behind them is the engine's to say (`simulation::runs_on_bytecode`).
+    An ordinary model without loops asked for is compiled from the contents alone, or taken from the compile that is kept with them, so it waits for no one who has the db and no one waits for it.
+    A run that is asked for its loops, a model with a conveyor or a queue, and one that does not compile take the contents and the db synced to them (`SimlinProject::lock_contents_and_db`: the datamodel lock is released before the compile, so a hit test or a revision read does not wait for it).
+    A conveyor or a queue has no loop scores; conveyor/queue plus LTM is a documented degradation, not a supported combination, and `Simulation::has_loop_scores` is what tells `simlin_sim_new` to skip the loop-partition snapshot (so `simlin_sim_get_ltm_mode` reports `Disabled`).
+    `enable_ltm = true` still latches `ltm_requested` so `get_errors` surfaces the degradation warning
   - `simlin_sim_{ref,unref}()` - Reference counting
   - `simlin_sim_run_to()`, `simlin_sim_run_to_end()`, `simlin_sim_reset()`
   - `simlin_sim_get_value()`, `simlin_sim_set_value()`, `simlin_sim_get_series()`, `simlin_sim_get_initial_value()`
   - `simlin_sim_set_value_by_offset()` - Edits the LAST SAVED RESULTS ROW for a simple-constant offset (post-`run_to_end` only; does not stage an override for reset).
-    Gated on `SimState::is_overridable_offset` (`CompiledSimulation::is_overridable_offset` under the cached conveyor/queue plans), the same gate `simlin_sim_set_value` validates against -- computed columns and conveyor/queue pass-written flows (GH #871) reject with `BadOverride`
+    Gated on `SimState::is_settable` (`Simulation::is_settable`), the same gate `simlin_sim_set_value` validates against -- computed columns and conveyor/queue pass-written flows (GH #871) reject with `BadOverride`
 
 ### Model queries
 

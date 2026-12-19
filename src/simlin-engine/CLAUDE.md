@@ -17,9 +17,29 @@ Design references:
 - [XMILE v1.0](/docs/reference/xmile-v1.0.html) -- the interchange spec; grep it before claiming what it says
 - [Rust standards](/docs/dev/rust.md) -- error handling, test time budgets, the one-integration-harness rule
 
+## Which engine runs a model
+
+Two compilers make a model run: [simlin-compiler](/src/simlin-compiler/CLAUDE.md), in one batch from the contents of the project, and the bytecode pipeline below, through the salsa database.
+simlin-compiler runs every model, except that the bytecode VM runs one with a conveyor or a queue and every run that is asked for its loops.
+`simulation::runs_on_bytecode` is the one place that decides it; there is no setting and no second try.
+
+- `simulation/mod.rs` is what a host simulates with: a `Compilation` (what simlin-compiler makes of a model, or what is wrong with it, which a host can keep while the contents stay the same), a `Simulation` (a model ready to run, any number of times), and a `Run` (which stops at any step, is read and given other numbers, and goes on).
+  Each answers alike whichever engine is behind it.
+  `build_sim` is a run in one call.
+- `simulation/project.rs` gives simlin-compiler a project, and is all that knows both data models.
+- `simulation/findings.rs` makes the one list of what is wrong with a project.
+  Warnings and everything about units are the pipeline's below, and so are the words of an error that both compilers find; an error that only the bytecode compiler finds is dropped where simlin-compiler runs the model, and one that only simlin-compiler finds is added.
+  A host asks `simulation::diagnostics` or `Compilation::check`, never `collect_all_diagnostics`, which says what the bytecode compiler lacks as if the model lacked it.
+- Results have the same columns from both: the clock's time first (`results::TIME_OFF`), then the variables, by name.
+  The helper variables that the bytecode pipeline makes (`$⁚...`) are in its results alone.
+- What needs the bytecode itself asks for it by name, `simulation::bytecode`: the WebAssembly that simlin-wasmgen makes of it.
+  A model that simlin-compiler refuses is refused there too, and with its loops: the bytecode compiler alone reads some arrays by place.
+- The two are held together by simlin-tests' `two_engines` over the corpus, by every small model that `test_common::TestProject` runs, and by `simulation/tests.rs` for what is a name.
+  Each of the first two lists what the engines differ in, and why.
+
 ## Compilation pipeline
 
-Equation text becomes a running simulation in six stages.
+Equation text becomes bytecode, and that a run, in six stages.
 Each stage names its owners.
 "One owner" means the only place a decision is made; a second walker, classifier, matcher or resolver for the same fact is a defect, not a convenience.
 
@@ -111,9 +131,7 @@ Each stage names its owners.
      Vensim's `PULSE(start, width)` is another function, which the MDL reader lowers to its own expression.
      `STEP` compares the clock half a step ahead.
 
-`db::compile_project_incremental` is the single production entry point for ordinary models.
-`queue_compile::compile_sim` is the dispatch every VM-backed caller goes through: a model with a conveyor or queue marker takes the special-stock path (below), anything else goes to `compile_project_incremental`.
-`build_sim` is `compile_sim` plus `Vm::new`.
+`queue_compile::compile_sim` is the way to bytecode for every caller: a model with a conveyor or queue marker takes the special-stock path (below), anything else goes to `db::compile_project_incremental`.
 
 ## Salsa layer (`db.rs`, `db/`)
 

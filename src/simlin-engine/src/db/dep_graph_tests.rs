@@ -3863,8 +3863,8 @@ fn a_prologue_read_of_a_non_reader_element_orders_that_element_first() {
         .array_with_ranges(
             "a[t]",
             vec![
-                ("t1", "SUM(VECTOR SORT ORDER(v[t] * a[t3], 1)) + a[t3] * 0"),
-                ("t2", "SUM(VECTOR SORT ORDER(v[t] * a[t3], 1)) + a[t1] * 0"),
+                ("t1", "SUM(VECTOR SORT ORDER(v[*] * a[t3], 1)) + a[t3] * 0"),
+                ("t2", "SUM(VECTOR SORT ORDER(v[*] * a[t3], 1)) + a[t1] * 0"),
                 ("t3", "7"),
             ],
         );
@@ -3907,7 +3907,7 @@ fn a_shared_default_reading_an_override_element_runs_the_override_first() {
         .array_with_ranges("v[t]", vec![("t1", "1"), ("t2", "2"), ("t3", "3")])
         .array_with_default_and_overrides(
             "a[t]",
-            "SUM(VECTOR SORT ORDER(v[t] * a[t3], 1))",
+            "SUM(VECTOR SORT ORDER(v[*] * a[t3], 1))",
             vec![("t3", "7")],
         );
     let results = project

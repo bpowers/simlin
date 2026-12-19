@@ -946,44 +946,18 @@ mod tests {
     /// must produce identical results after parse -> translate -> write -> parse.
     #[test]
     fn cross_source_interleaving_simulation_equivalence() {
-        use simlin_engine::db::{
-            SimlinDb, compile_project_incremental, sync_from_datamodel_incremental,
-        };
-
         let input = "A(30) > X @ Rate(B)\nB(10) > Y @ Rate(5)\nA > Z @ Rate(B)\n";
 
         // Simulate original
         let model1 = crate::systems::parse(input).unwrap();
         let project1 = crate::systems::translate::translate(&model1, 5).unwrap();
-        let mut db1 = SimlinDb::default();
-        let sync1 = sync_from_datamodel_incremental(&mut db1, &project1, None);
-        let compiled1 = compile_project_incremental(
-            &db1,
-            sync1.project,
-            "main",
-            simlin_engine::db::LtmOverlay::Off,
-        )
-        .unwrap();
-        let mut vm1 = simlin_engine::Vm::new(compiled1).unwrap();
-        vm1.run_to_end().unwrap();
-        let results1 = vm1.into_results();
+        let results1 = simlin_engine::test_common::run_as_a_host_does(&project1, "main").unwrap();
 
         // Round-trip and simulate
         let written = project_to_systems(&project1).unwrap();
         let model2 = crate::systems::parse(&written).unwrap();
         let project2 = crate::systems::translate::translate(&model2, 5).unwrap();
-        let mut db2 = SimlinDb::default();
-        let sync2 = sync_from_datamodel_incremental(&mut db2, &project2, None);
-        let compiled2 = compile_project_incremental(
-            &db2,
-            sync2.project,
-            "main",
-            simlin_engine::db::LtmOverlay::Off,
-        )
-        .unwrap();
-        let mut vm2 = simlin_engine::Vm::new(compiled2).unwrap();
-        vm2.run_to_end().unwrap();
-        let results2 = vm2.into_results();
+        let results2 = simlin_engine::test_common::run_as_a_host_does(&project2, "main").unwrap();
 
         // Compare stock values at each timestep
         for stock in &["a", "b", "x", "y", "z"] {

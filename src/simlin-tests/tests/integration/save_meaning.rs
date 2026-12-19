@@ -34,7 +34,7 @@ use std::io::BufReader;
 
 use simlin_base::Results;
 use simlin_base::datamodel::Project;
-use simlin_engine::queue_compile;
+use simlin_engine::simulation::Simulation;
 use simlin_formats::buffa::Message;
 use simlin_save_check::{ChangeKind, SaveFormat, check_save, column_variable};
 
@@ -155,7 +155,7 @@ const EXPECTED: &[Expected] = &[
     row("test/test-models/samples/display/1style.stmx", Xmile, Mdl, Definition, NON_NEGATIVE),
     row("test/test-models/samples/teacup/teacup.stmx", Xmile, Mdl, ResultsChange, NON_NEGATIVE),
     row("test/test-models/samples/teacup/teacup_legacy.stmx", Xmile, Mdl, ResultsChange, NON_NEGATIVE),
-    row("test/test-models/tests/delay_xmile/test_delay_xmile.xmile", Xmile, Mdl, Definition, NON_NEGATIVE),
+    row("test/test-models/tests/delay_xmile/test_delay_xmile.xmile", Xmile, Mdl, ResultsChange, NON_NEGATIVE),
     row("test/test-models/tests/input_functions/test_inputs.xmile", Xmile, Mdl, Definition, PULSE_SPELLED),
     row("test/test-models/tests/logicals/test_logicals.stmx", Xmile, Mdl, Definition, UNPARSED_EQUATION),
     row("test/test-models/tests/lookups_funcnames/test_lookups_funcnames.xmile", Xmile, Mdl, ResultsChange, UNPARSED_EQUATION),
@@ -172,7 +172,7 @@ const EXPECTED: &[Expected] = &[
     row("test/test-models/tests/non_negative_flows/test_non_negative_flows_behavior.xmile", Xmile, Mdl, ResultsChange, NON_NEGATIVE),
     row("test/test-models/tests/non_negative_stocks/test_non_negative_stocks.xmile", Xmile, Mdl, ResultsChange, SHARED_FLOW),
     row("test/test-models/tests/non_negative_stocks/test_non_negative_stocks_behavior.xmile", Xmile, Mdl, ResultsChange, SHARED_FLOW),
-    row("test/test-models/tests/subscript_aggregation/test_subscript_aggregation.xmile", Xmile, Mdl, Definition, FUNCTION_AS_TABLE),
+    row("test/test-models/tests/subscript_aggregation/test_subscript_aggregation.xmile", Xmile, Mdl, ResultsChange, FUNCTION_AS_TABLE),
     row("test/test-models/tests/subscript_constant_call/test_subscript_constant_call.stmx", Xmile, Mdl, Refused, UNREADABLE),
     row("test/test-models/tests/subscript_mixed_assembly/test_subscript_mixed_assembly.stmx", Xmile, Mdl, Refused, UNREADABLE),
     row("test/test-models/tests/subscript_multiples/test_multiple_subscripts.stmx", Xmile, Mdl, Refused, UNREADABLE),
@@ -181,7 +181,7 @@ const EXPECTED: &[Expected] = &[
     row("test/test-models/tests/subscript_switching/subscript_switching.xmile", Xmile, Mdl, ResultsChange, FLOW_OF_THE_SAME_ELEMENTS),
     row("test/test-models/tests/subscript_updimensioning/test_subscript_updimensioning.stmx", Xmile, Mdl, Refused, UNREADABLE),
     row("test/test-models/tests/subscripted_flows/test_subscripted_flows.stmx", Xmile, Mdl, Refused, UNREADABLE),
-    row("test/test-models/tests/subscripted_trig/test_subscripted_trig.xmile", Xmile, Mdl, Definition, FUNCTION_AS_TABLE),
+    row("test/test-models/tests/subscripted_trig/test_subscripted_trig.xmile", Xmile, Mdl, ResultsChange, FUNCTION_AS_TABLE),
 ];
 
 /// The format a file is read from.
@@ -210,13 +210,13 @@ fn main_model(project: &Project) -> Option<&simlin_base::datamodel::Model> {
         .or_else(|| project.models.iter().find(|m| m.macro_spec.is_none()))
 }
 
-/// The model's run as a host makes it: through the dispatch every host
-/// compiles through (so a conveyor or a queue simulates), of [`main_model`].
+/// The run of [`main_model`] as a host makes it.
 fn simulate(project: &Project) -> Option<Results> {
     let main = main_model(project)?;
-    let mut vm = queue_compile::build_vm(project, &main.name).ok()?;
-    vm.run_to_end().ok()?;
-    Some(vm.into_results())
+    let simulation = Simulation::compile_alone(project, &main.name).ok()?;
+    let mut run = simulation.run().ok()?;
+    run.run_to_end().ok()?;
+    Some(run.into_results())
 }
 
 /// The model a save of `project` in `format` reads back as, by this sweep's

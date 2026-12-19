@@ -71,10 +71,10 @@ jobs:
       - name: Compile tests
         run: cargo test --workspace --no-run
 
-      # 3-minute wall-clock cap on `cargo test` (post-compile).  On a
-      # 4-core runner the step takes 56 to 127 s for the same suite
-      # (the spread is the runner, not the commit), so the cap is
-      # 1.4x the slow end: a rail
+      # 4-minute wall-clock cap on `cargo test` (post-compile).  On
+      # main the step takes 74 to 178 s on Linux and 90 to 173 s on
+      # macOS (the spread is the runner, not the commit), so the cap
+      # is 1.3x the slow end: a rail
       # against the kind of regression that made PR #461's job
       # hit GitHub's 60-minute per-job cap (one test binary there
       # took 44 minutes), with little room for the suite to grow.
@@ -85,7 +85,7 @@ jobs:
       # suite legitimately grows past it.  See docs/dev/rust.md
       # for per-test budget guidance.
       - name: Test
-        timeout-minutes: 3
+        timeout-minutes: 4
         run: cargo test --workspace
 
   rust:
@@ -248,7 +248,7 @@ jobs:
       # rebuilds the whole instrumented workspace from scratch). Note
       # that unlike tarpaulin, llvm-cov has no per-test 60s
       # self-policing -- a runaway test eats the whole cap, and the
-      # Build job's 3-minute test cap is the primary guard against
+      # Build job's 4-minute test cap is the primary guard against
       # that.
       - name: Run cargo-llvm-cov
         timeout-minutes: 45

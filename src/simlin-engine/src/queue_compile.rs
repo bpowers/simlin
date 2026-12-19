@@ -875,7 +875,7 @@ pub fn publish_queue_container_values(
 ///
 /// This scan runs BEFORE either expansion (so no clone is mutated) at the single
 /// shared chokepoint every production caller funnels through -- [`compile_sim`]
-/// (and hence [`build_sim`]) -> [`build_compiled`] -- so no per-path twin is
+/// -> [`build_compiled`] -- so no per-path twin is
 /// needed. It scans the MAIN model only, because expansion touches only the main
 /// model: a both-marked stock in a sub-model never double-expands (the pass leaves
 /// it untouched) and is already rejected loudly by the `db` guard's per-marker
@@ -1589,14 +1589,14 @@ pub fn run_coupled_passes(
 }
 
 /// Build a runnable [`Vm`](crate::vm::Vm) for `project` on a THROWAWAY database,
-/// wiring up conveyor AND queue support when the main model contains either.
+/// wiring up conveyor AND queue support when the main model contains either: for
+/// tests of the bytecode, whichever engine production runs the model on
+/// ([`crate::simulation`]).
 ///
-/// A convenience for callers that hold no `SimlinDb`. It has NO production callers:
-/// every one goes through [`compile_sim`] / [`build_sim`], which compile inside the
-/// caller's db. This is a four-line wrapper over the production [`build_compiled`],
-/// so its ONLY difference is a cold memo cache -- semantically transparent, which is
-/// why the ~80 test call sites that use it still pin production behavior. It is not
-/// a parallel implementation to keep in sync.
+/// This is a four-line wrapper over the production [`build_compiled`], so its ONLY
+/// difference is a cold memo cache -- semantically transparent. It is not a parallel
+/// implementation to keep in sync.
+#[cfg(any(test, feature = "test-support"))]
 pub fn build_vm(
     project: &datamodel::Project,
     main_model: &str,
@@ -1606,6 +1606,24 @@ pub fn build_vm(
     let mut vm = crate::vm::Vm::new(compiled)?;
     vm.set_conveyor_plans(conveyor_plans);
     vm.set_queue_plans(queue_plans);
+    Ok(vm)
+}
+
+/// A [`Vm`](crate::vm::Vm) of what [`compile_sim`] makes in the caller's db: for
+/// tests of what the database holds, which a run of an ordinary model on
+/// simlin-compiler does not read.
+#[cfg(test)]
+pub(crate) fn build_vm_in(
+    db: &mut crate::db::SimlinDb,
+    source_project: crate::db::SourceProject,
+    project: &datamodel::Project,
+    main_model: &str,
+    overlay: crate::db::LtmOverlay,
+) -> simlin_base::common::Result<crate::vm::Vm> {
+    let build = compile_sim(db, source_project, project, main_model, overlay)?;
+    let mut vm = crate::vm::Vm::new(build.compiled)?;
+    vm.set_conveyor_plans(build.conveyor_plans);
+    vm.set_queue_plans(build.queue_plans);
     Ok(vm)
 }
 
@@ -1625,14 +1643,14 @@ pub(crate) fn build_compiled_fresh(
     build_compiled(&mut db, project, main_model)
 }
 
-/// Everything the unified dispatch ([`compile_sim`]) produces: the compiled
+/// Everything [`compile_sim`] produces: the compiled
 /// simulation, both special-stock plan sets, and which branch was taken.
 ///
 /// `special` is what a caller needs in order to reason about LTM: the expansion
 /// path compiles a different `SourceProject` (with the LTM overlay `Off`), so a
-/// special-stock model carries no LTM instrumentation. libsimlin's
-/// `simlin_sim_new` reads it to decide whether to snapshot the LTM
-/// loop-partition metadata.
+/// special-stock model carries no LTM instrumentation
+/// ([`crate::simulation::Simulation::has_loop_scores`]).
+#[derive(Debug)]
 pub struct SimBuild {
     /// The salsa memo's own `Arc`, on both paths: the `Vm` takes the same one,
     /// so nothing is deep-copied on the way to execution, and the program's
@@ -1651,16 +1669,15 @@ pub struct SimBuild {
     pub special: bool,
 }
 
-/// Compile `main_model`, transparently routing a model that contains a conveyor
+/// Compile `main_model` to bytecode, transparently routing a model that contains a conveyor
 /// or a queue through the special expansion build path ([`build_compiled`]) and
 /// an ordinary model through the incremental salsa compile
 /// ([`crate::db::compile_project_incremental`]).
 ///
-/// This is the single "compile a simulation" dispatch. Every VM-backed production
-/// caller funnels through it -- libsimlin's `simlin_sim_new` /
-/// `is_simulatable`/`get_errors`/`apply_patch`, the CLI simulator, and
-/// the LTM analysis pipeline -- so the conveyor/queue expansion is applied uniformly
-/// instead of each caller reproducing (or forgetting) it.
+/// Everything that is run on the VM and everything the WebAssembly generator is
+/// given comes through here, so the conveyor/queue expansion is applied uniformly
+/// instead of each caller reproducing (or forgetting) it. Which models the VM runs
+/// is not decided here but in [`crate::simulation`].
 ///
 /// It is NOT, however, where `<overflow/>` marker placement is validated. `wasmgen`
 /// compiles a datamodel without coming through here, so that check belongs one level
@@ -1723,32 +1740,6 @@ pub fn compile_sim(
     })
 }
 
-/// Build a runnable [`Vm`](crate::vm::Vm) for `main_model` through the unified
-/// [`compile_sim`] dispatch, attaching the conveyor/queue passes when the model
-/// took the special branch.
-///
-/// This is the "compile-and-build a simulation" entry point every caller other
-/// than `simlin_sim_new` uses (which needs the compiled sim and the plan sets
-/// themselves, so it calls [`compile_sim`] directly).
-pub fn build_sim(
-    db: &mut crate::db::SimlinDb,
-    source_project: crate::db::SourceProject,
-    datamodel: &datamodel::Project,
-    main_model: &str,
-    overlay: crate::db::LtmOverlay,
-) -> simlin_base::common::Result<crate::vm::Vm> {
-    let build = compile_sim(db, source_project, datamodel, main_model, overlay)?;
-    let mut vm = crate::vm::Vm::new(build.compiled)?;
-    // Attaching empty plan sets is semantically a no-op, but the ordinary path
-    // has never touched the plan setters; keep it that way so an ordinary VM is
-    // byte-identical to one built straight from `compile_project_incremental`.
-    if build.special {
-        vm.set_conveyor_plans(build.conveyor_plans);
-        vm.set_queue_plans(build.queue_plans);
-    }
-    Ok(vm)
-}
-
 // The db-interaction half of the build path's tests (expanded-input reuse,
 // marker validation on the ordinary dispatch branch, diagnostics provenance,
 // staged-patch rollback) lives in a sibling file so this one stays under the
@@ -1760,6 +1751,7 @@ mod db_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::build_sim;
     use simlin_base::common::Ident;
     use std::io::BufReader;
 
@@ -1794,7 +1786,7 @@ mod tests {
         vm
     }
 
-    /// F2: `build_sim` is the caller-facing dispatch that routes a queue model
+    /// F2: `build_sim` routes a queue model
     /// through the special expansion build path, while the ordinary
     /// `compile_project_incremental` still (correctly) rejects an un-expanded
     /// queue with the `QueueNotExpanded` guard. This pins that the dispatch --
@@ -1833,7 +1825,7 @@ mod tests {
         )
         .expect("build_sim compiles a queue model");
         vm.run_to_end().expect("queue model runs");
-        assert!(vm.get_series(&Ident::new("waiting")).is_some());
+        assert!(vm.series(&Ident::new("waiting")).is_some());
     }
 
     #[test]
@@ -1893,31 +1885,6 @@ mod tests {
         // tables, so two mid-run rests -- one while the belt is filling, one
         // after it reaches capacity -- must not perturb the saved series.
         assert_segmented_run_identical(&parse(QUEUE_TO_DISCRETE_CONVEYOR), &[1.0, 3.0]);
-    }
-
-    /// F2: `build_sim` on an ordinary model (no special stock) is exactly the
-    /// incremental compile path -- it succeeds and yields a runnable VM without
-    /// touching the special build.
-    #[test]
-    fn build_sim_ordinary_model_uses_incremental_path() {
-        let project = parse(
-            r#"<?xml version="1.0"?><xmile version="1.0" xmlns="http://docs.oasis-open.org/xmile/ns/XMILE/v1.0">
-            <header><name>p</name><vendor>t</vendor><product version="1.0">t</product></header>
-            <sim_specs method="Euler"><start>0</start><stop>1</stop><dt>1</dt></sim_specs>
-            <model><variables><aux name="a"><eqn>1</eqn></aux></variables></model></xmile>"#,
-        );
-        let main = project.models[0].name.clone();
-        let mut db = crate::db::SimlinDb::default();
-        let sync = crate::db::sync_from_datamodel_incremental(&mut db, &project, None);
-        let mut vm = build_sim(
-            &mut db,
-            sync.project,
-            &project,
-            &main,
-            crate::db::LtmOverlay::Off,
-        )
-        .expect("ordinary model builds");
-        vm.run_to_end().expect("ordinary model runs");
     }
 
     // ----- F3: conveyor/queue in a non-main model is a clear, user-facing
@@ -1995,7 +1962,7 @@ mod tests {
   </model>
 </xmile>"#;
 
-    /// Compile `project` through `build_sim` (the shared engine dispatch every
+    /// Compile `project` through `build_sim` (what every
     /// caller other than `simlin_sim_new` uses) and return the expected error.
     fn build_sim_err(project: &datamodel::Project) -> simlin_base::common::Error {
         let main = project

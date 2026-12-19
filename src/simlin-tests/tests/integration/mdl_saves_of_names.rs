@@ -5,9 +5,10 @@
 //! An MDL save of a variable named like one of the engine's builtins.
 
 use simlin_base::datamodel;
-use simlin_engine::queue_compile::build_vm;
 use simlin_formats::{open_vensim, to_mdl};
 use simlin_save_check::{ChangeKind, SaveFormat, check_save};
+
+use crate::test_helpers::simulated;
 
 /// An MDL model whose control section is `TIME STEP = 0.125` over 0 to 2,
 /// with `variables` before it.
@@ -25,9 +26,7 @@ fn mdl_with_control(variables: &str) -> datamodel::Project {
 
 /// Run `project` and return the final value of `var`.
 fn final_value(project: &datamodel::Project, var: &str) -> f64 {
-    let mut vm = build_vm(project, "main").expect("model must build");
-    vm.run_to_end().expect("simulation must run");
-    let results = vm.into_results();
+    let results = simulated(project);
     let offset = *results
         .offsets
         .get(var)

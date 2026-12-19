@@ -233,7 +233,7 @@ pub fn compile_datamodel_to_artifact(
     // (under the requested overlay), a special-stock model to the expansion build
     // path. Going through it rather than reimplementing the dispatch is what
     // guarantees the wasm blob simulates the SAME expanded project the VM does.
-    let build = simlin_engine::queue_compile::compile_sim(
+    let build = simlin_engine::simulation::bytecode(
         &mut db,
         sync.project,
         datamodel,

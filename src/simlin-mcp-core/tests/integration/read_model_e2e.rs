@@ -141,6 +141,38 @@ async fn read_model_native_json_format() {
     assert!(value["time"].is_array());
 }
 
+/// What is wrong with the project and not with a variable of the model is among
+/// its errors: it does not run either way.
+#[tokio::test]
+async fn read_model_lists_a_fault_of_the_project() {
+    let project = serde_json::json!({
+        "name": "twice",
+        "simSpecs": {"startTime": 0.0, "endTime": 10.0, "dt": "1", "method": "euler"},
+        "dimensions": [
+            {"name": "Region", "elements": ["north", "south"]},
+            {"name": "region", "elements": ["east", "west"]}
+        ],
+        "models": [{"name": "main", "auxiliaries": [{"uid": 1, "name": "x", "equation": "1"}]}]
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("twice.sd.json");
+    std::fs::write(&path, project.to_string()).unwrap();
+    let input = ReadModelInput {
+        project_path: path.to_str().unwrap().to_string(),
+        model_name: None,
+    };
+    let output = read_model(&TestFileSystemAccess, input).await.unwrap();
+    let errors = serde_json::to_value(&output).unwrap()["errors"].clone();
+    assert_eq!(errors.as_array().unwrap().len(), 1, "{errors}");
+    assert_eq!(errors[0]["code"], "duplicate_variable");
+    let message = errors[0]["message"].as_str().unwrap();
+    assert!(
+        message.contains("error in the project: ")
+            && message.contains("two dimensions are named 'region'"),
+        "{message}"
+    );
+}
+
 #[tokio::test]
 async fn read_model_broken_equations_surface_errors() {
     let broken = serde_json::json!({

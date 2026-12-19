@@ -320,13 +320,14 @@ fn outcome(project: &datamodel::Project) -> std::result::Result<HashMap<String, 
     let Some(main) = project.models.first() else {
         return Err("has no model".to_string());
     };
-    let mut vm = simlin_engine::queue_compile::build_vm(project, &main.name)
-        .map_err(|err| format!("does not build: {}", err.code))?;
-    vm.run_to_end()
-        .map_err(|err| format!("does not run: {}", err.code))?;
-    Ok(simlin_engine::test_common::collect_results(
-        &vm.into_results(),
-    ))
+    let run = || {
+        let mut run =
+            simlin_engine::simulation::Simulation::compile_alone(project, &main.name)?.run()?;
+        run.run_to_end()?;
+        Ok(run.into_results())
+    };
+    let results = run().map_err(|err: simlin_base::Error| format!("does not run: {}", err.code))?;
+    Ok(simlin_engine::test_common::collect_results(&results))
 }
 
 /// Every series the project's run saves, by name.

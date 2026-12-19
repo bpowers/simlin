@@ -107,9 +107,8 @@ fn xmile_reader_admits_every_keyword_as_a_variable_name() {
 
 /// Run `project` and return the final value of `var`.
 fn final_value(project: &datamodel::Project, var: &str) -> f64 {
-    let mut vm = crate::queue_compile::build_vm(project, "main").expect("model must build");
-    vm.run_to_end().expect("simulation must run");
-    let results = vm.into_results();
+    let results =
+        crate::test_common::run_as_a_host_does(project, "main").expect("simulation must run");
     let offset = *results
         .offsets
         .get(var)
@@ -707,6 +706,7 @@ fn a_variable_named_like_a_builtin_is_scored_under_ltm() {
 /// run's specs (`results::TIME_OFF`, `DT_OFF`, `INITIAL_TIME_OFF`,
 /// `FINAL_TIME_OFF`) takes that slot's key in the results: the column of
 /// the name is the variable's series, and the clock is read from its slot.
+/// Both engines' results say so.
 #[test]
 fn a_variable_named_for_a_clock_slot_takes_its_results_key() {
     for name in ["time", "dt", "initial_time", "final_time"] {
@@ -716,14 +716,17 @@ fn a_variable_named_for_a_clock_slot_takes_its_results_key() {
             .build_datamodel();
         let mut vm = crate::queue_compile::build_vm(&project, "main").expect("model must build");
         vm.run_to_end().expect("simulation must run");
-        let results = vm.into_results();
-        let at = results.offsets[&Ident::new(name)];
-        let column: Vec<f64> = results.iter().map(|row| row[at]).collect();
-        assert_eq!(column, [42.0, 42.0, 42.0], "{name}");
-        let clock: Vec<f64> = results
-            .iter()
-            .map(|row| row[simlin_base::results::TIME_OFF])
-            .collect();
-        assert_eq!(clock, [1.0, 2.0, 3.0], "{name}");
+        let run =
+            crate::test_common::run_as_a_host_does(&project, "main").expect("simulation must run");
+        for results in [vm.into_results(), run] {
+            let at = results.offsets[&Ident::new(name)];
+            let column: Vec<f64> = results.iter().map(|row| row[at]).collect();
+            assert_eq!(column, [42.0, 42.0, 42.0], "{name}");
+            let clock: Vec<f64> = results
+                .iter()
+                .map(|row| row[simlin_base::results::TIME_OFF])
+                .collect();
+            assert_eq!(clock, [1.0, 2.0, 3.0], "{name}");
+        }
     }
 }

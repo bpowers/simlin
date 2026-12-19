@@ -156,9 +156,10 @@ pub async fn read_model<A: ProjectAccess>(
     // the caller (GH #662). This mirrors libsimlin's
     // `simlin_project_get_errors` for a project that simulated with LTM
     // (GH #466).
-    let diagnostics = simlin_engine::db::collect_all_diagnostics(
+    let diagnostics = simlin_engine::simulation::diagnostics(
         &db,
         source_project,
+        &project,
         simlin_engine::db::LtmOverlay::On,
     );
 

@@ -78,12 +78,16 @@ const KNOWN: &[Known] = &[
             &[(Why::Rounding, 3)],
         )
     },
-    // Array builtins over snapshots.
+    // Array builtins over snapshots, and a map over the variable that holds one.
     Known {
-        not_scored: 10,
+        not_scored: 11,
         ..row(
             "test/vector_snapshot_operand/vector_snapshot_operand.xmile",
-            &[(Why::LiveLags, 10), (Why::WholeChange, 2)],
+            &[
+                (Why::LiveLags, 7),
+                (Why::WholeChange, 3),
+                (Why::WholeSource, 1),
+            ],
         )
     },
     // The 44 are the elements of `SUM(RS HFC[COP,HFC type!] * GWP of HFC[HFC

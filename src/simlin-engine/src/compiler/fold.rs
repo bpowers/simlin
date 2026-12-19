@@ -16,7 +16,7 @@
 //! 1. **Fold with the VM's own semantics.** Arithmetic goes through
 //!    [`crate::vm::eval_op2`] and truthiness through [`crate::vm::is_truthy`],
 //!    so a folded result is the same f64 the interpreter would have produced
-//!    (including `Eq`'s ULP-based `approx_eq` and `Mod`'s `rem_euclid`).
+//!    (including `Eq`'s ULP-based `approx_eq` and `Mod`'s sign).
 //! 2. **Only IEEE-exact operations fold.** `^` (`Op2::Exp` -> `powf`) and the
 //!    transcendental builtins call platform libm, whose results may differ
 //!    across platforms; folding them would bake a platform-dependent literal
@@ -318,9 +318,10 @@ mod tests {
         assert_folds_to(op2(BinaryOp::Sub, c(2.0), c(3.0)), -1.0);
         assert_folds_to(op2(BinaryOp::Mul, c(2.0), c(3.0)), 6.0);
         assert_folds_to(op2(BinaryOp::Div, c(1.0), c(8.0)), 0.125);
-        // Mod matches the VM's rem_euclid semantics.
+        // Mod has the sign of the divisor, as the VM's has.
         assert_folds_to(op2(BinaryOp::Mod, c(7.0), c(3.0)), 1.0);
         assert_folds_to(op2(BinaryOp::Mod, c(-7.0), c(3.0)), 2.0);
+        assert_folds_to(op2(BinaryOp::Mod, c(7.0), c(-3.0)), -2.0);
     }
 
     #[test]

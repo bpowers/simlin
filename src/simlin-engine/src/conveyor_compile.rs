@@ -21,7 +21,7 @@
 //!    map to produce [`ConveyorPlan`]s the VM's conveyor pass reads.
 //!
 //! The build entry points that drive these steps live in
-//! [`crate::queue_compile`] (`compile_sim`/`build_compiled`/`build_sim`): a stock
+//! [`crate::queue_compile`] (`compile_sim`/`build_compiled`): a stock
 //! may be a conveyor, a queue, or the two may couple, so ONE unified build path
 //! runs both expansions and resolves both plan sets against the same compiled
 //! offsets. This module supplies the conveyor half -- the expansion, plan

@@ -209,29 +209,18 @@ export class Sim {
   async getRun(): Promise<Run> {
     this.checkDisposed();
 
-    const varNames = await this.getVarNames();
-
-    // Fetch all series in parallel to avoid sequential round-trips
-    // through the FIFO queue when using WorkerBackend.
-    const allNames = varNames.includes('time') ? varNames : [...varNames, 'time'];
-    const seriesArrays = await Promise.all(allNames.map((name) => this.getSeries(name)));
+    // In one message from a worker: one for each series would wait on the page's
+    // event loop thousands of times for a large model.
+    const { varNames, stepCount, values } = await this.backend.simGetResults(this._handle);
     const results = new Map<string, Float64Array>();
-    for (let i = 0; i < allNames.length; i++) {
-      results.set(allNames[i], seriesArrays[i]);
-    }
+    varNames.forEach((name, i) => results.set(name, values.subarray(i * stepCount, (i + 1) * stepCount)));
 
-    // Fetch LTM link scores only when this sim can actually produce them.
-    // Both the VM and the wasm backends now support getLinks on an LTM sim
-    // (the wasm path reads the blob's results slab and runs the analysis via
-    // the from-series FFI), so the engine kind no longer participates in the
-    // guard -- LTM-off runs on either backend still carry empty links, and
-    // loops() is model-level (engine-agnostic) and stays unconditional.
-    const wantLinks = this.ltmEnabled;
-    const [loops, links, stepCount] = await Promise.all([
-      this._model.loops(),
-      wantLinks ? this.getLinks() : Promise.resolve<readonly Link[]>([]),
-      this.getStepCount(),
-    ]);
+    // The loops and the link scores are for a run whose analysis was asked for,
+    // on either engine. A run without it has no scores, and to list its loops is
+    // a search of the whole model that takes longer than the run on a large one:
+    // the editor makes a run after every edit and reads neither.
+    const analyzed = this.ltmEnabled;
+    const [loops, links] = analyzed ? await Promise.all([this._model.loops(), this.getLinks()]) : [[], []];
 
     return new Run({
       varNames,

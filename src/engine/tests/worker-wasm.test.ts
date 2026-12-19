@@ -46,13 +46,10 @@ function loadWasmSource(): Uint8Array {
   return readFileSync(wasmPath);
 }
 
-// A model the wasm backend cannot compile: `summed = SUM(source[lo:hi])` uses a
-// runtime view range `[lo:hi]` whose bounds reference scalar auxes (not
-// constants and not dimension elements), so the range cannot be constant-folded
-// and codegen emits the ViewRangeDynamic opcode, which wasmgen reports as
-// Unsupported (GH #612). The VM runs the same model fine. This is the same
-// fixture the Phase 2 DirectBackend tests used to prove there is no silent VM
-// fallback; here it must reject across the worker boundary instead.
+// A model that runs and that the wasm backend cannot compile: an exact delay
+// (`DELAY`) has no bytecode, which is what the backend generates code from. It
+// is the fixture of the DirectBackend tests that there is no silent VM fallback;
+// here it must reject across the worker boundary instead.
 const WASM_UNSUPPORTED_XMILE = `<?xml version="1.0" encoding="utf-8"?>
 <xmile version="1.0" xmlns="http://docs.oasis-open.org/xmile/ns/XMILE/v1.0">
     <header>
@@ -79,9 +76,7 @@ const WASM_UNSUPPORTED_XMILE = `<?xml version="1.0" encoding="utf-8"?>
                 <element subscript="c"><eqn>3</eqn></element>
                 <dimensions><dim name="Dim"/></dimensions>
             </aux>
-            <aux name="lo"><eqn>1</eqn></aux>
-            <aux name="hi"><eqn>3</eqn></aux>
-            <aux name="summed"><eqn>SUM(source[lo:hi])</eqn></aux>
+            <aux name="summed"><eqn>DELAY(SUM(source[*]), 1, 6)</eqn></aux>
         </variables>
     </model>
 </xmile>`;

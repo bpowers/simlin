@@ -109,7 +109,7 @@ fn answers(db: &mut SimlinDb, project: &datamodel::Project) -> Vec<String> {
     };
     let special = crate::conveyor_compile::project_has_conveyor(project, &main.name)
         || crate::queue_compile::project_has_queue(project, &main.name);
-    match crate::queue_compile::build_sim(db, source, project, &main.name, LtmOverlay::Off) {
+    match crate::queue_compile::build_vm_in(db, source, project, &main.name, LtmOverlay::Off) {
         Ok(mut vm) => match vm.run_to_end() {
             Ok(()) => {
                 let results = crate::test_common::collect_results(&vm.into_results());
@@ -902,8 +902,9 @@ fn a_model_named_for_a_stdlib_model_leaves_the_stdlib_model_as_it_was() {
         let source = db
             .current_source_project()
             .unwrap_or_else(|| unreachable!("the db is synced"));
-        let mut vm = crate::queue_compile::build_sim(db, source, project, "main", LtmOverlay::Off)
-            .expect("the project builds");
+        let mut vm =
+            crate::queue_compile::build_vm_in(db, source, project, "main", LtmOverlay::Off)
+                .expect("the project builds");
         vm.run_to_end().expect("the project runs");
         crate::test_common::collect_results(&vm.into_results())["s"].clone()
     };

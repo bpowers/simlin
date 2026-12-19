@@ -2,8 +2,9 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
-//! A project's datamodel, with its revision and the indexes the editing entry
-//! points derive from it.
+//! A project's datamodel, with its revision and what the entry points derive
+//! from it: the hit indexes of its diagrams and the compiles of its models,
+//! called its indexes here.
 //!
 //! An index is right only while the datamodel it was built from stands, so the
 //! datamodel is reached only through [`ProjectContents`]: it derefs to the
@@ -43,6 +44,7 @@ use std::sync::Arc;
 
 use simlin_base::datamodel;
 use simlin_edit::editing;
+use simlin_engine::simulation::Compilation;
 
 /// A project's datamodel, its revision, and the indexes derived from it.
 pub struct ProjectContents {
@@ -55,6 +57,11 @@ pub struct ProjectContents {
     /// Hit indexes by model name, each built from `datamodel` when first asked
     /// for, and all dropped by any mutable borrow of `datamodel`.
     hit_indexes: HashMap<String, editing::HitIndex>,
+    /// What simlin-compiler made of `datamodel`, by the name of the model that
+    /// was asked for, dropped with the hit indexes. A host asks after an edit
+    /// whether the model runs, what is wrong with it, and for a run of it, and
+    /// all are answered by one compile.
+    compilations: HashMap<String, Compilation>,
 }
 
 impl ProjectContents {
@@ -63,7 +70,16 @@ impl ProjectContents {
             datamodel: Arc::new(datamodel),
             revision: 0,
             hit_indexes: HashMap::new(),
+            compilations: HashMap::new(),
         }
+    }
+
+    /// Notes that the datamodel is another: nothing that was worked out from it
+    /// holds, and no reader has read it.
+    fn changes(&mut self) {
+        self.hit_indexes.clear();
+        self.compilations.clear();
+        self.revision += 1;
     }
 
     /// The project's revision: advanced by every mutable borrow of the
@@ -93,9 +109,29 @@ impl ProjectContents {
         if self.holds(&datamodel) {
             return;
         }
-        self.hit_indexes.clear();
-        self.revision += 1;
+        self.changes();
         self.datamodel = datamodel;
+    }
+
+    /// What simlin-compiler made of `model_name`, if it was asked since the
+    /// datamodel last changed.
+    pub(crate) fn compilation(&self, model_name: &str) -> Option<&Compilation> {
+        self.compilations.get(model_name)
+    }
+
+    /// Keeps what simlin-compiler made of `datamodel`'s model `model_name`, if
+    /// these contents hold that datamodel still: it is made with their lock
+    /// released.
+    pub(crate) fn keep_compilation(
+        &mut self,
+        datamodel: &Arc<datamodel::Project>,
+        model_name: &str,
+        compilation: Compilation,
+    ) {
+        if self.holds(datamodel) {
+            self.compilations
+                .insert(model_name.to_string(), compilation);
+        }
     }
 
     /// The hit index of `model_name`'s first stock-and-flow view: the one
@@ -132,8 +168,7 @@ impl DerefMut for ProjectContents {
     /// it was survives, no reader keeps the revision it read the old datamodel
     /// at, and no other project sees the change.
     fn deref_mut(&mut self) -> &mut datamodel::Project {
-        self.hit_indexes.clear();
-        self.revision += 1;
+        self.changes();
         Arc::make_mut(&mut self.datamodel)
     }
 }

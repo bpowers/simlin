@@ -9,8 +9,6 @@
 //! `systems` package semantics.
 
 use simlin_base::datamodel::{self, Compat, Equation, Module, ModuleReference, Variable};
-use simlin_engine::Vm;
-use simlin_engine::db::{SimlinDb, compile_project_incremental, sync_from_datamodel_incremental};
 
 /// Build a `Variable::Module` for a systems stdlib module.
 ///
@@ -60,24 +58,13 @@ fn sim_specs() -> datamodel::SimSpecs {
     }
 }
 
-/// Run a project through the incremental compiler + VM and return the final-timestep
-/// value of the named variable.
+/// Run a project and return the final-timestep value of the named variable.
 fn run_and_get(project: &datamodel::Project, var_name: &str) -> f64 {
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, project, None);
-    let compiled = compile_project_incremental(
-        &db,
-        sync.project,
-        "main",
-        simlin_engine::db::LtmOverlay::Off,
-    )
-    .unwrap_or_else(|e| panic!("compilation failed: {e:?}"));
-    let mut vm = Vm::new(compiled).unwrap_or_else(|e| panic!("VM creation failed: {e:?}"));
-    vm.run_to_end()
-        .unwrap_or_else(|e| panic!("VM run failed: {e:?}"));
-    let ident = simlin_base::common::Ident::new(var_name);
-    let series = vm
-        .get_series(&ident)
+    let run = simlin_engine::test_common::run_as_a_host_does(project, "main")
+        .unwrap_or_else(|e| panic!("the project does not run: {e}"));
+    let series = simlin_engine::test_common::collect_results(&run);
+    let series = series
+        .get(var_name)
         .unwrap_or_else(|| panic!("variable {var_name} not found in results"));
     *series.last().expect("series should not be empty")
 }

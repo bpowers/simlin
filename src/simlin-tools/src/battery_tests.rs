@@ -4540,13 +4540,14 @@ const CORPUS_LABELS: &str = "src/battery_corpus.json";
 /// false alarm or losing a finding. The rejected labels are of four kinds,
 /// each a limit of the battery its `why` names: a start-up transient that a
 /// parameter deepens until the classifier counts it as a movement; an
-/// oscillation whose period moved past the run's horizon; a constant that is
+/// oscillation whose period, or a fall whose time, moved past the run's
+/// horizon; a constant that is
 /// a definition, a reference or a measured constant rather than a condition
 /// of the system (a unit carrier, a reference concentration, an assignment
 /// matrix, the planet's land fraction), whose meaningful range a caller can
 /// give in `extremes`; and an integration artifact of the model's own run
 /// that a change removes or amplifies.
-const MAX_CORPUS_FALSE_ALARMS: usize = 17;
+const MAX_CORPUS_FALSE_ALARMS: usize = 18;
 /// The corpus models, every check each lists labeled.
 const CORPUS_MODELS: usize = 29;
 const MIN_CORPUS_ACCEPTED: usize = 53;
