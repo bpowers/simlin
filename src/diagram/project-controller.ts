@@ -27,6 +27,11 @@
 //   runs) is coalesced to one pending run per kind and runs when no edit-class
 //   item is queued, or after MaintenanceEditBound consecutive edit-class items
 //   or MaintenanceTimeBoundMs of continuous edit work.
+// - Results are what the user waits for, so while a model's last run was quick
+//   (QuickRunBoundMs) the next one goes ahead of the annotations; and after a
+//   model-only edit with nothing queued behind it, ahead of reading the project
+//   back too. The edit has not landed until it is read back: its results are only
+//   shown early, and if it fails after all, the project it leaves is run again.
 // - A failed view edit truncates every later view edit and undo/redo (each was
 //   planned on its optimistic view), bumps the token, renders committed, and
 //   reports one error naming how many later edits were discarded. Model-only
@@ -100,6 +105,13 @@ export const MaxUndoSize = 5;
  */
 export const MaintenanceEditBound = 5;
 export const MaintenanceTimeBoundMs = 5000;
+
+/**
+ * How long a model's last run may have taken for the next to go before the edit
+ * that asks for it is read back, saved and annotated. All of those wait for it,
+ * so a slower one comes last.
+ */
+export const QuickRunBoundMs = 250;
 
 /**
  * Cached, model-scoped error derivation for the active model. The Editor reads
@@ -751,9 +763,11 @@ function seriesReusingUnchanged(previous: ReadonlyMap<string, Series>, run: Engi
 }
 
 type MaintenanceKind = 'save' | 'errors' | 'connectors' | 'sim';
-// The order pending maintenance runs in: user data first, then the annotations
-// the diagram shows, then the (potentially slow) simulation.
-const MAINTENANCE_ORDER: readonly MaintenanceKind[] = ['save', 'errors', 'connectors', 'sim'];
+// The orders pending maintenance runs in: user data first, then a simulation that
+// is known to be quick, then the annotations the diagram shows, then one that may
+// be slow. A run asks for the errors again, which one after it answers for both.
+const QUICK_RUN_ORDER: readonly MaintenanceKind[] = ['save', 'sim', 'errors', 'connectors'];
+const SLOW_RUN_ORDER: readonly MaintenanceKind[] = ['save', 'errors', 'connectors', 'sim'];
 
 interface ItemBase {
   readonly settle: (landed: boolean) => void;
@@ -823,6 +837,7 @@ export class ProjectController {
   private errorDetails: readonly ErrorDetail[] = [];
   private simulatable: boolean | undefined = undefined;
   private data: ReadonlyMap<string, Series> = new Map<string, Series>();
+  private lastRunMs = Infinity;
   // `data` grouped per variable, derived once per run that changes `data`
   // (groupSeriesByIdent, reusing unchanged variables' arrays). Every render
   // attaches these same arrays: the diagram's sparklines memoize on array
@@ -1375,7 +1390,7 @@ export class ProjectController {
       const streakExpired =
         this.editStreak >= MaintenanceEditBound || this.now() - this.editStreakStart >= MaintenanceTimeBoundMs;
       if (this.maintenance.size > 0 && this.editStreak > 0 && streakExpired) {
-        const kinds = MAINTENANCE_ORDER.filter((kind) => this.maintenance.has(kind));
+        const kinds = this.maintenanceOrder().filter((kind) => this.maintenance.has(kind));
         this.editStreak = 0;
         return async () => {
           for (const kind of kinds) {
@@ -1391,11 +1406,15 @@ export class ProjectController {
       return () => this.runItem(item);
     }
     this.editStreak = 0;
-    const kind = MAINTENANCE_ORDER.find((k) => this.maintenance.has(k));
+    const kind = this.maintenanceOrder().find((k) => this.maintenance.has(k));
     if (kind === undefined) {
       return undefined;
     }
     return () => this.runMaintenance(kind);
+  }
+
+  private maintenanceOrder(): readonly MaintenanceKind[] {
+    return this.lastRunMs <= QuickRunBoundMs ? QUICK_RUN_ORDER : SLOW_RUN_ORDER;
   }
 
   private async runItem(item: QueueItem): Promise<void> {
@@ -1503,6 +1522,7 @@ export class ProjectController {
       this.fail(item, err.message ?? `Unknown error during ${item.label}`);
       return false;
     }
+    const hasRun = !this.disposed && (await this.runBeforeReadBack(item, patch, engine));
     if (this.disposed) {
       return false;
     }
@@ -1538,7 +1558,32 @@ export class ProjectController {
       // model: a C-LEARN-sized run and its follow-up render take seconds.
       this.requestMaintenance('save');
     }
+    if (hasRun) {
+      this.maintenance.delete('sim');
+    }
     return true;
+  }
+
+  /**
+   * Run the model a patch was just applied to and show its results, before the
+   * project is read back; whether it did. Only for a model-only edit: until the
+   * read back, the rendered model has the variables it had, and a diagram edit
+   * renames, creates and deletes them. And only for the last of a burst, which
+   * costs one run.
+   */
+  private async runBeforeReadBack(item: EditItem, patch: JsonProjectPatch, engine: EngineApi): Promise<boolean> {
+    const isLast = this.queue.length === 1;
+    if (item.nextView !== undefined || !isLast || !patchChangesModel(patch) || this.lastRunMs > QuickRunBoundMs) {
+      return false;
+    }
+    try {
+      await this.runSim(engine);
+      return true;
+    } catch {
+      // The engine did not answer. Reading the project back says what is wrong,
+      // and if that goes well the run is asked for again in its turn.
+      return false;
+    }
   }
 
   private patchFor(item: EditItem, committed: Project): JsonProjectPatch {
@@ -2009,6 +2054,7 @@ export class ProjectController {
       return;
     }
     const model = await engine.mainModel();
+    const started = this.now();
     let run: EngineRunApi;
     try {
       run = await model.run();
@@ -2022,6 +2068,7 @@ export class ProjectController {
         return;
       }
     }
+    this.lastRunMs = this.now() - started;
     if (this.disposed) {
       return;
     }

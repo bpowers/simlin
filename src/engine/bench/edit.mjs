@@ -4,9 +4,10 @@
 // Version 2.0, that can be found in the LICENSE file.
 
 // What one edit of an equation costs in the engine, by the calls the web editor
-// makes for it (src/diagram/project-controller.ts: runEdit, rebuildCommitted,
-// refreshErrors, refreshConnectors and runSim), on one or more builds of the
-// libsimlin wasm bundle.
+// makes for it and in their order (src/diagram/project-controller.ts: runEdit,
+// runSim, rebuildCommitted, serializeForSave, refreshErrors and
+// refreshConnectors), on one or more builds of the libsimlin wasm bundle. The
+// results are there after the first two.
 //
 // Usage:
 //   node --expose-gc src/engine/bench/edit.mjs [options] NAME=PATH.wasm [NAME=PATH.wasm ...]
@@ -91,29 +92,24 @@ async function edit(instance) {
   };
   const ops = [{ type: 'upsertAux', payload: { aux: { ...variable, equation } } }];
   await stage('apply', () => project.applyPatch({ models: [{ name: model, ops }] }, { allowErrors: true }));
+  const run = await stage('run', async () => {
+    if (!(await project.isSimulatable())) {
+      throw new Error('the model does not simulate');
+    }
+    return (await project.mainModel()).run();
+  });
   await stage('read back', async () => {
     await project.serializeProtobuf();
     JSON.parse(await project.serializeJson(undefined, true));
   });
-  const errors = async () => {
+  await stage('save', () => project.serializeProtobuf());
+  await stage('errors', async () => {
     await project.getErrors();
-    return project.isSimulatable();
-  };
-  if (!(await stage('errors', errors))) {
-    throw new Error('the model does not simulate');
-  }
+    await project.isSimulatable();
+  });
   const main = await project.mainModel();
   const names = await main.getVarNames();
-  await stage('links', async () => {
-    for (const name of names) {
-      await main.getIncomingLinks(name);
-    }
-  });
-  const run = await stage('run', async () => {
-    await project.isSimulatable();
-    return main.run();
-  });
-  await stage('errors', errors);
+  await stage('links', () => main.getIncomingLinksOf(names));
   ms.total = Object.values(ms).reduce((a, b) => a + b, 0);
   return { ms, last: run.getSeries('time').length, series: run.varNames.length };
 }

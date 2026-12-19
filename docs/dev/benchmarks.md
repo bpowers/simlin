@@ -115,7 +115,8 @@ Run it under both node 22 and node 24 (V8 12 and 13), with `--expose-gc` so it c
 
 ## Node benchmark of one edit
 
-`src/engine/bench/edit.mjs` times what one edit of an equation costs in the engine, by the calls the web editor makes for it: the patch, reading the project back, its errors, every variable's incoming links, a run with every series, and the errors again.
+`src/engine/bench/edit.mjs` times what one edit of an equation costs in the engine, by the calls the web editor makes for it and in their order: the patch, a run with every series, after which the user has the results, then reading the project back, the save, its errors, and what every variable depends on.
+The calls are made in one process, so what they cost as messages between a page and its worker is not in it.
 It takes one or more builds of the browser's module, so a change is measured against its base:
 
 ```bash

@@ -75,7 +75,7 @@ export interface FakeEngineOptions {
   simulatable?: boolean | (() => boolean);
   // Scripts the sim run. When it throws, the LTM fallback retries; supply a
   // function that throws on the first call to exercise that path.
-  run?: (overrides: Record<string, number>, options: { analyzeLtm?: boolean }) => EngineRunApi;
+  run?: (overrides: Record<string, number>, options: { analyzeLtm?: boolean }) => EngineRunApi | Promise<EngineRunApi>;
   // Forces applyPatch to reject: always (true / an Error), or per patch (a
   // function of the patch and its 0-based call index returning the error to
   // throw, or undefined to accept).

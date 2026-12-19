@@ -41,6 +41,7 @@ import {
   ProjectController,
   MaintenanceEditBound,
   MaxUndoSize,
+  QuickRunBoundMs,
   convertErrorDetails,
   type EngineApi,
   type ProjectSnapshot,
@@ -1871,6 +1872,206 @@ describe('ProjectController sim runs', () => {
     expect(engine.runCalls).toHaveLength(0);
     expect(controller.getSnapshot().status).toBe('error');
     await controller.dispose();
+  });
+});
+
+// What a person waits for after an edit is its results. Reading the project
+// back, saving it and refreshing what the diagram is annotated with take longer
+// than a run of a large model, so a run that was quick last time goes first.
+describe('ProjectController results before the rest', () => {
+  const equation = (text: string) => ({
+    label: 'equation',
+    buildPatch: () => ({
+      models: [
+        { name: 'main', ops: [{ type: 'upsertAux' as const, payload: { aux: { name: 'a', equation: text } } }] },
+      ],
+    }),
+  });
+  const RUN = ['isSimulatable', 'mainModel', 'run'];
+  const READ_BACK = ['serializeProtobuf', 'serializeJson:stdlib'];
+  const SAVE = ['serializeJson:save'];
+  const ERRORS = ['getErrors', 'isSimulatable'];
+  const LINKS = ['getModel', 'getIncomingLinksOf'];
+
+  /** An open project whose clock is moved by hand: its first run took `took` ms. */
+  async function opened(took = 0, options: FakeEngineOptions = {}) {
+    let clock = 0;
+    let runs = 0;
+    const run = () => {
+      clock += took;
+      return fakeRun({ time: [0, 1], a: [runs, runs++] });
+    };
+    const all = await openController({ run, ...options }, { now: () => clock });
+    const start = all.engine.calls.length;
+    return { ...all, since: () => all.engine.calls.slice(start), a: () => all.controller.getSnapshot().data.get('a') };
+  }
+
+  it('an edit of an equation shows its results before it is read back, and is read back before anything else', async () => {
+    const { controller, engine, since, a, saves } = await opened();
+    // What a reader sees at the moment the new results are there.
+    const when: string[][] = [];
+    const before = a();
+    controller.subscribe(() => {
+      if (a() !== before && when.length === 0) {
+        when.push(since());
+        expect(controller.getSnapshot().project?.models.get('main')?.variables.get('a')?.data?.[0]).toBe(a());
+        expect(controller.canUndo()).toBe(false);
+      }
+    });
+    expect(await controller.enqueueModelEdit(equation('2'))).toBe(true);
+    await controller.whenIdle();
+    expect(when).toEqual([['applyPatch', ...RUN]]);
+    // The errors are read once, and the run is not made again.
+    expect(since()).toEqual(['applyPatch', ...RUN, ...READ_BACK, ...SAVE, ...ERRORS, ...LINKS]);
+    expect(engine.maxConcurrentCalls).toBe(1);
+    expect(saves).toHaveLength(1);
+    expect(controller.canUndo()).toBe(true);
+    await controller.dispose();
+  });
+
+  it('a burst of edits still costs one run and one save, after the last of them', async () => {
+    const { controller, since, saves } = await opened();
+    const landed = ['2', '3', '4'].map((text) => controller.enqueueModelEdit(equation(text)));
+    expect(await Promise.all(landed)).toEqual([true, true, true]);
+    await controller.whenIdle();
+    const edit = ['applyPatch', ...READ_BACK];
+    expect(since()).toEqual([...edit, ...edit, 'applyPatch', ...RUN, ...READ_BACK, ...SAVE, ...ERRORS, ...LINKS]);
+    expect(saves).toHaveLength(1);
+    await controller.dispose();
+  });
+
+  it('an edit of the diagram, whose names the results need, is read back and saved first and then run', async () => {
+    const { controller, since } = await opened();
+    await controller.enqueueViewEdit({ label: 'create', nextView: withElements(view(controller), aux(2, 'b')) });
+    await controller.whenIdle();
+    expect(since()).toEqual(['applyPatch', ...READ_BACK, ...SAVE, ...RUN, ...ERRORS, ...LINKS]);
+    await controller.dispose();
+  });
+
+  it('an edit that changes no model makes no run', async () => {
+    const { controller, since } = await opened();
+    await controller.enqueueModelEdit({ label: 'nothing', buildPatch: () => ({ models: [] }) });
+    await controller.whenIdle();
+    expect(since()).toEqual(['applyPatch', ...READ_BACK, ...SAVE]);
+    await controller.dispose();
+  });
+
+  it.each([QuickRunBoundMs, QuickRunBoundMs + 1])('a model whose last run took %d ms', async (took) => {
+    const { controller, since } = await opened(took);
+    await controller.enqueueModelEdit(equation('2'));
+    await controller.whenIdle();
+    expect(since()).toEqual(
+      took <= QuickRunBoundMs
+        ? ['applyPatch', ...RUN, ...READ_BACK, ...SAVE, ...ERRORS, ...LINKS]
+        : // A slow run holds back neither the save nor what the diagram shows. A
+          // run can bring errors of its own, so they are read again.
+          ['applyPatch', ...READ_BACK, ...SAVE, ...ERRORS, ...LINKS, ...RUN, ...ERRORS],
+    );
+    await controller.dispose();
+  });
+
+  it('a run that fails is reported, and the edit lands and is saved as ever', async () => {
+    let fails = false;
+    const { controller, errors, saves, since, a } = await opened(0, {
+      run: () => {
+        if (fails) {
+          throw new Error('no such run');
+        }
+        return fakeRun({ time: [0, 1], a: [1, 2] });
+      },
+    });
+    const before = a();
+    fails = true;
+    expect(await controller.enqueueModelEdit(equation('2'))).toBe(true);
+    await controller.whenIdle();
+    // The run and the retry without loops, once each.
+    expect(errors.map((e) => e.message)).toEqual(['no such run', 'no such run']);
+    expect(since().filter((call) => call === 'run')).toHaveLength(2);
+    expect(saves).toHaveLength(1);
+    expect(a()).toBe(before);
+    await controller.dispose();
+  });
+
+  it('a model that does not run keeps its last results, and says so', async () => {
+    let runs = true;
+    const { controller, since, saves, a } = await opened(0, { simulatable: () => runs });
+    const before = a();
+    runs = false;
+    expect(await controller.enqueueModelEdit(equation('2 +'))).toBe(true);
+    await controller.whenIdle();
+    expect(since()).toEqual(['applyPatch', 'isSimulatable', ...READ_BACK, ...SAVE, ...ERRORS, ...LINKS]);
+    expect(controller.getSnapshot().status).toBe('error');
+    expect(saves).toHaveLength(1);
+    expect(a()).toBe(before);
+    await controller.dispose();
+  });
+
+  it('an engine that a run brings down takes the edit back, and the editor goes on with the project as it was', async () => {
+    const json = validProjectJson({
+      auxiliaries: [{ name: 'a', equation: '1' }],
+      mainViewElements: [{ type: 'aux', uid: 1, name: 'a', x: 0, y: 0 }],
+    });
+    let down = false;
+    const gone = <T>(answer: T): T => {
+      if (down) {
+        throw new Error('the engine is gone');
+      }
+      return answer;
+    };
+    const engine = makeFakeEngine({
+      json: () => gone(json),
+      protobuf: () => gone(snap(1)),
+      run: () => gone(fakeRun({ time: [0, 1], a: [1, 1] })),
+      onApplyPatch: () => {
+        down = true;
+      },
+    });
+    const { config, errors, saves } = makeControllerConfig({ engine, format: 'json' });
+    const opens: Uint8Array[] = [];
+    const next = makeFakeEngine({ json, run: () => fakeRun({ time: [0, 1], a: [1, 1] }) });
+    const controller = new ProjectController({
+      ...config,
+      openProtobuf: async (data) => {
+        opens.push(data);
+        return next;
+      },
+    });
+    await controller.openInitialProject();
+    await controller.whenIdle();
+    const before = controller.getSnapshot().data;
+    expect(await controller.enqueueModelEdit(equation('2'))).toBe(false);
+    await controller.whenIdle();
+    expect(errors.at(-1)?.message).toBe('reading the project back after equation failed: the engine is gone');
+    expect(opens).toEqual([snap(1)]);
+    expect(saves).toHaveLength(0);
+    // The old project is run again on the engine that took over.
+    expect(next.runCalls).toHaveLength(1);
+    expect(controller.getSnapshot().data).toBe(before);
+    expect(controller.getSnapshot().engineUnavailable).toBe(false);
+    await controller.dispose();
+  });
+
+  it('a controller disposed while the run is made shows nothing and lands nothing', async () => {
+    const gate = makeGate();
+    let wait = false;
+    const { controller, a, saves } = await opened(0, {
+      run: async () => {
+        if (wait) {
+          await gate.wait();
+        }
+        return fakeRun({ time: [0, 1], a: [wait ? 5 : 1, 1] });
+      },
+    });
+    const before = a();
+    wait = true;
+    const landed = controller.enqueueModelEdit(equation('2'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const disposed = controller.dispose();
+    gate.open();
+    await disposed;
+    expect(await landed).toBe(false);
+    expect(a()).toBe(before);
+    expect(saves).toHaveLength(0);
   });
 });
 
