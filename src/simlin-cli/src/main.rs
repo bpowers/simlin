@@ -1228,6 +1228,39 @@ mod diagnostic_reporting_tests {
         assert!(lines[led + 2].ends_with(" to 40: b1"), "{lines:#?}");
     }
 
+    /// A model that only one of the engine's two compilers can make, for a delay of
+    /// the sixth order, has its loops as any other has, and nothing to say of them:
+    /// a file whose delays are on none, and a delay that is on one.
+    #[test]
+    fn a_model_that_one_compiler_makes_has_its_loops() {
+        let of_file = open_model(&InputArgs {
+            path: Some(
+                concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../test/test-models/tests/subscripted_delays/test_subscripted_delays.mdl"
+                )
+                .into(),
+            ),
+            format: None,
+        });
+        let project = simlin_engine::test_common::TestProject::new("delayed")
+            .with_sim_time(0.0, 40.0, 0.25)
+            .stock("level", "10", &["growth"], &[], None)
+            .flow("growth", "DELAYN(level * 0.2, 3, 6)", None)
+            .build_datamodel();
+        let listed = |project: &DatamodelProject| {
+            let (_, loops) = with_loops(project).expect("it runs");
+            assert_eq!(messages(&cli_diagnostics(project, true)), [""; 0]);
+            loop_report(&loops.expect("its loops were asked for"))
+        };
+        assert_eq!(listed(&of_file.0), ["# The model has no feedback loops."]);
+        let lines = listed(&project);
+        assert_eq!(lines[0], "# 1 feedback loop:");
+        assert_eq!(lines[1], "r1 := growth -> level (reinforcing, 100.0%)");
+        assert_eq!(lines[2], "# Led in level:");
+        assert!(lines[3].ends_with(" to 40: r1"), "{lines:#?}");
+    }
+
     /// `simulate --ltm` on a module cycle: there is no run to list loops of, and
     /// the diagnostics pass reports the cycle as the model error that makes the run
     /// die after printing it.
