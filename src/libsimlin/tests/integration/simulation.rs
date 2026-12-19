@@ -706,6 +706,47 @@ fn test_libsimlin_run_initials() {
     }
 }
 
+/// A run has as many steps as it has saved so far: none before it is run, and all
+/// of them at its end.
+#[test]
+fn a_run_that_is_not_at_its_end_says_how_many_steps_it_has() {
+    unsafe {
+        let project = open_project_from_datamodel(&build_population_datamodel());
+        let mut err: *mut SimlinError = ptr::null_mut();
+        let model = simlin_project_get_model(project, ptr::null(), &mut err);
+        expect_no_error(err, "get_model");
+        let sim = simlin_sim_new(model, false, &mut err);
+        expect_no_error(err, "sim_new");
+        let mut steps = 0;
+        simlin_sim_get_stepcount(sim, &mut steps, &mut err);
+        expect_error_code(err, SimlinErrorCode::Generic, "it has not run");
+        err = ptr::null_mut();
+        let name = CString::new("time").unwrap();
+        let mut time = vec![0.0; 1_000];
+        let mut before = 0;
+        for until in [3.0, 6.0, f64::INFINITY] {
+            if until.is_finite() {
+                simlin_sim_run_to(sim, until, &mut err);
+            } else {
+                simlin_sim_run_to_end(sim, &mut err);
+            }
+            expect_no_error(err, "running it");
+            simlin_sim_get_stepcount(sim, &mut steps, &mut err);
+            expect_no_error(err, "counting its steps");
+            let mut written = 0;
+            let into = time.as_mut_ptr();
+            simlin_sim_get_series(sim, name.as_ptr(), into, 1_000, &mut written, &mut err);
+            expect_no_error(err, "reading its time");
+            assert_eq!(steps, written);
+            assert!(steps > before && time[steps - 1] <= until);
+            before = steps;
+        }
+        simlin_sim_unref(sim);
+        simlin_model_unref(model);
+        simlin_project_unref(project);
+    }
+}
+
 #[test]
 fn test_libsimlin_get_series_after_partial_run() {
     let dm = build_population_datamodel();

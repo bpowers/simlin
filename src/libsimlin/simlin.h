@@ -2112,7 +2112,8 @@ void simlin_sim_run_to(SimlinSim *sim, double time, SimlinError **out_error);
 // - `sim` must be a valid pointer to a SimlinSim
 void simlin_sim_run_to_end(SimlinSim *sim, SimlinError **out_error);
 
-// Gets the number of time steps in the results
+// Gets the number of time steps in the results, or of a run that is not at its end
+// that it has saved so far. It is an error to ask before it has run at all.
 //
 // # Safety
 // - `sim` must be a valid pointer to a SimlinSim

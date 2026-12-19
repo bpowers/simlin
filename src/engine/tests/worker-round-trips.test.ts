@@ -93,8 +93,8 @@ describe('what a worker is asked after an edit', () => {
     expect(run.time).toEqual(run.getSeries('time'));
   });
 
-  it('a run part of the way has the steps it has taken, or says that it has none to give', async () => {
-    const sim = await model.simulate({}, { engine: 'wasm' });
+  it.each(['vm', 'wasm'] as const)('a %s run part of the way has the steps it has taken', async (engine) => {
+    const sim = await model.simulate({}, { engine });
     await sim.runTo(5);
     const run = await sim.getRun();
     expect(run.stepCount).toBe(await sim.getStepCount());
@@ -102,11 +102,6 @@ describe('what a worker is asked after an edit', () => {
     expect(run.time.length).toBe(run.stepCount);
     expect(run.time[run.stepCount - 1]).toBeLessThanOrEqual(5);
     await sim.dispose();
-
-    const unfinished = await model.simulate();
-    await unfinished.runTo(5);
-    await expect(unfinished.getRun()).rejects.toThrow('simulation has no results');
-    await unfinished.dispose();
   });
 
   it('what each of several variables depends on comes in one message', async () => {
