@@ -641,3 +641,118 @@ fn an_unknown_graphical_function_type_is_reported_wherever_the_reader_reads_one(
     // auxiliary's per element, in a model and in a macro.
     assert_eq!(reported, 10);
 }
+
+/// Where `x' = x`, from 1, is after one step of 1: what tells the methods
+/// apart in what a person sees.
+fn after_one_step(file: &str) -> f64 {
+    use simlin_engine::db::{
+        LtmOverlay, SimlinDb, compile_project_incremental, sync_from_datamodel_incremental,
+    };
+    let project = project_from_reader(&mut file.as_bytes()).expect("the file opens");
+    let mut db = SimlinDb::default();
+    let sync = sync_from_datamodel_incremental(&mut db, &project, None);
+    let compiled = compile_project_incremental(&db, sync.project, "main", LtmOverlay::Off)
+        .expect("the model compiles");
+    let mut vm = simlin_engine::Vm::new(compiled).expect("the VM builds");
+    vm.run_to_end().expect("the model runs");
+    let series = simlin_engine::test_common::collect_results(&vm.into_results());
+    *series["x"].last().expect("the run saves its end")
+}
+
+const EULER: f64 = 2.0;
+const RK2: f64 = 2.5;
+const RK4: f64 = 65.0 / 24.0;
+
+/// A file whose own settings and whose model's hold the attributes `file`
+/// and `model` give (None: that place has no settings).
+fn growth(file: Option<&str>, model: Option<&str>) -> String {
+    let specs = |attributes: Option<&str>| {
+        attributes.map_or(String::new(), |attributes| {
+            format!("<sim_specs {attributes}><start>0</start><stop>1</stop><dt>1</dt></sim_specs>")
+        })
+    };
+    format!(
+        r#"<xmile version="1.0" xmlns="http://docs.oasis-open.org/xmile/ns/XMILE/v1.0">
+<header><name>t</name><vendor>v</vendor><product version="1">p</product></header>
+{}<model>{}<variables>
+<stock name="x"><eqn>1</eqn><inflow>grow</inflow></stock><flow name="grow"><eqn>x</eqn></flow>
+</variables></model></xmile>"#,
+        specs(file),
+        specs(model)
+    )
+}
+
+#[test]
+fn a_file_runs_by_the_first_integration_method_it_names_that_simlin_has() {
+    let rows = [
+        // No method is XMILE's default (1.0 section 2.3).
+        ("", EULER),
+        ("method=\"\"", EULER),
+        ("method=\"euler\"", EULER),
+        ("method=\"rk2\"", RK2),
+        ("method=\"rk4\"", RK4),
+        // Stella's spellings.
+        ("method=\"Euler\"", EULER),
+        ("method=\"RK4\"", RK4),
+        // A list names the fallbacks: "gear, rk4" is Gear "if the product
+        // supports it. Otherwise, use rk4" (section 3.4.1).
+        ("method=\"gear, rk4\"", RK4),
+        ("method=\"gear,rk45 , RK2,rk4\"", RK2),
+        ("method=\"rk2, rk4\"", RK2),
+        ("method=\"euler, rk4\"", EULER),
+    ];
+    for (attributes, expected) in rows {
+        // The file's settings, and the model's own over them.
+        for file in [
+            growth(Some(attributes), None),
+            growth(Some("method=\"euler\""), Some(attributes)),
+            growth(None, Some(attributes)),
+        ] {
+            let end = after_one_step(&file);
+            assert!((end - expected).abs() < 1e-9, "{file}: {end}");
+            assert_eq!(report(&file), NO_WARNINGS, "{file}");
+        }
+    }
+}
+
+/// A model's own settings "override specific global defaults" (XMILE 1.0
+/// section 2.3), so what they do not say is as the file's settings have it.
+#[test]
+fn a_models_own_settings_leave_the_files_method_where_they_name_none() {
+    let file = growth(Some("method=\"rk4\" time_units=\"Months\""), Some(""))
+        .replace(
+            "<dt>1</dt></sim_specs><variables>",
+            "</sim_specs><variables>",
+        )
+        .replace("<dt>1</dt>", "<dt>0.5</dt>");
+    let project = project_from_reader(&mut file.as_bytes()).expect("the file opens");
+    let own = project.models[0]
+        .sim_specs
+        .as_ref()
+        .expect("the model's settings");
+    assert!(*own == project.sim_specs, "{own:?}");
+    // Two steps of a half, each multiplying by RK4's reading of e^0.5.
+    let step: f64 = 1.0 + 0.5 + 0.125 + 0.125 / 6.0 + 0.0625 / 24.0;
+    assert!((after_one_step(&file) - step * step).abs() < 1e-9);
+}
+
+#[test]
+fn a_file_naming_only_methods_simlin_does_not_have_opens_and_says_it_runs_by_eulers() {
+    for unknown in ["gear", "rk45", "gear, rk45", "Cycle time"] {
+        let attribute = format!("method=\"{unknown}\"");
+        for file in [
+            growth(Some(&attribute), None),
+            growth(Some("method=\"rk4\""), Some(&attribute)),
+        ] {
+            assert_eq!(after_one_step(&file), EULER, "{file}");
+            assert_eq!(
+                report(&file),
+                [format!(
+                    "1 integration method in the file is not one Simlin has, so the model runs \
+                     by Euler's method: '{unknown}'"
+                )],
+                "{file}"
+            );
+        }
+    }
+}

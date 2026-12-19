@@ -129,8 +129,29 @@ impl ToXml<XmlWriter> for File {
     }
 }
 
+impl SimSpecs {
+    /// A model's own settings over the file's: they "override specific global
+    /// defaults" (XMILE 1.0 section 2.3), so each one the model does not give
+    /// is the file's.
+    fn over(self, file: &SimSpecs) -> SimSpecs {
+        SimSpecs {
+            start: self.start,
+            stop: self.stop,
+            dt: self.dt.or_else(|| file.dt.clone()),
+            save_step: self.save_step.or(file.save_step),
+            method: self.method.or_else(|| file.method.clone()),
+            time_units: self.time_units.or_else(|| file.time_units.clone()),
+        }
+    }
+}
+
 impl From<File> for datamodel::Project {
-    fn from(file: File) -> Self {
+    fn from(mut file: File) -> Self {
+        if let Some(specs) = &file.sim_specs {
+            for model in &mut file.models {
+                model.sim_specs = model.sim_specs.take().map(|own| own.over(specs));
+            }
+        }
         datamodel::Project {
             name: file
                 .header
@@ -1262,25 +1283,36 @@ impl ToXml<XmlWriter> for SimSpecs {
     }
 }
 
+/// The integration method a `method` attribute asks for: the first it names
+/// that Simlin has, whatever its case. The attribute is a list, a method the
+/// product may lack followed by its fallbacks: "'gear, rk4'. This means that
+/// Gear should be used if the product supports it. Otherwise, use rk4" (XMILE
+/// 1.0 section 3.4.1). None when Simlin has none of them.
+fn sim_method_from_attribute(value: &str) -> Option<datamodel::SimMethod> {
+    value
+        .split(',')
+        .find_map(|name| match name.trim().to_lowercase().as_str() {
+            "euler" => Some(datamodel::SimMethod::Euler),
+            "rk2" => Some(datamodel::SimMethod::RungeKutta2),
+            "rk4" => Some(datamodel::SimMethod::RungeKutta4),
+            _ => None,
+        })
+}
+
 impl From<SimSpecs> for datamodel::SimSpecs {
     fn from(sim_specs: SimSpecs) -> Self {
-        let sim_method = sim_specs
-            .method
-            .unwrap_or_else(|| "euler".to_string())
-            .to_lowercase();
         datamodel::SimSpecs {
             start: sim_specs.start,
             stop: sim_specs.stop,
             dt: sim_specs.dt.map(datamodel::Dt::from).unwrap_or_default(),
             save_step: sim_specs.save_step.map(datamodel::Dt::Dt),
-            // FIXME: the spec says method is technically a
-            //   comma separated list of fallbacks
-            sim_method: match sim_method.to_lowercase().as_str() {
-                "euler" => datamodel::SimMethod::Euler,
-                "rk2" => datamodel::SimMethod::RungeKutta2,
-                "rk4" => datamodel::SimMethod::RungeKutta4,
-                _ => datamodel::SimMethod::Euler,
-            },
+            // A file that names no method Simlin has runs by the default, and
+            // is reported (`unread`).
+            sim_method: sim_specs
+                .method
+                .as_deref()
+                .and_then(sim_method_from_attribute)
+                .unwrap_or_default(),
             time_units: sim_specs.time_units,
         }
     }
