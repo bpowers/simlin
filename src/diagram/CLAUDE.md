@@ -189,6 +189,11 @@ A host that needs its own keys never to reach the Editor should ensure focus res
 A second way to draw and edit a diagram: the engine says what to draw (`docs/design/diagram-scene.md`) and what a gesture does, and this directory paints it on one HTML canvas.
 Nothing here works out geometry, hit testing or an edit; where it seems to need to, the engine's `simlin-diagram` or `simlin-edit` is the place.
 
+- `session.ts` -- The copy of the project that a person's hand edits (`@simlin/engine/diagram-document`, on the main thread), and the picture of the model shown.
+  An edit lands in it at once and goes to the controller as the engine's own patch (`ProjectController.enqueueEnginePatch`), so no part of an edit is worked out in TypeScript.
+  Once nothing is under way it is held to the controller's `committed` bytes and takes those where they differ: that one rule covers a refused edit, undo, and an edit made in a panel.
+  A new element is sent together with its first name, so making one is one step of undo and giving up the name leaves no trace.
+  When the engine breaks down on this thread the project is opened again; when that fails too, the host is told to draw another way.
 - `picture.ts` -- What is drawn: a scene, with a drag's frame over it.
   Letting go keeps the frame as part of the scene, so an edit builds no new one; `tests/scene-canvas-picture.test.ts` holds that to a scene built afresh after every kind of drag.
 - `paint.ts` -- Paints a picture on a 2D context: the colours and widths of each of the contract's paints, results, warning dots, the selection, a drop target, the selection box.

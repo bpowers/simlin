@@ -215,6 +215,25 @@ describe('DiagramDocument', () => {
     expect(Buffer.compare(document.serialize(), stored)).toBe(0);
   });
 
+  it('holds the models of the project, and with the library those it uses of that', async () => {
+    const project = await Project.openJson(
+      JSON.stringify({
+        name: 'delay',
+        simSpecs: { startTime: 0, endTime: 1 },
+        models: [{ name: 'main', modules: [{ name: 'delayed', modelName: 'stdlib\u205asmth1' }], views: [] }],
+      }),
+    );
+    const document = DiagramDocument.open(await project.serializeProtobuf());
+    await project.dispose();
+    const library = document.withLibrary();
+    open.push(document, library);
+    const names = ['main', 'stdlib\u205asmth1', 'stdlib\u205adelay3'];
+    expect(names.map((name) => document.holds(name))).toEqual([true, false, false]);
+    expect(names.map((name) => library.holds(name))).toEqual([true, true, false]);
+    expect(library.scene(names[1]).elements.length).toBeGreaterThan(1);
+    expect(document.holds(names[1])).toBe(false);
+  });
+
   it('keeps nothing: memory stays level over many documents, drags and edits', () => {
     const session = (): void => {
       for (let i = 0; i < 50; i++) {

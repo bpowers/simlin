@@ -62,6 +62,11 @@ export class Picture {
     }
   }
 
+  /** The scene, without the frame that is shown over it. */
+  kept(): readonly SceneElement[] {
+    return this.scene;
+  }
+
   /** What is drawn, in the order it is drawn. */
   *elements(): Generator<SceneElement> {
     let next = 0;

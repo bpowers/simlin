@@ -63,6 +63,7 @@ import {
   groupSeriesByIdent,
   findNonFiniteViewCoord,
   isNamedViewElement,
+  stockFlowViewFromJson,
   stockFlowViewToJson,
 } from '@simlin/core/datamodel';
 import { canonicalize } from '@simlin/core/canonicalize';
@@ -136,6 +137,9 @@ export interface ProjectSnapshot {
   readonly data: ReadonlyMap<string, Series>;
   readonly modelName: string;
   readonly modelStack: readonly ModuleStackEntry[];
+  // The committed project as it is stored: what another copy of the project has
+  // to hold to be in step with the engine. Undefined until the project is open.
+  readonly committed: Readonly<Uint8Array> | undefined;
   // Undo/redo availability: history exists in that direction AND no edit or
   // undo/redo item is queued (an undo landing under a pending edit would drop
   // it as stale).
@@ -660,6 +664,43 @@ function patchChangesModel(patch: JsonProjectPatch): boolean {
   );
 }
 
+/**
+ * Whether a model has the same variables in two states of a project. An
+ * `editView` changes the model or only the drawing, and the engine decides
+ * which when it applies.
+ */
+function sameVariables(a: Project, b: Project | undefined, modelName: string): boolean {
+  const [before, after] = [a.models.get(modelName)?.variables, b?.models.get(modelName)?.variables];
+  return (
+    before !== undefined &&
+    after !== undefined &&
+    before.size === after.size &&
+    [...before].every(([ident, variable]) => JSON.stringify(variable) === JSON.stringify(after.get(ident)))
+  );
+}
+
+/** A view with the elements that a patch's view edits change, add and take out. */
+function patchedView(
+  view: StockFlowView,
+  variables: ReadonlyMap<string, Variable>,
+  patch: JsonProjectPatch,
+): StockFlowView {
+  const elements = new Map(view.elements.map((element) => [element.uid, element]));
+  for (const op of (patch.models ?? []).flatMap((model) => model.ops)) {
+    if (op.type === 'editView') {
+      op.payload.remove.forEach((uid) => elements.delete(uid));
+      for (const element of stockFlowViewFromJson({ elements: op.payload.upsert }, variables).elements) {
+        elements.set(element.uid, element);
+      }
+    }
+  }
+  return {
+    ...view,
+    elements: [...elements.values()],
+    nextUid: Math.max(view.nextUid, ...[...elements.keys()].map((uid) => uid + 1)),
+  };
+}
+
 function sameFloats(a: Readonly<Float64Array>, b: Readonly<Float64Array>): boolean {
   if (a.length !== b.length) {
     return false;
@@ -720,6 +761,8 @@ interface EditItem extends ItemBase {
   readonly baseView: StockFlowView | undefined;
   readonly nextView: StockFlowView | undefined;
   readonly buildPatch: ((committed: Project) => JsonProjectPatch) | undefined;
+  // The whole edit, when the engine planned it (enqueueEnginePatch).
+  readonly patch?: JsonProjectPatch;
 }
 
 interface ViewportItem extends ItemBase {
@@ -761,6 +804,7 @@ export class ProjectController {
 
   // --- committed state
   private committed: Project | undefined = undefined;
+  private committedBytes: Readonly<Uint8Array> | undefined = undefined;
   private projectHistory: readonly Readonly<Uint8Array>[];
   private projectOffset = 0;
   private serverVersion: number;
@@ -859,6 +903,7 @@ export class ProjectController {
       data: this.data,
       modelName: this.modelName,
       modelStack: this.modelStack,
+      committed: this.committedBytes,
       canUndo: this.canUndo(),
       canRedo: this.canRedo(),
       undoRedoQueued: this.undoRedoQueued(),
@@ -1083,6 +1128,41 @@ export class ProjectController {
         baseView,
         nextView: edit.nextView,
         buildPatch: undefined,
+        settle: resolve,
+      });
+    });
+  }
+
+  /**
+   * Enqueue a diagram edit the engine planned (`simlin-edit`), as the patch it
+   * made: sent as it is, with nothing derived here. The rendered view takes the
+   * patch's elements at once, so the panels name what the edit made or renamed.
+   * In every other way it is a view edit, refused and rolled back as one.
+   */
+  enqueueEnginePatch(edit: {
+    readonly label: string;
+    readonly modelName: string;
+    readonly patch: JsonProjectPatch;
+  }): Promise<boolean> {
+    const { label, modelName, patch } = edit;
+    const model = this.snapshot.project?.models.get(modelName);
+    const baseView = model?.views[0];
+    if (model === undefined || baseView === undefined || this.disposed || this.engineUnavailable) {
+      return Promise.resolve(false);
+    }
+    if (this.undoRedoQueued()) {
+      return Promise.resolve(false);
+    }
+    return new Promise((resolve) => {
+      this.push({
+        kind: 'edit',
+        label,
+        modelName,
+        token: this.token,
+        baseView,
+        nextView: patchedView(baseView, model.variables, patch),
+        buildPatch: undefined,
+        patch,
         settle: resolve,
       });
     });
@@ -1376,6 +1456,7 @@ export class ProjectController {
     this.batch(() => {
       this.engine = engine;
       this.committed = project;
+      this.committedBytes = serialized;
       this.projectHistory = [serialized];
       this.projectOffset = 0;
       const initial = this.config.initialViewport;
@@ -1435,7 +1516,9 @@ export class ProjectController {
         return false;
       }
     }
-    if (patchChangesModel(patch)) {
+    if (
+      item.patch !== undefined ? !sameVariables(committed, this.committed, item.modelName) : patchChangesModel(patch)
+    ) {
       this.requestMaintenance('save', 'errors', 'connectors', 'sim');
     } else {
       // Only views changed. A view feeds no simulation, no diagnostic and no
@@ -1449,6 +1532,9 @@ export class ProjectController {
   }
 
   private patchFor(item: EditItem, committed: Project): JsonProjectPatch {
+    if (item.patch !== undefined) {
+      return item.patch;
+    }
     if (item.nextView === undefined || item.baseView === undefined) {
       return item.buildPatch!(committed);
     }
@@ -1561,6 +1647,7 @@ export class ProjectController {
     }
     this.batch(() => {
       this.committed = project;
+      this.committedBytes = this.projectHistory[offset];
       this.projectOffset = offset;
       this.token += 1;
       this.restoreSeq += 1;
@@ -1714,6 +1801,7 @@ export class ProjectController {
     await disposeQuietly(engine);
     this.batch(() => {
       this.committed = project;
+      this.committedBytes = this.projectHistory[this.projectOffset];
       this.notify();
     });
     for (const modelName of this.viewport.keys()) {
@@ -1758,6 +1846,7 @@ export class ProjectController {
     }
     this.batch(() => {
       this.committed = project;
+      this.committedBytes = serialized;
       const head = this.projectHistory[this.projectOffset];
       // viewBox/zoom are serialized into the protobuf, so a viewport persist
       // never records: one momentum flick would evict every real edit from the

@@ -27,6 +27,8 @@ import { copyFromWasm, copyToWasm, free, malloc, stringToWasm } from './internal
 import type { JsonProjectPatch } from './json-types';
 import type { Scene, SceneElement } from './scene';
 
+export { SimlinError };
+
 export type HitPart = 'body' | 'arrowhead' | 'source' | 'label';
 export type Tool = 'stock' | 'flow' | 'aux' | 'link' | 'module';
 export type PointerKind = 'touch' | 'pencil' | 'mouse';
@@ -83,6 +85,8 @@ export interface Frame {
 }
 
 const PRESS_SIZE = 56;
+// SimlinJsonFormat (src/libsimlin/src/ffi.rs)
+const NATIVE_JSON = 0;
 const decoder = new TextDecoder();
 
 type Fn = (...args: number[]) => number;
@@ -234,6 +238,29 @@ export class DiagramDocument {
     );
   }
 
+  /**
+   * Another document that also holds the library models the project uses, which
+   * are not stored with it: to look at, for a library model is not edited.
+   */
+  withLibrary(): DiagramDocument {
+    return withOutputs(
+      (buffer, length, error) =>
+        engine('simlin_project_serialize_json')(this.project, NATIVE_JSON, 1, buffer, length, error),
+      (_result, at, length) => {
+        try {
+          return new DiagramDocument(
+            withOutputs(
+              (_buffer, _length, error) => engine('simlin_project_open_json')(at, length, NATIVE_JSON, error),
+              (project) => project,
+            ),
+          );
+        } finally {
+          free(at);
+        }
+      },
+    );
+  }
+
   /** Takes the contents of another document in place of its own. */
   replace(from: DiagramDocument): void {
     withOutputs(
@@ -252,6 +279,19 @@ export class DiagramDocument {
         return data;
       },
     );
+  }
+
+  /** Whether it has a model of this name. A library model is not stored with a project that uses it. */
+  holds(modelName: string): boolean {
+    try {
+      this.model(modelName);
+      return true;
+    } catch (e: unknown) {
+      if (e instanceof SimlinError) {
+        return false;
+      }
+      throw e;
+    }
   }
 
   /** A model's diagram. A model without one is laid out to be drawn, and cannot be edited. */
