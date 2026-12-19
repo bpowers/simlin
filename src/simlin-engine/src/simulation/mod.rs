@@ -152,7 +152,7 @@ impl Compilation {
     ) -> Result<Simulation> {
         match &self.made {
             Some(Ok(simulation)) => Ok(simulation.clone()),
-            Some(Err(findings)) => Err(refusal(db, source, &self.main, findings)),
+            Some(Err(findings)) => Err(refusal(findings)),
             None => Simulation::on_bytecode(db, source, project, &self.main, LtmOverlay::Off),
         }
     }
@@ -591,21 +591,11 @@ fn not_settable<T>(what: &str) -> Result<T> {
     sim_err!(BadOverride, message)
 }
 
-/// Why a model that simlin-compiler refuses does not compile, as one error: the
-/// bytecode compiler's where it refuses the model too, since those are the
-/// words that people know.
+/// Why a model that simlin-compiler refuses does not compile, as one error.
 ///
-/// What is wrong with a variable has a diagnostic of its own ([`diagnostics`]),
-/// which this is a summary of. What is wrong with the project is said here
-/// alone.
-fn refusal(db: &SimlinDb, source: SourceProject, main: &str, findings: &[Finding]) -> Error {
-    let old = crate::db::compile_project_incremental(db, source, main, LtmOverlay::Off);
-    if let Err(error) = old {
-        return error;
-    }
-    if let Some(finding) = findings.iter().find(|f| f.variable.is_none()) {
-        return in_words(finding);
-    }
+/// Each finding has a diagnostic of its own ([`diagnostics`]), of which this is
+/// a summary, by the code that says so: a host that lists them leaves it out.
+fn refusal(findings: &[Finding]) -> Error {
     let one = |f: &Finding| in_words(f).details.unwrap_or_default();
     let mut all: Vec<String> = findings.iter().take(3).map(one).collect();
     if findings.len() > all.len() {

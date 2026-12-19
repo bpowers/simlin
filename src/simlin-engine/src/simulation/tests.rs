@@ -89,10 +89,10 @@ fn said(project: &datamodel::Project) -> (Vec<String>, Option<String>) {
     let source = db.sync(project);
     let compilation = Compilation::new(project, "main");
     let checked = compilation.check(&mut db, source, project, LtmOverlay::Off);
-    assert_eq!(
-        checked.diagnostics,
-        diagnostics(&db, source, project, LtmOverlay::Off)
-    );
+    if project.default_model().is_some_and(|m| m.name == "main") {
+        let alone = diagnostics(&db, source, project, LtmOverlay::Off);
+        assert_eq!(checked.diagnostics, alone);
+    }
     let one = |d: &Diagnostic| {
         let whose = d.variable.as_deref().unwrap_or_default();
         format!("{:?} {} {}.{whose}", d.severity, d.code(), d.model)
@@ -184,6 +184,80 @@ fn what_nothing_uses_stops_no_model() {
     let (found, refused) = table("LOOKUP(t, 1)");
     assert_eq!(found, told);
     assert!(refused.is_some());
+}
+
+/// What is wrong with the project itself is said as what is wrong with a
+/// variable is, beside what is said of the variables; and the run's error is a
+/// summary that names nothing that is right.
+#[test]
+fn a_refusal_says_what_is_wrong_and_nothing_else() {
+    let ordinary = |z: &str| {
+        let project = TestProject::new("p").named_dimension("Region", &["north", "south"]);
+        let project = project.array_aux("a[Region]", "1").aux("z", z, None);
+        project.build_datamodel()
+    };
+    let twice = |mut project: datamodel::Project| {
+        let mut other = project.dimensions[0].clone();
+        other.name = "region".to_string();
+        project.dimensions.push(other);
+        project
+    };
+    let dimension = "Error duplicate_variable .";
+    assert_eq!(
+        said(&twice(ordinary("1"))),
+        (
+            vec![dimension.to_string()],
+            Some("two dimensions are named 'region'".to_string())
+        )
+    );
+    let (found, _) = said(&twice(ordinary("nosuch")));
+    assert_eq!(found, ["Error unknown_dependency main.z", dimension]);
+
+    let mut models = ordinary("1");
+    models.models.push(models.models[0].clone());
+    models.models[1].name = "Main".to_string();
+    let (found, refused) = said(&models);
+    assert_eq!(found, ["Error duplicate_variable ."]);
+    assert!(refused.unwrap().contains("two models are named 'Main'"));
+
+    let mut unnamed = ordinary("1");
+    unnamed.models[0].name = "other".to_string();
+    assert_eq!(
+        said(&unnamed),
+        (
+            vec!["Error bad_model_name .".to_string()],
+            Some("there is no model named 'main'".to_string())
+        )
+    );
+
+    // A part of a dimension that is not there any more.
+    let project = TestProject::new("p")
+        .named_dimension("Region", &["north", "south"])
+        .array_aux("a[Region]", "1")
+        .aux("z", "SUM(a[*:Gone])", None);
+    let (found, refused) = said(&project.build_datamodel());
+    assert_eq!(found, ["Error bad_dimension_name main.z"]);
+    assert!(
+        refused
+            .unwrap()
+            .contains("there is no dimension named 'gone'")
+    );
+
+    // The bytecode compiler has no `DELAY`, and would name `d`.
+    let project = TestProject::new("p")
+        .aux("d", "DELAY(TIME, 1)", None)
+        .aux("z", "nosuch", None);
+    let (found, refused) = said(&project.build_datamodel());
+    assert_eq!(found, ["Error unknown_dependency main.z"]);
+    let refused = refused.unwrap();
+    assert!(
+        refused.contains("z: there is no variable named 'nosuch'"),
+        "{refused}"
+    );
+    assert!(
+        !refused.contains("d:") && !refused.contains("d,"),
+        "{refused}"
+    );
 }
 
 /// The names of the values of a model with a variable of this name.

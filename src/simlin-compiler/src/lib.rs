@@ -14,8 +14,9 @@
 //!
 //! Nothing is kept from one compile to the next: the whole of it is meant to
 //! take less time than deciding what to reuse. What cannot be compiled is
-//! refused with a [`Finding`] for each thing that is wrong. There is no other
-//! way to compile, and nothing runs that has a finding.
+//! refused with a [`Finding`] for each thing that is wrong, and there is no
+//! other way to compile. What a project that runs has wrong all the same is in
+//! [`Compiled::warnings`].
 //!
 //! ```
 //! use simlin_compiler::*;

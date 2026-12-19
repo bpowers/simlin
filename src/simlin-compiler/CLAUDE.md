@@ -20,8 +20,9 @@ The root `CLAUDE.md` holds the development rules; this file is a map of where fu
 
 ## What holds
 
-- **Nothing runs that has a finding.**
+- **Nothing runs that is refused, and nothing runs in silence.**
   Where a meaning is not settled the answer is a refusal that says so, never a number.
+  What a model that runs has wrong all the same is one of `Compiled::warnings`: a read past the end of a dimension at every time (`lower/past_end.rs`), a table that is none and that nothing uses, a connection of a module to no port.
 - **A finding is whose it is.**
   `Flat::finding` names the variable that a person wrote, in the model they wrote it in, once however many uses that model has.
 - **Every element is as if it had been written out.**

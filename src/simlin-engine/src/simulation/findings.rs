@@ -16,9 +16,10 @@
 //! - What is wrong with a table that nothing uses stops no model, and is an
 //!   error all the same.
 //!
-//! A circle is the exception to the first: `simlin_compiler` looks for one when
-//! every equation can be read, so while one cannot, the bytecode compiler's
-//! word on circles stands.
+//! The first is so of what `simlin_compiler` looked for. It looks for a circle
+//! when every equation can be read, and at a variable when nothing is wrong with
+//! the project itself, as two dimensions of one name are: until then the
+//! bytecode compiler's word stands.
 
 use std::cell::LazyCell;
 use std::collections::HashMap;
@@ -95,7 +96,9 @@ pub fn merge(
                     |f: &Finding| f.kind == FindingKind::Table && is_about(f, &d.model, variable);
                 warnings.iter().any(is_it)
             };
+            let looked_at_all = faults.iter().all(|f| f.variable.is_some());
             match subject(d) {
+                _ if !looked_at_all => true,
                 Some(variable) if is_table(variable) => true,
                 _ if faults.is_empty() => false,
                 _ if d.code() == ErrorCode::CircularDependency && !circles => true,
@@ -106,19 +109,19 @@ pub fn merge(
         .collect();
     let circle = |d: &Diagnostic| d.code() == ErrorCode::CircularDependency;
     for f in &found.faults {
-        // One about the project is what its compile says of it.
-        let Some(variable) = &f.variable else {
-            continue;
-        };
         let is_said = |d: &Diagnostic| {
             d.severity == DiagnosticSeverity::Error
-                && (subject(d).is_some_and(|v| is_about(f, &d.model, v))
-                    || f.kind == FindingKind::Circle && circle(d))
+                && match subject(d) {
+                    _ if f.kind == FindingKind::Circle && circle(d) => true,
+                    Some(v) => is_about(f, &d.model, v),
+                    // One about the project, or a model of it.
+                    None => f.variable.is_none() && d.code() == super::code(f.kind),
+                }
         };
         if !out.iter().any(is_said) {
             out.push(Diagnostic {
                 model: f.model.clone(),
-                variable: Some(variable.clone()),
+                variable: f.variable.clone(),
                 owner: None,
                 severity: DiagnosticSeverity::Error,
                 error: error(&given, f),
