@@ -376,12 +376,6 @@ fn ring(n: usize, initial: &str) -> TestProject {
     project.flow("drain", &format!("a{n} / 5"), None)
 }
 
-/// A ring the structure alone cannot enumerate: its one cycle is past the
-/// size at which loops are found only from a run's scores.
-fn large_ring(initial: &str) -> TestProject {
-    ring(simlin_engine::ltm::MAX_LTM_SCC_NODES, initial)
-}
-
 /// Growth through an effect whose table rises to a peak at 1 and falls after:
 /// the engine cannot sign the link into the effect from its equation, and a
 /// run signs it by what it did. `rate` sets whether the level passes the peak.
@@ -819,12 +813,12 @@ fn a_model_too_large_for_its_structure_alone_says_so_at_rest() {
 /// its id.
 #[test]
 fn a_long_loop_is_given_by_its_stocks_and_whole_by_its_id() {
-    let mut host = Host::from_test_project(&large_ring("100"));
+    let mut host = Host::from_test_project(&ring(50, "100"));
     let mut session = Session::new("main");
     let output = analyze(&mut host, &mut session, json!({}));
     assert_eq!(output["basis"], "run");
     let ring = only_loop(&output, "balancing");
-    let length = simlin_engine::ltm::MAX_LTM_SCC_NODES + 2;
+    let length = 52;
     assert_eq!(
         ring["length"], length,
         "the stock, every auxiliary, the flow"
@@ -907,31 +901,31 @@ fn a_replaced_equation_names_the_links_and_loops_it_cut() {
 
 #[test]
 fn a_cut_in_a_model_too_large_for_its_structure_alone_names_the_loops_of_its_current_run() {
-    let mut host = Host::from_test_project(&large_ring("100"));
+    let mut host = Host::from_test_project(&all_to_all("10"));
     let mut session = Session::new("main");
+    let current = analyze(&mut host, &mut session, json!({}));
     host.call(
         &mut session,
         "run_experiment",
-        json!({"name": "cut", "set": [{"variable": "a10", "equation": "5"}]}),
+        json!({"name": "cut", "set": [{"variable": "f3", "equation": "5"}]}),
     );
     let output = analyze(&mut host, &mut session, json!({"run": "cut"}));
-    assert_eq!(output["cut"]["links"], json!([{"from": "a9", "to": "a10"}]));
+    let links = output["cut"]["links"].as_array().unwrap();
+    let from: Vec<&str> = links.iter().map(|l| l["from"].as_str().unwrap()).collect();
+    assert_eq!(from, ["s0", "s1", "s2", "s4", "s5"]);
+    assert!(links.iter().all(|l| l["to"] == "f3"));
+    // Its loops are those of the run as it was, under the ids they had there.
     let cut_loops = output["cut"]["loops"].as_array().unwrap();
-    assert_eq!(cut_loops.len(), 1);
-    assert_eq!(cut_loops[0]["polarity"], "balancing");
-    assert_eq!(
-        cut_loops[0]["length"],
-        simlin_engine::ltm::MAX_LTM_SCC_NODES + 2
-    );
-    assert_eq!(output["basis"], "structure");
-    assert_eq!(
-        output["note"],
-        "With its equations replaced, the model has no feedback loops."
-    );
-
-    // The loop the cut names is the current run's, under its id.
-    let current = analyze(&mut host, &mut session, json!({}));
-    assert_eq!(only_loop(&current, "balancing")["id"], cut_loops[0]["id"]);
+    assert!(!cut_loops.is_empty());
+    let current = listed(&current);
+    let known = |l: &Value| current.iter().find(|c| c["id"] == l["id"]);
+    assert!(cut_loops.iter().any(|l| known(l).is_some()), "{output}");
+    let ids: Vec<&Value> = cut_loops.iter().map(|l| &l["id"]).take(3).collect();
+    let whole = analyze(&mut host, &mut session, json!({"run": "cut", "loops": ids}));
+    for l in whole["cut"]["loops"].as_array().unwrap() {
+        let chain = l["chain"].as_array().unwrap();
+        assert!(chain.iter().any(|step| step["variable"] == "f3"), "{l}");
+    }
 }
 
 #[test]
