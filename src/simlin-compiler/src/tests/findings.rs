@@ -127,6 +127,12 @@ fn what_is_wrong_is_said() {
             FindingKind::Circle,
             "these depend on each other at one time: a, b",
         ),
+        // The smooth starts at what it smooths, and that at the smooth (GH #595).
+        (
+            "a = SMTH1(b, 1)\nb = a + 1",
+            FindingKind::Circle,
+            "these depend on each other at one time: a, b",
+        ),
         (
             "x = x",
             FindingKind::Circle,
