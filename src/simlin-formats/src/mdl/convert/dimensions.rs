@@ -125,7 +125,47 @@ impl<'input> ConversionContext<'input> {
             self.push_dimension(alias);
         }
 
+        // Phase 6: say which dimension each part of one is a part of. An
+        // element keeps the number it has in the dimension that owns it, and
+        // that is the number Vensim gives the name of a part, read as a value
+        // (its output in test/test-models/tests/conditional_subscripts and
+        // subscript_definition).
+        let owners = element_owners(&self.dimensions);
+        let parents: Vec<Option<String>> = self
+            .dimensions
+            .iter()
+            .map(|dim| self.owning_dimension(dim, &owners))
+            .collect();
+        self.set_dimension_parents(parents);
+
         Ok(())
+    }
+
+    /// The name of the one dimension that owns every element of `dim`, when it
+    /// is another and numbers any of them otherwise.
+    fn owning_dimension(
+        &self,
+        dim: &Dimension,
+        owners: &HashMap<String, String>,
+    ) -> Option<String> {
+        let DimensionElements::Named(elements) = &dim.elements else {
+            return None;
+        };
+        let owner = owners.get(&canonical_name(elements.first()?))?;
+        let whole = self
+            .dimensions
+            .iter()
+            .find(|other| canonical_name(&other.name) == *owner)?;
+        let DimensionElements::Named(all) = &whole.elements else {
+            return None;
+        };
+        let place = |element: &String| {
+            all.iter()
+                .position(|other| canonical_name(other) == canonical_name(element))
+        };
+        let places: Vec<usize> = elements.iter().map(place).collect::<Option<_>>()?;
+        let renumbered = places.iter().enumerate().any(|(i, place)| i != *place);
+        renumbered.then(|| whole.name.clone())
     }
 
     /// Build a single dimension with recursive element expansion.
@@ -529,6 +569,48 @@ mod tests {
     use super::super::convert_mdl;
     use super::*;
     use simlin_base::datamodel::Variable;
+
+    /// A part of a dimension says so where its elements have other numbers in
+    /// the whole, and nowhere else: `Head` numbers its elements as `All` does,
+    /// `Mixed` has elements no one dimension owns, and `Again` is an alias.
+    #[test]
+    fn a_part_that_numbers_its_elements_otherwise_names_the_whole() {
+        let mdl = "All: a, b, c, d
+~ ~|
+Other: x, y, z
+~ ~|
+Head: a, b
+~ ~|
+Tail: c, d
+~ ~|
+Turned: d, c, b, a
+~ ~|
+Mixed: a, x
+~ ~|
+Again <-> Tail
+~ ~|
+n = 1
+~ ~|
+\\\\\\---///
+";
+        let project = convert_mdl(mdl).unwrap();
+        let parents: Vec<(&str, Option<&str>)> = project
+            .dimensions
+            .iter()
+            .map(|dim| (dim.name(), dim.parent.as_deref()))
+            .collect();
+        for (dim, parent) in [
+            ("All", None),
+            ("Other", None),
+            ("Head", None),
+            ("Tail", Some("All")),
+            ("Turned", Some("All")),
+            ("Mixed", None),
+            ("Again", Some("All")),
+        ] {
+            assert!(parents.contains(&(dim, parent)), "{dim}: {parents:?}");
+        }
+    }
 
     #[test]
     fn test_element_ownership_larger_dimension_wins() {

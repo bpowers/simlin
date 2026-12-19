@@ -39,6 +39,15 @@ fn xmile(dimensions: &str, variables: &str, models: &str) -> Project {
     simlin_formats::open_xmile(&mut BufReader::new(text.as_bytes())).expect("the XMILE opens")
 }
 
+/// A Vensim file from time 0 to 2 by 1 that holds `equations`.
+fn mdl(equations: &str) -> Project {
+    let text = format!(
+        "{{UTF-8}}\n{equations}\nINITIAL TIME = 0 ~~|\nFINAL TIME = 2 ~~|\nTIME STEP = 1 ~~|\n\
+         SAVEPER = 1 ~~|\n\\\\\\---/// Sketch information - do not modify anything except names\n"
+    );
+    simlin_formats::open_vensim(&text).expect("the Vensim file opens")
+}
+
 fn series(results: &Results, name: &str) -> Vec<f64> {
     let offset = *results
         .offsets
@@ -645,4 +654,90 @@ fn each_element_of_the_other_dimensions_is_an_allocation_of_its_own() {
     ] {
         assert_refused(&with("E,D", eqn), "t", why);
     }
+}
+
+/// A dimension's name, read as a value, is a number, and in a Vensim model an
+/// element of a part of a dimension keeps the number it has in the whole
+/// (Vensim's own runs: `mdl_vensim_truth`). In an XMILE model it is numbered in
+/// the dimension named (XMILE 1.0, section 3.7.1).
+#[test]
+fn a_part_of_a_dimension_numbers_its_elements_as_the_file_it_came_from_does() {
+    let vensim = mdl(
+        "Age: young, adult, old, oldest ~~|\nLater: old, adult, oldest ~~|\nHead: young, adult ~~|
+number[Later] = Later ~~|\nheads[Head] = Head ~~|\nx[Age] = Age * 10 ~~|
+same[Age, Later] = IF THEN ELSE(Age = Later, 1, 0) ~~|
+named[Later] = IF THEN ELSE(Later = adult, 1, 0) ~~|
+total = SUM(number[Later!]) ~~|",
+    );
+    assert_computes(
+        &vensim,
+        &[
+            ("number[old]", &[3.0; 3]),
+            ("number[adult]", &[2.0; 3]),
+            ("number[oldest]", &[4.0; 3]),
+            ("heads[adult]", &[2.0; 3]),
+            ("same[adult,adult]", &[1.0; 3]),
+            ("same[adult,old]", &[0.0; 3]),
+            ("same[old,old]", &[1.0; 3]),
+            ("named[adult]", &[1.0; 3]),
+            ("named[old]", &[0.0; 3]),
+            ("total", &[9.0; 3]),
+        ],
+    );
+
+    // In an index the number is the one the element has along what is indexed,
+    // so one less is the element before it there. Vensim has no such index: it
+    // is what a person can write once the model is here.
+    let mut edited = vensim.clone();
+    let later = |ident: &str, equation: &str| {
+        simlin_base::datamodel::Variable::Aux(simlin_base::datamodel::Aux {
+            ident: ident.to_string(),
+            equation: simlin_base::datamodel::Equation::ApplyToAll(
+                vec!["Later".to_string()],
+                equation.to_string(),
+            ),
+            documentation: String::new(),
+            units: None,
+            gf: None,
+            ai_state: None,
+            uid: None,
+            compat: Default::default(),
+        })
+    };
+    for (ident, equation) in [
+        ("in_the_whole", "x[Later - 1]"),
+        (
+            "in_the_part",
+            "IF Later = Age.old THEN 0 ELSE number[Later - 1]",
+        ),
+        ("as_it_runs", "x[Later - 1 + 0 * TIME]"),
+        ("summed", "SUM(x[1:Later])"),
+    ] {
+        edited.models[0].variables.push(later(ident, equation));
+    }
+    assert_computes_on_the_vm_alone(
+        &edited,
+        &[
+            ("in_the_whole[old]", &[20.0; 3]),
+            ("in_the_whole[adult]", &[10.0; 3]),
+            ("in_the_whole[oldest]", &[30.0; 3]),
+            ("in_the_part[adult]", &[3.0; 3]),
+            ("in_the_part[oldest]", &[2.0; 3]),
+            ("as_it_runs[adult]", &[10.0; 3]),
+            ("summed[old]", &[60.0; 3]),
+        ],
+    );
+
+    let xmile = over_e(
+        r#"<aux name="number"><dimensions><dim name="Late"/></dimensions><eqn>Late</eqn></aux>
+<aux name="before"><dimensions><dim name="Late"/></dimensions><eqn>number[Late - 1]</eqn></aux>"#,
+    );
+    assert_computes(
+        &xmile,
+        &[
+            ("number[q]", &[1.0; 3]),
+            ("number[r]", &[2.0; 3]),
+            ("before[r]", &[1.0; 3]),
+        ],
+    );
 }

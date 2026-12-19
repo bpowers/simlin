@@ -340,11 +340,6 @@ const EXPECTED: &[(&str, Class, &str)] = &[
         "SMOOTH N of order 2",
     ),
     (
-        "test/test-models/tests/conditional_subscripts/test_conditional_subscripts.mdl",
-        Class::Differs,
-        "a subrange's name as a value is the element's position in the subrange, where Vensim's is its position in the dimension that owns it (dimA = subA holds on the diagonal)",
-    ),
-    (
         "test/test-models/tests/control_vars/test_control_vars.mdl",
         Class::Differs,
         "its control variables are not constants, so it runs with the defaults",
@@ -470,14 +465,9 @@ const EXPECTED: &[(&str, Class, &str)] = &[
         "PROD is read as a function the engine does not have",
     ),
     (
-        "test/test-models/tests/subscript_definition/test_subscript_definition.mdl",
-        Class::Differs,
-        "a subrange's name as a value, as conditional_subscripts",
-    ),
-    (
         "test/test-models/tests/subscript_logicals/test_subscript_logicals.mdl",
         Class::Differs,
-        "a dimension's name as a value is the element's position in it, where Vensim's is its position in the dimension that owns the element (dim1 = dim3 over the same elements in another order)",
+        "the precedence of :NOT: (GH #914)",
     ),
     (
         "test/test-models/tests/subscript_switching/subscript_switching.mdl",

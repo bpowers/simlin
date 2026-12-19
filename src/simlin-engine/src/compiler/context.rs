@@ -109,6 +109,10 @@ pub(crate) struct Context<'a> {
     /// What a subscript that names one of the equation's own dimensions leaves
     /// of its axis.
     pub(crate) named_axes: NamedAxes,
+    /// The dimension of the axis whose index is being lowered, inside one: what
+    /// a dimension's name counts along there
+    /// (`DimensionsContext::position_as_a_value`).
+    pub(crate) indexing: Option<CanonicalDimensionName>,
     /// The fragment's temp allocator. [`Context::new`] creates one per
     /// fragment (one `compiler::Var::new` call) and every context derived from
     /// it -- per-element, wildcard-preserving, transposed -- shares it, so each
@@ -164,6 +168,7 @@ impl Context<'_> {
             is_initial,
             preserve_wildcards_for_iteration: false,
             named_axes: NamedAxes::Element,
+            indexing: None,
             temps: Rc::new(TempAllocator::default()),
             positional_reads: Rc::default(),
         }
@@ -181,6 +186,7 @@ impl Context<'_> {
             is_initial: self.is_initial,
             preserve_wildcards_for_iteration: self.preserve_wildcards_for_iteration,
             named_axes: self.named_axes,
+            indexing: self.indexing.clone(),
             temps: Rc::clone(&self.temps),
             positional_reads: Rc::clone(&self.positional_reads),
         }
@@ -269,7 +275,8 @@ impl Context<'_> {
     /// is the right one for it.
     ///
     /// An active dimension's name read as a value is the active element's
-    /// position, which is what it computes at the element: so an offset
+    /// position ([`Self::position_as_a_value`]), which is what it computes at
+    /// the element: so an offset
     /// (`x[PM - 1]`) is an index of numbers, which the compiler resolves to
     /// one element, rather than a dimension in a scalar body.
     pub(crate) fn pin_element_reads(&self, expr: &ast::Expr2) -> ast::Expr2 {
@@ -369,14 +376,25 @@ impl Context<'_> {
         constant_value(&self.pin_element_reads(cond)).map(crate::vm::is_truthy)
     }
 
-    /// The 1-based position of the active element on the active dimension
-    /// named `id`, or `None` where `id` names none.
+    /// The number `dim`'s name stands for where `element` is its element being
+    /// computed.
+    fn position_as_a_value(
+        &self,
+        dim: &Dimension,
+        element: &CanonicalElementName,
+    ) -> Option<usize> {
+        self.dimensions_ctx
+            .position_as_a_value(dim, element, self.indexing.as_ref())
+    }
+
+    /// The number the active dimension named `id` stands for, read as a value,
+    /// or `None` where `id` names none.
     fn active_position(&self, id: &Ident<Canonical>) -> Option<usize> {
         let dims = self.active_dimension.as_ref()?;
         let elements = self.active_subscript.as_ref()?;
         dims.iter().zip(elements).find_map(|(dim, element)| {
             (dim.canonical_name().as_str() == id.as_str())
-                .then(|| dim.get_offset(element).map(|offset| offset + 1))
+                .then(|| self.position_as_a_value(dim, element))
                 .flatten()
         })
     }
@@ -392,11 +410,18 @@ impl Context<'_> {
         loc: Loc,
     ) -> ast::Expr2 {
         use ast::{Expr2, IndexExpr2};
+        // Each index is pinned under the axis it is an index of.
+        let axes = self.subscript_dims(id, loc).unwrap_or_default();
+        let pin = |i: usize, e: &Expr2| match axes.get(i) {
+            Some(axis) => self.with_indexing(axis).pin_element_reads(e),
+            None => self.pin_element_reads(e),
+        };
         // Each index, with whether it is a number only once pinned: an index
         // the element computes, which the compiler reads as the run does.
         let (indices, computed): (Vec<IndexExpr2>, Vec<bool>) = indices
             .into_iter()
-            .map(|idx| match idx {
+            .enumerate()
+            .map(|(i, idx)| match idx {
                 // A dimension's name alone in brackets is the axis it names,
                 // which the active element resolves below; inside an index
                 // expression it is the element's position.
@@ -405,7 +430,7 @@ impl Context<'_> {
                 }
                 IndexExpr2::Expr(Expr2::Const(..)) => (idx, false),
                 IndexExpr2::Expr(e) => {
-                    let pinned = self.pin_element_reads(&e);
+                    let pinned = pin(i, &e);
                     // An index of numbers is the number it computes, which is
                     // how the compiler reads it (`compiler::fold`).
                     match constant_value(&pinned) {
@@ -420,14 +445,9 @@ impl Context<'_> {
                         None => (IndexExpr2::Expr(pinned), false),
                     }
                 }
-                IndexExpr2::Range(l, r, range_loc) => (
-                    IndexExpr2::Range(
-                        self.pin_element_reads(&l),
-                        self.pin_element_reads(&r),
-                        range_loc,
-                    ),
-                    false,
-                ),
+                IndexExpr2::Range(l, r, range_loc) => {
+                    (IndexExpr2::Range(pin(i, &l), pin(i, &r), range_loc), false)
+                }
                 other => (other, false),
             })
             .unzip();
@@ -1133,6 +1153,7 @@ impl Context<'_> {
             is_initial: self.is_initial,
             preserve_wildcards_for_iteration: true,
             named_axes: NamedAxes::Element,
+            indexing: self.indexing.clone(),
             temps: Rc::clone(&self.temps),
             positional_reads: Rc::clone(&self.positional_reads),
         }
@@ -1145,6 +1166,14 @@ impl Context<'_> {
         Context {
             named_axes,
             ..self.with_preserved_wildcards()
+        }
+    }
+
+    /// The context an index of an axis over `axis` is lowered under.
+    fn with_indexing(&self, axis: &Dimension) -> Self {
+        Context {
+            indexing: Some(axis.canonical_name().clone()),
+            ..self.clone()
         }
     }
 
@@ -1248,7 +1277,8 @@ impl Context<'_> {
 
                 if is_dimension {
                     // A dimension name USED AS A VALUE is the active element's
-                    // 1-based position along that dimension.
+                    // 1-based position along that dimension
+                    // (`DimensionsContext::position_as_a_value`).
                     if let Some(active_dims) = &self.active_dimension {
                         if let Some(active_subscripts) = &self.active_subscript {
                             // Which active axis the name stands for is
@@ -1269,11 +1299,13 @@ impl Context<'_> {
 
                             match matched {
                                 Some((active_idx, AxisMatch::Exact)) => {
-                                    let index = Self::subscript_to_index(
-                                        &active_dims[active_idx],
-                                        &active_subscripts[active_idx],
-                                    );
-                                    return Ok(Expr::Const(index, *loc));
+                                    let index = self
+                                        .position_as_a_value(
+                                            &active_dims[active_idx],
+                                            &active_subscripts[active_idx],
+                                        )
+                                        .unwrap_or(1);
+                                    return Ok(Expr::Const(index as f64, *loc));
                                 }
                                 // e.g. `s[DimA] = DimB` where DimB -> DimA.
                                 // Translate to the position in the REFERENCED
@@ -1291,8 +1323,10 @@ impl Context<'_> {
                                         )
                                         && let Some(id_dim) = self.dimensions_ctx.get(&id_dim_name)
                                     {
-                                        let index = Self::subscript_to_index(id_dim, &translated);
-                                        return Ok(Expr::Const(index, *loc));
+                                        let index = self
+                                            .position_as_a_value(id_dim, &translated)
+                                            .unwrap_or(1);
+                                        return Ok(Expr::Const(index as f64, *loc));
                                     }
                                     return Err(Error::new(
                                         ErrorKind::Model,
@@ -1620,11 +1654,12 @@ impl Context<'_> {
             if matches!(expr, Expr3::Const(..) | Expr3::Var(..)) || !self.reads_no_variable(expr) {
                 return None;
             }
-            let lowered = self.lower_from_expr3(expr).ok()?;
+            let axis = dims.get(i)?;
+            let lowered = self.with_indexing(axis).lower_from_expr3(expr).ok()?;
             let Expr::Const(value, loc) = super::fold::fold_constants(lowered) else {
                 return None;
             };
-            let position = super::fold::element_at(value, dims.get(i)?.len())? + 1;
+            let position = super::fold::element_at(value, axis.len())? + 1;
             Some(IndexExpr3::Expr(Expr3::Const(
                 position.to_string(),
                 ast::Literal::new(position as f64),
@@ -2218,8 +2253,9 @@ impl Context<'_> {
             let subscript = &active_subscripts[match_idx];
             let elem_pos_1based = Self::subscript_to_index(target_dim, subscript);
 
-            let start_lowered = self.lower_from_expr3(start_expr)?;
-            let end_lowered = self.lower_from_expr3(end_expr)?;
+            let ctx = self.with_indexing(&dims[0]);
+            let start_lowered = ctx.lower_from_expr3(start_expr)?;
+            let end_lowered = ctx.lower_from_expr3(end_expr)?;
 
             // P is the 1-based position of the current target element and
             // i = P - 1 its 0-based index. `[start:end]` selects source
@@ -2560,8 +2596,9 @@ impl Context<'_> {
 
             IndexExpr3::Range(start, end, _range_loc) => {
                 // Dynamic range - lower both bound expressions
-                let start_expr = self.lower_from_expr3(start)?;
-                let end_expr = self.lower_from_expr3(end)?;
+                let ctx = self.with_indexing(&dims[i]);
+                let start_expr = ctx.lower_from_expr3(start)?;
+                let end_expr = ctx.lower_from_expr3(end)?;
                 Ok(SubscriptIndex::Range(start_expr, end_expr))
             }
 
@@ -2693,7 +2730,9 @@ impl Context<'_> {
                 }
 
                 // Fall back to lowering the expression directly
-                Ok(SubscriptIndex::Single(self.lower_from_expr3(e)?))
+                Ok(SubscriptIndex::Single(
+                    self.with_indexing(&dims[i]).lower_from_expr3(e)?,
+                ))
             }
 
             IndexExpr3::Dimension(name, dim_loc) => {

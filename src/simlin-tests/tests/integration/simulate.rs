@@ -3192,6 +3192,17 @@ fn simulates_quantum_mdl() {
     simulate_mdl_path("../../test/sdeverywhere/models/quantum/quantum.mdl");
 }
 
+/// The names of a dimension and of its parts, read as values, against Vensim.
+#[test]
+fn simulates_subscript_values_mdl() {
+    simulate_mdl_path(
+        "../../test/test-models/tests/conditional_subscripts/test_conditional_subscripts.mdl",
+    );
+    simulate_mdl_path(
+        "../../test/test-models/tests/subscript_definition/test_subscript_definition.mdl",
+    );
+}
+
 /// VECTOR SELECT, every action, over one and two dimensions, against Vensim.
 #[test]
 fn simulates_vector_select_mdl() {
