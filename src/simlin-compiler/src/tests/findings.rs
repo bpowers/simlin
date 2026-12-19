@@ -8,8 +8,8 @@
 use super::*;
 use crate::finding::Place;
 use FindingKind::{
-    Arguments, Dimensions, Duplicate, NoEquation, NoPort, PastEnd, Subscript, Syntax, Table,
-    UnknownDimension, UnknownFunction, UnknownModel, UnknownVariable, Unsupported,
+    Arguments, Dimensions, Duplicate, NoEquation, NoPoints, NoPort, PastEnd, Subscript, Syntax,
+    Table, UnknownDimension, UnknownFunction, UnknownModel, UnknownVariable, Unsupported,
 };
 
 /// Each finding as `model.variable kind clause[initial] start..end`.
@@ -558,6 +558,36 @@ fn a_read_of_no_element_in_a_large_array_is_told() {
         ),
         &[],
     );
+}
+
+/// To look something up in an element's own table that has no points gives no
+/// number there, as a read past the end does, and the others are as they are.
+#[test]
+fn a_lookup_in_an_elements_table_with_no_points_is_told() {
+    let model = |equation: &str| {
+        let text = "dim D = a b\ntable t[D] = (0,1) (1,2)\ntable t[a] = (0,0)";
+        let (mut project, _) = text::read(&format!("{text}\n{equation}"));
+        let table = &mut project.models[0].variables[0].clauses[1].table;
+        *table = Some(crate::table::Table::none());
+        let compiled = compile_within(&project, Limits::default()).unwrap();
+        let one = |f: &Finding| (f.variable.clone().unwrap(), f.kind, f.message.clone());
+        compiled.warnings().iter().map(one).collect::<Vec<_>>()
+    };
+    let told = |whose: &str| {
+        let says = format!(
+            "the equation{whose} looks something up in 't', which has no points there: that is not a number"
+        );
+        vec![("y".to_string(), NoPoints, says)]
+    };
+    assert_eq!(model("y = LOOKUP(t[a], 0.5)"), told(""));
+    assert_eq!(model("y = LOOKUP(t[b], 0.5)"), vec![]);
+    assert_eq!(model("y[D] = LOOKUP(t[D], 0.5)"), told(" for 'a'"));
+    assert_eq!(
+        model("y[D] = IF D = 1 THEN 0 ELSE LOOKUP(t[D], 0.5)"),
+        vec![]
+    );
+    assert_eq!(model("y = SUM(LOOKUP(t[*], 0.5))"), told(""));
+    assert_eq!(model("y = 1"), vec![]);
 }
 
 /// What is wrong with a table is an error where something is looked up in it.

@@ -647,7 +647,7 @@ fn code(kind: simlin_compiler::FindingKind) -> ErrorCode {
         FindingKind::Dimensions => ErrorCode::MismatchedDimensions,
         FindingKind::Subscript => ErrorCode::Generic,
         FindingKind::Circle => ErrorCode::CircularDependency,
-        FindingKind::Table => ErrorCode::BadTable,
+        FindingKind::Table | FindingKind::NoPoints => ErrorCode::BadTable,
         FindingKind::PastEnd => ErrorCode::SubscriptOutOfRange,
         FindingKind::NoPort => ErrorCode::BadModuleInputDst,
         FindingKind::Clock => ErrorCode::BadSimSpecs,

@@ -59,6 +59,9 @@ pub enum FindingKind {
     /// A subscript that is past an end of its dimension at every time. The
     /// model runs, and the read is not a number.
     PastEnd,
+    /// A lookup in an element's own table that has no points. The model runs, and
+    /// it is not a number.
+    NoPoints,
     /// A connection of a module that gives no port of it a value. The model
     /// runs without.
     NoPort,
