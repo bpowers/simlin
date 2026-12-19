@@ -58,7 +58,8 @@ pub struct Span {
 pub struct Ast {
     nodes: Vec<Node>,
     spans: Vec<Span>,
-    /// How many nodes deep each one is.
+    /// How many nodes deep each one is. The terms of a sum are side by side
+    /// ([`Ast::terms`]), however many there are.
     depths: Vec<u32>,
     lists: Vec<NodeId>,
 }
@@ -86,6 +87,20 @@ impl Ast {
         &self.lists[l.at as usize..(l.at + l.len) as usize]
     }
 
+    /// The operands of a chain of operators, from the first on. In the tree each
+    /// has those before it on its left, and a chain can be of any length, so
+    /// whoever goes through a tree goes through these one after another.
+    pub fn terms(&self, mut n: NodeId) -> Vec<NodeId> {
+        let mut terms = Vec::new();
+        while let Node::Binary(_, before, last) = self.node(n) {
+            terms.push(last);
+            n = before;
+        }
+        terms.push(n);
+        terms.reverse();
+        terms
+    }
+
     /// Whether it is `0+0`, which XMILE files that came from Vensim have for
     /// the equation of a table that has none.
     pub fn is_zero_plus_zero(&self, n: NodeId) -> bool {
@@ -96,9 +111,10 @@ impl Ast {
     fn push(&mut self, n: Node, start: u32, end: u32) -> NodeId {
         let of = |n: NodeId| self.depths[n as usize];
         let below = match n {
+            Node::Binary(_, a, b) => (of(a) - 1).max(of(b)),
             Node::Number(_) | Node::Name(_) | Node::Star | Node::StarOf(_) | Node::Position(_) => 0,
             Node::Negate(a) | Node::Plus(a) | Node::Not(a) | Node::Transpose(a) => of(a),
-            Node::Binary(_, a, b) | Node::Range(a, b) => of(a).max(of(b)),
+            Node::Range(a, b) => of(a).max(of(b)),
             Node::If(a, b, c) => of(a).max(of(b)).max(of(c)),
             Node::Call(_, l) | Node::Index(_, l) => {
                 self.list(l).iter().map(|&n| of(n)).max().unwrap_or(0)
@@ -161,10 +177,18 @@ struct Parser<'a> {
     depth: u32,
 }
 
-/// The deepest an expression may be, by brackets or by the terms of a sum, each
-/// of which has those before it inside: this and every later pass follow the
-/// nesting on the stack.
-const DEEPEST: u32 = 1000;
+/// The deepest an expression may be: this and every later pass follow the nesting
+/// on the stack.
+///
+/// What there is for it is the stack of a worker in a browser, which nobody here
+/// can set. Chrome's has 500 KB, by how deep JavaScript goes there (version 149);
+/// Safari's could not be measured. In the module that ships the deepest of each
+/// form takes less than 250 KB of it in V8, for all that is done with an equation,
+/// the bytecode compiler's part included
+/// (`src/engine/tests/deep-equations.test.ts`).
+pub const DEEPEST: u32 = 200;
+
+const TOO_DEEP: &str = "this is nested too deeply";
 
 type Parsed<T> = Result<T, ParseError>;
 
@@ -183,7 +207,7 @@ pub fn parse(text: &str, names: &mut Names, ast: &mut Ast) -> Parsed<Option<Node
     if p.ast.depths[n as usize] > DEEPEST {
         let whole = p.ast.span(n);
         let (start, end) = (whole.start as usize, whole.end as usize);
-        return p.error_at(start, end, "this is too long for one expression");
+        return p.error_at(start, end, TOO_DEEP);
     }
     Ok(Some(n))
 }
@@ -440,7 +464,7 @@ impl<'a> Parser<'a> {
     fn expression(&mut self, least: u8) -> Parsed<NodeId> {
         self.depth += 1;
         let n = if self.depth > DEEPEST {
-            self.error("this is nested too deeply")
+            self.error(TOO_DEEP)
         } else {
             self.operators(least)
         };
@@ -767,35 +791,52 @@ mod tests {
         ]);
     }
 
-    /// A stack that has room for the deepest a debug build can go, whose frames
-    /// are many times an optimized one's.
-    fn deep(test: fn()) {
-        std::thread::Builder::new()
-            .stack_size(64 << 20)
-            .spawn(test)
-            .expect("a thread")
-            .join()
-            .expect("the test");
-    }
-
+    /// One that is too deep is refused before it is followed any further: these
+    /// would overflow any stack.
     #[test]
     fn what_is_too_deep_is_said() {
-        deep(|| {
-            let ends =
-                |text: String, what: &str| assert!(show(&text).ends_with(what), "{}", show(&text));
-            ends("(".repeat(200_000), "nested too deeply");
-            ends("-".repeat(200_000), "nested too deeply");
-            ends("1+".repeat(200_000), "ends unexpectedly");
-            ends(
-                format!("{}1", "1+".repeat(200_000)),
-                "too long for one expression",
-            );
-            ends(
-                format!("a{}", "'".repeat(200_000)),
-                "too long for one expression",
-            );
-            ends(format!("{}1", "1+".repeat(998)), "Add 1)");
-            ends(format!("a{}+ 1", "\u{a0}".repeat(200_000)), "(a Add 1)");
-        });
+        let ends = |text: String, what: &str| {
+            let (mut a, mut names) = (Ast::default(), Names::default());
+            let wrong = parse(&text, &mut names, &mut a).expect_err("it is too deep");
+            assert!(wrong.message.ends_with(what), "{}", wrong.message);
+        };
+        for open in [
+            "(",
+            "-",
+            "not ",
+            "abs(",
+            "x[",
+            "2^",
+            "if 1 then 2 else ",
+            "if (",
+        ] {
+            ends(open.repeat(200_000), "nested too deeply");
+        }
+        ends("1+".repeat(200_000), "ends unexpectedly");
+        ends(format!("a{}", "'".repeat(200_000)), "nested too deeply");
+        ends(format!("{}1", "1//".repeat(200_000)), "nested too deeply");
+        check(&[("not ((not a))", "!(!(a))")]);
+        assert!(show(&format!("a{}+ 1", "\u{a0}".repeat(200_000))) == "(a Add 1)");
+    }
+
+    /// A long sum has no depth: its terms are gone through one after another.
+    #[test]
+    fn a_chain_is_not_deep() {
+        let (mut a, mut names) = (Ast::default(), Names::default());
+        let text = format!("0{}", " + 1 - 2".repeat(100_000));
+        let n = parse(&text, &mut names, &mut a)
+            .expect("it is a sum")
+            .expect("it is there");
+        assert_eq!((a.depths[n as usize], a.terms(n).len()), (2, 200_001));
+        // What is in a term, or before it in brackets, is.
+        for (text, depth) in [
+            ("a + b", 2),
+            ("a + (b + c)", 3),
+            ("(a + -b) + c", 3),
+            ("f(a + b)", 3),
+        ] {
+            let n = parse(text, &mut names, &mut a).expect(text).expect(text);
+            assert_eq!(a.depths[n as usize], depth, "{text}");
+        }
     }
 }

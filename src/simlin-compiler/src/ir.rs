@@ -198,6 +198,8 @@ pub struct Exprs {
     ops: Vec<Op>,
     /// The axes each operation depends on.
     axes: Vec<AxisSet>,
+    /// How many operations tall the tree under each one is.
+    heights: Vec<u32>,
     /// Where in its equation's text each operation was written.
     spans: Vec<Span>,
     /// The text that operations pushed now come from.
@@ -235,6 +237,10 @@ impl Exprs {
     /// The axes an operation depends on.
     pub fn axes(&self, x: ExprId) -> AxisSet {
         self.axes[x as usize]
+    }
+
+    pub fn height(&self, x: ExprId) -> u32 {
+        self.heights[x as usize]
     }
 
     pub fn span(&self, x: ExprId) -> Span {
@@ -327,7 +333,11 @@ impl Exprs {
         self.ops.push(op);
         self.axes.push(axes);
         self.spans.push(self.here);
-        self.ops.len() as ExprId - 1
+        let x = self.ops.len() as ExprId - 1;
+        let mut below = 0;
+        self.parts(x, &mut |part| below = below.max(self.height(part)));
+        self.heights.push(below + 1);
+        x
     }
 
     /// Has a load read its variable by other indexes, which depend on the same

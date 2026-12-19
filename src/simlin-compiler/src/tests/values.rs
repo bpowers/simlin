@@ -5,6 +5,8 @@
 //! Values of one number: operators, functions, the clock and what has a state.
 
 use super::*;
+use crate::names::Names;
+use crate::parse::{Ast, DEEPEST, parse};
 
 #[test]
 fn arithmetic() {
@@ -283,33 +285,138 @@ fn nested_calls_stay_small() {
     ] {
         let text = format!(
             "x = {}TIME{}",
-            format!("{f}(").repeat(200),
-            ", 7)".repeat(200)
+            format!("{f}(").repeat(DEEPEST as usize - 1),
+            ", 7)".repeat(DEEPEST as usize - 1)
         );
         let (compiled, _) = compile(&text, Limits::default()).unwrap();
         assert!(compiled.program().step.len() < 1000, "{f}");
     }
 }
 
-/// As much as the parser lets through goes through everything after it. An
-/// optimized build does it on a small stack.
+/// A long sum is taken apart, and is what it would be whole: at each element, in
+/// a total along a dimension of its own, and where elements wait for each other.
+#[test]
+fn a_long_sum_is_what_it_would_be() {
+    let long = |term: &str| format!("{term}{}", format!(" + {term}").repeat(249));
+    let head = "dim D = p q\ndim E = i j k\nb[D] = D + TIME";
+    for (equations, name, want) in [
+        (
+            format!("x[D] = {}", long("b[D]")),
+            "x[q]",
+            [500.0, 750.0, 1000.0],
+        ),
+        (
+            format!("x[p] = 0\nx[q] = {}", long("b[p]")),
+            "x[q]",
+            [250.0, 500.0, 750.0],
+        ),
+        (
+            format!("x = SUM({})", long("b[*]")),
+            "x",
+            [750.0, 1250.0, 1750.0],
+        ),
+        (
+            format!("x = SUM(b[*] * ({}))", long("TIME")),
+            "x",
+            [0.0, 1250.0, 3500.0],
+        ),
+        (
+            format!(
+                "x[i] = TIME\nx[j] = x[i] + {0}\nx[k] = x[j] + {0}",
+                long("1 * TIME")
+            ),
+            "x[k]",
+            [0.0, 501.0, 1002.0],
+        ),
+        (
+            format!("x[E] = IF E = 1 THEN TIME ELSE x[E - 1] + {}", long("TIME")),
+            "x[k]",
+            [0.0, 501.0, 1002.0],
+        ),
+        (
+            format!("x = PREVIOUS(SELF + {}, 1)", long("TIME")),
+            "x",
+            [1.0, 1.0, 251.0],
+        ),
+        (
+            format!("stock x = 5 + f\nf = {}", long("1 + 0 * TIME")),
+            "x",
+            [5.0, 255.0, 505.0],
+        ),
+    ] {
+        let text = format!("{head}\n{equations}");
+        check_within(Limits::default(), &[(&text, name, &want)]);
+    }
+}
+
+/// What the equations of [`deepest`] read.
+pub const WITH_DEEPEST: &str = "dim D = p q\na[D] = 1\ntable t = (0,0) (9,9)";
+
+/// Everything as deep as the parser lets through, of each form that has something
+/// inside something, and what comes of it at each step.
+pub fn deepest() -> Vec<(String, [f64; 3])> {
+    // How many of `open` it lets through, and the equation of as many.
+    let nested = |open: &str, close: &str| {
+        let text = |n: usize| format!("{}TIME{}", open.repeat(n), close.repeat(n));
+        let is_let = |text: &str| parse(text, &mut Names::default(), &mut Ast::default()).is_ok();
+        let n = (1..=DEEPEST as usize).rev().find(|&n| is_let(&text(n)));
+        let n = n.expect("one of them is not deep");
+        assert!(!is_let(&text(DEEPEST as usize + 1)), "{open}");
+        (text(n), n)
+    };
+    let time = [0.0, 1.0, 2.0];
+    let mut all = Vec::new();
+    for (open, close, of) in [
+        ("(", ")", time),
+        ("ABS(", ")", time),
+        ("MAX(0, ", ")", time),
+        ("(0 + ABS(", "))", time),
+        ("IF TIME < 0 THEN 1 ELSE ", "", time),
+        ("IF TIME < 0 THEN 1 ELSE (", ")", time),
+        ("IF TIME < 0 THEN 1 ELSE 0 + ABS(", ")", time),
+        ("1 ^ ", "", [1.0; 3]),
+        ("SMTH1(", ", 1)", [0.0; 3]),
+        ("DELAY3(", ", 1)", [0.0; 3]),
+        ("PREVIOUS(", ", 0)", [0.0; 3]),
+        ("INIT(", ")", [0.0; 3]),
+        ("a[INT(1 + 0 * ", ")]", [1.0; 3]),
+        ("LOOKUP(t, ", ")", time),
+    ] {
+        all.push((nested(open, close).0, of));
+    }
+    let (text, n) = nested("-", "");
+    let sign = if n % 2 == 0 { 1.0 } else { -1.0 };
+    all.push((text, time.map(|t| t * sign)));
+    let (text, n) = nested("NOT ", "");
+    let of = if n % 2 == 0 {
+        [0.0, 1.0, 1.0]
+    } else {
+        [1.0, 0.0, 0.0]
+    };
+    all.push((text, of));
+    let (text, n) = nested("SUM(", " * a[*])");
+    all.push((text, time.map(|t| t * 2f64.powi(n as i32))));
+    // A chain is no deeper for being long.
+    for (operator, of) in [
+        ("+", [0.0, 10_001.0, 20_002.0]),
+        ("*", [0.0, 1.0, f64::INFINITY]),
+        ("and", [0.0, 1.0, 1.0]),
+    ] {
+        all.push((
+            format!("{}TIME", format!("TIME {operator} ").repeat(10_000)),
+            of,
+        ));
+    }
+    all
+}
+
+/// As much as the parser lets through goes through everything after it.
 #[test]
 fn the_deepest_there_can_be() {
-    let stack = if cfg!(debug_assertions) {
-        64 << 20
-    } else {
-        1 << 20
-    };
-    let deep = || {
-        let sum = format!("x = {}TIME", "TIME + ".repeat(999));
-        check_within(Limits::default(), &[(&sum, "x", &[0.0, 1000.0, 2000.0])]);
-        let calls = format!("x = {}TIME{}", "ABS(".repeat(900), ")".repeat(900));
-        check_within(Limits::default(), &[(&calls, "x", &[0.0, 1.0, 2.0])]);
-    };
-    std::thread::Builder::new()
-        .stack_size(stack)
-        .spawn(deep)
-        .unwrap()
-        .join()
-        .unwrap();
+    on_a_browsers_stack(|| {
+        for (equation, want) in deepest() {
+            let text = format!("{WITH_DEEPEST}\nx = {equation}");
+            check_within(Limits::default(), &[(&text, "x", &want)]);
+        }
+    });
 }

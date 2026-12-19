@@ -52,6 +52,14 @@ else
   WASM_PROFILE=wasm-release
 fi
 
+# The stack in the module's own memory, where Rust has what a function takes the
+# address of; the linker's default is 1 MB. The deepest equation that the parsers
+# let through (`DEEPEST` in simlin-compiler's and simlin-base's) takes up to 2 MB
+# of it, in the bytecode compiler. One that overflows it traps, and then nothing
+# in the module can be relied on. The browser has a second stack, for the rest of
+# each frame, which nothing here can set: that is what the limits are for.
+WASM_STACK=$((4 * 1024 * 1024))
+
 build_wasm() {
   local out_name="$1"
   shift
@@ -73,7 +81,7 @@ build_wasm() {
   # unaffected, and the invocation is idempotent: it no-ops when nothing has
   # changed.
   cargo rustc -p simlin --lib --profile "$WASM_PROFILE" --target wasm32-unknown-unknown --crate-type cdylib \
-    --target-dir "$target_dir" "$@"
+    --target-dir "$target_dir" "$@" -- -C "link-arg=-zstack-size=$WASM_STACK"
 
   # Whether this invocation will optimize. Decided BEFORE the cache check
   # because it is part of the cache key -- see below.

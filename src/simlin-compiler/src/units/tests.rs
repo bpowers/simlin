@@ -11,7 +11,8 @@ use super::define::Definitions;
 use crate::finding::{Finding, Limits};
 use crate::lower::Models;
 use crate::project::{Project, UnitDefinition};
-use crate::tests::text;
+use crate::tests::values::{WITH_DEEPEST, deepest};
+use crate::tests::{on_a_browsers_stack, text};
 use crate::{FindingKind, check, check_units};
 
 /// All that is said of the units of a project, whether it runs or not.
@@ -866,34 +867,23 @@ fn a_finding_points_at_the_text() {
     assert_eq!((found.len(), found[0].place), (1, None), "{found:?}");
 }
 
-/// As much as the parser lets through is checked too. An optimized build does it
-/// on a small stack.
+/// As much as the parser lets through is checked too.
 #[test]
 fn the_deepest_there_can_be() {
-    let stack = if cfg!(debug_assertions) {
-        64 << 20
-    } else {
-        1 << 20
-    };
-    let deep = || {
-        let head = "clock day\na = 1 ~ day";
-        for (equation, says) in [
-            (format!("{}a", "TIME + ".repeat(999)), 0),
-            (format!("{}a", "TIME * ".repeat(999)), 1),
-            (format!("{}a{}", "ABS(".repeat(900), ")".repeat(900)), 0),
-            (format!("{}a{}", "SQRT(".repeat(900), ")".repeat(900)), 1),
-            (format!("{}a", "IF a > 1 THEN a ELSE ".repeat(900)), 0),
-        ] {
-            let found = said(&format!("{head}\nx = {equation} ~ day"));
-            assert_eq!(found.len(), says, "{found:?}");
+    on_a_browsers_stack(|| {
+        // What it is a part of has the units, or it is wrong inside.
+        for (equation, _) in deepest() {
+            let of = |units: &str| {
+                let head = format!("clock day\n{WITH_DEEPEST}\nz = 1 ~ w");
+                said(&format!("{head}\nx = {equation} ~ {units}"))
+            };
+            let is_any = ["1 ^", "a[", "LOOKUP"]
+                .iter()
+                .any(|f| equation.starts_with(f));
+            let is_told = !of("day").is_empty() || !of("w").is_empty();
+            assert!(is_told || is_any, "{equation}");
         }
-    };
-    std::thread::Builder::new()
-        .stack_size(stack)
-        .spawn(deep)
-        .expect("a thread")
-        .join()
-        .expect("it has the room");
+    });
 }
 
 /// Every unit in a chain of products of numbers is a product of all before it. A

@@ -2012,3 +2012,74 @@ fn test_multiple_subscripts_with_ranges() {
     );
     assert_eq!(ast, expected);
 }
+
+/// Whether an equation is the same again when it is printed and read.
+fn is_read_back(equation: Result<Option<Expr0>, Vec<EquationError>>) {
+    let equation = equation.expect("it is read").expect("it is there");
+    let printed = crate::ast::print_eqn(&equation);
+    let again = Expr0::new(&printed, LexerType::Equation);
+    let again = again.unwrap_or_else(|wrong| panic!("{wrong:?}: {printed}"));
+    assert_eq!(again.unwrap().strip_loc(), equation.strip_loc());
+}
+
+/// What is too deep or too tall is refused before it is followed any further, and
+/// what is not goes through all that is done with a tree: these would overflow
+/// any stack.
+#[test]
+fn what_is_too_deep_is_said() {
+    on_a_small_stack(|| {
+        for (open, close) in [
+            ("(", ")"),
+            ("-", ""),
+            ("not ", ""),
+            ("2 ^ ", ""),
+            ("abs(", ")"),
+            ("max(1, ", ")"),
+            ("x[", "]"),
+            ("if a then b else ", ""),
+            ("if a then b else (", ")"),
+            ("if ", " then 1 else 2"),
+            ("(1 + abs(", "))"),
+        ] {
+            let of = |n: usize| {
+                let text = format!("{}a{}", open.repeat(n), close.repeat(n));
+                Expr0::new(&text, LexerType::Equation)
+            };
+            let wrong = of(100_000).expect_err("it is too deep").remove(0);
+            assert_eq!(wrong.details.as_deref(), Some("this is nested too deeply"));
+            assert_eq!(wrong.code, ErrorCode::UnrecognizedToken);
+            let least = DEEPEST as usize / 3;
+            let mut counts = (least..=DEEPEST as usize).rev();
+            let deepest = counts.find_map(|n| of(n).ok().flatten());
+            let deepest = deepest.unwrap_or_else(|| panic!("{least} of '{open}'"));
+            assert!(!crate::ast::print_eqn(&deepest.clone()).is_empty());
+            is_read_back(of(least));
+            // What it is printed as is not twice as deep.
+            if open == "if a then b else " {
+                is_read_back(of(DEEPEST as usize - 2));
+            }
+        }
+        for operator in ["+", "-", "*", "/", "//", "mod", "and", "or", "=", "<"] {
+            let of = |n: u32| {
+                let text = format!("{}a", format!("a {operator} ").repeat(n as usize));
+                Expr0::new(&text, LexerType::Equation)
+            };
+            let wrong = of(100_000).expect_err("it is too tall").remove(0);
+            assert_eq!(
+                wrong.details.as_deref(),
+                Some("this is too long for one expression")
+            );
+            assert!(
+                of(TALLEST + 1).is_err() && of(TALLEST).is_ok(),
+                "{operator}"
+            );
+        }
+        let transposed = format!("a{}", "'".repeat(100_000));
+        assert!(Expr0::new(&transposed, LexerType::Equation).is_err());
+        // The two add up along a way to a leaf, and side by side they do not.
+        let half = "a + ".repeat(TALLEST as usize / 2);
+        let nested = |text: &str| Expr0::new(text, LexerType::Equation);
+        assert!(nested(&format!("({half}a) + {half}a")).is_err());
+        assert!(nested(&format!("a + ({half}a) + f({half}a)")).is_ok());
+    });
+}

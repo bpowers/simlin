@@ -74,6 +74,10 @@ What holds there:
   An array function's arguments are lowered where the dimensions it goes along are at axes of its own (`array.rs`, `with_own_axis`), so everything in them moves together.
 - **All sizes have a limit** (`finding.rs`, `Limits`), counted before the memory is asked for, and each has a sentence.
   A test sets its own limits; no test builds a large model to reach one.
+- **Nothing is deeper than the stack of a browser.**
+  Every pass follows an expression on the stack, so the parser refuses one that is nested deeper than `DEEPEST`, which says what that rests on; a stack that overflows breaks the whole wasm module.
+  A sum has no depth: whoever goes through a tree goes through the terms of a chain one after another (`Ast::terms`), and an expression that gets tall all the same is held in a variable of its own (`Lower::held`).
+  `the_deepest_there_can_be` runs each form at the limit on a small stack, here and for units, and `src/engine/tests/deep-equations.test.ts` does it with the module as built.
 - **What Vensim, Stella or XMILE does is cited or marked unverified** where the code depends on it.
 
 ## The words
