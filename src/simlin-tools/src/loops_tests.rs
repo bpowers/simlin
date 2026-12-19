@@ -753,6 +753,28 @@ fn a_run_that_moves_a_little_is_analyzed_from_its_scores() {
     assert_eq!(spans[0]["leaders"][0]["loop"], adjustment["id"]);
 }
 
+/// What is left of large quantities that should cancel is no movement: the tools
+/// read a stock that has nothing else as at rest, and so are its loops, whatever
+/// scores it has.
+#[test]
+fn a_run_that_moves_by_residue_is_answered_from_structure() {
+    let project = TestProject::new("residue")
+        .with_sim_time(0.0, 20.0, 1.0)
+        .stock("level", "0", &["change"], &[], None)
+        .aux("all", "1.1e9 / 7", None)
+        .aux("most", "1e9 / 7", None)
+        .aux("rest", "1e8 / 7", None)
+        .flow("change", "all - most - rest - level / 10", None);
+    let mut host = Host::from_test_project(&project);
+    let mut session = Session::new("main");
+    let output = analyze(&mut host, &mut session, json!({}));
+    assert_eq!(output["basis"], "structure", "{output}");
+    let run = session.run_results(host.workspace(), "current").unwrap();
+    let at = run.results.offsets[&simlin_base::common::Ident::new("level")];
+    let level: Vec<f64> = run.results.iter().map(|row| row[at]).collect();
+    assert!(level[20] != 0.0, "there is nothing left");
+}
+
 #[test]
 fn a_model_without_feedback_says_so() {
     let project = TestProject::new("fill")
@@ -1312,6 +1334,35 @@ fn a_loop_through_a_builtin_is_another_loop_than_the_direct_one() {
     );
 }
 
+/// Two loops between the same variables through two calls of one builtin have an
+/// id each, which each has whatever run they are in.
+#[test]
+fn loops_through_two_calls_of_a_builtin_are_two() {
+    let project = TestProject::new("twice")
+        .with_sim_time(0.0, 20.0, 0.5)
+        .stock("level", "10", &["change"], &[], None)
+        .flow(
+            "change",
+            "0.3 * SMTH1(level, fast) - 0.2 * SMTH1(level, 8)",
+            None,
+        )
+        .aux("fast", "2", None);
+    let mut host = Host::from_test_project(&project);
+    let mut session = Session::new("main");
+    let output = analyze(&mut host, &mut session, json!({}));
+    let ids =
+        |output: &Value| ["reinforcing", "balancing"].map(|p| only_loop(output, p)["id"].clone());
+    let [grows, holds] = ids(&output);
+    assert_ne!(grows, holds);
+    host.call(
+        &mut session,
+        "run_experiment",
+        json!({"name": "slow", "set": [{"variable": "fast", "value": 6}]}),
+    );
+    let slow = analyze(&mut host, &mut session, json!({"run": "slow"}));
+    assert_eq!(ids(&slow), [grows, holds]);
+}
+
 /// An initial-value argument sets where a smooth starts and nothing after:
 /// it is no link of the run, so the model's one loop holds all the activity.
 #[test]
@@ -1746,8 +1797,8 @@ fn an_absence_is_shown_only_from_every_loop_of_the_model() {
 
 /// A search that was cut short is not every loop of the run, and the answer says
 /// so. (A model it is cut short on takes too long for this suite, so what the
-/// engine says of one is put in by hand: `simlin_engine::loops` holds that it says
-/// it.)
+/// engine says of one is put in by hand; `a_run_with_too_many_loops_is_cut_short`
+/// has one.)
 #[test]
 fn an_analysis_cut_short_is_not_complete_and_says_so() {
     let mut host = Host::from_test_project(&twelve_paths());
@@ -1764,6 +1815,31 @@ fn an_analysis_cut_short_is_not_complete_and_says_so() {
         note.contains("the search was cut short") && note.contains("not every loop"),
         "{note}"
     );
+}
+
+/// Twelve stocks that all feed each other have a hundred million loops.
+#[test]
+#[ignore = "a search for loops up to its limit of work; run under the gates profile"]
+fn a_run_with_too_many_loops_is_cut_short() {
+    let project = TestProject::new("dense").with_sim_time(0.0, 5.0, 1.0);
+    let project = (0..12).fold(project, |project, i| {
+        let others = (0..12).filter(|j| *j != i);
+        let sum: Vec<String> = others
+            .map(|j| format!("s{j} * 0.00{}", 1 + (i + 2 * j) % 7))
+            .collect();
+        let (stock, flow) = (format!("s{i}"), format!("f{i}"));
+        project
+            .stock(&stock, "10", &[&flow], &[], None)
+            .flow(&flow, &sum.join(" + "), None)
+    });
+    let mut host = Host::from_test_project(&project);
+    let output = analyze(&mut host, &mut Session::new("main"), json!({}));
+    assert_eq!(
+        (&output["basis"], &output["complete"]),
+        (&json!("run"), &json!(false))
+    );
+    let note = output["note"].as_str().unwrap();
+    assert!(note.contains("the search was cut short"), "{note}");
 }
 
 #[test]

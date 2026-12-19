@@ -160,12 +160,6 @@ impl Named {
         let whole =
             loops.complete && loops.families.iter().map(|f| f.loops).sum::<usize>() == loops.found;
         let mut last: HashMap<char, usize> = HashMap::new();
-        for (id, _) in known.values() {
-            let kind = id.chars().next().unwrap_or('u');
-            let number = id[1..].parse().unwrap_or(0);
-            let last = last.entry(kind).or_default();
-            *last = number.max(*last);
-        }
         let mut id = |f: &Family| {
             if let Some((id, _)) = known.get(&f.id) {
                 return id.to_string();
@@ -176,7 +170,8 @@ impl Named {
                 Sign::Minus | Sign::MostlyMinus => 'b',
                 Sign::Mixed | Sign::None => 'u',
             };
-            let last = last.entry(kind).or_default();
+            // Past any number that is known.
+            let last = last.entry(kind).or_insert(known.len());
             *last += 1;
             format!("{kind}{last}")
         };

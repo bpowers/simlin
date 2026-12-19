@@ -1654,6 +1654,40 @@ fn test_rel_loop_score_cache_repopulated_after_rerun() {
     }
 }
 
+/// The loops of a run that has gone part of the way are of what it did so far, and
+/// those of the same run further on are of all of it.
+#[test]
+fn loops_are_of_the_run_as_far_as_it_went() {
+    unsafe {
+        let (proj, model, sim) = setup_two_loop_sim();
+        let mut err: *mut SimlinError = ptr::null_mut();
+        simlin_sim_reset(sim, &mut err);
+        assert!(err.is_null());
+        let count = |sim| {
+            let mut scores = vec![0.0; 10_000];
+            let (mut written, mut err) = (0, ptr::null_mut());
+            let id = CString::new("r1").unwrap();
+            let into = scores.as_mut_ptr();
+            simlin_analyze_get_loop_score(sim, id.as_ptr(), into, 10_000, &mut written, &mut err);
+            assert!(err.is_null());
+            written
+        };
+        let mut counts = Vec::new();
+        for time in [2.0, 4.0] {
+            simlin_sim_run_to(sim, time, &mut err);
+            assert!(err.is_null());
+            counts.push(count(sim));
+        }
+        simlin_sim_run_to_end(sim, &mut err);
+        assert!(err.is_null());
+        counts.push(count(sim));
+        assert!(counts[0] < counts[1] && counts[1] < counts[2], "{counts:?}");
+        simlin_sim_unref(sim);
+        simlin_model_unref(model);
+        simlin_project_unref(proj);
+    }
+}
+
 // === Arrayed-loop FFI tests (issue #463) ===
 //
 // The fixture is a 2-region A2A model with heterogeneous per-region

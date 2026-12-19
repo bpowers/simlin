@@ -352,6 +352,17 @@ fn a_run_at_rest_has_the_loops_of_the_structure() {
     let still = loops_of(&apart);
     assert!(!still.has_scores() && still.is_complete());
     assert_eq!(told(&still.never_acted()), ["b1: change level"]);
+
+    // So is one with a stock that moves and is on a loop, through which nothing
+    // passes.
+    let pushed = TestProject::new("pushed")
+        .with_sim_time(0.0, 10.0, 1.0)
+        .stock("level", "100", &["change"], &[], None)
+        .flow("change", "1 + MAX(0, 50 - level)", None);
+    let pushed = loops_of(&pushed);
+    assert!(!pushed.has_scores() && pushed.is_complete());
+    assert_eq!(pushed.time.len(), 11);
+    assert_eq!(pushed.never_acted().loops.len(), 1);
 }
 
 /// The names that a model gives loops, by the numbers of their variables in no
@@ -390,6 +401,7 @@ fn a_loop_has_the_name_the_model_gives_it() {
         named(vec![births, people], "gone", true),
         named(vec![births, people], "", false),
         named(vec![births, people, 99], "of nothing", false),
+        named(vec![people], "a part of it", false),
         named(vec![people, births], "Growth", false),
         named(vec![deaths, births, people], "no loop", false),
     ];
