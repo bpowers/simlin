@@ -4204,66 +4204,54 @@ fn compute_control_point(from: (i32, i32), to: (i32, i32), canvas_angle: f64) ->
     (cx.round() as i32, cy.round() as i32)
 }
 
-/// Splits a StockFlow's elements into view segments at MDL view-marker
-/// Group boundaries.
+/// The views of a Vensim sketch that one view holds, in order: the marker
+/// that begins each, and its elements.
 ///
 /// When the MDL parser merges multiple named views into a single StockFlow,
 /// it inserts a Group element (with `is_mdl_view_marker == true`) at the
-/// start of each original view's elements.  This function reverses that
-/// merge by splitting on those markers.  Organizational groups from XMILE
-/// (where `is_mdl_view_marker == false`) are passed through as regular
-/// elements rather than triggering a view split.
+/// start of each original view's elements. This reverses that merge by
+/// splitting on those markers. Organizational groups from XMILE (where
+/// `is_mdl_view_marker == false`) are regular elements. A view with no
+/// markers is one segment, and so are elements drawn before the first marker;
+/// neither has one. A module has no sketch record and is in no segment.
 ///
-/// Returns a Vec of (view_name, elements, font). If no marker Groups exist,
-/// returns a single segment using the StockFlow's own name (or "View 1").
-fn split_view_on_groups<'a>(
-    sf: &'a datamodel::StockFlow,
-) -> Vec<(String, Vec<&'a ViewElement>, Option<String>)> {
-    let has_mdl_markers = sf.elements.iter().any(|e| {
-        matches!(
-            e,
-            ViewElement::Group(g) if g.is_mdl_view_marker
-        )
-    });
-
-    if !has_mdl_markers {
-        let name = sf.name.clone().unwrap_or_else(|| "View 1".to_string());
-        let elements: Vec<&ViewElement> = sf
-            .elements
-            .iter()
-            .filter(|e| !matches!(e, ViewElement::Module(_)))
-            .collect();
-        return vec![(name, elements, sf.font.clone())];
-    }
-
+/// `StockFlowSketchCompat::segments` holds one entry for each of these.
+pub fn sketch_segments(
+    sf: &datamodel::StockFlow,
+) -> Vec<(Option<&view_element::Group>, Vec<&ViewElement>)> {
     let mut segments = Vec::new();
-    let mut current_name = sf.name.clone().unwrap_or_else(|| "View 1".to_string());
-    let mut current_elements: Vec<&'a ViewElement> = Vec::new();
-
-    let mut seen_marker = false;
+    let mut current = (None, Vec::new());
     for element in &sf.elements {
-        if let ViewElement::Group(group) = element
-            && group.is_mdl_view_marker
-        {
-            // Push the previous segment. Skip the initial pre-Group segment
-            // only if it has no elements (no content before the first Group).
-            if seen_marker || !current_elements.is_empty() {
-                segments.push((current_name, current_elements, sf.font.clone()));
-                current_elements = Vec::new();
+        match element {
+            ViewElement::Group(group) if group.is_mdl_view_marker => {
+                let finished = std::mem::replace(&mut current, (Some(group), Vec::new()));
+                if finished.0.is_some() || !finished.1.is_empty() {
+                    segments.push(finished);
+                }
             }
-            seen_marker = true;
-            current_name = group.name.clone();
-            continue;
-        }
-        if !matches!(element, ViewElement::Module(_)) {
-            current_elements.push(element);
+            ViewElement::Module(_) => {}
+            _ => current.1.push(element),
         }
     }
-    // Push the final segment (may be empty for trailing Groups).
-    if seen_marker || !current_elements.is_empty() {
-        segments.push((current_name, current_elements, sf.font.clone()));
-    }
+    segments.push(current);
     segments
+}
+
+/// Each of [`sketch_segments`] as it is written: its view's name (the
+/// StockFlow's own, or "View 1", where no marker names it), elements and font.
+fn split_view_on_groups(
+    sf: &datamodel::StockFlow,
+) -> Vec<(String, Vec<&ViewElement>, Option<String>)> {
+    sketch_segments(sf)
+        .into_iter()
+        .map(|(marker, elements)| {
+            let name = match marker {
+                Some(marker) => marker.name.clone(),
+                None => sf.name.clone().unwrap_or_else(|| "View 1".to_string()),
+            };
+            (name, elements, sf.font.clone())
+        })
+        .collect()
 }
 
 /// Stateful writer that accumulates the full MDL file text.

@@ -16,9 +16,10 @@
 use std::collections::{HashMap, HashSet};
 
 use simlin_base::common::{Error, ErrorCode, ErrorKind, Result, canonicalize};
-use simlin_base::datamodel::view_element::{Cloud, Flow};
+use simlin_base::datamodel::view_element::{Cloud, Flow, StockFlowSketchCompat};
 use simlin_base::datamodel::{self, Compat, Equation, StockFlow, Variable, ViewElement};
 use simlin_base::project_patch::ModelOperation;
+use simlin_formats::mdl::sketch_segments;
 
 use super::base::{VariableKind, is_named};
 use super::geometry::FlowEnd;
@@ -31,6 +32,8 @@ pub(crate) fn edited_view(base: &StockFlow, upsert: &[ViewElement], remove: &[i3
     let mut upserts: HashMap<i32, &ViewElement> = upsert.iter().map(|e| (e.get_uid(), e)).collect();
     // The edited view shares every element the edit leaves alone with `base`.
     let mut next = base.clone();
+    // What of it the edited elements leave is `keep_unsaid`'s to say.
+    next.sketch_compat = None;
     next.elements
         .retain(|element| !removed.contains(&element.get_uid()));
     for index in 0..next.elements.len() {
@@ -44,7 +47,95 @@ pub(crate) fn edited_view(base: &StockFlow, upsert: &[ViewElement], remove: &[i3
             next.elements.push(element.clone());
         }
     }
+    keep_unsaid(&mut next, base);
     next
+}
+
+/// Gives `next`, the view a host makes of `stored`, what `stored` holds that
+/// the host said nothing of. A host's form of a view (`json::View`) has no
+/// place for what the file it came from says besides the diagram -- a Vensim
+/// sketch's font, where each of its views begins and the fields of its records
+/// the diagram does not use -- so without this an edit of one element would
+/// take that from the whole view, and a save as Vensim would lose the views
+/// and fonts the modeler gave it.
+///
+/// An element is the stored one when it has its uid and kind. What belongs to
+/// an element `next` no longer has goes with it.
+pub(crate) fn keep_unsaid(next: &mut StockFlow, stored: &StockFlow) {
+    let stored_elements: HashMap<i32, &ViewElement> =
+        stored.elements.iter().map(|e| (e.get_uid(), e)).collect();
+    next.elements.update(|element| {
+        let stored = *stored_elements.get(&element.get_uid())?;
+        if std::ptr::eq(stored, element) {
+            return None;
+        }
+        let mut kept = element.clone();
+        match (&mut kept, stored) {
+            (ViewElement::Aux(new), ViewElement::Aux(old)) => keep(&mut new.compat, &old.compat),
+            (ViewElement::Stock(new), ViewElement::Stock(old)) => {
+                keep(&mut new.compat, &old.compat)
+            }
+            (ViewElement::Alias(new), ViewElement::Alias(old)) => {
+                keep(&mut new.compat, &old.compat)
+            }
+            (ViewElement::Cloud(new), ViewElement::Cloud(old)) => {
+                keep(&mut new.compat, &old.compat)
+            }
+            (ViewElement::Flow(new), ViewElement::Flow(old)) => {
+                keep(&mut new.compat, &old.compat);
+                keep(&mut new.label_compat, &old.label_compat);
+            }
+            (ViewElement::Group(new), ViewElement::Group(old)) => {
+                new.is_mdl_view_marker |= old.is_mdl_view_marker;
+            }
+            // A link's fields are the view's (`sketch_compat`), and a
+            // module's are none.
+            _ => return None,
+        }
+        Some(kept)
+    });
+
+    keep(&mut next.name, &stored.name);
+    keep(&mut next.font, &stored.font);
+    if next.sketch_compat.is_none()
+        && let Some(compat) = &stored.sketch_compat
+    {
+        let links: HashSet<i32> = next
+            .elements
+            .iter()
+            .filter(|element| matches!(element, ViewElement::Link(_)))
+            .map(ViewElement::get_uid)
+            .collect();
+        // Each segment is one of the sketch's views and holds where it is. A
+        // marker `next` no longer has leaves its elements to the segment
+        // before it, and the first one's stay the first segment's.
+        let starts = |view: &StockFlow| -> Vec<Option<i32>> {
+            sketch_segments(view)
+                .iter()
+                .map(|(marker, _)| marker.map(|marker| marker.uid))
+                .collect()
+        };
+        let stored_starts = starts(stored);
+        next.sketch_compat = Some(StockFlowSketchCompat {
+            segments: starts(next)
+                .iter()
+                .map(|start| stored_starts.iter().position(|s| s == start).unwrap_or(0))
+                .filter_map(|segment| compat.segments.get(segment).cloned())
+                .collect(),
+            links: compat
+                .links
+                .iter()
+                .filter(|link| links.contains(&link.uid))
+                .cloned()
+                .collect(),
+        });
+    }
+}
+
+fn keep<T: Clone>(new: &mut Option<T>, stored: &Option<T>) {
+    if new.is_none() {
+        new.clone_from(stored);
+    }
 }
 
 fn kind_of(variable: &Variable) -> VariableKind {

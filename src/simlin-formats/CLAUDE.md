@@ -31,6 +31,7 @@ Design references: [MDL parser](/docs/design/mdl-parser.md), [VDF format](/docs/
   Another builtin's name (`pi`, `time_step`) is a stock like any other, which the translator quotes.
   `data_provider/` resolves `GET DIRECT` references (`FilesystemDataProvider` behind `file_io`).
   `json.rs` and `json_sdai.rs` are the JSON schemas.
+  A number read from JSON is the number that was written (`serde_json`'s `float_roundtrip`), so what a host reads and sends back unchanged equals what is stored.
 - `element_equations.rs` -- where an MDL file's reader wrote a variable out once per element, the copies are taken back in the two cases where they say nothing the one equation does not (`compact_element_equations`, the last pass of `mdl::convert`): every element has a copy and the copies all read the same, which is one equation over the dimensions, or the file wrote an `:EXCEPT:` equation, which is its default with the elements whose copies read otherwise as exceptions.
   A copy is read with its element as "this element", a subscript naming it on an axis that declares every element of the dimension being that dimension's name; `ElementReader` reads an element's equation so for the save check to compare element equations by.
   Nothing else is read into a file: elements most of which agree, or that each read the element before their own, stay one equation per element, because an equation for every element also defines the elements a dimension gains, and only the file can say that of a variable.

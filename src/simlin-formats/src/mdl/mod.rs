@@ -38,7 +38,7 @@ mod xmile_compat;
 // out-of-module consumer are re-exported here.
 #[cfg(any(test, feature = "test-support"))]
 pub use builtins::BUILTINS;
-pub use writer::ExportWarning;
+pub use writer::{ExportWarning, sketch_segments};
 
 use crate::import_losses::ImportWarning;
 use simlin_base::common::{Error, ErrorCode, ErrorKind, Result};
