@@ -489,10 +489,9 @@ impl Lower<'_> {
             let axis = axes.checked_ilog2().map(|a| a as AxisId);
             let len = axis.map_or(1, |a| self.axes[a as usize].len);
             let at = |i| {
-                self.flat
-                    .exprs
-                    .value_at(x, axis.unwrap_or_default(), i)
-                    .map(place)
+                let along = |a| (Some(a) == axis).then_some(i);
+                let value = self.flat.exprs.value_at(x, &self.flat.dims, &along);
+                value.map(place)
             };
             if let Some(known) = (0..len).map(at).collect::<Option<Vec<u32>>>() {
                 return axis.map_or(Index::At(known[0]), |a| {

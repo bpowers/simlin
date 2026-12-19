@@ -9,9 +9,10 @@ use super::reference::Read;
 use super::{Class, Equation, Fault, Flat, Lower, Lowered, Range, Target, set_of};
 use crate::dims::{DimId, NONE, Pairing};
 use crate::finding::FindingKind;
-use crate::ir::{AXES, Axis, AxisId, Binary, ExprId, Index, Op, Pin, Renumber, VarId};
+use crate::function::Function;
+use crate::ir::{AXES, Axis, AxisId, Binary, ExprId, Index, Op, Pin, Renumber, VarId, points};
 use crate::names::Sym;
-use crate::parse::{NodeId, Span};
+use crate::parse::{Node, NodeId, Span};
 
 /// Where an expression stands: what its names mean, and which element it is
 /// for.
@@ -106,6 +107,7 @@ impl Lower<'_> {
             axes: self.axes.clone(),
             outer,
             x,
+            written: false,
         }
     }
 
@@ -232,7 +234,14 @@ impl Lower<'_> {
                 let own: Vec<Index> = (0..dims.len()).map(|a| Index::Axis(a as AxisId)).collect();
                 x = self.look_up_own(v, &own, x);
             }
-            return Ok(vec![self.equation(v, None, x)]);
+            let written = tables.1 == 0 && self.has_no_call(n);
+            if written && let Some(numbers) = self.numbers(v, x, &dims) {
+                return Ok(numbers);
+            }
+            return Ok(vec![Equation {
+                written,
+                ..self.equation(v, None, x)
+            }]);
         }
         // An expansion has the variable's own elements once for each of the
         // equation it is in.
@@ -261,9 +270,64 @@ impl Lower<'_> {
                 let own: Vec<Index> = point(e, &dims).into_iter().map(Index::At).collect();
                 x = self.look_up_own(v, &own, x);
             }
-            equations.push(self.equation(v, Some(e), x));
+            equations.push(Equation {
+                // An element with no equation is the number 0.
+                written: chosen[(e % own) as usize].is_none_or(|(n, _)| self.has_no_call(n)),
+                ..self.equation(v, Some(e), x)
+            });
         }
         Ok(equations)
+    }
+
+    /// Whether a tree has no call of a function in it. `MODULO` is an operator
+    /// by another name, and `PI`, `INF` and the size of a dimension are numbers
+    /// by theirs.
+    fn has_no_call(&self, n: NodeId) -> bool {
+        let all = |ns: &[NodeId]| ns.iter().all(|&n| self.has_no_call(n));
+        match self.ast.node(n) {
+            Node::Number(_) | Node::Name(_) | Node::Star | Node::StarOf(_) | Node::Position(_) => {
+                true
+            }
+            Node::Negate(a) | Node::Plus(a) | Node::Not(a) | Node::Transpose(a) => all(&[a]),
+            Node::Binary(_, a, b) | Node::Range(a, b) => all(&[a, b]),
+            Node::If(a, b, c) => all(&[a, b, c]),
+            Node::Index(_, subscripts) => all(self.ast.list(subscripts)),
+            Node::Call(f, args) => match (Function::from_sym(f), self.ast.list(args)) {
+                (Some(Function::Modulo | Function::Pi | Function::Inf), args) => all(args),
+                (Some(Function::Size), &[of]) => {
+                    matches!(self.ast.node(of), Node::Name(s) if self.flat.dims.named(s).is_some())
+                }
+                _ => false,
+            },
+        }
+    }
+
+    /// An equation for each element of an array where the one for all of them
+    /// is a number at each, by the element's place: then every one is a number
+    /// that is there from the start, and that a run may be given another of.
+    fn numbers(&mut self, v: VarId, x: ExprId, dims: &[Axis]) -> Option<Vec<Equation>> {
+        /// An array of more is worked out like any other. An equation for each
+        /// element of a large one would be more memory than the array.
+        const MOST: u64 = 10_000;
+        if self.flat.exprs.axes(x) == 0 || points(dims, set_of(dims.len())) > MOST {
+            return None;
+        }
+        let len = dims.iter().map(|d| d.len).product();
+        let value = |e: u32| {
+            let at = point(e, dims);
+            let along = |a: AxisId| at.get(a as usize).copied();
+            self.flat.exprs.value_at(x, &self.flat.dims, &along)
+        };
+        let numbers = (0..len).map(value).collect::<Option<Vec<f64>>>()?;
+        let one = |(e, number): (usize, f64)| Equation {
+            var: v,
+            target: Target::One(e as u32),
+            axes: Vec::new(),
+            outer: 0,
+            x: self.flat.exprs.number(number),
+            written: true,
+        };
+        Some(numbers.into_iter().enumerate().map(one).collect())
     }
 
     /// `x` looked up in the variable's own table, the one at an element where
@@ -334,5 +398,6 @@ pub fn pin(flat: &mut Flat, equation: &Equation, at: &[u32]) -> Equation {
         axes,
         outer,
         x,
+        written: false,
     }
 }

@@ -112,6 +112,9 @@ pub struct Equation {
     pub axes: Vec<Axis>,
     pub outer: u32,
     pub x: ExprId,
+    /// Whether its text says no more than what is there: a number that `x` is
+    /// is then one that a person wrote, and not one that a function comes to.
+    pub written: bool,
 }
 
 impl Equation {
@@ -174,6 +177,11 @@ impl Flat {
         var.class == Class::Value
             && var.initial == (0, 0)
             && matches!(self.exprs.op(e.x), Op::Const(_))
+    }
+
+    /// Whether an equation is a number that a person wrote for its elements.
+    pub fn is_written_number(&self, e: &Equation) -> bool {
+        e.written && self.is_number(e)
     }
 
     /// The element of its variable an equation gives a value to at a point of

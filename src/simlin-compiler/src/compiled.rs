@@ -8,8 +8,9 @@ use crate::dims::NONE;
 use crate::emit::emit;
 use crate::finding::{Finding, FindingKind, Limits};
 use crate::ir::VarId;
-use crate::lower::{Class, Flat, in_order, lower, point, too_large};
+use crate::lower::{Class, Flat, Var, in_order, lower, point, too_large};
 use crate::machine::held;
+use crate::names::PATH;
 use crate::order::{Plan, Unordered, order};
 use crate::program::Program;
 use crate::project::Project;
@@ -71,7 +72,7 @@ fn compile_by(
         for e in flat
             .equations(var.equations)
             .iter()
-            .filter(|e| flat.is_number(e))
+            .filter(|e| flat.is_written_number(e))
         {
             let elements = (0..e.points())
                 .map(|k| flat.element(e, k))
@@ -153,17 +154,21 @@ impl Compiled {
     pub const TIME: u32 = 0;
 
     /// Every value a person can ask for and its place in memory: the clock's,
-    /// then the model's own, then each module's. They are named `time`, `x`,
-    /// `module·x`, `x[a,b]`: the names are canonical, and the last subscript
-    /// goes fastest. A model's own variable has a name of the clock's if there
-    /// is one. No other number is a place to ask a run for.
+    /// then the variables' in the order of their names, a module's where the
+    /// module's name is. They are named `time`, `x`, `module·x`, `x[a,b]`: the
+    /// names are canonical, and the last subscript goes fastest. A model's own
+    /// variable has a name of the clock's if there is one. No other number is a
+    /// place to ask a run for.
     pub fn values(&self) -> Vec<(String, u32)> {
+        let is_shown = |var: &Var| var.written && matches!(var.class, Class::Value | Class::Stock);
+        let shown = (0..self.flat.vars.len()).filter(|&v| is_shown(&self.flat.vars[v]));
+        let mut shown: Vec<(String, usize)> = shown
+            .map(|v| (self.flat.name(VarId(v as u32)), v))
+            .collect();
+        shown.sort_by(|a, b| a.0.split(PATH).cmp(b.0.split(PATH)));
         let mut out = Vec::new();
-        for (v, var) in self.flat.vars.iter().enumerate() {
-            if !var.written || !matches!(var.class, Class::Value | Class::Stock) {
-                continue;
-            }
-            let name = self.flat.name(VarId(v as u32));
+        for (name, v) in shown {
+            let var = &self.flat.vars[v];
             let at = self.program.slots[v].at;
             if var.dims.is_empty() {
                 out.push((name, at));

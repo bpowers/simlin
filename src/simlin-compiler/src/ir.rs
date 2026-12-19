@@ -352,13 +352,22 @@ impl Exprs {
         }
     }
 
-    /// The value of an expression that reads nothing but the position along
-    /// `axis`, which is `at`, from 0 on.
-    pub fn value_at(&self, x: ExprId, axis: AxisId, at: u32) -> Option<f64> {
-        let go = |x| self.value_at(x, axis, at);
+    /// The value of an expression that reads nothing but positions, at a point:
+    /// `at` is where that is along an axis, from 0 on.
+    pub fn value_at(
+        &self,
+        x: ExprId,
+        dims: &Dims,
+        at: &dyn Fn(AxisId) -> Option<u32>,
+    ) -> Option<f64> {
+        let go = |x| self.value_at(x, dims, at);
         Some(match self.op(x) {
             Op::Const(v) => v,
-            Op::Position(a) if a == axis => f64::from(at) + 1.0,
+            Op::Position(a) => f64::from(at(a)?) + 1.0,
+            Op::PositionIn(a, m) => match dims.map(m)[at(a)? as usize] {
+                NONE => f64::NAN,
+                place => f64::from(place) + 1.0,
+            },
             Op::Unary(op, a) => arithmetic::unary(op, go(a)?),
             Op::Binary(op, a, b) => arithmetic::binary(op, go(a)?, go(b)?),
             Op::Ternary(Ternary::If, c, t, f) => {

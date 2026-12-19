@@ -334,6 +334,7 @@ impl Lower<'_> {
                 axes: axes.clone(),
                 outer: outer.len() as u32,
                 x,
+                written: false,
             };
             self.flat.vars[var.0 as usize].equations = self.keep(vec![e]);
         }

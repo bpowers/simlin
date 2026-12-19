@@ -494,6 +494,7 @@ impl Lower<'_> {
                     axes: axes.clone(),
                     outer,
                     x,
+                    written: false,
                 }])
             })
         };

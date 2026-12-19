@@ -409,6 +409,12 @@ impl Run {
         self.memory[place as usize]
     }
 
+    /// Whether it has worked out its initial values, before which there are no
+    /// values to read.
+    pub fn is_started(&self) -> bool {
+        self.started
+    }
+
     /// How many rows it has saved.
     pub fn rows(&self) -> usize {
         self.saved

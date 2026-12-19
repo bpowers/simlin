@@ -157,11 +157,73 @@ fn what_can_be_given_a_value() {
     );
 }
 
-/// The values there are, by their names: the clock's, the model's own as they
-/// are declared, then the modules'.
+/// A number is one that is written: by an operator or a choice between numbers
+/// too, and by the place of an element, but not one that a function comes to.
+#[test]
+fn what_is_written_as_a_number() {
+    let settable = |head: &str, equation: &str, name: &str| {
+        let mut run = ready(&format!("{head}\n{equation}"));
+        run.set(place(&run, name), 1.0)
+    };
+    let head = "dim D = a b c\nk = 7\nz[D] = 1";
+    for (text, can) in [
+        ("2", true),
+        ("-(2+3)", true),
+        ("1 - 1/4", true),
+        ("5 mod 2", true),
+        ("MODULO(5, 2)", true),
+        ("IF 1 = 1 THEN 2 ELSE 3", true),
+        ("NOT 1", true),
+        ("PI", true),
+        ("INF", true),
+        ("SIZE(D) * 2", true),
+        ("2^3", false),
+        ("k", false),
+        ("k * 1", false),
+        ("ABS(-2)", false),
+        ("MAX(1, 2)", false),
+        ("QUANTUM(5, 2)", false),
+        ("REM(5, 2)", false),
+        ("SIZE(z[*])", false),
+        ("INIT(3)", false),
+        ("PREVIOUS(1, 2)", false),
+        ("1 + MAX(1, 2)", false),
+        ("DT", false),
+    ] {
+        assert_eq!(settable(head, &format!("y = {text}"), "y"), can, "{text}");
+    }
+    for (text, can) in [
+        ("3", true),
+        ("D", true),
+        ("D * 2 + 1", true),
+        ("IF D = 1 THEN 5 ELSE 6", true),
+        ("D + k", false),
+        ("MAX(D, 2)", false),
+        ("z", false),
+    ] {
+        assert_eq!(
+            settable(head, &format!("y[D] = {text}"), "y[b]"),
+            can,
+            "{text}"
+        );
+    }
+    // An element with no equation is the number 0.
+    assert!(settable(head, "y[a] = 5", "y[b]"));
+    // By the element, whatever the others are, and in more than one dimension.
+    let head = "dim D = a b c\ndim P = b c\ny[D,P] = IF D = P THEN D * 10 ELSE 0";
+    let mut run = ready(head);
+    assert!(run.set(place(&run, "y[c,b]"), 5.0));
+    run.to_end().unwrap();
+    let y = ["y[b,b]", "y[c,b]", "y[c,c]", "y[a,b]"].map(|n| series(&run, n)[0]);
+    assert_eq!(y, [20.0, 5.0, 30.0, 0.0]);
+}
+
+/// The values there are, by their names: the clock's, then in the names' order,
+/// a module's where the module's name is and an array's by its elements'
+/// places.
 #[test]
 fn values_have_names() {
-    let text = "dim D = a b\ndim N = 2\nmodule m = sub\nb = SMTH1(1, 2)\ny[N,D] = IF D = 1 THEN N ELSE y[N,D-1] * 10\ntable t = (0,1)\nstock A Stock = 1\nmodel sub\nk = 1";
+    let text = "dim D = a b\ndim N = 2\nmodule m = sub\nb = SMTH1(1, 2)\ny[N,D] = IF D = 1 THEN N ELSE y[N,D-1] * 10\ntable t = (0,1)\nstock A Stock = 1\nm b = 1\nmodel sub\nk = 1";
     let mut run = ready(text);
     let names: Vec<String> = run.compiled().values().into_iter().map(|v| v.0).collect();
     assert_eq!(
@@ -171,13 +233,14 @@ fn values_have_names() {
             "dt",
             "initial_time",
             "final_time",
+            "a_stock",
             "b",
+            "m\u{b7}k",
+            "m_b",
             "y[1,a]",
             "y[1,b]",
             "y[2,a]",
             "y[2,b]",
-            "a_stock",
-            "m\u{b7}k"
         ]
     );
     run.to_end().unwrap();
