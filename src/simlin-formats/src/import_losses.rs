@@ -27,14 +27,29 @@ pub struct ImportWarning {
     /// `comments`.
     pub one: String,
     pub many: String,
+    /// Whether the model runs otherwise than the file says because of it: an
+    /// integration method Simlin lacks, say, where a comment left out changes
+    /// no number.
+    pub changes_the_run: bool,
 }
 
 impl ImportWarning {
-    /// What `warnings` say the file loses, by kind over the whole file, in
-    /// the order each kind first appears: `746 comments, 245 graphs, and 3
-    /// images in this file are not kept`. None when there are none. A host
-    /// shows this where a row per place would be too many to read.
+    /// What `warnings` say of the file, in as few words as a person needs:
+    /// each that changes how the model runs, whole, then the rest by kind over
+    /// the whole file, in the order each kind first appears: `746 comments, 245
+    /// graphs, and 3 images in this file are not kept`. None when there are
+    /// none. A host shows this where a row per place would be too many to read.
     pub fn summary(warnings: &[ImportWarning]) -> Option<String> {
+        let (run, left_out): (Vec<_>, Vec<_>) = warnings.iter().partition(|w| w.changes_the_run);
+        let sentences: Vec<String> = run
+            .into_iter()
+            .map(|warning| warning.message.clone())
+            .chain(ImportWarning::counted_by_kind(&left_out))
+            .collect();
+        (!sentences.is_empty()).then(|| sentences.join(". "))
+    }
+
+    fn counted_by_kind(warnings: &[&ImportWarning]) -> Option<String> {
         // Each kind's words and total, in first appearance, found by kind.
         let mut kinds: Vec<(&str, &str, usize)> = Vec::new();
         let mut index: HashMap<&str, usize> = HashMap::new();
@@ -127,13 +142,16 @@ pub(crate) fn not_kept(
     where_: &str,
     names: &[String],
 ) -> ImportWarning {
-    counted(n, one, many, where_, ("is not kept", "are not kept"), names)
+    ImportWarning {
+        changes_the_run: false,
+        ..counted(n, one, many, where_, ("is not kept", "are not kept"), names)
+    }
 }
 
 /// A warning about `n` things of a kind, found `where_`, with up to three of
 /// their `names` as examples: [`not_kept`]'s sentence with what is said of
 /// them given, for one and for several. It is for a thing the project does
-/// hold, but not as the file has it:
+/// hold, but not as the file has it, so the model runs otherwise:
 ///
 /// - `1 graphical function type in the model is not one the reader knows, so
 ///   its function is read as continuous: 'type="stepwise" on effect'`
@@ -161,6 +179,7 @@ pub(crate) fn counted(
         count: n,
         one: one.to_owned(),
         many: many.to_owned(),
+        changes_the_run: true,
     }
 }
 
@@ -268,5 +287,26 @@ mod tests {
             Some("1 image in this file is not kept")
         );
         assert_eq!(ImportWarning::summary(&[]), None);
+
+        // What changes the numbers is said whole, before what does not.
+        let method = counted(
+            1,
+            "integration method",
+            "integration methods",
+            "in the file",
+            ("is not one Simlin has", "are not ones Simlin has"),
+            &names(&["gear"]),
+        );
+        assert_eq!(
+            ImportWarning::summary(&[warnings[3].clone(), method.clone()]).as_deref(),
+            Some(
+                "1 integration method in the file is not one Simlin has: 'gear'. \
+                 1 image in this file is not kept"
+            )
+        );
+        assert_eq!(
+            ImportWarning::summary(std::slice::from_ref(&method)),
+            Some(method.message)
+        );
     }
 }

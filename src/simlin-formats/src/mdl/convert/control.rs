@@ -203,6 +203,7 @@ impl<'input> ConversionContext<'input> {
             count: n,
             one: "control equation".to_owned(),
             many: "control equations".to_owned(),
+            changes_the_run: true,
         })
     }
 }

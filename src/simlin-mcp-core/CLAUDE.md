@@ -14,6 +14,7 @@ Native async-fn-in-trait (AFIT) avoids the heap allocation `async-trait` would f
 
 - `src/lib.rs` -- Module declarations + `pub use` re-exports for the stable surface (`ProjectAccess`, `OpenedProject`, `SaveOutcome`, `AccessError`, `SimlinMcpServer`, `ResourceContent`, `LoopDominanceSummary`, `DominantPeriodOutput`, `ErrorOutput`, `SourceFormat`).
 - `src/access.rs` -- The `ProjectAccess` trait plus the `OpenedProject` and `SaveOutcome` structs.
+  `OpenedProject::warnings` says what the file holds that the project does not keep, in one message prefixed `import:` (`ImportWarning::summary`); `read_model` and `edit_model` put it first in their `warnings`, an edit because it rewrites the file without it.
   `version` is the optimistic-lock token: a stateless impl returns `0`, an impl holding shared state returns a monotonically increasing counter.
   `save` returns a `SaveOutcome { version, warnings }`: `warnings` is the on-disk writer's non-fatal lossiness channel (today only the MDL writer produces any) and is always paired with a write that succeeded -- a serialization problem that would corrupt the file is an `Err`.
 - `src/errors.rs` -- `AccessError` (NotFound / IoError / ParseError / VersionMismatch / WriteError / Validation).

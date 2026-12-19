@@ -104,6 +104,10 @@ def load(path: Union[str, Path]) -> Model:
     Always returns the default/main model. For multi-model projects,
     access other models via model.project.get_model(name).
 
+    Warns (``RuntimeWarning``) of what a Vensim or XMILE file holds that the
+    model does not keep, such as a sketch's comments, or runs otherwise than
+    the file says, such as an integration method Simlin does not have.
+
     The result is in-memory: ``model.path`` is ``None`` and edits stay in
     memory until ``model.project.save_as(...)``. Use :func:`open` for a
     model that keeps writing itself back to its file.
@@ -131,7 +135,9 @@ def load(path: Union[str, Path]) -> Model:
     p = Path(path)
     data = _read_model_file(p)
     fmt = resolve_read_format(p, data)
-    return Project._from_bytes(data, fmt).get_model()
+    project = Project._from_bytes(data, fmt)
+    Project._warn_of_losses(data, fmt, p)
+    return project.get_model()
 
 
 # ``simlin.open`` deliberately mirrors the builtin's name for files, so it is

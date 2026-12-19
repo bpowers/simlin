@@ -266,7 +266,8 @@ pub struct EditModelOutput {
     /// diagram sync that failed (the edit landed but the diagram still shows
     /// the model as it was; the message carries a `diagram sync:` prefix), and
     /// an upsert that could not keep what the tool has no field for (the
-    /// message carries an `upsert:` prefix).
+    /// message carries an `upsert:` prefix), and what the file held that this
+    /// edit's rewrite of it leaves out (an `import:` prefix).
     /// A `dryRun` computes the writer warnings without writing, so an agent
     /// can preview what a real save would degrade.  Empty (and elided from
     /// JSON) when there are none.
@@ -397,17 +398,20 @@ pub async fn edit_model<A: ProjectAccess>(
 
     // Model-scoped non-fatal warnings (e.g. the LTM auto-flip advisory) to
     // include in the success response (GH #662).
-    let mut warnings: Vec<ErrorOutput> = simlin_engine::errors::collect_formatted_errors(
-        all_diagnostics
-            .iter()
-            .filter(|d| matches!(d.severity, simlin_engine::db::DiagnosticSeverity::Warning)),
-        &project,
-    )
-    .errors
-    .iter()
-    .filter(|e| e.model_name.as_ref().is_none_or(|name| name == &model_name))
-    .map(ErrorOutput::from)
-    .collect();
+    // What the edit's rewrite of the file leaves out of it comes first.
+    let mut warnings = opened.warnings;
+    warnings.extend(
+        simlin_engine::errors::collect_formatted_errors(
+            all_diagnostics
+                .iter()
+                .filter(|d| matches!(d.severity, simlin_engine::db::DiagnosticSeverity::Warning)),
+            &project,
+        )
+        .errors
+        .iter()
+        .filter(|e| e.model_name.as_ref().is_none_or(|name| name == &model_name))
+        .map(ErrorOutput::from),
+    );
     warnings.extend(upsert_warnings);
     warnings.extend(diagram_warning);
 

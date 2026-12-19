@@ -35,9 +35,11 @@ use simlin_engine::errors::{
 };
 use simlin_formats::buffa::Message;
 use simlin_formats::data_provider::FilesystemDataProvider;
+#[cfg(test)]
+use simlin_formats::open_xmile;
 use simlin_formats::{
-    load_csv, load_dat, open_vensim, open_vensim_with_data, open_xmile, to_mdl_with_warnings,
-    to_xmile,
+    ImportWarning, load_csv, load_dat, open_vensim_with_data_and_warnings,
+    open_vensim_with_warnings, open_xmile_with_warnings, to_mdl_with_warnings, to_xmile,
 };
 use simlin_formats::{project_io, serde};
 
@@ -267,7 +269,12 @@ fn open_model(input: &InputArgs) -> (DatamodelProject, Option<VisibleStocks>) {
             (open_vensim_model(input.path.as_deref(), &contents), None)
         }
         InputFormat::Protobuf => (open_binary(&mut BufReader::new(bytes.as_slice())), None),
-        InputFormat::Xmile => (open_xmile(&mut BufReader::new(bytes.as_slice())), None),
+        InputFormat::Xmile => (
+            saying_what_is_lost(open_xmile_with_warnings(&mut BufReader::new(
+                bytes.as_slice(),
+            ))),
+            None,
+        ),
         InputFormat::Systems => {
             let contents = model_text(&file_path, bytes);
             let systems_model = simlin_formats::systems::parse(&contents)
@@ -285,6 +292,19 @@ fn open_model(input: &InputArgs) -> (DatamodelProject, Option<VisibleStocks>) {
         Ok(project) => (project, visible),
         Err(err) => die!("model '{}' error: {}", &file_path, err),
     }
+}
+
+/// The project a file opened as, once what it does not keep of the file is
+/// said on STDERR, where it is not part of any output.
+fn saying_what_is_lost(
+    opened: Result<(DatamodelProject, Vec<ImportWarning>)>,
+) -> Result<DatamodelProject> {
+    opened.map(|(project, warnings)| {
+        if let Some(summary) = ImportWarning::summary(&warnings) {
+            eprintln!("warning: {summary}");
+        }
+        project
+    })
 }
 
 /// Parse a Vensim MDL model, resolving any `GET DIRECT *` external-data
@@ -316,10 +336,13 @@ fn open_vensim_model(path: Option<&Path>, contents: &str) -> Result<datamodel::P
                 _ => Path::new("."),
             };
             let provider = FilesystemDataProvider::new(base_dir);
-            open_vensim_with_data(contents, Some(&provider))
+            saying_what_is_lost(open_vensim_with_data_and_warnings(
+                contents,
+                Some(&provider),
+            ))
         }
         // stdin (pipe or `< file`): no model path to anchor a data root.
-        None => open_vensim(contents),
+        None => saying_what_is_lost(open_vensim_with_warnings(contents)),
     }
 }
 

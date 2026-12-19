@@ -17,7 +17,7 @@ use std::path::Path;
 use anyhow::Context as _;
 
 use crate::errors::AccessError;
-use crate::types::SourceFormat;
+use crate::types::{ErrorOutput, SourceFormat};
 
 /// Resolve the model name to use, falling back to the first model when the
 /// requested name is "main" and no model is literally named "main".
@@ -132,24 +132,46 @@ pub fn open_project(
     path: &Path,
     contents: &str,
 ) -> Result<(simlin_base::datamodel::Project, SourceFormat), AccessError> {
+    open_project_with_warnings(path, contents).map(|(project, format, _)| (project, format))
+}
+
+/// [`open_project`], also returning what the file holds that the project does
+/// not keep, as the one warning a client is shown: an edit writes the file
+/// again without it.
+pub fn open_project_with_warnings(
+    path: &Path,
+    contents: &str,
+) -> Result<
+    (
+        simlin_base::datamodel::Project,
+        SourceFormat,
+        Option<ErrorOutput>,
+    ),
+    AccessError,
+> {
+    let mut losses = Vec::new();
     let (mut project, format) = match format_for_extension(path) {
         Some(SourceFormat::Xmile) => {
             let mut reader = BufReader::new(contents.as_bytes());
-            let project = simlin_formats::open_xmile(&mut reader).map_err(|e| {
+            let opened = simlin_formats::open_xmile_with_warnings(&mut reader);
+            let (project, warnings) = opened.map_err(|e| {
                 AccessError::ParseError(anyhow::anyhow!(
                     "failed to parse XMILE: {}",
                     crate::errors::engine_error_text(&e)
                 ))
             })?;
+            losses = warnings;
             (project, SourceFormat::Xmile)
         }
         Some(SourceFormat::Mdl) => {
-            let project = simlin_formats::open_vensim(contents).map_err(|e| {
+            let opened = simlin_formats::open_vensim_with_warnings(contents);
+            let (project, warnings) = opened.map_err(|e| {
                 AccessError::ParseError(anyhow::anyhow!(
                     "failed to parse Vensim: {}",
                     crate::errors::engine_error_text(&e)
                 ))
             })?;
+            losses = warnings;
             (project, SourceFormat::Mdl)
         }
         Some(SourceFormat::NativeJson | SourceFormat::SdaiJson) => {
@@ -178,7 +200,14 @@ pub fn open_project(
     };
 
     ensure_variable_uids(&mut project);
-    Ok((project, format))
+    let warning = simlin_formats::ImportWarning::summary(&losses).map(|summary| ErrorOutput {
+        code: simlin_base::common::ErrorCode::Generic.to_string(),
+        message: format!("import: {summary}"),
+        model_name: None,
+        variable_name: None,
+        kind: "project".to_string(),
+    });
+    Ok((project, format, warning))
 }
 
 #[cfg(test)]
