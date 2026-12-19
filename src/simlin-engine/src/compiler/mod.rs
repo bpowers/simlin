@@ -1464,6 +1464,16 @@ fn collect_expr_array_views(expr: &Expr, out: &mut Vec<ArrayView>) {
             collect_expr_array_views(f, out);
             collect_expr_array_views(cond, out);
         }
+        // One element for each combination of the elements its indices read:
+        // `y[1 + v[*]]` is as long as `v`. A range among them is a run of
+        // elements whose length only the run knows, which has no shape here.
+        Expr::Subscript(_, indices, _, _) => {
+            for idx in indices {
+                if let SubscriptIndex::Single(e) = idx {
+                    collect_expr_array_views(e, out);
+                }
+            }
+        }
         _ => {}
     }
 }

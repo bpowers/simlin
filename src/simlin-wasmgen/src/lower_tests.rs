@@ -2972,16 +2972,16 @@ fn legacy_subscript_off_shifts_base_like_vm() {
 
 #[test]
 fn legacy_subscript_2d_fold_matches_vm() {
-    // arr[i, j] over a [2,3] row-major array in curr slots 0..6. The VM folds
-    // index = i0*bounds1 + i1 (the running index times the current bound plus
-    // the current index). i=2 (1-based -> 0-based 1), j=3 (1-based -> 0-based
+    // arr[i, j] over a [2,3] row-major array in curr slots 0..6, its indices
+    // gathered last axis first. The VM folds index = i0*bounds1 + i1 (the running
+    // index times the current bound plus the current index). i=2 (1-based -> 0-based 1), j=3 (1-based -> 0-based
     // 2): flat = 1*3 + 2 = 5 -> data[5].
     let data = [0.0, 1.0, 2.0, 10.0, 11.0, 12.0];
     let code = vec![
         Opcode::LoadConstant { id: 0 }, // i = 2.0
-        Opcode::PushSubscriptIndex { bounds: 2 },
         Opcode::LoadConstant { id: 1 }, // j = 3.0
         Opcode::PushSubscriptIndex { bounds: 3 },
+        Opcode::PushSubscriptIndex { bounds: 2 },
         Opcode::LoadSubscript { off: 0 },
     ];
     assert_eq!(run_dyn(code, vec![2.0, 3.0], &data), 12.0);
@@ -2993,9 +2993,9 @@ fn legacy_subscript_2d_oob_in_either_index_is_nan() {
     // Second index out of bounds (j=4 > 3) -> NaN even though i is valid.
     let code = vec![
         Opcode::LoadConstant { id: 0 }, // i = 1
-        Opcode::PushSubscriptIndex { bounds: 2 },
         Opcode::LoadConstant { id: 1 }, // j = 4 (oob)
         Opcode::PushSubscriptIndex { bounds: 3 },
+        Opcode::PushSubscriptIndex { bounds: 2 },
         Opcode::LoadSubscript { off: 0 },
     ];
     assert!(run_dyn(code, vec![1.0, 4.0], &data).is_nan());

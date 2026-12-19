@@ -2246,9 +2246,10 @@ impl Vm {
                 }
                 Opcode::LoadSubscript { off } => {
                     let result = if subscript_index_valid {
-                        // the subscript index is 1-based, but curr is 0-based.
+                        // Gathered last axis first (`codegen::walk_expr`), and
+                        // laid out first axis outermost.
                         let mut index = 0;
-                        for (i, bounds) in subscript_index.iter() {
+                        for (i, bounds) in subscript_index.iter().rev() {
                             index *= *bounds as usize;
                             index += *i as usize;
                         }

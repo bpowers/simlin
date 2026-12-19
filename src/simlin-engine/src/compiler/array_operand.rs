@@ -749,12 +749,14 @@ fn is_snapshot_view(expr: &Expr) -> bool {
 
 /// The four expression shapes `codegen::walk_expr_as_view` accepts. Anything
 /// else is a codegen error, which is exactly the set this pass rewrites.
+///
+/// A computed subscript is one while each index is one number: an index that
+/// reads an array (`y[1 + v[*]]`) reads an element of `y` for each of that
+/// array's, which is a value to compute rather than a view of `y`.
 fn is_view(expr: &Expr) -> bool {
-    matches!(
-        expr,
-        Expr::StaticSubscript(_, _, _)
-            | Expr::TempArray(_, _, _)
-            | Expr::Var(_, _)
-            | Expr::Subscript(_, _, _, _)
-    )
+    match expr {
+        Expr::StaticSubscript(_, _, _) | Expr::TempArray(_, _, _) | Expr::Var(_, _) => true,
+        Expr::Subscript(_, _, _, _) => super::find_expr_array_view(expr).is_none(),
+        _ => false,
+    }
 }

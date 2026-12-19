@@ -1609,10 +1609,12 @@ impl Context<'_> {
             return Err(oversubscribed_read(id.as_str(), loc));
         }
 
-        // An ARRAY-valued index (`a[b[*]]`) has no meaning: an index selects
-        // one element and nothing says which element of `b` supplies it.
+        // An ARRAY-valued index (`a[b[*]]`) has no meaning on its own: an index
+        // selects one element and nothing says which element of `b` supplies
+        // it. In an array builtin's operand each of them does, one at a time.
         for idx in indices {
-            if let IndexExpr3::Expr(expr) = idx
+            if !self.preserve_wildcards_for_iteration
+                && let IndexExpr3::Expr(expr) = idx
                 && expr.get_array_bounds().is_some()
             {
                 return sim_err!(

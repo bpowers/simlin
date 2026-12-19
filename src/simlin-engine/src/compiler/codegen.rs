@@ -1042,34 +1042,33 @@ impl<'module> Compiler<'module> {
                 Some(())
             }
             Expr::Subscript(base, indices, bounds, _) => {
-                // For scalar access (old-style Subscript), all indices must be Single
-                for (i, idx) in indices.iter().enumerate() {
-                    match idx {
-                        SubscriptIndex::Single(expr) => {
-                            // Propagate via `?` (matching the sibling walk_expr
-                            // call sites at the LookupForward/Backward and
-                            // PREVIOUS/INIT arms): a recoverable codegen Err here
-                            // -- e.g. a PREVIOUS whose arg survived helper
-                            // rewriting as a non-variable expression
-                            // (NotSimulatable) -- must flow back to the caller
-                            // (db/ltm/compile.rs gracefully drops the un-compilable
-                            // LTM synthetic fragment), never escalate to a panic (#363).
-                            self.walk_expr(expr)?.unwrap();
-                            let bounds = bounds[i] as VariableOffset;
-                            self.push(SymbolicOpcode::PushSubscriptIndex { bounds });
-                        }
-                        SubscriptIndex::Range(_, _) => {
-                            // Range subscripts should be handled via walk_expr_as_view
-                            // in reduction context, not through scalar walk_expr
-                            return sim_err!(
-                                Generic,
-                                "Range subscript in scalar context - use walk_expr_as_view"
-                                    .to_string()
-                            );
-                        }
-                    }
-                }
+                // Every index's value goes on the stack before the first is
+                // taken off it, because an index may read a subscript of its
+                // own (`m[i, y[j]]`): the VM gathers the indices of one read
+                // at a time, so a read inside another's would take the indices
+                // already gathered for its own. They come off last axis first.
                 assert!(indices.len() == bounds.len());
+                for idx in indices {
+                    let SubscriptIndex::Single(expr) = idx else {
+                        return sim_err!(
+                            NotSimulatable,
+                            format!(
+                                "'{}' is read over several elements, which ones the model works \
+                                 out as it runs, inside a larger array expression; give those \
+                                 elements a variable of their own",
+                                base.name
+                            )
+                        );
+                    };
+                    // An index is an arbitrary expression, so its refusal is
+                    // propagated rather than unwrapped (GH #363).
+                    self.walk_expr(expr)?.unwrap();
+                }
+                for &bound in bounds.iter().rev() {
+                    self.push(SymbolicOpcode::PushSubscriptIndex {
+                        bounds: bound as VariableOffset,
+                    });
+                }
                 self.push(SymbolicOpcode::LoadSubscript { var: base.clone() });
                 Some(())
             }
@@ -1996,6 +1995,22 @@ impl<'module> Compiler<'module> {
                     Err(_) => {}
                 }
             }
+            // A computed subscript reads one element for each step of the
+            // iteration, and its indices may read arrays to find it
+            // (`y[1 + v[*]]`).
+            Expr::Subscript(_, indices, _, _) => {
+                for idx in indices {
+                    match idx {
+                        SubscriptIndex::Single(e) => {
+                            self.collect_iter_source_views_impl(e, views, seen);
+                        }
+                        SubscriptIndex::Range(start, end) => {
+                            self.collect_iter_source_views_impl(start, views, seen);
+                            self.collect_iter_source_views_impl(end, views, seen);
+                        }
+                    }
+                }
+            }
             // Leaf expressions that don't contain views
             Expr::Const(_, _)
             | Expr::Var(_, _)
@@ -2003,8 +2018,7 @@ impl<'module> Compiler<'module> {
             | Expr::ModuleInput(_, _)
             | Expr::TempArrayElement(_, _, _, _) => {}
             // These shouldn't appear in iteration body expressions, but handle gracefully
-            Expr::Subscript(_, _, _, _)
-            | Expr::AssignCurr(_, _)
+            Expr::AssignCurr(_, _)
             | Expr::AssignNext(_, _)
             | Expr::AssignTemp(_, _, _)
             | Expr::EvalModule(_, _, _, _) => {}

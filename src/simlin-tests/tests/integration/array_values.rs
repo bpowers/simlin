@@ -15,6 +15,10 @@ use std::io::BufReader;
 use simlin_base::Results;
 use simlin_base::common::{Canonical, Ident};
 use simlin_base::datamodel::Project;
+use simlin_engine::db::{
+    DiagnosticSeverity, LtmOverlay, SimlinDb, collect_all_diagnostics,
+    sync_from_datamodel_incremental,
+};
 
 use crate::test_helpers::{vm_results_for_special, wasm_results_for_special};
 
@@ -59,6 +63,29 @@ fn assert_computes(project: &Project, expected: &[(&str, &[f64])]) {
             assert!(same, "{backend}: {name} is {got:?}, not {want:?}");
         }
     }
+}
+
+/// Hold `project` to being refused, with an error on `variable` whose message
+/// holds `why`.
+fn assert_refused(project: &Project, variable: &str, why: &str) {
+    let mut db = SimlinDb::default();
+    let sync = sync_from_datamodel_incremental(&mut db, project, None);
+    let errors: Vec<(String, String)> = collect_all_diagnostics(&db, sync.project, LtmOverlay::Off)
+        .iter()
+        .filter(|d| d.severity == DiagnosticSeverity::Error)
+        .map(|d| {
+            (
+                d.variable.clone().unwrap_or_default(),
+                d.reason().unwrap_or_default().to_string(),
+            )
+        })
+        .collect();
+    assert!(
+        errors
+            .iter()
+            .any(|(on, reason)| on == variable && reason.contains(why)),
+        "no error on {variable} saying {why:?}: {errors:?}"
+    );
 }
 
 const D: &str = r#"<dim name="D"><elem name="a"/><elem name="b"/><elem name="c"/></dim>"#;
@@ -114,6 +141,97 @@ fn nested_modules_and_the_main_model_each_read_their_own_arrays() {
             ("before", &[9.0; 3]),
             ("m.deep.out", &[132.0; 3]),
             ("after", &[133.0 + 3.0 * 133.0; 3]),
+        ],
+    );
+}
+
+const E: &str = r#"<dim name="E"><elem name="p"/><elem name="q"/><elem name="r"/></dim>"#;
+
+/// Three elements each of `v` (0, 1, 2), `w` (1, 2, 3) and `y` (10, 20, 30),
+/// then `variables`.
+fn over_e(variables: &str) -> Project {
+    xmile(
+        &format!("{E}{D}"),
+        &format!(
+            r#"<aux name="v"><dimensions><dim name="E"/></dimensions><eqn>E - 1</eqn></aux>
+<aux name="w"><dimensions><dim name="E"/></dimensions><eqn>E</eqn></aux>
+<aux name="y"><dimensions><dim name="E"/></dimensions><eqn>E * 10</eqn></aux>
+{variables}"#
+        ),
+        "",
+    )
+}
+
+/// A position each term of a sum computes picks the element that term reads.
+#[test]
+fn a_sum_reads_the_element_each_term_computes() {
+    let t = |eqn: &str| over_e(&format!(r#"<aux name="t"><eqn>{eqn}</eqn></aux>"#));
+    for (eqn, want) in [
+        ("SUM(y[INT(1 + v[*])] * w[*])", 10.0 + 40.0 + 90.0),
+        ("SUM(w[*] * y[INT(3 - v[*])])", 30.0 + 40.0 + 30.0),
+        ("SUM(y[INT(1 + v[*])])", 60.0),
+        ("SUM(y[1 + v[*]])", 60.0),
+        ("MAX(y[w[*]])", 30.0),
+        ("SUM(y[4 - INIT(w[*])] * w[*])", 30.0 + 40.0 + 30.0),
+        (
+            "SUM(y[INT(1 + VECTOR SORT ORDER(v[*], 0))] * w[*])",
+            30.0 + 40.0 + 30.0,
+        ),
+    ] {
+        assert_computes(&t(eqn), &[("t", &[want; 3])]);
+    }
+}
+
+/// A run of elements whose ends the model computes has no length to line up
+/// with the array beside it.
+#[test]
+fn a_moving_range_beside_an_array_is_refused() {
+    let project = over_e(
+        r#"<aux name="i"><eqn>1 + TIME</eqn></aux><aux name="t"><eqn>SUM(y[i:3] * w[*])</eqn></aux>"#,
+    );
+    assert_refused(&project, "t", "'y' is read over several elements");
+}
+
+/// An index may itself be a subscript, whichever axis it is on.
+#[test]
+fn a_subscript_inside_a_subscript_reads_its_own_element() {
+    let project = over_e(
+        r#"<aux name="m"><dimensions><dim name="E"/><dim name="D"/></dimensions><eqn>E * 10 + D</eqn></aux>
+<aux name="two"><eqn>2 + 0 * TIME</eqn></aux>
+<aux name="last"><eqn>m[two, w[two + 1]]</eqn></aux>
+<aux name="first"><eqn>m[w[two], two]</eqn></aux>
+<aux name="both"><eqn>m[w[w[two]], v[w[two + 1]]]</eqn></aux>
+<aux name="each"><dimensions><dim name="D"/></dimensions><eqn>m[w[two + 1], w[D * two / 2]]</eqn></aux>
+<aux name="past"><eqn>m[two, w[two + 2]]</eqn></aux>"#,
+    );
+    assert_computes(
+        &project,
+        &[
+            ("last", &[23.0; 3]),
+            ("first", &[22.0; 3]),
+            ("both", &[22.0; 3]),
+            ("each[a]", &[31.0; 3]),
+            ("each[b]", &[32.0; 3]),
+            ("each[c]", &[33.0; 3]),
+            ("past", &[f64::NAN; 3]),
+        ],
+    );
+}
+
+/// An element the model picks as it runs is one number beside the array it is
+/// combined with, read on its own or under a reducer of its own.
+#[test]
+fn a_moving_element_is_combined_with_every_element_of_an_array() {
+    let project = over_e(
+        r#"<aux name="i"><eqn>1 + TIME</eqn></aux>
+<aux name="element"><eqn>SUM(y[i] * w[*])</eqn></aux>
+<aux name="reduced"><eqn>SUM(ABS(v[*] * 2) * MEAN(w[i]))</eqn></aux>"#,
+    );
+    assert_computes(
+        &project,
+        &[
+            ("element", &[60.0, 120.0, 180.0]),
+            ("reduced", &[6.0, 12.0, 18.0]),
         ],
     );
 }
