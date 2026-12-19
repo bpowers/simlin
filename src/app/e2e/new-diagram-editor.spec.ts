@@ -383,6 +383,30 @@ test('the menu turns it on and off in the middle of things, and the browser reme
   await expect(page.locator('svg.simlin-canvas')).toBeVisible();
 });
 
+test('turned on with an edit on its way it waits for that, says so, and keeps the window', async ({ page }) => {
+  await site.keep('waits', {
+    auxiliaries: [{ name: 'one', equation: '1' }],
+    views: [{ viewBox, elements: [{ type: 'aux', uid: 1, name: 'one', x: 400, y: 300, labelSide: 'bottom' }] }],
+  } as unknown as JsonModel);
+  await site.open(page, 'waits', false);
+  await page.mouse.move(900, 600);
+  await page.mouse.wheel(-60, -30);
+  await expect.poll(async () => page.locator('svg.simlin-canvas > g').getAttribute('transform')).toContain(' 60 30)');
+  await holdWorker(page, { delay: 3000 });
+  await drag(page, [460, 330], [460, 430]);
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await page.getByRole('checkbox', { name: 'Try the new diagram editor' }).click();
+  await page.getByRole('button', { name: 'Close' }).first().click();
+  await expect(page.getByRole('status').filter({ hasText: 'when your last change is done' })).toBeVisible();
+  await expect(canvas(page)).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole('status').filter({ hasText: 'when your last change is done' })).toHaveCount(0);
+  await holdWorker(page, { delay: 0 });
+  // Taken hold of where it was seen before.
+  await drag(page, [460, 430], [500, 430]);
+  await expect.poll(async () => element(await site.saved('waits'), 'one')).toMatchObject({ x: 440, y: 400 });
+  expect((await site.saved('waits')).views![0].viewBox).toMatchObject({ x: 60, y: 30 });
+});
+
 // Letters are smoothed a little differently on a canvas, and that is all there
 // is to see: under one part in 255 for the fullest of these.
 for (const [file, settle] of [

@@ -1675,8 +1675,8 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     // While it is being opened there is nothing to show yet, unless it was
     // turned on with an edit on its way: then the diagram stays as it is until
     // that is through, and takes no press the new one would know nothing of.
-    const waits = wantsDiagram && diagram === undefined;
-    if (waits && !latest.current.state.controllerSnapshot.editsQueued) {
+    const waits = diagramWaits();
+    if (wantsDiagram && diagram === undefined && !waits) {
       return undefined;
     }
     if (wantsDiagram && diagram !== undefined && diagram !== 'lost') {
@@ -2593,6 +2593,19 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     );
   };
 
+  // Whether the new diagram editor was turned on with an edit on its way, and so
+  // cannot be opened yet (see the effect that opens it).
+  const diagramWaits = (): boolean =>
+    wantsDiagram && diagram === undefined && latest.current.state.controllerSnapshot.editsQueued;
+
+  const getDiagramWaitsNotice = (): React.ReactElement | undefined =>
+    !diagramWaits() ? undefined : (
+      <div className={styles.diagramWaits} role="status">
+        The new diagram editor opens when your last change is done. Until then the diagram cannot be edited; you can
+        turn it off in the menu.
+      </div>
+    );
+
   const handleZoomChange = React.useCallback((newZoom: number): void => {
     const view = getView();
     if (!view) {
@@ -2856,6 +2869,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
         {getSearchBar()}
         {getSharedModelBanner(sharedModelBannerInfo)}
         {getEngineUnavailableNotice()}
+        {getDiagramWaitsNotice()}
         {getCanvas()}
         {getSnackbar()}
         {getEditorControls()}

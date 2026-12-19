@@ -69,18 +69,22 @@ describe('the new diagram editor', () => {
     // that edit: what it makes next takes the uid of what the edit made, and a
     // flow it routes goes to where a stock was.
     describe('while an edit is on its way', () => {
-      /** Asks for it with the engine held back; the diagram stays, and answers to nothing until the edit is through. */
+      const waits = (p: Person): string | undefined =>
+        p.root.querySelector('[role="status"][class*="diagramWaits"]')?.textContent ?? undefined;
+      /** Asks for it with the engine held back; the diagram stays, and says why it answers to nothing until the edit is through. */
       async function asked(p: Person, go: () => void): Promise<void> {
         const before = p.names();
         await p.ask();
         expect(p.root.querySelector('.simlin-canvas canvas')).toBeNull();
         expect(p.names()).toEqual(before);
+        expect(waits(p)).toMatch(/^The new diagram editor opens when your last change is done\./);
         p.drag(Y, by(Y, 0, 90));
         p.click({ x: 850, y: 600 });
         expect(p.naming()).toBeUndefined();
         expect(p.names()).toEqual(before);
         go();
         await p.turn('scene');
+        expect(waits(p)).toBeUndefined();
         await p.settled();
         expect(await p.element('y')).toMatchObject({ x: 450, y: 200 });
       }
@@ -98,6 +102,20 @@ describe('the new diagram editor', () => {
         const elements = await p.elements();
         const uids = ['first', 'second'].map((name) => elements.find((el) => named(el) === name)?.uid);
         expect(uids).toEqual([22, 23]);
+      });
+
+      it('can be turned off again when that never ends, and the diagram answers', async () => {
+        const p = await Person.open('svg', PROJECT);
+        const go = p.holdEngine();
+        p.drag(Y, by(Y, 30, 0));
+        await p.ask();
+        expect(waits(p)).toContain('turn it off in the menu');
+        await p.turn('svg');
+        expect(waits(p)).toBeUndefined();
+        p.drag(X, by(X, 0, 40));
+        go();
+        expect(await p.element('x')).toMatchObject({ x: 200, y: 240 });
+        expect(await p.element('y')).toMatchObject({ x: 480, y: 200 });
       });
 
       it('routes from where a stock has gone, not from where it was', async () => {
