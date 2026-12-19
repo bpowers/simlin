@@ -1253,36 +1253,31 @@ pub fn incremental_layout(
     // upserted, renamed, or re-listed that variable), or where either end is an
     // element drawn for the first time, which carries no author's choice about
     // its connectors. A connector an author left out anywhere else stays out.
-    let named: HashSet<String> = patch
-        .ops
-        .iter()
-        .filter_map(|op| {
-            let ident = match op {
-                simlin_base::project_patch::ModelOperation::UpsertStock(s) => &s.ident,
-                simlin_base::project_patch::ModelOperation::UpsertFlow(f) => &f.ident,
-                simlin_base::project_patch::ModelOperation::UpsertAux(a) => &a.ident,
-                simlin_base::project_patch::ModelOperation::UpsertModule(m) => &m.ident,
-                simlin_base::project_patch::ModelOperation::RenameVariable { to, .. } => to,
-                simlin_base::project_patch::ModelOperation::UpdateStockFlows { ident, .. } => ident,
-                // A field edit that can change what the variable reads names it,
-                // as an upsert does; units and notes change no reads.
-                simlin_base::project_patch::ModelOperation::SetEquation { ident, .. }
-                | simlin_base::project_patch::ModelOperation::SetElementEquation {
-                    ident, ..
-                }
-                | simlin_base::project_patch::ModelOperation::SetLookup { ident, .. }
-                | simlin_base::project_patch::ModelOperation::SetDimensions { ident, .. } => ident,
-                simlin_base::project_patch::ModelOperation::SetUnits { .. }
-                | simlin_base::project_patch::ModelOperation::SetNotes { .. }
-                | simlin_base::project_patch::ModelOperation::DeleteVariable { .. }
-                | simlin_base::project_patch::ModelOperation::UpsertView { .. }
-                | simlin_base::project_patch::ModelOperation::DeleteView { .. }
-                | simlin_base::project_patch::ModelOperation::SetLoopName { .. }
-                | simlin_base::project_patch::ModelOperation::EditView { .. } => return None,
-            };
-            Some(canonicalize(ident).into_owned())
-        })
-        .collect();
+    let named_by = |op: &simlin_base::project_patch::ModelOperation| {
+        let ident = match op {
+            simlin_base::project_patch::ModelOperation::UpsertStock(s) => &s.ident,
+            simlin_base::project_patch::ModelOperation::UpsertFlow(f) => &f.ident,
+            simlin_base::project_patch::ModelOperation::UpsertAux(a) => &a.ident,
+            simlin_base::project_patch::ModelOperation::UpsertModule(m) => &m.ident,
+            simlin_base::project_patch::ModelOperation::RenameVariable { to, .. } => to,
+            simlin_base::project_patch::ModelOperation::UpdateStockFlows { ident, .. } => ident,
+            // A field edit that can change what the variable reads names it,
+            // as an upsert does; units and notes change no reads.
+            simlin_base::project_patch::ModelOperation::SetEquation { ident, .. }
+            | simlin_base::project_patch::ModelOperation::SetElementEquation { ident, .. }
+            | simlin_base::project_patch::ModelOperation::SetLookup { ident, .. }
+            | simlin_base::project_patch::ModelOperation::SetDimensions { ident, .. } => ident,
+            simlin_base::project_patch::ModelOperation::SetUnits { .. }
+            | simlin_base::project_patch::ModelOperation::SetNotes { .. }
+            | simlin_base::project_patch::ModelOperation::DeleteVariable { .. }
+            | simlin_base::project_patch::ModelOperation::UpsertView { .. }
+            | simlin_base::project_patch::ModelOperation::DeleteView { .. }
+            | simlin_base::project_patch::ModelOperation::SetLoopName { .. }
+            | simlin_base::project_patch::ModelOperation::EditView { .. } => return None,
+        };
+        Some(canonicalize(ident).into_owned())
+    };
+    let named: HashSet<String> = patch.ops.iter().filter_map(named_by).collect();
     let drawn_before: HashSet<String> = state
         .elements
         .iter()
@@ -1301,11 +1296,23 @@ pub fn incremental_layout(
         named.contains(to) || !drawn_before.contains(from) || !drawn_before.contains(to)
     };
     // Likewise a link the view draws for no dependency the model has goes only
-    // with an edit to its reader, and a variable the view does not draw is
-    // drawn only when the patch names it: an author who left a variable out of
-    // a view keeps it out whatever unrelated edit follows. Whatever the view
-    // drew stays drawn, rebuilt where its kind or attachment changed.
-    let keeps_connector = |to: &str| !named.contains(to);
+    // with an edit to its reader, which a rename, changing no reads, is not. A
+    // variable the view does not draw is drawn only when the patch names it: an
+    // author who left a variable out of a view keeps it out whatever unrelated
+    // edit follows. Whatever the view drew stays drawn, rebuilt where its kind
+    // or attachment changed.
+    let edited: HashSet<String> = patch
+        .ops
+        .iter()
+        .filter(|op| {
+            !matches!(
+                op,
+                simlin_base::project_patch::ModelOperation::RenameVariable { .. }
+            )
+        })
+        .filter_map(named_by)
+        .collect();
+    let keeps_connector = |to: &str| !edited.contains(to);
     let draws_element = |ident: &str| named.contains(ident) || drawn_before.contains(ident);
 
     // Between steps 3 and 4a: detect variables whose type changed (e.g., Aux -> Stock).
