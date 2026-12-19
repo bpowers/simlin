@@ -15,6 +15,8 @@
 
 import { describe, it, expect, afterAll, beforeAll, afterEach } from '@rstest/core';
 
+import { act } from '@testing-library/react';
+
 import { loadEngine } from './support/engine';
 import {
   A,
@@ -64,6 +66,34 @@ for (const canvas of ['svg', 'scene'] as readonly CanvasKind[]) {
       const p = await open();
       expect([...p.names().keys()].sort()).toEqual(['A', 'B', 'C', 'f', 'h', 'm', 'x', 'y', 'z']);
       expect(p.warnings()).toBe(1);
+    });
+
+    it('D5: draws the results of a run in what has them, and none where nothing runs', async () => {
+      const p = await open();
+      expect(p.results()).toBe(0);
+      Person.leave();
+      const text = JSON.stringify(PROJECT).replace('no such thing', '3');
+      const runs = await Person.open(canvas, JSON.parse(text) as typeof PROJECT);
+      // Three stocks, two flows, three variables, and an alias of one of them.
+      expect(runs.results()).toBe(9);
+      expect(runs.warnings()).toBe(0);
+    });
+
+    it('V1, V2: keeps the page from zooming, at the end of the wheel`s zoom and with Safari`s own pinch', async () => {
+      const p = await open();
+      const surface = p.surface()!;
+      const taken = (event: Event): boolean => {
+        act(() => void surface.dispatchEvent(event));
+        return event.defaultPrevented;
+      };
+      for (let i = 0; i < 2; i++) {
+        expect(taken(new WheelEvent('wheel', { deltaY: -1000, ctrlKey: true, bubbles: true, cancelable: true }))).toBe(
+          true,
+        );
+      }
+      for (const name of ['gesturestart', 'gesturechange', 'gestureend']) {
+        expect(taken(new Event(name, { bubbles: true, cancelable: true })), name).toBe(true);
+      }
     });
 
     it('P1, P3: a drag on nothing selects what its box holds, and shows it on the way', async () => {

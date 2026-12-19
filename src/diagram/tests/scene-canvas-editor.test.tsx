@@ -11,7 +11,7 @@
 
 import { describe, it, expect, beforeAll, afterEach, rs } from '@rstest/core';
 
-import { act, fireEvent } from '@testing-library/react';
+import { fireEvent } from '@testing-library/react';
 
 import type { JsonProject, JsonView } from '@simlin/engine';
 import { DiagramDocument } from '@simlin/engine/diagram-document';
@@ -144,25 +144,6 @@ describe('the new diagram editor', () => {
     await p.settled();
     expect(told()).not.toContain('x, variable');
     expect(p.surface()!.getAttribute('aria-hidden')).toBe('true');
-  });
-
-  it('V1, V2: keeps the page from zooming, with the wheel at the end of its zoom and with Safari`s own pinch', async () => {
-    const p = await Person.open('scene', PROJECT);
-    const surface = p.surface()!;
-    const wheel = (): boolean => {
-      let left = true;
-      act(() => {
-        left = fireEvent.wheel(surface, { deltaY: -1000, ctrlKey: true });
-      });
-      return left;
-    };
-    expect(wheel()).toBe(false);
-    expect(wheel()).toBe(false);
-    for (const name of ['gesturestart', 'gesturechange', 'gestureend']) {
-      const event = new Event(name, { bubbles: true, cancelable: true });
-      surface.dispatchEvent(event);
-      expect(event.defaultPrevented, name).toBe(true);
-    }
   });
 
   describe('opening', () => {

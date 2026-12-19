@@ -24,9 +24,9 @@ The rules behind the entries are in `2026-09-10-diagram-editing-core.md` (invari
 - **D5. Sparklines.** A stock, flow, auxiliary or alias with results of the last run draws them in its shape, an arrayed one a line for each element, in eight colours, on one scale that includes 0.
   A stored axis line is drawn at 0.
   Only the root model's variables have results.
-  Tested: what reaches the canvas, `project-controller.test.ts`; that an unchanged result redraws nothing, `src/notebook-widget/e2e/diagram-editing-perf.spec.ts`; what is drawn, no test.
+  Tested: what reaches the canvas, `project-controller.test.ts`; that an unchanged result redraws nothing, `src/notebook-widget/e2e/diagram-editing-perf.spec.ts`; that they are drawn, `diagram-behaviours.test.tsx`; where, `scene-canvas-sparkline.test.ts`.
 - **D6. Warning dots.** An orange dot on a stock, flow or auxiliary with an equation error, a unit error, an advisory or a drawn link that its equation disagrees with, and on a module with one if any module of the model has inputs wired.
-  Tested: which variables and modules have one, `project-controller-connector-sync.test.ts`, `connector-sync.test.ts`, `module-creation.test.ts`; that it is drawn, no test.
+  Tested: which variables and modules have one, `project-controller-connector-sync.test.ts`, `connector-sync.test.ts`, `module-creation.test.ts`; that it is drawn, `diagram-behaviours.test.tsx`.
 - **D7. Selected** elements and their labels are in the selection colour, a selected link is twice as thick, and a selected group's outline is.
   Tested: `canvas-gestures-selection.test.tsx`.
 - **D8. A drop target** under a dragged flow end or link is outlined in green when the drop is allowed and in red when not, also when it is reached through its alias.
@@ -64,7 +64,7 @@ The other files named below drive the real canvas.
 - **P7. A label's double click** opens its name for editing; a wobble between the clicks does not spoil it.
   Tested: `canvas-gestures-elements.test.tsx`.
 - **P8. A module's double click** opens its model, also while an undo is under way; a module without a model stays shut.
-  Tested: the rule, `gesture-planner-classify.test.ts`, and what opening does, `module-navigation-ui.test.tsx`; the double click itself, no test.
+  Tested: the rule, `gesture-planner-classify.test.ts`, and what opening does, `module-navigation-ui.test.tsx`; the double click itself, `diagram-behaviours.test.tsx`.
 - **P9. A second finger** drops what the first one was doing and starts a pinch; a third is ignored; any other second pointer drops the gesture.
   Tested: `canvas-gestures-lifecycle.test.tsx`.
 - **P10. While an undo or redo is under way** presses do nothing.
@@ -133,7 +133,7 @@ The arithmetic is `drawing/viewport.ts`, and `viewport.test.ts` tests each funct
 - **V1. The wheel** pans, by pixels, lines or pages; with Ctrl or Cmd, and by a trackpad's pinch, it zooms about the pointer, doubling every 100.
   Tested: `canvas-gestures-wheel.test.tsx`, `canvas-gestures-lifecycle.test.tsx`.
 - **V2. Safari's own pinch gesture** is kept from zooming the page.
-  Tested: no test.
+  Tested: `diagram-behaviours.test.tsx`; no test runs in Safari.
 - **V3. Two fingers** zoom and move what is under them.
   Tested: `canvas-gestures-pan-zoom.test.tsx`.
 - **V4. A pan let go in motion** runs on and slows down; a press or a wheel takes over from where it is.
@@ -198,3 +198,8 @@ A link's polarity and a link of several points are stored and not drawn; arrow k
 - A drag that starts with Shift or Command on something selected moves the selection; on the SVG canvas it takes that out of the selection and starts no drag.
 - Making an element and naming it is one step of undo, also for a flow, and an element whose first name is given up was never sent.
 - A dragged group outline moves without what is in it, as on the SVG canvas; the engine leaves room to change that.
+
+## Open for a decision, on both canvases
+
+- A link let go a few pixels off the middle of its target is bent through the point where it was let go, and so close to the target that is nearly a half circle.
+  Letting go on a target could give a straight link instead, to be bent afterwards by its line.

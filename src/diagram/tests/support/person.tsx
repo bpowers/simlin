@@ -60,7 +60,7 @@ interface Inside {
   readonly drag: Drag | undefined;
   readonly modelName: string;
   readonly disposed: boolean;
-  shown(): DiagramDocument;
+  readonly document: DiagramDocument;
 }
 
 const SIZE = 1000;
@@ -293,9 +293,16 @@ export class Person {
     this.clock.frame(ms);
     const session = this.session as unknown as Inside | undefined;
     if (session !== undefined && !session.disposed && session.drag === undefined) {
-      expect([...session.picture.elements()]).toEqual(session.shown().scene(session.modelName).elements);
+      expect([...session.picture.elements()]).toEqual(session.document.scene(session.modelName).elements);
       this.checks++;
     }
+  }
+
+  /** How many lines of results are drawn. */
+  results(): number {
+    return this.canvas === 'svg'
+      ? this.root.querySelectorAll('svg.simlin-canvas .simlin-sparkline-line').length
+      : this.painted.marks().filter(({ op, style }) => op === 'stroke' && style === '#2299dd').length;
   }
 
   /** How often the painted canvas was painted. */

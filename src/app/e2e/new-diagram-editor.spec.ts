@@ -333,7 +333,7 @@ test.describe('with fingers', () => {
   const along = (from: Finger, to: Finger): Finger[] =>
     [0, 0.2, 0.4, 0.6, 0.8, 1].map((t) => [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t]);
 
-  test('a model is made, moved, looked around in, deleted, undone and saved', async ({ page }) => {
+  test('a model is made, moved, bent, looked around in, deleted, undone, saved and opened again', async ({ page }) => {
     await site.keep('touched', { views: [{ elements: [], viewBox }] });
     await site.open(page, 'touched', true);
     await holdWorker(page, { delay: 700 });
@@ -348,10 +348,37 @@ test.describe('with fingers', () => {
     await touch(cdp, along([380, 400], [600, 400]));
     await page.keyboard.type('births');
     await page.keyboard.press('Enter');
+    await tool(page, 'Variable');
+    await touch(cdp, [[480, 600]]);
+    await page.keyboard.type('rate');
+    await page.keyboard.press('Enter');
+    await tool(page, 'Link');
+    await touch(cdp, along([480, 600], [480, 400]));
     await page.keyboard.press('Escape');
-    await atOnce(page).toEqual(['births, flow', 'Fish, stock']);
+    await atOnce(page).toEqual(['births, flow', 'Fish, stock', 'rate, variable']);
+
+    // The link is bent by its line, and the pipe pushed across itself.
+    await touch(cdp, [[480, 500]]);
+    await touch(cdp, along([480, 500], [540, 500]));
+    await touch(cdp, [[420, 400]]);
+    await touch(cdp, along([420, 400], [422, 320]));
+    const model = () => site.saved('touched');
+    await expect
+      .poll(async () => (element(await model(), 'births') as unknown as { points?: unknown[] })?.points?.length, {
+        timeout: 60_000,
+      })
+      .toBeGreaterThan(2);
+    const link = (await model()).views![0].elements.find((el) => el.type === 'link');
+    expect(link).toMatchObject({
+      fromUid: element(await model(), 'rate').uid,
+      toUid: element(await model(), 'births').uid,
+      arc: expect.any(Number),
+    });
     await touch(cdp, along([600, 400], [700, 440]));
 
+    // A tap on nothing closes the details, which lie over where the fingers go.
+    await touch(cdp, [[300, 750]]);
+    await expect(page.getByPlaceholder('Enter units...').or(page.getByText('Enter units...'))).toHaveCount(0);
     // One finger on nothing pans; two zoom about what is between them.
     await touch(cdp, along([900, 700], [860, 670]));
     await touch(cdp, along([600, 600], [500, 600]), along([800, 600], [900, 600]));
@@ -375,10 +402,14 @@ test.describe('with fingers', () => {
 
     await touch(cdp, [[(720 - 740) * 2 + 700, (440 - 630) * 2 + 600]]);
     await page.keyboard.press('Delete');
-    await atOnce(page).toEqual(['births, flow']);
+    await atOnce(page).toEqual(['births, flow', 'rate, variable']);
     await expect.poll(async () => (await site.saved('touched')).stocks ?? []).toEqual([]);
     await page.getByRole('button', { name: 'Undo' }).click();
-    await expect.poll(() => drawn(page)).toEqual(['births, flow', 'Fish, stock']);
+    await expect.poll(() => drawn(page)).toEqual(['births, flow', 'Fish, stock', 'rate, variable']);
     await expect.poll(async () => (await site.saved('touched')).stocks?.[0]?.inflows).toEqual(['births']);
+
+    await site.open(page, 'touched', true);
+    await expect.poll(() => drawn(page)).toEqual(['births, flow', 'Fish, stock', 'rate, variable']);
+    expect(element(await model(), 'Fish')).toMatchObject({ x: 720, y: 440 });
   });
 });
