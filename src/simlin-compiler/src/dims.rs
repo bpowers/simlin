@@ -236,6 +236,14 @@ impl Dims {
         (of != d && self.is_within(d, of)).then_some(of)
     }
 
+    /// The dimension that `d` by its name gives the numbers of: its own, or those
+    /// of the one it is declared to be a part of. In a subscript for `on` that
+    /// one is counted along `on`, where that has its elements.
+    pub fn counted_on(&self, d: DimId, on: Option<DimId>) -> DimId {
+        self.numbers_of(d)
+            .map_or(d, |of| on.filter(|&on| self.is_within(d, on)).unwrap_or(of))
+    }
+
     /// The largest dimension that `d` is a part of, the first declared of one
     /// size; `d` where there is none, and for a numbered one.
     pub fn whole(&self, d: DimId) -> DimId {

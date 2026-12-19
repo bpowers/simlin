@@ -415,14 +415,77 @@ fn an_element_of_another_dimension_is_no_subscript() {
         // Its number on another is written out.
         ("rate[Column.c2, c1]", 21.0),
         ("rate[Column.c2 + 1, c1]", 31.0),
-        // One of a part has its number there.
-        ("part[r2 + 1]", 3.0),
         // A variable's name is the variable, but where the dimension has it.
         ("rate[c3, c1]", 11.0),
         ("rate[c3 + 1, c1]", 21.0),
         ("rate[r1, c3]", 13.0),
     ] {
         super::check(&[(&of(x), "x", &[want])]);
+    }
+}
+
+/// In what is worked out for a subscript an element's name alone stands for one
+/// number. One that has another on the dimension it is a part of, or on one that
+/// is named beside it, is no number to work with till it is written out.
+#[test]
+fn an_element_of_two_numbers_is_written_out_in_a_subscript() {
+    let of = |equation: &str| {
+        format!(
+            "dim Row = r1 r2 r3\ndim Part = r2 r3 of Row\ndim Tail = r2 r3\ndim Back = r3 r2 r1\ndim D = a b c\ndim F = b c d\ndim Odd = p-q r-s\ndim End = r-s of Odd\nv[Row] = 10 * Row\npart[Part] = 10 * Part\nback[Back] = Row.r1\nf[F] = 10 * F\nend[End] = 1\n{equation}"
+        )
+    };
+    let two = |name: &str, (n, one, a): (u32, &str, &str), (m, other, b): (u32, &str, &str)| {
+        format!("'{name}' is number {n} in '{one}' and number {m} in '{other}': write {a} or {b}")
+    };
+    let part = two("r2", (1, "Part", "Part.r2"), (2, "Row", "Row.r2"));
+    let back = two("r3", (1, "Back", "Back.r3"), (3, "Row", "Row.r3"));
+    let overlap = two("b", (1, "F", "F.b"), (2, "D", "D.b"));
+    let tail = two("r2", (2, "Row", "Row.r2"), (1, "Tail", "Tail.r2"));
+    let odd = two(
+        "r-s",
+        (1, "End", "\"End\u{b7}r-s\""),
+        (2, "Odd", "\"Odd\u{b7}r-s\""),
+    );
+    for (equation, want, at) in [
+        ("x = part[r2 + 1]", &part, (5, 7)),
+        ("x = part[MAX(1, r2)]", &part, (12, 14)),
+        ("x = SUM(part[r2:MIN(r2, 2)])", &part, (16, 18)),
+        ("x[Row] = part[IF Row = r2 THEN 1 ELSE 2]", &part, (14, 16)),
+        ("x = back[r3 + 1]", &back, (5, 7)),
+        ("x = end[\"r-s\" * 1]", &odd, (4, 9)),
+        // Of dimensions that neither is a part of the other, and of a part that
+        // is not declared to be one.
+        ("x[D] = f[IF D = b THEN 1 ELSE 2]", &overlap, (9, 10)),
+        ("x[Tail] = v[IF Tail = r2 THEN 1 ELSE 3]", &tail, (12, 14)),
+    ] {
+        let found = check(&text::read(&of(equation)).0).findings;
+        let [one] = &found[..] else {
+            panic!("{equation}: {found:?}")
+        };
+        assert_eq!((one.kind, &one.message), (Subscript, want), "{equation}");
+        let span = one.place.unwrap().span;
+        assert_eq!((span.start, span.end), at, "{equation}");
+    }
+    for (equation, name, want) in [
+        ("x = part[r2]", "x", 20.0),
+        ("x = SUM(part[r2:r3])", "x", 50.0),
+        ("x = part[Part.r2 + 1]", "x", 30.0),
+        ("x = part[Row.r2 - 1]", "x", 20.0),
+        (
+            "x[Row] = part[IF Row = Row.r2 THEN 1 ELSE 2]",
+            "x[r2]",
+            20.0,
+        ),
+        ("x[D] = f[IF D = D.b THEN 1 ELSE 2]", "x[b]", 10.0),
+        // One number on both, or one that nothing here has another of.
+        ("x = part[MAX(1, v[r2] / 10 - 1)]", "x", 20.0),
+        ("x = v[r2 + 1]", "x", 30.0),
+        ("x = f[b + 1]", "x", 20.0),
+        ("x[Part] = v[IF Part = r2 THEN 1 ELSE 3]", "x[r2]", 10.0),
+        // A variable of the name is that.
+        ("r2 = 1\nx = part[r2 + 1]", "x", 30.0),
+    ] {
+        super::check(&[(&of(equation), name, &[want])]);
     }
 }
 

@@ -475,12 +475,7 @@ impl Lower<'_> {
         {
             return Ok(found);
         }
-        let inside = Context {
-            on: Some(d.dim),
-            alone: false,
-            ..cx.clone()
-        };
-        let x = self.expression(&inside, n, read)?;
+        let x = self.in_subscript(cx, d.dim, n, read)?;
         Ok(Subscript::At(self.computed(x, d)))
     }
 
@@ -632,18 +627,13 @@ impl Lower<'_> {
                 "a range whose ends change as the model runs is for SUM and its like, of one array by itself: give what it is in a variable of its own",
             );
         }
-        let inside = Context {
-            on: Some(d.dim),
-            alone: false,
-            ..cx.clone()
-        };
         let mut bounds = [0; 2];
         for (bound, n) in bounds.iter_mut().zip(ends) {
             *bound = match self.ast.node(n) {
                 Node::Name(_) if let Some(at) = self.fixed(d, n) => {
                     self.flat.exprs.number(f64::from(at) + 1.0)
                 }
-                _ => self.expression(&inside, n, read)?,
+                _ => self.in_subscript(cx, d.dim, n, read)?,
             };
             let each = self
                 .axes

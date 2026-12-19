@@ -25,6 +25,9 @@ The root `CLAUDE.md` holds the development rules; this file is a map of where fu
 - **Nothing runs that is refused, and nothing runs in silence.**
   Where a meaning is not settled the answer is a refusal that says so, never a number.
   What a model that runs has wrong all the same is a warning (`FindingKind::is_warning`): a read past the end of a dimension at every time or a lookup in an element's table without points (`lower/past_end.rs`), a connection of a module to no port, and what `lower/notes.rs` has.
+- **An element's name alone has a meaning only where it can have one.**
+  In a subscript it is an element of the dimension there; in what is worked out for one it is its number, and refused where that is not the same on the whole of that dimension or on one named beside it.
+  Anywhere else it is written with its dimension, `Region.north`.
 - **All there is to say is said in one go.**
   `check` looks at every model of a project, those that the main model does not use by themselves, and goes on past a fault: each clause of an equation is told of, and circles are looked for beside other faults.
   A text that a person sees is looked at though no run has it: an input's own equation, and the one for all other elements where every element has its own.

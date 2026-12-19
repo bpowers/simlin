@@ -232,6 +232,68 @@ fn another_dimensions_element(p: &mut Project, pick: &mut dyn FnMut(usize) -> us
     });
 }
 
+/// The dimension that the word at `at` is a subscript on, in the text of a
+/// variable of `model`, if it is one of a variable whose name is a word.
+fn subscripted<'a>(
+    p: &'a Project,
+    model: &datamodel::Model,
+    text: &str,
+    at: usize,
+) -> Option<&'a datamodel::Dimension> {
+    let (mut depth, mut nth) = (0, 0);
+    let open = text[..at].char_indices().rev().find(|(_, c)| {
+        depth += i32::from(*c == ']') - i32::from(*c == '[');
+        nth += usize::from(*c == ',' && depth == 0);
+        depth < 0
+    });
+    let before = text[..open?.0].trim_end();
+    let name = &before[words(before).pop().filter(|w| w.0.end == before.len())?.0];
+    let variable = model.get_variable(&canonicalize(name))?;
+    let on = match variable.get_equation()? {
+        datamodel::Equation::Scalar(_) => return None,
+        datamodel::Equation::ApplyToAll(dims, _) => dims.get(nth)?,
+        datamodel::Equation::Arrayed(dims, ..) => dims.get(nth)?,
+    };
+    p.dimensions
+        .iter()
+        .find(|d| canonicalize(&d.name) == canonicalize(on))
+}
+
+/// Works with the number of an element of a part of a dimension that has another
+/// number on the whole.
+fn an_element_of_two_numbers(p: &mut Project, pick: &mut dyn FnMut(usize) -> usize) {
+    let number = |d: &datamodel::Dimension, name: &str| {
+        let name = canonicalize(name);
+        elements(d).iter().position(|e| canonicalize(e) == name)
+    };
+    let has_two = |part: &datamodel::Dimension, name: &str| {
+        p.dimensions.iter().any(|whole| {
+            elements(whole).len() > elements(part).len()
+                && elements(part).iter().all(|e| number(whole, e).is_some())
+                && number(part, name).is_some_and(|n| number(whole, name) != Some(n))
+        })
+    };
+    let mut all = Vec::new();
+    for (m, model) in p.models.iter().enumerate() {
+        for (v, variable) in model.variables.iter().enumerate() {
+            for (t, text) in texts(&mut variable.clone()).into_iter().enumerate() {
+                for (at, in_subscript) in words(text) {
+                    let on = subscripted(p, model, text, at.start).filter(|_| in_subscript);
+                    if on.is_some_and(|on| has_two(on, &text[at.clone()])) {
+                        all.push((m, v, t, at.end));
+                    }
+                }
+            }
+        }
+    }
+    if !all.is_empty() {
+        let (m, v, t, end) = all.swap_remove(pick(all.len()));
+        p.models[m].variables.rewrite(|all| {
+            texts(&mut all[v]).swap_remove(t).insert_str(end, " + 1");
+        });
+    }
+}
+
 fn swapped(p: &mut Project, pick: &mut dyn FnMut(usize) -> usize) {
     one_variable(p, pick, |all, at, pick| {
         let other = pick(all.len());
@@ -419,6 +481,7 @@ pub const BREAKS: &[Break] = &[
         "an element of another dimension",
         another_dimensions_element,
     ),
+    ("an element of two numbers", an_element_of_two_numbers),
 ];
 
 /// A project broken in one way. `seed` picks where, by a few numbers that differ
@@ -858,12 +921,14 @@ fn sweep(paths: &[String], places: u64) -> Swept {
 /// In how many places each model is broken in each way.
 const PLACES: u64 = 3;
 
-/// None of them, a module, arrays, an element in a subscript, and a table.
-const FEW: [&str; 5] = [
+/// None of them, a module, arrays, an element in a subscript, one of a part of a
+/// dimension, and a table.
+const FEW: [&str; 6] = [
     "test/test-models/samples/teacup/teacup.xmile",
     "test/modules_hares_and_foxes/modules_hares_and_foxes.stmx",
     "test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl",
     "test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl",
+    "test/test-models/tests/subrange_merge/test_subrange_merge.mdl",
     "test/lookup_minimal/lookup_minimal.xmile",
 ];
 

@@ -83,7 +83,8 @@ impl Lower<'_> {
     /// along it, and an element's its position there.
     ///
     /// By its name alone an element is one of the dimension that a subscript is
-    /// for, however deep in what is worked out there, and has its number on that.
+    /// for, however deep in what is worked out there, and has its number on that,
+    /// if it has no other ([`Lower::elements_have_one_number`]).
     /// Anywhere else it has its dimension's name before it: "To use subscript
     /// index names in other parts of equations, they MUST be prefixed with the
     /// dimension name" (XMILE 1.0 section 3.7.1). A slip for a variable's name,
@@ -126,8 +127,11 @@ impl Lower<'_> {
             return not_over(self.names.str(s), span);
         }
         if let Some(on) = cx.on.filter(|_| self.flat.dims.is_element(s)) {
-            let dimension = &self.project.dimensions[on.0 as usize].name;
-            let message = format!("'{}' is not an element of '{dimension}'", self.names.str(s));
+            let message = format!(
+                "'{}' is not an element of '{}'",
+                self.names.str(s),
+                self.declared(on)
+            );
             return fault(FindingKind::Subscript, span, message);
         }
         let mut wrong = unknown_variable(&self.names, s, span);
@@ -143,29 +147,130 @@ impl Lower<'_> {
     /// that is an element's.
     fn as_an_element(&self, s: Sym) -> Option<String> {
         let dims = &self.flat.dims;
-        // As the project has them, and as an equation can.
+        let of: Vec<DimId> = dims.ids().filter(|&d| dims.has(d, s).is_some()).collect();
+        let written: Vec<String> = of.iter().map(|&d| self.written_out(d, s)).collect();
+        match (&of[..], &written[..]) {
+            ([], _) => None,
+            ([d], [one]) => Some(format!(
+                "the element of '{}' is written {one}",
+                self.declared(*d)
+            )),
+            _ => Some(format!(
+                "the elements of that name are written {}",
+                listed(&written)
+            )),
+        }
+    }
+
+    /// A dimension's name as the project has it.
+    fn declared(&self, d: DimId) -> &str {
+        &self.project.dimensions[d.0 as usize].name
+    }
+
+    /// An element of `d` with that one's name before it, as the project has the
+    /// two and as an equation can.
+    fn written_out(&self, d: DimId, element: Sym) -> String {
         let spelled = |name: &str| name.split_whitespace().collect::<Vec<_>>().join("_");
-        let mut whose = "";
-        let mut written = Vec::new();
-        for (d, declared) in dims.ids().zip(&self.project.dimensions) {
-            if let (Some(at), Elements::Names(names)) = (dims.has(d, s), &declared.elements) {
-                let (dim, element) = (spelled(&declared.name), spelled(&names[at as usize]));
-                let path = format!("{dim}.{element}");
-                written.push(if is_word(&path) {
-                    path
-                } else {
-                    format!("\"{dim}{PATH}{element}\"")
-                });
-                whose = &declared.name;
+        let declared = &self.project.dimensions[d.0 as usize];
+        let at = self.flat.dims.has(d, element);
+        let element = match (&declared.elements, at) {
+            (Elements::Names(names), Some(at)) => &names[at as usize],
+            _ => self.names.str(element),
+        };
+        let (dim, element) = (spelled(&declared.name), spelled(element));
+        let path = format!("{dim}.{element}");
+        if is_word(&path) {
+            path
+        } else {
+            format!("\"{dim}{PATH}{element}\"")
+        }
+    }
+
+    /// What is worked out for a subscript, or for an end of a range, on `on`.
+    pub fn in_subscript(
+        &mut self,
+        cx: &Context,
+        on: DimId,
+        n: NodeId,
+        read: Read,
+    ) -> Lowered<ExprId> {
+        self.elements_have_one_number(cx, on, n)?;
+        let inside = Context {
+            on: Some(on),
+            alone: false,
+            ..cx.clone()
+        };
+        self.expression(&inside, n, read)
+    }
+
+    /// Refuses an element by its name alone in what is worked out for a subscript
+    /// on `on`, where it has another number on the dimension that `on` is a part
+    /// of, or on one that is named beside it: in `x[IF Row = r2 THEN 1 ELSE 2]`,
+    /// with `x` over a part of `Row`, the `r2` that is asked for is `Row`'s, and
+    /// the number that of the part.
+    fn elements_have_one_number(&mut self, cx: &Context, on: DimId, n: NodeId) -> Lowered<()> {
+        let mut names = Vec::new();
+        self.names_beside(n, &mut names);
+        let mut elements = names.clone();
+        elements.retain(|&(s, _)| {
+            self.flat.dims.has(on, s).is_some() && self.find(cx.scope, s).is_none()
+        });
+        if elements.is_empty() {
+            return Ok(());
+        }
+        let dims = &self.flat.dims;
+        let named = names.iter().filter_map(|&(s, _)| dims.named(s));
+        let others: Vec<DimId> = std::iter::once(dims.whole(on))
+            .chain(named.map(|d| dims.counted_on(d, Some(on))))
+            .collect();
+        for (s, span) in elements {
+            let Some(at) = dims.has(on, s) else {
+                continue;
+            };
+            let other = others.iter().find_map(|&d| {
+                let there = dims.has(d, s)?;
+                (there != at).then_some((d, there))
+            });
+            if let Some((other, there)) = other {
+                let message = format!(
+                    "'{}' is number {} in '{}' and number {} in '{}': write {} or {}",
+                    self.names.str(s),
+                    at + 1,
+                    self.declared(on),
+                    there + 1,
+                    self.declared(other),
+                    self.written_out(on, s),
+                    self.written_out(other, s)
+                );
+                return fault(FindingKind::Subscript, span, message);
             }
         }
-        match &written[..] {
-            [] => None,
-            [one] => Some(format!("the element of '{whose}' is written {one}")),
-            all => Some(format!(
-                "the elements of that name are written {}",
-                listed(all)
-            )),
+        Ok(())
+    }
+
+    /// The names in an expression that are not in a subscript of its own, each
+    /// with its place.
+    fn names_beside(&self, n: NodeId, out: &mut Vec<(Sym, Span)>) {
+        match self.ast.node(n) {
+            Node::Name(s) => out.push((s, self.ast.span(n))),
+            Node::Negate(a) | Node::Plus(a) | Node::Not(a) | Node::Transpose(a) => {
+                self.names_beside(a, out);
+            }
+            Node::Binary(_, a, b) => {
+                self.names_beside(a, out);
+                self.names_beside(b, out);
+            }
+            Node::If(a, b, c) => [a, b, c].iter().for_each(|&n| self.names_beside(n, out)),
+            Node::Call(_, args) => {
+                let args = self.ast.list(args);
+                args.iter().for_each(|&n| self.names_beside(n, out));
+            }
+            Node::Number(_)
+            | Node::Index(..)
+            | Node::Star
+            | Node::StarOf(_)
+            | Node::Range(..)
+            | Node::Position(_) => {}
         }
     }
 
@@ -191,10 +296,8 @@ impl Lower<'_> {
             };
             Some(m)
         };
-        let along = dims
-            .numbers_of(d)
-            .map(|of| cx.on.filter(|&on| dims.is_within(d, on)).unwrap_or(of));
-        let numbers = along.and_then(|of| dims.within(d, of));
+        let along = dims.counted_on(d, cx.on);
+        let numbers = (along != d).then(|| dims.within(d, along)).flatten();
         let map = match (on_d, numbers) {
             (Some(on_d), Some(numbers)) => {
                 let of = |&at: &u32| dims.map(numbers).get(at as usize).copied().unwrap_or(NONE);
