@@ -154,7 +154,7 @@ pub fn project_to_mdl_with_warnings(project: &Project) -> Result<(String, Vec<Ex
     }
 
     let writer = MdlWriter::new();
-    writer.write_project(project)
+    writer.write_project(&crate::written_names::named_as_in_equations(project))
 }
 
 /// The single non-macro ("main") model of a macro-bearing project, or

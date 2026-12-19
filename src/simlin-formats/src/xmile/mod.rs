@@ -1490,7 +1490,7 @@ fn test_sim_specs_parsing() {
 }
 
 pub fn project_to_xmile(project: &datamodel::Project) -> Result<String> {
-    let file: File = project.clone().into();
+    let file: File = crate::written_names::named_as_in_equations(project).into();
 
     let mut writer = Writer::new_with_indent(Cursor::new(Vec::new()), b' ', 4);
 
