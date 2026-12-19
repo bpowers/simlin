@@ -190,11 +190,11 @@ fn a_staged_plan_leaves_the_hosts_database_as_it_found_it() {
 }
 
 /// A plan that changes only the run specs runs the model's own program under
-/// them: nothing is staged, so no query runs during it, and the host's next
-/// read of the project runs none either. The run is the one a model with
-/// those specs makes, bit for bit. A plan that replaces an equation stages,
-/// and so does a spec change on a model with a conveyor, whose expansion
-/// reads the specs.
+/// them: nothing is staged. A run with its loops is made from the database, so
+/// there it shows: the first runs queries, one under other specs runs none, and
+/// neither does the host's next. The run is the one a model with those specs
+/// makes, bit for bit. A plan that replaces an equation stages, and so does a
+/// spec change on a model with a conveyor, whose expansion reads the specs.
 #[test]
 fn a_plan_of_run_specs_alone_stages_nothing() {
     use simlin_engine::db::exec_probe::ProbedDb;
@@ -210,10 +210,14 @@ fn a_plan_of_run_specs_alone_stages_nothing() {
             waiting: None,
             cancelled: None,
         };
-        execute(&mut ws, &model, plan).unwrap()
+        let (with_loops, ()) =
+            execute_then(&mut ws, &model, plan, LtmOverlay::On, |_, _, _| ()).unwrap();
+        (execute(&mut ws, &model, plan).unwrap(), with_loops)
     };
     let bodies = |probed: &ProbedDb| -> usize { probed.counts().values().map(|(n, _)| n).sum() };
+    probed.reset();
     run(&mut probed, &RunPlan::default());
+    assert!(bodies(&probed) > 0, "the count is of what a run asks for");
 
     let specs = SpecsChange {
         stop: Some(33.0),
@@ -222,7 +226,7 @@ fn a_plan_of_run_specs_alone_stages_nothing() {
         ..SpecsChange::default()
     };
     probed.reset();
-    let results = run(
+    let (results, with_loops) = run(
         &mut probed,
         &RunPlan {
             specs: specs.clone(),
@@ -232,10 +236,12 @@ fn a_plan_of_run_specs_alone_stages_nothing() {
     assert_eq!(bodies(&probed), 0, "{:?}", probed.counts());
     run(&mut probed, &RunPlan::default());
     assert_eq!(bodies(&probed), 0, "the host's next run compiles nothing");
-    assert_eq!(
-        (results.specs.stop, results.specs.dt, results.specs.method),
-        (33.0, 0.125, simlin_base::results::Method::RungeKutta4)
-    );
+    for results in [&results, &with_loops] {
+        assert_eq!(
+            (results.specs.stop, results.specs.dt, results.specs.method),
+            (33.0, 0.125, simlin_base::results::Method::RungeKutta4)
+        );
+    }
 
     // The same specs written into the model.
     let mut written = project.clone();
