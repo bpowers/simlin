@@ -1948,6 +1948,17 @@ describe('ProjectController results before the rest', () => {
     await controller.dispose();
   });
 
+  it('a change of the run settings is saved first: how long the last run took says nothing of the next', async () => {
+    const { controller, since, saves } = await opened();
+    const simSpecs = { startTime: 0, endTime: 10, dt: '0.00005' };
+    const settings = { projectOps: [{ type: 'setSimSpecs' as const, payload: { simSpecs } }] };
+    await controller.enqueueModelEdit({ label: 'sim specs', buildPatch: () => settings });
+    await controller.whenIdle();
+    expect(since()).toEqual(['applyPatch', ...READ_BACK, ...SAVE, ...RUN, ...ERRORS, ...LINKS]);
+    expect(saves).toHaveLength(1);
+    await controller.dispose();
+  });
+
   it('an edit that changes no model makes no run', async () => {
     const { controller, since } = await opened();
     await controller.enqueueModelEdit({ label: 'nothing', buildPatch: () => ({ models: [] }) });

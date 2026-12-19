@@ -1522,7 +1522,16 @@ export class ProjectController {
       this.fail(item, err.message ?? `Unknown error during ${item.label}`);
       return false;
     }
-    const hasRun = !this.disposed && (await this.runBeforeReadBack(item, patch, engine));
+    // What a patch the engine planned does to the model shows only once the
+    // project is read back, so such an edit never runs before that.
+    const planned = item.patch !== undefined;
+    const changesModel = !planned && patchChangesModel(patch);
+    if (changesModel) {
+      this.requestMaintenance('sim');
+    }
+    if (!planned) {
+      await this.runBeforeReadBack(item, patch, engine);
+    }
     if (this.disposed) {
       return false;
     }
@@ -1546,9 +1555,9 @@ export class ProjectController {
         return false;
       }
     }
-    if (
-      item.patch !== undefined ? !sameVariables(committed, this.committed, item.modelName) : patchChangesModel(patch)
-    ) {
+    if (changesModel) {
+      this.requestMaintenance('save', 'errors', 'connectors');
+    } else if (planned && !sameVariables(committed, this.committed, item.modelName)) {
       this.requestMaintenance('save', 'errors', 'connectors', 'sim');
     } else {
       // Only views changed. A view feeds no simulation, no diagnostic and no
@@ -1558,31 +1567,31 @@ export class ProjectController {
       // model: a C-LEARN-sized run and its follow-up render take seconds.
       this.requestMaintenance('save');
     }
-    if (hasRun) {
-      this.maintenance.delete('sim');
-    }
     return true;
   }
 
   /**
    * Run the model a patch was just applied to and show its results, before the
-   * project is read back; whether it did. Only for a model-only edit: until the
-   * read back, the rendered model has the variables it had, and a diagram edit
-   * renames, creates and deletes them. And only for the last of a burst, which
-   * costs one run.
+   * project is read back, if a run is pending and is known to be quick. Only for
+   * a model-only edit: until the read back, the rendered model has the variables
+   * it had, and a diagram edit renames, creates and deletes them. Only for the
+   * last of a burst, which costs one run. And not for a change of the project
+   * itself, as of the settings of its run: how long the last run took says
+   * nothing of the next, and the save would wait for it.
    */
-  private async runBeforeReadBack(item: EditItem, patch: JsonProjectPatch, engine: EngineApi): Promise<boolean> {
+  private async runBeforeReadBack(item: EditItem, patch: JsonProjectPatch, engine: EngineApi): Promise<void> {
     const isLast = this.queue.length === 1;
-    if (item.nextView !== undefined || !isLast || !patchChangesModel(patch) || this.lastRunMs > QuickRunBoundMs) {
-      return false;
+    const isOfProject = (patch.projectOps ?? []).length > 0;
+    const isQuick = this.lastRunMs <= QuickRunBoundMs && !isOfProject;
+    if (this.disposed || item.nextView !== undefined || !isLast || !isQuick || !this.maintenance.has('sim')) {
+      return;
     }
     try {
       await this.runSim(engine);
-      return true;
+      this.maintenance.delete('sim');
     } catch {
       // The engine did not answer. Reading the project back says what is wrong,
-      // and if that goes well the run is asked for again in its turn.
-      return false;
+      // and if that goes well the run is still pending.
     }
   }
 
