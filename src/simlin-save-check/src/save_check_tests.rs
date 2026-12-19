@@ -451,6 +451,68 @@ fn equations_are_compared_in_their_canonical_form() {
     );
 }
 
+/// An equation that leaves out the subscripts of an array is the one that
+/// writes them (XMILE 1.0 section 3.7.1), for one equation of every element,
+/// an element's own, a default, an initial value and a scalar's; and one that
+/// writes others is another equation.
+#[test]
+fn subscripts_an_equation_leaves_out_are_read_as_written() {
+    let model = |equation: Equation| {
+        let mut project = TestProject::new("p")
+            .named_dimension("d", &["a", "b"])
+            .named_dimension("e", &["p", "q"])
+            .array_aux("price[d]", "d * 2")
+            .array_aux("cost[e, d]", "e + d")
+            .aux("x", "0", None)
+            .build_datamodel();
+        project = with_variable(&project, "x", |variable| {
+            let Variable::Aux(aux) = variable else {
+                panic!("x is an auxiliary");
+            };
+            aux.equation = equation;
+        });
+        project
+    };
+    let every = |text: &str| Equation::ApplyToAll(vec!["d".into()], text.into());
+    let each = |a: &str, b: &str, default: Option<&str>, initial: Option<&str>| {
+        Equation::Arrayed(
+            vec!["d".into()],
+            vec![
+                ("a".into(), a.into(), initial.map(str::to_string), None),
+                ("b".into(), b.into(), None, None),
+            ],
+            default.map(str::to_string),
+            default.is_some(),
+        )
+    };
+    let scalar = |text: &str| Equation::Scalar(text.into());
+    for (bare, written) in [
+        (
+            every("price * 2 + SUM(cost)"),
+            every("price[d] * 2 + SUM(cost[*, d])"),
+        ),
+        (
+            each("price", "price + 1", None, Some("price")),
+            each("price[a]", "price[b] + 1", None, Some("price[d]")),
+        ),
+        (
+            each("1", "2", Some("-price"), None),
+            each("1", "2", Some("-price[d]"), None),
+        ),
+        (scalar("SUM(price)"), scalar("SUM(price[*])")),
+    ] {
+        let changes = structure(&model(bare), &model(written));
+        assert_eq!(changes, Vec::<String>::new());
+    }
+    assert_eq!(
+        structure(&model(every("price * 2")), &model(every("price[a] * 2"))),
+        [
+            "'x' is computed as 'price[a] * 2' for element 'a' in the save, not as 'price[d] * 2' \
+             (and 1 more element)"
+        ]
+    );
+}
+
 /// An arrayed variable over `d` (a, b) whose elements hold `equations`, each
 /// beside a table when `tables`, with `default` as its `:EXCEPT:` default,
 /// applied or not.

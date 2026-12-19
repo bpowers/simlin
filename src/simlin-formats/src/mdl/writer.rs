@@ -15,16 +15,20 @@ use std::fmt::Write;
 
 use super::builtins::{SymbolClass, classify_symbol, to_lower_space};
 use super::convert::is_external_data_placeholder;
+use super::implied_subscripts::{Implied, LhsSubscript, implied_at, implied_subscripts};
 use super::lexer::{RawLexer, RawToken};
 use simlin_base::ast::{
     BinaryOp, Expr0, IndexExpr0, NodeShape, UnaryOp, Visitor, paren_if_necessary,
 };
-use simlin_base::builtins::UntypedBuiltinFn;
-use simlin_base::common::{Error, ErrorCode, ErrorKind, Result};
+use simlin_base::builtins::{ArgKind, BuiltinSig, UntypedBuiltinFn};
+use simlin_base::common::{
+    CanonicalDimensionName, CanonicalElementName, Error, ErrorCode, ErrorKind, Result,
+};
 use simlin_base::datamodel::view_element::{self, LinkPolarity, LinkShape};
 use simlin_base::datamodel::{
     self, DimensionElements, Equation, GraphicalFunction, View, ViewElement,
 };
+use simlin_base::dimensions::Dimension;
 use simlin_base::lexer::LexerType;
 use unicode_xid::UnicodeXID;
 
@@ -468,16 +472,128 @@ fn format_mdl_element_key(element_key: &str, dims: &[String], ctx: &WriterContex
     element_key
         .split(',')
         .enumerate()
-        .map(|(at, part)| {
-            let Some(dim) = dims.get(at) else {
-                return format_mdl_ident(part);
-            };
-            ctx.indexed_element(dim, part.trim())
-                .or_else(|| ctx.declared_element(dim, part))
-                .unwrap_or_else(|| format_mdl_ident(part))
+        .map(|(at, part)| match dims.get(at) {
+            Some(dim) => format_mdl_element(part, dim, ctx),
+            None => format_mdl_ident(part),
         })
         .collect::<Vec<_>>()
         .join(",")
+}
+
+/// One part of an element key, an element of `dim`, as it is written
+/// ([`format_mdl_element_key`]).
+fn format_mdl_element(part: &str, dim: &str, ctx: &WriterContext) -> String {
+    ctx.indexed_element(dim, part.trim())
+        .or_else(|| ctx.declared_element(dim, part))
+        .unwrap_or_else(|| format_mdl_ident(part))
+}
+
+/// The left-hand side an equation is written under: what a name in it that
+/// writes no subscripts is read over.
+pub(super) struct Lhs<'a> {
+    /// The variable's display name.
+    pub name: &'a str,
+    /// The variable's dimensions, none for a scalar.
+    dims: &'a [String],
+    /// One for each of `dims`: what it names, and how it is written.
+    subscripts: Vec<(LhsSubscript, String)>,
+}
+
+impl<'a> Lhs<'a> {
+    /// The left-hand side naming each of `dims`, or none for a scalar.
+    pub(super) fn over(name: &'a str, dims: &'a [String]) -> Self {
+        Lhs {
+            name,
+            dims,
+            subscripts: dims.iter().map(|dim| lhs_range(dim)).collect(),
+        }
+    }
+
+    /// The left-hand side of a variable over `dims` with these subscripts.
+    pub(super) fn with(
+        name: &'a str,
+        dims: &'a [String],
+        subscripts: Vec<(LhsSubscript, String)>,
+    ) -> Self {
+        Lhs {
+            name,
+            dims,
+            subscripts,
+        }
+    }
+
+    /// The name and subscripts, as written.
+    pub(super) fn text(&self) -> String {
+        if self.subscripts.is_empty() {
+            return self.name.to_owned();
+        }
+        format!("{}[{}]", self.name, written_subscripts(&self.subscripts))
+    }
+}
+
+/// The subscript naming `dim`.
+pub(super) fn lhs_range(dim: &str) -> (LhsSubscript, String) {
+    (
+        LhsSubscript::Range(CanonicalDimensionName::from_raw(dim)),
+        format_mdl_ident(dim),
+    )
+}
+
+/// The subscripts naming the element `key` of a variable over `dims`.
+pub(super) fn lhs_element(
+    key: &str,
+    dims: &[String],
+    ctx: &WriterContext,
+) -> Vec<(LhsSubscript, String)> {
+    key.split(',')
+        .zip(dims)
+        .map(|(part, dim)| {
+            (
+                LhsSubscript::Element(CanonicalElementName::from_raw(part.trim())),
+                format_mdl_element(part, dim, ctx),
+            )
+        })
+        .collect()
+}
+
+pub(super) fn written_subscripts(subscripts: &[(LhsSubscript, String)]) -> String {
+    subscripts
+        .iter()
+        .map(|(_, written)| written.as_str())
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// What the call around a name does with an axis the equation does not
+/// iterate.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Operand {
+    /// Nothing: the name is one value of the equation's element.
+    Value,
+    /// Runs over it, for each element of the equation (`SUM`).
+    Reduced,
+    /// Reads every axis whole, whatever the equation iterates (`VECTOR SORT
+    /// ORDER`).
+    Whole,
+}
+
+impl Operand {
+    /// What the argument at `position` of a call of `function` with `arity`
+    /// arguments is to it, inside a call where a name is `self`.
+    fn of_argument(self, function: &str, arity: usize, position: usize) -> Operand {
+        let Some(signature) = BuiltinSig::by_name(function) else {
+            return self;
+        };
+        if signature.unary_reduces && arity == 1 {
+            return Operand::Reduced;
+        }
+        let kinds = signature.arg_kinds;
+        match kinds.get(position).or(kinds.last()) {
+            Some(ArgKind::Array { whole: true }) => Operand::Whole,
+            Some(ArgKind::Array { whole: false }) => Operand::Reduced,
+            _ => self,
+        }
+    }
 }
 
 /// The name an indexed dimension's element at `position` (1-based) is
@@ -678,6 +794,96 @@ impl WriterContext {
             Some(defined) => defined.clone(),
             None => format_mdl_ident(ident),
         }
+    }
+
+    /// A reference to the variable `ident`, which its equation writes without
+    /// subscripts, with the subscripts it stands for under `lhs`
+    /// ([`implied_subscripts`]). An axis `lhs` does not supply is one the
+    /// call around it runs over, `Dim!`. Where no call does, an axis holding
+    /// the elements of one of the equation's dimensions is read by their
+    /// names, as Vensim reads it (`Switching In[Cats]` for a flow over
+    /// another dimension of the same elements, `subscript_switching`); any
+    /// other is a read the engine refuses, written with the axis's own name.
+    fn implied_reference(&self, ident: &str, lhs: &Lhs<'_>, operand: Operand) -> String {
+        let name = self.reference(ident);
+        let canonical = simlin_base::common::canonicalize(ident);
+        let Some(own) = self.var_dims.get(canonical.as_ref()) else {
+            return name;
+        };
+        let known = |names: &[String]| -> Option<Vec<Dimension>> {
+            names
+                .iter()
+                .map(|dim| {
+                    self.dims
+                        .get(&CanonicalDimensionName::from_raw(dim))
+                        .cloned()
+                })
+                .collect()
+        };
+        let (Some(source), Some(over)) = (known(own), known(lhs.dims)) else {
+            return name;
+        };
+        let named: Vec<LhsSubscript> = lhs.subscripts.iter().map(|(s, _)| s.clone()).collect();
+        let implied = match operand {
+            Operand::Whole => vec![None; source.len()],
+            Operand::Value | Operand::Reduced => {
+                implied_subscripts(&source, &over, &named, &self.dims)
+            }
+        };
+        let mut supplied: Vec<bool> = vec![false; over.len()];
+        for subscript in &implied {
+            if let Some(Implied::AsOnTheLeft(at)) = subscript {
+                supplied[*at] = true;
+            }
+        }
+        let mut by_name = |axis: &Dimension| {
+            let at = (0..over.len()).find(|&at| {
+                !supplied[at] && self.dims.declares_every_element_of(axis, &over[at])
+            })?;
+            supplied[at] = true;
+            Some(implied_at(axis, at, &over[at], named.get(at)?, &self.dims))
+        };
+        let written: Vec<String> = implied
+            .into_iter()
+            .zip(&source)
+            .zip(own)
+            .map(|((implied, axis), dim)| {
+                let implied = match operand {
+                    Operand::Value => implied.or_else(|| by_name(axis)),
+                    Operand::Reduced | Operand::Whole => implied,
+                };
+                match implied {
+                    Some(Implied::AsOnTheLeft(at)) => lhs.subscripts[at].1.clone(),
+                    Some(Implied::Element(element)) => {
+                        format_mdl_element(element.as_str(), dim, self)
+                    }
+                    Some(Implied::OwnDimension) => format_mdl_ident(dim),
+                    None if operand == Operand::Value => format_mdl_ident(dim),
+                    None => format!("{}!", format_mdl_ident(dim)),
+                }
+            })
+            .collect();
+        format!("{name}[{}]", written.join(", "))
+    }
+
+    /// The rate of a stock with these flows, in the equation under `lhs`.
+    pub(super) fn stock_rate(&self, flows: &StockFlows, lhs: &Lhs<'_>) -> String {
+        let flow = |ident: &str| self.implied_reference(ident, lhs, Operand::Value);
+        let mut rate = String::new();
+        for (i, inflow) in flows.inflows.iter().enumerate() {
+            if i > 0 {
+                rate.push('+');
+            }
+            rate.push_str(&flow(inflow));
+        }
+        for outflow in &flows.outflows {
+            rate.push('-');
+            rate.push_str(&flow(outflow));
+        }
+        if rate.is_empty() {
+            rate.push('0');
+        }
+        rate
     }
 
     /// The context, knowing the names `model`'s definitions are written
@@ -1399,6 +1605,10 @@ fn recognize_vensim_patterns(
 
 struct MdlPrintVisitor<'a> {
     ctx: &'a WriterContext,
+    /// The left-hand side the equation is written under.
+    lhs: &'a Lhs<'a>,
+    /// What the calls around the expression do with an array.
+    operand: Operand,
     /// What the walk wrote as the nearest thing Vensim has rather than as
     /// itself, for the caller to warn about.
     inexact: Inexact,
@@ -1419,6 +1629,33 @@ struct Inexact {
 }
 
 impl MdlPrintVisitor<'_> {
+    /// A name inside a subscript: a dimension, an element or a scalar, never
+    /// an array to subscript in its turn.
+    fn walk_in_index(&mut self, expr: &Expr0) -> String {
+        match expr {
+            Expr0::Var(id, _) => self
+                .ctx
+                .element_value(id.as_str())
+                .unwrap_or_else(|| self.ctx.reference(id.as_str())),
+            other => self.walk(other),
+        }
+    }
+
+    /// The arguments of a call of `function`.
+    fn walk_arguments(&mut self, function: &str, args: &[Expr0]) -> Vec<String> {
+        let around = self.operand;
+        let written = args
+            .iter()
+            .enumerate()
+            .map(|(position, arg)| {
+                self.operand = around.of_argument(function, args.len(), position);
+                self.walk(arg)
+            })
+            .collect();
+        self.operand = around;
+        written
+    }
+
     /// Walk a subscript index at a known position of a known subscripted
     /// variable. A wildcard here recovers Vensim's bang form `Dim!` from the
     /// variable's declared dimension at that position; every other index kind
@@ -1521,9 +1758,11 @@ impl Visitor<String> for MdlPrintVisitor<'_> {
             IndexExpr0::StarRange(id, _) => {
                 format!("{}!", format_mdl_ident(id.as_str()))
             }
-            IndexExpr0::Range(l, r, _) => format!("{}:{}", self.walk(l), self.walk(r)),
+            IndexExpr0::Range(l, r, _) => {
+                format!("{}:{}", self.walk_in_index(l), self.walk_in_index(r))
+            }
             IndexExpr0::DimPosition(n, _) => format!("@{n}"),
-            IndexExpr0::Expr(e) => self.walk(e),
+            IndexExpr0::Expr(e) => self.walk_in_index(e),
         }
     }
 
@@ -1544,10 +1783,10 @@ impl Visitor<String> for MdlPrintVisitor<'_> {
                     s.clone()
                 }
             }
-            Expr0::Var(id, _) => self
-                .ctx
-                .element_value(id.as_str())
-                .unwrap_or_else(|| self.ctx.reference(id.as_str())),
+            Expr0::Var(id, _) => self.ctx.element_value(id.as_str()).unwrap_or_else(|| {
+                self.ctx
+                    .implied_reference(id.as_str(), self.lhs, self.operand)
+            }),
             Expr0::App(UntypedBuiltinFn(func, args), _) => {
                 // The engine reads a MODULO call as its MOD operator
                 // (`builtins_visitor`), unless the project defines a MODULO
@@ -1580,12 +1819,14 @@ impl Visitor<String> for MdlPrintVisitor<'_> {
                     }
                 }
                 // Vensim lookup calls use `table_name ( input )` syntax
-                // rather than `LOOKUP(table_name, input)`.
+                // rather than `LOOKUP(table_name, input)`, an element's table
+                // of an arrayed one included (`table_name[Dim] ( input )`).
                 if func == "lookup"
                     && args.len() == 2
-                    && let Expr0::Var(table_ident, _) = &args[0]
+                    && let Expr0::Var(table_ident, _) | Expr0::Subscript(table_ident, _, _) =
+                        &args[0]
                 {
-                    let table_name = self.ctx.reference(table_ident.as_str());
+                    let table_name = self.walk(&args[0]);
                     let input = self.walk(&args[1]);
                     // An Extrapolate lookup table is marked extrapolating only
                     // by a `TABXL` call site on re-import (MDL has no
@@ -1640,7 +1881,7 @@ impl Visitor<String> for MdlPrintVisitor<'_> {
                 if !self.ctx.vensim_reads_call(func, &mdl_name) {
                     self.inexact.unknown_functions.push(mdl_name.clone());
                 }
-                let converted: Vec<String> = args.iter().map(|e| self.walk(e)).collect();
+                let converted = self.walk_arguments(func, args);
                 let reordered = reorder_args(&mdl_name, converted);
                 format!("{}({})", mdl_name, reordered.join(", "))
             }
@@ -1717,13 +1958,16 @@ pub fn expr0_to_mdl(expr: &Expr0) -> String {
 /// Convert an `Expr0` AST to MDL-format equation text using model context for
 /// wildcard-subscript recovery and builtin/variable disambiguation.
 pub fn expr0_to_mdl_ctx(expr: &Expr0, ctx: &WriterContext) -> String {
-    expr0_to_mdl_noting(expr, ctx).0
+    expr0_to_mdl_noting(expr, &Lhs::over("", &[]), ctx).0
 }
 
-/// [`expr0_to_mdl_ctx`], with what the text spells inexactly.
-fn expr0_to_mdl_noting(expr: &Expr0, ctx: &WriterContext) -> (String, Inexact) {
+/// [`expr0_to_mdl_ctx`] in an equation under `lhs`, with what the text spells
+/// inexactly.
+fn expr0_to_mdl_noting(expr: &Expr0, lhs: &Lhs<'_>, ctx: &WriterContext) -> (String, Inexact) {
     let mut visitor = MdlPrintVisitor {
         ctx,
+        lhs,
+        operand: Operand::Value,
         inexact: Inexact::default(),
     };
     let text = visitor.walk(expr);
@@ -1733,8 +1977,9 @@ fn expr0_to_mdl_noting(expr: &Expr0, ctx: &WriterContext) -> (String, Inexact) {
 /// Convert an XMILE equation string to MDL text via Expr0 round-trip.
 ///
 /// `ctx` supplies the model's variable/dimension knowledge so wildcard
-/// subscripts and shadowed builtins render correctly. `name` is the display name
-/// of the variable the equation belongs to, used only for the warning below.
+/// subscripts and shadowed builtins render correctly. `lhs` is the left-hand
+/// side the equation is written under, which decides the subscripts of a name
+/// that leaves them out ([`WriterContext::implied_reference`]).
 ///
 /// # The fallback arm warns (#912)
 ///
@@ -1750,10 +1995,11 @@ fn expr0_to_mdl_noting(expr: &Expr0, ctx: &WriterContext) -> (String, Inexact) {
 /// before this point.)
 fn equation_to_mdl(
     xmile_eqn: &str,
-    name: &str,
+    lhs: &Lhs<'_>,
     ctx: &WriterContext,
     warnings: &mut Vec<ExportWarning>,
 ) -> String {
+    let name = lhs.name;
     if xmile_eqn.is_empty() {
         return String::new();
     }
@@ -1775,7 +2021,7 @@ fn equation_to_mdl(
             if holds_a_nested_active_initial(&ast, true) {
                 warnings.push(nested_active_initial_warning(name, xmile_eqn));
             }
-            let (text, mut inexact) = expr0_to_mdl_noting(&ast, ctx);
+            let (text, mut inexact) = expr0_to_mdl_noting(&ast, lhs, ctx);
             inexact.unknown_functions.sort();
             inexact.unknown_functions.dedup();
             for function in &inexact.unknown_functions {
@@ -2101,9 +2347,8 @@ fn write_variable_entry_ctx_warn(
                 .unwrap_or_else(|| wrap_active_initial(eqn, compat));
             write_single_entry(
                 buf,
-                &name,
+                &Lhs::over(&name, &[]),
                 &effective_eqn,
-                &[],
                 units,
                 doc,
                 effective_gf,
@@ -2112,15 +2357,13 @@ fn write_variable_entry_ctx_warn(
             );
         }
         Equation::ApplyToAll(dims, eqn) => {
-            let dim_names: Vec<&str> = dims.iter().map(|d| d.as_str()).collect();
             let effective_eqn = data_source_eqn
                 .clone()
                 .unwrap_or_else(|| wrap_active_initial(eqn, compat));
             write_single_entry(
                 buf,
-                &name,
+                &Lhs::over(&name, dims),
                 &effective_eqn,
-                &dim_names,
                 units,
                 doc,
                 effective_gf,
@@ -2435,22 +2678,10 @@ fn write_stock_variable(
 ) {
     // The sets the engine integrates (`datamodel::distinct_stock_flows`): a
     // repeat written into the INTEG would make Vensim integrate the flow twice.
-    let inflows = datamodel::distinct_stock_flows(&stock.inflows).flows;
-    let outflows = datamodel::distinct_stock_flows(&stock.outflows).flows;
-    let mut net_flow = String::new();
-    for (i, inflow) in inflows.iter().enumerate() {
-        if i > 0 {
-            net_flow.push('+');
-        }
-        net_flow.push_str(&ctx.reference(inflow));
-    }
-    for outflow in &outflows {
-        net_flow.push('-');
-        net_flow.push_str(&ctx.reference(outflow));
-    }
-    if net_flow.is_empty() {
-        net_flow.push('0');
-    }
+    let flows = StockFlows {
+        inflows: datamodel::distinct_stock_flows(&stock.inflows).flows,
+        outflows: datamodel::distinct_stock_flows(&stock.outflows).flows,
+    };
 
     let name = display_name_for_ident(&stock.ident, display_names);
     warn_dropped_non_negative(&name, &stock.compat, warnings);
@@ -2461,40 +2692,26 @@ fn write_stock_variable(
     // an ACTIVE INITIAL wrap. The result is XMILE-form text (or the brace-
     // stripped GET DIRECT form) that `equation_to_mdl` renders to MDL.
     let data_source_eqn = compat_get_direct_equation(&stock.compat);
-    let stock_initial = |eqn: &str, warnings: &mut Vec<ExportWarning>| -> String {
+    let mut write_whole = |dims: &[String], eqn: &str, warnings: &mut Vec<ExportWarning>| {
         let initial_src = data_source_eqn
             .clone()
             .unwrap_or_else(|| wrap_active_initial(eqn, &stock.compat));
-        equation_to_mdl(&initial_src, &name, ctx, warnings)
+        write_stock_entry(
+            buf,
+            &Lhs::over(&name, dims),
+            &flows,
+            &initial_src,
+            &stock.units,
+            &stock.documentation,
+            ctx,
+            warnings,
+        );
     };
 
     let per_element = arrayed::per_element_for_vensim(&stock.equation, &name, ctx, warnings);
     match per_element.as_ref().unwrap_or(&stock.equation) {
-        Equation::Scalar(eqn) => {
-            let initial = stock_initial(eqn, warnings);
-            write_stock_entry(
-                buf,
-                &name,
-                &net_flow,
-                &initial,
-                &[],
-                &stock.units,
-                &stock.documentation,
-            )
-        }
-        Equation::ApplyToAll(dims, eqn) => {
-            let dim_names: Vec<&str> = dims.iter().map(|d| d.as_str()).collect();
-            let initial = stock_initial(eqn, warnings);
-            write_stock_entry(
-                buf,
-                &name,
-                &net_flow,
-                &initial,
-                &dim_names,
-                &stock.units,
-                &stock.documentation,
-            );
-        }
+        Equation::Scalar(eqn) => write_whole(&[], eqn, warnings),
+        Equation::ApplyToAll(dims, eqn) => write_whole(dims, eqn, warnings),
         Equation::Arrayed(dims, slots, default, has_except_default) => {
             let var = arrayed::Arrayed {
                 name: &name,
@@ -2503,7 +2720,7 @@ fn write_stock_variable(
                 default,
                 has_except_default: *has_except_default,
                 rhs: arrayed::Rhs::Stock {
-                    net_flow: &net_flow,
+                    flows: &flows,
                     compat: &stock.compat,
                 },
                 units: &stock.units,
@@ -2522,27 +2739,40 @@ fn normalized_stock_initial(initial: &str) -> String {
     }
 }
 
-/// `name` is the pre-formatted display name (with original casing).
+/// A stock's flows, each once.
+pub(super) struct StockFlows {
+    inflows: Vec<String>,
+    outflows: Vec<String>,
+}
+
+/// The right-hand side of a stock's equation under `lhs`: `initial` is the
+/// initial value's equation, as the model holds it.
+fn stock_rhs(
+    lhs: &Lhs<'_>,
+    flows: &StockFlows,
+    initial: &str,
+    ctx: &WriterContext,
+    warnings: &mut Vec<ExportWarning>,
+) -> String {
+    let rate = ctx.stock_rate(flows, lhs);
+    let initial = normalized_stock_initial(&equation_to_mdl(initial, lhs, ctx, warnings));
+    format!("INTEG({rate}, {initial})")
+}
+
+// Every argument is one piece of the entry being written.
+#[allow(clippy::too_many_arguments)]
 fn write_stock_entry(
     buf: &mut String,
-    name: &str,
-    net_flow: &str,
+    lhs: &Lhs<'_>,
+    flows: &StockFlows,
     initial: &str,
-    dims: &[&str],
     units: &Option<String>,
     doc: &str,
+    ctx: &WriterContext,
+    warnings: &mut Vec<ExportWarning>,
 ) {
-    let initial = normalized_stock_initial(initial);
-
-    if dims.is_empty() {
-        write!(buf, "{name}=").unwrap();
-    } else {
-        let dim_strs: Vec<String> = dims.iter().map(|d| format_mdl_ident(d)).collect();
-        write!(buf, "{name}[{}]=", dim_strs.join(",")).unwrap();
-    }
-
-    buf.push_str("\n\t");
-    buf.push_str(&format!("INTEG({net_flow}, {initial})"));
+    let rhs = stock_rhs(lhs, flows, initial, ctx, warnings);
+    write!(buf, "{}=\n\t{rhs}", lhs.text()).unwrap();
     write_units_and_comment(buf, units, doc);
 }
 
@@ -2650,31 +2880,25 @@ fn wrap_equation_with_continuations(eqn: &str, max_line_len: usize) -> String {
 
 /// Write one MDL entry (scalar or apply-to-all).
 ///
-/// `name` is the pre-formatted display name (with original casing from
+/// `lhs` names the variable as it is displayed (with original casing from
 /// view elements, or `format_mdl_ident` fallback).
 #[allow(clippy::too_many_arguments)]
 fn write_single_entry(
     buf: &mut String,
-    name: &str,
+    lhs: &Lhs<'_>,
     eqn: &str,
-    dims: &[&str],
     units: &Option<String>,
     doc: &str,
     gf: Option<&GraphicalFunction>,
     ctx: &WriterContext,
     warnings: &mut Vec<ExportWarning>,
 ) {
-    let dim_suffix = if dims.is_empty() {
-        String::new()
-    } else {
-        let dim_strs: Vec<String> = dims.iter().map(|d| format_mdl_ident(d)).collect();
-        format!("[{}]", dim_strs.join(","))
-    };
+    let target = lhs.text();
 
     if let Some(gf) = gf {
         if is_lookup_only_equation(eqn) {
             // Standalone lookup definition: name(\n\tbody)
-            write!(buf, "{name}{dim_suffix}(").unwrap();
+            write!(buf, "{target}(").unwrap();
             buf.push_str("\n\t");
             write_lookup_body(buf, gf);
             buf.push(')');
@@ -2685,8 +2909,8 @@ fn write_single_entry(
             } else {
                 "="
             };
-            write!(buf, "{name}{dim_suffix}{assign_op}").unwrap();
-            let mdl_eqn = equation_to_mdl(eqn, name, ctx, warnings);
+            write!(buf, "{target}{assign_op}").unwrap();
+            let mdl_eqn = equation_to_mdl(eqn, lhs, ctx, warnings);
             buf.push_str("\n\tWITH LOOKUP(");
             buf.push_str(&mdl_eqn);
             buf.push_str(", ");
@@ -2699,18 +2923,18 @@ fn write_single_entry(
         } else {
             "="
         };
-        let mdl_eqn = equation_to_mdl(eqn, name, ctx, warnings);
+        let mdl_eqn = equation_to_mdl(eqn, lhs, ctx, warnings);
 
         // Short, single-line equations use inline format with spaces around
         // the operator (e.g. `average repayment rate = 0.03`).  Longer or
         // multiline equations use the traditional Vensim multiline format.
-        let inline_line = format!("{name}{dim_suffix} {assign_op} {mdl_eqn}")
+        let inline_line = format!("{target} {assign_op} {mdl_eqn}")
             .trim_end()
             .to_owned();
         if inline_line.len() <= 80 && !mdl_eqn.contains('\n') {
             buf.push_str(&inline_line);
         } else {
-            write!(buf, "{name}{dim_suffix}{assign_op}").unwrap();
+            write!(buf, "{target}{assign_op}").unwrap();
             let wrapped = wrap_equation_with_continuations(&mdl_eqn, 80);
             buf.push_str("\n\t");
             buf.push_str(&wrapped);

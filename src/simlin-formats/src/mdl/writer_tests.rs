@@ -522,9 +522,9 @@ fn lookup_call_with_expression_input() {
 }
 
 #[test]
-fn lookup_non_var_first_arg_falls_through() {
-    // When the first arg is not a bare variable (e.g. a subscripted
-    // reference), the generic LOOKUP(...) path is used as a fallback.
+fn lookup_call_of_an_elements_table() {
+    // Vensim calls one element's table of an arrayed one by the same syntax;
+    // it has no LOOKUP function.
     let table_sub = Expr0::Subscript(
         RawIdent::new_from_str("tbl"),
         Box::new([IndexExpr0::Expr(Expr0::Var(
@@ -539,7 +539,7 @@ fn lookup_non_var_first_arg_falls_through() {
         Loc::default(),
     );
     let mdl = expr0_to_mdl(&expr);
-    assert_eq!(mdl, "LOOKUP(tbl[i], x)");
+    assert_eq!(mdl, "tbl[i] ( x )");
 }
 
 #[test]
@@ -746,7 +746,7 @@ fn long_equation_variable_entry_uses_continuation() {
     // The equation body should have a continuation if the MDL form exceeds 80 chars
     let mdl_eqn = equation_to_mdl(
         long_eqn,
-        "some computed value",
+        &Lhs::over("some computed value", &[]),
         &WriterContext::default(),
         &mut Vec::new(),
     );

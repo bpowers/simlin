@@ -35,6 +35,8 @@ mod variables;
 
 pub(in crate::mdl) use dimensions::{element_owners, smallest_dimension_holding};
 pub(in crate::mdl) use external_data::is_external_data_placeholder;
+#[cfg(any(test, feature = "test-support"))]
+pub(in crate::mdl) use helpers::get_lhs;
 #[cfg(test)]
 pub(in crate::mdl) use helpers::variable_ident;
 use helpers::{canonical_name, get_equation_name};

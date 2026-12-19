@@ -6,8 +6,9 @@
 
 use std::collections::HashMap;
 
-use simlin_base::common::CanonicalDimensionName;
+use simlin_base::common::{CanonicalDimensionName, CanonicalElementName};
 use simlin_base::datamodel::{Equation, GraphicalFunction};
+use simlin_base::dimensions::Dimension;
 
 use super::ConversionContext;
 use super::control::Control;
@@ -18,6 +19,7 @@ use crate::mdl::ast::{
     BinaryOp, CallKind, Equation as MdlEquation, Expr, FullEquation, Subscript, UnaryOp,
 };
 use crate::mdl::builtins::eq_lower_space;
+use crate::mdl::implied_subscripts::{Implied, LhsSubscript, implied_subscripts};
 
 /// What a stock's equation is over, as its rate's flows are held to it.
 struct StockShape<'a> {
@@ -347,30 +349,57 @@ impl<'input> ConversionContext<'input> {
         }
     }
 
-    /// Whether the engine reads `flow` over the elements of a stock over
-    /// `stock_dims`: each of the flow's dimensions is one of the stock's, or
-    /// mapped to one. A flow over a dimension the stock's is only a part of, or
-    /// over another of the same elements, is not, though Vensim, which matches
-    /// elements by name, runs both (`flow_dimension_tests`).
-    fn flow_is_over(&self, flow: &str, stock_dims: &[String]) -> bool {
-        let equations = self.symbols.get(flow).map(|info| &info.equations);
-        // A flow of no dimensions flows into every element.
-        let Some(flow_dims) = equations.and_then(|equations| self.dimensions_of(equations)) else {
-            return true;
+    /// Whether a rate that writes `flow` with the subscripts `written` reads
+    /// it as the stock's own flow, the one a stock lists by name alone: over
+    /// the stock's dimensions, with the subscripts the name stands for under
+    /// the equation's left-hand side ([`implied_subscripts`]), which are the
+    /// ones the writer writes.
+    ///
+    /// A flow over a dimension the stock's is only a part of, or over another
+    /// of the same elements, is not: the engine holds a stock and its flows to
+    /// the same dimensions, though Vensim, which matches elements by name,
+    /// runs both (`flow_dimension_tests`).
+    fn is_the_stocks_flow(&self, flow: &str, written: &[String], stock: &StockShape<'_>) -> bool {
+        let dims = self.dimensions_context();
+        let known = |names: &[String]| -> Option<Vec<Dimension>> {
+            names
+                .iter()
+                .map(|name| dims.get(&CanonicalDimensionName::from_raw(name)).cloned())
+                .collect()
         };
-        let context = self.dimensions_context();
-        let stock_dims: Vec<_> = stock_dims
+        let equations = self.symbols.get(flow).map(|info| &info.equations);
+        let flow_dims = equations.and_then(|equations| self.dimensions_of(equations));
+        let (Some(source), Some(over)) = (flow_dims.and_then(|d| known(&d)), known(stock.dims))
+        else {
+            // Dimensions nothing settles: the names alone decide.
+            return written == stock.subscripts;
+        };
+        let lhs: Vec<LhsSubscript> = stock
+            .subscripts
             .iter()
-            .map(|dim| CanonicalDimensionName::from_raw(dim))
-            .collect();
-        flow_dims.iter().all(|dim| {
-            let dim = CanonicalDimensionName::from_raw(dim);
-            stock_dims.iter().any(|of_stock| {
-                *of_stock == dim
-                    || context.has_mapping_to(&dim, of_stock)
-                    || context.has_mapping_to(of_stock, &dim)
+            .map(|name| {
+                let range = CanonicalDimensionName::from_raw(name);
+                match dims.get(&range) {
+                    Some(_) => LhsSubscript::Range(range),
+                    None => LhsSubscript::Element(CanonicalElementName::from_raw(name)),
+                }
             })
-        })
+            .collect();
+        let element = CanonicalElementName::from_raw;
+        let implied = implied_subscripts(&source, &over, &lhs, dims);
+        implied.len() == written.len()
+            && implied
+                .iter()
+                .zip(&source)
+                .zip(written)
+                .all(|((implied, source), written)| match implied {
+                    Some(Implied::AsOnTheLeft(at)) => *written == stock.subscripts[*at],
+                    Some(Implied::OwnDimension) => {
+                        CanonicalDimensionName::from_raw(written) == *source.canonical_name()
+                    }
+                    Some(Implied::Element(read)) => element(written) == *read,
+                    None => false,
+                })
     }
 
     /// Generate a unique net flow variable name for a stock.
@@ -589,10 +618,10 @@ impl<'input> ConversionContext<'input> {
     /// or if validity checks fail (duplicates, stock-as-flow, unknown symbols).
     ///
     /// A subscripted flow reference is a flow of the stock only when its
-    /// subscripts are the stock equation's own left-hand subscripts
-    /// (`StockShape::subscripts`); see the `Var` arm below. A
-    /// reference with no subscripts is the flow over the stock's subscripts,
-    /// and a genuine mismatch is the dimension checker's to report.
+    /// subscripts are the ones the flow's name alone stands for there
+    /// ([`Self::is_the_stocks_flow`]); see the `Var` arm below. A reference
+    /// with no subscripts is the flow over the stock's subscripts, and a
+    /// genuine mismatch is the dimension checker's to report.
     fn collect_flows(
         &self,
         expr: &Expr<'_>,
@@ -607,17 +636,13 @@ impl<'input> ConversionContext<'input> {
 
                 // A flow is listed on a stock by its name alone, which
                 // means the flow over the stock's own subscripts. So a
-                // reference whose subscripts are not the stock equation's
-                // left-hand subscripts -- one that pins or slices the flow
-                // to another shape (`flux2d[scenario, L1]` feeding
-                // `stock1d[scenario]`) -- is not a flow of the stock: listing
-                // it by name would wire the whole higher-rank variable into
-                // the lower-rank stock, `MismatchedDimensions` (#559). The
-                // decomposition fails, and the caller makes the stock a net
-                // flow, which keeps the sliced rate exactly. So does a flow
-                // over other elements than the stock's, named by the stock's
-                // subscripts. A reference with no subscripts is the flow over
-                // the stock's subscripts.
+                // reference with other subscripts than those -- one that pins
+                // or slices the flow to another shape (`flux2d[scenario, L1]`
+                // feeding `stock1d[scenario]`) -- is not a flow of the stock:
+                // listing it by name would wire the whole higher-rank variable
+                // into the lower-rank stock, `MismatchedDimensions` (#559).
+                // The decomposition fails, and the caller makes the stock a
+                // net flow, which keeps the sliced rate exactly.
                 if !subscripts.is_empty() {
                     let ref_subs: Vec<String> = subscripts
                         .iter()
@@ -627,7 +652,7 @@ impl<'input> ConversionContext<'input> {
                             }
                         })
                         .collect();
-                    if ref_subs != stock.subscripts || !self.flow_is_over(&canonical, stock.dims) {
+                    if !self.is_the_stocks_flow(&canonical, &ref_subs, stock) {
                         return false;
                     }
                 }

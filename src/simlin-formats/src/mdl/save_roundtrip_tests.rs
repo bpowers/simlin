@@ -17,7 +17,8 @@ use crate::mdl::{parse_mdl, project_to_mdl};
 /// What a save of the MDL file `path` (from the checkout's root) changes,
 /// or None when it keeps the datamodel; Err when the file does not import
 /// without a data provider, or when the save writes an equation Vensim's
-/// subscript rule refuses (`subscript_rule`).
+/// subscript rule refuses, or an arrayed variable without its subscripts
+/// (`subscript_rule`).
 fn save_changes(path: &str) -> Result<Option<String>, String> {
     let bytes = std::fs::read(format!("../../{path}")).map_err(|e| e.to_string())?;
     let text = String::from_utf8_lossy(&bytes);
@@ -28,6 +29,13 @@ fn save_changes(path: &str) -> Result<Option<String>, String> {
         return Err(format!(
             "the save names a subscript range its left-hand side does not hold: {}",
             unheld.join("; ")
+        ));
+    }
+    let bare = crate::mdl::subscript_rule::arrayed_names_without_subscripts(&save);
+    if !bare.is_empty() {
+        return Err(format!(
+            "the save reads an arrayed variable without its subscripts: {}",
+            bare.join("; ")
         ));
     }
     let second = parse_mdl(&save).map_err(|e| format!("the save does not read back: {e}"))?;
@@ -102,7 +110,8 @@ fn a_save_keeps_the_datamodel_over_the_corpus() {
 
 /// The same property on small models, in the default suite: arrayed
 /// variables with `:EXCEPT:` defaults, two of them over a subrange their
-/// defaults name; and stocks, flows, lookups and a macro.
+/// defaults name; stocks, flows, lookups and a macro; and arrayed stocks, by
+/// one equation and by several.
 #[test]
 fn a_save_keeps_the_datamodel() {
     for path in [
@@ -110,7 +119,42 @@ fn a_save_keeps_the_datamodel() {
         "test/test-models/tests/except_subranges/test_except_subranges.mdl",
         "test/test-models/tests/except_multiple/test_except_multiple.mdl",
         "test/test-models/tests/macro_stock/test_macro_stock.mdl",
+        "test/test-models/tests/subscript_3d_arrays/test_subscript_3d_arrays.mdl",
+        "test/test-models/tests/subscript_mapping_simple/test_subscript_mapping_simple.mdl",
     ] {
         assert_eq!(save_changes(path), Ok(None), "{path}");
     }
+}
+
+/// What `arrayed_names_without_subscripts` rests on: a Vensim file names the
+/// subscripts of every arrayed variable it reads.
+#[test]
+#[ignore = "reads every corpus .mdl; run under the gates profile"]
+fn every_vensim_file_names_an_arrayed_variables_subscripts() {
+    let files = corpus();
+    assert!(files.len() >= MIN_SAVED, "only {} files", files.len());
+    for path in files {
+        let bytes = std::fs::read(format!("../../{path}")).expect("the file reads");
+        let found = crate::mdl::subscript_rule::arrayed_names_without_subscripts(
+            &String::from_utf8_lossy(&bytes),
+        );
+        assert_eq!(found, [""; 0], "{path}");
+    }
+}
+
+/// A model read from any other format, whose equations may leave subscripts
+/// out as XMILE prefers, is saved with them all the same.
+#[test]
+#[ignore = "saves every corpus model as MDL; run under the gates profile"]
+fn every_model_is_saved_with_its_subscripts() {
+    let mut saved = 0;
+    crate::test_support::for_each_corpus_project(|path, project| {
+        let Ok(save) = project_to_mdl(project) else {
+            return;
+        };
+        saved += 1;
+        let found = crate::mdl::subscript_rule::arrayed_names_without_subscripts(&save);
+        assert_eq!(found, [""; 0], "{path:?}");
+    });
+    assert!(saved > MIN_SAVED, "only {saved} models saved");
 }

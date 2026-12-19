@@ -68,14 +68,6 @@ const KNOWN: &[Known] = &[
         "test/systems-format/extended_syntax.txt",
         &[(Why::OtherPathway, 3), (Why::Unexplained, 1)],
     ),
-    // A flow's equation that reads its source through a mapping.
-    Known {
-        not_scored: 9,
-        ..row(
-            "test/test-models/tests/subscript_mapping_simple/test_subscript_mapping_simple.mdl",
-            &[],
-        )
-    },
     // A flow over another dimension of the stock's elements sums over the
     // whole stock, and only the link from the element of its own name is
     // scored.

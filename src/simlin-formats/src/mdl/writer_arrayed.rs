@@ -38,10 +38,11 @@ use simlin_base::datamodel::{self, GraphicalFunction};
 use simlin_base::lexer::LexerType;
 
 use super::{
-    ExportWarning, WriterContext, equation_to_mdl, format_mdl_element_key, format_mdl_ident,
-    is_external_data_placeholder, is_lookup_only_equation, normalized_stock_initial,
-    wrap_active_initial, wrap_equation_with_continuations, wrap_initial, write_lookup,
-    write_lookup_body, write_units_and_comment,
+    ExportWarning, Lhs, LhsSubscript, StockFlows, WriterContext, equation_to_mdl,
+    format_mdl_element_key, format_mdl_ident, is_external_data_placeholder,
+    is_lookup_only_equation, lhs_element, lhs_range, stock_rhs, wrap_active_initial,
+    wrap_equation_with_continuations, wrap_initial, write_lookup, write_lookup_body,
+    write_units_and_comment, written_subscripts,
 };
 
 /// One element of an `Equation::Arrayed`: its key, equation, initial
@@ -57,7 +58,7 @@ pub(super) enum Rhs<'a> {
     /// A stock: each element's equation is its initial value, written as
     /// `INTEG(net flow, initial)`.
     Stock {
-        net_flow: &'a str,
+        flows: &'a StockFlows,
         compat: &'a datamodel::Compat,
     },
 }
@@ -288,8 +289,9 @@ fn write_elements(
     let groups = lhs_groups(var.dims, slots, axes, ctx);
     // One equation over every element is what the reader reads as an
     // apply-to-all, so it is written as one.
+    let whole = Lhs::over(var.name, var.dims);
     if let [(lhs, (_, eqn, None, None))] = groups.as_slice()
-        && *lhs
+        && written_subscripts(lhs)
             == var
                 .dims
                 .iter()
@@ -297,26 +299,27 @@ fn write_elements(
                 .collect::<Vec<_>>()
                 .join(",")
     {
-        let dims: Vec<&str> = var.dims.iter().map(String::as_str).collect();
         match var.rhs {
             Rhs::Value { compat } => super::write_single_entry(
                 buf,
-                var.name,
+                &whole,
                 &wrap_active_initial(eqn, compat),
-                &dims,
                 var.units,
                 var.doc,
                 None,
                 ctx,
                 warnings,
             ),
-            Rhs::Stock { net_flow, compat } => {
-                let initial =
-                    equation_to_mdl(&wrap_active_initial(eqn, compat), var.name, ctx, warnings);
-                super::write_stock_entry(
-                    buf, var.name, net_flow, &initial, &dims, var.units, var.doc,
-                );
-            }
+            Rhs::Stock { flows, compat } => super::write_stock_entry(
+                buf,
+                &whole,
+                flows,
+                &wrap_active_initial(eqn, compat),
+                var.units,
+                var.doc,
+                ctx,
+                warnings,
+            ),
         }
         return;
     }
@@ -363,9 +366,8 @@ fn dims_read_back(var: &Arrayed<'_>, slots: &[Slot], ctx: &WriterContext) -> Opt
     changed.then_some(read_back)
 }
 
-/// A left-hand side's subscripts as written, and the slot whose equation it
-/// carries.
-type Group<'a> = (String, &'a Slot);
+/// A left-hand side's subscripts, and the slot whose equation it carries.
+type Group<'a> = (Vec<(LhsSubscript, String)>, &'a Slot);
 
 /// Write each group as one equation; the last carries the units and
 /// documentation when `last_is_last`.
@@ -378,11 +380,12 @@ fn write_groups(
     warnings: &mut Vec<ExportWarning>,
 ) {
     for (at, (lhs, (_, eqn, initial, gf))) in groups.iter().enumerate() {
-        let target = format!("{}[{lhs}]", var.name);
+        let lhs = Lhs::with(var.name, var.dims, lhs.clone());
         write_rhs(
             buf,
             var,
-            &target,
+            &lhs,
+            "",
             eqn,
             initial.as_deref(),
             gf.as_ref(),
@@ -397,30 +400,26 @@ fn write_groups(
     }
 }
 
-/// Write `target` (the name and subscripts) and its right-hand side: the
-/// `=` or `:=`, and the equation.
+/// Write `lhs`, `except` (its `:EXCEPT:` clause, or nothing) and the
+/// right-hand side: the `=` or `:=`, and the equation.
 // Every argument is one piece of the entry being written.
 #[allow(clippy::too_many_arguments)]
 fn write_rhs(
     buf: &mut String,
     var: &Arrayed<'_>,
-    target: &str,
+    lhs: &Lhs<'_>,
+    except: &str,
     eqn: &str,
     initial: Option<&str>,
     gf: Option<&GraphicalFunction>,
     ctx: &WriterContext,
     warnings: &mut Vec<ExportWarning>,
 ) {
+    let target = format!("{}{except}", lhs.text());
     match var.rhs {
-        Rhs::Stock { net_flow, compat } => {
-            let initial =
-                equation_to_mdl(&wrap_active_initial(eqn, compat), var.name, ctx, warnings);
-            write!(
-                buf,
-                "{target}=\n\tINTEG({net_flow}, {})",
-                normalized_stock_initial(&initial)
-            )
-            .unwrap();
+        Rhs::Stock { flows, compat } => {
+            let rhs = stock_rhs(lhs, flows, &wrap_active_initial(eqn, compat), ctx, warnings);
+            write!(buf, "{target}=\n\t{rhs}").unwrap();
         }
         Rhs::Value { compat } => {
             // An element's own initial is its ACTIVE INITIAL: the importer
@@ -443,13 +442,13 @@ fn write_rhs(
                     buf.push(')');
                 }
                 Some(gf) => {
-                    let mdl = equation_to_mdl(&eqn, var.name, ctx, warnings);
+                    let mdl = equation_to_mdl(&eqn, lhs, ctx, warnings);
                     write!(buf, "{target}{assign}\n\tWITH LOOKUP({mdl}, ").unwrap();
                     write_lookup(buf, gf);
                     buf.push(')');
                 }
                 None => {
-                    let mdl = equation_to_mdl(&eqn, var.name, ctx, warnings);
+                    let mdl = equation_to_mdl(&eqn, lhs, ctx, warnings);
                     write!(
                         buf,
                         "{target}{assign}\n\t{}",
@@ -696,28 +695,26 @@ fn write_except(
     ctx: &WriterContext,
     warnings: &mut Vec<ExportWarning>,
 ) {
-    let lhs: Vec<String> = plan
-        .lhs
-        .iter()
-        .map(|range| format_mdl_ident(ctx.dimension(range).map_or(range.as_str(), |d| &d.name)))
-        .collect();
+    let lhs = Lhs::with(
+        var.name,
+        var.dims,
+        plan.lhs
+            .iter()
+            .map(|range| lhs_range(ctx.dimension(range).map_or(range.as_str(), |d| &d.name)))
+            .collect(),
+    );
     let excepted: Vec<String> = plan
         .excepted
         .iter()
         .map(|(key, _, _, _)| format!("[{}]", format_mdl_element_key(key, &plan.lhs, ctx)))
         .collect();
-    let target = format!(
-        "{}[{}] :EXCEPT: {}",
-        var.name,
-        lhs.join(","),
-        excepted.join(", ")
-    );
-    write_rhs(buf, var, &target, default, None, None, ctx, warnings);
+    let except = format!(" :EXCEPT: {}", excepted.join(", "));
+    write_rhs(buf, var, &lhs, &except, default, None, None, ctx, warnings);
     buf.push_str("\n\t~~|\n");
     let mut groups: Vec<Group<'_>> = plan
         .excepted
         .iter()
-        .map(|slot| (format_mdl_element_key(&slot.0, var.dims, ctx), slot))
+        .map(|slot| (lhs_element(&slot.0, var.dims, ctx), slot))
         .collect();
     let axes: Option<Vec<Vec<String>>> = var.dims.iter().map(|d| axis_keys(d, ctx)).collect();
     groups.extend(lhs_groups(var.dims, &plan.outside, axes.as_deref(), ctx));
@@ -905,7 +902,7 @@ fn lhs_groups<'a>(
     let elementwise = || {
         slots
             .iter()
-            .map(|slot| (format_mdl_element_key(&slot.0, dims, ctx), slot))
+            .map(|slot| (lhs_element(&slot.0, dims, ctx), slot))
             .collect()
     };
     let Some(axes) = axes else {
@@ -951,20 +948,13 @@ fn lhs_groups<'a>(
         if !seen.insert(pinned) {
             continue;
         }
-        let written: Vec<String> = slot
-            .0
-            .split(',')
+        let subscripts = lhs_element(&slot.0, dims, ctx)
+            .into_iter()
             .zip(dims)
             .zip(&free)
-            .map(|((part, dim), free)| {
-                if *free {
-                    format_mdl_ident(dim)
-                } else {
-                    format_mdl_element_key(part, std::slice::from_ref(dim), ctx)
-                }
-            })
+            .map(|((element, dim), free)| if *free { lhs_range(dim) } else { element })
             .collect();
-        groups.push((written.join(","), slot));
+        groups.push((subscripts, slot));
     }
     groups
 }

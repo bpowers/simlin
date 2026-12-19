@@ -498,6 +498,13 @@ pub fn first_save_is_a_fixed_point(project: &Project) -> std::result::Result<(),
             unheld.join("; ")
         ));
     }
+    let bare = crate::mdl::subscript_rule::arrayed_names_without_subscripts(&save1);
+    if !bare.is_empty() {
+        return Err(format!(
+            "the save reads an arrayed variable without its subscripts: {}\n{save1}",
+            bare.join("; ")
+        ));
+    }
     let save2 = project_to_mdl(&read1).map_err(|e| format!("second write: {e}"))?;
     if save1 != save2 {
         return Err(format!(

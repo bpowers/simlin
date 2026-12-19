@@ -121,7 +121,7 @@ pub(super) fn get_equation_name(eq: &MdlEquation<'_>) -> Option<String> {
 }
 
 /// Get the LHS from an equation if it has one.
-pub(super) fn get_lhs<'a, 'input>(eq: &'a MdlEquation<'input>) -> Option<&'a Lhs<'input>> {
+pub(in crate::mdl) fn get_lhs<'a, 'input>(eq: &'a MdlEquation<'input>) -> Option<&'a Lhs<'input>> {
     match eq {
         MdlEquation::Regular(lhs, _)
         | MdlEquation::EmptyRhs(lhs, _)
