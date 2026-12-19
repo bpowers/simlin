@@ -13,7 +13,12 @@ use FindingKind::{Arguments, Circle, UnknownModel, UnknownVariable, Unsupported}
 fn modules_are_one_flat_model() {
     let interleaved = "t0 = TIME\nmodule m1 = sub p1<-t0 p2<-mid\nmid = m1.o1 * 10\nres = m1.o2\nmodel sub\np1 = 0\np2 = 0\no1 = p1 + 1\no2 = p2 + 1";
     let nested = "module m = outer\nx = m.i.o + m.k\nmodel outer\nk = 3\nmodule i = inner p<-k\nmodel inner\np = 0\no = p * 2";
+    // As test/metasd/FREE/FREE6 has it: a smooth in a loop has a starting value
+    // of its own, so what the loop comes to as the run starts is there to take.
+    let started = "e = 0.2\nd = INIT((e - 1) / e)\nlate = SMTH1(made, 1, 1)\nworth = 1 ^ (1 / d - 1) * late ^ (d - 1)\norder = 1 + 0 * late * worth\nmade = MIN(1, order)\nfrom = INIT(order)\ngrows = TREND(order, 1, 1)";
     check(&[
+        (started, "from", &[1.0]),
+        (started, "grows", &[1.0, 0.0]),
         (interleaved, "res", &[11.0, 21.0, 31.0]),
         (interleaved, "m1\u{b7}p2", &[10.0, 20.0, 30.0]),
         (nested, "x", &[9.0]),
