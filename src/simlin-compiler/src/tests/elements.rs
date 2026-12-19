@@ -378,3 +378,22 @@ fn parts_of_an_array() {
         ],
     );
 }
+
+/// Whether a value is needed as the run starts is asked of a variable and not of
+/// each of its elements. So a circle at the start among elements that nothing
+/// needs then is refused where another element of the same variable is needed,
+/// though the model could run. The bytecode compiler refuses it too, and also
+/// where no element is needed. It has been seen in random models alone.
+#[test]
+fn a_circle_at_the_start_that_nothing_needs() {
+    let head = "dim D = a b\nx[D] = 1\ninit x = IF D = 1 THEN 2 ELSE z[D]\nz[D] = x[D]";
+    refuse_with(
+        head,
+        &[(
+            "stock s = x[a]",
+            FindingKind::Circle,
+            "these depend on each other at one time: x, z",
+        )],
+    );
+    check_with(head, &[("stock s = 1", "z[b]", &[1.0])]);
+}
