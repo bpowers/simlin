@@ -215,23 +215,40 @@ describe('DiagramDocument', () => {
     expect(Buffer.compare(document.serialize(), stored)).toBe(0);
   });
 
-  it('holds the models of the project, and with the library those it uses of that', async () => {
+  it('shows a library model that the project uses, which is not stored with it', async () => {
     const project = await Project.openJson(
       JSON.stringify({
         name: 'delay',
         simSpecs: { startTime: 0, endTime: 1 },
-        models: [{ name: 'main', modules: [{ name: 'delayed', modelName: 'stdlib\u205asmth1' }], views: [] }],
+        models: [
+          {
+            name: 'main',
+            auxiliaries: [{ name: 'a', equation: '1' }],
+            modules: [{ name: 'delayed', modelName: 'stdlib\u205asmth1' }],
+            views: [{ elements: [{ type: 'aux', uid: 1, name: 'a', x: 50, y: 50 }] }],
+          },
+        ],
       }),
     );
     const document = DiagramDocument.open(await project.serializeProtobuf());
+    open.push(document);
     await project.dispose();
-    const library = document.withLibrary();
-    open.push(document, library);
-    const names = ['main', 'stdlib\u205asmth1', 'stdlib\u205adelay3'];
-    expect(names.map((name) => document.holds(name))).toEqual([true, false, false]);
-    expect(names.map((name) => library.holds(name))).toEqual([true, true, false]);
-    expect(library.scene(names[1]).elements.length).toBeGreaterThan(1);
-    expect(document.holds(names[1])).toBe(false);
+    const before = document.serialize();
+    const look = (): void => {
+      const { elements } = document.scene('stdlib\u205asmth1');
+      const stock = elements.find((el) => el.kind === 'stock')!;
+      const { x, y } = at(stock);
+      const hit = document.hitTest('stdlib\u205asmth1', x, y, 0);
+      expect(hit).toEqual({ uid: stock.uid, part: 'body' });
+      expect(document.tap('stdlib\u205asmth1', press({ x, y, hit })).selection).toEqual([stock.uid]);
+    };
+    look();
+    expect(() => document.scene('stdlib\u205adelay3')).toThrow(/delay3/);
+    // Looking changed nothing, and an edit of the project's own leaves it to be seen.
+    expect(Buffer.compare(document.serialize(), before)).toBe(0);
+    document.apply(document.planRename('main', 'a', 'b'));
+    look();
+    expect(document.scene('main').elements[0].ident).toBe('b');
   });
 
   it('keeps nothing: memory stays level over many documents, drags and edits', () => {
@@ -246,6 +263,9 @@ describe('DiagramDocument', () => {
         }
         document.apply(moving.release(x + 45, y).patch!);
         moving.dispose();
+        if (i % 10 === 0) {
+          expect(() => document.scene('no such model')).toThrow();
+        }
         document.dispose();
       }
     };

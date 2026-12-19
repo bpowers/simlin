@@ -76,8 +76,6 @@ export class DiagramSession {
 
   private readonly host: SessionHost;
   private document: DiagramDocument;
-  /** The project with the library models it uses, while one of those is shown. */
-  private library: DiagramDocument | undefined;
   private modelName: string;
   private committed: Readonly<Uint8Array>;
   /** Whether the copy is known to be what `committed` holds. */
@@ -116,25 +114,19 @@ export class DiagramSession {
     }
   }
 
-  private shown(): DiagramDocument {
-    return this.library ?? this.document;
-  }
-
   private redraw(): void {
-    this.library?.dispose();
-    this.library = this.document.holds(this.modelName) ? undefined : this.document.withLibrary();
-    this.picture.replace(this.shown().scene(this.modelName));
+    this.picture.replace(this.document.scene(this.modelName));
   }
 
   // --- gestures
 
   hitTest(x: number, y: number, reach: number): Hit | undefined {
-    return this.attempt(() => this.shown().hitTest(this.modelName, x, y, reach));
+    return this.attempt(() => this.document.hitTest(this.modelName, x, y, reach));
   }
 
   /** A press let go where it was. What it does is done; what it selects is the caller's to pass on. */
   tap(press: Press): Outcome | undefined {
-    const outcome = this.attempt(() => this.shown().tap(this.modelName, press));
+    const outcome = this.attempt(() => this.document.tap(this.modelName, press));
     this.settle(outcome);
     return outcome;
   }
@@ -142,7 +134,7 @@ export class DiagramSession {
   /** Whether a press starts a drag that `move` and `release` go on with. */
   begin(press: Press): boolean {
     this.drop();
-    this.drag = this.attempt(() => this.shown().drag(this.modelName, press));
+    this.drag = this.attempt(() => this.document.drag(this.modelName, press));
     return this.drag !== undefined;
   }
 
@@ -348,12 +340,12 @@ export class DiagramSession {
         const before = JSON.stringify(this.picture.kept());
         this.document.dispose();
         this.document = DiagramDocument.open(this.committed as Uint8Array);
-        const scene = this.document.holds(this.modelName) ? this.document.scene(this.modelName) : undefined;
+        const scene = this.document.scene(this.modelName);
         // A window that was stored, or an equation, changes nothing that is
         // drawn, and a drag under way goes on.
-        if (scene === undefined || JSON.stringify(scene.elements) !== before) {
+        if (JSON.stringify(scene.elements) !== before) {
           this.drop();
-          this.redraw();
+          this.picture.replace(scene);
           this.onChange('replaced');
         }
       }
@@ -387,7 +379,6 @@ export class DiagramSession {
       // down as well.
       this.drag = undefined;
       this.unnamed = undefined;
-      this.library = undefined;
       this.document = DiagramDocument.open(this.committed as Uint8Array);
       this.inStep = true;
       this.redraw();
@@ -408,7 +399,6 @@ export class DiagramSession {
     this.drop();
     this.attempt(() => {
       this.unnamed?.before.dispose();
-      this.library?.dispose();
       this.document.dispose();
     });
     this.disposed = true;

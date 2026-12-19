@@ -201,6 +201,8 @@ export class Drag {
 export class DiagramDocument {
   private project: number;
   private readonly models = new Map<string, number>();
+  /** The project with the library models it uses, once one of those was asked for, until it changes. */
+  private library: DiagramDocument | undefined;
 
   private constructor(project: number) {
     this.project = project;
@@ -240,31 +242,9 @@ export class DiagramDocument {
     );
   }
 
-  /**
-   * Another document that also holds the library models the project uses, which
-   * are not stored with it: to look at, for a library model is not edited.
-   */
-  withLibrary(): DiagramDocument {
-    return withOutputs(
-      (buffer, length, error) =>
-        engine('simlin_project_serialize_json')(this.project, NATIVE_JSON, 1, buffer, length, error),
-      (_result, at, length) => {
-        try {
-          return new DiagramDocument(
-            withOutputs(
-              (_buffer, _length, error) => engine('simlin_project_open_json')(at, length, NATIVE_JSON, error),
-              (project) => project,
-            ),
-          );
-        } finally {
-          free(at);
-        }
-      },
-    );
-  }
-
   /** Takes the contents of another document in place of its own. */
   replace(from: DiagramDocument): void {
+    this.dropLibrary();
     withOutputs(
       (_buffer, _length, error) => engine('simlin_project_replace_contents')(this.project, from.project, error),
       () => undefined,
@@ -283,25 +263,13 @@ export class DiagramDocument {
     );
   }
 
-  /** Whether it has a model of this name. A library model is not stored with a project that uses it. */
-  holds(modelName: string): boolean {
-    try {
-      this.model(modelName);
-      return true;
-    } catch (e: unknown) {
-      if (e instanceof SimlinError) {
-        return false;
-      }
-      throw e;
-    }
-  }
-
   /** A model's diagram. A model without one is laid out to be drawn, and cannot be edited. */
   scene(modelName: string): Scene {
+    const { project } = this.holding(modelName);
     const name = stringToWasm(modelName);
     try {
       return withOutputs(
-        (buffer, length, error) => engine('simlin_project_render_scene')(this.project, name, buffer, length, error),
+        (buffer, length, error) => engine('simlin_project_render_scene')(project, name, buffer, length, error),
         ownJson<Scene>,
       );
     } finally {
@@ -381,6 +349,7 @@ export class DiagramDocument {
    * throws, and changes nothing.
    */
   apply(patch: JsonProjectPatch): void {
+    this.dropLibrary();
     const data = new TextEncoder().encode(JSON.stringify(patch));
     const at = copyToWasm(data);
     try {
@@ -396,6 +365,7 @@ export class DiagramDocument {
   }
 
   dispose(): void {
+    this.dropLibrary();
     for (const model of this.models.values()) {
       engine('simlin_model_unref')(model);
     }
@@ -404,7 +374,51 @@ export class DiagramDocument {
     this.project = 0;
   }
 
+  private dropLibrary(): void {
+    this.library?.dispose();
+    this.library = undefined;
+  }
+
+  /**
+   * The document that has a model: this one, or for a library model the project
+   * uses, which is not stored with it, this one as the engine writes it out
+   * with those. A library model is only looked at, so no edit is lost there.
+   */
+  private holding(modelName: string): DiagramDocument {
+    try {
+      this.ownModel(modelName);
+      return this;
+    } catch (e: unknown) {
+      if (!(e instanceof SimlinError)) {
+        throw e;
+      }
+    }
+    this.library ??= withOutputs(
+      (buffer, length, error) =>
+        engine('simlin_project_serialize_json')(this.project, NATIVE_JSON, 1, buffer, length, error),
+      (_result, at, length) => {
+        try {
+          return new DiagramDocument(
+            withOutputs(
+              (_buffer, _length, error) => engine('simlin_project_open_json')(at, length, NATIVE_JSON, error),
+              (project) => project,
+            ),
+          );
+        } finally {
+          free(at);
+        }
+      },
+    );
+    // Throws when that has no such model either.
+    this.library.ownModel(modelName);
+    return this.library;
+  }
+
   private model(modelName: string): number {
+    return this.holding(modelName).ownModel(modelName);
+  }
+
+  private ownModel(modelName: string): number {
     const known = this.models.get(modelName);
     if (known !== undefined) {
       return known;
