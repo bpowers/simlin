@@ -92,6 +92,25 @@ impl Table {
         ))
     }
 
+    /// The mean of x up to `to`, the values at each saying how much there is of it.
+    /// isee's page on `LOOKUPMEAN` has it "the expected value of X" (its help,
+    /// "Graphical function builtins"), by the area under the curve.
+    pub(crate) fn mean(&self, to: f64) -> f64 {
+        let (mut area, mut moment) = (0.0, 0.0);
+        let pairs = self.x.windows(2).zip(self.y.windows(2));
+        for (x, y) in pairs.filter(|(x, _)| x[0] < to) {
+            let (h, a) = (x[1].min(to) - x[0], y[0]);
+            let b = match self.mode {
+                Mode::Backward => a,
+                Mode::Forward => y[1],
+                Mode::Interpolate | Mode::Extrapolate => a + (y[1] - a) * h / (x[1] - x[0]),
+            };
+            area += h * (a + b) / 2.0;
+            moment += x[0] * h * (a + b) / 2.0 + h * h * (a + 2.0 * b) / 6.0;
+        }
+        moment / area
+    }
+
     /// The value at `at`. `hint` is where the last search ended, for the next
     /// one.
     #[inline]

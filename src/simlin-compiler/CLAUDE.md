@@ -14,6 +14,7 @@ The root `CLAUDE.md` holds the development rules; this file is a map of where fu
   - `notes.rs` has what is to be said of a variable as it is written, whether or not anything uses it: a flow listed twice, an equation for no element, an element without one, an equation still to be written.
   - `reads.rs` is what reads what, as the person wrote it: before modules and functions are expanded, and of an equation that is wrong too.
   - `equation.rs` is a variable's clauses, `expression.rs` a tree, `reference.rs` which elements a reference reads, `array.rs` what has a variable made for it: `PREVIOUS`, `INIT`, `DELAY`, a lookup in a table that is picked as the model runs, and the functions that give arrays.
+  - `conveyor.rs` writes the equations of a conveyor and of its flows (below).
 - `order.rs`: what is computed when, and in what order, taking apart the equations of variables whose elements wait for each other; `arrange.rs` then keeps such arrays with that dimension first.
 - `share.rs`, `emit/`: the ordered equations to a `program.rs`: values that are wanted twice are worked out once, equations for elements in one form together (`alike.rs`), and large reductions a position at a time (`large.rs`).
 - `machine.rs`: runs a program's instructions over one memory of numbers.
@@ -21,6 +22,22 @@ The root `CLAUDE.md` holds the development rules; this file is a map of where fu
   Running to the end is that loop with no step to stop at.
   A `History` is what a run was made from and every number it was given, enough to make it again.
 - `loops/`: the feedback loops of a run, which it is asked for after it is made ("Loops" below).
+
+## Conveyors
+
+A conveyor is one state that the machine keeps, its belt (`belt.rs`: what is on it, by how many steps that has still to ride), one operation that asks something of a belt (`Op::Belt`), and otherwise equations like any other (`lower/conveyor.rs`).
+
+- The conveyor itself is a variable that is what its belt holds, and the belt is a variable of a class of its own (`Class::Belt`), which is worked out at the end of a step like any other state.
+  So whatever reads a conveyor or one of its flows is put in order like any other equation, and conveyors that feed each other need no order among them.
+- What an equation asks of a belt never changes it.
+  The next belt is made beside the one that is, and they change places when every one has been made.
+- Everything is in amounts and not in rates, and a flow is what it moves in a step over the time step: whole units stay whole at any time step, and what one conveyor lets go is what the next takes in.
+- What enters is never less than nothing, and what may enter is worked out before it does (`Lower::inflows`); a belt takes what it is given.
+- A transit time that is not above 0, is not a number, or is more than a belt may be long stops the run (`belt::Stopped`, `Run::stopped`), which is the one way in which a run ends before its last step.
+- What an isee page says is cited beside the code that does it, by the title of the page; where the pages contradict each other, or say nothing, that says so.
+- What Stella has and this does not is refused with a sentence, never left out.
+
+`docs/design/conveyors.md` has what a conveyor does in prose, and `tests/conveyors.rs` holds it to that in a few lines each.
 
 ## Units
 

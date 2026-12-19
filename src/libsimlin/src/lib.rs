@@ -369,6 +369,7 @@ impl From<simlin_base::ErrorCode> for SimlinErrorCode {
             // A save step off the step grid likewise collapses to the wire
             // Generic code; the message says what the saved rows are.
             simlin_base::ErrorCode::SaveStepOffTheStepGrid => SimlinErrorCode::Generic,
+            simlin_base::ErrorCode::NotSimulated => SimlinErrorCode::NotSimulatable,
             simlin_base::ErrorCode::SubscriptOutOfRange => SimlinErrorCode::Generic,
         }
     }

@@ -13,12 +13,13 @@ use std::collections::HashSet;
 
 use super::algebra::{ANY, DIMENSIONLESS, Powers, UnitId, Units, include};
 use super::{Said, Units as Project};
+use crate::belt::{Load, Part};
 use crate::ir::{
     Access, ArrayFunction, Axis, Binary, ExprId, Index, Op, Reducer, Ternary, Unary, VarId, points,
 };
 use crate::lower::{Class, Flat};
 use crate::names::Map;
-use crate::project::{Kind, Variable};
+use crate::project::Variable;
 
 /// What a claim says are the same.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -38,6 +39,34 @@ pub enum Why {
     Root(ExprId, u32),
     /// A flow, and this stock over the time.
     Flow(VarId),
+    /// What an equation of a conveyor comes to, and what that has to have.
+    Option(ExprId, Wants),
+}
+
+/// The units that a part of a conveyor has to have.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Wants {
+    Time,
+    /// Those of the conveyor.
+    Contents(VarId),
+    /// Those over the time.
+    Flow(VarId),
+    /// None: a linear leak takes a fraction of what comes in.
+    Fraction,
+    /// None over the time: an exponential one takes a fraction in each unit of it.
+    Rate,
+}
+
+/// How the equations of a flow of a conveyor are to be read, which are not what
+/// the flow comes to.
+#[derive(Clone, Copy)]
+enum Driven {
+    /// It has none that counts.
+    End,
+    /// They are those of this variable, and what the flow asks for.
+    Asks(VarId),
+    /// They are those of this variable, and the fraction that leaks.
+    Leaks(VarId, Wants),
 }
 
 /// The variable a claim is made of, and its equation in `Flat::equations` that
@@ -95,6 +124,14 @@ pub struct Checker<'a> {
     pub untrue: Vec<(At, Why, UnitId)>,
     /// What each unit that stands in for one to be found turned out to be.
     pub stands_for: Map<u32, UnitId>,
+    driven: Map<u32, Driven>,
+    /// The conveyors by their variables, each by its place in the flat list.
+    conveyors: Map<u32, usize>,
+    /// Whether each variable was made for a conveyor.
+    is_of_conveyor: Vec<bool>,
+    /// The equations of conveyors that are not their variable's own, and what
+    /// each is of.
+    pub options: Map<u32, &'static str>,
 }
 
 impl<'a> Checker<'a> {
@@ -120,7 +157,12 @@ impl<'a> Checker<'a> {
             room: Powers::new(),
             untrue: Vec::new(),
             stands_for: Map::default(),
+            driven: Map::default(),
+            conveyors: Map::default(),
+            is_of_conveyor: vec![false; count],
+            options: Map::default(),
         };
+        c.find_conveyors();
         for scope in &flat.scopes {
             for p in &scope.bound {
                 c.is_port[(scope.first + p) as usize] = true;
@@ -144,6 +186,37 @@ impl<'a> Checker<'a> {
         c
     }
 
+    /// Finds what is not an equation of its own variable. A conveyor's stand for
+    /// what a person says of it, and what is worked out by those has no units to
+    /// check.
+    fn find_conveyors(&mut self) {
+        for (i, c) in self.flat.conveyors.iter().enumerate() {
+            self.conveyors.insert(c.var.0, i);
+            let wants = if c.shape.is_exponential {
+                Wants::Rate
+            } else {
+                Wants::Fraction
+            };
+            let ends = c.outflows.iter().take(1).map(|f| (f, Driven::End));
+            let leaks = c.outflows.iter().skip(1).zip(&c.fractions);
+            let leaks = leaks.map(|(f, &by)| (f, Driven::Leaks(by, wants)));
+            let asks = c.asked.iter().map(|(f, by)| (f, Driven::Asks(*by)));
+            let all = ends.chain(leaks).chain(asks);
+            self.driven.extend(all.map(|(f, driven)| (f.0, driven)));
+        }
+        for (v, var) in self.flat.vars.iter().enumerate().filter(|(_, v)| v.made) {
+            // No text has them.
+            let all = [var.equations, var.initial].into_iter();
+            let mut all = all.flat_map(|range| self.flat.equations(range));
+            self.is_of_conveyor[v] = var.class == Class::Belt || all.all(|e| e.text.is_none());
+        }
+        for driven in self.driven.values() {
+            if let Driven::Asks(by) | Driven::Leaks(by, _) = driven {
+                self.is_of_conveyor[by.0 as usize] = true;
+            }
+        }
+    }
+
     /// What a variable is said to have for units, if anything is.
     pub fn is_said(&self, v: VarId) -> bool {
         let var = self.flat.var(v);
@@ -163,15 +236,11 @@ impl<'a> Checker<'a> {
             for e in self.flat.equations(var.equations) {
                 self.flat.exprs.reads(e.x, &mut |flow, _| flows.push(flow));
             }
-        } else if let Some(Variable {
-            kind: Kind::Stock { inflows, outflows },
-            ..
-        }) = self.written(v)
-        {
+        } else if let Some([inflows, outflows]) = self.written(v).and_then(|v| v.kind.flows()) {
             let scope = &self.flat.scopes[var.scope as usize];
             let model = self.project.project.models[scope.model].variables.len();
             let named = (scope.first..).take(model).map(VarId);
-            for name in inflows.iter().chain(outflows) {
+            for name in inflows.iter().chain(&outflows) {
                 let name = self.flat.names.get(name);
                 let is_it = |&flow: &VarId| Some(self.flat.var(flow).name) == name;
                 flows.extend(named.clone().find(is_it));
@@ -192,6 +261,25 @@ impl<'a> Checker<'a> {
         let var = flat.var(v);
         for flow in self.flows_of(v) {
             self.flow(v, flow);
+        }
+        if self.is_of_conveyor[v.0 as usize] {
+            return;
+        }
+        if let Some(&number) = self.conveyors.get(&v.0) {
+            return self.conveyor(v, number);
+        }
+        match self.driven.get(&v.0).copied() {
+            Some(Driven::End) => return,
+            Some(Driven::Asks(by)) => return self.own_equations(v, by),
+            Some(Driven::Leaks(by, wants)) => {
+                let what = if wants == Wants::Rate {
+                    "leak rate"
+                } else {
+                    "leak fraction"
+                };
+                return self.option(v, by, what, Some(wants));
+            }
+            None => {}
         }
         let is_stock = var.class == Class::Stock;
         let equations = if is_stock { (0, 0) } else { var.equations };
@@ -218,6 +306,97 @@ impl<'a> Checker<'a> {
                 }
                 self.factors.clear();
             }
+        }
+    }
+
+    /// The equations of `by` as those of `v`.
+    fn own_equations(&mut self, v: VarId, by: VarId) {
+        let flat = self.flat;
+        let ranges = [flat.var(by).equations, flat.var(by).initial];
+        for i in ranges.into_iter().flat_map(|r| r.0..r.1) {
+            self.at = At {
+                var: v,
+                equation: Some(i),
+            };
+            self.equation(flat.equations[i as usize].x);
+        }
+    }
+
+    /// What a conveyor starts with has its units, and so has each part of a list,
+    /// and its options have those that they have to.
+    fn conveyor(&mut self, v: VarId, number: usize) {
+        let flat = self.flat;
+        let c = &flat.conveyors[number];
+        let starts = flat.var(v).initial;
+        for i in starts.0..starts.1 {
+            let x = flat.equations[i as usize].x;
+            self.at = At {
+                var: v,
+                equation: Some(i),
+            };
+            // One that is a list is what the belt has.
+            if !matches!(flat.exprs.op(x), Op::Load(of, _) if of == c.belt) {
+                self.equation(x);
+            }
+        }
+        let loads = flat.var(c.belt).initial;
+        for i in loads.0..loads.1 {
+            if let Op::Belt(Part::Load(Load::List(_)), _, _, args) =
+                flat.exprs.op(flat.equations[i as usize].x)
+            {
+                self.at = At {
+                    var: v,
+                    equation: Some(i),
+                };
+                for &x in &flat.exprs.args(args)[1 + c.fractions.len()..] {
+                    self.equation(x);
+                }
+            }
+        }
+        for (by, what, wants) in [
+            (Some(c.transit_time), "transit time", Some(Wants::Time)),
+            (c.capacity, "capacity", Some(Wants::Contents(v))),
+            (c.inflow_limit, "inflow limit", Some(Wants::Flow(v))),
+            // Conditions, which have none.
+            (c.sample, "sample condition", None),
+            (c.arrest, "arrest condition", None),
+        ] {
+            if let Some(by) = by {
+                self.option(v, by, what, wants);
+            }
+        }
+    }
+
+    /// The equations of `by`, which are of a part of `v` and are to have certain
+    /// units, or none that matter.
+    fn option(&mut self, v: VarId, by: VarId, what: &'static str, wants: Option<Wants>) {
+        let flat = self.flat;
+        let own = flat.var(by).equations;
+        for i in own.0..own.1 {
+            self.options.insert(i, what);
+            self.at = At {
+                var: v,
+                equation: Some(i),
+            };
+            let x = flat.equations[i as usize].x;
+            let unit = self.walk(x).filter(|&unit| unit != ANY);
+            if let (Some(unit), Some(wants)) = (unit, wants) {
+                let middle = self.factors.len();
+                let wanted = self.wanted(wants);
+                self.claim(0, middle, unit, wanted, Why::Option(x, wants));
+            }
+            self.factors.clear();
+        }
+    }
+
+    pub fn wanted(&mut self, wants: Wants) -> UnitId {
+        let time = self.project.definitions.time;
+        match wants {
+            Wants::Time => time,
+            Wants::Contents(v) => self.variable(v),
+            Wants::Flow(v) => self.over_time(v),
+            Wants::Fraction => DIMENSIONLESS,
+            Wants::Rate => self.units.times(DIMENSIONLESS, time, -1),
         }
     }
 
@@ -381,6 +560,18 @@ impl<'a> Checker<'a> {
                 self.visit(args[0]);
                 args[2..].iter().for_each(|&a| self.visit(a));
                 self.walk(args[1])
+            }
+            // What is on one slat, or what a function makes of all of them.
+            Op::Belt(part, belt, _, args) => {
+                exprs.args(args).iter().for_each(|&a| self.visit(a));
+                let conveyor = &self.flat.conveyors[self.flat.var(belt).tables.0 as usize];
+                match part {
+                    Part::Slat => Some(self.variable(conveyor.var)),
+                    Part::Each(reducer) if reducer != Reducer::Product => {
+                        Some(self.variable(conveyor.var))
+                    }
+                    _ => None,
+                }
             }
             Op::Array(function, _, args) => {
                 let args = exprs.args(args);

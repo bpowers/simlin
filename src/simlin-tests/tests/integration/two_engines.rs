@@ -23,7 +23,7 @@ use simlin_base::common::{Canonical, ErrorCode, Ident};
 use simlin_base::datamodel::{self, Project};
 use simlin_engine::Vm;
 use simlin_engine::db::{LtmOverlay, SimlinDb, sync_from_datamodel_incremental};
-use simlin_engine::queue_compile::compile_sim;
+use simlin_engine::queue_compile::{SimBuild, compile_sim};
 use simlin_engine::simulation::{Compilation, Run, Simulation};
 use simlin_formats::FilesystemDataProvider;
 
@@ -64,7 +64,7 @@ trait Engine {
     fn results(&self) -> Results;
 }
 
-struct Bytecode(Vm, std::sync::Arc<simlin_engine::CompiledSimulation>);
+struct Bytecode(Vm, SimBuild);
 struct Compiler(Run, Simulation);
 
 fn ident(name: &str) -> Ident<Canonical> {
@@ -73,11 +73,16 @@ fn ident(name: &str) -> Ident<Canonical> {
 
 impl Engine for Bytecode {
     fn names(&self) -> Vec<(String, usize)> {
-        let offsets = self.1.offsets.iter();
+        let offsets = self.1.compiled.offsets.iter();
         offsets.map(|(n, at)| (n.to_string(), *at)).collect()
     }
     fn is_settable(&self, name: &str) -> bool {
-        self.1.is_constant_offset(self.1.offsets[&ident(name)])
+        let compiled = &self.1.compiled;
+        compiled.is_overridable_offset(
+            &self.1.conveyor_plans,
+            &self.1.queue_plans,
+            compiled.offsets[&ident(name)],
+        )
     }
     fn set(&mut self, name: &str, value: f64) -> Result<(), ErrorCode> {
         self.0
@@ -94,7 +99,7 @@ impl Engine for Bytecode {
         self.0.run_to(time).expect("it runs")
     }
     fn value(&self, name: &str) -> f64 {
-        self.0.get_value_now(self.1.offsets[&ident(name)])
+        self.0.get_value_now(self.1.compiled.offsets[&ident(name)])
     }
     fn results(&self) -> Results {
         self.0.clone().into_results()
@@ -173,10 +178,12 @@ fn old_engine(project: &Project, main: &str) -> Option<Bytecode> {
     let mut db = SimlinDb::default();
     let sync = sync_from_datamodel_incremental(&mut db, project, None);
     let build = compile_sim(&mut db, sync.project, project, main, LtmOverlay::Off).ok()?;
-    Some(Bytecode(
-        Vm::new(build.compiled.clone()).ok()?,
-        build.compiled,
-    ))
+    let mut vm = Vm::new(build.compiled.clone()).ok()?;
+    if build.special {
+        vm.set_conveyor_plans(build.conveyor_plans.clone());
+        vm.set_queue_plans(build.queue_plans.clone());
+    }
+    Some(Bytecode(vm, build))
 }
 
 fn new_engine(project: &Project, main: &str) -> Option<Compiler> {
@@ -185,7 +192,7 @@ fn new_engine(project: &Project, main: &str) -> Option<Compiler> {
     Some(Compiler(simulation.run().ok()?, simulation.clone()))
 }
 
-/// Whether a model has a conveyor or a queue, which one engine alone runs.
+/// Whether a model has a conveyor or a queue.
 pub fn is_special(project: &Project) -> bool {
     project
         .models
@@ -351,18 +358,27 @@ enum Why {
     /// The bytecode compiler computes it wrongly: the entry goes when that is
     /// repaired.
     OldIsWrong(&'static str),
+    /// It is no longer run, on purpose.
+    Decided(&'static str),
 }
 
-use Part::{Edit, Given, OnlyNew, Stop};
-use Why::{New, OldIsWrong};
+use Part::{Edit, Given, OnlyNew, OnlyOld, Stop};
+use Why::{Decided, New, OldIsWrong};
 
+const QUEUE: Why = Decided("queues are opened and saved, but not simulated");
 const DELAY_FIXED: Why = New("DELAY FIXED");
 const ORDER: Why = New("SMOOTH N and DELAY N of an order other than 1 and 3");
 /// Every model the two engines differ in. One row a line, so that a repair
 /// takes out exactly the rows it repairs.
 #[rustfmt::skip]
 const EXPECTED: &[(&str, &[Part], Why)] = &[
+    ("test/conveyors/covid19_severity.stmx", &[OnlyNew], New("a read of what leaves a conveyor")),
+    ("test/conveyors/depreciate.stmx", &[OnlyNew], New("a conveyor in a function")),
+    ("test/conveyors/queue_coupled_conveyor.xmile", &[OnlyOld], QUEUE),
+    ("test/conveyors/sir_social_distancing_mixnot.stmx", &[OnlyNew], New("a conveyor in a module, and LOOKUPMEAN")),
     ("test/metasd/FREE/FREE6/FREE6-original/free 6.mdl", &[Stop, Given, Edit], OldIsWrong("the starting values of a loop through a smooth, which are no number")),
+    ("test/queues/minimal_queue.xmile", &[OnlyOld], QUEUE),
+    ("test/queues/queue_drain.xmile", &[OnlyOld], QUEUE),
     ("test/sdeverywhere/models/delayfixed/delayfixed.mdl", &[OnlyNew], DELAY_FIXED),
     ("test/sdeverywhere/models/delayfixed/delayfixed.xmile", &[OnlyNew], DELAY_FIXED),
     ("test/sdeverywhere/models/delayfixed2/delayfixed2.mdl", &[OnlyNew], DELAY_FIXED),
@@ -408,10 +424,6 @@ fn sweep(paths: &[String]) -> usize {
     let mut wrong = Vec::new();
     for path in paths {
         let Some(project) = open(path) else { continue };
-        // One engine alone runs these, whoever asks.
-        if is_special(&project) {
-            continue;
-        }
         let (found, ran) = compare(&project);
         both += usize::from(ran);
         let listed = EXPECTED.iter().find(|row| row.0 == path);
@@ -447,11 +459,22 @@ fn a_few_models_are_the_same_on_both_engines() {
         "test/test-models/tests/subscript_logicals/test_subscript_logicals.mdl",
         "test/ltm_dynamic_range_unsupported/model.stmx",
         "test/systems-format/hiring.txt",
+        "test/conveyors/minimal_conveyor.xmile",
+        "test/conveyors/arrayed_conveyor.xmile",
+        "test/conveyors/leaky_conveyor.xmile",
+        "test/conveyors/conveyor_containers.xmile",
+        "test/conveyors/discrete_conveyor.xmile",
+        "test/conveyors/queue_coupled_conveyor.xmile",
+        "test/conveyors/covid19_severity.stmx",
+        "test/conveyors/sir_social_distancing_mixnot.stmx",
+        "test/conveyors/depreciate.stmx",
+        "test/queues/minimal_queue.xmile",
+        "test/queues/queue_drain.xmile",
     ];
     for path in paths {
         assert!(PathBuf::from("../..").join(path).exists(), "{path}");
     }
-    assert_eq!(sweep(&paths.map(String::from)), 9);
+    assert_eq!(sweep(&paths.map(String::from)), 14);
 }
 
 #[test]

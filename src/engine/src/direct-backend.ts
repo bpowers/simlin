@@ -612,10 +612,9 @@ export class DirectBackend implements EngineBackend {
    * it again on the next `run_to` rather than accumulating rows over a half-built
    * side table.
    *
-   * The only raising pass is the conveyor belt pass (`ConveyorTransitNotPositive`,
-   * `ConveyorTransitTooLong`), and since GH #924 a conveyor model reaches the wasm
-   * backend through the public compile entry -- so this is live, not a tripwire. A
-   * queue-only or ordinary model still cannot raise: its blob elides the guards.
+   * The only raising pass is the conveyor belt pass, and no model with a conveyor
+   * is made into a blob for a host (`simulation::bytecode` in simlin-engine), so no
+   * blob raises here.
    */
   private throwIfWasmRuntimeError(exports: WasmBlobExports): void {
     const err = decodeWasmError(exports.get_error());

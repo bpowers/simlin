@@ -52,6 +52,10 @@ impl Checker<'_> {
             let Some(mut message) = self.describe(at, why, off) else {
                 continue;
             };
+            let option = at.equation.and_then(|e| self.options.get(&e));
+            if let (Some(what), false) = (option, matches!(why, Why::Option(..))) {
+                message = format!("in its {what}, {message}");
+            }
             let place = whose.text.filter(|_| !is_inside).zip(self.span_of(why));
             let place = place.map(|(text, span)| Place {
                 clause: text.clause as usize,
@@ -108,7 +112,9 @@ impl Checker<'_> {
         // What a module's input is connected to is no text, and the module's.
         let origin = match text {
             Some(text) => text.var,
-            None if at.equation.is_some() => user(at.var).unwrap_or(at.var),
+            None if at.equation.is_some() && self.is_port[at.var.0 as usize] => {
+                user(at.var).unwrap_or(at.var)
+            }
             None => at.var,
         };
         let is_persons = |v: VarId| {
@@ -136,7 +142,7 @@ impl Checker<'_> {
         let exprs = &self.flat.exprs;
         match why {
             Why::Equation(x) | Why::Parts(x, ..) | Why::Fallback(x, _) => Some(exprs.span(x)),
-            Why::DelayTime(x) | Why::Root(x, _) => Some(exprs.span(x)),
+            Why::DelayTime(x) | Why::Root(x, _) | Why::Option(x, _) => Some(exprs.span(x)),
             Why::Arms(x, i) => Some(exprs.passed_over(x)[i as usize].span),
             Why::Flow(_) => None,
         }
@@ -255,6 +261,15 @@ impl Checker<'_> {
                 }
                 _ => format!("the units '{off}' have no square root"),
             },
+            Why::Option(..) => {
+                let what = at.equation.and_then(|e| self.options.get(&e));
+                let what = format!("its {}", what.unwrap_or(&"option"));
+                differ(
+                    &format!("{what} computes to units"),
+                    "it should have",
+                    &format!("{what} and those it should have"),
+                )
+            }
             Why::Flow(stock) => {
                 let stock = flat.names.str(flat.var(stock).name);
                 differ(
@@ -306,6 +321,10 @@ impl Checker<'_> {
                 let time = self.project.definitions.time;
                 [self.found(|c| c.walk(x)), Some(time)]
             }
+            Why::Option(x, wants) => [
+                self.found(|c| c.walk(x)),
+                self.found(|c| Some(c.wanted(wants))),
+            ],
             Why::Flow(stock) => [
                 self.found(|c| Some(c.variable(var))),
                 self.found(|c| Some(c.over_time(stock))),

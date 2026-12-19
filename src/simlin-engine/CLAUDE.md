@@ -20,16 +20,16 @@ Design references:
 ## Which engine runs a model
 
 Two compilers make a model run: [simlin-compiler](/src/simlin-compiler/CLAUDE.md), in one batch from the contents of the project, and the bytecode pipeline below, through the salsa database.
-simlin-compiler runs every model and finds the loops of its runs, except that the bytecode VM runs one with a conveyor or a queue.
-`simulation::runs_on_bytecode` is the one place that decides it; there is no setting and no second try.
+simlin-compiler runs every model and finds the loops of its runs; the bytecode VM runs none for a host.
+There is no setting and no second try.
 
 - `simulation/mod.rs` is what a host simulates with: a `Compilation` (what a model comes to and everything there is to say of its project, which a host can keep while the contents stay the same), a `Simulation` (a model ready to run, any number of times), and a `Run` (which stops at any step, is read and given other numbers, and goes on).
   Each answers alike whichever engine is behind it.
   All of it is worked out from the contents of the project, and no host has a database.
-  A project with a conveyor or a queue has one made for it and dropped, for as long as the bytecode pipeline is what runs it.
   `build_sim` is a run in one call.
 - `simulation/loops.rs` (`simlin_engine::loops`) is the feedback loops of a run and of a model as every host shows them: simlin-compiler finds and scores them, and what is added here is what a person calls them and which are listed as one ("Loops" below).
-- `simulation/project.rs` gives simlin-compiler a project, and is all that knows both data models but for the parts of a conveyor, whose units `simulation/units.rs` has checked as variables of their own.
+- `simulation/project.rs` gives simlin-compiler a project, and is all that knows both data models.
+  Queues are opened, shown, edited and saved, and not simulated: `not_run` there is the one place that says so, a sentence for the variable that has one (`ErrorCode::NotSimulated`), for which no edit is refused.
 - `simulation/findings.rs` puts what simlin-compiler finds into the product's own words and codes, and adds what is of the project as a document (a save step that is no whole number of steps).
   A host asks `simulation::diagnostics` or `Compilation::diagnostics`, never `collect_all_diagnostics`, which says what the bytecode compiler lacks as if the model lacked it.
 - `simulation/units.rs` is what a host is told of units, which simlin-compiler checks whichever engine runs the model.
@@ -38,7 +38,8 @@ simlin-compiler runs every model and finds the loops of its runs, except that th
   The helper variables that the bytecode pipeline makes (`$⁚...`) are in its results alone.
 - What needs the bytecode itself asks for it by name, `simulation::bytecode`: the WebAssembly that simlin-wasmgen makes of it.
   A model that simlin-compiler refuses is refused there too: the bytecode compiler alone reads some arrays by place.
-- `simulation::reads` is what each variable of a model reads, by the names its texts have, for the diagram's links, the layout and the agent tools.
+  So is a model with a conveyor, which the bytecode compiler has other rules for ([conveyors.md](/docs/design/conveyors.md)).
+- `simulation::reads` is what each variable of a model reads, by the names its texts have, a conveyor's options among them, for the diagram's links, the layout and the agent tools.
 - `simulation::key` (`simulation/key.rs`) is a project as a simulation reads it, as a number: hosts compare it through libsimlin's `simlin_project_get_simulation_key` before simulating again, and the agent tools keep runs fresh by it.
   Every type of the datamodel is destructured there without `..`, leaving out what no run reads (diagrams, notes, sectors, units, uids; a pinned loop's description; a table's y scale, and its x scale beside written x points), so a field that is added is a compile error until the key says whether it counts.
   `simulation/key_tests.rs` takes each type's field list from a pattern that must name them all (`fields!`, `variants!`) and fails for a field or variant with no row.
@@ -363,6 +364,7 @@ Rules:
 
 ## Special stocks: conveyors and queues
 
+This is the bytecode pipeline's own way with them, which no host runs a model by ("Which engine runs a model"); tests compare it with simlin-compiler's.
 A conveyor or queue stock is not compiled directly.
 `conveyor_compile::expand_conveyors` and `queue_compile::expand_queues` rewrite the datamodel into ordinary stocks, hidden container auxes, and driven flows, clearing the markers; the expanded project is synced into the db's second input slot and compiled incrementally like any other; `resolve_plans` binds the names to slots; and the VM runs the native per-step passes (`conveyor.rs`, `queue.rs`) between Flows and Stocks, interleaving a queue that feeds a discrete conveyor (`CouplingTable`).
 `compile_project_incremental` rejects a surviving marker: an internal error in the main model, `*InSubmodelUnsupported` elsewhere.

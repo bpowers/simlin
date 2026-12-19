@@ -5,15 +5,15 @@
 //! A model compiled to run, and a run of it: what a host simulates with,
 //! whichever of the two engines does the work.
 //!
-//! **Which engine runs a model:** [`simlin_compiler`] runs every model, except
-//! that the bytecode VM runs one with a conveyor or a queue
-//! ([`runs_on_bytecode`]).
+//! **Which engine runs a model:** [`simlin_compiler`] runs every model. The
+//! bytecode VM runs none for a host.
 //!
 //! There is no setting and no second try: a model that simlin-compiler refuses
 //! is refused, for WebAssembly too. A caller that needs the bytecode itself asks
 //! for it by its own name ([`bytecode`]): the code generator that makes
-//! WebAssembly of it, which is all that has a use for a database. Everything
-//! else is in the contents of the project alone.
+//! WebAssembly of it, which is all that has a use for a database, and which has
+//! none of a model with a conveyor. Everything else is in the contents of the
+//! project alone.
 //!
 //! A run is made in one way whether anyone will ask for its loops or not, and
 //! [`loops`] works them out when they are asked for.
@@ -36,7 +36,7 @@ use simlin_base::datamodel;
 use simlin_base::results::{Method, Results, Specs};
 use simlin_base::sim_err;
 use simlin_compiler::Finding;
-pub use simlin_compiler::{Read, Reads};
+pub use simlin_compiler::{ConveyorOption, Read, Reads};
 
 use crate::db::{LtmOverlay, SimlinDb, SourceProject};
 use crate::diagnostic::Diagnostic;
@@ -45,20 +45,14 @@ use crate::vm::Vm;
 
 pub use key::key;
 
-/// Whether the bytecode VM runs a model, and not simlin-compiler: it does where
-/// any model of the project has a conveyor, a queue or a queue's overflow.
-///
-/// That it is any model, and not only the one that runs, is since one in
-/// another model is an error that the bytecode compiler words
-/// (`ConveyorInSubmodelUnsupported` and its like).
-pub fn runs_on_bytecode(project: &datamodel::Project) -> bool {
-    let is_special = |v: &datamodel::Variable| match v {
-        datamodel::Variable::Stock(s) => s.compat.conveyor.is_some() || s.compat.queue.is_some(),
-        datamodel::Variable::Flow(f) => f.compat.overflow,
-        datamodel::Variable::Aux(_) | datamodel::Variable::Module(_) => false,
+/// Whether any model of a project has a conveyor.
+fn has_conveyor(project: &datamodel::Project) -> bool {
+    let is_one = |v: &datamodel::Variable| match v {
+        datamodel::Variable::Stock(s) => s.compat.conveyor.is_some(),
+        _ => false,
     };
     let mut models = project.models.iter();
-    models.any(|m| m.variables.iter().any(is_special))
+    models.any(|m| m.variables.iter().any(is_one))
 }
 
 /// The bytecode of the model `main` of a project, which `db` holds as `source`,
@@ -71,8 +65,12 @@ pub fn bytecode(
     main: &str,
     overlay: LtmOverlay,
 ) -> Result<SimBuild> {
-    if !runs_on_bytecode(project) {
-        Simulation::compile(project, main)?;
+    Simulation::compile(project, main)?;
+    // The bytecode compiler has other rules for some conveyors than the ones that
+    // a run goes by (`docs/design/conveyors.md`), and its numbers would differ.
+    if has_conveyor(project) {
+        let message = "a model with a conveyor cannot be made into WebAssembly yet".to_string();
+        return sim_err!(NotSimulatable, message);
     }
     crate::queue_compile::compile_sim(db, source, project, main, overlay)
 }
@@ -153,22 +151,6 @@ struct Said {
 impl Compilation {
     /// Compiles the model `main` of a project.
     pub fn new(project: &datamodel::Project, main: &str) -> Compilation {
-        if runs_on_bytecode(project) {
-            let mut db = SimlinDb::default();
-            let source = db.sync(project);
-            let rest = crate::db::collect_diagnostics_but_units(&db, source, LtmOverlay::Off);
-            let all = in_order(units::check(project), rest, Vec::new());
-            let made =
-                crate::queue_compile::compile_sim(&mut db, source, project, main, LtmOverlay::Off);
-            return Compilation {
-                main: main.to_string(),
-                made: made.map(Simulation::of_bytecode),
-                said: Arc::new(Said {
-                    all: OnceLock::from(all),
-                    ..Said::default()
-                }),
-            };
-        }
         let checked = simlin_compiler::check(&project::project(project, main));
         let made = match checked.compiled {
             Ok(compiled) => Ok(Simulation::of_arrays(project, main, compiled)),
@@ -231,8 +213,8 @@ fn in_order(
 
 /// What each variable of a model reads, by its canonical name: the names of that
 /// model that its texts have, of an equation that is wrong too, a stock's flows,
-/// and what a module is connected to. What a conveyor's options name is not among
-/// it. `None` for a model that there is none of.
+/// what a module is connected to, and what the options of a conveyor and of its
+/// leaks name. `None` for a model that there is none of.
 pub fn reads(project: &datamodel::Project, model: &str) -> Option<BTreeMap<String, Reads>> {
     let model = project.get_model(model)?;
     let name = datamodel::canonical_model_name(&model.name);
@@ -247,12 +229,11 @@ pub fn reads(project: &datamodel::Project, model: &str) -> Option<BTreeMap<Strin
 /// loop.
 pub fn loop_advice(project: &datamodel::Project) -> Vec<Diagnostic> {
     let mut all = Vec::new();
-    if runs_on_bytecode(project) {
+    if has_conveyor(project) {
         let db = &mut SimlinDb::default();
         let source = db.sync(project);
         all = crate::db::collect_diagnostics_but_units(db, source, LtmOverlay::On);
-        let of_loops = [ErrorCode::ConveyorLtmDegraded, ErrorCode::QueueLtmDegraded];
-        all.retain(|d| of_loops.contains(&d.code()));
+        all.retain(|d| d.code() == ErrorCode::ConveyorLtmDegraded);
     }
     all.extend(loops::names_of_nothing(project));
     all
@@ -270,13 +251,6 @@ pub fn diagnostics(project: &datamodel::Project) -> Vec<Diagnostic> {
 impl Simulation {
     /// Compiles the model `main` of a project.
     pub fn compile(project: &datamodel::Project, main: &str) -> Result<Simulation> {
-        if runs_on_bytecode(project) {
-            let mut db = SimlinDb::default();
-            let source = db.sync(project);
-            let off = LtmOverlay::Off;
-            let build = crate::queue_compile::compile_sim(&mut db, source, project, main, off)?;
-            return Ok(Self::of_bytecode(build));
-        }
         match simlin_compiler::compile(&project::project(project, main)) {
             Ok(compiled) => Ok(Self::of_arrays(project, main, compiled)),
             Err(findings) => Err(refusal(main, &findings)),
@@ -329,15 +303,6 @@ impl Simulation {
         &self.specs
     }
 
-    /// Whether it can run under other specs than the model's. One with a
-    /// conveyor or a queue cannot: what it is made into depends on them.
-    pub fn takes_other_specs(&self) -> bool {
-        match &self.program {
-            Program::Arrays(_) => true,
-            Program::Bytecode(build) => !build.special,
-        }
-    }
-
     /// Whether the other is a clone of this one, from one compile.
     pub fn shares(&self, other: &Simulation) -> bool {
         match (&self.program, &other.program) {
@@ -347,9 +312,10 @@ impl Simulation {
         }
     }
 
-    /// Whether the loops of its runs have scores ([`loops`]).
+    /// Whether the loops of its runs have scores ([`loops`]). Those of a model with
+    /// a conveyor have none.
     pub fn has_loop_scores(&self) -> bool {
-        matches!(&self.program, Program::Arrays(_))
+        matches!(&self.program, Program::Arrays(a) if !a.compiled.has_conveyor())
     }
 
     /// The bytecode, where the VM runs it.
@@ -399,8 +365,7 @@ impl Simulation {
         self.run_under(self.specs.clone())
     }
 
-    /// A run under `specs`, which the model has to take
-    /// ([`Simulation::takes_other_specs`]).
+    /// A run under `specs`.
     pub fn run_under(&self, specs: Specs) -> Result<Run> {
         let machine = match &self.program {
             Program::Arrays(arrays) => {
@@ -608,10 +573,12 @@ impl Run {
     }
 
     /// What it was made from, for the loops of it
-    /// ([`simlin_compiler::loops`]); none where the bytecode VM runs it.
+    /// ([`simlin_compiler::loops`]); none of a model with a conveyor.
     pub fn history(&self) -> Option<simlin_compiler::History> {
         match &self.machine {
-            Machine::Arrays { run, .. } => Some(run.history()),
+            Machine::Arrays { run, .. } => {
+                Some(run.history()).filter(|_| !run.compiled().has_conveyor())
+            }
             Machine::Bytecode(_) => None,
         }
     }
@@ -718,6 +685,11 @@ fn code(kind: simlin_compiler::FindingKind) -> ErrorCode {
         FindingKind::UnitText => ErrorCode::UnitDefinitionErrors,
         FindingKind::DuplicateUnit => ErrorCode::DuplicateUnit,
         FindingKind::Units => ErrorCode::UnitMismatch,
-        FindingKind::TooLarge | FindingKind::Unsupported => ErrorCode::NotSimulatable,
+        FindingKind::TransitTime => ErrorCode::ConveyorTransitNotPositive,
+        FindingKind::TooManyLeaks => ErrorCode::ConveyorLeakFractionsExceedOne,
+        FindingKind::NotRun => ErrorCode::NotSimulated,
+        FindingKind::TooLarge | FindingKind::Unsupported | FindingKind::Conveyor => {
+            ErrorCode::NotSimulatable
+        }
     }
 }

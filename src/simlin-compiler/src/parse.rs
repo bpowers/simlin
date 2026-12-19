@@ -44,6 +44,9 @@ pub enum Node {
     Range(NodeId, NodeId),
     /// `@n` in a subscript.
     Position(u32),
+    /// What a conveyor starts with, where that is said for each unit of time.
+    /// Nothing else is one ([`parse_start`]), and it is in no other node.
+    List(List),
 }
 
 /// A range of bytes in an equation's text.
@@ -116,7 +119,7 @@ impl Ast {
             Node::Negate(a) | Node::Plus(a) | Node::Not(a) | Node::Transpose(a) => of(a),
             Node::Range(a, b) => of(a).max(of(b)),
             Node::If(a, b, c) => of(a).max(of(b)).max(of(c)),
-            Node::Call(_, l) | Node::Index(_, l) => {
+            Node::Call(_, l) | Node::Index(_, l) | Node::List(l) => {
                 self.list(l).iter().map(|&n| of(n)).max().unwrap_or(0)
             }
         };
@@ -195,12 +198,39 @@ type Parsed<T> = Result<T, ParseError>;
 /// Parses one equation; `None` for one with nothing in it but space and
 /// comments.
 pub fn parse(text: &str, names: &mut Names, ast: &mut Ast) -> Parsed<Option<NodeId>> {
+    parse_as(text, names, ast, false)
+}
+
+/// Parses what a conveyor starts with: an equation, or a [`Node::List`] of
+/// several with commas between, and one after the last if a person wrote it.
+pub fn parse_start(text: &str, names: &mut Names, ast: &mut Ast) -> Parsed<Option<NodeId>> {
+    parse_as(text, names, ast, true)
+}
+
+fn parse_as(
+    text: &str,
+    names: &mut Names,
+    ast: &mut Ast,
+    can_be_list: bool,
+) -> Parsed<Option<NodeId>> {
     let mut p = Parser::new(text, names, ast);
     p.next()?;
     if p.token == Token::End {
         return Ok(None);
     }
-    let n = p.expression(0)?;
+    let mut n = p.expression(0)?;
+    if can_be_list && p.token == Token::Comma {
+        let start = p.ast.span(n).start;
+        let mut items = vec![n];
+        while p.token == Token::Comma {
+            p.next()?;
+            if p.token != Token::End {
+                items.push(p.expression(0)?);
+            }
+        }
+        let items = p.ast.push_list(items);
+        n = p.ast.push(Node::List(items), start, p.last_end);
+    }
     if p.token != Token::End {
         return p.error("there is more here than one expression");
     }
@@ -706,6 +736,7 @@ mod tests {
                 Node::StarOf(s) => format!("*:{}", names.str(s)),
                 Node::Range(f, t) => format!("{}:{}", go(f), go(t)),
                 Node::Position(p) => format!("@{p}"),
+                Node::List(l) => list(l),
             }
         }
         let (mut a, mut names) = (Ast::default(), Names::default());

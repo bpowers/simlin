@@ -6,6 +6,12 @@
 //!
 //! - `x[D] = equation`, `x[a] = equation` or `x[D.a] = equation` for one
 //!   element, `stock s = start + in - out`
+//! - `conveyor s = start + in - out - lost! | len 4 | capacity 9`, and
+//!   `| limit`, `| sample`, `| arrest`, `| discrete`, `| exponential` and
+//!   `| ignore`; `!` marks a leak, `lost!0.5..1` one on that part of it,
+//!   `lost!whole` one of whole units and `lost!(0.2)` one with a fraction of its
+//!   own; `in@even`, `in@content`, `in@source` and `in@table` say where what
+//!   flows in is put. An outflow with no line of its own has no equation
 //! - `init x = equation`, for what holds as the run starts;
 //!   `x = (0,1) (2,5) of equation`, looked up in those points
 //! - `table t = (0,1) (2,5)`, `table t[a] = (0,1)` for one element
@@ -18,8 +24,8 @@
 //!   declared and the units of time
 
 use crate::project::{
-    At, Call, Clause, Connection, Dimension, Elements, Kind, Mapping, Model, Project,
-    UnitDefinition, Variable,
+    At, Call, Clause, Connection, Conveyor, Dimension, Elements, Inflow, Kind, Leak, Mapping,
+    Model, Outflow, Project, Spread, UnitDefinition, Variable,
 };
 use crate::run::{Method, Specs};
 use crate::table::{Mode, Table};
@@ -115,11 +121,12 @@ pub fn read(text: &str) -> (Project, Specs) {
                     dimensions: Vec::new(),
                     units: None,
                     clauses: Vec::new(),
+                    not_run: None,
                 };
                 project.models.last_mut().unwrap().variables.push(module);
             }
             _ => {
-                let kind = if ["stock", "table", "init"].contains(&first) {
+                let kind = if ["stock", "conveyor", "table", "init"].contains(&first) {
                     first
                 } else {
                     ""
@@ -131,7 +138,77 @@ pub fn read(text: &str) -> (Project, Specs) {
             }
         }
     }
+    for model in &mut project.models {
+        let mut missing: Vec<Variable> = Vec::new();
+        for v in &model.variables {
+            let Kind::Conveyor(c) = &v.kind else { continue };
+            for flow in c.outflows.iter().map(|o| &o.flow) {
+                let is_there = |v: &Variable| v.name == *flow;
+                if !model.variables.iter().chain(&missing).any(is_there) {
+                    missing.push(Variable {
+                        name: flow.clone(),
+                        kind: Kind::Value,
+                        clauses: Vec::new(),
+                        ..v.clone()
+                    });
+                }
+            }
+        }
+        model.variables.extend(missing);
+    }
     (project, specs)
+}
+
+/// A conveyor by its flows, each with its sign, and its options.
+fn conveyor(signs: &[&str], options: &str) -> Conveyor {
+    let mut c = Conveyor::default();
+    for sign_and_flow in signs.chunks(2) {
+        if sign_and_flow[0] == "+" {
+            let (flow, at) = sign_and_flow[1]
+                .split_once('@')
+                .unwrap_or((sign_and_flow[1], ""));
+            let spread = match at {
+                "" => Spread::Entry,
+                "even" => Spread::Even,
+                "content" => Spread::Content,
+                "source" => Spread::Source,
+                table => Spread::Table(table.to_string()),
+            };
+            let flow = flow.to_string();
+            c.inflows.push(Inflow { flow, spread });
+            continue;
+        }
+        let mut parts = sign_and_flow[1].split('!');
+        let flow = parts.next().unwrap().to_string();
+        let mut leak = sign_and_flow[1].contains('!').then(Leak::default);
+        for part in parts.filter(|p| !p.is_empty()) {
+            let leak = leak.as_mut().unwrap();
+            if part == "whole" {
+                leak.is_whole = true;
+            } else if let Some((from, to)) = part.split_once("..") {
+                leak.zone = [from, to].map(|n| Some(n.to_string()));
+            } else {
+                leak.fraction = Some(part.to_string());
+            }
+        }
+        c.outflows.push(Outflow { flow, leak });
+    }
+    for option in options.split('|').map(str::trim).filter(|o| !o.is_empty()) {
+        let (what, value) = option.split_once(' ').unwrap_or((option, ""));
+        let value = value.to_string();
+        match what {
+            "len" => c.transit_time = value,
+            "capacity" => c.capacity = Some(value),
+            "limit" => c.inflow_limit = Some(value),
+            "sample" => c.sample = Some(value),
+            "arrest" => c.arrest = Some(value),
+            "discrete" => c.is_discrete = true,
+            "exponential" => c.is_exponential = true,
+            "ignore" => c.ignores_earlier = true,
+            other => panic!("no conveyor has a '{other}'"),
+        }
+    }
+    c
 }
 
 fn clock(w: &[&str]) -> Specs {
@@ -223,12 +300,18 @@ fn variable(dims: &[Dimension], all: &mut Vec<Variable>, kind: &str, line: &str)
     let whole = named
         .iter()
         .all(|s| s == "Nosuch" || dims.iter().any(|d| d.name == *s));
+    let (right, options) = match right.split_once('|') {
+        Some((right, options)) if kind == "conveyor" => (right, options),
+        _ => (right, ""),
+    };
     let (mut equation, mut flows) = (right.to_string(), (Vec::new(), Vec::new()));
-    if kind == "stock" {
+    let mut conveys = None;
+    if ["stock", "conveyor"].contains(&kind) {
         let mut w = words(right).into_iter();
         let start: Vec<&str> = w.by_ref().take_while(|w| *w != "+" && *w != "-").collect();
         equation = start.join(" ");
         let signs = words(&right[right.find(&equation).unwrap() + equation.len()..]);
+        conveys = (kind == "conveyor").then(|| conveyor(&signs, options));
         for sign_and_flow in signs.chunks(2) {
             let side = if sign_and_flow[0] == "+" {
                 &mut flows.0
@@ -275,7 +358,9 @@ fn variable(dims: &[Dimension], all: &mut Vec<Variable>, kind: &str, line: &str)
     } else {
         named.iter().map(of).collect()
     };
-    let kind = if kind == "stock" {
+    let kind = if let Some(c) = conveys {
+        Kind::Conveyor(Box::new(c))
+    } else if kind == "stock" {
         Kind::Stock {
             inflows: flows.0,
             outflows: flows.1,
@@ -289,5 +374,6 @@ fn variable(dims: &[Dimension], all: &mut Vec<Variable>, kind: &str, line: &str)
         dimensions,
         units,
         clauses: vec![clause],
+        not_run: None,
     });
 }

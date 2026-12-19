@@ -2555,11 +2555,8 @@ fn run_of(
 /// in `hidden` it wrote some arms of, set to `0`; `None` when there is no
 /// such arm.
 ///
-/// The bytecode compiler, whose errors those of a project with a conveyor or a
-/// queue are, reports one error of an arrayed equation, the first failing arm's
-/// (`ast::lower_arrayed_arms`), so an arm that failed before the edit hides one
-/// the edit breaks. With the other arms out of the way, an error the variable
-/// still has is in an arm the edit wrote.
+/// With the other arms out of the way, an error the variable still has is in an
+/// arm the edit wrote, whether or not the variable had it before.
 fn isolated(
     working: &datamodel::Project,
     model_name: &str,
@@ -2749,8 +2746,8 @@ fn gate(
     });
     undefined.dedup();
 
-    // An arrayed variable the edit wrote some arms of, which has an error:
-    // the error may be another arm's, hiding one in the arms the edit wrote.
+    // An arrayed variable the edit wrote some arms of, which has an error: that
+    // may be another arm's.
     let has_error = |findings: &[Finding], name: &str| {
         findings.iter().any(|f| {
             f.model == session_model
@@ -2978,7 +2975,8 @@ fn gate(
                     *why = Listed::Authored;
                 }
             }
-            // An error the other arms hid: no report of the model has it.
+            // One that shows only without the other arms: no report of the
+            // model has it.
             None => errors.push((Found::by_the_gate(error), Listed::Authored)),
         }
     }

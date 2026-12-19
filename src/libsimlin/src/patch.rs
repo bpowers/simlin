@@ -290,6 +290,10 @@ pub(crate) fn error_details<'a>(
 /// The code reported for a rejected patch: the first Error-severity diagnostic,
 /// else the build's error.
 ///
+/// That a model has something no run is made of (`NotSimulated`) is not wrong
+/// with the model, and rejects no patch: whoever has one has to be able to
+/// change it.
+///
 /// `Compilation::diagnostics` has what is wrong with the project itself (a bad
 /// unit declaration, two dimensions of one name) ahead of what is wrong with a
 /// model of it.
@@ -297,13 +301,18 @@ fn first_error_code(
     diagnostics: &[simlin_engine::db::Diagnostic],
     sim_error: Option<&simlin_base::Error>,
 ) -> Option<SimlinErrorCode> {
+    let mut is_only_not_simulated = false;
     for d in diagnostics {
-        if d.severity == simlin_engine::db::DiagnosticSeverity::Error {
+        if d.code() == ErrorCode::NotSimulated {
+            is_only_not_simulated = true;
+        } else if d.severity == simlin_engine::db::DiagnosticSeverity::Error {
             return Some(diagnostic_to_error_code(d));
         }
     }
 
-    sim_error.map(|error| SimlinErrorCode::from(error.code))
+    sim_error
+        .filter(|error| !(is_only_not_simulated && error.code == ErrorCode::NotSimulatable))
+        .map(|error| SimlinErrorCode::from(error.code))
 }
 
 /// The wire code of a diagnostic: its own code, except that every unit

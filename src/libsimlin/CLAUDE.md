@@ -86,7 +86,7 @@ Do not add a re-export shim for that surface -- a second spelling of the same ty
 
 - **`src/simulation.rs`** - Create, run, and query simulations:
   - `simlin_sim_new()` - Compile and create a simulation.
-    It makes the engine's `Simulation` and a `Run` of it, and which of the engine's two compilers is behind them is the engine's to say (`simulation::runs_on_bytecode`).
+    It makes the engine's `Simulation` and a `Run` of it (`simlin_engine::simulation`).
     It is compiled from the contents alone, or taken from the compile that is kept with them, so it waits for no one and no one waits for it.
   - `simlin_sim_{ref,unref}()` - Reference counting
   - `simlin_sim_run_to()`, `simlin_sim_run_to_end()`, `simlin_sim_reset()`
@@ -105,11 +105,10 @@ Do not add a re-export shim for that surface -- a second spelling of the same ty
     Returns two malloc'd buffers, each freed with `simlin_free`: the wasm blob and a serialized `WasmLayout` (length-prefixed, little-endian: geometry `n_slots`/`n_chunks`/`results_offset` then a canonical-name -> slot-offset map a host strides the results region with).
     Every blob also exports `get_error() -> i64`, the engine's runtime error channel (GH #921): a host that DRIVES a blob must poll it after each `run`/`run_to`/`run_initials`, since a wasm export cannot return a `Result`. libsimlin itself never runs the blob (it only compiles one), so nothing here polls it; `simlin_wasmgen::{decode_error_word, reconstruct_error}` are the unpacker and the VM-identical message rebuilder for hosts that do.
     A CONVEYOR model can raise (a non-positive or out-of-bound transit); a queue-only or ordinary model never does, and its blob elides the guards entirely.
-    It takes the contents alone, has the bytecode compiler make the program that the wasm is generated from, by the same special-stock dispatch as a run of a conveyor model -- no `SimlinSim` required -- and stores a `SimlinError` on any compile/codegen failure.
+    It takes the contents alone, has the bytecode compiler make the program that the wasm is generated from -- no `SimlinSim` required -- and stores a `SimlinError` on any compile/codegen failure.
     Everything is made anew by each call, so a host keeps the module for as long as the model is the same.
     The loops of a blob's run are had from the rows it saves (`src/analysis.rs`).
-    BOTH special stock types compile (GH #884, closed by #924): the engine routes a queue or conveyor model through the same special-stock dispatch the VM uses and emits the FIFO / belt side-table pass natively into the blob.
-    Two conveyor conditions still refuse, each surfacing as a `SimlinError` rather than a mis-lowered blob: an inflow carrying a non-default `isee:spreadflow` -- `even`, `dest`, `dist`, or `source` (GH #946) -- and a `conveyor::slat_bound()` above `i32::MAX` (a soundness guard on the emitted narrowings, not a feature gap)
+    A model with a conveyor or a queue is refused with a `SimlinError`: the bytecode that the blob is made of has other rules for conveyors than a run goes by, and queues are not simulated.
 
 ### Standalone results (VDF import)
 

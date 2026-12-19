@@ -1417,56 +1417,35 @@ fn test_conveyor_model_simulates_via_ffi() {
     }
 }
 
-/// End-to-end FFI proof that a queue model simulates through the production
-/// `simlin_sim_new` path (which routes queues through the unified special-stock
-/// build path). The fixture is a scalar queue -> stock with a constant inflow and
-/// an unconstrained outflow, so the queue is a faithful pass-through: `waiting`
-/// holds ~0 and `into_service` equals the constant inflow (10) every step.
+/// A queue is opened and saved, and not simulated: a run of a model with one
+/// gives that as its reason, and no numbers.
 #[test]
-fn test_queue_model_simulates_via_ffi() {
+fn test_queue_model_says_that_it_does_not_run() {
     let xml = include_str!("../../../../test/queues/queue_drain.xmile");
     let datamodel = simlin_formats::open_xmile(&mut std::io::BufReader::new(xml.as_bytes()))
         .expect("parse queue_drain.xmile");
     unsafe {
         let (proj, model, sim) = create_test_sim(&datamodel);
-        run_to_end(sim);
-        let waiting = get_series_vec(sim, "waiting", 4096);
-        assert!(
-            waiting.len() > 10,
-            "expected many steps, got {}",
-            waiting.len()
-        );
-        for (i, &w) in waiting.iter().enumerate() {
-            assert!(w.abs() < 1e-9, "step {i}: waiting={w} (want ~0)");
-        }
-        let into_service = get_series_vec(sim, "into_service", 4096);
-        for (i, &o) in into_service.iter().enumerate() {
-            assert!(
-                (o - 10.0).abs() < 1e-9,
-                "step {i}: into_service={o} (want 10)"
-            );
-        }
-        // reset + rerun must reproduce the run (queue side table re-seeded).
-        reset_sim(sim);
-        run_to_end(sim);
-        let waiting2 = get_series_vec(sim, "waiting", 4096);
-        assert_eq!(waiting, waiting2, "reset+rerun diverged");
+        let mut err: *mut SimlinError = ptr::null_mut();
+        simlin_sim_run_to_end(sim, &mut err as *mut *mut SimlinError);
+        assert!(!err.is_null());
+        assert_eq!(simlin_error_get_code(err), SimlinErrorCode::NotSimulatable);
+        let message = CStr::from_ptr(simlin_error_get_message(err))
+            .to_str()
+            .unwrap();
+        assert!(message.contains("waiting"), "{message}");
+        simlin_error_free(err);
         simlin_sim_unref(sim);
         simlin_model_unref(model);
         simlin_project_unref(proj);
     }
 }
 
-/// Mid-run inspection of pass-driven flows via the FFI: after a partial
-/// `simlin_sim_run_to`, `simlin_sim_get_value` reads the live VM's resting
-/// curr chunk. That chunk's #625 Flows-only re-eval used to re-execute each
-/// pass-driven flow's placeholder `AssignConstCurr 0`, so a conveyor primary
-/// outflow or queue outflow read 0 mid-run even though the saved series held
-/// the pass-computed rate. Both fixtures are at steady state, so the expected
-/// resting values are unambiguous: graduating == 250, into_service == 10.
+/// A run that is stopped on its way is read as it stands: a conveyor's flow and
+/// what is on it, and not the empty equation that the flow has.
+/// `minimal_conveyor` is at rest (1000 = 250 * 4).
 #[test]
-fn test_mid_run_get_value_reads_pass_driven_rates() {
-    // Conveyor: minimal_conveyor is at steady state (init 1000 == 250 * 4).
+fn test_mid_run_get_value_reads_what_a_conveyor_does() {
     let xml = include_str!("../../../../test/conveyors/minimal_conveyor.xmile");
     let datamodel = simlin_formats::open_xmile(&mut std::io::BufReader::new(xml.as_bytes()))
         .expect("parse minimal_conveyor.xmile");
@@ -1477,21 +1456,6 @@ fn test_mid_run_get_value_reads_pass_driven_rates() {
         assert!(err.is_null(), "run_to(6.0) failed");
         assert_sim_value(sim, "graduating", 250.0, 1e-6);
         assert_sim_value(sim, "students", 1000.0, 1e-6);
-        simlin_sim_unref(sim);
-        simlin_model_unref(model);
-        simlin_project_unref(proj);
-    }
-
-    // Queue: queue_drain is a faithful pass-through (into_service == 10).
-    let xml = include_str!("../../../../test/queues/queue_drain.xmile");
-    let datamodel = simlin_formats::open_xmile(&mut std::io::BufReader::new(xml.as_bytes()))
-        .expect("parse queue_drain.xmile");
-    unsafe {
-        let (proj, model, sim) = create_test_sim(&datamodel);
-        let mut err: *mut SimlinError = ptr::null_mut();
-        simlin_sim_run_to(sim, 2.0, &mut err as *mut *mut SimlinError);
-        assert!(err.is_null(), "run_to(2.0) failed");
-        assert_sim_value(sim, "into_service", 10.0, 1e-9);
         simlin_sim_unref(sim);
         simlin_model_unref(model);
         simlin_project_unref(proj);
@@ -1562,67 +1526,6 @@ fn test_set_value_on_conveyor_driven_flow_rejected() {
         run_to_end(sim);
         let graduating2 = get_series_vec(sim, "graduating", 4096);
         assert_eq!(graduating, graduating2, "reset+rerun diverged");
-
-        simlin_sim_unref(sim);
-        simlin_model_unref(model);
-        simlin_project_unref(proj);
-    }
-}
-
-/// GH #871 (queue side): `simlin_sim_set_value` on a queue-driven outflow must
-/// be rejected with `BadOverride` on BOTH validation paths -- the live-VM path
-/// and the post-`run_to_end` path, which reads the cached queue plans -- and
-/// the run stays queue-driven (the fixture is a pass-through queue,
-/// `into_service` == the constant inflow 10). The conveyor twin is
-/// `test_set_value_on_conveyor_driven_flow_rejected`; this one is what pins
-/// that the no-VM gate consults the QUEUE plans, not only the conveyor ones.
-#[test]
-fn test_set_value_on_queue_driven_outflow_rejected() {
-    let xml = include_str!("../../../../test/queues/queue_drain.xmile");
-    let datamodel = simlin_formats::open_xmile(&mut std::io::BufReader::new(xml.as_bytes()))
-        .expect("parse queue_drain.xmile");
-    unsafe {
-        let (proj, model, sim) = create_test_sim(&datamodel);
-        let c_name = CString::new("into_service").unwrap();
-
-        let mut err: *mut SimlinError = ptr::null_mut();
-        simlin_sim_set_value(
-            sim,
-            c_name.as_ptr(),
-            999.0,
-            &mut err as *mut *mut SimlinError,
-        );
-        assert!(
-            !err.is_null(),
-            "override of a queue-driven outflow must be rejected"
-        );
-        assert_eq!(simlin_error_get_code(err), SimlinErrorCode::BadOverride);
-        simlin_error_free(err);
-
-        run_to_end(sim);
-        let into_service = get_series_vec(sim, "into_service", 4096);
-        for (i, &o) in into_service.iter().enumerate() {
-            assert!(
-                (o - 10.0).abs() < 1e-9,
-                "step {i}: into_service={o} (want 10)"
-            );
-        }
-
-        // No-VM path: run_to_end consumed the VM, so set_value now validates
-        // against the cached program and plans -- it must reject identically.
-        err = ptr::null_mut();
-        simlin_sim_set_value(
-            sim,
-            c_name.as_ptr(),
-            999.0,
-            &mut err as *mut *mut SimlinError,
-        );
-        assert!(
-            !err.is_null(),
-            "post-run override of a queue-driven outflow must be rejected"
-        );
-        assert_eq!(simlin_error_get_code(err), SimlinErrorCode::BadOverride);
-        simlin_error_free(err);
 
         simlin_sim_unref(sim);
         simlin_model_unref(model);

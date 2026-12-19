@@ -10,6 +10,7 @@ mod allocate;
 use std::cell::Cell;
 
 use crate::arithmetic::{binary, pulse, ramp, sshape, truthy, unary};
+use crate::belt::{self, Belts, Shape};
 use crate::ir::{ArrayFunction, Binary, Reducer, Ternary};
 use crate::program::{A, B, C, Code, Instruction, NAN_AT, NOWHERE};
 use crate::table::Table;
@@ -18,6 +19,7 @@ use crate::table::Table;
 pub struct Shared<'a> {
     pub places: &'a [u32],
     pub tables: &'a [Table],
+    pub shapes: &'a [Shape],
 }
 
 /// What a run keeps beside its memory.
@@ -28,11 +30,12 @@ pub struct Kept {
     /// For each element of a fixed delay, the values it has taken in and not
     /// yet given back, and where the next goes.
     pub delays: Vec<(Vec<f64>, usize)>,
+    pub belts: Belts,
 }
 
 /// Memory whose numbers can be read and written through any number of
 /// references: what an instruction reads may be where it writes.
-type Memory = [Cell<f64>];
+pub type Memory = [Cell<f64>];
 
 #[inline(always)]
 fn run_of(m: &Memory, at: u32, n: usize) -> &Memory {
@@ -253,6 +256,7 @@ fn other(i: &Instruction, m: &Memory, at: &mut usize, shared: &Shared, kept: &mu
             }
         }
         Code::Shift => shift(m, i, &mut kept.delays),
+        Code::Belt(part) => belt::run(part, i, m, shared, &mut kept.belts),
         Code::Select => select(m, i, shared.places),
         Code::Array(f) => array(f, m, i, shared.places),
         Code::Advance => {
@@ -290,8 +294,7 @@ pub fn nothing(reducer: Reducer) -> f64 {
 
 /// A reduction from `so_far` on. A mean's is its sum.
 #[inline(always)]
-fn combine(reducer: Reducer, so_far: f64, xs: &Memory) -> f64 {
-    let xs = xs.iter().map(Cell::get);
+fn combine(reducer: Reducer, so_far: f64, xs: impl Iterator<Item = f64>) -> f64 {
     match reducer {
         Reducer::Product => xs.fold(so_far, |s, x| s * x),
         Reducer::Max => xs.fold(so_far, |s, x| if x > s { x } else { s }),
@@ -307,28 +310,32 @@ fn fold(reducer: Reducer, m: &Memory, i: &Instruction) {
         return zip::<true, true>(m, &Instruction { b: i.d, ..*i }, |x, so_far| so_far + x);
     }
     for (k, d) in run_of(m, i.d, i.n as usize).iter().enumerate() {
-        d.set(combine(
-            reducer,
-            d.get(),
-            run_of(m, i.a + (k * c) as u32, c),
-        ));
+        let xs = run_of(m, i.a + (k * c) as u32, c).iter().map(Cell::get);
+        d.set(combine(reducer, d.get(), xs));
     }
 }
 
 fn reduce(reducer: Reducer, m: &Memory, i: &Instruction) {
     let c = i.c as usize;
     for (k, d) in run_of(m, i.d, i.n as usize).iter().enumerate() {
-        let xs = run_of(m, i.a + (k * c) as u32, c);
-        let all = combine(reducer, nothing(reducer), xs);
-        d.set(match reducer {
-            Reducer::Mean => all / c as f64,
-            Reducer::Stddev => {
-                let mean = all / c as f64;
-                let squares = xs.iter().fold(0.0, |s, x| s + (x.get() - mean).powf(2.0));
-                (squares / c as f64).sqrt()
-            }
-            _ => all,
-        });
+        let xs = run_of(m, i.a + (k * c) as u32, c).iter().map(Cell::get);
+        d.set(reduced(reducer, xs));
+    }
+}
+
+/// Some values as one.
+#[inline(always)]
+pub fn reduced(reducer: Reducer, xs: impl ExactSizeIterator<Item = f64> + Clone) -> f64 {
+    let count = xs.len() as f64;
+    let all = combine(reducer, nothing(reducer), xs.clone());
+    match reducer {
+        Reducer::Mean => all / count,
+        Reducer::Stddev => {
+            let mean = all / count;
+            let squares = xs.fold(0.0, |s, x| s + (x - mean).powf(2.0));
+            (squares / count).sqrt()
+        }
+        _ => all,
     }
 }
 
@@ -508,6 +515,7 @@ mod tests {
             &Shared {
                 places,
                 tables: &[],
+                shapes: &[],
             },
             &mut Kept::default(),
         );

@@ -11,9 +11,7 @@
 //! and run specs. Values are given to a run of the compiled model, and so are
 //! run specs: the program does not depend on them (`Simulation::run_under`). A
 //! replacement equation is in a copy of the project that is compiled for the run
-//! (`planned_project`), so the project is never changed. (A model with a
-//! conveyor or a queue has a spec change in a copy too: its expansion reads the
-//! specs.)
+//! (`planned_project`), so the project is never changed.
 //!
 //! A run is fresh while the model has what the run simulated: the project as
 //! a simulation reads it, without its diagrams, notes and units
@@ -280,14 +278,9 @@ impl RunPlan {
     }
 
     /// Whether the plan compiles a staged copy of `model_name` in `project`:
-    /// it replaces an equation, or it changes the run specs of a model whose
-    /// compile reads them (one with a conveyor or a queue, whose expansion
-    /// does; `Vm::with_specs`).
-    fn stages(&self, project: &datamodel::Project, model_name: &str) -> bool {
+    /// it replaces an equation. A run may have any specs without.
+    fn stages(&self) -> bool {
         !self.equations.is_empty()
-            || (!self.specs.is_empty()
-                && (simlin_engine::conveyor_compile::project_has_conveyor(project, model_name)
-                    || simlin_engine::queue_compile::project_has_queue(project, model_name)))
     }
 
     /// `base`'s plan with `self`'s changes after it, and `self`'s specs over
@@ -879,7 +872,7 @@ pub(crate) fn planned_project<'p>(
     model_name: &str,
     plan: &RunPlan,
 ) -> Result<Cow<'p, datamodel::Project>, String> {
-    if plan.stages(project, model_name) {
+    if plan.stages() {
         staged_project(project, model_name, plan).map(Cow::Owned)
     } else {
         Ok(Cow::Borrowed(project))
@@ -1051,20 +1044,15 @@ pub(crate) fn build_run(
     built.map(|(run, _)| run)
 }
 
-/// A run of what was `compiled`, and that, under `run` when given in place of the specs
-/// the model has: a plan's specs, on a model whose program does not depend on
-/// them ([`RunPlan::stages`] says which).
+/// A run of what was `compiled`, and that, under `run` when given in place of the
+/// specs the model has.
 fn run_under(
     compiled: simlin_base::Result<Simulation>,
     own: &simlin_base::results::Specs,
     run: Option<simlin_base::results::Specs>,
 ) -> Result<(simulation::Run, Simulation), Unbuilt> {
     let simulation = compiled.map_err(Unbuilt::Compile)?;
-    // One that takes no other specs runs under its own; a plan that changes
-    // them staged a copy that has them.
-    let run = run
-        .filter(|_| simulation.takes_other_specs())
-        .unwrap_or_else(|| simulation.specs().clone());
+    let run = run.unwrap_or_else(|| simulation.specs().clone());
     if let Some(reason) = over_budget(&run, simulation.row_len(), own) {
         return Err(Unbuilt::Cost(reason));
     }

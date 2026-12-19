@@ -5,12 +5,13 @@
 //! Models read once, however many uses there are of them: their equations
 //! parsed and their names looked up.
 
+use super::conveyor::Conveyors;
 use super::{Failed, Fault, Lower, Lowered, fault};
 use crate::dims::{DimId, NONE};
 use crate::finding::{Finding, FindingKind};
 use crate::ir::Axis;
 use crate::names::{Map, Names, Sym};
-use crate::parse::{NodeId, Span, parse};
+use crate::parse::{NodeId, Span, parse, parse_start};
 use crate::project::{self, At, Kind, Variable};
 
 /// A model, read.
@@ -21,6 +22,7 @@ pub struct Model {
     /// The variables that are its parameters and its value, for one that is
     /// called.
     pub call: Option<(Vec<Sym>, Sym)>,
+    pub conveyors: Conveyors,
 }
 
 pub struct ModelVar {
@@ -38,6 +40,8 @@ pub enum VarKind {
     Value,
     /// Its inflows and its outflows, each flow once.
     Stock(Vec<Sym>, Vec<Sym>),
+    /// One of `Model::conveyors`.
+    Conveyor,
     /// The model it is an instance of, and what its inputs are connected to: a
     /// source, and the port it goes to.
     Module(Sym, Vec<(Sym, Sym)>),
@@ -70,6 +74,7 @@ impl Lower<'_> {
             index: Map::default(),
             vars: Vec::with_capacity(m.variables.len()),
             call: None,
+            conveyors: Conveyors::default(),
         };
         for (i, v) in m.variables.iter().enumerate() {
             let mut var = self.read_variable(v);
@@ -79,6 +84,7 @@ impl Lower<'_> {
             }
             model.vars.push(var);
         }
+        self.read_conveyors(m, &mut model);
         let id = self.models.len();
         let name = self.names.sym(&m.name);
         if let Some(call) = &m.call {
@@ -127,11 +133,15 @@ impl Lower<'_> {
         // Which element a clause is for goes by the dimensions, and one that
         // cannot be read is wrong whatever they are.
         let of_dimensions = !faults.is_empty();
+        if let Some(why) = &v.not_run {
+            faults.push((None, Fault::of_all(FindingKind::NotRun, why)));
+        }
+        let is_conveyor = matches!(v.kind, Kind::Conveyor(_));
         let mut clauses = Vec::with_capacity(v.clauses.len());
         let mut garbled = Vec::new();
         for (k, c) in v.clauses.iter().enumerate() {
             let mut clause = Clause::default();
-            for (initial, f) in self.read_clause(c, &dims, &mut clause) {
+            for (initial, f) in self.read_clause(c, &dims, is_conveyor, &mut clause) {
                 if matches!(f.kind, FindingKind::Syntax | FindingKind::Unfinished) {
                     garbled.push((k, initial));
                 }
@@ -145,6 +155,7 @@ impl Lower<'_> {
                 distinct(&mut self.names, inflows),
                 distinct(&mut self.names, outflows),
             ),
+            Kind::Conveyor(_) => VarKind::Conveyor,
             Kind::Module { model, inputs } => {
                 let connected = inputs
                     .iter()
@@ -189,6 +200,7 @@ impl Lower<'_> {
         &mut self,
         c: &project::Clause,
         dims: &[Axis],
+        can_be_list: bool,
         clause: &mut Clause,
     ) -> Vec<(bool, Box<Fault>)> {
         if let At::Element(names) = &c.at {
@@ -201,6 +213,7 @@ impl Lower<'_> {
         let mut wrong = Vec::new();
         for (text, initial) in [(&c.equation, false), (&c.initial, true)] {
             let Some(text) = text else { continue };
+            let parse = if can_be_list { parse_start } else { parse };
             match parse(text, &mut self.names, &mut self.ast) {
                 Ok(read) if initial => clause.initial = read,
                 Ok(read) => clause.equation = read,

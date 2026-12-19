@@ -221,6 +221,23 @@ impl Emit<'_> {
         places.into_iter().map(table).collect()
     }
 
+    /// Where in `places` the numbers of the belts are that an access picks at each
+    /// point of `axes`, and their shape.
+    pub(super) fn belts(&mut self, v: VarId, access: Access, axes: AxisSet) -> (u32, u32) {
+        let first = self.program.slots[v.0 as usize].at - self.program.belts.at;
+        let places = self.places(v, self.flat.exprs.indexes(access), axes, FAR);
+        let belt = |p| {
+            if p == NAN_AT {
+                NOWHERE
+            } else {
+                p - FAR + first
+            }
+        };
+        let at = self.program.places.len() as u32;
+        self.program.places.extend(places.into_iter().map(belt));
+        (at, self.flat.var(v).tables.0)
+    }
+
     /// What a map by offsets counts from: a list of places, and the variable
     /// they are in. A source that is no element at all is a number that is not
     /// one, and so is what is counted from it.

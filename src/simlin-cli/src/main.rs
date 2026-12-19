@@ -527,7 +527,7 @@ fn formatted_diagnostics(
 }
 
 /// Runs a model, and works out the loops of the run if they are asked for: of a
-/// model with a conveyor or a queue, those of its structure.
+/// model with a conveyor, those of its structure.
 fn run_simulation(
     compilation: &Compilation,
     project: &DatamodelProject,
@@ -644,8 +644,7 @@ fn loop_report(analysis: &LoopAnalysis) -> Vec<String> {
 
 fn simulate(project: &DatamodelProject, with_loops: bool) -> Results {
     let compilation = Compilation::new(project, "main");
-    // Whoever asks for loops is told where they have no scores: a conveyor's, or
-    // a queue's.
+    // Whoever asks for loops is told where they have no scores: a conveyor's.
     let formatted = formatted_diagnostics(&compilation, project, with_loops);
     report_formatted_errors(&formatted);
     match run_simulation(&compilation, project, with_loops) {
@@ -1129,24 +1128,26 @@ mod open_vensim_model_tests {
         );
     }
 
-    /// F2 regression: a queue model must simulate through the CLI's
-    /// `run_simulation` entry point, not only through `simlin_sim_new`. Before
-    /// the `build_sim` dispatch, `compile_project_incremental` hit the
-    /// `QueueNotExpanded` guard and `run_simulation` errored on a model the FFI
-    /// simulates fine.
+    /// A queue is opened and saved, and not simulated: `simulate` says so.
     #[test]
-    fn simulate_queue_model_via_run_simulation() {
+    fn a_queue_model_says_that_it_is_not_simulated() {
         let xml = include_str!("../../../test/queues/queue_drain.xmile");
         let project = open_xmile(&mut std::io::BufReader::new(xml.as_bytes()))
             .expect("parse queue_drain.xmile");
-        let results = run_to_first_row(&project);
+        let compilation = Compilation::new(&project, "main");
+        assert!(run_simulation(&compilation, &project, false).is_err());
+        let formatted = collect_formatted_errors(compilation.diagnostics(&project), &project);
+        let [only] = &formatted.errors[..] else {
+            panic!("one thing is said: {:?}", formatted.errors)
+        };
+        assert_eq!(only.code, ErrorCode::NotSimulated);
+        let message = only.message.as_deref().unwrap_or_default();
         assert!(
-            results.step_count > 0,
-            "queue model must produce simulation results"
+            message.contains("queues are opened and saved, but not simulated"),
+            "{message}"
         );
     }
 
-    /// F2 regression twin for a conveyor model.
     #[test]
     fn simulate_conveyor_model_via_run_simulation() {
         let xml = include_str!("../../../test/conveyors/minimal_conveyor.xmile");

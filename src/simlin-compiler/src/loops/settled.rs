@@ -384,7 +384,7 @@ impl<'a> Walk<'a> {
             },
             Op::PositionIn(..) => Range(1.0, ANY.1),
             Op::Load(v, access) => self.load(v, access, at),
-            Op::Nowhere(..) | Op::Select(..) | Op::Array(..) => ANY,
+            Op::Nowhere(..) | Op::Select(..) | Op::Array(..) | Op::Belt(..) => ANY,
             Op::Unary(op, a) => {
                 let a = self.range(a, at);
                 unary(op, a)
@@ -576,7 +576,7 @@ impl<'a> Walk<'a> {
                     Reducer::Stddev => goes.either(),
                 }
             }
-            Op::Select(_, args) | Op::Array(_, _, args) => {
+            Op::Select(_, args) | Op::Array(_, _, args) | Op::Belt(_, _, _, args) => {
                 let mut all = Goes::default();
                 for &x in exprs.args(args) {
                     all = all.or(self.goes(x, at, source));

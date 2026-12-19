@@ -11,65 +11,160 @@ use simlin_base::canonicalize;
 use simlin_base::lexer::{Lexer, LexerType, Token};
 
 use super::*;
+use crate::diagnostic::DiagnosticSeverity;
 use crate::test_common::TestProject;
 
-/// Each thing the VM runs a model for, alone, in the model that is run and in
-/// another: no other model comes to it.
-#[test]
-fn the_vm_runs_conveyors_and_queues_and_nothing_else() {
-    use datamodel::Variable::{Flow, Stock};
-    let ordinary = TestProject::new("p")
-        .stock("s", "1", &["f"], &[], None)
-        .flow("f", "s * 0.1", None)
+/// A stock with a flow into it and one out of it, each changed by `mark`, in the
+/// model that is run or in a module of it.
+fn marked(mark: fn(&mut datamodel::Variable), in_module: bool) -> datamodel::Project {
+    let mut project = TestProject::new("p")
+        .stock("s", "1", &["f"], &["g"], None)
+        .flow("f", "0.5", None)
+        .flow("g", "0.25", None)
         .build_datamodel();
+    let own = &mut project.models[0];
+    own.variables.rewrite(|all| all.iter_mut().for_each(mark));
+    if in_module {
+        let mut inner = own.clone();
+        inner.name = "inner".to_string();
+        let of_it = module("inner", "m", "", "");
+        own.variables = vec![of_it].into();
+        project.models.push(inner);
+    }
+    project
+}
+
+fn as_conveyor(v: &mut datamodel::Variable) {
+    if let datamodel::Variable::Stock(s) = v {
+        s.compat.conveyor = Some(datamodel::Conveyor {
+            transit_time: "2".to_string(),
+            capacity: None,
+            inflow_limit: None,
+            sample: None,
+            arrest: None,
+            discrete: false,
+            batch_integrity: false,
+            one_at_a_time: true,
+            exponential_leak: false,
+            ignore_earlier_zone_losses: false,
+        });
+    }
+}
+
+/// simlin-compiler runs a conveyor wherever it is, and no blob is made of one.
+#[test]
+fn a_model_with_a_conveyor_runs_and_is_not_made_into_wasm() {
+    for in_module in [false, true] {
+        let project = marked(as_conveyor, in_module);
+        let simulation = Simulation::compile(&project, "main").expect("it runs");
+        assert!(simulation.bytecode().is_none());
+        let mut run = simulation.run().unwrap();
+        run.run_to_end().unwrap();
+        let name = if in_module { "m\u{b7}s" } else { "s" };
+        // One was on it, half of which leaves in each of its two steps, and half
+        // a one comes in at each.
+        assert_eq!(run.series(&Ident::new(name)).unwrap(), [1.0, 1.0]);
+        let mut db = SimlinDb::default();
+        let source = db.sync(&project);
+        let refused = bytecode(&mut db, source, &project, "main", LtmOverlay::Off).unwrap_err();
+        assert_eq!(
+            refused.details.as_deref(),
+            Some("a model with a conveyor cannot be made into WebAssembly yet")
+        );
+    }
+    let ordinary = marked(|_| {}, false);
+    let mut db = SimlinDb::default();
+    let source = db.sync(&ordinary);
+    assert!(bytecode(&mut db, source, &ordinary, "main", LtmOverlay::Off).is_ok());
+}
+
+/// A queue is told of where it is, and that is all there is to say of it: its
+/// outflows need no equation.
+#[test]
+fn a_model_with_a_queue_is_refused_in_the_variable_that_has_it() {
     type Mark = fn(&mut datamodel::Variable);
-    let marks: [(&str, Mark); 3] = [
-        ("conveyor", |v| {
-            if let Stock(s) = v {
-                s.compat.conveyor = Some(datamodel::Conveyor {
-                    transit_time: "2".to_string(),
-                    capacity: None,
-                    inflow_limit: None,
-                    sample: None,
-                    arrest: None,
-                    discrete: false,
-                    batch_integrity: false,
-                    one_at_a_time: true,
-                    exponential_leak: false,
-                    ignore_earlier_zone_losses: false,
-                });
-            }
-        }),
-        ("queue", |v| {
-            if let Stock(s) = v {
-                s.compat.queue = Some(datamodel::Queue {});
-            }
-        }),
-        ("overflow", |v| {
-            if let Flow(f) = v {
-                f.compat.overflow = true;
-            }
-        }),
-    ];
-    assert!(!runs_on_bytecode(&ordinary));
-    for (what, mark) in marks {
-        for model in ["main", "other"] {
-            let mut project = ordinary.clone();
-            let mut marked = project.models[0].clone();
-            marked.name = model.to_string();
-            marked
-                .variables
-                .rewrite(|all| all.iter_mut().for_each(mark));
-            if model == "main" {
-                project.models[0] = marked;
-            } else {
-                project.models.push(marked);
-            }
-            assert!(runs_on_bytecode(&project), "{what} in {model}");
+    let queue: Mark = |v| match v {
+        datamodel::Variable::Stock(s) => s.compat.queue = Some(datamodel::Queue {}),
+        datamodel::Variable::Flow(f) if f.ident == "g" => {
+            f.equation = datamodel::Equation::Scalar(String::new());
+        }
+        _ => {}
+    };
+    let overflow: Mark = |v| {
+        if let datamodel::Variable::Flow(f) = v {
+            f.compat.overflow = f.ident == "g";
+        }
+    };
+    for (mark, whose, says) in [
+        (queue, "s", "queues are opened and saved, but not simulated"),
+        (
+            overflow,
+            "g",
+            "a queue's overflow is opened and saved, but not simulated",
+        ),
+    ] {
+        for (in_module, model) in [(false, "main"), (true, "inner")] {
+            let project = marked(mark, in_module);
+            let compilation = Compilation::new(&project, "main");
+            let refused = compilation.simulation().unwrap_err();
+            let details = refused.details.unwrap();
+            assert!(
+                details.contains(says) && details.contains(whose),
+                "{details}"
+            );
+            let told = compilation.diagnostics(&project).iter();
+            let told: Vec<_> = told
+                .map(|d| (&d.model[..], d.variable.as_deref(), d.severity, d.reason()))
+                .collect();
+            let is_it = (model, Some(whose), DiagnosticSeverity::Error);
+            assert!(
+                matches!(&told[..], [(m, v, s, why)] if (*m, *v, *s) == is_it && why.is_some_and(|w| w.contains(says))),
+                "{told:?}"
+            );
         }
     }
-    let simulation = Simulation::compile(&ordinary, "main").expect("it compiles");
-    assert!(simulation.bytecode().is_none() && simulation.has_loop_scores());
+}
+
+/// What enters a conveyor rides whole time steps, and one whose transit time is
+/// not so many says how long it is.
+#[test]
+fn a_transit_time_between_two_steps_is_told_of() {
+    let told = |transit: &str, dt: f64| {
+        let mut project = marked(as_conveyor, false);
+        project.sim_specs.dt = datamodel::Dt::Dt(dt);
+        project.models[0].variables.rewrite(|all| {
+            for v in all.iter_mut() {
+                if let datamodel::Variable::Stock(s) = v {
+                    s.compat.conveyor.as_mut().unwrap().transit_time = transit.to_string();
+                }
+            }
+        });
+        let aux = TestProject::new("p")
+            .aux("ride", "4.1", None)
+            .build_datamodel();
+        let aux = aux.models[0].variables[0].clone();
+        project.models[0]
+            .variables
+            .rewrite(|all| all.push(aux.clone()));
+        let all = diagnostics(&project);
+        let of_time = |d: &&Diagnostic| d.code() == ErrorCode::ConveyorTransitNotDtMultiple;
+        let one = all.iter().find(of_time)?;
+        assert_eq!(
+            (one.variable.as_deref(), one.severity),
+            (Some("s"), DiagnosticSeverity::Warning)
+        );
+        one.reason().map(str::to_string)
+    };
+    let says = "the transit time 4.1 is not a whole number of time steps of 0.25: what enters rides 16 of them, which is 4";
+    assert_eq!(told("4.1", 0.25).as_deref(), Some(says));
+    assert_eq!(told("ride", 0.25).as_deref(), Some(says));
+    let short = "the transit time 0.1 is not a whole number of time steps of 0.25: what enters rides 1 of them, which is 0.25";
+    assert_eq!(told("0.1", 0.25).as_deref(), Some(short));
+    // Of one that is off by rounding alone, and one that is known only in a run,
+    // there is no word.
+    for transit in ["0.3", "ride * 1", "2"] {
+        assert_eq!(told(transit, 0.1), None, "{transit}");
+    }
 }
 
 /// A module with one connection.

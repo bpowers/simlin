@@ -9,6 +9,7 @@ mod large;
 mod read;
 mod value;
 
+use crate::belt::Part;
 use crate::dims::NONE;
 use crate::finding::Limits;
 use crate::ir::{AXES, Axis, AxisId, AxisSet, ExprId, Index, Op, VarId, bits, points};
@@ -135,6 +136,7 @@ fn program(
     let mut program = layout(flat, plan, &same);
     // The last table is empty: what an element with no table reads.
     program.tables = flat.tables.iter().cloned().chain([Table::none()]).collect();
+    program.shapes = flat.conveyors.iter().map(|c| c.shape.clone()).collect();
     let temporaries = program.image.len() as u32;
     let Some(equation) = flat.equations.first() else {
         return (program, Again::default());
@@ -169,7 +171,7 @@ fn program(
     let of_states = |lagged: bool| {
         let class = move |c: Class| {
             if lagged {
-                matches!(c, Class::Previous | Class::Delayed)
+                matches!(c, Class::Previous | Class::Delayed | Class::Belt)
             } else {
                 c == Class::Stock
             }
@@ -225,6 +227,9 @@ fn program(
                 e.program.delays += var.len;
             }
         }
+        if lagged && e.program.belts.len > 0 {
+            e.push(Code::Belt(Part::Turn), 0, 1, 0, 0, 0, 0);
+        }
         let out = std::mem::take(&mut e.out);
         *(if lagged {
             &mut e.program.lag
@@ -269,14 +274,16 @@ fn layout(flat: &Flat, plan: &Plan, same: &[Option<(VarId, u32)>]) -> Program {
     let class = |v: usize| flat.vars[v].class;
     let stocks = place(&|v| class(v) == Class::Stock);
     let lagged = place(&|v| matches!(class(v), Class::Previous | Class::Delayed));
+    let belts = place(&|v| class(v) == Class::Belt);
     let moving = |v: usize| plan.often[v] == Often::Step;
     let values = place(&|v| class(v) == Class::Value && moving(v));
     place(&|v| class(v) == Class::Initial || class(v) == Class::Value && !moving(v));
     program.stocks = stocks;
     program.states = Slot {
         at: stocks.at,
-        len: stocks.len + lagged.len,
+        len: stocks.len + lagged.len + belts.len,
     };
+    program.belts = belts;
     program.row = values.at + values.len;
     program.next = top;
     for v in 0..flat.vars.len() {

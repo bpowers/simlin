@@ -108,8 +108,16 @@ impl Lower<'_> {
         modules
             .iter()
             .for_each(|&i| self.expand_module(id, i, maker));
-        modules.iter().for_each(|&i| self.connect(id, i));
         id
+    }
+
+    /// Binds the ports of every module in a use of a model, those further out
+    /// first: a table that is given to one may be passed on in it.
+    pub fn connect_all(&mut self, scope: u32) {
+        for (i, child) in self.flat.scopes[scope as usize].children.clone() {
+            self.connect(scope, i);
+            self.connect_all(child);
+        }
     }
 
     /// Makes sure there is room for a variable over some dimensions, each
@@ -282,11 +290,33 @@ impl Lower<'_> {
         let dims = self.flat.var(port).dims.clone();
         let cx = self.start(scope, port, &dims, None);
         let v = self.resolve(scope, source, Span::default())?;
+        if self.flat.var(v).class == Class::Table {
+            return self.bind_table(v, port);
+        }
         let x = self.reference(&cx, v, None, Read::Each, Pairing::Full, Span::default())?;
         let equation = self.equation(port, None, x);
         let equations = self.keep(vec![equation]);
         let var = &mut self.flat.vars[port.0 as usize];
         (var.equations, var.class) = (equations, Class::Value);
+        Ok(())
+    }
+
+    /// Has a variable of a module look things up in the tables of another.
+    fn bind_table(&mut self, v: VarId, port: VarId) -> Lowered<()> {
+        self.look_at_tables(v);
+        let tables = self.flat.var(v).tables;
+        let own = |v: VarId| {
+            let var = self.flat.var(v);
+            &var.dims[self.flat.scopes[var.scope as usize].outer.len()..]
+        };
+        if tables.1 != 1 && own(v) != own(port) {
+            return Err(Fault::of_all(
+                FindingKind::Dimensions,
+                "each element has a table, and the two are not over the same dimensions",
+            ));
+        }
+        let var = &mut self.flat.vars[port.0 as usize];
+        (var.class, var.tables) = (Class::Table, tables);
         Ok(())
     }
 
@@ -352,6 +382,7 @@ impl Lower<'_> {
         let around = (std::mem::take(&mut self.axes), self.text);
         let owner = self.flat.var(cx.me).owner;
         let scope = self.expand(model, prefix, outer.clone(), path, Some(owner));
+        self.connect_all(scope);
         (self.axes, self.text) = around;
         self.flat.scopes[scope as usize].by = Some(cx.me);
         let first = self.flat.scopes[scope as usize].first;

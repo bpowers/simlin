@@ -9,6 +9,7 @@
 //! the constants, the temporaries. An instruction names places in it and how
 //! many elements it works on, so reading a variable or a constant takes none.
 
+use crate::belt::{Part, Shape};
 use crate::ir::{ArrayFunction, Binary, Reducer, Ternary, Unary};
 use crate::table::{Mode, Table};
 
@@ -64,6 +65,10 @@ pub enum Code {
     /// `d[i]` goes into a delay as long as `b[i]`, and what comes out goes to
     /// `d[i]`; delays from `c` on. One starts full of `a[i]`.
     Shift,
+    /// `d[i]` is what belt `places[a + i]`, of shape `c`, gives, or not a number
+    /// where that is [`NOWHERE`]. Its arguments are at `places[b..]`, two numbers
+    /// for each: where the first element's is, and how far on the next one's.
+    Belt(Part),
     /// `d[i] = a[i] + b[i] * dt`
     Advance,
 }
@@ -114,6 +119,8 @@ pub struct Program {
     /// How many hints and delays the instructions number.
     pub hints: u32,
     pub delays: u32,
+    /// The shapes of the conveyors.
+    pub shapes: Vec<Shape>,
     /// The memory as a run starts, constants in place.
     pub image: Vec<f64>,
     /// Where each variable is.
@@ -121,6 +128,9 @@ pub struct Program {
     pub stocks: Slot,
     /// The stocks and the lagged values after them.
     pub states: Slot,
+    /// What is on each belt, the last of the lagged values: a belt's number is
+    /// where in this it is.
+    pub belts: Slot,
     /// Where the states' next values are worked out.
     pub next: u32,
     /// The part of memory that changes from step to step, from its start: what

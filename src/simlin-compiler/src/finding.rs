@@ -124,6 +124,15 @@ pub enum FindingKind {
     DuplicateUnit,
     /// Units that disagree. The model runs.
     Units,
+    /// A conveyor that is not put together as one.
+    Conveyor,
+    /// How long what enters a conveyor rides, where that is no time. It is known
+    /// only as a model runs.
+    TransitTime,
+    /// Leaks of a conveyor that are to take more than all of what enters it.
+    TooManyLeaks,
+    /// Something that the host says it does not run (`Variable::not_run`).
+    NotRun,
     /// More than there is room for.
     TooLarge,
     /// Something this compiler does not do.
@@ -137,12 +146,15 @@ pub enum FindingKind {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Limits {
     /// The most numbers a model may hold, the most it may work with in a step,
-    /// and the most its fixed delays may hold: 400 MB of each.
+    /// and the most its fixed delays and its conveyors may hold together: 400 MB
+    /// of each.
     pub numbers: u64,
     /// The most numbers a run may save: 800 MB of them.
     pub saved: u64,
     /// The most steps a run may take, which is minutes of a small model.
     pub steps: f64,
+    /// The most steps that what is on a conveyor may ride.
+    pub slats: f64,
     /// The most points a reduction goes through all at once. A larger one goes
     /// along one of its axes a position at a time.
     pub at_once: u64,
@@ -168,6 +180,7 @@ impl FindingKind {
                 | FindingKind::NoElement
                 | FindingKind::NoElementEquation
                 | FindingKind::Unwritten
+                | FindingKind::TooManyLeaks
         )
     }
 }
@@ -178,6 +191,7 @@ impl Default for Limits {
             numbers: 50_000_000,
             saved: 100_000_000,
             steps: 1e8,
+            slats: 1e6,
             at_once: 1 << 15,
             at_a_position: 64,
             tallest: 100,

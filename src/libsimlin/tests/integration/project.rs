@@ -745,10 +745,7 @@ fn test_is_simulatable_invalid_project() {
     }
 }
 
-/// F2 regression: `simlin_project_is_simulatable` must return true for a model
-/// that contains a queue stock. Before the `build_sim` dispatch, the ordinary
-/// `compile_project_incremental` path hit the `QueueNotExpanded` guard, so this
-/// returned false for a model that `simlin_sim_new` simulates correctly.
+/// A queue is opened and saved, and not simulated.
 #[test]
 fn test_is_simulatable_queue_model() {
     let xml = include_str!("../../../../test/queues/queue_drain.xmile");
@@ -761,13 +758,13 @@ fn test_is_simulatable_queue_model() {
         let is_sim =
             simlin_project_is_simulatable(proj, ptr::null(), &mut err as *mut *mut SimlinError);
         assert!(err.is_null(), "should not have error");
-        assert!(is_sim, "queue model must be simulatable");
+        assert!(!is_sim);
 
         simlin_project_unref(proj);
     }
 }
 
-/// F2 regression twin for a conveyor stock.
+/// A model with a conveyor is simulated.
 #[test]
 fn test_is_simulatable_conveyor_model() {
     let xml = include_str!("../../../../test/conveyors/minimal_conveyor.xmile");

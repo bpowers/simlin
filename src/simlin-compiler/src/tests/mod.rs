@@ -6,6 +6,7 @@
 //! what it should give.
 
 mod arrays;
+mod conveyors;
 mod elements;
 mod findings;
 mod issues;

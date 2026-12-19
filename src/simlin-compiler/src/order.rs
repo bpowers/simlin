@@ -92,7 +92,7 @@ fn in_place(flat: &mut Flat, limits: &Limits) -> Result<(Plan, Along), Vec<Unord
     let states = of_class(&o, &|c| {
         matches!(
             c,
-            Class::Stock | Class::Previous | Class::Delayed | Class::Initial
+            Class::Stock | Class::Previous | Class::Delayed | Class::Belt | Class::Initial
         )
     });
     let values = of_class(&o, &|c| c == Class::Value);
@@ -155,6 +155,7 @@ fn how_often(flat: &Flat, group: &[u32], often: &[Often]) -> Often {
             Op::Clock(c) => c == Clock::Time,
             Op::Ternary(op, ..) => matches!(op, Ternary::Pulse | Ternary::Ramp),
             Op::Load(v, _) => !group.contains(&v.0) && often[v.0 as usize] == Often::Step,
+            Op::Belt(..) => true,
             _ => false,
         })
     };

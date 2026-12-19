@@ -96,6 +96,7 @@ functions! {
     LookupForward "lookup_forward" 2 2;
     LookupBackward "lookup_backward" 2 2;
     LookupExtrapolate "lookup_extrapolate" 2 2;
+    LookupMean "lookupmean" 1 2;
     // Of what was.
     Previous "previous" 1 2;
     Init "init" 1 1;

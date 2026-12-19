@@ -14,6 +14,7 @@
 
 use super::Ready;
 use super::links::{How, Link, Move};
+use crate::belt::Belts;
 use crate::dims::NONE;
 use crate::finding::Finding;
 use crate::machine::{self, Kept, Shared};
@@ -160,6 +161,7 @@ impl<'a> Machine<'a> {
             kept: Kept {
                 hints,
                 delays: Vec::new(),
+                belts: Belts::default(),
             },
             saved: Vec::new(),
             terms: Vec::new(),
@@ -174,6 +176,7 @@ impl<'a> Machine<'a> {
         let shared = Shared {
             places: &p.places,
             tables: &p.tables,
+            shapes: &p.shapes,
         };
         let (code, n) = &self.ready.again.equations[e as usize];
         machine::run(code, memory, &shared, &mut self.kept);

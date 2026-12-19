@@ -763,6 +763,10 @@ pub enum ErrorCode {
     /// gives that element an equation of its own (a chain's first element
     /// usually reads an inflow, not the element before it).
     SubscriptOutOfRange,
+    /// Something of a model that is opened, shown, edited and saved, and that no
+    /// run is made of: a queue, or the overflow of one. Nothing about the model
+    /// is wrong, so no edit of it is refused for this.
+    NotSimulated,
 }
 
 impl fmt::Display for ErrorCode {
@@ -854,6 +858,7 @@ impl fmt::Display for ErrorCode {
             UnfilledEquation => "unfilled_equation",
             MissingElementEquation => "missing_element_equation",
             SaveStepOffTheStepGrid => "save_step_off_the_step_grid",
+            NotSimulated => "not_simulated",
             SubscriptOutOfRange => "subscript_out_of_range",
         };
 
@@ -969,6 +974,7 @@ impl ErrorCode {
             UnfilledEquation => "the equation has not been written yet",
             MissingElementEquation => "some of the variable's elements have no equation",
             SaveStepOffTheStepGrid => "the save step is not a whole number of time steps",
+            NotSimulated => "this is opened and saved, but not simulated",
             SubscriptOutOfRange => {
                 "a subscript reads before the first or past the last element of a dimension"
             }
