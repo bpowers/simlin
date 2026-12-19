@@ -250,6 +250,30 @@ fn check_allocation_operands(requests: &Expr, priorities: &Expr, with_columns: b
     )
 }
 
+/// Whether each of `VECTOR ELM MAP`'s offsets has one element to be counted
+/// from: a source of part of a variable (`m[*, a]`) is counted from the
+/// element of the offset's own along each `*`, so the offsets have to range
+/// over it too. A whole variable is counted from its first element.
+fn check_elm_map_source(source: &Expr, offset: &Expr, full_source_len: u32) -> Result<()> {
+    let Some(view) = super::find_expr_array_view(source) else {
+        return Ok(());
+    };
+    if view.is_contiguous() && view.size() == full_source_len as usize {
+        return Ok(());
+    }
+    let offsets = super::find_expr_array_view(offset).map_or(Vec::new(), |view| view.dim_names);
+    match view.dim_names.iter().find(|name| !offsets.contains(name)) {
+        None => Ok(()),
+        Some(name) => sim_err!(
+            NotSimulatable,
+            format!(
+                "VECTOR ELM MAP counts from one element, and its first argument is all of \
+                 '{name}': name the element, or give an offset for each"
+            )
+        ),
+    }
+}
+
 /// Is this `PREVIOUS` fallback the default the unary spelling desugars to?
 ///
 /// `builtins_visitor` rewrites `PREVIOUS(x)` to `PREVIOUS(x, 0)`, and the array
@@ -1814,6 +1838,7 @@ impl<'module> Compiler<'module> {
                             // apply the out-of-range -> :NA: bound and the
                             // per-element base correctly.
                             let full_source_len = self.full_source_len(source);
+                            check_elm_map_source(source, offset, full_source_len)?;
                             self.walk_expr_as_view(source)?;
                             self.walk_expr_as_view(offset)?;
                             self.push(SymbolicOpcode::VectorElmMap {

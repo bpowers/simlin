@@ -1624,10 +1624,8 @@ fn element_target(base: &VarRef, dims: &[Dimension]) -> array_operand::ElementTa
 /// variable or the whole body of a per-element helper
 /// (`variable::ElementScope`).
 fn lower_element(ctx: &Context, elem_ctx: &Context, ast: &simlin_base::ast::Expr2) -> Result<Expr> {
-    // GH #578: fold a scalar-source / constant-offset ELM MAP to a direct
-    // slot read before the materializer sees it. The array-producing opcode
-    // needs a *view* offset, which a per-element constant cannot supply, so
-    // this fold is what lets the shape compile at all.
+    // GH #578: a scalar-source / constant-offset ELM MAP is a direct slot read,
+    // made one before the materializer gives it a temp and an opcode.
     let mut expr = elem_ctx.lower(ast)?;
     fold_scalar_source_elm_maps(ctx, &mut expr);
     Ok(expr)
@@ -1696,11 +1694,10 @@ fn expand_per_element(
 /// known at compile time: it is the variable slot `off + base + round(offset)`,
 /// or `:NA:` (NaN) if that flat index is outside `[0, full_source_len)`.
 ///
-/// This is what lets a scalar-source / expression-offset ELM MAP compile at
-/// all: the array-producing ELM MAP opcode needs a *view* offset, but here the
-/// per-element offset lowers to a `Const` (e.g. `(DimA - 1)` -> `0, 1, 2`),
-/// which is not a view. Returns `None` for any shape this fold does not cover
-/// (non-scalar source, non-constant offset), leaving the normal path to run.
+/// A per-element offset such as `DimA - 1` lowers to a `Const`, so the element
+/// graph also sees which one element each reads. Returns `None` for any shape
+/// this fold does not cover (non-scalar source, non-constant offset), leaving
+/// the normal path to run.
 fn try_fold_scalar_source_elm_map(ctx: &Context, main_expr: &Expr) -> Option<Expr> {
     let Expr::App(BuiltinFn::VectorElmMap(source, offset), loc) = main_expr else {
         return None;
@@ -1712,8 +1709,6 @@ fn try_fold_scalar_source_elm_map(ctx: &Context, main_expr: &Expr) -> Option<Exp
         Expr::StaticSubscript(base, view, _) if view.dims.is_empty() => (base, view.offset),
         _ => return None,
     };
-    // The per-element offset must be a compile-time constant (it is not a view,
-    // so the ELM MAP opcode could not consume it anyway).
     let Expr::Const(offset_val, _) = fold::fold_constants((**offset).clone()) else {
         return None;
     };

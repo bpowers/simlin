@@ -505,10 +505,18 @@ impl Materializer<'_> {
             return None;
         }
         // The shape comes from the builtin's shaping argument
-        // (`ResultKind::Array::shape_from`). When that argument carries no view
-        // of its own -- a constant ELM MAP offset, say -- the enclosing
-        // variable's shape is the only one available.
-        Some(super::find_expr_array_view(expr).unwrap_or_else(|| self.fallback_view()))
+        // (`ResultKind::Array::shape_from`). `VECTOR ELM MAP` writes one value
+        // for one offset; for another whose argument carries no view of its
+        // own, the enclosing variable's shape is the only one available.
+        let shape = super::find_expr_array_view(expr);
+        if matches!(builtin, BuiltinFn::VectorElmMap(..)) {
+            return Some(
+                shape
+                    .filter(|view| !view.dims.is_empty())
+                    .unwrap_or_else(one_value),
+            );
+        }
+        Some(shape.unwrap_or_else(|| self.fallback_view()))
     }
 
     /// Move an array VALUE into a temp and return the read that replaces it.
@@ -536,6 +544,7 @@ impl Materializer<'_> {
         // shape has to get.
         let index = match pos {
             Position::Array => None,
+            Position::Scalar if view == one_value() => Some(0),
             Position::Scalar => element.and_then(|element| self.temp_index_of(element, &view)),
         };
         self.materialize_at(body, view, index, group)
@@ -618,6 +627,19 @@ impl Materializer<'_> {
         // one-column-per-requester temp. Leaving it alone keeps the loud
         // codegen rejection instead.
         let exempt_profile = matches!(builtin, BuiltinFn::AllocateAvailable(_, _, _));
+        // One offset that is worked out (`off[D] - 1`, `2`) is an array of one.
+        let builtin = match builtin {
+            BuiltinFn::VectorElmMap(source, offset)
+                if !is_view(&offset)
+                    && !is_snapshot_view(&offset)
+                    && super::find_expr_array_view(&offset)
+                        .is_none_or(|view| view.dims.is_empty()) =>
+            {
+                let offset = self.materialize_at(*offset, one_value(), None, group);
+                BuiltinFn::VectorElmMap(source, Box::new(offset))
+            }
+            other => other,
+        };
         // Materializing an ELM MAP *source* deliberately changes which storage
         // the mapping ranges over, and the choice is this: the temp.
         //
@@ -757,6 +779,12 @@ impl Materializer<'_> {
 
         self.materialize_at(operand, view, None, group)
     }
+}
+
+/// The shape of a temp that holds one number: what `VECTOR ELM MAP` gives for
+/// one offset. Its axis has no name, so nothing pairs it with a dimension.
+fn one_value() -> ArrayView {
+    ArrayView::contiguous(vec![1])
 }
 
 /// The view of the table array a per-element arrayed-GF apply

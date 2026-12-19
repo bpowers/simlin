@@ -5060,7 +5060,7 @@ mod arrayed_vector_sort_order_per_slice_tests {
                 .indexed_dimension("E", 3)
                 .array_aux("m[D,E]", "D * E")
                 .array_aux("offs[E]", &format!("{offset} + 0 * TIME"))
-                .array_aux("picked[E]", "VECTOR ELM MAP(m[2,*], offs[E])")
+                .array_aux("picked[E]", "VECTOR ELM MAP(m[2,E], offs[E])")
                 .array_aux(
                     "folded[E]",
                     &format!("VECTOR ELM MAP(m[2,2], {offset} * E)"),

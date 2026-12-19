@@ -89,11 +89,6 @@ impl ArrayView {
     }
 
     /// Check if this view represents contiguous data in row-major order.
-    ///
-    /// Test-only: production asks the same question of `RuntimeView` /
-    /// `simlin_wasmgen::ViewDesc` / `dimensions::SubdimensionRelation`, never of an
-    /// `ast::ArrayView`.
-    #[cfg(test)]
     pub fn is_contiguous(&self) -> bool {
         if self.offset != 0 || !self.sparse.is_empty() {
             return false;

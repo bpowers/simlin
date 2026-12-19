@@ -414,7 +414,6 @@ fn a_function_over_a_computed_row_reads_all_of_it() {
     for eqn in [
         "VECTOR SORT ORDER(m[i, D], 1)",
         "RANK(m[i, D], 1)",
-        "VECTOR ELM MAP(k[a], m[i, D])",
         "ALLOCATE_BY_PRIORITY(m[i, D], k[D], 3, 1, 40)",
         "ALLOCATE_BY_PRIORITY(k[D], m[i, D], 3, 1, 4)",
         "VECTOR SORT ORDER(k[1:i], 1)",
@@ -740,4 +739,117 @@ total = SUM(number[Later!]) ~~|",
             ("before[r]", &[1.0; 3]),
         ],
     );
+}
+
+/// `VECTOR ELM MAP` gives the value that is so many elements on from the one
+/// its first argument names, over the whole variable, and a dimension of the
+/// equation named there is the element being computed: each row of
+/// `rows[Row,Part] = VECTOR ELM MAP(m[Row,a], off[Part])` is read from its own
+/// (Vensim's run of `f` in `test/sdeverywhere/models/vector`, whose offsets are
+/// over the dimension of the source; `compiler::Context::lower_elm_map`).
+#[test]
+fn a_mapped_element_is_counted_from_the_one_the_source_names() {
+    let nan = f64::NAN;
+    let vensim = mdl("All: a, b, c, d ~~|\nPart: b, c, d ~~|\nRow: r1, r2 ~~|
+off[Part] = 0, 1, 2 ~~|\nwhole[All] = 0, 1, 2, 3 ~~|
+m[Row, All] = 1, 2, 3, 4; 10, 20, 30, 40; ~~|
+rows[Row, Part] = VECTOR ELM MAP(m[Row, a], off[Part]) ~~|
+all rows[Row, All] = VECTOR ELM MAP(m[Row, a], whole[All]) ~~|
+total[Row] = SUM(VECTOR ELM MAP(m[Row, a], off[Part!])) ~~|");
+    assert_computes(
+        &vensim,
+        &[
+            ("rows[r1,b]", &[1.0; 3]),
+            ("rows[r1,d]", &[3.0; 3]),
+            ("rows[r2,b]", &[10.0; 3]),
+            ("rows[r2,c]", &[20.0; 3]),
+            ("rows[r2,d]", &[30.0; 3]),
+            ("all_rows[r1,d]", &[4.0; 3]),
+            ("all_rows[r2,a]", &[10.0; 3]),
+            ("all_rows[r2,d]", &[40.0; 3]),
+            ("total[r1]", &[6.0; 3]),
+            ("total[r2]", &[60.0; 3]),
+        ],
+    );
+
+    // The offset is one number for the element being computed, however it is
+    // written: a variable, a constant, or worked out.
+    type Case<'a> = (&'a str, &'a str, &'a [(&'a str, &'a [f64])]);
+    let each: &[Case] = &[
+        (
+            "E,D",
+            "VECTOR ELM MAP(m[E, a], k[D] - 1)",
+            &[
+                ("t[p,a]", &[13.0; 3]),
+                ("t[q,a]", &[23.0; 3]),
+                ("t[r,c]", &[31.0; 3]),
+            ],
+        ),
+        (
+            "E",
+            "VECTOR ELM MAP(y[E], v[E])",
+            &[
+                ("t[p]", &[10.0; 3]),
+                ("t[q]", &[30.0; 3]),
+                ("t[r]", &[nan; 3]),
+            ],
+        ),
+        (
+            "E",
+            "VECTOR ELM MAP(y[p], i)",
+            &[("t[p]", &[20.0, 30.0, nan]), ("t[r]", &[20.0, 30.0, nan])],
+        ),
+        (
+            "D",
+            "VECTOR ELM MAP(m[p, D], 1)",
+            &[("t[a]", &[12.0; 3]), ("t[c]", &[21.0; 3])],
+        ),
+        (
+            "E",
+            "SUM(VECTOR ELM MAP(y[p], v[E]))",
+            &[("t[p]", &[10.0; 3]), ("t[r]", &[30.0; 3])],
+        ),
+        (
+            "",
+            "VECTOR ELM MAP(y[q], i - 1)",
+            &[("t", &[20.0, 30.0, nan])],
+        ),
+        ("", "VECTOR ELM MAP(y[q], 1)", &[("t", &[30.0; 3])]),
+        // A name inside another function's array is what it is there.
+        (
+            "E",
+            "VECTOR SORT ORDER(VECTOR ELM MAP(y[p], v[E]), 0)",
+            &[("t[p]", &[2.0; 3]), ("t[r]", &[0.0; 3])],
+        ),
+    ];
+    for (dims, eqn, expected) in each {
+        assert_computes(&over_e_and_d(&aux_t(dims, eqn)), expected);
+    }
+
+    // The generated wasm has no source picked as the model runs, and says so.
+    assert_computes_on_the_vm_alone(
+        &over_e_and_d(&aux_t("D", "VECTOR ELM MAP(m[i, D], 1)")),
+        &[("t[a]", &[12.0, 22.0, 32.0]), ("t[c]", &[21.0, 31.0, nan])],
+    );
+
+    for (dims, eqn, why) in [
+        // No offset says which row.
+        (
+            "D",
+            "VECTOR ELM MAP(m[*, a], k[D])",
+            "its first argument is all of 'e'",
+        ),
+        (
+            "E",
+            "VECTOR SORT ORDER(VECTOR ELM MAP(y[E], v[E]), 1)",
+            "a variable of their own",
+        ),
+        (
+            "",
+            "SUM(VECTOR ELM MAP(y[1 + v[*]], 0))",
+            "reads several elements of 'y'",
+        ),
+    ] {
+        assert_refused(&over_e_and_d(&aux_t(dims, eqn)), "t", why);
+    }
 }

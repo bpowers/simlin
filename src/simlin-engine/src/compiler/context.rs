@@ -93,7 +93,8 @@ pub(crate) enum NamedAxes {
     /// element being computed for the others: an allocation, which shares
     /// along the dimension its requests end in, once for each element of the
     /// rest (`Context::allocated_along`). `None` where the requests end in no
-    /// dimension of the equation.
+    /// dimension of the equation, and for `VECTOR ELM MAP`, which works along
+    /// none.
     Along(Option<usize>),
 }
 
@@ -1824,7 +1825,9 @@ impl Context<'_> {
         view: &ArrayView,
         loc: Loc,
     ) -> Expr {
-        if self.in_array_producer() && operations.iter().any(|op| matches!(op, IndexOp::Single(_)))
+        if self.named_axes == NamedAxes::Along(None)
+            || self.in_array_producer()
+                && operations.iter().any(|op| matches!(op, IndexOp::Single(_)))
         {
             return Expr::StaticSubscript(base.clone(), view.clone(), loc);
         }
@@ -2387,7 +2390,8 @@ impl Context<'_> {
     /// builtin's array operand (`Array { whole: true }`) also reads
     /// active-dimension references as whole axes, so `vals[DimA]` inside
     /// `VECTOR SORT ORDER` keeps its full array view; an allocation reads one
-    /// of them so ([`NamedAxes::Along`]). A scalar, and a lookup's
+    /// of them so ([`NamedAxes::Along`]), and `VECTOR ELM MAP` none
+    /// ([`Self::lower_elm_map`]). A scalar, and a lookup's
     /// table reference, lower in the enclosing context. A `PREVIOUS`/`INIT`
     /// argument that is a bare name additionally goes through
     /// [`Self::snapshot_storage`], which is where the name's kind decides what
@@ -2406,6 +2410,9 @@ impl Context<'_> {
             _ => None,
         };
 
+        if let B::VectorElmMap(source, offset) = builtin {
+            return self.lower_elm_map(source, offset);
+        }
         let named_axes = match builtin {
             B::AllocateAvailable(requests, ..) | B::AllocateByPriority(requests, ..) => {
                 NamedAxes::Along(self.allocated_along(requests))
@@ -2473,6 +2480,76 @@ impl Context<'_> {
                 .expand_pp_view_for_allocate(pp, lowered_pp)?;
         }
         Ok(lowered)
+    }
+
+    /// Lower `VECTOR ELM MAP`, whose source is an element and not an array: the
+    /// function gives "the value of the variable that is offset from vec"
+    /// (vensim.com/documentation/fn_vector_elm_map.html, as archived in
+    /// December 2021). A dimension of the equation named in either argument is
+    /// therefore the element being computed. Vensim's run of
+    /// `f[DimA,DimB] = VECTOR ELM MAP(d[DimA,B1], a[DimA])` shows it of a
+    /// source with a fixed subscript beside the name
+    /// (`test/sdeverywhere/models/vector`); of one named by dimensions alone,
+    /// `VECTOR ELM MAP(x[D], off[D])`, no run does, and it is unverified.
+    ///
+    /// A source that is worked out rather than read is refused by Vensim; here
+    /// it is the array of its values, counted from the first
+    /// (`super::array_operand`).
+    ///
+    /// Inside another function's array (`VECTOR SORT ORDER(VECTOR ELM MAP(x[a],
+    /// off[D]), 1)`) a name is what it is in the rest of that array. A source
+    /// that would be another element for each offset there is refused: the array
+    /// it becomes cannot be told from one counted from its first element.
+    fn lower_elm_map(&self, source: &Expr3, offset: &Expr3) -> Result<BuiltinFn> {
+        use simlin_base::builtins::BuiltinFn as B;
+        fn read_of(source: &Expr3) -> Option<&Ident<Canonical>> {
+            match source {
+                Expr3::Subscript(id, ..) | Expr3::Var(id, ..) => Some(id),
+                Expr3::App(B::Previous(arg, _) | B::Init(arg), ..) => read_of(arg),
+                _ => None,
+            }
+        }
+        let at_the_element = self.with_array_operand(NamedAxes::Along(None));
+        let ctx = if self.in_array_producer() {
+            self
+        } else {
+            &at_the_element
+        };
+        let source = match read_of(source) {
+            Some(id) => {
+                let lowered = at_the_element.lower_from_expr3(source)?;
+                if self.in_array_producer() && lowered != ctx.lower_from_expr3(source)? {
+                    return sim_err!(
+                        NotSimulatable,
+                        format!(
+                            "VECTOR ELM MAP counts from one element, and here its first argument \
+                             is another element of '{id}' for each value of the array it is part \
+                             of; give the mapped values a variable of their own"
+                        )
+                    );
+                }
+                // An index that reads an array names an element for each of it.
+                if matches!(lowered, Expr::Subscript(..))
+                    && super::find_expr_array_view(&lowered).is_some()
+                {
+                    return sim_err!(
+                        NotSimulatable,
+                        format!(
+                            "VECTOR ELM MAP counts from one element, and an index of its first \
+                             argument reads several elements of '{id}'"
+                        )
+                    );
+                }
+                lowered
+            }
+            None => self
+                .with_array_operand(NamedAxes::Whole)
+                .lower_from_expr3(source)?,
+        };
+        Ok(BuiltinFn::VectorElmMap(
+            Box::new(source),
+            Box::new(ctx.lower_from_expr3(offset)?),
+        ))
     }
 
     /// For ALLOCATE AVAILABLE's pp argument, whose convention

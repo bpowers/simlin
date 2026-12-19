@@ -184,7 +184,8 @@ pub enum ArgKind {
     /// resolves. `true`: the builtin reads the argument's entire storage
     /// regardless of the enclosing element, so `vals[D]` in an equation over
     /// `D` is promoted back to the full axis (`VECTOR SORT ORDER`, `RANK`,
-    /// `VECTOR ELM MAP`, `ALLOCATE *`). `false`: the enclosing element pins the
+    /// `ALLOCATE *`); `VECTOR ELM MAP` reads it from the element named on
+    /// (`Context::lower_elm_map`). `false`: the enclosing element pins the
     /// axes it names and the builtin iterates the rest, so
     /// `SUM(matrix[D, *])` in an equation over `D` sums one row per element
     /// (the reducers, and `VECTOR SELECT`, which reduces the `*`-marked axis

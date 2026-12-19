@@ -230,13 +230,17 @@ fn rank_positions() {
 
 #[test]
 fn vector_elm_map_positions() {
-    // Control: `offs = [2, 0, 1]` maps `vals = [30, 10, 20]` to
-    // [vals[2], vals[0], vals[1]] = [20, 30, 10].
+    // Control: `offs = [2, 0, 1]` counted from the first element maps
+    // `vals = [30, 10, 20]` to [vals[2], vals[0], vals[1]] = [20, 30, 10].
     assert_close(
-        &out_of("elm_ctl", "VECTOR ELM MAP(vals[d], offs[d])"),
+        &out_of("elm_ctl", "VECTOR ELM MAP(vals[*], offs[d])"),
         &[20.0, 30.0, 10.0],
         "control: VECTOR ELM MAP over direct references",
     );
+    // Counted from each element: [vals[0+2], vals[1+0], vals[2+1]].
+    let from_each = out_of("elm_each", "VECTOR ELM MAP(vals[d], offs[d])");
+    assert_close(&from_each[..2], &[20.0, 10.0], "a source named by d");
+    assert!(from_each[2].is_nan(), "past the end: {from_each:?}");
 
     // arg0 computed: the source becomes [30, 110, 20], mapped by
     // offs = [2, 0, 1] to [20, 30, 110]. Reading `vals` raw would give
@@ -252,7 +256,7 @@ fn vector_elm_map_positions() {
     // would give [20, 30, 10]; reading `shift` raw would put element 0 at
     // offset -2, which is out of range and yields NaN.
     assert_close(
-        &out_of("elm_arg1", "VECTOR ELM MAP(vals[d], offs[d] + shift[d])"),
+        &out_of("elm_arg1", "VECTOR ELM MAP(vals[*], offs[d] + shift[d])"),
         &[30.0, 10.0, 10.0],
         "VECTOR ELM MAP arg1 (offsets), computed",
     );
@@ -759,7 +763,7 @@ fn computed_operand_shapes() {
     assert_close(
         &out_of(
             "shape_nested",
-            "VECTOR SORT ORDER(VECTOR ELM MAP(vals[d], offs[d]), 1)",
+            "VECTOR SORT ORDER(VECTOR ELM MAP(vals[*], offs[d]), 1)",
         ),
         &[2.0, 0.0, 1.0],
         "shape App (nested array-producing builtin)",
@@ -806,8 +810,8 @@ fn elementwise_builtin_operands_materialize() {
 /// `f[DimA,DimB] = VECTOR ELM MAP(d[DimA,B1], a[DimA])` prints `1,1,5,5,6,6`,
 /// and `f[A2,B1] = 5 = d[A2,B2]` -- the mapping read past its own `B1` slice
 /// into the next row of `d`'s storage. `vm_vector_elm_map.rs` implements that
-/// with its `source_is_full_array` test: a strict slice such as `matrix[1,*]`
-/// keeps a per-element base and CAN read across rows.
+/// that: a source named by its element, such as `matrix[1,d]`, is counted
+/// from there and CAN read across rows.
 ///
 /// **A DEFINED EXTENSION, not a match.** Vensim rejects a computed source
 /// outright: run in Vensim DSS on 2026-08-04,
@@ -832,15 +836,15 @@ fn materializing_an_elm_map_source_confines_the_mapping_to_the_temp() {
         fixture("elm_base").array_with_ranges("far[d]", vec![("1", "3"), ("2", "4"), ("3", "5")])
     };
 
-    // The direct slice keeps genuine Vensim's full-variable rule. Recorded as
-    // the contrast, and as a tripwire if that rule ever moves.
-    let slice = far().array_aux("out[d]", "VECTOR ELM MAP(matrix[1,*], far[d])");
+    // A source that is read keeps genuine Vensim's full-variable rule. Recorded
+    // as the contrast, and as a tripwire if that rule ever moves.
+    let slice = far().array_aux("out[d]", "VECTOR ELM MAP(matrix[1,d], far[d])");
     slice.assert_compiles_incremental();
     let slice = slice.vm_result("out");
     assert_eq!(slice.len(), 3);
     assert!(
         (slice[0] - 10.0).abs() < 1e-9 && (slice[1] - 30.0).abs() < 1e-9 && slice[2].is_nan(),
-        "a direct strict-slice source maps over the whole variable, got {slice:?}"
+        "a source that is read maps over the whole variable, got {slice:?}"
     );
 
     // The computed source is a temp of its own, so every offset is out of its
@@ -1083,7 +1087,7 @@ fn previous_operands_are_views_over_the_prev_snapshot() {
         &moving_series(
             "c3_elm_src",
             "out[d]",
-            "VECTOR ELM MAP(PREVIOUS(vals[d]), offs[d])",
+            "VECTOR ELM MAP(PREVIOUS(vals[*]), offs[d])",
             3,
         ),
         &[[0.0, 10.0, 5.0], [0.0, 30.0, 5.0], [0.0, 10.0, 20.0]],
@@ -1099,7 +1103,7 @@ fn previous_operands_are_views_over_the_prev_snapshot() {
         &moving_series(
             "c3_elm_off",
             "out[d]",
-            "VECTOR ELM MAP(vals[d], PREVIOUS(offs[d]))",
+            "VECTOR ELM MAP(vals[*], PREVIOUS(offs[d]))",
             3,
         ),
         &[[30.0, 20.0, 30.0], [30.0, 5.0, -20.0], [30.0, 20.0, 30.0]],
@@ -1421,7 +1425,7 @@ fn nested_previous_and_init_operands_materialize() {
         &moving_series(
             "c3n_elm_off",
             "out[d]",
-            "VECTOR ELM MAP(vals[d], PREVIOUS(offs[d]) * 1)",
+            "VECTOR ELM MAP(vals[*], PREVIOUS(offs[d]) * 1)",
             3,
         ),
         &[[30.0, 20.0, 30.0], [30.0, 5.0, -20.0], [30.0, 20.0, 30.0]],
@@ -2229,7 +2233,7 @@ fn a_nested_array_producing_builtin_inside_arithmetic_materializes_first() {
     for (name, eqn) in [
         (
             "nested_dim",
-            "VECTOR SORT ORDER(VECTOR ELM MAP(vals[d], offs[d]) + bump[d], 1)",
+            "VECTOR SORT ORDER(VECTOR ELM MAP(vals[*], offs[d]) + bump[d], 1)",
         ),
         (
             "nested_star",
@@ -2882,19 +2886,15 @@ fn materialized_temps(project: &TestProject, var: &str) -> usize {
 }
 
 /// C-LEARN's `sorted target X[COP,Target] = VECTOR ELM MAP(Src[COP,t1],
-/// Target Order[COP,Target])`: the source names the iterated axis beside a
-/// FIXED column. A vector builtin's operand is read whole, so the promoted
-/// source is the `[cop]`-shaped column slice whichever element is active, and
-/// the equation materializes ONE map that every element reads back.
-///
-/// Both spellings of the source are rowed because they must be the same
-/// operand: the explicit `src[*,t1]` and the promoted `src[cop,t1]` give one
-/// temp and identical numbers. Values follow Vensim's rule
-/// (`vm_vector_elm_map.rs`): `out[c,t] = src_flat[base(c,t1) + off[c,t]]`, the
-/// base being the column cell's flat index.
+/// Target Order[COP,Target])`: each element maps its own one offset, so the
+/// equation costs one number an element and not one map of the whole array for
+/// each. Written with `*` on both sides it is one map that every element reads
+/// back. Values follow Vensim's rule (`vm_vector_elm_map.rs`):
+/// `out[c,t] = src_flat[base(c,t1) + off[c,t]]`, the base being the column
+/// cell's flat index.
 #[test]
-fn an_elm_map_over_a_fixed_column_slice_is_materialized_once_per_equation() {
-    let project = |name: &str, source: &str| {
+fn an_elm_map_costs_one_value_for_each_offset() {
+    let project = |name: &str, source: &str, offset: &str| {
         TestProject::new(name)
             .with_sim_time(0.0, 1.0, 1.0)
             .named_dimension("cop", &["c1", "c2", "c3"])
@@ -2929,20 +2929,25 @@ fn an_elm_map_over_a_fixed_column_slice_is_materialized_once_per_equation() {
             )
             .array_aux(
                 "out[cop,tgt]",
-                &format!("VECTOR ELM MAP({source}, off[cop,tgt])"),
+                &format!("VECTOR ELM MAP({source}, {offset})"),
             )
     };
     let expected = [11.0, 12.0, 13.0, 23.0, 21.0, 22.0, 32.0, 33.0, 31.0];
-    for (name, source) in [
-        ("elm_once_col", "src[cop,t1]"),
-        ("elm_once_star", "src[*,t1]"),
+    for (name, source, offset, written) in [
+        ("elm_each", "src[cop,t1]", "off[cop,tgt]", vec![(0, 1); 9]),
+        ("elm_once", "src[*,t1]", "off[*,*]", vec![(0, 9)]),
     ] {
-        let project = project(name, source);
-        assert_eq!(
-            materialized_temps(&project, "out"),
-            1,
-            "{source}: one VECTOR ELM MAP for the whole equation"
-        );
+        use crate::compiler::Expr;
+        let project = project(name, source, offset);
+        let temps: Vec<(u32, usize)> = project
+            .flow_exprs("out")
+            .iter()
+            .filter_map(|expr| match expr {
+                Expr::AssignTemp(id, _, view) => Some((*id, view.size())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(temps, written, "{source}: the temps written");
         assert_close(&project.vm_result("out"), &expected, source);
     }
 }
