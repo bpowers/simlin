@@ -54,7 +54,8 @@ pub fn check(project: &Project) -> Checked {
         Err(wrong) => wrong,
     });
     while let Some((model, given)) = models.next() {
-        let mut found = match put_in_order(project, models.lower(model), &limits) {
+        let inputs = given.as_deref().unwrap_or_default();
+        let mut found = match put_in_order(project, models.lower(model), &limits, inputs) {
             Ok((flat, _)) => flat.warnings,
             Err(wrong) => wrong,
         };
@@ -96,11 +97,12 @@ pub(crate) fn compile_alone(project: &Project, limits: Limits) -> Result<Compile
 }
 
 /// Puts a model's variables in order, or says all there is to say of it if it
-/// cannot run.
+/// cannot run. A circle that goes by any of its `inputs` is told of that one.
 fn put_in_order(
     project: &Project,
     lowered: Lowering,
     limits: &Limits,
+    inputs: &[u32],
 ) -> Result<(Flat, Plan), Vec<Finding>> {
     let Lowering {
         mut flat,
@@ -129,7 +131,7 @@ fn put_in_order(
                     _ => false,
                 };
                 let wrong = wrong.into_iter().filter(|w| !is_told(w));
-                findings.extend(wrong.map(|w| unordered(project, &flat, w, limits)));
+                findings.extend(wrong.map(|w| unordered(project, &flat, w, limits, inputs)));
             }
         }
     }
@@ -144,7 +146,7 @@ fn compile_by(
     emit: fn(&Flat, &Plan, &Limits) -> Program,
 ) -> Result<Compiled, Vec<Finding>> {
     let main = models.main()?;
-    let (flat, plan) = put_in_order(project, models.lower(main), &limits)?;
+    let (flat, plan) = put_in_order(project, models.lower(main), &limits, &[])?;
     let program = emit(&flat, &plan, &limits);
     let mut numbers = vec![false; program.image.len()];
     // The equations as they are written: one that was taken apart may come to a
@@ -197,7 +199,13 @@ fn compile_by(
 
 /// What is said of variables that have no order: whose equations a person has
 /// to look at, and what those are.
-fn unordered(project: &Project, flat: &Flat, wrong: Unordered, limits: &Limits) -> Finding {
+fn unordered(
+    project: &Project,
+    flat: &Flat,
+    wrong: Unordered,
+    limits: &Limits,
+    inputs: &[u32],
+) -> Finding {
     let (kind, vars, at_start) = match wrong {
         Unordered::Circle(vars, at_start) => (FindingKind::Circle, vars, at_start),
         Unordered::TooLarge(vars) => (FindingKind::TooLarge, vars, false),
@@ -219,7 +227,8 @@ fn unordered(project: &Project, flat: &Flat, wrong: Unordered, limits: &Limits) 
     let least = told
         .iter()
         .copied()
-        .min_by_key(|&v| (flat.depth(v), name(v)));
+        // The model's own variables are the first there are, in its order.
+        .min_by_key(|&v| (!inputs.contains(&v.0), flat.depth(v), name(v)));
     let Some(first) = least else {
         unreachable!("what has no order is some variables")
     };

@@ -969,6 +969,8 @@ fn the_equation_of_an_input_is_looked_at_too() {
         ("k2 * 2", "sub.p UnknownVariable 0 0..2"),
         ("2 +", "sub.p Unfinished 0 2..3"),
         ("p", "sub.p Circle"),
+        // One that goes by other variables too.
+        ("o * 2", "sub.p Circle"),
     ] {
         assert_eq!(of(own, given), (true, want.to_string()), "{own}");
         let twice = format!("{given}\nmodule n = sub p<-k");
