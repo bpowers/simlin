@@ -349,6 +349,13 @@ impl Exprs {
         }
     }
 
+    /// Has an expression be a read of a variable that has its value along the
+    /// axes it depends on.
+    pub fn read_from(&mut self, x: ExprId, v: VarId) {
+        let indexes: Vec<Index> = bits(self.axes(x)).map(Index::Axis).collect();
+        self.ops[x as usize] = Op::Load(v, self.access(&indexes));
+    }
+
     pub fn number(&mut self, v: f64) -> ExprId {
         self.push(Op::Const(v))
     }

@@ -19,6 +19,8 @@ The root `CLAUDE.md` holds the development rules; this file is a map of where fu
 - `machine.rs`: runs a program's instructions over one memory of numbers.
 - `run.rs`: the one run loop, which can stop at any step, be read and given other numbers, and go on.
   Running to the end is that loop with no step to stop at.
+  A `History` is what a run was made from and every number it was given, enough to make it again.
+- `loops/`: the feedback loops of a run, which it is asked for after it is made ("Loops" below).
 
 ## Units
 
@@ -80,6 +82,30 @@ What holds there:
   `the_deepest_there_can_be` runs each form at the limit on a small stack, here and for units, and `src/engine/tests/deep-equations.test.ts` does it with the module as built.
 - **What Vensim, Stella or XMILE does is cited or marked unverified** where the code depends on it.
 
+## Loops
+
+`loops/` works out which feedback loops drive a run, and when ([the method](/docs/reference/ltm--loops-that-matter.md)).
+It makes the run again from its `History`, by a program of its own, and gives a host plain data: `Loops` (loops, families, groups, periods) from a `LoopSearch`, and `Links`.
+Nothing is asked of a run before it is made, and one that nobody asks for its loops pays nothing.
+
+- `split.rs` gives a variable to each thing that a loop counts as a step (a net flow, a reduction inside an equation, what a `PREVIOUS` takes), and finds the terms of sums; `links.rs` finds every link from what the equations read, and which can be scored together; `score.rs` works each target's own equation out again over the step before with one source moved.
+- `edges.rs` has those links as a search has them, with macros' insides left out; `search.rs` finds every loop whose links act at one time, within a limit of work, and `strong.rs` the strongest at each row where that is too many; `tally.rs` adds up what is seen, and `choose.rs` picks what is worth telling.
+- `report.rs` puts names to loops, families and links; `periods.rs` says which loops led and when.
+
+What holds there:
+
+- **A score of exactly zero is no effect.**
+  With nothing moved an equation worked out again gives the run's own value to the last bit, whatever the run's program shares, so what does not act is not taken for something that does.
+- **Two sources are moved together only where no value reads both,** wanted as links or not (`links.rs`, `apart`).
+- **A loop passes a reduction once.**
+  A reduction in a person's equation is a node wherever it stands: at the top, in an argument, in what a `PREVIOUS` takes.
+  One inside a function is the function's, which is a step on the way and no node (`Flat::is_inside`).
+- **A loop is measured against its group:** the places that all feed each other, elements each by themselves.
+- **No loop leads where elements of an array meet in a total** (`Ready::meets`), which is one rule in one place because it may change.
+- **Work is counted and not timed,** so an answer is the same on every machine; one that was cut short says so.
+
+`tests/loops_written_out.rs` holds the loops of random models to the definition: each score worked out by brute force over the model written out, by `tests/reader.rs`, and each cycle found by trying every path.
+
 ## The words
 
 Each has one meaning in the code and its comments.
@@ -87,6 +113,8 @@ Each has one meaning in the code and its comments.
 - A **place** is an address in the machine's memory.
   (A finding's `Place` is where in a text it is.)
 - A **position** is where something is along one dimension or one axis: from 0 on in the code, from 1 on in an equation.
+- A **link** is from a place to a place whose equation reads it, and a **way** is one or more of them between variables that a person wrote.
+  A **family** is the loops through the same variables by the same ways, whatever the elements.
 - An **element** is its number in the whole array, the last dimension going fastest.
 - A **row** is what a run saves at one step.
   A **line** is what a sort, a rank or an allocation works on, along the last dimension of its argument.

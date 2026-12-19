@@ -599,6 +599,15 @@ impl Run {
         }
     }
 
+    /// What it was made from, for the loops of it
+    /// ([`simlin_compiler::loops`]); none where the bytecode VM runs it.
+    pub fn history(&self) -> Option<simlin_compiler::History> {
+        match &self.machine {
+            Machine::Arrays { run, .. } => Some(run.history()),
+            Machine::Bytecode(_) => None,
+        }
+    }
+
     /// The rows it has saved.
     pub fn into_results(self) -> Results {
         let (run, arrays) = match self.machine {

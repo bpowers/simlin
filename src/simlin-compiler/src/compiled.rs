@@ -10,7 +10,7 @@ use crate::dims::NONE;
 use crate::emit::emit;
 use crate::finding::{Finding, FindingKind, Limits};
 use crate::ir::VarId;
-use crate::lower::{Class, Flat, Lowering, Models, Var, in_order, point, too_large};
+use crate::lower::{Class, Flat, Lowering, Models, Var, in_order, too_large};
 use crate::machine::held;
 use crate::names::PATH;
 use crate::order::{Plan, Unordered, order};
@@ -26,9 +26,9 @@ pub struct Compiled {
     limits: Limits,
     /// For each place in memory, whether it holds a number that a person wrote.
     numbers: Vec<bool>,
-    /// For each fixed delay, where its times are, how many it has, and what to
-    /// say of it if there is no room for it.
-    delays: Vec<(u32, u32, Finding)>,
+    /// For each fixed delay, the variable that has its times, and what to say of
+    /// it if there is no room for it.
+    delays: Vec<(VarId, Finding)>,
 }
 
 /// What is made of a project, and what there is to say of it.
@@ -194,53 +194,40 @@ fn finish(
 ) -> Result<Compiled, Vec<Finding>> {
     let (flat, plan) = put_in_order(project, lowered, &limits, &[])?;
     let program = emit(&flat, &plan, &limits);
+    let delayed = flat.vars.iter().zip(0..);
+    let delayed = delayed.filter(|(var, _)| var.class == Class::Delayed);
+    let too_large = |v| {
+        let kind = FindingKind::TooLarge;
+        flat.finding(project, VarId(v), kind, None, String::new())
+    };
+    let delays = delayed.map(|(var, v)| (VarId(var.tables.0), too_large(v)));
+    let delays = delays.collect();
+    Ok(Compiled {
+        numbers: written_numbers(&flat, &program),
+        flat,
+        program,
+        limits,
+        delays,
+    })
+}
+
+/// For each place in a program's memory, whether it holds a number that a
+/// person wrote.
+fn written_numbers(flat: &Flat, program: &Program) -> Vec<bool> {
     let mut numbers = vec![false; program.image.len()];
     // The equations as they are written: one that was taken apart may come to a
     // number at an element.
-    for (var, slot) in flat
-        .vars
-        .iter()
-        .zip(&program.slots)
-        .filter(|(var, _)| var.written)
-    {
-        for e in flat
-            .equations(var.equations)
-            .iter()
-            .filter(|e| flat.is_written_number(e))
-        {
+    let written = flat.vars.iter().zip(&program.slots);
+    for (var, slot) in written.filter(|(var, _)| var.written) {
+        let equations = flat.equations(var.equations).iter();
+        for e in equations.filter(|e| flat.is_written_number(e)) {
             let elements = (0..e.points())
                 .map(|k| flat.element(e, k))
                 .filter(|&e| e != NONE);
             elements.for_each(|e| numbers[(slot.at + e) as usize] = true);
         }
     }
-    let delayed = flat
-        .vars
-        .iter()
-        .enumerate()
-        .filter(|(_, var)| var.class == Class::Delayed);
-    let delays = delayed.map(|(v, var)| {
-        let times = program.slots[var.tables.0 as usize].at;
-        (
-            times,
-            var.len,
-            flat.finding(
-                project,
-                VarId(v as u32),
-                FindingKind::TooLarge,
-                None,
-                String::new(),
-            ),
-        )
-    });
-    let delays = delays.collect();
-    Ok(Compiled {
-        flat,
-        program,
-        limits,
-        numbers,
-        delays,
-    })
+    numbers
 }
 
 /// What is said of variables that have no order: whose equations a person has
@@ -327,31 +314,9 @@ impl Compiled {
         shown.sort_by(|a, b| a.0.split(PATH).cmp(b.0.split(PATH)));
         let mut out = Vec::new();
         for (name, v) in shown {
-            let var = &self.flat.vars[v];
             let at = self.program.slots[v].at;
-            if var.len == 1 {
-                out.push((name, at));
-                continue;
-            }
-            // By the dimensions as they were declared, which are not always as
-            // they are kept.
-            let kept = |declared: usize| {
-                var.declared
-                    .iter()
-                    .position(|&d| usize::from(d) == declared)
-                    .unwrap_or(declared)
-            };
-            let order: Vec<usize> = (0..var.dims.len()).map(kept).collect();
-            let dims: Vec<_> = order.iter().map(|&k| var.dims[k]).collect();
-            for e in 0..var.len {
-                let mut on = vec![0; dims.len()];
-                let mut names = Vec::with_capacity(dims.len());
-                for ((&k, d), p) in order.iter().zip(&dims).zip(point(e, &dims)) {
-                    on[k] = p;
-                    names.push(self.flat.dims.element_name(d.dim, p, &self.flat.names));
-                }
-                let element = var.dims.iter().zip(on).fold(0, |n, (d, p)| n * d.len + p);
-                out.push((format!("{name}[{}]", names.join(",")), at + element));
+            for (subscripts, element) in self.flat.elements(VarId(v as u32)) {
+                out.push((format!("{name}{subscripts}"), at + element));
             }
         }
         let clock = ["time", "dt", "initial_time", "final_time"]
@@ -377,14 +342,43 @@ impl Compiled {
         &self.limits
     }
 
+    pub(crate) fn flat(&self) -> &Flat {
+        &self.flat
+    }
+
+    /// The same project as another list of variables, which begins with this
+    /// one's, and another program: a run of it gives the same values.
+    pub(crate) fn with(&self, flat: Flat, program: Program) -> Compiled {
+        Compiled {
+            numbers: written_numbers(&flat, &program),
+            flat,
+            program,
+            limits: self.limits,
+            delays: self.delays.clone(),
+        }
+    }
+
+    /// Where in another program of the project's the number is that is at a
+    /// place in this one.
+    pub(crate) fn number_in(&self, other: &Compiled, place: u32) -> u32 {
+        let slots = self.program.slots.iter().zip(&other.program.slots);
+        let mut slots = slots.zip(&self.flat.vars).filter(|(_, var)| var.written);
+        let has = |at: u32, len: u32| (at..at + len).contains(&place);
+        // A number is at no place of another variable's: nothing is another name
+        // for one.
+        let found = slots.find(|((slot, _), _)| has(slot.at, slot.len));
+        found.map_or(place, |((slot, there), _)| there.at + place - slot.at)
+    }
+
     /// What to say if there is no room for all that the fixed delays hold, of
     /// the one that holds the most, by the memory of a run that has started:
     /// how long a delay is can be known only then.
     pub(crate) fn crowded(&self, memory: &[f64]) -> Option<Finding> {
         let clock = [0, 1, 2, 3].map(|c| memory[c]);
         let most = self.limits.numbers;
-        let holds = self.delays.iter().map(|(at, len, finding)| {
-            let times = &memory[*at as usize..][..*len as usize];
+        let holds = self.delays.iter().map(|(times, finding)| {
+            let slot = self.program.slots[times.0 as usize];
+            let times = &memory[slot.at as usize..][..slot.len as usize];
             (times.iter().map(|&t| held(clock, t)).sum::<f64>(), finding)
         });
         let holds: Vec<(f64, &Finding)> = holds.collect();

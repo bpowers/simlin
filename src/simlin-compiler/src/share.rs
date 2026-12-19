@@ -162,6 +162,10 @@ impl Values {
                 self.number(key, still, true)
             }
         };
+        // An expression may have been made since.
+        if self.of.len() <= x as usize {
+            self.of.resize(x as usize + 1, 0);
+        }
         self.of[x as usize] = n;
         n
     }

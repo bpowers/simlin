@@ -347,9 +347,17 @@ impl Run<'_> {
     }
 }
 
-/// The value of every variable at every step of a model's run, by their names'
-/// order, which from step `at` on has the numbers that some are `given`.
-pub fn read(model: &str, (at, given): (usize, &[(&str, f64)])) -> Vec<(String, Vec<f64>)> {
+/// A model that was read.
+struct Model {
+    names: HashMap<String, usize>,
+    variables: Vec<Variable>,
+    states: Vec<State>,
+    dt: f64,
+    stages: usize,
+    last: usize,
+}
+
+fn model(model: &str) -> Model {
     let mut text = Text {
         words: Vec::new(),
         names: HashMap::new(),
@@ -397,31 +405,282 @@ pub fn read(model: &str, (at, given): (usize, &[(&str, f64)])) -> Vec<(String, V
             stock,
         });
     }
-    let mut run = Run {
-        variables: &variables,
-        states: &text.states,
-        given: Vec::new(),
-        time: 0.0,
-        is: None,
-        known: RefCell::new(vec![None; variables.len()]),
-    };
-    let first = (0..run.states.len()).map(|s| run.state(s)).collect();
-    run.go(0.0, first);
-    let mut out: Vec<Vec<f64>> = vec![Vec::new(); variables.len()];
-    for n in 0..=last {
-        if n == at {
-            run.given = given
-                .iter()
-                .map(|(name, x)| (text.names[*name], *x))
-                .collect();
-            run.known.borrow_mut().fill(None);
-        }
-        let all = out.iter_mut().enumerate();
-        all.for_each(|(v, series)| series.push(run.variable(v)));
-        run.step(dt, stages);
+    Model {
+        names: text.names,
+        variables,
+        states: text.states,
+        dt,
+        stages,
+        last,
     }
-    let names = variables.iter().map(|v| v.name.clone());
-    let mut out: Vec<(String, Vec<f64>)> = names.zip(out).collect();
+}
+
+/// The values of a model's variables and its states at a step.
+struct Row {
+    time: f64,
+    values: Vec<f64>,
+    states: Vec<f64>,
+}
+
+impl Model {
+    /// Every step of a run, which from step `at` on has the numbers that some
+    /// variables are `given`.
+    fn run(&self, (at, given): (usize, &[(&str, f64)])) -> Vec<Row> {
+        let variables = &self.variables;
+        let mut run = Run {
+            variables,
+            states: &self.states,
+            given: Vec::new(),
+            time: 0.0,
+            is: None,
+            known: RefCell::new(vec![None; variables.len()]),
+        };
+        let first = (0..run.states.len()).map(|s| run.state(s)).collect();
+        run.go(0.0, first);
+        let mut rows = Vec::new();
+        for n in 0..=self.last {
+            if n == at {
+                run.given = given
+                    .iter()
+                    .map(|(name, x)| (self.names[*name], *x))
+                    .collect();
+                run.known.borrow_mut().fill(None);
+            }
+            rows.push(Row {
+                time: run.time,
+                values: (0..variables.len()).map(|v| run.variable(v)).collect(),
+                states: run.is.clone().unwrap_or_default(),
+            });
+            run.step(self.dt, self.stages);
+        }
+        rows
+    }
+}
+
+/// The value of every variable at every step of a model's run, by their names'
+/// order, which from step `at` on has the numbers that some are `given`.
+pub fn read(text: &str, given: (usize, &[(&str, f64)])) -> Vec<(String, Vec<f64>)> {
+    let model = model(text);
+    let rows = model.run(given);
+    let named = model.variables.iter().enumerate();
+    let series = |v: usize| rows.iter().map(|r| r.values[v]).collect();
+    let mut out: Vec<(String, Vec<f64>)> =
+        named.map(|(v, x)| (x.name.clone(), series(v))).collect();
     out.sort_by(|a, b| a.0.cmp(&b.0));
     out
+}
+
+/// A link of a model with its score at every step, worked out by the definition
+/// alone: the target's equation over what everything was a step before, with the
+/// source as it is now.
+pub struct Link {
+    pub from: usize,
+    pub to: usize,
+    pub score: Vec<f64>,
+}
+
+/// A model's variables and the links between them. What is on the way from one
+/// to another -- what a `PREVIOUS` takes and gives, the insides of a smooth -- is
+/// a node too, with a number after the variables'.
+pub struct Scored {
+    pub names: Vec<String>,
+    /// Whether each node is a stock.
+    pub stocks: Vec<bool>,
+    pub links: Vec<Link>,
+    /// The steps at which no change is so small beside what changes that it could
+    /// be the rounding of something.
+    pub clear: Vec<bool>,
+}
+
+/// What a tree reads as the model runs.
+#[derive(Clone, Copy, PartialEq)]
+enum Source {
+    Variable(usize),
+    State(usize),
+}
+
+impl Tree {
+    fn sources(&self, states: &[State], out: &mut Vec<Source>) {
+        let mut add = |s: Source| {
+            if !out.contains(&s) {
+                out.push(s);
+            }
+        };
+        match self {
+            Tree::Number(_) | Tree::Time => {}
+            Tree::Variable(v) => add(Source::Variable(*v)),
+            Tree::State(s) if states[*s].kind == Kind::Init => {}
+            Tree::State(s) => add(Source::State(*s)),
+            Tree::Negate(x) | Tree::Not(x) => x.sources(states, out),
+            Tree::Binary(_, xs) => xs.iter().for_each(|x| x.sources(states, out)),
+            Tree::If(xs) => xs.iter().for_each(|x| x.sources(states, out)),
+            Tree::Call(_, xs) => xs.iter().for_each(|x| x.sources(states, out)),
+        }
+    }
+}
+
+/// The score of a step in which a source changes and what reads it does, that
+/// being what its equation gives with the source moved alone.
+fn score(source: (f64, f64), target: (f64, f64), moved: f64) -> f64 {
+    let (dx, dz) = (source.1 - source.0, target.1 - target.0);
+    if dx == 0.0 || dz == 0.0 {
+        return 0.0;
+    }
+    (moved - target.0) / dz.abs() * dx.signum()
+}
+
+pub fn scores(text: &str, given: (usize, &[(&str, f64)])) -> Scored {
+    let model = model(text);
+    let rows = model.run(given);
+    let n = model.variables.len();
+    let mut out = Scored {
+        names: model.variables.iter().map(|v| v.name.clone()).collect(),
+        stocks: model.variables.iter().map(|v| v.stock.is_some()).collect(),
+        links: Vec::new(),
+        clear: vec![true; rows.len()],
+    };
+    // A tree over what a step had, with one of its sources moved to what the
+    // next one has.
+    let value = |tree: &Tree, row: &Row, moved: Option<(Source, &Row)>| {
+        let (mut values, mut states) = (row.values.clone(), row.states.clone());
+        match moved {
+            Some((Source::Variable(v), next)) => values[v] = next.values[v],
+            Some((Source::State(s), next)) => states[s] = next.states[s],
+            None => {}
+        }
+        let run = Run {
+            variables: &model.variables,
+            states: &model.states,
+            given: Vec::new(),
+            time: row.time,
+            is: Some(states),
+            known: RefCell::new(values.into_iter().map(Some).collect()),
+        };
+        run.tree(tree)
+    };
+    // Each state is its last node: `n` and its number. What it takes and what
+    // flows into it are nodes of their own.
+    let state = |s: usize| n + 3 * s;
+    let node = |s: Source| match s {
+        Source::Variable(v) => v,
+        Source::State(s) => state(s),
+    };
+    let of = |s: Source, row: &Row| match s {
+        Source::Variable(v) => row.values[v],
+        Source::State(s) => row.states[s],
+    };
+    out.stocks.resize(n + 3 * model.states.len(), false);
+    let steps: Vec<(&Row, &Row)> = rows.iter().zip(&rows[1..]).collect();
+    let series = |f: &dyn Fn(usize, &Row, &Row) -> f64| -> Vec<f64> {
+        let after = steps.iter().enumerate().map(|(t, (a, b))| f(t + 1, a, b));
+        std::iter::once(0.0).chain(after).collect()
+    };
+    let mut changes: Vec<Vec<f64>> = Vec::new();
+    // The links into a node that has the value of a tree.
+    let mut reads = |tree: &Tree, to: usize, links: &mut Vec<Link>| {
+        let mut sources = Vec::new();
+        tree.sources(&model.states, &mut sources);
+        for s in sources {
+            let one = |_: usize, a: &Row, b: &Row| {
+                let target = (value(tree, a, None), value(tree, b, None));
+                score((of(s, a), of(s, b)), target, value(tree, a, Some((s, b))))
+            };
+            links.push(Link {
+                from: node(s),
+                to,
+                score: series(&one),
+            });
+        }
+        changes.push(rows.iter().map(|r| value(tree, r, None)).collect());
+    };
+    for (v, variable) in model.variables.iter().enumerate() {
+        match (&variable.equation, variable.stock) {
+            (Some(tree), _) => reads(tree, v, &mut out.links),
+            (None, Some(s)) => {
+                // Its one flow is all of its net flow.
+                let Tree::Variable(flow) = model.states[s].of else {
+                    panic!("a stock's flow is a variable")
+                };
+                let acts = |_: usize, a: &Row, b: &Row| {
+                    f64::from(u8::from(a.values[flow] != b.values[flow]))
+                };
+                out.links.push(Link {
+                    from: flow,
+                    to: v,
+                    score: series(&acts),
+                });
+            }
+            (None, None) => panic!("it is a stock or has an equation"),
+        }
+    }
+    for (s, one) in model.states.iter().enumerate() {
+        let changed = |a: &Row, b: &Row| a.states[s] != b.states[s];
+        match one.kind {
+            Kind::Stock | Kind::Init => {}
+            Kind::Previous => {
+                // What it takes is a node, unless it is one.
+                let taken = match one.of {
+                    Tree::Variable(v) => v,
+                    Tree::State(s) if model.states[s].kind != Kind::Init => state(s),
+                    _ => {
+                        reads(&one.of, state(s) + 1, &mut out.links);
+                        state(s) + 1
+                    }
+                };
+                // Its first change is from what it began with.
+                let acts = |t: usize, a: &Row, b: &Row| f64::from(u8::from(t > 1 && changed(a, b)));
+                out.links.push(Link {
+                    from: taken,
+                    to: state(s),
+                    score: series(&acts),
+                });
+            }
+            Kind::Smooth(time) => {
+                let (input, flow) = (state(s) + 1, state(s) + 2);
+                out.stocks[state(s)] = true;
+                reads(&one.of, input, &mut out.links);
+                let taken = |r: &Row| value(&one.of, r, None);
+                let flows = |x: f64, r: &Row| (x - r.states[s]) / time;
+                let into = |_: usize, a: &Row, b: &Row| {
+                    let (xa, xb) = (taken(a), taken(b));
+                    let target = (flows(xa, a), flows(xb, b));
+                    score((xa, xb), target, flows(xb, a))
+                };
+                let acts = |_: usize, a: &Row, b: &Row| {
+                    f64::from(u8::from(flows(taken(a), a) != flows(taken(b), b)))
+                };
+                for (from, to, f) in [
+                    (input, flow, &into as &dyn Fn(usize, &Row, &Row) -> f64),
+                    (flow, state(s), &acts),
+                ] {
+                    out.links.push(Link {
+                        from,
+                        to,
+                        score: series(f),
+                    });
+                }
+            }
+        }
+    }
+    changes.extend((0..n).map(|v| rows.iter().map(|r| r.values[v]).collect::<Vec<f64>>()));
+    changes.extend((0..model.states.len()).map(|s| rows.iter().map(|r| r.states[s]).collect()));
+    for (s, one) in model.states.iter().enumerate() {
+        if let Kind::Smooth(_) = one.kind {
+            let away = |r: &Row| value(&one.of, r, None) - r.states[s];
+            changes.push(rows.iter().map(away).collect());
+        }
+    }
+    changes.iter().for_each(|of| mark(of, &mut out.clear));
+    out
+}
+
+/// Marks the steps at which something changes by so little beside its size that
+/// it could be the rounding of something.
+pub fn mark(series: &[f64], clear: &mut [bool]) {
+    for (t, w) in series.windows(2).enumerate() {
+        let (change, size) = ((w[1] - w[0]).abs(), w[0].abs().max(w[1].abs()));
+        if change > 0.0 && change <= 1e-6 * size.max(1e-3) {
+            clear[t + 1] = false;
+        }
+    }
 }

@@ -28,7 +28,7 @@ mod reference;
 use crate::dims::Dims;
 use crate::finding::{Finding, FindingKind, Limits, Misread, Place};
 use crate::ir::{Axis, AxisId, AxisSet, ExprId, Exprs, Op, VarId, points};
-use crate::names::{Map, Names, Sym};
+use crate::names::{HIDDEN, Map, Names, PATH, Sym};
 use crate::parse::{Ast, Node, NodeId, Span};
 use crate::project::Project;
 use crate::table::Table;
@@ -93,6 +93,17 @@ pub struct Var {
     /// Which of its dimensions, as they were declared, each of `dims` is; empty
     /// where they are in that order.
     pub declared: Vec<u8>,
+}
+
+impl Var {
+    /// Where in `dims` a dimension is, by where it was declared.
+    fn kept(&self, declared: usize) -> usize {
+        let at = self
+            .declared
+            .iter()
+            .position(|&d| usize::from(d) == declared);
+        at.unwrap_or(declared)
+    }
 }
 
 /// The elements of its variable that an equation gives values to, one for each
@@ -225,6 +236,74 @@ impl Flat {
             self.scopes[var.scope as usize].prefix,
             self.names.str(var.name)
         )
+    }
+
+    /// What each element of a variable has after the variable's name, and its
+    /// number, in the order of the dimensions as they were declared, which is
+    /// not always the order they are kept in. One of one element is named as one
+    /// value is, without a subscript.
+    pub fn elements(&self, v: VarId) -> impl Iterator<Item = (String, u32)> + '_ {
+        let var = self.var(v);
+        let order: Vec<usize> = (0..var.dims.len()).map(|d| var.kept(d)).collect();
+        let dims: Vec<Axis> = order.iter().map(|&k| var.dims[k]).collect();
+        (0..var.len).map(move |e| {
+            if var.len == 1 {
+                return (String::new(), 0);
+            }
+            let mut on = vec![0; dims.len()];
+            let mut names = Vec::with_capacity(dims.len());
+            for ((&k, d), p) in order.iter().zip(&dims).zip(point(e, &dims)) {
+                on[k] = p;
+                names.push(self.dims.element_name(d.dim, p, &self.names));
+            }
+            let element = var.dims.iter().zip(on).fold(0, |n, (d, p)| n * d.len + p);
+            (format!("[{}]", names.join(",")), element)
+        })
+    }
+
+    /// What one element of a variable has after the variable's name
+    /// ([`Self::elements`]).
+    pub fn subscripts(&self, v: VarId, element: u32) -> String {
+        let var = self.var(v);
+        if var.len == 1 {
+            return String::new();
+        }
+        let on = point(element, &var.dims);
+        let name = |d: usize| {
+            let k = var.kept(d);
+            self.dims.element_name(var.dims[k].dim, on[k], &self.names)
+        };
+        let names: Vec<String> = (0..on.len()).map(name).collect();
+        format!("[{}]", names.join(","))
+    }
+
+    /// For a variable that nobody wrote, the names from the function called in
+    /// the equation it was made for to its own. The name it was given has them
+    /// ([`crate::names::hidden`]).
+    fn path(&self, v: VarId) -> Option<Vec<String>> {
+        let owner = self.name(self.var(v).owner);
+        let name = self.name(v);
+        let rest = name.trim_start_matches(HIDDEN).strip_prefix(&owner)?;
+        Some(rest.split(PATH).skip(2).map(str::to_string).collect())
+    }
+
+    /// The function called in the equation that a variable nobody wrote was made
+    /// for, the outermost where one calls another.
+    pub fn called(&self, v: VarId) -> Option<String> {
+        self.path(v)?.into_iter().next()
+    }
+
+    /// Whether what a variable's equation says is a function's own, and not a
+    /// part of an equation that a person wrote: what is made for one is a part
+    /// of it, and so is the argument that a parameter stands for.
+    pub fn is_inside(&self, v: VarId) -> bool {
+        let var = self.var(v);
+        let scope = &self.scopes[var.scope as usize];
+        let is_argument = || !var.made && scope.bound.contains(&(v.0 - scope.first));
+        match self.path(v).filter(|_| !var.written) {
+            Some(path) => path.len() > 2 || path.len() == 2 && !is_argument(),
+            None => false,
+        }
     }
 
     /// How many uses of models a variable is inside, the model that runs

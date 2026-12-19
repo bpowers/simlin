@@ -1,0 +1,676 @@
+// Copyright 2026 The Simlin Authors. All rights reserved.
+// Use of this source code is governed by the Apache License,
+// Version 2.0, that can be found in the LICENSE file.
+
+//! Loops, links and groups as a person reads them.
+
+use std::collections::{BTreeMap, HashMap};
+
+use super::Ready;
+use super::choose::{self, Found};
+use super::edges::{Budget, Edges, Node, Of, collapse};
+use super::links::How;
+use super::periods::{self, Period};
+use super::score::{self, Scores};
+use super::search::{Ask, Search};
+use super::split::Role;
+use crate::finding::Finding;
+use crate::function::Function;
+use crate::ir::{ArrayFunction, Op, VarId};
+use crate::names::Map;
+use crate::run::{History, Run};
+
+/// A sign over a run.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Sign {
+    Plus,
+    /// Both, and plus for 99 parts of 100 or more.
+    MostlyPlus,
+    MostlyMinus,
+    Minus,
+    /// Both, neither by so much.
+    Mixed,
+    /// It never acted.
+    None,
+}
+
+/// A name that a model gives a loop, and the variables it goes through, in
+/// whatever order, by their canonical names.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Named {
+    pub name: String,
+    pub variables: Vec<String>,
+}
+
+/// One variable on a loop.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Step {
+    /// Its name, with its element (`population[north]`).
+    pub name: String,
+    pub stock: bool,
+    /// The functions on the way to the next, such as `smth1` or `sum`.
+    pub via: Vec<String>,
+    /// The sign of the link to the next over the run, each row counted by how
+    /// much the loop mattered then.
+    pub sign: Sign,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Loop {
+    pub chain: Vec<Step>,
+    /// Its group in [`Loops::groups`], which its shares are shares of, and its
+    /// family in [`Loops::families`].
+    pub group: usize,
+    pub family: Option<usize>,
+    pub sign: Sign,
+    /// How much of what it did was of one sign, from 0 to 1.
+    pub confidence: f64,
+    /// Its score at each row, and that over the sum of every loop's of its
+    /// group.
+    pub score: Vec<f64>,
+    pub share: Vec<f64>,
+    /// The mean of its share's size over the rows at which its group acts.
+    pub mean: f64,
+    /// Whether any other loop is in its group; alone, its share is one whatever
+    /// it does.
+    pub competes: bool,
+    /// The name the model gives it.
+    pub name: Option<String>,
+}
+
+/// Loops through the same variables by the same ways, whatever the elements:
+/// what there is to say of an array of a thousand elements that each have the
+/// same loop. A loop that touches no array is a family by itself.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Family {
+    /// The variables around it, without their elements. One that it passes at
+    /// several elements is there as often.
+    pub chain: Vec<Step>,
+    /// The groups it is in, in [`Loops::groups`]: one, where the elements feed
+    /// each other, or as many as go their own way.
+    pub groups: Vec<usize>,
+    /// How many loops it is, and which of [`Loops::loops`] are of it.
+    pub loops: usize,
+    pub told: Vec<usize>,
+    pub sign: Sign,
+    pub confidence: f64,
+    /// The part of its group's activity that all of them together are, which
+    /// over the families of a group adds up to one. In several groups it is the
+    /// mean over those that act. And its mean over the run.
+    pub share: Vec<f64>,
+    pub mean: f64,
+}
+
+/// Variables that all feed each other, whose loops compete.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Group {
+    pub stocks: Vec<String>,
+    /// How many loops of it ever acted.
+    pub loops: usize,
+    /// Whether elements of an array meet in a total here, and then no loop is
+    /// said to lead ([`Ready::meets`]).
+    pub meets: bool,
+    pub periods: Vec<Period>,
+}
+
+/// The loops of a run, or those a model's equations make.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Loops {
+    /// Whether these are the loops of the structure: signs are then from trying
+    /// each link where the run starts, and scores and shares mean nothing.
+    pub structure: bool,
+    /// The time of each row that scores and shares are at.
+    pub times: Vec<f64>,
+    /// The most important first; of the structure, the shortest.
+    pub loops: Vec<Loop>,
+    /// The same by family; none if there were too many to add up.
+    pub families: Vec<Family>,
+    pub groups: Vec<Group>,
+    /// How many loops ever acted, and how many of those were worth telling: at
+    /// some row a thousandth of what went on in their group.
+    pub found: usize,
+    pub worth: usize,
+    /// `false` where there were too many loops to see all: these are then of the
+    /// strongest at each row, as far as they were found by following the
+    /// strongest links there, and shares are of those that were seen.
+    pub complete: bool,
+}
+
+/// A search for loops, to be gone on with until it is done, or to stop at any
+/// point.
+pub struct LoopSearch {
+    ready: Ready,
+    search: Search,
+    times: Vec<f64>,
+    structure: bool,
+}
+
+impl LoopSearch {
+    /// Begins to look for the loops of a run. One in which no stock moves has
+    /// none, whatever the rounding of its numbers says, and is searched by its
+    /// structure.
+    pub fn of_run(history: &History) -> Result<LoopSearch, Box<Finding>> {
+        LoopSearch::of_run_within(history, Ask::default())
+    }
+
+    /// The same, to tell every loop that ever acted.
+    #[cfg(test)]
+    pub(crate) fn of_run_untrimmed(history: &History) -> Result<LoopSearch, Box<Finding>> {
+        let ask = Ask {
+            most: usize::MAX,
+            worth: 0.0,
+            ..Ask::default()
+        };
+        LoopSearch::of_run_within(history, ask)
+    }
+
+    fn of_run_within(history: &History, ask: Ask) -> Result<LoopSearch, Box<Finding>> {
+        let ready = Ready::new(&history.compiled, false)?;
+        let (run, scores) = score::scores(&ready, history)?;
+        if ready.is_still(&run) {
+            return LoopSearch::by_structure(ready, history);
+        }
+        Ok(LoopSearch {
+            search: Search::new(ready.edges(&scores), &ready.nodes(), ask),
+            ready,
+            times: scores.times,
+            structure: false,
+        })
+    }
+
+    /// Begins to look for the loops that a model's equations make, by the
+    /// numbers that a history begins with.
+    pub fn of_structure(history: &History) -> Result<LoopSearch, Box<Finding>> {
+        let ready = Ready::new(&history.compiled, false)?;
+        LoopSearch::by_structure(ready, history)
+    }
+
+    fn by_structure(ready: Ready, history: &History) -> Result<LoopSearch, Box<Finding>> {
+        let scores = score::tried(&ready, history)?;
+        let ask = Ask::of_structure();
+        Ok(LoopSearch {
+            search: Search::new(ready.edges(&scores), &ready.nodes(), ask),
+            ready,
+            times: scores.times,
+            structure: true,
+        })
+    }
+
+    /// Goes on for about `work`, two million of which is a few milliseconds, and
+    /// says whether it is done.
+    pub fn advance(&mut self, work: u64) -> bool {
+        self.search.advance(work)
+    }
+
+    /// Tells what was found, from all of the loops if the search is done and
+    /// from those it saw if not. The loops that `named` names are always told,
+    /// if they ever acted.
+    pub fn finish(self, named: &[Named]) -> Loops {
+        let LoopSearch {
+            ready,
+            search,
+            times,
+            structure,
+        } = self;
+        let found = search.finish(&ready.variables(named));
+        ready.report(found, named, times, structure)
+    }
+}
+
+impl Ready {
+    /// The variables of each named loop. One that is named by a variable the
+    /// model does not have is no loop of it.
+    fn variables(&self, named: &[Named]) -> Vec<Vec<u32>> {
+        if named.is_empty() {
+            return Vec::new();
+        }
+        let flat = self.compiled.flat();
+        let written = (0..flat.vars.len() as u32).filter(|&v| flat.vars[v as usize].written);
+        let known: HashMap<String, u32> = written.map(|v| (flat.name(VarId(v)), v)).collect();
+        let of = |n: &Named| {
+            let all = n.variables.iter().map(|v| known.get(v).copied());
+            all.collect::<Option<_>>().unwrap_or_default()
+        };
+        named.iter().map(of).collect()
+    }
+
+    /// The links that acted, to search for loops.
+    fn edges(&self, scores: &Scores) -> Edges {
+        let mut edges = Edges::new(scores.rows);
+        for (i, l) in self.links.links.iter().enumerate() {
+            if l.from != l.to {
+                let series = scores.series(i).iter().copied();
+                edges.push(l.from, l.to, Of::Link(i as u32), series);
+            }
+        }
+        edges
+    }
+
+    /// Whether a variable is a node of its own though nobody wrote it: a
+    /// reduction in an equation, or a function that gives an array. Without one,
+    /// what each reads and what reads it would be linked each to each.
+    fn is_joint(&self, v: VarId) -> bool {
+        let flat = self.compiled.flat();
+        let is_array = |x| matches!(flat.exprs.op(x), Op::Array(..));
+        let mut equations = flat.equations(flat.var(v).equations).iter();
+        matches!(self.roles[v.0 as usize], Role::Reducer(_))
+            || equations.any(|e| is_array(e.x)) && !flat.is_inside(v)
+    }
+
+    /// What each place is to a search.
+    fn nodes(&self) -> Vec<Node> {
+        let flat = self.compiled.flat();
+        let vars = (0..flat.vars.len() as u32).map(VarId);
+        let is_hidden = |v: VarId| !flat.var(v).written && !self.is_joint(v);
+        let hidden: Vec<bool> = vars.map(is_hidden).collect();
+        let node = |(place, v): (usize, &VarId)| {
+            let var = flat.vars.get(v.0 as usize);
+            Node {
+                variable: v.0,
+                shown: var.is_some_and(|v| v.written),
+                hidden: hidden.get(v.0 as usize).is_some_and(|h| *h),
+                stock: self.is_stock(place as u32),
+                element: var.is_some_and(|v| v.len > 1),
+                group: self.links.group[place],
+            }
+        };
+        self.owner.iter().enumerate().map(node).collect()
+    }
+
+    /// The places of the groups in which elements of an array meet in a total:
+    /// some reduction there is of more than one element of an array that it
+    /// feeds in its turn.
+    ///
+    /// No loop is said to lead in such a group. Each element's loop back through
+    /// the total carries only that element's share of it, so the more elements
+    /// there are the less any of them is seen to limit the whole, though
+    /// together they do what one undivided variable would: split a population
+    /// that grows to a limit into parts, and the loops that limit it seem to
+    /// lead later and later, and then never. What to say of an array instead is
+    /// open, so this is the one place that decides it.
+    fn meets(&self, group: u32) -> bool {
+        let flat = self.compiled.flat();
+        let is_reduction = |v: VarId| {
+            let is = |x| matches!(flat.exprs.op(x), Op::Reduce(..) | Op::Select(..));
+            flat.equations(flat.var(v).equations)
+                .iter()
+                .any(|e| is(e.x))
+        };
+        let of_group = |p: u32| self.links.group[p as usize] == group;
+        let mut first: Map<(u32, u32), u32> = Map::default();
+        self.links.links.iter().any(|l| {
+            of_group(l.from) && of_group(l.to) && {
+                let (from, to) = (self.owner[l.from as usize], self.owner[l.to as usize]);
+                is_reduction(to) && *first.entry((l.to, from.0)).or_insert(l.from) != l.from
+            }
+        })
+    }
+
+    /// Whether no stock on a loop moves by more than the rounding of what flows
+    /// through it, and there is one.
+    fn is_still(&self, run: &Run) -> bool {
+        let range = |p: u32| {
+            let least_and_most = (f64::INFINITY, f64::NEG_INFINITY);
+            run.series(p)
+                .fold(least_and_most, |(low, high), v| (low.min(v), high.max(v)))
+        };
+        let size = |p: u32| {
+            let (low, high) = range(p);
+            low.abs().max(high.abs())
+        };
+        let mut scale: Map<u32, f64> = Map::default();
+        let mut stocks = Vec::new();
+        for m in &self.links.moves {
+            for l in &self.links.links[m.links.0 as usize..m.links.1 as usize] {
+                match m.how {
+                    How::Sum => *scale.entry(l.to).or_default() += size(l.from),
+                    How::Stock => stocks.push(*l),
+                    _ => {}
+                }
+            }
+        }
+        let is_still = |l: &super::links::Link| {
+            let (low, high) = range(l.to);
+            let flows = scale.get(&l.from).copied().unwrap_or_default();
+            high == low || high - low <= 1e-10 * size(l.to).max(flows).min(f64::MAX)
+        };
+        !stocks.is_empty() && stocks.iter().all(is_still)
+    }
+
+    /// The name of a place: its variable's, and its element.
+    fn name(&self, place: u32) -> String {
+        let (flat, v) = (self.compiled.flat(), self.owner[place as usize]);
+        let element = place - self.compiled.program().slots[v.0 as usize].at;
+        flat.name(v) + &flat.subscripts(v, element)
+    }
+
+    /// What to call a node that nobody wrote: the function it is of. A net flow
+    /// goes without.
+    fn function(&self, place: u32) -> Option<String> {
+        let (flat, v) = (self.compiled.flat(), self.owner[place as usize]);
+        let var = flat.var(v);
+        match (self.roles[v.0 as usize], self.is_written(place)) {
+            (Role::Net | Role::Taken, _) | (_, true) => return None,
+            (Role::Reducer(function), _) => return Some(function.name().into()),
+            (Role::Model, _) => {}
+        }
+        let called = flat.called(v)?;
+        let first = flat.equations(var.equations).first();
+        let function = first.and_then(|e| match flat.exprs.op(e.x) {
+            Op::Array(function, ..) if var.made && called == "array" => Some(match function {
+                ArrayFunction::SortOrder => Function::VectorSortOrder,
+                ArrayFunction::Rank => Function::Rank,
+                ArrayFunction::ElmMap => Function::VectorElmMap,
+                ArrayFunction::AllocateAvailable => Function::AllocateAvailable,
+                ArrayFunction::AllocateByPriority => Function::AllocateByPriority,
+            }),
+            _ if called == "delayed" => Some(Function::Delay),
+            _ => None,
+        });
+        Some(function.map_or(called, |f| f.name().into()))
+    }
+
+    fn report(&self, found: Found, named: &[Named], times: Vec<f64>, structure: bool) -> Loops {
+        let mut groups: Vec<Group> = Vec::new();
+        let mut known: Map<u32, usize> = Map::default();
+        let mut group_of = |g: u32| {
+            *known.entry(g).or_insert_with(|| {
+                groups.push(Group {
+                    stocks: Vec::new(),
+                    loops: found.tallies[g as usize].loops,
+                    meets: self.meets(g),
+                    periods: Vec::new(),
+                });
+                groups.len() - 1
+            })
+        };
+        let mut names: Map<u32, String> = Map::default();
+        let tell = |c: &choose::Cycle| {
+            let (sign, confidence) = sign(c.share.iter().copied());
+            Loop {
+                chain: self.chain(&found.edges, &c.path, &c.share, &mut names),
+                group: group_of(c.group),
+                family: None,
+                sign,
+                confidence,
+                score: c.score.clone(),
+                share: c.share.clone(),
+                mean: c.mean,
+                competes: c.competes,
+                name: c.named.map(|n| named[n].name.clone()),
+            }
+        };
+        let mut loops: Vec<Loop> = found.cycles.iter().map(tell).collect();
+        let mut families = Vec::new();
+        for (i, f) in found.families.iter().flatten().enumerate() {
+            // The signs of the loops told, for a family that has both.
+            let of_told = || f.told.iter().flat_map(|&i| loops[i].share.iter().copied());
+            let (sign, confidence) = if f.signs == (true, true) {
+                sign(of_told())
+            } else {
+                sign(f.share.iter().copied())
+            };
+            let mut chain = self.chain(&found.edges, &f.path, &f.share, &mut names);
+            let bare = |s: &mut Step| s.name.truncate(s.name.find('[').unwrap_or(s.name.len()));
+            chain.iter_mut().for_each(bare);
+            turn(&mut chain);
+            f.told.iter().for_each(|&l| loops[l].family = Some(i));
+            families.push(Family {
+                chain,
+                groups: f.groups.iter().map(|&g| group_of(g)).collect(),
+                loops: f.loops,
+                told: f.told.clone(),
+                sign,
+                confidence,
+                share: f.share.clone(),
+                mean: f.mean,
+            });
+        }
+        for place in 0..self.owner.len() as u32 {
+            let group = known.get(&self.links.group[place as usize]);
+            if let Some(&g) = group.filter(|_| self.is_written(place) && self.is_stock(place)) {
+                groups[g].stocks.push(self.name(place));
+            }
+        }
+        for (g, group) in groups.iter_mut().enumerate() {
+            group.stocks.sort();
+            if structure || group.meets {
+                continue;
+            }
+            let of = loops.iter().enumerate().filter(|(_, l)| l.group == g);
+            let shares: Vec<(usize, &[f64])> = of.map(|(i, l)| (i, &l.share[..])).collect();
+            group.periods = periods::periods(&shares);
+        }
+        Loops {
+            structure,
+            times,
+            loops,
+            families,
+            groups,
+            found: found.found,
+            worth: found.worth,
+            complete: found.complete && !self.links.cut,
+        }
+    }
+
+    /// The written variables around a loop, from the least by name.
+    fn chain(
+        &self,
+        edges: &Edges,
+        path: &[u32],
+        share: &[f64],
+        names: &mut Map<u32, String>,
+    ) -> Vec<Step> {
+        let mut single: Vec<u32> = Vec::new();
+        edges.unfold(path, &mut single);
+        // A cycle passes a written variable: what is hidden only feeds the
+        // equation it is part of.
+        let is_written = |&e: &u32| self.is_written(edges.from[e as usize]);
+        let first = single.iter().position(is_written);
+        single.rotate_left(first.unwrap_or(0));
+        let mut chain: Vec<Step> = Vec::new();
+        for hop in single.split_inclusive(|&e| self.is_written(edges.to[e as usize])) {
+            let between = hop.iter().flat_map(|&e| {
+                let through = if let Of::Through(last) = edges.of[e as usize] {
+                    Some(last)
+                } else {
+                    None
+                };
+                [through, Some(edges.to[e as usize])]
+            });
+            let mut via: Vec<String> = Vec::new();
+            for function in between.flatten().filter_map(|p| self.function(p)) {
+                if !via.contains(&function) {
+                    via.push(function);
+                }
+            }
+            let from = edges.from[hop[0] as usize];
+            chain.push(Step {
+                name: names.entry(from).or_insert_with(|| self.name(from)).clone(),
+                stock: self.is_stock(from),
+                via,
+                sign: hop_sign(edges, hop, share),
+            });
+        }
+        turn(&mut chain);
+        chain
+    }
+}
+
+/// Turns a chain to begin at the least of its variables by name.
+fn turn(chain: &mut [Step]) {
+    let names = |i: usize| {
+        let turned = chain[i..].iter().chain(&chain[..i]);
+        turned.map(|s| (&s.name, &s.via))
+    };
+    let least = (0..chain.len()).min_by(|&a, &b| names(a).cmp(names(b)));
+    chain.rotate_left(least.unwrap_or(0));
+}
+
+/// The sign of the way from one shown variable to the next, each row counted by
+/// the loop's share at it.
+fn hop_sign(edges: &Edges, hop: &[u32], share: &[f64]) -> Sign {
+    // Nearly every link has one sign all along, and then it does not matter how
+    // the rows count.
+    let one = hop.iter().try_fold(1.0, |sign, &e| {
+        let of = edges.series(e).iter();
+        let (low, high) = of.fold((0.0f64, 0.0f64), |(low, high), &v| {
+            (low.min(v), high.max(v))
+        });
+        if low < 0.0 && high > 0.0 {
+            None
+        } else {
+            Some(if low < 0.0 { -sign } else { sign })
+        }
+    });
+    if let Some(one) = one {
+        return if one > 0.0 { Sign::Plus } else { Sign::Minus };
+    }
+    let at = |t: usize| {
+        hop.iter()
+            .map(|&e| edges.series(e)[t].signum())
+            .product::<f64>()
+    };
+    let rows = share.iter().enumerate();
+    sign(rows.map(|(t, s)| at(t) * s.abs())).0
+}
+
+/// The sign of a series and how far it is one sign and not the other (the
+/// reference, section 13.7, with Stella's 0.99).
+fn sign(series: impl Iterator<Item = f64>) -> (Sign, f64) {
+    let (mut plus, mut minus) = (0.0, 0.0);
+    for v in series.filter(|v| v.is_finite()) {
+        *(if v > 0.0 { &mut plus } else { &mut minus }) += v.abs();
+    }
+    let confidence = if plus + minus > 0.0 {
+        (plus - minus).abs() / (plus + minus)
+    } else {
+        0.0
+    };
+    let sign = match (plus > 0.0, minus > 0.0) {
+        (true, false) => Sign::Plus,
+        (false, true) => Sign::Minus,
+        (false, false) => Sign::None,
+        _ if confidence < 0.99 => Sign::Mixed,
+        _ if plus > minus => Sign::MostlyPlus,
+        _ => Sign::MostlyMinus,
+    };
+    (sign, confidence)
+}
+
+/// A link between two variables that a person wrote, whatever it goes through
+/// on the way.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Link {
+    pub from: String,
+    pub to: String,
+    /// The sign that the run shows, or where it shows none the one found by
+    /// trying the link where the run starts.
+    pub sign: Sign,
+    /// How much of the target's change the source makes at each row. Of arrays
+    /// it is what all the elements of the source make together, on average over
+    /// the elements of the target that changed.
+    pub score: Vec<f64>,
+    /// The same over the sum of the sizes of what every link to that element
+    /// makes: the shares of a target add up to one.
+    pub share: Vec<f64>,
+}
+
+/// Every link between a model's variables.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Links {
+    pub times: Vec<f64>,
+    pub links: Vec<Link>,
+    /// `false` if there were too many to follow.
+    pub complete: bool,
+}
+
+/// The links of a run in the order of their names. Of one that has taken no step
+/// they have signs alone.
+pub fn links(history: &History) -> Result<Links, Box<Finding>> {
+    let ready = Ready::new(&history.compiled, true)?;
+    let tried = score::tried(&ready, history)?;
+    let (_, scores) = score::scores(&ready, history)?;
+    let (all, followed) = ready.between_shown(&tried);
+    let (acted, whole) = ready.between_shown(&scores);
+    let flat = ready.compiled.flat();
+    let owners = |edges: &Edges, e: usize| {
+        let of = |place: u32| ready.owner[place as usize].0;
+        (of(edges.from[e]), of(edges.to[e]))
+    };
+    let mut links: BTreeMap<(u32, u32), Link> = BTreeMap::new();
+    for e in 0..all.len() {
+        let (from, to) = owners(&all, e);
+        let (tried, _) = sign(all.series(e as u32).iter().copied());
+        let link = links.entry((from, to)).or_insert_with(|| Link {
+            from: flat.name(VarId(from)),
+            to: flat.name(VarId(to)),
+            sign: tried,
+            score: vec![0.0; scores.rows],
+            share: vec![0.0; scores.rows],
+        });
+        if link.sign != tried {
+            link.sign = Sign::Mixed;
+        }
+    }
+    // What all the links to a place make, and how many places of a variable any
+    // link makes something of.
+    let mut totals: Map<u32, Vec<f64>> = Map::default();
+    let mut acting: Map<u32, Vec<f64>> = Map::default();
+    for (e, &to) in acted.to.iter().enumerate() {
+        let none = || vec![0.0; scores.rows];
+        let total = totals.entry(to).or_insert_with(none).iter_mut();
+        let scores = total.zip(acted.series(e as u32));
+        let defined = scores.filter(|(_, s)| !s.is_nan());
+        defined.for_each(|(total, s)| *total += s.abs());
+    }
+    for (&place, total) in &totals {
+        let v = ready.owner[place as usize].0;
+        let acting = acting.entry(v).or_insert_with(|| vec![0.0; scores.rows]);
+        let acts = acting.iter_mut().zip(total).filter(|(_, t)| **t > 0.0);
+        acts.for_each(|(acting, _)| *acting += 1.0);
+    }
+    for e in 0..acted.len() {
+        let (from, to) = owners(&acted, e);
+        let Some(link) = links.get_mut(&(from, to)) else {
+            continue;
+        };
+        let (total, acting) = (&totals[&acted.to[e]], &acting[&to]);
+        for (t, s) in acted.series(e as u32).iter().enumerate() {
+            if !s.is_nan() && *s != 0.0 {
+                link.score[t] += s / acting[t];
+                let share = s / total[t];
+                link.share[t] += if share.is_nan() { 0.0 } else { share } / acting[t];
+            }
+        }
+    }
+    let mut links: Vec<Link> = links.into_values().collect();
+    for link in &mut links {
+        let (shown, _) = sign(link.share.iter().copied());
+        if shown != Sign::None {
+            link.sign = shown;
+        }
+    }
+    links.sort_by(|a, b| (&a.from, &a.to).cmp(&(&b.from, &b.to)));
+    Ok(Links {
+        times: scores.times,
+        links,
+        complete: followed && whole && !ready.links.cut,
+    })
+}
+
+impl Ready {
+    /// The links that acted between variables that a person wrote, whatever they
+    /// go through on the way, and whether every way was followed.
+    fn between_shown(&self, scores: &Scores) -> (Edges, bool) {
+        let hide = |n: Node| Node {
+            hidden: !n.shown,
+            ..n
+        };
+        let nodes: Vec<Node> = self.nodes().into_iter().map(hide).collect();
+        let work = Ask::default().work;
+        let (mut edges, whole) = collapse(self.edges(scores), &nodes, &mut Budget::new(work));
+        edges.retain(|edges, e| edges.from[e] != edges.to[e]);
+        (edges, whole)
+    }
+}

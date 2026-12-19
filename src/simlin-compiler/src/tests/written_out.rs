@@ -13,6 +13,8 @@
 //! a variable is in a module, or an expression in a function that is called,
 //! which written out is all the same.
 
+use std::cell::RefCell;
+
 use super::*;
 
 /// Numbers that look random and are the same every time.
@@ -154,6 +156,13 @@ struct Model {
     of_whole: bool,
     /// The variable that is in a module.
     in_module: Option<usize>,
+    /// Reductions that are to be variables of their own, by what they are
+    /// written out as, and their names.
+    nodes: Option<RefCell<Vec<(String, String)>>>,
+    /// Whether it is made for its loops: with more stocks, which anything can
+    /// read, and without what is not scored as it is written out
+    /// ([`X::is_scored_as_written`]).
+    for_loops: bool,
 }
 
 /// Every way to take one element of each of some dimensions, the last fastest.
@@ -196,7 +205,7 @@ fn along(x: &X, out: &mut Vec<Dim>) {
 }
 
 impl Model {
-    fn new(seed: u64) -> Model {
+    fn new(seed: u64, for_loops: bool) -> Model {
         let mut random = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
         let dt = random.pick(&["1", "0.5"]);
         let method = random.pick(&["", "", " rk2", " rk4"]);
@@ -209,6 +218,8 @@ impl Model {
             zero: "0",
             of_whole,
             in_module: None,
+            nodes: for_loops.then(RefCell::default),
+            for_loops,
         };
         // First the variables there are, so that an equation can read any.
         let add = |m: &mut Model, name: String, dims: &[Dim]| {
@@ -241,7 +252,7 @@ impl Model {
         ];
         for i in 0..3 + m.random.below(4) {
             let dims = m.random.pick(&shapes);
-            if m.random.one_in(5) {
+            if m.random.one_in(if for_loops { 2 } else { 5 }) {
                 m.stocks.push(m.vars.len());
                 add(&mut m, format!("s{i}"), dims);
                 add(&mut m, format!("start{i}"), dims);
@@ -258,6 +269,11 @@ impl Model {
                 0 => vec![m.number()],
                 1 => (0..3).map(|_| m.number()).collect(),
                 _ if m.stocks.contains(&v) => Vec::new(),
+                // What a stock starts at waits for none.
+                _ if for_loops && m.vars[v].name.starts_with("start") => {
+                    let c = X::Read(1, vec![Ix::At(m.random.pick(D.elements()))]);
+                    vec![two("+", c, m.number())]
+                }
                 _ => m.equations(v),
             };
             let is_other_name = m.vars[v].name.starts_with("first");
@@ -265,7 +281,7 @@ impl Model {
                 m.vars[v].initial = Some(m.expression(v, 1, false));
             }
         }
-        if m.random.one_in(4) {
+        if !for_loops && m.random.one_in(4) {
             m.in_module = (0..m.vars.len()).rfind(|&v| m.vars[v].name.starts_with('v'));
         }
         m
@@ -330,7 +346,7 @@ impl Model {
                 let start = X::Text(first_of.to_string());
                 vec![X::If(Box::new([X::Place(k), start, by, first]))]
             }
-            5 if self.random.one_in(2) => {
+            5 if self.for_loops || self.random.one_in(2) => {
                 let by = X::Call("INT", Box::new(self.cell(1, 0)), "");
                 let by = self.near(by);
                 vec![self.offset(v, false, by)]
@@ -449,12 +465,19 @@ impl Model {
     /// A variable to read from the equations of `me`: most of the time one that
     /// comes before it, so that not everything is a circle.
     fn pick_var(&mut self, me: usize, fits: impl Fn(&Model, usize) -> bool) -> usize {
-        let end = if self.random.one_in(10) {
+        let end = if !self.for_loops && self.random.one_in(10) {
             self.vars.len()
         } else {
             me
         };
-        let all: Vec<usize> = (0..end).filter(|&v| fits(self, v)).collect();
+        let mut all: Vec<usize> = (0..end).filter(|&v| fits(self, v)).collect();
+        if self.for_loops {
+            let stocks = self.stocks.iter().copied();
+            let stocks: Vec<usize> = stocks.filter(|&v| fits(self, v)).collect();
+            // As often as all the others.
+            let again = (all.len() / stocks.len().max(1)).max(1);
+            (0..again).for_each(|_| all.extend(&stocks));
+        }
         self.random.pick(&all)
     }
 
@@ -534,11 +557,19 @@ impl Model {
             };
         }
         let go = |m: &mut Model| m.expression(me, deep - 1, reduced);
-        match self.random.below(14) {
+        // Its loops are only what they are written out as without some of these.
+        let kind = match self.random.below(14) {
+            6..=10 if self.for_loops && reduced => 3,
+            kind => kind,
+        };
+        if self.for_loops && kind < 3 {
+            return two(self.random.pick(&["+", "-"]), go(self), go(self));
+        }
+        match kind {
             0..=2 => two(self.random.pick(&["+", "-", "plus"]), go(self), go(self)),
             3 | 4 => two("*", go(self), go(self)),
             5 => X::If(Box::new([go(self), go(self), go(self), go(self)])),
-            6 if self.random.one_in(4) => X::Call("lag", Box::new(go(self)), ""),
+            6 if !self.for_loops && self.random.one_in(4) => X::Call("lag", Box::new(go(self)), ""),
             6 => X::Call("PREVIOUS", Box::new(go(self)), ", 2"),
             7 => X::Call("INIT", Box::new(go(self)), ""),
             8 => X::Call("SMTH1", Box::new(go(self)), ", 2"),
@@ -612,6 +643,10 @@ impl Model {
             X::Call("lag", x, _) if at.is_some() => format!("PREVIOUS({}, 2)", go(x)),
             X::Two(op, xs) => format!("({} {op} {})", go(&xs[0]), go(&xs[1])),
             X::Call(f, x, rest) => format!("{f}({}{rest})", go(x)),
+            // What is never taken is no part of a node.
+            X::If(xs) if self.nodes.is_some() && x.taken().is_some() => {
+                go(x.taken().unwrap_or(&xs[2]))
+            }
             X::If(xs) => {
                 let [a, b, c, d] = xs.each_ref().map(go);
                 format!("(IF {a} > {b} THEN {c} ELSE {d})")
@@ -643,28 +678,7 @@ impl Model {
                 let Some(at) = at else {
                     return format!("{f}({})", go(x));
                 };
-                let all: Vec<String> = self
-                    .each(x, at)
-                    .iter()
-                    .map(|p| self.text(x, over, Some(p)))
-                    .collect();
-                let sum = |xs: &[String]| format!("({})", xs.join(" + "));
-                let n = all.len();
-                match *f {
-                    "SUM" => sum(&all),
-                    "MEAN" => format!("({} / {n})", sum(&all)),
-                    "STDDEV" => {
-                        let mean = format!("({} / {n})", sum(&all));
-                        let squares: Vec<String> =
-                            all.iter().map(|x| format!("({x} - {mean}) ^ 2")).collect();
-                        format!("SQRT({} / {n})", sum(&squares))
-                    }
-                    _ => {
-                        let none = if *f == "MAX" { "(-INF)" } else { "INF" };
-                        all.iter()
-                            .fold(none.to_string(), |so_far, x| format!("{f}({x}, {so_far})"))
-                    }
-                }
+                self.node(self.reduced(f, x, over, at))
             }
             X::Ranged(f, v, ix, k, ends) => {
                 // In a subscript the equation's element is counted along what is
@@ -750,7 +764,7 @@ impl Model {
                     any = format!("({any} + ({by} > 1 + {zero}))");
                     sum = format!("({sum} + (IF {by} > 1 + {zero} THEN {x} ELSE 0))");
                 }
-                format!("(IF {any} > {zero} THEN {sum} ELSE -1)")
+                self.node(format!("(IF {any} > {zero} THEN {sum} ELSE -1)"))
             }
             X::Offset(v, ix, by) => match at {
                 None => format!(
@@ -761,7 +775,7 @@ impl Model {
                 Some(at) => {
                     let by = go(by);
                     let whole = format!("(SIGN({by}) * INT(ABS({by}) + 0.5))");
-                    self.counted(*v, ix, &whole, over, at)
+                    self.node(self.counted(*v, ix, &whole, over, at))
                 }
             },
             X::Rank(x, reduced) => {
@@ -804,13 +818,53 @@ impl Model {
                     .iter()
                     .map(|e| format!("({} <> (0/0))", one(e)));
                 let numbers: Vec<String> = numbers.collect();
-                format!(
+                self.node(format!(
                     "(IF {} > {zero} THEN {rank} ELSE {})",
                     numbers.join(" + "),
                     self.none()
-                )
+                ))
             }
         }
+    }
+
+    /// A reduction of `x` at a point.
+    fn reduced(&self, f: &str, x: &X, over: &[Dim], at: &Point) -> String {
+        let all: Vec<String> = self
+            .each(x, at)
+            .iter()
+            .map(|p| self.text(x, over, Some(p)))
+            .collect();
+        let sum = |xs: &[String]| format!("({})", xs.join(" + "));
+        let n = all.len();
+        match f {
+            "SUM" => sum(&all),
+            "MEAN" => format!("({} / {n})", sum(&all)),
+            "STDDEV" => {
+                let mean = format!("({} / {n})", sum(&all));
+                let squares: Vec<String> =
+                    all.iter().map(|x| format!("({x} - {mean}) ^ 2")).collect();
+                format!("SQRT({} / {n})", sum(&squares))
+            }
+            _ => {
+                let none = if f == "MAX" { "(-INF)" } else { "INF" };
+                all.iter()
+                    .fold(none.to_string(), |so_far, x| format!("{f}({x}, {so_far})"))
+            }
+        }
+    }
+
+    /// The name of a reduction, if those have names.
+    fn node(&self, text: String) -> String {
+        let Some(nodes) = &self.nodes else {
+            return text;
+        };
+        let mut nodes = nodes.borrow_mut();
+        if let Some((_, name)) = nodes.iter().find(|n| n.0 == text) {
+            return name.clone();
+        }
+        let name = format!("node_{}", nodes.len());
+        nodes.push((text, name.clone()));
+        name
     }
 
     /// The element of a variable that is `by` on from the one some subscripts
@@ -1002,6 +1056,17 @@ impl Model {
         out
     }
 
+    /// All of an equation at a point. A reduction that is all there is to it is
+    /// its variable already, unless it is the same for elements of it.
+    fn whole(&self, x: &X, over: &[Dim], at: &Point) -> String {
+        match x {
+            X::Reduce(f, inner) if (0..over.len()).all(|axis| inner.depends_on(axis)) => {
+                self.reduced(f, inner, over, at)
+            }
+            _ => self.text(x, over, Some(at)),
+        }
+    }
+
     fn written_out(&self) -> String {
         let mut out = format!("{}\n", self.clock);
         if self.zero != "0" {
@@ -1028,16 +1093,112 @@ impl Model {
                             [1, 2].map(|i| format!("{}{suffix}", self.vars[v + i].name));
                         out += &format!("stock {name} = {start} + {flow}\n");
                     }
-                    [x] => out += &format!("{name} = {}\n", self.text(x, &var.dims, Some(&at))),
-                    xs => out += &format!("{name} = {}\n", self.text(&xs[k], &[], Some(&at))),
+                    [x] => out += &format!("{name} = {}\n", self.whole(x, &var.dims, &at)),
+                    xs => out += &format!("{name} = {}\n", self.whole(&xs[k], &[], &at)),
                 }
                 if let Some(x) = &var.initial {
                     out += &format!("init {name} = {}\n", self.text(x, &var.dims, Some(&at)));
                 }
             }
         }
+        for (text, name) in self.nodes.iter().flat_map(|n| n.take()) {
+            out += &format!("{name} = {text}\n");
+        }
         out
     }
+}
+
+impl X {
+    /// The arm that is taken at every time, of a condition on two numbers.
+    fn taken(&self) -> Option<&X> {
+        let X::If(xs) = self else { return None };
+        let number = |x: &X| match x {
+            X::Text(text) => text.parse::<f64>().ok(),
+            _ => None,
+        };
+        let holds = number(&xs[0])? > number(&xs[1])?;
+        Some(&xs[if holds { 2 } else { 3 }])
+    }
+
+    /// Calls `f` for this and all that it is made of, but for what is never
+    /// taken.
+    fn each(&self, f: &mut dyn FnMut(&X)) {
+        f(self);
+        let found = |ix: &[Ix], f: &mut dyn FnMut(&X)| {
+            for i in ix {
+                if let Ix::Found(x) = i {
+                    x.each(f);
+                }
+            }
+        };
+        match self {
+            X::Text(_) | X::Place(_) => {}
+            X::Read(_, ix) => found(ix, f),
+            X::Two(_, xs) | X::Select(xs) => xs.iter().for_each(|x| x.each(f)),
+            X::If(_) if self.taken().is_some() => self.taken().into_iter().for_each(|x| x.each(f)),
+            X::If(xs) => xs.iter().for_each(|x| x.each(f)),
+            X::Call(_, x, _) | X::Reduce(_, x) | X::Rank(x, _) => x.each(f),
+            X::Ranged(_, _, ix, _, ends) => {
+                found(ix, f);
+                ends.iter().for_each(|x| x.each(f));
+            }
+            X::Offset(_, ix, x) => {
+                found(ix, f);
+                x.each(f);
+            }
+        }
+    }
+
+    fn depends_on(&self, axis: usize) -> bool {
+        let mut depends = false;
+        self.each(&mut |x| {
+            depends |= match x {
+                X::Place(a) => *a == axis,
+                X::Read(_, ix) => ix
+                    .iter()
+                    .any(|i| matches!(i, Ix::Own(a) | Ix::Beside(a, _) if *a == axis)),
+                _ => false,
+            }
+        });
+        depends
+    }
+
+    /// Whether the definition of a score can be worked out for it as it is
+    /// written out: not where a function with a state is in a reduction, whose
+    /// ways through the elements are one, nor where a function is one that is
+    /// written out as several, or a model's own.
+    fn is_scored_as_written(&self) -> bool {
+        let has_state = |x: &X| matches!(x, X::Call("PREVIOUS" | "SMTH1" | "lag", ..));
+        let mut fits = true;
+        self.each(&mut |x| {
+            fits &= match x {
+                X::Two("plus", _) | X::Call("lag", ..) | X::Ranged(..) => false,
+                X::Reduce(_, inner) | X::Rank(inner, _) => {
+                    let mut without = true;
+                    inner.each(&mut |x| without &= !has_state(x));
+                    without
+                }
+                _ => true,
+            }
+        });
+        fits
+    }
+}
+
+/// A random model with arrays and the same written out, every reduction a
+/// variable of its own, if links are scored in both alike; and numbers to give
+/// it part of the way.
+pub fn scored_as_written(seed: u64) -> Option<(String, String)> {
+    let m = Model::new(seed, true);
+    let mut equations = m.vars.iter().flat_map(|v| &v.equations);
+    let fits = equations.all(X::is_scored_as_written);
+    fits.then(|| (m.arrays(), m.written_out()))
+}
+
+/// The numbers that a random model is given at a step.
+pub fn given(seed: u64) -> (usize, &'static [(&'static str, f64)]) {
+    let given: [&[(&str, f64)]; 3] = [&[], &[("k", 2.5)], &[("c_b", 4.0), ("k", 1.0)]];
+    (1 + seed as usize / 3 % 3, given[seed as usize % 3])
 }
 
 fn subscripted(name: &str, subscripts: &[String]) -> String {
@@ -1089,11 +1250,9 @@ fn values(
 
 /// Checks the model of a seed both ways, and says whether it has an order.
 fn check_both(seed: u64) -> bool {
-    let mut m = Model::new(seed);
+    let mut m = Model::new(seed, false);
     let (arrays, written_out) = (m.arrays(), m.written_out());
-    let given: &[(&str, f64)] =
-        [&[][..], &[("k", 2.5)], &[("c_b", 4.0), ("k", 1.0)]][seed as usize % 3];
-    let given = (1 + seed as usize / 3 % 3, given);
+    let given = given(seed);
     let usual = |text: &str| values(compile(text, Limits::default()), given);
     let is = |ran: &Result<Values, Vec<Finding>>, kind| {
         let of_kind = |f: &Vec<Finding>| f.iter().all(|f| f.kind == kind || f.kind.is_warning());

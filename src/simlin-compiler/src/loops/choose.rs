@@ -1,0 +1,355 @@
+// Copyright 2026 The Simlin Authors. All rights reserved.
+// Use of this source code is governed by the Apache License,
+// Version 2.0, that can be found in the LICENSE file.
+
+//! Which of the loops that a search saw are worth telling, and what each and
+//! each family of them is a part of.
+
+use std::cmp::Ordering;
+
+use super::edges::{Budget, Edges, Node};
+use super::links::By;
+use super::search::Ask;
+use super::tally::{Kin, Products, Tally};
+use crate::names::Map;
+
+/// A loop that is told.
+pub struct Cycle {
+    /// Its edges, in order.
+    pub path: Vec<u32>,
+    pub group: u32,
+    pub score: Vec<f64>,
+    /// The score over the total of its group: signed, and with those of every
+    /// loop of the group at most one.
+    pub share: Vec<f64>,
+    /// The mean of its share's size over the rows its group acts at.
+    pub mean: f64,
+    /// Whether any other loop is in its group; alone, its share is one whatever
+    /// it does.
+    pub competes: bool,
+    /// Which of the loops asked for by name it is.
+    pub named: Option<usize>,
+}
+
+/// Loops through the same variables by the same ways, whatever the elements.
+pub struct Family {
+    /// The first of them.
+    pub path: Vec<u32>,
+    /// The groups they are in: one, where the elements feed each other, or as
+    /// many as go their own way.
+    pub groups: Vec<u32>,
+    /// How many there are, and which of those told are.
+    pub loops: usize,
+    pub told: Vec<usize>,
+    /// The part of its group's activity they are together at each row, signed
+    /// where they all act the same way. In several groups it is the mean over
+    /// those that act, so elements that go their own way in one manner say what
+    /// one of them says.
+    pub share: Vec<f64>,
+    pub mean: f64,
+    /// Whether any of them ever acted with a plus and with a minus.
+    pub signs: (bool, bool),
+}
+
+pub struct Found {
+    pub edges: Edges,
+    /// The loops told, the most important first.
+    pub cycles: Vec<Cycle>,
+    /// The families worth telling, the most important first; a loop that touches
+    /// no array is one by itself. None if there were too many to add up.
+    pub families: Option<Vec<Family>>,
+    /// By group.
+    pub tallies: Vec<Tally>,
+    /// How many loops ever acted, and how many of them were worth telling.
+    pub found: usize,
+    pub worth: usize,
+    /// Whether the search saw every loop. If not, shares are of what it saw.
+    pub complete: bool,
+}
+
+/// How a loop ranks: those with company first, then by mean share, then by plain
+/// size.
+#[derive(Clone, Copy)]
+struct Rank {
+    path: u32,
+    competes: bool,
+    mean: f64,
+    size: f64,
+}
+
+impl Rank {
+    fn order(&self, other: &Rank) -> Ordering {
+        let by = |a: f64, b: f64| b.partial_cmp(&a).unwrap_or(Ordering::Equal);
+        let company = other.competes.cmp(&self.competes);
+        company
+            .then(by(self.mean, other.mean))
+            .then(by(self.size, other.size))
+            .then(self.path.cmp(&other.path))
+    }
+}
+
+/// The three largest shares at a row, and whose they are.
+type Top = [Option<(f64, Rank)>; 3];
+
+/// Of the loops found, how many are worth telling, and the ones that say most.
+/// The one that leads its group at any row is always told, then the runners up
+/// while they are at most half; the rest by rank.
+pub fn choose(
+    edges: &Edges,
+    nodes: &[Node],
+    paths: &[&[u32]],
+    tallies: &[Tally],
+    ask: &Ask,
+) -> (usize, Vec<Cycle>) {
+    let most = ask.most;
+    let mut products = Products::default();
+    let mut ranks: Vec<Rank> = Vec::new();
+    let mut leaders: Vec<Vec<Top>> = vec![Vec::new(); tallies.len()];
+    let acting = |t: &Tally| t.total.iter().filter(|&&t| t > 0.0).count();
+    let acting: Vec<usize> = tallies.iter().map(acting).collect();
+    for (i, path) in paths.iter().enumerate() {
+        let (first, series, _) = products.of(edges, path);
+        let group = nodes[edges.from[path[0] as usize] as usize].group as usize;
+        let tally = &tallies[group];
+        let shares = || {
+            let of = series.iter().zip(&tally.total[first..]);
+            of.map(|(s, &t)| if t > 0.0 { s.abs() / t } else { 0.0 })
+        };
+        if !tally.worth(first, series, ask.worth) {
+            continue;
+        }
+        let undefined = shares().filter(|s| s.is_nan()).count();
+        let sum: f64 = shares().filter(|s| !s.is_nan()).sum();
+        let sizes = series.iter().filter(|s| !s.is_nan());
+        let rank = Rank {
+            path: i as u32,
+            competes: tally.loops > 1,
+            mean: sum / (acting[group] - undefined) as f64,
+            size: sizes.map(|s| s.abs() / edges.rows as f64).sum(),
+        };
+        ranks.push(rank);
+        if !rank.competes {
+            continue;
+        }
+        let rows = &mut leaders[group];
+        rows.resize(edges.rows, [None; 3]);
+        for (top, share) in rows[first..].iter_mut().zip(shares()) {
+            let before = |held: &Option<(f64, Rank)>| {
+                held.is_none_or(|(s, r)| share > s || share == s && rank.order(&r).is_lt())
+            };
+            if share > 0.0
+                && let Some(place) = top.iter().position(before)
+            {
+                top[place..].rotate_right(1);
+                top[place] = Some((share, rank));
+            }
+        }
+    }
+    let worth = ranks.len();
+    ranks.sort_by(Rank::order);
+    if worth > most {
+        keep(&mut ranks, &leaders, paths.len(), most);
+    }
+    let told = ranks.iter().map(|r| {
+        let path = paths[r.path as usize];
+        tell(edges, nodes, path, tallies, None)
+    });
+    (worth, told.collect())
+}
+
+/// Leaves the `most` that say most.
+fn keep(ranks: &mut Vec<Rank>, leaders: &[Vec<Top>], paths: usize, most: usize) {
+    // The best place each loop ever takes, from 1; 0 for none.
+    let mut best = vec![0u8; paths];
+    for top in leaders.iter().flatten() {
+        for (place, held) in (1..).zip(top) {
+            if let Some((_, r)) = held {
+                let b = &mut best[r.path as usize];
+                *b = if *b == 0 { place } else { place.min(*b) };
+            }
+        }
+    }
+    let count = |k: u8| best.iter().filter(|&&b| b > 0 && b <= k).count();
+    let deep = [3, 2].into_iter().find(|&k| count(k) * 2 <= most);
+    let deep = deep.unwrap_or(1);
+    let mut room = most.saturating_sub(count(deep));
+    let mut leading = most;
+    ranks.retain(|r| {
+        let leads = (1..=deep).contains(&best[r.path as usize]);
+        let left = if leads { &mut leading } else { &mut room };
+        let stays = *left > 0;
+        *left -= usize::from(stays);
+        stays
+    });
+}
+
+pub fn tell(
+    edges: &Edges,
+    nodes: &[Node],
+    path: &[u32],
+    tallies: &[Tally],
+    named: Option<usize>,
+) -> Cycle {
+    let mut products = Products::default();
+    let (first, series, _) = products.of(edges, path);
+    let mut score = vec![0.0; edges.rows];
+    score[first..first + series.len()].copy_from_slice(series);
+    let group = nodes[edges.from[path[0] as usize] as usize].group;
+    let tally = &tallies[group as usize];
+    let of = score.iter().zip(&tally.total);
+    let share = of.map(|(s, t)| if *t == 0.0 { 0.0 } else { s / t });
+    let share: Vec<f64> = share.collect();
+    let defined = share.iter().zip(&tally.total).filter(|(s, _)| !s.is_nan());
+    let acting = defined.clone().filter(|(_, t)| **t > 0.0).count();
+    let sum: f64 = defined.map(|(s, _)| s.abs()).sum();
+    Cycle {
+        path: path.to_vec(),
+        group,
+        score,
+        mean: sum / acting.max(1) as f64,
+        share,
+        competes: tally.loops > 1,
+        named,
+    }
+}
+
+/// The cycles among the `first` edges that pass each of some variables once, in
+/// whatever order, and no other that is shown. Where they are arrays there is
+/// one for each way through their elements.
+///
+/// A file names a loop by its variables, and says nothing of their order.
+pub fn around(
+    edges: &Edges,
+    first: u32,
+    nodes: &[Node],
+    variables: &[u32],
+    budget: &mut Budget,
+) -> Vec<Vec<u32>> {
+    let out = By::new(nodes.len(), edges.ends().take(first as usize));
+    let mut found = Vec::new();
+    let is_first = |v: &u32| {
+        let node = &nodes[*v as usize];
+        node.shown && Some(&node.variable) == variables.first()
+    };
+    for start in (0..nodes.len() as u32).filter(is_first) {
+        // Paths to go on with: the node each is at, the variables it has passed
+        // and its edges.
+        let mut todo = vec![(start, vec![variables[0]], Vec::new())];
+        while let Some((at, passed, path)) = todo.pop() {
+            for &e in out.of(at) {
+                let to = edges.to[e as usize];
+                let node = &nodes[to as usize];
+                budget.spend(1 + path.len());
+                let met = path.iter().any(|&p: &u32| edges.to[p as usize] == to);
+                if met || !budget.more() {
+                    continue;
+                }
+                let mut path = path.clone();
+                path.push(e);
+                if to == start {
+                    if passed.len() == variables.len() {
+                        found.push(path);
+                    }
+                    continue;
+                }
+                let mut passed = passed.clone();
+                if node.shown {
+                    if !variables.contains(&node.variable) || passed.contains(&node.variable) {
+                        continue;
+                    }
+                    passed.push(node.variable);
+                }
+                todo.push((to, passed, path));
+            }
+        }
+    }
+    found
+}
+
+/// The families worth telling: of loops that touch an array, by what they add up
+/// to, and each other loop told. A thousand elements that share one loop's work
+/// evenly are each less than a thousandth of it.
+pub fn related(
+    edges: &Edges,
+    families: Map<(u32, u64), Kin>,
+    cycles: &[Cycle],
+    tallies: &[Tally],
+    ask: &Ask,
+) -> Vec<Family> {
+    let mut told: Map<u64, Vec<usize>> = Map::default();
+    let mut out: Vec<Family> = Vec::new();
+    for (i, c) in cycles.iter().enumerate() {
+        match edges.mark_of(&c.path) {
+            (mark, true) => told.entry(mark).or_default().push(i),
+            _ => out.push(Family {
+                path: c.path.clone(),
+                groups: vec![c.group],
+                loops: 1,
+                told: vec![i],
+                share: c.share.clone(),
+                mean: c.mean,
+                signs: (
+                    c.share.iter().any(|&s| s > 0.0),
+                    c.share.iter().any(|&s| s < 0.0),
+                ),
+            }),
+        }
+    }
+    let mut parts: Vec<((u32, u64), Kin)> = families.into_iter().collect();
+    parts.sort_by_key(|p| (p.0.1, p.0.0));
+    for family in parts.chunk_by(|a, b| a.0.1 == b.0.1) {
+        let told = told.remove(&family[0].0.1).unwrap_or_default();
+        // What it adds up to in each group that acts at a row, and all there is
+        // there.
+        let at = |t: usize| {
+            let of = family.iter().map(move |((g, _), kin)| {
+                let total = &tallies[*g as usize].total;
+                (kin.total[t], total[t])
+            });
+            of.filter(|(_, total)| *total > 0.0)
+        };
+        let is_worth = |t| at(t).any(|(own, total)| own >= ask.worth * total);
+        if told.is_empty() && !(0..edges.rows).any(is_worth) {
+            continue;
+        }
+        let shares = |t: usize| {
+            at(t)
+                .map(|(own, total)| own / total)
+                .filter(|s| !s.is_nan())
+        };
+        let acts = |t: usize| shares(t).count();
+        let share = |t| shares(t).sum::<f64>() / acts(t).max(1) as f64;
+        let mut share: Vec<f64> = (0..edges.rows).map(share).collect();
+        let acting = (0..edges.rows).filter(|&t| acts(t) > 0).count();
+        let mean = share.iter().sum::<f64>() / acting.max(1) as f64;
+        let signs = family.iter().fold((false, false), |(up, down), (_, kin)| {
+            (up | kin.signs.0, down | kin.signs.1)
+        });
+        if signs == (false, true) {
+            share.iter_mut().for_each(|s| *s = -*s);
+        }
+        out.push(Family {
+            path: family[0].1.path.clone(),
+            groups: family.iter().map(|p| p.0.0).collect(),
+            loops: family.iter().map(|p| p.1.loops).sum(),
+            told,
+            share,
+            mean,
+            signs,
+        });
+    }
+    // Families that have their groups to themselves say nothing by their shares,
+    // and go last.
+    let alone = |f: &Family| {
+        let all = f.groups.iter().map(|&g| tallies[g as usize].loops);
+        all.sum::<usize>() == f.loops
+    };
+    out.sort_by(|a, b| {
+        let company = alone(a).cmp(&alone(b));
+        company
+            .then(b.mean.total_cmp(&a.mean))
+            .then(a.path.cmp(&b.path))
+    });
+    out.truncate(ask.most);
+    out
+}

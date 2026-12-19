@@ -9,6 +9,8 @@ mod arrays;
 mod elements;
 mod findings;
 mod large;
+mod loops;
+mod loops_written_out;
 mod models;
 mod reader;
 mod reads;
