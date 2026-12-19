@@ -75,6 +75,20 @@ describe('LTM on the wasm engine (public API)', () => {
     await sim.dispose();
   });
 
+  // To list a model's loops is a search of its own, and dear on a large model:
+  // the editor runs the model on every edit and shows none.
+  it.each(['vm', 'wasm'] as const)('a %s run has loops and links only where it is asked for them', async (engine) => {
+    const model = await project.mainModel();
+    const plain = await model.run({}, { engine });
+    expect(plain.loops).toEqual([]);
+    expect(plain.links).toEqual([]);
+
+    const analyzed = await model.run({}, { engine, analyzeLtm: true });
+    expect(analyzed.loops.length).toBeGreaterThan(0);
+    expect(analyzed.loops).toEqual(await model.loops());
+    expect(analyzed.links.length).toBeGreaterThan(0);
+  });
+
   it('wasm getLinks scores match VM', async () => {
     const model = await project.mainModel();
     const vmSim = await model.simulate({}, { engine: 'vm', enableLtm: true });

@@ -434,8 +434,8 @@ export class Model {
    * @param overrides Override values for any model variables
    * @param options Run options. `engine` selects the execution backend ('vm',
    *   the default, or 'wasm'). `analyzeLtm: true` works on both engines; when
-   *   `analyzeLtm` is false (the default), `Run.links` is empty regardless of
-   *   engine.
+   *   `analyzeLtm` is false (the default), `Run.links` and `Run.loops` are
+   *   empty regardless of engine.
    * @returns Run object with results and analysis
    */
   async run(

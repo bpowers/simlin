@@ -11,7 +11,7 @@
  */
 
 import { EngineBackend, SimHandle, SimEngine } from './backend';
-import { Link } from './types';
+import { Link, Loop } from './types';
 import { Model } from './model';
 import { Run } from './run';
 
@@ -220,16 +220,14 @@ export class Sim {
       results.set(allNames[i], seriesArrays[i]);
     }
 
-    // Fetch LTM link scores only when this sim can actually produce them.
-    // Both the VM and the wasm backends now support getLinks on an LTM sim
-    // (the wasm path reads the blob's results slab and runs the analysis via
-    // the from-series FFI), so the engine kind no longer participates in the
-    // guard -- LTM-off runs on either backend still carry empty links, and
-    // loops() is model-level (engine-agnostic) and stays unconditional.
-    const wantLinks = this.ltmEnabled;
+    // The loops and the link scores are for a run whose analysis was asked for,
+    // on either engine. A run without it has no scores, and to list its loops is
+    // a search of the whole model that takes longer than the run on a large one:
+    // the editor makes a run after every edit and reads neither.
+    const analyzed = this.ltmEnabled;
     const [loops, links, stepCount] = await Promise.all([
-      this._model.loops(),
-      wantLinks ? this.getLinks() : Promise.resolve<readonly Link[]>([]),
+      analyzed ? this._model.loops() : Promise.resolve<readonly Loop[]>([]),
+      analyzed ? this.getLinks() : Promise.resolve<readonly Link[]>([]),
       this.getStepCount(),
     ]);
 
