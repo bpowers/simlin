@@ -16,7 +16,7 @@ use std::os::raw::c_char;
 use std::ptr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use simlin_engine::simulation::Simulation;
+use simlin_engine::simulation::{Compilation, Simulation};
 
 use crate::ffi;
 use crate::ffi_error::{FfiError, SimlinError};
@@ -1213,10 +1213,10 @@ pub unsafe extern "C" fn simlin_project_is_simulatable(
         }
     };
 
-    let overlay = simlin_engine::db::LtmOverlay::Off;
-    let contents = proj.contents();
-    if !simlin_engine::simulation::runs_on_bytecode(&contents, overlay) {
-        return Simulation::compile_contents(&contents, model_name, overlay)
+    let (_, compilation) = proj.compilation(model_name);
+    if !compilation.needs_database() {
+        return compilation
+            .simulation()
             .is_some_and(|simulation| simulation.run().is_ok());
     }
     let (contents, mut db_locked) = proj.lock_contents_and_db();
@@ -1228,7 +1228,7 @@ pub unsafe extern "C" fn simlin_project_is_simulatable(
         source_project,
         &contents,
         model_name,
-        overlay,
+        simlin_engine::db::LtmOverlay::Off,
     )
     .and_then(|simulation| simulation.run())
     .is_ok()
@@ -1259,10 +1259,17 @@ pub unsafe extern "C" fn simlin_project_get_errors(
         }
     };
 
+    let (compiled, compilation) = proj.compilation("main");
     let (contents, mut db_locked) = proj.lock_contents_and_db();
     let source_project = match db_locked.current_source_project() {
         Some(sp) => sp,
         None => return ptr::null_mut(),
+    };
+    // An edit can come between the two.
+    let compilation = if std::sync::Arc::ptr_eq(&compiled, &contents) {
+        compilation
+    } else {
+        Compilation::new(&contents, "main")
     };
 
     // Whether the model compiles is assessed without loops: they are an
@@ -1270,11 +1277,10 @@ pub unsafe extern "C" fn simlin_project_get_errors(
     // analysis has to say is asked for once any simulation of this project
     // requested it (GH #466), and a project that never did pays nothing for it.
     let ltm_requested = proj.ltm_requested.load(Ordering::Acquire);
-    let checked = Simulation::check(
+    let checked = compilation.check(
         &mut db_locked,
         source_project,
         &contents,
-        "main",
         simlin_engine::db::LtmOverlay::from(ltm_requested),
     );
     let all_errors = error_details(&checked, &contents);

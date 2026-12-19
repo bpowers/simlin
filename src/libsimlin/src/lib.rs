@@ -72,6 +72,8 @@ use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::sync::{Arc, OnceLock};
 
+use simlin_engine::simulation::Compilation;
+
 #[cfg(test)]
 use simlin_formats::buffa::Message;
 #[cfg(test)]
@@ -732,11 +734,25 @@ impl SimlinProject {
         (shared, db)
     }
 
-    /// The contents, shared and not copied, for an entry point that reads them
-    /// alone: an ordinary simulation's compile, which waits for no one who has
-    /// the database.
-    pub(crate) fn contents(&self) -> Arc<simlin_base::datamodel::Project> {
-        self.datamodel.lock().unwrap().shared()
+    /// What simlin-compiler makes of the model `model_name`, and the contents it
+    /// is of: compiled once for as long as those stay the same. No one waits for
+    /// the compile, which has no lock and needs no database; two callers that
+    /// ask at one time may both compile.
+    pub(crate) fn compilation(
+        &self,
+        model_name: &str,
+    ) -> (Arc<simlin_base::datamodel::Project>, Compilation) {
+        let contents = self.datamodel.lock().unwrap();
+        let shared = contents.shared();
+        if let Some(made) = contents.compilation(model_name) {
+            return (shared, made.clone());
+        }
+        drop(contents);
+        let made = Compilation::new(&shared, model_name);
+        let mut contents = self.datamodel.lock().unwrap();
+        contents.keep_compilation(&shared, model_name, made.clone());
+        drop(contents);
+        (shared, made)
     }
 
     /// Lock the salsa database for a run of queries, from an entry point

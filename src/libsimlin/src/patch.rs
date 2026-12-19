@@ -13,7 +13,7 @@ use simlin_base::common::ErrorCode;
 use std::ptr;
 
 use simlin_engine::errors;
-use simlin_engine::simulation::Simulation;
+use simlin_engine::simulation::Compilation;
 
 pub use crate::ffi_error::ErrorDetail as ErrorDetailData;
 use crate::ffi_error::SimlinError;
@@ -461,6 +461,8 @@ pub(crate) unsafe fn apply_project_patch_internal(
         }
     };
 
+    let compilation = Compilation::new(&staged_datamodel, "main");
+
     // Hold the db lock for the entire sync-evaluate-decide cycle so that
     // concurrent readers (simlin_sim_new, simlin_project_get_errors) never
     // observe staged state for patches that are ultimately rejected or
@@ -477,7 +479,7 @@ pub(crate) unsafe fn apply_project_patch_internal(
     // advisories belong to `simlin_project_get_errors`, and an LTM-only
     // rejection must never veto an edit to a model that simulates fine.
     let overlay = simlin_engine::db::LtmOverlay::Off;
-    let checked = Simulation::check(&mut db, staged_sp, &staged_datamodel, "main", overlay);
+    let checked = compilation.check(&mut db, staged_sp, &staged_datamodel, overlay);
     let all_errors = error_details(&checked, &staged_datamodel);
 
     // Check for blocking errors (not including unit warnings, which are handled separately)
@@ -545,7 +547,9 @@ pub(crate) unsafe fn apply_project_patch_internal(
     // `sync_staged`, so only the canonical datamodel needs to be written. The
     // memos the staged diagnostics and compile superseded are freed when the
     // db lock drops (`DbLock`), inside this edit rather than the next.
-    datamodel_locked.replace(std::sync::Arc::new(staged_datamodel));
+    let staged = std::sync::Arc::new(staged_datamodel);
+    datamodel_locked.replace(std::sync::Arc::clone(&staged));
+    datamodel_locked.keep_compilation(&staged, "main", compilation);
     Some(report)
 }
 

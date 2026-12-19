@@ -17,45 +17,37 @@
 //! every equation can be read, so while one cannot, the bytecode compiler's
 //! word on circles stands.
 
+use std::cell::LazyCell;
 use std::collections::HashMap;
 
 use simlin_base::common::{CanonicalElementName, EquationError, Error, ErrorCode, ErrorKind};
 use simlin_base::{canonicalize, datamodel};
 use simlin_compiler::{At, Finding, FindingKind, Project};
 
-use crate::db::{LtmOverlay, SimlinDb, SourceProject, collect_all_diagnostics};
 use crate::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticError, DiagnosticSeverity};
 
-/// Everything there is to say of `project`, which `db` holds as `source`, for a
-/// host that runs its default model.
-pub fn diagnostics(
-    db: &SimlinDb,
-    source: SourceProject,
+/// What is said of `project`, by what the bytecode compiler `told` and what
+/// simlin-compiler `found` wrong with it when it compiled the model `main`.
+pub fn merge(
+    told: Vec<Diagnostic>,
     project: &datamodel::Project,
-    overlay: LtmOverlay,
+    main: &str,
+    found: &[Finding],
 ) -> Vec<Diagnostic> {
-    let told = collect_all_diagnostics(db, source, overlay);
-    if super::runs_on_bytecode(project, LtmOverlay::Off) {
-        return told;
-    }
-    let main = project.default_model().map_or("main", |m| &m.name);
-    let project = super::project::project(project, main);
-    let found = simlin_compiler::compile(&project).err().unwrap_or_default();
-    merge(told, &project, found)
-}
-
-/// What is said, by what the bytecode compiler `told` and what simlin-compiler
-/// `found` wrong with `project` when it compiled its main model.
-pub fn merge(told: Vec<Diagnostic>, project: &Project, found: Vec<Finding>) -> Vec<Diagnostic> {
+    // As simlin-compiler reads it, for the errors there are to judge or to place.
+    let given = LazyCell::new(|| super::project::project(project, main));
     // A model is judged by itself: one that the main model does not use is not
     // compiled with it, and has errors all the same.
     let mut by_model: HashMap<String, Vec<Finding>> = HashMap::new();
-    by_model.insert(canonical(&project.main), found.clone());
+    by_model.insert(
+        datamodel::canonical_model_name(main).into_owned(),
+        found.to_vec(),
+    );
     let mut faults_of = |model: &str| -> Vec<Finding> {
         let compile = || {
             let alone = Project {
                 main: model.to_string(),
-                ..project.clone()
+                ..given.clone()
             };
             simlin_compiler::compile(&alone).err().unwrap_or_default()
         };
@@ -94,11 +86,11 @@ pub fn merge(told: Vec<Diagnostic>, project: &Project, found: Vec<Finding>) -> V
         };
         let is_said = |d: &Diagnostic| {
             d.severity == DiagnosticSeverity::Error
-                && (subject(d).is_some_and(|v| is_about(&f, &d.model, v))
+                && (subject(d).is_some_and(|v| is_about(f, &d.model, v))
                     || f.kind == FindingKind::Circle && circle(d))
         };
         if !out.iter().any(is_said) {
-            let error = error(project, &f);
+            let error = error(&given, f);
             out.push(Diagnostic {
                 model: f.model.clone(),
                 variable: Some(variable.clone()),

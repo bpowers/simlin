@@ -27,7 +27,7 @@ use simlin_engine::db::{
     collect_all_diagnostics, sync_from_datamodel_incremental,
 };
 use simlin_engine::queue_compile::compile_sim;
-use simlin_engine::simulation::{Run, Simulation};
+use simlin_engine::simulation::{Compilation, Run, Simulation};
 use simlin_formats::FilesystemDataProvider;
 
 use crate::test_helpers::corpus;
@@ -180,8 +180,9 @@ fn old_engine(project: &Project, main: &str) -> Option<Bytecode> {
 }
 
 fn new_engine(project: &Project, main: &str) -> Option<Compiler> {
-    let simulation = Simulation::compile_contents(project, main, LtmOverlay::Off)?;
-    Some(Compiler(simulation.run().ok()?, simulation))
+    let compilation = Compilation::new(project, main);
+    let simulation = compilation.simulation()?;
+    Some(Compiler(simulation.run().ok()?, simulation.clone()))
 }
 
 /// Whether a model has a conveyor or a queue, which one engine alone runs.
@@ -528,7 +529,8 @@ fn what_is_said_of_every_corpus_model() {
         let mut db = SimlinDb::default();
         let source = sync_from_datamodel_incremental(&mut db, &project, None).project;
         let told = collect_all_diagnostics(&db, source, LtmOverlay::Off);
-        let checked = Simulation::check(&mut db, source, &project, &main, LtmOverlay::Off);
+        let checked =
+            Compilation::new(&project, &main).check(&mut db, source, &project, LtmOverlay::Off);
         let said = checked.diagnostics;
         if is_special(&project) {
             assert_eq!(told, said, "{path}: the bytecode VM runs it");

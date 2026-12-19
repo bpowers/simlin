@@ -148,12 +148,11 @@ pub unsafe extern "C" fn simlin_sim_new(
     // An ordinary model without loops asked for compiles from the contents
     // alone, so it waits for no one who has the database, and no one waits for
     // it.
-    let contents = project_ref.contents();
-    let (simulation, loops) =
-        match Simulation::compile_contents(&contents, &model_ref.model_name, overlay) {
-            Some(simulation) => (Ok(simulation), LoopData::default()),
-            None => compile_with_db(project_ref, &model_ref.model_name, overlay),
-        };
+    let ready = (!enable_ltm).then(|| project_ref.compilation(&model_ref.model_name).1);
+    let (simulation, loops) = match ready.as_ref().and_then(|c| c.simulation()) {
+        Some(simulation) => (Ok(simulation.clone()), LoopData::default()),
+        None => compile_with_db(project_ref, &model_ref.model_name, overlay),
+    };
     let (run, run_error) = match simulation.as_ref().map(Simulation::run) {
         Ok(Ok(run)) => (Some(run), None),
         Ok(Err(err)) => (None, Some(err)),
