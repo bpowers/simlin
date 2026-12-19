@@ -429,7 +429,8 @@ pub unsafe extern "C" fn simlin_analyze_get_links(
         };
         let links = match history {
             Some(history) => {
-                simlin_engine::loops::links_of(&history).map_err(|e| ffi_error_from_engine(&e))?
+                let of = simlin_engine::loops::links_of(&history);
+                of.map_err(|e| ffi_error_from_engine(&e))?.links
             }
             None => links_of_model(&*sim.model)?,
         };
@@ -547,9 +548,8 @@ pub unsafe extern "C" fn simlin_analyze_links_from_wasm_results(
             return fail(SimlinErrorCode::NotSimulatable, "the run has no history");
         };
         let links = simlin_engine::loops::links_of(&history);
-        Ok(owned_links_to_ffi(
-            links.map_err(|e| ffi_error_from_engine(&e))?,
-        ))
+        let links = links.map_err(|e| ffi_error_from_engine(&e))?;
+        Ok(owned_links_to_ffi(links.links))
     });
     or_store(links, out_error, ptr::null_mut())
 }

@@ -144,7 +144,7 @@ pub(crate) fn polarities(
     let Some((run, history)) = made else {
         return by_link(Compilation::new(project, &model.name).links(project));
     };
-    let of_run = || by_link(links_of(history).unwrap_or_default());
+    let of_run = || by_link(links_of(history).map_or_else(|_| Vec::new(), |of| of.links));
     run.polarities.get_or_init(of_run).clone()
 }
 

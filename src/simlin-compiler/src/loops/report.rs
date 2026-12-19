@@ -11,7 +11,7 @@ use super::choose::{self, Found};
 use super::edges::{Budget, Edges, Node, Of, collapse};
 use super::links::{By, How};
 use super::periods::{self, Period};
-use super::score::{self, Scores};
+use super::score::{self, Saved, Scores};
 use super::search::{Ask, Search};
 use super::settled;
 use super::split::Role;
@@ -134,9 +134,13 @@ pub struct Loops {
     /// [`Sign::Mixed`] where they settle none, and there are no scores and no
     /// shares.
     pub structure: bool,
-    /// The time of each row that scores and shares are at, or would be were
-    /// these the loops of the run.
+    /// The time of each row that the run saved, which scores and shares are at, or
+    /// would be were these the loops of the run.
     pub times: Vec<f64>,
+    /// The first of those rows was scored, and every so many after it, where to
+    /// score each would be too much. The others have what the last one before them
+    /// that was scored has.
+    pub every: usize,
     /// The most important first; of the structure, the shortest.
     pub loops: Vec<Loop>,
     /// The same by family.
@@ -157,7 +161,7 @@ pub struct Loops {
 pub struct LoopSearch {
     ready: Ready,
     search: Search,
-    times: Vec<f64>,
+    saved: Saved,
     structure: bool,
 }
 
@@ -180,16 +184,16 @@ impl LoopSearch {
         LoopSearch::of_run_within(history, ask)
     }
 
-    pub(super) fn of_run_within(history: &History, ask: Ask) -> Result<LoopSearch, Box<Finding>> {
+    pub(crate) fn of_run_within(history: &History, ask: Ask) -> Result<LoopSearch, Box<Finding>> {
         let ready = Ready::new(&history.compiled, false)?;
-        let (run, scores) = score::scores(&ready, history)?;
+        let (run, scores) = score::scores(&ready, history, ask.scores)?;
         if ready.is_still(&run) {
-            return LoopSearch::by_structure(ready, history, Some(&run), scores.times);
+            return LoopSearch::by_structure(ready, history, Some(&run), scores.saved);
         }
         Ok(LoopSearch {
             search: Search::new(ready.edges(&scores), &ready.nodes(), ask),
             ready,
-            times: scores.times,
+            saved: scores.saved,
             structure: false,
         })
     }
@@ -198,14 +202,14 @@ impl LoopSearch {
     /// numbers that a history begins with.
     pub fn of_structure(history: &History) -> Result<LoopSearch, Box<Finding>> {
         let ready = Ready::new(&history.compiled, false)?;
-        LoopSearch::by_structure(ready, history, None, Vec::new())
+        LoopSearch::by_structure(ready, history, None, Saved::default())
     }
 
     fn by_structure(
         ready: Ready,
         history: &History,
         run: Option<&Run>,
-        times: Vec<f64>,
+        saved: Saved,
     ) -> Result<LoopSearch, Box<Finding>> {
         let nodes = ready.nodes();
         let scores = settled::settled(&ready, &nodes, history, run)?;
@@ -213,7 +217,7 @@ impl LoopSearch {
         Ok(LoopSearch {
             search: Search::new(ready.edges(&scores), &nodes, ask),
             ready,
-            times,
+            saved,
             structure: true,
         })
     }
@@ -240,11 +244,11 @@ impl LoopSearch {
         let LoopSearch {
             ready,
             search,
-            times,
+            saved,
             structure,
         } = self;
         let found = search.finish(&ready.variables(kept));
-        ready.report(found, times, structure)
+        ready.report(found, saved, structure)
     }
 }
 
@@ -401,7 +405,15 @@ impl Ready {
         Some(function.map_or(called, |f| f.name().into()))
     }
 
-    fn report(&self, found: Found, times: Vec<f64>, structure: bool) -> Loops {
+    fn report(&self, found: Found, saved: Saved, structure: bool) -> Loops {
+        // Of a structure there is nothing to say of any row.
+        let whole = |series: &[f64]| {
+            if structure {
+                Vec::new()
+            } else {
+                saved.whole(series)
+            }
+        };
         let mut groups: Vec<Group> = Vec::new();
         let mut known: Map<u32, usize> = Map::default();
         let mut group_of = |g: u32| {
@@ -432,8 +444,8 @@ impl Ready {
                 family: 0,
                 sign,
                 confidence,
-                score: c.score.clone(),
-                share: c.share.clone(),
+                score: whole(&c.score),
+                share: whole(&c.share),
                 mean: c.mean,
                 competes: c.competes,
             }
@@ -455,9 +467,9 @@ impl Ready {
                 told: f.told.clone(),
                 sign,
                 confidence,
-                share: f.share.clone(),
+                share: whole(&f.share),
                 mean: f.mean,
-                score: f.score.clone(),
+                score: whole(&f.score),
             });
         }
         for place in 0..self.owner.len() as u32 {
@@ -465,14 +477,6 @@ impl Ready {
             if let Some(&g) = group.filter(|_| self.is_written(place) && self.is_stock(place)) {
                 groups[g].stocks.push(self.name(place));
             }
-        }
-        if structure {
-            let of_loops = loops.iter_mut().map(|l| (&mut l.score, &mut l.share));
-            let of_families = families.iter_mut().map(|f| (&mut f.score, &mut f.share));
-            let none = |(score, share): (&mut Vec<f64>, &mut Vec<f64>)| {
-                (*score, *share) = (Vec::new(), Vec::new());
-            };
-            of_loops.chain(of_families).for_each(none);
         }
         for (g, group) in groups.iter_mut().enumerate() {
             group.stocks.sort();
@@ -485,7 +489,8 @@ impl Ready {
         }
         Loops {
             structure,
-            times,
+            every: saved.every.max(1),
+            times: saved.times,
             loops,
             families,
             groups,
@@ -632,7 +637,10 @@ pub struct Link {
 /// Every link between a model's variables.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Links {
+    /// The time of each row that the run saved, and which of them were scored
+    /// ([`Loops::every`]).
     pub times: Vec<f64>,
+    pub every: usize,
     pub links: Vec<Link>,
     /// `false` if there were too many to follow.
     pub complete: bool,
@@ -641,8 +649,12 @@ pub struct Links {
 /// The links of a run in the order of their names. Of one that has taken no step
 /// they have signs alone.
 pub fn links(history: &History) -> Result<Links, Box<Finding>> {
+    links_within(history, Ask::default())
+}
+
+pub(crate) fn links_within(history: &History, ask: Ask) -> Result<Links, Box<Finding>> {
     let ready = Ready::new(&history.compiled, true)?;
-    let (run, scores) = score::scores(&ready, history)?;
+    let (run, scores) = score::scores(&ready, history, ask.scores)?;
     let run = (history.step > 0).then_some(&run);
     let settled = settled::settled(&ready, &ready.nodes(), history, run)?;
     let (settled, followed) = ready.made(&settled);
@@ -708,8 +720,13 @@ pub fn links(history: &History) -> Result<Links, Box<Finding>> {
     }
     let mut links: Vec<Link> = links.into_values().collect();
     links.sort_by(|a, b| (&a.from, &a.to).cmp(&(&b.from, &b.to)));
+    let saved = scores.saved;
+    for link in &mut links {
+        (link.score, link.share) = (saved.whole(&link.score), saved.whole(&link.share));
+    }
     Ok(Links {
-        times: scores.times,
+        every: saved.every,
+        times: saved.times,
         links,
         complete: followed && whole && !ready.links.cut,
     })

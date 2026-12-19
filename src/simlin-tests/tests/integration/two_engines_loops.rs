@@ -357,7 +357,8 @@ fn links(
 ) {
     let mut run = simulation.run().expect("it ran before");
     run.run_to_end().expect("it ran before");
-    let ours = loops::links_of(&run.history().expect("simlin-compiler runs it")).expect("links");
+    let history = run.history().expect("simlin-compiler runs it");
+    let ours = loops::links_of(&history).expect("links").links;
 
     let model = source.models(db)[simlin_base::canonicalize(main).as_ref()];
     let results = {

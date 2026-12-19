@@ -7,7 +7,7 @@
 //! definition.
 
 use super::*;
-use crate::loops::{Family, Link, LoopSearch, Loops, Sign, links};
+use crate::loops::{Ask, Family, Link, LoopSearch, Loops, Sign, links, links_within};
 use crate::run::History;
 
 /// The whole run of a model.
@@ -1033,6 +1033,64 @@ fn a_link_whose_elements_go_different_ways_has_no_sign() {
     };
     assert_eq!(turns(-0.004), Sign::MostlyPlus);
     assert_eq!(turns(-4.0), Sign::Mixed);
+}
+
+/// Where to score every row would be too much, one in so many is, and every series
+/// still has a value for each row that was saved: at a row that was not scored the
+/// one of the last that was. Leads change hands only where there was a score.
+#[test]
+fn a_row_that_was_not_scored_has_the_value_of_the_last_one_that_was() {
+    let text = "dim R = 2\nrun 0 to 20 by 0.5\nstock s = 10 + in - out\nin = 0.4 * s\nout = 0.004 * s * s\nstock t[R] = R + grow\ngrow[R] = 0.1 * t";
+    let history = history(text);
+    let within = |scores: usize| {
+        let ask = Ask {
+            scores,
+            ..Ask::default()
+        };
+        let mut search = LoopSearch::of_run_within(&history, ask).unwrap();
+        assert!(search.advance(u64::MAX));
+        (search.finish(&[]), links_within(&history, ask).unwrap())
+    };
+    let (all, all_links) = within(usize::MAX);
+    let (some, some_links) = within(150);
+    assert_eq!((all.every, all_links.every), (1, 1));
+    let rows = all.times.len();
+    assert_eq!(
+        (rows, some.times.len(), some_links.times.len()),
+        (41, 41, 41)
+    );
+    assert_eq!((&some.times, &some_links.times), (&all.times, &all.times));
+
+    let check = |some: &[f64], all: &[f64], every: usize| {
+        assert!(every > 1 && every < 20 && some.len() == rows);
+        for (row, v) in some.iter().enumerate() {
+            assert_eq!(*v, all[row / every * every], "{row} of every {every}");
+        }
+    };
+    assert_eq!(some.loops.len(), all.loops.len());
+    for l in &some.loops {
+        let same = all.loops.iter().find(|a| a.chain == l.chain).unwrap();
+        check(&l.score, &same.score, some.every);
+        check(&l.share, &same.share, some.every);
+    }
+    for f in &some.families {
+        let same = all.families.iter().find(|a| a.id == f.id).unwrap();
+        check(&f.score, &same.score, some.every);
+        check(&f.share, &same.share, some.every);
+    }
+    for (some, all) in some_links.links.iter().zip(&all_links.links) {
+        check(&some.score, &all.score, some_links.every);
+        check(&some.share, &all.share, some_links.every);
+    }
+    let of = |loops: &Loops| -> Vec<(usize, usize)> {
+        let periods = loops.groups[0].periods.iter();
+        periods.map(|p| (p.first, p.last)).collect()
+    };
+    let (all, periods) = (of(&all), of(&some));
+    assert_eq!((all.len(), periods.len()), (2, 2));
+    assert_eq!((periods[0].0, periods[1].0 % some.every), (some.every, 0));
+    assert_eq!((periods[1].0, periods[1].1), (periods[0].1 + 1, 40));
+    assert!(periods[1].0.abs_diff(all[1].0) < some.every);
 }
 
 /// The shares of the links into a variable add up to one, whatever they go

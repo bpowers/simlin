@@ -551,7 +551,7 @@ fn links_have_signs_and_in_a_run_scores() {
     assert!(links.iter().all(unscored));
     let mut run = simulation.run().unwrap();
     run.run_to_end().unwrap();
-    let scored = links_of(&run.history().unwrap()).unwrap();
+    let scored = links_of(&run.history().unwrap()).unwrap().links;
     // It shows that the people are never below zero, and with that what more of
     // the rate would do, though the rate never moved.
     let shown = of(&links).join("; ").replace("Unknown", "Positive");

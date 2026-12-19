@@ -47,6 +47,8 @@ pub struct Ask {
     pub lines: usize,
     /// How many rows are looked at for the strongest loops, from the first on.
     pub rows: usize,
+    /// How many numbers the scores of links may be: 80 MB.
+    pub scores: usize,
 }
 
 impl Default for Ask {
@@ -59,6 +61,7 @@ impl Default for Ask {
             families: 8_000_000,
             lines: usize::MAX,
             rows: usize::MAX,
+            scores: 10_000_000,
         }
     }
 }

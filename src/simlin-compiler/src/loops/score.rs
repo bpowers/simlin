@@ -25,9 +25,26 @@ pub struct Scores {
     /// A link's side by side, one link after another.
     pub of: Vec<f64>,
     pub rows: usize,
-    pub times: Vec<f64>,
+    pub saved: Saved,
     /// Whether they say no more than each link's sign ([`super::settled`]).
     pub signs: bool,
+}
+
+/// The rows that a run saved, and which of them have scores: the first and every
+/// so many after it.
+#[derive(Clone, Default, Debug)]
+pub struct Saved {
+    pub times: Vec<f64>,
+    pub every: usize,
+}
+
+impl Saved {
+    /// A series over every row that was saved, given its values at those that have
+    /// scores. A row without has the value of the last one before it that has.
+    pub fn whole(&self, scored: &[f64]) -> Vec<f64> {
+        let rows = 0..self.times.len();
+        rows.map(|row| scored[row / self.every]).collect()
+    }
 }
 
 impl Scores {
@@ -36,36 +53,39 @@ impl Scores {
     }
 }
 
-/// How many numbers the scores of a run may be: 80 MB. With more links than
-/// that has room for, it is one row in so many.
-const MOST: usize = 10_000_000;
 /// How many numbers scoring a run may read, about a second's worth. The run
 /// itself is the model's own time.
 const HARD: u64 = 500_000_000;
 
 /// Makes the run of a history again, as far as that goes, and scores every link
-/// at the rows it saves.
-pub fn scores(ready: &Ready, history: &History) -> Result<(Run, Scores), Box<Finding>> {
+/// at the rows it saves, or at one row in so many where the scores would be more
+/// than `most` numbers or take too long.
+pub fn scores(
+    ready: &Ready,
+    history: &History,
+    most: usize,
+) -> Result<(Run, Scores), Box<Finding>> {
     let mut run = ready.run(history)?;
     let grid = *run.grid();
     let links = &ready.links;
     let rows = (0..grid.rows).take_while(|&r| grid.saved(r) < history.step as f64);
     let rows = rows.count();
-    let numbers = (links.links.len() * rows).div_ceil(MOST);
+    let numbers = (links.links.len() * rows).div_ceil(most);
     let work = (links.work * rows as u64).div_ceil(HARD) as usize;
     // The first row has no score, so there is a second.
     let every = numbers.max(work).clamp(1, rows.saturating_sub(1).max(1));
+    let saved = rows;
     let rows = rows.div_ceil(every);
     let mut scorer = Scorer {
         again: Machine::new(ready),
         due: (0..rows).map(|r| grid.saved(r * every) as u64).collect(),
+        done: 0,
         before: Vec::new(),
         stale: true,
         scores: Scores {
             of: vec![0.0; links.links.len() * rows],
             rows,
-            times: Vec::with_capacity(rows),
-            signs: false,
+            ..Scores::default()
         },
     };
     for changes in history.later.chunk_by(|a, b| a.0 == b.0) {
@@ -76,13 +96,19 @@ pub fn scores(ready: &Ready, history: &History) -> Result<(Run, Scores), Box<Fin
         scorer.stale = true;
     }
     run.watch(history.step as f64, &mut |seen| scorer.see(seen))?;
-    Ok((run, scorer.scores))
+    let mut scores = scorer.scores;
+    scores.saved = Saved {
+        times: run.series(0).take(saved).collect(),
+        every,
+    };
+    Ok((run, scores))
 }
 
 struct Scorer<'a> {
     again: Machine<'a>,
-    /// The step of each row that is scored.
+    /// The step of each row that is scored, and how many of them are done.
     due: Vec<u64>,
+    done: usize,
     /// The memory at the step before one that is scored.
     before: Vec<f64>,
     /// Whether more of it than a row holds has changed since.
@@ -92,16 +118,16 @@ struct Scorer<'a> {
 
 impl Scorer<'_> {
     fn see(&mut self, seen: &Seen) {
-        let row = self.scores.times.len();
+        let row = self.done;
         if self.due.get(row) == Some(&seen.step) {
-            self.scores.times.push(seen.memory[0]);
+            self.done += 1;
             if seen.step > 0 {
                 let Scores { of, rows, .. } = &mut self.scores;
                 let (again, before) = (&mut self.again, &mut self.before);
                 again.score(seen, before, &mut |link, v| of[link * *rows + row] = v);
             }
         }
-        if self.due.get(self.scores.times.len()) == Some(&(seen.step + 1)) {
+        if self.due.get(self.done) == Some(&(seen.step + 1)) {
             if self.stale {
                 self.before.clear();
                 self.before.extend_from_slice(seen.memory);

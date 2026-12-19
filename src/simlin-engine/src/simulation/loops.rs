@@ -113,18 +113,34 @@ pub struct LoopList {
 }
 
 /// The loops of a run, or of a model that was not run.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct LoopAnalysis {
     /// Why there are none: the model does not compile, or does not run. Only
     /// [`analyze`] sets it.
     pub error: Option<String>,
     /// The time of each saved row of the run, if there was one.
     pub time: Vec<f64>,
+    /// Which of those rows were scored: the first and every so many after it, where
+    /// each would have been too much. At the others a score and a share are those of
+    /// the last row that was. One where there is nothing to say of it.
+    pub every: usize,
     /// The loops that acted, if any did.
     acted: Option<Named>,
     /// The loops that the model's equations make. Of a run they are there if
     /// they are all of them, or if none of them acted.
     model: Option<Arc<Named>>,
+}
+
+impl Default for LoopAnalysis {
+    fn default() -> LoopAnalysis {
+        LoopAnalysis {
+            error: None,
+            time: Vec::new(),
+            every: 1,
+            acted: None,
+            model: None,
+        }
+    }
 }
 
 /// Loops, and what a person calls them.
@@ -751,7 +767,7 @@ impl Simulation {
             Some(history) => arrays.structure(&history)?,
             None => None,
         };
-        let time = std::mem::take(&mut loops.times);
+        let (time, every) = (std::mem::take(&mut loops.times), loops.every);
         if !loops.structure && loops.complete && loops.found == 0 {
             // Its stocks move, and by no loop.
             let of = LoopSearch::of_structure(history).map_err(|f| in_words(&f))?;
@@ -762,6 +778,7 @@ impl Simulation {
             let named = Named::new(loops, whole.as_deref(), &arrays.given_names);
             return Ok(LoopAnalysis {
                 time,
+                every,
                 model: Some(Arc::new(named)),
                 ..LoopAnalysis::default()
             });
@@ -769,6 +786,7 @@ impl Simulation {
         Ok(LoopAnalysis {
             error: None,
             time,
+            every,
             acted: Some(Named::new(loops, whole.as_deref(), &arrays.given_names)),
             model: whole,
         })
@@ -779,7 +797,7 @@ impl Simulation {
     pub fn links(&self) -> Result<Vec<ModelLink>> {
         match self.run()?.history() {
             Some(history) => {
-                let mut links = links_of(&history)?;
+                let mut links = links_of(&history)?.links;
                 for link in &mut links {
                     (link.score, link.relative_score, link.scored_input_count) = (None, None, 0);
                 }
@@ -861,8 +879,16 @@ pub struct ModelLink {
     pub scored_input_count: usize,
 }
 
+/// The links of a run, and which of its saved rows their scores are of
+/// ([`LoopAnalysis::every`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunLinks {
+    pub links: Vec<ModelLink>,
+    pub every: usize,
+}
+
 /// The links between the variables of a run, in the order of their names.
-pub fn links_of(history: &History) -> Result<Vec<ModelLink>> {
+pub fn links_of(history: &History) -> Result<RunLinks> {
     let found = found::links(history).map_err(|f| in_words(&f))?;
     let mut acting: HashMap<String, usize> = HashMap::new();
     for link in &found.links {
@@ -882,7 +908,10 @@ pub fn links_of(history: &History) -> Result<Vec<ModelLink>> {
         score: Some(l.score),
         relative_score: Some(l.share),
     };
-    Ok(found.links.into_iter().map(link).collect())
+    Ok(RunLinks {
+        links: found.links.into_iter().map(link).collect(),
+        every: found.every,
+    })
 }
 
 /// The model of a project that is analyzed for `name`, or the reason that there is
@@ -991,7 +1020,7 @@ impl Compilation {
             run.history().map(|history| links_of(&history)).transpose()
         };
         let links = run().unwrap_or(None);
-        links.unwrap_or_else(|| self.links(project))
+        links.map_or_else(|| self.links(project), |of| of.links)
     }
 }
 
@@ -1066,6 +1095,7 @@ fn of_structure(detected: &crate::db::DetectedLoopsResult) -> LoopAnalysis {
             loops: Vec::new(),
             families: detected.loops.iter().enumerate().map(family).collect(),
             groups: detected.partitions.iter().enumerate().map(group).collect(),
+            every: 1,
             found: detected.loops.len(),
             worth: detected.loops.len(),
             complete: false,

@@ -12,6 +12,7 @@ use simlin_engine::loops::{
     LinkPolarity, LoopAnalysis, LoopPolarity, LoopSummary, analyze, links_of,
 };
 use simlin_engine::simulation::{Compilation, Simulation};
+use simlin_engine::test_common::TestProject;
 
 use crate::test_helpers::corpus;
 use crate::two_engines::{is_special, open};
@@ -238,6 +239,45 @@ fn every_loop_of_world3_is_looked_at() {
     assert!(peak > 0.2, "{peak}");
 }
 
+/// A run too long to score each of its rows for so many loops has scores at every
+/// other one, and says so. Its shares are at the times they were all the same, so a
+/// lead changes hands when it does.
+#[test]
+#[ignore = "seven million scores; run under the gates profile"]
+fn a_long_run_is_scored_at_some_of_its_rows_and_at_the_right_times() {
+    let elements: Vec<String> = (0..120).map(|i| format!("e{i}")).collect();
+    let elements: Vec<&str> = elements.iter().map(|e| &e[..]).collect();
+    let project = TestProject::new("long")
+        .with_sim_time(0.0, 800.0, 0.04)
+        .named_dimension("r", &elements)
+        .array_stock("pop[r]", "10", &["births"], &["deaths"], None)
+        .array_flow("births[r]", "pop * 0.02", None)
+        .array_flow("deaths[r]", "pop * pop / 50000", None)
+        .build_datamodel();
+    let analysis = analyze(&Compilation::new(&project, "main"), None);
+    assert_eq!((analysis.every, analysis.time.len()), (2, 20_001));
+    let list = analysis.by_family();
+    assert_eq!(list.loops.len(), 2);
+    assert!(list.loops.iter().all(|l| l.share.len() == 20_001));
+    // The people grow to a thousand, and the deaths that hold them there do more
+    // than the births once there are half as many.
+    let half = 99.0_f64.ln() / 0.02;
+    let led: Vec<f64> = list.periods.iter().map(|p| p.end).collect();
+    assert_eq!(led.len(), 2);
+    assert!(
+        (led[0] - half).abs() < 1.0 && led[1] == 800.0,
+        "{led:?} {half}"
+    );
+    let simulation = Simulation::compile(&project, "main").expect("it compiles");
+    let mut run = simulation.run().expect("it runs");
+    run.run_to_end().expect("it runs");
+    let links = links_of(&run.history().expect("it has one")).expect("links");
+    assert!(links.every > 1);
+    for link in &links.links {
+        assert_eq!(link.score.as_ref().map(Vec::len), Some(20_001));
+    }
+}
+
 /// How many links and loops of a model have a sign without a run, how many have
 /// none, and each whose sign a run shows to be another, or to be both.
 #[derive(Default)]
@@ -274,7 +314,7 @@ fn signs_of(path: &str) -> Option<Signs> {
         LinkPolarity::Negative => Some(false),
         LinkPolarity::Unknown => None,
     };
-    let shown = links_of(&run.history()?).ok()?;
+    let shown = links_of(&run.history()?).ok()?.links;
     for (stated, shown) in simulation.links().ok()?.iter().zip(&shown) {
         assert_eq!((&stated.from, &stated.to), (&shown.from, &shown.to));
         let acts = shown.score.iter().flatten().any(|s| *s != 0.0);

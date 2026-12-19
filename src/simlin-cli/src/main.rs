@@ -580,6 +580,13 @@ fn loop_report(analysis: &LoopAnalysis) -> Vec<String> {
         (n, true) => format!("# {n} feedback loops:"),
         (n, false) => format!("# {n} feedback loops, of more than are known:"),
     }];
+    if analysis.every > 1 {
+        lines.push(format!(
+            "# Scored at one of every {} of the {} saved times.",
+            analysis.every,
+            analysis.time.len()
+        ));
+    }
     for l in &list.loops {
         let polarity = match l.polarity {
             LoopPolarity::Reinforcing => "reinforcing",
@@ -1226,6 +1233,14 @@ mod diagnostic_reporting_tests {
         let led = lines.iter().position(|l| l == "# Led in level:").unwrap();
         assert!(lines[led + 1].starts_with("1 to ") && lines[led + 1].ends_with(": r2"));
         assert!(lines[led + 2].ends_with(" to 40: b1"), "{lines:#?}");
+        assert!(!lines.iter().any(|l| l.contains("Scored at")));
+
+        // Of a run too long to score every row of it is said how many are.
+        let (_, loops) = with_loops(&project).expect("it runs");
+        let mut long = loops.expect("its loops were asked for");
+        long.every = 4;
+        let says = "# Scored at one of every 4 of the 41 saved times.";
+        assert_eq!(loop_report(&long)[1], says);
     }
 
     /// A model that only one of the engine's two compilers can make, for a delay of
