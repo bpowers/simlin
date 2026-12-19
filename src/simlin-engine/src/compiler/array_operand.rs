@@ -151,11 +151,15 @@ pub(super) struct ElementTarget {
 /// operand) or one element of it (`TempArrayElement`, wherever a number is
 /// wanted). The position propagates unchanged through `Op1`/`Op2`/`If`, whose
 /// operands are consumed however the surrounding expression is, and is reset to
-/// [`Position::Array`] by an `ArgKind::Array` operand and to
-/// [`Position::Scalar`] by every other builtin argument.
+/// [`Position::Array`] by an `ArgKind::Array` operand -- [`Position::Terms`] when
+/// that is a reducer's -- and to [`Position::Scalar`] by every other builtin
+/// argument.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Position {
     Array,
+    /// An array a reducer reads: the terms of a sum, whose order and number of
+    /// axes nothing but the reduction sees.
+    Terms,
     Scalar,
 }
 
@@ -403,7 +407,12 @@ impl Materializer<'_> {
                 // the scalar arguments beside it, and a lookup's table
                 // identity -- one number at a time.
                 let builtin = builtin.map_with_kinds(|arg, kind| match kind {
-                    ArgKind::Array { .. } => self.rewrite(arg, Position::Array, element, group),
+                    ArgKind::Array { whole: true } => {
+                        self.rewrite(arg, Position::Array, element, group)
+                    }
+                    ArgKind::Array { whole: false } => {
+                        self.rewrite(arg, Position::Terms, element, group)
+                    }
                     ArgKind::Scalar | ArgKind::Table => {
                         self.rewrite(arg, Position::Scalar, element, group)
                     }
@@ -411,6 +420,13 @@ impl Materializer<'_> {
                         unreachable!("an identifier payload is not an expression argument")
                     }
                 });
+                let builtin = match builtin {
+                    BuiltinFn::VectorElmMap(source, offset) if pos == Position::Terms => {
+                        let offset = self.offset_for_each(&source, *offset, group);
+                        BuiltinFn::VectorElmMap(source, Box::new(offset))
+                    }
+                    builtin => builtin,
+                };
                 let builtin = self.materialize_view_operands(builtin, group);
                 let app = Expr::App(builtin, loc);
                 match self.array_result_view(&app) {
@@ -437,12 +453,11 @@ impl Materializer<'_> {
                 let indices = indices
                     .into_iter()
                     .map(|idx| match idx {
-                        SubscriptIndex::Single(e) => SubscriptIndex::Single(self.rewrite(
-                            e,
-                            Position::Scalar,
-                            element,
-                            group,
-                        )),
+                        // In an array operand an index may be an array, and
+                        // picks an element for each it has.
+                        SubscriptIndex::Single(e) => {
+                            SubscriptIndex::Single(self.rewrite(e, pos, element, group))
+                        }
                         SubscriptIndex::Range(start, end) => SubscriptIndex::Range(
                             self.rewrite(start, Position::Scalar, element, group),
                             self.rewrite(end, Position::Scalar, element, group),
@@ -505,9 +520,13 @@ impl Materializer<'_> {
             return None;
         }
         // The shape comes from the builtin's shaping argument
-        // (`ResultKind::Array::shape_from`). When that argument carries no view
-        // of its own -- a constant ELM MAP offset, say -- the enclosing
-        // variable's shape is the only one available.
+        // (`ResultKind::Array::shape_from`), and one number there is an array of
+        // one: the function writes one value, whatever the equation is over. For
+        // an argument whose shape cannot be told the enclosing variable's is the
+        // only one available.
+        if super::is_one_number(expr) {
+            return Some(one_value());
+        }
         Some(super::find_expr_array_view(expr).unwrap_or_else(|| self.fallback_view()))
     }
 
@@ -535,7 +554,8 @@ impl Materializer<'_> {
         // which leaves the array in a one-value position and the refusal that
         // shape has to get.
         let index = match pos {
-            Position::Array => None,
+            Position::Array | Position::Terms => None,
+            Position::Scalar if view == one_value() => Some(0),
             Position::Scalar => element.and_then(|element| self.temp_index_of(element, &view)),
         };
         self.materialize_at(body, view, index, group)
@@ -598,17 +618,39 @@ impl Materializer<'_> {
     /// single-argument `MEAN(matrix[E,*] * 2)` materializes like every other
     /// reducer.
     fn materialize_view_operands(&mut self, builtin: BuiltinFn, group: usize) -> BuiltinFn {
+        if let BuiltinFn::VectorSelect(selection, values, missing, action, error) = builtin {
+            let (selection, values) = self.lay_out_together(*selection, *values, group);
+            return BuiltinFn::VectorSelect(
+                Box::new(selection),
+                Box::new(values),
+                missing,
+                action,
+                error,
+            );
+        }
         // ALLOCATE AVAILABLE's priority-profile argument is deliberately NOT
         // materialized. Its view is rewritten during lowering by
-        // `context::Context::expand_pp_view_for_allocate`, which re-expands a
-        // collapsed reference such as `pp[D,1]` back to the variable's full
-        // requester x XPriority array because the allocator always reads all
-        // four profile columns. That helper only understands a direct variable
+        // `context::Context::expand_pp_view_for_allocate`, which widens a
+        // collapsed reference such as `pp[D,1]` to the columns from the one it
+        // names because the allocator always reads all four profile columns. That helper only understands a direct variable
         // reference, so a computed profile array has no defined shape here:
         // materializing `pp[D,1] + adj[D,1]` would silently hand the VM a
         // one-column-per-requester temp. Leaving it alone keeps the loud
         // codegen rejection instead.
         let exempt_profile = matches!(builtin, BuiltinFn::AllocateAvailable(_, _, _));
+        // One offset that is worked out (`off[D] - 1`, `2`) is an array of one.
+        let builtin = match builtin {
+            BuiltinFn::VectorElmMap(source, offset)
+                if !is_view(&offset)
+                    && !is_snapshot_view(&offset)
+                    && super::find_expr_array_view(&offset)
+                        .is_none_or(|view| view.dims.is_empty()) =>
+            {
+                let offset = self.materialize_at(*offset, one_value(), None, group);
+                BuiltinFn::VectorElmMap(source, Box::new(offset))
+            }
+            other => other,
+        };
         // Materializing an ELM MAP *source* deliberately changes which storage
         // the mapping ranges over, and the choice is this: the temp.
         //
@@ -623,9 +665,9 @@ impl Materializer<'_> {
         // `f[DimA,DimB] = VECTOR ELM MAP(d[DimA,B1], a[DimA])` prints
         // `1,1,5,5,6,6`, and `f[A2,B1] = 5 = d[A2,B2]` -- the mapping read past
         // its own `B1` slice into the next row. `vm_vector_elm_map.rs`
-        // implements exactly that with a `source_is_full_array` test: a strict
-        // slice keeps a per-element base and can read across rows, a full
-        // contiguous source has `base_i == 0`.
+        // implements exactly that: a variable is counted from the element
+        // named, across rows, and only a source that is the whole of its
+        // storage, as a temp is, from its first (`base_i == 0`).
         //
         // A COMPUTED source is a Simlin EXTENSION. Vensim rejects the shape
         // outright -- run in Vensim DSS on 2026-08-04,
@@ -655,6 +697,78 @@ impl Materializer<'_> {
                 }
             }
         })
+    }
+
+    /// VECTOR SELECT's selection and values, each over every combination of the
+    /// elements of the dimensions either ranges over, in one order, so the
+    /// opcode pairs them element by element.
+    ///
+    /// Vensim pairs them so: a dimension both operands mark is one index, and
+    /// each a dimension only one marks is paired with every element of the
+    /// other (`test/test-models/tests/vector_select`: `Aout2` selects over
+    /// `dim1` and combines values over `dim2`). An operand that is already over
+    /// all of them is left as it is; another is written out into a temp, whose
+    /// loop repeats it along the dimensions it lacks.
+    ///
+    /// Two shapes that cannot be joined, and a run of elements the model works
+    /// out as it runs, are left for codegen to refuse.
+    fn lay_out_together(&mut self, selection: Expr, values: Expr, group: usize) -> (Expr, Expr) {
+        let views = [&selection, &values]
+            .into_iter()
+            .filter_map(super::find_expr_array_view)
+            .collect();
+        let Some(over) = super::join_array_views(views) else {
+            return (selection, values);
+        };
+        let mut lay_out = |operand: Expr| {
+            let laid_out = super::find_expr_array_view(&operand)
+                .is_some_and(|view| view.dims == over.dims && view.dim_names == over.dim_names);
+            if laid_out {
+                self.materialize_view_operand(operand, group)
+            } else if super::is_a_moving_run(&operand) {
+                operand
+            } else {
+                let view =
+                    ArrayView::contiguous_with_names(over.dims.clone(), over.dim_names.clone());
+                self.materialize_at(operand, view, None, group)
+            }
+        };
+        (lay_out(selection), lay_out(values))
+    }
+
+    /// `VECTOR ELM MAP`'s offset, under a reducer, with a value for each element
+    /// its source names: the terms of the reduction range over the dimensions of
+    /// both, so an offset that lacks one of the source's is repeated along it.
+    ///
+    /// Only for a source that is read: an array worked out in place is counted
+    /// from its first element whatever it is over. A shape that cannot be
+    /// joined is left for codegen to refuse.
+    fn offset_for_each(&mut self, source: &Expr, offset: Expr, group: usize) -> Expr {
+        let is_read = matches!(source, Expr::StaticSubscript(..)) || is_snapshot_view(source);
+        let Some(source) = super::find_expr_array_view(source).filter(|view| {
+            is_read && !view.dims.is_empty() && !super::view_repeats_a_dimension(view)
+        }) else {
+            return offset;
+        };
+        let offsets = super::find_expr_array_view(&offset).filter(|view| !view.dims.is_empty());
+        if super::is_a_moving_run(&offset)
+            || offsets.as_ref().is_some_and(|offsets| {
+                source
+                    .dim_names
+                    .iter()
+                    .all(|name| offsets.dim_names.contains(name))
+            })
+        {
+            return offset;
+        }
+        let views = offsets.into_iter().chain([source]).collect();
+        match super::join_array_views(views) {
+            Some(over) if over.dim_names.len() == over.dims.len() => {
+                let view = ArrayView::contiguous_with_names(over.dims, over.dim_names);
+                self.materialize_at(offset, view, None, group)
+            }
+            _ => offset,
+        }
     }
 
     /// Move `operand` into a temp of its own and return the `TempArray`
@@ -709,8 +823,26 @@ impl Materializer<'_> {
             ArrayView::contiguous(source_view.dims)
         };
 
+        // A branch the element does not take has said its shape, and is no read.
+        let mut operand = operand;
+        while let Expr::If(cond, taken, other, _) = &mut operand
+            && let Expr::Const(value, _) = **cond
+        {
+            let taken = if crate::vm::is_truthy(value) {
+                taken
+            } else {
+                other
+            };
+            operand = std::mem::replace(taken, Expr::Const(0.0, Default::default()));
+        }
         self.materialize_at(operand, view, None, group)
     }
+}
+
+/// The shape of a temp that holds one number: what `VECTOR ELM MAP` gives for
+/// one offset, and any function of an array for one number. Its axis has no name, so nothing pairs it with a dimension.
+fn one_value() -> ArrayView {
+    ArrayView::contiguous(vec![1])
 }
 
 /// The view of the table array a per-element arrayed-GF apply
@@ -749,12 +881,14 @@ fn is_snapshot_view(expr: &Expr) -> bool {
 
 /// The four expression shapes `codegen::walk_expr_as_view` accepts. Anything
 /// else is a codegen error, which is exactly the set this pass rewrites.
+///
+/// A computed subscript is one while each index is one number: an index that
+/// reads an array (`y[1 + v[*]]`) reads an element of `y` for each of that
+/// array's, which is a value to compute rather than a view of `y`.
 fn is_view(expr: &Expr) -> bool {
-    matches!(
-        expr,
-        Expr::StaticSubscript(_, _, _)
-            | Expr::TempArray(_, _, _)
-            | Expr::Var(_, _)
-            | Expr::Subscript(_, _, _, _)
-    )
+    match expr {
+        Expr::StaticSubscript(_, _, _) | Expr::TempArray(_, _, _) | Expr::Var(_, _) => true,
+        Expr::Subscript(_, _, _, _) => super::find_expr_array_view(expr).is_none(),
+        _ => false,
+    }
 }

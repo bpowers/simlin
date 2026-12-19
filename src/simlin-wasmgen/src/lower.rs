@@ -335,12 +335,11 @@ pub(crate) struct HelperFns {
     /// `approx_eq(a: f64, b: f64) -> i32` (1 = approximately equal, else 0),
     /// reproducing `simlin_base::float::approx_eq`.
     pub approx_eq: u32,
-    /// `mod_euclid(l: f64, r: f64) -> f64`, reproducing `f64::rem_euclid` (the
-    /// VM's `Op2::Mod`): a result in `[0, |r|)`. A self-contained helper (rather
-    /// than an inline sequence) because the euclidean remainder needs both
-    /// operands live across several uses, exceeding the single assign-scratch
-    /// local available to `emit_op2`.
-    pub mod_euclid: u32,
+    /// `modulo(l: f64, r: f64) -> f64`, reproducing the VM's `Op2::Mod`: a
+    /// result in the sign of `r`. A self-contained helper (rather than an inline
+    /// sequence) because it needs both operands live across several uses,
+    /// exceeding the single assign-scratch local available to `emit_op2`.
+    pub modulo: u32,
     /// `pulse(time, dt, volume, first_pulse, interval) -> f64`, reproducing the
     /// VM's `pulse` (`vm.rs:3036`) including its `while` loop. A helper because
     /// of the loop (an inline expansion would need a wasm `loop`/`br_if` in the
@@ -477,11 +476,11 @@ pub(crate) fn build_helpers() -> BuiltHelpers {
         body: emit_approx_eq(),
     });
 
-    let mod_euclid = functions.len() as u32;
+    let modulo = functions.len() as u32;
     functions.push(HelperFn {
         params: vec![ValType::F64, ValType::F64],
         results: vec![ValType::F64],
-        body: emit_mod_euclid(),
+        body: emit_modulo(),
     });
 
     let pulse = functions.len() as u32;
@@ -592,7 +591,7 @@ pub(crate) fn build_helpers() -> BuiltHelpers {
     BuiltHelpers {
         fns: HelperFns {
             approx_eq,
-            mod_euclid,
+            modulo,
             pulse,
             exp,
             ln,
@@ -739,47 +738,50 @@ fn emit_ordered_bits(f: &mut Function, src_local: u32, bits_local: u32) {
     f.instruction(&Ins::Select);
 }
 
-// `mod_euclid` helper local layout. Params 0/1 are `l`/`r`; local 2 is the
+// `modulo` helper local layout. Params 0/1 are `l`/`r`; local 2 is the
 // truncated remainder `r0`.
-const ME_L: u32 = 0;
-const ME_R: u32 = 1;
-const ME_R0: u32 = 2;
+const MOD_L: u32 = 0;
+const MOD_R: u32 = 1;
+const MOD_R0: u32 = 2;
 
-/// Build the body of `mod_euclid(l: f64, r: f64) -> f64`, reproducing
-/// `f64::rem_euclid` (the VM's `Op2::Mod`) exactly.
+/// Build the body of `modulo(l: f64, r: f64) -> f64`, reproducing the VM's
+/// `Op2::Mod`: what is left of `l`, in the sign of `r`.
 ///
-/// `rem_euclid` is `let r0 = l % r; if r0 < 0 { r0 + r.abs() } else { r0 }`,
+/// It is `let r0 = l % r; if r0 != 0 && (r0 < 0) != (r < 0) { r0 + r } else { r0 }`,
 /// where the truncated remainder `l % r` is `l - r * (l / r).trunc()` (wasm has
 /// no `f64.rem`, so it is computed from `f64.div`/`f64.trunc`/`f64.mul`/
-/// `f64.sub`). The branch is a `select`. The result lies in `[0, |r|)` for a
-/// non-zero divisor; this trunc-then-adjust form is correct for negative
-/// divisors too (where a `floor`-based form would not be).
-fn emit_mod_euclid() -> Function {
+/// `f64.sub`). The branch is a `select`.
+fn emit_modulo() -> Function {
     use Instruction as Ins;
     let mut f = Function::new([(1, ValType::F64)]);
 
     // r0 = l - r * trunc(l / r)
-    f.instruction(&Ins::LocalGet(ME_L));
-    f.instruction(&Ins::LocalGet(ME_R));
-    f.instruction(&Ins::LocalGet(ME_L));
-    f.instruction(&Ins::LocalGet(ME_R));
+    f.instruction(&Ins::LocalGet(MOD_L));
+    f.instruction(&Ins::LocalGet(MOD_R));
+    f.instruction(&Ins::LocalGet(MOD_L));
+    f.instruction(&Ins::LocalGet(MOD_R));
     f.instruction(&Ins::F64Div);
     f.instruction(&Ins::F64Trunc);
     f.instruction(&Ins::F64Mul);
     f.instruction(&Ins::F64Sub);
-    f.instruction(&Ins::LocalSet(ME_R0));
+    f.instruction(&Ins::LocalSet(MOD_R0));
 
-    // select(r0 + |r|, r0, r0 < 0): the adjusted value when r0 is negative,
-    // else r0 unchanged. wasm `select` yields the deeper operand when the cond
-    // is true, so push `r0 + |r|` first.
-    f.instruction(&Ins::LocalGet(ME_R0));
-    f.instruction(&Ins::LocalGet(ME_R));
-    f.instruction(&Ins::F64Abs);
+    // select(r0 + r, r0, cond): wasm `select` yields the deeper operand when
+    // the condition is true.
+    f.instruction(&Ins::LocalGet(MOD_R0));
+    f.instruction(&Ins::LocalGet(MOD_R));
     f.instruction(&Ins::F64Add);
-    f.instruction(&Ins::LocalGet(ME_R0));
-    f.instruction(&Ins::LocalGet(ME_R0));
+    f.instruction(&Ins::LocalGet(MOD_R0));
+    for operand in [MOD_R0, MOD_R] {
+        f.instruction(&Ins::LocalGet(operand));
+        f.instruction(&f64_const(0.0));
+        f.instruction(&Ins::F64Lt);
+    }
+    f.instruction(&Ins::I32Xor);
+    f.instruction(&Ins::LocalGet(MOD_R0));
     f.instruction(&f64_const(0.0));
-    f.instruction(&Ins::F64Lt);
+    f.instruction(&Ins::F64Ne);
+    f.instruction(&Ins::I32And);
     f.instruction(&Ins::Select);
 
     f.instruction(&Ins::End);
@@ -1293,9 +1295,12 @@ pub(crate) fn emit_bytecode(
 /// condition / `Apply` locals.
 ///
 /// Each `ViewSubscriptDynamic` draws at most two fresh locals (a runtime-offset
-/// addend + a validity flag, allocated once per dynamically-subscripted view);
-/// each `PushSubscriptIndex` draws at most two (a 0-based index local + the
-/// shared validity flag of its accumulation). Counting two per opcode is a
+/// addend + a validity flag, allocated once per dynamically-subscripted view),
+/// given back when the view is popped; each `PushSubscriptIndex` draws at most
+/// two (a 0-based index local + the shared validity flag of its accumulation),
+/// given back at its `LoadSubscript`. An iteration's body is emitted once per
+/// element, and giving them back is what makes every emission of it take the
+/// locals one does. Counting two per opcode is a
 /// generous bound -- a real accumulation reuses one view's pair across several
 /// subscripts and one validity flag across several pushed indices -- but
 /// over-reserving unused i32 locals is free, and the bound keeps the reservation
@@ -1559,9 +1564,14 @@ fn emit_ops(
             // baked into the `PushStaticView` geometry by codegen, so the only
             // compile-time transforms are the two dynamic ones below.
             Opcode::PopView {} => {
-                state.view_stack.pop().ok_or_else(|| {
+                let view = state.view_stack.pop().ok_or_else(|| {
                     WasmGenError::Unsupported("wasmgen: PopView on empty view stack".to_string())
                 })?;
+                // Nothing reads a popped view, so the next takes its locals
+                // (as at `LoadSubscript`; the offset is the first it took).
+                if let Some(first) = view.runtime_off_local {
+                    state.next_i32_local = first;
+                }
             }
 
             // ── Dynamic view subscript (Phase 5 Task 4) ───────────────────
@@ -1729,9 +1739,8 @@ fn emit_ops(
                 }
                 let expr_view = state.view_stack[n - 1].clone();
                 let sel_view = state.view_stack[n - 2].clone();
-                // The gather unrolls over `min(sel, expr)` elements.
-                let size = sel_view.size().min(expr_view.size());
-                state.charge_unroll(size)?;
+                // The gather unrolls over the elements.
+                state.charge_unroll(sel_view.size())?;
                 super::vector::emit_vector_select(&sel_view, &expr_view, ctx, f)?;
             }
             Opcode::VectorElmMap {
@@ -2130,14 +2139,22 @@ fn emit_push_subscript_index(bounds: u16, state: &mut EmitState, f: &mut Functio
 /// Lower `LoadSubscript { off }` (Task 4, legacy scalar subscript): fold the
 /// accumulated 0-based runtime indices into a row-major flat offset and push
 /// `curr[module_off + off + flat]`, or NaN when the accumulation is invalid.
-/// Mirrors `vm.rs:1351-1366`: `flat = 0; for (i, b) in indices { flat = flat*b
-/// + i }`. Clears the accumulator.
+/// Mirrors the VM's arm: the indices were gathered last axis first, and
+/// `flat = 0; for (i, b) in indices, first axis first { flat = flat*b + i }`.
+/// Clears the accumulator.
 fn emit_load_subscript(off: u16, ctx: &EmitCtx, state: &mut EmitState, f: &mut Function) {
     use Instruction as Ins;
     use wasm_encoder::BlockType;
 
-    let indices = std::mem::take(&mut state.subscript.indices);
+    let mut indices = std::mem::take(&mut state.subscript.indices);
+    indices.reverse();
     let valid_local = state.subscript.valid_local.take();
+    // The gathered indices are read below and never again, so the next
+    // subscript takes the same locals (`count_extra_i32_locals`). The validity
+    // flag is the first local a gathering takes.
+    if let Some(first) = valid_local {
+        state.next_i32_local = first;
+    }
 
     let emit_load = |f: &mut Function| {
         // Dynamic address part = (module_off + flat) * 8, where the row-major
@@ -2229,10 +2246,10 @@ fn emit_op2(op: Op2, ctx: &EmitCtx, f: &mut Function) -> Result<(), WasmGenError
         Op2::Exp => {
             f.instruction(&Instruction::Call(ctx.helpers.pow));
         }
-        // `Mod` is `l.rem_euclid(r)` (result in [0, |r|)), routed through the
-        // `mod_euclid` helper (`[l, r]` already in call order).
+        // `Mod` is routed through the `modulo` helper (`[l, r]` already in call
+        // order).
         Op2::Mod => {
-            f.instruction(&Instruction::Call(ctx.helpers.mod_euclid));
+            f.instruction(&Instruction::Call(ctx.helpers.modulo));
         }
     }
     Ok(())

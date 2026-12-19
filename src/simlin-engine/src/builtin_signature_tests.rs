@@ -76,21 +76,10 @@ fn n_ary_mean_lowers_its_operands_as_scalars_like_n_ary_max() {
 /// ADMISSION parity: the gate reads the table's array positions, so `RANK` is
 /// admitted exactly where `VECTOR SORT ORDER` is.
 ///
-/// The values are pinned so a change in either opcode is noticed, not as a
-/// claim that both are right. `a + b` is `[[31, 11, 21], [32, 12, 22]]`.
-/// `VECTOR SORT ORDER` orders within each innermost row (`[1, 2, 0]` twice),
-/// the rule `vm_vector_sort_order.rs` implements from the Vensim DSS 7.3.4
-/// ground truth in `test/test-models/tests/vector_order/output.tab`.
-/// `[5, 1, 3, 6, 2, 4]` is Simlin's CURRENT `Opcode::Rank` (`vm.rs`): the
-/// 1-based rank of every element over the whole view. That diverges from
-/// Vensim's `VECTOR RANK`, which ranks within the innermost row as well: in
-/// the same `output.tab`, `revenue RANK2A[company,Region] =
-/// VECTOR RANK(revenue2A[company,Region], 1)` gives each `company` row the
-/// ranks 1..3 over its three `Region` values (at `Time = 0`, `company1`:
-/// `1, 2, 3`; `company2`: `2, 1, 3`), never 1..15 over the 5 x 3 operand.
-/// Per-row ranking of this test's operand would give `[3, 1, 2, 3, 1, 2]`.
-/// The divergence is tracked in GH #1026; the VM and wasm backends are out of
-/// this test's scope.
+/// `a + b` is `[[31, 11, 21], [32, 12, 22]]`, and both work within each
+/// innermost row, the rule `vm_vector_sort_order.rs` implements from the Vensim
+/// DSS 7.3.4 ground truth in `test/test-models/tests/vector_order/output.tab`:
+/// the sort order is `[1, 2, 0]` twice and the ranks are `[3, 1, 2]` twice.
 #[test]
 fn rank_accepts_the_cross_dimension_operand_vector_sort_order_accepts() {
     let fixture = |name: &str| {
@@ -109,7 +98,7 @@ fn rank_accepts_the_cross_dimension_operand_vector_sort_order_accepts() {
 
     let ranked = fixture("rank_parity_rank").array_aux("out[X,Y]", "RANK(a[*] + b[*], 1)");
     ranked.assert_compiles_incremental();
-    ranked.assert_vm_result("out", &[5.0, 1.0, 3.0, 6.0, 2.0, 4.0]);
+    ranked.assert_vm_result("out", &[3.0, 1.0, 2.0, 3.0, 1.0, 2.0]);
 }
 
 /// The apply-to-all spelling of the same operand, `a[X] + b[Y]` inside an
@@ -139,5 +128,5 @@ fn rank_and_vector_sort_order_read_the_same_operand_in_both_spellings() {
 
     let ranked = fixture("rank_a2a_rank").array_aux("out[X,Y]", "RANK(a[X] + b[Y], 1)");
     ranked.assert_compiles_incremental();
-    ranked.assert_vm_result("out", &[5.0, 1.0, 3.0, 6.0, 2.0, 4.0]);
+    ranked.assert_vm_result("out", &[3.0, 1.0, 2.0, 3.0, 1.0, 2.0]);
 }

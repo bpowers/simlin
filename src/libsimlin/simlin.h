@@ -1437,10 +1437,12 @@ void simlin_model_get_sim_specs_json(SimlinModel *model,
                                      uintptr_t *out_len,
                                      SimlinError **out_error);
 
-// Install the panic hook so that subsequent panics stash their message
-// in a buffer readable via `simlin_get_panic_message()`.
+// Make the library ready: run what it has to run as it starts, and install the
+// panic hook so that subsequent panics stash their message in a buffer readable
+// via `simlin_get_panic_message()`.
 //
-// Call once from JS after WASM instantiation.
+// A WASM host has to call it before any other function, once after it
+// instantiates the module.  A native one need not.
 void simlin_init(void);
 
 // Return the last panic message as a null-terminated C string, or null
@@ -1489,12 +1491,20 @@ void simlin_clear_panic_message(void);
 // - `deleteDimension {name}`: refused while anything uses the dimension,
 //   naming what does.
 //
+// `allow_errors` commits a patch whatever errors the model then has, and
+// `out_collected_errors` receives them. With `allow_errors` and a NULL
+// `out_collected_errors` a caller asks nothing of the model, so none of it is
+// diagnosed or compiled: a host that keeps a copy of a project to draw and
+// edit, and has another check it, lands an edit in the copy for the price of
+// the edit. A patch that does not apply is refused into `out_error` either
+// way.
+//
 // # Safety
 // - `project` must point to a valid `SimlinProject`.
 // - `patch_data` must either be null with `patch_len == 0` or reference at
 //   least `patch_len` bytes containing UTF-8 JSON.
 // - `out_collected_errors` and `out_error` must be valid pointers for writing
-//   error details and may be set to null on success.
+//   error details, or null, and may be set to null on success.
 //
 // # Thread Safety
 // - This function is thread-safe for concurrent calls with the same `project` pointer.
@@ -1906,10 +1916,11 @@ SimlinProject *simlin_project_open_vensim(const uint8_t *data,
 // `"MDL import: <reason>"` or `"XMILE import: <reason>"` and `details` the
 // bare reason, such as `29 comments on view 'View 1' are not kept, such as
 // 'The World3 Model'` or `2 sliders on interface page 1 are not kept:
-// 'Birth Rate' and 'Population'`. The aggregate's own message counts the
-// losses by kind over the whole file, for a host to show where a row per
-// place would be too many: `29 comments, 3 graphs, and 7 sliders in this
-// file are not kept`. The report describes the file as it was read, and no
+// 'Birth Rate' and 'Population'`. The aggregate's own message is for a host
+// to show where a row per place would be too many: each detail that changes
+// how the model runs, whole (an integration method Simlin does not have),
+// then the losses by kind over the whole file: `29 comments, 3 graphs, and 7
+// sliders in this file are not kept`. The report describes the file as it was read, and no
 // project keeps it, so a host that shows it holds it itself.
 //
 // A file that does not read populates `out_error`, as the open of it does,
@@ -2422,8 +2433,8 @@ void simlin_sim_get_value(SimlinSim *sim,
 // The value persists across `simlin_sim_reset`. Call `simlin_sim_clear_values`
 // to remove all overrides and restore compiled defaults.
 //
-// Can be called even when the VM has been consumed by `simlin_sim_run_to_end`;
-// the value will be stored and applied to the next VM created on reset.
+// Can be called after `simlin_sim_run_to_end` too: the value is kept, and set
+// in the run that a reset makes.
 //
 // # Safety
 // - `sim` must be a valid pointer to a SimlinSim
@@ -2445,10 +2456,9 @@ void simlin_sim_clear_values(SimlinSim *sim, SimlinError **out_error);
 // `simlin_sim_set_value` for the persistent-override contract).
 //
 // The offset is validated the same way `simlin_sim_set_value` validates a
-// name: only an overridable constant -- a constant of the compiled program
-// that no conveyor/queue pass writes, `SimState::is_overridable_offset` --
-// is writable; any computed variable's offset rejects with `BadOverride` so
-// saved simulation output cannot be silently rewritten.
+// name: only a number written in the model is writable; any computed
+// variable's offset rejects with `BadOverride` so saved simulation output
+// cannot be silently rewritten.
 //
 // # Safety
 // - `sim` must be a valid pointer to a SimlinSim
@@ -2460,7 +2470,7 @@ void simlin_sim_set_value_by_offset(SimlinSim *sim,
 // Gets the column offset for a variable by name
 //
 // Returns the column offset for a variable name at the current context, or -1 if not found.
-// This canonicalizes the name and resolves in the VM if present, otherwise in results.
+// This canonicalizes the name and resolves in the run if present, otherwise in results.
 // Intended for debugging/tests to verify name->offset resolution.
 //
 // # Safety

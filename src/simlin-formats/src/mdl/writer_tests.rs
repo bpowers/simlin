@@ -522,9 +522,9 @@ fn lookup_call_with_expression_input() {
 }
 
 #[test]
-fn lookup_non_var_first_arg_falls_through() {
-    // When the first arg is not a bare variable (e.g. a subscripted
-    // reference), the generic LOOKUP(...) path is used as a fallback.
+fn lookup_call_of_an_elements_table() {
+    // Vensim calls one element's table of an arrayed one by the same syntax;
+    // it has no LOOKUP function.
     let table_sub = Expr0::Subscript(
         RawIdent::new_from_str("tbl"),
         Box::new([IndexExpr0::Expr(Expr0::Var(
@@ -539,7 +539,7 @@ fn lookup_non_var_first_arg_falls_through() {
         Loc::default(),
     );
     let mdl = expr0_to_mdl(&expr);
-    assert_eq!(mdl, "LOOKUP(tbl[i], x)");
+    assert_eq!(mdl, "tbl[i] ( x )");
 }
 
 #[test]
@@ -746,7 +746,7 @@ fn long_equation_variable_entry_uses_continuation() {
     // The equation body should have a continuation if the MDL form exceeds 80 chars
     let mdl_eqn = equation_to_mdl(
         long_eqn,
-        "some computed value",
+        &Lhs::over("some computed value", &[]),
         &WriterContext::default(),
         &mut Vec::new(),
     );
@@ -772,7 +772,7 @@ fn short_equation_variable_entry_no_continuation() {
 #[test]
 fn tokenize_preserves_equation_text() {
     let eqn = "IF THEN ELSE(a > b, c + d, e * f)";
-    let tokens = tokenize_for_wrapping(eqn);
+    let tokens = pieces_for_wrapping(eqn);
     let rejoined: String = tokens.concat();
     assert_eq!(
         rejoined, eqn,
@@ -783,7 +783,7 @@ fn tokenize_preserves_equation_text() {
 #[test]
 fn tokenize_splits_at_operators_and_commas() {
     let eqn = "a + b, c * d";
-    let tokens = tokenize_for_wrapping(eqn);
+    let tokens = pieces_for_wrapping(eqn);
     // Should have splits at +, *, and after comma
     assert!(
         tokens.len() >= 5,
@@ -5191,13 +5191,13 @@ fn star_range_subscript_renders_as_bang() {
 }
 
 #[test]
-fn wildcard_subscript_without_context_falls_back_to_star() {
-    // With no model context (or an unknown/scalar variable), a wildcard stays a
-    // bare `*` rather than panicking.
+fn all_of_an_unknown_variable_is_its_name() {
+    // With no model context (or an unknown/scalar variable) there is no
+    // dimension for Vensim's `Dim!` to name.
     let ast = Expr0::new("SUM(a[*])", LexerType::Equation)
         .unwrap()
         .unwrap();
-    assert_eq!(expr0_to_mdl(&ast), "SUM(a[*])");
+    assert_eq!(expr0_to_mdl(&ast), "SUM(a)");
 }
 
 /// An end-to-end guard on three MDL renders of a wildcard reduce over an

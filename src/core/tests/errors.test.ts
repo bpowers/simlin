@@ -8,8 +8,8 @@ import { ErrorCode as EngineErrorCode, errorCodeDescription as engineErrorCodeDe
 
 import { ErrorCode, errorCodeDescription } from '../errors';
 
-// `errors.ts` is a copy of the engine package's table: core imports only types
-// from `@simlin/engine`, so that using core loads none of the engine. The
+// `errors.ts` is a copy of the engine package's table: core never imports
+// `@simlin/engine` itself, so that using core loads none of the engine. The
 // engine's own tests hold its copy to the codes libsimlin names; this holds
 // the two copies to each other.
 describe('ErrorCode', () => {

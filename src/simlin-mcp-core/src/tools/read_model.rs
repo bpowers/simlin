@@ -113,8 +113,9 @@ pub struct ReadModelOutput {
     pub errors: Vec<ErrorOutput>,
     /// Non-fatal diagnostics scoped to the requested model: the LTM auto-flip
     /// advisory and synthetic-fragment compile-failure warnings the engine
-    /// emits when LTM analysis runs (GH #662).  Empty (and elided from JSON)
-    /// when the model has no warnings.
+    /// emits when LTM analysis runs (GH #662).  Before them, what the file
+    /// holds that the project does not keep (the message carries an `import:`
+    /// prefix).  Empty (and elided from JSON) when there are none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<ErrorOutput>,
     /// `Some(message)` when the model could not be compiled for LTM loop
@@ -155,13 +156,16 @@ pub async fn read_model<A: ProjectAccess>(
     // the caller (GH #662). This mirrors libsimlin's
     // `simlin_project_get_errors` for a project that simulated with LTM
     // (GH #466).
-    let diagnostics = simlin_engine::db::collect_all_diagnostics(
+    let diagnostics = simlin_engine::simulation::diagnostics(
         &db,
         source_project,
+        &project,
         simlin_engine::db::LtmOverlay::On,
     );
 
-    let (errors, warnings) = format_model_diagnostics(&diagnostics, &project, model_name);
+    let (errors, model_warnings) = format_model_diagnostics(&diagnostics, &project, model_name);
+    let mut warnings = opened.warnings;
+    warnings.extend(model_warnings);
 
     // No discovery budget here: ReadModel runs on user-opened models that are
     // already known-tractable for the MCP surface. The opt-in budgeted path is

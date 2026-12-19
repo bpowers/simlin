@@ -59,7 +59,8 @@ use schemars::JsonSchema;
 use simlin_base::common::CanonicalElementName;
 use simlin_base::datamodel::{self, AiState, Equation, Variable};
 use simlin_base::project_patch::{ModelOperation, ModelPatch, ProjectOperation, ProjectPatch};
-use simlin_engine::db::{LtmOverlay, SourceProject, collect_all_diagnostics};
+use simlin_engine::db::{LtmOverlay, SourceProject};
+use simlin_engine::simulation::diagnostics;
 // The whole layout of a model nothing draws yet. This crate's own tests make the
 // quick one: they are about what an edit does to the model and its view, and
 // the thorough search would be more than half of what running them takes.
@@ -72,7 +73,7 @@ use simlin_layout::generate_layout as lay_out_whole;
 use super::changes::{ChangedField, ReadSnapshot, changed_fields, effective_specs, same_record};
 use super::evidence::{Described, DiagnosticIdentity, describe, display_name};
 use super::outline::{IntegrationMethod, dimensions, dt_value, equation_text};
-use super::runs::{RunStore, Staging, Unbuilt, build_vm};
+use super::runs::{RunStore, Staging, Unbuilt, build_run};
 use super::{
     DiagnosticCategoryName, Session, Severity, ToolError, Workspace, names,
     resolve_datamodel_model, resolve_model,
@@ -2545,7 +2546,7 @@ fn findings(
     project: &datamodel::Project,
     fallback: &datamodel::Model,
 ) -> Vec<Finding> {
-    collect_all_diagnostics(db, source_project, LtmOverlay::Off)
+    diagnostics(db, source_project, project, LtmOverlay::Off)
         .iter()
         .map(|d| {
             let canonical = simlin_base::canonicalize(&d.model);
@@ -2578,7 +2579,7 @@ fn run_of(
     model_name: &str,
     own: &simlin_base::results::Specs,
 ) -> Result<simlin_base::Results, NoRun> {
-    match build_vm(
+    match build_run(
         db,
         source_project,
         project,
@@ -2586,9 +2587,9 @@ fn run_of(
         LtmOverlay::Off,
         own,
     ) {
-        Ok(mut vm) => vm
+        Ok(mut run) => run
             .run_to_end()
-            .map(|()| vm.into_results())
+            .map(|()| run.into_results())
             .map_err(|err| NoRun::Fails(super::evidence::explain_helpers(err.reason()))),
         Err(Unbuilt::Compile(err)) => {
             Err(NoRun::Fails(super::evidence::explain_helpers(err.reason())))

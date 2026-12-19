@@ -20,7 +20,8 @@ use crate::mdl::builtins::{eq_lower_space, to_lower_space};
 use crate::mdl::xmile_compat::{quoted_space_to_underbar, space_to_underbar};
 
 use super::ConversionContext;
-use super::helpers::{canonical_name, cartesian_product, extract_metadata, extract_units, get_lhs};
+use super::dimensions::DefinedElements;
+use super::helpers::{canonical_name, extract_metadata, extract_units, get_lhs};
 use super::multi_output::MultiOutputMaterialization;
 use super::types::{ConvertError, SymbolInfo, VariableType};
 use crate::mdl::xmile_compat::format_number;
@@ -308,43 +309,74 @@ impl<'input> ConversionContext<'input> {
         Some(non_empty[0])
     }
 
-    /// Settle the dimensions of a variable whose equations define the element
-    /// keys `keys` (comma-joined), each axis over the dimension of exactly
-    /// the elements defined on it (`axis_dimension`): `dims` holds the
-    /// dimension the left-hand sides resolve each axis to and is replaced,
-    /// `lhs_subscripts` are each equation's left-hand subscripts as written,
-    /// and `unsettled` the axes the left-hand sides disagree on. False when
-    /// no declared dimension holds the elements defined on such an axis: no
-    /// one dimension is the variable's there.
+    /// The dimensions a variable is over, by what each of its equations
+    /// defines. The equations name one number of subscripts, and on an axis
+    /// where they resolve to different dimensions they span subranges of one
+    /// parent, which take the parent (#908; an alias dimension keeps its own
+    /// name), or elements whose owners differ. Each axis is then over the
+    /// dimension of exactly the elements defined on it (`axis_dimension`).
+    /// None when the equations do not agree on a number of dimensions, or no
+    /// declared dimension holds the elements they define on an axis they
+    /// disagree on: no one dimension is the variable's there.
     ///
-    /// The one owner of an arrayed variable's dimensions on import, for a
-    /// variable and for the net flow made of a stock's equations alike, so
-    /// the two are over the same dimensions.
-    pub(super) fn settle_dimensions<'k>(
-        &self,
-        dims: &mut [String],
-        keys: impl Iterator<Item = &'k String> + Clone,
-        lhs_subscripts: &[&[String]],
-        unsettled: &BTreeSet<usize>,
-    ) -> bool {
+    /// The one owner of an arrayed variable's dimensions on import: a
+    /// variable, the net flow made of a stock's equations and what decides
+    /// that a stock needs one are held to the same dimensions.
+    pub(super) fn agreed_dimensions(&self, defined: &[&DefinedElements]) -> Option<Vec<String>> {
+        let (first, rest) = defined.split_first()?;
+        let mut dims = first.dims.clone();
+        let mut unsettled: BTreeSet<usize> = BTreeSet::new();
+        for each in rest {
+            if each.dims.len() != dims.len() {
+                return None;
+            }
+            for (axis, (existing, new)) in dims.iter_mut().zip(&each.dims).enumerate() {
+                if existing == new {
+                    continue;
+                }
+                if self.normalize_dimension(existing) == self.normalize_dimension(new) {
+                    *existing = self.resolve_subrange_to_parent(&canonical_name(existing));
+                } else {
+                    unsettled.insert(axis);
+                }
+            }
+        }
         for (axis, dim) in dims.iter_mut().enumerate() {
-            let defined: BTreeSet<String> = keys
-                .clone()
+            let on_axis: BTreeSet<String> = defined
+                .iter()
+                .flat_map(|each| &each.keys)
                 .filter_map(|key| key.split(',').nth(axis).map(canonical_name))
                 .collect();
-            let named: Vec<String> = lhs_subscripts
+            let named: Vec<String> = defined
                 .iter()
-                .filter_map(|subs| subs.get(axis))
+                .filter_map(|each| each.subscripts.get(axis))
                 .filter(|sub| self.subscript_names_a_dimension(sub))
                 .map(|sub| canonical_name(sub))
                 .collect();
-            match self.axis_dimension(&named, &defined) {
+            match self.axis_dimension(&named, &on_axis) {
                 Some(chosen) => *dim = chosen,
-                None if unsettled.contains(&axis) => return false,
+                None if unsettled.contains(&axis) => return None,
                 None => {}
             }
         }
-        true
+        Some(
+            dims.iter()
+                .map(|dim| self.get_formatted_dimension_name(dim))
+                .collect(),
+        )
+    }
+
+    /// The dimensions of the variable these equations define, None for a
+    /// scalar and where nothing settles them ([`Self::agreed_dimensions`]).
+    pub(super) fn dimensions_of(&self, equations: &[FullEquation<'input>]) -> Option<Vec<String>> {
+        let defined: Vec<DefinedElements> = equations
+            .iter()
+            .filter(|eq| !self.is_empty_rhs(&eq.equation) && !self.is_afo_expr_in_eq(&eq.equation))
+            .filter_map(|eq| get_lhs(&eq.equation))
+            .filter(|lhs| !lhs.subscripts.is_empty())
+            .map(|lhs| self.defined_elements(lhs).ok()?)
+            .collect::<Option<_>>()?;
+        self.agreed_dimensions(&defined.iter().collect::<Vec<_>>())
     }
 
     /// Does this raw LHS subscript name a subscript RANGE (a dimension or a
@@ -440,14 +472,11 @@ impl<'input> ConversionContext<'input> {
         // Classify equations and determine parent dimensions
         struct ExpandedEquation<'a> {
             eq: &'a FullEquation<'a>,
-            element_keys: Vec<String>, // Cartesian product of expanded subscripts
-            lhs_subscripts: Vec<String>, // LHS subscript names (raw, for context building)
+            defined: DefinedElements,
             has_except: bool,
         }
 
         let mut expanded_eqs: Vec<ExpandedEquation<'_>> = Vec::new();
-        let mut parent_dims: Option<Vec<String>> = None;
-        let mut unsettled_axes: BTreeSet<usize> = BTreeSet::new();
         let mut has_subscripted_eq = false;
         let mut has_except_eq = false;
         let mut has_non_except_eq = false;
@@ -464,95 +493,19 @@ impl<'input> ConversionContext<'input> {
 
                 has_subscripted_eq = true;
 
-                // Expand each subscript (element -> single element, dimension -> all elements)
-                let mut dims: Vec<String> = Vec::new();
-                let mut expanded_elements: Vec<Vec<String>> = Vec::new();
+                let Some(defined) = self.defined_elements(lhs)? else {
+                    // Unknown subscript - fall back to normal handling
+                    return Ok(None);
+                };
 
-                for s in &lhs.subscripts {
-                    let sub_name = match s {
-                        Subscript::Element(n, _) | Subscript::BangElement(n, _) => n.as_ref(),
-                    };
-
-                    if let Some((dim, elements)) = self.expand_subscript(sub_name) {
-                        dims.push(dim);
-                        expanded_elements.push(elements);
-                    } else {
-                        // Unknown subscript - fall back to normal handling
-                        return Ok(None);
-                    }
-                }
-
-                // The equations must agree on how many dimensions the
-                // variable has. On each axis where their left-hand sides
-                // resolve to different dimensions, the equations span
-                // different subranges of one parent, or elements whose
-                // owners differ; the axis is then decided by the elements
-                // defined on it (`axis_dimension`, below).
-                if let Some(ref mut existing_dims) = parent_dims {
-                    if existing_dims.len() != dims.len() {
-                        return Ok(None);
-                    }
-                    for (axis, (existing, new)) in existing_dims.iter_mut().zip(&dims).enumerate() {
-                        if existing == new {
-                            continue;
-                        }
-                        if self.normalize_dimension(existing) == self.normalize_dimension(new) {
-                            // Subranges of one parent take the parent (an
-                            // alias dimension keeps its own name).
-                            *existing = self.resolve_subrange_to_parent(&canonical_name(existing));
-                        } else {
-                            unsettled_axes.insert(axis);
-                        }
-                    }
-                } else {
-                    parent_dims = Some(dims);
-                }
-
-                // Collect raw LHS subscript names for element context building
-                let lhs_subscripts: Vec<String> = lhs
-                    .subscripts
-                    .iter()
-                    .map(|s| match s {
-                        Subscript::Element(n, _) | Subscript::BangElement(n, _) => n.to_string(),
-                    })
-                    .collect();
-
-                // Compute Cartesian product of expanded elements
-                let mut element_keys = cartesian_product(&expanded_elements)?;
-
-                // Filter out excepted element keys when EXCEPT is present
                 let eq_has_except = lhs.except.is_some();
-                if let Some(ref except) = lhs.except {
-                    has_except_eq = true;
-                    let mut excepted_keys = std::collections::HashSet::new();
-                    for bracket_group in &except.subscripts {
-                        let mut except_expanded: Vec<Vec<String>> = Vec::new();
-                        for s in bracket_group {
-                            let sub_name = match s {
-                                Subscript::Element(n, _) | Subscript::BangElement(n, _) => {
-                                    n.as_ref()
-                                }
-                            };
-                            if let Some((_dim, elements)) = self.expand_subscript(sub_name) {
-                                except_expanded.push(elements);
-                            }
-                        }
-                        if !except_expanded.is_empty() {
-                            for key in cartesian_product(&except_expanded)? {
-                                excepted_keys.insert(key);
-                            }
-                        }
-                    }
-                    element_keys.retain(|k| !excepted_keys.contains(k));
-                }
-
-                if !eq_has_except && !element_keys.is_empty() {
+                has_except_eq |= eq_has_except;
+                if !eq_has_except && !defined.keys.is_empty() {
                     has_non_except_eq = true;
                 }
                 expanded_eqs.push(ExpandedEquation {
                     eq,
-                    element_keys,
-                    lhs_subscripts,
+                    defined,
                     has_except: eq_has_except,
                 });
             } else {
@@ -562,14 +515,6 @@ impl<'input> ConversionContext<'input> {
 
         // If no subscripted equations found, use normal handling
         if !has_subscripted_eq {
-            return Ok(None);
-        }
-
-        let mut parent_dims = match parent_dims {
-            Some(dims) => dims,
-            None => return Ok(None),
-        };
-        if parent_dims.is_empty() {
             return Ok(None);
         }
 
@@ -595,11 +540,11 @@ impl<'input> ConversionContext<'input> {
             // list is refused; whether Vensim refuses it too is unverified.
             let listed = match &exp_eq.eq.equation {
                 MdlEquation::NumberList(_, values) | MdlEquation::TabbedArray(_, values) => {
-                    if values.len() != exp_eq.element_keys.len() {
+                    if values.len() != exp_eq.defined.keys.len() {
                         return Err(super::types::ConvertError::Other(format!(
                             "'{name}' lists {} numbers for the {} elements its left-hand side defines",
                             values.len(),
-                            exp_eq.element_keys.len()
+                            exp_eq.defined.keys.len()
                         )));
                     }
                     Some(values.as_slice())
@@ -626,7 +571,7 @@ impl<'input> ConversionContext<'input> {
                 default_equation = Some(raw_eq);
             }
 
-            for (position, key) in exp_eq.element_keys.iter().enumerate() {
+            for (position, key) in exp_eq.defined.keys.iter().enumerate() {
                 if let Some(values) = listed {
                     let text = format_number(values[position]);
                     element_map.insert(key.clone(), (text, None, None));
@@ -637,13 +582,13 @@ impl<'input> ConversionContext<'input> {
                 let element_parts: Vec<&str> = key.split(',').collect();
                 debug_assert_eq!(
                     element_parts.len(),
-                    exp_eq.lhs_subscripts.len(),
+                    exp_eq.defined.subscripts.len(),
                     "element key parts count must match LHS subscript count"
                 );
 
                 // Build per-element context for substitution (only when needed)
                 let ctx = if needs_substitution {
-                    self.build_element_context(&exp_eq.lhs_subscripts, &element_parts)
+                    self.build_element_context(&exp_eq.defined.subscripts, &element_parts)
                 } else {
                     crate::mdl::xmile_compat::ElementContext {
                         substitutions: HashMap::new(),
@@ -659,7 +604,7 @@ impl<'input> ConversionContext<'input> {
                 // varying-dimension offsets to the wrong positions.
                 let element_offsets: Vec<usize> = element_parts
                     .iter()
-                    .zip(exp_eq.lhs_subscripts.iter())
+                    .zip(exp_eq.defined.subscripts.iter())
                     .filter(|(_, sub)| self.subscript_names_a_dimension(sub))
                     .map(|(elem, sub)| self.element_index_in_dimension(elem, sub).unwrap_or(0))
                     .collect();
@@ -676,18 +621,10 @@ impl<'input> ConversionContext<'input> {
             }
         }
 
-        let lhs_subscripts: Vec<&[String]> = expanded_eqs
-            .iter()
-            .map(|e| e.lhs_subscripts.as_slice())
-            .collect();
-        if !self.settle_dimensions(
-            &mut parent_dims,
-            element_map.keys(),
-            &lhs_subscripts,
-            &unsettled_axes,
-        ) {
+        let defined: Vec<&DefinedElements> = expanded_eqs.iter().map(|e| &e.defined).collect();
+        let Some(formatted_dims) = self.agreed_dimensions(&defined) else {
             return Ok(None);
-        }
+        };
 
         // Each element is keyed by its canonical name, as every reader of a
         // datamodel stores one (`CanonicalElementName::from_subscript`); the
@@ -705,17 +642,10 @@ impl<'input> ConversionContext<'input> {
             return Ok(None);
         }
 
-        // Format dimension names -- parent_dims are already normalized to
-        // parent dimensions when equations span different subranges
-        let formatted_dims: Vec<String> = parent_dims
-            .iter()
-            .map(|d| self.get_formatted_dimension_name(d))
-            .collect();
-
         // The default applies only where every element already has a slot,
         // so an excepted element nothing defines stays undefined (the
         // engine's rule, unverified against Vensim).
-        let every_element_has_a_slot = parent_dims
+        let every_element_has_a_slot = formatted_dims
             .iter()
             .map(|dim| {
                 self.dimension_elements
@@ -774,7 +704,8 @@ impl<'input> ConversionContext<'input> {
                 )
             })
             && expanded_eqs.iter().all(|e| {
-                e.lhs_subscripts
+                e.defined
+                    .subscripts
                     .iter()
                     .all(|sub| self.subscript_names_a_dimension(sub))
             })
@@ -845,8 +776,8 @@ impl<'input> ConversionContext<'input> {
                 equation,
                 documentation,
                 units,
-                inflows: info.inflows.clone(),
-                outflows: info.outflows.clone(),
+                inflows: idents(&info.inflows),
+                outflows: idents(&info.outflows),
                 ai_state: None,
                 uid: None,
                 compat,
@@ -1154,8 +1085,8 @@ impl<'input> ConversionContext<'input> {
                     equation,
                     documentation,
                     units,
-                    inflows: info.inflows.clone(),
-                    outflows: info.outflows.clone(),
+                    inflows: idents(&info.inflows),
+                    outflows: idents(&info.outflows),
                     ai_state: None,
                     uid: None,
                     compat,
@@ -1538,6 +1469,15 @@ impl<'input> ConversionContext<'input> {
             y_scale,
         }
     }
+}
+
+/// Symbol names as the idents of the variables they name: a stock's flows as
+/// the flows are declared.
+fn idents(names: &[String]) -> Vec<String> {
+    names
+        .iter()
+        .map(|name| quoted_space_to_underbar(name))
+        .collect()
 }
 
 /// A lookup's points in ascending x order, as Vensim reads them whatever order

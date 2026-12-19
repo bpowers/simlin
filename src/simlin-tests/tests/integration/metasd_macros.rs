@@ -60,14 +60,13 @@
 //! macro failure.
 
 use simlin_base::common::ErrorCode;
-use simlin_engine::Vm;
 use simlin_engine::db::{
     Diagnostic, DiagnosticError, SimlinDb, collect_all_diagnostics, compile_project_incremental,
     sync_from_datamodel_incremental,
 };
 use simlin_formats::open_vensim;
 
-use crate::test_helpers::ensure_results;
+use crate::test_helpers::{ensure_results, try_simulated};
 
 /// Simulation-tier eligibility for one corpus entry.
 ///
@@ -167,15 +166,13 @@ const CORPUS: &[CorpusModel] = &[
     CorpusModel {
         name: "free_free_6",
         path: "../../test/metasd/FREE/FREE6/FREE6-original/free 6.mdl",
-        // A sibling `all_data2.vdf` EXISTS, but `free 6.mdl` has heavy
-        // unrelated MDL-parse / dimension blockers, so it is NOT
-        // simulation-tier-eligible (the `init` macro itself expands).
+        // The sibling `all_data2.vdf` is a dataset of historical prices and
+        // production, not a run of the model. The model compiles and runs to
+        // NaN: `Energy Delivery` is a SMOOTHI inside a loop, and the engine
+        // starts what reads it from 0 and not from its initial value.
         sim: SimTier::Skip(
-            "unrelated blocker: free 6.mdl has heavy non-macro MDL-parse \
-             and dimension errors (ExtraToken / UnrecognizedToken / \
-             MismatchedDimensions / ArrayReferenceNeedsExplicitSubscripts \
-             on main-model variables) despite a sibling all_data2.vdf; the \
-             `init` macro expands cleanly",
+            "no Vensim run of the model is checked in; all_data2.vdf beside it \
+             holds historical data",
         ),
     },
     CorpusModel {
@@ -721,11 +718,11 @@ fn narrower_classifier_flags_registry_error_but_not_in_body_unknown_builtin() {
 /// the reference via `ensure_results` / VDF decoding. As of Phase 7
 /// (2026-05-15) NO metasd macro model is eligible: `Theil_2011.mdl`
 /// compiles+simulates cleanly but has no checked-in reference output (a
-/// documented prerequisite per the design); the models that *do* carry a
-/// sibling `.vdf` (FREE `free 6.mdl`, the `groupon` models) have heavy
-/// unrelated non-macro blockers. Every non-eligible model is annotated in
-/// `CORPUS` with its reason (surfaced for the parent to track). This test
-/// runs the eligible subset (currently empty) and asserts each match; it
+/// documented prerequisite per the design), the `.vdf` beside FREE's
+/// `free 6.mdl` holds data and not a run, and the `groupon` models, which
+/// have a run, have heavy unrelated non-macro blockers. Every non-eligible
+/// model is annotated in `CORPUS` with its reason (surfaced for the parent to
+/// track). This test runs the eligible subset (currently empty) and asserts each match; it
 /// also asserts every `Skip` reason is non-empty so a reason can never be
 /// silently dropped.
 #[test]
@@ -739,20 +736,8 @@ fn metasd_simulation_tier() {
                     .unwrap_or_else(|e| panic!("failed to read {}: {e}", m.path));
                 let dm = open_vensim(&contents)
                     .unwrap_or_else(|e| panic!("failed to parse {}: {e}", m.path));
-                let mut db = SimlinDb::default();
-                let sync = sync_from_datamodel_incremental(&mut db, &dm, None);
-                let compiled = compile_project_incremental(
-                    &db,
-                    sync.project,
-                    "main",
-                    simlin_engine::db::LtmOverlay::Off,
-                )
-                .unwrap_or_else(|e| panic!("compile failed for {}: {e}", m.path));
-                let mut vm = Vm::new(compiled)
-                    .unwrap_or_else(|e| panic!("VM creation failed for {}: {e}", m.path));
-                vm.run_to_end()
-                    .unwrap_or_else(|e| panic!("VM run failed for {}: {e}", m.path));
-                let results = vm.into_results();
+                let results =
+                    try_simulated(&dm).unwrap_or_else(|e| panic!("{} does not run: {e}", m.path));
 
                 // Decode the reference: `.vdf` via VdfFile, otherwise
                 // `load_csv` (tab/csv) / `load_dat`.

@@ -2143,6 +2143,226 @@ fn equation_reading_driven_flow_is_rejected() {
     assert_eq!(err.code, ErrorCode::ConveyorDrivenFlowRead);
 }
 
+/// A conveyor that can admit less than its inflow asks for changes that flow
+/// after every equation has read it, so an equation that reads it would see
+/// what was asked for: here 500 at each step while a full belt admits nothing.
+/// It is refused, whichever limit the conveyor has and whoever reads.
+#[test]
+fn an_equation_reading_a_limited_inflow_is_rejected() {
+    let refused = |conveyor: &str, readers: &str| {
+        let xml = wrap_model(&format!(
+            r#"
+    <stock name="Belt"><eqn>0</eqn><inflow>in_f</inflow><outflow>out_f</outflow>
+      {conveyor}</stock>
+    <flow name="in_f"><eqn>250</eqn></flow>
+    <flow name="out_f"><eqn>0</eqn></flow>
+    {readers}"#,
+        ));
+        let project = parse(&xml);
+        let main = project.models[0].name.clone();
+        let err = build_vm(&project, &main).expect_err(&format!("{conveyor} {readers}"));
+        assert_eq!(err.code, ErrorCode::ConveyorDrivenFlowRead);
+        err.get_details().unwrap_or_default()
+    };
+
+    let reader = r#"<aux name="reader"><eqn>in_f * 2</eqn></aux>"#;
+    for conveyor in [
+        "<conveyor><len>4</len><capacity>600</capacity></conveyor>",
+        "<conveyor><len>4</len><in_limit>100</in_limit></conveyor>",
+        "<conveyor><len>4</len><arrest>TIME > 5</arrest></conveyor>",
+        r#"<conveyor discrete="true"><len>4</len></conveyor>"#,
+    ] {
+        let why = refused(&conveyor.replace("> 5", "&gt; 5"), reader);
+        assert!(
+            why.contains("'reader'") && why.contains("'in_f'") && why.contains("'Belt'"),
+            "{conveyor}: {why}"
+        );
+    }
+
+    let full = "<conveyor><len>4</len><capacity>600</capacity></conveyor>";
+    for readers in [
+        r#"<stock name="reader"><eqn>in_f</eqn></stock>"#,
+        r#"<flow name="reader"><eqn>PREVIOUS(in_f, 0)</eqn></flow>"#,
+        r#"<aux name="reader"><eqn>SMTH1(in_f, 3)</eqn></aux>"#,
+        r#"<module name="reader"><connect to="reader.rate" from="in_f"/></module>
+        </variables></model><model name="reader"><variables>
+        <aux name="rate" access="input"><eqn>0</eqn></aux>"#,
+    ] {
+        let why = refused(full, readers);
+        assert!(why.contains("'reader'"), "{readers}: {why}");
+    }
+    let why = refused(
+        "<conveyor><len>4</len><capacity>in_f * 4</capacity></conveyor>",
+        "",
+    );
+    assert!(why.contains("<capacity>"), "{why}");
+}
+
+/// A conveyor with no limit admits all its inflow asks for that is no less than
+/// nothing, so an equation may read the flow and reads what was admitted: a
+/// report of the flows into a belt is ordinary
+/// (`test/conveyors/covid19_severity.stmx`). A limit that limits nothing is
+/// none: XMILE's default capacity is `INF`.
+#[test]
+fn an_equation_may_read_the_inflow_of_a_conveyor_without_limits() {
+    let table = |ys: &str| {
+        format!(
+            r#"<eqn>TIME</eqn><gf><xscale min="0" max="20"/><yscale min="-9" max="9"/><ypts>{ys}</ypts></gf>"#
+        )
+    };
+    let model = |limits: &str, asked: &str| {
+        wrap_model(&format!(
+            r#"
+    <stock name="belt"><eqn>0</eqn><inflow>in_f</inflow><outflow>out_f</outflow>
+      <conveyor><len>4</len>{limits}</conveyor></stock>
+    <flow name="in_f">{asked}</flow>
+    <flow name="out_f"><eqn>0</eqn></flow>
+    <aux name="reader"><eqn>in_f * 2</eqn></aux>"#
+        ))
+    };
+    let falling = "<eqn>8 - TIME</eqn>".to_string();
+    for (limits, asked, last) in [
+        ("", "<eqn>250 + TIME</eqn>".to_string(), 270.0),
+        ("<capacity>INF</capacity>", falling.clone(), 0.0),
+        ("<in_limit>(INF)</in_limit>", falling.clone(), 0.0),
+        ("<arrest>0</arrest>", falling.clone(), 0.0),
+        (
+            "<capacity>INF</capacity><in_limit>INF</in_limit><arrest>0</arrest>",
+            "<eqn>7</eqn>".to_string(),
+            7.0,
+        ),
+        ("", "<eqn>-7</eqn>".to_string(), 0.0),
+        ("", falling, 0.0),
+        ("", table("0,3,5"), 5.0),
+    ] {
+        let series = run_series(&model(limits, &asked), &["in_f", "reader"]);
+        assert_eq!(series[0].last(), Some(&last), "{limits} {asked}");
+        for (step, (flow, read)) in series[0].iter().zip(&series[1]).enumerate() {
+            assert_eq!(flow * 2.0, *read, "{limits} {asked}: step {step}");
+        }
+    }
+
+    // A flow whose table goes below nothing asks for what is not admitted, and
+    // is not one expression to bound; -1 is a limit, and one that moves may be.
+    for (limits, asked) in [
+        ("", table("5,3,-2")),
+        ("<capacity>-INF</capacity>", "<eqn>7</eqn>".to_string()),
+        ("<arrest>1</arrest>", "<eqn>7</eqn>".to_string()),
+        (
+            "<in_limit>1000 + TIME</in_limit>",
+            "<eqn>7</eqn>".to_string(),
+        ),
+    ] {
+        let project = parse(&model(limits, &asked));
+        let main = project.models[0].name.clone();
+        let err = build_vm(&project, &main)
+            .map(|_| ())
+            .expect_err(&format!("{limits} {asked}"));
+        assert_eq!(err.code, ErrorCode::ConveyorDrivenFlowRead, "{limits}");
+        let why = err.get_details().unwrap_or_default();
+        assert_eq!(why.contains("table"), asked.contains("gf"), "{why}");
+    }
+}
+
+/// Each belt of an arrayed conveyor admits its own element's request, and a
+/// reader of the element reads that.
+#[test]
+fn a_reader_of_an_arrayed_inflow_reads_what_each_belt_admitted() {
+    let xml = wrap_model(
+        r#"
+    <stock name="belt"><dimensions><dim name="D"/></dimensions><eqn>0</eqn><inflow>in_f</inflow><outflow>out_f</outflow>
+      <conveyor><len>4</len></conveyor></stock>
+    <flow name="in_f"><dimensions><dim name="D"/></dimensions>
+      <element subscript="a"><eqn>8 - TIME</eqn></element><element subscript="b"><eqn>TIME</eqn></element></flow>
+    <flow name="out_f"><dimensions><dim name="D"/></dimensions><eqn>0</eqn></flow>
+    <aux name="reader"><dimensions><dim name="D"/></dimensions><eqn>in_f[D] * 2</eqn></aux>"#,
+    )
+    .replace(
+        "<model><variables>",
+        r#"<dimensions><dim name="D"><elem name="a"/><elem name="b"/></dim></dimensions><model><variables>"#,
+    );
+    let series = run_series(&xml, &["in_f[a]", "reader[a]", "in_f[b]", "reader[b]"]);
+    assert_eq!(series[1].last(), Some(&0.0));
+    assert_eq!(series[3].last(), Some(&40.0));
+    for pair in series.chunks(2) {
+        assert!(pair[0].iter().zip(&pair[1]).all(|(f, r)| f * 2.0 == *r));
+    }
+}
+
+/// A flow with a table is what the table gives, and its equation only says
+/// where to read it, so one into a conveyor with no limit is the flow the same
+/// equation and table give anywhere else: with a reader or without, for one
+/// table and for the table of a single element.
+#[test]
+fn a_flow_read_from_a_table_enters_a_conveyor_as_the_table_has_it() {
+    let table =
+        r#"<gf><xscale min="-5" max="5"/><yscale min="0" max="9"/><ypts>1,2,3,4,5</ypts></gf>"#;
+    let reader = r#"<aux name="reader"><eqn>in_f * 2</eqn></aux>"#;
+    let each = r#"<aux name="reader"><dimensions><dim name="D"/></dimensions><eqn>in_f[D] * 2</eqn></aux>"#;
+    let one = format!("<eqn>TIME - 5</eqn>{table}");
+    let by_element = format!(
+        r#"<dimensions><dim name="D"/></dimensions><element subscript="a"><eqn>TIME - 5</eqn>{table}</element>
+<element subscript="b"><eqn>5 - TIME</eqn></element>"#
+    );
+    let d = r#"<dimensions><dim name="D"/></dimensions>"#;
+    for (dims, flow, reader, elements) in [
+        ("", &one, "", vec![""]),
+        ("", &one, reader, vec![""]),
+        (d, &by_element, "", vec!["[a]", "[b]"]),
+        (d, &by_element, each, vec!["[a]", "[b]"]),
+    ] {
+        let xml = wrap_model(&format!(
+            r#"
+    <stock name="belt">{dims}<eqn>0</eqn><inflow>in_f</inflow><outflow>out_f</outflow>
+      <conveyor><len>4</len></conveyor></stock>
+    <flow name="in_f">{flow}</flow>
+    <flow name="out_f">{dims}<eqn>0</eqn></flow>
+    <aux name="alone">{flow}</aux>{reader}"#
+        ))
+        .replace(
+            "<model><variables>",
+            r#"<dimensions><dim name="D"><elem name="a"/><elem name="b"/></dim></dimensions><model><variables>"#,
+        );
+        for element in elements {
+            let of = |name: &str| run_series(&xml, &[&format!("{name}{element}")]).remove(0);
+            let (flow, alone) = (of("in_f"), of("alone"));
+            for (step, (flow, alone)) in flow.iter().zip(&alone).enumerate() {
+                assert_eq!(*flow, alone.max(0.0), "in_f{element} at step {step}");
+            }
+            if !reader.is_empty() {
+                assert!(of("reader").iter().zip(&flow).all(|(r, f)| *r == f * 2.0));
+            }
+            if element != "[b]" {
+                // From 1 at the start, a quarter of a month at a time.
+                assert_eq!((flow[0], alone[20]), (1.0, 3.0));
+                // Nothing leaves in the first four months.
+                let entered: f64 = alone[..8].iter().map(|rate| rate * 0.25).sum();
+                assert!((of("belt")[8] - entered).abs() < 1e-9, "belt{element}");
+            }
+        }
+    }
+}
+
+/// A module's input is a read like an equation's: of a conveyor's outflow it
+/// would be the placeholder 0.
+#[test]
+fn a_module_input_reading_driven_flow_is_rejected() {
+    let xml = wrap_model(
+        r#"
+    <stock name="belt"><eqn>0</eqn><inflow>in_f</inflow><outflow>out_f</outflow>
+      <conveyor><len>4</len></conveyor></stock>
+    <flow name="in_f"><eqn>250</eqn></flow>
+    <flow name="out_f"><eqn>0</eqn></flow>
+    <module name="reader"><connect to="reader.rate" from="out_f"/></module>
+    </variables></model><model name="reader"><variables>
+    <aux name="rate" access="input"><eqn>0</eqn></aux>"#,
+    );
+    let project = parse(&xml);
+    let main = project.models[0].name.clone();
+    let err = build_vm(&project, &main).expect_err("a module input reads the outflow");
+    assert_eq!(err.code, ErrorCode::ConveyorDrivenFlowRead);
+}
+
 #[test]
 fn conveyor_capacity_reading_driven_flow_is_rejected() {
     // A conveyor PARAMETER expression (here `<capacity>`) that references a

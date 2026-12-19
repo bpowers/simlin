@@ -89,6 +89,24 @@ describe('WorkerBackend', () => {
       expect(initTransfers.length).toBe(1);
     });
 
+    test('a caller during init waits until the engine is loaded, or hears that it is not', async () => {
+      const { backend } = createTestPair();
+      void backend.init(loadWasmSource());
+      await backend.init();
+      expect(backend.isInitialized()).toBe(true);
+      // Both ends of these pairs are in one process, with one engine.
+      await backend.reset();
+
+      const { backend: broken } = createTestPair();
+      const first = broken.init(new Uint8Array([1, 2, 3]));
+      const second = broken.init();
+      await expect(first).rejects.toThrow();
+      await expect(second).rejects.toThrow();
+      // And the next one tries again.
+      await broken.init(loadWasmSource());
+      expect(broken.isInitialized()).toBe(true);
+    });
+
     test('reset returns to uninitialized', async () => {
       const { backend } = createTestPair();
       await backend.init(loadWasmSource());

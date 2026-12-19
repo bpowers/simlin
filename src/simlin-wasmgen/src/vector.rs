@@ -17,7 +17,7 @@
 //! of `temp_storage`. Each emitter reproduces the matching VM dispatch arm
 //! element-for-element:
 //!
-//! - [`emit_vector_select`] -- `vm.rs:2444-2502`
+//! - [`emit_vector_select`] -- `simlin_engine::vm_oracle::vector_select`
 //! - [`emit_vector_elm_map`] -- `simlin_engine::vm_oracle::vector_elm_map`
 //! - [`emit_vector_sort_order`] -- `simlin_engine::vm_oracle::vector_sort_order`
 //! - [`emit_rank`] -- `vm.rs:2540-2584`
@@ -351,23 +351,22 @@ struct StorageBase {
     prev_fallback_gated: bool,
 }
 
-// ── VectorSelect (vm.rs:2444-2502) ──────────────────────────────────────────
+// ── VectorSelect (vm_vector_select.rs) ──────────────────────────────────────
 
-/// Lower `VectorSelect`, mirroring `vm.rs:2444-2502`. The two operands are on the
-/// wasm stack as `[max_value, action]` (`action` on top, matching the VM popping
-/// `action` then `max_value`); the views are `expr_view = top`, `sel_view =
-/// top-1`. Zips the two views to `min(sel.size, expr.size)` with independent
-/// odometers, collects each `expr` value where `is_truthy(sel)`, then for an
-/// empty selection pushes `max_value`, else dispatches the `action` reduction
-/// (1=min, 2=mean, 3=max, 4=product, else sum). The single scalar result is left
-/// on the stack. An invalid input view pushes one NaN.
+/// Lower `VectorSelect`, mirroring `simlin_engine::vm_oracle::vector_select`,
+/// which states the rule. The two operands are on the wasm stack as `[missing,
+/// action]` (`action` on top, matching the VM popping `action` then `missing`);
+/// the views are `values = top`, `selection = top-1`, over the same elements in
+/// the same order. Each value whose selection is truthy is weighed as the
+/// action has it and gathered; an empty gathering yields `missing`, else the
+/// action's combination of what was gathered, or NaN for an action there is
+/// none of. The single scalar result is left on the stack.
 ///
-/// The gather is unrolled over the (compile-time) zip size; each selected value
-/// is appended to the vector scratch region with a runtime count, and the
-/// reduction is a single runtime pass over the collected values (mirroring the
-/// VM's `selected` Vec). `min`/`max` reproduce Rust's `f64::min`/`f64::max`
-/// (NaN-ignoring), not wasm `f64.min`/`f64.max` (NaN-propagating), so the fold
-/// matches the VM's `fold(±inf, f64::min/max)` exactly.
+/// The gather is unrolled over the (compile-time) element count; each weighed
+/// value is appended to the vector scratch region with a runtime count, and the
+/// reduction is a single runtime pass over the gathered values (mirroring the
+/// VM's `picked`). `min`/`max` reproduce Rust's `f64::min`/`f64::max`
+/// (NaN-ignoring), not wasm `f64.min`/`f64.max` (NaN-propagating).
 pub(crate) fn emit_vector_select(
     sel_view: &ViewDesc,
     expr_view: &ViewDesc,
@@ -378,6 +377,12 @@ pub(crate) fn emit_vector_select(
         return Err(WasmGenError::Unsupported(
             "wasmgen: VectorSelect over a dynamically-subscripted view is not supported"
                 .to_string(),
+        ));
+    }
+    let size = sel_view.size();
+    if size != expr_view.size() {
+        return Err(WasmGenError::Unsupported(
+            "wasmgen: VectorSelect over two views of different sizes".to_string(),
         ));
     }
 
@@ -395,25 +400,44 @@ pub(crate) fn emit_vector_select(
     f.instruction(&Ins::LocalSet(action));
     f.instruction(&Ins::LocalSet(max_value));
 
-    let size = sel_view.size().min(expr_view.size());
-
     // count = 0
     f.instruction(&Ins::I32Const(0));
     f.instruction(&Ins::LocalSet(count));
 
-    // Gather: for each i in 0..size, if is_truthy(sel[i]) push expr[i] into the
-    // scratch region at scratch[count] and bump count. The two odometers run
-    // independently; element `i` of each view is its row-major iteration index.
+    // Gather: for each i in 0..size, if is_truthy(sel[i]) append the weighed
+    // expr[i] to the scratch region at scratch[count] and bump count. The
+    // accumulators are free until the reduction, so two of them hold the pair.
+    let (selection, value) = (acc_sum, acc_prod);
     for i in 0..size {
         emit_view_element_load(sel_view, i, ctx, f)?;
+        f.instruction(&Ins::LocalTee(selection));
         emit_is_truthy(ctx, f);
         f.instruction(&Ins::If(BlockType::Empty));
-        // scratch[count] = expr[i]. f64.store wants [addr_i32, value_f64];
-        // addr = vector_scratch_base + count*8 (the constant base in memarg).
+        emit_view_element_load(expr_view, i, ctx, f)?;
+        f.instruction(&Ins::LocalSet(value));
+        // f64.store wants [addr_i32, value_f64]; addr = vector_scratch_base +
+        // count*8 (the constant base in memarg).
         f.instruction(&Ins::LocalGet(count));
         f.instruction(&Ins::I32Const(SLOT_SIZE as i32));
         f.instruction(&Ins::I32Mul);
-        emit_view_element_load(expr_view, i, ctx, f)?;
+        // action == 5 -> value^selection; 0..=4 -> selection * value; else value
+        f.instruction(&Ins::LocalGet(action));
+        f.instruction(&Ins::I32Const(5));
+        f.instruction(&Ins::I32Eq);
+        f.instruction(&Ins::If(BlockType::Result(ValType::F64)));
+        f.instruction(&Ins::LocalGet(value));
+        f.instruction(&Ins::LocalGet(selection));
+        f.instruction(&Ins::Call(ctx.helpers.pow));
+        f.instruction(&Ins::Else);
+        f.instruction(&Ins::LocalGet(selection));
+        f.instruction(&Ins::LocalGet(value));
+        f.instruction(&Ins::F64Mul);
+        f.instruction(&Ins::LocalGet(value));
+        f.instruction(&Ins::LocalGet(action));
+        f.instruction(&Ins::I32Const(5));
+        f.instruction(&Ins::I32LtU);
+        f.instruction(&Ins::Select);
+        f.instruction(&Ins::End);
         f.instruction(&Ins::F64Store(memarg(u64::from(ctx.vector_scratch_base))));
         // count += 1
         f.instruction(&Ins::LocalGet(count));
@@ -488,31 +512,29 @@ pub(crate) fn emit_vector_select(
     f.instruction(&Ins::End); // end $reduce loop
     f.instruction(&Ins::End); // end $reduce_exit block
 
-    // result = match action { 1 => min, 2 => sum/count, 3 => max, 4 => prod,
-    //                         _ => sum }. wasm `select` pops [v1, v2, cond] and
-    // yields the DEEPER `v1` when cond != 0, so the running default (`sum`) is the
-    // deeper operand, each override is pushed shallower, and the condition is
-    // `action != n` -- keeping the running value unless `action == n`. (Same
-    // pattern as `math::emit_quadrant_select`.)
-    f.instruction(&Ins::LocalGet(acc_sum)); // default: sum (action 0/5/..)
-    // action == 4 -> product
-    f.instruction(&Ins::LocalGet(acc_prod));
-    push_action_ne(f, action, 4);
-    f.instruction(&Ins::Select);
-    // action == 3 -> max
-    f.instruction(&Ins::LocalGet(acc_max));
-    push_action_ne(f, action, 3);
-    f.instruction(&Ins::Select);
-    // action == 2 -> mean (sum / count)
+    // result = NaN, then each combination in turn where the action is one of
+    // its own. wasm `select` pops [v1, v2, cond] and yields the DEEPER `v1`
+    // when cond != 0, so the running value is the deeper operand, the
+    // combination is pushed shallower, and the condition keeps the running
+    // value unless the action names this one. (Same pattern as
+    // `math::emit_quadrant_select`.)
+    f.instruction(&f64_const(f64::NAN));
+    for (acc, actions) in [
+        (acc_sum, &[0, 6][..]),
+        (acc_prod, &[1, 5, 7][..]),
+        (acc_min, &[2, 8][..]),
+        (acc_max, &[3, 9][..]),
+    ] {
+        f.instruction(&Ins::LocalGet(acc));
+        push_action_is_none_of(f, action, actions);
+        f.instruction(&Ins::Select);
+    }
+    // mean (sum / count)
     f.instruction(&Ins::LocalGet(acc_sum));
     f.instruction(&Ins::LocalGet(count));
     f.instruction(&Ins::F64ConvertI32S);
     f.instruction(&Ins::F64Div);
-    push_action_ne(f, action, 2);
-    f.instruction(&Ins::Select);
-    // action == 1 -> min
-    f.instruction(&Ins::LocalGet(acc_min));
-    push_action_ne(f, action, 1);
+    push_action_is_none_of(f, action, &[4, 10]);
     f.instruction(&Ins::Select);
 
     f.instruction(&Ins::End); // end if count == 0
@@ -528,13 +550,16 @@ fn is_dynamic_select(sel_view: &ViewDesc, expr_view: &ViewDesc) -> bool {
     is_dynamic(sel_view) || is_dynamic(expr_view)
 }
 
-/// Push i32 `1` when the i32 in `action_local` does NOT equal `n` -- the "keep
-/// the running default" condition for the `VectorSelect` action-dispatch selects
-/// (the override is taken only when `action == n`).
-fn push_action_ne(f: &mut Function, action_local: u32, n: i32) {
-    f.instruction(&Ins::LocalGet(action_local));
-    f.instruction(&Ins::I32Const(n));
-    f.instruction(&Ins::I32Ne);
+/// Push i32 `1` when the i32 in `action_local` is none of `actions` -- the "keep
+/// the running value" condition of the `VectorSelect` action dispatch.
+fn push_action_is_none_of(f: &mut Function, action_local: u32, actions: &[i32]) {
+    f.instruction(&Ins::I32Const(1));
+    for &action in actions {
+        f.instruction(&Ins::LocalGet(action_local));
+        f.instruction(&Ins::I32Const(action));
+        f.instruction(&Ins::I32Ne);
+        f.instruction(&Ins::I32And);
+    }
 }
 
 /// Push `f64::min(a, b)` for `[a, b]` on the wasm stack, reproducing Rust's
@@ -834,6 +859,35 @@ fn emit_vector_sort_order_body(
     ctx: &EmitCtx,
     f: &mut Function,
 ) -> Result<(), WasmGenError> {
+    emit_each_sorted_row(
+        input_view,
+        ascending,
+        ctx,
+        f,
+        |f, row, place, element_addr| {
+            // temp[temp_off + row + place] = pair[place].idx.
+            let temp_addr = temp_element_byte_addr(ctx, write_temp_id, (row + place) as u32)?;
+            f.instruction(&Ins::I32Const(0));
+            f.instruction(&Ins::I32Const(0));
+            f.instruction(&Ins::F64Load(memarg(element_addr)));
+            f.instruction(&Ins::F64Store(memarg(temp_addr)));
+            Ok(())
+        },
+    )
+}
+
+/// Sort each row of the view, mirroring the VM's walk
+/// (`vm_vector_sort_order::each_sorted_row`): the `(value, element 0..inner)`
+/// pairs of a row are staged into the vector scratch region and sorted by the
+/// runtime [`emit_stable_sort`] helper, then `scatter` is given the row's first
+/// slot, each place in sorted order, and the address its element is at.
+fn emit_each_sorted_row(
+    input_view: &ViewDesc,
+    ascending: u32,
+    ctx: &EmitCtx,
+    f: &mut Function,
+    mut scatter: impl FnMut(&mut Function, usize, usize, u64) -> Result<(), WasmGenError>,
+) -> Result<(), WasmGenError> {
     let size = input_view.size();
     let n_dims = input_view.dims.len();
     let inner = if n_dims == 0 {
@@ -850,18 +904,17 @@ fn emit_vector_sort_order_body(
     // Iterate rows in row-major logical order; each block of `inner` iterations
     // is one row (mirroring the VM's `increment_indices` walk -- element
     // `iter_idx` of the view, read row-major, is `flat_element_offset(iter_idx)`).
-    let mut i = 0usize;
-    while i < size {
-        // Gather: pair[local_idx] = (value = input[i + local_idx], idx = local_idx).
-        for local_idx in 0..inner {
-            let pair_val_addr = scratch + (local_idx as u64) * (PAIR_BYTES as u64);
+    for row in (0..size).step_by(inner) {
+        // Gather: pair[element] = (value = input[row + element], idx = element).
+        for element in 0..inner {
+            let pair_val_addr = scratch + (element as u64) * (PAIR_BYTES as u64);
             // value slot
             f.instruction(&Ins::I32Const(0));
-            emit_view_element_load(input_view, i + local_idx, ctx, f)?;
+            emit_view_element_load(input_view, row + element, ctx, f)?;
             f.instruction(&Ins::F64Store(memarg(pair_val_addr)));
             // idx slot (+8)
             f.instruction(&Ins::I32Const(0));
-            f.instruction(&f64_const(local_idx as f64));
+            f.instruction(&f64_const(element as f64));
             f.instruction(&Ins::F64Store(memarg(pair_val_addr + 8)));
         }
 
@@ -871,29 +924,22 @@ fn emit_vector_sort_order_body(
         f.instruction(&Ins::LocalGet(ascending));
         f.instruction(&Ins::Call(ctx.helpers.stable_sort));
 
-        // Scatter: temp[temp_off + i + rank] = pair[rank].idx.
-        for rank in 0..inner {
-            let pair_idx_addr = scratch + (rank as u64) * (PAIR_BYTES as u64) + 8;
-            let temp_addr = temp_element_byte_addr(ctx, write_temp_id, (i + rank) as u32)?;
-            f.instruction(&Ins::I32Const(0));
-            f.instruction(&Ins::I32Const(0));
-            f.instruction(&Ins::F64Load(memarg(pair_idx_addr)));
-            f.instruction(&Ins::F64Store(memarg(temp_addr)));
+        for place in 0..inner {
+            let element_addr = scratch + (place as u64) * (PAIR_BYTES as u64) + 8;
+            scatter(f, row, place, element_addr)?;
         }
-
-        i += inner;
     }
     Ok(())
 }
 
-// ── Rank (vm.rs:2540-2584) ───────────────────────────────────────────────────
+// ── Rank (vm_vector_sort_order.rs) ───────────────────────────────────────────
 
-/// Lower `Rank { write_temp_id }`, mirroring `vm.rs:2540-2584`. `input_view =
-/// top`; the `direction` operand is popped. Over the WHOLE view, the `(value,
-/// orig_idx 0..size)` pairs are staged into the vector scratch region and sorted
-/// (ascending if `direction == 1`, else descending) by [`emit_stable_sort`], then
-/// `temp[orig_idx] = rank_0based + 1` (1-based, indexed by original position) is
-/// written. An invalid input view fills the temp with NaN.
+/// Lower `Rank { write_temp_id }`, mirroring
+/// `simlin_engine::vm_oracle::vector_rank`. `input_view = top`; the `direction`
+/// operand is popped, and is ascending when it is above 0. Each row is sorted as
+/// [`emit_vector_sort_order`]'s is, and `temp[row + element] = place + 1` (from 1,
+/// indexed by the element's own position) is written. An invalid input view fills
+/// the temp with NaN.
 pub(crate) fn emit_rank(
     input_view: &ViewDesc,
     write_temp_id: u8,
@@ -901,7 +947,9 @@ pub(crate) fn emit_rank(
     f: &mut Function,
 ) -> Result<(), WasmGenError> {
     let ascending = ctx.vector_i32_locals[0];
-    pop_direction_to_ascending(ascending, ctx, f);
+    f.instruction(&f64_const(0.0));
+    f.instruction(&Ins::F64Gt);
+    f.instruction(&Ins::LocalSet(ascending));
 
     emit_with_validity_gate(&[input_view], write_temp_id, ctx, f, |ctx, f| {
         emit_rank_body(input_view, write_temp_id, ascending, ctx, f)
@@ -916,62 +964,31 @@ fn emit_rank_body(
     ctx: &EmitCtx,
     f: &mut Function,
 ) -> Result<(), WasmGenError> {
-    let size = input_view.size();
-    if size == 0 {
-        return Ok(());
-    }
-    let scratch = u64::from(ctx.vector_scratch_base);
-    let temp_off = *ctx
-        .ctx
-        .temp_offsets
-        .get(write_temp_id as usize)
-        .ok_or_else(|| {
-            WasmGenError::Unsupported(format!("wasmgen: temp id {write_temp_id} out of range"))
-        })?;
-
-    // Gather: pair[orig_idx] = (value = input[orig_idx], idx = orig_idx).
-    for orig_idx in 0..size {
-        let pair_val_addr = scratch + (orig_idx as u64) * (PAIR_BYTES as u64);
-        f.instruction(&Ins::I32Const(0));
-        emit_view_element_load(input_view, orig_idx, ctx, f)?;
-        f.instruction(&Ins::F64Store(memarg(pair_val_addr)));
-        f.instruction(&Ins::I32Const(0));
-        f.instruction(&f64_const(orig_idx as f64));
-        f.instruction(&Ins::F64Store(memarg(pair_val_addr + 8)));
-    }
-
-    // stable_sort(scratch, size, ascending)
-    f.instruction(&Ins::I32Const(ctx.vector_scratch_base as i32));
-    f.instruction(&Ins::I32Const(size as i32));
-    f.instruction(&Ins::LocalGet(ascending));
-    f.instruction(&Ins::Call(ctx.helpers.stable_sort));
-
-    // Scatter by ORIGINAL position: for each rank, orig_idx = pair[rank].idx
-    // (runtime); temp[temp_off + orig_idx] = rank + 1. The destination slot is
-    // runtime-indexed (it depends on the sorted permutation), so the dynamic
-    // address part is `orig_idx * 8` and the constant `temp_storage_base +
-    // temp_off*8` rides in the `memarg.offset`. f64.store wants
-    // [addr_i32, value_f64], so push the address first, then `rank + 1`.
-    let temp_base_byte =
-        u64::from(ctx.temp_storage_base) + (temp_off as u64) * u64::from(SLOT_SIZE);
-    for rank in 0..size {
-        let pair_idx_addr = scratch + (rank as u64) * (PAIR_BYTES as u64) + 8;
-        // dynamic addr = orig_idx * 8, where orig_idx = trunc(pair[rank].idx).
-        f.instruction(&Ins::I32Const(0));
-        f.instruction(&Ins::F64Load(memarg(pair_idx_addr)));
-        f.instruction(&Ins::I32TruncSatF64S);
-        f.instruction(&Ins::I32Const(SLOT_SIZE as i32));
-        f.instruction(&Ins::I32Mul);
-        // value = rank + 1 (1-based)
-        f.instruction(&f64_const((rank + 1) as f64));
-        f.instruction(&Ins::F64Store(memarg(temp_base_byte)));
-    }
-    Ok(())
+    emit_each_sorted_row(
+        input_view,
+        ascending,
+        ctx,
+        f,
+        |f, row, place, element_addr| {
+            // The slot written depends on the sorted order, so `element * 8` is the
+            // dynamic part of the address and the row's first slot rides in the
+            // `memarg.offset`. f64.store wants [addr_i32, value_f64].
+            let row_addr = temp_element_byte_addr(ctx, write_temp_id, row as u32)?;
+            f.instruction(&Ins::I32Const(0));
+            f.instruction(&Ins::F64Load(memarg(element_addr)));
+            f.instruction(&Ins::I32TruncSatF64S);
+            f.instruction(&Ins::I32Const(SLOT_SIZE as i32));
+            f.instruction(&Ins::I32Mul);
+            f.instruction(&f64_const((place + 1) as f64));
+            f.instruction(&Ins::F64Store(memarg(row_addr)));
+            Ok(())
+        },
+    )
 }
 
 /// Pop the `direction` operand off the wasm stack (the VM does `.round() as
 /// i32`), compute `ascending = (round(direction) == 1) as i32`, and store it in
-/// `ascending_local`. Shared by `VectorSortOrder`/`Rank`.
+/// `ascending_local`, for `VectorSortOrder`.
 fn pop_direction_to_ascending(ascending_local: u32, ctx: &EmitCtx, f: &mut Function) {
     // The round's two f64 temps (`scratch_local` + `apply_locals[0]`) are both
     // free here -- nothing survives across this direction pop.

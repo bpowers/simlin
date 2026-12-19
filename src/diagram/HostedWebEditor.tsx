@@ -10,11 +10,19 @@ import { Editor, ProtobufProjectData } from './Editor';
 import Button from './components/Button';
 import CircularProgress from './components/CircularProgress';
 import { ErrorBoundary } from './ErrorBoundary';
-import { LoadErrorReason, ProjectEndpoint, SaveErrorReason, loadProject, saveProject } from './hosted-web-editor-core';
+import {
+  LoadErrorReason,
+  ProjectEndpoint,
+  SaveErrorReason,
+  loadProject,
+  projectApiPath,
+} from './hosted-web-editor-core';
 // Imported as a namespace so the delete-flow navigation and DELETE go through
 // `core.*`, which a test can intercept with a spy (jsdom's
 // window.location.assign is itself non-spyable).
 import * as core from './hosted-web-editor-core';
+import { ProjectSaver } from './project-saver';
+import { discard, projectLeft, setUnsaved, takeBack, whenClosed, type KeptProject } from './unsaved-projects';
 
 import styles from './HostedWebEditor.module.css';
 
@@ -64,6 +72,11 @@ export function HostedWebEditor(props: HostedWebEditorProps): React.ReactElement
   const [projectBinary, setProjectBinary] = React.useState<Readonly<Uint8Array> | undefined>(undefined);
   const [projectVersion, setProjectVersion] = React.useState<number>(-1);
   const [saveFailure, setSaveFailure] = React.useState<SaveFailure | undefined>(undefined);
+  const [newDiagramEditor, setNewDiagramEditor] = React.useState(core.choseNewDiagramEditor);
+  const handleNewDiagramEditorChange = React.useCallback((on: boolean): void => {
+    core.rememberNewDiagramEditor(on);
+    setNewDiagramEditor(on);
+  }, []);
   // Set when a save 409s: the server has a newer version than `currVersion`.
   // The editor's controller sends its last server-ACKNOWLEDGED version and
   // only learns a new one from a successful save (render-cache drift can no
@@ -76,6 +89,15 @@ export function HostedWebEditor(props: HostedWebEditorProps): React.ReactElement
   // Cleared on a successful save and irrelevant after the reload recovery.
   const staleVersion = React.useRef<number | undefined>(undefined);
 
+  // The project came from what could not be saved the last time it was left.
+  const [takenBack, setTakenBack] = React.useState(false);
+  // What the last save could not save. Kept beside the state, which is gone
+  // when the project is saved after it was left.
+  const failed = React.useRef<{ reason: SaveErrorReason; data: ProtobufProjectData['data']; version: number }>(
+    undefined,
+  );
+  const saver = React.useRef<ProjectSaver>(undefined);
+
   const getBaseURL = (): string => props.baseURL ?? baseURL;
 
   // The project endpoint is rebuilt per call (cheap) so escaped async callbacks
@@ -85,6 +107,7 @@ export function HostedWebEditor(props: HostedWebEditorProps): React.ReactElement
     username,
     projectName,
   });
+  const project = { path: projectApiPath(makeEndpoint()), username, projectName };
 
   // Mount guard for post-await setState, mirroring the class's `unmounted` flag.
   // Cleared in the effect cleanup so a load that already left the macrotask queue
@@ -118,12 +141,27 @@ export function HostedWebEditor(props: HostedWebEditorProps): React.ReactElement
   const runLoad = async (): Promise<void> => {
     loadAttemptAuth.current = latestAuth.current;
     loadInFlight.current = true;
+    // Left a moment ago, it may still be on its way to the server.
+    await whenClosed(project.path);
+    if (!mounted.current) {
+      return;
+    }
+    const work = readOnlyMode ? undefined : takeBack(project.path)?.work;
+    if (work !== undefined) {
+      loadInFlight.current = false;
+      saver.current = new ProjectSaver(makeEndpoint(), { ...work.serverCopy, inDoubt: true });
+      setTakenBack(true);
+      setProjectBinary(work.data);
+      setProjectVersion(work.version);
+      return;
+    }
     const result = await loadProject(makeEndpoint());
     loadInFlight.current = false;
     if (!mounted.current) {
       return;
     }
     if (result.kind === 'loaded') {
+      saver.current = new ProjectSaver(makeEndpoint(), { stored: result.projectBinary, inDoubt: false });
       setProjectBinary(result.projectBinary);
       setProjectVersion(result.projectVersion);
       setLoadFailure(undefined);
@@ -198,28 +236,55 @@ export function HostedWebEditor(props: HostedWebEditorProps): React.ReactElement
     void runLoad();
   }, [authenticatedUserId]);
 
-  const handleSave = async (project: ProtobufProjectData, currVersion: number): Promise<number | undefined> => {
+  const handleSave = async (contents: ProtobufProjectData, currVersion: number): Promise<number | undefined> => {
     if (readOnlyMode) return undefined;
+    const sent = { data: contents.data, version: currVersion };
 
     if (staleVersion.current === currVersion) {
       // A known-stale version: re-POSTing would just 409 again (see the
       // staleVersion comment above). The conflict banner is already up; keep
       // the editor's in-memory work intact and skip the request.
+      failed.current = { reason: 'conflict', ...sent };
       return undefined;
     }
 
-    const result = await saveProject(makeEndpoint(), project, currVersion);
+    // There is an Editor to save only once the project is loaded.
+    const result = await saver.current!.save(contents, currVersion);
     if (result.kind === 'error') {
       if (result.reason === 'conflict') {
         staleVersion.current = currVersion;
       }
+      failed.current = { reason: result.reason, ...sent };
       setSaveFailure({ reason: result.reason, message: result.message });
       return undefined;
     }
+    failed.current = undefined;
     staleVersion.current = undefined;
     setSaveFailure(undefined);
     setProjectVersion(result.version);
     return result.version;
+  };
+
+  const handleUnsaved = (unsaved: boolean): void => setUnsaved(project, unsaved);
+
+  // Left, the project is saved while the person goes on elsewhere.
+  const handleClose = (closed: Promise<boolean>): void => {
+    const end = async (): Promise<KeptProject | undefined> => {
+      if (await closed) {
+        return undefined;
+      }
+      if (failed.current === undefined) {
+        return { ...project, reason: 'other' };
+      }
+      const { reason, data, version } = failed.current;
+      return { ...project, reason, work: { data, version, serverCopy: saver.current!.serverCopy } };
+    };
+    projectLeft(project, end());
+  };
+
+  const handleReload = (): void => {
+    discard(project.path);
+    core.reloadPage();
   };
 
   const handleDelete = async (): Promise<void> => {
@@ -229,6 +294,7 @@ export function HostedWebEditor(props: HostedWebEditorProps): React.ReactElement
     // stays open for a retry) can surface the message; once a project loads,
     // loadFailure is no longer rendered. On success it returns the home URL.
     const homeUrl = await core.deleteProject(makeEndpoint());
+    discard(project.path);
     // Full navigation back to the project list so it refetches without the
     // just-deleted project. Routed through the core namespace so it is mockable.
     core.redirectToHome(homeUrl);
@@ -290,7 +356,7 @@ export function HostedWebEditor(props: HostedWebEditorProps): React.ReactElement
         // Reload discards local work, so it is styled as a destructive choice,
         // not the primary happy path; "keep editing" is simply not clicking.
         action = (
-          <Button variant="outlined" color="error" size="small" onClick={() => core.reloadPage()}>
+          <Button variant="outlined" color="error" size="small" onClick={handleReload}>
             Reload and discard my changes
           </Button>
         );
@@ -310,6 +376,18 @@ export function HostedWebEditor(props: HostedWebEditorProps): React.ReactElement
             Sign in in a new tab
           </Button>
         );
+        break;
+      case 'too-large':
+        title = 'This project is too large to save';
+        body =
+          "Your changes are still here, but they won't be saved while the project is this large. " +
+          'To keep a copy, choose Download model in the menu.';
+        action = undefined;
+        break;
+      case 'lost':
+        title = 'No connection to the server';
+        body = "Your latest changes may not be saved. We'll try again as you keep editing.";
+        action = undefined;
         break;
       default:
         title = 'Changes not saved';
@@ -341,10 +419,16 @@ export function HostedWebEditor(props: HostedWebEditorProps): React.ReactElement
           initialProjectVersion={projectVersion}
           name={projectName}
           embedded={embedded}
+          initialProjectUnsaved={takenBack}
           onSave={handleSave}
+          onUnsaved={readOnlyMode ? undefined : handleUnsaved}
+          onClose={readOnlyMode ? undefined : handleClose}
+          onReload={handleReload}
           onDeleteProject={readOnlyMode ? undefined : handleDelete}
           readOnlyMode={readOnlyMode}
           moduleCreationEnabled={moduleCreationEnabled}
+          newDiagramEditor={newDiagramEditor}
+          onNewDiagramEditorChange={handleNewDiagramEditorChange}
         />
       </ErrorBoundary>
       {getSaveFailureBanner()}

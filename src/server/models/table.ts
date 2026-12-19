@@ -20,6 +20,17 @@ export class AlreadyExistsError extends Error {
 }
 
 /**
+ * Rejection contract for `Table.create` and `Table.update` when a message does
+ * not fit in one row, even compressed. Nothing was written.
+ */
+export class TooLargeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'TooLargeError';
+  }
+}
+
+/**
  * Sentinel thrown inside FirestoreTable.update's transaction callback when
  * a conditional precondition does not hold; update maps it to its `null`
  * return. This keeps `null` meaning exactly "precondition failed" -- the

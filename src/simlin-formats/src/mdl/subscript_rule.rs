@@ -22,6 +22,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::mdl::ast::{Equation, Expr, MdlItem, Subscript};
+use crate::mdl::convert::get_lhs;
 use crate::mdl::reader::EquationReader;
 use simlin_base::common::canonicalize;
 use simlin_base::datamodel::Project;
@@ -89,6 +90,82 @@ pub fn ranges_not_on_the_left(mdl: &str, project: &Project) -> Vec<String> {
     found
 }
 
+/// Each reference of the MDL text `mdl` to an arrayed variable that names no
+/// subscripts, as `variable: reference`. A name is arrayed when some equation
+/// of the text defines it with subscripts. Macro bodies are not checked.
+///
+/// Every Vensim file of the corpus names the subscripts of every arrayed
+/// variable it reads (`every_vensim_file_names_an_arrayed_variables_subscripts`),
+/// where XMILE prefers an equation that leaves them out ("when all indices are
+/// dimension names, they can be omitted", XMILE 1.0 section 3.7.1). Whether
+/// Vensim reads a name without them is not tried.
+pub fn arrayed_names_without_subscripts(mdl: &str) -> Vec<String> {
+    let equations: Vec<_> = EquationReader::new(mdl)
+        .filter_map(|item| match item {
+            Ok(MdlItem::Equation(eq)) => Some(eq.equation),
+            _ => None,
+        })
+        .collect();
+    let arrayed: HashSet<String> = equations
+        .iter()
+        .filter_map(get_lhs)
+        .filter(|lhs| !lhs.subscripts.is_empty())
+        .map(|lhs| canonicalize(&lhs.name).into_owned())
+        .collect();
+    let mut found = Vec::new();
+    for equation in &equations {
+        let (lhs, rhs) = match equation {
+            Equation::Regular(lhs, expr) | Equation::Data(lhs, Some(expr)) => (lhs, expr),
+            Equation::WithLookup(lhs, input, _) => (lhs, input.as_ref()),
+            _ => continue,
+        };
+        names_without_subscripts(rhs, &mut |name| {
+            if arrayed.contains(canonicalize(name).as_ref()) {
+                found.push(format!("{}: {name}", lhs.name));
+            }
+        });
+    }
+    found
+}
+
+/// Whether a save's `warnings` say that `bare`, one of
+/// [`arrayed_names_without_subscripts`] of it, was left so.
+pub fn is_said(bare: &str, warnings: &[super::ExportWarning]) -> bool {
+    let Some((variable, name)) = bare.split_once(": ") else {
+        return false;
+    };
+    let said = format!("the equation for '{variable}' reads ");
+    warnings.iter().any(|warning| {
+        let message = &warning.message;
+        message.starts_with(&said) && message.contains(&format!("'{name}'"))
+    })
+}
+
+/// Call `found` with every name `expr` reads or calls without subscripts.
+fn names_without_subscripts(expr: &Expr<'_>, found: &mut impl FnMut(&str)) {
+    match expr {
+        Expr::Var(name, subs, _) => {
+            if subs.is_empty() {
+                found(name);
+            }
+        }
+        Expr::App(name, subs, args, _, outputs, _) => {
+            if subs.is_empty() {
+                found(name);
+            }
+            for arg in args.iter().chain(outputs) {
+                names_without_subscripts(arg, found);
+            }
+        }
+        Expr::Op1(_, e, _) | Expr::Paren(e, _) => names_without_subscripts(e, found),
+        Expr::Op2(_, l, r, _) => {
+            names_without_subscripts(l, found);
+            names_without_subscripts(r, found);
+        }
+        Expr::Const(..) | Expr::Literal(..) | Expr::Na(_) => {}
+    }
+}
+
 /// Every name `expr` uses as a subscript without a `!`, canonical.
 fn ranges_named(expr: &Expr<'_>, out: &mut Vec<String>) {
     let subscripts = |subs: &[Subscript<'_>], out: &mut Vec<String>| {
@@ -117,7 +194,7 @@ fn ranges_named(expr: &Expr<'_>, out: &mut Vec<String>) {
 
 #[cfg(test)]
 mod tests {
-    use super::ranges_not_on_the_left;
+    use super::{arrayed_names_without_subscripts, ranges_not_on_the_left};
 
     const DIMS: &str = "DimA: A1, A2, A3 ~~|\nSubA: A2, A3 ~~|\nDimB: B1, B2, B3 ~~|\n\
         DimM: M1, M2, M3 -> DimA ~~|\nPrev: P1, P2 -> SubA ~~|\nDimC <-> DimA ~~|\n\
@@ -182,6 +259,35 @@ mod tests {
             let source = format!("{DIMS}{equations}\n{CONTROL}");
             let project = crate::mdl::parse_mdl(&source).expect("the source reads");
             let found = ranges_not_on_the_left(&source, &project);
+            assert_eq!(found, *flagged, "{equations}");
+        }
+    }
+
+    /// Each row: the equations, and the references flagged. Every arm the
+    /// check walks has a row it flags.
+    #[test]
+    fn an_arrayed_name_is_flagged_wherever_it_has_no_subscripts() {
+        let rows: &[(&str, &[&str])] = &[
+            ("x[DimA] = y ~~|", &["x: y"]),
+            ("x = y ~~|", &["x: y"]),
+            ("S[DimA] = INTEG(y - Y, 0) ~~|", &["S: y", "S: Y"]),
+            ("x[DimA] = SUM(yb) + -(yb) ~~|", &["x: yb", "x: yb"]),
+            ("x[DimB] = tbl(Time) ~~|", &["x: tbl"]),
+            ("x[DimB] = tbl[DimB](y) ~~|", &["x: y"]),
+            ("x = WITH LOOKUP(y, ((0,0),(1,1))) ~~|", &["x: y"]),
+            ("x[DimA] := y ~~|", &["x: y"]),
+            (
+                "x[DimA] :EXCEPT: [A1] = y ~~|\nx[A1] = y[A1] ~~|",
+                &["x: y"],
+            ),
+            // Passed: subscripts written, a scalar, a dimension as a value.
+            ("x[DimA] = y[DimA] + SUM(yb[DimB!]) + DimA ~~|", &[]),
+            ("k = 1 ~~|\nx[DimA] = k ~~|", &[]),
+            ("x[DimB] = tbl[DimB](Time) ~~|", &[]),
+        ];
+        for (equations, flagged) in rows {
+            let source = format!("{DIMS}{equations}\n{CONTROL}");
+            let found = arrayed_names_without_subscripts(&source);
             assert_eq!(found, *flagged, "{equations}");
         }
     }

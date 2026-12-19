@@ -121,8 +121,10 @@ export function adoptInstance(exports: WebAssembly.Exports, fallbackMemory: WebA
   // The module's own exported memory wins over the import we supplied.
   wasmMemory = exports.memory instanceof WebAssembly.Memory ? exports.memory : fallbackMemory;
 
-  // Install the Rust panic hook so panic messages are captured in a global
-  // buffer rather than silently lost to `unreachable` traps.
+  // Before any other call: this runs what the module has to run as it starts,
+  // without which nothing compiles, and installs the Rust panic hook so panic
+  // messages are captured in a global buffer rather than silently lost to
+  // `unreachable` traps.
   const initFn = exports.simlin_init as (() => void) | undefined;
   if (initFn) {
     initFn();

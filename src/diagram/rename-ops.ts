@@ -7,7 +7,7 @@
 import { canonicalize } from '@simlin/core/canonicalize';
 import { isNamedViewElement, type StockFlowView, type ViewElement } from '@simlin/core/datamodel';
 
-import { encodeNameNewlines } from './drawing/common';
+import { encodeNameNewlines, storedName } from './drawing/common';
 
 /**
  * The view a rename produces: every named element whose name is `oldName`
@@ -17,12 +17,14 @@ import { encodeNameNewlines } from './drawing/common';
  * the renameVariable op from the relabeled element (`from` its committed ident,
  * `to` its new name).
  *
- * The new name is the user's typed name RAW, with line breaks encoded to the
- * stored backslash-n form (a raw newline would canonicalize into a malformed
- * ident) but NOT canonicalized: the engine stores display spellings verbatim
- * and does all matching canonically (issue #890), so canonicalizing would
- * downgrade the stored display name, and a case-only rename ("students" ->
- * "Students") would restamp a preserved spelling (issue #906).
+ * `oldName` is the element's name as stored. Its label cannot stand in for it:
+ * a label shows underscores as spaces, and a run of them is then one.
+ *
+ * The new name is the user's typed name as `storedName` spells it (line breaks
+ * encoded, a name with a period quoted) but NOT canonicalized: the engine stores
+ * display spellings verbatim and does all matching canonically (issue #890), so
+ * canonicalizing would downgrade the stored display name, and a case-only rename
+ * ("students" -> "Students") would restamp a preserved spelling (issue #906).
  *
  * The element takes the new name's ident too. Elements are matched by name,
  * not by `ident`, so a second rename while the first is pending (or a rename of
@@ -33,7 +35,7 @@ import { encodeNameNewlines } from './drawing/common';
  */
 export function relabelVariable(view: StockFlowView, oldName: string, newName: string): StockFlowView {
   const oldIdent = canonicalize(encodeNameNewlines(oldName));
-  const encodedName = encodeNameNewlines(newName);
+  const encodedName = storedName(newName);
   const newIdent = canonicalize(encodedName);
   const elements = view.elements.map((element: ViewElement) => {
     if (!isNamedViewElement(element) || canonicalize(element.name) !== oldIdent) {

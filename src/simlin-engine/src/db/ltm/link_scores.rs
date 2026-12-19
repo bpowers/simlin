@@ -4034,10 +4034,23 @@ pub(super) fn emit_agg_to_target_link_scores(
 
     match ast {
         Ast::Scalar(expr) => {
-            // A scalar `to` cannot reference a reducer in a way that makes
-            // the agg arrayed (a scalar target has no iterated dims), so
-            // the agg is always scalar here.
-            debug_assert!(!agg_is_arrayed, "a scalar target implies a scalar agg");
+            // A reducer's agg is scalar under a scalar `to`, which has no
+            // iterated dims. A rank's is over what it ranks, and one score
+            // cannot say what all of its slots do.
+            if agg_is_arrayed {
+                warnings.warn(
+                    None,
+                    format!(
+                        "LTM link score for the RANK in {to}'s equation could not be computed: \
+                         {to} has no dimensions and reads every element of it, which has no \
+                         one score; feedback loops through it will not be scored"
+                    ),
+                );
+                warnings
+                    .unscoreable_edges
+                    .insert((agg.name.clone(), to.to_string()));
+                return;
+            }
             let name = format!(
                 "$\u{205A}ltm\u{205A}link_score\u{205A}{}\u{2192}{}",
                 agg.name, to

@@ -24,7 +24,6 @@ import {
   Project,
   Model,
   Rect as ViewRect,
-  rectDefault as viewRectDefault,
   isNamedViewElement,
   variableHasError,
 } from '@simlin/core/datamodel';
@@ -37,10 +36,10 @@ import {
   calcViewBox,
   displayName,
   labelRadii,
-  encodeNameNewlines,
   plainDeserialize,
   plainSerialize,
   sanitizeLabelInput,
+  storedName,
   Point,
   Rect,
   screenToCanvasPoint,
@@ -58,6 +57,7 @@ import {
   VELOCITY_THRESHOLD,
   calculateVelocity as computeVelocity,
   centerOffsetForBounds,
+  fittedOffset,
   isDiagramOffscreen,
   isMomentumDone,
   isRenderableZoom,
@@ -236,6 +236,7 @@ export interface CanvasProps {
   // Returns an error message when the host refuses the name (it names another
   // variable or a pending create); the inline name editor then stays open and
   // shows it, and nothing is committed.
+  // `oldName` is the element's name as stored, `newName` the text typed.
   onRenameVariable: (oldName: string, newName: string) => string | undefined | void;
   onSetSelection: (selected: ReadonlySet<UID>) => void;
   // A gesture released with an edit to commit (see GestureCommit).
@@ -338,7 +339,7 @@ interface CanvasRefs {
 
   // The props.view offset/zoom VALUE observed while no gesture was live. The
   // external-override effect compares props.view against this to detect a
-  // non-gesture view change (centerVariable, navigation, undo) mid-gesture.
+  // non-gesture view change (centerVariable, navigation) mid-gesture.
   // Compared by value (not identity) so a content-equal republished snapshot does
   // not look like an external change.
   viewBaseline: { x: number; y: number; zoom: number } | undefined;
@@ -420,15 +421,10 @@ export const Canvas = React.memo(function Canvas(props: CanvasProps): React.Reac
   const [nameEdit, setNameEditState] = React.useState<NameEdit | undefined>(undefined);
   const [editingName, setEditingName] = React.useState<Array<Descendant>>([]);
   const [liveViewport, setLiveViewport] = React.useState<LiveViewport | undefined>(undefined);
-  const [initialBounds, setInitialBounds] = React.useState<ViewRect>(viewRectDefault);
   const [svgSize, setSvgSize] = React.useState<Readonly<{ width: number; height: number }> | undefined>(undefined);
   // The host's refusal of the name the inline editor tried to commit; shown in
   // the editor, cleared by typing or by the editor closing.
   const [nameError, setNameError] = React.useState<string | undefined>(undefined);
-
-  // initialBounds is written in the mount effect and only read there; keep the
-  // setter referenced to avoid an unused-var lint while preserving the field.
-  void initialBounds;
 
   // ---- Instance fields as refs ---------------------------------------------
   const refs = React.useRef<CanvasRefs>(undefined as unknown as CanvasRefs);
@@ -945,6 +941,12 @@ export const Canvas = React.memo(function Canvas(props: CanvasProps): React.Reac
   // ---- ResizeObserver handler ---------------------------------------------
 
   const handleSvgResize = (contentRect: { width: number; height: number }): void => {
+    // A canvas that is hidden, or was just taken off the page, is measured as
+    // nothing. That is no size to fit the diagram to, and the next real one is
+    // measured against the last real one.
+    if (contentRect.width === 0 || contentRect.height === 0) {
+      return;
+    }
     const newSvgSize = {
       width: contentRect.width,
       height: contentRect.height,
@@ -1398,14 +1400,14 @@ export const Canvas = React.memo(function Canvas(props: CanvasProps): React.Reac
       return;
     }
 
-    // Names persist line breaks as literal backslash-n (see displayName); the
-    // rename path encodes in rename-ops.ts (relabelVariable), the create path
-    // here. A refused name keeps the editor open with the host's message, so
-    // the user can pick another name without losing the element.
+    // A typed name is stored as storedName spells it; the rename path does that
+    // in rename-ops.ts (relabelVariable), the create path here. A refused name
+    // keeps the editor open with the host's message, so the user can pick
+    // another name without losing the element.
     const refusal =
       edit.draft !== undefined
-        ? latest.current.props.onCreateVariable({ ...element, name: encodeNameNewlines(newName) } as ViewElement)
-        : latest.current.props.onRenameVariable(displayName(element.name), newName);
+        ? latest.current.props.onCreateVariable({ ...element, name: storedName(newName) } as ViewElement)
+        : latest.current.props.onRenameVariable(element.name, newName);
     if (typeof refusal === 'string') {
       setNameError(refusal);
       return;
@@ -1667,11 +1669,10 @@ export const Canvas = React.memo(function Canvas(props: CanvasProps): React.Reac
   // ---- External-view override (issue #707) --------------------------------
   // While a gesture owns the live viewport, props.view is expected to stay put
   // (a gesture does not commit mid-flight). If props.view's offset/zoom VALUE
-  // nonetheless changes, some other source moved the view -- centerVariable,
-  // module navigation, or an undo that restored a different viewport -- and that
-  // external view must win: drop the live viewport and cancel any pending
-  // momentum/wheel commit, with no stray commit of the abandoned gesture. A
-  // self-commit clears the live viewport in the same React commit as its
+  // nonetheless changes, some other source moved the view -- centerVariable or
+  // module navigation -- and that external view must win: drop the live viewport
+  // and cancel any pending momentum/wheel commit, with no stray commit of the
+  // abandoned gesture. A self-commit clears the live viewport in the same React commit as its
   // optimistic props.view update, so it is never observed here as still-live.
   // Comparison is by value against a baseline tracked while idle, so a
   // content-equal republished snapshot (new identity, same viewport) is ignored.
@@ -1721,16 +1722,7 @@ export const Canvas = React.memo(function Canvas(props: CanvasProps): React.Reac
     // Compute initial diagram bounds via the explicit pure pass.
     const elementBounds = computeElementBounds(derived.displayElements, derived.elementsByUid);
 
-    let computedInitialBounds: ViewRect | undefined;
     const bounds = calcViewBox(elementBounds);
-    if (bounds) {
-      const left = Math.floor(bounds.left) - 10;
-      const top = Math.floor(bounds.top) - 10;
-      const width = Math.ceil(bounds.right - left) + 10;
-      const height = Math.ceil(bounds.bottom - top) + 10;
-      computedInitialBounds = { x: left, y: top, width, height };
-      setInitialBounds(computedInitialBounds);
-    }
 
     const svgElement = exists(svgRef.current);
     r.svgObserver?.disconnect();
@@ -1776,59 +1768,16 @@ export const Canvas = React.memo(function Canvas(props: CanvasProps): React.Reac
     const storedZoom = latest.current.props.view.zoom;
     const zoom = getViewZoom();
 
-    let shouldUpdate = false;
-    const prevBounds = viewBox;
-    if (viewBox.width === 0 || viewBox.height === 0) {
-      shouldUpdate = true;
-    } else if (
+    if (
+      viewBox.width === 0 ||
+      viewBox.height === 0 ||
       viewBox.width !== svgWidth ||
       viewBox.height !== svgHeight ||
       !isFinite(viewBox.x) ||
       !isFinite(viewBox.y) ||
       !isRenderableZoom(storedZoom)
     ) {
-      shouldUpdate = true;
-    }
-
-    if (shouldUpdate) {
-      let x = 0;
-      let y = 0;
-
-      // on a new diagram we won't have an initial bounds, but we should
-      // still set the width/height
-      if (computedInitialBounds) {
-        const currWidth = svgWidth / zoom;
-        const currHeight = svgHeight / zoom;
-
-        // convert diagram bounds to cx,cy
-        computedInitialBounds = defined(computedInitialBounds);
-        const diagramCx = computedInitialBounds.x + computedInitialBounds.width / 2;
-        const diagramCy = computedInitialBounds.y + computedInitialBounds.height / 2;
-
-        if (prevBounds.width && prevBounds.height) {
-          const prevWidth = prevBounds.width / zoom;
-          const prevHeight = prevBounds.height / zoom;
-          const prevX = isFinite(prevBounds.x) ? prevBounds.x : 0;
-          const prevY = isFinite(prevBounds.y) ? prevBounds.y : 0;
-          // find where cx/cy was as % of prev viewport  (e.g. .2,.3)
-          const prevCx = prevX + diagramCx;
-          const prevCy = prevY + diagramCy;
-          // find proportional cx/cy on curr viewport  (.2 * curr.w...)
-          const fractionX = prevCx / prevWidth;
-          const fractionY = prevCy / prevHeight;
-
-          // go from cx/cy on current viewport to zoom-adjusted offset
-          x = fractionX * currWidth - diagramCx;
-          y = fractionY * currHeight - diagramCy;
-        } else {
-          const viewCx = currWidth / 2;
-          const viewCy = currHeight / 2;
-
-          x = viewCx - diagramCx;
-          y = viewCy - diagramCy;
-        }
-      }
-
+      const { x, y } = fittedOffset(bounds, viewBox, zoom, { width: svgWidth, height: svgHeight });
       const newViewBox: ViewRect = { x, y, width: svgWidth, height: svgHeight };
 
       latest.current.props.onViewBoxChange(newViewBox, zoom);

@@ -15,15 +15,20 @@ use std::fmt::Write;
 
 use super::builtins::{SymbolClass, classify_symbol, to_lower_space};
 use super::convert::is_external_data_placeholder;
+use super::implied_subscripts::{Implied, LhsSubscript, implied_subscripts};
+use super::lexer::{RawLexer, RawToken};
 use simlin_base::ast::{
     BinaryOp, Expr0, IndexExpr0, NodeShape, UnaryOp, Visitor, paren_if_necessary,
 };
-use simlin_base::builtins::UntypedBuiltinFn;
-use simlin_base::common::{Error, ErrorCode, ErrorKind, Result};
+use simlin_base::builtins::{ArgKind, BuiltinSig, UntypedBuiltinFn};
+use simlin_base::common::{
+    CanonicalDimensionName, CanonicalElementName, Error, ErrorCode, ErrorKind, Result,
+};
 use simlin_base::datamodel::view_element::{self, LinkPolarity, LinkShape};
 use simlin_base::datamodel::{
     self, DimensionElements, Equation, GraphicalFunction, View, ViewElement,
 };
+use simlin_base::dimensions::Dimension;
 use simlin_base::lexer::LexerType;
 use unicode_xid::UnicodeXID;
 
@@ -408,6 +413,17 @@ fn single_spaced(name: &str) -> String {
         .join(" ")
 }
 
+/// What the variable a view element names is called: spaces for underscores,
+/// and without the quotes a name with a period is held in, which are written
+/// back where the name needs them.
+fn unquoted_display(name: &str) -> String {
+    if is_mdl_quoted_ident(name) {
+        underbar_to_space(&name[1..name.len() - 1])
+    } else {
+        underbar_to_space(name)
+    }
+}
+
 /// Build a mapping from canonical variable ident to display name (with
 /// original casing, spaces instead of underscores) by walking view elements.
 ///
@@ -426,7 +442,7 @@ fn build_display_name_map(views: &[View]) -> HashMap<String, String> {
             };
             let canonical = simlin_base::common::canonicalize(name).into_owned();
             map.entry(canonical)
-                .or_insert_with(|| underbar_to_space(name));
+                .or_insert_with(|| unquoted_display(name));
         }
     }
     map
@@ -456,16 +472,118 @@ fn format_mdl_element_key(element_key: &str, dims: &[String], ctx: &WriterContex
     element_key
         .split(',')
         .enumerate()
-        .map(|(at, part)| {
-            let Some(dim) = dims.get(at) else {
-                return format_mdl_ident(part);
-            };
-            ctx.indexed_element(dim, part.trim())
-                .or_else(|| ctx.declared_element(dim, part))
-                .unwrap_or_else(|| format_mdl_ident(part))
+        .map(|(at, part)| match dims.get(at) {
+            Some(dim) => format_mdl_element(part, dim, ctx),
+            None => format_mdl_ident(part),
         })
         .collect::<Vec<_>>()
         .join(",")
+}
+
+/// One part of an element key, an element of `dim`, as it is written
+/// ([`format_mdl_element_key`]).
+fn format_mdl_element(part: &str, dim: &str, ctx: &WriterContext) -> String {
+    ctx.indexed_element(dim, part.trim())
+        .or_else(|| ctx.declared_element(dim, part))
+        .unwrap_or_else(|| format_mdl_ident(part))
+}
+
+/// The left-hand side an equation is written under: what a name in it that
+/// writes no subscripts is read over.
+pub(super) struct Lhs<'a> {
+    /// The variable's display name.
+    pub name: &'a str,
+    /// The variable's dimensions, none for a scalar.
+    dims: &'a [String],
+    /// One for each of `dims`: what it names, and how it is written.
+    subscripts: Vec<(LhsSubscript, String)>,
+    /// Whether the variable has this equation alone.
+    is_the_only: bool,
+}
+
+impl<'a> Lhs<'a> {
+    /// The left-hand side of a variable's one equation, naming each of `dims`,
+    /// or none for a scalar.
+    pub(super) fn over(name: &'a str, dims: &'a [String]) -> Self {
+        Lhs {
+            name,
+            dims,
+            subscripts: dims.iter().map(|dim| lhs_range(dim)).collect(),
+            is_the_only: true,
+        }
+    }
+
+    /// The left-hand side of one of the equations of a variable over `dims`.
+    pub(super) fn with(
+        name: &'a str,
+        dims: &'a [String],
+        subscripts: Vec<(LhsSubscript, String)>,
+    ) -> Self {
+        Lhs {
+            name,
+            dims,
+            subscripts,
+            is_the_only: false,
+        }
+    }
+
+    /// The name and subscripts, as written.
+    pub(super) fn text(&self) -> String {
+        if self.subscripts.is_empty() {
+            return self.name.to_owned();
+        }
+        format!("{}[{}]", self.name, written_subscripts(&self.subscripts))
+    }
+}
+
+/// The subscript naming `dim`.
+pub(super) fn lhs_range(dim: &str) -> (LhsSubscript, String) {
+    (
+        LhsSubscript::Range(CanonicalDimensionName::from_raw(dim)),
+        format_mdl_ident(dim),
+    )
+}
+
+/// The subscripts naming the element `key` of a variable over `dims`.
+pub(super) fn lhs_element(
+    key: &str,
+    dims: &[String],
+    ctx: &WriterContext,
+) -> Vec<(LhsSubscript, String)> {
+    key.split(',')
+        .zip(dims)
+        .map(|(part, dim)| {
+            (
+                LhsSubscript::Element(CanonicalElementName::from_raw(part.trim())),
+                format_mdl_element(part, dim, ctx),
+            )
+        })
+        .collect()
+}
+
+pub(super) fn written_subscripts(subscripts: &[(LhsSubscript, String)]) -> String {
+    subscripts
+        .iter()
+        .map(|(_, written)| written.as_str())
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// What the argument at `position` of a call of `function`, one of `arity`, is
+/// to it: an array it takes in as one, as `SUM` does, or what is around the call
+/// decides (`around`).
+fn argument_kind(function: &str, arity: usize, position: usize, around: ArgKind) -> ArgKind {
+    let Some(signature) = BuiltinSig::by_name(function) else {
+        return around;
+    };
+    if signature.unary_reduces && arity == 1 {
+        return ArgKind::Array { whole: false };
+    }
+    let kinds = signature.arg_kinds;
+    match kinds.get(position).or(kinds.last()) {
+        Some(kind @ ArgKind::Array { .. }) => *kind,
+        _ => around,
+    }
 }
 
 /// The name an indexed dimension's element at `position` (1-based) is
@@ -668,6 +786,86 @@ impl WriterContext {
         }
     }
 
+    /// A reference to the array `ident`, which its equation writes without
+    /// subscripts, with the ones it stands for under `lhs`: the left's own where
+    /// the array's dimension has them, or the array's dimension where that is
+    /// mapped onto the left's ([`implied_subscripts`]), and `Dim!` for an axis
+    /// the equation is not over that the call around it runs over
+    /// (`argument`). None where any axis is read another way, by a rule of
+    /// the engine's that no subscript says; the name alone is then what keeps
+    /// the equation's meaning.
+    fn subscripted(&self, ident: &str, lhs: &Lhs<'_>, argument: ArgKind) -> Option<String> {
+        let canonical = simlin_base::common::canonicalize(ident);
+        let own = self.var_dims.get(canonical.as_ref())?;
+        // Where a dimension has the variable's name, a subscript would not be
+        // read as the variable's. And of several equations each is read at its
+        // element, where a call that reads all of an array would read one of it.
+        let of_an_element = argument == (ArgKind::Array { whole: true }) && !lhs.is_the_only;
+        if self.dimension(ident).is_some() || of_an_element {
+            return None;
+        }
+        let known = |names: &[String]| -> Option<Vec<Dimension>> {
+            let dim = |name: &String| self.dims.get(&CanonicalDimensionName::from_raw(name));
+            names.iter().map(|name| dim(name).cloned()).collect()
+        };
+        let named: Vec<LhsSubscript> = lhs.subscripts.iter().map(|(s, _)| s.clone()).collect();
+        let (source, over) = (known(own)?, known(lhs.dims)?);
+        let written: Vec<String> =
+            implied_subscripts(&source, &over, &named, argument, &self.dims)?
+                .into_iter()
+                .zip(own)
+                .map(|(implied, dim)| match implied {
+                    Implied::AsOnTheLeft(at) => lhs.subscripts[at].1.clone(),
+                    Implied::Element(element) => format_mdl_element(element.as_str(), dim, self),
+                    Implied::OwnDimension => format_mdl_ident(dim),
+                    Implied::Whole => format!("{}!", format_mdl_ident(dim)),
+                })
+                .collect();
+        Some(format!("{}[{}]", self.reference(ident), written.join(", ")))
+    }
+
+    /// A reference to `ident`, which its equation writes without subscripts, as
+    /// an `argument` or to be left as it is (None). An array that is left without
+    /// them is added to `bare`.
+    fn implied_reference(
+        &self,
+        ident: &str,
+        lhs: &Lhs<'_>,
+        argument: Option<ArgKind>,
+        bare: &mut Vec<String>,
+    ) -> String {
+        let subscripted = argument.and_then(|argument| self.subscripted(ident, lhs, argument));
+        subscripted.unwrap_or_else(|| {
+            let name = self.reference(ident);
+            let canonical = simlin_base::common::canonicalize(ident);
+            if self.var_dims.contains_key(canonical.as_ref()) {
+                bare.push(name.clone());
+            }
+            name
+        })
+    }
+
+    /// The rate of a stock with these flows, in the equation under `lhs`.
+    fn stock_rate(&self, flows: &StockFlows, lhs: &Lhs<'_>, bare: &mut Vec<String>) -> String {
+        let mut flow =
+            |ident: &str| self.implied_reference(ident, lhs, Some(ArgKind::Scalar), bare);
+        let mut rate = String::new();
+        for (i, inflow) in flows.inflows.iter().enumerate() {
+            if i > 0 {
+                rate.push('+');
+            }
+            rate.push_str(&flow(inflow));
+        }
+        for outflow in &flows.outflows {
+            rate.push('-');
+            rate.push_str(&flow(outflow));
+        }
+        if rate.is_empty() {
+            rate.push('0');
+        }
+        rate
+    }
+
     /// The context, knowing the names `model`'s definitions are written
     /// under (`display_name_for_ident` over `display_names`).
     fn with_written_names(
@@ -764,6 +962,31 @@ impl WriterContext {
         }
     }
 
+    /// The name of the dimension along which Vensim numbers the elements of
+    /// `dim`, where the model gives any of them another number: its name read as
+    /// a value is then not what Vensim would read.
+    fn vensim_numbers_along(&self, dim: &str) -> Option<&str> {
+        let declared = self.dimension(dim)?;
+        let along =
+            super::convert::numbered_along(declared, &self.dimensions, &self.element_owners)
+                .unwrap_or(declared);
+        let named = |dim: &datamodel::Dimension| {
+            self.dims.get(&CanonicalDimensionName::from_raw(&dim.name))
+        };
+        let (own, along_dim) = (named(declared)?, named(along)?);
+        let DimensionElements::Named(elements) = &declared.elements else {
+            return None;
+        };
+        elements
+            .iter()
+            .map(|element| CanonicalElementName::from_raw(element))
+            .any(|element| {
+                self.dims.position_as_a_value(own, &element, None)
+                    != along_dim.get_offset(&element).map(|offset| offset + 1)
+            })
+            .then_some(along.name.as_str())
+    }
+
     /// How `dim` spells its element `element` (any spelling of it), written;
     /// `None` when `dim` is not a named dimension holding it.
     fn declared_element(&self, dim: &str, element: &str) -> Option<String> {
@@ -772,6 +995,34 @@ impl WriterContext {
             .iter()
             .find(|e| simlin_base::common::canonicalize(e) == canonical)
             .map(|e| format_mdl_ident(e))
+    }
+
+    /// The dimension that holds the elements of `dim` from `first` to `last`,
+    /// each a number or an element's name, and no others, in their order.
+    fn dimension_of_run(&self, dim: &str, first: &Expr0, last: &Expr0) -> Option<&str> {
+        let canonical = |name: &String| simlin_base::common::canonicalize(name).into_owned();
+        let elements: Vec<String> = self
+            .dim_named_elements(dim)?
+            .iter()
+            .map(canonical)
+            .collect();
+        let place = |end: &Expr0| match end {
+            Expr0::Const(_, n, _) => (n.value().fract() == 0.0).then(|| n.value() as usize),
+            Expr0::Var(name, _) => {
+                let name = simlin_base::common::canonicalize(name.as_str());
+                elements.iter().position(|e| *e == name).map(|at| at + 1)
+            }
+            _ => None,
+        };
+        let run = elements.get(place(first)?.checked_sub(1)?..place(last)?)?;
+        let holds = |dim: &&datamodel::Dimension| match &dim.elements {
+            DimensionElements::Named(names) => names.iter().map(canonical).eq(run.iter().cloned()),
+            DimensionElements::Indexed(_) => false,
+        };
+        self.dimensions
+            .iter()
+            .find(holds)
+            .map(|dim| dim.name.as_str())
     }
 
     /// The project's dimension `name` (any spelling).
@@ -1387,6 +1638,14 @@ fn recognize_vensim_patterns(
 
 struct MdlPrintVisitor<'a> {
     ctx: &'a WriterContext,
+    /// The left-hand side the equation is written under.
+    lhs: &'a Lhs<'a>,
+    /// What the expression is to the calls around it.
+    argument: ArgKind,
+    /// Whether the names of the expression are left as the model writes them:
+    /// it is one Vensim has no form for, or whose reading by the engine no
+    /// subscript says.
+    as_written: bool,
     /// What the walk wrote as the nearest thing Vensim has rather than as
     /// itself, for the caller to warn about.
     inexact: Inexact,
@@ -1404,9 +1663,38 @@ struct Inexact {
     modulus_as_modulo: bool,
     /// A NaN written as `NaN`.
     not_a_number: bool,
+    /// The arrays written without the subscripts Vensim's files always have.
+    bare: Vec<String>,
 }
 
 impl MdlPrintVisitor<'_> {
+    /// A name inside a subscript: a dimension, an element or a scalar, never
+    /// an array to subscript in its turn.
+    fn walk_in_index(&mut self, expr: &Expr0) -> String {
+        match expr {
+            Expr0::Var(id, _) => self
+                .ctx
+                .element_value(id.as_str())
+                .unwrap_or_else(|| self.ctx.reference(id.as_str())),
+            other => self.walk(other),
+        }
+    }
+
+    /// The arguments of a call of `function`.
+    fn walk_arguments(&mut self, function: &str, args: &[Expr0]) -> Vec<String> {
+        let (around, as_written) = (self.argument, self.as_written);
+        // A smooth or a delay is a model of its own, which `Dim!` cannot be
+        // handed to: inside a call that sums over it, its arrays are as written.
+        self.as_written |= around != ArgKind::Scalar && BuiltinSig::by_name(function).is_none();
+        let mut written = Vec::with_capacity(args.len());
+        for (position, arg) in args.iter().enumerate() {
+            self.argument = argument_kind(function, args.len(), position, around);
+            written.push(self.walk(arg));
+        }
+        (self.argument, self.as_written) = (around, as_written);
+        written
+    }
+
     /// Walk a subscript index at a known position of a known subscripted
     /// variable. A wildcard here recovers Vensim's bang form `Dim!` from the
     /// variable's declared dimension at that position; every other index kind
@@ -1415,11 +1703,20 @@ impl MdlPrintVisitor<'_> {
         match expr {
             IndexExpr0::Wildcard(_) => match self.ctx.dim_at(subscripted, pos) {
                 Some(dim) => format!("{}!", format_mdl_ident(dim)),
-                // No declared dimension for this position (scalar/absent var or
-                // out-of-range): leave a bare `*` -- a safe, if less faithful,
-                // fallback rather than a panic.
+                // No dimension is declared for this position (a variable the
+                // model does not have, or a position past its last): the `*`
+                // is no Vensim, and the save is refused.
                 None => "*".to_string(),
             },
+            // A run of elements that a dimension names is that dimension.
+            IndexExpr0::Range(first, last, _) => {
+                let dim = self.ctx.dim_at(subscripted, pos);
+                let run = dim.and_then(|dim| self.ctx.dimension_of_run(dim, first, last));
+                run.map_or_else(
+                    || self.walk_index(expr),
+                    |dim| format!("{}!", format_mdl_ident(dim)),
+                )
+            }
             // An element named by its position: Vensim names it.
             IndexExpr0::Expr(Expr0::Const(_, position, _)) => {
                 let position = position.value();
@@ -1509,9 +1806,11 @@ impl Visitor<String> for MdlPrintVisitor<'_> {
             IndexExpr0::StarRange(id, _) => {
                 format!("{}!", format_mdl_ident(id.as_str()))
             }
-            IndexExpr0::Range(l, r, _) => format!("{}:{}", self.walk(l), self.walk(r)),
+            IndexExpr0::Range(l, r, _) => {
+                format!("{}:{}", self.walk_in_index(l), self.walk_in_index(r))
+            }
             IndexExpr0::DimPosition(n, _) => format!("@{n}"),
-            IndexExpr0::Expr(e) => self.walk(e),
+            IndexExpr0::Expr(e) => self.walk_in_index(e),
         }
     }
 
@@ -1532,10 +1831,12 @@ impl Visitor<String> for MdlPrintVisitor<'_> {
                     s.clone()
                 }
             }
-            Expr0::Var(id, _) => self
-                .ctx
-                .element_value(id.as_str())
-                .unwrap_or_else(|| self.ctx.reference(id.as_str())),
+            Expr0::Var(id, _) => self.ctx.element_value(id.as_str()).unwrap_or_else(|| {
+                let argument = (!self.as_written).then_some(self.argument);
+                let bare = &mut self.inexact.bare;
+                self.ctx
+                    .implied_reference(id.as_str(), self.lhs, argument, bare)
+            }),
             Expr0::App(UntypedBuiltinFn(func, args), _) => {
                 // The engine reads a MODULO call as its MOD operator
                 // (`builtins_visitor`), unless the project defines a MODULO
@@ -1568,12 +1869,14 @@ impl Visitor<String> for MdlPrintVisitor<'_> {
                     }
                 }
                 // Vensim lookup calls use `table_name ( input )` syntax
-                // rather than `LOOKUP(table_name, input)`.
+                // rather than `LOOKUP(table_name, input)`, an element's table
+                // of an arrayed one included (`table_name[Dim] ( input )`).
                 if func == "lookup"
                     && args.len() == 2
-                    && let Expr0::Var(table_ident, _) = &args[0]
+                    && let Expr0::Var(table_ident, _) | Expr0::Subscript(table_ident, _, _) =
+                        &args[0]
                 {
-                    let table_name = self.ctx.reference(table_ident.as_str());
+                    let table_name = self.walk(&args[0]);
                     let input = self.walk(&args[1]);
                     // An Extrapolate lookup table is marked extrapolating only
                     // by a `TABXL` call site on re-import (MDL has no
@@ -1628,7 +1931,7 @@ impl Visitor<String> for MdlPrintVisitor<'_> {
                 if !self.ctx.vensim_reads_call(func, &mdl_name) {
                     self.inexact.unknown_functions.push(mdl_name.clone());
                 }
-                let converted: Vec<String> = args.iter().map(|e| self.walk(e)).collect();
+                let converted = self.walk_arguments(func, args);
                 let reordered = reorder_args(&mdl_name, converted);
                 format!("{}({})", mdl_name, reordered.join(", "))
             }
@@ -1637,6 +1940,15 @@ impl Visitor<String> for MdlPrintVisitor<'_> {
                 // wildcard-recovery lookup keys the same way `WriterContext`
                 // indexed the model's variables.
                 let canonical = simlin_base::common::canonicalize(id.as_str());
+                // All of a variable the model does not have, or that is no
+                // array: Vensim's `Dim!` needs a dimension and there is none to
+                // name, so the name stands alone.
+                let is_whole = args.iter().all(|i| matches!(i, IndexExpr0::Wildcard(_)));
+                if is_whole && self.ctx.dim_at(&canonical, 0).is_none() {
+                    let name = self.ctx.reference(id.as_str());
+                    self.inexact.bare.push(name.clone());
+                    return name;
+                }
                 let args: Vec<String> = args
                     .iter()
                     .enumerate()
@@ -1649,7 +1961,10 @@ impl Visitor<String> for MdlPrintVisitor<'_> {
                 // has no transpose, so such an equation is degraded regardless
                 // (`transpose_warning`); grouping its operand at least makes the
                 // text denote the tree the model has, not the different `a + b'`.
+                let around = self.as_written;
+                self.as_written |= *op == UnaryOp::Transpose;
                 let l = paren_if_necessary(expr.shape(), written_shape(l), false, self.walk(l));
+                self.as_written = around;
                 match op {
                     UnaryOp::Transpose => format!("{l}'"),
                     UnaryOp::Positive => format!("+{l}"),
@@ -1705,13 +2020,17 @@ pub fn expr0_to_mdl(expr: &Expr0) -> String {
 /// Convert an `Expr0` AST to MDL-format equation text using model context for
 /// wildcard-subscript recovery and builtin/variable disambiguation.
 pub fn expr0_to_mdl_ctx(expr: &Expr0, ctx: &WriterContext) -> String {
-    expr0_to_mdl_noting(expr, ctx).0
+    expr0_to_mdl_noting(expr, &Lhs::over("", &[]), ctx).0
 }
 
-/// [`expr0_to_mdl_ctx`], with what the text spells inexactly.
-fn expr0_to_mdl_noting(expr: &Expr0, ctx: &WriterContext) -> (String, Inexact) {
+/// [`expr0_to_mdl_ctx`] in an equation under `lhs`, with what the text spells
+/// inexactly.
+fn expr0_to_mdl_noting(expr: &Expr0, lhs: &Lhs<'_>, ctx: &WriterContext) -> (String, Inexact) {
     let mut visitor = MdlPrintVisitor {
         ctx,
+        lhs,
+        argument: ArgKind::Scalar,
+        as_written: false,
         inexact: Inexact::default(),
     };
     let text = visitor.walk(expr);
@@ -1721,8 +2040,9 @@ fn expr0_to_mdl_noting(expr: &Expr0, ctx: &WriterContext) -> (String, Inexact) {
 /// Convert an XMILE equation string to MDL text via Expr0 round-trip.
 ///
 /// `ctx` supplies the model's variable/dimension knowledge so wildcard
-/// subscripts and shadowed builtins render correctly. `name` is the display name
-/// of the variable the equation belongs to, used only for the warning below.
+/// subscripts and shadowed builtins render correctly. `lhs` is the left-hand
+/// side the equation is written under, which decides the subscripts of a name
+/// that leaves them out ([`WriterContext::implied_reference`]).
 ///
 /// # The fallback arm warns (#912)
 ///
@@ -1738,10 +2058,11 @@ fn expr0_to_mdl_noting(expr: &Expr0, ctx: &WriterContext) -> (String, Inexact) {
 /// before this point.)
 fn equation_to_mdl(
     xmile_eqn: &str,
-    name: &str,
+    lhs: &Lhs<'_>,
     ctx: &WriterContext,
     warnings: &mut Vec<ExportWarning>,
 ) -> String {
+    let name = lhs.name;
     if xmile_eqn.is_empty() {
         return String::new();
     }
@@ -1763,7 +2084,7 @@ fn equation_to_mdl(
             if holds_a_nested_active_initial(&ast, true) {
                 warnings.push(nested_active_initial_warning(name, xmile_eqn));
             }
-            let (text, mut inexact) = expr0_to_mdl_noting(&ast, ctx);
+            let (text, mut inexact) = expr0_to_mdl_noting(&ast, lhs, ctx);
             inexact.unknown_functions.sort();
             inexact.unknown_functions.dedup();
             for function in &inexact.unknown_functions {
@@ -1774,6 +2095,9 @@ fn equation_to_mdl(
             }
             if inexact.not_a_number {
                 warnings.push(not_a_number_warning(name, xmile_eqn));
+            }
+            if !inexact.bare.is_empty() {
+                warnings.push(without_subscripts_warning(name, &inexact.bare));
             }
             text
         }
@@ -1786,6 +2110,19 @@ fn equation_to_mdl(
             underbar_to_space(xmile_eqn)
         }
     }
+}
+
+/// The [`ExportWarning`] for arrays the equation of `name` reads without
+/// subscripts, as the model writes it and no Vensim file of the corpus does.
+fn without_subscripts_warning(name: &str, arrays: &[String]) -> ExportWarning {
+    let mut arrays: Vec<String> = arrays.iter().map(|array| format!("'{array}'")).collect();
+    arrays.sort();
+    arrays.dedup();
+    ExportWarning::new(format!(
+        "the equation for '{name}' reads {} without subscripts, as the model does: none says \
+         which elements it reads there, and Vensim may not read it",
+        arrays.join(", ")
+    ))
 }
 
 /// The [`ExportWarning`] for an equation that is or holds NaN: the reader's
@@ -2089,9 +2426,8 @@ fn write_variable_entry_ctx_warn(
                 .unwrap_or_else(|| wrap_active_initial(eqn, compat));
             write_single_entry(
                 buf,
-                &name,
+                &Lhs::over(&name, &[]),
                 &effective_eqn,
-                &[],
                 units,
                 doc,
                 effective_gf,
@@ -2100,15 +2436,13 @@ fn write_variable_entry_ctx_warn(
             );
         }
         Equation::ApplyToAll(dims, eqn) => {
-            let dim_names: Vec<&str> = dims.iter().map(|d| d.as_str()).collect();
             let effective_eqn = data_source_eqn
                 .clone()
                 .unwrap_or_else(|| wrap_active_initial(eqn, compat));
             write_single_entry(
                 buf,
-                &name,
+                &Lhs::over(&name, dims),
                 &effective_eqn,
-                &dim_names,
                 units,
                 doc,
                 effective_gf,
@@ -2423,22 +2757,10 @@ fn write_stock_variable(
 ) {
     // The sets the engine integrates (`datamodel::distinct_stock_flows`): a
     // repeat written into the INTEG would make Vensim integrate the flow twice.
-    let inflows = datamodel::distinct_stock_flows(&stock.inflows).flows;
-    let outflows = datamodel::distinct_stock_flows(&stock.outflows).flows;
-    let mut net_flow = String::new();
-    for (i, inflow) in inflows.iter().enumerate() {
-        if i > 0 {
-            net_flow.push('+');
-        }
-        net_flow.push_str(&ctx.reference(inflow));
-    }
-    for outflow in &outflows {
-        net_flow.push('-');
-        net_flow.push_str(&ctx.reference(outflow));
-    }
-    if net_flow.is_empty() {
-        net_flow.push('0');
-    }
+    let flows = StockFlows {
+        inflows: datamodel::distinct_stock_flows(&stock.inflows).flows,
+        outflows: datamodel::distinct_stock_flows(&stock.outflows).flows,
+    };
 
     let name = display_name_for_ident(&stock.ident, display_names);
     warn_dropped_non_negative(&name, &stock.compat, warnings);
@@ -2449,40 +2771,26 @@ fn write_stock_variable(
     // an ACTIVE INITIAL wrap. The result is XMILE-form text (or the brace-
     // stripped GET DIRECT form) that `equation_to_mdl` renders to MDL.
     let data_source_eqn = compat_get_direct_equation(&stock.compat);
-    let stock_initial = |eqn: &str, warnings: &mut Vec<ExportWarning>| -> String {
+    let mut write_whole = |dims: &[String], eqn: &str, warnings: &mut Vec<ExportWarning>| {
         let initial_src = data_source_eqn
             .clone()
             .unwrap_or_else(|| wrap_active_initial(eqn, &stock.compat));
-        equation_to_mdl(&initial_src, &name, ctx, warnings)
+        write_stock_entry(
+            buf,
+            &Lhs::over(&name, dims),
+            &flows,
+            &initial_src,
+            &stock.units,
+            &stock.documentation,
+            ctx,
+            warnings,
+        );
     };
 
     let per_element = arrayed::per_element_for_vensim(&stock.equation, &name, ctx, warnings);
     match per_element.as_ref().unwrap_or(&stock.equation) {
-        Equation::Scalar(eqn) => {
-            let initial = stock_initial(eqn, warnings);
-            write_stock_entry(
-                buf,
-                &name,
-                &net_flow,
-                &initial,
-                &[],
-                &stock.units,
-                &stock.documentation,
-            )
-        }
-        Equation::ApplyToAll(dims, eqn) => {
-            let dim_names: Vec<&str> = dims.iter().map(|d| d.as_str()).collect();
-            let initial = stock_initial(eqn, warnings);
-            write_stock_entry(
-                buf,
-                &name,
-                &net_flow,
-                &initial,
-                &dim_names,
-                &stock.units,
-                &stock.documentation,
-            );
-        }
+        Equation::Scalar(eqn) => write_whole(&[], eqn, warnings),
+        Equation::ApplyToAll(dims, eqn) => write_whole(dims, eqn, warnings),
         Equation::Arrayed(dims, slots, default, has_except_default) => {
             let var = arrayed::Arrayed {
                 name: &name,
@@ -2491,7 +2799,7 @@ fn write_stock_variable(
                 default,
                 has_except_default: *has_except_default,
                 rhs: arrayed::Rhs::Stock {
-                    net_flow: &net_flow,
+                    flows: &flows,
                     compat: &stock.compat,
                 },
                 units: &stock.units,
@@ -2510,27 +2818,44 @@ fn normalized_stock_initial(initial: &str) -> String {
     }
 }
 
-/// `name` is the pre-formatted display name (with original casing).
+/// A stock's flows, each once.
+pub(super) struct StockFlows {
+    inflows: Vec<String>,
+    outflows: Vec<String>,
+}
+
+/// The right-hand side of a stock's equation under `lhs`: `initial` is the
+/// initial value's equation, as the model holds it.
+fn stock_rhs(
+    lhs: &Lhs<'_>,
+    flows: &StockFlows,
+    initial: &str,
+    ctx: &WriterContext,
+    warnings: &mut Vec<ExportWarning>,
+) -> String {
+    let mut bare = Vec::new();
+    let rate = ctx.stock_rate(flows, lhs, &mut bare);
+    if !bare.is_empty() {
+        warnings.push(without_subscripts_warning(lhs.name, &bare));
+    }
+    let initial = normalized_stock_initial(&equation_to_mdl(initial, lhs, ctx, warnings));
+    format!("INTEG({rate}, {initial})")
+}
+
+// Every argument is one piece of the entry being written.
+#[allow(clippy::too_many_arguments)]
 fn write_stock_entry(
     buf: &mut String,
-    name: &str,
-    net_flow: &str,
+    lhs: &Lhs<'_>,
+    flows: &StockFlows,
     initial: &str,
-    dims: &[&str],
     units: &Option<String>,
     doc: &str,
+    ctx: &WriterContext,
+    warnings: &mut Vec<ExportWarning>,
 ) {
-    let initial = normalized_stock_initial(initial);
-
-    if dims.is_empty() {
-        write!(buf, "{name}=").unwrap();
-    } else {
-        let dim_strs: Vec<String> = dims.iter().map(|d| format_mdl_ident(d)).collect();
-        write!(buf, "{name}[{}]=", dim_strs.join(",")).unwrap();
-    }
-
-    buf.push_str("\n\t");
-    buf.push_str(&format!("INTEG({net_flow}, {initial})"));
+    let rhs = stock_rhs(lhs, flows, initial, ctx, warnings);
+    write!(buf, "{}=\n\t{rhs}", lhs.text()).unwrap();
     write_units_and_comment(buf, units, doc);
 }
 
@@ -2554,99 +2879,61 @@ fn wrap_initial(eqn: &str, init: &str) -> String {
     format!("init({eqn}, {init})")
 }
 
-/// Split an MDL equation string into tokens suitable for line wrapping.
+/// Split an MDL equation string into pieces between which a line may break.
 ///
-/// Tokens preserve the original text exactly -- concatenating them yields
-/// the input.  The split points are chosen so that line breaks can be
-/// inserted *between* tokens at natural boundaries: after commas (with
-/// their trailing space), before binary operators, or after open parens.
-fn tokenize_for_wrapping(eqn: &str) -> Vec<String> {
-    let mut tokens: Vec<String> = Vec::new();
-    let mut current = String::new();
-    let mut chars = eqn.chars().peekable();
-
-    while let Some(&c) = chars.peek() {
-        match c {
-            ',' => {
-                current.push(chars.next().unwrap());
-                // Absorb trailing space after comma so it stays with the comma token
-                if chars.peek() == Some(&' ') {
-                    current.push(chars.next().unwrap());
-                }
-                tokens.push(std::mem::take(&mut current));
+/// The pieces are slices of the text, so concatenating them yields the input.
+/// Where one ends is the reader's own to say (`RawLexer`): only between two of
+/// its tokens, since a number's exponent holds a sign and a quoted name holds
+/// anything, a comma or an operator among it, and a continuation drops the
+/// white space after it. Of those places, a line may break after a comma (with
+/// its trailing space), on either side of a binary operator, and on either side
+/// of a bracket. Text the lexer does not read is not broken.
+fn pieces_for_wrapping(eqn: &str) -> Vec<&str> {
+    let mut pieces = Vec::new();
+    let mut from = 0;
+    let mut cut = |at: usize| {
+        if at > from {
+            pieces.push(&eqn[from..at]);
+            from = at;
+        }
+        at
+    };
+    // The last place a line may break, and whether a sign there would be the
+    // sign of what follows it, which it stays with.
+    let (mut last, mut sign_next) = (0, true);
+    for token in RawLexer::new(eqn) {
+        let Ok((start, token, end)) = token else {
+            break;
+        };
+        match token {
+            RawToken::Comma => {
+                let space = eqn[end..].starts_with(' ');
+                last = cut(end + usize::from(space));
+                sign_next = true;
             }
-            '(' | ')' | '[' | ']' => {
-                if !current.is_empty() {
-                    tokens.push(std::mem::take(&mut current));
-                }
-                current.push(chars.next().unwrap());
-                tokens.push(std::mem::take(&mut current));
+            RawToken::LParen | RawToken::RParen | RawToken::LBracket | RawToken::RBracket => {
+                cut(start);
+                last = cut(end);
+                sign_next = matches!(token, RawToken::LParen);
             }
-            '+' | '-' | '*' | '/' | '^' => {
-                // Emit the accumulated text before the operator so a
-                // line break can be inserted before the operator.
-                // But first check if this minus/plus is at the very start
-                // or follows an operator/open-paren (i.e. is unary).
-                let is_unary = current.is_empty()
-                    && tokens.last().is_none_or(|t| {
-                        let trimmed = t.trim();
-                        trimmed.is_empty()
-                            || trimmed.ends_with('(')
-                            || trimmed.ends_with(',')
-                            || trimmed == "+"
-                            || trimmed == "-"
-                            || trimmed == "*"
-                            || trimmed == "/"
-                            || trimmed == "^"
-                    });
-                if is_unary {
-                    current.push(chars.next().unwrap());
-                } else {
-                    if !current.is_empty() {
-                        tokens.push(std::mem::take(&mut current));
-                    }
-                    // Emit the operator as its own token so line breaks can be inserted before it.
-                    current.push(chars.next().unwrap());
-                    tokens.push(std::mem::take(&mut current));
-                }
+            RawToken::Plus | RawToken::Minus | RawToken::Mul | RawToken::Div | RawToken::Exp
+                if !(sign_next && start == last) =>
+            {
+                cut(start);
+                last = cut(end);
+                sign_next = true;
             }
-            '\'' => {
-                // Quoted literal -- consume the whole thing as one piece
-                current.push(chars.next().unwrap());
-                while let Some(&ch) = chars.peek() {
-                    current.push(chars.next().unwrap());
-                    if ch == '\'' {
-                        break;
-                    }
-                }
-            }
-            '"' => {
-                // Quoted identifier -- consume the whole thing
-                current.push(chars.next().unwrap());
-                while let Some(&ch) = chars.peek() {
-                    current.push(chars.next().unwrap());
-                    if ch == '"' {
-                        break;
-                    }
-                }
-            }
-            _ => {
-                current.push(chars.next().unwrap());
-            }
+            _ => {}
         }
     }
-
-    if !current.is_empty() {
-        tokens.push(current);
-    }
-
-    tokens
+    cut(eqn.len());
+    pieces
 }
 
 /// Wrap a long equation with backslash-newline continuations in Vensim style.
 ///
 /// Short equations (fitting within `max_line_len` characters) pass through
-/// unchanged.  Longer ones are split at token boundaries with `\\\n\t\t`
+/// unchanged.  Longer ones are split between pieces with `\\\n\t\t`
 /// continuation sequences (backslash, newline, two tabs for continuation
 /// indent under the single-tab equation indent).
 fn wrap_equation_with_continuations(eqn: &str, max_line_len: usize) -> String {
@@ -2654,22 +2941,21 @@ fn wrap_equation_with_continuations(eqn: &str, max_line_len: usize) -> String {
         return eqn.to_string();
     }
 
-    let tokens = tokenize_for_wrapping(eqn);
     let mut result = String::new();
     let mut current_line_len: usize = 0;
 
-    for token in &tokens {
-        // If adding this token would exceed the limit and we already have
+    for piece in pieces_for_wrapping(eqn) {
+        // If adding this piece would exceed the limit and we already have
         // content on the current line, break before it.
-        if current_line_len + token.len() > max_line_len && current_line_len > 0 {
+        if current_line_len + piece.len() > max_line_len && current_line_len > 0 {
             // Trim trailing whitespace from the current line before the break
             let trimmed_end = result.trim_end_matches(' ').len();
             result.truncate(trimmed_end);
             result.push_str("\\\n\t\t");
             current_line_len = 0;
         }
-        result.push_str(token);
-        current_line_len += token.len();
+        result.push_str(piece);
+        current_line_len += piece.len();
     }
 
     result
@@ -2677,31 +2963,25 @@ fn wrap_equation_with_continuations(eqn: &str, max_line_len: usize) -> String {
 
 /// Write one MDL entry (scalar or apply-to-all).
 ///
-/// `name` is the pre-formatted display name (with original casing from
+/// `lhs` names the variable as it is displayed (with original casing from
 /// view elements, or `format_mdl_ident` fallback).
 #[allow(clippy::too_many_arguments)]
 fn write_single_entry(
     buf: &mut String,
-    name: &str,
+    lhs: &Lhs<'_>,
     eqn: &str,
-    dims: &[&str],
     units: &Option<String>,
     doc: &str,
     gf: Option<&GraphicalFunction>,
     ctx: &WriterContext,
     warnings: &mut Vec<ExportWarning>,
 ) {
-    let dim_suffix = if dims.is_empty() {
-        String::new()
-    } else {
-        let dim_strs: Vec<String> = dims.iter().map(|d| format_mdl_ident(d)).collect();
-        format!("[{}]", dim_strs.join(","))
-    };
+    let target = lhs.text();
 
     if let Some(gf) = gf {
         if is_lookup_only_equation(eqn) {
             // Standalone lookup definition: name(\n\tbody)
-            write!(buf, "{name}{dim_suffix}(").unwrap();
+            write!(buf, "{target}(").unwrap();
             buf.push_str("\n\t");
             write_lookup_body(buf, gf);
             buf.push(')');
@@ -2712,8 +2992,8 @@ fn write_single_entry(
             } else {
                 "="
             };
-            write!(buf, "{name}{dim_suffix}{assign_op}").unwrap();
-            let mdl_eqn = equation_to_mdl(eqn, name, ctx, warnings);
+            write!(buf, "{target}{assign_op}").unwrap();
+            let mdl_eqn = equation_to_mdl(eqn, lhs, ctx, warnings);
             buf.push_str("\n\tWITH LOOKUP(");
             buf.push_str(&mdl_eqn);
             buf.push_str(", ");
@@ -2726,18 +3006,18 @@ fn write_single_entry(
         } else {
             "="
         };
-        let mdl_eqn = equation_to_mdl(eqn, name, ctx, warnings);
+        let mdl_eqn = equation_to_mdl(eqn, lhs, ctx, warnings);
 
         // Short, single-line equations use inline format with spaces around
         // the operator (e.g. `average repayment rate = 0.03`).  Longer or
         // multiline equations use the traditional Vensim multiline format.
-        let inline_line = format!("{name}{dim_suffix} {assign_op} {mdl_eqn}")
+        let inline_line = format!("{target} {assign_op} {mdl_eqn}")
             .trim_end()
             .to_owned();
         if inline_line.len() <= 80 && !mdl_eqn.contains('\n') {
             buf.push_str(&inline_line);
         } else {
-            write!(buf, "{name}{dim_suffix}{assign_op}").unwrap();
+            write!(buf, "{target}{assign_op}").unwrap();
             let wrapped = wrap_equation_with_continuations(&mdl_eqn, 80);
             buf.push_str("\n\t");
             buf.push_str(&wrapped);
@@ -3178,7 +3458,7 @@ fn write_dimension_def_warn(
 /// quotes around a name holding a character that would otherwise break the
 /// comma-delimited record (`$`, `|`, `/`, ...).
 fn format_sketch_name(name: &str) -> String {
-    format_mdl_ident(name)
+    format_mdl_ident(&unquoted_display(name))
 }
 
 /// Number of `type 1` pipe-connector records `write_flow_pipe_connectors`
@@ -3253,6 +3533,59 @@ fn cut_cloud_point(
     transform.point(x, y)
 }
 
+/// The elements the records of a segment draw, by uid: `elements`, and with
+/// each flow its clouds, wherever in the view they are.
+fn drawn_on_segment(
+    elements: &[&ViewElement],
+    flow_clouds: &HashMap<i32, Vec<&view_element::Cloud>>,
+) -> HashSet<i32> {
+    let mut drawn: HashSet<i32> = HashSet::new();
+    for element in elements {
+        match element {
+            ViewElement::Aux(_)
+            | ViewElement::Stock(_)
+            | ViewElement::Link(_)
+            | ViewElement::Alias(_) => {
+                drawn.insert(element.get_uid());
+            }
+            ViewElement::Flow(flow) => {
+                drawn.insert(flow.uid);
+                for cloud in flow_clouds.get(&flow.uid).into_iter().flatten() {
+                    drawn.insert(cloud.uid);
+                }
+            }
+            ViewElement::Cloud(_) | ViewElement::Module(_) | ViewElement::Group(_) => {}
+        }
+    }
+    drawn
+}
+
+/// The warning for an arrow whose ends no one view of the sketch draws.
+fn arrow_across_views_warning(
+    arrow: &ViewElement,
+    view_elements: &[ViewElement],
+    name_map: &HashMap<i32, &str>,
+    view_name: &str,
+) -> ExportWarning {
+    let named = |uid: i32| -> String {
+        // A ghost is called what it stands for.
+        let stands_for = view_elements.iter().find_map(|element| match element {
+            ViewElement::Alias(alias) if alias.uid == uid => Some(alias.alias_of_uid),
+            _ => None,
+        });
+        match name_map.get(&stands_for.unwrap_or(uid)) {
+            Some(name) => format!("'{}'", underbar_to_space(&collapse_display_newlines(name))),
+            None => "something not drawn".to_owned(),
+        }
+    };
+    let ends = arrow.referenced_uids();
+    let (from, to) = (named(ends[0]), named(ends[1]));
+    ExportWarning::new(format!(
+        "the arrow from {from} to {to} on the view '{view_name}' is not saved: one of its ends \
+         is on another view, and a Vensim arrow joins two things on one view"
+    ))
+}
+
 /// Remap merged/global datamodel UIDs into dense, view-local sketch IDs.
 ///
 /// Vensim sketches use small, contiguous IDs within each `V300` section, and
@@ -3292,25 +3625,7 @@ impl SketchUidRemap {
         elements: &[&ViewElement],
         flow_clouds: &HashMap<i32, Vec<&view_element::Cloud>>,
     ) -> Self {
-        // What the segment's records draw.
-        let mut drawn: HashSet<i32> = HashSet::new();
-        for element in elements {
-            match element {
-                ViewElement::Aux(_)
-                | ViewElement::Stock(_)
-                | ViewElement::Link(_)
-                | ViewElement::Alias(_) => {
-                    drawn.insert(element.get_uid());
-                }
-                ViewElement::Flow(flow) => {
-                    drawn.insert(flow.uid);
-                    for cloud in flow_clouds.get(&flow.uid).into_iter().flatten() {
-                        drawn.insert(cloud.uid);
-                    }
-                }
-                ViewElement::Cloud(_) | ViewElement::Module(_) | ViewElement::Group(_) => {}
-            }
-        }
+        let drawn = drawn_on_segment(elements, flow_clouds);
         let is_cut = |end: Option<&view_element::FlowPoint>| {
             end.and_then(|point| point.attached_to_uid)
                 .is_some_and(|uid| !drawn.contains(&uid))
@@ -3386,14 +3701,39 @@ impl SketchUidRemap {
         }
     }
 
+    /// A segment that draws each of `uids`, a datamodel UID and its record's.
+    #[cfg(test)]
+    fn of_records(uids: &[(i32, i32)]) -> Self {
+        Self {
+            element_uids: uids.iter().copied().collect(),
+            valve_uids: HashMap::new(),
+            pipe_start_uids: HashMap::new(),
+            cut_ends: HashMap::new(),
+        }
+    }
+
+    /// `link` drawn first, and its ends under their own UIDs.
+    #[cfg(test)]
+    fn of_link(link: &view_element::Link) -> Self {
+        let own = |uid| (uid, uid);
+        Self::of_records(&[own(link.from_uid), own(link.to_uid), (link.uid, 1)])
+    }
+
     /// The clouds `flow_uid`'s cut ends are written with; none for a flow the
     /// segment draws whole.
     fn cut_ends(&self, flow_uid: i32) -> CutEnds {
         self.cut_ends.get(&flow_uid).copied().unwrap_or_default()
     }
 
+    /// The UID of the record that draws the element `old_uid`, which must be
+    /// one the segment draws. Another's datamodel UID is not a stand-in for
+    /// it: it is the UID of some other record of the segment. A record that
+    /// names an element the segment does not draw is not written
+    /// (`cut_ends`, `write_view_segment`); 0 is no record's UID.
     fn element_uid(&self, old_uid: i32) -> i32 {
-        self.element_uids.get(&old_uid).copied().unwrap_or(old_uid)
+        let uid = self.element_uids.get(&old_uid).copied();
+        debug_assert!(uid.is_some(), "the segment does not draw element {old_uid}");
+        uid.unwrap_or(0)
     }
 
     fn valve_uid(&self, flow_uid: i32) -> Option<i32> {
@@ -3912,7 +4252,7 @@ fn write_flow_pipe_connectors_with_context(
 /// Write a type 12 line for a Cloud element.
 #[cfg(test)]
 fn write_cloud_element(buf: &mut String, cloud: &view_element::Cloud) {
-    let remap = SketchUidRemap::dense_for_segment(&[], &HashMap::new());
+    let remap = SketchUidRemap::of_records(&[(cloud.uid, cloud.uid)]);
     write_cloud_element_with_context(buf, cloud, SketchTransform::identity(), &remap);
 }
 
@@ -4007,8 +4347,7 @@ fn write_link_element(
     elem_positions: &HashMap<i32, (i32, i32)>,
     use_lettered_polarity: bool,
 ) {
-    let element = ViewElement::Link(link.clone());
-    let remap = SketchUidRemap::dense_for_segment(&[&element], &HashMap::new());
+    let remap = SketchUidRemap::of_link(link);
     write_link_element_with_context(
         buf,
         link,
@@ -4204,66 +4543,54 @@ fn compute_control_point(from: (i32, i32), to: (i32, i32), canvas_angle: f64) ->
     (cx.round() as i32, cy.round() as i32)
 }
 
-/// Splits a StockFlow's elements into view segments at MDL view-marker
-/// Group boundaries.
+/// The views of a Vensim sketch that one view holds, in order: the marker
+/// that begins each, and its elements.
 ///
 /// When the MDL parser merges multiple named views into a single StockFlow,
 /// it inserts a Group element (with `is_mdl_view_marker == true`) at the
-/// start of each original view's elements.  This function reverses that
-/// merge by splitting on those markers.  Organizational groups from XMILE
-/// (where `is_mdl_view_marker == false`) are passed through as regular
-/// elements rather than triggering a view split.
+/// start of each original view's elements. This reverses that merge by
+/// splitting on those markers. Organizational groups from XMILE (where
+/// `is_mdl_view_marker == false`) are regular elements. A view with no
+/// markers is one segment, and so are elements drawn before the first marker;
+/// neither has one. A module has no sketch record and is in no segment.
 ///
-/// Returns a Vec of (view_name, elements, font). If no marker Groups exist,
-/// returns a single segment using the StockFlow's own name (or "View 1").
-fn split_view_on_groups<'a>(
-    sf: &'a datamodel::StockFlow,
-) -> Vec<(String, Vec<&'a ViewElement>, Option<String>)> {
-    let has_mdl_markers = sf.elements.iter().any(|e| {
-        matches!(
-            e,
-            ViewElement::Group(g) if g.is_mdl_view_marker
-        )
-    });
-
-    if !has_mdl_markers {
-        let name = sf.name.clone().unwrap_or_else(|| "View 1".to_string());
-        let elements: Vec<&ViewElement> = sf
-            .elements
-            .iter()
-            .filter(|e| !matches!(e, ViewElement::Module(_)))
-            .collect();
-        return vec![(name, elements, sf.font.clone())];
-    }
-
+/// `StockFlowSketchCompat::segments` holds one entry for each of these.
+pub fn sketch_segments(
+    sf: &datamodel::StockFlow,
+) -> Vec<(Option<&view_element::Group>, Vec<&ViewElement>)> {
     let mut segments = Vec::new();
-    let mut current_name = sf.name.clone().unwrap_or_else(|| "View 1".to_string());
-    let mut current_elements: Vec<&'a ViewElement> = Vec::new();
-
-    let mut seen_marker = false;
+    let mut current = (None, Vec::new());
     for element in &sf.elements {
-        if let ViewElement::Group(group) = element
-            && group.is_mdl_view_marker
-        {
-            // Push the previous segment. Skip the initial pre-Group segment
-            // only if it has no elements (no content before the first Group).
-            if seen_marker || !current_elements.is_empty() {
-                segments.push((current_name, current_elements, sf.font.clone()));
-                current_elements = Vec::new();
+        match element {
+            ViewElement::Group(group) if group.is_mdl_view_marker => {
+                let finished = std::mem::replace(&mut current, (Some(group), Vec::new()));
+                if finished.0.is_some() || !finished.1.is_empty() {
+                    segments.push(finished);
+                }
             }
-            seen_marker = true;
-            current_name = group.name.clone();
-            continue;
-        }
-        if !matches!(element, ViewElement::Module(_)) {
-            current_elements.push(element);
+            ViewElement::Module(_) => {}
+            _ => current.1.push(element),
         }
     }
-    // Push the final segment (may be empty for trailing Groups).
-    if seen_marker || !current_elements.is_empty() {
-        segments.push((current_name, current_elements, sf.font.clone()));
-    }
+    segments.push(current);
     segments
+}
+
+/// Each of [`sketch_segments`] as it is written: its view's name (the
+/// StockFlow's own, or "View 1", where no marker names it), elements and font.
+fn split_view_on_groups(
+    sf: &datamodel::StockFlow,
+) -> Vec<(String, Vec<&ViewElement>, Option<String>)> {
+    sketch_segments(sf)
+        .into_iter()
+        .map(|(marker, elements)| {
+            let name = match marker {
+                Some(marker) => marker.name.clone(),
+                None => sf.name.clone().unwrap_or_else(|| "View 1".to_string()),
+            };
+            (name, elements, sf.font.clone())
+        })
+        .collect()
 }
 
 /// Stateful writer that accumulates the full MDL file text.
@@ -4765,7 +5092,26 @@ impl MdlWriter {
             }
         }
 
-        let uid_remap = SketchUidRemap::dense_for_segment(elements, &flow_clouds);
+        // An arrow names its ends by their records in its own segment, so one
+        // with an end drawn in another has no spelling here.
+        let drawn = drawn_on_segment(elements, &flow_clouds);
+        let (elements, cut): (Vec<&ViewElement>, Vec<&ViewElement>) =
+            elements.iter().partition(|element| match element {
+                ViewElement::Link(link) => {
+                    drawn.contains(&link.from_uid) && drawn.contains(&link.to_uid)
+                }
+                _ => true,
+            });
+        for arrow in cut {
+            self.warnings.push(arrow_across_views_warning(
+                arrow,
+                view_elements,
+                name_map,
+                view_name,
+            ));
+        }
+
+        let uid_remap = SketchUidRemap::dense_for_segment(&elements, &flow_clouds);
         let view_title = sanitize_view_title_for_mdl(view_name);
         writeln!(self.buf, "*{}", view_title).unwrap();
 
@@ -4777,7 +5123,7 @@ impl MdlWriter {
             );
         }
 
-        for elem in elements {
+        for elem in &elements {
             match elem {
                 ViewElement::Aux(aux) => {
                     write_aux_element_with_context(&mut self.buf, aux, transform, &uid_remap);

@@ -58,10 +58,12 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 // dlmalloc, dispose 0.52x, the allocation-free run is unchanged, and the whole
 // open-compile-run pipeline 0.83-0.85x. The costs are +5% peak `memory.size`
 // (wasmalloc keeps at least one 64 KiB page per size class in use) and about
-// 9 KiB of optimized bundle.
+// 9 KiB of optimized bundle. `allocator` has what is added to it.
+#[cfg(target_arch = "wasm32")]
+mod allocator;
 #[cfg(target_arch = "wasm32")]
 #[global_allocator]
-static GLOBAL: wasmalloc::WasmAlloc = wasmalloc::WasmAlloc::new();
+static GLOBAL: allocator::Allocator = allocator::Allocator::new();
 
 use anyhow::{Error as AnyError, Result};
 use std::collections::HashMap;
@@ -71,6 +73,8 @@ use std::os::raw::c_char;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::sync::{Arc, OnceLock};
+
+use simlin_engine::simulation::Compilation;
 
 #[cfg(test)]
 use simlin_formats::buffa::Message;
@@ -732,6 +736,27 @@ impl SimlinProject {
         (shared, db)
     }
 
+    /// What simlin-compiler makes of the model `model_name`, and the contents it
+    /// is of: compiled once for as long as those stay the same. No one waits for
+    /// the compile, which has no lock and needs no database; two callers that
+    /// ask at one time may both compile.
+    pub(crate) fn compilation(
+        &self,
+        model_name: &str,
+    ) -> (Arc<simlin_base::datamodel::Project>, Compilation) {
+        let contents = self.datamodel.lock().unwrap();
+        let shared = contents.shared();
+        if let Some(made) = contents.compilation(model_name) {
+            return (shared, made.clone());
+        }
+        drop(contents);
+        let made = Compilation::new(&shared, model_name);
+        let mut contents = self.datamodel.lock().unwrap();
+        contents.keep_compilation(&shared, model_name, made.clone());
+        drop(contents);
+        (shared, made)
+    }
+
     /// Lock the salsa database for a run of queries, from an entry point
     /// that holds the datamodel lock and passes the contents it locked; see
     /// [`DbLock`]. Builds the database from those contents the first time.
@@ -843,17 +868,18 @@ pub struct SimlinModel {
 
 /// Internal state for SimlinSim
 pub(crate) struct SimState {
-    /// The compiled program, shared with the `Vm` (and with the salsa memo
-    /// that assembled it): `reset` recreates the `Vm` from this same `Arc`.
-    pub(crate) compiled: Option<Arc<simlin_engine::CompiledSimulation>>,
-    pub(crate) vm: Option<simlin_engine::Vm>,
-    /// Stores the error from VM creation if it failed.
-    /// This allows us to surface the actual error when users try to run
-    /// the simulation, instead of a generic "VM not initialized" message.
-    pub(crate) vm_error: Option<simlin_base::Error>,
+    /// The model compiled to run, which outlives any one run of it: `reset`
+    /// makes a run of this same one, and it says what may be set while there is
+    /// no run. `None` where the model does not compile.
+    pub(crate) simulation: Option<simlin_engine::simulation::Simulation>,
+    /// The run under way. `run_to_end` turns it into `results`.
+    pub(crate) run: Option<simlin_engine::simulation::Run>,
+    /// Why there is no run to be had, for the calls that need one: they say
+    /// this rather than that there is none.
+    pub(crate) run_error: Option<simlin_base::Error>,
     pub(crate) results: Option<simlin_base::Results>,
-    /// Constant value overrides survive VM consumption (run_to_end consumes the VM).
-    /// Re-applied to new VMs created on reset.
+    /// The values set, by column. They outlive a run, and are set again in the
+    /// one that a reset makes.
     pub(crate) overrides: HashMap<usize, f64>,
     /// Snapshot of `model_ltm_variables().loop_partitions` taken at
     /// `simlin_sim_new` time, while the db is locked.  The value is the loop's
@@ -900,39 +926,15 @@ pub(crate) struct SimState {
     /// `simlin_sim_run_to_end`, `simlin_sim_reset`, and
     /// `simlin_sim_set_value_by_offset`.
     pub(crate) cached_rel_loop_scores: Option<HashMap<String, Vec<f64>>>,
-    /// Resolved conveyor plans for a conveyor model (`None`/empty otherwise).
-    /// `run_to_end` consumes the VM (`into_results`) and `reset` recreates it
-    /// from `compiled`; a plain `Vm::new(compiled)` would drop the conveyor
-    /// pass, so reset re-attaches these plans to the recreated VM. They are
-    /// also what [`is_overridable_offset`](Self::is_overridable_offset) reads
-    /// while no Vm exists, so the cache is load-bearing for the override gate,
-    /// not only for reset.
-    pub(crate) conveyor_plans: Option<Vec<simlin_engine::conveyor_compile::ConveyorPlan>>,
-    /// Resolved queue plans for a queue model (`None`/empty otherwise). Cached
-    /// alongside `conveyor_plans` for the same two reasons: `reset` recreates
-    /// the VM from `compiled`, and a plain `Vm::new(compiled)` would drop the
-    /// queue pass, so reset re-attaches these plans; and the no-Vm override
-    /// gate reads them. A model with both conveyors and queues carries both
-    /// plan sets.
-    pub(crate) queue_plans: Option<Vec<simlin_engine::queue_compile::QueuePlan>>,
 }
 
 impl SimState {
-    /// Whether an override may claim `off`: a constant of the program that no
-    /// conveyor/queue pass writes under the cached plans
-    /// (`CompiledSimulation::is_overridable_offset`). The no-Vm twin of
-    /// `Vm::set_value`'s gate, for a sim whose `run_to_end` consumed its Vm;
-    /// the two agree by construction because both read the plans -- the same
-    /// plans `reset` re-attaches -- rather than a copy of what they write.
-    /// `false` with no compiled program, which keeps the gate fail-safe.
-    pub(crate) fn is_overridable_offset(&self, off: usize) -> bool {
-        self.compiled.as_ref().is_some_and(|compiled| {
-            compiled.is_overridable_offset(
-                self.conveyor_plans.as_deref().unwrap_or(&[]),
-                self.queue_plans.as_deref().unwrap_or(&[]),
-                off,
-            )
-        })
+    /// Whether a column may be given another value
+    /// (`Simulation::is_settable`): the gate of `Run::set_value`, for a sim
+    /// whose run is over. `false` with nothing compiled.
+    pub(crate) fn is_settable(&self, column: usize) -> bool {
+        let simulation = self.simulation.as_ref();
+        simulation.is_some_and(|simulation| simulation.is_settable(column))
     }
 }
 

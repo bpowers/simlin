@@ -20,8 +20,9 @@ use super::types::{IoObject, VensimComment, VensimElement, VensimVariable, Vensi
 
 use crate::import_losses::{ImportWarning, not_kept};
 
-use crate::mdl::builtins::to_lower_space;
+use crate::mdl::builtins::{collapse_space, to_lower_space};
 use crate::mdl::convert::VariableType;
+use crate::mdl::xmile_compat::quoted_space_to_underbar;
 
 #[cfg(test)]
 #[path = "convert_flow_geometry_tests.rs"]
@@ -179,7 +180,7 @@ fn convert_views(
 /// every view ([`SketchConsequences`]), since one row per view would repeat
 /// the same fact across the whole sketch. A cloud is not reported, even one
 /// no kept flow ends in: it holds nothing, and a writer draws a cloud
-/// wherever a flow it writes needs one.
+/// wherever a flow it writes needs one; the pipe it ends is.
 #[derive(Default)]
 struct SketchLosses {
     /// Each comment that is not a flow's cloud: a title, a note, a label, a
@@ -194,6 +195,11 @@ struct SketchLosses {
     io_objects: Vec<String>,
     /// Each image, by the file it shows.
     images: Vec<String>,
+    /// Each variable the sketch draws on a pipe and the view does not: one
+    /// that is no flow of a stock (a stock whose rate is more than a sum of
+    /// flows takes a net flow, `convert::stocks`), or a flow's second drawing,
+    /// which is a ghost of the first.
+    pipes: Vec<String>,
     /// Each variable the sketch draws but the view does not place: Time and
     /// the control variables, which the model keeps as its sim specs, and a
     /// name the equations do not define.
@@ -224,6 +230,7 @@ impl SketchLosses {
                 "input/output objects",
             ),
             (&self.images, "image", "images"),
+            (&self.pipes, "flow's pipe", "flows' pipes"),
         ];
         for (names, one, many) in content {
             if !names.is_empty() {
@@ -479,9 +486,15 @@ fn convert_view(
                     &mut cloud_owners,
                     pending_routes,
                 ) {
+                    if let Some(losses) = losses.as_deref_mut()
+                        && flow_to_valve.contains_key(&local_uid)
+                        && !matches!(view_elem, ViewElement::Flow(_))
+                    {
+                        losses.pipes.push(collapse_space(&var.name));
+                    }
                     elements.push(view_elem);
                 } else if let Some(losses) = losses.as_deref_mut() {
-                    losses.unplaced.push(var.name.clone());
+                    losses.unplaced.push(collapse_space(&var.name));
                     dropped.insert(local_uid);
                 }
             }
@@ -521,8 +534,9 @@ fn convert_view(
         if let Some(&flow_uid) = cloud_owners.get(&local_uid) {
             elements.push(convert_comment_as_cloud(comment, uid, flow_uid));
         } else if piped.contains(&local_uid) && comment.io_object().is_none() {
-            // A cloud no kept flow ends in (a ghost copy's pipe, or a pipe
-            // end the model's stock lists overrule) is no loss.
+            // A cloud no kept flow ends in (a pipe the view does not draw, or
+            // a pipe end the model's stock lists overrule) is no loss of its
+            // own.
         } else if let Some(losses) = losses.as_deref_mut() {
             dropped.insert(local_uid);
             losses.add_comment(comment);
@@ -616,6 +630,14 @@ fn make_compat(
     }
 }
 
+/// The name of the element that draws the variable a sketch calls `name`: the
+/// variable's own (`variable_ident`) with the case the sketch gives it, so the
+/// engine reads the two as one name. A name with a period keeps its quotes,
+/// without which the period would part a module from its variable.
+fn element_name(name: &str) -> String {
+    quoted_space_to_underbar(&collapse_space(name))
+}
+
 /// Convert a variable element to the appropriate ViewElement type.
 #[allow(clippy::too_many_arguments)]
 fn convert_variable(
@@ -643,7 +665,7 @@ fn convert_variable(
     // to avoid creating dangling alias references for unknown variables
     let symbol_info = symbols.get(&canonical)?;
 
-    let xmile_name = var.name.replace(' ', "_");
+    let xmile_name = element_name(&var.name);
 
     // Check if this is the primary definition or a ghost
     // Must match both view index AND uid within that view

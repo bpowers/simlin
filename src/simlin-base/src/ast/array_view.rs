@@ -89,11 +89,6 @@ impl ArrayView {
     }
 
     /// Check if this view represents contiguous data in row-major order.
-    ///
-    /// Test-only: production asks the same question of `RuntimeView` /
-    /// `simlin_wasmgen::ViewDesc` / `dimensions::SubdimensionRelation`, never of an
-    /// `ast::ArrayView`.
-    #[cfg(test)]
     pub fn is_contiguous(&self) -> bool {
         if self.offset != 0 || !self.sparse.is_empty() {
             return false;
@@ -226,17 +221,6 @@ impl ArrayView {
     pub fn transpose(&self) -> ArrayView {
         let order: Vec<usize> = (0..self.dims.len()).rev().collect();
         self.permute_axes(&order)
-    }
-
-    /// A view with reordered dimensions: output axis `i` is input axis
-    /// `reordering[i]`, so `[1, 0]` swaps the first two (a 2-D transpose) and
-    /// `[1, 2, 0]` moves the first axis to the end.
-    ///
-    /// # Panics
-    /// Panics in debug builds if `reordering` is not a permutation of this
-    /// view's axes.
-    pub fn reorder_dimensions(&self, reordering: &[usize]) -> ArrayView {
-        self.permute_axes(reordering)
     }
 }
 
@@ -503,30 +487,6 @@ mod tests {
         );
     }
 
-    /// The same for the general reordering, on a 3-D view where the sparse
-    /// axis moves twice.
-    #[test]
-    fn reorder_dimensions_renumbers_a_sparse_axis() {
-        let mut view = ArrayView::contiguous_with_names(
-            vec![2, 3, 4],
-            vec!["a".to_string(), "b".to_string(), "c".to_string()],
-        );
-        view.sparse.push(SparseInfo {
-            dim_index: 0,
-            parent_offsets: vec![0, 2],
-        });
-
-        // [1, 2, 0] moves the sparse axis from position 0 to position 2.
-        let rotated = view.reorder_dimensions(&[1, 2, 0]);
-        assert_eq!(rotated.dims, vec![3, 4, 2]);
-        assert_eq!(rotated.sparse[0].dim_index, 2);
-        assert_eq!(rotated.sparse[0].parent_offsets, vec![0, 2]);
-
-        // The identity leaves it where it is.
-        let identity = view.reorder_dimensions(&[0, 1, 2]);
-        assert_eq!(identity.sparse[0].dim_index, 0);
-    }
-
     /// Two sparse axes are renumbered independently, so the mapping that
     /// describes each axis follows that axis rather than its position.
     #[test]
@@ -586,55 +546,5 @@ mod tests {
 
         assert_eq!(transposed.offset, 5);
         assert_eq!(transposed.sparse.len(), 1);
-    }
-
-    #[test]
-    fn test_reorder_dimensions_swap() {
-        let view =
-            ArrayView::contiguous_with_names(vec![2, 3], vec!["A".to_string(), "B".to_string()]);
-        // Swap dimensions: [1, 0] is equivalent to transpose for 2D
-        let reordered = view.reorder_dimensions(&[1, 0]);
-
-        assert_eq!(reordered.dims, vec![3, 2]);
-        assert_eq!(reordered.strides, vec![1, 3]);
-        assert_eq!(reordered.dim_names, vec!["B", "A"]);
-    }
-
-    #[test]
-    fn test_reorder_dimensions_3d() {
-        let view = ArrayView::contiguous_with_names(
-            vec![2, 3, 4],
-            vec!["A".to_string(), "B".to_string(), "C".to_string()],
-        );
-        // Rotate dimensions: [1, 2, 0] moves first dim to end
-        let reordered = view.reorder_dimensions(&[1, 2, 0]);
-
-        assert_eq!(reordered.dims, vec![3, 4, 2]);
-        assert_eq!(reordered.strides, vec![4, 1, 12]);
-        assert_eq!(reordered.dim_names, vec!["B", "C", "A"]);
-    }
-
-    #[test]
-    fn test_reorder_dimensions_identity() {
-        let view = ArrayView::contiguous_with_names(
-            vec![2, 3, 4],
-            vec!["A".to_string(), "B".to_string(), "C".to_string()],
-        );
-        // Identity reordering: [0, 1, 2]
-        let reordered = view.reorder_dimensions(&[0, 1, 2]);
-
-        assert_eq!(reordered.dims, view.dims);
-        assert_eq!(reordered.strides, view.strides);
-        assert_eq!(reordered.dim_names, view.dim_names);
-    }
-
-    #[test]
-    fn test_reorder_dimensions_preserves_offset() {
-        let mut view = ArrayView::contiguous(vec![2, 3]);
-        view.offset = 10;
-
-        let reordered = view.reorder_dimensions(&[1, 0]);
-
-        assert_eq!(reordered.offset, 10);
     }
 }

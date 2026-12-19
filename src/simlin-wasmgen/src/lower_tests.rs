@@ -638,7 +638,7 @@ fn bin_op_assign_curr_operand_order_matches_vm() {
 // Note: every `Op2` variant is supported as of Phase 2 (Mod/Exp landed in
 // Task 3), so there is no longer an unsupported operator to drive the
 // `BinOpAssign*` error-propagation path. The fused-`Mod` form is exercised
-// for correctness by `bin_op_assign_curr_mod_stores_rem_euclid`; the
+// for correctness by `bin_op_assign_curr_mod_stores_the_modulus`; the
 // clean-error-on-unsupported-*opcode* path is covered by
 // `unsupported_lookup_returns_error` / `unsupported_array_opcode_returns_error`.
 
@@ -749,7 +749,7 @@ fn div_by_zero_matches_vm_ieee() {
     assert!(nan.is_nan());
 }
 
-// ── Op2::Exp (pow) / Op2::Mod (rem_euclid) numeric parity ─────────────
+// ── Op2::Exp (pow) / Op2::Mod numeric parity ─────────────────────────
 
 /// Evaluate `l Op2::Exp r` (push l, push r, Op2::Exp) -> f64.
 fn eval_exp(l: f64, r: f64) -> f64 {
@@ -802,10 +802,10 @@ fn eval_mod(l: f64, r: f64) -> f64 {
 }
 
 #[test]
-fn op2_mod_matches_rem_euclid_all_sign_combos() {
-    // The VM's `eval_op2` Mod is `l.rem_euclid(r)` (result in [0, |r|)),
-    // NOT a truncated remainder. Cover all four sign combinations and
-    // non-integer operands.
+fn op2_mod_has_the_sign_of_the_divisor_in_all_sign_combos() {
+    // The VM's `eval_op2` Mod is the floored modulus (XMILE 1.0 section
+    // 3.3.1), NOT a truncated remainder. Cover all four sign combinations
+    // and non-integer operands.
     let cases: &[(f64, f64)] = &[
         (7.0, 3.0),
         (-7.0, 3.0),
@@ -825,23 +825,21 @@ fn op2_mod_matches_rem_euclid_all_sign_combos() {
         (2.0, 4.0),
     ];
     for &(l, r) in cases {
-        let want = l.rem_euclid(r);
+        let want = l - r * (l / r).floor();
         let got = eval_mod(l, r);
         assert!(
             (got - want).abs() < 1e-12,
             "Mod({l}, {r}): got {got}, want {want}",
         );
-        // The euclidean remainder is always in [0, |r|).
         assert!(
-            (0.0..r.abs()).contains(&got),
-            "Mod({l}, {r}) = {got} not in [0, {})",
-            r.abs(),
+            got == 0.0 || (got < 0.0) == (r < 0.0) && got.abs() < r.abs(),
+            "Mod({l}, {r}) = {got} is not within {r}",
         );
     }
 }
 
 #[test]
-fn bin_op_assign_curr_mod_stores_rem_euclid() {
+fn bin_op_assign_curr_mod_stores_the_modulus() {
     // The peephole-fused `Op2::Mod; AssignCurr` form must also lower (it was
     // an Unsupported case in Phase 1). -7 mod 3 = 2 -> curr slot 5 (byte 40).
     let code = vec![
@@ -2972,16 +2970,16 @@ fn legacy_subscript_off_shifts_base_like_vm() {
 
 #[test]
 fn legacy_subscript_2d_fold_matches_vm() {
-    // arr[i, j] over a [2,3] row-major array in curr slots 0..6. The VM folds
-    // index = i0*bounds1 + i1 (the running index times the current bound plus
-    // the current index). i=2 (1-based -> 0-based 1), j=3 (1-based -> 0-based
+    // arr[i, j] over a [2,3] row-major array in curr slots 0..6, its indices
+    // gathered last axis first. The VM folds index = i0*bounds1 + i1 (the running
+    // index times the current bound plus the current index). i=2 (1-based -> 0-based 1), j=3 (1-based -> 0-based
     // 2): flat = 1*3 + 2 = 5 -> data[5].
     let data = [0.0, 1.0, 2.0, 10.0, 11.0, 12.0];
     let code = vec![
         Opcode::LoadConstant { id: 0 }, // i = 2.0
-        Opcode::PushSubscriptIndex { bounds: 2 },
         Opcode::LoadConstant { id: 1 }, // j = 3.0
         Opcode::PushSubscriptIndex { bounds: 3 },
+        Opcode::PushSubscriptIndex { bounds: 2 },
         Opcode::LoadSubscript { off: 0 },
     ];
     assert_eq!(run_dyn(code, vec![2.0, 3.0], &data), 12.0);
@@ -2993,9 +2991,9 @@ fn legacy_subscript_2d_oob_in_either_index_is_nan() {
     // Second index out of bounds (j=4 > 3) -> NaN even though i is valid.
     let code = vec![
         Opcode::LoadConstant { id: 0 }, // i = 1
-        Opcode::PushSubscriptIndex { bounds: 2 },
         Opcode::LoadConstant { id: 1 }, // j = 4 (oob)
         Opcode::PushSubscriptIndex { bounds: 3 },
+        Opcode::PushSubscriptIndex { bounds: 2 },
         Opcode::LoadSubscript { off: 0 },
     ];
     assert!(run_dyn(code, vec![1.0, 4.0], &data).is_nan());
@@ -3287,51 +3285,9 @@ fn array_size_over_huge_view_is_free() {
 // `VectorSelect` reduces two views (a selector mask + an expression array) to
 // ONE scalar pushed on the stack. `VectorElmMap` maps a source array through a
 // per-element offset array into a `write_temp_id` temp region. Both are run
-// under DLR-FT and cross-checked against the VM: VectorSelect against a faithful
-// oracle of the `vm.rs:2444-2502` arm, VectorElmMap against the sibling
-// `simlin_engine::vm_oracle::vector_elm_map` function directly.
+// under DLR-FT and cross-checked against the VM's own functions,
+// `simlin_engine::vm_oracle::{vector_select, vector_elm_map}`.
 // ════════════════════════════════════════════════════════════════════════
-
-/// The VM `VectorSelect` oracle (mirroring `vm.rs:2444-2502`): zip the two views
-/// to the shorter size, collect `expr` where `is_truthy(sel)`, then dispatch the
-/// action (1=min, 2=mean, 3=max, 4=product, else sum) with the empty-selection
-/// fallback to `max_value`.
-fn vm_vector_select_oracle(
-    sel_view: &StaticArrayView,
-    expr_view: &StaticArrayView,
-    sel_data: &[f64],
-    expr_data: &[f64],
-    max_value: f64,
-    action: i32,
-) -> f64 {
-    let sel_rv = sel_view.to_runtime_view(0);
-    let expr_rv = expr_view.to_runtime_view(0);
-    let size = sel_rv.size().min(expr_rv.size());
-    let mut selected: Vec<f64> = Vec::new();
-    let mut sel_idx: SmallVec<[u16; 4]> = smallvec::smallvec![0; sel_rv.dims.len()];
-    let mut expr_idx: SmallVec<[u16; 4]> = smallvec::smallvec![0; expr_rv.dims.len()];
-    for _ in 0..size {
-        let sel_off = sel_rv.flat_offset(&sel_idx);
-        let sel_val = sel_data[sel_rv.base_off as usize + sel_off];
-        if simlin_engine::vm_oracle::is_truthy(sel_val) {
-            let expr_off = expr_rv.flat_offset(&expr_idx);
-            selected.push(expr_data[expr_rv.base_off as usize + expr_off]);
-        }
-        simlin_engine::vm_oracle::increment_indices(&mut sel_idx, &sel_rv.dims);
-        simlin_engine::vm_oracle::increment_indices(&mut expr_idx, &expr_rv.dims);
-    }
-    if selected.is_empty() {
-        max_value
-    } else {
-        match action {
-            1 => selected.iter().cloned().fold(f64::INFINITY, f64::min),
-            2 => selected.iter().sum::<f64>() / selected.len() as f64,
-            3 => selected.iter().cloned().fold(f64::NEG_INFINITY, f64::max),
-            4 => selected.iter().product(),
-            _ => selected.iter().sum(),
-        }
-    }
-}
 
 /// Run `PushStaticView(sel); PushStaticView(expr); VectorSelect` over a `curr`
 /// slab. The two views are pushed sel-then-expr so `expr_view = top`,
@@ -3371,133 +3327,84 @@ fn run_vector_select(
     )
 }
 
-/// Assert the emitted `VectorSelect` matches the VM oracle for `action`, on the
-/// shared `sel`/`expr` fixture seeded from `data` (sel slots 0..4, expr 4..8).
-fn assert_vector_select_matches(action: f64, max_value: f64) {
-    let sel = dense_view(0, &[4]);
-    let expr = dense_view(4, &[4]);
-    let data = [1.0, 0.0, 1.0, 1.0, 10.0, 20.0, 30.0, 40.0];
-    let got = run_vector_select(sel.clone(), expr.clone(), 0, 4, &data, max_value, action);
-    let want = vm_vector_select_oracle(&sel, &expr, &data, &data, max_value, action.round() as i32);
-    if want.is_nan() {
-        assert!(got.is_nan(), "action {action}: expected NaN, got {got}");
-    } else {
-        assert_eq!(got, want, "action {action}: got {got}, want {want}");
-    }
-}
-
-#[test]
-fn vector_select_sum_matches_vm() {
-    // sel = [1, 0, 1, 1] (mask), expr = [10, 20, 30, 40], action 5 (sum).
-    // Selected = [10, 30, 40] -> 80.
-    assert_vector_select_matches(5.0, -1.0);
-    let sel = dense_view(0, &[4]);
-    let expr = dense_view(4, &[4]);
-    let data = [1.0, 0.0, 1.0, 1.0, 10.0, 20.0, 30.0, 40.0];
-    let got = run_vector_select(sel, expr, 0, 4, &data, -1.0, 5.0);
-    assert_eq!(got, 80.0);
+/// Assert the emitted `VectorSelect` over `pairs` of `(selection, value)`
+/// yields what the VM does, for every action Vensim has, two it does not and
+/// one that rounds, and return the results in that order.
+fn assert_vector_select_matches(pairs: &[(f64, f64)], missing: f64) -> Vec<f64> {
+    let n = pairs.len();
+    let data: Vec<f64> = pairs
+        .iter()
+        .map(|pair| pair.0)
+        .chain(pairs.iter().map(|pair| pair.1))
+        .collect();
+    let actions = (-1..=11).map(f64::from).chain([2.6]);
+    actions
+        .map(|action| {
+            let got = run_vector_select(
+                dense_view(0, &[n as u16]),
+                dense_view(n as u32, &[n as u16]),
+                0,
+                n as u32,
+                &data,
+                missing,
+                action,
+            );
+            let want = simlin_engine::vm_oracle::vector_select(
+                pairs.iter().copied(),
+                action.round() as i32,
+                missing,
+            );
+            assert!(
+                (got.is_nan() && want.is_nan()) || (got - want).abs() <= 1e-12 * want.abs(),
+                "action {action} over {pairs:?}: got {got}, want {want}"
+            );
+            got
+        })
+        .collect()
 }
 
 #[test]
 fn vector_select_each_action_matches_vm() {
-    // 1=min, 2=mean, 3=max, 4=product, and a few "else -> sum" actions. The
-    // selected set is [10, 30, 40]: min 10, mean 80/3, max 40, product 12000,
-    // sum 80.
-    for action in [1.0, 2.0, 3.0, 4.0, 0.0, 5.0, 7.0] {
-        assert_vector_select_matches(action, -1.0);
-    }
+    let got = assert_vector_select_matches(&[(1.0, 10.0), (0.0, 20.0), (3.0, 30.0)], -1.0);
+    // Action 0 is the sum of selection times value, 9 the greatest value alone,
+    // and 2.6 is read as 3, the greatest of the weighted.
+    assert_eq!((got[1], got[10], got[13]), (100.0, 30.0, 90.0));
+    assert!(got[0].is_nan() && got[12].is_nan());
 }
 
 #[test]
-fn vector_select_empty_selection_returns_max_value() {
-    // An all-false mask selects nothing, so the result is `max_value` for every
-    // action (the VM's `if selected.is_empty() { max_value }`).
-    let sel = dense_view(0, &[4]);
-    let expr = dense_view(4, &[4]);
-    // Mask all zero.
-    let data = [0.0, 0.0, 0.0, 0.0, 10.0, 20.0, 30.0, 40.0];
-    for action in [1.0, 2.0, 3.0, 4.0, 5.0] {
-        let got = run_vector_select(sel.clone(), expr.clone(), 0, 4, &data, 123.5, action);
-        let want = vm_vector_select_oracle(&sel, &expr, &data, &data, 123.5, action.round() as i32);
-        assert_eq!(
-            got, want,
-            "action {action}: empty selection must be max_value"
-        );
-        assert_eq!(got, 123.5);
-    }
+fn vector_select_empty_selection_returns_the_missing_value() {
+    let got = assert_vector_select_matches(&[(0.0, 10.0), (0.0, 20.0)], 123.5);
+    assert_eq!(got, vec![123.5; 14]);
 }
 
 #[test]
-fn vector_select_nan_in_mask_is_truthy_like_vm() {
-    // is_truthy(NaN) is true (approx_eq(NaN, 0) is false), so a NaN mask entry
-    // SELECTS its expr value, exactly as the VM does. Mask = [NaN, 0, 1]:
-    // selects expr[0] and expr[2].
-    let sel = dense_view(0, &[3]);
-    let expr = dense_view(3, &[3]);
-    let data = [f64::NAN, 0.0, 1.0, 100.0, 200.0, 300.0];
-    for action in [1.0, 3.0, 5.0] {
-        let got = run_vector_select(sel.clone(), expr.clone(), 3, 3, &data, -1.0, action);
-        let want = vm_vector_select_oracle(&sel, &expr, &data, &data, -1.0, action.round() as i32);
-        assert_eq!(
-            got, want,
-            "action {action}: NaN mask entry must select its expr"
-        );
-    }
+fn vector_select_reads_not_a_number_as_the_vm_does() {
+    // A NaN selection is truthy, so it selects; a NaN value is ignored by the
+    // least and the greatest and spreads through the rest.
+    assert_vector_select_matches(&[(f64::NAN, 100.0), (0.0, 200.0), (1.0, 300.0)], -1.0);
+    let got = assert_vector_select_matches(&[(1.0, 10.0), (1.0, f64::NAN), (1.0, 40.0)], -1.0);
+    assert_eq!((got[3], got[4]), (10.0, 40.0));
+    assert!(got[1].is_nan() && got[7].is_nan());
 }
 
 #[test]
-fn vector_select_zip_stops_at_shorter_view() {
-    // sel has 4 elements, expr has 2: the VM zips to min(4, 2) = 2, so only the
-    // first two (sel, expr) pairs are considered. Mask [1, 1, ...] selects
-    // expr[0], expr[1]; the trailing sel entries never read a (nonexistent)
-    // expr element.
-    let sel = dense_view(0, &[4]);
-    let expr = dense_view(4, &[2]);
-    let data = [1.0, 1.0, 1.0, 1.0, 7.0, 11.0];
-    let got = run_vector_select(sel.clone(), expr.clone(), 0, 4, &data, -1.0, 5.0);
-    let want = vm_vector_select_oracle(&sel, &expr, &data, &data, -1.0, 5);
-    assert_eq!(got, want);
-    assert_eq!(got, 18.0, "sum of the first two expr values");
-}
-
-#[test]
-fn vector_select_nan_expr_value_ignored_by_minmax_like_vm() {
-    // A selected expr value of NaN is ignored by min/max (the VM folds with
-    // `f64::min`/`f64::max`, which return the non-NaN operand), so wasm `f64.min`/
-    // `f64.max` (NaN-propagating) would diverge -- this pins the faithful
-    // NaN-ignoring fold. Selected = [10, NaN, 40]: min 10, max 40 (NOT NaN);
-    // sum/mean/product DO see the NaN (VM uses `+`/`*`, which propagate).
-    let sel = dense_view(0, &[3]);
-    let expr = dense_view(3, &[3]);
-    let data = [1.0, 1.0, 1.0, 10.0, f64::NAN, 40.0];
-    // min and max must be exactly 10 and 40 (NaN ignored).
-    assert_eq!(
-        run_vector_select(sel.clone(), expr.clone(), 3, 3, &data, -1.0, 1.0),
-        10.0
-    );
-    assert_eq!(
-        run_vector_select(sel.clone(), expr.clone(), 3, 3, &data, -1.0, 3.0),
-        40.0
-    );
-    // sum/product propagate the NaN, matching the VM (cross-checked vs oracle).
-    for action in [2.0, 4.0, 5.0] {
-        assert_vector_select_nan_expr(&sel, &expr, &data, action);
-    }
-}
-
-fn assert_vector_select_nan_expr(
-    sel: &StaticArrayView,
-    expr: &StaticArrayView,
-    data: &[f64],
-    action: f64,
-) {
-    let got = run_vector_select(sel.clone(), expr.clone(), 3, 3, data, -1.0, action);
-    let want = vm_vector_select_oracle(sel, expr, data, data, -1.0, action.round() as i32);
-    if want.is_nan() {
-        assert!(got.is_nan(), "action {action}: expected NaN, got {got}");
-    } else {
-        assert_eq!(got, want, "action {action}");
-    }
+fn vector_select_over_views_of_two_sizes_is_refused() {
+    let mut context = ByteCodeContext::default();
+    let sel = context.add_static_view(dense_view(0, &[4]));
+    let expr = context.add_static_view(dense_view(4, &[2]));
+    let code = vec![
+        Opcode::LoadConstant { id: 0 },
+        Opcode::LoadConstant { id: 0 },
+        Opcode::PushStaticView { view_id: sel },
+        Opcode::PushStaticView { view_id: expr },
+        Opcode::VectorSelect {},
+    ];
+    let mut f = Function::new([]);
+    assert!(matches!(
+        emit_bytecode(&bc(vec![0.0], code), &ctx_with_arrays(&context), &mut f),
+        Err(WasmGenError::Unsupported(_))
+    ));
 }
 
 // ── VectorElmMap parity vs the sibling VM function ────────────────────────
@@ -3899,34 +3806,26 @@ fn vm_sort_order_oracle(
     temp_storage
 }
 
-/// A faithful local oracle for `Rank` (mirroring `vm.rs:2540-2584`): over the
-/// whole view, collect `(value, orig_idx)`, stable sort (asc if direction==1
-/// else desc, NaN-as-Equal), write `temp[orig_idx] = rank_0based + 1`.
+/// The VM oracle for `VectorRank`: run the sibling
+/// `simlin_engine::vm_oracle::vector_sort_order` over a `RuntimeView`.
 fn vm_rank_oracle(
     input: &StaticArrayView,
-    direction: i32,
+    direction: f64,
     data: &[f64],
     temp_slots: usize,
 ) -> Vec<f64> {
-    let rv = input.to_runtime_view(0);
-    let size = rv.size();
-    let mut indexed: Vec<(f64, usize)> = Vec::with_capacity(size);
-    let mut idx: SmallVec<[u16; 4]> = smallvec::smallvec![0; rv.dims.len()];
-    for i in 0..size {
-        let flat = rv.flat_offset(&idx);
-        indexed.push((data[rv.base_off as usize + flat], i));
-        simlin_engine::vm_oracle::increment_indices(&mut idx, &rv.dims);
-    }
-    if direction == 1 {
-        indexed.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-    } else {
-        indexed.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-    }
-    let mut temp = vec![0.0f64; temp_slots];
-    for (rank_0based, &(_, orig_idx)) in indexed.iter().enumerate() {
-        temp[orig_idx] = (rank_0based + 1) as f64;
-    }
-    temp
+    let mut context = ByteCodeContext::default();
+    context.set_temp_info(vec![0], temp_slots);
+    let mut temp_storage = vec![0.0f64; temp_slots];
+    simlin_engine::vm_oracle::vector_rank(
+        &input.to_runtime_view(0),
+        direction,
+        0,
+        simlin_engine::vm_oracle::ChunkRegions::curr_only(data),
+        &mut temp_storage,
+        &context,
+    );
+    temp_storage
 }
 
 fn assert_sort_order_matches(input: &StaticArrayView, direction: f64, data: &[f64], slots: usize) {
@@ -3951,7 +3850,7 @@ fn assert_rank_matches(input: &StaticArrayView, direction: f64, data: &[f64], sl
         slots,
         slots,
     );
-    let want = vm_rank_oracle(input, direction.round() as i32, data, slots);
+    let want = vm_rank_oracle(input, direction, data, slots);
     assert_eq!(got, want, "rank direction {direction}");
 }
 
@@ -4083,16 +3982,16 @@ fn rank_whole_view_descending_matches_vm() {
 }
 
 #[test]
-fn rank_multi_dim_ranks_whole_view_not_per_row() {
-    // Unlike VectorSortOrder, Rank ranks the WHOLE view (not per-row). A 2x3
-    // view ranks all 6 cells together. Cross-checked vs the faithful oracle.
+fn rank_multi_dim_ranks_each_row_like_the_vm() {
+    // Of [30, 10, 20] the ranks are 3, 1, 2 and of [5, 9, 7] they are 1, 3, 2,
+    // whatever is in the other row.
     let input = dense_view(0, &[2, 3]);
     let data = [30.0, 10.0, 20.0, 5.0, 9.0, 7.0];
-    assert_rank_matches(&input, 1.0, &data, 6);
-    // Sorted ascending: 5(idx3),9(idx4),7(idx5)... actually [5,7,9,10,20,30]
-    // -> ranks at original positions: 30->6, 10->4, 20->5, 5->1, 9->3, 7->2.
+    for direction in [1.0, 0.0, 2.0, 0.25, -1.0, f64::NAN] {
+        assert_rank_matches(&input, direction, &data, 6);
+    }
     let got = run_sort_op(input, Opcode::Rank { write_temp_id: 0 }, 1.0, &data, 6, 6);
-    assert_eq!(got, vec![6.0, 4.0, 5.0, 1.0, 3.0, 2.0]);
+    assert_eq!(got, vec![3.0, 1.0, 2.0, 1.0, 3.0, 2.0]);
 }
 
 #[test]
@@ -4594,7 +4493,7 @@ fn lookup_array_invalid_view_fills_temp_with_nan() {
 // written temp region against the VM's own arm logic (`vm.rs:2631-2794`),
 // which gathers requests/profiles from the views and calls
 // `simlin_base::alloc::allocate_available`. The oracle below reproduces that gather
-// (the `pp_cols`/defaults for AllocateAvailable, the rectangular-profile
+// (row by row; the four columns for AllocateAvailable, the rectangular-profile
 // synthesis for AllocateByPriority) and calls the same `allocate_available`,
 // so a passing test proves the wasm opcode == the VM opcode element-for-element.
 // The full `Vm::new(sim).run_to_end()` parity on a real model lives in
@@ -4655,42 +4554,49 @@ fn run_allocate_by_priority(
     run_and_read_temps(&context, code, vec![width, supply], &seed_run(0, data), n)
 }
 
-/// The VM `AllocateAvailable` oracle (`vm.rs:2631-2721`): gather requests +
-/// the flattened profile array from the views, build the per-requester
-/// `(ptype, ppriority, pwidth, pextra)` tuples via the `pp_cols`/defaults logic,
-/// then call `simlin_base::alloc::allocate_available`.
+/// The elements of `view` over `data`, in row-major order.
+fn vm_view_values(view: &StaticArrayView, data: &[f64]) -> Vec<f64> {
+    (0..view.to_runtime_view(0).size())
+        .map(|i| vm_view_element(view, data, i))
+        .collect()
+}
+
+/// What an allocation gives: each row of the requests' last dimension shared
+/// out on its own by `simlin_base::alloc::allocate_available`, by its own row of
+/// `profiles` or by the one row there is.
+fn allocated_by_rows(
+    requests_view: &StaticArrayView,
+    profiles: &[(f64, f64, f64, f64)],
+    avail: f64,
+    data: &[f64],
+) -> Vec<f64> {
+    let n = usize::from(*requests_view.dims.last().unwrap());
+    vm_view_values(requests_view, data)
+        .chunks(n)
+        .enumerate()
+        .flat_map(|(row, requests)| {
+            let first = if profiles.len() == n { 0 } else { row * n };
+            simlin_base::alloc::allocate_available(requests, &profiles[first..first + n], avail)
+        })
+        .collect()
+}
+
+/// `AllocateAvailable`'s result: a profile is the four columns of its row.
 fn vm_allocate_available_oracle(
     requests_view: &StaticArrayView,
     profile_view: &StaticArrayView,
     avail: f64,
     data: &[f64],
 ) -> Vec<f64> {
-    let requests: Vec<f64> = (0..requests_view.to_runtime_view(0).size())
-        .map(|i| vm_view_element(requests_view, data, i))
+    let columns = usize::from(*profile_view.dims.last().unwrap());
+    let profiles: Vec<_> = vm_view_values(profile_view, data)
+        .chunks(columns)
+        .map(|p| (p[0], p[1], p[2], p[3]))
         .collect();
-    let n = requests.len();
-    let pp_size = profile_view.to_runtime_view(0).size();
-    let pp_values: Vec<f64> = (0..pp_size)
-        .map(|i| vm_view_element(profile_view, data, i))
-        .collect();
-    let pp_cols = if !pp_values.is_empty() && n > 0 && pp_size.is_multiple_of(n) {
-        pp_size / n
-    } else {
-        4
-    };
-    let profiles: Vec<(f64, f64, f64, f64)> = (0..n)
-        .map(|i| {
-            let base = i * pp_cols;
-            let g = |k: usize, dflt: f64| pp_values.get(base + k).copied().unwrap_or(dflt);
-            (g(0, 0.0), g(1, 0.0), g(2, 1.0), g(3, 0.0))
-        })
-        .collect();
-    simlin_base::alloc::allocate_available(&requests, &profiles, avail)
+    allocated_by_rows(requests_view, &profiles, avail, data)
 }
 
-/// The VM `AllocateByPriority` oracle (`vm.rs:2723-2794`): gather requests +
-/// priorities, synthesize rectangular profiles `(1, priorities[i] or 0, width,
-/// 0)`, then call `simlin_base::alloc::allocate_available` with `supply`.
+/// `AllocateByPriority`'s result: every profile is rectangular and `width` wide.
 fn vm_allocate_by_priority_oracle(
     requests_view: &StaticArrayView,
     priority_view: &StaticArrayView,
@@ -4698,29 +4604,23 @@ fn vm_allocate_by_priority_oracle(
     supply: f64,
     data: &[f64],
 ) -> Vec<f64> {
-    let requests: Vec<f64> = (0..requests_view.to_runtime_view(0).size())
-        .map(|i| vm_view_element(requests_view, data, i))
+    let profiles: Vec<_> = vm_view_values(priority_view, data)
+        .into_iter()
+        .map(|priority| (1.0, priority, width, 0.0))
         .collect();
-    let n = requests.len();
-    let priorities: Vec<f64> = (0..priority_view.to_runtime_view(0).size())
-        .map(|i| vm_view_element(priority_view, data, i))
-        .collect();
-    let profiles: Vec<(f64, f64, f64, f64)> = (0..n)
-        .map(|i| (1.0, priorities.get(i).copied().unwrap_or(0.0), width, 0.0))
-        .collect();
-    simlin_base::alloc::allocate_available(&requests, &profiles, supply)
+    allocated_by_rows(requests_view, &profiles, supply, data)
 }
 
 /// Assert the emitted `AllocateAvailable` matches the VM oracle (NaN as NaN,
 /// else exact -- the wasm helpers are bit-faithful ports, so the only drift is
-/// the leaf `exp`/`pow` approximations; use a tight tolerance).
+/// the leaf `exp`/`pow` approximations; use a tight tolerance). Returns it.
 fn assert_allocate_available_matches(
     requests_view: &StaticArrayView,
     profile_view: &StaticArrayView,
     avail: f64,
     data: &[f64],
     n: usize,
-) {
+) -> Vec<f64> {
     let got = run_allocate_available(requests_view.clone(), profile_view.clone(), avail, data, n);
     let want = vm_allocate_available_oracle(requests_view, profile_view, avail, data);
     assert_eq!(got.len(), want.len());
@@ -4739,6 +4639,7 @@ fn assert_allocate_available_matches(
             );
         }
     }
+    got
 }
 
 #[test]
@@ -4757,6 +4658,42 @@ fn allocate_available_full_grant_matches_vm() {
     // Full grant returns the requests verbatim.
     let got = run_allocate_available(requests, profile, 100.0, &data, 3);
     assert_eq!(got, vec![3.0, 2.0, 4.0]);
+}
+
+/// Every kind of curve, in fractions and in whole units, where the supply is far
+/// short, where demand steps over it at one price (a width of 0), and where no
+/// price brings demand under it (an elasticity of 0): what is given is the VM's,
+/// and no more than there is. Each row of requests is shared out on its own, so
+/// one module does all the shapes of a kind.
+#[test]
+fn allocate_available_gives_out_no_more_than_there_is_as_the_vm() {
+    let shapes: Vec<(f64, f64, f64)> = [(1.0, 1.0), (0.0, 1.0), (2.0, 0.0), (1.0, 0.25)]
+        .into_iter()
+        .flat_map(|(width, extra)| [0.0, 1.0].map(|between| (width, extra, between)))
+        .collect();
+    let rows = shapes.len();
+    let requests = dense_view(0, &[rows as u16, 3]);
+    let profile = dense_view((rows * 3) as u32, &[rows as u16, 3, 4]);
+    for kind in [
+        0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0,
+    ] {
+        let mut data = [100.0, 40.0, 100.0].repeat(rows);
+        for (width, extra, between) in &shapes {
+            for i in 0..3 {
+                data.extend_from_slice(&[kind, 1.0 + between * f64::from(i), *width, *extra]);
+            }
+        }
+        for avail in [0.001, 10.0, 239.999] {
+            let given =
+                assert_allocate_available_matches(&requests, &profile, avail, &data, rows * 3);
+            for (row, shape) in given.chunks(3).zip(&shapes) {
+                assert!(
+                    row.iter().sum::<f64>() <= avail * (1.0 + 1e-9),
+                    "kind {kind}, width, extra and step {shape:?}: {row:?} of {avail}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -4804,17 +4741,62 @@ fn allocate_available_partial_bisection_across_profile_types_matches_vm() {
     }
 }
 
+/// Two rows of three requesters are two allocations, by a profile or a
+/// priority for each request or by one row of them for both.
 #[test]
-fn allocate_available_pp_cols_defaults_when_not_divisible_matches_vm() {
-    // When pp_size is not a multiple of n, pp_cols falls back to 4 and the
-    // out-of-range profile fields take the defaults (0,0,1,0). Here n=3 but the
-    // profile view is 1-D of size 5 (not a multiple of 3), so pp_cols=4 and
-    // every requester reads past the end -> all-default profiles.
-    let requests = dense_view(0, &[3]);
-    let profile = dense_view(3, &[5]);
-    let data = vec![3.0, 2.0, 4.0, 9.0, 9.0, 9.0, 9.0, 9.0];
-    for avail in [0.5, 4.0, 100.0] {
-        assert_allocate_available_matches(&requests, &profile, avail, &data, 3);
+fn each_row_of_requests_is_shared_out_on_its_own() {
+    let requests = dense_view(0, &[2, 3]);
+    let mut data = vec![3.0, 2.0, 4.0, 5.0, 1.0, 6.0];
+    for (priority, width) in [
+        (1.0, 1.0),
+        (2.0, 1.5),
+        (3.0, 1.0),
+        (3.5, 2.0),
+        (2.5, 1.0),
+        (1.0, 0.5),
+    ] {
+        data.extend_from_slice(&[1.0, priority, width, 0.0]);
+    }
+    data.extend_from_slice(&[1.0, 2.0, 3.0, 2.5, 2.2, 0.5]);
+    for avail in [1.0, 5.0, 8.0, 100.0] {
+        for profile in [dense_view(6, &[2, 3, 4]), dense_view(6, &[3, 4])] {
+            assert_allocate_available_matches(&requests, &profile, avail, &data, 6);
+        }
+        for priority in [dense_view(30, &[2, 3]), dense_view(30, &[3])] {
+            assert_allocate_by_priority_matches(&requests, &priority, 1.5, avail, &data, 6);
+        }
+    }
+    // Each row gets all of the supply there is.
+    let got = run_allocate_by_priority(requests, dense_view(30, &[3]), 1.5, 5.0, &data, 6);
+    assert!((got[..3].iter().sum::<f64>() - 5.0).abs() < 1e-9);
+    assert!((got[3..].iter().sum::<f64>() - 5.0).abs() < 1e-9);
+}
+
+/// Priorities that are not the requesters' own (which the compiler refuses
+/// before the program is lowered) are refused.
+#[test]
+fn an_allocation_by_other_priorities_is_refused() {
+    for (opcode, other) in [
+        (Opcode::AllocateAvailable { write_temp_id: 0 }, [3, 1]),
+        (Opcode::AllocateAvailable { write_temp_id: 0 }, [2, 4]),
+        (Opcode::AllocateByPriority { write_temp_id: 0 }, [1, 2]),
+    ] {
+        let mut context = ByteCodeContext::default();
+        context.set_temp_info(vec![0], 3);
+        let requests = context.add_static_view(dense_view(0, &[3]));
+        let other = context.add_static_view(dense_view(3, &other));
+        let code = vec![
+            Opcode::LoadConstant { id: 0 },
+            Opcode::LoadConstant { id: 0 },
+            Opcode::PushStaticView { view_id: requests },
+            Opcode::PushStaticView { view_id: other },
+            opcode,
+        ];
+        let mut f = Function::new([]);
+        assert!(matches!(
+            emit_bytecode(&bc(vec![1.0], code), &ctx_with_arrays(&context), &mut f),
+            Err(WasmGenError::Unsupported(_))
+        ));
     }
 }
 

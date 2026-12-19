@@ -145,7 +145,6 @@ const sharedConfig = defineConfig({
           '@': resolveApp('.'),
           '@simlin/core': resolveApp('../core'),
           '@simlin/diagram': resolveApp('../diagram'),
-          '@simlin/engine': resolveApp('../engine'),
         },
       },
     },

@@ -815,11 +815,13 @@ macro_rules! opcode_table {
 
             // === LEGACY SUBSCRIPT (dynamic, for backward compatibility) ===
             /// Pops an index off the arithmetic stack and appends it to the VM's
-            /// separate `subscript_index` list. Several may precede one
-            /// `LoadSubscript` for a multi-dimensional access; each pops exactly one.
+            /// separate `subscript_index` list. One precedes its `LoadSubscript`
+            /// for each axis, the last axis first: every index's value is on the
+            /// stack before the first is gathered, so an index that is itself a
+            /// subscript is loaded before the list holds anything of the outer one.
             PushSubscriptIndex { bounds: VariableOffset } => (1, 0),
-            /// Consumes the accumulated `subscript_index` entries and pushes the
-            /// looked-up value.
+            /// Consumes the gathered `subscript_index` entries, last axis first, and
+            /// pushes the looked-up value.
             LoadSubscript { off: VariableOffset } => (0, 1),
 
             // === CONTROL FLOW ===
@@ -2292,22 +2294,21 @@ pub(crate) mod tests {
 
     #[test]
     fn test_max_stack_depth_multidimensional_subscript() {
-        // a[i, j]: two PushSubscriptIndex (each pops 1 index from the arithmetic
-        // stack, writing to a separate subscript_index SmallVec), then LoadSubscript
-        // pushes the result. The indices must be loaded before being popped.
-        // LoadVar(i), PushSubscriptIndex, LoadVar(j), PushSubscriptIndex, LoadSubscript, Assign
+        // a[i, j]: both indices are loaded, then two PushSubscriptIndex (each pops
+        // 1 index from the arithmetic stack, writing to a separate subscript_index
+        // SmallVec), then LoadSubscript pushes the result.
         let bc = ByteCode {
             literals: vec![],
             code: vec![
                 Opcode::LoadVar { off: 0 },               // depth: 1 (load index i)
+                Opcode::LoadVar { off: 1 },               // depth: 2 (load index j)
+                Opcode::PushSubscriptIndex { bounds: 4 }, // depth: 1 (pop j)
                 Opcode::PushSubscriptIndex { bounds: 3 }, // depth: 0 (pop i)
-                Opcode::LoadVar { off: 1 },               // depth: 1 (load index j)
-                Opcode::PushSubscriptIndex { bounds: 4 }, // depth: 0 (pop j)
                 Opcode::LoadSubscript { off: 10 },        // depth: 1 (push result)
                 Opcode::AssignCurr { off: 20 },           // depth: 0
             ],
         };
-        assert_eq!(bc.max_stack_depth().unwrap(), 1);
+        assert_eq!(bc.max_stack_depth().unwrap(), 2);
     }
 
     // =========================================================================

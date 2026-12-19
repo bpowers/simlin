@@ -28,11 +28,13 @@ use crate::types::{ErrorOutput, SourceFormat};
 /// `version` is an optional concurrency token: a stateless implementation
 /// always returns `0`; an implementation that holds shared state returns a
 /// monotonically increasing version, which callers pass back to `save` for
-/// optimistic locking.
+/// optimistic locking.  `warnings` says what the store holds that the project
+/// does not keep; the tools put it in their answers.
 pub struct OpenedProject {
     pub project: simlin_base::datamodel::Project,
     pub source_format: SourceFormat,
     pub version: u64,
+    pub warnings: Vec<ErrorOutput>,
 }
 
 /// Result of a successful [`ProjectAccess::save`].

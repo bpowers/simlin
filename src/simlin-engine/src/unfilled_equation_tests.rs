@@ -629,9 +629,8 @@ fn read_xmile_with_models(dimensions: &str, vars: &str, extra_models: &str) -> d
 
 /// Run `project`'s main model and return `var`'s final value.
 fn final_value(project: &datamodel::Project, var: &str) -> f64 {
-    let mut vm = crate::queue_compile::build_vm(project, "main").expect("model must build");
-    vm.run_to_end().expect("simulation must run");
-    let results = vm.into_results();
+    let results =
+        crate::test_common::run_as_a_host_does(project, "main").expect("simulation must run");
     let offset = *results
         .offsets
         .get(var)

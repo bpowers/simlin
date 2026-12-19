@@ -1,0 +1,78 @@
+/* Not positioned: the Editor's panels come before it in the page, and a
+   positioned canvas would lie over them and take their clicks. */
+.canvas {
+  height: 100%;
+  width: 100%;
+  user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: none;
+
+  /* Painted colours do not follow the page by themselves. When the theme
+     changes, this colour does, and the transition it starts is heard. */
+  color: var(--color-black);
+  transition: color 1ms;
+}
+
+/* Focus settles here so that keys belong to this editor; it is not a control. */
+.canvas:focus {
+  outline: none;
+}
+
+.canvas canvas {
+  display: block;
+  height: 100%;
+  width: 100%;
+}
+
+/* Over all of the canvas, and in nothing's way but for what is in it. */
+.overlay {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.name {
+  position: absolute;
+  pointer-events: auto;
+}
+
+.name textarea {
+  display: block;
+  box-sizing: content-box;
+  width: 100%;
+  margin: -1px;
+  padding: 0;
+  resize: none;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-weight: 300;
+  color: var(--color-black);
+  background: var(--color-white);
+  border: 1px solid var(--color-selected);
+  border-radius: 3px;
+  outline: none;
+}
+
+.nameError {
+  min-width: 160px;
+  padding: 2px 4px;
+  font-family: var(--font-family-base);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 16px;
+  color: var(--color-error);
+}
+
+/* For screen readers alone. */
+.contents {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

@@ -6,7 +6,9 @@ Nothing depends on this package, and all of its dependencies are dev-dependencie
 See the root `CLAUDE.md` for the development rules and [Rust standards](/docs/dev/rust.md) for test time budgets and gates.
 
 - `tests/integration/` -- the one integration harness: add a `mod` to `tests/integration/main.rs`, never a new `tests/*.rs` file.
-  It holds the model corpus (`tests/integration/simulate.rs` and its neighbours run every corpus model on the VM and on the wasm backend), round trips of the file formats, Loops That Matter on whole models, and the VDF parity harness.
+  It holds the model corpus (`tests/integration/simulate.rs` and its neighbours run every corpus model as a host does, on the bytecode VM and on the wasm backend), round trips of the file formats, Loops That Matter on whole models, and the VDF parity harness.
+  `array_values.rs` holds array equations to values worked out by hand or read off Vensim's output, in a host's run, on the VM and in wasm, and says of each that one of them refuses what the others do.
+  `two_engines.rs` holds simlin-compiler and the bytecode VM to each other over the corpus in everything a host can see, with a list of what they differ in.
 - `tests/vm_alloc.rs` -- that the VM's step loop allocates nothing; a binary of its own because it installs a counting global allocator.
 - `benches/` -- Criterion benchmarks ([benchmarks.md](/docs/dev/benchmarks.md)).
 - `examples/` -- instruments: programs that print a measurement or write a report for a person.

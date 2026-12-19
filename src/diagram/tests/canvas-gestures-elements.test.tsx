@@ -529,6 +529,19 @@ describe('Canvas gestures: name editing', () => {
     expect(h.callbacks.onDeleteSelection).not.toHaveBeenCalled();
   });
 
+  it("a rename names the element by its stored name, which its label's text need not give back", () => {
+    const h = renderCanvas({ elements: [makeAux(10, 'gap__here', 100, 100)] });
+    h.clearMountCalls();
+
+    const editable = enterEditing(h);
+    act(() => {
+      fireEvent.keyDown(editable, { code: 'Enter' });
+      fireEvent.keyUp(editable, { code: 'Enter' });
+    });
+
+    expect(h.callbacks.onRenameVariable.mock.calls).toEqual([['gap__here', 'gap  here']]);
+  });
+
   it('Escape cancels editing without a rename and clears the selection', () => {
     const h = renderCanvas({ elements: [makeAux(10, 'foo', 100, 100)] });
     h.clearMountCalls();

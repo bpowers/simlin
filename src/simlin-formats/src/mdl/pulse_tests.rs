@@ -10,10 +10,6 @@
 
 use crate::mdl::{parse_mdl, project_to_mdl};
 use simlin_base::datamodel::{Equation, Project};
-use simlin_engine::Vm;
-use simlin_engine::db::{
-    LtmOverlay, SimlinDb, compile_project_incremental, sync_from_datamodel_incremental,
-};
 
 /// The project an MDL file defining `p` (and the variables `w`, a pulse
 /// width of 0, and `two`) reads as, run from 0 to `stop` by `dt`.
@@ -26,13 +22,9 @@ fn model(p: &str, dt: &str, stop: f64) -> String {
 
 /// The saved steps (by index) at which `p` is 1; every other step must be 0.
 fn on_steps(project: &Project) -> Vec<usize> {
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, project, None);
-    let compiled = compile_project_incremental(&db, sync.project, "main", LtmOverlay::Off)
-        .expect("the model compiles");
-    let mut vm = Vm::new(compiled).expect("the VM builds");
-    vm.run_to_end().expect("the model runs");
-    let series = simlin_engine::test_common::collect_results(&vm.into_results());
+    let run =
+        simlin_engine::test_common::run_as_a_host_does(project, "main").expect("the model runs");
+    let series = simlin_engine::test_common::collect_results(&run);
     let p = series.get("p").expect("p is saved");
     assert!(
         p.iter().all(|v| *v == 0.0 || *v == 1.0),

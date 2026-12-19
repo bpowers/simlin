@@ -34,6 +34,11 @@ For build/test/lint commands, see [docs/dev/commands.md](/docs/dev/commands.md).
 - `render-worker.ts` -- Worker entry that runs the actual render pipeline (protobuf -> SVG -> PNG) on its own engine WASM instance; `renderProjectToPng` is exported for in-process tests
 - `preview-geometry.ts` -- Pure preview sizing/viewBox helpers shared by render.ts (re-exported) and the worker
 - `models/` -- Database interfaces (Firestore, etc.).
-  The `Table` boundary normalizes backend errors: `create` rejects duplicate ids as `AlreadyExistsError`, and `update` returns `null` for exactly "precondition failed" (`PreconditionFailedError` is the internal sentinel) while transport failures propagate as rejections -- mapping outages to null made them read as version conflicts
+  The `Table` boundary normalizes backend errors: `create` rejects duplicate ids as `AlreadyExistsError`, and `update` returns `null` for exactly "precondition failed" (`PreconditionFailedError` is the internal sentinel) while transport failures propagate as rejections -- mapping outages to null made them read as version conflicts.
+  A Firestore row holds the protobuf message in `value`, and beside it a plain copy of its fields for the queries to name; a large field that no query names stays out of the copy (`unqueried`), since the two together must fit in Firestore's 1 MiB.
+  A message that does not fit is stored as its gzip, and only then, so a deploy that cannot read compressed rows still reads every row it could have written; the reader tells the two apart by the first bytes.
+  C-LEARN, 1.2 MB, takes 295 KB.
+  One that does not fit even so rejects as `TooLargeError` before anything is written, which the create and save routes answer with a 413
 - `schemas/` -- Data validation schemas
+- `tests/firestore-stand-in.ts` -- A Firestore client over a Map that refuses a document over 1 MiB by the documented sizes, for tests of what a row holds
 - `tests/wire-harness.ts` -- Wire-level test harness: the real middleware chain in app.ts order (seshcookie -> sessionAuth -> authz -> apiRouter, plus the HTML project route) over a Map-backed database, so tests exercise the interaction between the auth and save pieces (stale cookies, the public carve-out, version races) rather than any one unit

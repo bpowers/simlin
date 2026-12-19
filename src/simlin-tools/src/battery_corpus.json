@@ -586,7 +586,17 @@
     },
     {
       "path": "test/sdeverywhere/models/delayfixed/delayfixed.mdl",
-      "checks": []
+      "checks": [
+        {
+          "test": "sensitivity",
+          "variable": "shipping_time",
+          "condition": "double",
+          "value": 40.0,
+          "outcome": "flagged",
+          "accept": false,
+          "why": "What is sent from 10 to 20 arrives from 50 on, as the run ends: the same rise and fall, with the fall past the horizon."
+        }
+      ]
     },
     {
       "path": "test/sdeverywhere/models/smooth3/smooth3.mdl",

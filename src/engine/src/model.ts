@@ -11,6 +11,7 @@
  */
 
 import { EngineBackend, ModelHandle, SimEngine } from './backend';
+import { canonicalizeIdent } from './internal/canonicalize';
 import { SimlinErrorSeverity } from './internal/types';
 import { Stock, Flow, Aux, Module, Variable, TimeSpec, Link, Loop, ModelIssue, GraphicalFunction } from './types';
 import {
@@ -53,18 +54,6 @@ function parseDt(dt: string): number {
 
   const value = parseFloat(trimmed);
   return isNaN(value) ? 1 : value;
-}
-
-/**
- * Normalize a model name for comparison.
- * The engine reports canonical model names in error details (lowercase, underscored),
- * while models store their display names. This lets check() match them correctly.
- */
-function canonicalizeModelName(name: string): string {
-  return name
-    .trim()
-    .toLowerCase()
-    .replace(/[\s_]+/g, '_');
 }
 
 /** Type mask constants matching SIMLIN_VARTYPE_* from the C FFI. */
@@ -322,6 +311,17 @@ export class Model {
   }
 
   /**
+   * The dependencies of several variables, by name, asked for together: over a
+   * worker one message, where a call of `getIncomingLinks` for each is as many.
+   * A variable the engine has no answer for (no such name) is left out.
+   */
+  async getIncomingLinksOf(varNames: readonly string[]): Promise<ReadonlyMap<string, readonly string[]>> {
+    this.checkDisposed();
+    const links = await this.backend.modelGetIncomingLinksOf(this._handle, varNames);
+    return new Map(varNames.flatMap((name, i) => (links[i] === null ? [] : [[name, links[i]]])));
+  }
+
+  /**
    * Get all causal links in the model (static analysis).
    * @returns List of Link objects representing causal relationships
    */
@@ -397,7 +397,7 @@ export class Model {
       return [];
     }
 
-    const canonicalName = canonicalizeModelName(actualModelName);
+    const canonicalName = canonicalizeIdent(actualModelName);
 
     // Filter to errors for this model only, using canonical comparison
     // since error details report model names in canonical form.
@@ -405,7 +405,7 @@ export class Model {
       if (!detail.modelName) {
         return false;
       }
-      return canonicalizeModelName(detail.modelName) === canonicalName;
+      return canonicalizeIdent(detail.modelName) === canonicalName;
     });
 
     return modelErrors.map((detail) => ({
@@ -445,8 +445,8 @@ export class Model {
    * @param overrides Override values for any model variables
    * @param options Run options. `engine` selects the execution backend ('vm',
    *   the default, or 'wasm'). `analyzeLtm: true` works on both engines; when
-   *   `analyzeLtm` is false (the default), `Run.links` is empty regardless of
-   *   engine.
+   *   `analyzeLtm` is false (the default), `Run.links` and `Run.loops` are
+   *   empty regardless of engine.
    * @returns Run object with results and analysis
    */
   async run(
@@ -457,9 +457,16 @@ export class Model {
     const { analyzeLtm = false, engine = 'vm' } = options;
 
     const sim = await this.simulate(overrides, { enableLtm: analyzeLtm, engine });
-    await sim.runToEnd();
-
-    return await sim.getRun();
+    try {
+      await sim.runToEnd();
+      return await sim.getRun();
+    } finally {
+      // The Run holds copies, and no caller sees the Sim, so nothing else can
+      // release it: kept, it holds its whole result table in wasm memory until
+      // the project is disposed. The synchronous form, so that a backend that
+      // failed mid-run reports that failure and not the release's.
+      sim[Symbol.dispose]();
+    }
   }
 
   /**

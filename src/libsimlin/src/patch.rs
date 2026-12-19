@@ -13,6 +13,7 @@ use simlin_base::common::ErrorCode;
 use std::ptr;
 
 use simlin_engine::errors;
+use simlin_engine::simulation::Compilation;
 
 pub use crate::ffi_error::ErrorDetail as ErrorDetailData;
 use crate::ffi_error::SimlinError;
@@ -254,23 +255,16 @@ impl ErrorDetailBuilder {
 
 // ── error collection ───────────────────────────────────────────────────
 
-/// Collect all error details from the salsa accumulator diagnostics.
-///
-/// Uses only `collect_all_diagnostics` (the tracked accumulator path).
-/// If a VM validation error is provided, it is appended to the result.
-/// The caller is responsible for running `compile_project_incremental`
-/// separately and passing the result here.
+/// Every error detail of a checked project: a row for each diagnostic, and the
+/// build's own error unless a diagnostic says it.
 ///
 /// The `datamodel` parameter enables snippet/squiggle formatting by
 /// providing variable equation text for equation and unit errors.
-pub(crate) fn gather_error_details_with_db(
-    db: &simlin_engine::db::SimlinDb,
-    project: simlin_engine::db::SourceProject,
-    vm_error: Option<&simlin_base::Error>,
+pub(crate) fn error_details(
+    checked: &simlin_engine::simulation::Checked,
     datamodel: &simlin_base::datamodel::Project,
-    overlay: simlin_engine::db::LtmOverlay,
 ) -> Vec<ErrorDetailData> {
-    let diags = simlin_engine::db::collect_all_diagnostics(db, project, overlay);
+    let diags = &checked.diagnostics;
     let mut all_errors: Vec<ErrorDetailData> = diags
         .iter()
         .map(|d| {
@@ -280,12 +274,11 @@ pub(crate) fn gather_error_details_with_db(
         })
         .collect();
 
-    // A compile that failed because variables' fragments did not compile is
-    // `NotSimulatable`, naming them all in one project-wide row. Each of those
-    // fragments files the reason it failed as a diagnostic of its variable
-    // (`db::fragment_compile`), so once an Error-severity diagnostic is
-    // reported, that row only repeats them, as a second problem a host would
-    // list beside the real one. The command line drops it for the same reason
+    // A build that failed because of its variables is `NotSimulatable`, naming
+    // them all in one project-wide row. Each has a diagnostic of its own that
+    // says why, so once an Error-severity diagnostic is reported, that row only
+    // repeats them, as a second problem a host would list beside the real one.
+    // The command line drops it for the same reason
     // (`simulation_error_is_redundant`). Any other build error is reported.
     let explained = |error: &simlin_base::Error| {
         error.code == ErrorCode::NotSimulatable
@@ -293,7 +286,7 @@ pub(crate) fn gather_error_details_with_db(
                 .iter()
                 .any(|d| d.severity == simlin_engine::db::DiagnosticSeverity::Error)
     };
-    if let Some(error) = vm_error.filter(|error| !explained(error)) {
+    if let Some(error) = checked.simulation.as_ref().err().filter(|e| !explained(e)) {
         let formatted = errors::format_simulation_error("main", error);
         all_errors.push(ErrorDetailBuilder::from_formatted(formatted));
     }
@@ -302,7 +295,7 @@ pub(crate) fn gather_error_details_with_db(
 }
 
 /// The code reported for a rejected patch: the first Error-severity diagnostic,
-/// else the VM validation error.
+/// else the build's error.
 ///
 /// "First" is now deterministic. `collect_all_diagnostics` emits the
 /// project-level failures (bad unit declarations, an invalid macro set) ahead of
@@ -396,21 +389,34 @@ pub(crate) unsafe fn apply_project_patch_internal(
     // our validation and commit phases.
     let mut datamodel_locked = project_ref.datamodel.lock().unwrap();
 
-    // View-only patches (view upserts and deletes, and view edits that imply no
-    // model operation) don't affect variables, equations, or simulation
-    // results. Skip the expensive compilation and diagnostic validation and
-    // apply directly to the datamodel.
+    // Diagnosing and compiling the model is for deciding whether its errors
+    // refuse the patch, and for reporting them. A view-only patch (view upserts
+    // and deletes, and view edits that imply no model operation) changes none;
+    // a caller that allows every error and gives nowhere to report them asks
+    // about none. Either is applied to the datamodel and nothing more.
     let view_only = simlin_edit::is_view_only_patch(&datamodel_locked, &patch);
+    let asks_nothing = allow_errors && out_collected_errors.is_null();
 
-    if view_only && !dry_run {
+    if (view_only || asks_nothing) && !dry_run {
         // A patch with no operation changes nothing, so it is no change: a
         // mutable borrow would advance the revision and copy a datamodel a
         // copy of the project shares.
         if !has_operations(&patch) {
             return Some(simlin_edit::PatchReport::default());
         }
-        return match simlin_edit::apply_patch_reporting(&mut datamodel_locked, patch) {
-            Ok(report) => Some(report),
+        // Staged, so that a patch refused is no change: a mutable borrow of the
+        // contents is one.
+        let mut staged_datamodel = (*datamodel_locked.shared()).clone();
+        return match simlin_edit::apply_patch_reporting(&mut staged_datamodel, patch) {
+            Ok(report) => {
+                if !view_only {
+                    if let Some(mut db) = project_ref.built_db() {
+                        db.sync(&staged_datamodel);
+                    }
+                }
+                datamodel_locked.replace(std::sync::Arc::new(staged_datamodel));
+                Some(report)
+            }
             Err(err) => {
                 store_error(
                     out_error,
@@ -455,6 +461,8 @@ pub(crate) unsafe fn apply_project_patch_internal(
         }
     };
 
+    let compilation = Compilation::new(&staged_datamodel, "main");
+
     // Hold the db lock for the entire sync-evaluate-decide cycle so that
     // concurrent readers (simlin_sim_new, simlin_project_get_errors) never
     // observe staged state for patches that are ultimately rejected or
@@ -466,32 +474,17 @@ pub(crate) unsafe fn apply_project_patch_internal(
     #[cfg(test)]
     invoke_patch_test_hook(PatchHookPoint::StagedSyncWhileDbLocked, project_ref);
 
-    // Collect diagnostics from the tracked accumulator path. A patch is
+    // Whether it compiles, and what there is to say of it. A patch is
     // validated against the model as written (no LTM overlay): the overlay's
     // advisories belong to `simlin_project_get_errors`, and an LTM-only
     // rejection must never veto an edit to a model that simulates fine.
     let overlay = simlin_engine::db::LtmOverlay::Off;
-    let staged_diags = simlin_engine::db::collect_all_diagnostics(&db, staged_sp, overlay);
-
-    // Attempt compilation + VM validation to detect assembly-level errors
-    // that are not captured by per-variable diagnostics. `build_sim` routes a
-    // staged conveyor/queue datamodel through its special expansion build path,
-    // so a valid special-stock edit is not rejected (and rolled back) by the
-    // ordinary compile path's NotExpanded guard.
-    let sim_error =
-        simlin_engine::build_sim(&mut db, staged_sp, &staged_datamodel, "main", overlay).err();
-
-    let all_errors = gather_error_details_with_db(
-        &db,
-        staged_sp,
-        sim_error.as_ref(),
-        &staged_datamodel,
-        overlay,
-    );
+    let checked = compilation.check(&mut db, staged_sp, &staged_datamodel, overlay);
+    let all_errors = error_details(&checked, &staged_datamodel);
 
     // Check for blocking errors (not including unit warnings, which are handled separately)
     let maybe_first_code = if !allow_errors {
-        first_error_code(&staged_diags, sim_error.as_ref())
+        first_error_code(&checked.diagnostics, checked.simulation.as_ref().err())
     } else {
         None
     };
@@ -499,7 +492,7 @@ pub(crate) unsafe fn apply_project_patch_internal(
     // Check for NEW unit warnings in models that were previously clean.
     // If a model already had unit warnings, further changes to it are allowed.
     let new_unit_warning = if !allow_errors && maybe_first_code.is_none() {
-        let models_with_new_warnings = collect_models_with_unit_warnings(&staged_diags);
+        let models_with_new_warnings = collect_models_with_unit_warnings(&checked.diagnostics);
         // Find models that now have warnings but didn't before
         models_with_new_warnings
             .difference(&models_with_existing_warnings)
@@ -554,7 +547,9 @@ pub(crate) unsafe fn apply_project_patch_internal(
     // `sync_staged`, so only the canonical datamodel needs to be written. The
     // memos the staged diagnostics and compile superseded are freed when the
     // db lock drops (`DbLock`), inside this edit rather than the next.
-    datamodel_locked.replace(std::sync::Arc::new(staged_datamodel));
+    let staged = std::sync::Arc::new(staged_datamodel);
+    datamodel_locked.replace(std::sync::Arc::clone(&staged));
+    datamodel_locked.keep_compilation(&staged, "main", compilation);
     Some(report)
 }
 
@@ -667,12 +662,20 @@ unsafe fn read_patch(
 /// - `deleteDimension {name}`: refused while anything uses the dimension,
 ///   naming what does.
 ///
+/// `allow_errors` commits a patch whatever errors the model then has, and
+/// `out_collected_errors` receives them. With `allow_errors` and a NULL
+/// `out_collected_errors` a caller asks nothing of the model, so none of it is
+/// diagnosed or compiled: a host that keeps a copy of a project to draw and
+/// edit, and has another check it, lands an edit in the copy for the price of
+/// the edit. A patch that does not apply is refused into `out_error` either
+/// way.
+///
 /// # Safety
 /// - `project` must point to a valid `SimlinProject`.
 /// - `patch_data` must either be null with `patch_len == 0` or reference at
 ///   least `patch_len` bytes containing UTF-8 JSON.
 /// - `out_collected_errors` and `out_error` must be valid pointers for writing
-///   error details and may be set to null on success.
+///   error details, or null, and may be set to null on success.
 ///
 /// # Thread Safety
 /// - This function is thread-safe for concurrent calls with the same `project` pointer.

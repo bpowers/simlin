@@ -18,10 +18,13 @@ import { useLocation, Route, RouteComponentProps, Switch, Redirect } from 'woute
 
 import { defined } from '@simlin/core/common';
 import { HostedWebEditor } from '@simlin/diagram/HostedWebEditor';
+import { notSaved } from '@simlin/diagram/unsaved-projects';
 
 import Home from './Home';
 import { Login } from './Login';
 import { NewUser } from './NewUser';
+import { SigningOut } from './SigningOut';
+import { UnsavedNotice } from './UnsavedNotice';
 import { User } from './User';
 
 import styles from './App.module.css';
@@ -104,6 +107,8 @@ interface AppState {
   // Surfaced on the Login screen when the server /session exchange fails after a
   // successful IdP sign-in (otherwise the user is silently bounced back to Login).
   loginError?: string;
+  // The user asked to be signed out while a project they left is not saved.
+  signingOut?: boolean;
 }
 
 function getBaseURL(): string {
@@ -316,7 +321,7 @@ export function InnerApp(): React.JSX.Element {
   // auth gate renders Login again. Each step is best-effort -- even if the
   // network calls fail we still clear local state rather than leaving the
   // user stuck "logged in" with no way out.
-  const handleLogout = React.useCallback(async (): Promise<void> => {
+  const signUserOut = React.useCallback(async (): Promise<void> => {
     try {
       await fetch(`${getBaseURL()}/session`, {
         credentials: 'same-origin',
@@ -336,13 +341,28 @@ export function InnerApp(): React.JSX.Element {
     // invalidate() can rethrow a pending request's rejection (it awaits any
     // in-flight fetch), which would otherwise escape Home's fire-and-forget
     // call as an unhandled rejection.
-    setState({ user: undefined, isNewUser: undefined, firebaseIdToken: null, loginError: undefined });
+    setState({
+      user: undefined,
+      isNewUser: undefined,
+      firebaseIdToken: null,
+      loginError: undefined,
+      signingOut: false,
+    });
     try {
       await userInfo.invalidate();
     } catch (err) {
       console.error('logout: refreshing cached user info failed:', err);
     }
   }, [setState]);
+
+  const handleLogout = React.useCallback(async (): Promise<void> => {
+    const { saving, kept } = notSaved();
+    if (saving.length + kept.length > 0) {
+      setState({ signingOut: true });
+    } else {
+      await signUserOut();
+    }
+  }, [setState, signUserOut]);
 
   // Mount / unmount effect (formerly componentDidMount / componentWillUnmount).
   // React 18 StrictMode (dev) double-invokes the render phase (so a second
@@ -391,6 +411,10 @@ export function InnerApp(): React.JSX.Element {
 
     return (
       <HostedWebEditor
+        // From one project straight to another (a jump in the browser's
+        // history) is the same route: without a key the one editor would stay
+        // open, and save the first project over the second.
+        key={`${username}/${projectName}`}
         username={username}
         projectName={projectName}
         baseURL={getBaseURL()}
@@ -450,6 +474,10 @@ export function InnerApp(): React.JSX.Element {
         <Route path="/new" component={home} />
         <Route path="/:username/:projectName" component={editor} />
       </Switch>
+      {state.user ? <UnsavedNotice user={state.user.id} /> : null}
+      {state.signingOut ? (
+        <SigningOut onSignOut={() => void signUserOut()} onStay={() => setState({ signingOut: false })} />
+      ) : null}
     </div>
   );
 }

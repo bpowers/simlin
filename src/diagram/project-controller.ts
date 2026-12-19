@@ -27,6 +27,11 @@
 //   runs) is coalesced to one pending run per kind and runs when no edit-class
 //   item is queued, or after MaintenanceEditBound consecutive edit-class items
 //   or MaintenanceTimeBoundMs of continuous edit work.
+// - Results are what the user waits for, so while a model's last run was quick
+//   (QuickRunBoundMs) the next one goes ahead of the annotations; and after a
+//   model-only edit with nothing queued behind it, ahead of reading the project
+//   back too. The edit has not landed until it is read back: its results are only
+//   shown early, and if it fails after all, the project it leaves is run again.
 // - A failed view edit truncates every later view edit and undo/redo (each was
 //   planned on its optimistic view), bumps the token, renders committed, and
 //   reports one error naming how many later edits were discarded. Model-only
@@ -63,6 +68,7 @@ import {
   groupSeriesByIdent,
   findNonFiniteViewCoord,
   isNamedViewElement,
+  stockFlowViewFromJson,
   stockFlowViewToJson,
 } from '@simlin/core/datamodel';
 import { canonicalize } from '@simlin/core/canonicalize';
@@ -101,6 +107,13 @@ export const MaintenanceEditBound = 5;
 export const MaintenanceTimeBoundMs = 5000;
 
 /**
+ * How long a model's last run may have taken for the next to go before the edit
+ * that asks for it is read back, saved and annotated. All of those wait for it,
+ * so a slower one comes last.
+ */
+export const QuickRunBoundMs = 250;
+
+/**
  * Cached, model-scoped error derivation for the active model. The Editor reads
  * this from the snapshot to render the error panel.
  */
@@ -136,6 +149,14 @@ export interface ProjectSnapshot {
   readonly data: ReadonlyMap<string, Series>;
   readonly modelName: string;
   readonly modelStack: readonly ModuleStackEntry[];
+  // The committed project as it is stored: what another copy of the project has
+  // to hold to be in step with the engine. Undefined until the project is open.
+  readonly committed: Readonly<Uint8Array> | undefined;
+  // True while an edit or an undo/redo is queued, and so on its way to
+  // `committed`. A copy of the project is only ever opened while this is false:
+  // one that lacks an edit under way would give what it makes next the uid of
+  // what that edit makes, and route a flow to where that edit's stock was.
+  readonly editsQueued: boolean;
   // Undo/redo availability: history exists in that direction AND no edit or
   // undo/redo item is queued (an undo landing under a pending edit would drop
   // it as stale).
@@ -161,6 +182,10 @@ export interface ProjectSnapshot {
   // because the restored project no longer contains the viewed model. The
   // Editor watches this to clear its own selection/details/tool UI state.
   readonly navResetSeq: number;
+  // True while there is something the host does not have: an edit or an undo on
+  // its way, or one that landed and that no save has carried yet. A failed save
+  // leaves it true until one goes well.
+  readonly unsaved: boolean;
 }
 
 /** The subset of the engine `Project` API the controller depends on. */
@@ -176,10 +201,10 @@ export interface EngineApi {
 }
 
 /** The subset of the engine `Model` API the controller depends on (sim runs
- * plus the per-variable equation-dependency query used for connector-sync). */
+ * plus the equation dependencies of a list of variables, for connector-sync). */
 export interface EngineModelApi {
   run(overrides?: Record<string, number>, options?: { analyzeLtm?: boolean }): Promise<EngineRunApi>;
-  getIncomingLinks(varName: string): Promise<readonly string[]>;
+  getIncomingLinksOf(varNames: readonly string[]): Promise<ReadonlyMap<string, readonly string[]>>;
 }
 
 /** The subset of an engine `Run` the controller depends on. */
@@ -233,6 +258,8 @@ export interface ProjectControllerConfig {
   // saves. Ignored when the view is absent or the viewport is unusable (a
   // non-finite coordinate, a non-positive zoom).
   readonly initialViewport?: Viewport;
+  // The input has changes that were never saved: it is saved once it is open.
+  readonly initialProjectUnsaved?: boolean;
   readonly openProtobuf: (data: Uint8Array) => Promise<EngineApi>;
   readonly openJson: (data: string) => Promise<EngineApi>;
   readonly save: (
@@ -660,6 +687,43 @@ function patchChangesModel(patch: JsonProjectPatch): boolean {
   );
 }
 
+/**
+ * Whether a model has the same variables in two states of a project. An
+ * `editView` changes the model or only the drawing, and the engine decides
+ * which when it applies.
+ */
+function sameVariables(a: Project, b: Project | undefined, modelName: string): boolean {
+  const [before, after] = [a.models.get(modelName)?.variables, b?.models.get(modelName)?.variables];
+  return (
+    before !== undefined &&
+    after !== undefined &&
+    before.size === after.size &&
+    [...before].every(([ident, variable]) => JSON.stringify(variable) === JSON.stringify(after.get(ident)))
+  );
+}
+
+/** A view with the elements that a patch's view edits change, add and take out. */
+function patchedView(
+  view: StockFlowView,
+  variables: ReadonlyMap<string, Variable>,
+  patch: JsonProjectPatch,
+): StockFlowView {
+  const elements = new Map(view.elements.map((element) => [element.uid, element]));
+  for (const op of (patch.models ?? []).flatMap((model) => model.ops)) {
+    if (op.type === 'editView') {
+      op.payload.remove.forEach((uid) => elements.delete(uid));
+      for (const element of stockFlowViewFromJson({ elements: op.payload.upsert }, variables).elements) {
+        elements.set(element.uid, element);
+      }
+    }
+  }
+  return {
+    ...view,
+    elements: [...elements.values()],
+    nextUid: Math.max(view.nextUid, ...[...elements.keys()].map((uid) => uid + 1)),
+  };
+}
+
 function sameFloats(a: Readonly<Float64Array>, b: Readonly<Float64Array>): boolean {
   if (a.length !== b.length) {
     return false;
@@ -679,6 +743,9 @@ function sameFloats(a: Readonly<Float64Array>, b: Readonly<Float64Array>): boole
  * unchanged. A new Series object makes each sparkline that draws it rebuild its
  * path, which over a large model's results costs seconds; comparing the arrays
  * is cheap by comparison.
+ *
+ * What is new is copied: a run's arrays are parts of one buffer, and a variable
+ * that no later run changes would hold on to the results of every other.
  */
 function seriesReusingUnchanged(previous: ReadonlyMap<string, Series>, run: EngineRunApi): ReadonlyMap<string, Series> {
   const time = run.getSeries('time') ?? new Float64Array(0);
@@ -686,6 +753,7 @@ function seriesReusingUnchanged(previous: ReadonlyMap<string, Series>, run: Engi
   const previousTime = any.done ? undefined : any.value.time;
   const sameTime = previousTime !== undefined && sameFloats(previousTime, time);
   const next = new Map<string, Series>();
+  const kept = sameTime ? previousTime : time.slice();
   let changed = !sameTime || previous.size !== run.varNames.length;
   for (const ident of run.varNames) {
     const values = run.getSeries(ident) ?? new Float64Array(0);
@@ -693,7 +761,7 @@ function seriesReusingUnchanged(previous: ReadonlyMap<string, Series>, run: Engi
     if (sameTime && before !== undefined && sameFloats(before.values, values)) {
       next.set(ident, before);
     } else {
-      next.set(ident, { name: ident, time: sameTime ? previousTime : time, values });
+      next.set(ident, { name: ident, time: kept, values: values.slice() });
       changed = true;
     }
   }
@@ -701,9 +769,17 @@ function seriesReusingUnchanged(previous: ReadonlyMap<string, Series>, run: Engi
 }
 
 type MaintenanceKind = 'save' | 'errors' | 'connectors' | 'sim';
-// The order pending maintenance runs in: user data first, then the annotations
-// the diagram shows, then the (potentially slow) simulation.
-const MAINTENANCE_ORDER: readonly MaintenanceKind[] = ['save', 'errors', 'connectors', 'sim'];
+// The orders pending maintenance runs in: user data first, then a simulation that
+// is known to be quick, then the annotations the diagram shows, then one that may
+// be slow. A run asks for the errors again, which one after it answers for both.
+const QUICK_RUN_ORDER: readonly MaintenanceKind[] = ['save', 'sim', 'errors', 'connectors'];
+const SLOW_RUN_ORDER: readonly MaintenanceKind[] = ['save', 'errors', 'connectors', 'sim'];
+
+/** A project on its way to the host, and how many of the `changes` it has in it. */
+interface PendingSave {
+  readonly project: { readonly format: 'protobuf'; data: Uint8Array } | { readonly format: 'json'; data: string };
+  readonly changes: number;
+}
 
 interface ItemBase {
   readonly settle: (landed: boolean) => void;
@@ -720,6 +796,8 @@ interface EditItem extends ItemBase {
   readonly baseView: StockFlowView | undefined;
   readonly nextView: StockFlowView | undefined;
   readonly buildPatch: ((committed: Project) => JsonProjectPatch) | undefined;
+  // The whole edit, when the engine planned it (enqueueEnginePatch).
+  readonly patch?: JsonProjectPatch;
 }
 
 interface ViewportItem extends ItemBase {
@@ -761,6 +839,7 @@ export class ProjectController {
 
   // --- committed state
   private committed: Project | undefined = undefined;
+  private committedBytes: Readonly<Uint8Array> | undefined = undefined;
   private projectHistory: readonly Readonly<Uint8Array>[];
   private projectOffset = 0;
   private serverVersion: number;
@@ -770,6 +849,7 @@ export class ProjectController {
   private errorDetails: readonly ErrorDetail[] = [];
   private simulatable: boolean | undefined = undefined;
   private data: ReadonlyMap<string, Series> = new Map<string, Series>();
+  private lastRunMs = Infinity;
   // `data` grouped per variable, derived once per run that changes `data`
   // (groupSeriesByIdent, reusing unchanged variables' arrays). Every render
   // attaches these same arrays: the diagram's sparklines memoize on array
@@ -801,11 +881,15 @@ export class ProjectController {
   // --- save flush (outside the executor: a host save is a network call, not
   // an engine call, and must not hold edits back)
   private inSave = false;
-  private queuedSave: { format: 'protobuf'; data: Uint8Array } | { format: 'json'; data: string } | undefined =
-    undefined;
+  private queuedSave: PendingSave | undefined = undefined;
+  // How often there was something new to save, and how much of that the last
+  // acknowledged save had in it. They are equal when everything is saved.
+  private changes = 0;
+  private savedChanges = 0;
 
   // --- lifecycle
   private disposed = false;
+  private closing = false;
 
   // --- publication
   private snapshot: ProjectSnapshot;
@@ -827,6 +911,7 @@ export class ProjectController {
     this.projectVersion = config.initialProjectVersion;
     this.serverVersion = config.initialProjectVersion;
     this.projectHistory = config.input.format === 'protobuf' ? [config.input.data] : [];
+    this.changes = config.initialProjectUnsaved ? 1 : 0;
     this.snapshot = this.buildSnapshot();
   }
 
@@ -859,6 +944,8 @@ export class ProjectController {
       data: this.data,
       modelName: this.modelName,
       modelStack: this.modelStack,
+      committed: this.committedBytes,
+      editsQueued: this.editsQueued(),
       canUndo: this.canUndo(),
       canRedo: this.canRedo(),
       undoRedoQueued: this.undoRedoQueued(),
@@ -866,6 +953,7 @@ export class ProjectController {
       restoreSeq: this.restoreSeq,
       engineUnavailable: this.engineUnavailable,
       navResetSeq: this.navResetSeq,
+      unsaved: this.unsaved(),
     };
   }
 
@@ -1001,6 +1089,10 @@ export class ProjectController {
     return this.queue.some((item) => item.kind === 'edit' || item.kind === 'undoRedo');
   }
 
+  private unsaved(): boolean {
+    return this.changes !== this.savedChanges || this.editsQueued();
+  }
+
   private undoRedoQueued(): boolean {
     return this.queue.some((item) => item.kind === 'undoRedo');
   }
@@ -1083,6 +1175,41 @@ export class ProjectController {
         baseView,
         nextView: edit.nextView,
         buildPatch: undefined,
+        settle: resolve,
+      });
+    });
+  }
+
+  /**
+   * Enqueue a diagram edit the engine planned (`simlin-edit`), as the patch it
+   * made: sent as it is, with nothing derived here. The rendered view takes the
+   * patch's elements at once, so the panels name what the edit made or renamed.
+   * In every other way it is a view edit, refused and rolled back as one.
+   */
+  enqueueEnginePatch(edit: {
+    readonly label: string;
+    readonly modelName: string;
+    readonly patch: JsonProjectPatch;
+  }): Promise<boolean> {
+    const { label, modelName, patch } = edit;
+    const model = this.snapshot.project?.models.get(modelName);
+    const baseView = model?.views[0];
+    if (model === undefined || baseView === undefined || this.disposed || this.engineUnavailable) {
+      return Promise.resolve(false);
+    }
+    if (this.undoRedoQueued()) {
+      return Promise.resolve(false);
+    }
+    return new Promise((resolve) => {
+      this.push({
+        kind: 'edit',
+        label,
+        modelName,
+        token: this.token,
+        baseView,
+        nextView: patchedView(baseView, model.variables, patch),
+        buildPatch: undefined,
+        patch,
         settle: resolve,
       });
     });
@@ -1240,6 +1367,12 @@ export class ProjectController {
       return;
     }
     for (const kind of kinds) {
+      if (kind === 'save') {
+        this.changes += 1;
+      } else if (this.closing) {
+        // No one is there to see it.
+        continue;
+      }
       this.maintenance.add(kind);
     }
     this.kick();
@@ -1285,7 +1418,7 @@ export class ProjectController {
       const streakExpired =
         this.editStreak >= MaintenanceEditBound || this.now() - this.editStreakStart >= MaintenanceTimeBoundMs;
       if (this.maintenance.size > 0 && this.editStreak > 0 && streakExpired) {
-        const kinds = MAINTENANCE_ORDER.filter((kind) => this.maintenance.has(kind));
+        const kinds = this.maintenanceOrder().filter((kind) => this.maintenance.has(kind));
         this.editStreak = 0;
         return async () => {
           for (const kind of kinds) {
@@ -1301,11 +1434,15 @@ export class ProjectController {
       return () => this.runItem(item);
     }
     this.editStreak = 0;
-    const kind = MAINTENANCE_ORDER.find((k) => this.maintenance.has(k));
+    const kind = this.maintenanceOrder().find((k) => this.maintenance.has(k));
     if (kind === undefined) {
       return undefined;
     }
     return () => this.runMaintenance(kind);
+  }
+
+  private maintenanceOrder(): readonly MaintenanceKind[] {
+    return this.lastRunMs <= QuickRunBoundMs ? QUICK_RUN_ORDER : SLOW_RUN_ORDER;
   }
 
   private async runItem(item: QueueItem): Promise<void> {
@@ -1376,6 +1513,7 @@ export class ProjectController {
     this.batch(() => {
       this.engine = engine;
       this.committed = project;
+      this.committedBytes = serialized;
       this.projectHistory = [serialized];
       this.projectOffset = 0;
       const initial = this.config.initialViewport;
@@ -1384,6 +1522,9 @@ export class ProjectController {
       }
       this.notify();
     });
+    if (this.changes !== this.savedChanges) {
+      this.requestMaintenance('save');
+    }
     this.requestMaintenance('errors', 'connectors', 'sim');
   }
 
@@ -1412,6 +1553,16 @@ export class ProjectController {
       this.fail(item, err.message ?? `Unknown error during ${item.label}`);
       return false;
     }
+    // What a patch the engine planned does to the model shows only once the
+    // project is read back, so such an edit never runs before that.
+    const planned = item.patch !== undefined;
+    const changesModel = !planned && patchChangesModel(patch);
+    if (changesModel) {
+      this.requestMaintenance('sim');
+    }
+    if (!planned) {
+      await this.runBeforeReadBack(item, patch, engine);
+    }
     if (this.disposed) {
       return false;
     }
@@ -1435,7 +1586,9 @@ export class ProjectController {
         return false;
       }
     }
-    if (patchChangesModel(patch)) {
+    if (changesModel) {
+      this.requestMaintenance('save', 'errors', 'connectors');
+    } else if (planned && !sameVariables(committed, this.committed, item.modelName)) {
       this.requestMaintenance('save', 'errors', 'connectors', 'sim');
     } else {
       // Only views changed. A view feeds no simulation, no diagnostic and no
@@ -1448,7 +1601,35 @@ export class ProjectController {
     return true;
   }
 
+  /**
+   * Run the model a patch was just applied to and show its results, before the
+   * project is read back, if a run is pending and is known to be quick. Only for
+   * a model-only edit: until the read back, the rendered model has the variables
+   * it had, and a diagram edit renames, creates and deletes them. Only for the
+   * last of a burst, which costs one run. And not for a change of the project
+   * itself, as of the settings of its run: how long the last run took says
+   * nothing of the next, and the save would wait for it.
+   */
+  private async runBeforeReadBack(item: EditItem, patch: JsonProjectPatch, engine: EngineApi): Promise<void> {
+    const isLast = this.queue.length === 1;
+    const isOfProject = (patch.projectOps ?? []).length > 0;
+    const isQuick = this.lastRunMs <= QuickRunBoundMs && !isOfProject;
+    if (this.disposed || item.nextView !== undefined || !isLast || !isQuick || !this.maintenance.has('sim')) {
+      return;
+    }
+    try {
+      await this.runSim(engine);
+      this.maintenance.delete('sim');
+    } catch {
+      // The engine did not answer. Reading the project back says what is wrong,
+      // and if that goes well the run is still pending.
+    }
+  }
+
   private patchFor(item: EditItem, committed: Project): JsonProjectPatch {
+    if (item.patch !== undefined) {
+      return item.patch;
+    }
     if (item.nextView === undefined || item.baseView === undefined) {
       return item.buildPatch!(committed);
     }
@@ -1472,6 +1653,11 @@ export class ProjectController {
     const viewport = this.viewport.get(item.modelName);
     if (engine === undefined || view === undefined || viewport === undefined) {
       return false;
+    }
+    if (isStdlibModel(item.modelName)) {
+      // The project holds no library models (rebuildCommitted adds them to what
+      // is shown), so there is nowhere to persist the window; it stays live.
+      return true;
     }
     if (viewportsEqual(viewportOf(view), viewport)) {
       return true;
@@ -1556,12 +1742,11 @@ export class ProjectController {
     }
     this.batch(() => {
       this.committed = project;
+      this.committedBytes = this.projectHistory[offset];
       this.projectOffset = offset;
       this.token += 1;
       this.restoreSeq += 1;
-      // The restored project carries its own viewports (they are part of each
-      // snapshot), exactly as the engine will save them.
-      this.viewport.clear();
+      this.keepWindows(project);
       if (this.modelStack.length > 0 && !project.models.has(this.modelName)) {
         this.modelStack = [];
         this.modelName = 'main';
@@ -1571,6 +1756,26 @@ export class ProjectController {
     });
     this.requestMaintenance('save', 'errors', 'connectors', 'sim');
     return true;
+  }
+
+  /**
+   * Undo and redo take back edits, not where the user is looking, so each model
+   * of `restored` keeps the window it had on the screen: jumping to the one its
+   * snapshot recorded would leave the view away from what the undo changed. The
+   * windows that differ are persisted again. Those items run before the save the
+   * undo asks for unless there are many, so each asks for one when it lands.
+   */
+  private keepWindows(restored: Project): void {
+    for (const [modelName, model] of restored.models) {
+      const restoredView = model.views[0];
+      const shownView = this.getRenderedView(modelName);
+      const shown = this.viewport.get(modelName) ?? (shownView && viewportOf(shownView));
+      if (restoredView === undefined || shown === undefined || viewportsEqual(viewportOf(restoredView), shown)) {
+        continue;
+      }
+      this.viewport.set(modelName, shown);
+      this.push({ kind: 'viewport', modelName, settle: () => this.requestMaintenance('save') });
+    }
   }
 
   /**
@@ -1691,6 +1896,7 @@ export class ProjectController {
     await disposeQuietly(engine);
     this.batch(() => {
       this.committed = project;
+      this.committedBytes = this.projectHistory[this.projectOffset];
       this.notify();
     });
     for (const modelName of this.viewport.keys()) {
@@ -1735,6 +1941,7 @@ export class ProjectController {
     }
     this.batch(() => {
       this.committed = project;
+      this.committedBytes = serialized;
       const head = this.projectHistory[this.projectOffset];
       // viewBox/zoom are serialized into the protobuf, so a viewport persist
       // never records: one momentum flick would evict every real edit from the
@@ -1781,11 +1988,12 @@ export class ProjectController {
   }
 
   private async serializeForSave(engine: EngineApi): Promise<void> {
+    const { changes } = this;
     const project =
       this.config.input.format === 'json'
         ? { format: 'json' as const, data: await engine.serializeJson() }
         : { format: 'protobuf' as const, data: await engine.serializeProtobuf() };
-    void this.flushSave(project);
+    void this.flushSave({ project, changes });
   }
 
   /**
@@ -1800,18 +2008,17 @@ export class ProjectController {
    * in a finally block: a thrown host save must not leave it stuck true, or
    * every later save would queue forever.
    */
-  private async flushSave(
-    project: { format: 'protobuf'; data: Uint8Array } | { format: 'json'; data: string },
-  ): Promise<void> {
+  private async flushSave(pending: PendingSave): Promise<void> {
     if (this.inSave) {
-      this.queuedSave = project;
+      this.queuedSave = pending;
       return;
     }
     this.inSave = true;
     try {
-      const version = await this.config.save(project, this.serverVersion);
+      const version = await this.config.save(pending.project, this.serverVersion);
       if (version) {
         this.serverVersion = version;
+        this.savedChanges = pending.changes;
         this.notify();
       }
     } catch (err) {
@@ -1842,9 +2049,9 @@ export class ProjectController {
    * Fetch the active model's equation dependencies for the aux/flow/stock
    * variables on its committed view, under their committed idents (the engine
    * knows no pending rename; annotateConnectors maps them onto the rendered
-   * model). Best-effort: a failing model lookup leaves the previous
-   * dependencies in place, and a per-variable failure drops only that variable
-   * from the check.
+   * model). Best-effort: a failing lookup leaves the previous dependencies in
+   * place, and a variable the engine has no answer for drops out of the check
+   * alone.
    */
   private async refreshConnectors(engine: EngineApi): Promise<void> {
     const modelName = this.modelName;
@@ -1860,19 +2067,12 @@ export class ProjectController {
         targets.add(ident);
       }
     }
-    let engineModel: EngineModelApi;
+    let dependencies: ReadonlyMap<string, readonly string[]>;
     try {
-      engineModel = await engine.getModel(modelName);
+      const engineModel = await engine.getModel(modelName);
+      dependencies = await engineModel.getIncomingLinksOf([...targets]);
     } catch {
       return;
-    }
-    const dependencies = new Map<string, readonly string[]>();
-    for (const ident of targets) {
-      try {
-        dependencies.set(ident, await engineModel.getIncomingLinks(ident));
-      } catch {
-        // dropped from the check
-      }
     }
     if (this.disposed) {
       return;
@@ -1894,6 +2094,7 @@ export class ProjectController {
       return;
     }
     const model = await engine.mainModel();
+    const started = this.now();
     let run: EngineRunApi;
     try {
       run = await model.run();
@@ -1907,6 +2108,7 @@ export class ProjectController {
         return;
       }
     }
+    this.lastRunMs = this.now() - started;
     if (this.disposed) {
       return;
     }
@@ -1921,6 +2123,31 @@ export class ProjectController {
   }
 
   // --- engine lifecycle
+
+  /**
+   * Dispose once every edit is applied and saved, and say whether all of them
+   * are. A save that had failed is tried once more. Edits are taken until then:
+   * what is torn down with the editor may still have one to make.
+   */
+  async close(): Promise<boolean> {
+    await Promise.resolve();
+    this.closing = true;
+    for (const kind of this.maintenance) {
+      if (kind !== 'save') {
+        this.maintenance.delete(kind);
+      }
+    }
+    if (this.unsaved()) {
+      if (this.changes !== this.savedChanges && !this.inSave) {
+        this.maintenance.add('save');
+      }
+      this.kick();
+      await this.whenIdle();
+    }
+    const saved = !this.unsaved();
+    await this.dispose();
+    return saved;
+  }
 
   /**
    * Latch the controller disposed and release the engine once the running item

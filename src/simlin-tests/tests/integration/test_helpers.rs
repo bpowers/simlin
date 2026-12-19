@@ -25,6 +25,7 @@ use simlin_base::{Results, SimSpecs};
 use simlin_engine::Vm;
 use simlin_engine::db::LtmSyntheticVar;
 use simlin_engine::ltm::CausalGraph;
+use simlin_engine::simulation::Simulation;
 use simlin_wasmgen::{
     WasmGenError, WasmLayout, compile_datamodel_to_artifact, compile_simulation, decode_error_word,
 };
@@ -83,6 +84,19 @@ fn is_vensim_internal_module_var(name: &str) -> bool {
 /// across compilation paths due to evaluation order differences.
 fn is_implicit_module_var(name: &str) -> bool {
     name.starts_with("$\u{205A}")
+}
+
+/// What a run of `project`'s `main` gives, made as every host makes one
+/// (`simulation::Simulation` says on which engine).
+pub fn simulated(project: &datamodel::Project) -> Results {
+    try_simulated(project).unwrap_or_else(|e| panic!("the model does not run: {e}"))
+}
+
+/// [`simulated`], or why there is no run of it.
+pub fn try_simulated(project: &datamodel::Project) -> simlin_base::Result<Results> {
+    let mut run = Simulation::compile_alone(project, "main")?.run()?;
+    run.run_to_end()?;
+    Ok(run.into_results())
 }
 
 /// Whether `ident` names an element of one of the excluded base variables.
@@ -307,38 +321,18 @@ pub fn wasm_results_for(
     Ok(wasm_results_from_slab(&artifact.layout, slab, specs))
 }
 
-/// VM oracle for a SPECIAL-STOCK (conveyor/queue) fixture.
-///
-/// [`wasm_results_for`]'s VM twin (simulate.rs `compile_vm`) calls
-/// `compile_project_incremental` directly, which is exactly the hard
-/// `ConveyorNotExpanded`/`QueueNotExpanded` guard's trigger: an un-expanded
-/// special-stock marker reaching the ordinary pipeline. This routes through the
-/// unified dispatch [`simlin_engine::build_sim`] instead -- the same entry point
-/// `libsimlin::simlin_sim_new` uses -- so the belt/FIFO stocks are expanded into
-/// driven flows and the resolved plans are ATTACHED to the returned `Vm`. Both
-/// details matter: an un-attached plan set would simulate the driven outflows as
-/// their (empty) equations and silently produce zeros.
-///
-/// Imperative Shell: drives the salsa compile pipeline and the VM.
+/// What the bytecode VM gives for a model, whichever engine a host runs it on,
+/// with a conveyor's or a queue's plans attached: an un-attached plan set would
+/// simulate the driven outflows as their (empty) equations and silently produce
+/// zeros.
 #[allow(dead_code)]
 pub fn vm_results_for_special(
     datamodel: &simlin_base::datamodel::Project,
     model_name: &str,
 ) -> Results {
-    use simlin_engine::db::{SimlinDb, sync_from_datamodel_incremental};
-
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, datamodel, None);
-    let mut vm = simlin_engine::build_sim(
-        &mut db,
-        sync.project,
-        datamodel,
-        model_name,
-        simlin_engine::db::LtmOverlay::Off,
-    )
-    .expect("build_sim should compile a special-stock fixture");
-    vm.run_to_end()
-        .expect("Vm::run_to_end should succeed on a special-stock fixture");
+    let mut vm = simlin_engine::queue_compile::build_vm(datamodel, model_name)
+        .expect("the bytecode compiler takes the model");
+    vm.run_to_end().expect("the VM runs the model");
     vm.into_results()
 }
 

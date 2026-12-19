@@ -15,6 +15,7 @@ Exception: protobuf files must follow standard versioning (we have a DB with ser
 | Component             | Language    | Description                                                       | Docs                                        |
 |-----------------------|-------------|-------------------------------------------------------------------|---------------------------------------------|
 | `src/simlin-base`     | Rust        | Data model, identifiers, equation AST, results: what the rest is built on | [CLAUDE.md](/src/simlin-base/CLAUDE.md) |
+| `src/simlin-compiler` | Rust        | Compiles a project in one batch and runs it, for simlin-engine | [CLAUDE.md](/src/simlin-compiler/CLAUDE.md) |
 | `src/simlin-diagram`  | Rust        | Draws a diagram: SVG, PNG and the scene display list              | [CLAUDE.md](/src/simlin-diagram/CLAUDE.md)  |
 | `src/simlin-edit`     | Rust        | Patches to a project, diagram gestures, equation views            | [CLAUDE.md](/src/simlin-edit/CLAUDE.md)     |
 | `src/simlin-engine`   | Rust        | Compiles, type-checks, and simulates SD models                    | [CLAUDE.md](/src/simlin-engine/CLAUDE.md)   |

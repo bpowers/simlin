@@ -7,7 +7,9 @@ import * as React from 'react';
 import { Link } from 'wouter';
 import Button from './components/Button';
 import IconButton from './components/IconButton';
+import Checkbox from './components/Checkbox';
 import Drawer from './components/Drawer';
+import FormControlLabel from './components/FormControlLabel';
 import TextField from './components/TextField';
 import { ArrowBackIcon, ClearIcon, CloudDownloadIcon } from './components/icons';
 
@@ -31,11 +33,17 @@ interface ModelPropertiesDrawerProps {
   // handlers, which recorded an undo entry and scheduled a save on every
   // character typed (issue #55).
   onSimSpecCommit: (field: SimSpecField, value: number | string) => void;
+  // Given a field's commit while its text is one that settling would commit;
+  // calling what it returns takes that back.
+  registerDraft?: (commit: () => void) => () => void;
   onDownloadXmile: () => void;
   // When provided, a destructive "Delete project" action is shown. Hosts that
   // can't (or shouldn't) delete -- read-only viewers, embeds, the notebook
   // widget -- simply leave this undefined.
   onDelete?: () => Promise<void>;
+  // When the callback is provided, the choice of the diagram editor is offered.
+  newDiagramEditor?: boolean;
+  onNewDiagramEditorChange?: (on: boolean) => void;
   // Read-only viewers (issue #935) still see the sim specs and can download
   // the model, but the fields are disabled: sim specs are project content and
   // a draft that silently never commits would misrepresent editability.
@@ -53,6 +61,7 @@ interface SimSpecDraftFieldProps {
   value: number | string;
   type?: string;
   onCommit: (field: SimSpecField, value: number | string) => void;
+  registerDraft?: (commit: () => void) => () => void;
   disabled?: boolean;
 }
 
@@ -64,7 +73,7 @@ interface SimSpecDraftFieldProps {
 // component instance each) makes those semantics fall out structurally: an
 // engine refresh only releases the drafts of fields that are not focused.
 function SimSpecDraftField(props: SimSpecDraftFieldProps): React.ReactElement {
-  const { field, label, value, type, onCommit, disabled } = props;
+  const { field, label, value, type, onCommit, registerDraft, disabled } = props;
 
   // `undefined` means "not editing -- show the model value". A string means an
   // edit is in flight (or a just-committed value awaiting the model catching up).
@@ -121,6 +130,15 @@ function SimSpecDraftField(props: SimSpecDraftFieldProps): React.ReactElement {
       setDraft(undefined);
     }
   };
+
+  const differs =
+    draft !== undefined && committedDraftRef.current !== draft && resolveSimSpecDraft(field, draft, value).shouldCommit;
+  const latestCommit = React.useRef(commit);
+  latestCommit.current = commit;
+  React.useEffect(
+    () => (differs ? registerDraft?.(() => latestCommit.current()) : undefined),
+    [differs, registerDraft],
+  );
 
   return (
     <TextField
@@ -185,8 +203,11 @@ export function ModelPropertiesDrawer(props: ModelPropertiesDrawerProps): React.
     dt,
     timeUnits,
     onSimSpecCommit,
+    registerDraft,
     onDownloadXmile,
     onDelete,
+    newDiagramEditor = false,
+    onNewDiagramEditorChange,
     readOnly,
     showHomeLink = true,
   } = props;
@@ -233,6 +254,7 @@ export function ModelPropertiesDrawer(props: ModelPropertiesDrawerProps): React.
             value={startTime}
             type="number"
             onCommit={onSimSpecCommit}
+            registerDraft={registerDraft}
             disabled={readOnly}
           />
           <SimSpecDraftField
@@ -241,6 +263,7 @@ export function ModelPropertiesDrawer(props: ModelPropertiesDrawerProps): React.
             value={stopTime}
             type="number"
             onCommit={onSimSpecCommit}
+            registerDraft={registerDraft}
             disabled={readOnly}
           />
           <SimSpecDraftField
@@ -249,6 +272,7 @@ export function ModelPropertiesDrawer(props: ModelPropertiesDrawerProps): React.
             value={dt}
             type="number"
             onCommit={onSimSpecCommit}
+            registerDraft={registerDraft}
             disabled={readOnly}
           />
           <SimSpecDraftField
@@ -256,6 +280,7 @@ export function ModelPropertiesDrawer(props: ModelPropertiesDrawerProps): React.
             label="Time Units"
             value={timeUnits}
             onCommit={onSimSpecCommit}
+            registerDraft={registerDraft}
             disabled={readOnly}
           />
           <br />
@@ -270,6 +295,13 @@ export function ModelPropertiesDrawer(props: ModelPropertiesDrawerProps): React.
           >
             Download model
           </Button>
+          {onNewDiagramEditorChange ? (
+            <FormControlLabel
+              className={styles.choice}
+              control={<Checkbox checked={newDiagramEditor} onChange={onNewDiagramEditorChange} />}
+              label="Try the new diagram editor"
+            />
+          ) : null}
           {onDelete ? <DeleteProjectButton projectName={modelName} onDelete={onDelete} /> : null}
         </div>
       </div>

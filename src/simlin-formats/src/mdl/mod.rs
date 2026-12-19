@@ -12,6 +12,7 @@
 pub mod ast;
 mod builtins;
 mod convert;
+mod implied_subscripts;
 #[cfg(test)]
 mod import_determinism_tests;
 #[cfg(test)]
@@ -20,8 +21,12 @@ mod lexer;
 mod normalizer;
 mod parser;
 #[cfg(test)]
+mod part_number_tests;
+#[cfg(test)]
 mod pulse_tests;
 mod reader;
+#[cfg(test)]
+mod refused_save_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub mod save_compare;
 #[cfg(test)]
@@ -38,13 +43,13 @@ mod xmile_compat;
 // out-of-module consumer are re-exported here.
 #[cfg(any(test, feature = "test-support"))]
 pub use builtins::BUILTINS;
-pub use writer::ExportWarning;
+pub use writer::{ExportWarning, sketch_segments};
 
 use crate::import_losses::ImportWarning;
 use simlin_base::common::{Error, ErrorCode, ErrorKind, Result};
 use simlin_base::datamodel::{Project, Variable};
 
-use convert::{convert_mdl_reporting, convert_mdl_with_data};
+use convert::{ConvertError, convert_mdl_reporting, convert_mdl_with_data};
 use writer::MdlWriter;
 
 /// Convert a Project to Vensim MDL text.
@@ -66,7 +71,8 @@ pub fn project_to_mdl(project: &Project) -> Result<String> {
 ///   than one non-macro model, an ordinary (non-macro) `Module` variable, or a
 ///   macro-invocation cluster whose wiring was edited into an unreconstructable
 ///   state. These would produce corrupt or meaningless `.mdl` and so fail
-///   loudly rather than warn.
+///   loudly rather than warn. So does a project whose text would not open
+///   again, naming the equation the reader cannot read.
 /// - **Warnings** (non-empty `Vec<ExportWarning>`): the export succeeded but a
 ///   construct was degraded to the closest representable form. The arms are
 ///   the `ExportWarning::new` sites in `writer.rs`; by construct:
@@ -88,8 +94,7 @@ pub fn project_to_mdl(project: &Project) -> Result<String> {
 ///     names (emitted as a plain name mapping); a variable that defines only
 ///     some elements of its dimensions (read back over the dimensions of
 ///     exactly the elements it defines); an `:EXCEPT:` default that could not
-///     be written (its dimensions' elements unknown, external data, an
-///     equation that does not parse, or one that defines every element); an
+///     be written (its dimensions' elements unknown, or no element taking it); an
 ///     equation that computes a subscript (`x[Age - 1]`), which Vensim does
 ///     not allow (written once per element, and read back so);
 ///   - groups: a multi-word group name (the reader truncates the banner at the
@@ -154,7 +159,51 @@ pub fn project_to_mdl_with_warnings(project: &Project) -> Result<(String, Vec<Ex
     }
 
     let writer = MdlWriter::new();
-    writer.write_project(project)
+    let written = writer.write_project(&crate::written_names::named_as_in_equations(project))?;
+    refuse_what_does_not_open(&written.0)?;
+    Ok(written)
+}
+
+/// Refuses a save that would not open again, naming the equation that stops it.
+/// A host writes the text over the person's file, so what the reader makes of it
+/// is asked here, before any host has it. The external data a file refers to is
+/// the host's to find, and is no fault of the text.
+fn refuse_what_does_not_open(text: &str) -> Result<()> {
+    let why = match convert_mdl_with_data(text, None) {
+        Ok(_) | Err(ConvertError::Import(_)) => return Ok(()),
+        Err(why) => why,
+    };
+    let equation = unread_equation(text).map_or_else(
+        || "it".to_owned(),
+        |equation| format!("the equation '{equation}'"),
+    );
+    Err(Error::new(
+        ErrorKind::Import,
+        ErrorCode::Generic,
+        Some(format!(
+            "the model is not saved: Vensim's format has no form for {equation}, and the file \
+             would not open again ({why})"
+        )),
+    ))
+}
+
+/// The first equation of `text` the reader cannot read, with its units if it
+/// has any, on one line.
+fn unread_equation(text: &str) -> Option<String> {
+    let mut reader = reader::EquationReader::new(text);
+    loop {
+        let from = reader.remaining();
+        if reader.next_item()?.is_err() {
+            let from = from.strip_prefix("{UTF-8}").unwrap_or(from);
+            let equation = from.split('|').next()?.splitn(3, '~').take(2);
+            let one_line = |part: &str| {
+                let words = part.split_whitespace().filter(|word| *word != "\\");
+                words.collect::<Vec<_>>().join(" ")
+            };
+            let parts: Vec<String> = equation.map(one_line).filter(|p| !p.is_empty()).collect();
+            return Some(parts.join(" ~ "));
+        }
+    }
 }
 
 /// The single non-macro ("main") model of a macro-bearing project, or
@@ -301,8 +350,6 @@ outflow = 5
     fn stacked_unary_minus_imports_reparses_compiles_and_simulates() {
         use simlin_base::datamodel::{Equation, Variable};
         use simlin_base::lexer::LexerType;
-        use simlin_engine::Vm;
-        use simlin_engine::db::{compile_project_incremental, sync_from_datamodel_incremental};
 
         let mdl = "x = - -3
 ~ Dmnl
@@ -332,19 +379,10 @@ outflow = 5
             "the importer's own output must re-parse: {eqn:?}"
         );
 
-        let mut db = simlin_engine::db::SimlinDb::default();
-        let sync = sync_from_datamodel_incremental(&mut db, &project, None);
-        let model_name = project.models[0].name.clone();
-        let compiled = compile_project_incremental(
-            &db,
-            sync.project,
-            &model_name,
-            simlin_engine::db::LtmOverlay::Off,
-        )
-        .expect("the imported project must compile");
-        let mut vm = Vm::new(compiled).expect("VM creation");
-        vm.run_to_end().expect("VM run");
-        let series = simlin_engine::test_common::collect_results(&vm.into_results());
+        let main = project.models[0].name.clone();
+        let run = simlin_engine::test_common::run_as_a_host_does(&project, &main)
+            .expect("the imported project must run");
+        let series = simlin_engine::test_common::collect_results(&run);
         let x_series = series.get("x").expect("x should have a saved series");
         assert!(
             x_series.iter().all(|v| (*v - 3.0).abs() < 1e-12),
@@ -365,9 +403,6 @@ outflow = 5
     /// silently DESTROYED a correct MDL AST. Pins the whole chain end to end.
     #[test]
     fn logical_precedence_survives_the_mdl_to_xmile_laundering() {
-        use simlin_engine::Vm;
-        use simlin_engine::db::{compile_project_incremental, sync_from_datamodel_incremental};
-
         let mdl = "x = 1 :OR: 0 :AND: 0
 ~ Dmnl
 ~ |
@@ -381,19 +416,10 @@ z = 0 :OR: 1 :AND: 0
 ";
         let project = parse_mdl(mdl).expect("MDL with :OR:/:AND: must import");
 
-        let mut db = simlin_engine::db::SimlinDb::default();
-        let sync = sync_from_datamodel_incremental(&mut db, &project, None);
-        let model_name = project.models[0].name.clone();
-        let compiled = compile_project_incremental(
-            &db,
-            sync.project,
-            &model_name,
-            simlin_engine::db::LtmOverlay::Off,
-        )
-        .expect("the imported project must compile");
-        let mut vm = Vm::new(compiled).expect("VM creation");
-        vm.run_to_end().expect("VM run");
-        let series = simlin_engine::test_common::collect_results(&vm.into_results());
+        let main = project.models[0].name.clone();
+        let run = simlin_engine::test_common::run_as_a_host_does(&project, &main)
+            .expect("the imported project must run");
+        let series = simlin_engine::test_common::collect_results(&run);
 
         // Vensim's answers. `x`/`y` discriminate (a shared left-associative level
         // yields 0 for both); `z` guards against a grammar that just always says 1.

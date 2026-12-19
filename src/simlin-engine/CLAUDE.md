@@ -17,9 +17,29 @@ Design references:
 - [XMILE v1.0](/docs/reference/xmile-v1.0.html) -- the interchange spec; grep it before claiming what it says
 - [Rust standards](/docs/dev/rust.md) -- error handling, test time budgets, the one-integration-harness rule
 
+## Which engine runs a model
+
+Two compilers make a model run: [simlin-compiler](/src/simlin-compiler/CLAUDE.md), in one batch from the contents of the project, and the bytecode pipeline below, through the salsa database.
+simlin-compiler runs every model, except that the bytecode VM runs one with a conveyor or a queue and every run that is asked for its loops.
+`simulation::runs_on_bytecode` is the one place that decides it; there is no setting and no second try.
+
+- `simulation/mod.rs` is what a host simulates with: a `Compilation` (what simlin-compiler makes of a model, or what is wrong with it, which a host can keep while the contents stay the same), a `Simulation` (a model ready to run, any number of times), and a `Run` (which stops at any step, is read and given other numbers, and goes on).
+  Each answers alike whichever engine is behind it.
+  `build_sim` is a run in one call.
+- `simulation/project.rs` gives simlin-compiler a project, and is all that knows both data models.
+- `simulation/findings.rs` makes the one list of what is wrong with a project.
+  Warnings and everything about units are the pipeline's below, and so are the words of an error that both compilers find; an error that only the bytecode compiler finds is dropped where simlin-compiler runs the model, and one that only simlin-compiler finds is added.
+  A host asks `simulation::diagnostics` or `Compilation::check`, never `collect_all_diagnostics`, which says what the bytecode compiler lacks as if the model lacked it.
+- Results have the same columns from both: the clock's time first (`results::TIME_OFF`), then the variables, by name.
+  The helper variables that the bytecode pipeline makes (`$⁚...`) are in its results alone.
+- What needs the bytecode itself asks for it by name, `simulation::bytecode`: the WebAssembly that simlin-wasmgen makes of it.
+  A model that simlin-compiler refuses is refused there too, and with its loops: the bytecode compiler alone reads some arrays by place.
+- The two are held together by simlin-tests' `two_engines` over the corpus, by every small model that `test_common::TestProject` runs, and by `simulation/tests.rs` for what is a name.
+  Each of the first two lists what the engines differ in, and why.
+
 ## Compilation pipeline
 
-Equation text becomes a running simulation in six stages.
+Equation text becomes bytecode, and that a run, in six stages.
 Each stage names its owners.
 "One owner" means the only place a decision is made; a second walker, classifier, matcher or resolver for the same fact is a defect, not a convenience.
 
@@ -111,9 +131,7 @@ Each stage names its owners.
      Vensim's `PULSE(start, width)` is another function, which the MDL reader lowers to its own expression.
      `STEP` compares the clock half a step ahead.
 
-`db::compile_project_incremental` is the single production entry point for ordinary models.
-`queue_compile::compile_sim` is the dispatch every VM-backed caller goes through: a model with a conveyor or queue marker takes the special-stock path (below), anything else goes to `compile_project_incremental`.
-`build_sim` is `compile_sim` plus `Vm::new`.
+`queue_compile::compile_sim` is the way to bytecode for every caller: a model with a conveyor or queue marker takes the special-stock path (below), anything else goes to `db::compile_project_incremental`.
 
 ## Salsa layer (`db.rs`, `db/`)
 
@@ -231,9 +249,20 @@ Everything else is tracked queries:
   Apply-to-all equations are unrolled per element; a reference inside the body resolves each axis against the active element, broadcasting a lower-dimensional source by dimension name.
   - A subscript naming a dimension is an `IndexOp::ActiveDimRef` all the way to `compiler::subscript`, which allocates the active positions ONE TO ONE across a reference's subscripts (so `square[D,D]` under a `[D,D]` target reads the cell, not the diagonal) and resolves the element through the one mapped read; `compiler::project_var_index_to_temp` pairs a temp's axes to the variable's by the same two rules.
   - Array-producing builtins (`VECTOR ELM MAP`, `VECTOR SORT ORDER`, `RANK`, `ALLOCATE AVAILABLE`, `ALLOCATE BY PRIORITY`) and per-element arrayed-GF applies are materialized into `AssignTemp` and read back per element; whether that happens once per equation or once per element is decided by structural identity of the lowered body (`compiler/array_operand.rs`).
-- `VECTOR ELM MAP` and `VECTOR SORT ORDER` follow genuine Vensim semantics, ground-truthed against Vensim output in `test/` (`vm_vector_elm_map.rs`, `vm_vector_sort_order.rs`): ELM MAP reads the source variable's full row-major storage from the base the reference establishes with no wraparound and NaN out of range; SORT ORDER ranks within each innermost row, 0-based.
+- `VECTOR ELM MAP` and `VECTOR SORT ORDER` follow genuine Vensim semantics, ground-truthed against Vensim output in `test/` (`vm_vector_elm_map.rs`, `vm_vector_sort_order.rs`): ELM MAP reads the source variable's full row-major storage from the element the reference names with no wraparound and NaN out of range; SORT ORDER ranks within each innermost row, 0-based.
+  `RANK` is Vensim's `VECTOR RANK`, 1-based within each innermost row and ascending for a direction above 0 (`vm_vector_sort_order.rs`), and not XMILE's `RANK(A, n)`, the index of the n-th smallest.
+  A sort, a rank or an allocation given a subrange by name (`prio[Late]`) works along the subrange, as `prio[*:Late]` does (`subscript::part_of_axis`); for the sort and the rank that is unverified.
+  ELM MAP is one value for one offset, so a dimension of the equation named in either argument is the element being computed (`Context::lower_elm_map`); a `*` in the source is the element of the offset's own axis, so a mapping reduced in place is the one written as a variable first; under a reducer an offset is repeated along an axis it lacks, and anywhere else such a source is refused. An array worked out in place, which Vensim refuses, is refused under a reducer and counted from its first element in an equation for each element.
+- `VECTOR SELECT` weighs each value by its selection and pairs its two arrays by dimension, every combination of the dimensions either marks (`vm_vector_select.rs`, which cites the Vensim run it is read off); `array_operand::lay_out_together` writes an operand that lacks a dimension of the other out over both, so the opcode on either backend pairs two views element by element.
+- `ALLOCATE AVAILABLE` and `ALLOCATE BY PRIORITY` share along the last dimension of their requests, once for each element of the others: a subscript naming that dimension is the whole of it and one naming another of the equation's is the element being computed (`compiler::context::NamedAxes::Along`), so the priorities an element is shared by are its own.
+  Their curves are `simlin_base::alloc`'s, held to Vensim's runs in `test/test-models/tests/allocate_*`.
+- A dimension's name read as a value is the position of the element being computed: in the dimension named, XMILE's rule, unless it is a named one that declares a parent, whose elements keep the numbers they have in the whole, Vensim's (`DimensionsContext::position_as_a_value`, the one statement of it; the MDL importer declares the parents).
 - At runtime a `StaticArrayView` is resolved once per opcode (`PushStaticView`) and `ViewStorage` says which region it reads (`Curr`, `Temp`, `Prev`, `Initial`); dynamic subscripts go through `PushVarViewDirect` plus `ViewSubscriptDynamic`/`ViewRangeDynamic`.
   `BeginIter` loops evaluate elementwise bodies into temps, matching source views to the iteration by dimension id (`match_dimensions_two_pass`).
+  - What an array builtin's operand ranges over does not depend on the subscripts beside it: a `*` is the whole axis whether the row is written, worked out from the element (`SUM(m[Age - 1, *])`, which `Context::known_indices` makes the number it comes to, so the operand is a static view) or picked as the model runs (`Context::lower_index_expr3`).
+    A function that writes an element for each it is given is refused a row picked as the model runs, whose length nothing states before the run.
+  - A computed subscript is one read of one element: `codegen` puts every index's value on the stack before the first is gathered (`PushSubscriptIndex`, last axis first), because an index may be a subscript of its own.
+    Inside an array builtin's operand an index may read an array (`SUM(y[1 + v[*]])`), and the operand is then as long as that array: its shape is its indices' (`compiler::collect_expr_array_views`), and it is a value to materialize, not a view.
   - A view's axis therefore has to be named for the dimension it ranges over, and both statements of that name must agree: a star range `arr[*:Sub]` produces a `Sub`-named axis in `compiler::subscript::build_view_from_ops` and in `ast::Expr2`'s bounds, so the temp the reference materializes into matches its source view rather than reading NaN for every element.
   - A dimension-reordering transform on an `ArrayView` goes through one helper (`permute_axes`) because `dims`, `strides`, `dim_names`, and every `SparseInfo::dim_index` -- an index INTO `dims` -- move together; moving three of the four addresses the wrong axis (GH #1027).
 

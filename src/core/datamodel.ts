@@ -1592,12 +1592,30 @@ function sanitizeElementCoords(el: ViewElement): ViewElement {
   }
 }
 
+/**
+ * The spelling of a diagram element's stored name that names its variable, or
+ * the name as stored when no spelling does (an element that draws none).
+ *
+ * This is here for projects already stored, and is the only place that mends
+ * them: one imported from Vensim can hold an element's name without the quotes
+ * that a name with a period needs. It also reads the names Stella writes with a
+ * line break (`Level_\n_2` for a variable `Level \n 2`), which the engine takes
+ * for two names. Everything from here on finds an element's variable by its
+ * name, so the name is put right as the view is read, and the next save stores it.
+ */
+function elementName(name: string, variables: ReadonlyMap<string, Variable>): string {
+  const spellings = [name, `"${name}"`, name.replace(/[ _]*\\n[ _]*/g, '\\n')];
+  return spellings.find((spelling) => variables.has(canonicalize(spelling))) ?? name;
+}
+
 export function stockFlowViewFromJson(json: JsonView, variables: ReadonlyMap<string, Variable>): StockFlowView {
   let maxUid = -1;
   const namedElements = new Map<string, UID>();
 
-  const rawElements: ViewElement[] = (json.elements ?? []).map((element: JsonViewElement) => {
+  const rawElements: ViewElement[] = (json.elements ?? []).map((stored: JsonViewElement) => {
     let e: ViewElement;
+    const element =
+      'name' in stored && stored.type !== 'group' ? { ...stored, name: elementName(stored.name, variables) } : stored;
     const ident = 'name' in element ? canonicalize(element.name) : undefined;
     const variable = ident ? variables.get(ident) : undefined;
 

@@ -28,7 +28,7 @@ import {
   SIMLIN_VARTYPE_AUX,
   SIMLIN_VARTYPE_MODULE,
 } from '../src';
-import { JsonStock, JsonFlow, JsonAuxiliary } from '../src/json-types';
+import type { JsonStock, JsonFlow, JsonAuxiliary, JsonProject } from '../src/json-types';
 
 // Helper to load the WASM module
 async function loadWasm(): Promise<void> {
@@ -840,6 +840,32 @@ describe('High-Level API', () => {
 
   // Disposal semantics (operations on a disposed project/model/sim throw, the
   // cascade from project to model, and Symbol.dispose) live in cleanup.test.ts.
+
+  // An edit travels as JSON, so a coordinate read a digit off lands a flow's end
+  // beside the cloud it is attached to. The Rust tests are built with exact
+  // reading whatever the crates ask for, so only the wasm that ships shows this.
+  it('should read a number in JSON as exactly the one that was written', async () => {
+    const xs = Array.from({ length: 500 }, (_, i) => 100 + (i * 734.1234567) / 7 + i / 3);
+    const project = await Project.openJson(
+      JSON.stringify({
+        name: 'numbers',
+        simSpecs: { startTime: 0, endTime: 1 },
+        models: [
+          {
+            name: 'main',
+            stocks: [],
+            flows: [],
+            auxiliaries: xs.map((_, i) => ({ name: `v${i}`, equation: '1' })),
+            views: [{ elements: xs.map((x, i) => ({ type: 'aux', uid: i + 1, name: `v${i}`, x, y: x / 9 })) }],
+          },
+        ],
+      }),
+    );
+    const read = JSON.parse(await project.serializeJson()) as JsonProject;
+    const elements = read.models[0].views![0].elements as Array<{ x: number; y: number }>;
+    expect(elements.map(({ x, y }) => [x, y])).toEqual(xs.map((x) => [x, x / 9]));
+    await project.dispose();
+  });
 
   describe('Issue fixes', () => {
     // Test for: Model.timeSpec should use model-level simSpecs when present

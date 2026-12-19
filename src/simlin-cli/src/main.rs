@@ -24,22 +24,23 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use simlin_base::common::ErrorKind;
 use simlin_base::datamodel::Project as DatamodelProject;
 use simlin_base::{Error, ErrorCode, Result, Results, datamodel};
-use simlin_engine::build_sim;
 use simlin_engine::db::{
-    LtmOverlay, PersistentSyncState, SimlinDb, SourceProject, collect_all_diagnostics,
-    compile_project_incremental, model_detected_loops, parse_source_variable, sync_from_datamodel,
-    sync_from_datamodel_incremental,
+    LtmOverlay, PersistentSyncState, SimlinDb, SourceProject, model_detected_loops,
+    parse_source_variable, sync_from_datamodel, sync_from_datamodel_incremental,
 };
 use simlin_engine::errors::{
     FormattedError, FormattedErrorKind, FormattedErrors, collect_formatted_errors,
     format_simulation_error,
 };
+use simlin_engine::simulation::{build_sim, diagnostics};
 use simlin_formats::buffa::Message;
 use simlin_formats::data_provider::FilesystemDataProvider;
 use simlin_formats::io::atomic_write;
+#[cfg(test)]
+use simlin_formats::open_xmile;
 use simlin_formats::{
-    load_csv, load_dat, open_vensim, open_vensim_with_data, open_xmile, to_mdl_with_warnings,
-    to_xmile,
+    ImportWarning, load_csv, load_dat, open_vensim_with_data_and_warnings,
+    open_vensim_with_warnings, open_xmile_with_warnings, to_mdl_with_warnings, to_xmile,
 };
 use simlin_formats::{project_io, serde};
 
@@ -269,7 +270,12 @@ fn open_model(input: &InputArgs) -> (DatamodelProject, Option<VisibleStocks>) {
             (open_vensim_model(input.path.as_deref(), &contents), None)
         }
         InputFormat::Protobuf => (open_binary(&mut BufReader::new(bytes.as_slice())), None),
-        InputFormat::Xmile => (open_xmile(&mut BufReader::new(bytes.as_slice())), None),
+        InputFormat::Xmile => (
+            saying_what_is_lost(open_xmile_with_warnings(&mut BufReader::new(
+                bytes.as_slice(),
+            ))),
+            None,
+        ),
         InputFormat::Systems => {
             let contents = model_text(&file_path, bytes);
             let systems_model = simlin_formats::systems::parse(&contents)
@@ -287,6 +293,19 @@ fn open_model(input: &InputArgs) -> (DatamodelProject, Option<VisibleStocks>) {
         Ok(project) => (project, visible),
         Err(err) => die!("model '{}' error: {}", &file_path, err),
     }
+}
+
+/// The project a file opened as, once what it does not keep of the file is
+/// said on STDERR, where it is not part of any output.
+fn saying_what_is_lost(
+    opened: Result<(DatamodelProject, Vec<ImportWarning>)>,
+) -> Result<DatamodelProject> {
+    opened.map(|(project, warnings)| {
+        if let Some(summary) = ImportWarning::summary(&warnings) {
+            eprintln!("warning: {summary}");
+        }
+        project
+    })
 }
 
 /// Parse a Vensim MDL model, resolving any `GET DIRECT *` external-data
@@ -318,10 +337,13 @@ fn open_vensim_model(path: Option<&Path>, contents: &str) -> Result<datamodel::P
                 _ => Path::new("."),
             };
             let provider = FilesystemDataProvider::new(base_dir);
-            open_vensim_with_data(contents, Some(&provider))
+            saying_what_is_lost(open_vensim_with_data_and_warnings(
+                contents,
+                Some(&provider),
+            ))
         }
         // stdin (pipe or `< file`): no model path to anchor a data root.
-        None => open_vensim(contents),
+        None => saying_what_is_lost(open_vensim_with_warnings(contents)),
     }
 }
 
@@ -500,15 +522,12 @@ fn report_formatted_errors(formatted: &FormattedErrors) {
 /// but never raises `has_model_errors` / `has_variable_errors`.
 fn collect_diagnostics_as_formatted(
     db: &SimlinDb,
-    source_project: SourceProject,
     sync_state: &PersistentSyncState,
     project: &DatamodelProject,
     overlay: LtmOverlay,
 ) -> FormattedErrors {
-    // Trigger compilation so that diagnostics are accumulated
-    let _ = compile_project_incremental(db, source_project, "main", overlay);
     let sync = sync_state.to_sync_result();
-    let diagnostics = collect_all_diagnostics(db, sync.project, overlay);
+    let diagnostics = diagnostics(db, sync.project, project, overlay);
     collect_formatted_errors(&diagnostics, project)
 }
 
@@ -519,12 +538,9 @@ fn run_simulation(
     model_name: &str,
     overlay: LtmOverlay,
 ) -> StdResult<Results, Error> {
-    // `build_sim` routes conveyor/queue models through their special expansion
-    // build path and ordinary models through the incremental compile, so the CLI
-    // simulates the special stock types instead of tripping the NotExpanded guard.
-    let mut vm = build_sim(db, source_project, project, model_name, overlay)?;
-    vm.run_to_end()?;
-    Ok(vm.into_results())
+    let mut run = build_sim(db, source_project, project, model_name, overlay)?;
+    run.run_to_end()?;
+    Ok(run.into_results())
 }
 
 /// Whether a VM-build failure is already explained by the diagnostics printed
@@ -553,13 +569,7 @@ fn handle_simulation_error(err: &Error, formatted: &FormattedErrors) {
 fn run_datamodel_with_errors(project: &DatamodelProject) -> Results {
     let mut db = SimlinDb::default();
     let sync_state = sync_from_datamodel_incremental(&mut db, project, None);
-    let formatted = collect_diagnostics_as_formatted(
-        &db,
-        sync_state.project,
-        &sync_state,
-        project,
-        LtmOverlay::Off,
-    );
+    let formatted = collect_diagnostics_as_formatted(&db, &sync_state, project, LtmOverlay::Off);
     report_formatted_errors(&formatted);
     match run_simulation(
         &mut db,
@@ -622,13 +632,7 @@ fn simulate(project: &DatamodelProject, enable_ltm: bool) -> Results {
         // silently returned results with no loop scores and no explanation
         // of why. With `--ltm` requested, the overlay's diagnostics are the
         // ones the user wants.
-        let formatted = collect_diagnostics_as_formatted(
-            &db,
-            source_project,
-            &sync_state,
-            project,
-            LtmOverlay::On,
-        );
+        let formatted = collect_diagnostics_as_formatted(&db, &sync_state, project, LtmOverlay::On);
         report_formatted_errors(&formatted);
 
         match run_simulation(&mut db, source_project, project, "main", LtmOverlay::On) {
@@ -1209,10 +1213,8 @@ mod diagnostic_reporting_tests {
     fn cli_diagnostics(project: &DatamodelProject, enable_ltm: bool) -> FormattedErrors {
         let mut db = SimlinDb::default();
         let sync_state = sync_from_datamodel_incremental(&mut db, project, None);
-        let source_project = sync_state.project;
         collect_diagnostics_as_formatted(
             &db,
-            source_project,
             &sync_state,
             project,
             simlin_engine::db::LtmOverlay::from(enable_ltm),

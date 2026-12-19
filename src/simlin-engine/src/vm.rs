@@ -54,6 +54,17 @@ pub fn is_truthy(n: f64) -> bool {
     !is_false
 }
 
+/// What is left of `l` with `r` taken from it a whole number of times, in the
+/// sign of `r`: the floored modulus of XMILE 1.0 section 3.3.1.
+fn modulo(l: f64, r: f64) -> f64 {
+    let left = l % r;
+    if left != 0.0 && (left < 0.0) != (r < 0.0) {
+        left + r
+    } else {
+        left
+    }
+}
+
 /// The single authority for binary-op runtime semantics. `pub(crate)` because
 /// the compiler's constant-folding pass (`compiler::fold`) calls it to compute
 /// folded literals -- folding MUST be bit-identical to what this interpreter
@@ -67,7 +78,7 @@ pub(crate) fn eval_op2(op: Op2, l: f64, r: f64) -> f64 {
         Op2::Exp => l.powf(r),
         Op2::Mul => l * r,
         Op2::Div => l / r,
-        Op2::Mod => l.rem_euclid(r),
+        Op2::Mod => modulo(l, r),
         Op2::Gt => (l > r) as i8 as f64,
         Op2::Gte => (l >= r) as i8 as f64,
         Op2::Lt => (l < r) as i8 as f64,
@@ -306,8 +317,9 @@ pub struct Vm {
     // however many steps came before it; past `specs.final_step()` the run is
     // over.
     step: u64,
-    // Temp array storage (allocated once, reused across evals)
-    // Indexed by temp_offsets from ByteCodeContext
+    // Temp array storage (allocated once, reused across evals), shared by
+    // every model of the simulation and indexed by the `temp_offsets` of the
+    // one being evaluated
     temp_storage: Vec<f64>,
     // Reusable stacks (allocated once, cleared before each top-level call)
     stack: Stack,
@@ -895,9 +907,19 @@ impl Vm {
         }
         let data: Box<[f64]> = vec![0.0; len].into_boxed_slice();
 
-        // Allocate temp storage based on context temp info
-        let temp_total_size = root_module.context.temp_total_size;
-        let temp_storage = vec![0.0; temp_total_size];
+        // One buffer for the temp arrays of every model in the simulation,
+        // sized for the one that needs the most. They can share it: a model's
+        // temps are written and read inside one variable's code, and an
+        // `EvalModule` is a variable's code of its own, so no temp is live
+        // while another model's equations run.
+        let temp_storage = vec![
+            0.0;
+            sim.modules
+                .values()
+                .map(|module| module.context.temp_total_size)
+                .max()
+                .unwrap_or(0)
+        ];
 
         // Collect stock offsets for RK integration (empty for Euler)
         let stock_offsets = match specs.method {
@@ -2235,9 +2257,10 @@ impl Vm {
                 }
                 Opcode::LoadSubscript { off } => {
                     let result = if subscript_index_valid {
-                        // the subscript index is 1-based, but curr is 0-based.
+                        // Gathered last axis first (`codegen::walk_expr`), and
+                        // laid out first axis outermost.
                         let mut index = 0;
-                        for (i, bounds) in subscript_index.iter() {
+                        for (i, bounds) in subscript_index.iter().rev() {
                             index *= *bounds as usize;
                             index += *i as usize;
                         }
@@ -3022,62 +3045,28 @@ impl Vm {
                 // =========================================================
                 Opcode::VectorSelect {} => {
                     let action = stack.pop().round() as i32;
-                    let max_value = stack.pop();
-
-                    let expr_view = &view_stack[view_stack.len() - 1];
-                    let sel_view = &view_stack[view_stack.len() - 2];
-
-                    if !sel_view.is_valid || !expr_view.is_valid {
-                        stack.push(f64::NAN);
+                    let missing = stack.pop();
+                    let values = &view_stack[view_stack.len() - 1];
+                    let selection = &view_stack[view_stack.len() - 2];
+                    let result = if !selection.is_valid || !values.is_valid {
+                        f64::NAN
                     } else {
-                        // Zip semantics: stop at the shorter array
-                        let size = sel_view.size().min(expr_view.size());
-                        let n_dims = sel_view.dims.len();
-
-                        let mut selected: SmallVec<[f64; 32]> = SmallVec::new();
-                        let mut sel_indices: SmallVec<[u16; 4]> = smallvec::smallvec![0; n_dims];
-                        let mut expr_indices: SmallVec<[u16; 4]> =
-                            smallvec::smallvec![0; expr_view.dims.len()];
-
-                        for _ in 0..size {
-                            let sel_off = sel_view.flat_offset(&sel_indices);
-                            let sel_val = Self::read_view_element(
-                                sel_view,
-                                sel_off,
+                        // Both views are over the same elements in the same
+                        // order (`codegen` refuses a call where they are not).
+                        let read = |view: &RuntimeView, i: usize| {
+                            Self::read_view_element(
+                                view,
+                                view.offset_for_iter_index(i),
                                 regions!(),
                                 temp_storage,
                                 context,
-                            );
-
-                            if is_truthy(sel_val) {
-                                let expr_off = expr_view.flat_offset(&expr_indices);
-                                let expr_val = Self::read_view_element(
-                                    expr_view,
-                                    expr_off,
-                                    regions!(),
-                                    temp_storage,
-                                    context,
-                                );
-                                selected.push(expr_val);
-                            }
-
-                            increment_indices(&mut sel_indices, &sel_view.dims);
-                            increment_indices(&mut expr_indices, &expr_view.dims);
-                        }
-
-                        let result = if selected.is_empty() {
-                            max_value
-                        } else {
-                            match action {
-                                1 => selected.iter().cloned().fold(f64::INFINITY, f64::min),
-                                2 => selected.iter().sum::<f64>() / selected.len() as f64,
-                                3 => selected.iter().cloned().fold(f64::NEG_INFINITY, f64::max),
-                                4 => selected.iter().product(),
-                                _ => selected.iter().sum(),
-                            }
+                            )
                         };
-                        stack.push(result);
-                    }
+                        let pairs =
+                            (0..selection.size()).map(|i| (read(selection, i), read(values, i)));
+                        crate::vm_vector_select::vector_select(pairs, action, missing)
+                    };
+                    stack.push(result);
                 }
 
                 // Genuine-Vensim VECTOR ELM MAP -- rule + citations on
@@ -3117,49 +3106,15 @@ impl Vm {
                 }
 
                 Opcode::Rank { write_temp_id } => {
-                    let direction = stack.pop().round() as i32;
-
-                    let input_view = &view_stack[view_stack.len() - 1];
-
-                    if !input_view.is_valid {
-                        Self::fill_temp_nan(temp_storage, context, *write_temp_id);
-                    } else {
-                        let size = input_view.size();
-                        let n_dims = input_view.dims.len();
-
-                        // Collect (value, original_index) pairs
-                        let mut indexed: SmallVec<[(f64, usize); 32]> =
-                            SmallVec::with_capacity(size);
-                        let mut indices: SmallVec<[u16; 4]> = smallvec::smallvec![0; n_dims];
-                        for i in 0..size {
-                            let flat_off = input_view.flat_offset(&indices);
-                            let val = Self::read_view_element(
-                                input_view,
-                                flat_off,
-                                regions!(),
-                                temp_storage,
-                                context,
-                            );
-                            indexed.push((val, i));
-                            increment_indices(&mut indices, &input_view.dims);
-                        }
-
-                        if direction == 1 {
-                            indexed.sort_by(|a, b| {
-                                a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)
-                            });
-                        } else {
-                            indexed.sort_by(|a, b| {
-                                b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal)
-                            });
-                        }
-
-                        // Write each element's rank at its original position
-                        let temp_off = context.temp_offsets[*write_temp_id as usize];
-                        for (rank_0based, &(_, orig_idx)) in indexed.iter().enumerate() {
-                            temp_storage[temp_off + orig_idx] = (rank_0based + 1) as f64;
-                        }
-                    }
+                    let direction = stack.pop();
+                    crate::vm_vector_sort_order::vector_rank(
+                        &view_stack[view_stack.len() - 1],
+                        direction,
+                        *write_temp_id,
+                        regions!(),
+                        temp_storage,
+                        context,
+                    );
                 }
 
                 Opcode::LookupArray {
@@ -3205,172 +3160,103 @@ impl Vm {
 
                 Opcode::AllocateAvailable { write_temp_id } => {
                     let avail = stack.pop();
-
                     let profile_view = &view_stack[view_stack.len() - 1];
                     let requests_view = &view_stack[view_stack.len() - 2];
-
                     if !requests_view.is_valid || !profile_view.is_valid {
                         Self::fill_temp_nan(temp_storage, context, *write_temp_id);
                     } else {
-                        // Collect request values
-                        let req_size = requests_view.size();
-                        let req_n_dims = requests_view.dims.len();
-                        let mut requests: SmallVec<[f64; 32]> = SmallVec::with_capacity(req_size);
-                        let mut req_indices: SmallVec<[u16; 4]> =
-                            smallvec::smallvec![0; req_n_dims];
-                        for _ in 0..req_size {
-                            let flat_off = requests_view.flat_offset(&req_indices);
-                            let val = Self::read_view_element(
-                                requests_view,
-                                flat_off,
-                                regions!(),
-                                temp_storage,
-                                context,
-                            );
-                            requests.push(val);
-                            increment_indices(&mut req_indices, &requests_view.dims);
-                        }
-
-                        let n = requests.len();
-
-                        // Collect profile values (flat 2D array: n requesters x pp_cols)
-                        let pp_size = profile_view.size();
-                        let pp_n_dims = profile_view.dims.len();
-                        let mut pp_values: SmallVec<[f64; 32]> = SmallVec::with_capacity(pp_size);
-                        let mut pp_indices: SmallVec<[u16; 4]> = smallvec::smallvec![0; pp_n_dims];
-                        for _ in 0..pp_size {
-                            let flat_off = profile_view.flat_offset(&pp_indices);
-                            let val = Self::read_view_element(
-                                profile_view,
-                                flat_off,
-                                regions!(),
-                                temp_storage,
-                                context,
-                            );
-                            pp_values.push(val);
-                            increment_indices(&mut pp_indices, &profile_view.dims);
-                        }
-
-                        // Build profile tuples from flat array
-                        let pp_cols = if !pp_values.is_empty() && n > 0 && pp_size.is_multiple_of(n)
-                        {
-                            pp_size / n
-                        } else {
-                            4
+                        let read =
+                            |view| Self::view_values(view, regions!(), temp_storage, context);
+                        let requests = read(requests_view);
+                        let profiles = read(profile_view);
+                        let columns = profile_view.dims.last().map_or(1, |&n| n as usize);
+                        let profile = |requester: usize| {
+                            let at = requester * columns;
+                            (
+                                profiles[at],
+                                profiles[at + 1],
+                                profiles[at + 2],
+                                profiles[at + 3],
+                            )
                         };
-
-                        let mut profiles: SmallVec<[(f64, f64, f64, f64); 32]> =
-                            SmallVec::with_capacity(n);
-                        for i in 0..n {
-                            let base = i * pp_cols;
-                            let ptype = if base < pp_values.len() {
-                                pp_values[base]
-                            } else {
-                                0.0
-                            };
-                            let ppriority = if base + 1 < pp_values.len() {
-                                pp_values[base + 1]
-                            } else {
-                                0.0
-                            };
-                            let pwidth = if base + 2 < pp_values.len() {
-                                pp_values[base + 2]
-                            } else {
-                                1.0
-                            };
-                            let pextra = if base + 3 < pp_values.len() {
-                                pp_values[base + 3]
-                            } else {
-                                0.0
-                            };
-                            profiles.push((ptype, ppriority, pwidth, pextra));
-                        }
-
-                        let result = allocate_available(&requests, &profiles, avail);
-
-                        let temp_off = context.temp_offsets[*write_temp_id as usize];
-                        for (i, &val) in result.iter().enumerate() {
-                            temp_storage[temp_off + i] = val;
-                        }
+                        let shares = Self::allocate_rows(
+                            &requests,
+                            requests_view.dims.last().map_or(1, |&n| n as usize),
+                            profiles.len() / columns,
+                            profile,
+                            avail,
+                        );
+                        let to = context.temp_offsets[*write_temp_id as usize];
+                        temp_storage[to..to + shares.len()].copy_from_slice(&shares);
                     }
                 }
 
+                // ALLOCATE AVAILABLE with a rectangular curve of one width for
+                // every requester.
                 Opcode::AllocateByPriority { write_temp_id } => {
                     // Pops supply and width from the stack (supply was pushed last, so popped first)
                     let supply = stack.pop();
                     let width = stack.pop();
-
                     let priority_view = &view_stack[view_stack.len() - 1];
                     let requests_view = &view_stack[view_stack.len() - 2];
-
                     if !requests_view.is_valid || !priority_view.is_valid {
                         Self::fill_temp_nan(temp_storage, context, *write_temp_id);
                     } else {
-                        // Collect request values
-                        let req_size = requests_view.size();
-                        let req_n_dims = requests_view.dims.len();
-                        let mut requests: SmallVec<[f64; 32]> = SmallVec::with_capacity(req_size);
-                        let mut req_indices: SmallVec<[u16; 4]> =
-                            smallvec::smallvec![0; req_n_dims];
-                        for _ in 0..req_size {
-                            let flat_off = requests_view.flat_offset(&req_indices);
-                            let val = Self::read_view_element(
-                                requests_view,
-                                flat_off,
-                                regions!(),
-                                temp_storage,
-                                context,
-                            );
-                            requests.push(val);
-                            increment_indices(&mut req_indices, &requests_view.dims);
-                        }
-
-                        let n = requests.len();
-
-                        // Collect priority values
-                        let pri_size = priority_view.size();
-                        let pri_n_dims = priority_view.dims.len();
-                        let mut priorities: SmallVec<[f64; 32]> = SmallVec::with_capacity(pri_size);
-                        let mut pri_indices: SmallVec<[u16; 4]> =
-                            smallvec::smallvec![0; pri_n_dims];
-                        for _ in 0..pri_size {
-                            let flat_off = priority_view.flat_offset(&pri_indices);
-                            let val = Self::read_view_element(
-                                priority_view,
-                                flat_off,
-                                regions!(),
-                                temp_storage,
-                                context,
-                            );
-                            priorities.push(val);
-                            increment_indices(&mut pri_indices, &priority_view.dims);
-                        }
-
-                        // Construct rectangular priority profiles:
-                        // (ptype=1, ppriority=priority[i], pwidth=width, pextra=0)
-                        let mut profiles: SmallVec<[(f64, f64, f64, f64); 32]> =
-                            SmallVec::with_capacity(n);
-                        for i in 0..n {
-                            let ppriority = if i < priorities.len() {
-                                priorities[i]
-                            } else {
-                                0.0
-                            };
-                            profiles.push((1.0, ppriority, width, 0.0));
-                        }
-
-                        let result = allocate_available(&requests, &profiles, supply);
-
-                        let temp_off = context.temp_offsets[*write_temp_id as usize];
-                        for (i, &val) in result.iter().enumerate() {
-                            temp_storage[temp_off + i] = val;
-                        }
+                        let read =
+                            |view| Self::view_values(view, regions!(), temp_storage, context);
+                        let requests = read(requests_view);
+                        let priorities = read(priority_view);
+                        let shares = Self::allocate_rows(
+                            &requests,
+                            requests_view.dims.last().map_or(1, |&n| n as usize),
+                            priorities.len(),
+                            |requester| (1.0, priorities[requester], width, 0.0),
+                            supply,
+                        );
+                        let to = context.temp_offsets[*write_temp_id as usize];
+                        temp_storage[to..to + shares.len()].copy_from_slice(&shares);
                     }
                 }
             }
 
             pc += 1;
         }
+    }
+
+    /// The elements of a valid view, in row-major order.
+    fn view_values(
+        view: &RuntimeView,
+        regions: ChunkRegions<'_>,
+        temp_storage: &[f64],
+        context: &ByteCodeContext,
+    ) -> SmallVec<[f64; 32]> {
+        (0..view.size())
+            .map(|i| {
+                let offset = view.offset_for_iter_index(i);
+                Self::read_view_element(view, offset, regions, temp_storage, context)
+            })
+            .collect()
+    }
+
+    /// Share `avail` among each row of `n` requests, the last dimension of
+    /// what is allocated, by the requesters' own profiles: one for each
+    /// request, or one row of them (`n_profiles` is `n`) that every row of
+    /// requests shares (`Context::check_allocation_operands`).
+    fn allocate_rows(
+        requests: &[f64],
+        n: usize,
+        n_profiles: usize,
+        profile: impl Fn(usize) -> (f64, f64, f64, f64),
+        avail: f64,
+    ) -> SmallVec<[f64; 32]> {
+        let mut shares = SmallVec::with_capacity(requests.len());
+        for (row, requests) in requests.chunks(n.max(1)).enumerate() {
+            let first = if n_profiles == n { 0 } else { row * n };
+            let profiles: SmallVec<[(f64, f64, f64, f64); 32]> =
+                (first..first + requests.len()).map(&profile).collect();
+            shares.extend(allocate_available(requests, &profiles, avail));
+        }
+        shares
     }
 
     /// Helper: Reduce all elements of a view using a fold function
@@ -4127,10 +4013,18 @@ mod is_truthy_and_eval_op2_tests {
     }
 
     #[test]
-    fn eval_op2_mod_negative() {
-        // rem_euclid always returns a non-negative result
-        assert_eq!(2.0, eval_op2(Op2::Mod, -7.0, 3.0));
-        assert_eq!(1.0, eval_op2(Op2::Mod, -2.0, 3.0));
+    fn eval_op2_mod_has_the_sign_of_the_divisor() {
+        for (l, r, left) in [
+            (-7.0, 3.0, 2.0),
+            (-2.0, 3.0, 1.0),
+            (7.0, -3.0, -2.0),
+            (-7.0, -3.0, -1.0),
+            (6.0, -3.0, 0.0),
+            (1e17, 3.0, 1.0),
+        ] {
+            assert_eq!(left, eval_op2(Op2::Mod, l, r), "{l} MOD {r}");
+        }
+        assert!(eval_op2(Op2::Mod, 7.0, 0.0).is_nan());
     }
 
     #[test]

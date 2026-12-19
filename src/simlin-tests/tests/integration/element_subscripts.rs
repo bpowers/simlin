@@ -22,12 +22,12 @@ use std::collections::HashMap;
 
 use simlin_base::Results;
 use simlin_base::common::ErrorCode;
-use simlin_engine::Vm;
 use simlin_engine::db::{
-    DiagnosticError, LtmOverlay, SimlinDb, collect_all_diagnostics, compile_project_incremental,
-    sync_from_datamodel_incremental,
+    DiagnosticError, LtmOverlay, SimlinDb, collect_all_diagnostics, sync_from_datamodel_incremental,
 };
 use simlin_formats::json;
+
+use crate::test_helpers::simulated;
 
 /// The `sliced_sum` model as Simlin JSON, with the stock's six per-element
 /// subscripts spelled by `subscript`.
@@ -82,13 +82,7 @@ fn load(json_text: &str) -> simlin_base::datamodel::Project {
 
 /// Simulate `project` (no LTM) and return every saved series by name.
 fn simulate(project: &simlin_base::datamodel::Project) -> (Results, HashMap<String, Vec<f64>>) {
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, project, None);
-    let compiled = compile_project_incremental(&db, sync.project, "main", LtmOverlay::Off)
-        .expect("the model compiles");
-    let mut vm = Vm::new(compiled).unwrap();
-    vm.run_to_end().expect("the model simulates");
-    let results = vm.into_results();
+    let results = simulated(project);
     let series: HashMap<String, Vec<f64>> = results
         .offsets
         .iter()

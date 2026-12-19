@@ -197,30 +197,7 @@ pub(crate) fn normalize_subscripts3(
                         axis: Some(subdim_name.clone()),
                     }
                 } else {
-                    let relation = config
-                        .dimensions_ctx
-                        .get_subdimension_relation(subdim_name, parent_name)?;
-
-                    // The resulting axis ranges over the SUBDIMENSION, not the
-                    // parent, and is named for it. `ast::Expr2`'s bounds for
-                    // the same reference say the same thing, and a temp the
-                    // reference is materialized into is matched to its source
-                    // view by dimension id -- so naming this axis for the
-                    // parent leaves the two disagreeing and every element of
-                    // the temp reads NaN.
-                    if relation.is_contiguous() {
-                        let start = relation.start_offset();
-                        IndexOp::Range {
-                            start,
-                            end: start + relation.parent_offsets.len(),
-                            axis: Some(subdim_name.clone()),
-                        }
-                    } else {
-                        IndexOp::SparseRange {
-                            parent_offsets: relation.parent_offsets.clone(),
-                            axis: subdim_name.clone(),
-                        }
-                    }
+                    part_of_axis(subdim_name, parent_name, config.dimensions_ctx)?
                 }
             }
 
@@ -325,6 +302,46 @@ pub(crate) fn normalize_subscripts3(
     }
 
     Some(operations)
+}
+
+/// The elements of the dimension `part` along an axis over `whole`, or `None`
+/// when `whole` does not have them all.
+///
+/// The resulting axis ranges over the part and is named for it. `ast::Expr2`'s
+/// bounds for a star range say the same thing, and a temp the reference is
+/// materialized into is matched to its source view by dimension id -- so naming
+/// this axis for the whole leaves the two disagreeing and every element of the
+/// temp reads NaN.
+pub(super) fn part_of_axis(
+    part: &CanonicalDimensionName,
+    whole: &CanonicalDimensionName,
+    dimensions_ctx: &DimensionsContext,
+) -> Option<IndexOp> {
+    // A numbered part is the first elements of the whole, declared one or not,
+    // as `*:Part` is.
+    if let (Some(Dimension::Indexed(_, size)), Some(Dimension::Indexed(_, all))) =
+        (dimensions_ctx.get(part), dimensions_ctx.get(whole))
+    {
+        return (size <= all).then(|| IndexOp::Range {
+            start: 0,
+            end: *size as usize,
+            axis: Some(part.clone()),
+        });
+    }
+    let relation = dimensions_ctx.get_subdimension_relation(part, whole)?;
+    Some(if relation.is_contiguous() {
+        let start = relation.start_offset();
+        IndexOp::Range {
+            start,
+            end: start + relation.parent_offsets.len(),
+            axis: Some(part.clone()),
+        }
+    } else {
+        IndexOp::SparseRange {
+            parent_offsets: relation.parent_offsets.clone(),
+            axis: part.clone(),
+        }
+    })
 }
 
 /// The 0-based element index `ident` names on an INDEXED axis, whose elements

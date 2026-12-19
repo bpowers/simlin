@@ -73,9 +73,13 @@ export async function loadProject(endpoint: ProjectEndpoint): Promise<LoadResult
 // Failure classification for saveProject(), so the shell can offer the right
 // recovery: `conflict` (409 -- the server's currVersion check failed because the
 // project changed in another tab/session), `unauthorized` (401/403 -- an
-// expired/cleared session; see src/server/authz.ts), and `other` (everything
-// else: 5xx, malformed bodies, network failures) which the next edit retries.
-export type SaveErrorReason = 'conflict' | 'unauthorized' | 'other';
+// expired/cleared session; see src/server/authz.ts), `too-large` (413 -- the
+// project does not fit where the server keeps it, or in a request), `lost` (no
+// answer that says whether it was saved: a network failure, a malformed body),
+// and `other` (every other status). The next edit retries the last three: it may
+// be the one that makes the project small enough. ProjectSaver looks at what the
+// server has, and says `lost` only when it cannot find out.
+export type SaveErrorReason = 'conflict' | 'unauthorized' | 'too-large' | 'lost' | 'other';
 
 // The result of saveProject(). Like loadProject, saveProject never rejects: the
 // save queue treats a resolved-undefined as "failed, retry with the next edit",
@@ -94,8 +98,17 @@ function classifySaveStatus(status: number): SaveErrorReason {
   if (status === 401 || status === 403) {
     return 'unauthorized';
   }
+  if (status === 413) {
+    return 'too-large';
+  }
   return 'other';
 }
+
+// How much the browser takes, at a time, of requests that go on when their page
+// is closed. It refuses more (https://fetch.spec.whatwg.org/, HTTP-network-or-
+// cache fetch: "64 kibibytes").
+const MaxKeepAliveBytes = 64 * 1024;
+let keepAliveBytes = 0;
 
 export async function saveProject(
   endpoint: ProjectEndpoint,
@@ -109,6 +122,12 @@ export async function saveProject(
       projectPB: fromUint8Array(project.data as Uint8Array),
     };
 
+    // A save that is on its way when the page is closed still arrives, if it is
+    // small enough. The body is ASCII, so its length is its size.
+    const body = JSON.stringify(bodyContents);
+    const keepalive = keepAliveBytes + body.length <= MaxKeepAliveBytes;
+    const held = keepalive ? body.length : 0;
+    keepAliveBytes += held;
     const response = await fetch(apiPath, {
       credentials: 'same-origin',
       method: 'POST',
@@ -116,7 +135,10 @@ export async function saveProject(
       headers: {
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify(bodyContents),
+      body,
+      keepalive,
+    }).finally(() => {
+      keepAliveBytes -= held;
     });
 
     const status = response.status;
@@ -138,12 +160,12 @@ export async function saveProject(
 
     const projectResponse = (await response.json()) as { version?: unknown };
     if (typeof projectResponse?.version !== 'number') {
-      return { kind: 'error', reason: 'other', message: `malformed save response from ${apiPath}` };
+      return { kind: 'error', reason: 'lost', message: `malformed save response from ${apiPath}` };
     }
     return { kind: 'saved', version: projectResponse.version };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    return { kind: 'error', reason: 'other', message: `unable to save ${apiPath}: ${msg}` };
+    return { kind: 'error', reason: 'lost', message: `unable to save ${apiPath}: ${msg}` };
   }
 }
 
@@ -203,4 +225,29 @@ export function reloadPage(): void {
 // edit's autosave succeeds.
 export function openSignInPage(url: string): void {
   window.open(url, '_blank', 'noopener');
+}
+
+const NEW_DIAGRAM_EDITOR = 'simlin.newDiagramEditor';
+
+/** Whether the person using this browser chose the new diagram editor. */
+export function choseNewDiagramEditor(): boolean {
+  try {
+    return window.localStorage.getItem(NEW_DIAGRAM_EDITOR) === 'on';
+  } catch {
+    // A browser can refuse storage altogether.
+    return false;
+  }
+}
+
+/** Remembers the choice in this browser, where it can. */
+export function rememberNewDiagramEditor(on: boolean): void {
+  try {
+    if (on) {
+      window.localStorage.setItem(NEW_DIAGRAM_EDITOR, 'on');
+    } else {
+      window.localStorage.removeItem(NEW_DIAGRAM_EDITOR);
+    }
+  } catch {
+    // It holds for this page.
+  }
 }

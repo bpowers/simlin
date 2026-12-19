@@ -84,6 +84,7 @@ export type WorkerRequest =
   | { type: 'modelGetName'; requestId: number; handle: WorkerModelHandle }
   | { type: 'modelDispose'; requestId: number; handle: WorkerModelHandle }
   | { type: 'modelGetIncomingLinks'; requestId: number; handle: WorkerModelHandle; varName: string }
+  | { type: 'modelGetIncomingLinksOf'; requestId: number; handle: WorkerModelHandle; varNames: readonly string[] }
   | { type: 'modelGetLinks'; requestId: number; handle: WorkerModelHandle }
   | { type: 'modelGetLoops'; requestId: number; handle: WorkerModelHandle }
   | { type: 'modelGetLatexEquation'; requestId: number; handle: WorkerModelHandle; ident: string }
@@ -102,6 +103,7 @@ export type WorkerRequest =
   | { type: 'simSetValue'; requestId: number; handle: WorkerSimHandle; name: string; value: number }
   | { type: 'simGetSeries'; requestId: number; handle: WorkerSimHandle; name: string }
   | { type: 'simGetVarNames'; requestId: number; handle: WorkerSimHandle }
+  | { type: 'simGetResults'; requestId: number; handle: WorkerSimHandle }
   | { type: 'simGetLinks'; requestId: number; handle: WorkerSimHandle };
 
 // ---- Response Messages ----
@@ -191,6 +193,7 @@ export const VALID_REQUEST_TYPES: ReadonlySet<string> = new Set([
   'modelGetName',
   'modelDispose',
   'modelGetIncomingLinks',
+  'modelGetIncomingLinksOf',
   'modelGetLinks',
   'modelGetLoops',
   'modelGetLatexEquation',
@@ -208,6 +211,7 @@ export const VALID_REQUEST_TYPES: ReadonlySet<string> = new Set([
   'simSetValue',
   'simGetSeries',
   'simGetVarNames',
+  'simGetResults',
   'simGetLinks',
 ]);
 

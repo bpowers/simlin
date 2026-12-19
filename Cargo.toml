@@ -5,6 +5,7 @@ members = [
     "src/libsimlin",
     "src/simlin-base",
     "src/simlin-cli",
+    "src/simlin-compiler",
     "src/simlin-diagram",
     "src/simlin-edit",
     "src/simlin-engine",

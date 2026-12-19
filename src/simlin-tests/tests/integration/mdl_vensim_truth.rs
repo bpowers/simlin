@@ -28,14 +28,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use simlin_base::Results;
-use simlin_engine::Vm;
-use simlin_engine::db::{
-    DiagnosticSeverity, LtmOverlay, SimlinDb, collect_all_diagnostics, compile_project_incremental,
-    sync_from_datamodel_incremental,
-};
 use simlin_formats::{FilesystemDataProvider, load_csv, load_dat};
 
-use crate::test_helpers::series_that_differ;
+use crate::test_helpers::{series_that_differ, try_simulated};
 
 /// How an import compares with Vensim's output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -145,34 +140,9 @@ pub(crate) fn classify(path: &str, expected: &Results) -> (Class, String, Vec<St
         Ok(project) => project,
         Err(err) => return (Class::DoesNotImport, err.to_string(), Vec::new()),
     };
-    let run = || -> Result<Results, String> {
-        let mut db = SimlinDb::default();
-        let sync = sync_from_datamodel_incremental(&mut db, &project, None);
-        let compiled = compile_project_incremental(&db, sync.project, "main", LtmOverlay::Off)
-            .map_err(|_| {
-                // The errors themselves say more than the compile's summary.
-                collect_all_diagnostics(&db, sync.project, LtmOverlay::Off)
-                    .iter()
-                    .filter(|d| d.severity == DiagnosticSeverity::Error)
-                    .take(3)
-                    .map(|d| {
-                        format!(
-                            "{}: {} ({})",
-                            d.variable.as_deref().unwrap_or("the model"),
-                            d.code(),
-                            d.reason().unwrap_or("")
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join("; ")
-            })?;
-        let mut vm = Vm::new(compiled).map_err(|e| e.to_string())?;
-        vm.run_to_end().map_err(|e| e.to_string())?;
-        Ok(vm.into_results())
-    };
-    let results = match run() {
+    let results = match try_simulated(&project) {
         Ok(results) => results,
-        Err(err) => return (Class::DoesNotSimulate, err, Vec::new()),
+        Err(err) => return (Class::DoesNotSimulate, err.to_string(), Vec::new()),
     };
     // `series_that_differ` is the comparison every corpus test asserts
     // (`ensure_results`), as a list.
@@ -183,15 +153,44 @@ pub(crate) fn classify(path: &str, expected: &Results) -> (Class, String, Vec<St
             vec![STEP_COUNT.to_owned()],
         );
     }
+    let within = SOLVED_BY_VENSIM
+        .iter()
+        .find(|(solved, _)| *solved == path)
+        .map_or(0.0, |(_, within)| *within);
     let differ: Vec<String> = series_that_differ(expected, &results, &[])
         .into_iter()
         .map(|(series, _)| series)
+        .filter(|series| within == 0.0 || !series_is_within(series, expected, &results, within))
         .collect();
     if differ.is_empty() {
         (Class::Matches, String::new(), differ)
     } else {
         (Class::Differs, first_difference(expected, &results), differ)
     }
+}
+
+/// The files whose values Vensim approaches rather than works out, and how far
+/// its answers fall from the exact ones. In `allocate_available` it gives
+/// 300.002 of a demand of 300 that the supply covers, and with a normal curve
+/// up to 0.011 more or less than the exact distribution does, of demands of
+/// hundreds.
+const SOLVED_BY_VENSIM: &[(&str, f64)] = &[(
+    "test/test-models/tests/allocate_available/test_allocate_available.mdl",
+    0.02,
+)];
+
+/// Whether `results` holds `series` within `within` of `expected` at every
+/// step.
+fn series_is_within(series: &str, expected: &Results, results: &Results, within: f64) -> bool {
+    let name = simlin_base::common::Ident::from_str_unchecked(series);
+    let (Some(&want), Some(&got)) = (expected.offsets.get(&name), results.offsets.get(&name))
+    else {
+        return false;
+    };
+    expected
+        .iter()
+        .zip(results.iter())
+        .all(|(want_row, got_row)| (want_row[want] - got_row[got]).abs() <= within)
 }
 
 /// The series a run that saves another number of steps than Vensim is
@@ -256,16 +255,6 @@ fn first_difference(expected: &Results, results: &Results) -> String {
 /// down says so.
 const EXPECTED: &[(&str, Class, &str)] = &[
     (
-        "test/sdeverywhere/models/delayfixed/delayfixed.mdl",
-        Class::DoesNotSimulate,
-        "DELAY FIXED delays its input by exactly the delay time, which the engine refuses rather than approximate",
-    ),
-    (
-        "test/sdeverywhere/models/delayfixed2/delayfixed2.mdl",
-        Class::DoesNotSimulate,
-        "DELAY FIXED, as delayfixed",
-    ),
-    (
         "test/sdeverywhere/models/directdata/directdata.mdl",
         Class::Differs,
         "a GET DIRECT DATA series reads another cell range than Vensim's; cause not established",
@@ -306,44 +295,9 @@ const EXPECTED: &[(&str, Class, &str)] = &[
         "a chaotic model: the runs part after two thousand steps (unverified that rounding alone is the cause)",
     ),
     (
-        "test/test-models/tests/allocate_available/test_allocate_available.mdl",
-        Class::Differs,
-        "ALLOCATE AVAILABLE gives another allocation from step 1; cause not established",
-    ),
-    (
-        "test/test-models/tests/allocate_by_priority/test_allocate_by_priority.mdl",
-        Class::Differs,
-        "ALLOCATE BY PRIORITY gives another allocation over two dimensions; cause not established",
-    ),
-    (
-        "test/test-models/tests/arguments/test_arguments.mdl",
-        Class::DoesNotSimulate,
-        "SMOOTH N of order 2",
-    ),
-    (
-        "test/test-models/tests/conditional_subscripts/test_conditional_subscripts.mdl",
-        Class::Differs,
-        "a subrange's name as a value is the element's position in the subrange, where Vensim's is its position in the dimension that owns it (dimA = subA holds on the diagonal)",
-    ),
-    (
         "test/test-models/tests/control_vars/test_control_vars.mdl",
         Class::Differs,
         "its control variables are not constants, so it runs with the defaults",
-    ),
-    (
-        "test/test-models/tests/delay_fixed/test_delay_fixed.mdl",
-        Class::DoesNotSimulate,
-        "DELAY FIXED, as delayfixed",
-    ),
-    (
-        "test/test-models/tests/delay_numeric_error/test_delay_numeric_error.mdl",
-        Class::DoesNotSimulate,
-        "DELAY N of order 6",
-    ),
-    (
-        "test/test-models/tests/delay_pipeline/test_pipeline_delays.mdl",
-        Class::DoesNotSimulate,
-        "DELAY N of order 2",
     ),
     (
         "test/test-models/tests/delays/test_delays.mdl",
@@ -354,16 +308,6 @@ const EXPECTED: &[(&str, Class, &str)] = &[
         "test/test-models/tests/dynamic_final_time/test_dynamic_final_time.mdl",
         Class::Differs,
         "FINAL TIME is not a constant, so it runs with the default",
-    ),
-    (
-        "test/test-models/tests/forecast/test_forecast.mdl",
-        Class::DoesNotSimulate,
-        "FORECAST is read as a function the engine does not have",
-    ),
-    (
-        "test/test-models/tests/game/test_game.mdl",
-        Class::DoesNotSimulate,
-        "GAME is not read",
     ),
     (
         "test/test-models/tests/get_constants_incomplete_subscript/test_get_constants_incomplete_subscript.mdl",
@@ -426,11 +370,6 @@ const EXPECTED: &[(&str, Class, &str)] = &[
         "a units range bound written inf does not parse",
     ),
     (
-        "test/test-models/tests/power/power.mdl",
-        Class::DoesNotSimulate,
-        "POWER is read as a function the engine does not have",
-    ),
-    (
         "test/test-models/tests/reality_checks/test_reality_checks.mdl",
         Class::DoesNotImport,
         "reality check equations (:THE CONDITION:) do not parse",
@@ -446,29 +385,9 @@ const EXPECTED: &[(&str, Class, &str)] = &[
         "a reference to a name holding escaped quotes and a backslash is written as text the equation lexer does not read",
     ),
     (
-        "test/test-models/tests/subscript_aggregation/test_subscript_aggregation.mdl",
-        Class::DoesNotSimulate,
-        "PROD is read as a function the engine does not have",
-    ),
-    (
-        "test/test-models/tests/subscript_definition/test_subscript_definition.mdl",
-        Class::Differs,
-        "a subrange's name as a value, as conditional_subscripts",
-    ),
-    (
         "test/test-models/tests/subscript_logicals/test_subscript_logicals.mdl",
         Class::Differs,
-        "a dimension's name as a value is the element's position in it, where Vensim's is its position in the dimension that owns the element (dim1 = dim3 over the same elements in another order)",
-    ),
-    (
-        "test/test-models/tests/subscript_switching/subscript_switching.mdl",
-        Class::DoesNotSimulate,
-        "a reference whose dimensions the engine does not match to its equation's",
-    ),
-    (
-        "test/test-models/tests/subscripted_delays/test_subscripted_delays.mdl",
-        Class::DoesNotSimulate,
-        "DELAY N of order 6",
+        "the precedence of :NOT: (GH #914)",
     ),
     (
         "test/test-models/tests/subscripted_logicals/test_subscripted_logicals.mdl",
@@ -481,19 +400,9 @@ const EXPECTED: &[(&str, Class, &str)] = &[
         "SMOOTH N whose order is a variable",
     ),
     (
-        "test/test-models/tests/subscripted_trig/test_subscripted_trig.mdl",
-        Class::DoesNotSimulate,
-        "COSH, SINH and TANH are read as variables",
-    ),
-    (
         "test/test-models/tests/vector_order/test_vector_order.mdl",
         Class::DoesNotImport,
         "a named cell range is read as a column",
-    ),
-    (
-        "test/test-models/tests/vector_select/test_vector_select.mdl",
-        Class::Differs,
-        "VECTOR SELECT gives another value; cause not established",
     ),
     (
         "test/test-models/tests/with_lookup/test_with_lookup.mdl",
@@ -541,7 +450,7 @@ fn each_class_is_told_from_the_others() {
         (Class::Differs, "test/test-models/tests/na/test_na.mdl"),
         (
             Class::DoesNotSimulate,
-            "test/test-models/tests/power/power.mdl",
+            "test/test-models/tests/invert_matrix/test_invert_matrix.mdl",
         ),
         (
             Class::DoesNotImport,
@@ -559,6 +468,23 @@ fn each_class_is_told_from_the_others() {
         let (found, detail, _) = classify(path, &output);
         assert_eq!(found, class, "{path}: {detail}");
     }
+}
+
+/// An allocation Vensim solves by trying, held to its answers here too, on the
+/// wasm backend as on the VM.
+#[test]
+fn an_allocation_is_vensims_within_what_its_solver_leaves() {
+    let (path, _) = SOLVED_BY_VENSIM[0];
+    let file = PathBuf::from("../..").join(path);
+    let output = vensim_output(&file, true).expect("the model has Vensim output");
+    let (class, detail, _) = classify(path, &output);
+    assert_eq!(class, Class::Matches, "{detail}");
+
+    let text = fs::read_to_string(&file).expect("the model reads");
+    let project = simlin_formats::open_vensim(&text).expect("the model imports");
+    let vm = crate::test_helpers::vm_results_for_special(&project, "main");
+    let outcome = crate::test_helpers::ensure_wasm_matches(&project, "main", &vm, &[]);
+    assert!(matches!(outcome, crate::test_helpers::WasmRunOutcome::Ran));
 }
 
 #[test]
@@ -602,11 +528,13 @@ fn the_mdl_reader_matches_vensim_over_the_corpus() {
             found_series.insert(path.clone(), differ);
         }
     }
-    for path in listed_series.keys() {
-        if EXPECTED
+    let is_to_differ = |path: &str| {
+        EXPECTED
             .iter()
-            .all(|(listed, class, _)| listed != path || *class != Class::Differs)
-        {
+            .any(|(listed, class, _)| *listed == path && *class == Class::Differs)
+    };
+    for path in listed_series.keys() {
+        if !is_to_differ(path) {
             failures.push(format!(
                 "{path} has series listed and is not listed as differing"
             ));
@@ -614,7 +542,8 @@ fn the_mdl_reader_matches_vensim_over_the_corpus() {
     }
     if std::env::var_os("UPDATE_VENSIM_TRUTH_SERIES").is_some() {
         // A file this build does not run to a difference (a spreadsheet the
-        // build cannot read) keeps its rows.
+        // build cannot read) keeps its rows, if it is listed as differing.
+        listed_series.retain(|path, _| is_to_differ(path));
         for (path, series) in found_series {
             listed_series.insert(path, series);
         }

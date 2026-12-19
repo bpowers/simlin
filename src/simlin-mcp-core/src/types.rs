@@ -9,7 +9,8 @@
 //! All `#[serde(rename_all = "camelCase")]` attributes are deliberate
 //! wire-format choices preserved from the pre-refactor `simlin-mcp`.
 
-use serde::Serialize;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use simlin_base::datamodel;
 use simlin_formats::json as ejson;
 
@@ -124,6 +125,117 @@ pub(crate) fn preflight_export(
         },
         SourceFormat::Xmile | SourceFormat::NativeJson | SourceFormat::SdaiJson => Ok(Vec::new()),
     }
+}
+
+/// The simulation settings an edit changes. What is left out stays as it is.
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SimSpecsChange {
+    #[serde(default)]
+    pub start_time: Option<f64>,
+    #[serde(default)]
+    pub end_time: Option<f64>,
+    /// The time step: a number, or a fraction such as 1/4.
+    #[serde(default)]
+    pub dt: Option<String>,
+    /// The time between saved values.
+    #[serde(default)]
+    pub save_step: Option<f64>,
+    /// euler, rk2 or rk4.
+    #[serde(default)]
+    pub method: Option<String>,
+    #[serde(default)]
+    pub time_units: Option<String>,
+}
+
+impl SimSpecsChange {
+    /// `current` with these changes, or why no run could be made by it.
+    pub(crate) fn over(
+        self,
+        current: &datamodel::SimSpecs,
+    ) -> Result<datamodel::SimSpecs, AccessError> {
+        let has_method = self.method.as_deref().is_some_and(|name| !name.is_empty());
+        let has_dt = self.dt.as_deref().is_some_and(|dt| !dt.is_empty());
+        if self.save_step == Some(0.0) {
+            return Err(refused("saveStep must be greater than 0"));
+        }
+        let mut given = given_sim_specs(ejson::SimSpecs {
+            start_time: self.start_time.unwrap_or(current.start),
+            end_time: self.end_time.unwrap_or(current.stop),
+            dt: self.dt.unwrap_or_default(),
+            save_step: self.save_step.unwrap_or_default(),
+            method: self.method.unwrap_or_default(),
+            time_units: self.time_units.unwrap_or_default(),
+        })?;
+        if !has_dt {
+            given.dt = current.dt.clone();
+        }
+        if !has_method {
+            given.sim_method = current.sim_method;
+        }
+        given.save_step = given.save_step.or_else(|| current.save_step.clone());
+        given.time_units = given.time_units.or_else(|| current.time_units.clone());
+        check_a_run(&given)?;
+        Ok(given)
+    }
+}
+
+fn refused(reason: impl std::fmt::Display) -> AccessError {
+    AccessError::ParseError(anyhow::anyhow!("simSpecs: {reason}"))
+}
+
+/// `specs` as the engine holds them. A method or time step that is none is
+/// refused: the JSON reader takes an unknown method as Euler's and a time step
+/// that is no number as 1, which a caller would not see.
+fn given_sim_specs(specs: ejson::SimSpecs) -> Result<datamodel::SimSpecs, AccessError> {
+    if !specs.method.is_empty() && datamodel::SimMethod::named(&specs.method).is_none() {
+        return Err(refused(format!(
+            "there is no integration method '{}'; use euler, rk2 or rk4",
+            specs.method
+        )));
+    }
+    let dt = specs.dt.strip_prefix("1/").unwrap_or(&specs.dt);
+    if !dt.is_empty() && dt.parse::<f64>().is_err() {
+        return Err(refused(format!(
+            "dt '{}' is not a number or a fraction such as 1/4",
+            specs.dt
+        )));
+    }
+    Ok(specs.into())
+}
+
+/// Refuses settings no run can be made by, for the engine's own reason
+/// (`Specs::refusal`) or because one of them has no end: the engine would run
+/// the first step alone.
+fn check_a_run(specs: &datamodel::SimSpecs) -> Result<(), AccessError> {
+    let run = simlin_base::results::Specs::from(specs);
+    if let Some(reason) = run.refusal() {
+        return Err(refused(reason));
+    }
+    let save_step = specs.save_step.as_ref().map(|step| match step {
+        datamodel::Dt::Dt(step) => *step,
+        datamodel::Dt::Reciprocal(parts) => 1.0 / parts,
+    });
+    for (setting, value) in [
+        ("startTime", run.start),
+        ("endTime", run.stop),
+        ("dt", run.dt),
+        ("saveStep", save_step.unwrap_or(run.dt)),
+    ] {
+        if !value.is_finite() {
+            return Err(refused(format!("{setting} must be a finite number")));
+        }
+    }
+    if save_step.is_some_and(|step| step <= 0.0) {
+        return Err(refused("saveStep must be greater than 0"));
+    }
+    Ok(())
+}
+
+/// Refuses simulation settings for a new model that say something Simlin would
+/// not run.
+pub(crate) fn check_sim_specs(specs: &ejson::SimSpecs) -> Result<(), AccessError> {
+    check_a_run(&given_sim_specs(specs.clone())?)
 }
 
 /// The sim-specs a new model gets when the caller supplies none: a sensible
@@ -535,7 +647,7 @@ mod tests {
     /// lossless arms return nothing, and the `Mdl` arm forwards the writer's
     /// two channels: warnings for a degraded construct, and a `Validation`
     /// error (same generic/model/`MDL export:` shape) for a project Vensim
-    /// structurally cannot hold.
+    /// structurally cannot hold, or whose file would not open again.
     #[test]
     fn preflight_export_covers_every_format_and_both_mdl_channels() {
         let clean = build_empty_project(default_sim_specs());
@@ -571,15 +683,20 @@ mod tests {
         let mut second = two_models.models[0].clone();
         second.name = "second".to_string();
         two_models.models.push(second);
-        match preflight_export(&two_models, SourceFormat::Mdl) {
-            Err(crate::errors::AccessError::Validation { errors }) => {
-                assert_eq!(errors.len(), 1);
-                assert_eq!(errors[0].code, "generic");
-                assert_eq!(errors[0].kind, "model");
-                assert!(errors[0].message.starts_with("MDL export:"), "{errors:?}");
-                assert!(errors[0].message.contains("single model"), "{errors:?}");
+        let unset = simlin_engine::test_common::TestProject::new("unset")
+            .aux("later", "???", None)
+            .build_datamodel();
+        for (project, why) in [(two_models, "single model"), (unset, "later = ???")] {
+            match preflight_export(&project, SourceFormat::Mdl) {
+                Err(crate::errors::AccessError::Validation { errors }) => {
+                    assert_eq!(errors.len(), 1);
+                    assert_eq!(errors[0].code, "generic");
+                    assert_eq!(errors[0].kind, "model");
+                    assert!(errors[0].message.starts_with("MDL export:"), "{errors:?}");
+                    assert!(errors[0].message.contains(why), "{errors:?}");
+                }
+                other => panic!("expected Validation, got {other:?}"),
             }
-            other => panic!("expected Validation, got {other:?}"),
         }
     }
 

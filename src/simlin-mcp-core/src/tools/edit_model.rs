@@ -8,24 +8,30 @@
 //!
 //! Curated input types here deliberately exclude the engine-internal
 //! `uid`, `compat`, and `aiState` fields so an LLM never has to author
-//! bookkeeping data.  After patch application a salsa-driven diagnostic
-//! pass ensures the edit does not introduce *new* errors (existing
-//! errors are tolerated so models can be repaired incrementally); a
-//! gate failure surfaces as `AccessError::Validation { errors }` with
-//! the same `ErrorOutput` shape the wire format already uses.
+//! bookkeeping data.  An upsert replaces what these types can say of a
+//! variable and keeps the rest of it (`keep_unsaid`).
+//!
+//! After patch application a salsa-driven diagnostic pass ensures the
+//! edit does not introduce *new* errors (existing errors are tolerated so
+//! models can be repaired incrementally); a gate failure surfaces as
+//! `AccessError::Validation { errors }` with the same `ErrorOutput` shape
+//! the wire format already uses.
 
 use std::path::Path;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use simlin_base::common::{CanonicalElementName, IdentMap};
+use simlin_base::datamodel::{Equation, Project, SimSpecs, Variable};
+use simlin_base::{ModelOperation, ModelPatch, ProjectOperation, ProjectPatch};
 use simlin_formats::json as ejson;
 
 use crate::access::ProjectAccess;
 use crate::errors::AccessError;
 use crate::open::resolve_model_name;
 use crate::types::{
-    DominantPeriodOutput, ErrorOutput, LoopDominanceSummary, PartitionOutput, model_snapshot,
-    preflight_export,
+    DominantPeriodOutput, ErrorOutput, LoopDominanceSummary, PartitionOutput, SimSpecsChange,
+    model_snapshot, preflight_export,
 };
 
 // ── Curated input types ───────────────────────────────────────────────
@@ -193,9 +199,10 @@ pub struct EditModelInput {
     #[serde(default)]
     pub dry_run: Option<bool>,
 
-    /// Optional simulation spec changes to apply before variable operations.
+    /// Optional simulation spec changes to apply before variable operations:
+    /// only the settings to change, such as `{"endTime": 50}`.
     #[serde(default)]
-    pub sim_specs: Option<ejson::SimSpecs>,
+    pub sim_specs: Option<SimSpecsChange>,
 
     /// Variable operations to apply in order.
     #[serde(default)]
@@ -256,7 +263,10 @@ pub struct EditModelOutput {
     /// a construct Vensim cannot express is saved in its closest
     /// representable form; the message carries an `MDL export:` prefix), and a
     /// diagram sync that failed (the edit landed but the diagram still shows
-    /// the model as it was; the message carries a `diagram sync:` prefix).
+    /// the model as it was; the message carries a `diagram sync:` prefix), and
+    /// an upsert that could not keep what the tool has no field for (the
+    /// message carries an `upsert:` prefix), and what the file held that this
+    /// edit's rewrite of it leaves out (an `import:` prefix).
     /// A `dryRun` computes the writer warnings without writing, so an agent
     /// can preview what a real save would degrade.  Empty (and elided from
     /// JSON) when there are none.
@@ -321,9 +331,10 @@ pub async fn edit_model<A: ProjectAccess>(
         let pre_db = simlin_engine::db::SimlinDb::default();
         let pre_sync = simlin_engine::db::sync_from_datamodel(&pre_db, &project);
         let pre_source_project = pre_sync.project;
-        let all_diags = simlin_engine::db::collect_all_diagnostics(
+        let all_diags = simlin_engine::simulation::diagnostics(
             &pre_db,
             pre_source_project,
+            &project,
             simlin_engine::db::LtmOverlay::On,
         );
         simlin_engine::errors::collect_formatted_errors(
@@ -339,14 +350,24 @@ pub async fn edit_model<A: ProjectAccess>(
         .collect()
     };
 
-    let patch = build_patch(&model_name, input.sim_specs, input.operations);
-    let model_patch = patch.models.iter().find(|m| m.name == model_name).cloned();
-    simlin_edit::apply_patch(&mut project, patch).map_err(|e| {
-        AccessError::ParseError(anyhow::anyhow!(
-            "patch application failed: {}",
-            crate::errors::engine_error_text(&e)
-        ))
-    })?;
+    if let Some(given) = input.sim_specs {
+        // As the root model runs now, which its own settings decide.
+        let current = project
+            .default_model()
+            .and_then(|model| model.sim_specs.as_ref())
+            .unwrap_or(&project.sim_specs);
+        let specs = given.over(current)?;
+        apply(
+            &mut project,
+            build_patch(&model_name, Some(specs), Vec::new()),
+        )?;
+    }
+    let (operations, upsert_warnings) = apply_operations(
+        &mut project,
+        &model_name,
+        input.operations.unwrap_or_default(),
+    )?;
+    let model_patch = build_patch(&model_name, None, operations).models.pop();
 
     let diagram_warning = if !dry_run && has_variable_ops {
         sync_diagram(&mut project, &model_name, model_patch.as_ref())
@@ -362,9 +383,10 @@ pub async fn edit_model<A: ProjectAccess>(
 
     // Collect post-edit diagnostics under the LTM overlay (GH #662), so LTM
     // advisory Warnings reach the caller.
-    let all_diagnostics = simlin_engine::db::collect_all_diagnostics(
+    let all_diagnostics = simlin_engine::simulation::diagnostics(
         &db,
         source_project,
+        &project,
         simlin_engine::db::LtmOverlay::On,
     );
     let post_formatted = simlin_engine::errors::collect_formatted_errors(
@@ -381,17 +403,21 @@ pub async fn edit_model<A: ProjectAccess>(
 
     // Model-scoped non-fatal warnings (e.g. the LTM auto-flip advisory) to
     // include in the success response (GH #662).
-    let mut warnings: Vec<ErrorOutput> = simlin_engine::errors::collect_formatted_errors(
-        all_diagnostics
-            .iter()
-            .filter(|d| matches!(d.severity, simlin_engine::db::DiagnosticSeverity::Warning)),
-        &project,
-    )
-    .errors
-    .iter()
-    .filter(|e| e.model_name.as_ref().is_none_or(|name| name == &model_name))
-    .map(ErrorOutput::from)
-    .collect();
+    // What the edit's rewrite of the file leaves out of it comes first.
+    let mut warnings = opened.warnings;
+    warnings.extend(
+        simlin_engine::errors::collect_formatted_errors(
+            all_diagnostics
+                .iter()
+                .filter(|d| matches!(d.severity, simlin_engine::db::DiagnosticSeverity::Warning)),
+            &project,
+        )
+        .errors
+        .iter()
+        .filter(|e| e.model_name.as_ref().is_none_or(|name| name == &model_name))
+        .map(ErrorOutput::from),
+    );
+    warnings.extend(upsert_warnings);
     warnings.extend(diagram_warning);
 
     let has_new_errors = post_edit_model_errors
@@ -487,7 +513,7 @@ pub async fn edit_model<A: ProjectAccess>(
 fn sync_diagram(
     project: &mut simlin_base::datamodel::Project,
     model_name: &str,
-    model_patch: Option<&simlin_base::ModelPatch>,
+    model_patch: Option<&ModelPatch>,
 ) -> Option<ErrorOutput> {
     let old_view = project
         .get_model(model_name)
@@ -555,36 +581,167 @@ fn install_synced_view(
     None
 }
 
-/// Build an engine `ProjectPatch` from the curated MCP inputs.
-///
-/// `simSpecs` changes become a project-level operation applied first,
-/// then variable operations are added as model-level operations.
+/// Applies an edit's operations in order, and returns them as they landed,
+/// with a warning for each upsert that could not keep what its variable held.
+fn apply_operations(
+    project: &mut Project,
+    model_name: &str,
+    operations: Vec<EditOperation>,
+) -> Result<(Vec<ModelOperation>, Vec<ErrorOutput>), AccessError> {
+    let mut landed = Vec::new();
+    let mut warnings = Vec::new();
+    for operation in operations {
+        let mut operation = convert_operation(operation);
+        // The variable as this operation finds it, which an earlier one may
+        // have renamed, removed or changed.
+        let stored = match &operation {
+            ModelOperation::UpsertStock(stock) => Some(&stock.ident),
+            ModelOperation::UpsertFlow(flow) => Some(&flow.ident),
+            ModelOperation::UpsertAux(aux) => Some(&aux.ident),
+            _ => None,
+        }
+        .and_then(|ident| project.get_model(model_name)?.get_variable(ident))
+        .cloned();
+        if let Some(stored) = &stored {
+            keep_unsaid(&mut operation, stored);
+        }
+        apply(
+            project,
+            build_patch(model_name, None, vec![operation.clone()]),
+        )?;
+        landed.push(operation);
+
+        let Some(stored) = stored else { continue };
+        let now = project
+            .get_model(model_name)
+            .and_then(|model| model.get_variable(stored.get_ident()));
+        let kept = now.map(options).unwrap_or_default();
+        let lost: Vec<String> = options(&stored)
+            .into_iter()
+            .filter(|option| !kept.contains(option))
+            .collect();
+        if !lost.is_empty() {
+            warnings.push(ErrorOutput {
+                code: simlin_base::common::ErrorCode::Generic.to_string(),
+                message: format!(
+                    "upsert: '{}' lost what does not fit its new definition: {}",
+                    stored.get_ident(),
+                    lost.join(", ")
+                ),
+                model_name: Some(model_name.to_string()),
+                variable_name: Some(stored.get_ident().to_string()),
+                kind: "variable".to_string(),
+            });
+        }
+    }
+    Ok((landed, warnings))
+}
+
+/// Gives an upsert of `stored` what `stored` holds that the tool has no field
+/// for, so that replacing a variable takes nothing the caller had no way to
+/// say: a conveyor whose starting value changes is still a conveyor. A
+/// variable of another kind keeps only what any kind has.
+fn keep_unsaid(upsert: &mut ModelOperation, stored: &Variable) {
+    let (equation, compat, ai_state, same_kind) = match upsert {
+        ModelOperation::UpsertStock(stock) => (
+            &mut stock.equation,
+            &mut stock.compat,
+            &mut stock.ai_state,
+            matches!(stored, Variable::Stock(_)),
+        ),
+        ModelOperation::UpsertFlow(flow) => (
+            &mut flow.equation,
+            &mut flow.compat,
+            &mut flow.ai_state,
+            matches!(stored, Variable::Flow(_)),
+        ),
+        ModelOperation::UpsertAux(aux) => (
+            &mut aux.equation,
+            &mut aux.compat,
+            &mut aux.ai_state,
+            matches!(stored, Variable::Aux(_)),
+        ),
+        _ => return,
+    };
+    *ai_state = stored.get_ai_state();
+    if !same_kind {
+        compat.can_be_module_input = stored.compat().can_be_module_input;
+        compat.visibility = stored.compat().visibility;
+        return;
+    }
+    *compat = stored.compat().clone();
+    if let (Equation::Arrayed(_, elements, _, _), Some(Equation::Arrayed(_, were, _, _))) =
+        (equation, stored.get_equation())
+    {
+        let initials: IdentMap<CanonicalElementName, &Option<String>> = were
+            .iter()
+            .map(|(element, _, initial, _)| {
+                (CanonicalElementName::from_subscript(element), initial)
+            })
+            .collect();
+        for (element, _, initial, _) in elements {
+            if let Some(was) = initials.get(&CanonicalElementName::from_subscript(element)) {
+                initial.clone_from(was);
+            }
+        }
+    }
+}
+
+/// The options a variable has that the tool has no field for, by the names
+/// `ReadModel` shows them under (`compat`).
+fn options(variable: &Variable) -> Vec<String> {
+    let compat = match variable.clone() {
+        Variable::Stock(stock) => ejson::Stock::from(stock).compat,
+        Variable::Flow(flow) => ejson::Flow::from(flow).compat,
+        Variable::Aux(aux) => ejson::Auxiliary::from(aux).compat,
+        Variable::Module(module) => ejson::Module::from(module).compat,
+    };
+    let mut options: Vec<String> = match serde_json::to_value(compat) {
+        Ok(serde_json::Value::Object(options)) => {
+            options.into_iter().map(|(name, _)| name).collect()
+        }
+        _ => Vec::new(),
+    };
+    if let Some(Equation::Arrayed(_, elements, _, _)) = variable.get_equation()
+        && elements.iter().any(|element| element.2.is_some())
+    {
+        options.push("activeInitial of its elements".to_string());
+    }
+    if matches!(variable, Variable::Module(_)) {
+        options.push("the model it is an instance of".to_string());
+    }
+    options
+}
+
+fn apply(project: &mut Project, patch: ProjectPatch) -> Result<(), AccessError> {
+    simlin_edit::apply_patch(project, patch).map_err(|e| {
+        AccessError::ParseError(anyhow::anyhow!(
+            "patch application failed: {}",
+            crate::errors::engine_error_text(&e)
+        ))
+    })
+}
+
+/// An engine patch of the simulation settings, when there are any, and of
+/// operations on one model.
 fn build_patch(
     model_name: &str,
-    sim_specs: Option<ejson::SimSpecs>,
-    operations: Option<Vec<EditOperation>>,
-) -> simlin_base::ProjectPatch {
-    let project_ops = sim_specs
-        .map(|ss| vec![simlin_base::ProjectOperation::SetSimSpecs(ss.into())])
-        .unwrap_or_default();
-
-    let model_ops: Vec<simlin_base::ModelOperation> = operations
-        .unwrap_or_default()
-        .into_iter()
-        .map(convert_operation)
-        .collect();
-
-    let models = if model_ops.is_empty() {
+    sim_specs: Option<SimSpecs>,
+    ops: Vec<ModelOperation>,
+) -> ProjectPatch {
+    let models = if ops.is_empty() {
         vec![]
     } else {
-        vec![simlin_base::ModelPatch {
+        vec![ModelPatch {
             name: model_name.to_string(),
-            ops: model_ops,
+            ops,
         }]
     };
-
-    simlin_base::ProjectPatch {
-        project_ops,
+    ProjectPatch {
+        project_ops: sim_specs
+            .map(ProjectOperation::SetSimSpecs)
+            .into_iter()
+            .collect(),
         models,
     }
 }
@@ -620,8 +777,8 @@ fn convert_arrayed_equation(a: ArrayedEquationInput) -> ejson::ArrayedEquation {
 /// Convert a curated `EditOperation` to an engine `ModelOperation`.
 ///
 /// Excluded fields (`uid`, `ai_state`, `compat`) are filled with engine
-/// defaults (0 / None).
-fn convert_operation(op: EditOperation) -> simlin_base::ModelOperation {
+/// defaults (0 / None), over which `keep_unsaid` puts an existing variable's.
+fn convert_operation(op: EditOperation) -> ModelOperation {
     match op {
         EditOperation::UpsertStock(s) => {
             let json_stock = ejson::Stock {
@@ -639,7 +796,7 @@ fn convert_operation(op: EditOperation) -> simlin_base::ModelOperation {
                 can_be_module_input: false,
                 is_public: false,
             };
-            simlin_base::ModelOperation::UpsertStock(json_stock.into())
+            ModelOperation::UpsertStock(json_stock.into())
         }
         EditOperation::UpsertFlow(f) => {
             let json_flow = ejson::Flow {
@@ -656,7 +813,7 @@ fn convert_operation(op: EditOperation) -> simlin_base::ModelOperation {
                 can_be_module_input: false,
                 is_public: false,
             };
-            simlin_base::ModelOperation::UpsertFlow(json_flow.into())
+            ModelOperation::UpsertFlow(json_flow.into())
         }
         EditOperation::UpsertAuxiliary(a) => {
             let json_aux = ejson::Auxiliary {
@@ -672,16 +829,14 @@ fn convert_operation(op: EditOperation) -> simlin_base::ModelOperation {
                 can_be_module_input: false,
                 is_public: false,
             };
-            simlin_base::ModelOperation::UpsertAux(json_aux.into())
+            ModelOperation::UpsertAux(json_aux.into())
         }
-        EditOperation::RemoveVariable(r) => {
-            simlin_base::ModelOperation::DeleteVariable { ident: r.name }
-        }
-        EditOperation::RenameVariable(r) => simlin_base::ModelOperation::RenameVariable {
+        EditOperation::RemoveVariable(r) => ModelOperation::DeleteVariable { ident: r.name },
+        EditOperation::RenameVariable(r) => ModelOperation::RenameVariable {
             from: r.from,
             to: r.to,
         },
-        EditOperation::SetLoopName(input) => simlin_base::ModelOperation::SetLoopName {
+        EditOperation::SetLoopName(input) => ModelOperation::SetLoopName {
             variables: input.variables,
             name: input.name,
             description: input.description,
@@ -708,14 +863,16 @@ mod tests {
             build_patch(
                 "main",
                 None,
-                Some(vec![EditOperation::UpsertAuxiliary(UpsertAuxiliaryInput {
-                    name: "rate".into(),
-                    equation: "0.1".into(),
-                    units: None,
-                    documentation: None,
-                    graphical_function: None,
-                    arrayed_equation: None,
-                })]),
+                vec![convert_operation(EditOperation::UpsertAuxiliary(
+                    UpsertAuxiliaryInput {
+                        name: "rate".into(),
+                        equation: "0.1".into(),
+                        units: None,
+                        documentation: None,
+                        graphical_function: None,
+                        arrayed_equation: None,
+                    },
+                ))],
             ),
         )
         .expect("the patch applies");
@@ -813,8 +970,6 @@ mod tests {
     /// catch-all -- reaching it means an arm mapped to the wrong family.
     #[test]
     fn convert_operation_maps_every_edit_operation() {
-        use simlin_base::ModelOperation;
-
         let ops = vec![
             EditOperation::UpsertStock(UpsertStockInput {
                 name: "population".into(),

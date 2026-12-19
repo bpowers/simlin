@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 
 use simlin_base::datamodel::ViewElement;
 use simlin_diagram::common::{Point, Rect};
+use simlin_edit::editing::Sheets;
 
 use super::anneal::{Effort, Freedom, Search};
 use super::backbone::{Flow, STOCK_PITCH_X, STOCK_PITCH_Y, draw_flows, shape_stocks};
@@ -49,6 +50,8 @@ pub(crate) struct New<'a> {
     pub(crate) links: &'a HashSet<i32>,
     /// Nodes that stay where they are but whose name is placed afresh.
     pub(crate) renamed: &'a HashSet<i32>,
+    /// The sheets the diagram is drawn on, which no link runs between.
+    pub(crate) sheets: &'a Sheets,
 }
 
 impl New<'_> {
@@ -116,7 +119,8 @@ pub(crate) fn insert(
         };
         write_back(&scene, &flows, elements, |uid| with_ghosts.holds(uid));
         let may = |uid: i32| new.links.contains(&uid);
-        let moved = choose_origins(&mut scene, elements, may);
+        let from = |origin: i32, reader: i32| new.sheets.together(origin, reader);
+        let moved = choose_origins(&mut scene, elements, may, from);
         if moved {
             (scene, flows) = resume(elements, names, &flows, &scene);
         }

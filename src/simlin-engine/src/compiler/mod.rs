@@ -1294,6 +1294,19 @@ fn union_array_views(views: Vec<ArrayView>) -> Option<ArrayView> {
     (!dims.is_empty()).then(|| ArrayView::contiguous_with_names(dims, names))
 }
 
+/// Whether `expr` is one number: it reads no array, and that is known.
+pub(super) fn is_one_number(expr: &Expr) -> bool {
+    let mut views = Vec::new();
+    collect_expr_array_views(expr, &mut views) && views.iter().all(|view| view.dims.is_empty())
+}
+
+/// Whether `expr` reads several elements at a subscript worked out as the
+/// model runs (`x[i:j]`, `m[i, *]`), so nothing before the run says which.
+pub(super) fn is_a_moving_run(expr: &Expr) -> bool {
+    matches!(expr, Expr::Subscript(_, indices, _, _)
+        if indices.iter().any(|index| matches!(index, SubscriptIndex::Range(..))))
+}
+
 /// True when `view` names one dimension more than once (`matrix[d,d]`).
 ///
 /// Such a view is a perfectly good ARRAY -- nine well-defined cells -- and this
@@ -1415,9 +1428,16 @@ fn named_axes(view: &ArrayView) -> Option<Vec<Axis<'_>>> {
 /// classified in the table rather than silently unshaped here. The one
 /// per-variant arm is `PREVIOUS`/`INIT`: a snapshot read has the shape of its
 /// lagged argument only, never of the fallback.
-fn collect_expr_array_views(expr: &Expr, out: &mut Vec<ArrayView>) {
+///
+/// The answer is whether these are ALL the views: `false` where one of the
+/// subexpressions ranges over elements the model works out as it runs, which
+/// has a shape nothing here can state.
+fn collect_expr_array_views(expr: &Expr, out: &mut Vec<ArrayView>) -> bool {
     match expr {
-        Expr::StaticSubscript(_, view, _) | Expr::TempArray(_, view, _) => out.push(view.clone()),
+        Expr::StaticSubscript(_, view, _) | Expr::TempArray(_, view, _) => {
+            out.push(view.clone());
+            true
+        }
         Expr::App(builtin, _) => match builtin {
             // `PREVIOUS`/`INIT` DO carry a shape (GH #995): codegen reads an
             // array-valued one as its argument's view over a snapshot buffer,
@@ -1438,9 +1458,11 @@ fn collect_expr_array_views(expr: &Expr, out: &mut Vec<ArrayView>) {
                 // `BeginIter` body, so their result has the shape of whichever
                 // argument carries one -- every one of them, for the join.
                 ResultKind::Elementwise => {
+                    let mut all = true;
                     for arg in other.args() {
-                        collect_expr_array_views(arg, out);
+                        all &= collect_expr_array_views(arg, out);
                     }
+                    all
                 }
                 // Scalar-valued: `Mean` (its single-argument form is a
                 // REDUCTION to a scalar and its n-ary form a scalar mean), the
@@ -1451,20 +1473,32 @@ fn collect_expr_array_views(expr: &Expr, out: &mut Vec<ArrayView>) {
                 // it reads to one number, so `vals[d] + SUM(wide[*,*])` is
                 // `[d]`-shaped and a walk that let `wide`'s view through would
                 // widen the temp to a shape the operand does not have.
-                ResultKind::Scalar => {}
+                ResultKind::Scalar => true,
             },
         },
         Expr::Op1(_, inner, _) => collect_expr_array_views(inner, out),
         Expr::Op2(_, lhs, rhs, _) => {
-            collect_expr_array_views(lhs, out);
-            collect_expr_array_views(rhs, out);
+            let left = collect_expr_array_views(lhs, out);
+            collect_expr_array_views(rhs, out) && left
         }
         Expr::If(cond, t, f, _) => {
-            collect_expr_array_views(t, out);
-            collect_expr_array_views(f, out);
-            collect_expr_array_views(cond, out);
+            let first = collect_expr_array_views(t, out);
+            let second = collect_expr_array_views(f, out);
+            collect_expr_array_views(cond, out) && first && second
         }
-        _ => {}
+        // One element for each combination of the elements its indices read:
+        // `y[1 + v[*]]` is as long as `v`.
+        Expr::Subscript(_, indices, _, _) => {
+            let mut all = true;
+            for idx in indices {
+                all &= match idx {
+                    SubscriptIndex::Single(e) => collect_expr_array_views(e, out),
+                    SubscriptIndex::Range(..) => false,
+                };
+            }
+            all
+        }
+        _ => true,
     }
 }
 
@@ -1596,10 +1630,8 @@ fn element_target(base: &VarRef, dims: &[Dimension]) -> array_operand::ElementTa
 /// variable or the whole body of a per-element helper
 /// (`variable::ElementScope`).
 fn lower_element(ctx: &Context, elem_ctx: &Context, ast: &simlin_base::ast::Expr2) -> Result<Expr> {
-    // GH #578: fold a scalar-source / constant-offset ELM MAP to a direct
-    // slot read before the materializer sees it. The array-producing opcode
-    // needs a *view* offset, which a per-element constant cannot supply, so
-    // this fold is what lets the shape compile at all.
+    // GH #578: a scalar-source / constant-offset ELM MAP is a direct slot read,
+    // made one before the materializer gives it a temp and an opcode.
     let mut expr = elem_ctx.lower(ast)?;
     fold_scalar_source_elm_maps(ctx, &mut expr);
     Ok(expr)
@@ -1668,11 +1700,10 @@ fn expand_per_element(
 /// known at compile time: it is the variable slot `off + base + round(offset)`,
 /// or `:NA:` (NaN) if that flat index is outside `[0, full_source_len)`.
 ///
-/// This is what lets a scalar-source / expression-offset ELM MAP compile at
-/// all: the array-producing ELM MAP opcode needs a *view* offset, but here the
-/// per-element offset lowers to a `Const` (e.g. `(DimA - 1)` -> `0, 1, 2`),
-/// which is not a view. Returns `None` for any shape this fold does not cover
-/// (non-scalar source, non-constant offset), leaving the normal path to run.
+/// A per-element offset such as `DimA - 1` lowers to a `Const`, so the element
+/// graph also sees which one element each reads. Returns `None` for any shape
+/// this fold does not cover (non-scalar source, non-constant offset), leaving
+/// the normal path to run.
 fn try_fold_scalar_source_elm_map(ctx: &Context, main_expr: &Expr) -> Option<Expr> {
     let Expr::App(BuiltinFn::VectorElmMap(source, offset), loc) = main_expr else {
         return None;
@@ -1684,8 +1715,6 @@ fn try_fold_scalar_source_elm_map(ctx: &Context, main_expr: &Expr) -> Option<Exp
         Expr::StaticSubscript(base, view, _) if view.dims.is_empty() => (base, view.offset),
         _ => return None,
     };
-    // The per-element offset must be a compile-time constant (it is not a view,
-    // so the ELM MAP opcode could not consume it anyway).
     let Expr::Const(offset_val, _) = fold::fold_constants((**offset).clone()) else {
         return None;
     };

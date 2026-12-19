@@ -20,7 +20,7 @@ use simlin_formats::json as ejson;
 use crate::access::ProjectAccess;
 use crate::errors::AccessError;
 use crate::open::format_for_extension;
-use crate::types::{SourceFormat, build_empty_project, default_sim_specs};
+use crate::types::{SourceFormat, build_empty_project, check_sim_specs, default_sim_specs};
 
 /// Input for the `CreateModel` tool.
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -81,6 +81,7 @@ pub async fn create_model<A: ProjectAccess>(
     let path = Path::new(&input.project_path);
 
     let sim_specs = input.sim_specs.unwrap_or_else(default_sim_specs);
+    check_sim_specs(&sim_specs)?;
     let project_name = project_name_from_path(path);
     let model_name = "main".to_string();
 

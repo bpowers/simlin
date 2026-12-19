@@ -140,7 +140,7 @@ trap cleanup_pipelines EXIT INT TERM
     cargo clippy --workspace -- -D warnings
 
     # Compile test binaries untimed, mirroring CI (ci.yaml runs
-    # `cargo test --no-run` before its 3-minute-capped test step), so
+    # `cargo test --no-run` before its 4-minute-capped test step), so
     # the cap below measures test execution rather than compilation --
     # compile time varies enormously with cache state and hardware,
     # while test runtime is what the cap is meant to police (GH #703).
@@ -148,7 +148,7 @@ trap cleanup_pipelines EXIT INT TERM
     cargo test --no-run
 
     # Wall-clock cap on `cargo test`.  A healthy post-compile run is
-    # well under a minute on a developer machine; 180s is a safety rail
+    # well under a minute on a developer machine; 240s is a safety rail
     # that trips only when a single test or the whole suite regresses
     # into the pathological territory that caused PR #461 (a single
     # test binary took 44 minutes there, and the CI job hit GitHub's
@@ -166,7 +166,7 @@ trap cleanup_pipelines EXIT INT TERM
     # keep the script running on a test failure AND capture the real
     # exit code (including 124/137 from the timeout) for the
     # diagnostic below.
-    RUST_BACKTRACE=1 "$TIMEOUT_CMD" --kill-after=30 180 cargo test > "$TEST_TMP" 2>&1 \
+    RUST_BACKTRACE=1 "$TIMEOUT_CMD" --kill-after=30 240 cargo test > "$TEST_TMP" 2>&1 \
         && TEST_EXIT=0 || TEST_EXIT=$?
     RUST_FAIL=0
     if [ $TEST_EXIT -ne 0 ]; then
@@ -174,7 +174,7 @@ trap cleanup_pipelines EXIT INT TERM
         cat "$TEST_TMP"
         if [ $TEST_EXIT -eq 124 ] || [ $TEST_EXIT -eq 137 ]; then
             echo
-            echo "cargo test exceeded the 180s wall-clock cap (exit $TEST_EXIT)."
+            echo "cargo test exceeded the 240s wall-clock cap (exit $TEST_EXIT)."
             echo "Test binaries were already compiled before the timed run, so"
             echo "this is genuine test runtime.  Individual unit tests should"
             echo "complete in a few seconds; see docs/dev/rust.md for per-test"

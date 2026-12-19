@@ -14,7 +14,7 @@ if [[ "$OSTYPE" != "linux-gnu"* ]]; then
 fi
 
 # Pin nightly version to avoid type-check failures in dependencies
-NIGHTLY_TOOLCHAIN="${NIGHTLY_TOOLCHAIN:-nightly-2026-02-21}"
+NIGHTLY_TOOLCHAIN="${NIGHTLY_TOOLCHAIN:-nightly-2026-12-10}"
 
 # Install nightly toolchain if not present
 if ! rustup toolchain list | grep -q "$NIGHTLY_TOOLCHAIN"; then

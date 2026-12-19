@@ -161,7 +161,7 @@ Theme tokens:
 }
 ```
 
-- `lines` are display text: the stored `\n` escape already split into lines and `_` shown as a space (`display_name`).
+- `lines` are display text: the stored `\n` escape already split into lines, `_` shown as a space, and quotes around the whole name left out (`display_name`).
 - Each line's `x, y` is its text anchor point.
   `anchor` is SVG `text-anchor` (`start`, `middle`, `end`) around `x`.
   With `baseline: "alphabetic"`, `y` is the alphabetic baseline; with `baseline: "hanging"` (group labels), `y` is the top of the line box, so the line's alphabetic baseline is `y` plus the font's ascent at `fontSize`.
@@ -177,7 +177,7 @@ A `sparkline` slot is the rectangle `{x, y, width, height}` the web canvas's `Sp
 Given the saved simulation times `t` and values `v` for the element's `ident`:
 
 - `xMin = t[0]`, `xSpan = t[last] - t[0]`
-- `yMin = min(0, min(v))`, `yMax = max(v)`, `ySpan = (yMax - yMin)`, or `1` when that is zero
+- `yMin = min(0, min(v))`, `yMax = max(0, max(v))`, so the zero axis is in the slot, and `ySpan = (yMax - yMin)`, or `1` when that is zero
 - a point is `(x + width * (t[i] - xMin) / xSpan, y + height - height * (v[i] - yMin) / ySpan)`; NaN values are skipped
 - the line strokes `sparkline` at width 0.5 with round caps; the zero axis is a horizontal line at `v = 0` stroking `textLight` at width 0.75 with round caps, drawn before the line
 - an arrayed variable displays one line per element series (`name[element]` in the simulation results, ordered by name), all sharing one value range computed across every series, stroked in order with the ColorBrewer Dark2 palette the web editor uses (`#1b9e77`, `#d95f02`, `#7570b3`, `#e7298a`, `#66a61e`, `#e6ab02`, `#a6761d`, `#666666`, repeating); a single series uses `sparkline`

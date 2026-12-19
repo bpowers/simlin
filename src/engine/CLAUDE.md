@@ -35,7 +35,12 @@ For build/test/lint commands, see [docs/dev/commands.md](/docs/dev/commands.md).
 - `src/json-types.ts` -- JSON serialization types
 - `src/errors.ts` -- Engine-specific error types
 - `src/patch.ts` -- Model patching logic
-- `src/worker-protocol.ts` -- Worker message protocol
+- `src/worker-protocol.ts` -- Worker message protocol.
+  A request is sent when the one before it is answered, so each one waits for the page's event loop: what is wanted of every variable of a model is ONE message (`simGetResults`, whose buffer is transferred, and `modelGetIncomingLinksOf`), in which the worker asks libsimlin once for each.
+- `src/diagram-document.ts` -- `DiagramDocument`: a project open on the CALLING thread for drawing and editing its diagrams, every call synchronous (scene, hit test, taps, drags, the edits a delete and a rename make, landing an edit).
+  A second copy beside the worker's, which checks and runs the model: it lands an edit without compiling anything.
+  It uses the thread's own engine instance, so the engine has to be loaded there first, by the module's own `loadEngine` (a bundler can give this package and its users two copies of the module that holds the instance); it is imported by its path and is not in the package's index, which would load the engine on every page's main thread
+- `src/scene.ts` -- The types of what it draws (`docs/design/diagram-scene.md`)
 - `src/backend-factory.ts` / `.browser.ts` / `.direct.ts` -- Platform-specific backend factories.
   `.browser.ts` spawns the Web Worker; `.direct.ts` returns a main-thread `DirectBackend` and is platform-neutral (Node, every package's test suite, and single-file browser bundles that cannot load a second worker file, such as the notebook widget)
 - `src/internal/wasm-runtime.ts` -- The platform-neutral WASM singleton shared by every `@simlin/engine/internal/wasm` flavor: exports/memory state, `instantiate` (from bytes or a precompiled `WebAssembly.Module`), `adoptInstance` (for the bundler-instantiated artifact), single-flight `ensureInitializedWith`, `configureWasm` override, panic-message accessors.
@@ -47,7 +52,8 @@ For build/test/lint commands, see [docs/dev/commands.md](/docs/dev/commands.md).
   The bundler-facing constraints (inline `new Worker(new URL(...))` pattern, classic-worker downgrade under UMD, `publicPath: 'auto'` deriving from `self.location` in classic worker chunks) are documented in the module header; `backend-factory.browser.ts` and `engine-worker.ts` are the two consumers
 - `src/internal/` -- Internal modules (project, model, memory, error, import-export)
 - `src/internal/wasmgen.ts` -- `simlin_model_compile_to_wasm` FFI wrapper + the pure `parseWasmLayout` / `readStridedSeries` / `decodeWasmError` decoders for the per-model wasm blob (re-exported via `@simlin/engine/internal`)
-- `src/internal/canonicalize.ts` -- pure `canonicalizeIdent`, a faithful port of the Rust canonicalizer (used to resolve caller names to wasm-layout slots); not re-exported from the `internal` barrel
+- `src/internal/canonicalize.ts` -- pure `canonicalizeIdent`, a faithful port of the Rust canonicalizer and the only one in TypeScript: `@simlin/core/canonicalize` re-exports it for the editor, and here it resolves caller names to wasm-layout slots.
+  It imports nothing, so that core can load it without the engine; not re-exported from the `internal` barrel
 
 ## Contracts
 
@@ -59,10 +65,10 @@ For build/test/lint commands, see [docs/dev/commands.md](/docs/dev/commands.md).
 ### Simulation engine selection (vm vs wasm)
 
 - `SimEngine = 'vm' | 'wasm'` (exported from `backend.ts`).
-  `Model.simulate(overrides, { engine })` and `Model.run(overrides, { engine })` accept it; `'vm'` (the bytecode VM, via libsimlin) is the default.
+  `Model.simulate(overrides, { engine })` and `Model.run(overrides, { engine })` accept it; `'vm'` (libsimlin's own run of the model) is the default.
   `'wasm'` runs the model as a self-contained per-model WebAssembly blob, intended for fast repeated re-runs (interactive scrubbing).
 - The wasm path is currently exercised under Node (`DirectBackend`) and through the Web Worker (`WorkerBackend`).
-  The VM remains the correctness oracle; the wasm twin is held to VM parity by tests.
+  A generated blob is made from the engine's bytecode; tests hold it to libsimlin's own run.
 - `EngineBackend.simNew(modelHandle, enableLtm, engine?)` takes the optional engine.
   `DirectBackend` demuxes every sim op on the entry's engine: a `'wasm'` handle has no native sim pointer (`ptr === 0`); it owns a `WebAssembly.Instance` plus decoded `WasmLayout`, drives the blob's exports directly (`run_to`/`reset`/`set_value`/`memory`), reads series strided from linear memory, and resolves caller names via `canonicalizeIdent`.
   `'vm'` (the default/absent case) calls libsimlin.
@@ -83,9 +89,12 @@ For build/test/lint commands, see [docs/dev/commands.md](/docs/dev/commands.md).
 - `tests/api.test.ts` -- Public API tests
 - `tests/integration.test.ts` -- Integration tests against the raw wasm exports, including the walk of `simlin_error_str` that holds `SimlinErrorCode` and `ErrorCode` to the codes libsimlin names
 - `tests/worker-backend.test.ts`, `tests/worker-server.test.ts`, `tests/direct-backend.test.ts` -- Backend tests
+- `tests/worker-round-trips.test.ts` -- What a run and the links of many variables cost in messages over a worker
 - `tests/race.test.ts` -- Concurrency tests
 - `tests/cleanup.test.ts` -- Resource cleanup tests
-- `tests/wasmgen.test.ts`, `tests/canonicalize.test.ts` -- Unit tests for the pure layout decoders and `canonicalizeIdent`
+- `tests/diagram-document.test.ts` -- The synchronous document: every field of a press reaches the engine, a drag lands what it shows, a refusal changes nothing, nothing is kept
+- `tests/wasmgen.test.ts` -- Unit tests for the pure layout decoders
+- `tests/canonicalize.test.ts` -- `canonicalizeIdent` against the engine's own answers, for every variable of every model under `test/` and a list of unusual spellings
 - `tests/wasm-browser.test.ts` -- The browser flavor's source resolution: no source adopts the bundler-instantiated artifact (stubbed via an `rstest.config.mts` alias on the `.wasm` import, `tests/stubs/browser-wasm-stub.ts`), while bytes / module / URL / provider / `configureWasm` instantiate the caller's source and never touch the bundle
 - `tests/wasm-supplied.test.ts` -- The host-supplied flavor and the shared runtime core: every `WasmSource` shape (ArrayBuffer, offset `Uint8Array` view, precompiled module, URL via global `fetch`, provider function, `configureWasm` override), the loud no-source failure, single-flight and retry-after-failure semantics, `adoptInstance` memory selection
 - `tests/worker-trampoline.test.ts` -- Unit tests for the cross-origin worker trampoline (origin decision, trampoline source, spawn interception with fake Worker/URL)

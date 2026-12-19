@@ -49,10 +49,8 @@ use serde::{Deserialize, Serialize};
 use simlin_base::common::{Canonical, Ident};
 use simlin_base::datamodel::{self, Equation, Variable};
 use simlin_base::results::{Results, written, written_count, written_rows};
-use simlin_engine::db::{
-    DiagnosticSeverity, LtmOverlay, SimlinDb, SourceProject, collect_all_diagnostics,
-    simulation_key,
-};
+use simlin_engine::db::{DiagnosticSeverity, LtmOverlay, SimlinDb, SourceProject, simulation_key};
+use simlin_engine::simulation::{self, Simulation, diagnostics};
 
 use super::evidence::{QUOTE_CHARS, window};
 use super::loops::LoopAnalysis;
@@ -925,7 +923,7 @@ fn simulate(
     if let Some(reason) = no_run(&run).filter(|_| !plan.specs.is_empty()) {
         return Err(RunFailure::from(format!("under its specs, {reason}")));
     }
-    let vm = build_vm_under(
+    let run = build_run_under(
         db,
         source_project,
         project,
@@ -935,11 +933,13 @@ fn simulate(
         Some(run),
     )
     .map_err(|err| match err {
-        Unbuilt::Compile(err) if staged => refusal_reason(db, source_project, &model.name, &err),
+        Unbuilt::Compile(err) if staged => {
+            refusal_reason(db, source_project, project, &model.name, &err)
+        }
         Unbuilt::Compile(err) => describe(&err),
         Unbuilt::Cost(reason) => reason,
     })?;
-    run_values(vm, plan, waiting)
+    run_values(run, plan, waiting)
 }
 
 /// Run each of `plans`, which change values only, on one compile of `model`,
@@ -966,14 +966,14 @@ pub(crate) fn execute_values<T: Send>(
             .map(|_| Err("the project has not been compiled".to_string()))
             .collect());
     };
-    let build = match simlin_engine::queue_compile::compile_sim(
+    let simulation = match Simulation::compile(
         ws.db,
         source_project,
         ws.project,
         &model.name,
         LtmOverlay::Off,
     ) {
-        Ok(build) => build,
+        Ok(simulation) => simulation,
         Err(err) => return Ok(plans.iter().map(|_| Err(describe(&err))).collect()),
     };
     let waiting = ws.waiting;
@@ -983,13 +983,8 @@ pub(crate) fn execute_values<T: Send>(
             stopped.store(true, std::sync::atomic::Ordering::SeqCst);
             return Err(String::new());
         }
-        let mut vm =
-            simlin_engine::Vm::new(build.compiled.clone()).map_err(|err| describe(&err))?;
-        if build.special {
-            vm.set_conveyor_plans(build.conveyor_plans.clone());
-            vm.set_queue_plans(build.queue_plans.clone());
-        }
-        match run_values(vm, plan, waiting) {
+        let run = simulation.run().map_err(|err| describe(&err))?;
+        match run_values(run, plan, waiting) {
             Ok(results) => Ok(summarize(plan, results)),
             Err(RunFailure::Failed(reason)) => Err(reason),
             Err(RunFailure::Stopped) => {
@@ -1002,8 +997,8 @@ pub(crate) fn execute_values<T: Send>(
     let outcomes = {
         use rayon::prelude::*;
         let parallel = || plans.par_iter().map(&run).collect();
-        let run_bytes = (build.compiled.specs.n_chunks)
-            .saturating_mul(build.compiled.n_slots())
+        let run_bytes = (simulation.specs().n_chunks)
+            .saturating_mul(simulation.row_len())
             .saturating_mul(std::mem::size_of::<f64>());
         let at_once = concurrent_runs(run_bytes);
         if at_once >= rayon::current_num_threads() {
@@ -1024,20 +1019,19 @@ pub(crate) fn execute_values<T: Send>(
     Ok(outcomes)
 }
 
-/// Run `vm` to its end under `plan`'s values, a slice at a time, stopping
-/// between two when `waiting` says other work waits for the project. The
-/// VM's specs are the run's.
+/// Take `run` to its end under `plan`'s values, a slice at a time, stopping
+/// between two when `waiting` says other work waits for the project.
 fn run_values(
-    mut vm: simlin_engine::Vm,
+    mut run: simulation::Run,
     plan: &RunPlan,
     waiting: Option<&(dyn Fn() -> bool + Sync)>,
 ) -> Result<Results, RunFailure> {
     // Values from the start go in before the run, so initial values read
     // them; the others at their times, in order. A value from `t` holds from
-    // the first step at or after `t` (`Vm::run_until` stops at it, before it
+    // the first step at or after `t` (`Run::run_until` stops at it, before it
     // is evaluated): the step an equation's `TIME >= t` first holds at under
     // Euler integration. A time at or before the first step is the start.
-    let specs = vm.specs().clone();
+    let specs = run.specs().clone();
     let mut slices = Slices {
         at: 0.0,
         // The run's steps in `RUN_SLICES` parts, and at least a step.
@@ -1060,18 +1054,18 @@ fn run_values(
         if takes_effect(change).is_some()
             && let Some(time) = change.from_time
         {
-            slices.run_until(&mut vm, time)?;
+            slices.run_until(&mut run, time)?;
         }
         for (key, value) in &change.values {
-            vm.set_value(key, *value).map_err(|err| describe(&err))?;
+            run.set_value(key, *value).map_err(|err| describe(&err))?;
         }
     }
-    slices.run_until(&mut vm, specs.stop)?;
-    vm.run_to_end().map_err(|err| describe(&err))?;
-    Ok(vm.into_results())
+    slices.run_until(&mut run, specs.stop)?;
+    run.run_to_end().map_err(|err| describe(&err))?;
+    Ok(run.into_results())
 }
 
-/// A run taken a slice at a time, counted in steps as the VM counts them:
+/// A run taken a slice at a time, counted in steps as the run counts them:
 /// the step count it stands at (`at`), and the steps of a slice (`slice`, at
 /// least one). A slice's end is a step count, never a time: where the clock's
 /// last place is coarser than a DT, a time names no one step, and a clock
@@ -1083,29 +1077,29 @@ struct Slices<'w> {
 }
 
 impl Slices<'_> {
-    /// Run `vm` until `time` (`Vm::run_until`) a slice at a time, stopping
+    /// Take `run` until `time` (`Run::run_until`) a slice at a time, stopping
     /// between two slices when other work waits for the project. A run is at
     /// most `RUN_SLICES` slices, whatever its specs.
-    fn run_until(&mut self, vm: &mut simlin_engine::Vm, time: f64) -> Result<(), RunFailure> {
+    fn run_until(&mut self, run: &mut simulation::Run, time: f64) -> Result<(), RunFailure> {
         // No step past the run's last is taken, however late `time` is.
-        let target = vm
+        let target = run
             .specs()
             .step_at_or_after(time)
-            .min(vm.specs().final_step() as f64 + 1.0);
+            .min(run.specs().final_step() as f64 + 1.0);
         while self.at + self.slice < target {
             self.at += self.slice;
-            vm.run_until_step(self.at).map_err(|err| describe(&err))?;
+            run.run_until_step(self.at).map_err(|err| describe(&err))?;
             if self.waiting.is_some_and(|waiting| waiting()) {
                 return Err(RunFailure::Stopped);
             }
         }
-        vm.run_until(time).map_err(|err| describe(&err))?;
+        run.run_until(time).map_err(|err| describe(&err))?;
         self.at = self.at.max(target);
         Ok(())
     }
 }
 
-/// Why a VM was not built.
+/// Why there is no run to be made.
 pub(crate) enum Unbuilt {
     /// The model does not compile.
     Compile(simlin_base::common::Error),
@@ -1113,24 +1107,24 @@ pub(crate) enum Unbuilt {
     Cost(String),
 }
 
-/// A VM of `model_name` in `project`, compiled on `db` (synced to it) under
-/// `overlay` -- unless the run would cost more than a run may, measured
-/// against `own`, the model's own specs, before the VM allocates its results.
-pub(crate) fn build_vm(
+/// A run of `model_name` in `project`, compiled on `db` (synced to it) under
+/// `overlay` -- unless it would cost more than a run may, measured against
+/// `own`, the model's own specs, before it takes room for its results.
+pub(crate) fn build_run(
     db: &mut SimlinDb,
     source_project: SourceProject,
     project: &datamodel::Project,
     model_name: &str,
     overlay: LtmOverlay,
     own: &simlin_base::results::Specs,
-) -> Result<simlin_engine::Vm, Unbuilt> {
-    build_vm_under(db, source_project, project, model_name, overlay, own, None)
+) -> Result<simulation::Run, Unbuilt> {
+    build_run_under(db, source_project, project, model_name, overlay, own, None)
 }
 
-/// [`build_vm`], to run under `run` when given in place of the specs the
-/// model compiles with: a plan's specs, on a model whose program does not
-/// depend on them ([`RunPlan::stages`] says which).
-fn build_vm_under(
+/// [`build_run`], to run under `run` when given in place of the specs the
+/// model has: a plan's specs, on a model whose program does not depend on them
+/// ([`RunPlan::stages`] says which).
+fn build_run_under(
     db: &mut SimlinDb,
     source_project: SourceProject,
     project: &datamodel::Project,
@@ -1138,24 +1132,18 @@ fn build_vm_under(
     overlay: LtmOverlay,
     own: &simlin_base::results::Specs,
     run: Option<simlin_base::results::Specs>,
-) -> Result<simlin_engine::Vm, Unbuilt> {
-    let build =
-        simlin_engine::queue_compile::compile_sim(db, source_project, project, model_name, overlay)
-            .map_err(Unbuilt::Compile)?;
-    // A model with a conveyor or a queue runs under the specs its expansion
-    // read; a plan that changes them staged a copy that has them.
+) -> Result<simulation::Run, Unbuilt> {
+    let simulation = Simulation::compile(db, source_project, project, model_name, overlay)
+        .map_err(Unbuilt::Compile)?;
+    // One that takes no other specs runs under its own; a plan that changes
+    // them staged a copy that has them.
     let run = run
-        .filter(|_| !build.special)
-        .unwrap_or_else(|| build.compiled.specs.clone());
-    if let Some(reason) = over_budget(&run, build.compiled.n_slots(), own) {
+        .filter(|_| simulation.takes_other_specs())
+        .unwrap_or_else(|| simulation.specs().clone());
+    if let Some(reason) = over_budget(&run, simulation.row_len(), own) {
         return Err(Unbuilt::Cost(reason));
     }
-    let mut vm = simlin_engine::Vm::with_specs(build.compiled, run).map_err(Unbuilt::Compile)?;
-    if build.special {
-        vm.set_conveyor_plans(build.conveyor_plans);
-        vm.set_queue_plans(build.queue_plans);
-    }
-    Ok(vm)
+    simulation.run_under(run).map_err(Unbuilt::Compile)
 }
 
 /// Why no run can be made under `specs`, or `None`: a start, stop or DT that
@@ -1432,11 +1420,12 @@ pub(crate) fn has_table(var: &Variable) -> bool {
 fn refusal_reason(
     db: &SimlinDb,
     source_project: SourceProject,
+    project: &datamodel::Project,
     model_name: &str,
     err: &simlin_base::common::Error,
 ) -> String {
     let model = simlin_base::canonicalize(model_name);
-    let reasons: Vec<String> = collect_all_diagnostics(db, source_project, LtmOverlay::Off)
+    let reasons: Vec<String> = diagnostics(db, source_project, project, LtmOverlay::Off)
         .iter()
         .filter(|d| {
             d.severity == DiagnosticSeverity::Error

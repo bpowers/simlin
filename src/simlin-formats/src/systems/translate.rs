@@ -697,10 +697,8 @@ mod tests {
     /// The final value of every column of `source`'s run, by name.
     fn final_values(source: &str) -> std::collections::BTreeMap<String, f64> {
         let project = crate::compat::open_systems(source).expect("the model reads");
-        let mut vm =
-            simlin_engine::queue_compile::build_vm(&project, "main").expect("the model compiles");
-        vm.run_to_end().expect("the model runs");
-        let results = vm.into_results();
+        let results = simlin_engine::test_common::run_as_a_host_does(&project, "main")
+            .expect("the model runs");
         let last = results.iter().next_back().expect("a last step").to_vec();
         results
             .offsets
@@ -1676,18 +1674,7 @@ mod tests {
         };
         let project = translate(&model, 3).unwrap();
 
-        let mut db = SimlinDb::default();
-        let sync = sync_from_datamodel_incremental(&mut db, &project, None);
-        let compiled = compile_project_incremental(
-            &db,
-            sync.project,
-            "main",
-            simlin_engine::db::LtmOverlay::Off,
-        )
-        .expect("duplicate parallel flows should compile");
-        let mut vm = simlin_engine::Vm::new(compiled).unwrap();
-        vm.run_to_end().unwrap();
-        let results = vm.into_results();
+        let results = simlin_engine::test_common::run_as_a_host_does(&project, "main").unwrap();
 
         // After 1 step: A should lose 3 (1+2), B should gain 3
         let a_offset = results.offsets[&simlin_base::common::Ident::new("a")];
@@ -1827,18 +1814,7 @@ mod tests {
         };
         let project = translate(&model, 3).unwrap();
 
-        let mut db = SimlinDb::default();
-        let sync = sync_from_datamodel_incremental(&mut db, &project, None);
-        let compiled = compile_project_incremental(
-            &db,
-            sync.project,
-            "main",
-            simlin_engine::db::LtmOverlay::Off,
-        )
-        .expect("should compile");
-        let mut vm = simlin_engine::Vm::new(compiled).unwrap();
-        vm.run_to_end().unwrap();
-        let results = vm.into_results();
+        let results = simlin_engine::test_common::run_as_a_host_does(&project, "main").unwrap();
 
         let b_off = results.offsets[&simlin_base::common::Ident::new("b")];
         let rows: Vec<&[f64]> = results.iter().collect();

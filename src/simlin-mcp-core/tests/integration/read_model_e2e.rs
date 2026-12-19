@@ -141,6 +141,38 @@ async fn read_model_native_json_format() {
     assert!(value["time"].is_array());
 }
 
+/// What is wrong with the project and not with a variable of the model is among
+/// its errors: it does not run either way.
+#[tokio::test]
+async fn read_model_lists_a_fault_of_the_project() {
+    let project = serde_json::json!({
+        "name": "twice",
+        "simSpecs": {"startTime": 0.0, "endTime": 10.0, "dt": "1", "method": "euler"},
+        "dimensions": [
+            {"name": "Region", "elements": ["north", "south"]},
+            {"name": "region", "elements": ["east", "west"]}
+        ],
+        "models": [{"name": "main", "auxiliaries": [{"uid": 1, "name": "x", "equation": "1"}]}]
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("twice.sd.json");
+    std::fs::write(&path, project.to_string()).unwrap();
+    let input = ReadModelInput {
+        project_path: path.to_str().unwrap().to_string(),
+        model_name: None,
+    };
+    let output = read_model(&TestFileSystemAccess, input).await.unwrap();
+    let errors = serde_json::to_value(&output).unwrap()["errors"].clone();
+    assert_eq!(errors.as_array().unwrap().len(), 1, "{errors}");
+    assert_eq!(errors[0]["code"], "duplicate_variable");
+    let message = errors[0]["message"].as_str().unwrap();
+    assert!(
+        message.contains("error in the project: ")
+            && message.contains("two dimensions are named 'region'"),
+        "{message}"
+    );
+}
+
 #[tokio::test]
 async fn read_model_broken_equations_surface_errors() {
     let broken = serde_json::json!({
@@ -413,4 +445,49 @@ async fn read_model_surfaces_ltm_auto_flip_warning() {
             .is_some_and(|m| m.contains("discovery mode"))),
         "serialized warnings must carry the auto-flip advisory"
     );
+}
+
+/// What the file holds that the model does not keep reaches the agent in the
+/// answer: first what changes the run, whole, then what an edit's rewrite of
+/// the file would leave out. An edit says it as it rewrites the file, and the
+/// file as rewritten has nothing left to say.
+#[tokio::test]
+async fn what_the_model_does_not_keep_of_the_file_is_in_the_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("model.stmx");
+    std::fs::write(
+        &path,
+        r#"<xmile version="1.0" xmlns="http://docs.oasis-open.org/xmile/ns/XMILE/v1.0">
+<header><name>t</name><vendor>v</vendor><product version="1">p</product></header>
+<sim_specs method="gear"><start>0</start><stop>1</stop><dt>1</dt></sim_specs>
+<model><variables><aux name="a"><eqn>1</eqn></aux></variables>
+<views><view><aux x="1" y="1" name="a"/><text_box>note</text_box></view></views></model></xmile>"#,
+    )
+    .unwrap();
+    let told = [
+        "import: 1 integration method in the file is not one Simlin has, so the model runs by \
+         Euler's method: 'gear'. 1 text box in this file is not kept",
+    ];
+    let path = path.to_str().unwrap();
+    let read = || async {
+        let input = serde_json::from_value(serde_json::json!({ "projectPath": path })).unwrap();
+        let answer = read_model(&TestFileSystemAccess, input).await.unwrap();
+        let said: Vec<String> = answer.warnings.into_iter().map(|w| w.message).collect();
+        said
+    };
+    assert_eq!(read().await, told);
+
+    let edit = serde_json::json!({
+        "projectPath": path,
+        "operations": [{ "upsertAuxiliary": { "name": "a", "equation": "2" } }],
+    });
+    let answer = simlin_mcp_core::tools::edit_model::edit_model(
+        &TestFileSystemAccess,
+        serde_json::from_value(edit).unwrap(),
+    )
+    .await
+    .unwrap();
+    let said: Vec<&str> = answer.warnings.iter().map(|w| w.message.as_str()).collect();
+    assert_eq!(said, told);
+    assert_eq!(read().await, Vec::<String>::new());
 }

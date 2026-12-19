@@ -645,8 +645,9 @@ fn an_except_default_is_written_as_the_except_equation_it_was() {
     // default and every element. Rows: every element explicit and one taking
     // the default; a default that names the variable's own dimension, which
     // the reader substitutes per element, beside an element that is that
-    // substitution and one that is not; a default no element differs from;
-    // and a default that fills elements no slot holds.
+    // substitution and one that is not; a default no element differs from,
+    // with every element in a slot, and with one; and a default that fills
+    // elements no slot holds.
     let a = arrayed_aux(
         "a",
         &["DimA"],
@@ -664,6 +665,8 @@ fn an_except_default_is_written_as_the_except_equation_it_was() {
             "a[DimA] * 2",
         ),
         z(vec![("A1", "4"), ("A2", "4"), ("A3", "4")], "4"),
+        z(vec![("A1", "a[A1] + a[A1]")], "a[DimA] + a[A1]"),
+        z(vec![("A1", "a[A1] * DimA")], "a[DimA] * DimA"),
         z(vec![("A2", "14"), ("A3", "13")], "14"),
         // The reader spells a filled element's dimension reference per
         // element (`a[a1] * 2`) and then reads it at its element, the default
@@ -683,6 +686,45 @@ fn an_except_default_is_written_as_the_except_equation_it_was() {
         let (changes, fixed_point) = except_round_trip(&project);
         assert!(fixed_point, "{mdl}");
         assert!(changes.is_empty(), "{changes:?}\n{mdl}");
+    }
+}
+
+/// A default that names the variable's own dimension defines every element of
+/// a variable with no slot, or one slot that is the default there: the file
+/// reads back as one equation for every element, which computes the same.
+#[test]
+fn a_default_that_defines_every_element_is_saved_with_all_of_them() {
+    for slots in [vec![], vec![("A1", "DimA * 2")]] {
+        let mut project = TestProject::new("test")
+            .with_sim_time(0.0, 1.0, 1.0)
+            .named_dimension("DimA", &["A1", "A2", "A3"])
+            .build_datamodel();
+        let z = arrayed_aux("z", &["DimA"], slots, Some("DimA * 2"), true);
+        project.models[0].variables = vec![z].into();
+        let mdl = project_to_mdl(&project).expect("write");
+        let results = run_project(&parse_mdl(&mdl).expect("the save reads"));
+        for (element, value) in [("z[a1]", 2.0), ("z[a2]", 4.0), ("z[a3]", 6.0)] {
+            assert_eq!(results[element][0], value, "{element}\n{mdl}");
+        }
+    }
+}
+
+/// Saving a file untouched keeps the elements its default defines, where the
+/// equation of the element it excepts is the default there.
+#[test]
+fn a_default_its_excepted_element_agrees_with_is_saved_as_it_was() {
+    let source = "B: b1, b2, b3 ~~|\nx[B] = 5, 7, 11 ~~|\n\
+                  c[B] :EXCEPT: [b3] = x[B] + x[b1] ~~|\nc[b3] = x[b3] + x[b1] ~~|\n";
+    let (_, save, warnings) = save_of(source);
+    assert_eq!(warnings, Vec::<String>::new());
+    assert!(
+        save.contains("c[B] :EXCEPT: [b3]=\n\tx[B] + x[b1]\n")
+            && save.contains("c[b3]=\n\tx[b3] + x[b1]\n"),
+        "{save}"
+    );
+    let results = run_project(&parse_mdl(&save).expect("the save reads"));
+    for (element, value) in [("c[b1]", 10.0), ("c[b2]", 12.0), ("c[b3]", 16.0)] {
+        assert_eq!(results[element][0], value, "{element}");
     }
 }
 
@@ -712,8 +754,8 @@ fn a_copy_that_does_not_read_as_the_default_keeps_its_equation() {
     assert_eq!(results["d[adult]"], vec![2.0, 2.0, 2.0]);
 
     // So such a default made elsewhere gains that exception when it is saved
-    // as MDL, and the save check, which compares the element as it reads,
-    // calls it a change to how `d` is written. It changes no result.
+    // as MDL. The save check asks what the engine compiles the element to, which
+    // is what the default is there, and calls it no change.
     let built = TestProject::new("fixed")
         .with_sim_time(0.0, 2.0, 1.0)
         .named_dimension("Age", &["young", "adult", "old"])
@@ -724,16 +766,6 @@ fn a_copy_that_does_not_read_as_the_default_keeps_its_equation() {
         .array_with_default_and_overrides("d[Age]", "c[Age] / c[young]", vec![("old", "0")])
         .build_datamodel();
     let changes = check_save(&built, SaveFormat::Mdl).expect("the check runs");
-    let changes: Vec<(ChangeKind, &str)> = changes
-        .iter()
-        .map(|change| (change.kind, change.reason.as_str()))
-        .collect();
-    assert_eq!(
-        changes,
-        [(
-            ChangeKind::Structure,
-            "'d' is computed as 'c[age] / c[age]' for element 'young' in the save, not as \
-             'c[age] / c[young]'"
-        )]
-    );
+    let changes: Vec<&str> = changes.iter().map(|c| c.reason.as_str()).collect();
+    assert_eq!(changes, [""; 0]);
 }

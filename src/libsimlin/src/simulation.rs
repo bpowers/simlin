@@ -9,7 +9,7 @@
 //! and time series from simulation results.
 
 use simlin_base::common::Ident;
-use simlin_engine::Vm;
+use simlin_engine::simulation::Simulation;
 use std::collections::HashMap;
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_double};
@@ -28,6 +28,83 @@ use crate::{
 /// with `$` and should not be visible to callers.
 fn is_internal_var(name: &str) -> bool {
     name.starts_with('$')
+}
+
+/// What the queries on loop scores need of the model as it was compiled: an edit
+/// of the project after that changes none of it, so they answer for the results
+/// they are asked about.
+#[derive(Default)]
+struct LoopData {
+    /// By loop id, in the order the loops were emitted: the denominators of
+    /// the relative scores are summed in it.
+    partitions: simlin_engine::indexmap::IndexMap<String, Vec<Option<usize>>>,
+    /// Lets a query name one element of a loop over an array (`r1[Boston]`).
+    element_index: HashMap<String, simlin_engine::ltm_post::LoopElementIndex>,
+    mode: Option<simlin_engine::db::LtmMode>,
+}
+
+/// Compiles a model for which the database is needed: one with a conveyor or a
+/// queue, a run that is asked for its loops, and one that does not compile, for
+/// what is said of it.
+///
+/// The contents and the database are taken as one: a build on the markers of
+/// one revision and the inputs of another is wrong. They stay a pair for as long
+/// as the database is held, with the contents' lock released, so their readers
+/// do not wait for the compile.
+fn compile_with_db(
+    project: &crate::SimlinProject,
+    model_name: &str,
+    overlay: simlin_engine::db::LtmOverlay,
+) -> (
+    std::result::Result<Simulation, simlin_base::Error>,
+    LoopData,
+) {
+    let (contents, mut db) = project.lock_contents_and_db();
+    let Some(source_project) = db.current_source_project() else {
+        return (
+            Err(simlin_base::Error {
+                kind: simlin_base::ErrorKind::Simulation,
+                code: simlin_base::ErrorCode::NotSimulatable,
+                details: Some("incremental compilation: no sync state available".to_string()),
+                place: None,
+            }),
+            LoopData::default(),
+        );
+    };
+    // Latch that this project has requested LTM at least once, while holding
+    // the lock `get_errors` takes: it is what lets that ask for the overlay's
+    // diagnostics (GH #466).
+    if overlay == simlin_engine::db::LtmOverlay::On {
+        project
+            .ltm_requested
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+    let simulation = Simulation::compile(&mut db, source_project, &contents, model_name, overlay);
+    // A model with a conveyor or a queue has no loop scores
+    // (docs/design/conveyors.md §9.6, queues.md §10.5), and
+    // `simlin_sim_get_ltm_mode` says Disabled. The request is latched above all
+    // the same, so `simlin_project_get_errors` says why there are none.
+    let has_scores = simulation
+        .as_ref()
+        .is_ok_and(|simulation| simulation.has_loop_scores(overlay));
+    let canonical = simlin_base::canonicalize(model_name);
+    let model = source_project.models(&*db).get(canonical.as_ref()).copied();
+    let loops = match model.filter(|_| has_scores) {
+        Some(model) => {
+            let crate::analysis::LtmSnapshots {
+                loop_partitions,
+                loop_element_index,
+                mode,
+            } = crate::analysis::ltm_snapshots(&db, source_project, model, model_name);
+            LoopData {
+                partitions: loop_partitions,
+                element_index: loop_element_index,
+                mode: Some(mode),
+            }
+        }
+        None => LoopData::default(),
+    };
+    (simulation, loops)
 }
 
 /// Creates a new simulation context
@@ -65,163 +142,23 @@ pub unsafe extern "C" fn simlin_sim_new(
             return ptr::null_mut();
         }
     };
-    let project_ptr = model_ref.project;
-    let project_ref = &*project_ptr;
+    let project_ref = &*model_ref.project;
+    let overlay = simlin_engine::db::LtmOverlay::from(enable_ltm);
 
-    // The shared dispatch `queue_compile::compile_sim` needs both the contents
-    // (the conveyor/queue marker scan and the expansion) and the db (the salsa
-    // inputs both branches compile against), and the two must agree: a build
-    // on a marker verdict from one revision and inputs from another is wrong.
-    // `lock_contents_and_db` hands out such a pair, which stays one for as
-    // long as the db is held, with the datamodel lock released, so its
-    // readers do not wait for the compile.
-    let (contents, mut db_locked) = project_ref.lock_contents_and_db();
-
-    // Salsa-based incremental compilation. Both LTM and non-LTM paths use the
-    // same pipeline, keyed on the requested overlay, so the two variants stay
-    // memoized side by side. A conveyor/queue model additionally routes
-    // through the special-stock expansion inside `compile_sim`, which compiles
-    // the db's EXPANDED `SourceProject` (also incrementally). The DB is kept in
-    // sync by apply_patch and project constructors, so this is typically a
-    // cache hit when nothing changed since the last patch.
-    type CompileSnapshot = (
-        std::result::Result<simlin_engine::queue_compile::SimBuild, simlin_base::Error>,
-        // An `IndexMap` (not a `HashMap`): the engine emits `loop_partitions`
-        // in loop emission order and the post-sim rel-loop-score denominator
-        // sums in that order, so the snapshot preserves it (GH #468).
-        simlin_engine::indexmap::IndexMap<String, Vec<Option<usize>>>,
-        HashMap<String, simlin_engine::ltm_post::LoopElementIndex>,
-        Option<simlin_engine::db::LtmMode>,
-    );
-    let (
-        incremental_result,
-        captured_loop_partitions,
-        captured_loop_element_index,
-        captured_ltm_mode,
-    ): CompileSnapshot = {
-        let db = &mut *db_locked;
-        if let Some(source_project) = db.current_source_project() {
-            // Latch that this project has requested LTM at least once. Done
-            // while holding the db lock (the same lock get_errors takes) so
-            // the latch is ordered against a concurrent get_errors. This is
-            // what lets get_errors ask for the overlay's diagnostics
-            // (auto-flip warning, etc.) for a project that simulated with
-            // LTM (GH #466).
-            if enable_ltm {
-                project_ref
-                    .ltm_requested
-                    .store(true, std::sync::atomic::Ordering::Release);
-            }
-            // The unified dispatch: an ordinary model compiles `source_project`
-            // incrementally; a conveyor/queue model is expanded and its expanded
-            // twin compiled in the db's second input slot, also incrementally.
-            let result = simlin_engine::queue_compile::compile_sim(
-                db,
-                source_project,
-                &contents,
-                &model_ref.model_name,
-                simlin_engine::db::LtmOverlay::from(enable_ltm),
-            );
-            // A special-stock build never synthesizes LTM variables: it compiles a
-            // DIFFERENT `SourceProject` (the expanded one, always without the
-            // overlay), so the sim is created WITHOUT instrumentation and
-            // `get_ltm_mode` reports Disabled. LTM over a conveyor/queue is a
-            // documented degradation (docs/design/conveyors.md §9.6, queues.md
-            // §10.5): the flow-to-stock link score treats a stock's net flow as
-            // its rate of change (plain INTEG), and neither special stock is
-            // INTEG. `enable_ltm=true` is still HONORED as a request via the
-            // `ltm_requested` latch above, so
-            // `simlin_project_get_errors` surfaces the ConveyorLtmDegraded /
-            // QueueLtmDegraded warning that explains why scores are absent.
-            let special = result.as_ref().map(|b| b.special).unwrap_or(false);
-
-            // Snapshot the LTM loop-partition mapping, per-loop slot metadata
-            // and resolved mode while the db is still locked
-            // (`analysis::ltm_snapshots`, the one derivation of them).
-            // Post-sim relative-loop-score and runtime-classification queries
-            // look up these snapshots instead of re-querying the db, so a
-            // subsequent `apply_patch` (rename/delete/restructure) does not
-            // invalidate scores against results that are still valid for the
-            // compilation-era loop structure.  The element index also lets
-            // the FFI accept subscripted IDs like `r1[Boston]` and resolve
-            // them against the loop_score's actual slot layout (issue #463).
-            let (loop_partitions, loop_element_index, ltm_mode) =
-                if enable_ltm && !special && result.is_ok() {
-                    let canonical = simlin_base::canonicalize(&model_ref.model_name);
-                    if let Some(sm) = source_project.models(&*db).get(canonical.as_ref()).copied() {
-                        let crate::analysis::LtmSnapshots {
-                            loop_partitions,
-                            loop_element_index,
-                            mode,
-                        } = crate::analysis::ltm_snapshots(
-                            &*db,
-                            source_project,
-                            sm,
-                            &model_ref.model_name,
-                        );
-                        (loop_partitions, loop_element_index, Some(mode))
-                    } else {
-                        (
-                            simlin_engine::indexmap::IndexMap::new(),
-                            HashMap::new(),
-                            None,
-                        )
-                    }
-                } else {
-                    (
-                        simlin_engine::indexmap::IndexMap::new(),
-                        HashMap::new(),
-                        None,
-                    )
-                };
-            (result, loop_partitions, loop_element_index, ltm_mode)
-        } else {
-            (
-                Err(simlin_base::Error {
-                    kind: simlin_base::ErrorKind::Simulation,
-                    code: simlin_base::ErrorCode::NotSimulatable,
-                    details: Some("incremental compilation: no sync state available".to_string()),
-                    place: None,
-                }),
-                simlin_engine::indexmap::IndexMap::new(),
-                HashMap::new(),
-                None,
-            )
-        }
+    // An ordinary model without loops asked for compiles from the contents
+    // alone, so it waits for no one who has the database, and no one waits for
+    // it.
+    let ready = (!enable_ltm).then(|| project_ref.compilation(&model_ref.model_name).1);
+    let (simulation, loops) = match ready.as_ref().and_then(|c| c.simulation()) {
+        Some(simulation) => (Ok(simulation.clone()), LoopData::default()),
+        None => compile_with_db(project_ref, &model_ref.model_name, overlay),
     };
-
-    // The plan sets are cached on the SimState (only for a special-stock model, so
-    // an ordinary sim's reset stays untouched) because reset() recreates the VM --
-    // it consumes itself via into_results on run -- and must re-attach the passes.
-    let (compiled, vm, vm_error, conveyor_plans, queue_plans) = match incremental_result {
-        Ok(build) => {
-            let simlin_engine::queue_compile::SimBuild {
-                compiled,
-                conveyor_plans,
-                queue_plans,
-                special,
-            } = build;
-            let (cached_conv, cached_queue) = if special {
-                (Some(conveyor_plans.clone()), Some(queue_plans.clone()))
-            } else {
-                (None, None)
-            };
-            match Vm::new(compiled.clone()) {
-                Ok(mut vm) => {
-                    if special {
-                        vm.set_conveyor_plans(conveyor_plans);
-                        vm.set_queue_plans(queue_plans);
-                    }
-                    (Some(compiled), Some(vm), None, cached_conv, cached_queue)
-                }
-                Err(err) => (Some(compiled), None, Some(err), cached_conv, cached_queue),
-            }
-        }
-        Err(err) => (None, None, Some(err), None, None),
+    let (run, run_error) = match simulation.as_ref().map(Simulation::run) {
+        Ok(Ok(run)) => (Some(run), None),
+        Ok(Err(err)) => (None, Some(err)),
+        Err(err) => (None, Some(err.clone())),
     };
-
-    // Release the db before the (lock-free) handle construction below.
-    drop(db_locked);
+    let simulation = simulation.ok();
 
     crate::model_ref(model);
     let sim = Box::new(SimlinSim {
@@ -230,17 +167,15 @@ pub unsafe extern "C" fn simlin_sim_new(
         state: OrderedMutex::new(
             Rank::SimState,
             SimState {
-                compiled,
-                vm,
-                vm_error,
+                simulation,
+                run,
+                run_error,
                 results: None,
                 overrides: HashMap::new(),
-                loop_partitions: captured_loop_partitions,
-                loop_element_index: captured_loop_element_index,
-                ltm_mode: captured_ltm_mode,
+                loop_partitions: loops.partitions,
+                loop_element_index: loops.element_index,
+                ltm_mode: loops.mode,
                 cached_rel_loop_scores: None,
-                conveyor_plans,
-                queue_plans,
             },
         ),
         ref_count: AtomicUsize::new(1),
@@ -285,18 +220,17 @@ pub unsafe extern "C" fn simlin_sim_run_to(
     clear_out_error(out_error);
     let sim_ref = ffi_try!(out_error, require_sim(sim));
     let mut state = sim_ref.state.lock().unwrap();
-    if let Some(ref mut vm) = state.vm {
-        if let Err(err) = vm.run_to(time) {
+    if let Some(ref mut run) = state.run {
+        if let Err(err) = run.run_to(time) {
             store_ffi_error(out_error, ffi_error_from_engine(&err));
         }
-    } else if let Some(ref err) = state.vm_error {
-        // Return the actual VM creation error instead of a generic message
+    } else if let Some(ref err) = state.run_error {
         store_ffi_error(out_error, ffi_error_from_engine(err));
     } else {
         store_error(
             out_error,
             SimlinError::new(SimlinErrorCode::Generic)
-                .with_message("simulation has not been initialised with a VM"),
+                .with_message("simulation has not been initialised with a run"),
         );
     }
 }
@@ -313,26 +247,25 @@ pub unsafe extern "C" fn simlin_sim_run_to_end(
     clear_out_error(out_error);
     let sim_ref = ffi_try!(out_error, require_sim(sim));
     let mut state = sim_ref.state.lock().unwrap();
-    if let Some(mut vm) = state.vm.take() {
-        match vm.run_to_end() {
+    if let Some(mut run) = state.run.take() {
+        match run.run_to_end() {
             Ok(_) => {
-                state.results = Some(vm.into_results());
+                state.results = Some(run.into_results());
                 state.cached_rel_loop_scores = None;
             }
             Err(err) => {
-                state.vm = Some(vm);
+                state.run = Some(run);
                 store_ffi_error(out_error, ffi_error_from_engine(&err));
             }
         }
     } else if state.results.is_none() {
-        // Return the actual VM creation error if available, otherwise generic message
-        if let Some(ref err) = state.vm_error {
+        if let Some(ref err) = state.run_error {
             store_ffi_error(out_error, ffi_error_from_engine(err));
         } else {
             store_error(
                 out_error,
                 SimlinError::new(SimlinErrorCode::Generic)
-                    .with_message("simulation has not been initialised with a VM"),
+                    .with_message("simulation has not been initialised with a run"),
             );
         }
     }
@@ -384,29 +317,19 @@ pub unsafe extern "C" fn simlin_sim_reset(sim: *mut SimlinSim, out_error: *mut *
     state.results = None;
     state.cached_rel_loop_scores = None;
 
-    if let Some(ref mut vm) = state.vm {
-        // Fast path: reuse existing VM allocation
-        vm.reset();
-    } else if let Some(ref compiled) = state.compiled {
-        // Recreate VM from cached compiled simulation
-        match Vm::new(compiled.clone()) {
-            Ok(mut new_vm) => {
-                // Re-attach the conveyor + queue passes dropped by the plain
-                // Vm::new (a model may carry both).
-                if let Some(ref plans) = state.conveyor_plans {
-                    new_vm.set_conveyor_plans(plans.clone());
-                }
-                if let Some(ref plans) = state.queue_plans {
-                    new_vm.set_queue_plans(plans.clone());
-                }
-                for (&off, &val) in &state.overrides {
-                    if let Err(err) = new_vm.set_value_by_offset(off, val) {
+    if let Some(ref mut run) = state.run {
+        run.reset();
+    } else if let Some(ref simulation) = state.simulation {
+        match simulation.run() {
+            Ok(mut run) => {
+                for (&column, &val) in &state.overrides {
+                    if let Err(err) = run.set_column(column, val) {
                         store_ffi_error(out_error, ffi_error_from_engine(&err));
                         return;
                     }
                 }
-                state.vm = Some(new_vm);
-                state.vm_error = None;
+                state.run = Some(run);
+                state.run_error = None;
             }
             Err(err) => {
                 store_ffi_error(out_error, ffi_error_from_engine(&err));
@@ -436,17 +359,17 @@ pub unsafe extern "C" fn simlin_sim_run_initials(
     clear_out_error(out_error);
     let sim_ref = ffi_try!(out_error, require_sim(sim));
     let mut state = sim_ref.state.lock().unwrap();
-    if let Some(ref mut vm) = state.vm {
-        if let Err(err) = vm.run_initials() {
+    if let Some(ref mut run) = state.run {
+        if let Err(err) = run.run_initials() {
             store_ffi_error(out_error, ffi_error_from_engine(&err));
         }
-    } else if let Some(ref err) = state.vm_error {
+    } else if let Some(ref err) = state.run_error {
         store_ffi_error(out_error, ffi_error_from_engine(err));
     } else {
         store_error(
             out_error,
             SimlinError::new(SimlinErrorCode::Generic)
-                .with_message("simulation has not been initialised with a VM"),
+                .with_message("simulation has not been initialised with a run"),
         );
     }
 }
@@ -501,14 +424,14 @@ pub unsafe extern "C" fn simlin_sim_get_value(
     };
 
     let state = sim_ref.state.lock().unwrap();
-    if let Some(ref vm) = state.vm {
-        if let Some(off) = vm.get_offset(&canon_name) {
-            *out_value = vm.get_value_now(off);
+    if let Some(ref run) = state.run {
+        if let Some(column) = run.column(&canon_name) {
+            *out_value = run.value(column);
         } else {
             store_error(
                 out_error,
                 SimlinError::new(SimlinErrorCode::UnknownDependency).with_message(format!(
-                    "variable '{}' is not available in the simulation VM",
+                    "variable '{}' is not available in the simulation",
                     canon_name
                 )),
             );
@@ -537,7 +460,7 @@ pub unsafe extern "C" fn simlin_sim_get_value(
         store_error(
             out_error,
             SimlinError::new(SimlinErrorCode::Generic)
-                .with_message("simulation has neither VM nor results; run the simulation first"),
+                .with_message("simulation has no run and no results; run the simulation first"),
         );
     }
 }
@@ -547,8 +470,8 @@ pub unsafe extern "C" fn simlin_sim_get_value(
 /// The value persists across `simlin_sim_reset`. Call `simlin_sim_clear_values`
 /// to remove all overrides and restore compiled defaults.
 ///
-/// Can be called even when the VM has been consumed by `simlin_sim_run_to_end`;
-/// the value will be stored and applied to the next VM created on reset.
+/// Can be called after `simlin_sim_run_to_end` too: the value is kept, and set
+/// in the run that a reset makes.
 ///
 /// # Safety
 /// - `sim` must be a valid pointer to a SimlinSim
@@ -584,18 +507,18 @@ pub unsafe extern "C" fn simlin_sim_set_value(
     };
 
     let mut state = sim_ref.state.lock().unwrap();
-    if let Some(ref mut vm) = state.vm {
-        match vm.set_value(&canon_name, val) {
-            Ok(off) => {
-                state.overrides.insert(off, val);
+    if let Some(ref mut run) = state.run {
+        match run.set_value(&canon_name, val) {
+            Ok(column) => {
+                state.overrides.insert(column, val);
             }
             Err(err) => {
                 store_ffi_error(out_error, ffi_error_from_engine(&err));
             }
         }
-    } else if let Some(ref compiled) = state.compiled {
-        if let Some(off) = compiled.get_offset(&canon_name) {
-            if !state.is_overridable_offset(off) {
+    } else if let Some(ref simulation) = state.simulation {
+        if let Some(column) = simulation.column(&canon_name) {
+            if !simulation.is_settable(column) {
                 let err = simlin_base::Error {
                     code: simlin_base::ErrorCode::BadOverride,
                     kind: simlin_base::ErrorKind::Simulation,
@@ -608,7 +531,7 @@ pub unsafe extern "C" fn simlin_sim_set_value(
                 store_ffi_error(out_error, ffi_error_from_engine(&err));
                 return;
             }
-            state.overrides.insert(off, val);
+            state.overrides.insert(column, val);
         } else {
             store_error(
                 out_error,
@@ -640,8 +563,8 @@ pub unsafe extern "C" fn simlin_sim_clear_values(
     let sim_ref = ffi_try!(out_error, require_sim(sim));
     let mut state = sim_ref.state.lock().unwrap();
     state.overrides.clear();
-    if let Some(ref mut vm) = state.vm {
-        vm.clear_values();
+    if let Some(ref mut run) = state.run {
+        run.clear_values();
     }
 }
 
@@ -654,10 +577,9 @@ pub unsafe extern "C" fn simlin_sim_clear_values(
 /// `simlin_sim_set_value` for the persistent-override contract).
 ///
 /// The offset is validated the same way `simlin_sim_set_value` validates a
-/// name: only an overridable constant -- a constant of the compiled program
-/// that no conveyor/queue pass writes, `SimState::is_overridable_offset` --
-/// is writable; any computed variable's offset rejects with `BadOverride` so
-/// saved simulation output cannot be silently rewritten.
+/// name: only a number written in the model is writable; any computed
+/// variable's offset rejects with `BadOverride` so saved simulation output
+/// cannot be silently rewritten.
 ///
 /// # Safety
 /// - `sim` must be a valid pointer to a SimlinSim
@@ -671,10 +593,7 @@ pub unsafe extern "C" fn simlin_sim_set_value_by_offset(
     clear_out_error(out_error);
     let sim_ref = ffi_try!(out_error, require_sim(sim));
     let mut state = sim_ref.state.lock().unwrap();
-    // Results only exist after a successful run, which requires a successful
-    // compile, so `compiled` is always Some alongside `results`; treating a
-    // missing CompiledSimulation as "not a constant" keeps the gate fail-safe.
-    let is_overridable = state.is_overridable_offset(offset);
+    let is_settable = state.is_settable(offset);
     if let Some(ref mut results) = state.results {
         if results.step_count == 0 || offset >= results.step_size {
             store_error(
@@ -686,9 +605,8 @@ pub unsafe extern "C" fn simlin_sim_set_value_by_offset(
             );
             return;
         }
-        if !is_overridable {
-            // Same gate as simlin_sim_set_value / Vm::set_value_by_offset:
-            // computed columns (flows, stocks, LTM scores, conveyor/queue
+        if !is_settable {
+            // Same gate as simlin_sim_set_value: computed columns (flows, stocks, LTM scores, conveyor/queue
             // pass-driven flows) are simulation output, not inputs, and must
             // not be silently rewritable in the saved results.
             let err = simlin_base::Error {
@@ -726,7 +644,7 @@ pub unsafe extern "C" fn simlin_sim_set_value_by_offset(
 /// Gets the column offset for a variable by name
 ///
 /// Returns the column offset for a variable name at the current context, or -1 if not found.
-/// This canonicalizes the name and resolves in the VM if present, otherwise in results.
+/// This canonicalizes the name and resolves in the run if present, otherwise in results.
 /// Intended for debugging/tests to verify name->offset resolution.
 ///
 /// # Safety
@@ -771,9 +689,9 @@ pub unsafe extern "C" fn simlin_sim_get_offset(
     };
 
     let state = sim_ref.state.lock().unwrap();
-    if let Some(ref vm) = state.vm {
-        if let Some(off) = vm.get_offset(&canon_name) {
-            *out_offset = off;
+    if let Some(ref run) = state.run {
+        if let Some(column) = run.column(&canon_name) {
+            *out_offset = column;
             return;
         }
     } else if let Some(ref results) = state.results {
@@ -815,12 +733,8 @@ pub unsafe extern "C" fn simlin_sim_get_var_count(
     let sim_ref = ffi_try!(out_error, require_sim(sim));
     let state = sim_ref.state.lock().unwrap();
 
-    if let Some(ref vm) = state.vm {
-        *out_count = vm
-            .names_as_strs()
-            .iter()
-            .filter(|n| !is_internal_var(n))
-            .count();
+    if let Some(ref run) = state.run {
+        *out_count = run.names().iter().filter(|n| !is_internal_var(n)).count();
     } else if let Some(ref results) = state.results {
         *out_count = results
             .offsets
@@ -865,8 +779,8 @@ pub unsafe extern "C" fn simlin_sim_get_var_names(
     let sim_ref = ffi_try!(out_error, require_sim(sim));
     let state = sim_ref.state.lock().unwrap();
 
-    let mut names_vec: Vec<String> = if let Some(ref vm) = state.vm {
-        vm.names_as_strs()
+    let mut names_vec: Vec<String> = if let Some(ref run) = state.run {
+        run.names()
             .into_iter()
             .filter(|n| !is_internal_var(n))
             .collect()
@@ -984,9 +898,8 @@ pub unsafe extern "C" fn simlin_sim_get_series(
     };
 
     let state = sim_ref.state.lock().unwrap();
-    if let Some(ref vm) = state.vm {
-        // VM is still alive -- extract series from its live data buffer
-        if let Some(series) = vm.get_series(&name) {
+    if let Some(ref run) = state.run {
+        if let Some(series) = run.series(&name) {
             let count = std::cmp::min(series.len(), len);
             for (i, &val) in series.iter().take(count).enumerate() {
                 *results_ptr.add(i) = val;
@@ -996,7 +909,7 @@ pub unsafe extern "C" fn simlin_sim_get_series(
             store_error(
                 out_error,
                 SimlinError::new(SimlinErrorCode::DoesNotExist)
-                    .with_message(format!("series '{}' not found in VM", name)),
+                    .with_message(format!("series '{}' not found in the simulation", name)),
             );
         }
     } else if let Some(ref results) = state.results {

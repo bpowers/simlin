@@ -568,6 +568,22 @@ fn next_available_uid(model: &datamodel::Model) -> i32 {
     max_var_uid.max(max_view_uid) + 1
 }
 
+/// Takes from `variable`, an edit of `stored`, the file it was read from when
+/// the edit gives it another equation or table. A save as Vensim writes such a
+/// variable as the reference that reads the file (`GET DIRECT CONSTANTS`), in
+/// place of the equation it has here, so keeping the reference would save the
+/// file's numbers and not the edit.
+pub(crate) fn release_from_its_file(variable: &mut Variable, stored: &Variable) {
+    let source = &stored.compat().data_source;
+    if source.is_some()
+        && variable.compat().data_source == *source
+        && (variable.get_equation() != stored.get_equation()
+            || variable.graphical_function() != stored.graphical_function())
+    {
+        variable.compat_mut().data_source = None;
+    }
+}
+
 fn upsert_variable(model: &mut datamodel::Model, mut variable: Variable) {
     let ident = canonicalize(variable.get_ident());
     if let Some(index) = model.variable_index(&ident) {
@@ -576,6 +592,7 @@ fn upsert_variable(model: &mut datamodel::Model, mut variable: Variable) {
         if variable.get_uid().is_none() {
             set_uid(&mut variable, model.variables[index].get_uid());
         }
+        release_from_its_file(&mut variable, &model.variables[index]);
         // An upsert of the variable as it is changes nothing, so the model
         // keeps the allocation it has and a copy of the project keeps sharing
         // it.
@@ -1783,11 +1800,12 @@ fn apply_upsert_view(
     let index = index as usize;
 
     if index < model.views.len() {
-        // A replacement view arrives with every element freshly allocated;
-        // each one it keeps as it was shares the replaced view's allocation.
         let mut view = view;
         let (datamodel::View::StockFlow(new), datamodel::View::StockFlow(old)) =
             (&mut view, &model.views[index]);
+        crate::editing::keep_unsaid(new, old);
+        // A replacement view arrives with every element freshly allocated;
+        // each one it keeps as it was shares the replaced view's allocation.
         new.elements
             .share_identical(&old.elements, datamodel::ViewElement::get_uid);
         model.views[index] = view;
@@ -2049,9 +2067,9 @@ mod tests {
             time_units: None,
         };
         let last_time = |project: &datamodel::Project, model: &str| {
-            let mut vm = simlin_engine::queue_compile::build_vm(project, model).expect("it builds");
-            vm.run_to_end().expect("it runs");
-            let results = simlin_engine::test_common::collect_results(&vm.into_results());
+            let run =
+                simlin_engine::test_common::run_as_a_host_does(project, model).expect("it runs");
+            let results = simlin_engine::test_common::collect_results(&run);
             results["time"].last().copied()
         };
         let set = ProjectPatch {

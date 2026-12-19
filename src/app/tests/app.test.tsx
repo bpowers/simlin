@@ -44,11 +44,13 @@ rs.mock('@firebase/auth', () => ({
 rs.mock('@simlin/diagram/HostedWebEditor', () => {
   const React = require('react');
   return {
-    HostedWebEditor: (props: { authenticatedUserId?: string; readOnlyMode?: boolean }) =>
+    HostedWebEditor: (props: { authenticatedUserId?: string; readOnlyMode?: boolean; projectName: string }) =>
       React.createElement(
         'div',
         {
           'data-testid': 'hosted-editor',
+          // The project this editor was mounted for, whatever it is told since.
+          'data-mounted-for': React.useState(props.projectName)[0],
           'data-auth-user': props.authenticatedUserId ?? '',
           'data-read-only': String(!!props.readOnlyMode),
         },
@@ -305,6 +307,21 @@ describe('App routing (Switch first-match semantics)', () => {
       expect(screen.queryByTestId('hosted-editor')).not.toBeNull();
     });
     expect(screen.queryByTestId('home')).toBeNull();
+  });
+
+  test('gives each project an editor of its own, also straight from one to another', async () => {
+    setLocation('/alice/widgets');
+    const { hook, navigate } = memoryLocation({ path: '/alice/widgets' });
+    render(
+      <Router hook={hook}>
+        <App />
+      </Router>,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('hosted-editor').getAttribute('data-mounted-for')).toBe('widgets');
+    });
+    act(() => navigate('/alice/gadgets'));
+    expect(screen.getByTestId('hosted-editor').getAttribute('data-mounted-for')).toBe('gadgets');
   });
 
   test('does not remount the Home route component when InnerApp re-renders', async () => {

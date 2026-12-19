@@ -45,6 +45,7 @@ name: WASM optimized-bundle check
       - main
     paths:
       - 'src/simlin-base/**'
+      - 'src/simlin-compiler/**'
       - 'src/simlin-diagram/**'
       - 'src/simlin-edit/**'
       - 'src/simlin-engine/**'
@@ -73,6 +74,7 @@ name: WASM optimized-bundle check
       - main
     paths:
       - 'src/simlin-base/**'
+      - 'src/simlin-compiler/**'
       - 'src/simlin-diagram/**'
       - 'src/simlin-edit/**'
       - 'src/simlin-engine/**'
