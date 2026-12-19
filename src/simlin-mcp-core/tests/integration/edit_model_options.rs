@@ -328,6 +328,31 @@ async fn simulation_settings_the_caller_leaves_out_stay_as_they_were() {
     expected.stop = 8.0;
     assert_eq!(read(&path).await.sim_specs, expected);
 
+    // Each setting alone changes that one and no other.
+    let alone = [
+        ("endTime", serde_json::json!(12.0)),
+        ("startTime", serde_json::json!(2.0)),
+        ("dt", serde_json::json!("0.25")),
+        ("saveStep", serde_json::json!(0.5)),
+        ("method", serde_json::json!("rk2")),
+        ("timeUnits", serde_json::json!("months")),
+    ];
+    for (setting, value) in alone {
+        settings(serde_json::json!({ setting: value }))
+            .await
+            .unwrap_or_else(|err| panic!("{setting} alone lands: {err:?}"));
+        match setting {
+            "endTime" => expected.stop = 12.0,
+            "startTime" => expected.start = 2.0,
+            "dt" => expected.dt = datamodel::Dt::Dt(0.25),
+            "saveStep" => expected.save_step = Some(datamodel::Dt::Dt(0.5)),
+            "method" => expected.sim_method = datamodel::SimMethod::RungeKutta2,
+            "timeUnits" => expected.time_units = Some("months".to_string()),
+            _ => unreachable!("a setting of the list"),
+        }
+        assert_eq!(read(&path).await.sim_specs, expected, "{setting}");
+    }
+
     settings(serde_json::json!({
         "startTime": 1.0, "endTime": 9.0, "dt": "0.5", "saveStep": 2.0, "method": "Euler", "timeUnits": "days",
     }))
@@ -344,27 +369,69 @@ async fn simulation_settings_the_caller_leaves_out_stay_as_they_were() {
     assert_eq!(read(&path).await.sim_specs, given);
 }
 
-/// A setting the engine has no such method or time step for is refused: the
-/// JSON reader would take it as Euler's method, or a step of 1.
+/// A setting that says nothing Simlin runs is refused, and nothing is written:
+/// a method or time step it does not have (the JSON reader would take it as
+/// Euler's, or a step of 1), a time no run can be made by, and a setting there
+/// is not.
 #[tokio::test]
 async fn simulation_settings_that_say_nothing_simlin_runs_are_refused() {
     let dir = tempfile::tempdir().unwrap();
     let path = write(dir.path(), &every_option());
     let before = std::fs::read(&path).unwrap();
-    for (setting, value) in [("method", "gear"), ("dt", "1/four"), ("dt", "a quarter")] {
+    let refused = [
+        (serde_json::json!({ "method": "gear" }), "gear"),
+        (serde_json::json!({ "dt": "1/four" }), "1/four"),
+        (serde_json::json!({ "dt": "a quarter" }), "a quarter"),
+        (serde_json::json!({ "dt": "0" }), "dt"),
+        (serde_json::json!({ "dt": "-1" }), "dt"),
+        (serde_json::json!({ "dt": "NaN" }), "dt"),
+        (serde_json::json!({ "dt": "inf" }), "dt"),
+        (serde_json::json!({ "dt": "1/0" }), "dt"),
+        (serde_json::json!({ "dt": "1/inf" }), "dt"),
+        (serde_json::json!({ "dt": "1/-4" }), "dt"),
+        (serde_json::json!({ "saveStep": -1.0 }), "saveStep"),
+        (
+            serde_json::json!({ "startTime": 9.0, "endTime": 3.0 }),
+            "end time",
+        ),
+    ];
+    for (given, says) in refused {
         let mut specs = serde_json::json!({ "startTime": 0.0, "endTime": 8.0 });
-        specs[setting] = value.into();
-        let refused = edit(&path, serde_json::json!({ "simSpecs": specs })).await;
-        let Err(AccessError::ParseError(reason)) = refused else {
-            panic!("{setting} {value} is refused");
+        for (setting, value) in given.as_object().unwrap() {
+            specs[setting] = value.clone();
+        }
+        let answer = edit(&path, serde_json::json!({ "simSpecs": specs })).await;
+        let Err(AccessError::ParseError(reason)) = answer else {
+            panic!("{given} is refused");
         };
-        assert!(reason.to_string().contains(value), "{reason}");
+        assert!(reason.to_string().contains(says), "{given}: {reason}");
         assert_eq!(std::fs::read(&path).unwrap(), before);
 
         let created = dir.path().join("new.sd.json");
         let input = serde_json::json!({ "projectPath": created, "simSpecs": specs });
         let input = serde_json::from_value(input).expect("the tool's input");
-        assert!(create_model(&TestFileSystemAccess, input).await.is_err());
+        assert!(
+            create_model(&TestFileSystemAccess, input).await.is_err(),
+            "{given}"
+        );
         assert!(!created.exists());
     }
+
+    // Given alone: a start is refused by the end the model has, and a save step
+    // of 0, which for a new model is one not given.
+    let end = read(&path).await.sim_specs.stop;
+    for alone in [
+        serde_json::json!({ "startTime": end + 1.0 }),
+        serde_json::json!({ "saveStep": 0.0 }),
+    ] {
+        let answer = edit(&path, serde_json::json!({ "simSpecs": alone })).await;
+        assert!(matches!(answer, Err(AccessError::ParseError(_))), "{alone}");
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+
+    // A name that is no setting's would otherwise change nothing, unsaid.
+    let mistaken = serde_json::json!({ "projectPath": path, "simSpecs": { "stopTime": 5.0 } });
+    let input: Result<simlin_mcp_core::tools::edit_model::EditModelInput, _> =
+        serde_json::from_value(mistaken);
+    assert!(input.is_err_and(|err| err.to_string().contains("stopTime")));
 }
