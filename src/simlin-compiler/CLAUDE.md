@@ -92,7 +92,7 @@ Nothing is asked of a run before it is made, and one that nobody asks for its lo
 - `edges.rs` has those links as a search has them, with macros' insides left out; `search.rs` finds every loop whose links act at one time, within a limit of work, and `strong.rs` the strongest at each row where that is too many; `tally.rs` adds up what is seen, and `choose.rs` picks what is worth telling.
 - `report.rs` puts names to loops, families and links; `periods.rs` says which loops led and when.
 
-A `LoopSearch` is of a run, or of what the equations make (`of_structure`): those have no scores, and the sign of each link is what trying it where the run starts gives.
+A `LoopSearch` is of a run, or of what the equations make (`of_structure`): those have no scores, and the sign of each link is what moving its source where the run starts shows: a little, then far, then with what is zero there taken as one (`score.rs`, `tried`).
 Where nothing moves in a run it is of the structure too.
 
 What holds there:

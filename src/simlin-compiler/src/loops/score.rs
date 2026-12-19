@@ -273,9 +273,17 @@ fn sources(links: &[Link]) -> impl Iterator<Item = u32> + '_ {
 /// for as many loops as are told.
 const TRIES: usize = 33;
 
-/// Each link's sign where a run starts, found by moving its source a little and
-/// then a lot, up and down, as scores by which the loops of the structure can be
-/// searched for.
+/// How far a source is moved to see what sign its link has, as parts of what it
+/// is: a little, and where that shows nothing far.
+const MOVED: [[f64; 4]; 2] = [[1e-3, -1e-3, 0.1, -0.1], [1.0, -0.5, 99.0, -0.99]];
+
+/// Each link's sign where a run starts, as scores by which the loops of the
+/// structure can be searched for.
+///
+/// It is found by moving the source, a little and then far, up and down. A link
+/// that shows nothing there -- the least of two that is not the less, a rate of
+/// what there is none of yet -- is tried again with each variable that is zero as
+/// one, which is how a person reads such an equation.
 ///
 /// Every link has a score of one half at each row, so that a longer loop scores
 /// less and nothing else tells two apart. A sign that depends on how far, or
@@ -284,8 +292,16 @@ const TRIES: usize = 33;
 pub fn tried(ready: &Ready, history: &History) -> Result<Scores, Box<Finding>> {
     let mut run = ready.run(history)?;
     run.start()?;
-    let start = run.memory();
-    let mut memory = start.to_vec();
+    let program = ready.compiled.program();
+    let start = run.memory().to_vec();
+    let mut some = start.clone();
+    for slot in &program.slots {
+        let of = &mut some[slot.at as usize..][..slot.len as usize];
+        of.iter_mut().filter(|v| **v == 0.0).for_each(|v| *v = 1.0);
+    }
+    // What a source is moved from is as it was, whatever working an equation out
+    // leaves in the memory.
+    let mut states = [start, some].map(|memory| (memory.clone(), memory));
     let mut again = Machine::new(ready);
     let mut of = Vec::with_capacity(ready.links.links.len() * TRIES);
     for m in &ready.links.moves {
@@ -296,30 +312,38 @@ pub fn tried(ready: &Ready, history: &History) -> Result<Scores, Box<Finding>> {
                 .for_each(|l| push(&mut of, l.weight > 0.0, l.weight < 0.0));
             continue;
         };
-        let change_of = |l: &Link, given: &[f64], still: &[f64]| {
-            let points = &ready.links.points[l.points.0 as usize..l.points.1 as usize];
-            let change = |&p: &u32| given[p as usize] - still[p as usize];
-            points.iter().map(change).sum::<f64>()
-        };
-        let still = again.run(e, &mut memory).to_vec();
+        let points = |l: &Link| &ready.links.points[l.points.0 as usize..l.points.1 as usize];
         // Whether each was seen to move with its source, and against it.
         let mut seen = vec![(false, false); these.len()];
-        for part in [1e-3, -1e-3, 0.1, -0.1] {
-            let moved = |p: u32| {
-                let x = start[p as usize];
-                x + part * if x == 0.0 { 1.0 } else { x.abs() }
-            };
-            let Some(given) = again.run_moved(e, these, moved, &mut memory) else {
-                continue;
-            };
-            for (l, (with, against)) in these.iter().zip(&mut seen) {
-                let change = change_of(l, given, &still);
-                if change.abs() > 1e-12 * start[l.to as usize].abs() {
-                    *if (change > 0.0) == (part > 0.0) {
-                        with
-                    } else {
-                        against
-                    } = true;
+        for (from, memory) in &mut states {
+            for parts in MOVED {
+                let unseen: Vec<bool> = seen.iter().map(|s| *s == (false, false)).collect();
+                if !unseen.contains(&true) {
+                    break;
+                }
+                let still = again.run(e, memory).to_vec();
+                for part in parts {
+                    let moved = |p: u32| {
+                        let x = from[p as usize];
+                        x + part * if x == 0.0 { 1.0 } else { x.abs() }
+                    };
+                    let Some(given) = again.run_moved(e, these, moved, memory) else {
+                        continue;
+                    };
+                    let tried = these.iter().zip(&mut seen).zip(&unseen);
+                    for ((l, (with, against)), _) in tried.filter(|(_, unseen)| **unseen) {
+                        let at =
+                            |of: &[f64]| points(l).iter().map(|&p| of[p as usize]).sum::<f64>();
+                        let (given, still) = (at(given), at(&still));
+                        let change = given - still;
+                        if change.abs() > 1e-12 * still.abs() {
+                            *if (change > 0.0) == (part > 0.0) {
+                                with
+                            } else {
+                                against
+                            } = true;
+                        }
+                    }
                 }
             }
         }
@@ -335,7 +359,7 @@ pub fn tried(ready: &Ready, history: &History) -> Result<Scores, Box<Finding>> {
 
 /// Adds the scores of a link that was seen to have one sign or the other.
 fn push(of: &mut Vec<f64>, with: bool, against: bool) {
-    let mut bits = (of.len() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    let mut bits = (of.len() as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
     bits ^= bits >> 29;
     of.push(0.0);
     of.extend((1..TRIES).map(|t| {

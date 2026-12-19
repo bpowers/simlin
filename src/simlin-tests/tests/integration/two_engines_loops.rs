@@ -461,8 +461,6 @@ const EXPECTED: &[Row] = &[
     ("test/arms_race_3party/arms_race.stmx", &[(LinkSign, 1)], &[WHERE_IT_STARTS]),
     ("test/array_sum_simple/array_sum_simple.xmile", &[(LinkOnlyOld, 1)], &[NEVER_READ]),
     ("test/bobby/vdf/econ/mark2.mdl", &[(ModelSign, 1), (LinkSign, 2)], &[WHERE_IT_STARTS]),
-    ("test/bobby/vdf/model_editing/10_reformat.mdl", &[(LinkSign, 1)], &[WHERE_IT_STARTS]),
-    ("test/bobby/vdf/model_editing/9_smooth_time.mdl", &[(LinkSign, 1)], &[WHERE_IT_STARTS]),
     ("test/builtin_init/builtin_init.stmx", &[(LinkOnlyOld, 1)], &[AT_THE_START]),
     ("test/cross_agg_ltm/cross_agg.stmx", &[(OnlyOld, 4), (Total, 3), (ModelOnlyOld, 4)], &[SUM_ONCE]),
     ("test/land_model/land_model.stmx", &[(Periods, 77), (LinkOnlyOld, 3), (LinkSign, 2)], &[TIES, AT_THE_START, WHERE_IT_STARTS]),

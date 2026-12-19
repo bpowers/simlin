@@ -610,14 +610,15 @@ fn a_model_at_rest_is_told_by_its_structure() {
         all.sort_by(|a, b| a.0.cmp(&b.0));
         all
     };
-    // Where `t` stands it pulls neither way, and `odd` grows on both sides.
+    // `odd` grows on both sides of where `t` stands. What it multiplies is held
+    // back though it is nothing there.
     assert_eq!(
         said(&rest),
         [
             ("in s".into(), Sign::Plus),
             ("odd wander t".into(), Sign::Mixed),
             ("out s".into(), Sign::Minus),
-            ("t wander".into(), Sign::Mixed),
+            ("t wander".into(), Sign::Minus),
         ]
     );
     let moves = loops_of(&history(&text("40")));
@@ -631,6 +632,32 @@ fn a_model_at_rest_is_told_by_its_structure() {
         let mut search = LoopSearch::of_structure(&history).unwrap();
         assert!(search.advance(u64::MAX));
         assert_eq!(search.finish(&[]).loops.len(), 4);
+    }
+}
+
+/// A loop that does nothing where a run starts has the sign that it has further
+/// on, or where there is something of what there is none of yet. One that turns
+/// has none.
+#[test]
+fn a_loop_that_starts_with_nothing_has_a_sign() {
+    for (flow, sign) in [
+        ("MIN(10, 0.1 * s)", Sign::Plus),
+        ("0 - MIN(10, 0.1 * s)", Sign::Minus),
+        ("MAX(0, 2 * s - 9000)", Sign::Plus),
+        ("rate * s * none", Sign::Plus),
+        ("(400 - s) * none", Sign::Minus),
+        ("LOOKUP(flat, s)", Sign::Plus),
+        ("ABS(s - 500)", Sign::Mixed),
+        ("none * 0 * s", Sign::Mixed),
+    ] {
+        let text = format!(
+            "run 0 to 4 by 1\ntable flat = (0,3) (1000,3) (5000,9)\nnone = 0\nrate = 0.2\nstock s = 500 + f\nf = {flow}"
+        );
+        let mut search = LoopSearch::of_structure(&history(&text)).unwrap();
+        assert!(search.advance(u64::MAX));
+        let told = search.finish(&[]);
+        assert_eq!(chains(&told), ["f s"]);
+        assert_eq!(told.loops[0].sign, sign, "{flow}");
     }
 }
 
