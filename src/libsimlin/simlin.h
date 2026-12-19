@@ -1437,10 +1437,12 @@ void simlin_model_get_sim_specs_json(SimlinModel *model,
                                      uintptr_t *out_len,
                                      SimlinError **out_error);
 
-// Install the panic hook so that subsequent panics stash their message
-// in a buffer readable via `simlin_get_panic_message()`.
+// Make the library ready: run what it has to run as it starts, and install the
+// panic hook so that subsequent panics stash their message in a buffer readable
+// via `simlin_get_panic_message()`.
 //
-// Call once from JS after WASM instantiation.
+// A WASM host has to call it before any other function, once after it
+// instantiates the module.  A native one need not.
 void simlin_init(void);
 
 // Return the last panic message as a null-terminated C string, or null

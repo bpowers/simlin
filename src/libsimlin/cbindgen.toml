@@ -19,7 +19,8 @@ include = []
 [export]
 # Explicitly include the types we want
 include = ["SimlinErrorCode", "SimlinErrorKind", "SimlinUnitErrorKind", "SimlinLoopPolarity", "SimlinLoop", "SimlinLoops", "SimlinProject", "SimlinModel", "SimlinSim", "SimlinResults", "SimlinError", "SimlinErrorDetail", "SimlinJsonFormat", "SimlinSaveFormat"]
-exclude = []
+# The linker's, which `simlin_init` calls in a wasm module: no other target has it.
+exclude = ["__wasm_call_ctors"]
 item_types = ["constants", "enums", "structs", "unions", "typedefs", "opaque", "functions"]
 
 [export.rename]

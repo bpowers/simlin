@@ -2,7 +2,8 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
-//! Custom panic hook for WASM builds.
+//! What a host does once before anything else ([`simlin_init`]), and the custom
+//! panic hook for WASM builds.
 //!
 //! With `panic = "abort"`, destructors don't run after a panic, so
 //! `console_error_panic_hook` (which needs wasm-bindgen) isn't an option.
@@ -29,12 +30,31 @@ fn install() {
     }));
 }
 
-/// Install the panic hook so that subsequent panics stash their message
-/// in a buffer readable via `simlin_get_panic_message()`.
+#[cfg(target_family = "wasm")]
+extern "C" {
+    /// The functions a module has to run as it starts, which the linker puts
+    /// together: salsa's queries list themselves in them.
+    fn __wasm_call_ctors();
+}
+
+/// Make the library ready: run what it has to run as it starts, and install the
+/// panic hook so that subsequent panics stash their message in a buffer readable
+/// via `simlin_get_panic_message()`.
 ///
-/// Call once from JS after WASM instantiation.
+/// A WASM host has to call it before any other function, once after it
+/// instantiates the module.  A native one need not.
+//
+// Never leave the call of the start functions out.  The linker takes a module
+// that does not make it for a program that is called once, and has every export
+// make it first: 11 ms of the thousands of calls in one edit of C-LEARN.
 #[no_mangle]
 pub extern "C" fn simlin_init() {
+    #[cfg(target_family = "wasm")]
+    // SAFETY: the linker defines it, with no arguments, and each start function
+    // is written to be run at any time before what it registers is used.
+    unsafe {
+        __wasm_call_ctors()
+    };
     install();
 }
 
