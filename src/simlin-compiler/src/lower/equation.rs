@@ -219,6 +219,12 @@ impl Lower<'_> {
             .collect();
         let var = self.flat.var(v);
         let (scope, dims, len, tables) = (var.scope, var.dims.clone(), var.len, var.tables);
+        // One table with no points yet is as good as none: the equation stands.
+        let tables = if self.is_one_empty(tables) {
+            (0, 0)
+        } else {
+            tables
+        };
         let all = clauses
             .iter()
             .enumerate()
@@ -339,6 +345,11 @@ impl Lower<'_> {
             written: true,
         };
         Some(numbers.into_iter().enumerate().map(one).collect())
+    }
+
+    /// Whether a variable's tables are one that has no points.
+    pub fn is_one_empty(&self, tables: (u32, u32)) -> bool {
+        tables.1 == 1 && self.flat.tables[tables.0 as usize].x.is_empty()
     }
 
     /// `x` looked up in the variable's own table, the one at an element where

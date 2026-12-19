@@ -304,6 +304,50 @@ fn what_is_refused_is_refused_with_its_loops() {
     }
 }
 
+/// A graphical function with no points yet leaves a variable its equation, for
+/// all of an array or for an element; and to look something up in it is an
+/// error.
+#[test]
+fn a_table_with_no_points_leaves_the_equation() {
+    let of = |y: &[f64]| datamodel::GraphicalFunction {
+        kind: datamodel::GraphicalFunctionKind::Continuous,
+        x_points: None,
+        y_points: y.to_vec(),
+        x_scale: datamodel::GraphicalFunctionScale { min: 0.0, max: 1.0 },
+        y_scale: datamodel::GraphicalFunctionScale { min: 0.0, max: 1.0 },
+    };
+    let element = |name: &str, y: &[f64]| (name.to_string(), "2".to_string(), None, Some(of(y)));
+    let mut project = TestProject::new("p")
+        .named_dimension("D", &["d1", "d2"])
+        .aux_with_gf("x", "7", of(&[]))
+        .aux_with_gf("t", "", of(&[]))
+        .array_aux("a[D]", "0")
+        .build_datamodel();
+    project.models[0].variables.rewrite(|all| {
+        let elements = vec![element("d1", &[]), element("d2", &[5.0, 6.0])];
+        let equation = datamodel::Equation::Arrayed(vec!["D".to_string()], elements, None, false);
+        let Some(datamodel::Variable::Aux(a)) = all.last_mut() else {
+            unreachable!("the array is last")
+        };
+        a.equation = equation;
+    });
+    assert_eq!(said(&project), (vec![], None));
+    let run = crate::test_common::run_as_a_host_does(&project, "main").expect("it runs");
+    let values = crate::test_common::collect_results(&run);
+    let first = |name: &str| values[name][0];
+    assert_eq!(
+        [first("x"), first("a[d1]"), first("a[d2]")],
+        [7.0, 2.0, 6.0]
+    );
+
+    let used = TestProject::new("p")
+        .aux_with_gf("t", "", of(&[]))
+        .aux("y", "LOOKUP(t, 1)", None);
+    let (found, refused) = said(&used.build_datamodel());
+    assert_eq!(found, ["Error bad_table main.y"]);
+    assert!(refused.unwrap().contains("'t' has no points to look up in"));
+}
+
 /// Every value has one name in both engines, however many elements its variable
 /// has: an array of one is named as one value is.
 #[test]

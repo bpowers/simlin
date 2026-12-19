@@ -124,6 +124,10 @@ impl Lower<'_> {
         {
             self.report(v, text, fault);
         }
+        if self.is_one_empty(self.flat.var(v).tables) {
+            let message = format!("'{}' has no points to look up in", self.name_of(v));
+            return fault(FindingKind::Table, span, message);
+        }
         // One table is every element's, and is read by none that there is not.
         let one = self.flat.var(v).tables.1 == 1;
         if one && subscripts.is_none() {
