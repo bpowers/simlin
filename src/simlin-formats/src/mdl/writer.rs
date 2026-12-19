@@ -15,6 +15,7 @@ use std::fmt::Write;
 
 use super::builtins::{SymbolClass, classify_symbol, to_lower_space};
 use super::convert::is_external_data_placeholder;
+use super::lexer::{RawLexer, RawToken};
 use simlin_base::ast::{
     BinaryOp, Expr0, IndexExpr0, NodeShape, UnaryOp, Visitor, paren_if_necessary,
 };
@@ -2554,99 +2555,61 @@ fn wrap_initial(eqn: &str, init: &str) -> String {
     format!("init({eqn}, {init})")
 }
 
-/// Split an MDL equation string into tokens suitable for line wrapping.
+/// Split an MDL equation string into pieces between which a line may break.
 ///
-/// Tokens preserve the original text exactly -- concatenating them yields
-/// the input.  The split points are chosen so that line breaks can be
-/// inserted *between* tokens at natural boundaries: after commas (with
-/// their trailing space), before binary operators, or after open parens.
-fn tokenize_for_wrapping(eqn: &str) -> Vec<String> {
-    let mut tokens: Vec<String> = Vec::new();
-    let mut current = String::new();
-    let mut chars = eqn.chars().peekable();
-
-    while let Some(&c) = chars.peek() {
-        match c {
-            ',' => {
-                current.push(chars.next().unwrap());
-                // Absorb trailing space after comma so it stays with the comma token
-                if chars.peek() == Some(&' ') {
-                    current.push(chars.next().unwrap());
-                }
-                tokens.push(std::mem::take(&mut current));
+/// The pieces are slices of the text, so concatenating them yields the input.
+/// Where one ends is the reader's own to say (`RawLexer`): only between two of
+/// its tokens, since a number's exponent holds a sign and a quoted name holds
+/// anything, a comma or an operator among it, and a continuation drops the
+/// white space after it. Of those places, a line may break after a comma (with
+/// its trailing space), on either side of a binary operator, and on either side
+/// of a bracket. Text the lexer does not read is not broken.
+fn pieces_for_wrapping(eqn: &str) -> Vec<&str> {
+    let mut pieces = Vec::new();
+    let mut from = 0;
+    let mut cut = |at: usize| {
+        if at > from {
+            pieces.push(&eqn[from..at]);
+            from = at;
+        }
+        at
+    };
+    // The last place a line may break, and whether a sign there would be the
+    // sign of what follows it, which it stays with.
+    let (mut last, mut sign_next) = (0, true);
+    for token in RawLexer::new(eqn) {
+        let Ok((start, token, end)) = token else {
+            break;
+        };
+        match token {
+            RawToken::Comma => {
+                let space = eqn[end..].starts_with(' ');
+                last = cut(end + usize::from(space));
+                sign_next = true;
             }
-            '(' | ')' | '[' | ']' => {
-                if !current.is_empty() {
-                    tokens.push(std::mem::take(&mut current));
-                }
-                current.push(chars.next().unwrap());
-                tokens.push(std::mem::take(&mut current));
+            RawToken::LParen | RawToken::RParen | RawToken::LBracket | RawToken::RBracket => {
+                cut(start);
+                last = cut(end);
+                sign_next = matches!(token, RawToken::LParen);
             }
-            '+' | '-' | '*' | '/' | '^' => {
-                // Emit the accumulated text before the operator so a
-                // line break can be inserted before the operator.
-                // But first check if this minus/plus is at the very start
-                // or follows an operator/open-paren (i.e. is unary).
-                let is_unary = current.is_empty()
-                    && tokens.last().is_none_or(|t| {
-                        let trimmed = t.trim();
-                        trimmed.is_empty()
-                            || trimmed.ends_with('(')
-                            || trimmed.ends_with(',')
-                            || trimmed == "+"
-                            || trimmed == "-"
-                            || trimmed == "*"
-                            || trimmed == "/"
-                            || trimmed == "^"
-                    });
-                if is_unary {
-                    current.push(chars.next().unwrap());
-                } else {
-                    if !current.is_empty() {
-                        tokens.push(std::mem::take(&mut current));
-                    }
-                    // Emit the operator as its own token so line breaks can be inserted before it.
-                    current.push(chars.next().unwrap());
-                    tokens.push(std::mem::take(&mut current));
-                }
+            RawToken::Plus | RawToken::Minus | RawToken::Mul | RawToken::Div | RawToken::Exp
+                if !(sign_next && start == last) =>
+            {
+                cut(start);
+                last = cut(end);
+                sign_next = true;
             }
-            '\'' => {
-                // Quoted literal -- consume the whole thing as one piece
-                current.push(chars.next().unwrap());
-                while let Some(&ch) = chars.peek() {
-                    current.push(chars.next().unwrap());
-                    if ch == '\'' {
-                        break;
-                    }
-                }
-            }
-            '"' => {
-                // Quoted identifier -- consume the whole thing
-                current.push(chars.next().unwrap());
-                while let Some(&ch) = chars.peek() {
-                    current.push(chars.next().unwrap());
-                    if ch == '"' {
-                        break;
-                    }
-                }
-            }
-            _ => {
-                current.push(chars.next().unwrap());
-            }
+            _ => {}
         }
     }
-
-    if !current.is_empty() {
-        tokens.push(current);
-    }
-
-    tokens
+    cut(eqn.len());
+    pieces
 }
 
 /// Wrap a long equation with backslash-newline continuations in Vensim style.
 ///
 /// Short equations (fitting within `max_line_len` characters) pass through
-/// unchanged.  Longer ones are split at token boundaries with `\\\n\t\t`
+/// unchanged.  Longer ones are split between pieces with `\\\n\t\t`
 /// continuation sequences (backslash, newline, two tabs for continuation
 /// indent under the single-tab equation indent).
 fn wrap_equation_with_continuations(eqn: &str, max_line_len: usize) -> String {
@@ -2654,22 +2617,21 @@ fn wrap_equation_with_continuations(eqn: &str, max_line_len: usize) -> String {
         return eqn.to_string();
     }
 
-    let tokens = tokenize_for_wrapping(eqn);
     let mut result = String::new();
     let mut current_line_len: usize = 0;
 
-    for token in &tokens {
-        // If adding this token would exceed the limit and we already have
+    for piece in pieces_for_wrapping(eqn) {
+        // If adding this piece would exceed the limit and we already have
         // content on the current line, break before it.
-        if current_line_len + token.len() > max_line_len && current_line_len > 0 {
+        if current_line_len + piece.len() > max_line_len && current_line_len > 0 {
             // Trim trailing whitespace from the current line before the break
             let trimmed_end = result.trim_end_matches(' ').len();
             result.truncate(trimmed_end);
             result.push_str("\\\n\t\t");
             current_line_len = 0;
         }
-        result.push_str(token);
-        current_line_len += token.len();
+        result.push_str(piece);
+        current_line_len += piece.len();
     }
 
     result

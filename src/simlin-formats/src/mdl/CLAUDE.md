@@ -122,6 +122,8 @@ Tests: `import_loss_tests.rs` (a sketch holding one of each) and [simlin-tests/t
   Residual, a limit of the format: elements that differ, over a dimension sharing its elements with one declared earlier, read back over the earlier one (`writer_arrayed_tests`).
   An equation that computes a subscript (`aging[Age - 1]`) is written once per element, each computed index the element it comes to (`per_element_for_vensim`): Vensim "does not allow the use of numeric subscripts" (Reference Guide, VECTOR ELM MAP, vensim.com/documentation/22095.html).
   The save then opens with an equation for each element, and the writer warns of each such variable; an index that comes to no element is written `NaN`, which Vensim does not read, and the warning names the element.
+- **A line breaks only between tokens** (`pieces_for_wrapping`, the one place the writer continues an equation on another line), as the reader's own lexer finds them, since a continuation drops the white space after it: inside a quoted name it would write another name.
+  Gate: `a_line_of_a_corpus_equation_breaks_only_between_tokens`.
 - **Free-text sanitization choke point** (`sanitize_free_text`, #849).
   Every modeler-authored free-text sink (variable units/documentation, group name/doc, `22:` unit-equivalence tokens) routes through one function, so a structural character cannot terminate a construct early and re-parse the remainder as phantom variables.
   It maps `|` -> `/` (non-whitespace, so a field-final `|` cannot become a trim-sensitive trailing space), the four section-terminator runs -> space, and per-field separators (`~` in units, `,` in a `22:` token) -> space.
