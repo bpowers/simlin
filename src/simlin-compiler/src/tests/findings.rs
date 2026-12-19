@@ -296,8 +296,7 @@ fn what_is_wrong_with_tables() {
     );
 }
 
-/// What a map by offsets counts from is an element of an array, and the same one
-/// all through a run.
+/// What a map by offsets counts from is an element of a variable.
 #[test]
 fn a_map_needs_an_element_to_count_from() {
     let head = "dim D = p q\nx[D] = D + TIME\nn = 1";
@@ -305,19 +304,46 @@ fn a_map_needs_an_element_to_count_from() {
         head,
         &[
             (
-                "y[D] = VECTOR ELM MAP(x[n], D - 1)",
+                "y[D] = VECTOR ELM MAP(PREVIOUS(x[n]), D - 1)",
                 Unsupported,
-                "which element VECTOR ELM MAP counts from cannot change as the model runs",
-            ),
-            (
-                "y[D] = VECTOR ELM MAP(PREVIOUS(x[p]), D - 1)",
-                Arguments,
-                "VECTOR ELM MAP counts from an element of an array, and this is one number",
+                "worked out by a function: give it a variable of its own",
             ),
             (
                 "y[D] = VECTOR ELM MAP(5 + TIME, D - 1)",
                 Arguments,
-                "and this is one number",
+                "VECTOR ELM MAP counts from an element of an array, and this is one number",
+            ),
+            (
+                "y[D] = VECTOR ELM MAP(x[*], D - 1)",
+                Dimensions,
+                "VECTOR ELM MAP counts from one element, and this is several",
+            ),
+            (
+                "y = VECTOR ELM MAP(PREVIOUS(x[*]), 1)",
+                Dimensions,
+                "VECTOR ELM MAP counts from one element, and this is several",
+            ),
+            (
+                "y = VECTOR ELM MAP(x, 1)",
+                Dimensions,
+                "'x' is an array over 'd' where one value belongs",
+            ),
+            // What is kept beside the equation, and what is worked out in it
+            // where each term of a reduction has an element of its own.
+            (
+                "y[D] = VECTOR ELM MAP(PREVIOUS(x[D] + 0), D - 1)",
+                Unsupported,
+                "worked out by a function: give it a variable of its own",
+            ),
+            (
+                "y[D] = VECTOR ELM MAP(SMTH1(x[D], 3), D - 1)",
+                Unsupported,
+                "worked out by a function: give it a variable of its own",
+            ),
+            (
+                "y = SUM(VECTOR ELM MAP(x[*] * 1, 0 * x[*]))",
+                Unsupported,
+                "worked out in a reduction: give it a variable of its own",
             ),
         ],
     );
@@ -333,6 +359,11 @@ fn an_allocation_needs_a_profile() {
                 "y[B] = ALLOCATE AVAILABLE(r[B], p[B,1], 1)",
                 Arguments,
                 "is 4 numbers -- its kind, priority, width and one more -- and these are 3",
+            ),
+            (
+                "y[B] = ALLOCATE AVAILABLE(r[B], q[B,3], 1)",
+                Arguments,
+                "a requester's profile is read from the first of its 4 numbers, and this names number 3",
             ),
             (
                 "y[B] = ALLOCATE AVAILABLE(r[B], 3, 1)",

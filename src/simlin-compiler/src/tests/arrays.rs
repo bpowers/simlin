@@ -130,15 +130,42 @@ fn what_a_reference_reads() {
             // A variable may have a dimension's name.
             ("R = 2\ny = x[R]", "y", &[2.0]),
             ("dim P = b c\ny[P] = x[*:P]", "y[c]", &[4.0]),
-            // As a value a part's element counts in the whole; in a subscript
-            // it counts along what is subscripted.
-            ("dim P = b c\nw[b] = 7\nw[c] = 8\ny[P] = P", "y[b]", &[2.0]),
+            // As a value a part's element counts in the part, or in the whole
+            // where the part is declared to be of one; in a subscript that one
+            // counts along what is subscripted.
+            ("dim P = b c\ny[P] = P", "y[b]", &[1.0]),
+            ("dim P = b c of D\ny[P] = P", "y[b]", &[2.0]),
+            ("dim P = c b of D\ny[P] = P", "y[c]", &[3.0]),
+            ("dim P = b c\ny[P] = x[P - 1]", "y[c]", &[1.0]),
+            ("dim P = b c of D\ny[P] = x[P - 1]", "y[c]", &[2.0]),
             (
-                "dim P = b c\nv[P] = P + 5\ny[P] = v[P - 1]",
+                "dim P = b c of D\ny[P] = x[P - 1 + 0 * TIME]",
+                "y[b]",
+                &[1.0],
+            ),
+            ("dim P = b c\nv[P] = P + 5\ny[P] = v[P - 1]", "y[c]", &[6.0]),
+            (
+                "dim P = b c of D\nv[P] = P + 5\ny[P] = v[P - 1]",
                 "y[c]",
                 &[2.0 + 5.0],
             ),
-            ("dim P = b c\ny[P] = x[P - 1]", "y[b]", &[1.0]),
+            (
+                "dim P = b c of D\ny[D] = IF D = P.b THEN 1 ELSE 0",
+                "y[a]",
+                &[1.0],
+            ),
+            (
+                "dim P = b c of D\ny = SUM(IF P = 3 THEN x[*:P] ELSE 0)",
+                "y",
+                &[4.0],
+            ),
+            // By a mapping onto the part, which is of another.
+            (
+                "dim P = b c of D\ndim G = u v\nmap G -> P: u=c v=b\ny[G] = P",
+                "y[u]",
+                &[3.0],
+            ),
+            ("dim P = 2 of N\ndim N = 3\ny[P] = P", "y[2]", &[2.0]),
             // One dimension twice: the first is the row and the second the
             // column.
             ("s[D,D] = D * 10\nt[D,D] = s[D,D] + x[D]", "t[b,c]", &[22.0]),
@@ -257,8 +284,8 @@ fn functions_that_give_arrays() {
         &[
             ("y[D] = VECTOR SORT ORDER(x[D], -1)", "y[a]", &[2.0]),
             (
-                "y[D] = VECTOR SORT ORDER(0/0 * (D - 2) + x[D], 1)",
-                "y[a]",
+                "y[D] = VECTOR SORT ORDER(IF D = 1 THEN 0/0 ELSE x[D], 1)",
+                "y[c]",
                 &[0.0],
             ),
             ("y[D] = RANK(x[D], -1)", "y[a]", &[3.0]),
@@ -319,7 +346,7 @@ fn functions_that_give_arrays() {
 /// everything in it moves with the element.
 #[test]
 fn an_argument_is_what_a_variable_of_it_would_be() {
-    let head = "dim D = a b c\ndim P = b c\ndim E = p q\ndim F = c a b\nmap F -> D: c=c a=a b=b\nx[a] = 30\nx[b] = 20\nx[c] = 11\ns[D] = x[D] * 10\nw[F] = x[F]\nm[D,E] = IF E = 1 THEN x[D] ELSE x[D] * D\npr[D] = 4 - D";
+    let head = "dim D = a b c\ndim P = b c of D\ndim E = p q\ndim F = c a b\nmap F -> D: c=c a=a b=b\nx[a] = 30\nx[b] = 20\nx[c] = 11\ns[D] = x[D] * 10\nw[F] = x[F]\nm[D,E] = IF E = 1 THEN x[D] ELSE x[D] * D\npr[D] = 4 - D";
     let functions = [
         "VECTOR SORT ORDER(#, 1)",
         "RANK(#, 1)",
@@ -365,12 +392,13 @@ fn an_argument_is_what_a_variable_of_it_would_be() {
     check_with(
         head,
         &[
-            // In a reduction too, a part's element counts in the whole.
+            // In a reduction too, a part's element counts in what it is of.
             ("y = SUM(P * x[*:P])", "y", &[2.0 * 20.0 + 3.0 * 11.0]),
             ("y[P] = P * x[P]", "y[c]", &[33.0]),
-            // A rank is among all that the argument goes over.
-            ("y[E,D] = RANK(m[D,E], 1)", "y[p,a]", &[3.0]),
-            ("y[E,D] = RANK(m[D,E - 0], 1)", "y[p,a]", &[3.0]),
+            // A rank is along the last dimension, as a sort is.
+            ("y[E,D] = RANK(m[D,E], 0)", "y[q,b]", &[1.0]),
+            ("y[E,D] = RANK(m[D,E - 0], 0)", "y[q,b]", &[1.0]),
+            ("y[E,D] = RANK(m', 1)", "y[p,a]", &[3.0]),
             ("y[E,D] = VECTOR SORT ORDER(m', 1)", "y[p,a]", &[2.0]),
             // A sort is along the last dimension of the widest array in it,
             // whichever order the equation has them in.
@@ -401,10 +429,16 @@ fn an_argument_is_what_a_variable_of_it_would_be() {
     refuse_with(
         head,
         &[
+            // Neither says whose priority is whose.
             (
-                "y[D] = ALLOCATE BY PRIORITY(x[a], pr[D], 3, 1, 50)",
+                "y[D] = ALLOCATE BY PRIORITY(x[a], pr[*], 3, 1, 50)",
                 Dimensions,
-                "an allocation is among the last of the requests' dimensions, and this is one request",
+                "the priorities are over more than the requests",
+            ),
+            (
+                "y[D] = ALLOCATE BY PRIORITY(x[D], pr[a], 3, 1, 50)",
+                Dimensions,
+                "a priority for each request, and this is one for all of them",
             ),
             (
                 "y[P] = ALLOCATE BY PRIORITY(x[P], pr, 2, 1, 50)",
@@ -466,11 +500,6 @@ fn array_functions_over_a_part_of_a_dimension() {
         [NAN, 20.0, 10.0],
     );
     each(
-        "y[Part] = VECTOR ELM MAP(x, off[Part])",
-        y,
-        [10.0, 30.0, 5.0],
-    );
-    each(
         "y[Part] = VECTOR ELM MAP(x[Part] * 1, off[Part])",
         y,
         [20.0, 10.0, 30.0],
@@ -485,7 +514,7 @@ fn array_functions_over_a_part_of_a_dimension() {
         ["y[p,b]", "y[q,c]", "y[q,d]"],
         [0.0, 2.0, 1.0],
     );
-    let within = "\nmodel f(s) = out\ns = 0\nv[All] = s * All\nw[All] = 1\n";
+    let within = "\nmodel f(s) = out\ns = 0\nv[All] = s * All\nw[All] = IF All = 4 THEN 0 ELSE 1\n";
     check_with(
         head,
         &[
@@ -498,21 +527,31 @@ fn array_functions_over_a_part_of_a_dimension() {
             ("y = SUM(RANK(x[Part], 1))", "y", &[6.0]),
             ("y = SUM(VECTOR ELM MAP(x[a], off[Part]) * 1)", "y", &[45.0]),
             (
-                "y = SUM(VECTOR ELM MAP(x[*], off[*:Part]) * 1)",
+                "y = SUM(VECTOR ELM MAP(x[*:Part], off[*:Part]) * 1)",
                 "y",
-                &[45.0],
-            ),
-            (
-                "y[E] = SUM(VECTOR ELM MAP(m[E,*], off[*:Part]) * 1)",
-                "y[q]",
-                &[555.0],
+                &[60.0],
             ),
             // Inside a function called for each element, its arrays are of that
-            // call.
+            // call, and there is nothing after the last element of one.
+            (
+                &format!("y[E] = f(E * 100){within}out = VECTOR ELM MAP(v[c], 2)"),
+                "y[p]",
+                &[NAN],
+            ),
+            (
+                &format!("y[E] = f(E * 100){within}out = VECTOR ELM MAP(v[b], -2)"),
+                "y[q]",
+                &[NAN],
+            ),
+            (
+                &format!("y[E] = f(E * 100){within}out = VECTOR ELM MAP(v[b], -1)"),
+                "y[q]",
+                &[200.0],
+            ),
             (
                 &format!("y[E] = f(E * 100){within}out = MAX(VECTOR ELM MAP(v[*], w[*]))"),
                 "y[q]",
-                &[400.0],
+                &[800.0],
             ),
             (
                 &format!("y[E] = f(E * 100){within}out = MIN(VECTOR ELM MAP(v[*], w[*]))"),
@@ -527,6 +566,343 @@ fn array_functions_over_a_part_of_a_dimension() {
             "y[Part] = VECTOR SORT ORDER(x[All], 1)",
             Dimensions,
             "this is an array over 'all' where one value belongs",
+        )],
+    );
+}
+
+/// The one rule of `VECTOR ELM MAP`: it counts from the element that its source
+/// names, a star being the element that each term of a reduction is for. So a
+/// map in a reduction is the same map as a variable, which is then reduced.
+#[test]
+fn a_map_in_a_reduction_is_a_variable_first() {
+    let head = "dim D = a b c\ndim Late = b c of D\ndim R = r1 r2\nx[a] = 10\nx[b] = 20\nx[c] = 30\noff[a] = 1\noff[b] = 1\noff[c] = -2\nzero[D] = 0\nback[a] = 1\nback[b] = 0\nback[c] = -2\nup[D] = D - 1\nrow[r1] = 0\nrow[r2] = -1\none = 1\nm[R,D] = D * IF R = 1 THEN 1 ELSE 10";
+    // The dimensions it is reduced over, its arguments, and the sum of it.
+    let maps = [
+        ("D", "x[D!], off[D!]", 60.0),
+        ("D", "x[D!], zero[D!]", 60.0),
+        ("D", "x[D!], 0", 60.0),
+        ("D", "x[D!], one * 0", 60.0),
+        ("R,D", "m[R!,D!], zero[D!]", 66.0),
+        ("R,D", "m[R!,D!], row[R!]", 39.0),
+        ("R,D", "m[R!,D!], 0", 66.0),
+        ("D", "m[r2,D!], zero[D!]", 60.0),
+        ("D", "m[r2,D!], back[D!]", 50.0),
+        ("R", "m[R!,a], one", 22.0),
+        ("Late,R", "x[Late!], row[R!]", 80.0),
+        ("Late", "x[Late!], off[Late!]", 40.0),
+        ("Late", "x[Late!], zero[Late!]", 50.0),
+        ("Late,D", "x[Late!], zero[D!]", 150.0),
+        ("D", "x[a], up[D!]", 60.0),
+    ];
+    for (over, arguments, sum) in maps {
+        let stars = |text: &str| {
+            let text = text.replace("Late!", "*:Late");
+            text.replace("D!", "*").replace("R!", "*")
+        };
+        let whole: Vec<&str> = over.split(',').map(|_| "*").collect();
+        let whole = whole.join(",");
+        for function in ["SUM", "MAX", "MIN", "MEAN"] {
+            let by = format!(
+                "map[{over}] = VECTOR ELM MAP({})\ny = {function}(map[{whole}])",
+                arguments.replace('!', "")
+            );
+            let mut run = ready(&format!("{head}\n{by}"));
+            run.to_end().unwrap();
+            let want = series(&run, "y");
+            if function == "SUM" {
+                assert_eq!(want, [sum; 3], "{arguments}");
+            }
+            for beside in ["", "0 + "] {
+                let inside = format!(
+                    "y = {function}({beside}VECTOR ELM MAP({}))",
+                    stars(arguments)
+                );
+                check_with(head, &[(&inside, "y", &want)]);
+            }
+        }
+    }
+    check_with(
+        head,
+        &[
+            // The row is the one that the equation is at, or that is named.
+            ("y[R,D] = VECTOR ELM MAP(m[R,a], up[D])", "y[r2,c]", &[30.0]),
+            ("y[D] = VECTOR ELM MAP(m[r2,D], 0)", "y[b]", &[20.0]),
+            (
+                "y[R] = SUM(VECTOR ELM MAP(m[R,a], up[*]))",
+                "y[r2]",
+                &[60.0],
+            ),
+            ("y[D] = SUM(VECTOR ELM MAP(x[a], up[D]))", "y[c]", &[30.0]),
+            ("y = VECTOR ELM MAP(x[b], TIME)", "y", &[20.0, 30.0, NAN]),
+            // An element that is worked out as the model runs, or is none.
+            (
+                "i = 1 + TIME\ny[D] = VECTOR ELM MAP(m[i,D], 1)",
+                "y[b]",
+                &[3.0, 30.0, NAN],
+            ),
+            (
+                "i = 1 + TIME\ny[D] = VECTOR ELM MAP(m[i,D], 1)",
+                "y[c]",
+                &[10.0, NAN, NAN],
+            ),
+            (
+                "i = 1.5 + TIME\ny = VECTOR ELM MAP(x[i], -1)",
+                "y",
+                &[NAN, 10.0, 20.0],
+            ),
+            (
+                "i = TIME\ny = VECTOR ELM MAP(x[i], 1)",
+                "y",
+                &[NAN, 20.0, 30.0],
+            ),
+            (
+                "i = 1 + TIME\ny = VECTOR ELM MAP(m[r2,i], 0)",
+                "y",
+                &[10.0, 20.0, 30.0],
+            ),
+            (
+                "i[D] = 4 - D + 0 * TIME\ny = SUM(VECTOR ELM MAP(x[i[*]], 0) * up[*])",
+                "y",
+                &[20.0 + 2.0 * 10.0],
+            ),
+            // Of a variable as it was, over all of what it was.
+            (
+                "g[D] = D + TIME\ny[D] = VECTOR ELM MAP(PREVIOUS(g[a], -1), up[D])",
+                "y[c]",
+                &[-1.0, 3.0, 4.0],
+            ),
+            (
+                "g[D] = D + TIME\ny[D] = VECTOR ELM MAP(PREVIOUS(g[D]), 1)",
+                "y[b]",
+                &[0.0, 3.0, 4.0],
+            ),
+            (
+                "g[D] = D + TIME\ny[R] = VECTOR ELM MAP(PREVIOUS(g[a], R), R)",
+                "y[r2]",
+                &[2.0, 3.0, 4.0],
+            ),
+            (
+                "g[D] = D + TIME\ny = SUM(VECTOR ELM MAP(PREVIOUS(g[*]), 0 * up[*]))",
+                "y",
+                &[0.0, 6.0, 9.0],
+            ),
+            (
+                "g[D] = D + TIME\ny[D] = VECTOR ELM MAP(INIT(g[a]), up[D])",
+                "y[c]",
+                &[3.0],
+            ),
+            // As an argument of another function.
+            (
+                "y[D] = VECTOR SORT ORDER(VECTOR ELM MAP(x[a], up[D]), 0)",
+                "y[a]",
+                &[2.0],
+            ),
+            (
+                "y[D] = VECTOR SORT ORDER(VECTOR ELM MAP(x[D], zero[D]), 0)",
+                "y[a]",
+                &[2.0],
+            ),
+        ],
+    );
+}
+
+/// Every action there is, on the selection 1, 0, 3, -2 and the values 2, 4, 6,
+/// 0.5, whose products are 2, 18 and -1. An action that Vensim's run does not
+/// use, or one that is no number, gives no number.
+#[test]
+fn each_action_of_vector_select() {
+    let weighted = [19.0, -36.0, -1.0, 18.0, 19.0 / 3.0];
+    let alone = [8.5, 6.0, 0.5, 6.0, 8.5 / 3.0];
+    // 2^1 * 6^3 * 0.5^-2.
+    let raised = 1728.0;
+    let head = "dim D = a b c d\ns[a] = 1\ns[b] = 0\ns[c] = 3\ns[d] = -2\nx[a] = 2\nx[b] = 4\nx[c] = 6\nx[d] = 0.5";
+    let actions = (weighted.into_iter().chain([raised]).chain(alone))
+        .enumerate()
+        .map(|(action, want)| (action.to_string(), want));
+    let others = ["11", "-1", "0/0"].map(|action| (action.to_string(), NAN));
+    for (action, want) in actions.chain(others) {
+        let text = format!("y = VECTOR SELECT(s[*], x[*], -9, {action}, 0)");
+        check_with(head, &[(&text, "y", &[want])]);
+    }
+}
+
+/// A row is the same row whichever way the equation says it, and so it is inside
+/// a function that has a value for each element: every kind of call there is but
+/// a reduction, which leaves one number.
+#[test]
+fn a_row_can_be_what_a_function_gives_for_each_element() {
+    let head = "dim D = a b c\nx[D] = IF D = 1 THEN 20 ELSE IF D = 2 THEN 30 ELSE 10\ntable w = (0,0) (100,100)";
+    for of in ["x", "x[D]", "x[*]"] {
+        for row in [
+            of.to_string(),
+            format!("ABS({of})"),
+            format!("MAX({of}, 0)"),
+            format!("MEAN({of}, 0)"),
+            format!("INIT({of})"),
+            format!("SMTH1({of}, 2)"),
+            format!("RANK({of}, 1)"),
+            format!("w({of})"),
+            format!("LOOKUP(w, {of})"),
+            format!("(IF {of} > 5 THEN {of} ELSE 0)"),
+            format!("({of} + SUM(x[*]) + VECTOR SELECT(x[*], x[*], 0, 0, 0))"),
+        ] {
+            for (function, want) in [
+                ("RANK", [2.0, 3.0, 1.0]),
+                ("VECTOR SORT ORDER", [2.0, 0.0, 1.0]),
+            ] {
+                let text = format!("y[D] = {function}({row}, 1)");
+                for (e, value) in ["a", "b", "c"].iter().zip(want) {
+                    check_with(head, &[(&text, &format!("y[{e}]"), &[value])]);
+                }
+            }
+        }
+        // At the first step the lag of all is 0, and a row of the same number is
+        // in the order it is listed.
+        let text = format!("y[D] = RANK(PREVIOUS({of}), 1)");
+        check_with(
+            head,
+            &[(&text, "y[a]", &[1.0, 2.0]), (&text, "y[c]", &[3.0, 1.0])],
+        );
+    }
+}
+
+/// A function of a row has a row for each element of the other dimensions: of
+/// those that the equation is over the one that it is at, whether or not it is
+/// in a reduction.
+#[test]
+fn a_row_for_each_element_of_the_other_dimensions() {
+    let head = "dim R = A B C\ndim F = c1 c2 c3 c4 c5\nv[A,c1] = 140\nv[A,c2] = 5788\nv[A,c3] = 5685\nv[A,c4] = 4946\nv[A,c5] = 5890\nv[B,c1] = 8036\nv[B,c2] = 3975\nv[B,c3] = 1449\nv[B,c4] = 9261\nv[B,c5] = 8141\nv[C,c1] = 8050\nv[C,c2] = 6614\nv[C,c3] = 927\nv[C,c4] = 1263\nv[C,c5] = 4399\nw[F,R] = v[R,F]\nfirst[F] = 3 * F\nby[R,F] = IF R = 2 THEN 18 - 3 * F ELSE 3 * F\nk = 7";
+    check_with(
+        head,
+        &[
+            // Vensim's ranks of these numbers: the first step of its run in
+            // test/test-models/tests/vector_order.
+            ("y[R,F] = RANK(v[R,F], 1)", "y[a,c2]", &[4.0]),
+            ("y[R,F] = RANK(v[R,F], 1)", "y[b,c1]", &[3.0]),
+            ("y[R,F] = RANK(v[R,F], 0)", "y[b,c1]", &[3.0]),
+            ("y[R,F] = RANK(v[R,F], 0)", "y[c,c3]", &[5.0]),
+            ("y[F,R] = RANK(w[F,R], 1)", "y[c5,b]", &[3.0]),
+            ("y[R,F] = RANK(v[R,F], 0.4)", "y[a,c2]", &[4.0]),
+            ("y[R,F] = RANK(v[R,F], -2)", "y[a,c2]", &[2.0]),
+            ("y[F] = RANK(v[B,F], 1)", "y[c4]", &[5.0]),
+            ("y = SUM(RANK(v[*,*], 1))", "y", &[45.0]),
+            // The region is the equation's, in a reduction too.
+            ("y[R] = SUM(RANK(v[R,*], 1))", "y[b]", &[15.0]),
+            ("y[R] = SUM(VECTOR SORT ORDER(v[R,*], 1))", "y[b]", &[10.0]),
+            (
+                "y[R] = SUM(RANK(v[R,*], 1) * v[R,*])",
+                "y[a]",
+                &[140.0 + 4.0 * 5788.0 + 3.0 * 5685.0 + 2.0 * 4946.0 + 5.0 * 5890.0],
+            ),
+            // 100 for each region, by the same priorities or by its own.
+            (
+                "y[R,F] = ROUND(ALLOCATE BY PRIORITY(v[R,F], first[F], 3, 1, 100) * 1000) / 1000",
+                "y[b,c5]",
+                &[100.0],
+            ),
+            (
+                "y[R,F] = ROUND(ALLOCATE BY PRIORITY(v[A,F] / 100, by[R,F], 3, 1, 100) * 1000) / 1000",
+                "y[b,c3]",
+                &[40.72],
+            ),
+            (
+                "y[R,F] = ROUND(ALLOCATE BY PRIORITY(v[A,F] / 100, by[R,F], 3, 1, R) * 1000) / 1000",
+                "y[c,c5]",
+                &[3.0],
+            ),
+            (
+                "y[F,R] = ROUND(ALLOCATE BY PRIORITY(v[A,F] / 100, first[F], 3, 1, 1) * 1000) / 1000",
+                "y[c5,b]",
+                &[1.0],
+            ),
+            (
+                "y = ROUND(SUM(ALLOCATE BY PRIORITY(v[*,*], first[*], 3, 1, 100)))",
+                "y",
+                &[300.0],
+            ),
+            (
+                "y[R] = ROUND(SUM(ALLOCATE BY PRIORITY(v[R,*], first[*], 3, 1, 100)))",
+                "y[c]",
+                &[100.0],
+            ),
+            // An element that has the name of a dimension is the element.
+            (
+                "dim E = r x\nu[F,E] = F * 10\ny[F] = RANK(u[F,r], 0)",
+                "y[c5]",
+                &[1.0],
+            ),
+            // A row that there is not has no order.
+            (
+                "y[R,F] = VECTOR SORT ORDER(v[R - 1,F], 1)",
+                "y[a,c1]",
+                &[NAN],
+            ),
+            (
+                "y[R,F] = VECTOR SORT ORDER(v[R - 1,F], 1)",
+                "y[b,c4]",
+                &[1.0],
+            ),
+            ("y[F] = RANK(v[k,F], 1)", "y[c1]", &[NAN]),
+            // One number is a row of one.
+            ("y[R] = RANK(k, 1)", "y[c]", &[1.0]),
+            ("y[R] = VECTOR SORT ORDER(v[B,c1], 1)", "y[c]", &[0.0]),
+            (
+                "y[R] = ROUND(ALLOCATE BY PRIORITY(v[A,c1], k, 1, 1, 200) * 1000) / 1000",
+                "y[a]",
+                &[140.0],
+            ),
+            (
+                "y = ROUND(ALLOCATE BY PRIORITY(k, k, 1, 1, 5) * 1000) / 1000",
+                "y",
+                &[5.0],
+            ),
+            ("y = SUM(RANK(k, 1))", "y", &[1.0]),
+        ],
+    );
+}
+
+/// Priorities over another dimension than the requests' go with those that have
+/// the same names, or that they are mapped to, in whichever order.
+#[test]
+fn a_priority_goes_with_the_request_of_its_name() {
+    let head = "dim Farm = f1 f2 f3\ndim Order = f3 f1 f2\ndim Again = f1 f2 f3\ndim Owner = o1 o2 o3\ndim Turned = u1 u2 u3\ndim Other = f1 f2 g\nmap Owner -> Farm:\nmap Turned -> Farm: u1=f3 u2=f2 u3=f1\ndim Row = 3\ndim Col = 3\ndemand[Farm] = 10\nwant[Row,Col] = 10\nturned[Col,Row] = Col * 10 + Row";
+    for (over, element) in [
+        ("Farm", "f1"),
+        ("Again", "f1"),
+        ("Owner", "o1"),
+        // By place `f1` would have the priority of `f3`.
+        ("Order", "f1"),
+        ("Turned", "u3"),
+    ] {
+        for prio in ["prio[*]", &format!("prio[{over}]"), "prio"] {
+            let text = format!(
+                "prio[{over}] = IF {over} = {over}.{element} THEN 9 ELSE 1\ny[Farm] = ALLOCATE BY PRIORITY(demand[*], {prio}, 0, 1, 10)"
+            );
+            check_with(head, &[(&text, "y[f1]", &[10.0]), (&text, "y[f3]", &[0.0])]);
+        }
+    }
+    check_with(
+        head,
+        &[
+            // The same dimensions in another order are not another's.
+            (
+                "y[Row,Col] = ALLOCATE BY PRIORITY(want[*,*], turned[*,*], 0, 1, 10)",
+                "y[2,3]",
+                &[10.0],
+            ),
+            (
+                "dim Kind = kind priority width extra\npp[Order,Kind] = IF Kind = 2 THEN IF Order = 2 THEN 9 ELSE 1 ELSE 1\ny[Farm] = ALLOCATE AVAILABLE(demand[Farm], pp[Order,kind], 10)",
+                "y[f1]",
+                &[10.0],
+            ),
+        ],
+    );
+    refuse_with(
+        head,
+        &[(
+            "prio[Other] = 1\ny[Farm] = ALLOCATE BY PRIORITY(demand[*], prio[*], 0, 1, 10)",
+            Dimensions,
+            "the priorities are over more than the requests",
         )],
     );
 }

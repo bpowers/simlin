@@ -230,7 +230,7 @@ fn what_is_written_as_a_number() {
     // An element with no equation is the number 0.
     assert!(settable(head, "y[a] = 5", "y[b]"));
     // By the element, whatever the others are, and in more than one dimension.
-    let head = "dim D = a b c\ndim P = b c\ny[D,P] = IF D = P THEN D * 10 ELSE 0";
+    let head = "dim D = a b c\ndim P = b c of D\ny[D,P] = IF D = P THEN D * 10 ELSE 0";
     let mut run = ready(head);
     assert!(run.set(place(&run, "y[c,b]"), 5.0));
     run.to_end().unwrap();

@@ -348,41 +348,31 @@ enum Why {
     /// The bytecode compiler lacks what the model needs, and simlin-compiler
     /// has it.
     New(&'static str),
-    /// The bytecode compiler computes it wrongly, by Vensim's own output: the
-    /// entry goes when that is repaired.
+    /// The bytecode compiler computes it wrongly: the entry goes when that is
+    /// repaired.
     OldIsWrong(&'static str),
     /// simlin-compiler refuses what the model needs, on purpose.
     Refused(&'static str),
 }
 
-use Part::{Edit, Given, OnlyNew, OnlyOld, Own, Reset, Stop};
+use Part::{Edit, Given, OnlyNew, OnlyOld, Stop};
 use Why::{New, OldIsWrong, Refused};
 
 const DELAY_FIXED: Why = New("DELAY FIXED");
 const ORDER: Why = New("SMOOTH N and DELAY N of an order other than 1 and 3");
-const SELECT: Why = OldIsWrong("VECTOR SELECT weighs by the selection, and counts what it selects");
-const ALLOCATE: Why = OldIsWrong("the shares of ALLOCATE AVAILABLE and ALLOCATE BY PRIORITY");
-const PART_PLACE: Why =
-    OldIsWrong("an element's number in a part of a dimension is its place in the whole");
-
 /// Every model the two engines differ in. One row a line, so that a repair
 /// takes out exactly the rows it repairs.
 #[rustfmt::skip]
 const EXPECTED: &[(&str, &[Part], Why)] = &[
     ("test/ltm_dynamic_range_unsupported/model.stmx", &[OnlyOld], Refused("a range whose ends change as the model runs")),
+    ("test/metasd/FREE/FREE6/FREE6-original/free 6.mdl", &[Stop, Given, Edit], OldIsWrong("the starting values of a loop through a smooth, which are no number")),
     ("test/sdeverywhere/models/delayfixed/delayfixed.mdl", &[OnlyNew], DELAY_FIXED),
     ("test/sdeverywhere/models/delayfixed/delayfixed.xmile", &[OnlyNew], DELAY_FIXED),
     ("test/sdeverywhere/models/delayfixed2/delayfixed2.mdl", &[OnlyNew], DELAY_FIXED),
     ("test/sdeverywhere/models/delayfixed2/delayfixed2.xmile", &[OnlyNew], DELAY_FIXED),
-    ("test/sdeverywhere/models/vector/vector.mdl", &[Given, Reset], SELECT),
-    ("test/sdeverywhere/models/vector/vector.xmile", &[Given, Reset], SELECT),
-    ("test/sdeverywhere/models/vector_simple/vector_simple.mdl", &[Stop, Given, Reset, Own, Edit], SELECT),
     ("test/test-models/samples/Population/Subscripted Population Model.mdl", &[OnlyNew], ORDER),
-    ("test/test-models/tests/allocate_available/test_allocate_available.mdl", &[Stop, Given, Reset, Own], ALLOCATE),
-    ("test/test-models/tests/allocate_by_priority/test_allocate_by_priority.mdl", &[Stop, Given, Reset, Own], ALLOCATE),
     ("test/test-models/tests/arguments/test_arguments.mdl", &[OnlyNew], ORDER),
     ("test/test-models/tests/arguments/test_arguments.xmile", &[OnlyNew], ORDER),
-    ("test/test-models/tests/conditional_subscripts/test_conditional_subscripts.mdl", &[Stop, Given, Reset, Own], PART_PLACE),
     ("test/test-models/tests/delay_fixed/test_delay_fixed.mdl", &[OnlyNew], DELAY_FIXED),
     ("test/test-models/tests/delay_numeric_error/test_delay_numeric_error.mdl", &[OnlyNew], ORDER),
     ("test/test-models/tests/delay_pipeline/test_pipeline_delays.mdl", &[OnlyNew], DELAY_FIXED),
@@ -392,14 +382,10 @@ const EXPECTED: &[(&str, &[Part], Why)] = &[
     ("test/test-models/tests/game/test_game.mdl", &[OnlyNew], New("GAME")),
     ("test/test-models/tests/power/power.mdl", &[OnlyNew], New("POWER")),
     ("test/test-models/tests/subscript_aggregation/test_subscript_aggregation.mdl", &[OnlyNew], New("PROD")),
-    ("test/test-models/tests/subscript_definition/test_subscript_definition.mdl", &[Stop, Given, Reset, Own], PART_PLACE),
-    ("test/test-models/tests/subscript_logicals/test_subscript_logicals.mdl", &[Stop, Given, Reset, Own], PART_PLACE),
-    ("test/test-models/tests/subscript_switching/subscript_switching.mdl", &[OnlyNew], New("one array read over another dimension that has its elements")),
     ("test/test-models/tests/subscript_switching/subscript_switching.xmile", &[OnlyNew], New("one array read over another dimension that has its elements")),
     ("test/test-models/tests/subscripted_delays/test_subscripted_delays.mdl", &[OnlyNew], ORDER),
     ("test/test-models/tests/subscripted_delays/test_subscripted_delays.xmile", &[OnlyNew], ORDER),
     ("test/test-models/tests/subscripted_trig/test_subscripted_trig.mdl", &[OnlyNew], New("COSH")),
-    ("test/test-models/tests/vector_select/test_vector_select.mdl", &[Stop, Given, Reset, Own], SELECT),
 ];
 
 /// A corpus model, with the data files beside it; `None` for a file no reader
@@ -449,7 +435,8 @@ fn sweep(paths: &[String]) -> usize {
 }
 
 /// Modules, arrays, tables, delays, a macro, the systems format, and one of
-/// each kind that is listed.
+/// each kind that is listed, but for what the bytecode has wrong: that one is
+/// large, and the sweep has it.
 #[test]
 fn a_few_models_are_the_same_on_both_engines() {
     let paths = [

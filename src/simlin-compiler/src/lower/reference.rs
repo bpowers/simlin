@@ -11,7 +11,7 @@ use super::models::unknown_variable;
 use super::{Class, Lower, Lowered, fault};
 use crate::dims::{DimId, MapId, NONE, Pairing};
 use crate::finding::FindingKind;
-use crate::ir::{AXES, Access, Axis, AxisId, AxisSet, ExprId, Index, Op, VarId};
+use crate::ir::{AXES, Access, Axis, AxisId, AxisSet, ExprId, Index, Op, VarId, bits};
 use crate::names::{HIDDEN, PATH, Sym};
 use crate::parse::{Node, NodeId, Span};
 
@@ -218,10 +218,51 @@ impl Lower<'_> {
         }
         let mut used = Vec::new();
         for (i, star) in stars {
-            let a = self.row(star, &mut used, span)?;
-            indexes[*i] = star.map.map_or(Index::Axis(a), |m| Index::Map(a, m));
+            let (a, map) = match self.partner(star, &mut used) {
+                Some(found) => found,
+                None => (self.row(star, &mut used, span)?, star.map),
+            };
+            indexes[*i] = map.map_or(Index::Axis(a), |m| Index::Map(a, m));
         }
         Ok(())
+    }
+
+    /// The axis of the requests that a priority's dimension goes with, though it
+    /// is another dimension: one that has the same elements in another order, or
+    /// is mapped, and then where each request's priority is on the variable.
+    fn partner(&mut self, star: &Star, used: &mut Vec<AxisId>) -> Option<(AxisId, Option<MapId>)> {
+        let over = Axis {
+            dim: star.dim,
+            len: star.len,
+        };
+        let is_one = |a: &AxisId| !used.contains(a) && self.axes[*a as usize] == over;
+        if self.partners == 0 || star.range.is_some() || self.rows.iter().any(is_one) {
+            return None;
+        }
+        for a in bits(self.partners).filter(|a| !used.contains(a)) {
+            let dims = &mut self.flat.dims;
+            let dim = self.axes[a as usize].dim;
+            if dims.pair(&[star.dim], &[dim], Pairing::Full)[0].is_none() {
+                continue;
+            }
+            let Some(m) = dims.read(star.dim, dim, dim, &self.names) else {
+                continue;
+            };
+            let on_star = dims.map(m).to_vec();
+            if on_star.contains(&NONE) {
+                continue;
+            }
+            let on_own: Vec<u32> = match star.map {
+                Some(own) => on_star
+                    .iter()
+                    .map(|&at| dims.map(own)[at as usize])
+                    .collect(),
+                None => on_star,
+            };
+            used.push(a);
+            return Some((a, Some(dims.intern(on_own))));
+        }
+        None
     }
 
     /// A reference without subscripts: each dimension that goes with one of the
@@ -526,7 +567,7 @@ impl Lower<'_> {
 
     /// The place, from 0 on, that a subscript written as a number or as an
     /// element's name is. It may be past the end, and 0 and less are the first.
-    fn fixed(&self, d: Axis, n: NodeId) -> Option<u32> {
+    pub fn fixed(&self, d: Axis, n: NodeId) -> Option<u32> {
         match self.ast.node(n) {
             Node::Number(v) => {
                 Some((v as i64).saturating_sub(1).clamp(0, i64::from(NONE) - 1) as u32)
@@ -661,14 +702,19 @@ impl Lower<'_> {
         let busy = self.taken | self.inside;
         let a = match (0..self.axes.len()).find(|&a| busy >> a & 1 == 0 && self.axes[a] == axis) {
             Some(a) => a,
-            None if self.axes.len() + 1 >= AXES => {
-                return fault(FindingKind::Unsupported, span, too_many_axes());
-            }
-            None => {
-                self.axes.push(axis);
-                self.axes.len() - 1
-            }
+            None => return self.new_axis(axis, span),
         };
+        self.taken |= 1 << a;
+        Ok(a as AxisId)
+    }
+
+    /// A new axis, which comes after all there are.
+    pub fn new_axis(&mut self, axis: Axis, span: Span) -> Lowered<AxisId> {
+        if self.axes.len() + 1 >= AXES {
+            return fault(FindingKind::Unsupported, span, too_many_axes());
+        }
+        self.axes.push(axis);
+        let a = self.axes.len() - 1;
         self.taken |= 1 << a;
         Ok(a as AxisId)
     }
@@ -689,8 +735,10 @@ impl Lower<'_> {
         let around = (
             std::mem::take(&mut self.rows),
             std::mem::take(&mut self.inside),
+            std::mem::take(&mut self.partners),
         );
         let x = lower(self);
+        self.partners = around.2;
         let rows = std::mem::replace(&mut self.rows, around.0);
         self.inside |= around.1;
         Ok((x?, rows.iter().fold(0, |set, &a| set | 1 << a)))

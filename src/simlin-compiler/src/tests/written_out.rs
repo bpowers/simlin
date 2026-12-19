@@ -100,10 +100,12 @@ enum X {
     Reduce(&'static str, Box<X>),
     /// `VECTOR SELECT` of a value where another is more than 1.
     Select(Box<[X; 2]>),
-    /// `VECTOR ELM MAP` from an element of a variable.
-    Offset(usize, Element, Box<X>),
-    /// `RANK` of an expression over the equation's one dimension.
-    Rank(Box<X>),
+    /// `VECTOR ELM MAP` from an element of a variable, which in a reduction can
+    /// be another for each term.
+    Offset(usize, Vec<Ix>, Box<X>),
+    /// `RANK` of an expression along the equation's last dimension, or in a
+    /// reduction of a read along the last that it goes through.
+    Rank(Box<X>, Option<Dim>),
 }
 
 fn two(op: &'static str, a: X, b: X) -> X {
@@ -137,6 +139,9 @@ struct Model {
     /// an arm that a condition on numbers never takes is not, and an array
     /// function waits for all it is given.
     zero: &'static str,
+    /// Whether `P` is declared to be of `D`, and its elements have the numbers
+    /// they have there.
+    of_whole: bool,
 }
 
 /// Every way to take one element of each of some dimensions, the last fastest.
@@ -153,8 +158,8 @@ fn points(dims: &[Dim]) -> Vec<Vec<Element>> {
 /// The dimensions a reduction of `x` goes along, in the order they are met.
 fn along(x: &X, out: &mut Vec<Dim>) {
     match x {
-        X::Text(_) | X::Place(_) | X::Reduce(..) | X::Select(_) | X::Offset(..) | X::Rank(_) => {}
-        X::Read(_, ix) => {
+        X::Text(_) | X::Place(_) | X::Reduce(..) | X::Select(_) | X::Rank(_, None) => {}
+        X::Read(_, ix) | X::Offset(_, ix, _) => {
             for i in ix {
                 match i {
                     Ix::Each(d) if !out.contains(d) => out.push(*d),
@@ -162,7 +167,11 @@ fn along(x: &X, out: &mut Vec<Dim>) {
                     _ => {}
                 }
             }
+            if let X::Offset(_, _, by) = x {
+                along(by, out);
+            }
         }
+        X::Rank(x, Some(_)) => along(x, out),
         X::Two(_, xs) => xs.iter().for_each(|x| along(x, out)),
         X::If(xs) => xs.iter().for_each(|x| along(x, out)),
         X::Call(_, x, _) => along(x, out),
@@ -174,12 +183,14 @@ impl Model {
         let mut random = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
         let dt = random.pick(&["1", "0.5"]);
         let method = random.pick(&["", "", " rk2", " rk4"]);
+        let of_whole = random.one_in(2);
         let mut m = Model {
             random,
             clock: format!("run 0 to 3 by {dt}{method}"),
             vars: Vec::new(),
             stocks: Vec::new(),
             zero: "0",
+            of_whole,
         };
         // First the variables there are, so that an equation can read any.
         let add = |m: &mut Model, name: String, dims: &[Dim]| {
@@ -280,27 +291,57 @@ impl Model {
                     X::Read(v, ix)
                 };
                 let by = two("+", two("*", before, X::Text("0.5".into())), other);
-                // The first element of a part is at its place in the whole.
-                let start = X::Text(if dims[0] == P { "2" } else { "1" }.into());
+                let first_of = self.number_of(dims[0], dims[0].elements()[0]);
+                let start = X::Text(first_of.to_string());
                 vec![X::If(Box::new([X::Place(0), start, by, first]))]
             }
-            5 if dims.len() == 1 => {
-                let v = self.pick_var(v, |m, w| m.vars[w].dims.len() == 1);
-                let from = self.random.pick(self.vars[v].dims[0].elements());
+            5 => {
                 let by = X::Call("INT", Box::new(self.cell(1, 0)), "");
-                vec![X::Offset(v, from, Box::new(by))]
+                vec![self.offset(v, false, by)]
             }
-            6 if dims.len() == 1 => match self.vars.iter().position(|w| w.dims == dims) {
-                // Of something that is not the same for every element.
+            6 => match self.vars.iter().position(|w| w.dims == dims) {
+                // Of something that is not the same for every element, and has
+                // the equation's dimensions in their order.
                 Some(w) if w < v => {
-                    let own = X::Read(w, vec![Ix::Own(0)]);
+                    let mut ix: Vec<Ix> = (0..dims.len()).map(Ix::Own).collect();
+                    // What a star goes along is the same row.
+                    if self.random.one_in(3) {
+                        ix[dims.len() - 1] = Ix::Each(dims[dims.len() - 1]);
+                    }
+                    let own = self.called(X::Read(w, ix));
                     let more = self.expression(v, deep - 1, false);
-                    vec![X::Rank(Box::new(two("+", own, more)))]
+                    vec![X::Rank(Box::new(two("+", own, more)), None)]
                 }
                 _ => vec![self.expression(v, deep, false)],
             },
             _ => vec![self.expression(v, deep, false)],
         }
+    }
+
+    /// `x`, or a function of it that has a value for each element that it has.
+    fn called(&mut self, x: X) -> X {
+        match self.random.below(8) {
+            0 => X::Call("PREVIOUS", Box::new(x), ""),
+            1 => X::Call("INIT", Box::new(x), ""),
+            2 => X::Call("SMTH1", Box::new(x), ", 2"),
+            3 => X::Call("-ABS", Box::new(x), ""),
+            4 => X::Call("MAX", Box::new(x), ", 2"),
+            _ => x,
+        }
+    }
+
+    /// A map by some offsets from the element that a read of a variable finds.
+    fn offset(&mut self, me: usize, reduced: bool, by: X) -> X {
+        match self.read(me, reduced) {
+            X::Read(v, ix) => X::Offset(v, ix, Box::new(by)),
+            other => other,
+        }
+    }
+
+    /// The number of a dimension's element, read as a value.
+    fn number_of(&self, d: Dim, e: Element) -> usize {
+        let of = if d == P && self.of_whole { D } else { d };
+        of.place(e) + 1
     }
 
     /// A variable to read from the equations of `me`: most of the time one that
@@ -410,7 +451,31 @@ impl Model {
                 }
             }
             _ => {
-                let x = self.expression(me, deep - 1, true);
+                let x = match self.random.below(6) {
+                    0 => {
+                        let by = self.read(me, true);
+                        self.offset(me, true, X::Call("INT", Box::new(by), ""))
+                    }
+                    1 => {
+                        let x = self.read(me, true);
+                        match &x {
+                            X::Read(_, ix) => match ix.last() {
+                                Some(&Ix::Each(d)) => {
+                                    let row = self.called(x);
+                                    let ranks = X::Rank(Box::new(row), Some(d));
+                                    if self.random.one_in(4) {
+                                        X::Rank(Box::new(self.called(ranks)), Some(d))
+                                    } else {
+                                        ranks
+                                    }
+                                }
+                                _ => x,
+                            },
+                            _ => x,
+                        }
+                    }
+                    _ => self.expression(me, deep - 1, true),
+                };
                 let mut dims = Vec::new();
                 along(&x, &mut dims);
                 // One that goes along nothing is no reduction.
@@ -438,27 +503,26 @@ impl Model {
             }
             X::Place(axis) => match at {
                 None => format!("{:?}", over[*axis]),
-                // A part's element counts in the whole.
                 Some(at) => {
-                    let whole = if over[*axis] == E { E } else { D };
-                    format!("({} + {zero})", whole.place(at.own[*axis]) + 1)
+                    let number = self.number_of(over[*axis], at.own[*axis]);
+                    format!("({number} + {zero})")
                 }
             },
             X::Read(v, ix) => match at {
-                None => {
-                    let index = |i: &Ix, d: Dim| match i {
-                        Ix::Own(a) => format!("{:?}", over[*a]),
-                        Ix::Beside(a, by) => format!("{:?} + {by}", over[*a]),
-                        Ix::Each(e) if *e == d => "*".into(),
-                        Ix::Each(e) => format!("*:{e:?}"),
-                        Ix::At(e) => e.to_string(),
-                        Ix::Found(x) => format!("{} + 0", go(x)),
-                    };
-                    let v = &self.vars[*v];
-                    let subscripts = ix.iter().zip(&v.dims).map(|(i, d)| index(i, *d));
-                    subscripted(&v.name, &subscripts.collect::<Vec<_>>())
+                None => self.reference(*v, ix, over),
+                // Where one subscript finds no element there is none, whatever
+                // the others come to as the model runs.
+                Some(at) => {
+                    let known: Vec<Ix> = ix
+                        .iter()
+                        .filter(|i| !matches!(i, Ix::Found(_)))
+                        .cloned()
+                        .collect();
+                    match self.elements(&known, over, at) {
+                        Some(_) => self.found(*v, ix, over, at, &mut Vec::new()),
+                        None => self.none(),
+                    }
                 }
-                Some(at) => self.found(*v, ix, over, at, &mut Vec::new()),
             },
             X::Reduce(f, x) => {
                 let Some(at) = at else {
@@ -507,45 +571,124 @@ impl Model {
                 }
                 format!("(IF {any} > {zero} THEN {sum} ELSE -1)")
             }
-            X::Offset(v, from, by) => {
-                let (by, d) = (go(by), self.vars[*v].dims[0]);
-                let name = &self.vars[*v].name;
-                if at.is_none() {
-                    return format!("VECTOR ELM MAP({name}[{from}], {by})");
-                }
-                d.elements().iter().fold(self.none(), |other, e| {
-                    let away = d.place(e) as i32 - d.place(from) as i32;
-                    format!("(IF {by} = {away} + {zero} THEN {name}_{e} ELSE {other})")
-                })
-            }
-            X::Rank(x) => {
+            X::Offset(v, ix, by) => match at {
+                None => format!(
+                    "VECTOR ELM MAP({}, {})",
+                    self.reference(*v, ix, over),
+                    go(by)
+                ),
+                Some(at) => self.counted(*v, ix, &go(by), over, at),
+            },
+            X::Rank(x, reduced) => {
                 let Some(at) = at else {
                     return format!("RANK({}, 1)", go(x));
                 };
-                let d = over[0];
+                // The row is of those that differ in the last dimension alone.
+                let d = reduced.unwrap_or_else(|| over[over.len() - 1]);
+                let place = |p: &Point| match reduced {
+                    Some(d) => p.each.iter().find(|e| e.0 == *d).map(|e| e.1),
+                    None => p.own.last().copied(),
+                };
+                let me = place(at).expect("it is at an element");
                 let one = |e: Element| {
-                    let at = Point {
-                        own: vec![e],
-                        each: Vec::new(),
-                    };
+                    let mut at = at.clone();
+                    at.each.retain(|p| p.0 != d);
+                    at.each.push((d, e));
+                    if reduced.is_none() {
+                        *at.own.last_mut().expect("it has a dimension") = e;
+                    }
                     self.text(x, over, Some(&at))
                 };
-                let me = one(at.own[0]);
-                let others = d.elements().iter().filter(|e| **e != at.own[0]);
+                let mine = one(me);
+                let others = d.elements().iter().filter(|e| **e != me);
                 let before = others.map(|e| {
                     // Of two that are equal the one that is listed first is,
                     // and what is no number comes last.
-                    let (other, listed) = (one(e), d.place(e) < d.place(at.own[0]));
+                    let (other, listed) = (one(e), d.place(e) < d.place(me));
                     let (sign, last) = if listed {
                         ("<=", "1".into())
                     } else {
                         ("<", format!("({other} <> (0/0))"))
                     };
-                    format!(" + (IF {me} = (0/0) THEN {last} ELSE ({other} {sign} {me}))")
+                    format!(" + (IF {mine} = (0/0) THEN {last} ELSE ({other} {sign} {mine}))")
                 });
-                format!("(1{})", before.collect::<String>())
+                let rank = format!("(1{})", before.collect::<String>());
+                // A row with no number in it has no order.
+                let numbers = d
+                    .elements()
+                    .iter()
+                    .map(|e| format!("({} <> (0/0))", one(e)));
+                let numbers: Vec<String> = numbers.collect();
+                format!(
+                    "(IF {} > {zero} THEN {rank} ELSE {})",
+                    numbers.join(" + "),
+                    self.none()
+                )
             }
         }
+    }
+
+    /// The element of a variable that is `by` on from the one some subscripts
+    /// find at a point.
+    fn counted(&self, v: usize, ix: &[Ix], by: &str, over: &[Dim], at: &Point) -> String {
+        let var = &self.vars[v];
+        let found = ix.iter().enumerate().find_map(|(k, i)| match i {
+            Ix::Found(x) => Some((k, x)),
+            _ => None,
+        });
+        if let Some((k, x)) = found {
+            let number = self.text(x, over, Some(at));
+            let elements = var.dims[k].elements().iter().enumerate();
+            return elements.fold(self.none(), |other, (n, e)| {
+                let mut ix = ix.to_vec();
+                ix[k] = Ix::At(e);
+                let there = self.counted(v, &ix, by, over, at);
+                format!("(IF INT({number}) = {} THEN {there} ELSE {other})", n + 1)
+            });
+        }
+        let Some(from) = self.elements(ix, over, at) else {
+            // From no element there is nowhere to count, but the count is waited
+            // for.
+            return format!("({} + {by})", self.none());
+        };
+        let all = points(&var.dims);
+        let from = all.iter().position(|e| *e == from).unwrap_or_default() as i32;
+        all.iter().enumerate().fold(self.none(), |other, (k, e)| {
+            let name = e.iter().fold(var.name.clone(), |n, e| n + "_" + e);
+            let away = k as i32 - from;
+            format!(
+                "(IF {by} = {away} + {} THEN {name} ELSE {other})",
+                self.zero
+            )
+        })
+    }
+
+    /// A variable with its subscripts, as a person writes it.
+    fn reference(&self, v: usize, ix: &[Ix], over: &[Dim]) -> String {
+        let index = |i: &Ix, d: Dim| match i {
+            Ix::Own(a) => format!("{:?}", over[*a]),
+            Ix::Beside(a, by) => format!("{:?} + {by}", over[*a]),
+            Ix::Each(e) if *e == d => "*".into(),
+            Ix::Each(e) => format!("*:{e:?}"),
+            Ix::At(e) => e.to_string(),
+            Ix::Found(x) => format!("{} + 0", self.text(x, over, None)),
+        };
+        let v = &self.vars[v];
+        let subscripts = ix.iter().zip(&v.dims).map(|(i, d)| index(i, *d));
+        subscripted(&v.name, &subscripts.collect::<Vec<_>>())
+    }
+
+    /// The element that some subscripts name at a point, none of them being
+    /// worked out as the model runs.
+    fn elements(&self, ix: &[Ix], over: &[Dim], at: &Point) -> Option<Vec<Element>> {
+        let one = |i: &Ix| match i {
+            Ix::Own(a) => Some(at.own[*a]),
+            Ix::Beside(a, by) => over[*a].next(at.own[*a], *by),
+            Ix::Each(e) => at.each.iter().find(|p| p.0 == *e).map(|p| p.1),
+            Ix::At(e) => Some(*e),
+            Ix::Found(_) => None,
+        };
+        ix.iter().map(one).collect()
     }
 
     /// What there is where a subscript finds no element.
@@ -625,8 +768,9 @@ impl Model {
     }
 
     fn arrays(&self) -> String {
+        let of = if self.of_whole { " of D" } else { "" };
         let mut out = format!(
-            "{}\ndim D = a b c\ndim E = p q\ndim P = b c\ndim F = c a b\n",
+            "{}\ndim D = a b c\ndim E = p q\ndim P = b c{of}\ndim F = c a b\n",
             self.clock
         );
         for (v, var) in self.vars.iter().enumerate() {

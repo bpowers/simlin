@@ -232,6 +232,13 @@ impl Dims {
         map.map(|m| self.intern(m))
     }
 
+    /// The dimension that the elements of `d` have their numbers in, where that
+    /// is not `d`: the one it is declared to be a part of.
+    pub fn numbers_of(&self, d: DimId) -> Option<DimId> {
+        let of = self.get(d).parent.filter(|_| !self.is_numbered(d))?;
+        (of != d && self.is_within(d, of)).then_some(of)
+    }
+
     /// The largest dimension that `d` is a part of, the first declared of one
     /// size; `d` where there is none, and for a numbered one.
     pub fn whole(&self, d: DimId) -> DimId {

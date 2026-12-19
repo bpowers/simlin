@@ -111,6 +111,18 @@ impl Function {
         Function::ALL.get(s.0 as usize).copied()
     }
 
+    /// How many of its arguments, from the first, a call with `given` of them
+    /// makes one value of. What it does with another it does for each element.
+    pub fn reduced(self, given: usize) -> usize {
+        use Function as F;
+        match self {
+            F::Sum | F::Prod | F::Stddev | F::Size => 1,
+            F::Max | F::Min | F::Mean if given == 1 => 1,
+            F::VectorSelect => 2,
+            _ => 0,
+        }
+    }
+
     /// Whether it is written without parentheses: the clock's names, and the
     /// constants.
     pub fn is_bare(self) -> bool {

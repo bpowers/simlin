@@ -69,8 +69,10 @@ describeWithEngine('engine memory while a project is edited', () => {
       await undoRedo('redo');
     };
 
-    // The first edits grow the memory to what one edit and one undo need.
+    // The first edits grow the memory to what one edit and one undo need, and the
+    // next to what an edit after an undo does.
     await session(20, 6);
+    await session(30, 6);
     const before = getMemory().buffer.byteLength;
     const seriesBefore = controller.getSnapshot().data;
     await session(40, 25);

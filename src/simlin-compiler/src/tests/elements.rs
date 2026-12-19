@@ -379,6 +379,27 @@ fn parts_of_an_array() {
     );
 }
 
+/// What a sort, a rank or an allocation makes has its rows along its last
+/// dimension, whichever the elements that wait for each other are along.
+#[test]
+fn a_row_stays_a_row_where_its_elements_wait() {
+    let head = "dim D = a b c\ndim E = p q\nx[E,D] = 10 - D * E\nw[D] = IF D > 1 THEN w[D - 1] + s ELSE 1\ns = SUM(r[*,a]) * 0 + 1";
+    for (function, want) in [
+        ("RANK(x[E,D] + w[a], 1)", [3.0, 2.0, 1.0]),
+        ("VECTOR SORT ORDER(x[E,D] + w[a], 1)", [2.0, 1.0, 0.0]),
+        (
+            "ROUND(ALLOCATE BY PRIORITY(x[E,D] + w[a], D, 0, 1, 1))",
+            [0.0, 0.0, 1.0],
+        ),
+    ] {
+        let text = format!("r[E,D] = {function}");
+        for (e, d) in [("p", 0), ("p", 1), ("p", 2), ("q", 0), ("q", 1), ("q", 2)] {
+            let name = format!("r[{e},{}]", ["a", "b", "c"][d]);
+            check_with(head, &[(&text, &name, &[want[d]])]);
+        }
+    }
+}
+
 /// Whether a value is needed as the run starts is asked of a variable and not of
 /// each of its elements. So a circle at the start among elements that nothing
 /// needs then is refused where another element of the same variable is needed,

@@ -26,9 +26,10 @@ pub struct Dimension {
     pub name: String,
     pub elements: Elements,
     pub maps: Vec<Mapping>,
-    /// The dimension this one is the first elements of, for one of numbered
-    /// elements. One of named elements is a part of any that has all its names,
-    /// which needs no saying.
+    /// The dimension this one is a part of. One of numbered elements is its
+    /// first ones. One of named elements is a part of any that has all its
+    /// names, which needs no saying; saying it gives its elements the numbers
+    /// that they have there, as Vensim does.
     pub parent: Option<String>,
 }
 

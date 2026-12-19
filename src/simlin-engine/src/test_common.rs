@@ -953,31 +953,26 @@ const REFUSED: &[&str] = &[
     "is an array over",
     // `@2` in a reduction, of an equation with no second dimension.
     "is the equation's dimension of that place",
-    "VECTOR ELM MAP counts from an element of an array",
-    "which element VECTOR ELM MAP counts from cannot change",
+    // `x[*]` as the source of a map in no reduction.
+    "VECTOR ELM MAP counts from one element, and this is several",
     // The variables that the bytecode compiler makes are not here.
     "there is no variable named '$",
 ];
 
-/// The equations that the two engines give different numbers for.
+/// The equations that the two engines give different numbers for. In each the
+/// host's is what a variable that holds the argument would give.
 const DIFFERENT: &[&str] = &[
-    // The bytecode is wrong: the shares of an allocation, and `VECTOR SELECT`,
-    // which weighs each value by its selection (the Vensim output that says so
-    // is of the models that simlin-tests' `two_engines` lists).
-    "allocate_",
-    "vector_select(sel[*], expr[*], 0, 1, 0)",
-    "vector_select(sel[*], expr[*], 0, 2, 0)",
-    "vector_select(sel[*], expr[*], 0, 4, 0)",
-    "VECTOR SELECT(PREVIOUS(offs[d]), vals[d], 0, 1, 0)",
-    "VECTOR SELECT(cap[d], vals[d], 0, 1, 0)",
-    // From the element that the source is at, or from the array's first
-    // (`map_source` in simlin-compiler).
-    "VECTOR ELM MAP(vals[d], ",
-    "VECTOR ELM MAP(matrix[1,*], ",
-    "VECTOR ELM MAP(src[*,t1], ",
-    // `square[d,d]` in an equation over `d` once: what a variable with that
-    // equation would hold, which is the diagonal, or all of the array.
+    // `square[d,d]` in an equation over `d` once: the diagonal, where the
+    // bytecode has all of the array.
     "(square[d,d], 1))",
+    // A smooth of `xam[a, m]` over `m`, which is mapped to `a`: a mean over all
+    // of `a`, where the bytecode has the one that `m` is mapped to. Both give
+    // `MEAN(xam)` as the host gives this.
+    "MEAN(DELAY1(xam, 2))",
+    // In the equation of a variable that has a dimension's name, over that
+    // dimension: the number of the element, which is what both read it as in
+    // another variable's, where the bytecode has 0.
+    "\"b * 13\"",
 ];
 
 /// What a run of `project`'s model `main` gives, made as every host makes it,

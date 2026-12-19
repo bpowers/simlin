@@ -335,7 +335,7 @@ fn reduce(reducer: Reducer, m: &Memory, i: &Instruction) {
 /// Weighs values by a selection and combines them. The rule is Vensim's,
 /// recovered from its output in test/test-models/tests/vector_select: `action`
 /// 0 to 4 combine selection times value, 5 raises the values to the selection,
-/// and 6 to 10 combine the values alone.
+/// and 6 to 10 combine the values alone. Any other gives no number.
 fn select(m: &Memory, i: &Instruction, places: &[u32]) {
     let c = i.c as usize;
     let [selection, values, none, action] = places[i.b as usize..][..4] else {
@@ -350,12 +350,11 @@ fn select(m: &Memory, i: &Instruction, places: &[u32]) {
             .map(|(s, x)| (s.get(), x.get()))
             .filter(|p| p.0 != 0.0)
             .collect();
-        let action = m[(action + k) as usize].get().round() as i32;
-        let of = || {
-            picked
-                .iter()
-                .map(|&(s, x)| if action < 5 { s * x } else { x })
-        };
+        let action = m[(action + k) as usize].get().round();
+        let weighs = action < 5.0;
+        let of = || picked.iter().map(|&(s, x)| if weighs { s * x } else { x });
+        // A cast makes 0 of what is no number.
+        let action = if action.is_nan() { -1 } else { action as i32 };
         let found = match action {
             _ if picked.is_empty() => m[(none + k) as usize].get(),
             1 | 7 => of().product(),
@@ -363,7 +362,8 @@ fn select(m: &Memory, i: &Instruction, places: &[u32]) {
             3 | 9 => of().fold(f64::NEG_INFINITY, |s, x| if x > s { x } else { s }),
             4 | 10 => of().sum::<f64>() / picked.len() as f64,
             5 => picked.iter().map(|&(s, x)| x.powf(s)).product(),
-            _ => of().sum(),
+            0 | 6 => of().sum(),
+            _ => f64::NAN,
         };
         m[(i.d + k) as usize].set(found);
     }
@@ -386,9 +386,10 @@ fn in_order(xs: &Memory, up: bool) -> Vec<usize> {
 }
 
 /// An array function, once for each of `n` groups. `places[b..]` are its
-/// arguments', and after them for a sort how long each row of it is. For a map
-/// they are where the places are that it counts from, its offsets, and the
-/// variable that it stays in, by where that starts and how long it is.
+/// arguments'. For a map they are where the places are that it counts from, its
+/// offsets, and where the variable starts that it counts along, and how many
+/// elements there are to count over: a variable of a function that is called
+/// for each element has so many for each call.
 fn array(function: ArrayFunction, m: &Memory, i: &Instruction, places: &[u32]) {
     let size = i.c as usize;
     let args = &places[i.b as usize..];
@@ -397,31 +398,37 @@ fn array(function: ArrayFunction, m: &Memory, i: &Instruction, places: &[u32]) {
         let group = |arg: u32, width: usize| run_of(m, arg + (k * width) as u32, width);
         let one = |arg: u32| m[arg as usize + k].get();
         match function {
-            ArrayFunction::SortOrder => {
-                let (up, row) = (one(args[1]).round() == 1.0, args[2] as usize);
-                for (d, xs) in d.chunks(row).zip(group(args[0], size).chunks(row)) {
-                    in_order(xs, up)
-                        .iter()
-                        .zip(d)
-                        .for_each(|(&at, d)| d.set(at as f64));
-                }
+            // A row with no number in it, as one that there is not, has no order.
+            ArrayFunction::SortOrder | ArrayFunction::Rank
+                if group(args[0], size).iter().all(|x| x.get().is_nan()) =>
+            {
+                d.iter().for_each(|d| d.set(f64::NAN));
             }
-            ArrayFunction::Rank => {
+            ArrayFunction::SortOrder => {
                 let up = one(args[1]).round() == 1.0;
                 let order = in_order(group(args[0], size), up);
+                order.iter().zip(d).for_each(|(&at, d)| d.set(at as f64));
+            }
+            ArrayFunction::Rank => {
+                // Any direction above 0 is up (Vensim's documentation of VECTOR
+                // RANK, as GH #1026 has it).
+                let order = in_order(group(args[0], size), one(args[1]) > 0.0);
                 order
                     .iter()
                     .enumerate()
                     .for_each(|(rank, &at)| d[at].set(rank as f64 + 1.0));
             }
             ArrayFunction::ElmMap => {
-                // The places that offsets count from, and the variable they
-                // stay in.
+                // The places that offsets count from, and the elements they
+                // stay among.
                 let bases = &places[args[0] as usize + k * size..];
-                let (start, len) = (f64::from(args[2]), f64::from(args[3]));
+                let (start, len) = (args[2], args[3]);
                 for ((d, offset), &base) in d.iter().zip(group(args[1], size)).zip(bases) {
                     let at = f64::from(base) + offset.get().round();
-                    let there = base != NAN_AT && at >= start && at < start + len;
+                    let there = base != NAN_AT && {
+                        let first = f64::from(base - (base - start) % len);
+                        at >= first && at < first + f64::from(len)
+                    };
                     d.set(if there {
                         m[at as usize].get()
                     } else {

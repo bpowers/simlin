@@ -297,6 +297,9 @@ struct Lower<'a> {
     rows: Vec<AxisId>,
     /// The axes in use: the equation's own, and those of what is being lowered.
     taken: AxisSet,
+    /// The axes of the requests, while an allocation's priorities are lowered: a
+    /// dimension of those goes with the one of these that has its elements.
+    partners: AxisSet,
     /// The axes that were used and given back inside the innermost reduction,
     /// which cannot be its own: its loop would be around another over the same
     /// axis.
@@ -331,6 +334,7 @@ pub fn lower(project: &Project, limits: Limits) -> Result<Flat, Vec<Finding>> {
         axes: Vec::new(),
         rows: Vec::new(),
         taken: 0,
+        partners: 0,
         inside: 0,
         todo: Vec::new(),
         hidden: 0,

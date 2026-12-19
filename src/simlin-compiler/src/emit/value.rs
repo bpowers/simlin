@@ -271,8 +271,8 @@ impl Emit<'_> {
     }
 
     /// An array function, which is all there is to the equation of a variable
-    /// made for it. The last of the variable's axes are the result's, and the
-    /// rest those of the equation it came from.
+    /// made for it. The last of the variable's axes are those that it goes
+    /// along at once, and for each point of the rest it is another.
     fn array(
         &mut self,
         f: ArrayFunction,
@@ -286,7 +286,11 @@ impl Emit<'_> {
         let places = if f == ArrayFunction::ElmMap {
             let (bases, slot) = self.map_bases(args[0], axes);
             let offsets = self.value(args[1], None);
-            vec![bases, self.spread(offsets, axes), slot.at, slot.len]
+            let extent = match self.flat.exprs.op(args[2]) {
+                Op::Const(n) => n as u32,
+                _ => slot.len,
+            };
+            vec![bases, self.spread(offsets, axes), slot.at, extent]
         } else {
             // The first arguments are arrays, and the rest have a value for
             // each group.
@@ -295,7 +299,7 @@ impl Emit<'_> {
             } else {
                 2
             };
-            let mut places = Vec::with_capacity(args.len() + 1);
+            let mut places = Vec::with_capacity(args.len());
             for (i, &x) in args.iter().enumerate() {
                 let v = self.value(x, None);
                 places.push(self.spread(
@@ -306,10 +310,6 @@ impl Emit<'_> {
                         groups
                     },
                 ));
-            }
-            // A sort is of each row along the last dimension by itself.
-            if f == ArrayFunction::SortOrder {
-                places.push(bits(result).last().map_or(1, |a| self.axis_len(a)));
             }
             places
         };

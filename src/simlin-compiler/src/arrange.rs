@@ -61,6 +61,14 @@ pub fn arrange(flat: &mut Flat, first: Vec<(VarId, Vec<usize>)>) {
             changed.remove(&v);
         }
     }
+    // A function of a row has the row last in what it makes.
+    for e in &flat.equations {
+        if let Op::Array(_, row, _) = flat.exprs.op(e.x)
+            && row != 0
+        {
+            changed.remove(&e.var);
+        }
+    }
     if changed.is_empty() {
         return;
     }

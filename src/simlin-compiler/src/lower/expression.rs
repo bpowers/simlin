@@ -118,21 +118,18 @@ impl Lower<'_> {
         unknown_variable(&self.names, s, span)
     }
 
-    /// The position on the dimension `d` of the equation, or of what it is in
-    /// that goes through a dimension, by where that is along `a`.
+    /// The number that the name of the dimension `d` stands for, by where `a`, a
+    /// dimension of the equation or of what it is in, is along itself.
     ///
-    /// In a part of a dimension, an element's number is its place in the whole
-    /// (Vensim's output in test/test-models/tests/conditional_subscripts,
-    /// subscript_definition and subscript_logicals). In a subscript it is
+    /// It is the element's place in `d` (XMILE 1.0 section 3.7.1), or for a part
+    /// that is declared to be of another dimension its place there (Vensim's
+    /// output in test/test-models/tests/conditional_subscripts,
+    /// subscript_definition and subscript_logicals). In a subscript that one is
     /// counted along what is subscripted, where that has the element.
     fn position(&mut self, cx: &Context, d: DimId, a: Active, span: Span) -> Lowered<ExprId> {
         let dims = &mut self.flat.dims;
-        let map = if a.dim == d {
-            let on = cx
-                .on
-                .filter(|&on| dims.is_within(d, on))
-                .unwrap_or(dims.whole(d));
-            if on == d { None } else { dims.within(d, on) }
+        let on_d = if a.dim == d {
+            None
         } else {
             let Some(m) = dims.read(d, d, a.dim, &self.names) else {
                 return fault(
@@ -142,6 +139,18 @@ impl Lower<'_> {
                 );
             };
             Some(m)
+        };
+        let along = dims
+            .numbers_of(d)
+            .map(|of| cx.on.filter(|&on| dims.is_within(d, on)).unwrap_or(of));
+        let numbers = along.and_then(|of| dims.within(d, of));
+        let map = match (on_d, numbers) {
+            (Some(on_d), Some(numbers)) => {
+                let of = |&at: &u32| dims.map(numbers).get(at as usize).copied().unwrap_or(NONE);
+                let both = dims.map(on_d).iter().map(of).collect();
+                Some(dims.intern(both))
+            }
+            (one, other) => one.or(other),
         };
         let number = |at: u32| {
             if at == NONE {
@@ -161,6 +170,14 @@ impl Lower<'_> {
         })
     }
 
+    /// The model that a call by a name is an instance of, if the project has one
+    /// for it. In the body of a function that has a builtin's name, that name is
+    /// the builtin's.
+    pub fn called(&self, cx: &Context, f: Sym) -> Option<usize> {
+        let within = self.flat.scopes[cx.scope as usize].model;
+        self.calls.get(&f).copied().filter(|m| *m != within)
+    }
+
     fn call(
         &mut self,
         cx: &Context,
@@ -169,12 +186,7 @@ impl Lower<'_> {
         read: Read,
         span: Span,
     ) -> Lowered<ExprId> {
-        // In the body of a function that has a builtin's name, that name is the
-        // builtin's.
-        let within = self.flat.scopes[cx.scope as usize].model;
-        if let Some(&m) = self.calls.get(&f)
-            && m != within
-        {
+        if let Some(m) = self.called(cx, f) {
             return self.instance(cx, (f, m), args, read, span);
         }
         let Some(function) = Function::from_sym(f) else {
@@ -206,9 +218,8 @@ impl Lower<'_> {
             {
                 Ok(self.flat.exprs.number(f64::from(self.flat.dims.len(d))))
             }
-            F::Sum | F::Prod | F::Stddev | F::Size => self.reduction(cx, function, args[0]),
-            F::Max | F::Min | F::Mean if args.len() == 1 => self.reduction(cx, function, args[0]),
             F::VectorSelect => self.select(cx, args, read),
+            _ if function.reduced(args.len()) > 0 => self.reduction(cx, function, args[0]),
             F::VectorSortOrder
             | F::Rank
             | F::VectorElmMap
