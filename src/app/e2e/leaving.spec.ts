@@ -173,6 +173,21 @@ test('the browser asks before the tab is closed only while something is not save
   expect(await closeTab(page, true)).toBe(false);
 });
 
+test('a save on its way when the tab is closed still arrives', async ({ page, context }) => {
+  await context.newPage();
+  await site.keep('sent', model());
+  await site.open(page, 'sent', false);
+  await page.unrouteAll();
+  server.delay = 1500;
+  const sent = page.waitForRequest((request) => request.method() === 'POST');
+  await drag(page, [400, 300], [450, 380]);
+  await sent;
+  expect(await closeTab(page, true)).toBe(true);
+  await expect.poll(() => page.isClosed()).toBe(true);
+  expect(await place('sent')).toEqual([400, 300]);
+  await expect.poll(() => place('sent')).toEqual([450, 380]);
+});
+
 test('one project is never saved over another that is opened straight from it', async ({ page }) => {
   await site.keep('first', model('111'));
   await site.keep('second', model('222'));

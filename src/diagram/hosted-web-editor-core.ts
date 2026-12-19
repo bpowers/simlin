@@ -102,6 +102,12 @@ function classifySaveStatus(status: number): SaveErrorReason {
   return 'other';
 }
 
+// How much the browser takes, at a time, of requests that go on when their page
+// is closed. It refuses more (https://fetch.spec.whatwg.org/, HTTP-network-or-
+// cache fetch: "64 kibibytes").
+const MaxKeepAliveBytes = 64 * 1024;
+let keepAliveBytes = 0;
+
 export async function saveProject(
   endpoint: ProjectEndpoint,
   project: ProtobufProjectData,
@@ -114,6 +120,12 @@ export async function saveProject(
       projectPB: fromUint8Array(project.data as Uint8Array),
     };
 
+    // A save that is on its way when the page is closed still arrives, if it is
+    // small enough. The body is ASCII, so its length is its size.
+    const body = JSON.stringify(bodyContents);
+    const keepalive = keepAliveBytes + body.length <= MaxKeepAliveBytes;
+    const held = keepalive ? body.length : 0;
+    keepAliveBytes += held;
     const response = await fetch(apiPath, {
       credentials: 'same-origin',
       method: 'POST',
@@ -121,7 +133,10 @@ export async function saveProject(
       headers: {
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify(bodyContents),
+      body,
+      keepalive,
+    }).finally(() => {
+      keepAliveBytes -= held;
     });
 
     const status = response.status;
