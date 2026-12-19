@@ -426,6 +426,15 @@ function withEquation(v: JsonVar, shape: EquationShape, equation: string): Recor
   return { [shape]: equation };
 }
 
+/**
+ * What a new equation or lookup takes from a variable besides: one read from a
+ * file is no longer the file's, or a save as Vensim would write the reference
+ * that reads the file in place of what was given.
+ */
+function releasedFromItsFile(name: string): Record<string, unknown> {
+  return name === 'data' ? { compat: undefined } : {};
+}
+
 describeWithEngine('details-panel edits on the real engine', () => {
   beforeAll(async () => {
     await loadEngine();
@@ -477,7 +486,7 @@ describeWithEngine('details-panel edits on the real engine', () => {
       } else {
         const equation = '12 + 1';
         await step(
-          withEquation(original.get(name)!, shape, equation),
+          { ...withEquation(original.get(name)!, shape, equation), ...releasedFromItsFile(name) },
           { type: 'setEquation', payload: { ident, equation } },
           async () => {
             openEquationEditor();
@@ -822,12 +831,13 @@ describeWithEngine('details-panel edits on the real engine', () => {
       await m.settle();
       const added = (await m.engineVariables()).get(name)!.graphicalFunction as Record<string, unknown>;
       expect(added.yPoints).toEqual([0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1]);
-      expect(await m.engineVariables()).toEqual(withVariable(before, name, { graphicalFunction: added }));
+      const released = withVariable(before, name, releasedFromItsFile(name));
+      expect(await m.engineVariables()).toEqual(withVariable(released, name, { graphicalFunction: added }));
       act(() => {
         fireEvent.click(screen.getByText('Remove'));
       });
       await m.settle();
-      expect(await m.engineVariables()).toEqual(before);
+      expect(await m.engineVariables()).toEqual(released);
       expect(lastOps(m)).toEqual([{ type: 'setLookup', payload: { ident: identOf(name), lookup: null } }]);
       expect(alerts()).toEqual([]);
     });

@@ -731,31 +731,44 @@ impl Variable {
         }
     }
 
-    pub fn get_visibility(&self) -> Visibility {
+    /// The variable's table; a stock and a module have none.
+    pub fn graphical_function(&self) -> Option<&GraphicalFunction> {
         match self {
-            Variable::Stock(stock) => stock.compat.visibility,
-            Variable::Flow(flow) => flow.compat.visibility,
-            Variable::Aux(aux) => aux.compat.visibility,
-            Variable::Module(module) => module.compat.visibility,
+            Variable::Flow(flow) => flow.gf.as_ref(),
+            Variable::Aux(aux) => aux.gf.as_ref(),
+            Variable::Stock(_) | Variable::Module(_) => None,
         }
+    }
+
+    /// The variable's options.
+    pub fn compat(&self) -> &Compat {
+        match self {
+            Variable::Stock(stock) => &stock.compat,
+            Variable::Flow(flow) => &flow.compat,
+            Variable::Aux(aux) => &aux.compat,
+            Variable::Module(module) => &module.compat,
+        }
+    }
+
+    pub fn compat_mut(&mut self) -> &mut Compat {
+        match self {
+            Variable::Stock(stock) => &mut stock.compat,
+            Variable::Flow(flow) => &mut flow.compat,
+            Variable::Aux(aux) => &mut aux.compat,
+            Variable::Module(module) => &mut module.compat,
+        }
+    }
+
+    pub fn get_visibility(&self) -> Visibility {
+        self.compat().visibility
     }
 
     pub fn can_be_module_input(&self) -> bool {
-        match self {
-            Variable::Stock(stock) => stock.compat.can_be_module_input,
-            Variable::Flow(flow) => flow.compat.can_be_module_input,
-            Variable::Aux(aux) => aux.compat.can_be_module_input,
-            Variable::Module(module) => module.compat.can_be_module_input,
-        }
+        self.compat().can_be_module_input
     }
 
     pub fn set_can_be_module_input(&mut self, value: bool) {
-        match self {
-            Variable::Stock(stock) => stock.compat.can_be_module_input = value,
-            Variable::Flow(flow) => flow.compat.can_be_module_input = value,
-            Variable::Aux(aux) => aux.compat.can_be_module_input = value,
-            Variable::Module(module) => module.compat.can_be_module_input = value,
-        }
+        self.compat_mut().can_be_module_input = value;
     }
 }
 

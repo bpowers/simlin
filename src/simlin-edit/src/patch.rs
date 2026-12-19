@@ -568,6 +568,22 @@ fn next_available_uid(model: &datamodel::Model) -> i32 {
     max_var_uid.max(max_view_uid) + 1
 }
 
+/// Takes from `variable`, an edit of `stored`, the file it was read from when
+/// the edit gives it another equation or table. A save as Vensim writes such a
+/// variable as the reference that reads the file (`GET DIRECT CONSTANTS`), in
+/// place of the equation it has here, so keeping the reference would save the
+/// file's numbers and not the edit.
+pub(crate) fn release_from_its_file(variable: &mut Variable, stored: &Variable) {
+    let source = &stored.compat().data_source;
+    if source.is_some()
+        && variable.compat().data_source == *source
+        && (variable.get_equation() != stored.get_equation()
+            || variable.graphical_function() != stored.graphical_function())
+    {
+        variable.compat_mut().data_source = None;
+    }
+}
+
 fn upsert_variable(model: &mut datamodel::Model, mut variable: Variable) {
     let ident = canonicalize(variable.get_ident());
     if let Some(index) = model.variable_index(&ident) {
@@ -576,6 +592,7 @@ fn upsert_variable(model: &mut datamodel::Model, mut variable: Variable) {
         if variable.get_uid().is_none() {
             set_uid(&mut variable, model.variables[index].get_uid());
         }
+        release_from_its_file(&mut variable, &model.variables[index]);
         // An upsert of the variable as it is changes nothing, so the model
         // keeps the allocation it has and a copy of the project keeps sharing
         // it.
