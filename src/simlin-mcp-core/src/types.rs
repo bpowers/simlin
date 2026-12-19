@@ -330,7 +330,7 @@ pub struct LoopDominanceSummary {
     pub importance: Vec<f64>,
     /// How many loops it is, and those by themselves, the most important first:
     /// elided for one loop.  `elements` has fewer than `loops` where some did too
-    /// little to speak of or there were too many.
+    /// little to speak of or there were too many ([`MAX_ELEMENTS`]).
     #[serde(skip_serializing_if = "is_one")]
     pub loops: usize,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -351,6 +351,34 @@ pub struct LoopDominanceSummary {
     /// elided when absent so the prior wire shape is unchanged.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub partition: Option<usize>,
+}
+
+/// The most loops of single elements that one answer has: each comes with a number
+/// for every step, and an array can have thousands.
+const MAX_ELEMENTS: usize = 200;
+
+/// Keeps the elements' loops that did the most, whichever loops they are of.
+fn keep_strongest_elements(loops: &mut [simlin_engine::loops::LoopSummary], most: usize) {
+    let mut means: Vec<f64> = loops
+        .iter()
+        .flat_map(|l| l.elements.iter().map(|e| e.mean))
+        .collect();
+    if means.len() <= most {
+        return;
+    }
+    means.sort_by(|a, b| b.total_cmp(a));
+    let (least, mut left) = (means[most - 1], most);
+    // Those above the last one's are fewer than there is room for, and of those
+    // that are as strong the first have the rest.
+    let above = means.partition_point(|mean| *mean > least);
+    left -= above;
+    for l in loops {
+        l.elements.retain(|e| {
+            let is_even = e.mean == least && left > 0;
+            left -= usize::from(is_even);
+            e.mean > least || is_even
+        });
+    }
 }
 
 fn is_one(n: &usize) -> bool {
@@ -476,7 +504,8 @@ impl LoopsOutput {
 
 impl From<simlin_engine::loops::LoopAnalysis> for LoopsOutput {
     fn from(analysis: simlin_engine::loops::LoopAnalysis) -> LoopsOutput {
-        let list = analysis.list();
+        let mut list = analysis.list();
+        keep_strongest_elements(&mut list.loops, MAX_ELEMENTS);
         LoopsOutput {
             complete: list.is_whole(),
             total_loops: list.total,
@@ -634,6 +663,33 @@ mod tests {
         assert_eq!(ids, [&format!("{id}[north]"), &format!("{id}[south]")]);
         assert_eq!(elements[0]["importance"].as_array().unwrap().len(), 6);
         assert!(of("level").get("loops").is_none() && of("level").get("elements").is_none());
+
+        // Of an array of many elements those that do the most are listed.
+        let names: Vec<String> = (0..260).map(|i| format!("e{i}")).collect();
+        let names: Vec<&str> = names.iter().map(|n| &n[..]).collect();
+        let many = TestProject::new("many")
+            .with_sim_time(0.0, 5.0, 1.0)
+            .named_dimension("place", &names)
+            .array_aux("rate[place]", "0.05 + place / 1000")
+            .array_stock("people[place]", "10", &["births"], &["deaths"], None)
+            .array_flow("births[place]", "people * rate", None)
+            .array_flow("deaths[place]", "people * 0.05", None)
+            .build_datamodel();
+        let listed = LoopsOutput::of(&many, "main").loop_dominance;
+        assert_eq!(
+            listed.iter().map(|l| l.loops).collect::<Vec<_>>(),
+            [260, 260]
+        );
+        let elements = listed.iter().flat_map(|l| &l.elements);
+        let share = |l: &LoopDominanceSummary| l.importance[5].abs();
+        let least = elements.clone().map(share).fold(1.0, f64::min);
+        assert_eq!(elements.clone().count(), 200);
+        assert!(
+            least > 0.6
+                && elements
+                    .clone()
+                    .all(|e| e.loop_id.starts_with(&listed[0].loop_id))
+        );
 
         let mut long = told(&regions, true);
         long.every = 3;

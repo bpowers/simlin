@@ -1276,8 +1276,8 @@ fn test_model_get_links_reports_polarity() {
 
 #[test]
 fn test_model_get_links_collapses_macro_internals() {
-    // The model-level link view must match the sim-level default
-    // (include_internal=false): macro/module-internal synthetic nodes
+    // The model-level link view must match the sim-level one:
+    // macro/module-internal synthetic nodes
     // ($-prefixed) are collapsed into composite real-variable edges, so the
     // through-contribution of a SMOOTH is one `level -> smoothed` edge rather
     // than a chain through `$⁚smoothed⁚0⁚smth1`.
