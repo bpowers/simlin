@@ -147,7 +147,7 @@ pub unsafe extern "C" fn simlin_model_compile_to_wasm(
                 source_project,
                 ltm_discovery_mode,
             );
-            let build = simlin_engine::queue_compile::compile_sim(
+            let build = simlin_engine::simulation::bytecode(
                 &mut db,
                 source_project,
                 &datamodel,

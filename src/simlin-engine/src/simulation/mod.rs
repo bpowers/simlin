@@ -10,11 +10,9 @@
 //! is asked for its loops ([`runs_on_bytecode`]).
 //!
 //! There is no setting and no second try: a model that simlin-compiler refuses
-//! is refused.
-//!
-//! A caller that needs the bytecode itself asks for it by its own name
-//! ([`crate::queue_compile::compile_sim`]): the code generator that makes
-//! WebAssembly of it, and the analysis of loops.
+//! is refused, for a run with its loops and for WebAssembly too. A caller that
+//! needs the bytecode itself asks for it by its own name ([`bytecode`]): the
+//! code generator that makes WebAssembly of it.
 
 mod findings;
 mod project;
@@ -52,6 +50,22 @@ pub fn runs_on_bytecode(project: &datamodel::Project, overlay: LtmOverlay) -> bo
             .models
             .iter()
             .any(|m| m.variables.iter().any(is_special))
+}
+
+/// The bytecode of the model `main` of a project, which `db` holds as `source`,
+/// with loop scores if `overlay` asks for them; or why there is none, which is
+/// simlin-compiler's to say where it can run the model.
+pub fn bytecode(
+    db: &mut SimlinDb,
+    source: SourceProject,
+    project: &datamodel::Project,
+    main: &str,
+    overlay: LtmOverlay,
+) -> Result<SimBuild> {
+    if let Some(Err(findings)) = Compilation::new(project, main).made {
+        return Err(refusal(main, &findings));
+    }
+    crate::queue_compile::compile_sim(db, source, project, main, overlay)
 }
 
 /// Everything a host asks of a project that was changed: whether its model runs,
@@ -152,7 +166,7 @@ impl Compilation {
     ) -> Result<Simulation> {
         match &self.made {
             Some(Ok(simulation)) => Ok(simulation.clone()),
-            Some(Err(findings)) => Err(refusal(findings)),
+            Some(Err(findings)) => Err(refusal(&self.main, findings)),
             None => Simulation::on_bytecode(db, source, project, &self.main, LtmOverlay::Off),
         }
     }
@@ -240,7 +254,7 @@ impl Simulation {
         main: &str,
         overlay: LtmOverlay,
     ) -> Result<Simulation> {
-        let build = crate::queue_compile::compile_sim(db, source, project, main, overlay)?;
+        let build = bytecode(db, source, project, main, overlay)?;
         Ok(Simulation {
             specs: build.compiled.specs.clone(),
             program: Program::Bytecode(Arc::new(build)),
@@ -595,8 +609,15 @@ fn not_settable<T>(what: &str) -> Result<T> {
 ///
 /// Each finding has a diagnostic of its own ([`diagnostics`]), of which this is
 /// a summary, by the code that says so: a host that lists them leaves it out.
-fn refusal(findings: &[Finding]) -> Error {
-    let one = |f: &Finding| in_words(f).details.unwrap_or_default();
+fn refusal(main: &str, findings: &[Finding]) -> Error {
+    let main = datamodel::canonical_model_name(main);
+    let one = |f: &Finding| match &f.variable {
+        Some(variable) if datamodel::canonical_model_name(&f.model) != main => {
+            format!("{variable} in the model '{}': {}", f.model, f.message)
+        }
+        Some(variable) => format!("{variable}: {}", f.message),
+        None => f.message.clone(),
+    };
     let mut all: Vec<String> = findings.iter().take(3).map(one).collect();
     if findings.len() > all.len() {
         all.push(format!("and {} more", findings.len() - all.len()));

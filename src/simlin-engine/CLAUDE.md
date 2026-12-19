@@ -32,7 +32,8 @@ simlin-compiler runs every model, except that the bytecode VM runs one with a co
   A host asks `simulation::diagnostics` or `Compilation::check`, never `collect_all_diagnostics`, which says what the bytecode compiler lacks as if the model lacked it.
 - Results have the same columns from both: the clock's time first (`results::TIME_OFF`), then the variables, by name.
   The helper variables that the bytecode pipeline makes (`$⁚...`) are in its results alone.
-- What needs bytecode asks for it by name, `queue_compile::compile_sim`: simlin-wasmgen, and the analysis of loops.
+- What needs the bytecode itself asks for it by name, `simulation::bytecode`: the WebAssembly that simlin-wasmgen makes of it.
+  A model that simlin-compiler refuses is refused there too, and with its loops: the bytecode compiler alone reads some arrays by place.
 - The two are held together by simlin-tests' `two_engines` over the corpus, by every small model that `test_common::TestProject` runs, and by `simulation/tests.rs` for what is a name.
   Each of the first two lists what the engines differ in, and why.
 

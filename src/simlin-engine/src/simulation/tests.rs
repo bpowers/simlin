@@ -82,6 +82,23 @@ fn the_vm_runs_conveyors_queues_and_loops_and_nothing_else() {
     assert!(on_bytecode(LtmOverlay::On));
 }
 
+/// A module with one connection.
+fn module(model: &str, name: &str, src: &str, dst: &str) -> datamodel::Variable {
+    datamodel::Variable::Module(datamodel::Module {
+        ident: name.to_string(),
+        model_name: model.to_string(),
+        documentation: String::new(),
+        units: None,
+        references: vec![datamodel::ModuleReference {
+            src: src.to_string(),
+            dst: dst.to_string(),
+        }],
+        compat: datamodel::Compat::default(),
+        ai_state: None,
+        uid: None,
+    })
+}
+
 /// What every host shows for a project, each as its severity, its code and
 /// whose it is, and why there is no run of it if there is none.
 fn said(project: &datamodel::Project) -> (Vec<String>, Option<String>) {
@@ -130,7 +147,7 @@ fn a_read_past_the_end_is_told_of_every_variable() {
 /// only a model that uses it.
 #[test]
 fn what_nothing_uses_stops_no_model() {
-    let module = |dst: &str| {
+    let connected = |dst: &str| {
         let mut project = TestProject::new("p").aux("k", "5", None).build_datamodel();
         let mut sub = TestProject::new("sub")
             .aux("p", "2", None)
@@ -139,31 +156,19 @@ fn what_nothing_uses_stops_no_model() {
         project.models.push(sub.models.remove(0));
         project.models[0]
             .variables
-            .push(datamodel::Variable::Module(datamodel::Module {
-                ident: "m".to_string(),
-                model_name: "sub".to_string(),
-                documentation: String::new(),
-                units: None,
-                references: vec![datamodel::ModuleReference {
-                    src: "k".to_string(),
-                    dst: dst.to_string(),
-                }],
-                compat: datamodel::Compat::default(),
-                ai_state: None,
-                uid: None,
-            }));
+            .push(module("sub", "m", "k", dst));
         project
     };
     let value = |project: &datamodel::Project| {
         let results = crate::test_common::run_as_a_host_does(project, "main").expect("it runs");
         crate::test_common::collect_results(&results)["m\u{b7}p"][0]
     };
-    assert_eq!(said(&module("m\u{b7}p")), (vec![], None));
-    assert_eq!(value(&module("m\u{b7}p")), 5.0);
+    assert_eq!(said(&connected("m\u{b7}p")), (vec![], None));
+    assert_eq!(value(&connected("m\u{b7}p")), 5.0);
     for dst in ["m\u{b7}nosuch", "p", "other\u{b7}p"] {
         let told = vec!["Warning bad_module_input_dst main.".to_string()];
-        assert_eq!(said(&module(dst)), (told, None), "{dst}");
-        assert_eq!(value(&module(dst)), 2.0, "{dst}");
+        assert_eq!(said(&connected(dst)), (told, None), "{dst}");
+        assert_eq!(value(&connected(dst)), 2.0, "{dst}");
     }
 
     let table = |equation: &str| {
@@ -243,6 +248,18 @@ fn a_refusal_says_what_is_wrong_and_nothing_else() {
             .contains("there is no dimension named 'gone'")
     );
 
+    // One in another model, by which that is.
+    let mut project = TestProject::new("p").build_datamodel();
+    let mut sub = TestProject::new("s")
+        .aux("z", "nosuch", None)
+        .build_datamodel();
+    sub.models[0].name = "Sub".to_string();
+    project.models.push(sub.models.remove(0));
+    project.models[0].variables.push(module("Sub", "m", "", ""));
+    let (_, refused) = said(&project);
+    let why = "z in the model 'Sub': there is no variable named 'nosuch'";
+    assert_eq!(refused.as_deref(), Some(why));
+
     // The bytecode compiler has no `DELAY`, and would name `d`.
     let project = TestProject::new("p")
         .aux("d", "DELAY(TIME, 1)", None)
@@ -258,6 +275,33 @@ fn a_refusal_says_what_is_wrong_and_nothing_else() {
         !refused.contains("d:") && !refused.contains("d,"),
         "{refused}"
     );
+}
+
+/// What is refused is refused whatever is asked of it: a run, a run with its
+/// loops, or the bytecode that WebAssembly is made of. The bytecode compiler
+/// alone would read `x[A]` here by place.
+#[test]
+fn what_is_refused_is_refused_with_its_loops() {
+    let project = TestProject::new("p")
+        .named_dimension("A", &["a1", "a2"])
+        .named_dimension("B", &["b1", "b2"])
+        .array_aux("x[A]", "A * 10")
+        .array_aux("y[B]", "x[A]")
+        .build_datamodel();
+    let mut db = SimlinDb::default();
+    let source = db.sync(&project);
+    let mut refused = Vec::new();
+    for overlay in [LtmOverlay::Off, LtmOverlay::On] {
+        let simulation = Simulation::compile(&mut db, source, &project, "main", overlay);
+        refused.push(simulation.err());
+        let bytecode = bytecode(&mut db, source, &project, "main", overlay);
+        refused.push(bytecode.err());
+    }
+    let why = "y: the equation is not over the dimension 'a'";
+    for (k, error) in refused.iter().enumerate() {
+        let error = error.as_ref().map(|e| (e.code, e.reason()));
+        assert_eq!(error, Some((ErrorCode::NotSimulatable, why)), "{k}");
+    }
 }
 
 /// Every value has one name in both engines, however many elements its variable
