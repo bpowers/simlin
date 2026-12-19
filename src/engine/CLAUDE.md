@@ -64,10 +64,10 @@ For build/test/lint commands, see [docs/dev/commands.md](/docs/dev/commands.md).
 ### Simulation engine selection (vm vs wasm)
 
 - `SimEngine = 'vm' | 'wasm'` (exported from `backend.ts`).
-  `Model.simulate(overrides, { engine })` and `Model.run(overrides, { engine })` accept it; `'vm'` (the bytecode VM, via libsimlin) is the default.
+  `Model.simulate(overrides, { engine })` and `Model.run(overrides, { engine })` accept it; `'vm'` (libsimlin's own run of the model) is the default.
   `'wasm'` runs the model as a self-contained per-model WebAssembly blob, intended for fast repeated re-runs (interactive scrubbing).
 - The wasm path is currently exercised under Node (`DirectBackend`) and through the Web Worker (`WorkerBackend`).
-  The VM remains the correctness oracle; the wasm twin is held to VM parity by tests.
+  A generated blob is made from the engine's bytecode; tests hold it to libsimlin's own run.
 - `EngineBackend.simNew(modelHandle, enableLtm, engine?)` takes the optional engine.
   `DirectBackend` demuxes every sim op on the entry's engine: a `'wasm'` handle has no native sim pointer (`ptr === 0`); it owns a `WebAssembly.Instance` plus decoded `WasmLayout`, drives the blob's exports directly (`run_to`/`reset`/`set_value`/`memory`), reads series strided from linear memory, and resolves caller names via `canonicalizeIdent`.
   `'vm'` (the default/absent case) calls libsimlin.

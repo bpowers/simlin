@@ -113,6 +113,23 @@ Each iteration runs on a fresh instance of a module compiled once per bundle: ev
 Instantiation is not timed.
 Run it under both node 22 and node 24 (V8 12 and 13), with `--expose-gc` so it can collect between iterations and pinned with `taskset` to reduce drift; like the eval benchmark, its results belong in the PR or chat, never in a committed file.
 
+## Node benchmark of one edit
+
+`src/engine/bench/edit.mjs` times what one edit of an equation costs in the engine, by the calls the web editor makes for it: the patch, reading the project back, its errors, every variable's incoming links, a run with every series, and the errors again.
+It takes one or more builds of the browser's module, so a change is measured against its base:
+
+```bash
+node --expose-gc src/engine/bench/edit.mjs --model test/metasd/WRLD3-03/wrld3-03.mdl \
+    base=/path/to/base/libsimlin-browser.wasm new=src/engine/core/libsimlin-browser.wasm
+
+# C-LEARN is the default model
+node --expose-gc src/engine/bench/edit.mjs base=/path/to/base.wasm new=/path/to/new.wasm
+```
+
+One project stays open for all the edits, as in a tab of the editor, and the first edit after opening is reported apart.
+What the page does with the answers (its copy of the project, the drawing, the sparklines) is not timed.
+Build the modules as they ship (`env -u DISABLE_WASM_OPT bash src/engine/build.sh`); results belong in the PR or chat, never in a committed file.
+
 ## Editing latency at the libsimlin FFI
 
 `src/libsimlin/examples/editing_latency.rs` times, call by call, what a native host pays to edit a diagram through libsimlin: a hit test for every pointer move and press, the tap, drag and nudge planners, the scene a host redraws after an edit, how long an equation edit holds the project's datamodel lock, which is how long a hit test or a press from another thread waits meanwhile, what the simulation after it takes (it compiles with the datamodel released), and what a hover at display rate waits while edits land on another thread.
