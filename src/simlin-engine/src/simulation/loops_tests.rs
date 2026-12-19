@@ -1019,6 +1019,7 @@ fn a_model_with_a_conveyor_has_the_loops_that_pass_none() {
                     one_at_a_time: true,
                     exponential_leak: false,
                     ignore_earlier_zone_losses: false,
+                    other_options: Vec::new(),
                 });
             }
         }

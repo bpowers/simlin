@@ -65,6 +65,7 @@ fn belt(units: Option<&str>, is_rate: bool, parts: [&str; 4]) -> datamodel::Proj
                         one_at_a_time: true,
                         exponential_leak: is_rate,
                         ignore_earlier_zone_losses: false,
+                        other_options: Vec::new(),
                     });
                 }
                 datamodel::Variable::Flow(f) if f.ident == "leaving" => {

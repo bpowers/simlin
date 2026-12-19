@@ -89,6 +89,7 @@ message Variable {
     bool one_at_a_time = 8;             // default true
     bool exponential_leak = 9;
     bool ignore_earlier_zone_losses = 10;
+    repeated string other_options = 11; // "name=value", with no meaning here
   };
 
   // Marks a flow as a conveyor leakage outflow.

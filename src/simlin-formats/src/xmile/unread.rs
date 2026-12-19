@@ -15,8 +15,12 @@
 //! whose variables are read and whose drawing is not. Also reported: a graphical function attribute the reader does not
 //! act on (a type it does not know, a draft-format `discrete="true"`),
 //! wherever the reader reads a graphical function, a macro's body included,
-//! with the kind the function is read as; and an integration `method` that
-//! names none Simlin has, with the one the model runs by. Not reported: a view's
+//! with the kind the function is read as; an option of a conveyor that is an
+//! element the reader does not know, and what one element of an arrayed conveyor
+//! has of its own (XMILE 1.0 section 4.5 lets it have a transit time); and an
+//! integration `method` that names none Simlin has, with the one the model runs
+//! by. Not reported: a conveyor's attributes, which are kept whatever they are
+//! (`datamodel::Conveyor::other_options`), a view's
 //! style and simulation delay, an empty page,
 //! page templates, a tool's preferences, window layout and time formats, and
 //! Stella's record of each variable's dependencies (`UNREPORTED`). The files
@@ -59,6 +63,9 @@ const OWN_TABLE: &[&[u8]] = &[b"flow", b"aux"];
 /// The variables whose `<element>`s the reader reads, each of which can hold
 /// a `<gf>` (`xmile::VarElement::gf`).
 const ELEMENT_TABLES: &[&[u8]] = &[b"stock", b"flow", b"aux"];
+
+/// The tags the reader reads in a stock's `<conveyor>`.
+const CONVEYOR_OPTIONS: &[&[u8]] = &[b"len", b"capacity", b"in_limit", b"sample", b"arrest"];
 
 /// The tags the reader reads on a stock-and-flow view.
 const VIEW_OBJECTS: &[&[u8]] = &[
@@ -131,6 +138,31 @@ pub(crate) fn unread_content(xml: &[u8]) -> Vec<ImportWarning> {
             warnings.push(not_kept(1, "diagram", "diagrams", &place, &[]));
         }
         report_unread_gf_attributes(&place, &model.unread_gf_attributes, &mut warnings);
+        let conveyors = [
+            (
+                "conveyor option",
+                "conveyor options",
+                &model.unread_conveyor_options,
+                (
+                    "is not one Simlin has, so the model runs without it",
+                    "are not ones Simlin has, so the model runs without them",
+                ),
+            ),
+            (
+                "conveyor option of one element",
+                "conveyor options of single elements",
+                &model.unread_element_options,
+                (
+                    "is not kept, so every element has the conveyor's own",
+                    "are not kept, so every element has the conveyor's own",
+                ),
+            ),
+        ];
+        for (one, many, names, said) in conveyors {
+            if !names.is_empty() {
+                warnings.push(counted(names.len(), one, many, &place, said, names));
+            }
+        }
 
         // An unnamed view is called by its number among the views of its
         // kind; the only view of its kind has no number.
@@ -214,6 +246,10 @@ struct Model {
     in_macro: bool,
     variables: Vec<Unread>,
     unread_gf_attributes: Vec<UnreadGfAttribute>,
+    /// Each with its conveyor, and the second with its element: `fifo on belt`,
+    /// `len on belt[north]`.
+    unread_conveyor_options: Vec<String>,
+    unread_element_options: Vec<String>,
     /// Whether the model holds its diagram as STELLA 10's draft of XMILE does,
     /// in a `<display>` of its own and one in each variable.
     draft_diagram: bool,
@@ -239,6 +275,7 @@ enum Scope {
     },
     /// One of a variable's `<element>`s, whose `<gf>` the reader reads.
     Element,
+    Conveyor,
     Views,
     View(ViewKind),
     Stories,
@@ -366,8 +403,9 @@ fn scan(xml: &[u8]) -> Scanned {
     let mut unknown_methods: Vec<String> = Vec::new();
     let mut scopes: Vec<Scope> = Vec::new();
     let mut capture: Option<Capture> = None;
-    // The variable the pass is inside, by name.
+    // The variable the pass is inside, by name, and the element.
     let mut table_of: Option<String> = None;
+    let mut element_of = String::new();
     loop {
         let event = match reader.read_event() {
             Ok(Event::Eof) | Err(_) => break,
@@ -422,6 +460,8 @@ fn scan(xml: &[u8]) -> Scanned {
                             in_macro,
                             variables: Vec::new(),
                             unread_gf_attributes: Vec::new(),
+                            unread_conveyor_options: Vec::new(),
+                            unread_element_options: Vec::new(),
                             draft_diagram: false,
                             views: Vec::new(),
                             stories: Vec::new(),
@@ -473,7 +513,36 @@ fn scan(xml: &[u8]) -> Scanned {
                             ..
                         }),
                         b"element",
-                    ) => Scope::Element,
+                    ) => {
+                        element_of = attribute(&element, b"subscript").unwrap_or_default();
+                        Scope::Element
+                    }
+                    // Of the variables a stock alone has elements and no table.
+                    (
+                        Some(Scope::Variable {
+                            own_table: false, ..
+                        }),
+                        b"conveyor",
+                    ) => Scope::Conveyor,
+                    (Some(Scope::Conveyor), tag) if !CONVEYOR_OPTIONS.contains(&tag) => {
+                        if let Some(model) = models.last_mut() {
+                            let (tag, of) = (String::from_utf8_lossy(tag), table_of.as_deref());
+                            let option = format!("{tag} on {}", of.unwrap_or_default());
+                            model.unread_conveyor_options.push(option);
+                        }
+                        Scope::Elsewhere
+                    }
+                    (Some(Scope::Element), tag)
+                        if tag == b"conveyor" || CONVEYOR_OPTIONS.contains(&tag) =>
+                    {
+                        if let Some(model) = models.last_mut() {
+                            let (tag, of) = (String::from_utf8_lossy(tag), table_of.as_deref());
+                            let of = of.unwrap_or_default();
+                            let option = format!("{tag} on {of}[{element_of}]");
+                            model.unread_element_options.push(option);
+                        }
+                        Scope::Elsewhere
+                    }
                     (
                         Some(
                             Scope::Variable {
@@ -525,6 +594,13 @@ fn scan(xml: &[u8]) -> Scanned {
         models,
         unknown_methods,
     }
+}
+
+/// What an element has for an attribute.
+fn attribute(element: &BytesStart, name: &[u8]) -> Option<String> {
+    let mut all = element.attributes().flatten();
+    let found = all.find(|attribute| attribute.key.local_name().as_ref() == name)?;
+    value_of(&found).map(Cow::into_owned)
 }
 
 /// The `method` of a `<sim_specs>`, when it names no integration method Simlin

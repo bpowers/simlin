@@ -137,7 +137,7 @@ impl ToXml<XmlWriter> for VarElement {
 /// The `<len>` transit time is required; the rest are optional. Boolean sub-feature
 /// attributes are `Option<bool>` so an absent attribute maps to the documented
 /// default (not blindly `false`) during datamodel conversion.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Conveyor {
     pub len: String,
     pub capacity: Option<String>,
@@ -152,6 +152,64 @@ pub struct Conveyor {
     pub one_at_a_time: Option<bool>,
     #[serde(rename = "@exponential_leak")]
     pub exponential_leak: Option<bool>,
+    /// Its other attributes, by name and value
+    /// (`datamodel::Conveyor::other_options`).
+    #[serde(skip)]
+    pub other: Vec<(String, String)>,
+}
+
+/// By hand, since a derived reader leaves out an attribute that it does not know:
+/// Stella's `force_leak_fraction`, or whatever it writes for a FIFO conveyor,
+/// changes a run.
+impl<'de> Deserialize<'de> for Conveyor {
+    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> std::result::Result<Self, D::Error> {
+        struct Reader;
+        impl<'de> serde::de::Visitor<'de> for Reader {
+            type Value = Conveyor;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a <conveyor>")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut all: A,
+            ) -> std::result::Result<Conveyor, A::Error> {
+                let mut c = Conveyor::default();
+                let mut len = None;
+                while let Some(key) = all.next_key::<String>()? {
+                    match &key[..] {
+                        "len" => len = Some(all.next_value()?),
+                        "capacity" => c.capacity = Some(all.next_value()?),
+                        "in_limit" => c.in_limit = Some(all.next_value()?),
+                        "sample" => c.sample = Some(all.next_value()?),
+                        "arrest" => c.arrest = Some(all.next_value()?),
+                        "@discrete" => c.discrete = Some(all.next_value()?),
+                        "@batch_integrity" => c.batch_integrity = Some(all.next_value()?),
+                        "@one_at_a_time" => c.one_at_a_time = Some(all.next_value()?),
+                        "@exponential_leak" => c.exponential_leak = Some(all.next_value()?),
+                        key => match key.strip_prefix('@') {
+                            Some(name) => c.other.push((name.to_string(), all.next_value()?)),
+                            // `unread` reports an element.
+                            None => {
+                                all.next_value::<serde::de::IgnoredAny>()?;
+                            }
+                        },
+                    }
+                }
+                c.len = len.ok_or_else(|| serde::de::Error::missing_field("len"))?;
+                Ok(c)
+            }
+        }
+        from.deserialize_map(Reader)
+    }
+}
+
+/// Whether a text can be the name of an attribute as it is.
+fn is_attribute_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars.next().is_some_and(|c| c.is_alphabetic() || c == '_')
+        && chars.all(|c| c.is_alphanumeric() || "_-.".contains(c))
 }
 
 impl ToXml<XmlWriter> for Conveyor {
@@ -171,6 +229,11 @@ impl ToXml<XmlWriter> for Conveyor {
         if self.exponential_leak == Some(true) {
             attrs.push(("exponential_leak", "true"));
         }
+        let other = self
+            .other
+            .iter()
+            .map(|(name, value)| (&name[..], &value[..]));
+        attrs.extend(other.filter(|(name, _)| is_attribute_name(name)));
         write_tag_start_with_attrs(writer, "conveyor", &attrs)?;
         write_tag(writer, "len", &self.len)?;
         if let Some(ref c) = self.capacity {
@@ -318,6 +381,11 @@ fn conveyor_to_datamodel(c: Conveyor) -> datamodel::Conveyor {
         // vendor attribute whose exact name is unconfirmed (no vendored fixture
         // uses it); default to false until a real file pins the spelling.
         ignore_earlier_zone_losses: false,
+        other_options: c
+            .other
+            .into_iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect(),
     }
 }
 
@@ -334,6 +402,12 @@ fn conveyor_from_datamodel(c: datamodel::Conveyor) -> Conveyor {
         batch_integrity: if c.batch_integrity { Some(true) } else { None },
         one_at_a_time: if c.one_at_a_time { None } else { Some(false) },
         exponential_leak: if c.exponential_leak { Some(true) } else { None },
+        other: c
+            .other_options
+            .iter()
+            .filter_map(|option| option.split_once('='))
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect(),
     }
 }
 
@@ -1549,6 +1623,24 @@ mod conveyor_tests {
         let p = roundtrip(&parse(&xml));
         let c = find_stock(&p, "belt").compat.conveyor.as_ref().unwrap();
         assert!(c.exponential_leak);
+    }
+
+    #[test]
+    fn an_option_with_no_meaning_here_is_kept_and_saved() {
+        let xml = wrap(
+            r#"
+        <stock name="belt"><eqn>0</eqn><inflow>i</inflow><outflow>o</outflow>
+          <conveyor force_leak_fraction="true" isee:fifo="a &amp; b" exponential_leak="true">
+            <len>4</len>
+          </conveyor>
+        </stock>
+        <flow name="i"><eqn>1</eqn></flow>
+        <flow name="o"/>"#,
+        );
+        let p = roundtrip(&parse(&xml));
+        let c = find_stock(&p, "belt").compat.conveyor.as_ref().unwrap();
+        assert!(c.exponential_leak);
+        assert_eq!(c.other_options, ["force_leak_fraction=true", "fifo=a & b"]);
     }
 
     #[test]

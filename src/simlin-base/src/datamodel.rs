@@ -390,6 +390,10 @@ pub struct Conveyor {
     pub exponential_leak: bool,
     /// isee "Ignore losses from earlier leak zones" toggle (default false).
     pub ignore_earlier_zone_losses: bool,
+    /// The options that a file gives the conveyor and that have no meaning here,
+    /// each as `name=value`: they are kept and saved, and a model whose numbers
+    /// one of them may change is not simulated.
+    pub other_options: Vec<String>,
 }
 
 /// Marks a flow as a conveyor leakage outflow. See `docs/design/conveyors.md` §3.3, §5.
@@ -895,6 +899,7 @@ macro_rules! visit_compat_texts {
             one_at_a_time: _,
             exponential_leak: _,
             ignore_earlier_zone_losses: _,
+            other_options: _,
         }) = conveyor
         {
             $out.push((

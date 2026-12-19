@@ -107,18 +107,49 @@ fn model(m: &datamodel::Model) -> Model {
     }
 }
 
-/// What there is to a variable that no run does. A model with one is opened,
-/// shown, edited and saved like any other, and this is why it does not run.
+/// What there is to a variable of a model that no run does. A model with one is
+/// opened, shown, edited and saved like any other, and this is why it does not
+/// run.
 ///
 /// This is the one place that says so. No model is known that has a queue, and
 /// what queues did here was not what isee's documentation says they do.
-fn not_run(v: &datamodel::Variable) -> Option<String> {
+fn not_run(m: &datamodel::Model, v: &datamodel::Variable) -> Option<String> {
     let what = match v {
-        datamodel::Variable::Stock(s) if s.compat.queue.is_some() => "queues are",
-        datamodel::Variable::Flow(f) if f.compat.overflow => "a queue's overflow is",
+        datamodel::Variable::Stock(s) if s.compat.queue.is_some() => "queues are".to_string(),
+        datamodel::Variable::Flow(f) if f.compat.overflow => "a queue's overflow is".to_string(),
+        datamodel::Variable::Stock(s) => {
+            let options = s.compat.conveyor.iter().flat_map(|c| &c.other_options);
+            let mut options = options.filter_map(|o| changes_a_run(m, s, o));
+            format!("the conveyor option '{}' is", options.next()?)
+        }
         _ => return None,
     };
     Some(format!("{what} opened and saved, but not simulated"))
+}
+
+/// The name of an option of a conveyor that has no meaning here, if a run may
+/// come out otherwise with it.
+fn changes_a_run<'a>(
+    m: &datamodel::Model,
+    s: &datamodel::Stock,
+    option: &'a str,
+) -> Option<&'a str> {
+    let (name, value) = option.split_once('=').unwrap_or((option, "true"));
+    if value.trim().eq_ignore_ascii_case("false") {
+        return None;
+    }
+    // By its name this is isee's "Leak same fraction for all durations", which
+    // makes the leakage "the specified fraction of the input regardless of how
+    // the input is spread when flowing into the conveyor" (isee's help, "Equation
+    // tab"). So it says nothing where all that flows in enters at the start.
+    let is_spread = |name: &String| {
+        let spread = flow(m, name).and_then(|f| f.spreadflow.as_ref());
+        spread.is_some_and(|s| *s != datamodel::SpreadFlow::Beginning)
+    };
+    if name == "force_leak_fraction" && !s.inflows.iter().any(is_spread) {
+        return None;
+    }
+    Some(name)
 }
 
 /// A variable of a model. The outflow of a queue is to have no equation (XMILE 1.0
@@ -148,14 +179,14 @@ fn variable(m: &datamodel::Model, v: &datamodel::Variable, is_of_queue: bool) ->
             let initial = a.compat.active_initial.as_deref();
             (Kind::Value, clauses(&a.equation, a.gf.as_ref(), initial))
         }
-        datamodel::Variable::Module(m) => {
+        datamodel::Variable::Module(module) => {
             let connection = |r: &datamodel::ModuleReference| Connection {
                 source: r.src.clone(),
                 port: r.dst.clone(),
             };
             let kind = Kind::Module {
-                model: m.model_name.clone(),
-                inputs: m.references.iter().map(connection).collect(),
+                model: module.model_name.clone(),
+                inputs: module.references.iter().map(connection).collect(),
             };
             (kind, (Vec::new(), Vec::new()))
         }
@@ -167,16 +198,21 @@ fn variable(m: &datamodel::Model, v: &datamodel::Variable, is_of_queue: bool) ->
         dimensions,
         units: v.get_units().cloned(),
         clauses,
-        not_run: not_run(v),
+        not_run: not_run(m, v),
+    }
+}
+
+/// What a flow of a model says of itself.
+fn flow<'a>(m: &'a datamodel::Model, name: &str) -> Option<&'a datamodel::Compat> {
+    match m.get_variable(name) {
+        Some(datamodel::Variable::Flow(f)) => Some(&f.compat),
+        _ => None,
     }
 }
 
 /// A conveyor of a model with what its flows say of themselves.
 fn conveyor(m: &datamodel::Model, s: &datamodel::Stock, c: &datamodel::Conveyor) -> Conveyor {
-    let flow = |name: &str| match m.get_variable(name) {
-        Some(datamodel::Variable::Flow(f)) => Some(&f.compat),
-        _ => None,
-    };
+    let flow = |name: &str| flow(m, name);
     let inflow = |name: &String| Inflow {
         flow: name.clone(),
         spread: match flow(name).and_then(|f| f.spreadflow.as_ref()) {

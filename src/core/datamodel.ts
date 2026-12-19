@@ -262,6 +262,8 @@ export interface Conveyor {
   readonly oneAtATime: boolean;
   readonly exponentialLeak: boolean;
   readonly ignoreEarlierZoneLosses: boolean;
+  /** Options a file gives it that have no meaning in Simlin, each as `name=value`. */
+  readonly otherOptions: readonly string[];
 }
 
 export function conveyorFromJson(json: JsonConveyor): Conveyor {
@@ -276,6 +278,7 @@ export function conveyorFromJson(json: JsonConveyor): Conveyor {
     oneAtATime: json.oneAtATime ?? false,
     exponentialLeak: json.exponentialLeak ?? false,
     ignoreEarlierZoneLosses: json.ignoreEarlierZoneLosses ?? false,
+    otherOptions: json.otherOptions ?? [],
   };
 }
 
@@ -309,6 +312,9 @@ export function conveyorToJson(c: Conveyor): JsonConveyor {
   }
   if (c.ignoreEarlierZoneLosses) {
     result.ignoreEarlierZoneLosses = true;
+  }
+  if (c.otherOptions.length > 0) {
+    result.otherOptions = [...c.otherOptions];
   }
   return result;
 }

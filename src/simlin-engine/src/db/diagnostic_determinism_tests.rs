@@ -251,6 +251,7 @@ fn conveyor_param_unit_diagnostics_are_reproducible() {
                     one_at_a_time: true,
                     exponential_leak: false,
                     ignore_earlier_zone_losses: false,
+                    other_options: Vec::new(),
                 }),
                 ..simlin_base::datamodel::Compat::default()
             },

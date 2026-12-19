@@ -158,6 +158,10 @@ pub struct Conveyor {
     pub exponential_leak: bool,
     #[serde(skip_serializing_if = "is_false", default)]
     pub ignore_earlier_zone_losses: bool,
+    /// Options that a file gives the conveyor and that have no meaning here, each
+    /// as `name=value`.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub other_options: Vec<String>,
 }
 
 /// Marks a flow as a conveyor leakage outflow. Mirrors [`datamodel::Leakage`].
@@ -1618,6 +1622,7 @@ fn conveyor_to_json(c: &datamodel::Conveyor) -> Conveyor {
         one_at_a_time: c.one_at_a_time,
         exponential_leak: c.exponential_leak,
         ignore_earlier_zone_losses: c.ignore_earlier_zone_losses,
+        other_options: c.other_options.clone(),
     }
 }
 
@@ -1633,6 +1638,7 @@ fn conveyor_from_json(c: Conveyor) -> datamodel::Conveyor {
         one_at_a_time: c.one_at_a_time,
         exponential_leak: c.exponential_leak,
         ignore_earlier_zone_losses: c.ignore_earlier_zone_losses,
+        other_options: c.other_options,
     }
 }
 

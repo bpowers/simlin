@@ -1142,6 +1142,7 @@ fn f15_conveyor_block() -> datamodel::Conveyor {
         one_at_a_time: true,
         exponential_leak: false,
         ignore_earlier_zone_losses: false,
+        other_options: Vec::new(),
     }
 }
 
@@ -1647,6 +1648,7 @@ fn conveyor_spec_project(
                     one_at_a_time: true,
                     exponential_leak,
                     ignore_earlier_zone_losses: false,
+                    other_options: Vec::new(),
                 }),
                 ..Default::default()
             },
@@ -2681,6 +2683,7 @@ fn test_unknown_element_subscript_warns_on_conveyor_init_list() {
                             one_at_a_time: true,
                             exponential_leak: false,
                             ignore_earlier_zone_losses: false,
+                            other_options: Vec::new(),
                         }),
                         ..Default::default()
                     },

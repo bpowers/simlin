@@ -446,6 +446,7 @@ impl KeyHasher {
             one_at_a_time,
             exponential_leak,
             ignore_earlier_zone_losses,
+            other_options,
         } = conveyor;
         self.text(transit_time);
         self.optional_text(capacity);
@@ -457,6 +458,8 @@ impl KeyHasher {
         self.flag(*one_at_a_time);
         self.flag(*exponential_leak);
         self.flag(*ignore_earlier_zone_losses);
+        self.count(other_options.len());
+        other_options.iter().for_each(|option| self.text(option));
     }
 
     fn leakage(&mut self, leakage: &datamodel::Leakage) {

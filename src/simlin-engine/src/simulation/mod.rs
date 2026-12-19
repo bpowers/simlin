@@ -576,9 +576,7 @@ impl Run {
     /// ([`simlin_compiler::loops`]); none of a model with a conveyor.
     pub fn history(&self) -> Option<simlin_compiler::History> {
         match &self.machine {
-            Machine::Arrays { run, .. } => {
-                Some(run.history()).filter(|_| !run.compiled().has_conveyor())
-            }
+            Machine::Arrays { run, .. } => (!run.compiled().has_conveyor()).then(|| run.history()),
             Machine::Bytecode(_) => None,
         }
     }

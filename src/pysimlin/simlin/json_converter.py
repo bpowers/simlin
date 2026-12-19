@@ -209,6 +209,7 @@ def _public_compat(c: dict[str, Any]) -> Compat | None:
             one_at_a_time=conveyor.get("oneAtATime", False),
             exponential_leak=conveyor.get("exponentialLeak", False),
             ignore_earlier_zone_losses=conveyor.get("ignoreEarlierZoneLosses", False),
+            other_options=tuple(conveyor.get("otherOptions", ())),
         )
         if conveyor is not None
         else None,
@@ -284,6 +285,8 @@ def _unstructure_compat(compat: Compat | None) -> dict[str, Any]:
             cd["exponentialLeak"] = True
         if conveyor.ignore_earlier_zone_losses:
             cd["ignoreEarlierZoneLosses"] = True
+        if conveyor.other_options:
+            cd["otherOptions"] = list(conveyor.other_options)
         d["conveyor"] = cd
     if compat.leakage is not None:
         leakage = compat.leakage

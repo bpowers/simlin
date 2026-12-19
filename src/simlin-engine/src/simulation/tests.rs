@@ -47,6 +47,7 @@ fn as_conveyor(v: &mut datamodel::Variable) {
             one_at_a_time: true,
             exponential_leak: false,
             ignore_earlier_zone_losses: false,
+            other_options: Vec::new(),
         });
     }
 }
@@ -123,6 +124,57 @@ fn a_model_with_a_queue_is_refused_in_the_variable_that_has_it() {
             );
         }
     }
+}
+
+/// An option of a conveyor that has no meaning here is told of where a run may
+/// come out otherwise with it, and only there.
+#[test]
+fn an_option_of_a_conveyor_that_no_run_heeds_is_refused_by_its_name() {
+    let told = |options: &[&str], spread: Option<datamodel::SpreadFlow>| {
+        let mut project = marked(as_conveyor, false);
+        project.models[0].variables.rewrite(|all| {
+            for v in all.iter_mut() {
+                match v {
+                    datamodel::Variable::Stock(s) => {
+                        let options = options.iter().map(|o| o.to_string()).collect();
+                        s.compat.conveyor.as_mut().unwrap().other_options = options;
+                    }
+                    datamodel::Variable::Flow(f) if f.ident == "f" => {
+                        f.compat.spreadflow = spread.clone();
+                    }
+                    _ => {}
+                }
+            }
+        });
+        let all = diagnostics(&project);
+        assert_eq!(
+            Simulation::compile(&project, "main").is_err(),
+            !all.is_empty()
+        );
+        let told = all.iter().map(|d| {
+            assert_eq!(
+                (d.code(), d.variable.as_deref()),
+                (ErrorCode::NotSimulated, Some("s"))
+            );
+            d.reason().unwrap_or_default().to_string()
+        });
+        told.collect::<Vec<_>>()
+    };
+    use datamodel::SpreadFlow::{Beginning, Even};
+    let says = |name: &str| {
+        vec![format!(
+            "the conveyor option '{name}' is opened and saved, but not simulated"
+        )]
+    };
+    assert_eq!(told(&["fifo=true"], None), says("fifo"));
+    assert_eq!(told(&["fifo=false", "other=2"], None), says("other"));
+    assert_eq!(told(&["fifo=False"], None), Vec::<String>::new());
+    // One that says how leaks go with what is spread along the conveyor.
+    let force = "force_leak_fraction";
+    for spread in [None, Some(Beginning)] {
+        assert!(told(&[&format!("{force}=true")], spread).is_empty());
+    }
+    assert_eq!(told(&[&format!("{force}=true")], Some(Even)), says(force));
 }
 
 /// What enters a conveyor rides whole time steps, and one whose transit time is

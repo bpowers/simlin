@@ -298,6 +298,7 @@ describe('conveyor and queue compat markers', () => {
     oneAtATime: true,
     exponentialLeak: true,
     ignoreEarlierZoneLosses: true,
+    otherOptions: ['fifo=true'],
   };
 
   it('stockFromJson reads compat.conveyor with every option', () => {
@@ -318,6 +319,7 @@ describe('conveyor and queue compat markers', () => {
       oneAtATime: true,
       exponentialLeak: true,
       ignoreEarlierZoneLosses: true,
+      otherOptions: ['fifo=true'],
     });
     expect(stock.queue).toBe(false);
   });
@@ -340,6 +342,7 @@ describe('conveyor and queue compat markers', () => {
       oneAtATime: false,
       exponentialLeak: false,
       ignoreEarlierZoneLosses: false,
+      otherOptions: [],
     });
   });
 

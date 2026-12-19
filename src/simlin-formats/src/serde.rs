@@ -424,6 +424,7 @@ fn conveyor_to_proto(c: &Conveyor) -> project_io::variable::Conveyor {
         one_at_a_time: c.one_at_a_time,
         exponential_leak: c.exponential_leak,
         ignore_earlier_zone_losses: c.ignore_earlier_zone_losses,
+        other_options: c.other_options.clone(),
     }
 }
 
@@ -439,6 +440,7 @@ fn conveyor_from_proto(c: project_io::variable::Conveyor) -> Conveyor {
         one_at_a_time: c.one_at_a_time,
         exponential_leak: c.exponential_leak,
         ignore_earlier_zone_losses: c.ignore_earlier_zone_losses,
+        other_options: c.other_options,
     }
 }
 

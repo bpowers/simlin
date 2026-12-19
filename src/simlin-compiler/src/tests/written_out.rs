@@ -11,7 +11,8 @@
 //! subscripts that move, reductions in reductions, and functions with a state.
 //! Many go round in a circle, and then both have to be refused for that. In some
 //! a variable is in a module, or an expression in a function that is called,
-//! which written out is all the same.
+//! which written out is all the same. One in four has conveyors, each with its
+//! options and some fed by another.
 
 use std::cell::RefCell;
 
@@ -107,6 +108,8 @@ enum X {
     /// One or the other as the first is more than the second.
     If(Box<[X; 4]>),
     Reduce(&'static str, Box<X>),
+    /// What a slat of a conveyor holds, by its number.
+    Slat(usize, Vec<Ix>, usize),
     /// A reduction of a read, which goes along the dimension at a place of its
     /// subscripts from one end to another that the model works out.
     Ranged(&'static str, usize, Vec<Ix>, usize, Box<[X; 2]>),
@@ -131,6 +134,19 @@ struct Var {
     /// holds as the run starts.
     equations: Vec<X>,
     initial: Option<X>,
+    belt: Option<Belt>,
+}
+
+/// What a conveyor has. The variables after it are what it starts with, what flows
+/// in, its leak and what flows out.
+struct Belt {
+    /// Where its own inflow is put, and what is so of its leak.
+    marks: [&'static str; 2],
+    /// What another conveyor lets go and this one takes, and where that is put.
+    fed: Option<(usize, &'static str)>,
+    /// The options that are equations, and then those that are not.
+    options: Vec<(&'static str, X)>,
+    others: Vec<&'static str>,
 }
 
 /// Where a written-out equation is: at an element of each of the equation's
@@ -185,7 +201,7 @@ fn along(x: &X, out: &mut Vec<Dim>) {
         | X::Ranged(..)
         | X::Select(_)
         | X::Rank(_, None) => {}
-        X::Read(_, ix) | X::Offset(_, ix, _) => {
+        X::Read(_, ix) | X::Offset(_, ix, _) | X::Slat(_, ix, _) => {
             for i in ix {
                 match i {
                     Ix::Each(d) if !out.contains(d) => out.push(*d),
@@ -208,7 +224,10 @@ impl Model {
     fn new(seed: u64, for_loops: bool) -> Model {
         let mut random = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
         let dt = random.pick(&["1", "0.5"]);
-        let method = random.pick(&["", "", " rk2", " rk4"]);
+        let has_belts = !for_loops && random.one_in(4);
+        // What is on a conveyor goes from step to step, by Euler's method alone.
+        let methods = if has_belts { 1 } else { 4 };
+        let method = ["", "", " rk2", " rk4"][random.below(methods)];
         let of_whole = random.one_in(2);
         let mut m = Model {
             random,
@@ -228,6 +247,7 @@ impl Model {
                 dims: dims.to_vec(),
                 equations: Vec::new(),
                 initial: None,
+                belt: None,
             });
         };
         add(&mut m, "k".into(), &[]);
@@ -252,7 +272,11 @@ impl Model {
         ];
         for i in 0..3 + m.random.below(4) {
             let dims = m.random.pick(&shapes);
-            if m.random.one_in(if for_loops { 2 } else { 5 }) {
+            if has_belts && m.random.one_in(3) {
+                for name in ["belt", "load", "in", "lost", "out"] {
+                    add(&mut m, format!("{name}{i}"), dims);
+                }
+            } else if m.random.one_in(if for_loops { 2 } else { 5 }) {
                 m.stocks.push(m.vars.len());
                 add(&mut m, format!("s{i}"), dims);
                 add(&mut m, format!("start{i}"), dims);
@@ -274,6 +298,11 @@ impl Model {
                     let c = X::Read(1, vec![Ix::At(m.random.pick(D.elements()))]);
                     vec![two("+", c, m.number())]
                 }
+                _ if m.vars[v].name.starts_with("out") => Vec::new(),
+                _ if m.vars[v].name.starts_with("belt") => {
+                    m.vars[v].belt = Some(m.belt(v));
+                    Vec::new()
+                }
                 _ => m.equations(v),
             };
             let is_other_name = m.vars[v].name.starts_with("first");
@@ -282,9 +311,87 @@ impl Model {
             }
         }
         if !for_loops && m.random.one_in(4) {
-            m.in_module = (0..m.vars.len()).rfind(|&v| m.vars[v].name.starts_with('v'));
+            // A module is given what a conveyor holds, and not its slats.
+            let has_slat =
+                |var: &Var| format!("{:?}", (&var.equations, &var.initial)).contains("Slat");
+            let fits = |v: &usize| m.vars[*v].name.starts_with('v') && !has_slat(&m.vars[*v]);
+            m.in_module = (0..m.vars.len()).rfind(fits);
         }
         m
+    }
+
+    fn belt(&mut self, v: usize) -> Belt {
+        // One or the other, and always some number, so that no run is stopped.
+        let either = |m: &mut Model, more: &str, less: &str| {
+            let x = m.expression(v, 1, false);
+            let [one, more, less] = ["1", more, less].map(|t| X::Text(t.into()));
+            X::If(Box::new([x, one, more, less]))
+        };
+        let length = two("+", either(self, "2", "1"), either(self, "1.5", "0"));
+        let mut options = vec![("len", length)];
+        for name in ["capacity", "limit"] {
+            if self.random.one_in(3) {
+                options.push((name, self.expression(v, 1, false)));
+            }
+        }
+        // What leaves another conveyor of the same shape, and goes nowhere else.
+        let is_fed = |b: usize| {
+            let mut all = self.vars.iter().filter_map(|var| var.belt.as_ref()?.fed);
+            all.any(|(from, _)| (b..b + 5).contains(&from))
+        };
+        let dims = &self.vars[v].dims;
+        let mut before =
+            (0..v).filter(|&b| self.vars[b].belt.is_some() && self.vars[b].dims == *dims);
+        let fed = before
+            .find(|&b| !is_fed(b))
+            .map(|b| match self.random.below(3) {
+                0 => (b + 3, "@source"),
+                1 => (b + 3, ""),
+                _ => (b + 4, ""),
+            });
+        if self.random.one_in(5) {
+            options.push(("sample", either(self, "1", "0")));
+        }
+        if fed.is_none() && self.random.one_in(5) {
+            options.push(("arrest", either(self, "1", "0")));
+        }
+        let others = ["discrete", "exponential", "ignore"];
+        Belt {
+            marks: [
+                self.random.pick(&["", "", "@even", "@content"]),
+                self.random
+                    .pick(&["!", "!", "!0.5..1", "!0..0.4", "!whole"]),
+            ],
+            fed,
+            options,
+            others: others
+                .into_iter()
+                .filter(|_| self.random.one_in(4))
+                .collect(),
+        }
+    }
+
+    /// A conveyor as a person writes it, over its dimensions or at one element of
+    /// each.
+    fn conveyor(&self, v: usize, belt: &Belt, over: &[Dim], at: Option<&Point>) -> String {
+        let own = at.map(|at| &at.own[..]).unwrap_or_default();
+        let name = |v: usize| {
+            own.iter()
+                .fold(self.vars[v].name.clone(), |n, e| n + "_" + e)
+        };
+        let mut out = format!("{} + {}{}", name(v + 1), name(v + 2), belt.marks[0]);
+        if let Some((from, mark)) = belt.fed {
+            out += &format!(" + {}{mark}", name(from));
+        }
+        out += &format!(" - {} - {}{}", name(v + 4), name(v + 3), belt.marks[1]);
+        for (option, x) in &belt.options {
+            out += &format!(" | {option} {}", self.text(x, over, at));
+        }
+        out + &belt
+            .others
+            .iter()
+            .map(|o| format!(" | {o}"))
+            .collect::<String>()
     }
 
     fn number(&mut self) -> X {
@@ -539,6 +646,14 @@ impl Model {
         X::Read(v, ix)
     }
 
+    /// Whether to read a slat, where what is read is a conveyor that does not
+    /// change as the model runs.
+    fn is_slat(&mut self, v: usize, ix: &[Ix]) -> bool {
+        self.vars[v].name.starts_with("belt")
+            && !ix.iter().any(|i| matches!(i, Ix::Found(_)))
+            && self.random.one_in(3)
+    }
+
     fn reducer(&mut self) -> &'static str {
         self.random
             .pick(&["SUM", "SUM", "MEAN", "MAX", "MIN", "STDDEV", "PROD"])
@@ -553,7 +668,12 @@ impl Model {
                 2 if places == self.vars[me].dims.len() && places > 0 => {
                     X::Place(self.random.below(places))
                 }
-                _ => self.read(me, reduced),
+                _ => match self.read(me, reduced) {
+                    X::Read(v, ix) if self.is_slat(v, &ix) => {
+                        X::Slat(v, ix, 1 + self.random.below(4))
+                    }
+                    read => read,
+                },
             };
         }
         let go = |m: &mut Model| m.expression(me, deep - 1, reduced);
@@ -681,6 +801,22 @@ impl Model {
                         None => self.none(),
                     }
                 }
+            },
+            X::Slat(v, ix, n) => match at {
+                None => {
+                    let read = self.reference(*v, ix, over);
+                    match read.strip_suffix(']') {
+                        Some(read) => format!("{read},{n}]"),
+                        None => format!("{read}[{n}]"),
+                    }
+                }
+                Some(at) => match self.elements(ix, over, at) {
+                    Some(_) => {
+                        let belt = self.found(*v, ix, over, at, &mut Vec::new());
+                        format!("{belt}[{n}]")
+                    }
+                    None => self.none(),
+                },
             },
             X::Reduce(f, x) => {
                 let Some(at) = at else {
@@ -1040,6 +1176,12 @@ impl Model {
         let (var, mut out) = (&self.vars[v], String::new());
         let all = self.over(var);
         match &var.equations[..] {
+            // What flows out of a conveyor has none.
+            [] if var.name.starts_with("out") => {}
+            [] if let Some(belt) = &var.belt => {
+                let text = self.conveyor(v, belt, &var.dims, None);
+                out += &format!("conveyor {all} = {text}\n");
+            }
             [] => {
                 out += &format!(
                     "stock {all} = {} + {}\n",
@@ -1097,6 +1239,11 @@ impl Model {
                     each: Vec::new(),
                 };
                 match &var.equations[..] {
+                    [] if var.name.starts_with("out") => {}
+                    [] if let Some(belt) = &var.belt => {
+                        let text = self.conveyor(v, belt, &var.dims, Some(&at));
+                        out += &format!("conveyor {name} = {text}\n");
+                    }
                     [] => {
                         let [start, flow] =
                             [1, 2].map(|i| format!("{}{suffix}", self.vars[v + i].name));
@@ -1141,7 +1288,7 @@ impl X {
         };
         match self {
             X::Text(_) | X::Place(_) => {}
-            X::Read(_, ix) => found(ix, f),
+            X::Read(_, ix) | X::Slat(_, ix, _) => found(ix, f),
             X::Two(_, xs) | X::Select(xs) => xs.iter().for_each(|x| x.each(f)),
             X::If(xs) => xs.iter().for_each(|x| x.each(f)),
             X::Call(_, x, _) | X::Reduce(_, x) | X::Rank(x, _) => x.each(f),
@@ -1295,13 +1442,17 @@ fn check_both(seed: u64) -> bool {
             );
         }
     };
-    // By a reader that shares nothing with the crate, for all but the clock.
-    let mut read = reader::read(&written_out, given);
-    let is_clock =
-        |v: &&(String, Vec<f64>)| ["time", "dt", "initial_time", "final_time"].contains(&&v.0[..]);
-    read.extend(ran.iter().filter(is_clock).cloned());
-    read.sort_by(|a, b| a.0.cmp(&b.0));
-    same("by a reader of its own", Ok(read), 1e-9);
+    // By a reader that shares nothing with the crate, for all but the clock. It has
+    // no conveyors: random ones are held to another engine's, in simlin-tests.
+    if m.vars.iter().all(|v| v.belt.is_none()) {
+        let mut read = reader::read(&written_out, given);
+        let is_clock = |v: &&(String, Vec<f64>)| {
+            ["time", "dt", "initial_time", "final_time"].contains(&&v.0[..])
+        };
+        read.extend(ran.iter().filter(is_clock).cloned());
+        read.sort_by(|a, b| a.0.cmp(&b.0));
+        same("by a reader of its own", Ok(read), 1e-9);
+    }
     let written_out = usual(&written_out);
     if !no_room(&written_out) {
         same("written out", written_out, 1e-9);
@@ -1332,9 +1483,18 @@ fn check_both(seed: u64) -> bool {
 
 #[test]
 fn arrays_are_what_they_are_written_out() {
-    let ran = (1..=100).filter(|&seed| check_both(seed)).count();
-    // Most have an order, and enough do not.
-    assert!((50..95).contains(&ran), "{ran} of 100 have an order");
+    let ran: Vec<u64> = (1..=100).filter(|&seed| check_both(seed)).collect();
+    let has_belt = |seed: &&u64| {
+        Model::new(**seed, false)
+            .vars
+            .iter()
+            .any(|v| v.belt.is_some())
+    };
+    let belts = ran.iter().filter(has_belt).count();
+    // About half have an order, some of them with conveyors.
+    let ran = ran.len();
+    assert!((40..95).contains(&ran), "{ran} of 100 have an order");
+    assert!(belts > 5, "{belts} with conveyors have an order");
 }
 
 #[test]

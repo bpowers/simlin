@@ -69,6 +69,8 @@ export interface JsonConveyor {
   oneAtATime?: boolean;
   exponentialLeak?: boolean;
   ignoreEarlierZoneLosses?: boolean;
+  /** Options a file gives it that have no meaning in Simlin, each as `name=value`. */
+  otherOptions?: string[];
 }
 
 /**
