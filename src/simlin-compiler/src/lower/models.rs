@@ -6,7 +6,7 @@
 //! parsed and their names looked up.
 
 use super::{Fault, Lower, Lowered, fault};
-use crate::dims::NONE;
+use crate::dims::{DimId, NONE};
 use crate::finding::{Finding, FindingKind};
 use crate::ir::Axis;
 use crate::names::{Map, Names, Sym};
@@ -118,16 +118,10 @@ impl Lower<'_> {
                         dim,
                         len: self.flat.dims.len(dim),
                     });
-                    let Some(of) = self.flat.dims.no_part_of(dim) else {
+                    let Some(wrong) = self.wrong_part(dim) else {
                         continue;
                     };
-                    let of = self.names.str(self.flat.dims.name(of));
-                    (
-                        FindingKind::Dimensions,
-                        format!(
-                            "the dimension '{d}' is a part of '{of}', which does not have all of its elements"
-                        ),
-                    )
+                    wrong
                 }
                 Some(_) => (
                     FindingKind::Dimensions,
@@ -178,6 +172,26 @@ impl Lower<'_> {
             clauses,
             fault: wrong,
         }
+    }
+
+    /// What is wrong with a dimension that is declared a part of another which
+    /// does not have its elements, or is not there: then what numbers they have
+    /// nobody has said.
+    fn wrong_part(&mut self, dim: DimId) -> Option<(FindingKind, String)> {
+        let declared = &self.project.dimensions[dim.0 as usize];
+        let of = declared.parent.as_ref()?;
+        let whole = self.flat.dims.named(self.names.sym(of));
+        let (kind, how) = match whole {
+            None => (FindingKind::UnknownDimension, "which there is not"),
+            Some(whole) if !self.flat.dims.is_within(dim, whole) => (
+                FindingKind::Dimensions,
+                "which does not have all of its elements",
+            ),
+            Some(_) => return None,
+        };
+        let name = &declared.name;
+        let message = format!("the dimension '{name}' is a part of '{of}', {how}");
+        Some((kind, message))
     }
 
     /// Reads a clause into `clause`, or says what is wrong and whether it is in

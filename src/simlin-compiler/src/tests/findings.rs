@@ -192,12 +192,17 @@ fn what_is_wrong_is_said() {
         (
             "dim D = a b\ndim P = b c of D\nx[P] = P",
             Dimensions,
-            "the dimension 'P' is a part of 'd', which does not have all of its elements",
+            "the dimension 'P' is a part of 'D', which does not have all of its elements",
         ),
         (
             "dim N = 2\ndim P = 3 of N\nx[P] = P",
             Dimensions,
-            "the dimension 'P' is a part of 'n', which does not have all of its elements",
+            "the dimension 'P' is a part of 'N', which does not have all of its elements",
+        ),
+        (
+            "dim P = b c of Gone\nx[P] = P",
+            UnknownDimension,
+            "the dimension 'P' is a part of 'Gone', which there is not",
         ),
         ("x = SUM(3 + *)", Syntax, "a value belongs here"),
         (

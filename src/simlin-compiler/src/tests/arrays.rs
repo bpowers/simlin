@@ -941,6 +941,7 @@ fn a_row_for_each_element_of_the_other_dimensions() {
             // dimension: beside it `F` is where the equation is.
             ("y[F] = SUM(RANK(v[A,*], 1))", "y[c1]", &[15.0]),
             ("y[F] = SUM(RANK(v[A,*] + v[A,F], 1))", "y[c1]", &[15.0]),
+            ("y[F] = SUM(RANK(v[A,F] + v[A,*], 1))", "y[c1]", &[15.0]),
             (
                 "y[F] = SUM(RANK(RANK(v[A,*], 1), 0) * v[A,*])",
                 "y[c1]",

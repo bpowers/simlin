@@ -239,13 +239,6 @@ impl Dims {
         (of != d && self.is_within(d, of)).then_some(of)
     }
 
-    /// The dimension that `d` is declared to be a part of where that does not
-    /// have all of its elements: then what their numbers are nobody has said.
-    pub fn no_part_of(&self, d: DimId) -> Option<DimId> {
-        let of = self.get(d).parent?;
-        (!self.is_within(d, of)).then_some(of)
-    }
-
     /// The largest dimension that `d` is a part of, the first declared of one
     /// size; `d` where there is none, and for a numbered one.
     pub fn whole(&self, d: DimId) -> DimId {
