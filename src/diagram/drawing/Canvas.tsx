@@ -338,7 +338,7 @@ interface CanvasRefs {
 
   // The props.view offset/zoom VALUE observed while no gesture was live. The
   // external-override effect compares props.view against this to detect a
-  // non-gesture view change (centerVariable, navigation, undo) mid-gesture.
+  // non-gesture view change (centerVariable, navigation) mid-gesture.
   // Compared by value (not identity) so a content-equal republished snapshot does
   // not look like an external change.
   viewBaseline: { x: number; y: number; zoom: number } | undefined;
@@ -1667,11 +1667,10 @@ export const Canvas = React.memo(function Canvas(props: CanvasProps): React.Reac
   // ---- External-view override (issue #707) --------------------------------
   // While a gesture owns the live viewport, props.view is expected to stay put
   // (a gesture does not commit mid-flight). If props.view's offset/zoom VALUE
-  // nonetheless changes, some other source moved the view -- centerVariable,
-  // module navigation, or an undo that restored a different viewport -- and that
-  // external view must win: drop the live viewport and cancel any pending
-  // momentum/wheel commit, with no stray commit of the abandoned gesture. A
-  // self-commit clears the live viewport in the same React commit as its
+  // nonetheless changes, some other source moved the view -- centerVariable or
+  // module navigation -- and that external view must win: drop the live viewport
+  // and cancel any pending momentum/wheel commit, with no stray commit of the
+  // abandoned gesture. A self-commit clears the live viewport in the same React commit as its
   // optimistic props.view update, so it is never observed here as still-live.
   // Comparison is by value against a baseline tracked while idle, so a
   // content-equal republished snapshot (new identity, same viewport) is ignored.
