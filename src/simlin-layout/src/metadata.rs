@@ -214,71 +214,31 @@ fn compute_metadata_parts(
         // A diagram draws an arrow from each name an equation has, whatever
         // that is there: a table that something is looked up in, what is given
         // to a `SMTH1`, and for what a module has inside the module's box. A
-        // variable that reads itself has none.
-        let deps: BTreeSet<String> = reads
+        // variable that reads itself has none. A stock depends on its flows, and
+        // a module on what it is connected to.
+        let deps: BTreeSet<&str> = reads
             .get(&var_ident)
             .into_iter()
             .flat_map(|of| &of.reads)
-            .map(|read| read.name.clone())
+            .map(|read| read.name.as_str())
             .filter(|name| *name != var_ident)
             .collect();
-
-        // A module's inputs are its wiring, and no equation.
-        if matches!(var, datamodel::Variable::Module(_)) {
-            for dep in deps {
-                dep_graph
-                    .entry(var_ident.clone())
-                    .or_default()
-                    .insert(dep.clone());
-                reverse_dep_graph
-                    .entry(dep)
-                    .or_default()
-                    .insert(var_ident.clone());
-            }
-            continue;
-        }
-
-        if deps.is_empty() && !matches!(var, datamodel::Variable::Stock(_)) {
+        let has_equation = matches!(
+            var,
+            datamodel::Variable::Flow(_) | datamodel::Variable::Aux(_)
+        );
+        if deps.is_empty() && has_equation {
             constants.insert(var_ident.clone());
         }
-
-        for dep in &deps {
+        for dep in deps {
             dep_graph
                 .entry(var_ident.clone())
                 .or_default()
-                .insert(dep.clone());
+                .insert(dep.to_string());
             reverse_dep_graph
-                .entry(dep.clone())
+                .entry(dep.to_string())
                 .or_default()
                 .insert(var_ident.clone());
-        }
-
-        // Add structural stock-flow dependencies. In this metadata shape,
-        // dep_graph stores var -> dependencies, so stocks depend on their
-        // inflow/outflow variables.
-        if let datamodel::Variable::Stock(stock) = var {
-            for inflow in &stock.inflows {
-                let flow_ident = canonicalize(inflow).into_owned();
-                dep_graph
-                    .entry(var_ident.clone())
-                    .or_default()
-                    .insert(flow_ident.clone());
-                reverse_dep_graph
-                    .entry(flow_ident)
-                    .or_default()
-                    .insert(var_ident.clone());
-            }
-            for outflow in &stock.outflows {
-                let flow_ident = canonicalize(outflow).into_owned();
-                dep_graph
-                    .entry(var_ident.clone())
-                    .or_default()
-                    .insert(flow_ident.clone());
-                reverse_dep_graph
-                    .entry(flow_ident)
-                    .or_default()
-                    .insert(var_ident.clone());
-            }
         }
     }
 

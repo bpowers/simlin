@@ -35,23 +35,36 @@ pub struct Reads {
 pub struct Read {
     /// The canonical name of a variable of the model, or of a module of it.
     pub name: String,
-    /// Whether it is something inside the module of that name.
-    pub is_inside: bool,
+    /// What of it is read, where it is a module and that is inside: the canonical
+    /// name that has in the module's model, by way of a module there too.
+    pub inside: Option<String>,
     /// Whether it is read as the run starts and never after: by a stock's
     /// equation or an initial one, by `INIT`, and by what a function or a
     /// module does with it.
     pub at_start: bool,
     /// Whether something is looked up in it, and it is not read as a value.
     pub is_table: bool,
+    /// Whether it is one of the flows of the stock that reads it, which no text
+    /// says.
+    pub is_flow: bool,
     /// Whether it is in a text that is no equation, and what is to come of it
     /// is still open.
     pub is_garbled: bool,
 }
 
+impl Read {
+    /// The name that what is read has in the model that reads it: that of a
+    /// variable, or a module's and that of what is inside it, as `module·output`.
+    pub fn path(&self) -> String {
+        match &self.inside {
+            None => self.name.clone(),
+            Some(inside) => format!("{}{PATH}{inside}", self.name),
+        }
+    }
+}
+
 /// What each variable of a model reads, in the order of its variables; `None`
 /// for a model the project does not have.
-///
-/// A stock's flows are not among it: they are in no text.
 pub fn reads(project: &Project, model: &str) -> Option<Vec<Reads>> {
     let mut reader = Reader {
         lower: Lower::new(project, Limits::default()),
@@ -80,6 +93,8 @@ struct At<'a> {
     lagged: Option<Sym>,
     /// Whether the text is no equation.
     garbled: bool,
+    /// Whether it is no text, but a stock's list of its flows.
+    flow: bool,
 }
 
 struct Reader<'a> {
@@ -103,7 +118,20 @@ impl Reader<'_> {
             through: false,
             lagged: None,
             garbled: false,
+            flow: false,
         };
+        if let VarKind::Stock(inflows, outflows) = &var.kind {
+            let flows: Vec<Sym> = inflows.iter().chain(outflows).copied().collect();
+            let at = At {
+                at_start: false,
+                flow: true,
+                ..at
+            };
+            for flow in flows {
+                self.mention(at, flow, false, &mut out.reads);
+            }
+        }
+        let var = &self.lower.models[model].vars[i];
         if let VarKind::Module(of, inputs) = &var.kind {
             let (of, inputs) = (*of, inputs.clone());
             for (source, port) in inputs {
@@ -136,7 +164,7 @@ impl Reader<'_> {
         // What a module has inside gives it nothing, though Stella writes such
         // connections.
         let own = self.lower.names.str(name);
-        out.reads.retain(|r| !(r.is_inside && r.name == own));
+        out.reads.retain(|r| r.inside.is_none() || r.name != own);
         let mut kept: Vec<Read> = Vec::with_capacity(out.reads.len());
         for read in out.reads {
             if !kept.contains(&read) {
@@ -175,21 +203,22 @@ impl Reader<'_> {
 
     /// Notes a read of whatever variable a name is of, if it is of any.
     fn mention(&mut self, at: At, name: Sym, is_table: bool, out: &mut Vec<Read>) {
-        let Some((name, is_inside)) = self.owner(at.model, name) else {
+        let Some((name, inside)) = self.owner(at.model, name) else {
             return;
         };
         out.push(Read {
             name: self.lower.names.str(name).to_string(),
-            is_inside,
+            inside,
             at_start: at.at_start,
             is_table,
+            is_flow: at.flow,
             is_garbled: at.garbled,
         });
     }
 
     /// The variable of a model that a name is of, or the module that it is
-    /// inside of.
-    fn owner(&mut self, model: usize, name: Sym) -> Option<(Sym, bool)> {
+    /// inside of and its name there.
+    fn owner(&mut self, model: usize, name: Sym) -> Option<(Sym, Option<String>)> {
         let text = self.lower.names.str(name);
         if let Some(own) = text.strip_prefix(PATH) {
             let own = own.to_string();
@@ -198,11 +227,12 @@ impl Reader<'_> {
         }
         let model = &self.lower.models[model];
         if model.index.contains_key(&name) {
-            return Some((name, false));
+            return Some((name, None));
         }
-        let head = self.lower.names.get(text.split_once(PATH)?.0)?;
+        let (head, inside) = text.split_once(PATH)?;
+        let head = self.lower.names.get(head)?;
         let module = &model.vars[*model.index.get(&head)? as usize];
-        matches!(module.kind, VarKind::Module(..)).then_some((head, true))
+        matches!(module.kind, VarKind::Module(..)).then(|| (head, Some(inside.to_string())))
     }
 
     /// The dimensions of the variable that a name is of, by way of modules.
@@ -428,9 +458,6 @@ impl Reader<'_> {
         self.steps.insert(model, None);
         let mut known: Map<Sym, ()> = Map::default();
         for i in 0..self.lower.models[model].vars.len() {
-            if let VarKind::Stock(inflows, outflows) = &self.lower.models[model].vars[i].kind {
-                known.extend(inflows.iter().chain(outflows).map(|&f| (f, ())));
-            }
             for read in self.variable(model, i).reads {
                 if !read.at_start {
                     known.insert(self.lower.names.sym(&read.name), ());

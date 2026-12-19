@@ -524,7 +524,9 @@ pub unsafe extern "C" fn simlin_model_get_incoming_links(
         );
         return;
     };
-    let own = of_variable.reads.iter().filter(|read| !read.is_inside);
+    // A stock's flows are its own, and no link that a diagram draws.
+    let is_link = |read: &&simlin_engine::simulation::Read| read.inside.is_none() && !read.is_flow;
+    let own = of_variable.reads.iter().filter(is_link);
     let deps: std::collections::BTreeSet<&str> = own.map(|read| read.name.as_str()).collect();
 
     if max == 0 {

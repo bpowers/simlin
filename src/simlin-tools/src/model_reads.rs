@@ -44,9 +44,9 @@ pub(crate) struct ModelRead {
 /// inside `INIT`, has no link out of it. A model still depends on both, and
 /// "nothing reads this constant" is false of them.
 ///
-/// The names in a variable's texts are the compiler's to say
-/// (`simulation::reads`), and with them here are what no equation has: a
-/// stock's flows, and what a stock's or a flow's options name. A name the model
+/// What a variable's texts name, a stock's flows and what a module is connected
+/// to are the compiler's to say (`simulation::reads`), and with them here is what
+/// a stock's or a flow's options name. A name the model
 /// does not have (an equation's misspelling, a flow a stock lists that is gone)
 /// is the reader's error, which its diagnostics report, not a read of anything.
 ///
@@ -84,11 +84,6 @@ pub(crate) fn model_reads(
             option: None,
             unchecked: false,
         };
-        if let datamodel::Variable::Stock(stock) = var {
-            for flow in stock.inflows.iter().chain(&stock.outflows) {
-                note(read(&simlin_base::canonicalize(flow)));
-            }
-        }
         for (role, text) in var.expression_texts() {
             if let datamodel::ExpressionRole::Option(option) = role {
                 for from in names_of_option(&dimensions, text) {

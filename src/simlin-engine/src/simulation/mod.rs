@@ -206,9 +206,9 @@ impl Compilation {
 }
 
 /// What each variable of a model reads, by its canonical name: the names of that
-/// model that its texts have, of an equation that is wrong too, and what a
-/// module is connected to. A stock's flows and what a conveyor's options name
-/// are in none of those texts. `None` for a model that there is none of.
+/// model that its texts have, of an equation that is wrong too, a stock's flows,
+/// and what a module is connected to. What a conveyor's options name is not among
+/// it. `None` for a model that there is none of.
 pub fn reads(project: &datamodel::Project, model: &str) -> Option<BTreeMap<String, Reads>> {
     let model = project.get_model(model)?;
     let name = datamodel::canonical_model_name(&model.name);

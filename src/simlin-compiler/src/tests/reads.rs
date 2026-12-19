@@ -8,8 +8,9 @@ use super::text;
 use crate::lower::{Read, reads};
 
 /// The reads of the first variable of the main model: `a`, `a@start`,
-/// `table t`, `in m` for what a module has inside, `?a` for what is in a text
-/// that is no equation, and `?` first where there is such a text.
+/// `table t`, `flow f` for one of a stock's, `m.x` for what a module has inside,
+/// `?a` for what is in a text that is no equation, and `?` first where there is
+/// such a text.
 fn of_first(model: &str) -> String {
     let (project, _) = text::read(model);
     let all = reads(&project, "main").unwrap();
@@ -19,8 +20,8 @@ fn of_first(model: &str) -> String {
             "{}{}{}{}{}",
             if r.is_garbled { "?" } else { "" },
             if r.is_table { "table " } else { "" },
-            if r.is_inside { "in " } else { "" },
-            r.name,
+            if r.is_flow { "flow " } else { "" },
+            r.path().replace('\u{b7}', "."),
             if r.at_start { "@start" } else { "" }
         )
     };
@@ -67,15 +68,15 @@ fn what_a_variable_reads() {
         ),
         ("x = (0,1) (1,2) of a", "a"),
         // By way of a module, and what it is connected to.
-        ("x = m.out[p] + m.in", "in m"),
+        ("x = m.out[p] + m.in", "m.out, m.in"),
         ("module x = sub in<-b", "b"),
         ("module x = sub in<-x.in", ""),
-        ("module x = sub in<-m.in", "in m"),
+        ("module x = sub in<-m.in", "m.in"),
         ("module x = sub nosuch<-b", "b@start"),
         ("module x = nosuch in<-b", "b"),
         ("module x = f p<-a start<-b", "a, b@start"),
         // A stock's equation and an initial one.
-        ("stock x = a + b", "a@start"),
+        ("stock x = a + b - c", "flow b, flow c, a@start"),
         ("x = a\ninit x = b + a", "a, b@start, a@start"),
         // An element and a dimension are no variables, where they are for a
         // dimension that has them, though a variable has the name.
@@ -92,15 +93,15 @@ fn what_a_variable_reads() {
             "x[D] = 1\nx[p] = a\nx[q] = b + PREVIOUS(x[p], 0)",
             "a, b, x",
         ),
-        ("x = m.out[a]", "in m, a"),
+        ("x = m.out[a]", "m.out, a"),
         // A text that is no equation: the names in it.
         ("x = a + b *", "?, ?a, ?b"),
         ("x = a + (b $ c", "?, ?a, ?b, ?c"),
         ("x = MAX(a, v[p] +", "?, ?a, ?v"),
-        ("x = \"a\" m.out {b", "?, ?a, ?in m"),
+        ("x = \"a\" m.out {b", "?, ?a, ?m.out"),
         ("x = \"a + b", "?, ?a, ?b"),
         ("x = a\ninit x = b +", "?, a, ?b@start"),
-        ("stock x = a) + b", "?, ?a@start"),
+        ("stock x = a) + b", "?, flow b, ?a@start"),
         ("x = 1 1", "?"),
     ] {
         let model = format!("dim D = p q\ndim E = r s\n{equation}\n{rest}");
