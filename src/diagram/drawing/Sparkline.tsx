@@ -76,6 +76,11 @@ export const Sparkline = React.memo(function Sparkline(props: SparklineProps): R
       yMin = Math.min(yMin, min(values)); // 0 or below 0
       yMax = Math.max(yMax, max(values));
     }
+    // The scale holds 0 from both sides, or the axis would be drawn outside the
+    // shape. Without a value there is no scale, and nothing is drawn.
+    if (yMax !== -Infinity) {
+      yMax = Math.max(yMax, 0);
+    }
     const ySpan = yMax - yMin || 1;
 
     const colors = Dark2;

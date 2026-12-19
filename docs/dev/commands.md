@@ -32,6 +32,7 @@ Run at the start of every session:
 | `cargo test` | Run all Rust tests but the gates |
 | `scripts/gates.sh` | Run the gates: the `#[ignore]`d tests, and the tests of the `ext_data` feature, optimized (`scripts/gates.sh <filter>` for some of them) |
 | `pnpm test` | Run all TypeScript tests |
+| `pnpm --filter @simlin/app run test:e2e` | Browser journeys through the built app (Playwright; `pnpm build` first). CI runs them; the pre-commit hook does not |
 | `pnpm tsc` | TypeScript type checking |
 
 `cargo test --workspace` runs under a 3-minute wall-clock cap in both the pre-commit hook (`timeout(1)`) and CI (GitHub Actions `timeout-minutes: 3`).

@@ -95,6 +95,8 @@ A host that needs its own keys never to reach the Editor should ensure focus res
   The root `<div>` carries `data-simlin-editor-root`, `tabIndex={-1}` and capture-phase pointerdown/focus handlers that mark this instance active for the keyboard-scoping contract (Hosting Requirements; `editor-key-scope.ts`); the document keydown handler consults `editorOwnsKeyEvent` before acting and the unmount cleanup releases the root.
   The same capture-phase pointerdown sets `refs.gestureLive` (cleared by window-level capture `pointerup`/`pointercancel`/`contextmenu` listeners and a window `blur` listener, added in the mount effect and removed in its cleanup) and flushes an open details panel's draft when the press lands outside the details slot (`data-simlin-details-slot`) and the undo/redo bar (`data-simlin-undo-redo`).
   The Canvas gets `newVariableName` (the controller's allocator) and `pressesDisabled` (`snapshot.undoRedoQueued`); `handleCreateVariable`/`handleRename` return a refusal message instead of enqueueing -- for a taken name, while an undo/redo is queued, and once the engine is unavailable -- which keeps the Canvas's name editor open.
+  Optional `newDiagramEditor?: boolean` mounts `scene-canvas/` in place of the Canvas, at any time and without touching the project, the selection, the window or an edit on its way, which it waits for and says so; `onNewDiagramEditorChange?` has the menu offer the choice.
+  While it is open `handleSelectionDelete` goes through its session, the controller's snapshots are passed to it before they render, and an engine that breaks down on the main thread puts the Canvas back and says so.
   Optional `onReload?: () => void` is the Reload action of the one persistent notice shown while `snapshot.engineUnavailable` (default: reload the page).
 - `project-controller.ts` -- `ProjectController`: the headless, framework-free coordination layer between the Editor and the engine (zero React, zero DOM, no timers).
   State: `committed` (the engine's last acknowledged project), the edit-class `queue` (view edits, model-only edits, viewport persists, undo/redo, engine queries, the initial open; the running item stays at the head until it settles), the live `viewport` per model, the `token`, the undo history (`MaxUndoSize`), `serverVersion`, the module-navigation stack, and the derived-state inputs maintenance refreshes (the engine's raw error list and simulatability, the sim series, per-model equation dependencies).
@@ -153,6 +155,7 @@ A host that needs its own keys never to reach the Editor should ensure focus res
   A load that failed `unauthorized` is retried when the host's `authenticatedUserId` prop CHANGES (issue #933: a deep link to a private project can race the host's session restoration and 401 even for the owner) -- at most once per identity change, bounded by stamping each attempt with the identity it was issued under, so a genuinely-forbidden project settles on the error placeholder instead of looping; the prop is never consulted for access decisions (the server owns authorization).
   Also owns `handleDelete` (DELETEs the project route, then full-navigates to the project list via the mockable `core.redirectToHome` seam).
   Passes `onDeleteProject` to `Editor` only when not `readOnlyMode`.
+  Keeps the choice of the new diagram editor in the browser's storage (`choseNewDiagramEditor`, `rememberNewDiagramEditor`), which the menu offers because it passes `onNewDiagramEditorChange`.
   Wraps `<Editor>` in `ErrorBoundary`.
 - `ErrorBoundary.tsx` -- Last-resort React error boundary (`getDerivedStateFromError` + `componentDidCatch`) rendering a minimal styled fallback.
   It only catches synchronous render-phase throws; the Editor's async handlers keep their own try/catch because those produce contextual messages and can dispose orphaned engines, which a boundary cannot.
@@ -183,6 +186,37 @@ A host that needs its own keys never to reach the Editor should ensure focus res
 - `editor-gestures-engine.test.ts` -- One row per gesture kind that commits a view edit: planned by the production planner on the Editor's rendered view, committed through `onCommitGesture`, and checked on the real engine's serialized project (M1-M3, strict flow invariants over the routed flows, rendered view equals the engine's).
 - `tests/support/gesture-fixtures.ts` -- Planner scenes loaded through the production `modelFromJson` (a variable per named element, stock lists derived from the view's attachments, optional arrayed auxes), element builders, `planInput` with the Canvas's defaults, and `committedReport` (strict flow invariants over the flows a plan routed, plus referential integrity).
 - `canvas-gesture-harness.tsx` -- Mounts the real Canvas in jsdom with pointer helpers; by default it applies each `onCommitGesture` commit to its view, model and selection as the Editor would (throwing if the commit's base view is not the rendered one), and never bumps anything on a selection.
+
+### Painting the engine's scene (`scene-canvas/`)
+
+A second way to draw and edit a diagram: the engine says what to draw (`docs/design/diagram-scene.md`) and what a gesture does, and this directory paints it on one HTML canvas.
+Nothing here works out geometry, hit testing or an edit; where it seems to need to, the engine's `simlin-diagram` or `simlin-edit` is the place.
+
+It is mounted in place of `drawing/Canvas.tsx` while the Editor's `newDiagramEditor` is set (never for an embed), and `docs/design-plans/2026-12-18-diagram-canvas-behaviours.md` lists what a person can do on either and where their rules differ.
+`tests/diagram-behaviours.test.tsx` does each of those things on both, through the Editor and the real engine, and after every step holds what is drawn to what the engine draws afresh; `src/app/e2e` has the browser journeys.
+
+- `open.ts` -- `openDiagram`: loads the engine on the main thread and opens a session.
+  The Editor imports it when it is wanted, because importing it is what loads the engine a second time.
+- `SceneCanvas.tsx` -- The React component: the canvas, the name editor over it, and a list of what is in the diagram for screen readers.
+  Its canvas is not positioned, so the Editor's panels, which come before it in the page, lie over it.
+- `hand.ts` -- `Hand`: presses, taps, double clicks, drags, pans, coasts, pinches and the wheel, as calls of the session, with the window arithmetic of `drawing/viewport.ts`.
+  The window is the hand's while it moves and the host's once it rests: `onViewBoxChange` is called once, and a window the host changes ends what is moving it.
+  A drag is planned once for each frame that is drawn, wherever the pointer is by then.
+- `NameEditor.tsx` -- A text field over the label being named.
+- `session.ts` -- The copy of the project that a person's hand edits (`@simlin/engine/diagram-document`, on the main thread), and the picture of the model shown.
+  An edit lands in it at once and goes to the controller as the engine's own patch (`ProjectController.enqueueEnginePatch`), so no part of an edit is worked out in TypeScript.
+  Once no edit is on its way (`ProjectSnapshot.editsQueued`) it is held to the controller's `committed` bytes and takes those where they differ: that one rule covers a refused edit, undo, and an edit made in a panel.
+  A copy is only ever opened then, by the Editor and after a breakdown alike: one that lacks an edit on its way gives what it makes next the uid of what that edit makes, and routes a flow to where that edit's stock was.
+  A new element is sent together with its first name, so making one is one step of undo and giving up the name leaves no trace.
+  The name being typed is the session's (`naming`), because whatever comes next has to finish it first: the field losing the keyboard, and an undo, a delete, the menu (the way out of the project), another model or the end of the session by `leaveName`.
+  A name that is refused stays open for the first of these and is let go for the others, and its element keeps the name it was drawn with.
+  When the engine breaks down on this thread, what was drawn stays and answers to nothing until the project can be opened again; when that fails too, the host is told to draw another way.
+- `picture.ts` -- What is drawn: a scene, with a drag's frame over it.
+  Letting go keeps the frame as part of the scene, so an edit builds no new one; `tests/scene-canvas-picture.test.ts` holds that to a scene built afresh after every kind of drag.
+- `paint.ts` -- Paints a picture on a 2D context: the colours and widths of each of the contract's paints, results, warning dots, the selection, a drop target, the selection box.
+  Paths are kept by the shape they are of, so a frame builds only what it changes.
+- `sparkline.ts` -- The lines of a variable's results, thinned to what can be seen at the greatest zoom.
+- `theme.ts` -- The colours, read from the tokens of `theme.css` as they apply to the canvas.
 
 ### Drawing (`drawing/`)
 

@@ -14,7 +14,7 @@ import SpeedDial, { CloseReason, SpeedDialAction, SpeedDialIcon } from './compon
 import Button from './components/Button';
 import { canonicalize } from '@simlin/core/canonicalize';
 
-import { Project as EngineProject } from '@simlin/engine';
+import { Project as EngineProject, ready as engineReady } from '@simlin/engine';
 import type { JsonProjectPatch, JsonModelOperation, JsonSimSpecs } from '@simlin/engine';
 import {
   Project,
@@ -69,6 +69,7 @@ import { countModelInstances } from './module-details-utils';
 import { buildModuleReferencePayload, isModelNameTaken, unusedCopyName } from './module-wiring';
 import { relabelVariable } from './rename-ops';
 import { planDelete } from './plan-delete';
+import type { OpenDiagram } from './scene-canvas/open';
 import { BreadcrumbBar } from './BreadcrumbBar';
 import { ProjectController, type ProjectSnapshot, type EngineApi, type Viewport } from './project-controller';
 
@@ -328,6 +329,13 @@ interface EditorPropsBase {
   name: string; // used when saving
   embedded?: boolean;
   readOnlyMode?: boolean;
+  // Draws and edits the diagram with the engine on this thread
+  // (`scene-canvas/`) in place of `drawing/Canvas`. It can change at any time:
+  // the project, the selection and what is on its way stay as they are.
+  newDiagramEditor?: boolean;
+  // Given, the menu offers the choice, and the host is told of it. The host
+  // remembers it and passes it back as `newDiagramEditor`.
+  onNewDiagramEditorChange?: (on: boolean) => void;
   // Gates the SpeedDial's module-CREATION tool (the only entry point to the
   // module-creation flow). Module wiring/details editing and drill-in
   // navigation are unaffected. Defaults to enabled when omitted; hosts disable
@@ -408,6 +416,8 @@ interface EditorRefs {
   // render in those windows.
   controller: ProjectController | undefined;
   unsubscribe: (() => void) | undefined;
+  // The new diagram editor, while it is open (see newDiagramEditor).
+  diagram: OpenDiagram | undefined;
   // Tracks the navResetSeq we last reacted to so the nav-reset effect clears
   // selection exactly once per undo-driven navigation reset. Seeded from the
   // controller's initial snapshot so an unchanged value never fires on mount.
@@ -532,6 +542,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     refs.current = {
       controller: undefined,
       unsubscribe: undefined,
+      diagram: undefined,
       lastNavResetSeq: 0,
       nextErrorKey: 1,
       errorKeys: new WeakMap<Error, number>(),
@@ -626,7 +637,11 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     r.unsubscribe = controller.subscribe(() => {
       const c = r.controller;
       if (c) {
-        setState({ controllerSnapshot: c.getSnapshot() });
+        const snapshot = c.getSnapshot();
+        if (snapshot.committed !== undefined) {
+          r.diagram?.session.follow(snapshot.committed, snapshot.modelName, snapshot.editsQueued);
+        }
+        setState({ controllerSnapshot: snapshot });
       }
     });
 
@@ -709,6 +724,73 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     // config does not enable react-hooks/exhaustive-deps, so no disable
     // directive is needed.)
   }, []);
+
+  // ---- The new diagram editor ----------------------------------------------
+  // Its module is imported here because importing it loads the engine a second
+  // time, beside the worker's. That is done while the worker opens the project,
+  // so the first drawing waits for the longer of the two, but not before the
+  // worker has its own: of two streams of one wasm file at once, the browser can
+  // abort one. It is closed when it is turned off, when the engine on this
+  // thread cannot go on, and on unmount.
+  const [newEditor, setNewEditor] = React.useState<typeof import('./scene-canvas/open') | undefined>(undefined);
+  const [diagram, setDiagram] = React.useState<OpenDiagram | 'lost' | undefined>(undefined);
+  const wantsDiagram = !!props.newDiagramEditor && !props.embedded;
+  const loseDiagram = (e?: unknown): void => {
+    console.error('the new diagram editor cannot go on', e ?? '');
+    appendModelError('The new diagram editor ran into a problem, so the diagram is shown the usual way');
+    r.diagram = undefined;
+    setDiagram('lost');
+  };
+  React.useEffect(() => {
+    if (!wantsDiagram) {
+      return;
+    }
+    let closed = false;
+    const load = async (): Promise<void> => {
+      await engineReady();
+      const loaded = await import('./scene-canvas/open');
+      await loaded.loadEngine();
+      if (!closed) {
+        setNewEditor(loaded);
+      }
+    };
+    load().catch((e: unknown) => {
+      if (!closed) {
+        loseDiagram(e);
+      }
+    });
+    return () => {
+      closed = true;
+      // Finishes a name being typed, whose edit is the controller's to hold.
+      r.diagram?.session.dispose();
+      r.diagram = undefined;
+      setDiagram(undefined);
+      setNewEditor(undefined);
+    };
+  }, [wantsDiagram]);
+
+  // Opened on what the controller has now, which has to be all there is: see
+  // ProjectSnapshot.editsQueued. Runs again with each snapshot until it is.
+  React.useEffect(() => {
+    const controller = r.controller;
+    if (newEditor === undefined || diagram !== undefined || controller === undefined) {
+      return;
+    }
+    const { committed, modelName: shown, editsQueued } = controller.getSnapshot();
+    if (committed === undefined || editsQueued) {
+      return;
+    }
+    try {
+      r.diagram = newEditor.openDiagram(
+        { submit: (edit) => controller.enqueueEnginePatch(edit), onError: appendModelError, onLost: loseDiagram },
+        committed,
+        shown,
+      );
+      setDiagram(r.diagram);
+    } catch (e: unknown) {
+      loseDiagram(e);
+    }
+  }, [newEditor, diagram, state.controllerSnapshot]);
 
   // ---- Post-commit effect: onSelectionChanged (componentDidUpdate part 1) --
   // Fire onSelectionChanged whenever the committed selection actually changed,
@@ -1266,6 +1348,11 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     if (!r.controller || !view || selection.size === 0) {
       return;
     }
+    if (r.diagram !== undefined) {
+      setState(selectionStatePatch(new Set<number>(), latest.current.state.showDetails));
+      r.diagram.session.delete([...selection]);
+      return;
+    }
     // planDelete removes the selection, the links and aliases touching it, and
     // the clouds of deleted flows, and turns endpoints on deleted stocks into
     // clouds; the controller derives deleteVariable and the stock list ops from
@@ -1485,6 +1572,8 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
         onSimSpecCommit={handleSimSpecCommit}
         onDownloadXmile={handleDownloadXmile}
         onDelete={onDelete}
+        newDiagramEditor={!!latest.current.props.newDiagramEditor}
+        onNewDiagramEditorChange={latest.current.props.onNewDiagramEditorChange}
         // Sim specs are project content; the download stays available (it is
         // a read). Project-scoped like undo/redo: readOnlyMode, not isReadOnly.
         readOnly={!!latest.current.props.readOnlyMode}
@@ -1583,6 +1672,33 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     const onViewBoxChange = !embedded ? handleViewBoxChange : noopViewBoxChange;
     const onDrillIntoModule = !embedded ? handleDrillIntoModule : noopDrillIntoModule;
 
+    // While it is being opened there is nothing to show yet, unless it was
+    // turned on with an edit on its way: then the diagram stays as it is until
+    // that is through, and takes no press the new one would know nothing of.
+    const waits = diagramWaits();
+    if (wantsDiagram && diagram === undefined && !waits) {
+      return undefined;
+    }
+    if (wantsDiagram && diagram !== undefined && diagram !== 'lost') {
+      return (
+        <diagram.SceneCanvas
+          session={diagram.session}
+          model={model}
+          view={view}
+          readOnly={readOnly}
+          recenterOffscreenOnMount={latest.current.props.initialViewport === undefined}
+          selectedTool={readOnly ? undefined : latest.current.state.selectedTool}
+          selection={latest.current.state.selection}
+          pressesDisabled={latest.current.state.controllerSnapshot.undoRedoQueued}
+          onSetSelection={onSetSelection}
+          onClearSelectedTool={onClearSelectedTool}
+          onShowVariableDetails={onShowVariableDetails}
+          onViewBoxChange={onViewBoxChange}
+          onDrillIntoModule={onDrillIntoModule}
+        />
+      );
+    }
+
     return (
       <Canvas
         embedded={!!embedded}
@@ -1606,7 +1722,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
         onViewBoxChange={onViewBoxChange}
         onDrillIntoModule={onDrillIntoModule}
         newVariableName={handleNewVariableName}
-        pressesDisabled={latest.current.state.controllerSnapshot.undoRedoQueued}
+        pressesDisabled={waits || latest.current.state.controllerSnapshot.undoRedoQueued}
       />
     );
   };
@@ -1694,6 +1810,9 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
   };
 
   const handleShowDrawer = React.useCallback((): void => {
+    // The menu is the way out of the project, where a name that was refused
+    // would take its new element with it.
+    r.diagram?.session.leaveName();
     setState({
       drawerOpen: true,
     });
@@ -1705,6 +1824,8 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     if (!controller || !view) {
       return;
     }
+    // A name being typed belongs to the model that is being left.
+    r.diagram?.session.leaveName();
     // The controller owns the navigation stack and the active model; it guards
     // against drilling into a model the project doesn't contain (undefined
     // outcome). On success it returns the selection the Editor should adopt
@@ -1735,6 +1856,8 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     if (!controller) {
       return;
     }
+    // A name being typed belongs to the model that is being left.
+    r.diagram?.session.leaveName();
     // The controller restores the parent's viewport internally (its modelName
     // updates synchronously, so its getView resolves to the restored model
     // with no setState-callback deferral) and returns the parent's selection
@@ -1756,6 +1879,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     if (!controller) {
       return;
     }
+    r.diagram?.session.leaveName();
     const outcome = controller.navigateToLevel(targetLevel);
     if (!outcome.restoredSelection) {
       return;
@@ -2422,9 +2546,12 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     // committed state at dequeue, so it applies on top of the redone project and
     // neither is lost (submitting first would record the draft and discard the
     // redo branch).
+    // A name being typed is as much the latest change, and an edit like any
+    // other: undo takes it back, and there is nothing to redo after it.
+    const named = r.diagram?.session.leaveName() ?? false;
     if (kind === 'undo') {
       const submittedDraft = r.draftFlush?.() ?? false;
-      r.controller?.undoRedo(kind, { afterQueuedEdits: submittedDraft });
+      r.controller?.undoRedo(kind, { afterQueuedEdits: submittedDraft || named });
     } else {
       r.controller?.undoRedo(kind);
       r.draftFlush?.();
@@ -2465,6 +2592,19 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
       </div>
     );
   };
+
+  // Whether the new diagram editor was turned on with an edit on its way, and so
+  // cannot be opened yet (see the effect that opens it).
+  const diagramWaits = (): boolean =>
+    wantsDiagram && diagram === undefined && latest.current.state.controllerSnapshot.editsQueued;
+
+  const getDiagramWaitsNotice = (): React.ReactElement | undefined =>
+    !diagramWaits() ? undefined : (
+      <div className={styles.diagramWaits} role="status">
+        The new diagram editor opens when your last change is done. Until then the diagram cannot be edited; you can
+        turn it off in the menu.
+      </div>
+    );
 
   const handleZoomChange = React.useCallback((newZoom: number): void => {
     const view = getView();
@@ -2729,6 +2869,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
         {getSearchBar()}
         {getSharedModelBanner(sharedModelBannerInfo)}
         {getEngineUnavailableNotice()}
+        {getDiagramWaitsNotice()}
         {getCanvas()}
         {getSnackbar()}
         {getEditorControls()}

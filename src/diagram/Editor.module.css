@@ -298,7 +298,8 @@
    (sharedModelBanner is 1) but below drawers/dialogs (1200+) and toasts
    (1400). It is deliberately not dismissible: nothing can be saved until the
    user reloads. */
-.engineUnavailableNotice {
+.engineUnavailableNotice,
+.diagramWaits {
   position: absolute;
   top: var(--shared-model-banner-top);
   left: 50%;
@@ -313,6 +314,19 @@
   background: var(--color-surface);
   color: var(--color-text-primary);
   box-shadow: var(--shadow-3);
+}
+
+/* Mostly it is over before anyone could read it: shown only after a second. */
+.diagramWaits {
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  animation: diagramWaits 0s 1s backwards;
+}
+
+@keyframes diagramWaits {
+  from {
+    visibility: hidden;
+  }
 }
 
 .engineUnavailableTitle {

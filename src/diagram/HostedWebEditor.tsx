@@ -64,6 +64,11 @@ export function HostedWebEditor(props: HostedWebEditorProps): React.ReactElement
   const [projectBinary, setProjectBinary] = React.useState<Readonly<Uint8Array> | undefined>(undefined);
   const [projectVersion, setProjectVersion] = React.useState<number>(-1);
   const [saveFailure, setSaveFailure] = React.useState<SaveFailure | undefined>(undefined);
+  const [newDiagramEditor, setNewDiagramEditor] = React.useState(core.choseNewDiagramEditor);
+  const handleNewDiagramEditorChange = React.useCallback((on: boolean): void => {
+    core.rememberNewDiagramEditor(on);
+    setNewDiagramEditor(on);
+  }, []);
   // Set when a save 409s: the server has a newer version than `currVersion`.
   // The editor's controller sends its last server-ACKNOWLEDGED version and
   // only learns a new one from a successful save (render-cache drift can no
@@ -352,6 +357,8 @@ export function HostedWebEditor(props: HostedWebEditorProps): React.ReactElement
           onDeleteProject={readOnlyMode ? undefined : handleDelete}
           readOnlyMode={readOnlyMode}
           moduleCreationEnabled={moduleCreationEnabled}
+          newDiagramEditor={newDiagramEditor}
+          onNewDiagramEditorChange={handleNewDiagramEditorChange}
         />
       </ErrorBoundary>
       {getSaveFailureBanner()}

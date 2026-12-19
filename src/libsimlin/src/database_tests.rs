@@ -102,6 +102,87 @@ fn a_copy_of_a_compiled_project_builds_a_database_of_its_own_only_when_queried()
     }
 }
 
+/// `patch` applied with every error allowed and nowhere to report them, which
+/// asks nothing of the model. Returns the refusal's message, if it is refused.
+unsafe fn apply_unasked(proj: *mut SimlinProject, patch: serde_json::Value) -> Option<String> {
+    let patch = serde_json::to_vec(&patch).unwrap();
+    let mut err = ptr::null_mut();
+    simlin_project_apply_patch(
+        proj,
+        patch.as_ptr(),
+        patch.len(),
+        false,
+        true,
+        ptr::null_mut(),
+        &mut err,
+    );
+    if err.is_null() {
+        return None;
+    }
+    let message = CStr::from_ptr(simlin_error_get_message(err))
+        .to_str()
+        .unwrap()
+        .to_string();
+    simlin_error_free(err);
+    Some(message)
+}
+
+/// A patch that adds a variable, and one that a check of the model would
+/// report: its equation names nothing.
+fn adds(name: &str, equation: &str) -> serde_json::Value {
+    json!({"models": [{"name": "main", "ops": [
+        {"type": "upsertAux", "payload": {"aux": {"name": name, "equation": equation}}}
+    ]}]})
+}
+
+#[test]
+fn a_patch_that_asks_nothing_of_the_model_builds_no_database() {
+    unsafe {
+        let proj = open(true);
+        assert_eq!(apply_unasked(proj, adds("another", "nonesuch")), None);
+        assert!((*proj)
+            .datamodel
+            .lock()
+            .unwrap()
+            .get_model("main")
+            .unwrap()
+            .get_variable("another")
+            .is_some());
+        assert!(!(*proj).has_db());
+
+        // A patch that does not apply changes nothing, and says why.
+        let before = (*proj).datamodel.lock().unwrap().revision();
+        let refused = apply_unasked(
+            proj,
+            json!({"models": [{"name": "main", "ops": [
+                {"type": "deleteVariable", "payload": {"ident": "another"}},
+                {"type": "deleteVariable", "payload": {"ident": "nonesuch"}}
+            ]}]}),
+        );
+        assert!(refused.unwrap().contains("nonesuch"));
+        assert_eq!((*proj).datamodel.lock().unwrap().revision(), before);
+        assert!(!(*proj).has_db());
+        simlin_project_unref(proj);
+    }
+}
+
+#[test]
+fn a_patch_that_asks_nothing_of_the_model_reaches_a_database_already_built() {
+    unsafe {
+        let proj = open(true);
+        let mut err = ptr::null_mut();
+        assert!(simlin_project_is_simulatable(proj, ptr::null(), &mut err));
+        expect_no_error(err, "the project as opened");
+        assert_eq!(apply_unasked(proj, adds("another", "nonesuch")), None);
+        assert!(!simlin_project_is_simulatable(proj, ptr::null(), &mut err));
+        expect_no_error(err, "the project with an equation that names nothing");
+        assert_eq!(apply_unasked(proj, adds("another", "1")), None);
+        assert!(simlin_project_is_simulatable(proj, ptr::null(), &mut err));
+        expect_no_error(err, "the project with the equation put right");
+        simlin_project_unref(proj);
+    }
+}
+
 #[test]
 fn a_model_added_to_a_project_with_a_database_reaches_the_database() {
     unsafe {

@@ -252,6 +252,41 @@ export function resizeViewBox(offset: Point, dWidth: number, dHeight: number, wi
   };
 }
 
+// --- opening --------------------------------------------------------------
+
+/**
+ * The offset that opens a stored diagram in a canvas of another size: the
+ * middle of the diagram goes to the part of the canvas it was at in the window
+ * that was `stored`, or to the middle when no window was. `bounds` is
+ * undefined for a diagram with nothing in it.
+ */
+export function fittedOffset(
+  bounds: Rect | undefined,
+  stored: ViewRect,
+  zoom: number,
+  size: { width: number; height: number },
+): Point {
+  if (bounds === undefined) {
+    return { x: 0, y: 0 };
+  }
+  // The box the SVG export draws the diagram in, whose middle this is.
+  const left = Math.floor(bounds.left) - 10;
+  const top = Math.floor(bounds.top) - 10;
+  const cx = left + (Math.ceil(bounds.right - left) + 10) / 2;
+  const cy = top + (Math.ceil(bounds.bottom - top) + 10) / 2;
+  const width = size.width / zoom;
+  const height = size.height / zoom;
+  if (!stored.width || !stored.height) {
+    return { x: width / 2 - cx, y: height / 2 - cy };
+  }
+  const x = isFinite(stored.x) ? stored.x : 0;
+  const y = isFinite(stored.y) ? stored.y : 0;
+  return {
+    x: ((x + cx) / (stored.width / zoom)) * width - cx,
+    y: ((y + cy) / (stored.height / zoom)) * height - cy,
+  };
+}
+
 // --- offscreen detection / recenter (issue #52) --------------------------
 
 // A diagram whose visible fraction falls below this on mount is treated as

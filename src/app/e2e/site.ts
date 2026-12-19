@@ -1,0 +1,164 @@
+// Copyright 2026 The Simlin Authors. All rights reserved.
+// Use of this source code is governed by the Apache License,
+// Version 2.0, that can be found in the LICENSE file.
+
+/**
+ * The built app, served with one signed-in user whose projects are kept here,
+ * and a hold on its engine worker: edits can be made slow, or refused.
+ */
+
+import * as fs from 'node:fs';
+import * as http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import * as path from 'node:path';
+
+import { expect, type Page } from '@playwright/test';
+
+import { Project, ready, type JsonModel, type JsonProject } from '@simlin/engine';
+
+const build = path.resolve(__dirname, '..', 'build');
+const TYPES: Readonly<Record<string, string>> = {
+  '.css': 'text/css',
+  '.html': 'text/html',
+  '.js': 'text/javascript',
+  '.json': 'application/json',
+  '.wasm': 'application/wasm',
+  '.woff2': 'font/woff2',
+};
+const USER = { id: 'me', displayName: 'Me', email: 'me@example.com', provider: 'local', photoUrl: '' };
+
+/** What the page's engine worker does with the next edits; read in the page. */
+interface WorkerHold {
+  delay: number;
+  refuse: number;
+}
+type HeldWindow = Window & { heldWorker: WorkerHold };
+
+export class Site {
+  private readonly projects = new Map<string, { data: Uint8Array; version: number }>();
+  saves = 0;
+
+  private constructor(
+    private readonly server: http.Server,
+    readonly url: string,
+  ) {}
+
+  static async start(): Promise<Site> {
+    if (!fs.existsSync(path.join(build, 'index.html'))) {
+      throw new Error(`missing ${build}; run \`pnpm build\` first`);
+    }
+    await ready();
+    const server = http.createServer((request, response) => site.answer(request, response));
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const site = new Site(server, `http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+    return site;
+  }
+
+  async stop(): Promise<void> {
+    this.server.closeAllConnections();
+    await new Promise((resolve) => this.server.close(resolve));
+  }
+
+  private answer(request: http.IncomingMessage, response: http.ServerResponse): void {
+    const url = new URL(request.url!, this.url).pathname;
+    const json = (value: unknown): void => {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(JSON.stringify(value));
+    };
+    if (url === '/api/user') {
+      json(USER);
+      return;
+    }
+    const project = this.projects.get(/^\/api\/projects\/me\/(.+)$/.exec(url)?.[1] ?? '');
+    if (project !== undefined) {
+      if (request.method === 'GET') {
+        json({ pb: Buffer.from(project.data).toString('base64'), version: project.version });
+        return;
+      }
+      const parts: Buffer[] = [];
+      request.on('data', (part: Buffer) => parts.push(part));
+      request.on('end', () => {
+        const saved = JSON.parse(Buffer.concat(parts).toString()) as { projectPB: string };
+        project.data = new Uint8Array(Buffer.from(saved.projectPB, 'base64'));
+        project.version += 1;
+        this.saves++;
+        json({ version: project.version });
+      });
+      return;
+    }
+    const file = path.join(build, path.extname(url) === '' ? 'index.html' : url);
+    if (!file.startsWith(build) || !fs.existsSync(file)) {
+      response.writeHead(404).end();
+      return;
+    }
+    response.writeHead(200, { 'content-type': TYPES[path.extname(file)] ?? 'application/octet-stream' });
+    fs.createReadStream(file).pipe(response);
+  }
+
+  /** Keeps a project of one model under a name. */
+  async keep(name: string, main: Partial<JsonModel>): Promise<void> {
+    const model = { name: 'main', stocks: [], flows: [], auxiliaries: [], ...main };
+    const project = await Project.openJson(
+      JSON.stringify({ name, simSpecs: { startTime: 0, endTime: 10, dt: '1' }, models: [model] }),
+    );
+    this.projects.set(name, { data: await project.serializeProtobuf(), version: 1 });
+    await project.dispose();
+  }
+
+  /** Keeps a model file of the repository under a name. */
+  async keepFile(name: string, file: string): Promise<void> {
+    const data = fs.readFileSync(path.resolve(__dirname, '..', '..', '..', file));
+    const project = await (file.endsWith('.mdl') ? Project.openVensim(data) : Project.open(data));
+    this.projects.set(name, { data: await project.serializeProtobuf(), version: 1 });
+    await project.dispose();
+  }
+
+  /** A project as it was last saved. */
+  async saved(name: string): Promise<JsonModel> {
+    const project = await Project.openProtobuf(this.projects.get(name)!.data);
+    const json = JSON.parse(await project.serializeJson()) as JsonProject;
+    await project.dispose();
+    return json.models[0];
+  }
+
+  /** Opens a project in the app, and lets nothing go out to anywhere else. */
+  async open(page: Page, name: string, newDiagramEditor: boolean): Promise<void> {
+    await page.route('**', (route) =>
+      /^(data|blob):/.test(route.request().url()) || route.request().url().startsWith(this.url)
+        ? route.continue()
+        : route.abort(),
+    );
+    await page.addInitScript((on) => {
+      if (on) {
+        window.localStorage.setItem('simlin.newDiagramEditor', 'on');
+      }
+      const hold = ((window as unknown as HeldWindow).heldWorker = { delay: 0, refuse: 0 });
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (
+        this: Worker,
+        message: { type: string; requestId: number },
+        transfer?: Transferable[],
+      ) {
+        if (message.type !== 'projectApplyPatch') {
+          post.call(this, message, transfer ?? []);
+        } else if (hold.refuse > 0) {
+          hold.refuse--;
+          const error = { name: 'Error', message: 'The engine would not have it' };
+          const data = { type: 'error', requestId: message.requestId, error };
+          setTimeout(() => this.dispatchEvent(new MessageEvent('message', { data })), hold.delay);
+        } else {
+          setTimeout(() => post.call(this, message, transfer ?? []), hold.delay);
+        }
+      } as typeof post;
+    }, newDiagramEditor);
+    await page.goto(`${this.url}/me/${name}`);
+    await expect(page.locator(newDiagramEditor ? '.simlin-canvas canvas' : 'svg.simlin-canvas')).toBeVisible({
+      timeout: 60_000,
+    });
+  }
+}
+
+/** Has the engine's worker wait before each edit it takes, or refuse the next ones. */
+export async function holdWorker(page: Page, hold: Partial<WorkerHold>): Promise<void> {
+  await page.evaluate((next) => void Object.assign((window as unknown as HeldWindow).heldWorker, next), hold);
+}

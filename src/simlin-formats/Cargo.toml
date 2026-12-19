@@ -27,8 +27,11 @@ simlin-diagram = { version = "0.1", path = "../simlin-diagram" }
 buffa = "0.9"
 serde = { version = "1", features = ["derive"] }
 # A number read back is the number written: without float_roundtrip the parser
-# can be off by one ULP, so a view a host sends back as it was would not equal
-# the stored one, and a Vensim save would redraw arrows nobody touched.
+# can be off by one unit in the last place. An edit travels as JSON, so it would
+# land not quite where it was drawn, a view a host sends back as it was would
+# not equal the stored one, and a Vensim save would redraw arrows nobody touched.
+# Cargo gives a dependency the union of the features asked of it, so this holds
+# for every build that reads JSON through this crate.
 serde_json = { version = "1", features = ["float_roundtrip"] }
 # 1.2.3 is the floor: earlier releases list an internally tagged variant's tag
 # last, and the tool catalog's property order lists it first.

@@ -52,7 +52,8 @@
     "build:webcomponent": "node scripts/build-component.js",
     "build:frontend": "node scripts/build.js",
     "start:frontend": "node scripts/start.js",
-    "test": "rstest run"
+    "test": "rstest run",
+    "test:e2e": "playwright test -c e2e/playwright.config.ts"
   },
   "browserslist": [
     "last 2 Chrome versions",

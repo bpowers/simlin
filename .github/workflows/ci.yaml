@@ -313,6 +313,15 @@ jobs:
       - name: Run TypeScript tests
         run: pnpm test
 
+      # Through the app as it was just built, in a real browser: what jsdom
+      # cannot show is what lies over what, how it looks, and fingers.
+      # The version pinned by the root package.json's @playwright/test.
+      - name: Install Playwright chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Run the app's browser journeys
+        run: pnpm --filter @simlin/app run test:e2e
+
       # The production deploy is a local command with no CI gate, so
       # without this step a regression in the deploy assembly (build
       # outputs landing at the wrong path, hashed bundle not

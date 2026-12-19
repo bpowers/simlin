@@ -396,21 +396,34 @@ pub(crate) unsafe fn apply_project_patch_internal(
     // our validation and commit phases.
     let mut datamodel_locked = project_ref.datamodel.lock().unwrap();
 
-    // View-only patches (view upserts and deletes, and view edits that imply no
-    // model operation) don't affect variables, equations, or simulation
-    // results. Skip the expensive compilation and diagnostic validation and
-    // apply directly to the datamodel.
+    // Diagnosing and compiling the model is for deciding whether its errors
+    // refuse the patch, and for reporting them. A view-only patch (view upserts
+    // and deletes, and view edits that imply no model operation) changes none;
+    // a caller that allows every error and gives nowhere to report them asks
+    // about none. Either is applied to the datamodel and nothing more.
     let view_only = simlin_edit::is_view_only_patch(&datamodel_locked, &patch);
+    let asks_nothing = allow_errors && out_collected_errors.is_null();
 
-    if view_only && !dry_run {
+    if (view_only || asks_nothing) && !dry_run {
         // A patch with no operation changes nothing, so it is no change: a
         // mutable borrow would advance the revision and copy a datamodel a
         // copy of the project shares.
         if !has_operations(&patch) {
             return Some(simlin_edit::PatchReport::default());
         }
-        return match simlin_edit::apply_patch_reporting(&mut datamodel_locked, patch) {
-            Ok(report) => Some(report),
+        // Staged, so that a patch refused is no change: a mutable borrow of the
+        // contents is one.
+        let mut staged_datamodel = (*datamodel_locked.shared()).clone();
+        return match simlin_edit::apply_patch_reporting(&mut staged_datamodel, patch) {
+            Ok(report) => {
+                if !view_only {
+                    if let Some(mut db) = project_ref.built_db() {
+                        db.sync(&staged_datamodel);
+                    }
+                }
+                datamodel_locked.replace(std::sync::Arc::new(staged_datamodel));
+                Some(report)
+            }
             Err(err) => {
                 store_error(
                     out_error,
@@ -667,12 +680,20 @@ unsafe fn read_patch(
 /// - `deleteDimension {name}`: refused while anything uses the dimension,
 ///   naming what does.
 ///
+/// `allow_errors` commits a patch whatever errors the model then has, and
+/// `out_collected_errors` receives them. With `allow_errors` and a NULL
+/// `out_collected_errors` a caller asks nothing of the model, so none of it is
+/// diagnosed or compiled: a host that keeps a copy of a project to draw and
+/// edit, and has another check it, lands an edit in the copy for the price of
+/// the edit. A patch that does not apply is refused into `out_error` either
+/// way.
+///
 /// # Safety
 /// - `project` must point to a valid `SimlinProject`.
 /// - `patch_data` must either be null with `patch_len == 0` or reference at
 ///   least `patch_len` bytes containing UTF-8 JSON.
 /// - `out_collected_errors` and `out_error` must be valid pointers for writing
-///   error details and may be set to null on success.
+///   error details, or null, and may be set to null on success.
 ///
 /// # Thread Safety
 /// - This function is thread-safe for concurrent calls with the same `project` pointer.
