@@ -1,0 +1,38 @@
+# simlin-compiler
+
+A system dynamics compiler that does its work in one batch, and the machine that runs what it makes.
+It depends on nothing, has no unsafe code, and reads no files: a host gives it a project as plain data (`project.rs`) and gets back a compiled project or every finding there is.
+No other crate uses it yet; [simlin-engine](/src/simlin-engine/CLAUDE.md) is what the products compile and run with.
+The root `CLAUDE.md` holds the development rules; this file is a map of where functionality lives (paths are relative to this crate's `src/`) and of the standing invariants code in this crate keeps.
+
+## The stages
+
+- `parse.rs`: equation text to a tree, once for each text; `names.rs` gives each spelling of a name one symbol.
+- `lower/`: the project to one flat list of arrayed variables with their equations as expressions (`ir.rs`).
+  - `models.rs` reads each model once; `expand.rs` makes the variables of each use of one: the model that runs, its modules, and each call of a function that is a model.
+    `library.rs` has the functions that are models without a project's having them (`TREND`, `SMTHN`, ...).
+  - `equation.rs` is a variable's clauses, `expression.rs` a tree, `reference.rs` which elements a reference reads, `array.rs` what has a variable made for it: `PREVIOUS`, `INIT`, `DELAY`, and the functions that give arrays.
+- `order.rs`: what is computed when, and in what order, taking apart the equations of variables whose elements wait for each other; `arrange.rs` then keeps such arrays with that dimension first.
+- `share.rs`, `emit/`: the ordered equations to a `program.rs`: values that are wanted twice are worked out once, equations for elements in one form together (`alike.rs`), and large reductions a place at a time (`large.rs`).
+- `machine.rs`: runs a program's instructions over one memory of numbers.
+- `run.rs`: the one run loop, which can stop at any step, be read and given other numbers, and go on.
+  Running to the end is that loop with no step to stop at.
+
+## What holds
+
+- **Nothing runs that has a finding.**
+  Where a meaning is not settled the answer is a refusal that says so, never a number.
+- **A finding is whose it is.**
+  `Flat::finding` names the variable that a person wrote, in the model they wrote it in, once however many uses that model has.
+- **Every element is as if it had been written out.**
+  An array equation means its elements' equations.
+- **What is checked is checked of each.**
+  Equations worked out together, the edges of a graph, the elements of a list: a check of the first or of a neighbour does not stand for the rest.
+  An order that misses one edge, or one equation too many in a group, gives a wrong number and says nothing.
+- **An argument means what a variable that holds it would.**
+  An array function's arguments are lowered where the dimensions it goes along are at axes of its own (`array.rs`, `through`), so everything in them moves together.
+- **All sizes have a limit** (`finding.rs`, `Limits`), counted before the memory is asked for, and each has a sentence.
+  A test sets its own limits; no test builds a large model to reach one.
+- **What Vensim, Stella or XMILE does is cited or marked unverified** where the code depends on it.
+
+Rows of small models in a few lines of text (`tests/text.rs`) are how most of it is tested: `tests/` has a file for each subject.

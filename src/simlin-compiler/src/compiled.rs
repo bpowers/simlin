@@ -1,0 +1,215 @@
+// Copyright 2026 The Simlin Authors. All rights reserved.
+// Use of this source code is governed by the Apache License,
+// Version 2.0, that can be found in the LICENSE file.
+
+//! A project compiled: what a run is made from.
+
+use crate::dims::NONE;
+use crate::emit::emit;
+use crate::finding::{Finding, FindingKind, Limits};
+use crate::ir::VarId;
+use crate::lower::{Class, Flat, in_order, lower, point, too_large};
+use crate::machine::held;
+use crate::order::{Unordered, order};
+use crate::program::Program;
+use crate::project::Project;
+
+/// A project ready to run, any number of times and at any times.
+#[derive(Clone, Debug)]
+pub struct Compiled {
+    flat: Flat,
+    program: Program,
+    limits: Limits,
+    /// For each place in memory, whether it holds a number that a person wrote.
+    numbers: Vec<bool>,
+    /// For each fixed delay, where its times are, how many it has, and what to
+    /// say of it if there is no room for it.
+    delays: Vec<(u32, u32, Finding)>,
+}
+
+/// Compiles a project, or says all that is wrong with it.
+pub fn compile(project: &Project) -> Result<Compiled, Vec<Finding>> {
+    compile_within(project, Limits::default())
+}
+
+/// Compiles a project that may be no larger than some limits.
+pub(crate) fn compile_within(project: &Project, limits: Limits) -> Result<Compiled, Vec<Finding>> {
+    let mut flat = lower(project, limits)?;
+    let plan = order(&mut flat, &limits).map_err(|wrong| {
+        in_order(
+            project,
+            wrong
+                .into_iter()
+                .map(|w| unordered(project, &flat, w, &limits))
+                .collect(),
+        )
+    })?;
+    let program = emit(&flat, &plan, &limits);
+    let mut numbers = vec![false; program.image.len()];
+    // The equations as they are written: one that was taken apart may come to a
+    // number at an element.
+    for (var, slot) in flat
+        .vars
+        .iter()
+        .zip(&program.slots)
+        .filter(|(var, _)| var.written)
+    {
+        for e in flat
+            .equations(var.equations)
+            .iter()
+            .filter(|e| flat.is_number(e))
+        {
+            let elements = (0..e.points())
+                .map(|k| flat.element(e, k))
+                .filter(|&e| e != NONE);
+            elements.for_each(|e| numbers[(slot.at + e) as usize] = true);
+        }
+    }
+    let delayed = flat
+        .vars
+        .iter()
+        .enumerate()
+        .filter(|(_, var)| var.class == Class::Delayed);
+    let delays = delayed.map(|(v, var)| {
+        let times = program.slots[var.tables.0 as usize].at;
+        (
+            times,
+            var.len,
+            flat.finding(
+                project,
+                VarId(v as u32),
+                FindingKind::TooLarge,
+                None,
+                String::new(),
+            ),
+        )
+    });
+    let delays = delays.collect();
+    Ok(Compiled {
+        flat,
+        program,
+        limits,
+        numbers,
+        delays,
+    })
+}
+
+/// What is said of variables that have no order: whose equations a person has
+/// to look at, and what those are.
+fn unordered(project: &Project, flat: &Flat, wrong: Unordered, limits: &Limits) -> Finding {
+    let (kind, vars) = match wrong {
+        Unordered::Circle(vars) => (FindingKind::Circle, vars),
+        Unordered::TooLarge(vars) => (FindingKind::TooLarge, vars),
+    };
+    let mut told: Vec<VarId> = vars.iter().map(|&v| flat.in_text(project, v)).collect();
+    // A circle that leaves a function goes through the equation that calls it,
+    // and that is where it can be undone. One that does not is of the
+    // function's own variables, which have the names they are given there.
+    let outermost = told.iter().map(|&v| flat.depth(v)).min().unwrap_or(0);
+    let written = told.iter().any(|&v| flat.var(v).written);
+    told.retain(|&v| flat.var(v).written || !written && flat.depth(v) == outermost);
+    let name = |v: VarId| {
+        if written {
+            flat.name(v)
+        } else {
+            flat.names.str(flat.var(v).name).to_string()
+        }
+    };
+    let mut named: Vec<(String, VarId)> = told.into_iter().map(|v| (name(v), v)).collect();
+    named.sort();
+    named.dedup();
+    let message = if kind == FindingKind::Circle {
+        let names: Vec<&str> = named.iter().map(|n| &n.0[..]).collect();
+        format!(
+            "these depend on each other at one time: {}",
+            names.join(", ")
+        )
+    } else {
+        too_large(limits)
+    };
+    let first = named.iter().map(|n| n.1).min_by_key(|&v| flat.depth(v));
+    let Some(first) = first else {
+        unreachable!("what has no order is some variables")
+    };
+    flat.finding(project, first, kind, None, message)
+}
+
+impl Compiled {
+    /// Where the time is, which is no variable's.
+    pub const TIME: u32 = 0;
+
+    /// Every value a person can ask for and its place in memory, the model's
+    /// own first and then each module's: `x`, `module·x`, `x[a,b]`. The names
+    /// are canonical, and the last subscript goes fastest. No other number but
+    /// the time's is a place to ask a run for.
+    pub fn values(&self) -> Vec<(String, u32)> {
+        let mut out = Vec::new();
+        for (v, var) in self.flat.vars.iter().enumerate() {
+            if !var.written || !matches!(var.class, Class::Value | Class::Stock) {
+                continue;
+            }
+            let name = self.flat.name(VarId(v as u32));
+            let at = self.program.slots[v].at;
+            if var.dims.is_empty() {
+                out.push((name, at));
+                continue;
+            }
+            // By the dimensions as they were declared, which are not always as
+            // they are kept.
+            let kept = |declared: usize| {
+                var.declared
+                    .iter()
+                    .position(|&d| usize::from(d) == declared)
+                    .unwrap_or(declared)
+            };
+            let order: Vec<usize> = (0..var.dims.len()).map(kept).collect();
+            let dims: Vec<_> = order.iter().map(|&k| var.dims[k]).collect();
+            for e in 0..var.len {
+                let mut on = vec![0; dims.len()];
+                let mut names = Vec::with_capacity(dims.len());
+                for ((&k, d), p) in order.iter().zip(&dims).zip(point(e, &dims)) {
+                    on[k] = p;
+                    names.push(self.flat.dims.element_name(d.dim, p, &self.flat.names));
+                }
+                let place = var.dims.iter().zip(on).fold(0, |n, (d, p)| n * d.len + p);
+                out.push((format!("{name}[{}]", names.join(",")), at + place));
+            }
+        }
+        out
+    }
+
+    /// Whether a place holds a number that is written in the model, for an
+    /// element or for all of a variable: what a run may be given another of.
+    pub fn is_number(&self, place: u32) -> bool {
+        self.numbers.get(place as usize).copied().unwrap_or(false)
+    }
+
+    pub(crate) fn program(&self) -> &Program {
+        &self.program
+    }
+
+    pub(crate) fn limits(&self) -> &Limits {
+        &self.limits
+    }
+
+    /// What to say if there is no room for all that the fixed delays hold, of
+    /// the one that holds the most, by the memory of a run that has started:
+    /// how long a delay is can be known only then.
+    pub(crate) fn crowded(&self, memory: &[f64]) -> Option<Finding> {
+        let clock = [0, 1, 2, 3].map(|c| memory[c]);
+        let most = self.limits.numbers;
+        let holds = self.delays.iter().map(|(at, len, finding)| {
+            let times = &memory[*at as usize..][..*len as usize];
+            (times.iter().map(|&t| held(clock, t)).sum::<f64>(), finding)
+        });
+        let holds: Vec<(f64, &Finding)> = holds.collect();
+        let total: f64 = holds.iter().map(|h| h.0).sum();
+        let (_, largest) = holds.into_iter().max_by(|a, b| a.0.total_cmp(&b.0))?;
+        (total > most as f64).then(|| Finding {
+            message: format!(
+                "with this delay the model would hold {total} numbers of the past, and the most there can be is {most}"
+            ),
+            ..largest.clone()
+        })
+    }
+}

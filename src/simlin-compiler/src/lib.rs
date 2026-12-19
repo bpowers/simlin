@@ -4,13 +4,63 @@
 
 //! A system dynamics compiler that does its work in one batch, and the machine
 //! that runs what it makes.
-#![allow(
-    dead_code,
-    reason = "the compiler is added a part at a time, each used by the next"
-)]
+//!
+//! A [`Project`] is parsed (`parse`), flattened to one list of arrayed
+//! variables whose equations are expressions (`lower`, `ir`), put in order
+//! (`order`), and turned into a [`Compiled`] program for a register machine
+//! whose instructions work on whole arrays (`emit`, `program`, `machine`). A
+//! [`Run`] of it can stop at any step, be read and given other numbers, and go
+//! on.
+//!
+//! Nothing is kept from one compile to the next: the whole of it is meant to
+//! take less time than deciding what to reuse. What cannot be compiled is
+//! refused with a [`Finding`] for each thing that is wrong. There is no other
+//! way to compile, and nothing runs that has a finding.
+//!
+//! ```
+//! use simlin_compiler::*;
+//! use std::sync::Arc;
+//!
+//! let variable = |name: &str, kind, equation: &str| Variable {
+//!     name: name.into(),
+//!     kind,
+//!     dimensions: vec![],
+//!     clauses: vec![Clause {
+//!         at: At::Rest,
+//!         equation: Some(equation.into()),
+//!         initial: None,
+//!         table: None,
+//!     }],
+//! };
+//! let births = Kind::Stock { inflows: vec!["births".into()], outflows: vec![] };
+//! let project = Project {
+//!     main: "main".into(),
+//!     dimensions: vec![],
+//!     models: vec![Model {
+//!         name: "main".into(),
+//!         call: None,
+//!         variables: vec![
+//!             variable("fish", births, "100"),
+//!             variable("births", Kind::Value, "fish * rate"),
+//!             variable("rate", Kind::Value, "0.5"),
+//!         ],
+//!     }],
+//! };
+//! let compiled = Arc::new(compile(&project).unwrap());
+//! let place = |name| compiled.values().iter().find(|v| v.0 == name).unwrap().1;
+//!
+//! let specs = Specs { start: 0.0, stop: 3.0, dt: 1.0, save: 1.0, method: Method::Euler };
+//! let mut run = Run::new(compiled.clone(), specs).unwrap();
+//! run.to_step(2.0).unwrap();
+//! run.set(place("rate"), 0.0);
+//! run.to_end().unwrap();
+//! let fish: Vec<f64> = run.series(place("fish")).collect();
+//! assert_eq!(fish, [100.0, 150.0, 225.0, 225.0]);
+//! ```
 
 mod arithmetic;
 mod arrange;
+mod compiled;
 mod dims;
 mod emit;
 mod finding;
@@ -23,12 +73,17 @@ mod order;
 mod parse;
 mod program;
 mod project;
+mod run;
 mod share;
 mod table;
+#[cfg(test)]
+mod tests;
 
+pub use compiled::{Compiled, compile};
 pub use finding::{Finding, FindingKind, Place};
 pub use parse::Span;
 pub use project::{
     At, Call, Clause, Connection, Dimension, Elements, Kind, Mapping, Model, Project, Variable,
 };
+pub use run::{Method, Run, Specs};
 pub use table::{Mode, Table};
