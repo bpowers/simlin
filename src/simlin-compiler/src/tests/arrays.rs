@@ -501,11 +501,6 @@ fn array_functions_over_a_part_of_a_dimension() {
         [NAN, 20.0, 10.0],
     );
     each(
-        "y[Part] = VECTOR ELM MAP(x[Part] * 1, off[Part])",
-        y,
-        [20.0, 10.0, 30.0],
-    );
-    each(
         "y[E,Part] = VECTOR ELM MAP(m[E,a], off[Part])",
         ["y[p,b]", "y[q,b]", "y[q,d]"],
         [90.0, 190.0, 195.0],
@@ -635,70 +630,19 @@ fn a_map_in_a_reduction_is_a_variable_first() {
             ),
             ("y[D] = SUM(VECTOR ELM MAP(x[a], up[D]))", "y[c]", &[30.0]),
             ("y = VECTOR ELM MAP(x[b], TIME)", "y", &[20.0, 30.0, NAN]),
-            // An element that is worked out as the model runs, or is none.
-            (
-                "i = 1 + TIME\ny[D] = VECTOR ELM MAP(m[i,D], 1)",
-                "y[b]",
-                &[3.0, 30.0, NAN],
-            ),
-            (
-                "i = 1 + TIME\ny[D] = VECTOR ELM MAP(m[i,D], 1)",
-                "y[c]",
-                &[10.0, NAN, NAN],
-            ),
-            (
-                "i = 1.5 + TIME\ny = VECTOR ELM MAP(x[i], -1)",
-                "y",
-                &[NAN, 10.0, 20.0],
-            ),
             // The offset is rounded by itself, wherever it is counted from.
             ("y = VECTOR ELM MAP(x[c], -1.5)", "y", &[10.0]),
-            (
-                "i = 3 + 0 * TIME\ny = VECTOR ELM MAP(x[i], -1.5)",
-                "y",
-                &[10.0],
-            ),
             // One that is known to be none before the run.
             ("y = VECTOR ELM MAP(x[2 - 2], 1)", "y", &[NAN]),
+            // Each term is of no element, and there are as many.
             (
-                "i = TIME\ny = VECTOR ELM MAP(x[i], 1)",
-                "y",
-                &[NAN, 20.0, 30.0],
-            ),
-            (
-                "i = 1 + TIME\ny = VECTOR ELM MAP(m[r2,i], 0)",
-                "y",
-                &[10.0, 20.0, 30.0],
-            ),
-            (
-                "i[D] = 4 - D + 0 * TIME\ny = SUM(VECTOR ELM MAP(x[i[*]], 0) * up[*])",
-                "y",
-                &[20.0 + 2.0 * 10.0],
-            ),
-            // Of a variable as it was, over all of what it was.
-            (
-                "g[D] = D + TIME\ny[D] = VECTOR ELM MAP(PREVIOUS(g[a], -1), up[D])",
-                "y[c]",
-                &[-1.0, 3.0, 4.0],
-            ),
-            (
-                "g[D] = D + TIME\ny[D] = VECTOR ELM MAP(PREVIOUS(g[D]), 1)",
-                "y[b]",
-                &[0.0, 3.0, 4.0],
-            ),
-            (
-                "g[D] = D + TIME\ny[R] = VECTOR ELM MAP(PREVIOUS(g[a], R), R)",
+                "y[R] = 1\ny[r2] = SIZE(RANK(m[R + 1,*], 1))",
                 "y[r2]",
-                &[2.0, 3.0, 4.0],
+                &[3.0],
             ),
             (
-                "g[D] = D + TIME\ny = SUM(VECTOR ELM MAP(PREVIOUS(g[*]), 0 * up[*]))",
-                "y",
-                &[0.0, 6.0, 9.0],
-            ),
-            (
-                "g[D] = D + TIME\ny[D] = VECTOR ELM MAP(INIT(g[a]), up[D])",
-                "y[c]",
+                "y[R] = 1\ny[r2] = SIZE(VECTOR ELM MAP(m[R + 1,*], 0))",
+                "y[r2]",
                 &[3.0],
             ),
             // As an argument of another function.

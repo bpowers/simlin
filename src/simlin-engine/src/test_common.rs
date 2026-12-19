@@ -976,6 +976,19 @@ const REFUSED: &[Parting] = &[
                 .array_aux("y[D,E]", "VECTOR ELM MAP(m[*,e1], m[*,*] * 0)")
         },
     ),
+    // A source of a map that is not a variable, or not the same element at every
+    // time. Only models made here have them.
+    (
+        "VECTOR ELM MAP counts along a variable, and this is worked out",
+        |p| p.array_aux("y[D]", "VECTOR ELM MAP(x[D] * 1, D - 1)"),
+    ),
+    (
+        "which element VECTOR ELM MAP counts from cannot change",
+        |p| {
+            p.aux("n", "1 + TIME", None)
+                .array_aux("y[D]", "VECTOR ELM MAP(x[n], D - 1)")
+        },
+    ),
     // The variables that the bytecode compiler makes are not here.
     ("there is no variable named '$", |p| {
         p.aux("start", "INIT(TIME * 2)", None).aux(

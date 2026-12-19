@@ -388,12 +388,18 @@ impl Model {
         X::Rank(Box::new(row), None)
     }
 
-    /// A map by some offsets from the element that a read of a variable finds.
+    /// A map by some offsets from the element that a read of a variable finds,
+    /// which is the same at every time.
     fn offset(&mut self, me: usize, reduced: bool, by: X) -> X {
-        match self.read(me, reduced) {
-            X::Read(v, ix) => X::Offset(v, ix, Box::new(by)),
-            other => other,
+        let X::Read(v, mut ix) = self.read(me, reduced) else {
+            unreachable!("a read is one");
+        };
+        for (i, d) in ix.iter_mut().zip(self.vars[v].dims.clone()) {
+            if let Ix::Found(_) = i {
+                *i = Ix::At(self.random.pick(d.elements()));
+            }
         }
+        X::Offset(v, ix, Box::new(by))
     }
 
     /// The number of a dimension's element, read as a value.
@@ -768,20 +774,6 @@ impl Model {
     /// find at a point.
     fn counted(&self, v: usize, ix: &[Ix], by: &str, over: &[Dim], at: &Point) -> String {
         let var = &self.vars[v];
-        let found = ix.iter().enumerate().find_map(|(k, i)| match i {
-            Ix::Found(x) => Some((k, x)),
-            _ => None,
-        });
-        if let Some((k, x)) = found {
-            let number = self.text(x, over, Some(at));
-            let elements = var.dims[k].elements().iter().enumerate();
-            return elements.fold(self.none(), |other, (n, e)| {
-                let mut ix = ix.to_vec();
-                ix[k] = Ix::At(e);
-                let there = self.counted(v, &ix, by, over, at);
-                format!("(IF INT({number}) = {} THEN {there} ELSE {other})", n + 1)
-            });
-        }
         let Some(from) = self.elements(ix, over, at) else {
             // From no element there is nowhere to count, but the count is waited
             // for.

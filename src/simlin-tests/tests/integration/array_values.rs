@@ -116,6 +116,14 @@ fn assert_a_host_alone_computes(
     assert_a_host_computes(project, expected);
 }
 
+/// Hold `project` to being refused by a host, whose message holds `why`, and run
+/// by the bytecode VM.
+fn assert_the_bytecode_alone_computes(project: &Project, why: &str, expected: &[(&str, &[f64])]) {
+    let refused = try_simulated(project).map(|_| ()).unwrap_err();
+    assert!(refused.to_string().contains(why), "{refused}");
+    assert_holds("vm", &vm_results_for_special(project, "main"), expected);
+}
+
 fn assert_the_bytecode_refuses(project: &Project, variable: &str, why: &str) {
     let mut db = SimlinDb::default();
     let sync = sync_from_datamodel_incremental(&mut db, project, None);
@@ -874,11 +882,6 @@ total[Row] = SUM(VECTOR ELM MAP(m[Row, a], off[Part!])) ~~|");
         ),
         (
             "",
-            "SUM(VECTOR ELM MAP(PREVIOUS(y[*]), 0 * v[*]))",
-            &[("t", &[0.0, 60.0, 60.0])],
-        ),
-        (
-            "",
             "VECTOR ELM MAP(y[q], i - 1)",
             &[("t", &[20.0, 30.0, nan])],
         ),
@@ -899,15 +902,17 @@ total[Row] = SUM(VECTOR ELM MAP(m[Row, a], off[Part!])) ~~|");
         assert_computes(&over_e_and_d(&aux_t(dims, eqn)), expected);
     }
 
-    // The generated wasm has no source picked as the model runs, and says so.
-    assert_computes_but_in_wasm(
-        &over_e_and_d(&aux_t("D", "VECTOR ELM MAP(m[i, D], 1)")),
+    // A host takes no source that is picked as the model runs.
+    let picked = over_e_and_d(&aux_t("D", "VECTOR ELM MAP(m[i, D], 1)"));
+    assert_the_bytecode_alone_computes(
+        &picked,
+        "counts from cannot change as the model runs",
         &[("t[a]", &[12.0, 22.0, 32.0]), ("t[c]", &[21.0, 31.0, nan])],
     );
-    assert_a_host_alone_computes(
+    assert_refused(
         &over_e_and_d(&aux_t("", "SUM(VECTOR ELM MAP(y[1 + v[*]], 0))")),
-        ("t", "reads several elements of 'y'"),
-        &[("t", &[60.0; 3])],
+        "t",
+        "reads several elements of 'y'",
     );
 
     for (dims, eqn, why) in [
@@ -1292,11 +1297,17 @@ fn a_mapping_of_a_value_kept_beside_the_equation_is_refused() {
             "has to be a variable",
         );
     }
-    // A lag of an element that is named is a read of the variable's last step.
-    assert_computes(
+    // A lag of an element that is named is to the bytecode a read of the
+    // variable's last step. A host takes no source but a variable.
+    let why = "counts along a variable, and this is worked out";
+    assert_the_bytecode_alone_computes(
         &over_e_and_d(&aux_t("E", "VECTOR ELM MAP(PREVIOUS(y[p], 0), v[E])")),
+        why,
         &[("t[p]", &[0.0, 10.0, 10.0]), ("t[r]", &[0.0, 30.0, 30.0])],
     );
+    let summed = "SUM(VECTOR ELM MAP(PREVIOUS(y[*]), 0 * v[*]))";
+    let summed = over_e_and_d(&aux_t("", summed));
+    assert_the_bytecode_alone_computes(&summed, why, &[("t", &[0.0, 60.0, 60.0])]);
 }
 
 /// Ranked within each region and summed, the ranks of five companies are 15 for

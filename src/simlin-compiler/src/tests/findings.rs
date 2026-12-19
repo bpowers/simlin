@@ -369,57 +369,39 @@ fn what_is_wrong_with_tables() {
     );
 }
 
-/// What a map by offsets counts from is an element of a variable.
+/// What a map by offsets counts from is an element of a variable, and the same
+/// one at every time.
 #[test]
 fn a_map_needs_an_element_to_count_from() {
     let head = "dim D = p q\nx[D] = D + TIME\nn = 1";
-    refuse_with(
-        head,
-        &[
-            (
-                "y[D] = VECTOR ELM MAP(PREVIOUS(x[n]), D - 1)",
-                Unsupported,
-                "worked out by a function: give it a variable of its own",
-            ),
-            (
-                "y[D] = VECTOR ELM MAP(5 + TIME, D - 1)",
-                Arguments,
-                "VECTOR ELM MAP counts from an element of an array, and this is one number",
-            ),
-            (
-                "y[D] = VECTOR ELM MAP(x[*], D - 1)",
-                Dimensions,
-                "VECTOR ELM MAP counts from one element, and this is several",
-            ),
-            (
-                "y = VECTOR ELM MAP(PREVIOUS(x[*]), 1)",
-                Dimensions,
-                "VECTOR ELM MAP counts from one element, and this is several",
-            ),
-            (
-                "y = VECTOR ELM MAP(x, 1)",
-                Dimensions,
-                "'x' is an array over 'd' where one value belongs",
-            ),
-            // What is kept beside the equation, and what is worked out in it
-            // where each term of a reduction has an element of its own.
-            (
-                "y[D] = VECTOR ELM MAP(PREVIOUS(x[D] + 0), D - 1)",
-                Unsupported,
-                "worked out by a function: give it a variable of its own",
-            ),
-            (
-                "y[D] = VECTOR ELM MAP(SMTH1(x[D], 3), D - 1)",
-                Unsupported,
-                "worked out by a function: give it a variable of its own",
-            ),
-            (
-                "y = SUM(VECTOR ELM MAP(x[*] * 1, 0 * x[*]))",
-                Unsupported,
-                "worked out in a reduction: give it a variable of its own",
-            ),
-        ],
-    );
+    let worked_out =
+        "counts along a variable, and this is worked out: give it a variable of its own";
+    let moves = "counts from cannot change as the model runs";
+    let several = "VECTOR ELM MAP counts from one element, and this is several";
+    for (source, kind, says) in [
+        ("x[D] * 1", Unsupported, worked_out),
+        ("5 + TIME", Unsupported, worked_out),
+        ("PREVIOUS(x[p])", Unsupported, worked_out),
+        ("INIT(x[D])", Unsupported, worked_out),
+        ("SMTH1(x[D], 3)", Unsupported, worked_out),
+        ("x[n]", Unsupported, moves),
+        ("x[INT(TIME)]", Unsupported, moves),
+        ("x[*]", Dimensions, several),
+        ("x[1:2]", Dimensions, several),
+    ] {
+        let map = format!("y[D] = VECTOR ELM MAP({source}, D - 1)");
+        refuse_with(head, &[(&map, kind, says)]);
+    }
+    for (source, kind, says) in [
+        ("x[*] * 1", Unsupported, worked_out),
+        ("PREVIOUS(x[*])", Unsupported, worked_out),
+        ("x[n + 0 * x[*]]", Unsupported, moves),
+    ] {
+        let map = format!("y = SUM(VECTOR ELM MAP({source}, 0 * x[*]))");
+        refuse_with(head, &[(&map, kind, says)]);
+    }
+    let whole = "'x' is an array over 'd' where one value belongs";
+    refuse_with(head, &[("y = VECTOR ELM MAP(x, 1)", Dimensions, whole)]);
 }
 
 #[test]

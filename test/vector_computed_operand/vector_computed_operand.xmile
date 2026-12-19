@@ -22,8 +22,7 @@
                 An array-producing builtin whose array operand is COMPUTED
                 rather than a plain reference (GH #995). Codegen reads such an
                 operand as a view over storage, so the lowering has to evaluate
-                `base[Region] + boost[Region]` into a temp first; before #995
-                these three equations did not compile at all.
+                `base[Region] + boost[Region]` into a temp first.
 
                 `boost` makes the operand vary over time, so the sort order at
                 t = 0 differs from the order at t = 1 and t = 2 -- an
@@ -80,7 +79,7 @@
                 </dimensions>
             </aux>
             <aux name="adjusted">
-                <doc>The same array the three builtins below compute inline, as
+                <doc>The same array the two builtins below compute inline, as
                      an ordinary variable. Referencing it is the operand shape
                      that always compiled, so `order_ref` is the control for
                      `order`.</doc>
@@ -113,9 +112,10 @@
                 </dimensions>
             </aux>
             <aux name="mapped">
-                <doc>VECTOR ELM MAP whose SOURCE is computed: element i is
-                     source[offs[i]] over the computed array's full storage.</doc>
-                <eqn>VECTOR ELM MAP(base[Region] + boost[Region], offs[Region])</eqn>
+                <doc>VECTOR ELM MAP over the variable that holds the same
+                     array: element i is adjusted[offs[i]]. A map counts along
+                     a variable, so its source is not computed inline.</doc>
+                <eqn>VECTOR ELM MAP(adjusted[North], offs[Region])</eqn>
                 <dimensions>
                     <dim name="Region"/>
                 </dimensions>
