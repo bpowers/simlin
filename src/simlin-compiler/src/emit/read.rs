@@ -209,15 +209,18 @@ impl Emit<'_> {
     /// is.
     pub(super) fn tables(&self, v: VarId, access: Access, axes: AxisSet) -> Vec<u32> {
         let (first, many) = self.flat.var(v).tables;
-        if many == 1 {
+        let indexes = self.flat.exprs.indexes(access);
+        if indexes.is_empty() {
             return vec![first];
         }
         let none = self.program.tables.len() as u32 - 1;
-        let places = self.places(v, self.flat.exprs.indexes(access), axes, FAR);
-        places
-            .into_iter()
-            .map(|p| if p == NAN_AT { none } else { p - FAR + first })
-            .collect()
+        let table = |p| match p {
+            NAN_AT => none,
+            _ if many == 1 => first,
+            p => p - FAR + first,
+        };
+        let places = self.places(v, indexes, axes, FAR);
+        places.into_iter().map(table).collect()
     }
 
     /// What a map by offsets counts from: a list of places, and the variable

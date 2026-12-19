@@ -84,6 +84,10 @@ fn what_a_reference_reads() {
             ("y[D] = x / SUM(x[*])", "y[c]", &[4.0 / 7.0]),
             ("y[R,D] = m", "y[q,b]", &[22.0]),
             ("y[D] = m[D,q]", "y[c]", &[42.0]),
+            // A star is the equation's second D where another subscript is its
+            // first.
+            ("s[D,D] = 1\ns[a,b] = 5\ny[D,D] = s[D,*]", "y[a,b]", &[5.0]),
+            ("s[D,D] = 1\ns[a,b] = 5\ny[D,D] = s[*,D]", "y[b,a]", &[5.0]),
             ("y[D] = x[D - 1]", "y[c]", &[2.0]),
             ("y[D] = x[D - 1]", "y[a]", &[NAN]),
             ("y = x[TIME + 1]", "y", &[1.0, 2.0, 4.0]),
@@ -223,6 +227,17 @@ fn reductions() {
                 &[2.0],
             ),
             ("t[b] = (0,1) (1,3)\ny[D] = LOOKUP(t, 0.5)", "y[a]", &[NAN]),
+            // One table is every element's, and before the first there is none.
+            (
+                "t[D] = (0,1) (1,3)\ny[D] = LOOKUP(t[D - 1], 0.5)",
+                "y[b]",
+                &[2.0],
+            ),
+            (
+                "t[D] = (0,1) (1,3)\ny[D] = LOOKUP(t[D - 1], 0.5)",
+                "y[a]",
+                &[NAN],
+            ),
             // An element with an equation of its own, and the rest.
             ("y[D] = x[D] * 10\ny[b] = 5", "y[b]", &[5.0]),
             ("y[D] = x[D] * 10\ny[b] = 5", "y[c]", &[40.0]),
@@ -245,7 +260,6 @@ fn functions_that_give_arrays() {
             ("y[D] = RANK(x[D], -1)", "y[a]", &[3.0]),
             ("y[D] = RANK(x, -1)", "y[c]", &[1.0]),
             ("y[D] = RANK(x * -1, -1)", "y[c]", &[3.0]),
-            ("y[D] = VECTOR ELM MAP(5 + TIME * 0, k[D])", "y[c]", &[5.0]),
             ("y[D] = VECTOR ELM MAP(x[a], k[D])", "y[a]", &[4.0]),
             ("y[D] = VECTOR ELM MAP(x[a], k[D] - 1)", "y[c]", &[NAN]),
             ("y[D] = VECTOR ELM MAP(x[a], k[D] / 0 * 0)", "y[a]", &[NAN]),
@@ -510,6 +524,73 @@ fn array_functions_over_a_part_of_a_dimension() {
             Dimensions,
             "this is an array over 'all' where one value belongs",
         )],
+    );
+}
+
+/// What an argument is sorted along: the last dimension of the widest array in
+/// it, or of all of them in the order they are written where none has the
+/// others' dimensions.
+#[test]
+fn a_sort_is_along_the_last_dimension_that_is_written() {
+    let head = "dim A = p q\ndim B = u v w\na[p] = 1\na[q] = 2\nb[u] = 30\nb[v] = 10\nb[w] = 20\nm[A,B] = b[B] * a[A]\ns[A,A] = 5\ns[p,q] = 3\ns[q,p] = 7";
+    check_with(
+        head,
+        &[
+            (
+                "y[A,B] = VECTOR SORT ORDER(a[A] + b[B], 1)",
+                "y[q,u]",
+                &[1.0],
+            ),
+            (
+                "y[A,B] = VECTOR SORT ORDER(a[A] + b[B], 1)",
+                "y[q,v]",
+                &[2.0],
+            ),
+            (
+                "y[A,B] = VECTOR SORT ORDER(b[B] + a[A], 1)",
+                "y[p,v]",
+                &[0.0],
+            ),
+            (
+                "y[A,B] = VECTOR SORT ORDER(b[B] + a[A], 1)",
+                "y[q,v]",
+                &[1.0],
+            ),
+            (
+                "y[A,B] = VECTOR SORT ORDER(a[A] + m[A,B], 1)",
+                "y[q,v]",
+                &[2.0],
+            ),
+            (
+                "y[A,B] = VECTOR SORT ORDER(b[B] + m[A,B], 1)",
+                "y[q,v]",
+                &[2.0],
+            ),
+            (
+                "y[A,B] = VECTOR SORT ORDER(a[*] + b[*], 1)",
+                "y[q,v]",
+                &[2.0],
+            ),
+            (
+                "y[A,B] = VECTOR SORT ORDER(b[*] + a[*], 1)",
+                "y[q,v]",
+                &[1.0],
+            ),
+            (
+                "y[A,B] = VECTOR SORT ORDER(a[A] + b[*], 1)",
+                "y[q,v]",
+                &[2.0],
+            ),
+            (
+                "y[A,B] = VECTOR SORT ORDER(b[*] + a[A], 1)",
+                "y[q,v]",
+                &[1.0],
+            ),
+            // The rows are 5 3 and 7 5, and the columns 5 7 and 3 5.
+            ("y[A,A] = VECTOR SORT ORDER(s[A,A], 1)", "y[p,q]", &[0.0]),
+            ("y[A,A] = VECTOR SORT ORDER(s[A,A], 1)", "y[p,p]", &[1.0]),
+            ("y[A,A] = VECTOR SORT ORDER(s[A,A], 1)", "y[q,p]", &[1.0]),
+        ],
     );
 }
 

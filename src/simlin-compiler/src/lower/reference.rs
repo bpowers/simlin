@@ -119,7 +119,9 @@ impl Lower<'_> {
         read: Read,
         span: Span,
     ) -> Lowered<Access> {
-        if self.flat.var(v).tables.1 == 1 {
+        // One table is every element's, and is read by none that there is not.
+        let one = self.flat.var(v).tables.1 == 1;
+        if one && subscripts.is_none() {
             return Ok(self.flat.exprs.access(&[]));
         }
         let access = self.access(cx, v, subscripts, read, Pairing::Direct, span)?;
@@ -129,6 +131,14 @@ impl Lower<'_> {
                 span,
                 "which table to look up in cannot change as the model runs",
             );
+        }
+        let misses = |i: &Index| match *i {
+            Index::At(e) => e == NONE,
+            Index::Map(_, m) => self.flat.dims.map(m).contains(&NONE),
+            Index::Axis(_) | Index::Computed(_) => false,
+        };
+        if one && !self.flat.exprs.indexes(access).iter().any(misses) {
+            return Ok(self.flat.exprs.access(&[]));
         }
         Ok(access)
     }
@@ -149,6 +159,7 @@ impl Lower<'_> {
         let outer = self.flat.scopes[var.scope as usize].outer.len();
         let dims = var.dims.clone();
         let own = &dims[outer..];
+        let mut claimed = Vec::new();
         let read_at = match subscripts {
             None => self.whole_reference(cx, v, own, pairing, span)?,
             Some(subscripts) => {
@@ -158,7 +169,6 @@ impl Lower<'_> {
                         format!("'{name}' has {dims} dimensions, but {given} subscripts are given");
                     return fault(FindingKind::Subscript, span, message);
                 }
-                let mut claimed = Vec::new();
                 let one =
                     |(d, &n): (&Axis, &NodeId)| self.subscript(cx, v, *d, n, read, &mut claimed);
                 own.iter()
@@ -179,14 +189,15 @@ impl Lower<'_> {
             }
         }
         if !stars.is_empty() {
-            self.go_through(cx, v, &dims, &stars, read, &mut indexes, span)?;
+            self.go_through(cx, v, &dims, &stars, read, &claimed, &mut indexes, span)?;
         }
         Ok(self.flat.exprs.access(&indexes))
     }
 
     /// Gives what a reference goes through its places among `indexes`: where
     /// one value belongs, that of the equation's element, and otherwise an axis
-    /// of the reduction it is in.
+    /// of the reduction it is in. `claimed` are the equation's dimensions that
+    /// the reference has named already.
     #[expect(
         clippy::too_many_arguments,
         reason = "each is a different thing, and a struct for them would have one use"
@@ -198,11 +209,12 @@ impl Lower<'_> {
         dims: &[Axis],
         stars: &[(usize, Star)],
         read: Read,
+        claimed: &[usize],
         indexes: &mut [Index],
         span: Span,
     ) -> Lowered<()> {
         if read == Read::Each {
-            return self.pair_stars(cx, v, dims, stars, indexes, span);
+            return self.pair_stars(cx, v, dims, stars, claimed, indexes, span);
         }
         let mut used = Vec::new();
         for (i, star) in stars {
@@ -304,8 +316,8 @@ impl Lower<'_> {
             Node::StarOf(part) => return self.star_of(part, d, span),
             Node::Range(from, to) => return self.range(d, from, to, span),
             Node::Position(n) => {
-                // The equation's own nth dimension, where that has an element
-                // for each of the variable's.
+                // The equation's own nth dimension (XMILE 1.0 section 3.7.1.1),
+                // where that has an element for each of the variable's.
                 if let Some(&a) = cx.active.get((n as usize).wrapping_sub(1))
                     && let Some(map) = self.flat.dims.read(d.dim, a.dim, a.dim, &self.names)
                     && !self.flat.dims.map(map).contains(&NONE)
@@ -318,6 +330,16 @@ impl Lower<'_> {
                         false,
                         span,
                     )?));
+                }
+                // One value can be read by its place on the variable's own
+                // dimension. What goes through an array has no use for one, and
+                // may well mean all of the dimension.
+                if read != Read::Each {
+                    let own = self.names.str(self.flat.dims.name(d.dim));
+                    let message = format!(
+                        "@{n} is the equation's dimension of that place, and it has none that goes with '{own}'"
+                    );
+                    return fault(FindingKind::Dimensions, span, message);
                 }
                 return Ok(Subscript::At(Index::At(on_dimension(
                     n.wrapping_sub(1),
@@ -519,21 +541,35 @@ impl Lower<'_> {
     }
 
     /// Lines up what a reference goes through with the dimensions of the
-    /// equation, where one value belongs.
+    /// equation, where one value belongs: with those that its other subscripts
+    /// have not named, if those will do. In `x[D,*]` over `D` twice the star is
+    /// the second.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each is a different thing, and a struct for them would have one use"
+    )]
     fn pair_stars(
         &mut self,
         cx: &Context,
         v: VarId,
         dims: &[Axis],
         stars: &[(usize, Star)],
+        claimed: &[usize],
         indexes: &mut [Index],
         span: Span,
     ) -> Lowered<()> {
         let source: Vec<DimId> = stars.iter().map(|s| s.1.dim).collect();
-        let pairs = self
-            .flat
-            .dims
-            .pair(&source, &active_dims(cx), Pairing::Full);
+        let active = active_dims(cx);
+        let pair = |among: Vec<usize>| {
+            let dims: Vec<DimId> = among.iter().map(|&j| active[j]).collect();
+            let pairs = self.flat.dims.pair(&source, &dims, Pairing::Full);
+            pairs.into_iter().map(|p| p.map(|i| among[i])).collect()
+        };
+        let free = (0..active.len()).filter(|j| !claimed.contains(j));
+        let mut pairs: Vec<Option<usize>> = pair(free.collect());
+        if pairs.contains(&None) {
+            pairs = pair((0..active.len()).collect());
+        }
         for (k, ((i, star), pair)) in stars.iter().zip(&pairs).enumerate() {
             // A range of another dimension is lined up by place, cut short or
             // missing at the end where it does not match (XMILE 1.0 section

@@ -25,6 +25,8 @@ struct Made {
     /// Axes that it is over whether or not the expressions depend on them,
     /// after those they do.
     last: AxisSet,
+    /// The one of `last` that comes after the others, where it matters.
+    end: Option<AxisId>,
     /// Axes of the expressions that are not the variable's.
     not: AxisSet,
 }
@@ -91,7 +93,7 @@ impl Lower<'_> {
             ArrayFunction::AllocateAvailable | ArrayFunction::AllocateByPriority
         );
         let one_row = allocates || function == ArrayFunction::SortOrder;
-        let last = self.shape(cx, args[0], false).last().copied();
+        let shape = self.shape(cx, args[0], false);
         // A map works element by element, each offset counted from the element
         // its source is written at. A source with no subscripts, or one that is
         // computed, is an array of its own: Vensim takes neither, and what the
@@ -99,6 +101,7 @@ impl Lower<'_> {
         let written = matches!(self.ast.node(args[0]), Node::Index(..));
         let mut xs = vec![0; args.len()];
         let mut result = 0;
+        let mut moved = Vec::new();
         let (_, gone_through) = self.under(|l| {
             // The result has the shape of the first array, or for a map what
             // its offsets go through.
@@ -110,7 +113,8 @@ impl Lower<'_> {
                 xs[i] = if is_map && (i == 1 || written) {
                     l.expression(cx, args[i], Read::Elements)?
                 } else {
-                    let inside = l.through(cx, last, one_row, span)?;
+                    let inside;
+                    (inside, moved) = l.through(cx, &shape, one_row, span)?;
                     l.expression(&inside, args[i], Read::Elements)?
                 };
                 if i == first {
@@ -139,7 +143,15 @@ impl Lower<'_> {
             xs[i] = self.expression(cx, a, read)?;
         }
         if is_map {
-            xs[0] = self.map_source(cx, xs[0], gone_through)?;
+            let is_computed = !written && !matches!(self.ast.node(args[0]), Node::Name(_));
+            if is_computed && self.flat.exprs.axes(xs[0]) & gone_through == 0 {
+                return fault(
+                    FindingKind::Arguments,
+                    span,
+                    "VECTOR ELM MAP counts from an element of an array, and this is one number",
+                );
+            }
+            xs[0] = self.map_source(cx, xs[0], gone_through, span)?;
         }
         let mut profile = 0;
         if function == ArrayFunction::AllocateAvailable {
@@ -155,9 +167,11 @@ impl Lower<'_> {
         }
         let list = self.flat.exprs.list(&xs);
         let x = self.flat.exprs.push(Op::Array(function, result, list));
+        let along = |a: &AxisId| shape.last() == Some(&self.axes[usize::from(*a)].dim);
         let made = Made {
             now: Some(x),
             last: result,
+            end: bits(result).filter(along).last(),
             not: gone_through & !result | profile,
             ..Made::default()
         };
@@ -171,7 +185,10 @@ impl Lower<'_> {
             .map(|i| (i, Star::all(dims[i])))
             .collect();
         indexes.resize(dims.len(), Index::At(0));
-        self.go_through(cx, v, &dims, &stars, read, &mut indexes, span)?;
+        let rest: Vec<usize> = (0..cx.active.len())
+            .filter(|j| !moved.contains(j))
+            .collect();
+        self.go_through(cx, v, &dims, &stars, read, &rest, &mut indexes, span)?;
         let access = self.flat.exprs.access(&indexes);
         Ok(self.flat.exprs.push(Op::Load(v, access)))
     }
@@ -186,9 +203,15 @@ impl Lower<'_> {
     /// named, as `x[*]`, counts from its first. Where the equation's dimensions
     /// are all that is named, as in `x[D]` or `x[Part]`, the page implies it
     /// and no run checked in shows it: unverified.
-    fn map_source(&mut self, cx: &Context, x: ExprId, gone_through: AxisSet) -> Lowered<ExprId> {
-        // A source that is computed is an array first. One that reads no
-        // element is a number that is not one.
+    fn map_source(
+        &mut self,
+        cx: &Context,
+        x: ExprId,
+        gone_through: AxisSet,
+        span: Span,
+    ) -> Lowered<ExprId> {
+        // A source that is computed is an array first. One that is written as an
+        // element there is none of is a number that is not one.
         let x = match self.flat.exprs.op(x) {
             Op::Load(..) => x,
             _ => self.make_and_read(
@@ -204,13 +227,15 @@ impl Lower<'_> {
         let Op::Load(v, access) = self.flat.exprs.op(x) else {
             return Ok(x);
         };
-        if self
-            .flat
-            .exprs
-            .indexes(access)
-            .iter()
-            .any(|i| matches!(i, Index::At(_) | Index::Computed(_)))
-        {
+        if self.flat.exprs.is_computed(access) {
+            return fault(
+                FindingKind::Unsupported,
+                span,
+                "which element VECTOR ELM MAP counts from cannot change as the model runs",
+            );
+        }
+        let indexes = self.flat.exprs.indexes(access);
+        if indexes.iter().any(|i| matches!(i, Index::At(_))) {
             return Ok(x);
         }
         let first = |i: &Index| match *i {
@@ -218,7 +243,7 @@ impl Lower<'_> {
             Index::Map(a, m) if gone_through >> a & 1 == 1 => Index::At(self.flat.dims.map(m)[0]),
             i => i,
         };
-        let indexes: Vec<Index> = self.flat.exprs.indexes(access).iter().map(first).collect();
+        let indexes: Vec<Index> = indexes.iter().map(first).collect();
         let access = self.flat.exprs.access(&indexes);
         Ok(self.flat.exprs.push(Op::Load(v, access)))
     }
@@ -241,47 +266,60 @@ impl Lower<'_> {
         Ok(1 << a)
     }
 
-    /// Where the arguments of an array function stand: a dimension of the
-    /// equation that the function goes along is at an axis of the function's
-    /// own there. So whatever an argument has by that dimension's name, however
+    /// Where the arguments of an array function stand, and which of the
+    /// equation's dimensions the function goes along: such a one is at an axis
+    /// of the function's own there. So whatever an argument has by that dimension's name, however
     /// deep it is, moves with it, and the argument means what a variable that
     /// holds it would. That Vensim means the same is unverified: no run checked
     /// in has more than variables for these arguments.
     ///
-    /// With `one_row` that is only the one that goes with `last`, and the rest
-    /// are groups: a sort is of each row by itself, and so is an allocation
+    /// With `one_row` that is only the one that goes with the last dimension of
+    /// the first argument's `shape`, and the rest are groups: a sort is of each row by itself, and so is an allocation
     /// (Vensim's output in test/test-models/tests/allocate_by_priority and
     /// allocate_available). A rank is among all there is, and has that one
     /// last.
     fn through(
         &mut self,
         cx: &Context,
-        last: Option<DimId>,
+        shape: &[DimId],
         one_row: bool,
         span: Span,
-    ) -> Lowered<Context> {
+    ) -> Lowered<(Context, Vec<usize>)> {
         let active: Vec<DimId> = cx.active.iter().map(|a| a.dim).collect();
-        let last = last.and_then(|d| self.flat.dims.pair(&[d], &active, Pairing::Direct)[0]);
+        // A dimension that is written twice is the equation's second of it, if
+        // it has two.
+        let pair = |some: &[DimId]| {
+            let pairs = self.flat.dims.pair(some, &active, Pairing::Direct);
+            pairs.last().copied().flatten()
+        };
+        let last = pair(shape).or_else(|| pair(&shape[shape.len().saturating_sub(1)..]));
         let rest = (0..active.len()).filter(|&j| !one_row && Some(j) != last);
         let mut inside = cx.clone();
         let mut used = Vec::new();
-        for j in rest.chain(last) {
+        let moved: Vec<usize> = rest.chain(last).collect();
+        for &j in &moved {
             let (dim, len) = (active[j], self.flat.dims.len(active[j]));
             let axis = self.row(&Star::all(Axis { dim, len }), &mut used, span)?;
             inside.active[j].at = Where::Axis(axis);
         }
-        Ok(inside)
+        Ok((inside, moved))
     }
 
     /// The dimensions that an argument goes through as it is written: those of
-    /// the widest array in it, the first of them where several are. Inside a
-    /// function what that goes through is its own, and only what the equation
-    /// is over counts.
+    /// the array in it that has all the others', and where there is none those
+    /// of each in turn. Inside a function what that goes through is its own, and
+    /// only what the equation is over counts.
     fn shape(&mut self, cx: &Context, n: NodeId, called: bool) -> Vec<DimId> {
-        let widest = |l: &mut Self, ns: &[NodeId], called| {
+        let of_all = |l: &mut Self, ns: &[NodeId], called| {
             let shapes = ns.iter().map(|&n| l.shape(cx, n, called));
-            let wider = |a: Vec<DimId>, b: Vec<DimId>| if b.len() > a.len() { b } else { a };
-            shapes.reduce(wider).unwrap_or_default()
+            let both = |a: Vec<DimId>, b: Vec<DimId>| {
+                if b.len() > a.len() && a.iter().all(|d| b.contains(d)) {
+                    return b;
+                }
+                let more: Vec<DimId> = b.into_iter().filter(|d| !a.contains(d)).collect();
+                [a, more].concat()
+            };
+            shapes.reduce(both).unwrap_or_default()
         };
         match self.ast.node(n) {
             Node::Name(s) => {
@@ -315,7 +353,7 @@ impl Lower<'_> {
             }
             Node::Call(_, args) => {
                 let args = self.ast.list(args).to_vec();
-                widest(self, &args, true)
+                of_all(self, &args, true)
             }
             Node::Negate(a) | Node::Plus(a) | Node::Not(a) => self.shape(cx, a, called),
             Node::Transpose(a) => {
@@ -323,8 +361,8 @@ impl Lower<'_> {
                 turned.reverse();
                 turned
             }
-            Node::Binary(_, a, b) => widest(self, &[a, b], called),
-            Node::If(a, b, c) => widest(self, &[a, b, c], called),
+            Node::Binary(_, a, b) => of_all(self, &[a, b], called),
+            Node::If(a, b, c) => of_all(self, &[a, b, c], called),
             Node::Star | Node::StarOf(_) | Node::Range(..) | Node::Position(_) => {
                 unreachable!("only a subscript is one of these")
             }
@@ -453,8 +491,10 @@ impl Lower<'_> {
         // of their own.
         let mut renumber = Renumber([0; AXES]);
         let mut axes = Vec::with_capacity(self.axes.len());
+        let end = made.end.map_or(0, |a| 1 << a);
         for a in bits(used & !made.last)
-            .chain(bits(made.last))
+            .chain(bits(made.last & !end))
+            .chain(made.end)
             .chain(bits(set_of(self.axes.len()) & !used))
         {
             renumber.0[a as usize] = axes.len() as AxisId;

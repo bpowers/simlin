@@ -189,6 +189,16 @@ fn what_is_wrong_with_arrays() {
             ("y = x[@3]", Subscript, "the dimension has 2 elements"),
             ("y = x[@0]", Subscript, "the dimension has 2 elements"),
             (
+                "y = SUM(x[@1])",
+                Dimensions,
+                "@1 is the equation's dimension of that place, and it has none that goes with 'd'",
+            ),
+            (
+                "y[D] = SUM(x[@2])",
+                Dimensions,
+                "@2 is the equation's dimension of that place",
+            ),
+            (
                 "y = SUM(x[2:1])",
                 Subscript,
                 "this range is outside the dimension",
@@ -273,9 +283,41 @@ fn what_is_wrong_with_tables() {
                 "which table to look up in cannot change as the model runs",
             ),
             (
+                "one[D] = (0,0) (1,1)\ny = LOOKUP(one[TIME], 1)",
+                Unsupported,
+                "which table to look up in cannot change as the model runs",
+            ),
+            (
                 "y = (2,0) (1,1) of 1",
                 Table,
                 "not in ascending order: 1 comes after 2",
+            ),
+        ],
+    );
+}
+
+/// What a map by offsets counts from is an element of an array, and the same one
+/// all through a run.
+#[test]
+fn a_map_needs_an_element_to_count_from() {
+    let head = "dim D = p q\nx[D] = D + TIME\nn = 1";
+    refuse_with(
+        head,
+        &[
+            (
+                "y[D] = VECTOR ELM MAP(x[n], D - 1)",
+                Unsupported,
+                "which element VECTOR ELM MAP counts from cannot change as the model runs",
+            ),
+            (
+                "y[D] = VECTOR ELM MAP(PREVIOUS(x[p]), D - 1)",
+                Arguments,
+                "VECTOR ELM MAP counts from an element of an array, and this is one number",
+            ),
+            (
+                "y[D] = VECTOR ELM MAP(5 + TIME, D - 1)",
+                Arguments,
+                "and this is one number",
             ),
         ],
     );
