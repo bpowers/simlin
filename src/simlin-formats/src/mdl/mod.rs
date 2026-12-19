@@ -350,8 +350,6 @@ outflow = 5
     fn stacked_unary_minus_imports_reparses_compiles_and_simulates() {
         use simlin_base::datamodel::{Equation, Variable};
         use simlin_base::lexer::LexerType;
-        use simlin_engine::Vm;
-        use simlin_engine::db::{compile_project_incremental, sync_from_datamodel_incremental};
 
         let mdl = "x = - -3
 ~ Dmnl
@@ -381,19 +379,10 @@ outflow = 5
             "the importer's own output must re-parse: {eqn:?}"
         );
 
-        let mut db = simlin_engine::db::SimlinDb::default();
-        let sync = sync_from_datamodel_incremental(&mut db, &project, None);
-        let model_name = project.models[0].name.clone();
-        let compiled = compile_project_incremental(
-            &db,
-            sync.project,
-            &model_name,
-            simlin_engine::db::LtmOverlay::Off,
-        )
-        .expect("the imported project must compile");
-        let mut vm = Vm::new(compiled).expect("VM creation");
-        vm.run_to_end().expect("VM run");
-        let series = simlin_engine::test_common::collect_results(&vm.into_results());
+        let main = project.models[0].name.clone();
+        let run = simlin_engine::test_common::run_as_a_host_does(&project, &main)
+            .expect("the imported project must run");
+        let series = simlin_engine::test_common::collect_results(&run);
         let x_series = series.get("x").expect("x should have a saved series");
         assert!(
             x_series.iter().all(|v| (*v - 3.0).abs() < 1e-12),
@@ -414,9 +403,6 @@ outflow = 5
     /// silently DESTROYED a correct MDL AST. Pins the whole chain end to end.
     #[test]
     fn logical_precedence_survives_the_mdl_to_xmile_laundering() {
-        use simlin_engine::Vm;
-        use simlin_engine::db::{compile_project_incremental, sync_from_datamodel_incremental};
-
         let mdl = "x = 1 :OR: 0 :AND: 0
 ~ Dmnl
 ~ |
@@ -430,19 +416,10 @@ z = 0 :OR: 1 :AND: 0
 ";
         let project = parse_mdl(mdl).expect("MDL with :OR:/:AND: must import");
 
-        let mut db = simlin_engine::db::SimlinDb::default();
-        let sync = sync_from_datamodel_incremental(&mut db, &project, None);
-        let model_name = project.models[0].name.clone();
-        let compiled = compile_project_incremental(
-            &db,
-            sync.project,
-            &model_name,
-            simlin_engine::db::LtmOverlay::Off,
-        )
-        .expect("the imported project must compile");
-        let mut vm = Vm::new(compiled).expect("VM creation");
-        vm.run_to_end().expect("VM run");
-        let series = simlin_engine::test_common::collect_results(&vm.into_results());
+        let main = project.models[0].name.clone();
+        let run = simlin_engine::test_common::run_as_a_host_does(&project, &main)
+            .expect("the imported project must run");
+        let series = simlin_engine::test_common::collect_results(&run);
 
         // Vensim's answers. `x`/`y` discriminate (a shared left-associative level
         // yields 0 for both); `z` guards against a grammar that just always says 1.

@@ -2057,25 +2057,15 @@ fn clearn_save_is_a_fixed_point() {
 #[test]
 #[ignore = "C-LEARN and its MDL save both compiled and run; run under the gates profile"]
 fn clearn_save_simulates_as_clearn_does() {
-    use simlin_engine::db::{
-        LtmOverlay, SimlinDb, compile_project_incremental, sync_from_datamodel_incremental,
-    };
-
-    let run = |project: &simlin_base::datamodel::Project| {
-        let mut db = SimlinDb::default();
-        let sync = sync_from_datamodel_incremental(&mut db, project, None);
-        let compiled = compile_project_incremental(&db, sync.project, "main", LtmOverlay::Off)
-            .expect("compiles");
-        let mut vm = simlin_engine::Vm::new(compiled).expect("a VM");
-        vm.run_to_end().expect("runs");
-        vm.into_results()
-    };
     let path = resolve_path("test/xmutil_test_models/C-LEARN v77 for Vensim.mdl");
     let source = fs::read_to_string(&path).expect("C-LEARN reads");
     let original = mdl::parse_mdl(&source).expect("C-LEARN parses");
     let save = mdl::project_to_mdl(&original).expect("C-LEARN writes");
     let reread = mdl::parse_mdl(&save).expect("C-LEARN's save reads back");
-    let (before, after) = (run(&original), run(&reread));
+    let (before, after) = (
+        crate::test_helpers::simulated(&original),
+        crate::test_helpers::simulated(&reread),
+    );
     assert_eq!(before.offsets, after.offsets, "the save has other series");
     let bits = |r: &simlin_base::Results| r.data.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
     assert!(

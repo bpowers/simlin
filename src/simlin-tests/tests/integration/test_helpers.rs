@@ -25,6 +25,7 @@ use simlin_base::{Results, SimSpecs};
 use simlin_engine::Vm;
 use simlin_engine::db::LtmSyntheticVar;
 use simlin_engine::ltm::CausalGraph;
+use simlin_engine::simulation::Simulation;
 use simlin_wasmgen::{
     WasmGenError, WasmLayout, compile_datamodel_to_artifact, compile_simulation, decode_error_word,
 };
@@ -83,6 +84,19 @@ fn is_vensim_internal_module_var(name: &str) -> bool {
 /// across compilation paths due to evaluation order differences.
 fn is_implicit_module_var(name: &str) -> bool {
     name.starts_with("$\u{205A}")
+}
+
+/// What a run of `project`'s `main` gives, made as every host makes one
+/// (`simulation::Simulation` says on which engine).
+pub fn simulated(project: &datamodel::Project) -> Results {
+    try_simulated(project).unwrap_or_else(|e| panic!("the model does not run: {e}"))
+}
+
+/// [`simulated`], or why there is no run of it.
+pub fn try_simulated(project: &datamodel::Project) -> simlin_base::Result<Results> {
+    let mut run = Simulation::compile_alone(project, "main")?.run()?;
+    run.run_to_end()?;
+    Ok(run.into_results())
 }
 
 /// Whether `ident` names an element of one of the excluded base variables.

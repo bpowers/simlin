@@ -11,6 +11,7 @@ use simlin_base::{ErrorCode, Method, Results, SimSpecs as Specs};
 use simlin_engine::Vm;
 use simlin_engine::db::{SimlinDb, compile_project_incremental, sync_from_datamodel_incremental};
 use simlin_engine::queue_compile::build_vm;
+use simlin_engine::simulation::Simulation;
 use simlin_formats::FilesystemDataProvider;
 use simlin_formats::project_io;
 use simlin_formats::serde::{deserialize, serialize};
@@ -18,7 +19,7 @@ use simlin_formats::{load_csv, load_dat, open_vensim, open_vensim_with_data, xmi
 use simlin_wasmgen::{WasmGenError, compile_datamodel_to_artifact};
 
 use crate::test_helpers::{
-    WasmRunOutcome, ensure_results, ensure_results_excluding, ensure_wasm_matches,
+    WasmRunOutcome, ensure_results, ensure_results_excluding, ensure_wasm_matches, simulated,
     vm_results_for_special, wasm_results_for, wasm_results_for_segmented, wasm_results_for_special,
 };
 
@@ -153,7 +154,7 @@ corpus_tests! {
     tests_lookups_with_expr_test_lookups_with_expr => "test/test-models/tests/lookups_with_expr/test_lookups_with_expr.xmile",
     // Macro fixtures: each `<macro>` element imports as a macro-marked model
     // (Phase 5 Task 1 reader), the invocation expands and simulates against
-    // `output.tab` (Phase 3), and `simulate_path_with` re-serializes the
+    // `output.tab` (Phase 3), and `simulate_path` re-serializes the
     // project to XMILE and asserts a byte-stable round-trip (Phase 5 Task 2
     // writer). `macro_multi_macros` exercises two `<macro>` elements;
     // `macro_stock` a stock-bearing macro body. (The `.stmx` variants and the
@@ -1843,30 +1844,22 @@ fn two_arg_ramp_in_submodule_reads_root_final_time() {
     );
 }
 
-type CompileFn =
-    fn(&simlin_base::datamodel::Project) -> std::sync::Arc<simlin_engine::CompiledSimulation>;
-
 fn simulate_path(xmile_path: &str) {
-    simulate_path_with(xmile_path, compile_vm);
+    simulate_path_excluding(xmile_path, &[]);
 }
 
-fn simulate_path_with(xmile_path: &str, compile: CompileFn) {
-    simulate_path_with_excluding(xmile_path, compile, &[]);
-}
-
-/// Like [`simulate_path_with`], but carves a set of base-variable names out
+/// Like [`simulate_path`], but carves a set of base-variable names out
 /// of the comparison *and* the compiled model. Each excluded variable is
 /// (a) removed from every datamodel model before compilation -- so a single
 /// not-yet-supported variable does not block the whole model from
-/// compiling -- and (b) skipped in every comparison path (VM, protobuf
-/// round-trip, XMILE round-trip). Every *other* variable stays a hard
+/// compiling -- and (b) skipped in every comparison. Every *other* variable stays a hard
 /// genuine-Vensim equality gate. This is the general narrowing mechanism for
 /// gating a model on the variables it DOES support while a separately-tracked
 /// gap on one variable is fixed; no corpus model currently needs it (the last
 /// user, `vector.xmile`'s `y`, became a full gate once GitHub #578 closed), but
 /// it is kept as the backing implementation of [`simulate_path`] (`excluded`
 /// = `&[]`) and for the next such gap.
-fn simulate_path_with_excluding(xmile_path: &str, compile: CompileFn, excluded: &[&str]) {
+fn simulate_path_excluding(xmile_path: &str, excluded: &[&str]) {
     eprintln!("model: {xmile_path}");
 
     let datamodel_project = {
@@ -1890,16 +1883,11 @@ fn simulate_path_with_excluding(xmile_path: &str, compile: CompileFn, excluded: 
         datamodel_project
     };
 
-    // simulate the model using our bytecode VM
-    let results = {
-        let compiled_sim = compile(&datamodel_project);
-        let mut vm = Vm::new(compiled_sim).unwrap();
-        vm.run_to_end().unwrap();
-        vm.into_results()
-    };
-
+    // As a host runs it, and on the bytecode VM, which is what runs it when it
+    // is asked for its loops.
     let expected = load_expected_results(xmile_path).unwrap();
-    ensure_results_excluding(&expected, &results, excluded);
+    ensure_results_excluding(&expected, &simulated(&datamodel_project), excluded);
+    ensure_results_excluding(&expected, &vm_results(&datamodel_project), excluded);
 
     // Protobuf round-trip: the decoded project must equal the original. That
     // equality is the whole claim -- re-compiling and re-simulating the decoded
@@ -1930,10 +1918,8 @@ fn simulate_path_with_excluding(xmile_path: &str, compile: CompileFn, excluded: 
         let mut xmile_reader = BufReader::new(serialized_xmile.as_bytes());
         let roundtripped_project = xmile::project_from_reader(&mut xmile_reader).unwrap();
 
-        let compiled_sim = compile(&roundtripped_project);
-        let mut vm = Vm::new(compiled_sim).unwrap();
-        vm.run_to_end().unwrap();
-        (roundtripped_project, vm.into_results())
+        let results = simulated(&roundtripped_project);
+        (roundtripped_project, results)
     };
     ensure_results_excluding(&expected, &results_xmile, excluded);
 
@@ -2310,12 +2296,7 @@ fn simulate_mdl_path(mdl_path: &str) {
     let datamodel_project =
         open_vensim(&contents).unwrap_or_else(|e| panic!("failed to parse {mdl_path}: {e}"));
 
-    let compiled = compile_vm(&datamodel_project);
-    let mut vm =
-        Vm::new(compiled).unwrap_or_else(|e| panic!("VM creation failed for {mdl_path}: {e}"));
-    vm.run_to_end()
-        .unwrap_or_else(|e| panic!("VM run failed for {mdl_path}: {e}"));
-    let results = vm.into_results();
+    let results = simulated(&datamodel_project);
 
     let expected = load_expected_results_for_mdl(mdl_path)
         .unwrap_or_else(|| panic!("no reference data found for {mdl_path}"));
@@ -2341,12 +2322,7 @@ fn simulate_mdl_path_with_data(mdl_path: &str) {
     let datamodel_project = open_vensim_with_data(&contents, Some(&provider))
         .unwrap_or_else(|e| panic!("failed to parse {mdl_path}: {e}"));
 
-    let compiled = compile_vm(&datamodel_project);
-    let mut vm =
-        Vm::new(compiled).unwrap_or_else(|e| panic!("VM creation failed for {mdl_path}: {e}"));
-    vm.run_to_end()
-        .unwrap_or_else(|e| panic!("VM run failed for {mdl_path}: {e}"));
-    let results = vm.into_results();
+    let results = simulated(&datamodel_project);
 
     let expected = load_expected_results_for_mdl(mdl_path)
         .unwrap_or_else(|| panic!("no reference data found for {mdl_path}"));
@@ -2528,12 +2504,7 @@ fn except_defaults_survive_a_protobuf_round_trip() {
         let buf = serialize(&project).unwrap().encode_to_vec();
         let decoded = deserialize(project_io::Project::decode_from_slice(&buf).unwrap()).unwrap();
 
-        let run = |project: &simlin_base::datamodel::Project| {
-            let mut vm = Vm::new(compile_vm(project)).unwrap();
-            vm.run_to_end().unwrap();
-            vm.into_results()
-        };
-        let (before, after) = (run(&project), run(&decoded));
+        let (before, after) = (simulated(&project), simulated(&decoded));
         assert_eq!(before.offsets, after.offsets, "{path}");
         let bits = |r: &Results| r.data.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
         assert!(
@@ -2569,11 +2540,7 @@ TIME STEP = 1 ~~|
     let datamodel_project =
         open_vensim(mdl).unwrap_or_else(|e| panic!("failed to parse except_basic mdl: {e}"));
 
-    let compiled = compile_vm(&datamodel_project);
-    let mut vm = Vm::new(compiled).unwrap_or_else(|e| panic!("VM creation failed: {e}"));
-    vm.run_to_end()
-        .unwrap_or_else(|e| panic!("VM run failed: {e}"));
-    let results = vm.into_results();
+    let results = simulated(&datamodel_project);
 
     let get = |name: &str| -> f64 {
         let ident = simlin_base::common::Ident::<simlin_base::common::Canonical>::new(name);
@@ -2681,11 +2648,7 @@ TIME STEP = 1 ~~|
     let datamodel_project =
         open_vensim(mdl).unwrap_or_else(|e| panic!("failed to parse na test mdl: {e}"));
 
-    let compiled = compile_vm(&datamodel_project);
-    let mut vm = Vm::new(compiled).unwrap_or_else(|e| panic!("VM creation failed: {e}"));
-    vm.run_to_end()
-        .unwrap_or_else(|e| panic!("VM run failed: {e}"));
-    let results = vm.into_results();
+    let results = simulated(&datamodel_project);
 
     let off = |name: &str| -> usize {
         let ident = simlin_base::common::Ident::<simlin_base::common::Canonical>::new(name);
@@ -3119,13 +3082,14 @@ fn simulates_rounding_mdl() {
     simulate_mdl_path("../../test/test-models/tests/rounding/test_rounding.mdl");
 }
 
-/// The model at `path`, with every variable `delayed` names refused for its
-/// fixed delay: the model does not compile, and each of those variables
-/// carries a `NotSimulatable` error whose reason names `DELAY FIXED`. Vensim's
-/// own results for these models are beside them (`delayfixed.dat`,
-/// `delayfixed2.dat`); they are the acceptance data for a pipeline delay, and
-/// a first-order delay in its place does not reproduce them.
-fn assert_fixed_delays_are_refused(path: &str, delayed: &[&str]) {
+/// The model at `path` runs and gives Vensim's results, which are beside it
+/// (`delayfixed.dat`, `delayfixed2.dat`).
+///
+/// The bytecode compiler, which is what compiles it when its loops are asked
+/// for, refuses it: each of the variables that `delayed` names has a
+/// `NotSimulatable` error whose reason names `DELAY FIXED`, since a
+/// first-order delay in its place does not reproduce them.
+fn assert_fixed_delays(path: &str, delayed: &[&str]) {
     use simlin_engine::db::{DiagnosticSeverity, LtmOverlay, collect_all_diagnostics};
 
     let contents = std::fs::read_to_string(path).unwrap();
@@ -3134,11 +3098,16 @@ fn assert_fixed_delays_are_refused(path: &str, delayed: &[&str]) {
     } else {
         simlin_formats::open_xmile(&mut BufReader::new(contents.as_bytes())).unwrap()
     };
+    let dat = std::path::Path::new(path).with_extension("dat");
+    let mut expected = load_dat(dat.to_str().unwrap()).unwrap();
+    expected.is_vensim = true;
+    ensure_results(&expected, &simulated(&datamodel));
+
     let mut db = SimlinDb::default();
     let sync = sync_from_datamodel_incremental(&mut db, &datamodel, None);
     assert!(
         compile_project_incremental(&db, sync.project, "main", LtmOverlay::Off).is_err(),
-        "{path}: a model with a fixed delay does not compile"
+        "{path}: the bytecode compiler refuses a fixed delay"
     );
     let diagnostics = collect_all_diagnostics(&db, sync.project, LtmOverlay::Off);
     for name in delayed {
@@ -3159,32 +3128,32 @@ fn assert_fixed_delays_are_refused(path: &str, delayed: &[&str]) {
 }
 
 #[test]
-fn refuses_delayfixed_xmile() {
-    assert_fixed_delays_are_refused(
+fn simulates_delayfixed_xmile() {
+    assert_fixed_delays(
         "../../test/sdeverywhere/models/delayfixed/delayfixed.xmile",
         &["receiving", "output", "a", "b"],
     );
 }
 
 #[test]
-fn refuses_delayfixed_mdl() {
-    assert_fixed_delays_are_refused(
+fn simulates_delayfixed_mdl() {
+    assert_fixed_delays(
         "../../test/sdeverywhere/models/delayfixed/delayfixed.mdl",
         &["receiving", "output", "a", "b"],
     );
 }
 
 #[test]
-fn refuses_delayfixed2_xmile() {
-    assert_fixed_delays_are_refused(
+fn simulates_delayfixed2_xmile() {
+    assert_fixed_delays(
         "../../test/sdeverywhere/models/delayfixed2/delayfixed2.xmile",
         &["output1", "output2"],
     );
 }
 
 #[test]
-fn refuses_delayfixed2_mdl() {
-    assert_fixed_delays_are_refused(
+fn simulates_delayfixed2_mdl() {
+    assert_fixed_delays(
         "../../test/sdeverywhere/models/delayfixed2/delayfixed2.mdl",
         &["output1", "output2"],
     );
@@ -3451,12 +3420,7 @@ fn simulates_wrld3_03() {
     let datamodel_project =
         open_vensim(&contents).unwrap_or_else(|e| panic!("failed to parse {mdl_path}: {e}"));
 
-    let compiled = compile_vm(&datamodel_project);
-    let mut vm =
-        Vm::new(compiled).unwrap_or_else(|e| panic!("VM creation failed for {mdl_path}: {e}"));
-    vm.run_to_end()
-        .unwrap_or_else(|e| panic!("VM run failed for {mdl_path}: {e}"));
-    let results = vm.into_results();
+    let results = simulated(&datamodel_project);
 
     // Verify VDF parsing and record-based extraction succeed on the WRLD3
     // reference data. Full series-level comparison is checked by the
@@ -4099,12 +4063,7 @@ fn clearn_vdf_results() -> Results {
 fn run_clearn_vs_vdf() -> (Results, Results) {
     let datamodel_project = clearn_datamodel();
 
-    let compiled = compile_vm(&datamodel_project);
-    let mut vm =
-        Vm::new(compiled).unwrap_or_else(|e| panic!("VM creation failed for C-LEARN: {e}"));
-    vm.run_to_end()
-        .unwrap_or_else(|e| panic!("VM run failed for C-LEARN: {e}"));
-    let results = vm.into_results();
+    let results = simulated(&datamodel_project);
 
     let vdf_results = clearn_vdf_results();
 
@@ -4327,21 +4286,13 @@ fn element_series(results: &Results, name: &str) -> Vec<f64> {
         .collect()
 }
 
-/// Compile an inline/loaded Vensim `.mdl` through the incremental path and
+/// Compile an inline/loaded Vensim `.mdl` as a host does and
 /// return `(compile_is_err, diagnostics)` WITHOUT panicking -- for fixtures
 /// that are intentionally NOT simulatable (cycle/recurrence repros), where
 /// we assert the *diagnostic code*, not a simulation result.
 fn compile_diags(mdl: &str) -> (bool, Vec<simlin_engine::db::Diagnostic>) {
     let dm = open_vensim(mdl).unwrap_or_else(|e| panic!("failed to parse mdl: {e}"));
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, &dm, None);
-    let is_err = compile_project_incremental(
-        &db,
-        sync.project,
-        "main",
-        simlin_engine::db::LtmOverlay::Off,
-    )
-    .is_err();
+    let is_err = Simulation::compile_alone(&dm, "main").is_err();
     (is_err, collect_project_diagnostics(&dm))
 }
 
@@ -5421,11 +5372,7 @@ SAVEPER = TIME STEP ~~|
     let datamodel_project = open_vensim_with_data(mdl, Some(&provider))
         .unwrap_or_else(|e| panic!("failed to parse: {e}"));
 
-    let compiled = compile_vm(&datamodel_project);
-    let mut vm = Vm::new(compiled).unwrap_or_else(|e| panic!("VM creation failed: {e}"));
-    vm.run_to_end()
-        .unwrap_or_else(|e| panic!("VM run failed: {e}"));
-    let results = vm.into_results();
+    let results = simulated(&datamodel_project);
 
     let get = |name: &str| -> Vec<f64> {
         let ident = simlin_base::common::Ident::<simlin_base::common::Canonical>::new(name);
@@ -5483,11 +5430,7 @@ SAVEPER = TIME STEP ~~|
     let datamodel_project = open_vensim_with_data(mdl, Some(&provider))
         .unwrap_or_else(|e| panic!("failed to parse: {e}"));
 
-    let compiled = compile_vm(&datamodel_project);
-    let mut vm = Vm::new(compiled).unwrap_or_else(|e| panic!("VM creation failed: {e}"));
-    vm.run_to_end()
-        .unwrap_or_else(|e| panic!("VM run failed: {e}"));
-    let results = vm.into_results();
+    let results = simulated(&datamodel_project);
 
     let get = |name: &str| -> f64 {
         let ident = simlin_base::common::Ident::<simlin_base::common::Canonical>::new(name);
@@ -5526,11 +5469,7 @@ SAVEPER = TIME STEP ~~|
     let datamodel_project = open_vensim_with_data(mdl, Some(&provider))
         .unwrap_or_else(|e| panic!("failed to parse: {e}"));
 
-    let compiled = compile_vm(&datamodel_project);
-    let mut vm = Vm::new(compiled).unwrap_or_else(|e| panic!("VM creation failed: {e}"));
-    vm.run_to_end()
-        .unwrap_or_else(|e| panic!("VM run failed: {e}"));
-    let results = vm.into_results();
+    let results = simulated(&datamodel_project);
 
     let get = |name: &str, step: usize| -> f64 {
         let ident = simlin_base::common::Ident::<simlin_base::common::Canonical>::new(name);
@@ -5670,11 +5609,7 @@ fn macro_test_value_at(results: &Results, name: &str, step: usize) -> f64 {
 fn run_inline_mdl(mdl: &str) -> Results {
     let datamodel_project =
         open_vensim(mdl).unwrap_or_else(|e| panic!("failed to parse inline macro mdl: {e}"));
-    let compiled = compile_vm(&datamodel_project);
-    let mut vm = Vm::new(compiled).unwrap_or_else(|e| panic!("VM creation failed: {e}"));
-    vm.run_to_end()
-        .unwrap_or_else(|e| panic!("VM run failed: {e}"));
-    vm.into_results()
+    simulated(&datamodel_project)
 }
 
 // --- Group 1: the six bundled `.mdl` fixtures ------------------------------
@@ -5725,11 +5660,7 @@ fn simulates_macro_multi_expression_mdl() {
             .collect::<Vec<_>>()
     );
 
-    let compiled = compile_vm(&datamodel_project);
-    let mut vm = Vm::new(compiled).unwrap_or_else(|e| panic!("VM creation failed for {path}: {e}"));
-    vm.run_to_end()
-        .unwrap_or_else(|e| panic!("VM run failed for {path}: {e}"));
-    let results = vm.into_results();
+    let results = simulated(&datamodel_project);
 
     let expected = load_expected_results_for_mdl(path)
         .unwrap_or_else(|| panic!("no reference data found for {path}"));
@@ -6423,26 +6354,14 @@ TIME STEP = 1 ~~|
 // stays a regular test.
 // ===========================================================================
 
-/// All `Diagnostic`s for a datamodel project, via the salsa pipeline.
+/// All `Diagnostic`s for a datamodel project, as a host is told them.
 fn collect_project_diagnostics(
     dm: &simlin_base::datamodel::Project,
 ) -> Vec<simlin_engine::db::Diagnostic> {
-    use simlin_engine::db::{
-        SimlinDb, collect_all_diagnostics, compile_project_incremental,
-        sync_from_datamodel_incremental,
-    };
     let mut db = SimlinDb::default();
-    let sync_state = sync_from_datamodel_incremental(&mut db, dm, None);
-    let sync = sync_state.to_sync_result();
-    // Drive compilation so the diagnostic accumulators are populated; the
-    // Result is intentionally ignored here (callers inspect diagnostics).
-    let _ = compile_project_incremental(
-        &db,
-        sync.project,
-        "main",
-        simlin_engine::db::LtmOverlay::Off,
-    );
-    collect_all_diagnostics(&db, sync.project, simlin_engine::db::LtmOverlay::Off)
+    let sync = sync_from_datamodel_incremental(&mut db, dm, None);
+    let overlay = simlin_engine::db::LtmOverlay::Off;
+    simlin_engine::simulation::diagnostics(&db, sync.project, dm, overlay)
 }
 
 /// Pure predicate: is `equation` EXACTLY the `{module_ident}.{output}`
@@ -6545,11 +6464,7 @@ fn corpus_theil_multi_output_materializes_and_simulates() {
     );
 
     // It compiles and runs to the end.
-    let compiled = compile_vm(&dm);
-    let mut vm = Vm::new(compiled).unwrap_or_else(|e| panic!("THEIL VM creation failed: {e}"));
-    vm.run_to_end()
-        .unwrap_or_else(|e| panic!("THEIL VM run failed: {e}"));
-    let _ = vm.into_results();
+    let _ = simulated(&dm);
 }
 
 /// macros.AC3.3 -- SSTATS. The metasd COVID model's two
@@ -7846,12 +7761,7 @@ fn a_subrange_subscript_reads_the_element_it_names() {
     let contents = std::fs::read_to_string(path).expect("the fixture MDL is checked in");
     let datamodel = open_vensim(&contents).expect("the fixture MDL parses");
 
-    let results = {
-        let compiled = compile_vm(&datamodel);
-        let mut vm = Vm::new(compiled).unwrap();
-        vm.run_to_end().unwrap();
-        vm.into_results()
-    };
+    let results = simulated(&datamodel);
     let last = results.iter().next_back().unwrap().to_vec();
     let at = |name: &str| -> f64 {
         let off = *results
@@ -7925,12 +7835,7 @@ fn a_subrange_dimension_reference_reads_by_name_in_every_spelling() {
     <aux name="ctl_c"><eqn>src[C]</eqn></aux>
     <aux name="q_star"><eqn>SUM(src[*:Sub])</eqn></aux>"#,
     );
-    let results = {
-        let compiled = compile_vm(&datamodel);
-        let mut vm = Vm::new(compiled).unwrap();
-        vm.run_to_end().unwrap();
-        vm.into_results()
-    };
+    let results = simulated(&datamodel);
     let last = results.iter().next_back().unwrap().to_vec();
     let at = |name: &str| -> f64 {
         let off = *results
@@ -8071,12 +7976,7 @@ fn a_shared_materialization_inside_a_recurrence_scc_precedes_every_reader() {
         ),
     ] {
         let datamodel = open_vensim(&model(body)).unwrap_or_else(|e| panic!("{what}: {e}"));
-        let results = {
-            let compiled = compile_vm(&datamodel);
-            let mut vm = Vm::new(compiled).unwrap();
-            vm.run_to_end().unwrap();
-            vm.into_results()
-        };
+        let results = simulated(&datamodel);
         // EVERY step, not just the last: the misplacement showed only on the
         // first one, because the temp region persists across steps.
         for (step, row) in results.iter().enumerate() {
@@ -8147,12 +8047,7 @@ fn two_arms_each_materializing_a_temp_inside_a_recurrence_compile_in_both_orders
         ),
     ] {
         let datamodel = open_vensim(&model(d1, d2)).unwrap_or_else(|e| panic!("{what}: {e}"));
-        let results = {
-            let compiled = compile_vm(&datamodel);
-            let mut vm = Vm::new(compiled).unwrap();
-            vm.run_to_end().unwrap();
-            vm.into_results()
-        };
+        let results = simulated(&datamodel);
         for (step, row) in results.iter().enumerate() {
             let row = row.to_vec();
             for (i, want) in expected.iter().enumerate() {
@@ -8217,12 +8112,7 @@ fn a_private_materialization_beside_a_shared_one_stays_in_its_element() {
             "{{UTF-8}}\n{body}INITIAL TIME = 0 ~~|\nFINAL TIME = 2 ~~|\nSAVEPER = 1 ~~|\nTIME STEP = 1 ~~|\n"
         );
         let datamodel = open_vensim(&mdl).unwrap_or_else(|e| panic!("{what}: {e}"));
-        let results = {
-            let compiled = compile_vm(&datamodel);
-            let mut vm = Vm::new(compiled).unwrap();
-            vm.run_to_end().unwrap();
-            vm.into_results()
-        };
+        let results = simulated(&datamodel);
         for (step, row) in results.iter().enumerate() {
             let row = row.to_vec();
             for (i, want) in expected.iter().enumerate() {

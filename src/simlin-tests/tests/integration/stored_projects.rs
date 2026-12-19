@@ -6,12 +6,10 @@
 
 use simlin_base::datamodel::Project;
 use simlin_edit::apply_patch;
-use simlin_engine::Vm;
-use simlin_engine::db::{
-    LtmOverlay, SimlinDb, compile_project_incremental, sync_from_datamodel_incremental,
-};
 use simlin_formats::buffa::Message;
 use simlin_formats::{open_xmile, project_io, serde};
+
+use crate::test_helpers::simulated;
 
 fn round_trip(project: &Project) -> Project {
     let bytes = serde::serialize(project).unwrap().encode_to_vec();
@@ -40,13 +38,7 @@ fn a_model_with_its_own_specs() -> Project {
 /// The run of `project`'s root model: how many steps it saves, to what time,
 /// by what step.
 fn run_of(project: &Project) -> (usize, f64, f64) {
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, project, None);
-    let compiled = compile_project_incremental(&db, sync.project, "main", LtmOverlay::Off)
-        .expect("the model compiles");
-    let mut vm = Vm::new(compiled).expect("the model runs");
-    vm.run_to_end().expect("the model runs");
-    let results = vm.into_results();
+    let results = simulated(project);
     (results.step_count, results.specs.stop, results.specs.dt)
 }
 

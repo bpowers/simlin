@@ -60,14 +60,13 @@
 //! macro failure.
 
 use simlin_base::common::ErrorCode;
-use simlin_engine::Vm;
 use simlin_engine::db::{
     Diagnostic, DiagnosticError, SimlinDb, collect_all_diagnostics, compile_project_incremental,
     sync_from_datamodel_incremental,
 };
 use simlin_formats::open_vensim;
 
-use crate::test_helpers::ensure_results;
+use crate::test_helpers::{ensure_results, try_simulated};
 
 /// Simulation-tier eligibility for one corpus entry.
 ///
@@ -737,20 +736,8 @@ fn metasd_simulation_tier() {
                     .unwrap_or_else(|e| panic!("failed to read {}: {e}", m.path));
                 let dm = open_vensim(&contents)
                     .unwrap_or_else(|e| panic!("failed to parse {}: {e}", m.path));
-                let mut db = SimlinDb::default();
-                let sync = sync_from_datamodel_incremental(&mut db, &dm, None);
-                let compiled = compile_project_incremental(
-                    &db,
-                    sync.project,
-                    "main",
-                    simlin_engine::db::LtmOverlay::Off,
-                )
-                .unwrap_or_else(|e| panic!("compile failed for {}: {e}", m.path));
-                let mut vm = Vm::new(compiled)
-                    .unwrap_or_else(|e| panic!("VM creation failed for {}: {e}", m.path));
-                vm.run_to_end()
-                    .unwrap_or_else(|e| panic!("VM run failed for {}: {e}", m.path));
-                let results = vm.into_results();
+                let results =
+                    try_simulated(&dm).unwrap_or_else(|e| panic!("{} does not run: {e}", m.path));
 
                 // Decode the reference: `.vdf` via VdfFile, otherwise
                 // `load_csv` (tab/csv) / `load_dat`.

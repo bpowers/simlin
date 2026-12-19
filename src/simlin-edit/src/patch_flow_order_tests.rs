@@ -33,10 +33,9 @@ fn open(xmile: &str) -> datamodel::Project {
 /// Every series the project's run saves, by name.
 fn series(project: &datamodel::Project) -> HashMap<String, Vec<f64>> {
     let main = project.models[0].name.clone();
-    let mut vm =
-        simlin_engine::queue_compile::build_vm(project, &main).expect("the fixture builds");
-    vm.run_to_end().expect("the fixture runs");
-    simlin_engine::test_common::collect_results(&vm.into_results())
+    let run =
+        simlin_engine::test_common::run_as_a_host_does(project, &main).expect("the fixture runs");
+    simlin_engine::test_common::collect_results(&run)
 }
 
 fn renamed(project: &datamodel::Project, from: &str, to: &str) -> datamodel::Project {

@@ -94,6 +94,7 @@ test/test-models/samples/Roessler_Chaos/roessler_chaos.mdl	dxdt
 test/test-models/samples/Roessler_Chaos/roessler_chaos.mdl	dzdt
 test/test-models/samples/Roessler_Chaos/roessler_chaos.mdl	z
 test/test-models/tests/control_vars/test_control_vars.mdl	<the number of saved steps>
+test/test-models/tests/delay_pipeline/test_pipeline_delays.mdl	output_third_order_delay
 test/test-models/tests/dynamic_final_time/test_dynamic_final_time.mdl	<the number of saved steps>
 test/test-models/tests/input_functions/test_inputs.mdl	inputa
 test/test-models/tests/input_functions/test_inputs.mdl	stocka

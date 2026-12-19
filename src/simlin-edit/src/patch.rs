@@ -2067,9 +2067,9 @@ mod tests {
             time_units: None,
         };
         let last_time = |project: &datamodel::Project, model: &str| {
-            let mut vm = simlin_engine::queue_compile::build_vm(project, model).expect("it builds");
-            vm.run_to_end().expect("it runs");
-            let results = simlin_engine::test_common::collect_results(&vm.into_results());
+            let run =
+                simlin_engine::test_common::run_as_a_host_does(project, model).expect("it runs");
+            let results = simlin_engine::test_common::collect_results(&run);
             results["time"].last().copied()
         };
         let set = ProjectPatch {

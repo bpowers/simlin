@@ -16,6 +16,7 @@ use crate::db::{
 use crate::vm::{CompiledSimulation, Vm};
 use simlin_base::common::{Canonical, ErrorCode, Ident, IdentMap, UnitError};
 use simlin_base::datamodel::{self, Dimension, Equation, Project, SimSpecs, Variable};
+use simlin_base::results::Results;
 use std::collections::HashMap;
 
 /// The helpers one variable's production parse synthesized, in walk order,
@@ -735,52 +736,10 @@ impl TestProject {
         let mut vm = Vm::new(compiled).map_err(|e| format!("VM creation failed: {e:?}"))?;
         vm.run_to_end()
             .map_err(|e| format!("VM run failed: {e:?}"))?;
-        let results = collect_results(&vm.into_results());
-        self.assert_production_gives(&results);
-        Ok(results)
-    }
-
-    /// Holds the run that a host makes of the project to the bytecode VM's, so
-    /// that what a test says of one it says of both. [`REFUSED`] and
-    /// [`DIFFERENT`] are where the two part.
-    fn assert_production_gives(&self, vm: &HashMap<String, Vec<f64>>) {
+        let results = vm.into_results();
         let project = self.build_datamodel();
-        let run = crate::simulation::Simulation::compile_alone(&project, "main").and_then(|s| {
-            let mut run = s.run()?;
-            run.run_to_end()?;
-            Ok(run.into_results())
-        });
-        let production = match run {
-            Ok(results) => collect_results(&results),
-            Err(e) => {
-                let why = e.to_string();
-                let on_purpose = REFUSED.iter().any(|refused| why.contains(refused));
-                assert!(
-                    on_purpose,
-                    "the VM runs this and production does not: {why}"
-                );
-                return;
-            }
-        };
-        let same = |a: f64, b: f64| {
-            a == b
-                || a.is_nan() && b.is_nan()
-                || (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1.0)
-        };
-        for (name, theirs) in vm.iter().filter(|(name, _)| !name.contains('$')) {
-            let ours = production
-                .get(name)
-                .unwrap_or_else(|| panic!("production has no '{name}'"));
-            if ours.len() == theirs.len() && ours.iter().zip(theirs).all(|(&a, &b)| same(a, b)) {
-                continue;
-            }
-            let equations = format!("{:?}", project.models);
-            let known = DIFFERENT.iter().any(|known| equations.contains(known));
-            assert!(
-                known,
-                "'{name}' is {ours:?} in production, and {theirs:?} on the VM"
-            );
-        }
+        assert_same(&project, &results, run_of_a_host(&project, "main"));
+        Ok(collect_results(&results))
     }
 
     /// Test that VM evaluation succeeds and returns expected values
@@ -1020,6 +979,61 @@ const DIFFERENT: &[&str] = &[
     // equation would hold, which is the diagonal, or all of the array.
     "(square[d,d], 1))",
 ];
+
+/// What a run of `project`'s model `main` gives, made as every host makes it,
+/// or why there is none. Where the bytecode VM runs the model too it is held to
+/// that ([`REFUSED`] and [`DIFFERENT`] are where the two part), so that what a
+/// test says of one it says of both.
+pub fn run_as_a_host_does(project: &Project, main: &str) -> simlin_base::Result<Results> {
+    let run = run_of_a_host(project, main);
+    let vm = crate::queue_compile::build_vm(project, main).and_then(|mut vm| {
+        vm.run_to_end()?;
+        Ok(vm.into_results())
+    });
+    if let Ok(vm) = vm {
+        assert_same(project, &vm, run.clone());
+    }
+    run
+}
+
+fn run_of_a_host(project: &Project, main: &str) -> simlin_base::Result<Results> {
+    let mut run = crate::simulation::Simulation::compile_alone(project, main)?.run()?;
+    run.run_to_end()?;
+    Ok(run.into_results())
+}
+
+/// Holds a host's run of `project` to the bytecode VM's.
+fn assert_same(project: &Project, vm: &Results, host: simlin_base::Result<Results>) {
+    let host = match host {
+        Ok(results) => collect_results(&results),
+        Err(e) => {
+            let why = e.to_string();
+            let on_purpose = REFUSED.iter().any(|refused| why.contains(refused));
+            assert!(on_purpose, "the VM runs this and a host does not: {why}");
+            return;
+        }
+    };
+    let same = |a: f64, b: f64| {
+        a == b || a.is_nan() && b.is_nan() || (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1.0)
+    };
+    for (name, theirs) in &collect_results(vm) {
+        if name.contains('$') {
+            continue;
+        }
+        let ours = host
+            .get(name)
+            .unwrap_or_else(|| panic!("a host's run has no '{name}'"));
+        if ours.len() == theirs.len() && ours.iter().zip(theirs).all(|(&a, &b)| same(a, b)) {
+            continue;
+        }
+        let equations = format!("{:?}", project.models);
+        let known = DIFFERENT.iter().any(|known| equations.contains(known));
+        assert!(
+            known,
+            "'{name}' is {ours:?} in a host's run, and {theirs:?} on the VM: {equations}"
+        );
+    }
+}
 
 /// Extract variable timeseries from simulation results, including
 /// aggregated base-name entries for arrayed variables.
