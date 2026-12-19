@@ -1596,11 +1596,12 @@ function sanitizeElementCoords(el: ViewElement): ViewElement {
  * The spelling of a diagram element's stored name that names its variable, or
  * the name as stored when no spelling does (an element that draws none).
  *
- * The engine keeps the two names apart, and files spell some elements in a way
- * that names no variable: the Vensim reader drops the quotes a name with a
- * period needs, and Stella writes `Level_\n_2` for a variable `Level \n 2`.
- * Everything from here on finds an element's variable by its name, so the name
- * is put right as the view is read, and stored so the next time it is saved.
+ * This is here for projects already stored, and is the only place that mends
+ * them: one imported from Vensim can hold an element's name without the quotes
+ * that a name with a period needs. It also reads the names Stella writes with a
+ * line break (`Level_\n_2` for a variable `Level \n 2`), which the engine takes
+ * for two names. Everything from here on finds an element's variable by its
+ * name, so the name is put right as the view is read, and the next save stores it.
  */
 function elementName(name: string, variables: ReadonlyMap<string, Variable>): string {
   const spellings = [name, `"${name}"`, name.replace(/[ _]*\\n[ _]*/g, '\\n')];

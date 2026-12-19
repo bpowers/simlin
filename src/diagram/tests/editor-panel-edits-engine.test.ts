@@ -179,7 +179,7 @@ const auxiliaries: JsonVar[] = [
   },
   { name: 'a2a with lookup', graphicalFunction: table, ...applyToAll('TIME') },
   // Names the engine reads by the parts of its rule that are easy to get wrong.
-  // The period is spelled as a stored project's reader spells it.
+  // The period is the character that saved projects hold.
   { name: '"target 1\u{2024}5"', equation: '1' },
   { name: 'gap__in__name', equation: '1' },
   {
@@ -201,7 +201,8 @@ const modules: JsonVar[] = [
 const all = [...stocks, ...flows, ...auxiliaries, ...modules];
 const uidOf = (name: string): number => 1 + all.findIndex((v) => v.name === name);
 
-// The Vensim reader stores a diagram element's name without its quotes.
+// Projects imported from Vensim are stored with element names that lack their
+// variable's quotes.
 const elementNames: Record<string, string> = { '"target 1\u{2024}5"': 'Target_1.5' };
 
 function viewElements(): unknown[] {
