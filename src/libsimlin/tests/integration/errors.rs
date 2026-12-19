@@ -514,7 +514,7 @@ fn a_conveyors_loops_have_no_scores_and_who_asks_for_them_is_told() {
 }
 
 /// The two spec-mandated compile-time conveyor advisories -- transit time not
-/// an integer multiple of dt (docs/design/conveyors.md §4.1) and constant
+/// an integer multiple of dt (docs/design/conveyors.md) and constant
 /// linear leak fractions summing above 1 (§5.1) -- must reach callers through
 /// `simlin_project_get_errors` as Warning-severity details, with NO sim
 /// created: they ride the same diagnostic accumulator as the unit

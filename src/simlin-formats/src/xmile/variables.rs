@@ -133,7 +133,7 @@ impl ToXml<XmlWriter> for VarElement {
     }
 }
 
-/// The `<conveyor>` block on a conveyor stock. See docs/design/conveyors.md §3.2.
+/// The `<conveyor>` block on a conveyor stock. See docs/design/conveyors.md.
 /// The `<len>` transit time is required; the rest are optional. Boolean sub-feature
 /// attributes are `Option<bool>` so an absent attribute maps to the documented
 /// default (not blindly `false`) during datamodel conversion.
@@ -253,7 +253,7 @@ impl ToXml<XmlWriter> for Conveyor {
 }
 
 /// The `<queue/>` marker on a queue stock. A bare marker with no options
-/// (XMILE §4.2; docs/design/queues.md §3.2). Present iff the stock is a queue.
+/// (XMILE §4.2; docs/design/queues.md). Present iff the stock is a queue.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct Queue {}
 
@@ -624,7 +624,7 @@ pub struct Flow {
     pub gf: Option<Gf>,
     pub non_negative: Option<NonNegative>,
     // A bare `<overflow/>` marker: this flow is a queue overflow outflow, active
-    // only when a higher-priority outflow is blocked (docs/design/queues.md §3.3).
+    // only when a higher-priority outflow is blocked (docs/design/queues.md).
     pub overflow: Option<NonNegative>,
     // Conveyor leakage: a `<leak>`/`<leak/>` marks this flow as a leakage
     // outflow; `<leak_integers/>` restricts it to whole units; the leak zone is
@@ -759,7 +759,7 @@ impl From<Flow> for datamodel::Flow {
         if flow.leak.is_some() {
             // A value-bearing `<leak>expr</leak>` supplies the fraction; a bare
             // `<leak/>` leaves it None and the runtime falls back to the flow's
-            // `<eqn>` (docs/design/conveyors.md §3.3).
+            // `<eqn>` (docs/design/conveyors.md).
             let fraction = flow
                 .leak
                 .as_ref()
@@ -1744,7 +1744,7 @@ mod conveyor_tests {
 
     /// The `test/conveyors/minimal_conveyor.xmile` fixture declares
     /// `<uses_conveyor/>` in its header; a full read -> write -> read must
-    /// preserve that declaration (conveyors.md sections 3.1/9.7 -- Stella/isee
+    /// preserve that declaration (conveyors.md -- Stella/isee
     /// interop relies on the header advertising the feature). The fixture's
     /// conveyor has no `<arrest>` and no leak flows, so the re-emitted header
     /// must carry neither advisory attribute (mirroring the bare
@@ -1778,7 +1778,7 @@ mod conveyor_tests {
 
     /// A conveyor using `<arrest>` plus a leak-marked outflow must advertise
     /// both sub-features on the header (`arrest="true" leak="true"`,
-    /// conveyors.md section 3.1), and the emitted attributes must round-trip
+    /// conveyors.md), and the emitted attributes must round-trip
     /// through the actual reader into the parsed [`crate::xmile::Feature`] --
     /// pinning that the writer spells the attributes the way the parser
     /// deserializes them (attribute form, not child elements).
@@ -1915,7 +1915,7 @@ mod queue_tests {
     /// The `test/queues/minimal_queue.xmile` fixture (a queue stock with a
     /// primary + an `<overflow/>` outflow, plus `<uses_queue overflow="true"/>`)
     /// survives read -> write -> read with the queue marker, the overflow
-    /// marker, AND the header preserved -- no data loss (queues.md §11 step 1).
+    /// marker, AND the header preserved -- no data loss (queues.md).
     #[test]
     fn minimal_queue_fixture_roundtrips_without_loss() {
         let xml = include_str!("../../../../test/queues/minimal_queue.xmile");

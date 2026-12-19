@@ -258,6 +258,10 @@ impl Shape {
 
     /// The leaks' fractions as they can be: none is less than nothing, no share
     /// is more than all, and one that is not a number is none.
+    ///
+    /// isee has every fraction "forced to the nearest endpoint" of 0 to 1 ("Equation
+    /// tab"). One that is for a unit of time can be more, by the choice of the
+    /// unit; that Stella makes 1 of it is unverified.
     fn fractions(&self, out: &mut Vec<f64>, given: &Arguments, first: usize) {
         let most = if self.is_exponential {
             f64::INFINITY

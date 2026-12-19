@@ -221,6 +221,8 @@ impl Lower<'_> {
         // Where each flow leaves and enters, before any is asked about.
         for &(i, c) in &conveyors {
             let me = &m.variables[i as usize].name;
+            // Of two that have one name, that is what is said.
+            let own = self.names.sym(me);
             let ends = c.outflows.iter().filter(|o| o.leak.is_none());
             let leaks = c.outflows.iter().filter(|o| o.leak.is_some());
             let all = &mut model.conveyors;
@@ -235,7 +237,9 @@ impl Lower<'_> {
                     has_fraction: o.leak.as_ref().is_some_and(project::Leak::has_fraction),
                 };
                 match all.leaves.get(&flow) {
-                    Some(l) if l.conveyor != i => wrong.push((flow, l.conveyor, "leaves")),
+                    Some(l) if model.vars[l.conveyor as usize].name != own => {
+                        wrong.push((flow, l.conveyor, "leaves"));
+                    }
                     Some(_) => {}
                     None => _ = all.leaves.insert(flow, leaves),
                 }
@@ -245,7 +249,9 @@ impl Lower<'_> {
                     continue;
                 };
                 match all.enters.insert(flow, i) {
-                    Some(other) if other != i => wrong.push((flow, other, "enters")),
+                    Some(other) if model.vars[other as usize].name != own => {
+                        wrong.push((flow, other, "enters"));
+                    }
                     _ => {}
                 }
             }

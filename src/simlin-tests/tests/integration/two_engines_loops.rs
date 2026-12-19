@@ -16,7 +16,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use simlin_base::datamodel::Project;
+use simlin_base::datamodel::{Project, Variable};
 use simlin_base::results::Results;
 use simlin_engine::analysis::{self, analyze_model};
 use simlin_engine::db::{
@@ -28,7 +28,7 @@ use simlin_engine::ltm::LinkPolarity;
 use simlin_engine::simulation::{Compilation, Simulation};
 
 use crate::test_helpers::corpus;
-use crate::two_engines::{is_special, open};
+use crate::two_engines::open;
 
 /// What the two are compared in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -621,10 +621,19 @@ struct Swept {
 }
 
 /// Holds models to the list.
+/// Whether a model has a conveyor, whose loops have no scores on either engine.
+pub fn has_conveyor(project: &Project) -> bool {
+    let mut all = project.models.iter().flat_map(|m| m.variables.iter());
+    all.any(|v| match v {
+        Variable::Stock(s) => s.compat.conveyor.is_some(),
+        _ => false,
+    })
+}
+
 fn sweep(paths: &[String]) -> Swept {
     use rayon::prelude::*;
     let compared = paths.par_iter().filter_map(|path| {
-        let project = open(path).filter(|p| !is_special(p))?;
+        let project = open(path).filter(|p| !has_conveyor(p))?;
         Some((path, compare(&project)?))
     });
     let compared: Vec<_> = compared.collect();

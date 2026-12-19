@@ -28,7 +28,7 @@ Only `depreciate` has numbers from outside, `depreciate.csv`.
 | `depreciate.stmx` | climateinteractive/SDEverywhere | MIT | a conveyor in a module, filled along its whole length (`isee:spreadflow="even"`) |
 | `sir_social_distancing_mixnot.stmx` | peterhovmand/COVID-19-SD-generic-structures | CC BY 4.0 | conveyors in modules, a transit time that is a variable, an inflow spread by a table (`isee:spreadflow="dist"`). `dt = 1/4`, Days, 0–100. |
 | `covid19_severity.stmx` | peterhovmand/COVID-19-SD-generic-structures | CC BY 4.0 | transit time + leakage (`<leak/>` flows) + arrayed conveyors (`Severity` dim) + `exponential_leak="true"` |
-| `reference_prototype.py` | this repo | project | Not a model: what a conveyor does in each time step, in plain Python. `python3 test/conveyors/reference_prototype.py` prints worked examples and asserts what holds of each. |
+| `reference_prototype.py` | this repo | project | Not a model: what the bytecode VM's conveyors do in each time step, in plain Python. `python3 test/conveyors/reference_prototype.py` prints worked examples and asserts what holds of each. |
 
 ## Provenance and attribution
 

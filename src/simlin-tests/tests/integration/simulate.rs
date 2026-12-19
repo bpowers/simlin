@@ -1988,8 +1988,7 @@ fn wasm_parity_hook(
 /// 2. **The VM is the oracle.** No reference series is checked in beside these
 ///    fixtures (no other SD tool writes the `simlin:`-flavoured queue XMILE we
 ///    parse), so there is no cross-simulator gate to clear. The VM's queue pass
-///    is the reference implementation of `docs/design/queues.md`, unit-tested in
-///    `queue_compile.rs`; what this harness adds is that every OTHER path --
+///    is unit-tested in `queue_compile.rs`; what this harness adds is that every OTHER path --
 ///    protobuf round-trip, XMILE round-trip, wasm lowering -- reproduces it
 ///    column-for-column, at the corpus comparator's existing epsilons.
 /// 3. **`ensure_results` iterates the VM baseline's offsets**, which for an

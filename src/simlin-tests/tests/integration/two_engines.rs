@@ -192,21 +192,6 @@ fn new_engine(project: &Project, main: &str) -> Option<Compiler> {
     Some(Compiler(simulation.run().ok()?, simulation.clone()))
 }
 
-/// Whether a model has a conveyor or a queue.
-pub fn is_special(project: &Project) -> bool {
-    project
-        .models
-        .iter()
-        .flat_map(|m| m.variables.iter())
-        .any(|v| match v {
-            datamodel::Variable::Stock(s) => {
-                s.compat.conveyor.is_some() || s.compat.queue.is_some()
-            }
-            datamodel::Variable::Flow(f) => f.compat.overflow,
-            _ => false,
-        })
-}
-
 /// The project with the equation of its first number changed.
 fn edited(project: &Project, main: &str) -> Option<Project> {
     let mut project = project.clone();

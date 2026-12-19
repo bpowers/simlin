@@ -78,8 +78,11 @@ impl Lower<'_> {
         };
         for (i, v) in m.variables.iter().enumerate() {
             let mut var = self.read_variable(v);
-            if let Some(other) = model.index.insert(var.name, i as u32) {
-                let message = of_one_name("variables", &m.variables[other as usize].name, &v.name);
+            // Of two that have one name the first has it, and the other is told of
+            // that and nothing else.
+            let first = *model.index.entry(var.name).or_insert(i as u32) as usize;
+            if first != i {
+                let message = of_one_name("variables", &m.variables[first].name, &v.name);
                 var.faults = vec![(None, Fault::of_all(FindingKind::Duplicate, message))];
             }
             model.vars.push(var);

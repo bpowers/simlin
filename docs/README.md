@@ -4,7 +4,7 @@
 
 - [architecture.md](architecture.md) -- Component descriptions, dependency graph, project structure
 - [design/2026-02-21-incremental-compilation.md](design/2026-02-21-incremental-compilation.md) -- Historical design record of the salsa pipeline: symbolic bytecode, per-variable tracking, LTM integration (the pipeline as it stands is in `src/simlin-engine/CLAUDE.md` and the compiler-unification plan)
-- [design/conveyors.md](design/conveyors.md) -- XMILE conveyor support: complete specification of syntax, per-DT simulation semantics, leakage/initialization formulas, spread inputs, arrays, and engine integration
+- [design/conveyors.md](design/conveyors.md) -- Conveyors: what one does in each time step and what each rule is from, its options and what a file has, how it starts and leaks, what can be read of it, and what is not settled about Stella
 - [design/crdt-collaborative-editing.md](design/crdt-collaborative-editing.md) -- Research for collaborative editing in the hosted app (not implemented): a survey of Rust CRDT libraries against the project data model, and how one would fit the engine, the app, and the server
 - [design/diagram-scene.md](design/diagram-scene.md) -- The diagram scene display list (version 1): the engine's resolution-independent drawing of one stock-and-flow view for native renderers -- elements, shapes, paints, labels, sparklines, and the stability rules that keep it the SVG renderer's twin
 - [design/engine-performance.md](design/engine-performance.md) -- Engine compile/simulate profile (C-LEARN), how to measure a change (the instruction, LTM, artifact, sweep and dump channels), implemented optimizations, and remaining proposals
@@ -12,7 +12,7 @@
 - [design/ltm--loops-that-matter.md](design/ltm--loops-that-matter.md) -- The bytecode compiler's LTM, which the loops of the products are compared with in tests (what they show is in `src/simlin-compiler/CLAUDE.md`, "Loops"): data structures, synthetic variables, module handling, array/element-level support, and post-simulation loop discovery (candidate generation, retention against the loop universe, ranking and the coverage-aware cap)
 - [design/ltm-always-on.md](design/ltm-always-on.md) -- Proposed always-on LTM constraints: faithful counterfactuals, immutable run analysis, completeness and numerical validity, cheaper instrumentation and storage, bounded discovery, and acceptance evidence
 - [design/mdl-parser.md](design/mdl-parser.md) -- Vensim MDL parser design history and implementation notes
-- [design/queues.md](design/queues.md) -- XMILE queue support: complete specification of queue stocks, FIFO discipline, conveyor/queue coupling, overflow flows, and engine integration
+- [design/queues.md](design/queues.md) -- Queues: opened, shown, edited and saved, and not simulated; why, what a file has, and what isee says that they do
 - [design/vdf.md](design/vdf.md) -- VDF binary format specification and parser design
 
 ## Development Standards

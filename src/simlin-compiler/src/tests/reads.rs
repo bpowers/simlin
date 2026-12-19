@@ -10,8 +10,9 @@ use crate::project::{At, Project};
 
 /// The reads of the first variable of the main model: `a`, `a@start`,
 /// `table t`, `flow f` for one of a stock's, `m.x` for what a module has inside,
-/// `?a` for what is in a text that is no equation, and `?` first where there is
-/// such a text.
+/// `?a` for what is in a text that is no equation, `a (capacity)` for what is in
+/// an option of a conveyor, and `?` first where there is a text that is no
+/// equation.
 fn of_first(model: &str) -> String {
     of_first_in(&text::read(model).0)
 }
@@ -20,13 +21,15 @@ fn of_first_in(project: &Project) -> String {
     let all = reads(project, "main").unwrap();
     assert_eq!(all.len(), project.models[0].variables.len());
     let one = |r: &Read| {
+        let option = r.option.map(|o| format!(" ({})", o.name()));
         format!(
-            "{}{}{}{}{}",
+            "{}{}{}{}{}{}",
             if r.is_garbled { "?" } else { "" },
             if r.is_table { "table " } else { "" },
             if r.is_flow { "flow " } else { "" },
             r.path().replace('\u{b7}', "."),
-            if r.at_start { "@start" } else { "" }
+            if r.at_start { "@start" } else { "" },
+            option.unwrap_or_default()
         )
     };
     let mut told: Vec<String> = all[0].reads.iter().map(one).collect();
@@ -109,6 +112,28 @@ fn what_a_variable_reads() {
         ("x = a\ninit x = b +", "?, a, ?b@start"),
         ("stock x = a) + b", "?, flow b, ?a@start"),
         ("x = 1 1", "?"),
+        // A conveyor, by its options too, and its flows.
+        (
+            "conveyor x = a + b - c - q!(a) | len a | capacity b + a | sample c | arrest q",
+            "a@start, flow b, flow c, flow q, a (transit time), b (capacity), a (capacity), c (sample condition), q (arrest condition)",
+        ),
+        (
+            "conveyor x = a, b - c | len 2 | limit c",
+            "a@start, b@start, flow c, c (inflow limit)",
+        ),
+        (
+            "conveyor x = 0 - c | len a +",
+            "?, flow c, ?a (transit time)",
+        ),
+        (
+            "x = b\nconveyor s = 0 - c - x!(a) | len 2",
+            "b, a (leak fraction)",
+        ),
+        (
+            "x = b\nconveyor s = 0 - c - x!0.2..a | len 2",
+            "b, a (leak zone's end)",
+        ),
+        ("x = b\nconveyor s = 0 + x@t - c | len 2", "b, table t"),
     ] {
         let model = format!("dim D = p q\ndim E = r s\n{equation}\n{rest}");
         assert_eq!(of_first(&model), want, "{equation}");

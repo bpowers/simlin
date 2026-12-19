@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Executable reference implementation of the conveyor spec in
-docs/design/conveyors.md (sections 4-7). Purpose: validate the spec's internal
-consistency and produce the worked trajectories recorded in the doc's section
-15, which are the acceptance oracles for the Rust implementation.
+"""What the bytecode VM's conveyors do (src/simlin-engine/src/conveyor.rs), in
+plain Python: the trajectories that conveyor_tests.rs beside it has are from
+here. The sections it names are those of docs/design/conveyors.md in commit
+2c26ecde, the specification that engine was written to.
 
-Not production code -- a faithful transcription of the spec's per-DT rules.
 Coverage: the two-phase update (4.3) including arrest and the held-exit merge,
 linear/exponential leakage with entry-fixed schedules, per-DT re-read
 fractions, additive multi-flow exponential, and staggered zones with the
@@ -12,8 +11,7 @@ zone-start-remaining basis (5.1-5.3), capacity
 and inflow limits (6.3), discrete quantized admission vs capacity with per-inflow attribution (6.4 rule 1),
 transit latching/shrink/merging (6.1-6.2), steady-state init (7.1), conveyor
 chains, and half-away rounding (4.1). Not exercised here: <leak_integers/>, spread inputs, explicit-list init,
-leak-fed chains ('source' placement), the ignore_earlier_zone_losses toggle -- their rules are specified in the doc and get
-fixtures with the Rust implementation.
+leak-fed chains ('source' placement), the ignore_earlier_zone_losses toggle.
 Run: python3 test/conveyors/reference_prototype.py   (exits nonzero on failure)
 """
 from dataclasses import dataclass, field

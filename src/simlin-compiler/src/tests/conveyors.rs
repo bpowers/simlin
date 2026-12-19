@@ -65,6 +65,18 @@ fn material_leaves_when_it_has_ridden_its_time() {
                 "in",
                 &[1.0, 0.0, 3.0, 4.0, 5.0],
             ),
+            // It brings what its table makes of its equation, or as the run starts
+            // what its initial equation has.
+            (
+                "conveyor s = 0 + in - out | len 9\nin = (0,3) (4,11) of TIME",
+                "in",
+                &[3.0, 5.0, 7.0, 9.0, 11.0],
+            ),
+            (
+                "conveyor s = 0 + in - out | len 9\nin = TIME + 4\ninit in = 50\nx = INIT(in)",
+                "x",
+                &[50.0],
+            ),
             // Nothing flows in backwards.
             (
                 "conveyor s = 0 + in - out | len 1\nin = TIME - 2",
@@ -442,6 +454,55 @@ fn a_profile_gives_the_mean_delay_that_it_is_scaled_for() {
     run.to_end().unwrap();
     let mean = *series(&run, "sum").last().unwrap();
     assert!((mean - 8.0).abs() < 0.04, "{mean}");
+}
+
+/// "The expected value of X", by how much there is at each: a table that is as
+/// high everywhere has it in the middle, and one that rises from 0 at two thirds.
+#[test]
+fn the_mean_of_a_table() {
+    let table = "table p = (0,1) (2,1)\ntable q = (0,0) (3,6)\nk = 1";
+    at_start(
+        table,
+        &[
+            ("LOOKUPMEAN(p)", 1.0),
+            ("LOOKUPMEAN(p, 1)", 0.5),
+            ("LOOKUPMEAN(p, 9)", 1.0),
+            ("LOOKUPMEAN(q)", 2.0),
+            ("LOOKUPMEAN(q, 1.5)", 1.0),
+            // Of nothing there is none.
+            ("LOOKUPMEAN(p, 0)", NAN),
+        ],
+    );
+    let of = |x: &str| format!("{table}\nx = LOOKUPMEAN({x})");
+    refuse(&[
+        (&of("k"), FindingKind::Table, "'k' has no table of its own"),
+        (
+            &of("1"),
+            FindingKind::Arguments,
+            "is the name of a variable with one table",
+        ),
+        (
+            &of("p, k"),
+            FindingKind::Unsupported,
+            "how far LOOKUPMEAN goes has to be a number",
+        ),
+    ]);
+}
+
+/// A table goes into a module by a connection, as a value does.
+#[test]
+fn a_profile_may_come_from_outside_the_module() {
+    let text = "run 0 to 4 by 1\ntable p = (0,4) (0.25,4) (0.2501,1) (0.5,1) (0.5001,0) (1,0)\nx = LOOKUP(p, 0.3)\nmodule m = sub q<-p\nmodel sub\ntable q = (0,0) (1,1)\nmean = LOOKUPMEAN(q)\nin = IF TIME = 0 THEN 100 ELSE 0\nconveyor s = 0 + in@q - out | len 4\ny = LOOKUP(q, 0.3)\nz = q(0.1)";
+    let (compiled, specs) = compile(text, Limits::default()).unwrap();
+    let mut run = Run::new(compiled, specs).unwrap();
+    run.to_end().unwrap();
+    assert_eq!(series(&run, "m\u{b7}out")[..3], [0.0, 80.0, 20.0]);
+    assert_eq!(
+        (series(&run, "m\u{b7}y")[0], series(&run, "m\u{b7}z")[0]),
+        (1.0, 4.0)
+    );
+    let mean = series(&run, "m\u{b7}mean")[0];
+    assert!((mean - 0.175).abs() < 1e-3, "{mean}");
 }
 
 /// What reads a conveyor's flows waits for them, and for nothing else.

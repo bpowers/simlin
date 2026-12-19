@@ -13,7 +13,7 @@ Design references:
 - [Incremental compilation](/docs/design/2026-02-21-incremental-compilation.md) -- the historical design record of the salsa pipeline and symbolic bytecode
 - [Engine performance](/docs/design/engine-performance.md) -- the measured profile and how to measure a change
 - [Loops That Matter](/docs/design/ltm--loops-that-matter.md) -- the bytecode compiler's loop analysis: LTM data structures, synthetic variables, discovery
-- [Conveyors](/docs/design/conveyors.md) and [queues](/docs/design/queues.md) -- special stock specifications
+- [Conveyors](/docs/design/conveyors.md) and [queues](/docs/design/queues.md) -- what each does, and where that is from
 - [XMILE v1.0](/docs/reference/xmile-v1.0.html) -- the interchange spec; grep it before claiming what it says
 - [Rust standards](/docs/dev/rust.md) -- error handling, test time budgets, the one-integration-harness rule
 
@@ -365,6 +365,7 @@ Rules:
 ## Special stocks: conveyors and queues
 
 This is the bytecode pipeline's own way with them, which no host runs a model by ("Which engine runs a model"); tests compare it with simlin-compiler's.
+The sections of the design documents that its code names are those of commit 2c26ecde, the specifications it was written to.
 A conveyor or queue stock is not compiled directly.
 `conveyor_compile::expand_conveyors` and `queue_compile::expand_queues` rewrite the datamodel into ordinary stocks, hidden container auxes, and driven flows, clearing the markers; the expanded project is synced into the db's second input slot and compiled incrementally like any other; `resolve_plans` binds the names to slots; and the VM runs the native per-step passes (`conveyor.rs`, `queue.rs`) between Flows and Stocks, interleaving a queue that feeds a discrete conveyor (`CouplingTable`).
 `compile_project_incremental` rejects a surviving marker: an internal error in the main model, `*InSubmodelUnsupported` elsewhere.

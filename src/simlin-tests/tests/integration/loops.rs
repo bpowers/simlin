@@ -15,7 +15,8 @@ use simlin_engine::simulation::{Compilation, Simulation};
 use simlin_engine::test_common::TestProject;
 
 use crate::test_helpers::corpus;
-use crate::two_engines::{is_special, open};
+use crate::two_engines::open;
+use crate::two_engines_loops::has_conveyor;
 
 fn loops_of(path: &str) -> LoopAnalysis {
     let project = open(path).expect("the model opens");
@@ -314,7 +315,7 @@ impl Signs {
 }
 
 fn signs_of(path: &str) -> Option<Signs> {
-    let project = open(path).filter(|p| !is_special(p))?;
+    let project = open(path).filter(|p| !has_conveyor(p))?;
     let main = &project.default_model()?.name;
     let simulation = Simulation::compile(&project, main).ok()?;
     let mut run = simulation.run().ok()?;

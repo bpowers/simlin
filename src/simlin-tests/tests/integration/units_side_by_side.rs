@@ -349,7 +349,7 @@ fn sweep(paths: &[String], all: bool) -> usize {
     opened
 }
 
-/// A file with each kind of difference, and one that has a conveyor, which another engine runs.
+/// A file with each kind of difference, and one that has conveyors.
 const A_FEW: &[&str] = &[
     "test/ai-information/GeneratedByAIThenEdited.stmx",
     "test/conveyors/covid19_severity.stmx",
