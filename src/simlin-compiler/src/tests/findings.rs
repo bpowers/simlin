@@ -8,6 +8,7 @@
 use super::*;
 use crate::compiled::check;
 use crate::finding::{Misread, Place};
+use crate::lower::Models;
 use crate::project::{At, Elements, Kind};
 use FindingKind::{
     Arguments, Dimensions, Duplicate, NoElement, NoEquation, NoPoints, NoPort, PastEnd, Subscript,
@@ -803,6 +804,39 @@ fn a_connection_to_no_port_is_told_and_does_nothing() {
     assert_eq!(model("m.p", "m.o"), (vec![NoPort], 2.0));
     // One that is still to be filled in.
     assert_eq!(model("", ""), (vec![], 2.0));
+}
+
+/// The equation for the elements that have none of their own is told of where
+/// each has one: a person sees it. Which of them it would be for nobody says, so
+/// it is told what is wrong whichever that is.
+#[test]
+fn an_equation_for_all_others_is_looked_at_where_there_are_none() {
+    let of = |rest: &str| {
+        format!("dim D = a b\ndim S = b of D\nk[S] = 5\nx[D] = {rest}\nx[a] = 1\nx[b] = 2")
+    };
+    for (rest, want) in [
+        ("1 + nosuch", vec!["main.x UnknownVariable 0 4..10"]),
+        ("nofunc(3)", vec!["main.x UnknownFunction 0 0..9"]),
+        ("1 + ABS(1, 2, 3)", vec!["main.x Arguments 0 4..16"]),
+        ("SMTH1(nosuch, 2)", vec!["main.x UnknownVariable 0 6..12"]),
+        ("k[D] * nosuch", vec!["main.x UnknownVariable 0 7..13"]),
+        ("SUM(k[*:Gone])", vec!["main.x UnknownDimension 0 6..12"]),
+        // Right for one of them, and for none that there is.
+        ("k[D] * 2", vec![]),
+        ("k[S] * 2", vec![]),
+        ("x[D]", vec![]),
+        ("SMTH1(TIME, 2)", vec![]),
+    ] {
+        assert_eq!(told(&of(rest)), want, "{rest}");
+    }
+    // Nothing is made of it.
+    let variables = |rest: &str| {
+        let project = text::read(&of(rest)).0;
+        let mut models = Models::new(&project, Limits::default());
+        let main = models.main().unwrap();
+        models.lower(main).flat.vars.len()
+    };
+    assert_eq!(variables("SMTH1(TIME, 2)"), variables("3"));
 }
 
 /// Which connection of a module it is that is wrong, and what is wrong with it.

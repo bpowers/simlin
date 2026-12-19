@@ -312,11 +312,56 @@ impl Lower<'_> {
                 ..self.equation(v, Some(e), x)
             });
         }
+        if let Some((n, text)) = rest
+            && !chosen.iter().flatten().any(|c| c.1 == text)
+            && let Some(f) = self.wrong_anywhere(v, n, text)
+        {
+            wrong.push((Some(text), f));
+        }
         if wrong.is_empty() {
             Ok(equations)
         } else {
             Err(wrong)
         }
+    }
+
+    /// What is wrong with the equation for the elements that have none of their
+    /// own, where each has one: it is no part of the model, but a person sees it.
+    ///
+    /// Which elements it would be for nobody says, and what it reads may have
+    /// those alone (`x[Part]` in test/test-models/tests/except_multiple). So of
+    /// its dimensions nothing is said, but of a name that nothing has, and of a
+    /// call that no function takes.
+    fn wrong_anywhere(&mut self, v: VarId, n: NodeId, text: (usize, bool)) -> Option<Box<Fault>> {
+        let var = self.flat.var(v);
+        let (scope, dims, len) = (var.scope, var.dims.clone(), var.len);
+        self.text = Some(text_of(v, text));
+        for e in 0..len {
+            let flat = &self.flat;
+            let made = (flat.vars.len(), flat.scopes.len(), flat.equations.len());
+            let (todo, hidden, size) = (self.todo.len(), self.hidden, self.size);
+            let cx = self.start(scope, v, &dims, Some(e));
+            let x = self.expression(&cx, n, Read::Each);
+            // Nothing uses what was made on the way.
+            self.flat.vars.truncate(made.0);
+            self.flat.scopes.truncate(made.1);
+            self.flat.equations.truncate(made.2);
+            self.todo.truncate(todo);
+            (self.hidden, self.size) = (hidden, size);
+            let Err(wrong) = x else {
+                return None;
+            };
+            if matches!(
+                wrong.kind,
+                FindingKind::UnknownVariable
+                    | FindingKind::UnknownFunction
+                    | FindingKind::UnknownDimension
+                    | FindingKind::Arguments
+            ) {
+                return Some(wrong);
+            }
+        }
+        None
     }
 
     /// Whether a tree has no call of a function in it. `MODULO` is an operator
