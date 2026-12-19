@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use crate::ffi::{
     SimlinDominantPeriod, SimlinLink, SimlinLinkPolarity, SimlinLinks, SimlinLoop,
-    SimlinLoopPolarity, SimlinLoops, SimlinLtmMode, SimlinPartition,
+    SimlinLoopPolarity, SimlinLoops, SimlinPartition,
 };
 use crate::ffi_error::{FfiError, SimlinError};
 use crate::{
@@ -58,6 +58,13 @@ unsafe fn compiled(
     }
 }
 
+/// Someone wants scores of a run of the model: its project then says so where there
+/// are none to be had (`simlin_project_get_errors`).
+unsafe fn ask_for_scores(model: &SimlinModel) {
+    let asked = &(*model.project).scores_requested;
+    asked.store(true, std::sync::atomic::Ordering::Release);
+}
+
 /// The loops that a model's equations make, as its project has it now.
 unsafe fn loops_of_model(model: &SimlinModel) -> Result<LoopAnalysis> {
     let (contents, compilation) = compiled(model)?;
@@ -69,6 +76,7 @@ unsafe fn loops_of_model(model: &SimlinModel) -> Result<LoopAnalysis> {
 /// `budget`. Those of a model with a conveyor or a queue have no scores, and are
 /// the ones of its structure.
 unsafe fn loops_of_run(sim: &SimlinSim, budget: Option<Duration>) -> Result<Arc<LoopAnalysis>> {
+    ask_for_scores(&*sim.model);
     {
         let mut state = sim.state.lock().unwrap();
         if let Some(known) = &state.loops {
@@ -357,20 +365,16 @@ pub unsafe extern "C" fn simlin_free_loops(loops: *mut SimlinLoops) {
 /// link, from the variable that goes in to the one whose equation it is. A
 /// module's variables are named with it (`hares·births`).
 ///
-/// `include_internal` has no effect: what a function is made of inside is nobody's
-/// variable.
-///
 /// # Safety
 /// - `sim` must be a valid pointer to a SimlinSim
 /// - The returned SimlinLinks must be freed with simlin_free_links
 #[no_mangle]
 pub unsafe extern "C" fn simlin_analyze_get_links(
     sim: *mut SimlinSim,
-    include_internal: bool,
     out_error: *mut *mut SimlinError,
 ) -> *mut SimlinLinks {
-    let _ = include_internal;
     let links = |sim: &SimlinSim| {
+        ask_for_scores(&*sim.model);
         let history = {
             let state = sim.state.lock().unwrap();
             state.history().filter(|_| state.has_run())
@@ -390,55 +394,21 @@ pub unsafe extern "C" fn simlin_analyze_get_links(
     or_store(require_sim(sim).and_then(links), out_error, ptr::null_mut())
 }
 
-/// Reports whether a simulation's loops have scores.
-///
-/// `Exhaustive` for one that was made with `enable_ltm`, and `Disabled` for one
-/// that was not and for a model with a conveyor or a queue, whose loops have none.
-/// Nothing depends on it: the loops of any simulation can be asked for.
-///
-/// On a NULL `sim` the function reports the error through `out_error` and
-/// returns `Disabled`.
-///
-/// # Safety
-/// - `sim` must be a valid pointer to a `SimlinSim`.
-#[no_mangle]
-pub unsafe extern "C" fn simlin_sim_get_ltm_mode(
-    sim: *mut SimlinSim,
-    out_error: *mut *mut SimlinError,
-) -> SimlinLtmMode {
-    let mode = |sim: &SimlinSim| {
-        let state = sim.state.lock().unwrap();
-        let is_scored = state
-            .simulation
-            .as_ref()
-            .is_some_and(|s| s.has_loop_scores());
-        Ok(if sim.enable_ltm && is_scored {
-            SimlinLtmMode::Exhaustive
-        } else {
-            SimlinLtmMode::Disabled
-        })
-    };
-    or_store(
-        require_sim(sim).and_then(mode),
-        out_error,
-        SimlinLtmMode::Disabled,
-    )
-}
-
 /// Reads a run back from the rows that a WebAssembly module saved of it, which
 /// are its results region as far as it was written, and the layout that
 /// `simlin_model_compile_to_wasm` gave with the module; then makes that run again,
-/// to ask for its loops.
+/// to ask for its loops. There is none to be had for a model with a conveyor or a
+/// queue, whose loops and links have no scores.
 ///
 /// `slab_ptr` may be at any address: the numbers are copied out as bytes.
 unsafe fn run_from_wasm(
-    model: *mut SimlinModel,
+    model: &SimlinModel,
     slab_ptr: *const u8,
     slab_len: usize,
     layout_ptr: *const u8,
     layout_len: usize,
-) -> Result<(Simulation, Run)> {
-    let model = require_model(model)?;
+) -> Result<Option<(Simulation, Run)>> {
+    ask_for_scores(model);
     let generic = SimlinErrorCode::Generic;
     if layout_ptr.is_null() {
         return fail(generic, "wasm layout pointer must not be NULL");
@@ -457,14 +427,11 @@ unsafe fn run_from_wasm(
         .simulation()
         .map_err(|e| ffi_error_from_engine(&e))?;
     if !simulation.has_loop_scores() {
-        return fail(
-            SimlinErrorCode::NotSimulatable,
-            "the loops of a model with a conveyor or a queue have no scores",
-        );
+        return Ok(None);
     }
     let run = simulation.made_again(&results);
     let run = run.map_err(|e| ffi_error_from_engine(&e))?;
-    Ok((simulation, run))
+    Ok(Some((simulation, run)))
 }
 
 /// Gets the links between a model's variables with their scores, as
@@ -490,14 +457,13 @@ pub unsafe extern "C" fn simlin_analyze_links_from_wasm_results(
     slab_len: usize,
     layout_ptr: *const u8,
     layout_len: usize,
-    include_internal: bool,
     out_error: *mut *mut SimlinError,
 ) -> *mut SimlinLinks {
-    let _ = include_internal;
-    let run = run_from_wasm(model, slab_ptr, slab_len, layout_ptr, layout_len);
-    let links = run.and_then(|(_, run)| {
-        let Some(history) = run.history() else {
-            return fail(SimlinErrorCode::NotSimulatable, "the run has no history");
+    let links = require_model(model).and_then(|model| {
+        let run = run_from_wasm(model, slab_ptr, slab_len, layout_ptr, layout_len)?;
+        let history = run.and_then(|(_, run)| run.history());
+        let Some(history) = history else {
+            return Ok(owned_links_to_ffi(links_of_model(model)?, 1));
         };
         let links = simlin_engine::loops::links_of(&history);
         let links = links.map_err(|e| ffi_error_from_engine(&e))?;
@@ -648,11 +614,13 @@ pub unsafe extern "C" fn simlin_analyze_loops_from_wasm_results(
     layout_len: usize,
     out_error: *mut *mut SimlinError,
 ) -> *mut SimlinLoops {
-    let run = run_from_wasm(model, slab_ptr, slab_len, layout_ptr, layout_len);
-    let loops = run.and_then(|(simulation, run)| {
-        let analysis = run.loops(&simulation);
-        let analysis = analysis.map_err(|e| ffi_error_from_engine(&e))?;
-        Ok(loops_to_ffi(&analysis))
+    let loops = require_model(model).and_then(|model| {
+        let run = run_from_wasm(model, slab_ptr, slab_len, layout_ptr, layout_len)?;
+        let loops = match run {
+            Some((simulation, run)) => run.loops(&simulation),
+            None => return Ok(loops_to_ffi(&loops_of_model(model)?)),
+        };
+        Ok(loops_to_ffi(&loops.map_err(|e| ffi_error_from_engine(&e))?))
     });
     or_store(loops, out_error, ptr::null_mut())
 }
@@ -684,22 +652,6 @@ pub unsafe extern "C" fn simlin_analyze_get_relative_loop_score(
     let copied =
         analysis.and_then(|a| Series::Share.copy(&a, loop_id, results_ptr, len, out_written));
     or_store(copied, out_error, ())
-}
-
-/// `simlin_analyze_get_relative_loop_score` by another name.
-///
-/// # Safety
-/// As for `simlin_analyze_get_relative_loop_score`.
-#[no_mangle]
-pub unsafe extern "C" fn simlin_analyze_get_rel_loop_score(
-    sim: *mut SimlinSim,
-    loop_id: *const c_char,
-    results_ptr: *mut c_double,
-    len: usize,
-    out_written: *mut usize,
-    out_error: *mut *mut SimlinError,
-) {
-    simlin_analyze_get_relative_loop_score(sim, loop_id, results_ptr, len, out_written, out_error);
 }
 
 /// Gets the score of a loop at each step that a simulation has saved so far: the

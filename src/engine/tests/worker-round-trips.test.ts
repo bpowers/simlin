@@ -80,7 +80,7 @@ describe('what a worker is asked after an edit', () => {
     expect(asked[2].transferred.length).toBe(1);
 
     const directModel = direct.projectGetModel(direct.projectOpenXmile(readFileSync(TEACUP)), null);
-    const sim = direct.simNew(directModel, false, engine);
+    const sim = direct.simNew(directModel, engine);
     direct.simRunToEnd(sim);
     const names = direct.simGetVarNames(sim);
     expect(run.varNames).toEqual(names);

@@ -105,12 +105,10 @@ export function simlin_free_loops(loops: SimlinLoopsPtr): void {
  * Get the links between the variables of a simulation, with their scores.
  *
  * @param sim Simulation pointer
- * @param includeInternal Has no effect: what a function is made of inside is no
- *   variable.
  * @returns Links pointer
  */
-export function simlin_analyze_get_links(sim: SimlinSimPtr, includeInternal = true): SimlinLinksPtr {
-  return callForPtr('simlin_analyze_get_links', sim, includeInternal ? 1 : 0);
+export function simlin_analyze_get_links(sim: SimlinSimPtr): SimlinLinksPtr {
+  return callForPtr('simlin_analyze_get_links', sim);
 }
 
 /**
@@ -135,20 +133,12 @@ export function simlin_analyze_links_from_wasm_results(
   model: SimlinModelPtr,
   slab: Uint8Array,
   layoutBytes: Uint8Array,
-  includeInternal = true,
 ): SimlinLinksPtr {
   const slabPtr = copyToWasm(slab);
   const layoutPtr = copyToWasm(layoutBytes);
   try {
-    return callForPtr(
-      'simlin_analyze_links_from_wasm_results',
-      model,
-      slabPtr,
-      slab.length,
-      layoutPtr,
-      layoutBytes.length,
-      includeInternal ? 1 : 0,
-    );
+    const name = 'simlin_analyze_links_from_wasm_results';
+    return callForPtr(name, model, slabPtr, slab.length, layoutPtr, layoutBytes.length);
   } finally {
     free(slabPtr);
     free(layoutPtr);

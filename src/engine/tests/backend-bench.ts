@@ -19,7 +19,7 @@ import { performance } from 'node:perf_hooks';
 
 import { Project } from '../src/project';
 import { Model } from '../src/model';
-import { runTimedAsync, selectLtmModes, seriesClose, type BenchOpts, type Stat } from './bench-stats';
+import { runTimedAsync, seriesClose, type BenchOpts, type Stat } from './bench-stats';
 
 // Which execution backend a Sim runs on. Mirrors SimEngine in src/backend.ts;
 // the public Model.simulate accepts this union directly, so the benchmark needs
@@ -60,7 +60,6 @@ const MODEL_ORDER: ReadonlyArray<ModelKey> = ['fishbanks', 'wrld3', 'clearn'];
 
 export type BenchRow = {
   readonly model: string;
-  readonly enableLtm: boolean;
   readonly vm: Stat;
   readonly wasm: Stat;
   readonly ratio: number;
@@ -94,8 +93,8 @@ function selectedModels(): ReadonlyArray<ModelKey> {
  * reset re-runs without recompiling) BEFORE the clock is sampled, then times
  * only runToEnd(). Result extraction (getRun/getSeries) is never timed.
  */
-async function timeEngine(model: Model, engine: Engine, enableLtm: boolean, opts: Readonly<BenchOpts>): Promise<Stat> {
-  const sim = await model.simulate({}, { engine, enableLtm });
+async function timeEngine(model: Model, engine: Engine, opts: Readonly<BenchOpts>): Promise<Stat> {
+  const sim = await model.simulate({}, { engine });
   try {
     return await runTimedAsync(opts, async () => {
       await sim.reset();
@@ -116,10 +115,10 @@ async function timeEngine(model: Model, engine: Engine, enableLtm: boolean, opts
  * `seriesClose` predicate). Throws on the first mismatch -- a divergence beyond
  * that tolerance is a real parity bug, not something to benchmark over.
  */
-async function crossCheck(model: Model, label: string, enableLtm: boolean): Promise<void> {
-  const vmSim = await model.simulate({}, { engine: 'vm', enableLtm });
+async function crossCheck(model: Model, label: string): Promise<void> {
+  const vmSim = await model.simulate({}, { engine: 'vm' });
   try {
-    const wasmSim = await model.simulate({}, { engine: 'wasm', enableLtm });
+    const wasmSim = await model.simulate({}, { engine: 'wasm' });
     try {
       await vmSim.runToEnd();
       await wasmSim.runToEnd();
@@ -180,11 +179,11 @@ function printSummary(rows: BenchTable): void {
   lines.push('');
   lines.push('### Node VM-vs-wasm eval benchmark (median ms)');
   lines.push('');
-  lines.push('| model | LTM | VM eval (median ms) | wasm eval (median ms) | VM/wasm | iters |');
-  lines.push('|---|---|--:|--:|--:|--:|');
+  lines.push('| model | VM eval (median ms) | wasm eval (median ms) | VM/wasm | iters |');
+  lines.push('|---|--:|--:|--:|--:|');
   for (const r of rows) {
     lines.push(
-      `| ${r.model} | ${r.enableLtm ? 'on' : 'off'} | ${fmtMs(r.vm.medianMs)} | ${fmtMs(r.wasm.medianMs)} | ${fmtRatio(r.ratio)} ` +
+      `| ${r.model} | ${fmtMs(r.vm.medianMs)} | ${fmtMs(r.wasm.medianMs)} | ${fmtRatio(r.ratio)} ` +
         `| vm ${r.vm.iters} / wasm ${r.wasm.iters} |`,
     );
   }
@@ -204,7 +203,6 @@ function printSummary(rows: BenchTable): void {
  */
 export async function runBenchmark(opts: Readonly<BenchOpts>): Promise<BenchTable> {
   const rows: Array<BenchRow> = [];
-  const ltmModes = selectLtmModes(process.env.BENCH_LTM);
 
   for (const key of selectedModels()) {
     const spec = MODELS[key];
@@ -213,14 +211,12 @@ export async function runBenchmark(opts: Readonly<BenchOpts>): Promise<BenchTabl
     try {
       const model = await project.mainModel();
 
-      for (const enableLtm of ltmModes) {
-        await crossCheck(model, `${spec.label} (LTM ${enableLtm ? 'on' : 'off'})`, enableLtm);
+      await crossCheck(model, spec.label);
 
-        const vm = await timeEngine(model, 'vm', enableLtm, opts);
-        const wasm = await timeEngine(model, 'wasm', enableLtm, opts);
+      const vm = await timeEngine(model, 'vm', opts);
+      const wasm = await timeEngine(model, 'wasm', opts);
 
-        rows.push({ model: spec.label, enableLtm, vm, wasm, ratio: vm.medianMs / wasm.medianMs });
-      }
+      rows.push({ model: spec.label, vm, wasm, ratio: vm.medianMs / wasm.medianMs });
     } finally {
       await project.dispose();
     }

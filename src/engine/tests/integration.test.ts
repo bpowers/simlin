@@ -187,7 +187,7 @@ describe('WASM Integration Tests', () => {
         outErr: number,
       ) => number;
       const model_unref_fn = instance.exports.simlin_model_unref as (ptr: number) => void;
-      const sim_new_fn = instance.exports.simlin_sim_new as (model: number, ltm: number, outErr: number) => number;
+      const sim_new_fn = instance.exports.simlin_sim_new as (model: number, outErr: number) => number;
       const sim_run_to_end_fn = instance.exports.simlin_sim_run_to_end as (sim: number, outErr: number) => void;
       const sim_get_stepcount_fn = instance.exports.simlin_sim_get_stepcount as (
         sim: number,
@@ -234,7 +234,7 @@ describe('WASM Integration Tests', () => {
       expect(model).toBeGreaterThan(0);
 
       // Create simulation
-      const sim = sim_new_fn(model, 0, outErrPtr);
+      const sim = sim_new_fn(model, outErrPtr);
       checkError(outErrPtr, 'sim_new');
       expect(sim).toBeGreaterThan(0);
 

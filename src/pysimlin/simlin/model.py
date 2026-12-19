@@ -566,8 +566,8 @@ class Model:
         edges between the variables the modeler authored, matching
         ``Sim.get_links()``'s default view.
 
-        To get links with LTM scores, run a simulation with enable_ltm=True
-        and call get_links() on the Sim instance.
+        To get links with scores, run a simulation and call get_links() on the Sim
+        instance.
 
         Returns:
             List of Link objects representing causal relationships
@@ -765,7 +765,6 @@ class Model:
     def simulate(
         self,
         overrides: dict[str, float] | None = None,
-        enable_ltm: bool = False,
     ) -> Sim:
         """Create low-level simulation for step-by-step execution.
 
@@ -775,9 +774,6 @@ class Model:
 
         Args:
             overrides: Variable value overrides
-            enable_ltm: Whether the project's errors are to say so where the
-                model's loops have no scores (a model with a conveyor or a
-                queue). The loops of any simulation can be asked for.
 
         Returns:
             Sim context manager for step-by-step execution
@@ -792,7 +788,7 @@ class Model:
         with self._lock:
             self._check_alive()
             err_ptr = ffi.new("SimlinError **")
-            sim_ptr = lib.simlin_sim_new(self._ptr, enable_ltm, err_ptr)
+            sim_ptr = lib.simlin_sim_new(self._ptr, err_ptr)
             check_out_error(err_ptr, "Create simulation")
 
         sim = Sim(sim_ptr, self, overrides or {})
@@ -804,7 +800,6 @@ class Model:
     def run(
         self,
         overrides: dict[str, float] | None = None,
-        analyze_loops: bool = True,
     ) -> Run:
         """Run simulation with optional variable overrides.
 
@@ -821,9 +816,6 @@ class Model:
         Args:
             overrides: Values for overridable constants, keyed by the name as
                 it appears in :meth:`Sim.get_var_names`
-            analyze_loops: Whether :attr:`Run.ltm_mode` says that loops were
-                asked for. They are worked out when they are read, and
-                ``run.loops`` answers either way.
 
         Returns:
             Run object with results and analysis
@@ -834,7 +826,7 @@ class Model:
         """
         from .run import Run
 
-        sim = self.simulate(overrides=overrides or {}, enable_ltm=analyze_loops)
+        sim = self.simulate(overrides=overrides or {})
         sim.run_to_end()
         return Run(sim, overrides or {})
 

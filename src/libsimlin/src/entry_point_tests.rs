@@ -266,7 +266,7 @@ unsafe fn answers(proj: *mut SimlinProject) -> String {
     let links = simlin_model_get_links(model, &mut err);
     expect_no_error(err, "reading the links");
     let mut out = format!("links: {:?}\n", link_pairs(links));
-    let sim = simlin_sim_new(model, true, &mut err);
+    let sim = simlin_sim_new(model, &mut err);
     expect_no_error(err, "creating a simulation");
     simlin_sim_run_to_end(sim, &mut err);
     expect_no_error(err, "running the simulation");
@@ -610,7 +610,11 @@ unsafe fn run_is_simulatable(call: &Call) -> String {
 /// Of a project whose loops were asked for, what the analysis of them has to
 /// say too.
 unsafe fn run_get_errors_after_loops(call: &Call) -> String {
-    simlin_sim_unref(run_sim(call.model));
+    let sim = run_sim(call.model);
+    let mut err = ptr::null_mut();
+    simlin_free_loops(simlin_analyze_get_loops_runtime(sim, 0, &mut err));
+    expect_no_error(err, "the loops of a run");
+    simlin_sim_unref(sim);
     run_get_errors(call)
 }
 
@@ -1002,15 +1006,12 @@ unsafe fn run_latex_equation(call: &Call) -> String {
 /// The model compiled to wasm: the blob and its layout.
 unsafe fn compiled_to_wasm(
     model: *mut SimlinModel,
-    ltm: bool,
     err: &mut *mut SimlinError,
 ) -> (Vec<u8>, Vec<u8>) {
     let (mut wasm, mut wasm_len) = (ptr::null_mut(), 0);
     let (mut layout, mut layout_len) = (ptr::null_mut(), 0);
     simlin_model_compile_to_wasm(
         model,
-        ltm,
-        false,
         &mut wasm,
         &mut wasm_len,
         &mut layout,
@@ -1022,7 +1023,7 @@ unsafe fn compiled_to_wasm(
 
 unsafe fn run_compile_to_wasm(call: &Call) -> String {
     let mut err = ptr::null_mut();
-    let (wasm, layout) = call.entry(|| compiled_to_wasm(call.model, false, &mut err));
+    let (wasm, layout) = call.entry(|| compiled_to_wasm(call.model, &mut err));
     // The layout's name map is compared as a map: its entries come out in
     // the order of the compiled program's offset map, a `HashMap`, which
     // differs between two compiles.
@@ -1040,16 +1041,8 @@ unsafe fn run_compile_to_wasm(call: &Call) -> String {
 }
 
 unsafe fn run_sim_new(call: &Call) -> String {
-    run_sim_new_asking(call, false)
-}
-
-unsafe fn run_sim_new_with_loops(call: &Call) -> String {
-    run_sim_new_asking(call, true)
-}
-
-unsafe fn run_sim_new_asking(call: &Call, loops: bool) -> String {
     let mut err = ptr::null_mut();
-    let sim = call.entry(|| simlin_sim_new(call.model, loops, &mut err));
+    let sim = call.entry(|| simlin_sim_new(call.model, &mut err));
     expect_no_error(err, "creating a simulation");
     simlin_sim_run_to_end(sim, &mut err);
     expect_no_error(err, "running the simulation");
@@ -1081,7 +1074,7 @@ unsafe fn wasm_results() -> (Vec<u8>, Vec<u8>) {
     let other = open(true);
     let model = main_model(other);
     let mut err = ptr::null_mut();
-    let (_, layout) = compiled_to_wasm(model, true, &mut err);
+    let (_, layout) = compiled_to_wasm(model, &mut err);
     expect_no_error(err, "compiling to wasm");
     simlin_model_unref(model);
     simlin_project_unref(other);
@@ -1100,7 +1093,6 @@ unsafe fn run_links_from_wasm(call: &Call) -> String {
             slab.len(),
             layout.as_ptr(),
             layout.len(),
-            false,
             &mut err,
         )
     });
@@ -1127,7 +1119,7 @@ unsafe fn run_loops_from_wasm(call: &Call) -> String {
 /// run read.
 unsafe fn run_sim(model: *mut SimlinModel) -> *mut SimlinSim {
     let mut err = ptr::null_mut();
-    let sim = simlin_sim_new(model, true, &mut err);
+    let sim = simlin_sim_new(model, &mut err);
     expect_no_error(err, "creating a simulation");
     simlin_sim_run_to_end(sim, &mut err);
     expect_no_error(err, "running the simulation");
@@ -1145,7 +1137,7 @@ unsafe fn run_loops_runtime(call: &Call) -> String {
 unsafe fn run_sim_links(call: &Call) -> String {
     let sim = run_sim(call.model);
     let mut err = ptr::null_mut();
-    let links = call.entry(|| simlin_analyze_get_links(sim, false, &mut err));
+    let links = call.entry(|| simlin_analyze_get_links(sim, &mut err));
     simlin_sim_unref(sim);
     format!("{:?} / {:?}", link_pairs(links), take_error(err))
 }
@@ -1767,13 +1759,6 @@ pub(crate) const ALL: &[EntryPoint] = &[
     ),
     row("simlin_sim_new", "", CONTENTS, Writes::Nothing, run_sim_new),
     row(
-        "simlin_sim_new",
-        "with loops asked for",
-        CONTENTS,
-        Writes::Nothing,
-        run_sim_new_with_loops,
-    ),
-    row(
         "simlin_analyze_get_loops",
         "",
         CONTENTS,
@@ -2041,15 +2026,7 @@ const REACHES_NO_PROJECT: &[(&str, &str)] = &[
     ("simlin_free_loops", "frees a loop list it is handed"),
     ("simlin_free_links", "frees a link list it is handed"),
     (
-        "simlin_sim_get_ltm_mode",
-        "reads the mode the simulation captured when it was made",
-    ),
-    (
         "simlin_analyze_get_relative_loop_score",
-        "reads the simulation's results and its own LTM snapshot",
-    ),
-    (
-        "simlin_analyze_get_rel_loop_score",
         "reads the simulation's results and its own LTM snapshot",
     ),
     (
@@ -2324,11 +2301,11 @@ fn the_scan_reports_an_entry_point_however_it_is_added() {
     // A function said to reach no project that comes to be handed one is
     // refuted, whatever its reason says.
     let handed = header.replace(
-        "simlin_sim_get_ltm_mode(SimlinSim *sim,",
-        "simlin_sim_get_ltm_mode(SimlinModel *model,",
+        "simlin_sim_get_stepcount(SimlinSim *sim,",
+        "simlin_sim_get_stepcount(SimlinModel *model,",
     );
     assert_ne!(handed, header, "the fixture rewrites the declaration");
-    assert_eq!(handed_a_project(&handed), ["simlin_sim_get_ltm_mode"]);
+    assert_eq!(handed_a_project(&handed), ["simlin_sim_get_stepcount"]);
 }
 
 // ── a row's footprint is what the entry point does ─────────────────────

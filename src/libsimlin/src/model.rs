@@ -80,10 +80,8 @@ unsafe fn parse_filter(filter: *const c_char) -> Result<Option<String>, SimlinEr
 /// Any compile or codegen failure stores a `SimlinError` and leaves both
 /// output buffers NULL.
 ///
-/// `ltm_enabled` and `ltm_discovery_mode` do not change the module: the loops of
-/// a run of it are worked out from what it saved
-/// (`simlin_analyze_links_from_wasm_results`). `ltm_enabled` asks for a warning
-/// where they have no scores, as that of `simlin_sim_new` does.
+/// The loops of a run of the module, and its links, are worked out from what it
+/// saved (`simlin_analyze_loops_from_wasm_results`).
 ///
 /// # Safety
 /// - `model` must be a valid pointer to a SimlinModel
@@ -93,15 +91,12 @@ unsafe fn parse_filter(filter: *const c_char) -> Result<Option<String>, SimlinEr
 #[no_mangle]
 pub unsafe extern "C" fn simlin_model_compile_to_wasm(
     model: *mut SimlinModel,
-    ltm_enabled: bool,
-    ltm_discovery_mode: bool,
     out_wasm: *mut *mut u8,
     out_wasm_len: *mut usize,
     out_layout: *mut *mut u8,
     out_layout_len: *mut usize,
     out_error: *mut *mut SimlinError,
 ) {
-    let _ = ltm_discovery_mode;
     clear_out_error(out_error);
     if out_wasm.is_null()
         || out_wasm_len.is_null()
@@ -129,11 +124,6 @@ pub unsafe extern "C" fn simlin_model_compile_to_wasm(
     };
 
     let project_ref = &*model_ref.project;
-    if ltm_enabled {
-        project_ref
-            .ltm_requested
-            .store(true, std::sync::atomic::Ordering::Release);
-    }
     let build = {
         let contents = project_ref.datamodel.lock().unwrap().shared();
         let mut db = simlin_engine::db::SimlinDb::default();

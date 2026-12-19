@@ -10,7 +10,7 @@
 // fixture is a small, well-known feedback model (one stock, one flow, three
 // auxes) where the LTM analysis surfaces nontrivial per-link scores.
 
-import { describe, it, expect, beforeAll, afterAll } from '@rstest/core';
+import { describe, it, expect, beforeAll, afterAll, rs } from '@rstest/core';
 
 import * as fs from 'fs';
 import * as path from 'path';
@@ -53,7 +53,7 @@ describe('LTM on the wasm engine (public API)', () => {
 
   it('wasm getLinks returns scored links', async () => {
     const model = await project.mainModel();
-    const sim = await model.simulate({}, { engine: 'wasm', enableLtm: true });
+    const sim = await model.simulate({}, { engine: 'wasm' });
     await sim.runToEnd();
 
     const links = await sim.getLinks();
@@ -77,19 +77,21 @@ describe('LTM on the wasm engine (public API)', () => {
 
   // The loops of a large model take longer than its run: the editor runs the model
   // on every edit and shows none.
-  it.each(['vm', 'wasm'] as const)('a %s run has loops and links only where it is asked for them', async (engine) => {
+  it.each(['vm', 'wasm'] as const)('a %s run works its loops out once, when it is asked for them', async (engine) => {
     const model = await project.mainModel();
-    const plain = await model.run({}, { engine });
-    expect(plain.loops).toBeNull();
-    expect(plain.links).toEqual([]);
-
-    const analyzed = await model.run({}, { engine, analyzeLtm: true });
+    const asked = [rs.spyOn(project.backend, 'simGetLoops'), rs.spyOn(project.backend, 'simGetLinks')];
+    const analyzed = await model.run({}, { engine });
+    expect(asked.map((spy) => spy.mock.calls.length)).toEqual([0, 0]);
+    const [list, again, links] = await Promise.all([analyzed.loops(), analyzed.loops(), analyzed.links()]);
+    expect(again).toBe(list);
+    expect(await analyzed.links()).toBe(links);
+    expect(asked.map((spy) => spy.mock.calls.length)).toEqual([1, 1]);
+    asked.forEach((spy) => spy.mockRestore());
     // The model's loops, by the same numbers, with the most important first, the limit
     // ruling longer than the growth, and with what each was, which the equations do
     // not settle.
     const byNumber = ({ loops }: LoopList) =>
       loops.map((l) => [l.id.slice(1), l.variables] as const).sort((a, b) => (a[0] > b[0] ? 1 : -1));
-    const list = analyzed.loops!;
     const structure = await model.loops();
     expect(byNumber(list)).toEqual(byNumber(structure));
     expect(structure.loops.map((l) => [l.id, l.score])).toEqual([
@@ -104,8 +106,45 @@ describe('LTM on the wasm engine (public API)', () => {
       expect(Math.abs(shares[0]) + Math.abs(shares[1])).toBeCloseTo(1, 9);
     }
     expect(list.loops.every((l) => l.score!.length === analyzed.stepCount)).toBe(true);
-    expect(analyzed.links.length).toBeGreaterThan(0);
-    expect(analyzed.links.every((l) => l.scoredEvery === 1)).toBe(true);
+    expect(links.length).toBeGreaterThan(0);
+    expect(links.every((l) => l.scoredEvery === 1)).toBe(true);
+
+    // Let go of, it has what it was asked for, and no more to say.
+    await analyzed.dispose();
+    expect(await analyzed.loops()).toBe(list);
+    expect(analyzed.time.length).toBe(analyzed.stepCount);
+    const unasked = await model.run({}, { engine });
+    await unasked.dispose();
+    await expect(unasked.loops()).rejects.toThrow('disposed');
+  });
+
+  // A run that was taken from a simulation has the loops of what it had run by then.
+  it.each(['vm', 'wasm'] as const)('a run taken from a %s simulation asks it before it goes on', async (engine) => {
+    const model = await project.mainModel();
+    const sim = await model.simulate({}, { engine });
+    await sim.runTo(20);
+    const half = await sim.getRun();
+    const { loops } = await half.loops();
+    expect(loops.map((l) => l.relativeScore!.length)).toEqual([half.stepCount, half.stepCount]);
+    await half.dispose();
+
+    const later = await sim.getRun();
+    const goOn: ReadonlyArray<() => Promise<void>> = [
+      () => sim.setValue('maximum_growth_rate', 0.2),
+      () => sim.runToEnd(),
+      () => sim.reset(),
+    ];
+    for (const go of goOn) {
+      await sim.reset();
+      await sim.runTo(20);
+      const run = await sim.getRun();
+      await go();
+      await expect(run.loops()).rejects.toThrow('went on');
+      await expect(run.links()).rejects.toThrow('went on');
+    }
+    await expect(later.loops()).rejects.toThrow('went on');
+    expect(await half.loops()).toEqual(await half.loops());
+    await sim.dispose();
   });
 
   // The loops that an array's elements have alike are one, with each in it; and of
@@ -160,8 +199,8 @@ describe('LTM on the wasm engine (public API)', () => {
 
   it('wasm getLinks scores match VM', async () => {
     const model = await project.mainModel();
-    const vmSim = await model.simulate({}, { engine: 'vm', enableLtm: true });
-    const wasmSim = await model.simulate({}, { engine: 'wasm', enableLtm: true });
+    const vmSim = await model.simulate({}, { engine: 'vm' });
+    const wasmSim = await model.simulate({}, { engine: 'wasm' });
     await vmSim.runToEnd();
     await wasmSim.runToEnd();
 
@@ -220,7 +259,7 @@ describe('LTM on the wasm engine (public API)', () => {
   // of the VM oracle's full run.
   it('wasm getLinks after partial run matches VM prefix (no stale tail)', async () => {
     const model = await project.mainModel();
-    const wasmSim = await model.simulate({}, { engine: 'wasm', enableLtm: true });
+    const wasmSim = await model.simulate({}, { engine: 'wasm' });
     // logistic_growth.stmx is t in [0, 100] dt=1 -> 101 saved samples.
     // Halfway through the run exercises the saved_steps < nChunks path.
     await wasmSim.runTo(50);
@@ -249,7 +288,7 @@ describe('LTM on the wasm engine (public API)', () => {
     // through the from-wasm FFI.  This is the strongest assertion against
     // stale-tail data because uninit slab bytes would produce arbitrary
     // values that the VM oracle does not.
-    const vmSim = await model.simulate({}, { engine: 'vm', enableLtm: true });
+    const vmSim = await model.simulate({}, { engine: 'vm' });
     await vmSim.runToEnd();
     const vmLinks = await vmSim.getLinks();
 
@@ -275,15 +314,16 @@ describe('LTM on the wasm engine (public API)', () => {
 
   it('Run.links populated for wasm LTM run', async () => {
     const model = await project.mainModel();
-    const vmRun = await model.run({}, { analyzeLtm: true, engine: 'vm' });
-    const wasmRun = await model.run({}, { analyzeLtm: true, engine: 'wasm' });
+    const vmRun = await model.run({}, { engine: 'vm' });
+    const wasmRun = await model.run({}, { engine: 'wasm' });
 
     expect(wasmRun).toBeInstanceOf(Run);
-    expect(wasmRun.links.length).toBeGreaterThan(0);
+    const [vmLinks, wasmLinks] = await Promise.all([vmRun.links(), wasmRun.links()]);
+    expect(wasmLinks.length).toBeGreaterThan(0);
 
     // The Run-level link set, polarities, and scores match the VM run.
-    const vmByKey = linksByKey(vmRun.links);
-    const wasmByKey = linksByKey(wasmRun.links);
+    const vmByKey = linksByKey(vmLinks);
+    const wasmByKey = linksByKey(wasmLinks);
     expect(wasmByKey.size).toBe(vmByKey.size);
     expect([...wasmByKey.keys()].sort()).toEqual([...vmByKey.keys()].sort());
 
@@ -302,7 +342,7 @@ describe('LTM on the wasm engine (public API)', () => {
 });
 
 // AC3.2 (TS side): an LTM model the wasm backend cannot compile rejects from
-// Model.simulate({engine:'wasm', enableLtm:true}) as a thrown Error -- the
+// Model.simulate({engine:'wasm'}) as a thrown Error -- the
 // DirectBackend deliberately has no VM fallback (see src/engine/CLAUDE.md).
 // The fixture in test/ltm_dynamic_range_unsupported/ is the same XMILE the
 // engine/FFI Rust tests use (single source of truth), combining a feedback
@@ -337,11 +377,11 @@ describe('LTM on the wasm engine: unsupported model', () => {
     // DirectBackend surfaces as a thrown Error (no silent VM fallback, no
     // silently-wrong result slab). We do not pin the exact error text -- the
     // message is allowed to evolve -- only that simulate rejects.
-    await expect(model.simulate({}, { engine: 'wasm', enableLtm: true })).rejects.toThrow();
+    await expect(model.simulate({}, { engine: 'wasm' })).rejects.toThrow();
 
     // The same model simulates fine on the VM with LTM enabled: confirming
     // the limitation is wasm-backend-specific, not a structural model error.
-    const vmSim = await model.simulate({}, { engine: 'vm', enableLtm: true });
+    const vmSim = await model.simulate({}, { engine: 'vm' });
     await vmSim.runToEnd();
     const stepCount = await vmSim.getStepCount();
     expect(stepCount).toBeGreaterThan(0);

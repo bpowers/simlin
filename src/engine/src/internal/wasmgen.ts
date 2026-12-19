@@ -131,18 +131,11 @@ export function decodeWasmError(word: bigint): WasmRuntimeError | undefined {
  * re-serializing -- libsimlin treats those bytes as the canonical layout.
  *
  * @param model Model pointer (owned by the caller).
- * @param enableLtm Changes nothing in the module: the loops and link scores of a
- *   run of it are worked out from what it saved.
  * @returns The wasm blob bytes and the serialized WasmLayout bytes.
  */
-export function simlin_model_compile_to_wasm(
-  model: SimlinModelPtr,
-  enableLtm: boolean,
-): { wasm: Uint8Array; layout: Uint8Array } {
+export function simlin_model_compile_to_wasm(model: SimlinModelPtr): { wasm: Uint8Array; layout: Uint8Array } {
   const fn = getExports().simlin_model_compile_to_wasm as (
     model: number,
-    ltmEnabled: number,
-    ltmDiscoveryMode: number,
     outWasm: number,
     outWasmLen: number,
     outLayout: number,
@@ -157,8 +150,7 @@ export function simlin_model_compile_to_wasm(
   const outErrPtr = allocOutPtr();
 
   try {
-    // Neither flag changes the module.
-    fn(model, enableLtm ? 1 : 0, 0, outWasmPtr, outWasmLenPtr, outLayoutPtr, outLayoutLenPtr, outErrPtr);
+    fn(model, outWasmPtr, outWasmLenPtr, outLayoutPtr, outLayoutLenPtr, outErrPtr);
     const errPtr = readOutPtr(outErrPtr);
 
     if (errPtr !== 0) {

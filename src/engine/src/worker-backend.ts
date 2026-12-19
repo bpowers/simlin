@@ -537,12 +537,11 @@ export class WorkerBackend implements EngineBackend {
 
   // ---- Sim operations ----
 
-  simNew(modelHandle: ModelHandle, enableLtm: boolean, engine?: SimEngine): Promise<SimHandle> {
+  simNew(modelHandle: ModelHandle, engine?: SimEngine): Promise<SimHandle> {
     return this.sendRequest<SimHandle>((requestId) => ({
       type: 'simNew',
       requestId,
       modelHandle,
-      enableLtm,
       engine,
     }));
   }

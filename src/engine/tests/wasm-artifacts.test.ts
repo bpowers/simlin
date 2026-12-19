@@ -62,7 +62,7 @@ describe.each(['libsimlin.wasm', 'libsimlin-browser.wasm'])('%s starts', (name) 
     const handle = call.simlin_project_open_json(at, text.length, 0, err);
     expect(handle).not.toBe(0);
     const main = call.simlin_project_get_model(handle, 0, err);
-    call.simlin_model_compile_to_wasm(main, 0, 0, wasm, wasmLen, layout, layoutLen, err);
+    call.simlin_model_compile_to_wasm(main, wasm, wasmLen, layout, layoutLen, err);
     return new DataView(memoryNow()).getUint32(wasmLen, true);
   }
 

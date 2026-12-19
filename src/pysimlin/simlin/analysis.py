@@ -38,29 +38,6 @@ class LinkPolarity(IntEnum):
             return "?"
 
 
-class LtmMode(IntEnum):
-    """Whether a simulation was asked for its loops, and they have scores.
-
-    Integer values mirror the C ``SimlinLtmMode`` enum:
-
-    - ``DISABLED`` (0): the simulation was created with ``enable_ltm=False``, or
-      its model has a conveyor or a queue, whose loops have no scores.
-    - ``EXHAUSTIVE`` (1): it was created with ``enable_ltm=True``.
-    - ``DISCOVERY`` (2): never given. Whether every loop was looked at is
-      :attr:`Run.loops_complete`.
-
-    ``str(mode)`` yields the lowercase name (``"disabled"`` / ``"exhaustive"``),
-    which is what :attr:`Run.ltm_mode` returns.
-    """
-
-    DISABLED = 0
-    EXHAUSTIVE = 1
-    DISCOVERY = 2
-
-    def __str__(self) -> str:
-        return self.name.lower()
-
-
 class LoopPolarity(IntEnum):
     """Polarity of a feedback loop.
 

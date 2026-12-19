@@ -76,17 +76,6 @@ pub enum SimlinLinkPolarity {
     Unknown = 2,
 }
 
-/// What `simlin_sim_get_ltm_mode` says of a simulation: whether its loops were
-/// asked for when it was made, and have scores. `Discovery` is never given: a
-/// list of loops says itself whether it is all of them (`SimlinLoops::complete`).
-#[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SimlinLtmMode {
-    Disabled = 0,
-    Exhaustive = 1,
-    Discovery = 2,
-}
-
 /// JSON format specifier for C API
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

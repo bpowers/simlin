@@ -1848,22 +1848,27 @@ describe('ProjectController saves and server-version bookkeeping (#958)', () => 
 });
 
 describe('ProjectController sim runs', () => {
-  it('attaches sim data to main and falls back to non-LTM on first-run failure', async () => {
-    let firstRun = true;
-    const { controller, engine, errors } = await openController({
-      run: () => {
-        if (firstRun) {
-          firstRun = false;
-          throw new Error('LTM blew up');
-        }
-        return fakeRun({ time: [0, 1], a: [10, 20] });
-      },
-    });
-    expect(errors.map((e) => e.message)).toEqual(['LTM blew up']);
-    expect(engine.runCalls).toHaveLength(2);
-    expect(engine.runCalls[1].analyzeLtm).toBe(false);
+  it('attaches the series of a run to main, and lets go of the run', async () => {
+    let disposed = 0;
+    const run = { ...fakeRun({ time: [0, 1], a: [10, 20] }), dispose: async () => void disposed++ };
+    const { controller, engine, errors } = await openController({ run: () => run });
+    expect(errors).toEqual([]);
+    expect(engine.runCalls).toHaveLength(1);
+    expect(disposed).toBe(1);
     expect(controller.getSnapshot().data.has('a')).toBe(true);
     expect(controller.getSnapshot().project?.models.get('main')?.variables.get('a')?.data).toBeDefined();
+    await controller.dispose();
+  });
+
+  it('reports a run that failed, once, and has no series of it', async () => {
+    const { controller, engine, errors } = await openController({
+      run: () => {
+        throw new Error('it blew up');
+      },
+    });
+    expect(errors.map((e) => e.message)).toEqual(['it blew up']);
+    expect(engine.runCalls).toHaveLength(1);
+    expect(controller.getSnapshot().data.size).toBe(0);
     await controller.dispose();
   });
 
@@ -1995,9 +2000,8 @@ describe('ProjectController results before the rest', () => {
     fails = true;
     expect(await controller.enqueueModelEdit(equation('2'))).toBe(true);
     await controller.whenIdle();
-    // The run and the retry without loops, once each.
-    expect(errors.map((e) => e.message)).toEqual(['no such run', 'no such run']);
-    expect(since().filter((call) => call === 'run')).toHaveLength(2);
+    expect(errors.map((e) => e.message)).toEqual(['no such run']);
+    expect(since().filter((call) => call === 'run')).toHaveLength(1);
     expect(saves).toHaveLength(1);
     expect(a()).toBe(before);
     await controller.dispose();
@@ -2421,7 +2425,11 @@ describe('ProjectController sim series identity', () => {
       const names = Object.keys(series);
       const all = new Float64Array(names.flatMap((name) => series[name]));
       const at = (name: string) => names.indexOf(name) * 3;
-      return { varNames: names, getSeries: (name: string) => all.subarray(at(name), at(name) + 3) };
+      return {
+        varNames: names,
+        getSeries: (name: string) => all.subarray(at(name), at(name) + 3),
+        dispose: () => Promise.resolve(),
+      };
     };
     const results = [first, { ...first, b: [4, 5, 7] }];
     let call = 0;

@@ -47,7 +47,7 @@ fn test_get_incoming_links() {
         expect_no_error(err_get_model, "get_model");
         assert!(!model.is_null());
         err = ptr::null_mut();
-        let sim = simlin_sim_new(model, false, &mut err as *mut *mut SimlinError);
+        let sim = simlin_sim_new(model, &mut err as *mut *mut SimlinError);
         assert!(err.is_null());
         assert!(!sim.is_null());
 
@@ -728,12 +728,12 @@ fn test_analyze_get_links() {
         expect_no_error(err_get_model, "get_model");
         assert!(!model.is_null());
         err = ptr::null_mut();
-        let sim = simlin_sim_new(model, false, &mut err as *mut *mut SimlinError);
+        let sim = simlin_sim_new(model, &mut err as *mut *mut SimlinError);
         assert!(err.is_null());
         assert!(!sim.is_null());
 
         err = ptr::null_mut();
-        let links = simlin_analyze_get_links(sim, false, &mut err as *mut *mut SimlinError);
+        let links = simlin_analyze_get_links(sim, &mut err as *mut *mut SimlinError);
         assert!(err.is_null());
         assert!(!links.is_null());
         assert!((*links).count > 0, "Should have detected causal links");
@@ -791,7 +791,7 @@ fn test_analyze_get_links() {
         expect_no_error(err_get_model_ltm, "get_model");
         assert!(!model_ltm.is_null());
         err = ptr::null_mut();
-        let sim_ltm = simlin_sim_new(model_ltm, true, &mut err as *mut *mut SimlinError);
+        let sim_ltm = simlin_sim_new(model_ltm, &mut err as *mut *mut SimlinError);
         assert!(err.is_null());
         assert!(!sim_ltm.is_null());
 
@@ -802,7 +802,7 @@ fn test_analyze_get_links() {
         // Get links with scores
         err = ptr::null_mut();
         let links_with_scores =
-            simlin_analyze_get_links(sim_ltm, false, &mut err as *mut *mut SimlinError);
+            simlin_analyze_get_links(sim_ltm, &mut err as *mut *mut SimlinError);
         assert!(err.is_null());
         assert!(!links_with_scores.is_null());
         assert!((*links_with_scores).count > 0);
@@ -896,12 +896,12 @@ fn test_link_scored_input_count_reports_group_size() {
         assert!(err.is_null());
         let model = simlin_project_get_model(proj, ptr::null(), &mut err);
         assert!(err.is_null());
-        let sim = simlin_sim_new(model, true, &mut err);
+        let sim = simlin_sim_new(model, &mut err);
         assert!(err.is_null());
         simlin_sim_run_to_end(sim, &mut err);
         assert!(err.is_null());
 
-        let links = simlin_analyze_get_links(sim, false, &mut err);
+        let links = simlin_analyze_get_links(sim, &mut err);
         assert!(err.is_null());
         let slice = std::slice::from_raw_parts((*links).links, (*links).count);
 
@@ -1004,13 +1004,13 @@ fn test_relative_link_score_normalizes_per_target() {
         assert!(err.is_null());
         assert!(!model.is_null());
 
-        let sim = simlin_sim_new(model, true, &mut err);
+        let sim = simlin_sim_new(model, &mut err);
         assert!(err.is_null());
         assert!(!sim.is_null());
         simlin_sim_run_to_end(sim, &mut err);
         assert!(err.is_null());
 
-        let links = simlin_analyze_get_links(sim, false, &mut err);
+        let links = simlin_analyze_get_links(sim, &mut err);
         assert!(err.is_null());
         assert!(!links.is_null());
         let slice = std::slice::from_raw_parts((*links).links, (*links).count);
@@ -1121,12 +1121,12 @@ fn test_analyze_get_links_no_loops() {
         expect_no_error(err_get_model, "get_model");
         assert!(!model.is_null());
         err = ptr::null_mut();
-        let sim = simlin_sim_new(model, false, &mut err as *mut *mut SimlinError);
+        let sim = simlin_sim_new(model, &mut err as *mut *mut SimlinError);
         assert!(err.is_null());
         assert!(!sim.is_null());
 
         err = ptr::null_mut();
-        let links = simlin_analyze_get_links(sim, false, &mut err as *mut *mut SimlinError);
+        let links = simlin_analyze_get_links(sim, &mut err as *mut *mut SimlinError);
         assert!(err.is_null());
         assert!(!links.is_null());
 
@@ -1159,8 +1159,7 @@ fn test_analyze_get_links_null_safety() {
     unsafe {
         // Test with null sim
         let mut err: *mut SimlinError = ptr::null_mut();
-        let links =
-            simlin_analyze_get_links(ptr::null_mut(), false, &mut err as *mut *mut SimlinError);
+        let links = simlin_analyze_get_links(ptr::null_mut(), &mut err as *mut *mut SimlinError);
         assert!(links.is_null());
 
         // Test free with null (should not crash)
@@ -1197,7 +1196,7 @@ fn test_analyze_get_relative_loop_score_renamed() {
         expect_no_error(err_get_model, "get_model");
         assert!(!model.is_null());
         err = ptr::null_mut();
-        let sim = simlin_sim_new(model, true, &mut err as *mut *mut SimlinError); // Enable LTM for relative loop scores
+        let sim = simlin_sim_new(model, &mut err as *mut *mut SimlinError); // Enable LTM for relative loop scores
         assert!(err.is_null());
         assert!(!sim.is_null());
 
@@ -1287,7 +1286,7 @@ unsafe fn setup_two_loop_sim() -> (*mut SimlinProject, *mut SimlinModel, *mut Si
     assert!(!model.is_null());
 
     err = ptr::null_mut();
-    let sim = simlin_sim_new(model, true, &mut err);
+    let sim = simlin_sim_new(model, &mut err);
     assert!(err.is_null());
     assert!(!sim.is_null());
 
@@ -1724,7 +1723,7 @@ unsafe fn open_arrayed_sim_with_ltm(
     assert!(!model.is_null());
 
     err = ptr::null_mut();
-    let sim = simlin_sim_new(model, true, &mut err);
+    let sim = simlin_sim_new(model, &mut err);
     assert!(err.is_null());
     assert!(!sim.is_null());
 
@@ -2106,7 +2105,7 @@ fn test_get_loop_element_count_arrayed_vs_scalar() {
         let model = simlin_project_get_model(proj, ptr::null(), &mut errm);
         assert!(errm.is_null());
         err = ptr::null_mut();
-        let sim = simlin_sim_new(model, true, &mut err);
+        let sim = simlin_sim_new(model, &mut err);
         assert!(err.is_null());
         err = ptr::null_mut();
         simlin_sim_run_to_end(sim, &mut err);
@@ -2315,7 +2314,7 @@ fn a_runs_loops_have_their_scores_and_say_that_they_are_all() {
     unsafe {
         let (proj, model) = open_reinforcing_loop_model();
         let mut err: *mut SimlinError = ptr::null_mut();
-        let sim = simlin_sim_new(model, false, &mut err);
+        let sim = simlin_sim_new(model, &mut err);
         expect_no_error(err, "creating a simulation");
         simlin_sim_run_to_end(sim, &mut err);
         expect_no_error(err, "running it");
@@ -2383,7 +2382,7 @@ fn loops_that_are_not_all_say_so() {
         let project = engine_serde::serialize(&dense.build_datamodel()).unwrap();
         let (proj, model) = open_project_and_model(&project.encode_to_vec());
         let mut err: *mut SimlinError = ptr::null_mut();
-        let sim = simlin_sim_new(model, false, &mut err);
+        let sim = simlin_sim_new(model, &mut err);
         expect_no_error(err, "creating a simulation");
         simlin_sim_run_to_end(sim, &mut err);
         expect_no_error(err, "running it");
@@ -2408,8 +2407,6 @@ fn loops_that_are_not_all_say_so() {
         simlin_project_unref(proj);
     }
 }
-
-// === LTM mode signal (Task A) and macro-internal link collapse (Task B) ===
 
 /// Build a SMTH1-in-feedback-loop protobuf (mirrors the engine's
 /// `smooth_polarity` fixture). SMTH1 expands to a stdlib module, so the causal
@@ -2457,81 +2454,28 @@ unsafe fn snapshot_link_edges(links: *mut SimlinLinks) -> Vec<(String, String)> 
         .collect()
 }
 
-#[test]
-fn ltm_mode_is_exhaustive_for_small_model() {
-    let buf = build_smooth_feedback_protobuf();
-    unsafe {
-        let (proj, model) = open_project_and_model(&buf);
-        let mut err: *mut SimlinError = ptr::null_mut();
-        let sim = simlin_sim_new(model, true, &mut err);
-        assert!(err.is_null());
-
-        let mut err: *mut SimlinError = ptr::null_mut();
-        let mode = simlin_sim_get_ltm_mode(sim, &mut err);
-        assert!(err.is_null());
-        assert_eq!(mode, SimlinLtmMode::Exhaustive);
-
-        simlin_sim_unref(sim);
-        simlin_model_unref(model);
-        simlin_project_unref(proj);
-    }
-}
-
-#[test]
-fn ltm_mode_is_disabled_when_ltm_off() {
-    let buf = build_smooth_feedback_protobuf();
-    unsafe {
-        let (proj, model) = open_project_and_model(&buf);
-        let mut err: *mut SimlinError = ptr::null_mut();
-        let sim = simlin_sim_new(model, false, &mut err);
-        assert!(err.is_null());
-
-        let mut err: *mut SimlinError = ptr::null_mut();
-        let mode = simlin_sim_get_ltm_mode(sim, &mut err);
-        assert!(err.is_null());
-        assert_eq!(mode, SimlinLtmMode::Disabled);
-
-        simlin_sim_unref(sim);
-        simlin_model_unref(model);
-        simlin_project_unref(proj);
-    }
-}
-
-#[test]
-fn ltm_mode_null_sim_errors_without_panic() {
-    unsafe {
-        let mut err: *mut SimlinError = ptr::null_mut();
-        let mode = simlin_sim_get_ltm_mode(ptr::null_mut(), &mut err);
-        assert_eq!(mode, SimlinLtmMode::Disabled);
-        assert!(!err.is_null());
-        simlin_error_free(err);
-    }
-}
-
-/// A link through a macro is one link, from what goes in to what the macro is of,
-/// whichever view is asked for: what is inside is nobody's variable.
+/// A link through a macro is one link, from what goes in to what the macro is of:
+/// what is inside is nobody's variable.
 #[test]
 fn a_link_through_a_macro_is_one_link() {
     let buf = build_smooth_feedback_protobuf();
     unsafe {
         let (proj, model) = open_project_and_model(&buf);
         let mut err: *mut SimlinError = ptr::null_mut();
-        let sim = simlin_sim_new(model, true, &mut err);
+        let sim = simlin_sim_new(model, &mut err);
         assert!(err.is_null());
         simlin_sim_run_to_end(sim, &mut err);
         assert!(err.is_null());
 
-        for include_internal in [false, true] {
-            let links = simlin_analyze_get_links(sim, include_internal, &mut err);
-            assert!(err.is_null());
-            let edges = snapshot_link_edges(links);
-            simlin_free_links(links);
-            assert!(edges
-                .iter()
-                .all(|(f, t)| !f.starts_with('$') && !t.starts_with('$')));
-            let through = ("level".to_string(), "smoothed_level".to_string());
-            assert!(edges.contains(&through), "{edges:?}");
-        }
+        let links = simlin_analyze_get_links(sim, &mut err);
+        assert!(err.is_null());
+        let edges = snapshot_link_edges(links);
+        simlin_free_links(links);
+        assert!(edges
+            .iter()
+            .all(|(f, t)| !f.starts_with('$') && !t.starts_with('$')));
+        let through = ("level".to_string(), "smoothed_level".to_string());
+        assert!(edges.contains(&through), "{edges:?}");
         simlin_sim_unref(sim);
         simlin_model_unref(model);
         simlin_project_unref(proj);
@@ -2544,14 +2488,14 @@ fn collapsed_macro_edge_carries_composite_score() {
     unsafe {
         let (proj, model) = open_project_and_model(&buf);
         let mut err: *mut SimlinError = ptr::null_mut();
-        let sim = simlin_sim_new(model, true, &mut err);
+        let sim = simlin_sim_new(model, &mut err);
         assert!(err.is_null());
         let mut err: *mut SimlinError = ptr::null_mut();
         simlin_sim_run_to_end(sim, &mut err);
         assert!(err.is_null());
 
         let mut err: *mut SimlinError = ptr::null_mut();
-        let links_ptr = simlin_analyze_get_links(sim, false, &mut err);
+        let links_ptr = simlin_analyze_get_links(sim, &mut err);
         assert!(err.is_null());
         let count = (*links_ptr).count;
         let slice = std::slice::from_raw_parts((*links_ptr).links, count);
@@ -2645,9 +2589,6 @@ fn a_named_loop_has_its_name_and_its_scores() {
     unsafe {
         let (proj, model, sim) = open_arrayed_sim_with_ltm(&buf);
         let mut err: *mut SimlinError = ptr::null_mut();
-        let mode = simlin_sim_get_ltm_mode(sim, &mut err);
-        assert!(err.is_null() && mode == SimlinLtmMode::Exhaustive);
-
         let mut ids = Vec::new();
         for loops in [
             simlin_analyze_get_loops(model, &mut err),
@@ -2810,7 +2751,7 @@ unsafe fn setup_logistic_sign_flip_sim() -> (*mut SimlinProject, *mut SimlinMode
     assert!(!model.is_null());
     assert!(err.is_null());
 
-    let sim = simlin_sim_new(model, true, &mut err);
+    let sim = simlin_sim_new(model, &mut err);
     assert!(!sim.is_null());
     assert!(err.is_null());
 
@@ -2981,7 +2922,7 @@ fn competing_sign_flip_through_the_c_abi(
         let model = simlin_project_get_model(proj, ptr::null(), &mut err);
         assert!(!model.is_null());
         assert!(err.is_null());
-        let sim = simlin_sim_new(model, true, &mut err);
+        let sim = simlin_sim_new(model, &mut err);
         assert!(!sim.is_null());
         assert!(err.is_null());
         simlin_sim_run_to_end(sim, &mut err);
@@ -3093,7 +3034,7 @@ fn runtime_loops_without_run_errors() {
         assert!(!proj.is_null());
         let model = simlin_project_get_model(proj, ptr::null(), &mut err);
         assert!(!model.is_null());
-        let sim = simlin_sim_new(model, true, &mut err);
+        let sim = simlin_sim_new(model, &mut err);
         assert!(!sim.is_null());
         assert!(err.is_null());
 
@@ -3361,7 +3302,7 @@ fn a_simulation_keeps_its_loops_when_the_project_is_edited() {
             expect_no_error(err, "loop element count");
             n
         };
-        let fresh = simlin_sim_new(model, true, &mut err);
+        let fresh = simlin_sim_new(model, &mut err);
         expect_no_error(err, "sim_new on the widened model");
         assert_eq!(element_count(fresh), 3, "the edited model's loop is 3 wide");
         simlin_sim_unref(fresh);

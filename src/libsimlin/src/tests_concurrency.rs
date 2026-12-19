@@ -78,7 +78,7 @@ fn test_concurrent_add_model_and_sim_new_no_spurious_not_simulatable() {
                 }
 
                 let mut sim_error: *mut SimlinError = std::ptr::null_mut();
-                let sim = simlin_sim_new(model, false, &mut sim_error);
+                let sim = simlin_sim_new(model, &mut sim_error);
 
                 if !sim_error.is_null() {
                     let code = simlin_error_get_code(sim_error);
@@ -346,7 +346,7 @@ fn test_issue_298_sim_new_blocks_until_patch_decision() {
         assert!(!model.is_null(), "model lookup should succeed");
         assert!(out_error.is_null(), "model lookup should not error");
 
-        let sim = simlin_sim_new(model, false, &mut out_error);
+        let sim = simlin_sim_new(model, &mut out_error);
         assert!(!sim.is_null(), "sim_new should succeed");
         assert!(out_error.is_null(), "sim_new should not error");
 
@@ -534,7 +534,7 @@ fn test_concurrent_patches_no_lost_update() {
         let mut out_error: *mut SimlinError = std::ptr::null_mut();
         let model = simlin_project_get_model(proj, std::ptr::null(), &mut out_error);
         assert!(!model.is_null(), "model lookup should succeed");
-        let sim = simlin_sim_new(model, false, &mut out_error);
+        let sim = simlin_sim_new(model, &mut out_error);
         assert!(!sim.is_null(), "sim creation should succeed");
         assert!(out_error.is_null());
 
@@ -818,7 +818,7 @@ fn a_persons_work_on_a_project_waits_for_no_tool_call() {
                 assert!(err.is_null(), "the edit lands");
             }
             let mut err: *mut SimlinError = ptr::null_mut();
-            let sim = simlin_sim_new(model, true, &mut err);
+            let sim = simlin_sim_new(model, &mut err);
             assert!(err.is_null());
             simlin_sim_run_to_end(sim, &mut err);
             assert!(err.is_null());

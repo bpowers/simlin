@@ -37,8 +37,7 @@ class TestModuleInputPortPolarity:
         assert structural[0].polarity == LoopPolarity.UNDETERMINED
         assert structural[0].polarity_confidence == 0.0
 
-        run = model.run(analyze_loops=True)
-        assert run.ltm_mode == "exhaustive"
+        run = model.run()
         assert len(run.loops) == 1
         assert run.loops[0].id == "b1"
         assert run.loops[0].polarity == LoopPolarity.BALANCING
@@ -51,5 +50,5 @@ class TestModuleInputPortPolarity:
             patch.upsert(Flow(name="f", equation="SMTH1(0.1 * s, 4)"))
         structural = model.loops
         assert [(lp.id, lp.polarity) for lp in structural] == [("r1", LoopPolarity.REINFORCING)]
-        run = model.run(analyze_loops=True)
+        run = model.run()
         assert [(lp.id, lp.polarity) for lp in run.loops] == [("r1", LoopPolarity.REINFORCING)]

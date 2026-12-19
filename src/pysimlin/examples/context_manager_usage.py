@@ -129,9 +129,8 @@ def advanced_analysis_with_context_managers():
             links = model.get_links()
             print(f"Causal links: {len(links)}")
 
-            # Run simulation with LTM for detailed analysis
-            with model.simulate(enable_ltm=True) as sim:
-                print("\nRunning simulation with LTM analysis...")
+            with model.simulate() as sim:
+                print("\nRunning simulation...")
                 sim.run_to_end()
 
                 # Get comprehensive results

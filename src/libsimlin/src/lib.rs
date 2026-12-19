@@ -127,7 +127,7 @@ pub use tools::*;
 use contents::ModelReads;
 pub use ffi::{
     SimlinDominantPeriod, SimlinJsonFormat, SimlinLink, SimlinLinkPolarity, SimlinLinks,
-    SimlinLoop, SimlinLoopPolarity, SimlinLoops, SimlinLtmMode, SimlinPartition, SimlinSaveFormat,
+    SimlinLoop, SimlinLoopPolarity, SimlinLoops, SimlinPartition, SimlinSaveFormat,
 };
 pub use ffi_error::{ErrorDetail as ErrorDetailData, FfiError, SimlinError};
 use lock_order::{OrderedMutex, Rank};
@@ -498,11 +498,11 @@ pub struct SimlinProject {
     /// -- a run, the loops, what is wrong with the model -- keeps no one waiting,
     /// and an edit that lands meanwhile leaves it the contents it has.
     pub datamodel: OrderedMutex<ProjectContents>,
-    /// Whether any simulation of this project was made with `enable_ltm`. A model
-    /// with a conveyor or a queue then gets a warning that its loops have no
+    /// Whether anyone asked for the loops or the links of a run of this project. A
+    /// model with a conveyor or a queue then gets a warning that they have no
     /// scores (`simlin_project_get_errors`), which is of no interest to one who
     /// never asked for them (GH #466).
-    pub(crate) ltm_requested: AtomicBool,
+    pub(crate) scores_requested: AtomicBool,
     pub ref_count: AtomicUsize,
 }
 
@@ -512,7 +512,7 @@ impl SimlinProject {
     pub(crate) fn new(datamodel: simlin_base::datamodel::Project) -> SimlinProject {
         SimlinProject {
             datamodel: OrderedMutex::new(Rank::Contents, ProjectContents::new(datamodel)),
-            ltm_requested: AtomicBool::new(false),
+            scores_requested: AtomicBool::new(false),
             ref_count: AtomicUsize::new(1),
         }
     }
@@ -622,7 +622,6 @@ impl SimState {
 /// Opaque simulation structure
 pub struct SimlinSim {
     pub(crate) model: *const SimlinModel,
-    pub(crate) enable_ltm: bool,
     pub(crate) state: OrderedMutex<SimState>,
     pub ref_count: AtomicUsize,
 }

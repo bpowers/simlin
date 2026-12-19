@@ -258,7 +258,7 @@ describe('DirectBackend', () => {
     beforeEach(() => {
       projectHandle = backend.projectOpenXmile(loadTestXmile());
       modelHandle = backend.projectGetModel(projectHandle, null);
-      simHandle = backend.simNew(modelHandle, false);
+      simHandle = backend.simNew(modelHandle);
     });
 
     afterEach(() => {
@@ -328,7 +328,7 @@ describe('DirectBackend', () => {
     it('should allow double-dispose of sim (idempotent)', () => {
       const projectHandle = backend.projectOpenXmile(loadTestXmile());
       const modelHandle = backend.projectGetModel(projectHandle, null);
-      const simHandle = backend.simNew(modelHandle, false);
+      const simHandle = backend.simNew(modelHandle);
       backend.simDispose(simHandle);
       expect(() => backend.simDispose(simHandle)).not.toThrow();
       backend.modelDispose(modelHandle);
@@ -352,7 +352,7 @@ describe('DirectBackend', () => {
     it('should throw when operating on disposed sim', () => {
       const projectHandle = backend.projectOpenXmile(loadTestXmile());
       const modelHandle = backend.projectGetModel(projectHandle, null);
-      const simHandle = backend.simNew(modelHandle, false);
+      const simHandle = backend.simNew(modelHandle);
       backend.simDispose(simHandle);
       expect(() => backend.simRunToEnd(simHandle)).toThrow(/disposed/);
       backend.modelDispose(modelHandle);
@@ -362,7 +362,7 @@ describe('DirectBackend', () => {
     it('should invalidate child handles when project is disposed', () => {
       const projectHandle = backend.projectOpenXmile(loadTestXmile());
       const modelHandle = backend.projectGetModel(projectHandle, null);
-      const simHandle = backend.simNew(modelHandle, false);
+      const simHandle = backend.simNew(modelHandle);
 
       backend.projectDispose(projectHandle);
 

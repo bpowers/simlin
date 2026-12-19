@@ -78,7 +78,7 @@ Do not add a re-export shim for that surface -- a second spelling of the same ty
     What a model comes to, with what there is to say of it, is kept with the contents until they change (`SimlinProject::compilation`, `ProjectContents`), so this, `simlin_project_get_errors`, `simlin_sim_new` and the patch before them are one compile
   - `simlin_project_get_errors()` - Collect all diagnostics.
     They are the engine's `Compilation::diagnostics`, from the contents alone, and why the model does not run where none of them says it.
-    A conveyor or a queue has no loop scores, and a project in which a simulation was made with `enable_ltm` gets a warning that names the stock (`simulation::loop_advice`, GH #466).
+    A conveyor or a queue has no loop scores, and a project of which the loops or the links of a run were asked for gets a warning that names the stock (`simulation::loop_advice`, GH #466; `scores_requested`, a set-once `AtomicBool` on `SimlinProject`).
     Each `SimlinErrorDetail` carries a `severity` field (`SimlinErrorSeverity { Error, Warning }`) read off `errors::FormattedError.severity`, which the engine populates from the originating `Diagnostic.severity` (a `format_simulation_error` detail -- a compile/VM-validation failure with no diagnostic behind it -- is `Error` by construction).
     Threading it on the `FormattedError` rather than alongside it (GH #919) means the severity can neither be forgotten at a call site nor drift from the wording of `message`, which the engine now words from the same field.
 
@@ -88,7 +88,6 @@ Do not add a re-export shim for that surface -- a second spelling of the same ty
   - `simlin_sim_new()` - Compile and create a simulation.
     It makes the engine's `Simulation` and a `Run` of it, and which of the engine's two compilers is behind them is the engine's to say (`simulation::runs_on_bytecode`).
     It is compiled from the contents alone, or taken from the compile that is kept with them, so it waits for no one and no one waits for it.
-    `enable_ltm` only has `simlin_project_get_errors` say so where a model's loops have no scores (`ltm_requested`, a set-once `AtomicBool` on `SimlinProject`)
   - `simlin_sim_{ref,unref}()` - Reference counting
   - `simlin_sim_run_to()`, `simlin_sim_run_to_end()`, `simlin_sim_reset()`
   - `simlin_sim_get_value()`, `simlin_sim_set_value()`, `simlin_sim_get_series()`, `simlin_sim_get_initial_value()`
@@ -102,13 +101,13 @@ Do not add a re-export shim for that surface -- a second spelling of the same ty
   - `simlin_model_get_dependencies()`, `simlin_model_get_links()`, `simlin_model_get_equations()`
   - `simlin_model_get_equation(model, ident, out_buffer, out_len, out_error)` - A variable's equations as JSON (`simlin_edit::equation_view::variable_equation`): the equation every element follows and a cell per element, each text with its parse tree, read from the shared contents; what a native host draws an equation from, where the web app's KaTeX preview reads `simlin_model_get_latex_equation`.
     Its header says spans are UTF-8 byte offsets, for hosts whose strings are UTF-16
-  - `simlin_model_compile_to_wasm(model, ltm_enabled, ltm_discovery_mode, out_wasm, out_wasm_len, out_layout, out_layout_len, out_error)` - Compile the model to a self-contained wasm module (engine `wasmgen` backend, an alternative to the VM for fast repeated re-simulation).
+  - `simlin_model_compile_to_wasm(model, out_wasm, out_wasm_len, out_layout, out_layout_len, out_error)` - Compile the model to a self-contained wasm module (engine `wasmgen` backend, an alternative to the VM for fast repeated re-simulation).
     Returns two malloc'd buffers, each freed with `simlin_free`: the wasm blob and a serialized `WasmLayout` (length-prefixed, little-endian: geometry `n_slots`/`n_chunks`/`results_offset` then a canonical-name -> slot-offset map a host strides the results region with).
     Every blob also exports `get_error() -> i64`, the engine's runtime error channel (GH #921): a host that DRIVES a blob must poll it after each `run`/`run_to`/`run_initials`, since a wasm export cannot return a `Result`. libsimlin itself never runs the blob (it only compiles one), so nothing here polls it; `simlin_wasmgen::{decode_error_word, reconstruct_error}` are the unpacker and the VM-identical message rebuilder for hosts that do.
     A CONVEYOR model can raise (a non-positive or out-of-bound transit); a queue-only or ordinary model never does, and its blob elides the guards entirely.
     It takes the contents alone, has the bytecode compiler make the program that the wasm is generated from, by the same special-stock dispatch as a run of a conveyor model -- no `SimlinSim` required -- and stores a `SimlinError` on any compile/codegen failure.
     Everything is made anew by each call, so a host keeps the module for as long as the model is the same.
-    `ltm_enabled` and `ltm_discovery_mode` do not change the module: the loops of a blob's run are had from the rows it saves (`src/analysis.rs`).
+    The loops of a blob's run are had from the rows it saves (`src/analysis.rs`).
     BOTH special stock types compile (GH #884, closed by #924): the engine routes a queue or conveyor model through the same special-stock dispatch the VM uses and emits the FIFO / belt side-table pass natively into the blob.
     Two conveyor conditions still refuse, each surfacing as a `SimlinError` rather than a mis-lowered blob: an inflow carrying a non-default `isee:spreadflow` -- `even`, `dest`, `dist`, or `source` (GH #946) -- and a `conveyor::slat_bound()` above `i32::MAX` (a soundness guard on the emitted narrowings, not a feature gap)
 
@@ -150,9 +149,8 @@ Do not add a re-export shim for that surface -- a second spelling of the same ty
     The share says nothing of a loop alone in its partition (it is one whatever the loop does); the score does.
   - `simlin_analyze_get_links(sim)`, and `simlin_model_get_links(model)` without a run - the links between the model's variables; one through a `SMTH1`, a macro or a sum inside an equation is one link.
   - `simlin_analyze_links_from_wasm_results` and `simlin_analyze_loops_from_wasm_results` - the same of a run that a wasm module made: the run is made again from the rows it saved (`Simulation::made_again`), and refused where they cannot say when a value was set, or where it does not come to the same rows.
-  - A model with a conveyor or a queue has no scores: its loops are those of its structure that pass none.
+  - A model with a conveyor or a queue has no scores: its loops are those of its structure that pass none, of a run by a wasm module too, and who asks for those of a run is told by `simlin_project_get_errors` (`ask_for_scores`).
   - `loops_of_run` lets go of the simulation's lock before it asks the project for anything (`src/lock_order.rs`).
-  - `enable_ltm`, `include_internal` and `simlin_sim_get_ltm_mode` choose nothing; their documentation in the header says what each still tells.
 
 ### Layout
 
@@ -252,7 +250,7 @@ Integration tests live in the single consolidated `tests/integration` harness (o
 - **`tests/integration/patch.rs`** - JSON patch application, error collection, unit warnings, XMILE patches
 - **`tests/integration/incremental.rs`** - Incremental compilation path (patch-then-sim, snapshot isolation)
 - **`tests/integration/analysis.rs`** - Causal analysis: incoming links, loop detection, loop scores, and the loops of a simulation whose project was edited after it was made
-- **`tests/integration/wasm/compile.rs`** - `simlin_model_compile_to_wasm`: both flags make one module, it is of the model as a patch left it, a compile and a codegen error, and the warning that a special stock's loops have no scores.
+- **`tests/integration/wasm/compile.rs`** - `simlin_model_compile_to_wasm`: a module is of the model as a patch left it, and a compile and a codegen error are errors.
 - **`tests/integration/wasm.rs`** - `simlin_model_compile_to_wasm`: validates and executes the returned blob under the DLR-FT interpreter (a libsimlin dev-dependency), parses the returned layout per its documented wire format, and checks the strided series against the VM via `simlin_sim_get_series`; also asserts a graceful `SimlinError` (no panic) for an unsupported model.
   `compile_to_wasm_blob_supports_resumable_run` further drives the FFI-compiled blob's resumable ABI (`run_initials`/`run_to`/`set_value`/`reset`, the additive exports) against a VM oracle driven identically through `simlin_sim_run_to`/`simlin_sim_set_value`/`simlin_sim_run_to_end`, confirming the resumable surface survives the FFI compile path and the export set grew purely additively.
   `compile_to_wasm_unsupported_model_surfaces_error` compiles a model that the wasm backend cannot lower and asserts the `SimlinError` reaches the caller.
@@ -263,7 +261,7 @@ Integration tests live in the single consolidated `tests/integration` harness (o
 - **`tests/integration/diagram.rs`** - Diagram layout sync
 - **`tests/integration/tools.rs`** - The agent tool FFI: the catalog a host reads is the engine's, a call answers JSON at the project's current revision and the change report follows an edit, a run's series reach a host through its results handle (the current run and an experiment's), a refusal is output with `out_is_error` rather than an error, the host's misuse is an error with a code that writes no output (a row per kind), a session keeps its model and project alive after their handles are released and its last release gives the model back, a change report of a model the project no longer has is refused, tool calls interleave with patches from another thread without deadlock, a loop analysis follows an edit and leaves the host's structural loop surface (`simlin_analyze_get_loops`) as it was, and an `edit_model` call makes its edit when its gate passes (the contents and the revision move together; a refused edit and an edit of what the person changed since the read change nothing; a copy keeps its contents)
 - **`tests/integration/editing.rs`** - The editing FFI from a press to an applied patch: a hit test, a creation tap and its handoff, a drag's frame (`hidden`, `elements`) and commit, a refused drop marking its target with no patch, a press that starts no drag, delete and rename patches (drawn and undrawn variables), `DoesNotExist` for a viewless model, and NULL inputs
-- **`tests/integration/errors.rs`** - Error formatting, error kind mapping, diagnostics
+- **`tests/integration/errors.rs`** - Error formatting, error kind mapping, diagnostics; that a special stock's loops have no scores, said to who asks for those of a run by any call, and to nobody before
 - **`tests/integration/memory.rs`** - Allocator alignment
 - **`tests/integration/common/mod.rs`** - Shared test helpers (`open_project_from_datamodel`)
 

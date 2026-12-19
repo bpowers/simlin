@@ -66,8 +66,7 @@ class TestNameViaEditApi:
         with model.edit() as (_current, patch):
             patch.set_loop_name("growth", ["population", "births"])
         # Re-fetch via a fresh run to confirm the model is still simulatable.
-        run = model.run(analyze_loops=True)
-        assert run.ltm_mode == "exhaustive"
+        assert model.run().loops
 
     def test_loop_name_recoverable_from_model_loops(self) -> None:
         model = _small_two_loop_model()
@@ -88,7 +87,7 @@ class TestNamedLoop:
 
     def test_a_named_loop_is_listed_with_its_name(self) -> None:
         model = _named_loop_beside_a_ring_model()
-        run = model.run(analyze_loops=True)
+        run = model.run()
         analysis = model.analyze()
         assert run.loops_complete
         for loops in (model.loops, run.loops, analysis.loops):
@@ -122,7 +121,7 @@ class TestNamedLoopOfAnArray:
 
     def test_the_name_is_of_every_elements_loop(self, arrayed_population_ltm_path) -> None:
         model = _named_loop_of_an_array_model(arrayed_population_ltm_path)
-        run = model.run(analyze_loops=True)
+        run = model.run()
         named = [loop for loop in run.loops if loop.name == "regional growth"]
         assert [loop.variables for loop in named] == [("births", "population")]
         elements = named[0].elements
@@ -135,7 +134,7 @@ class TestNamedLoopOfAnArray:
 
     def test_each_elements_loop_is_read_by_it(self, arrayed_population_ltm_path) -> None:
         model = _named_loop_of_an_array_model(arrayed_population_ltm_path)
-        with model.simulate(enable_ltm=True) as sim:
+        with model.simulate() as sim:
             sim.run_to_end()
             loop_id = next(lp.id for lp in model.loops if lp.name == "regional growth")
             assert sim.get_loop_element_count(loop_id) == 3

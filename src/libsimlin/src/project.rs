@@ -1191,6 +1191,10 @@ pub unsafe extern "C" fn simlin_project_is_simulatable(
 /// static errors (equation parsing, unit checking, etc.) and also attempts to
 /// compile the "main" model to find any compilation-time errors.
 ///
+/// Once the loops or the links of a run were asked for, a model with a conveyor or a
+/// queue has a warning that they have no scores, which names the stock
+/// (`ConveyorLtmDegraded` or `QueueLtmDegraded`).
+///
 /// The caller must free the returned error object using `simlin_error_free`.
 ///
 /// # Safety
@@ -1210,12 +1214,10 @@ pub unsafe extern "C" fn simlin_project_get_errors(
         }
     };
 
-    // Whether the model compiles is assessed without loops: they are an
-    // analysis of a model, not a part of whether it is a valid one. What the
-    // analysis has to say is asked for once any simulation of this project
-    // requested it (GH #466), and a project that never did pays nothing for it.
+    // That its loops have no scores is no part of whether a model is a valid one,
+    // and is said to who asked for them (GH #466).
     let contents = proj.datamodel.lock().unwrap().shared();
-    let advice = if proj.ltm_requested.load(Ordering::Acquire) {
+    let advice = if proj.scores_requested.load(Ordering::Acquire) {
         simlin_engine::simulation::loop_advice(&contents)
     } else {
         Vec::new()

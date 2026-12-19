@@ -30,18 +30,16 @@ import {
 /**
  * Create a new simulation context.
  * @param model Model pointer
- * @param enableLtm Have the project's errors say so where the model's loops have
- *   no scores. The loops of any simulation can be asked for.
  * @returns Simulation pointer
  */
-export function simlin_sim_new(model: SimlinModelPtr, enableLtm: boolean): SimlinSimPtr {
+export function simlin_sim_new(model: SimlinModelPtr): SimlinSimPtr {
   const exports = getExports();
-  const fn = exports.simlin_sim_new as (model: number, ltm: number, outErr: number) => number;
+  const fn = exports.simlin_sim_new as (model: number, outErr: number) => number;
 
   const outErrPtr = allocOutPtr();
 
   try {
-    const result = fn(model, enableLtm ? 1 : 0, outErrPtr);
+    const result = fn(model, outErrPtr);
     const errPtr = readOutPtr(outErrPtr);
 
     if (errPtr !== 0) {

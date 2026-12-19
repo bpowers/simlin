@@ -20,7 +20,7 @@ def load_and_run_model():
     print(f"Number of variables: {len(model.get_var_names())}")
 
     # Run simulation using the high-level API
-    run = model.run(analyze_loops=False)
+    run = model.run()
 
     print(f"Simulation completed with {len(run.results)} time steps")
     print(f"Variables in results: {list(run.results.columns[:5])}")
@@ -70,7 +70,7 @@ def work_with_dataframes():
     model = simlin.load(model_path)
 
     # Run simulation using high-level API
-    run = model.run(analyze_loops=False)
+    run = model.run()
 
     # Get results as DataFrame - it's already a DataFrame!
     df = run.results
@@ -127,8 +127,7 @@ def ltm_analysis():
     model_path = Path("../tests/fixtures/eval_order.stmx")
     model = simlin.load(model_path)
 
-    # Run simulation with loop analysis enabled
-    run = model.run(analyze_loops=True)
+    run = model.run()
 
     # Analyze loops with behavior time series
     loops_with_behavior = [loop for loop in run.loops if loop.behavior_time_series is not None]

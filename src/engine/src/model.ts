@@ -421,52 +421,37 @@ export class Model {
    * Create low-level simulation for step-by-step execution.
    * @param overrides Variable value overrides
    * @param options Simulation options. `engine` selects the execution backend
-   *   ('vm', the default, or 'wasm' for fast repeated re-runs). Both engines
-   *   support `enableLtm`, which has a Run made of the simulation carry its loops
-   *   and link scores.
+   *   ('vm', the default, or 'wasm' for fast repeated re-runs).
    * @returns Sim instance for step-by-step execution
    */
-  async simulate(
-    overrides: Record<string, number> = {},
-    options: { enableLtm?: boolean; engine?: SimEngine } = {},
-  ): Promise<Sim> {
+  async simulate(overrides: Record<string, number> = {}, options: { engine?: SimEngine } = {}): Promise<Sim> {
     this.checkDisposed();
-    const { enableLtm = false, engine = 'vm' } = options;
-    return Sim.create(this, overrides, enableLtm, engine);
+    return Sim.create(this, overrides, options.engine);
   }
 
   /**
    * Run simulation with optional variable overrides.
    *
-   * Defaults to `analyzeLtm=false` (matching `simulate()`): the loops and link
-   * scores of a run (Loops That Matter) are worked out after it, which on a large
-   * model takes longer than the run. A caller that wants them passes
-   * `{ analyzeLtm: true }`.
+   * The Run keeps its simulation to work out its loops from when they are asked for:
+   * dispose it when it has no more to say (`Run.dispose`).
    *
    * @param overrides Override values for any model variables
    * @param options Run options. `engine` selects the execution backend ('vm',
-   *   the default, or 'wasm'). `analyzeLtm: true` works on both engines; when
-   *   `analyzeLtm` is false (the default), `Run.links` and `Run.loops` are
-   *   empty regardless of engine.
+   *   the default, or 'wasm').
    * @returns Run object with results and analysis
    */
-  async run(
-    overrides: Record<string, number> = {},
-    options: { analyzeLtm?: boolean; engine?: SimEngine } = {},
-  ): Promise<Run> {
-    this.checkDisposed();
-    const { analyzeLtm = false, engine = 'vm' } = options;
-
-    const sim = await this.simulate(overrides, { enableLtm: analyzeLtm, engine });
+  async run(overrides: Record<string, number> = {}, options: { engine?: SimEngine } = {}): Promise<Run> {
+    const sim = await this.simulate(overrides, options);
     try {
       await sim.runToEnd();
-      return await sim.getRun();
-    } finally {
-      // The Run holds copies, and no caller sees the Sim, so nothing else can
-      // release it: kept, it holds its whole result table in wasm memory until
-      // the project is disposed. The synchronous form, so that a backend that
-      // failed mid-run reports that failure and not the release's.
+      return await sim.getRun(true);
+    } catch (err) {
+      // No caller sees the Sim, so nothing else can release it: kept, it holds its
+      // whole result table in wasm memory until the project is disposed. The
+      // synchronous form, so that a backend that failed mid-run reports that failure
+      // and not the release's.
       sim[Symbol.dispose]();
+      throw err;
     }
   }
 

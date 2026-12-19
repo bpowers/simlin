@@ -98,7 +98,7 @@ export interface EngineBackend {
   modelGetSimSpecsJson(handle: ModelHandle): MaybePromise<Uint8Array>;
 
   // Sim operations
-  simNew(modelHandle: ModelHandle, enableLtm: boolean, engine?: SimEngine): MaybePromise<SimHandle>;
+  simNew(modelHandle: ModelHandle, engine?: SimEngine): MaybePromise<SimHandle>;
   simDispose(handle: SimHandle): MaybePromise<void>;
   simRunTo(handle: SimHandle, time: number): MaybePromise<void>;
   simRunToEnd(handle: SimHandle): MaybePromise<void>;

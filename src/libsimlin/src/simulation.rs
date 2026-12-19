@@ -32,10 +32,9 @@ fn is_internal_var(name: &str) -> bool {
 
 /// Creates a new simulation context
 ///
-/// The loops of any simulation can be asked for once it has run, and one that
-/// nobody asks for its loops pays nothing for them. All that `enable_ltm` does is
-/// to have `simlin_project_get_errors` say so where a model's loops have no scores
-/// (a `ConveyorLtmDegraded` or `QueueLtmDegraded` warning that names the stock).
+/// The loops of any simulation can be asked for once it has run
+/// (`simlin_analyze_get_loops_runtime`), and one that nobody asks for its loops pays
+/// nothing for them.
 ///
 /// A model that does not compile still gets a simulation: the failure is
 /// kept and reported by the first call that runs it (`simlin_sim_run_to`,
@@ -47,7 +46,6 @@ fn is_internal_var(name: &str) -> bool {
 #[no_mangle]
 pub unsafe extern "C" fn simlin_sim_new(
     model: *mut SimlinModel,
-    enable_ltm: bool,
     out_error: *mut *mut SimlinError,
 ) -> *mut SimlinSim {
     clear_out_error(out_error);
@@ -59,12 +57,6 @@ pub unsafe extern "C" fn simlin_sim_new(
         }
     };
     let project_ref = &*model_ref.project;
-    if enable_ltm {
-        project_ref
-            .ltm_requested
-            .store(true, std::sync::atomic::Ordering::Release);
-    }
-
     let (_, compilation) = project_ref.compilation(&model_ref.model_name);
     let simulation = compilation.simulation();
     let (run, run_error) = match simulation.as_ref().map(Simulation::run) {
@@ -77,7 +69,6 @@ pub unsafe extern "C" fn simlin_sim_new(
     crate::model_ref(model);
     let sim = Box::new(SimlinSim {
         model: model_ref as *const _,
-        enable_ltm,
         state: OrderedMutex::new(
             Rank::SimState,
             SimState {

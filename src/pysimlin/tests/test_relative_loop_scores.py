@@ -48,7 +48,7 @@ class TestCrossElementRelativeScores:
         )
         cross = _loop_with_variables(loops, {"population", "migration_pressure", "migration_in"})
 
-        with cross_element_model.simulate(enable_ltm=True) as sim:
+        with cross_element_model.simulate() as sim:
             sim.run_to_end()
             assert sim.get_loop_element_count(births.id) == 2
             assert sim.get_loop_element_count(out_loop.id) == 2
@@ -77,8 +77,7 @@ class TestCrossElementRelativeScores:
         are together. The regions feed each other, and through no total, so there
         are periods.
         """
-        run = cross_element_model.run(analyze_loops=True)
-        assert run.ltm_mode == "exhaustive"
+        run = cross_element_model.run()
         loops = run.loops
         births = _loop_with_variables(loops, {"population", "births"})
         out_loop = _loop_with_variables(

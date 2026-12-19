@@ -105,8 +105,6 @@ fn compile_to_wasm_returns_blob_and_layout() {
         let mut err: *mut SimlinError = ptr::null_mut();
         simlin_model_compile_to_wasm(
             model,
-            false,
-            false,
             &mut out_wasm,
             &mut out_wasm_len,
             &mut out_layout,
@@ -225,8 +223,6 @@ fn compile_to_wasm_blob_supports_resumable_run() {
         let mut err: *mut SimlinError = ptr::null_mut();
         simlin_model_compile_to_wasm(
             model,
-            false,
-            false,
             &mut out_wasm,
             &mut out_wasm_len,
             &mut out_layout,
@@ -377,8 +373,6 @@ fn compile_to_wasm_unsupported_model_surfaces_error() {
         let mut err: *mut SimlinError = ptr::null_mut();
         simlin_model_compile_to_wasm(
             model,
-            false,
-            false,
             &mut out_wasm,
             &mut out_wasm_len,
             &mut out_layout,
@@ -445,8 +439,6 @@ fn compile_to_wasm_conveyor_model_runs() {
         let mut err: *mut SimlinError = ptr::null_mut();
         simlin_model_compile_to_wasm(
             model,
-            false,
-            false,
             &mut out_wasm,
             &mut out_wasm_len,
             &mut out_layout,
@@ -476,7 +468,7 @@ fn compile_to_wasm_conveyor_model_runs() {
             "graduating must be the pass-driven exit rate, got {graduating:?}"
         );
 
-        let sim = simlin_sim_new(model, false, &mut err);
+        let sim = simlin_sim_new(model, &mut err);
         assert!(
             err.is_null() && !sim.is_null(),
             "sim_new on a conveyor model"
@@ -546,8 +538,6 @@ fn compile_to_wasm_queue_model_runs() {
         let mut err: *mut SimlinError = ptr::null_mut();
         simlin_model_compile_to_wasm(
             model,
-            false,
-            false,
             &mut out_wasm,
             &mut out_wasm_len,
             &mut out_layout,
@@ -578,7 +568,7 @@ fn compile_to_wasm_queue_model_runs() {
         );
 
         // Cross-check the queue stock and the downstream stock against the VM.
-        let sim = simlin_sim_new(model, false, &mut err);
+        let sim = simlin_sim_new(model, &mut err);
         assert!(err.is_null() && !sim.is_null(), "sim_new on a queue model");
         simlin_sim_run_to_end(sim, &mut err);
         assert!(err.is_null(), "VM run of the queue model");
@@ -632,8 +622,6 @@ fn compile_to_wasm_null_outputs_error() {
         // A NULL out_layout pointer must be rejected.
         simlin_model_compile_to_wasm(
             model,
-            false,
-            false,
             &mut out_wasm,
             &mut out_wasm_len,
             ptr::null_mut(),
@@ -806,7 +794,7 @@ unsafe fn vm_series_segmented_override(
     let mut err: *mut SimlinError = ptr::null_mut();
     let model = simlin_project_get_model(project, model_name.as_ptr(), &mut err);
     assert!(err.is_null());
-    let sim = simlin_sim_new(model, false, &mut err);
+    let sim = simlin_sim_new(model, &mut err);
     assert!(err.is_null(), "sim_new should succeed");
 
     let mut err: *mut SimlinError = ptr::null_mut();
@@ -843,7 +831,7 @@ unsafe fn vm_series_with_override(
     let mut err: *mut SimlinError = ptr::null_mut();
     let model = simlin_project_get_model(project, model_name.as_ptr(), &mut err);
     assert!(err.is_null());
-    let sim = simlin_sim_new(model, false, &mut err);
+    let sim = simlin_sim_new(model, &mut err);
     assert!(err.is_null(), "sim_new should succeed");
 
     let const_c = std::ffi::CString::new(const_name).unwrap();
@@ -891,7 +879,7 @@ unsafe fn vm_series(
     let mut err: *mut SimlinError = ptr::null_mut();
     let model = simlin_project_get_model(project, model_name.as_ptr(), &mut err);
     assert!(err.is_null());
-    let sim = simlin_sim_new(model, false, &mut err);
+    let sim = simlin_sim_new(model, &mut err);
     assert!(
         err.is_null(),
         "sim_new should succeed for a supported model"
@@ -999,8 +987,6 @@ unsafe fn compile_and_run_logistic_growth() -> WasmRun {
     let mut err: *mut SimlinError = ptr::null_mut();
     simlin_model_compile_to_wasm(
         model,
-        false,
-        false,
         &mut out_wasm,
         &mut out_wasm_len,
         &mut out_layout,
@@ -1037,13 +1023,13 @@ unsafe fn vm_oracle_links(project: *mut SimlinProject) -> *mut SimlinLinks {
     let model = simlin_project_get_model(project, model_name.as_ptr(), &mut err);
     assert!(err.is_null());
     let mut err: *mut SimlinError = ptr::null_mut();
-    let sim = simlin_sim_new(model, false, &mut err);
+    let sim = simlin_sim_new(model, &mut err);
     assert!(err.is_null(), "sim_new must succeed");
     let mut err: *mut SimlinError = ptr::null_mut();
     simlin_sim_run_to_end(sim, &mut err);
     assert!(err.is_null(), "VM run_to_end must succeed");
     let mut err: *mut SimlinError = ptr::null_mut();
-    let links = simlin_analyze_get_links(sim, true, &mut err);
+    let links = simlin_analyze_get_links(sim, &mut err);
     assert!(err.is_null(), "VM analyze_get_links must succeed");
     assert!(!links.is_null());
     simlin_sim_unref(sim);
@@ -1104,7 +1090,6 @@ fn links_from_wasm_match_vm() {
             run.slab_bytes.len(),
             run.layout_bytes_ptr,
             run.layout_bytes_len,
-            true,
             &mut err,
         );
         assert!(
@@ -1251,7 +1236,7 @@ fn loops_from_wasm_match_a_simulations() {
             &mut err,
         );
         expect_no_error(err, "the loops of the blob's run");
-        let sim = simlin_sim_new(run.model, false, &mut err);
+        let sim = simlin_sim_new(run.model, &mut err);
         expect_no_error(err, "creating a simulation");
         simlin_sim_run_to_end(sim, &mut err);
         expect_no_error(err, "running it");
@@ -1322,7 +1307,6 @@ fn links_from_wasm_truncated_slab_matches_prefix() {
             run.slab_bytes.len(),
             run.layout_bytes_ptr,
             run.layout_bytes_len,
-            true,
             &mut err,
         );
         assert!(err.is_null(), "full-slab links call must succeed");
@@ -1339,7 +1323,6 @@ fn links_from_wasm_truncated_slab_matches_prefix() {
             half_slab_bytes.len(),
             run.layout_bytes_ptr,
             run.layout_bytes_len,
-            true,
             &mut err,
         );
         assert!(
@@ -1410,7 +1393,6 @@ fn links_from_wasm_rejects_invalid_slab_lengths() {
             oversize_step_bytes,
             run.layout_bytes_ptr,
             run.layout_bytes_len,
-            true,
             &mut err,
         );
         assert!(p.is_null(), "non-multiple slab length must return null");
@@ -1428,7 +1410,6 @@ fn links_from_wasm_rejects_invalid_slab_lengths() {
             overflow.len(),
             run.layout_bytes_ptr,
             run.layout_bytes_len,
-            true,
             &mut err,
         );
         assert!(p.is_null(), "over-capacity slab must return null");

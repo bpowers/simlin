@@ -1212,7 +1212,7 @@ fn test_model_null_safety() {
         simlin_error_free(err);
 
         err = ptr::null_mut();
-        let sim = simlin_sim_new(ptr::null_mut(), false, &mut err as *mut *mut SimlinError);
+        let sim = simlin_sim_new(ptr::null_mut(), &mut err as *mut *mut SimlinError);
         assert!(!err.is_null(), "sim_new(NULL model) must error");
         assert!(sim.is_null());
         assert_eq!(simlin_error_get_code(err), SimlinErrorCode::Generic);

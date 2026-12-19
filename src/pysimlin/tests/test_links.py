@@ -1,8 +1,7 @@
-"""What a run says of its analysis, and its links.
+"""The links between a model's variables, with what a run says of each; and what a run
+says of its loops where they have no scores.
 
-``Run.ltm_mode`` / ``Sim.get_ltm_mode()`` say whether loops were asked for and have
-scores; the loops can be asked for either way. A link through a macro is one link,
-from what goes in to the variable the macro is of.
+A link through a macro is one link, from what goes in to the variable the macro is of.
 """
 
 from __future__ import annotations
@@ -13,7 +12,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 import simlin
-from simlin import LtmMode
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -72,47 +70,14 @@ def _large_scc_model(total_nodes: int) -> simlin.Model:
     return model
 
 
-class TestLtmMode:
-    """Run.ltm_mode / Sim.get_ltm_mode() say whether loops were asked for."""
+class TestLoops:
+    """A run has its loops when it is asked for them, however it was made."""
 
-    def test_exhaustive_on_logistic_growth(self, logistic_model: simlin.Model) -> None:
-        """A run that was asked for its loops says so."""
-        run = logistic_model.run(analyze_loops=True)
-        assert run.ltm_mode == "exhaustive"
-
-    def test_sim_get_ltm_mode_returns_enum(self, logistic_model: simlin.Model) -> None:
-        with logistic_model.simulate(enable_ltm=True) as sim:
-            assert sim.get_ltm_mode() is LtmMode.EXHAUSTIVE
-
-    def test_disabled_when_loops_not_analyzed(self, logistic_model: simlin.Model) -> None:
-        """Without LTM the mode is `disabled`, distinguishing it from an empty
-        loop set."""
-        run = logistic_model.run(analyze_loops=False)
-        assert run.ltm_mode == "disabled"
-
-    def test_sim_disabled_without_ltm(self, logistic_model: simlin.Model) -> None:
-        with logistic_model.simulate(enable_ltm=False) as sim:
-            assert sim.get_ltm_mode() is LtmMode.DISABLED
-
-    def test_a_long_loop_is_no_other_mode(self) -> None:
+    def test_a_long_loop_is_a_loop(self) -> None:
         """A loop through many variables is found like any other."""
-        model = _large_scc_model(80)
-        run = model.run(analyze_loops=True)
-        assert run.ltm_mode == "exhaustive"
+        run = _large_scc_model(80).run()
         assert run.loops_complete
         assert [len(loop) for loop in run.loops] == [80]
-
-    def test_loops_can_be_asked_for_whether_or_not_they_were(
-        self, logistic_model: simlin.Model
-    ) -> None:
-        asked = logistic_model.run(analyze_loops=True)
-        not_asked = logistic_model.run(analyze_loops=False)
-        assert [loop.id for loop in asked.loops] == ["b2", "r1"]
-        for a, b in zip(asked.loops, not_asked.loops, strict=True):
-            assert (a.id, a.polarity) == (b.id, b.polarity)
-            assert a.behavior_time_series is not None
-            assert (a.behavior_time_series == b.behavior_time_series).all()
-        assert asked.dominant_periods == not_asked.dominant_periods != ()
 
 
 class TestLinksThroughMacros:
@@ -126,9 +91,9 @@ class TestLinksThroughMacros:
 
     def test_default_view_hides_synthetic_nodes(self) -> None:
         model = _smooth_feedback_model()
-        with model.simulate(enable_ltm=True) as sim:
+        with model.simulate() as sim:
             sim.run_to_end()
-            links = sim.get_links()  # include_internal defaults to False
+            links = sim.get_links()
 
         for link in links:
             assert not self._is_synthetic(link.from_var), (
@@ -143,7 +108,7 @@ class TestLinksThroughMacros:
         collapses to one composite edge `level -> smoothed_level` -- the macro's
         contribution is preserved, not deleted (LTM ref 6.4)."""
         model = _smooth_feedback_model()
-        with model.simulate(enable_ltm=True) as sim:
+        with model.simulate() as sim:
             sim.run_to_end()
             collapsed = sim.get_links()
 
@@ -152,21 +117,11 @@ class TestLinksThroughMacros:
             f"composite level -> smoothed_level edge missing; got {sorted(edges)}"
         )
 
-    def test_include_internal_has_no_effect(self) -> None:
-        """What a macro is made of inside is nobody's variable."""
-        model = _smooth_feedback_model()
-        with model.simulate(enable_ltm=True) as sim:
-            sim.run_to_end()
-            both = [sim.get_links(include_internal=internal) for internal in (False, True)]
-
-        edges = [[(lk.from_var, lk.to_var) for lk in links] for links in both]
-        assert edges[0] == edges[1]
-
     def test_collapsed_composite_carries_score(self) -> None:
         """The collapsed edge through the macro carries a composite score
         series (the product of its links' scores), not a dropped/None score."""
         model = _smooth_feedback_model()
-        with model.simulate(enable_ltm=True) as sim:
+        with model.simulate() as sim:
             sim.run_to_end()
             collapsed = sim.get_links()
 
@@ -219,7 +174,7 @@ class TestScoredInputCount:
 
     def test_scored_input_count_matches_group_size(self) -> None:
         model = _predator_prey_model()
-        with model.simulate(enable_ltm=True) as sim:
+        with model.simulate() as sim:
             sim.run_to_end()
             links = sim.get_links()
 
@@ -264,7 +219,7 @@ class TestScoredInputCount:
         from simlin import links_by_target
 
         model = _predator_prey_model()
-        with model.simulate(enable_ltm=True) as sim:
+        with model.simulate() as sim:
             sim.run_to_end()
             links = sim.get_links()
 
@@ -292,7 +247,7 @@ class TestRelativeLinkScore:
 
     def test_relative_score_roundtrips_and_is_bounded(self) -> None:
         model = _predator_prey_model()
-        with model.simulate(enable_ltm=True) as sim:
+        with model.simulate() as sim:
             sim.run_to_end()
             links = sim.get_links()
 
@@ -328,7 +283,7 @@ class TestRelativeLinkScore:
         import numpy as np
 
         model = _predator_prey_model()
-        with model.simulate(enable_ltm=True) as sim:
+        with model.simulate() as sim:
             sim.run_to_end()
             links = sim.get_links()
 
@@ -352,7 +307,7 @@ class TestRelativeLinkScore:
         than ranking by mean |raw|, because raw scores are incomparable across
         targets (some exceed 1)."""
         model = _predator_prey_model()
-        with model.simulate(enable_ltm=True) as sim:
+        with model.simulate() as sim:
             sim.run_to_end()
             links = [lk for lk in sim.get_links() if lk.has_score()]
 
@@ -387,31 +342,21 @@ class TestRun:
         def always_failing_simulate(
             self: simlin.Model,
             overrides: dict[str, float] | None = None,
-            enable_ltm: bool = False,
         ) -> simlin.Sim:
             raise SimlinRuntimeError("model is broken")
 
         monkeypatch.setattr(simlin.Model, "simulate", always_failing_simulate)
 
         with pytest.raises(SimlinRuntimeError, match="model is broken"):
-            logistic_model.run(analyze_loops=True)
+            logistic_model.run()
 
     def test_run_does_not_warn(self, logistic_model: simlin.Model) -> None:
         import warnings as warnings_module
 
         with warnings_module.catch_warnings():
             warnings_module.simplefilter("error")  # any warning -> test failure
-            run = logistic_model.run(analyze_loops=True)
-        assert run.ltm_mode == "exhaustive"
-
-    def test_run_does_not_warn_when_loops_disabled(self) -> None:
-        import warnings as warnings_module
-
-        model = _large_scc_model(51)
-        with warnings_module.catch_warnings():
-            warnings_module.simplefilter("error")
-            run = model.run(analyze_loops=False)
-        assert run.ltm_mode == "disabled"
+            assert logistic_model.run().loops
+            assert _large_scc_model(51).run().loops
 
     def test_run_rejects_removed_time_range_params(self, logistic_model: simlin.Model) -> None:
         """run() no longer accepts time_range/dt: they were silently ignored
@@ -431,7 +376,7 @@ class TestDiagnosticsOfLoops:
         model = _large_scc_model(51)
         project = model.project
         assert project is not None
-        model.run(analyze_loops=True)
+        assert model.run().loops
         assert project.get_errors() == []
 
     def test_a_conveyors_loops_have_no_scores(self, logistic_growth_ltm_path: Path) -> None:
@@ -443,12 +388,11 @@ class TestDiagnosticsOfLoops:
         def degraded() -> list[simlin.ErrorDetail]:
             return [d for d in project.get_errors() if "is degraded" in (d.message or "")]
 
-        run = model.run(analyze_loops=False)
-        assert degraded() == []
-        run = model.run(analyze_loops=True)
-        assert [d.severity for d in degraded()] == [simlin.ErrorSeverity.WARNING]
-        assert run.ltm_mode == "disabled"
+        run = model.run()
+        assert not run.results.empty
+        assert degraded() == [], "nobody asked for its loops"
         assert (run.loops, run.dominant_periods, run.loops_complete) == ((), (), False)
+        assert [d.severity for d in degraded()] == [simlin.ErrorSeverity.WARNING]
 
 
 def _rk4_feedback_model() -> simlin.Model:
@@ -485,7 +429,6 @@ class TestLtmUnderRk4:
             warnings.simplefilter("error")
             run = model.run()
         assert not run.results.empty
-        assert run.ltm_mode == "exhaustive"
         assert [loop.id for loop in run.loops] == ["r1"], "the births loop is scored"
 
         assert project.get_errors() == []

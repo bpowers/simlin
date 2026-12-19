@@ -48,15 +48,6 @@ typedef enum {
   SIMLIN_LINK_POLARITY_UNKNOWN = 2,
 } SimlinLinkPolarity;
 
-// What `simlin_sim_get_ltm_mode` says of a simulation: whether its loops were
-// asked for when it was made, and have scores. `Discovery` is never given: a
-// list of loops says itself whether it is all of them (`SimlinLoops::complete`).
-typedef enum {
-  SIMLIN_LTM_MODE_DISABLED = 0,
-  SIMLIN_LTM_MODE_EXHAUSTIVE = 1,
-  SIMLIN_LTM_MODE_DISCOVERY = 2,
-} SimlinLtmMode;
-
 // Which part of an element a hit lands on.
 typedef enum {
   // The element itself: a shape, a flow's pipe or valve, a link's line.
@@ -508,28 +499,10 @@ void simlin_free_loops(SimlinLoops *loops);
 // link, from the variable that goes in to the one whose equation it is. A
 // module's variables are named with it (`hares·births`).
 //
-// `include_internal` has no effect: what a function is made of inside is nobody's
-// variable.
-//
 // # Safety
 // - `sim` must be a valid pointer to a SimlinSim
 // - The returned SimlinLinks must be freed with simlin_free_links
-SimlinLinks *simlin_analyze_get_links(SimlinSim *sim,
-                                      bool include_internal,
-                                      SimlinError **out_error);
-
-// Reports whether a simulation's loops have scores.
-//
-// `Exhaustive` for one that was made with `enable_ltm`, and `Disabled` for one
-// that was not and for a model with a conveyor or a queue, whose loops have none.
-// Nothing depends on it: the loops of any simulation can be asked for.
-//
-// On a NULL `sim` the function reports the error through `out_error` and
-// returns `Disabled`.
-//
-// # Safety
-// - `sim` must be a valid pointer to a `SimlinSim`.
-SimlinLtmMode simlin_sim_get_ltm_mode(SimlinSim *sim, SimlinError **out_error);
+SimlinLinks *simlin_analyze_get_links(SimlinSim *sim, SimlinError **out_error);
 
 // Gets the links between a model's variables with their scores, as
 // `simlin_analyze_get_links` does, of a run that a WebAssembly module made.
@@ -552,7 +525,6 @@ SimlinLinks *simlin_analyze_links_from_wasm_results(SimlinModel *model,
                                                     uintptr_t slab_len,
                                                     const uint8_t *layout_ptr,
                                                     uintptr_t layout_len,
-                                                    bool include_internal,
                                                     SimlinError **out_error);
 
 // Frees a SimlinLinks structure
@@ -596,17 +568,6 @@ void simlin_analyze_get_relative_loop_score(SimlinSim *sim,
                                             uintptr_t len,
                                             uintptr_t *out_written,
                                             SimlinError **out_error);
-
-// `simlin_analyze_get_relative_loop_score` by another name.
-//
-// # Safety
-// As for `simlin_analyze_get_relative_loop_score`.
-void simlin_analyze_get_rel_loop_score(SimlinSim *sim,
-                                       const char *loop_id,
-                                       double *results_ptr,
-                                       uintptr_t len,
-                                       uintptr_t *out_written,
-                                       SimlinError **out_error);
 
 // Gets the score of a loop at each step that a simulation has saved so far: the
 // product of the scores of its links, before it is made a share of its
@@ -936,10 +897,8 @@ void simlin_free_string(char *s);
 // Any compile or codegen failure stores a `SimlinError` and leaves both
 // output buffers NULL.
 //
-// `ltm_enabled` and `ltm_discovery_mode` do not change the module: the loops of
-// a run of it are worked out from what it saved
-// (`simlin_analyze_links_from_wasm_results`). `ltm_enabled` asks for a warning
-// where they have no scores, as that of `simlin_sim_new` does.
+// The loops of a run of the module, and its links, are worked out from what it
+// saved (`simlin_analyze_loops_from_wasm_results`).
 //
 // # Safety
 // - `model` must be a valid pointer to a SimlinModel
@@ -947,8 +906,6 @@ void simlin_free_string(char *s);
 //   valid, non-null pointers
 // - `out_error` may be null
 void simlin_model_compile_to_wasm(SimlinModel *model,
-                                  bool ltm_enabled,
-                                  bool ltm_discovery_mode,
                                   uint8_t **out_wasm,
                                   uintptr_t *out_wasm_len,
                                   uint8_t **out_layout,
@@ -1679,6 +1636,10 @@ bool simlin_project_is_simulatable(SimlinProject *project,
 // static errors (equation parsing, unit checking, etc.) and also attempts to
 // compile the "main" model to find any compilation-time errors.
 //
+// Once the loops or the links of a run were asked for, a model with a conveyor or a
+// queue has a warning that they have no scores, which names the stock
+// (`ConveyorLtmDegraded` or `QueueLtmDegraded`).
+//
 // The caller must free the returned error object using `simlin_error_free`.
 //
 // # Safety
@@ -2026,10 +1987,9 @@ void simlin_project_render_png(SimlinProject *project,
 
 // Creates a new simulation context
 //
-// The loops of any simulation can be asked for once it has run, and one that
-// nobody asks for its loops pays nothing for them. All that `enable_ltm` does is
-// to have `simlin_project_get_errors` say so where a model's loops have no scores
-// (a `ConveyorLtmDegraded` or `QueueLtmDegraded` warning that names the stock).
+// The loops of any simulation can be asked for once it has run
+// (`simlin_analyze_get_loops_runtime`), and one that nobody asks for its loops pays
+// nothing for them.
 //
 // A model that does not compile still gets a simulation: the failure is
 // kept and reported by the first call that runs it (`simlin_sim_run_to`,
@@ -2038,7 +1998,7 @@ void simlin_project_render_png(SimlinProject *project,
 //
 // # Safety
 // - `model` must be a valid pointer to a SimlinModel
-SimlinSim *simlin_sim_new(SimlinModel *model, bool enable_ltm, SimlinError **out_error);
+SimlinSim *simlin_sim_new(SimlinModel *model, SimlinError **out_error);
 
 // Increments the reference count of a simulation
 //

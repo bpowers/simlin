@@ -480,12 +480,12 @@ export class DirectBackend implements EngineBackend {
 
   // Sim operations
 
-  simNew(modelHandle: ModelHandle, enableLtm: boolean, engine: SimEngine = 'vm'): SimHandle {
+  simNew(modelHandle: ModelHandle, engine: SimEngine = 'vm'): SimHandle {
     const modelEntry = this.getEntry(modelHandle as number, 'model');
     if (engine === 'wasm') {
-      return this.simNewWasm(modelHandle, modelEntry, enableLtm);
+      return this.simNewWasm(modelHandle, modelEntry);
     }
-    const ptr = simlin_sim_new(modelEntry.ptr, enableLtm);
+    const ptr = simlin_sim_new(modelEntry.ptr);
     return this.allocHandle('sim', ptr, {
       projectHandle: modelEntry.projectHandle,
       engine: 'vm',
@@ -503,10 +503,10 @@ export class DirectBackend implements EngineBackend {
    * simlin_sim_new -- the wasm path never calls simlin_sim_new, so the model
    * refcount is bumped here and released in releaseWasmSimState.
    */
-  private simNewWasm(modelHandle: ModelHandle, modelEntry: HandleEntry, enableLtm: boolean): SimHandle {
+  private simNewWasm(modelHandle: ModelHandle, modelEntry: HandleEntry): SimHandle {
     // Throws SimlinError on an unsupported model (e.g. a runtime view range);
     // we deliberately do not catch-and-fall-back to the VM.
-    const { wasm, layout } = simlin_model_compile_to_wasm(modelEntry.ptr, enableLtm);
+    const { wasm, layout } = simlin_model_compile_to_wasm(modelEntry.ptr);
     const parsed = parseWasmLayout(layout);
 
     // Capture the model's stop time so simRunToEnd can drive run_to(stop),

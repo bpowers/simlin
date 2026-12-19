@@ -123,7 +123,6 @@ class Run:
         self._cached_results: pd.DataFrame | None = None
         self._cached_analysis: Analysis | None = None
         self._cached_time_spec: TimeSpec | None = None
-        self._cached_ltm_mode: str | None = None
 
     def _materialize(self) -> None:
         """Populate every lazy cache so this Run no longer needs its Sim.
@@ -139,7 +138,6 @@ class Run:
         _ = self.results
         _ = self.analysis
         _ = self.time_spec
-        _ = self.ltm_mode
 
     @property
     def results(self) -> pd.DataFrame:
@@ -207,8 +205,7 @@ class Run:
         loop in every run of a model. Only a model with more loops than can be
         listed (World3) numbers those of each run by how much they matter in it.
 
-        The loops are worked out when they are first asked for, whether or not the
-        run was made with ``analyze_loops``.
+        The loops are worked out when they are first asked for.
 
         Returns:
             Tuple of Loop objects with runtime polarity and behavioral data
@@ -273,19 +270,6 @@ class Run:
             Dictionary mapping variable names to override values
         """
         return dict(self._overrides)
-
-    @property
-    def ltm_mode(self) -> str:
-        """Whether this run was asked for its loops, and they have scores.
-
-        Returns:
-            ``"exhaustive"``, or ``"disabled"`` for a run made with
-            ``analyze_loops=False`` and for a model with a conveyor or a queue,
-            whose loops have no scores. :attr:`loops` answers either way.
-        """
-        if self._cached_ltm_mode is None:
-            self._cached_ltm_mode = str(self._sim.get_ltm_mode())
-        return self._cached_ltm_mode
 
     @property
     def time_spec(self) -> TimeSpec:

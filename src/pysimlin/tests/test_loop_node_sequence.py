@@ -62,7 +62,7 @@ def test_loops_through_a_total_report_their_circuit_once(tmp_path: Path) -> None
     model = simlin.load(path)
     circuits = {("growth", "pop"), ("growth", "pop", "total")}
     assert {loop.variables for loop in model.loops} == circuits
-    run = model.run(analyze_loops=True)
+    run = model.run()
     analysis = model.analyze()
     for loops in (run.loops, analysis.loops):
         assert {loop.variables for loop in loops} == circuits

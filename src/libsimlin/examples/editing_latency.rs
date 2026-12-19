@@ -511,7 +511,7 @@ fn main() {
                     timed(&mut applies, || {
                         apply(project, &patch, "applying an equation edit")
                     });
-                    let sim = timed(&mut sims, || simlin_sim_new(model, false, &mut err));
+                    let sim = timed(&mut sims, || simlin_sim_new(model, &mut err));
                     check(err, "creating a simulation");
                     simlin_sim_unref(sim);
                 }
@@ -539,7 +539,7 @@ fn main() {
                                 "landing an equation edit",
                             );
                             let mut err = ptr::null_mut();
-                            let sim = simlin_sim_new(model, false, &mut err);
+                            let sim = simlin_sim_new(model, &mut err);
                             check(err, "simulating a landed edit");
                             simlin_sim_unref(sim);
                             let errors = simlin_project_get_errors(project, &mut err);

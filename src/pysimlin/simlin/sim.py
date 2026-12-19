@@ -22,7 +22,7 @@ from ._ffi import (
     lib,
     string_to_c,
 )
-from .analysis import Link, LinkPolarity, LtmMode
+from .analysis import Link, LinkPolarity
 from .errors import SimlinRuntimeError
 
 if TYPE_CHECKING:
@@ -280,7 +280,7 @@ class Sim:
         check_out_error(err_ptr, "Get step count")
         return int(count_ptr[0])
 
-    def get_links(self, include_internal: bool = False) -> list[Link]:
+    def get_links(self) -> list[Link]:
         """Get all causal links from the simulation.
 
         Each has its score at every step that was saved so far; before the
@@ -288,10 +288,6 @@ class Sim:
         ``SMTH1``, a macro or a sum inside an equation is one link, from the
         variable that goes in to the one whose equation it is, and a module's
         variables are named with it (``hares·births``).
-
-        Args:
-            include_internal: Has no effect. What a function is made of inside is
-                nobody's variable.
 
         Returns:
             List of Link objects with optional score data
@@ -301,7 +297,7 @@ class Sim:
         with self._lock:
             self._check_alive()
             err_ptr = ffi.new("SimlinError **")
-            links_ptr = lib.simlin_analyze_get_links(self._ptr, include_internal, err_ptr)
+            links_ptr = lib.simlin_analyze_get_links(self._ptr, err_ptr)
             check_out_error(err_ptr, "Get links")
 
         if links_ptr == ffi.NULL:
@@ -360,24 +356,6 @@ class Sim:
             loops_ptr = lib.simlin_analyze_get_loops_runtime(self._ptr, budget_ms, err_ptr)
             check_out_error(err_ptr, "Get runtime loops")
         return take_loops(loops_ptr)
-
-    def get_ltm_mode(self) -> LtmMode:
-        """Whether this simulation was asked for its loops, and they have scores.
-
-        Returns:
-            :class:`~simlin.analysis.LtmMode`: ``EXHAUSTIVE``, or ``DISABLED`` for
-            one created with ``enable_ltm=False`` and for a model with a conveyor
-            or a queue. The loops of any simulation can be asked for.
-
-        Raises:
-            SimlinRuntimeError: If the underlying query fails.
-        """
-        with self._lock:
-            self._check_alive()
-            err_ptr = ffi.new("SimlinError **")
-            mode = lib.simlin_sim_get_ltm_mode(self._ptr, err_ptr)
-            check_out_error(err_ptr, "Get LTM mode")
-            return LtmMode(int(mode))
 
     def get_relative_loop_score(
         self,
@@ -532,7 +510,7 @@ class Sim:
             Run object with results and analysis
 
         Example:
-            >>> with model.simulate(enable_ltm=True) as sim:
+            >>> with model.simulate() as sim:
             ...     sim.run_to_end()
             ...     run = sim.get_run()
             >>> print(run.dominant_periods)
@@ -541,8 +519,8 @@ class Sim:
 
         run = Run(self, self._overrides)
         # Hold the lock across the whole materialization: it issues many
-        # individually-locked reads (time series, per-variable series, loops,
-        # ltm mode), and a concurrent run_to/reset/close landing between them
+        # individually-locked reads (time series, per-variable series, loops),
+        # and a concurrent run_to/reset/close landing between them
         # would tear the snapshot. The lock is an RLock, so the re-entrant
         # accessor calls on this thread are fine.
         with self._lock:

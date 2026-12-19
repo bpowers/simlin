@@ -449,8 +449,8 @@ run = model.run(overrides={"max_growth_rate": 0.12})
 base = model.base_case
 ```
 
-`run()` performs loop analysis by default; pass `analyze_loops=False` to
-skip it when you only need the time series. Simulations are deterministic,
+A run's loops are worked out when you first read them, so a run that you only
+need the time series of costs no more than those. Simulations are deterministic,
 so runs are reproducible and diffable. To change the time range or `dt`,
 update the project's sim specs first (`model.project.set_sim_specs()`).
 
@@ -500,7 +500,7 @@ print(df["water_level"].iloc[-1])
 
 # Compare a Vensim run against a Simlin re-simulation. The two frames
 # have independent time indexes, so align on the shared time points.
-run = simlin.load("model.mdl").run(analyze_loops=False)
+run = simlin.load("model.mdl").run()
 comparison = pd.DataFrame(
     {"vensim": df["water_level"], "simlin": run.results["water_level"]}
 ).dropna()

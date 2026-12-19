@@ -86,7 +86,7 @@ describe('DirectBackend wasm engine: sim creation and disposal (Task 3)', () => 
     it('throws on wasm with no VM fallback', () => {
       const projectHandle = backend.projectOpenXmile(new TextEncoder().encode(WASM_UNSUPPORTED_XMILE));
       const modelHandle = backend.projectGetModel(projectHandle, null);
-      expect(() => backend.simNew(modelHandle, false, 'wasm')).toThrow();
+      expect(() => backend.simNew(modelHandle, 'wasm')).toThrow();
       backend.modelDispose(modelHandle);
       backend.projectDispose(projectHandle);
     });
@@ -94,7 +94,7 @@ describe('DirectBackend wasm engine: sim creation and disposal (Task 3)', () => 
     it('runs the same model fine via the vm engine', () => {
       const projectHandle = backend.projectOpenXmile(new TextEncoder().encode(WASM_UNSUPPORTED_XMILE));
       const modelHandle = backend.projectGetModel(projectHandle, null);
-      const sim = backend.simNew(modelHandle, false, 'vm');
+      const sim = backend.simNew(modelHandle, 'vm');
       expect(() => backend.simRunToEnd(sim)).not.toThrow();
       const series = backend.simGetSeries(sim, 'summed');
       expect(series).toBeInstanceOf(Float64Array);
@@ -110,7 +110,7 @@ describe('DirectBackend wasm engine: sim creation and disposal (Task 3)', () => 
     it('defaults to the vm engine when no engine is passed', () => {
       const projectHandle = backend.projectOpenXmile(new TextEncoder().encode(WASM_UNSUPPORTED_XMILE));
       const modelHandle = backend.projectGetModel(projectHandle, null);
-      const sim = backend.simNew(modelHandle, false);
+      const sim = backend.simNew(modelHandle);
       backend.simRunToEnd(sim);
       expect(backend.simGetSeries(sim, 'summed')[0]).toBeCloseTo(6, 9);
       backend.simDispose(sim);
@@ -123,7 +123,7 @@ describe('DirectBackend wasm engine: sim creation and disposal (Task 3)', () => 
     it('disposes a wasm sim without throwing and is idempotent', () => {
       const projectHandle = backend.projectOpenXmile(loadTeacupXmile());
       const modelHandle = backend.projectGetModel(projectHandle, null);
-      const sim = backend.simNew(modelHandle, false, 'wasm');
+      const sim = backend.simNew(modelHandle, 'wasm');
       expect(() => backend.simDispose(sim)).not.toThrow();
       expect(() => backend.simDispose(sim)).not.toThrow();
       backend.modelDispose(modelHandle);
@@ -135,8 +135,8 @@ describe('DirectBackend wasm engine: sim creation and disposal (Task 3)', () => 
       // memory: an override applied to one may not leak into the other.
       const projectHandle = backend.projectOpenXmile(loadTeacupXmile());
       const modelHandle = backend.projectGetModel(projectHandle, null);
-      const simA = backend.simNew(modelHandle, false, 'wasm');
-      const simB = backend.simNew(modelHandle, false, 'wasm');
+      const simA = backend.simNew(modelHandle, 'wasm');
+      const simB = backend.simNew(modelHandle, 'wasm');
 
       backend.simSetValue(simA, 'room temperature', 40);
       backend.simRunToEnd(simA);
@@ -159,7 +159,7 @@ describe('DirectBackend wasm engine: sim creation and disposal (Task 3)', () => 
     it('cleans up wasm child sims when the project is disposed', () => {
       const projectHandle = backend.projectOpenXmile(loadTeacupXmile());
       const modelHandle = backend.projectGetModel(projectHandle, null);
-      const sim = backend.simNew(modelHandle, false, 'wasm');
+      const sim = backend.simNew(modelHandle, 'wasm');
       expect(() => backend.projectDispose(projectHandle)).not.toThrow();
       expect(() => backend.simRunToEnd(sim)).toThrow(/disposed/);
     });
@@ -191,7 +191,7 @@ describe('DirectBackend wasm engine: sim creation and disposal (Task 3)', () => 
     it('simDispose releases the wasm instance, exports, and layout', () => {
       const projectHandle = backend.projectOpenXmile(loadTeacupXmile());
       const modelHandle = backend.projectGetModel(projectHandle, null);
-      const sim = backend.simNew(modelHandle, false, 'wasm');
+      const sim = backend.simNew(modelHandle, 'wasm');
 
       // Precondition: a live wasm sim holds all three heavy refs.
       const live = entryOf(sim);
@@ -220,7 +220,7 @@ describe('DirectBackend wasm engine: sim creation and disposal (Task 3)', () => 
     it('projectDispose releases heavy wasm state of a live child sim', () => {
       const projectHandle = backend.projectOpenXmile(loadTeacupXmile());
       const modelHandle = backend.projectGetModel(projectHandle, null);
-      const sim = backend.simNew(modelHandle, false, 'wasm');
+      const sim = backend.simNew(modelHandle, 'wasm');
 
       // Disposing the project must cascade the same release to its wasm child.
       backend.projectDispose(projectHandle);
@@ -269,8 +269,8 @@ describe('DirectBackend wasm engine: per-op vm/wasm parity (Task 4)', () => {
   } {
     const projectHandle = backend.projectOpenXmile(loadTeacupXmile());
     const modelHandle = backend.projectGetModel(projectHandle, null);
-    const vm = backend.simNew(modelHandle, false, 'vm');
-    const wasm = backend.simNew(modelHandle, false, 'wasm');
+    const vm = backend.simNew(modelHandle, 'vm');
+    const wasm = backend.simNew(modelHandle, 'wasm');
     const dispose = () => {
       backend.simDispose(vm);
       backend.simDispose(wasm);
@@ -344,9 +344,9 @@ describe('DirectBackend wasm engine: per-op vm/wasm parity (Task 4)', () => {
     it('runTo(t1)+runTo(t2) equals runTo(t2) and the VM', () => {
       const projectHandle = backend.projectOpenXmile(loadTeacupXmile());
       const modelHandle = backend.projectGetModel(projectHandle, null);
-      const vm = backend.simNew(modelHandle, false, 'vm');
-      const wasmSeg = backend.simNew(modelHandle, false, 'wasm');
-      const wasmOne = backend.simNew(modelHandle, false, 'wasm');
+      const vm = backend.simNew(modelHandle, 'vm');
+      const wasmSeg = backend.simNew(modelHandle, 'wasm');
+      const wasmOne = backend.simNew(modelHandle, 'wasm');
 
       const t1 = 7;
       const t2 = 19;
@@ -382,9 +382,9 @@ describe('DirectBackend wasm engine: per-op vm/wasm parity (Task 4)', () => {
     it('runTo(stop*2) equals runToEnd and the VM', () => {
       const projectHandle = backend.projectOpenXmile(loadTeacupXmile());
       const modelHandle = backend.projectGetModel(projectHandle, null);
-      const vm = backend.simNew(modelHandle, false, 'vm');
-      const wasmPast = backend.simNew(modelHandle, false, 'wasm');
-      const wasmEnd = backend.simNew(modelHandle, false, 'wasm');
+      const vm = backend.simNew(modelHandle, 'vm');
+      const wasmPast = backend.simNew(modelHandle, 'wasm');
+      const wasmEnd = backend.simNew(modelHandle, 'wasm');
 
       // teacup stop is 30; run well past it.
       backend.simRunToEnd(vm);
@@ -792,8 +792,8 @@ describe('DirectBackend wasm engine: end-to-end name resolution for arrayed vars
   } {
     const projectHandle = backend.projectOpenXmile(new TextEncoder().encode(WASM_ARRAYED_XMILE));
     const modelHandle = backend.projectGetModel(projectHandle, null);
-    const vm = backend.simNew(modelHandle, false, 'vm');
-    const wasm = backend.simNew(modelHandle, false, 'wasm');
+    const vm = backend.simNew(modelHandle, 'vm');
+    const wasm = backend.simNew(modelHandle, 'wasm');
     const dispose = () => {
       backend.simDispose(vm);
       backend.simDispose(wasm);
@@ -811,7 +811,7 @@ describe('DirectBackend wasm engine: end-to-end name resolution for arrayed vars
     const modelHandle = backend.projectGetModel(projectHandle, null);
     let wasm: SimHandle | undefined;
     expect(() => {
-      wasm = backend.simNew(modelHandle, false, 'wasm');
+      wasm = backend.simNew(modelHandle, 'wasm');
     }).not.toThrow();
     if (wasm !== undefined) {
       backend.simDispose(wasm);
@@ -937,7 +937,7 @@ describe('DirectBackend wasm engine: the blob runtime error channel', () => {
   // simNew would throw and the throw below would no longer prove anything.
   it('the zero-transit belt compiles to a wasm blob', () => {
     const { modelHandle, dispose } = openConveyor();
-    const sim = backend.simNew(modelHandle, false, 'wasm');
+    const sim = backend.simNew(modelHandle, 'wasm');
     expect(sim).toBeGreaterThan(0);
     backend.simDispose(sim);
     dispose();
@@ -945,7 +945,7 @@ describe('DirectBackend wasm engine: the blob runtime error channel', () => {
 
   it('simRunToEnd throws the decoded ConveyorTransitNotPositive rather than truncating', () => {
     const { modelHandle, dispose } = openConveyor();
-    const sim = backend.simNew(modelHandle, false, 'wasm');
+    const sim = backend.simNew(modelHandle, 'wasm');
 
     // A wasm export cannot return a Result: the blob abandons the failing step and
     // returns normally. Without throwIfWasmRuntimeError's poll this call succeeds
@@ -960,7 +960,7 @@ describe('DirectBackend wasm engine: the blob runtime error channel', () => {
 
   it('repeated runs never silently succeed, and reset does not mask the error', () => {
     const { modelHandle, dispose } = openConveyor();
-    const sim = backend.simNew(modelHandle, false, 'wasm');
+    const sim = backend.simNew(modelHandle, 'wasm');
 
     // Note this does NOT distinguish sticky-until-reset from re-raise-on-rerun:
     // this model raises unconditionally in init, so both implementations throw
@@ -980,7 +980,7 @@ describe('DirectBackend wasm engine: the blob runtime error channel', () => {
 
   it('the VM raises on the same model, so this is a real error and not a wasm artifact', () => {
     const { modelHandle, dispose } = openConveyor();
-    const sim = backend.simNew(modelHandle, false, 'vm');
+    const sim = backend.simNew(modelHandle, 'vm');
     expect(() => backend.simRunToEnd(sim)).toThrow(/transit time must be positive and finite/);
     backend.simDispose(sim);
     dispose();

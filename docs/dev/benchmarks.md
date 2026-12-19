@@ -48,7 +48,7 @@ It still participates in `parse_mdl` and `project_build`, which are the most all
 ## Node VM-vs-wasm eval benchmark
 
 `@simlin/engine` can run a model on two backends: the libsimlin VM or a compiled WebAssembly blob.
-This benchmark compares their **simulation (eval) time** through the public `Model.simulate({}, { engine, enableLtm })` API, on fishbanks, WORLD3, and C-LEARN.
+This benchmark compares their **simulation (eval) time** through the public `Model.simulate({}, { engine })` API, on fishbanks, WORLD3, and C-LEARN.
 
 It is an [rstest](https://rstest.rs/) test gated behind `RUN_BENCH` so it stays out of the default `pnpm test` (a full C-LEARN run on both engines exceeds the per-test time budget):
 
@@ -59,11 +59,6 @@ RUN_BENCH=1 pnpm -C src/engine exec rstest run backend-bench
 # Subset the models (comma-separated: fishbanks, wrld3, clearn)
 RUN_BENCH=1 BENCH_MODELS=fishbanks,wrld3 pnpm -C src/engine exec rstest run backend-bench
 
-# Exercise Node/V8 acceptance and numerical parity on a large LTM model
-RUN_BENCH=1 BENCH_MODELS=clearn BENCH_LTM=on pnpm -C src/engine exec rstest run backend-bench
-
-# Compare both LTM settings (off is the default; choices: off, on, both)
-RUN_BENCH=1 BENCH_LTM=both pnpm -C src/engine exec rstest run backend-bench
 ```
 
 Use the system Node v24 and build shipping artifacts with
@@ -71,7 +66,7 @@ Use the system Node v24 and build shipping artifacts with
 Pre-commit stages a faster gate build whose timings do not represent shipping.
 The benchmark runs native Node/V8; it does not establish browser UI latency.
 
-It prints a markdown table of the warm **median** eval time per engine and LTM setting plus the VM/wasm ratio.
+It prints a markdown table of the warm **median** eval time per engine plus the VM/wasm ratio.
 
 What it measures, and what it deliberately excludes:
 
@@ -80,7 +75,7 @@ What it measures, and what it deliberately excludes:
   Result extraction (`getRun`/`getSeries`) is not timed.
 - **Median over an explicit warmup.** A discard-only warmup runs first, then the harness collects timings adaptively (until a max iteration count or a per-model wall-clock budget) and reports the median.
   The pure stats/harness lives in `src/engine/tests/bench-stats.ts` and is always-on unit-tested.
-- **Cross-checked before trusted.** Before timing, the benchmark runs each model and selected LTM setting on both engines and compares every public variable series within the engine's tolerance.
+- **Cross-checked before trusted.** Before timing, the benchmark runs each model on both engines and compares every public variable series within the engine's tolerance.
   A generated module that V8 rejects fails the test.
   This checks public trajectories; link-score analysis has separate tests.
 
@@ -93,7 +88,7 @@ Do not add a results file.
 
 ## Node allocator benchmark for the wasm bundle
 
-`src/engine/bench/clearn-alloc.mjs` compares two or more builds of the libsimlin wasm bundle on the full public-API pipeline for C-LEARN v77 -- `Project.openVensim` (parse + salsa sync), `Model.simulate` (the salsa compile plus `Vm::new`), `Sim.runToEnd`, every series, the LTM link scores, and dispose -- and prints median and min per stage plus the peak `memory.size`.
+`src/engine/bench/clearn-alloc.mjs` compares two or more builds of the libsimlin wasm bundle on the full public-API pipeline for C-LEARN v77 -- `Project.openVensim` (parse + salsa sync), `Model.simulate` (the salsa compile plus `Vm::new`), `Sim.runToEnd`, every series, the link scores, and dispose -- and prints median and min per stage plus the peak `memory.size`.
 It exists to compare **global allocators**: the compile stage makes tens of millions of small, short-lived allocations on this model, so the allocator the bundle links (`src/libsimlin/src/lib.rs`) is a first-order term in its time, and a synthetic allocation loop would not show how that plays out on the real allocation mix.
 
 ```bash
@@ -103,8 +98,8 @@ node --expose-gc src/engine/bench/clearn-alloc.mjs \
     dlmalloc=/path/to/main/libsimlin-browser.wasm \
     wasmalloc=src/engine/core/libsimlin-browser.wasm
 
-# LTM off only, 20 iterations, exact memory.grow counts (needs wasm-tools on PATH)
-node --expose-gc src/engine/bench/clearn-alloc.mjs --ltm off --iters 20 --count-grows \
+# 20 iterations, exact memory.grow counts (needs wasm-tools on PATH)
+node --expose-gc src/engine/bench/clearn-alloc.mjs --iters 20 --count-grows \
     a=/path/to/a.wasm b=/path/to/b.wasm
 ```
 

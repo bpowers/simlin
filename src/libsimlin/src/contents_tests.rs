@@ -88,7 +88,7 @@ fn an_edit_and_what_is_asked_after_it_are_one_compile() {
         assert!(simlin_project_get_errors(proj, &mut err).is_null());
         assert!(simlin_project_is_simulatable(proj, ptr::null(), &mut err));
         let model = main_model(proj);
-        let sim = simlin_sim_new(model, false, &mut err);
+        let sim = simlin_sim_new(model, &mut err);
         expect_no_error(err, "a new simulation");
         let state = (*sim).state.lock().unwrap();
         let of_sim = state.simulation.as_ref().expect("the model runs");

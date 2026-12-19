@@ -107,7 +107,7 @@ ep = outPtr();
 // 8-arg signature: (model, ltm_enabled, ltm_discovery_mode, out_wasm,
 // out_wasm_len, out_layout, out_layout_len, out_error). LTM stays off in this
 // exploratory script; the script doesn't read LTM series.
-E.simlin_model_compile_to_wasm(model, 0, 0, outBuf, outLen, outLayout, outLayoutLen, ep);
+E.simlin_model_compile_to_wasm(model, outBuf, outLen, outLayout, outLayoutLen, ep);
 checkErr(ep, 'compile_to_wasm');
 const blobPtr = u32(outBuf);
 const blobLen = u32(outLen);
@@ -176,7 +176,7 @@ const blobCols = Array.from({ length: nSlots }, (_, c) => blobColumn(c));
 
 // ── VM golden via libsimlin ────────────────────────────────────────────────
 ep = outPtr();
-const sim = E.simlin_sim_new(model, 0, ep);
+const sim = E.simlin_sim_new(model, ep);
 checkErr(ep, 'sim_new');
 free(ep);
 ep = outPtr();

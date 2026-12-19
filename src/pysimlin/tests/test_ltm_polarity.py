@@ -56,7 +56,7 @@ class TestLtmReinforcingLoop:
             )
 
         # Run simulation with LTM enabled
-        run = model.run(analyze_loops=True)
+        run = model.run()
 
         # Check that we have a reinforcing loop
         loops = run.loops
@@ -69,7 +69,7 @@ class TestLtmReinforcingLoop:
         r_loop = r_loops[0]
 
         # Access the simulation to get the absolute loop score
-        sim = model.simulate(enable_ltm=True)
+        sim = model.simulate()
         sim.run_to_end()
 
         loop_scores = sim.get_loop_score(r_loop.id)
@@ -145,7 +145,7 @@ class TestLtmBalancingLoop:
             )
 
         # Run simulation with LTM enabled
-        run = model.run(analyze_loops=True)
+        run = model.run()
 
         # Check that we have a balancing loop
         loops = run.loops
@@ -158,7 +158,7 @@ class TestLtmBalancingLoop:
         b_loop = b_loops[0]
 
         # Access the simulation to get the absolute loop score
-        sim = model.simulate(enable_ltm=True)
+        sim = model.simulate()
         sim.run_to_end()
 
         loop_scores = sim.get_loop_score(b_loop.id)
@@ -190,7 +190,7 @@ class TestALoopThroughAFunction:
             patch.upsert(Aux(name="effect", equation="smoothed * (1000 - smoothed) / 100000"))
             patch.upsert(Flow(name="growth", equation="effect"))
 
-        run = model.run(analyze_loops=True)
+        run = model.run()
         of = [[(loop.id, loop.polarity) for loop in loops] for loops in (model.loops, run.loops)]
         assert of == [
             [("u1", LoopPolarity.UNDETERMINED)],
@@ -228,8 +228,7 @@ class TestRuntimeLoopsFfiAgreesWithPython:
         project = self._sign_flipping_logistic()
         model = project.main_model
 
-        run = model.run(analyze_loops=True)
-        assert run.ltm_mode == "exhaustive"
+        run = model.run()
 
         run_loops = run.loops
         primitive_loops = run._sim.get_loops_runtime()
@@ -264,21 +263,13 @@ class TestRuntimeLoopsFfiAgreesWithPython:
         assert structural[0].polarity == LoopPolarity.UNDETERMINED
         assert structural[0].polarity_confidence == 0.0
 
-        run = model.run(analyze_loops=True)
+        run = model.run()
         run_loop = run.loops[0]
         assert run_loop.polarity == LoopPolarity.UNDETERMINED
         assert 0.0 < run_loop.polarity_confidence < 1.0, (
             "the sign-straddling loop must reclassify to a strictly intermediate "
             f"confidence, got {run_loop.polarity_confidence}"
         )
-
-    def test_runtime_loops_are_there_without_being_asked_for(self) -> None:
-        """A simulation that was not made for its loops has them all the same."""
-        project = self._sign_flipping_logistic()
-        sim = project.main_model.simulate(enable_ltm=False)
-        sim.run_to_end()
-        loops = sim.get_loops_runtime()
-        assert [loop.polarity for loop in loops] == [LoopPolarity.UNDETERMINED]
 
     def test_run_loops_of_an_array_are_those_of_the_sim(self) -> None:
         """On a model with arrays too, where a loop is of all elements."""
@@ -299,7 +290,7 @@ class TestRuntimeLoopsFfiAgreesWithPython:
             pytest.skip(f"arrayed fixture missing at {fixture_path}")
 
         model = simlin.load(fixture_path)
-        run = model.run(analyze_loops=True)
+        run = model.run()
 
         run_loops = run.loops
         assert run_loops, "arrayed_population should expose runtime loops"
@@ -414,7 +405,7 @@ class TestStructuralPolarityClassification:
                 )
             )
 
-        run = model.run(analyze_loops=True)
+        run = model.run()
         loops = run.loops
 
         assert len(loops) >= 1, "Should have at least one loop"
@@ -472,7 +463,7 @@ class TestStructuralPolarityClassification:
                 )
             )
 
-        run = model.run(analyze_loops=True)
+        run = model.run()
         loops = run.loops
 
         assert len(loops) >= 1, "Should have at least one loop"
@@ -526,7 +517,7 @@ class TestPolarityConfidence:
         """Behavioral `Run.loops` populate `polarity_confidence` in [0, 1];
         a single-signed reinforcing loop reports full confidence."""
         project = self._reinforcing_model()
-        run = project.main_model.run(analyze_loops=True)
+        run = project.main_model.run()
         loops = run.loops
         assert len(loops) >= 1
         for loop in loops:

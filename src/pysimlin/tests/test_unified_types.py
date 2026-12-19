@@ -673,7 +673,7 @@ class TestEngineRoundTrip:
     actually supplies come from the engine itself here."""
 
     def test_build_and_run(self, logistic_model: simlin.Model) -> None:
-        run = logistic_model.run(analyze_loops=False)
+        run = logistic_model.run()
         assert run.results["population"].iloc[-1] > 50
 
     def test_get_variable_returns_unified_types(self, logistic_model: simlin.Model) -> None:

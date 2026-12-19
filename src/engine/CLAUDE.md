@@ -70,7 +70,7 @@ For build/test/lint commands, see [docs/dev/commands.md](/docs/dev/commands.md).
   `'wasm'` runs the model as a self-contained per-model WebAssembly blob, intended for fast repeated re-runs (interactive scrubbing).
 - The wasm path is currently exercised under Node (`DirectBackend`) and through the Web Worker (`WorkerBackend`).
   A generated blob is made from the engine's bytecode; tests hold it to libsimlin's own run.
-- `EngineBackend.simNew(modelHandle, enableLtm, engine?)` takes the optional engine.
+- `EngineBackend.simNew(modelHandle, engine?)` takes the optional engine.
   `DirectBackend` demuxes every sim op on the entry's engine: a `'wasm'` handle has no native sim pointer (`ptr === 0`); it owns a `WebAssembly.Instance` plus decoded `WasmLayout`, drives the blob's exports directly (`run_to`/`reset`/`set_value`/`memory`), reads series strided from linear memory, and resolves caller names via `canonicalizeIdent`.
   `'vm'` (the default/absent case) calls libsimlin.
 - Worker path: an optional `engine` field on the `simNew` worker message (`worker-protocol.ts` / `-server.ts` / `-backend.ts`) threads selection through; it is purely additive and defaults to vm when absent.
@@ -85,7 +85,9 @@ For build/test/lint commands, see [docs/dev/commands.md](/docs/dev/commands.md).
   The wasm sim retains its model pointer (`simlin_model_ref`/`unref` paired with `simNew`/`dispose`) so the from-wasm analysis FFI has a valid handle.
   `Sim.getLoops` is the run's loops in the same way (`simlin_analyze_loops_from_wasm_results`).
   A `LoopList` says of how many loops it is a part (`total`, `complete`) and which steps were scored (`scoredEvery`); the loops of an array's elements are one, with each in its `elements`.
-  `enableLtm`, or `analyzeLtm` of `Model.run`, says that a `Run` is to have its loops and links; either can be asked of any `Sim`.
+- A `Run` has its series as it is made, and works its loops and links out when `run.loops()` or `run.links()` is first called, from the simulation that it is of: on a large model they take longer than the run, and the editor makes a run after every edit and reads neither.
+  One of `Model.run()` keeps its simulation for that, whose results are in wasm memory, until `run.dispose()` or, for who forgets it, until it is collected (`internal/dispose.ts`).
+  One of `Sim.getRun()` asks the `Sim`, and refuses once that has gone on, since the loops would be of another run.
   A model that the wasm backend cannot lower is refused with the `WasmGenError` and never run on another engine instead.
 
 ## Tests
