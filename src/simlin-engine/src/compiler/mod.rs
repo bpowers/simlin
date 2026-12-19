@@ -1294,6 +1294,12 @@ fn union_array_views(views: Vec<ArrayView>) -> Option<ArrayView> {
     (!dims.is_empty()).then(|| ArrayView::contiguous_with_names(dims, names))
 }
 
+/// Whether `expr` is one number: it reads no array, and that is known.
+pub(super) fn is_one_number(expr: &Expr) -> bool {
+    let mut views = Vec::new();
+    collect_expr_array_views(expr, &mut views) && views.iter().all(|view| view.dims.is_empty())
+}
+
 /// Whether `expr` reads several elements at a subscript worked out as the
 /// model runs (`x[i:j]`, `m[i, *]`), so nothing before the run says which.
 pub(super) fn is_a_moving_run(expr: &Expr) -> bool {
