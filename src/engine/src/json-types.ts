@@ -637,6 +637,16 @@ export interface RenameVariableOp {
   payload: RenameVariablePayload;
 }
 
+/**
+ * Changes some elements of a view, by uid, and takes others out of it. The
+ * model follows: a variable is renamed, made or deleted with its element, and a
+ * stock's flows are those attached to it.
+ */
+export interface EditViewOp {
+  type: 'editView';
+  payload: { index: number; upsert: JsonViewElement[]; remove: number[] };
+}
+
 export interface UpsertViewOp {
   type: 'upsertView';
   payload: UpsertViewPayload;
@@ -704,6 +714,7 @@ export type JsonModelOperation =
   | DeleteVariableOp
   | RenameVariableOp
   | UpsertViewOp
+  | EditViewOp
   | DeleteViewOp
   | UpdateStockFlowsOp
   | SetEquationOp

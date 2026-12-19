@@ -36,6 +36,10 @@ For build/test/lint commands, see [docs/dev/commands.md](/docs/dev/commands.md).
 - `src/errors.ts` -- Engine-specific error types
 - `src/patch.ts` -- Model patching logic
 - `src/worker-protocol.ts` -- Worker message protocol
+- `src/diagram-document.ts` -- `DiagramDocument`: a project open on the CALLING thread for drawing and editing its diagrams, every call synchronous (scene, hit test, taps, drags, the edits a delete and a rename make, landing an edit).
+  A second copy beside the worker's, which checks and runs the model: it lands an edit without compiling anything.
+  It uses the thread's own engine instance, so the engine has to be loaded there first; it is imported by its path and is not in the package's index, which would load the engine on every page's main thread
+- `src/scene.ts` -- The types of what it draws (`docs/design/diagram-scene.md`)
 - `src/backend-factory.ts` / `.browser.ts` / `.direct.ts` -- Platform-specific backend factories.
   `.browser.ts` spawns the Web Worker; `.direct.ts` returns a main-thread `DirectBackend` and is platform-neutral (Node, every package's test suite, and single-file browser bundles that cannot load a second worker file, such as the notebook widget)
 - `src/internal/wasm-runtime.ts` -- The platform-neutral WASM singleton shared by every `@simlin/engine/internal/wasm` flavor: exports/memory state, `instantiate` (from bytes or a precompiled `WebAssembly.Module`), `adoptInstance` (for the bundler-instantiated artifact), single-flight `ensureInitializedWith`, `configureWasm` override, panic-message accessors.
@@ -86,6 +90,7 @@ For build/test/lint commands, see [docs/dev/commands.md](/docs/dev/commands.md).
 - `tests/worker-backend.test.ts`, `tests/worker-server.test.ts`, `tests/direct-backend.test.ts` -- Backend tests
 - `tests/race.test.ts` -- Concurrency tests
 - `tests/cleanup.test.ts` -- Resource cleanup tests
+- `tests/diagram-document.test.ts` -- The synchronous document: every field of a press reaches the engine, a drag lands what it shows, a refusal changes nothing, nothing is kept
 - `tests/wasmgen.test.ts` -- Unit tests for the pure layout decoders
 - `tests/canonicalize.test.ts` -- `canonicalizeIdent` against the engine's own answers, for every variable of every model under `test/` and a list of unusual spellings
 - `tests/wasm-browser.test.ts` -- The browser flavor's source resolution: no source adopts the bundler-instantiated artifact (stubbed via an `rstest.config.mts` alias on the `.wasm` import, `tests/stubs/browser-wasm-stub.ts`), while bytes / module / URL / provider / `configureWasm` instantiate the caller's source and never touch the bundle
