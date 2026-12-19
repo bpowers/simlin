@@ -160,6 +160,12 @@ fn a_linear_leak_takes_a_share_of_what_came_in() {
                 "a",
                 &[0.0, 6.25, 12.5, 18.75, 25.0, 0.0],
             ),
+            // The same by a table of its own.
+            (
+                "conveyor s = 0 + in - out - a! | len 4\na = (0,0) (4,1) of TIME",
+                "a",
+                &[0.0, 6.25, 12.5, 18.75, 25.0, 0.0],
+            ),
             ("conveyor s = 0 + in - out - a!(1) | len 4", "out", &[0.0]),
             // The first is served first where there is not enough for both.
             (

@@ -190,6 +190,9 @@ impl<'a> Checker<'a> {
     /// what a person says of it, and what is worked out by those has no units to
     /// check.
     fn find_conveyors(&mut self) {
+        if self.flat.conveyors.is_empty() {
+            return;
+        }
         for (i, c) in self.flat.conveyors.iter().enumerate() {
             self.conveyors.insert(c.var.0, i);
             let wants = if c.shape.is_exponential {
