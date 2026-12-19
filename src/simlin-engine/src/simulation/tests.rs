@@ -171,6 +171,13 @@ fn what_nothing_uses_stops_no_model() {
         assert_eq!(value(&connected(dst)), 2.0, "{dst}");
     }
 
+    // Nor does an input's own equation where something is connected to it.
+    let mut own = connected("m\u{b7}p");
+    let slip = |all: &mut Vec<datamodel::Variable>| all[0].set_scalar_equation("2 +");
+    own.models[1].variables.rewrite(slip);
+    let told = vec!["Error unrecognized_eof sub.p".to_string()];
+    assert_eq!(said(&own), (told, None));
+
     let table = |equation: &str| {
         let falling = datamodel::GraphicalFunction {
             kind: datamodel::GraphicalFunctionKind::Continuous,

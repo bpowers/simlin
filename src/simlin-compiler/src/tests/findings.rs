@@ -555,6 +555,29 @@ fn a_bad_table_stops_a_model_that_uses_it() {
     assert_eq!(told("x = (2,0) (1,1) of 1"), ["main.x Table"]);
 }
 
+/// What an input has of its own is read where nothing is connected to it, and
+/// stops only such a use of its model. That there are two of its name is wrong
+/// whatever is connected.
+#[test]
+fn an_input_does_not_need_an_equation_of_its_own() {
+    let uses = |modules: &str, own: &str| {
+        let text = format!("k = 5\n{modules}\nx = m.o\nmodel sub\n{own}\no = p + 1");
+        compile(&text, Limits::default()).map(|(compiled, specs)| {
+            let mut run = Run::new(compiled, specs).unwrap();
+            run.to_end().unwrap();
+            series(&run, "x")[0]
+        })
+    };
+    let bound = "module m = sub p<-k";
+    for own in ["p = 2 +", "p = 2 + nosuch", "p = (2,0) (1,1) of 1"] {
+        assert_eq!(uses(bound, own).unwrap(), 6.0, "{own}");
+        let both = format!("{bound}\nmodule n = sub");
+        let found = uses(&both, own).unwrap_err();
+        assert_eq!(found[0].variable.as_deref(), Some("p"), "{own}");
+    }
+    assert_eq!(uses(bound, "p = 2\nP = 3").unwrap_err()[0].kind, Duplicate);
+}
+
 /// A port is `module.name`, of an instance and of a variable that there is. A
 /// connection to anything else, or from the module itself, gives nothing its
 /// value (GH #1053).

@@ -121,11 +121,12 @@ impl Lower<'_> {
         (first, self.flat.equations.len() as u32)
     }
 
-    /// Lowers the equations of a variable that a model has. Those that are
-    /// bound to something outside have theirs, and a table and a module have
-    /// none; but whatever a variable is, what is wrong with it as it is written
-    /// is said. Of a table that is no table it is said where it is used
-    /// ([`Lower::table_access`]): one that nothing uses stops no model.
+    /// Lowers the equations of a variable that a model has, or says what is
+    /// wrong with it as it is written, whatever kind it is.
+    ///
+    /// But what nothing reads stops no model: the text of a variable that is
+    /// bound to something outside, and a table that is none, of which it is
+    /// said where it is used ([`Lower::table_access`]).
     pub fn lower_var(&mut self, v: VarId) {
         let var = self.flat.var(v);
         let s = &self.flat.scopes[var.scope as usize];
@@ -133,9 +134,11 @@ impl Lower<'_> {
         if var.class == Class::Broken {
             return;
         }
-        let has_own = var.class == Class::Value && !s.bound.contains(&(i as u32));
+        let is_bound = s.bound.contains(&(i as u32));
+        let has_own = var.class == Class::Value && !is_bound;
         let is_table = var.class == Class::Table;
         let lowered = match self.fault_of(v) {
+            Some((Some(_), _)) if is_bound => return,
             Some((_, wrong)) if is_table && wrong.kind == FindingKind::Table => return,
             Some(wrong) => Err(wrong),
             None if has_own => self.equations_of(v, model, i),
