@@ -216,6 +216,36 @@ test('a flow`s pipe is bent and a link is curved, and both are saved', async ({ 
   expect(await apart(page, 'bent')).toBeLessThan(1);
 });
 
+test('all of a name can be read while it is typed, however wide its letters', async ({ page }) => {
+  await site.keep('wide', { views: [{ elements: [], viewBox }] });
+  await site.open(page, 'wide', true);
+  await tool(page, 'Variable');
+  const names = [
+    '人口増加率の合計値',
+    'WWWWWWWW MMMMM',
+    'iiiiiiiii',
+    'a rather long name for one',
+    'averylongnamewithoutaspaceinitatall',
+  ];
+  for (const [i, name] of names.entries()) {
+    await page.mouse.click(400, 200 + 120 * i);
+    await page.keyboard.type(name);
+    await page.keyboard.press('Shift+Enter');
+    await page.keyboard.type('and more');
+    const hidden = await nameField(page).evaluate((el) => [
+      el.scrollWidth - el.clientWidth,
+      el.scrollHeight - el.clientHeight,
+      // Nor is it larger than it has to be: three lines at most for the one name, and one for the other.
+      Math.max(0, el.clientHeight - 4 * 14),
+    ]);
+    expect(hidden, name).toEqual([0, 0, 0]);
+    await page.keyboard.press('Enter');
+  }
+  await expect
+    .poll(async () => (await site.saved('wide')).auxiliaries?.map((aux) => aux.name).sort())
+    .toEqual(names.map((name) => `${name}\\nand more`).sort());
+});
+
 test('a name being typed is in what is downloaded and in what is left', async ({ page }) => {
   await site.keep('typed', { views: [{ elements: [], viewBox }] });
   await site.open(page, 'typed', true);

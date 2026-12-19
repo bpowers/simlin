@@ -45,7 +45,8 @@
   padding: 0;
   resize: none;
   overflow: hidden;
-  white-space: pre;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   font-weight: 300;
   color: var(--color-black);
   background: var(--color-white);

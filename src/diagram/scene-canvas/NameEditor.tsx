@@ -44,6 +44,15 @@ export function NameEditor(props: NameEditorProps): React.ReactElement {
 
   const lines = text.split('\n');
   const width = (Math.max(...lines.map((line) => line.length)) * CHARACTER_WIDTH + 2 * PADDING) * zoom;
+
+  // As tall as its lines, those it is wrapped into as well: letters are wider
+  // than the field allows for in some scripts.
+  React.useLayoutEffect(() => {
+    const { style } = field.current!;
+    style.height = '0';
+    style.height = `${Math.max(field.current!.scrollHeight, lines.length * LINE_HEIGHT * zoom)}px`;
+  }, [text, width, zoom]);
+
   const left = { start: x - PADDING * zoom, middle: x - width / 2, end: x - width + PADDING * zoom }[label.anchor];
 
   const handleKeyDown = (e: React.KeyboardEvent): void => {
@@ -69,7 +78,6 @@ export function NameEditor(props: NameEditorProps): React.ReactElement {
         spellCheck={false}
         value={text}
         style={{
-          height: lines.length * LINE_HEIGHT * zoom,
           fontFamily: LABEL_FONTS,
           fontSize: label.fontSize * zoom,
           lineHeight: `${LINE_HEIGHT * zoom}px`,
