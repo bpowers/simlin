@@ -30,6 +30,8 @@ The root `CLAUDE.md` holds the development rules; this file is a map of where fu
 - **What is checked is checked of each.**
   Equations worked out together, the edges of a graph, the elements of a list: a check of the first or of a neighbour does not stand for the rest.
   An order that misses one edge, or one equation too many in a group, gives a wrong number and says nothing.
+- **Sharing changes no bit.**
+  `emit_alone` makes a program in which no equation shares anything with another, for the tests alone; their rows and every random model run as both.
 - **An argument means what a variable that holds it would.**
   An array function's arguments are lowered where the dimensions it goes along are at axes of its own (`array.rs`, `through`), so everything in them moves together.
 - **All sizes have a limit** (`finding.rs`, `Limits`), counted before the memory is asked for, and each has a sentence.

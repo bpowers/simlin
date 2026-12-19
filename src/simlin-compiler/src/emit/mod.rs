@@ -38,6 +38,8 @@ struct Value {
 struct Emit<'a> {
     flat: &'a Flat,
     limits: &'a Limits,
+    /// Whether equations work out together what they can.
+    shares: bool,
     program: Program,
     out: Vec<Instruction>,
     /// The equation being emitted.
@@ -66,7 +68,23 @@ struct Emit<'a> {
 
 /// Compiles the equations of a plan.
 pub fn emit(flat: &Flat, plan: &Plan, limits: &Limits) -> Program {
-    let same = aliases(flat, plan);
+    program(flat, plan, limits, true)
+}
+
+/// The same with nothing shared: every variable has a place of its own, and
+/// every equation instructions of its own that work out all it needs. It gives
+/// the same values bit for bit, so a run of it is a check on what is shared.
+#[cfg(test)]
+pub fn emit_alone(flat: &Flat, plan: &Plan, limits: &Limits) -> Program {
+    program(flat, plan, limits, false)
+}
+
+fn program(flat: &Flat, plan: &Plan, limits: &Limits, shares: bool) -> Program {
+    let same = if shares {
+        aliases(flat, plan)
+    } else {
+        vec![None; flat.vars.len()]
+    };
     let mut program = layout(flat, plan, &same);
     // The last table is empty: what an element with no table reads.
     program.tables = flat.tables.iter().cloned().chain([Table::none()]).collect();
@@ -77,6 +95,7 @@ pub fn emit(flat: &Flat, plan: &Plan, limits: &Limits) -> Program {
     let mut e = Emit {
         flat,
         limits,
+        shares,
         program,
         out: Vec::new(),
         equation,
@@ -121,7 +140,8 @@ pub fn emit(flat: &Flat, plan: &Plan, limits: &Limits) -> Program {
     e.equations(&start);
     e.program.start = std::mem::take(&mut e.out);
     e.equations(&once);
-    for &i in step.iter().chain(&next) {
+    // What has no number is never kept.
+    for &i in step.iter().chain(&next).filter(|_| shares) {
         let equation = &flat.equations[i as usize];
         e.values.visit(flat, &plan.often, equation, equation.x);
     }
@@ -307,7 +327,11 @@ impl<'a> Emit<'a> {
     fn equations(&mut self, list: &[u32]) {
         let mut at = 0;
         while at < list.len() {
-            let n = self.alike(&list[at..]);
+            let n = if self.shares {
+                self.alike(&list[at..])
+            } else {
+                1
+            };
             self.begin(list[at]);
             if n > 1 {
                 self.together(&list[at..at + n]);

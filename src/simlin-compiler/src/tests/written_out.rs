@@ -689,22 +689,23 @@ fn subscripted(name: &str, subscripts: &[String]) -> String {
     }
 }
 
-/// A run that stops at step 1, is given numbers, and goes on: the series of
-/// every value, by its written-out name.
+/// Every value's series, by its written-out name.
+type Values = Vec<(String, Vec<f64>)>;
+
+/// A run that stops at a step, is given numbers, and goes on.
 fn values(
-    text: &str,
-    limits: Limits,
-    given: &[(&str, f64)],
-) -> Result<Vec<(String, Vec<f64>)>, Vec<Finding>> {
-    let (compiled, specs) = compile(text, limits)?;
+    compiled: Result<(Arc<Compiled>, Specs), Vec<Finding>>,
+    (at, given): (usize, &[(&str, f64)]),
+) -> Result<Values, Vec<Finding>> {
+    let (compiled, specs) = compiled?;
     let mut run = Run::new(compiled, specs).unwrap();
     let name = |n: &str| n.replace(['[', ','], "_").replace(']', "");
     let mut values = run.compiled().values();
     values.iter_mut().for_each(|v| v.0 = name(&v.0));
-    run.to_step(1.0).unwrap();
+    run.to_step(at as f64).unwrap();
     for (n, x) in given {
         let (_, at) = values.iter().find(|v| v.0 == *n).unwrap();
-        assert!(run.set(*at, *x), "{n} is a number\n{text}");
+        assert!(run.set(*at, *x), "{n} is a number");
     }
     run.to_end().unwrap();
     values.sort();
@@ -720,11 +721,13 @@ fn check_both(seed: u64) -> bool {
     let (arrays, written_out) = (m.arrays(), m.written_out());
     let given: &[(&str, f64)] =
         [&[][..], &[("k", 2.5)], &[("c_b", 4.0), ("k", 1.0)]][seed as usize % 3];
+    let given = (1 + seed as usize / 3 % 3, given);
+    let usual = |text: &str| values(compile(text, Limits::default()), given);
     let circle = |text: &str| {
         let is_circle = |f: &Finding| f.kind == FindingKind::Circle;
-        values(text, Limits::default(), given).is_err_and(|f| f.iter().all(is_circle))
+        usual(text).is_err_and(|f| f.iter().all(is_circle))
     };
-    let Ok(ran) = values(&arrays, Limits::default(), given) else {
+    let Ok(ran) = usual(&arrays) else {
         m.zero = "zero";
         assert!(
             circle(&arrays) && circle(&m.written_out()),
@@ -732,30 +735,32 @@ fn check_both(seed: u64) -> bool {
         );
         return false;
     };
-    let one = values(&written_out, Limits::default(), given)
-        .unwrap_or_else(|f| panic!("seed {seed}: {f:?} written out\n{arrays}"));
-    assert_eq!(ran.len(), one.len(), "seed {seed}\n{arrays}");
-    for ((name, a), (other, b)) in ran.iter().zip(&one) {
-        let same = |(a, b): (&f64, &f64)| {
-            a == b
-                || a.is_nan() && b.is_nan()
-                || (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1e-3)
-        };
-        assert!(
-            name == other && a.len() == b.len() && a.iter().zip(b).all(same),
-            "seed {seed}: {name} is {a:?} with arrays and {b:?} written out\n{arrays}"
-        );
-    }
-    // A reduction that goes a place at a time adds in the same order, to the
-    // last bit. Whichever sign what is no number has is not a difference.
-    let by_place = values(&arrays, by_place(), given).unwrap();
-    for ((name, a), (_, b)) in ran.iter().zip(&by_place) {
-        let same = |(a, b): (&f64, &f64)| a.to_bits() == b.to_bits() || a.is_nan() && b.is_nan();
-        assert!(
-            a.iter().zip(b).all(same),
-            "seed {seed}: {name} is {a:?} at once and {b:?} by place\n{arrays}"
-        );
-    }
+    let same = |what: &str, other: Result<Values, Vec<Finding>>, near: f64| {
+        let other = other.unwrap_or_else(|f| panic!("seed {seed}: {f:?} {what}\n{arrays}"));
+        assert_eq!(ran.len(), other.len(), "seed {seed}\n{arrays}");
+        for ((name, a), (other, b)) in ran.iter().zip(&other) {
+            // Whichever sign what is no number has is not a difference.
+            let same = |(a, b): (&f64, &f64)| {
+                a.to_bits() == b.to_bits()
+                    || a.is_nan() && b.is_nan()
+                    || near > 0.0
+                        && (a == b || (a - b).abs() <= near * a.abs().max(b.abs()).max(1e-3))
+            };
+            assert!(
+                name == other && a.len() == b.len() && a.iter().zip(b).all(same),
+                "seed {seed}: {name} is {a:?}, and {b:?} {what}\n{arrays}"
+            );
+        }
+    };
+    same("written out", usual(&written_out), 1e-9);
+    // To the last bit: a reduction that goes a place at a time adds in the same
+    // order, and what is shared is what each would work out by itself.
+    same("by place", values(compile(&arrays, by_place()), given), 0.0);
+    same(
+        "with nothing shared",
+        values(compile_alone(&arrays), given),
+        0.0,
+    );
     true
 }
 

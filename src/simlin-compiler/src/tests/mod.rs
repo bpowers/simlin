@@ -17,7 +17,7 @@ mod written_out;
 
 use std::sync::Arc;
 
-use crate::compiled::{Compiled, compile_within};
+use crate::compiled::{self, Compiled, compile_within};
 use crate::finding::{Finding, FindingKind, Limits};
 use crate::run::{Run, Specs};
 
@@ -36,6 +36,13 @@ fn by_place() -> Limits {
 fn compile(text: &str, limits: Limits) -> Result<(Arc<Compiled>, Specs), Vec<Finding>> {
     let (project, specs) = text::read(text);
     Ok((Arc::new(compile_within(&project, limits)?), specs))
+}
+
+/// The same with nothing shared between equations.
+fn compile_alone(text: &str) -> Result<(Arc<Compiled>, Specs), Vec<Finding>> {
+    let (project, specs) = text::read(text);
+    let compiled = compiled::compile_alone(&project, Limits::default())?;
+    Ok((Arc::new(compiled), specs))
 }
 
 /// A model that has nothing wrong with it, before a run of it starts.
@@ -68,14 +75,21 @@ type Row<'a> = (&'a str, &'a str, &'a [f64]);
 #[track_caller]
 fn check(rows: &[Row]) {
     check_within(Limits::default(), rows);
-    // However a reduction is gone through, it gives the same.
+    // However a reduction is gone through, and with nothing shared, it gives
+    // the same.
     check_within(by_place(), rows);
+    check_by(compile_alone, rows);
 }
 
 #[track_caller]
 fn check_within(limits: Limits, rows: &[Row]) {
+    check_by(|text| compile(text, limits), rows);
+}
+
+#[track_caller]
+fn check_by(compile: impl Fn(&str) -> Result<(Arc<Compiled>, Specs), Vec<Finding>>, rows: &[Row]) {
     for (text, name, want) in rows {
-        let (compiled, specs) = compile(text, limits).unwrap_or_else(|f| panic!("{text}\n{f:?}"));
+        let (compiled, specs) = compile(text).unwrap_or_else(|f| panic!("{text}\n{f:?}"));
         let mut run = Run::new(compiled, specs).unwrap();
         run.to_end().unwrap();
         let got = series(&run, name);

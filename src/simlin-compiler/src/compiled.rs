@@ -10,7 +10,7 @@ use crate::finding::{Finding, FindingKind, Limits};
 use crate::ir::VarId;
 use crate::lower::{Class, Flat, in_order, lower, point, too_large};
 use crate::machine::held;
-use crate::order::{Unordered, order};
+use crate::order::{Plan, Unordered, order};
 use crate::program::Program;
 use crate::project::Project;
 
@@ -34,6 +34,20 @@ pub fn compile(project: &Project) -> Result<Compiled, Vec<Finding>> {
 
 /// Compiles a project that may be no larger than some limits.
 pub(crate) fn compile_within(project: &Project, limits: Limits) -> Result<Compiled, Vec<Finding>> {
+    compile_by(project, limits, emit)
+}
+
+/// Compiles a project with nothing shared between its equations.
+#[cfg(test)]
+pub(crate) fn compile_alone(project: &Project, limits: Limits) -> Result<Compiled, Vec<Finding>> {
+    compile_by(project, limits, crate::emit::emit_alone)
+}
+
+fn compile_by(
+    project: &Project,
+    limits: Limits,
+    emit: fn(&Flat, &Plan, &Limits) -> Program,
+) -> Result<Compiled, Vec<Finding>> {
     let mut flat = lower(project, limits)?;
     let plan = order(&mut flat, &limits).map_err(|wrong| {
         in_order(
