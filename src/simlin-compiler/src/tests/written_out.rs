@@ -43,9 +43,12 @@ enum Dim {
     P,
     /// The elements of `D` in another order.
     F,
+    /// Of numbered elements, and a part of it.
+    N,
+    M,
 }
 
-use Dim::{D, E, F, P};
+use Dim::{D, E, F, M, N, P};
 
 impl Dim {
     fn elements(self) -> &'static [Element] {
@@ -54,6 +57,8 @@ impl Dim {
             E => &["p", "q"],
             P => &["b", "c"],
             F => &["c", "a", "b"],
+            N => &["1", "2", "3"],
+            M => &["1", "2"],
         }
     }
 
@@ -211,18 +216,23 @@ impl Model {
         };
         add(&mut m, "k".into(), &[]);
         add(&mut m, "c".into(), &[D]);
-        let shapes: [&[Dim]; 11] = [
+        let shapes: [&[Dim]; 16] = [
             &[],
             &[],
+            &[],
+            &[D],
             &[D],
             &[D],
             &[E],
             &[P],
             &[F],
+            &[N],
+            &[M],
             &[D, E],
             &[E, D],
-            &[D],
-            &[],
+            &[E, D],
+            &[E, N],
+            &[E, M],
         ];
         for i in 0..3 + m.random.below(4) {
             let dims = m.random.pick(&shapes);
@@ -264,6 +274,13 @@ impl Model {
             let first = self.vars[v - 1].dims[0].elements()[0];
             return vec![X::Read(v - 1, vec![Ix::At(first)])];
         }
+        // A second name for what another has, or for a part of it.
+        if !dims.is_empty()
+            && self.random.one_in(10)
+            && let Some(w) = self.with_all_of(v, &dims)
+        {
+            return vec![X::Read(w, (0..dims.len()).map(Ix::Own).collect())];
+        }
         let deep = 1 + self.random.below(3);
         if dims.is_empty() {
             return vec![self.expression(v, deep, false)];
@@ -284,24 +301,26 @@ impl Model {
                 };
                 (0..n).map(&mut one).collect()
             }
-            // The first, and then each by the one before or all of the row.
+            // The first, and then each by the one before or all of the row, along
+            // one dimension or the other.
             3 | 4 if dims[0] != F => {
                 let (first, other) = (
                     self.expression(v, deep, false),
                     self.expression(v, 1, false),
                 );
+                let k = self.random.below(dims.len());
                 let mut ix: Vec<Ix> = (0..dims.len()).map(Ix::Own).collect();
-                ix[0] = Ix::Beside(0, -1);
+                ix[k] = Ix::Beside(k, -1);
                 let before = if dims.len() == 2 && self.random.one_in(2) {
-                    ix[1] = Ix::Each(dims[1]);
+                    ix[1 - k] = Ix::Each(dims[1 - k]);
                     X::Reduce(self.reducer(), Box::new(X::Read(v, ix)))
                 } else {
                     X::Read(v, ix)
                 };
                 let by = two("+", two("*", before, X::Text("0.5".into())), other);
-                let first_of = self.number_of(dims[0], dims[0].elements()[0]);
+                let first_of = self.number_of(dims[k], dims[k].elements()[0]);
                 let start = X::Text(first_of.to_string());
-                vec![X::If(Box::new([X::Place(0), start, by, first]))]
+                vec![X::If(Box::new([X::Place(k), start, by, first]))]
             }
             5 if self.random.one_in(2) => {
                 let by = X::Call("INT", Box::new(self.cell(1, 0)), "");
@@ -402,6 +421,17 @@ impl Model {
         X::Offset(v, ix, Box::new(by))
     }
 
+    /// A variable before `me` that has each of some dimensions in their order,
+    /// or one that they are parts of.
+    fn with_all_of(&mut self, me: usize, dims: &[Dim]) -> Option<usize> {
+        let has = |w: &usize| {
+            let own = &self.vars[*w].dims;
+            own.len() == dims.len() && dims.iter().zip(own).all(|(d, own)| d.is_in(*own))
+        };
+        let all: Vec<usize> = (0..me).filter(has).collect();
+        (!all.is_empty()).then(|| self.random.pick(&all))
+    }
+
     /// The number of a dimension's element, read as a value.
     fn number_of(&self, d: Dim, e: Element) -> usize {
         let of = if d == P && self.of_whole { D } else { d };
@@ -456,10 +486,10 @@ impl Model {
             let own: Vec<usize> = (0..over.len()).filter(|&a| over[a].is_in(d)).collect();
             let same = own.iter().copied().find(|&a| over[a] == d);
             ix.push(match self.random.below(10) {
-                0..=4 if reduced => Ix::Each(if d == D && self.random.one_in(3) {
-                    P
-                } else {
-                    d
+                0..=4 if reduced => Ix::Each(match d {
+                    D if self.random.one_in(3) => P,
+                    N if self.random.one_in(3) => M,
+                    _ => d,
                 }),
                 5 if same.is_some() => {
                     Ix::Beside(same.unwrap_or_default(), self.random.pick(&[-1, 1]))
@@ -898,7 +928,7 @@ impl Model {
     fn arrays(&self) -> String {
         let of = if self.of_whole { " of D" } else { "" };
         let mut out = format!(
-            "{}\ndim D = a b c\ndim E = p q\ndim P = b c{of}\ndim F = c a b\n",
+            "{}\ndim D = a b c\ndim E = p q\ndim P = b c{of}\ndim F = c a b\ndim N = 3\ndim M = 2 of N\n",
             self.clock
         );
         for (v, var) in self.vars.iter().enumerate() {
