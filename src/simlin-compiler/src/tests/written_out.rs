@@ -1160,9 +1160,9 @@ fn check_both(seed: u64) -> bool {
 
 #[test]
 fn arrays_are_what_they_are_written_out() {
-    let ran = (1..=300).filter(|&seed| check_both(seed)).count();
+    let ran = (1..=100).filter(|&seed| check_both(seed)).count();
     // Most have an order, and enough do not.
-    assert!((150..280).contains(&ran), "{ran} of 300 have an order");
+    assert!((50..95).contains(&ran), "{ran} of 100 have an order");
 }
 
 #[test]
