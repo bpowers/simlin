@@ -1,0 +1,338 @@
+// Copyright 2026 The Simlin Authors. All rights reserved.
+// Use of this source code is governed by the Apache License,
+// Version 2.0, that can be found in the LICENSE file.
+
+//! A variable's clauses to its equations.
+
+use super::models::VarKind;
+use super::reference::Read;
+use super::{Class, Equation, Fault, Flat, Lower, Lowered, Range, Target, set_of};
+use crate::dims::{DimId, NONE, Pairing};
+use crate::finding::FindingKind;
+use crate::ir::{AXES, Axis, AxisId, Binary, ExprId, Index, Op, Pin, Renumber, VarId};
+use crate::names::Sym;
+use crate::parse::{NodeId, Span};
+
+/// Where an expression stands: what its names mean, and which element it is
+/// for.
+#[derive(Clone)]
+pub struct Context {
+    pub scope: u32,
+    /// The variable whose equation it is in.
+    pub me: VarId,
+    /// Where an expansion is along the dimensions of the equation it is
+    /// expanded in. They have no names here.
+    pub outer: Vec<Index>,
+    pub active: Vec<Active>,
+    /// Inside `PREVIOUS`, where `SELF` is the variable itself.
+    pub lagged: bool,
+    /// Inside a subscript, the dimension it is for: a position there is a
+    /// position on it.
+    pub on: Option<DimId>,
+}
+
+/// A dimension the equation is over, and where along it the equation is.
+#[derive(Clone, Copy)]
+pub struct Active {
+    pub dim: DimId,
+    pub at: Where,
+}
+
+#[derive(Clone, Copy)]
+pub enum Where {
+    Axis(AxisId),
+    Element(u32),
+}
+
+impl Where {
+    fn index(self) -> Index {
+        match self {
+            Where::Axis(a) => Index::Axis(a),
+            Where::Element(e) => Index::At(e),
+        }
+    }
+}
+
+/// The tree of a clause's text that holds in a phase, and whether that is its
+/// initial equation.
+type Text = (NodeId, bool);
+
+/// An equation that could not be lowered: which of the variable's texts is at
+/// fault, if one is, and the fault.
+type Failed = (Option<(usize, bool)>, Fault);
+
+impl Lower<'_> {
+    /// Begins an equation of `me`: for every element of `dims`, or for one.
+    pub fn start(&mut self, scope: u32, me: VarId, dims: &[Axis], element: Option<u32>) -> Context {
+        self.axes.clear();
+        self.rows.clear();
+        let at: Vec<Where> = match element {
+            None => {
+                self.axes.extend_from_slice(dims);
+                (0..dims.len()).map(|a| Where::Axis(a as AxisId)).collect()
+            }
+            Some(e) => point(e, dims).into_iter().map(Where::Element).collect(),
+        };
+        (self.taken, self.inside) = (set_of(self.axes.len()), 0);
+        // A port of a module is in the module's scope and its equation in the
+        // one around it: both are in one expansion.
+        let outer = self.flat.scopes[self.flat.var(me).scope as usize]
+            .outer
+            .len();
+        let active = at[outer..]
+            .iter()
+            .zip(&dims[outer..])
+            .map(|(&at, d)| Active { dim: d.dim, at })
+            .collect();
+        let outer = at[..outer].iter().map(|at| at.index()).collect();
+        Context {
+            scope,
+            me,
+            outer,
+            active,
+            lagged: false,
+            on: None,
+        }
+    }
+
+    /// The equation that was being lowered, for every element of `var` or for
+    /// one.
+    pub fn equation(&mut self, var: VarId, element: Option<u32>, x: ExprId) -> Equation {
+        let outer = self.flat.var(var).dims.len() as u32;
+        let (target, outer) = element.map_or((Target::All, outer), |e| (Target::One(e), 0));
+        Equation {
+            var,
+            target,
+            axes: self.axes.clone(),
+            outer,
+            x,
+        }
+    }
+
+    pub fn keep(&mut self, equations: Vec<Equation>) -> Range {
+        let first = self.flat.equations.len() as u32;
+        self.flat.equations.extend(equations);
+        (first, self.flat.equations.len() as u32)
+    }
+
+    /// Lowers the equations of a variable that a model has. Those that are
+    /// bound to something outside have theirs.
+    pub fn lower_var(&mut self, v: VarId) {
+        let var = self.flat.var(v);
+        let s = &self.flat.scopes[var.scope as usize];
+        let (model, i) = (s.model, (v.0 - s.first) as usize);
+        if !matches!(var.class, Class::Value) || s.bound.contains(&(i as u32)) {
+            return;
+        }
+        let lowered = match self.models[model].vars[i].fault.clone() {
+            Some(wrong) => Err(wrong),
+            None => self.equations_of(v, model, i),
+        };
+        if let Err((text, wrong)) = lowered {
+            self.report(v, text, wrong);
+        }
+    }
+
+    fn equations_of(&mut self, v: VarId, model: usize, i: usize) -> Result<(), Failed> {
+        let var = &self.models[model].vars[i];
+        let has_initial = var.clauses.iter().any(|c| c.initial.is_some());
+        let stock = if let VarKind::Stock(inflows, outflows) = &var.kind {
+            Some((inflows.clone(), outflows.clone()))
+        } else {
+            None
+        };
+        let main = self.clauses(v, model, i, false)?;
+        let (class, equations, initial) = match stock {
+            Some((inflows, outflows)) => {
+                let net = self
+                    .net_flow(v, &inflows, &outflows)
+                    .map_err(|f| (None, f))?;
+                (Class::Stock, vec![net], Some(main))
+            }
+            None if has_initial => (Class::Value, main, Some(self.clauses(v, model, i, true)?)),
+            None => (Class::Value, main, None),
+        };
+        let equations = self.keep(equations);
+        let initial = initial.map_or((0, 0), |e| self.keep(e));
+        let var = &mut self.flat.vars[v.0 as usize];
+        (var.class, var.equations, var.initial) = (class, equations, initial);
+        Ok(())
+    }
+
+    fn net_flow(&mut self, v: VarId, inflows: &[Sym], outflows: &[Sym]) -> Lowered<Equation> {
+        let (scope, dims) = (self.flat.var(v).scope, self.flat.var(v).dims.clone());
+        let cx = self.start(scope, v, &dims, None);
+        let mut sides = [None, None];
+        for (side, flows) in sides.iter_mut().zip([inflows, outflows]) {
+            for &f in flows {
+                let f = self.resolve(scope, f, Span::default())?;
+                let x = self.reference(&cx, f, None, Read::Each, Pairing::Full, Span::default())?;
+                *side = Some(side.map_or(x, |sum| self.flat.exprs.binary(Binary::Add, sum, x)));
+            }
+        }
+        let exprs = &mut self.flat.exprs;
+        let x = match sides {
+            [Some(i), None] => i,
+            [Some(i), Some(o)] => exprs.binary(Binary::Sub, i, o),
+            [None, Some(o)] => {
+                let zero = exprs.number(0.0);
+                exprs.binary(Binary::Sub, zero, o)
+            }
+            [None, None] => exprs.number(0.0),
+        };
+        Ok(self.equation(v, None, x))
+    }
+
+    /// The equations of a variable, or those that hold as the run starts: one
+    /// for the whole of it where that is how it is written, else one for each
+    /// element.
+    fn clauses(
+        &mut self,
+        v: VarId,
+        model: usize,
+        i: usize,
+        initial: bool,
+    ) -> Result<Vec<Equation>, Failed> {
+        // What holds as the run starts is the equation where nothing else is
+        // said.
+        let pick = |c: &super::models::Clause| match c.initial {
+            Some(n) if initial => Some((n, true)),
+            _ => c.equation.map(|n| (n, false)),
+        };
+        let clauses: Vec<(Option<u32>, Option<Text>)> = self.models[model].vars[i]
+            .clauses
+            .iter()
+            .map(|c| (c.element, pick(c)))
+            .collect();
+        let var = self.flat.var(v);
+        let (scope, dims, len, tables) = (var.scope, var.dims.clone(), var.len, var.tables);
+        let all = clauses
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, c)| c.0.is_none());
+        let rest = all.and_then(|(k, c)| c.1.map(|(n, initial)| (n, (k, initial))));
+        if clauses.iter().all(|c| c.0.is_none()) {
+            let Some((n, text)) = rest else {
+                let message = "it has no equation".to_string();
+                return Err((
+                    None,
+                    Fault {
+                        kind: FindingKind::NoEquation,
+                        span: None,
+                        message,
+                    },
+                ));
+            };
+            let cx = self.start(scope, v, &dims, None);
+            let mut x = self
+                .expression(&cx, n, Read::Each)
+                .map_err(|f| (Some(text), f))?;
+            if tables.1 > 0 {
+                let own: Vec<Index> = (0..dims.len()).map(|a| Index::Axis(a as AxisId)).collect();
+                x = self.look_up_own(v, &own, x);
+            }
+            return Ok(vec![self.equation(v, None, x)]);
+        }
+        // An expansion has the variable's own elements once for each of the
+        // equation it is in.
+        let own: u32 = self.models[model].vars[i]
+            .dims
+            .iter()
+            .map(|d| d.len)
+            .product();
+        let mut chosen = vec![rest; own as usize];
+        for (k, &(element, equation)) in clauses.iter().enumerate() {
+            if let (Some(e), Some((n, initial))) = (element, equation) {
+                chosen[e as usize] = Some((n, (k, initial)));
+            }
+        }
+        let mut equations = Vec::with_capacity(len as usize);
+        for e in 0..len {
+            let cx = self.start(scope, v, &dims, Some(e));
+            let mut x = match chosen[(e % own) as usize] {
+                Some((n, text)) => self
+                    .expression(&cx, n, Read::Each)
+                    .map_err(|f| (Some(text), f))?,
+                None => self.flat.exprs.number(0.0),
+            };
+            let table = if tables.1 == 1 { 0 } else { e };
+            if tables.1 > 0 && !self.flat.tables[(tables.0 + table) as usize].x.is_empty() {
+                let own: Vec<Index> = point(e, &dims).into_iter().map(Index::At).collect();
+                x = self.look_up_own(v, &own, x);
+            }
+            equations.push(self.equation(v, Some(e), x));
+        }
+        Ok(equations)
+    }
+
+    /// `x` looked up in the variable's own table, the one at an element where
+    /// each has its own.
+    fn look_up_own(&mut self, v: VarId, element: &[Index], x: ExprId) -> ExprId {
+        let shared = self.flat.var(v).tables.1 == 1;
+        let access = self.flat.exprs.access(if shared { &[] } else { element });
+        self.flat.exprs.push(Op::Lookup(None, v, access, x))
+    }
+}
+
+/// The position along each dimension of an element's place in the whole.
+pub fn point(mut place: u32, dims: &[Axis]) -> Vec<u32> {
+    let mut at = vec![0; dims.len()];
+    for (at, d) in at.iter_mut().zip(dims).rev() {
+        *at = place % d.len;
+        place /= d.len;
+    }
+    at
+}
+
+/// An equation with outer axes fixed at a place each, `NONE` for one that goes
+/// on being iterated: an equation for the elements that are left.
+pub fn pin(flat: &mut Flat, equation: &Equation, at: &[u32]) -> Equation {
+    let mut rest = Renumber([0; AXES]);
+    let mut axes = Vec::new();
+    // Where on the equation's outer axes each point that is left is.
+    let mut left = vec![0];
+    for (a, axis) in equation.axes.iter().enumerate() {
+        let place = at.get(a).copied().unwrap_or(NONE);
+        if place == NONE {
+            rest.0[a] = axes.len() as AxisId;
+            axes.push(*axis);
+        }
+        if a < at.len() {
+            let len = axis.len;
+            left = match place {
+                NONE => left
+                    .iter()
+                    .flat_map(|p| (0..len).map(move |i| p * len + i))
+                    .collect(),
+                i => left.iter().map(|p| p * len + i).collect(),
+            };
+        }
+    }
+    let x = flat.exprs.copy(
+        equation.x,
+        &mut Pin {
+            at,
+            rest,
+            dims: &flat.dims,
+        },
+    );
+    let elements: Vec<u32> = left
+        .into_iter()
+        .map(|p| flat.element(equation, p))
+        .collect();
+    let outer = at.iter().filter(|&&p| p == NONE).count() as u32;
+    let target = if outer == 0 {
+        Target::One(elements[0])
+    } else {
+        flat.parts.push(elements);
+        Target::Part(flat.parts.len() as u32 - 1)
+    };
+    Equation {
+        var: equation.var,
+        target,
+        axes,
+        outer,
+        x,
+    }
+}

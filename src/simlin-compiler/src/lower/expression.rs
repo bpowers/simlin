@@ -1,0 +1,470 @@
+// Copyright 2026 The Simlin Authors. All rights reserved.
+// Use of this source code is governed by the Apache License,
+// Version 2.0, that can be found in the LICENSE file.
+
+//! An equation's tree to operations.
+
+use super::equation::{Active, Context, Where};
+use super::fault;
+use super::models::unknown_variable;
+use super::reference::{Read, Star, not_over};
+use super::{FindingKind, Lower, Lowered, library};
+use crate::dims::{DimId, NONE, Pairing};
+use crate::function::Function;
+use crate::ir::{Axis, Binary, Clock, ExprId, Op, Ternary, Unary};
+use crate::names::{HIDDEN, Sym};
+use crate::parse::{Node, NodeId, Span};
+use crate::table::Mode;
+
+impl Lower<'_> {
+    pub fn expression(&mut self, cx: &Context, n: NodeId, read: Read) -> Lowered<ExprId> {
+        let span = self.ast.span(n);
+        self.room(0, span)?;
+        self.flat.exprs.here = span;
+        let x = self.node(cx, n, read, span)?;
+        // Lowering the arguments of a call moved on to their text; what stands
+        // for the call has all of it.
+        self.flat.exprs.here = span;
+        self.flat.exprs.set_span(x, span);
+        Ok(x)
+    }
+
+    fn node(&mut self, cx: &Context, n: NodeId, read: Read, span: Span) -> Lowered<ExprId> {
+        match self.ast.node(n) {
+            Node::Number(v) => Ok(self.flat.exprs.number(v)),
+            Node::Name(s) => self.name(cx, s, read, span),
+            Node::Index(s, subscripts) => {
+                let v = self.resolve(cx.scope, s, span)?;
+                let subscripts = self.ast.list(subscripts).to_vec();
+                self.reference(cx, v, Some(&subscripts), read, Pairing::Direct, span)
+            }
+            Node::Call(f, args) => {
+                let args = self.ast.list(args).to_vec();
+                self.call(cx, f, &args, read, span)
+            }
+            Node::Negate(a) => {
+                let a = self.expression(cx, a, read)?;
+                self.flat.exprs.here = span;
+                let zero = self.flat.exprs.number(0.0);
+                Ok(self.flat.exprs.binary(Binary::Sub, zero, a))
+            }
+            Node::Plus(a) => self.expression(cx, a, read),
+            Node::Not(a) => {
+                let a = self.expression(cx, a, read)?;
+                self.flat.exprs.here = span;
+                Ok(self.flat.exprs.unary(Unary::Not, a))
+            }
+            Node::Transpose(a) => {
+                let mut turned = cx.clone();
+                turned.active.reverse();
+                self.expression(&turned, a, read)
+            }
+            Node::Binary(op, a, b) => {
+                let a = self.expression(cx, a, read)?;
+                let b = self.expression(cx, b, read)?;
+                self.flat.exprs.here = span;
+                Ok(self.flat.exprs.binary(op, a, b))
+            }
+            Node::If(c, t, f) => {
+                let c = self.expression(cx, c, read)?;
+                let t = self.expression(cx, t, read)?;
+                let f = self.expression(cx, f, read)?;
+                self.flat.exprs.here = span;
+                Ok(self.flat.exprs.choose(c, t, f))
+            }
+            Node::Star | Node::StarOf(_) | Node::Range(..) | Node::Position(_) => {
+                unreachable!("only a subscript is one of these, and `subscript` reads it")
+            }
+        }
+    }
+
+    /// A name standing for a value: a dimension's is where the equation is
+    /// along it.
+    fn name(&mut self, cx: &Context, s: Sym, read: Read, span: Span) -> Lowered<ExprId> {
+        if let Some(d) = self.flat.dims.named(s) {
+            let active: Vec<DimId> = cx.active.iter().map(|a| a.dim).collect();
+            if let Some(j) = self.flat.dims.pair(&[d], &active, Pairing::Direct)[0] {
+                return self.position(cx, d, cx.active[j], span);
+            }
+            if read != Read::Each {
+                let len = self.flat.dims.len(d);
+                let axis = self.row(&Star::all(Axis { dim: d, len }), &mut Vec::new(), span)?;
+                let at = Where::Axis(axis);
+                return self.position(cx, d, Active { dim: d, at }, span);
+            }
+        }
+        if cx.lagged && self.names.str(s) == "self" {
+            return self.reference(cx, cx.me, None, read, Pairing::Direct, span);
+        }
+        if let Some(v) = self.find(cx.scope, s) {
+            return self.reference(cx, v, None, read, Pairing::Direct, span);
+        }
+        if let Some(at) = self
+            .flat
+            .dims
+            .qualified(s, &self.names)
+            .or_else(|| self.flat.dims.element(s))
+        {
+            return Ok(self.flat.exprs.number(f64::from(at) + 1.0));
+        }
+        // What the clock's names mean in quotes, where the model has no
+        // variables of those names.
+        if let Some(f) = Function::from_sym(s).filter(|f| f.is_bare()) {
+            return Ok(self.of_values(f, &[]));
+        }
+        if self.flat.dims.named(s).is_some() {
+            return not_over(self.names.str(s), span);
+        }
+        unknown_variable(&self.names, s, span)
+    }
+
+    /// The position on the dimension `d` of the equation, or of what it is in
+    /// that goes through a dimension, by where that is along `a`.
+    ///
+    /// In a part of a dimension, an element's number is its place in the whole
+    /// (Vensim's output in test/test-models/tests/conditional_subscripts,
+    /// subscript_definition and subscript_logicals). In a subscript it is
+    /// counted along what is subscripted, where that has the element.
+    fn position(&mut self, cx: &Context, d: DimId, a: Active, span: Span) -> Lowered<ExprId> {
+        let dims = &mut self.flat.dims;
+        let map = if a.dim == d {
+            let on = cx
+                .on
+                .filter(|&on| dims.is_within(d, on))
+                .unwrap_or(dims.whole(d));
+            if on == d { None } else { dims.within(d, on) }
+        } else {
+            let Some(m) = dims.read(d, d, a.dim, &self.names) else {
+                return fault(
+                    FindingKind::Dimensions,
+                    span,
+                    "this dimension has no declared relation to the equation's own",
+                );
+            };
+            Some(m)
+        };
+        let number = |at: u32| {
+            if at == NONE {
+                f64::NAN
+            } else {
+                f64::from(at) + 1.0
+            }
+        };
+        Ok(match (a.at, map) {
+            (Where::Axis(axis), None) => self.flat.exprs.push(Op::Position(axis)),
+            (Where::Axis(axis), Some(m)) => self.flat.exprs.push(Op::PositionIn(axis, m)),
+            (Where::Element(e), None) => self.flat.exprs.number(number(e)),
+            (Where::Element(e), Some(m)) => {
+                let at = number(self.flat.dims.map(m)[e as usize]);
+                self.flat.exprs.number(at)
+            }
+        })
+    }
+
+    fn call(
+        &mut self,
+        cx: &Context,
+        f: Sym,
+        args: &[NodeId],
+        read: Read,
+        span: Span,
+    ) -> Lowered<ExprId> {
+        // In the body of a function that has a builtin's name, that name is the
+        // builtin's.
+        let within = self.flat.scopes[cx.scope as usize].model;
+        if let Some(&m) = self.calls.get(&f)
+            && m != within
+        {
+            return self.instance(cx, (f, m), args, read, span);
+        }
+        let Some(function) = Function::from_sym(f) else {
+            return self.call_named(cx, f, args, read, span);
+        };
+        let (fewest, most) = function.arity();
+        if args.len() < fewest || args.len() > most {
+            let takes = match (fewest, most) {
+                (a, b) if a == b => format!("{a}"),
+                (a, 255) => format!("{a} or more"),
+                (a, b) => format!("{a} to {b}"),
+            };
+            let message = format!(
+                "{} takes {takes} arguments, but {} are given",
+                function.name(),
+                args.len()
+            );
+            return fault(FindingKind::Arguments, span, message);
+        }
+        use Function as F;
+        match function {
+            F::Lookup => self.look_up(cx, None, args, read, span),
+            F::LookupForward => self.look_up(cx, Some(Mode::Forward), args, read, span),
+            F::LookupBackward => self.look_up(cx, Some(Mode::Backward), args, read, span),
+            F::LookupExtrapolate => self.look_up(cx, Some(Mode::Extrapolate), args, read, span),
+            F::Size
+                if let Node::Name(s) = self.ast.node(args[0])
+                    && let Some(d) = self.flat.dims.named(s) =>
+            {
+                Ok(self.flat.exprs.number(f64::from(self.flat.dims.len(d))))
+            }
+            F::Sum | F::Prod | F::Stddev | F::Size => self.reduction(cx, function, args[0]),
+            F::Max | F::Min | F::Mean if args.len() == 1 => self.reduction(cx, function, args[0]),
+            F::VectorSelect => self.select(cx, args, read),
+            F::VectorSortOrder
+            | F::Rank
+            | F::VectorElmMap
+            | F::AllocateAvailable
+            | F::AllocateByPriority => self.array_function(cx, function, args, read, span),
+            F::Previous => self.previous(cx, args, read),
+            F::Init => self.init(cx, args[0], read),
+            F::Delay => self.fixed_delay(cx, args, read),
+            F::IsModuleInput => {
+                let Node::Name(s) = self.ast.node(args[0]) else {
+                    return fault(
+                        FindingKind::Arguments,
+                        span,
+                        "ismoduleinput takes a variable's name",
+                    );
+                };
+                let scope = &self.flat.scopes[cx.scope as usize];
+                let bound = self.models[scope.model]
+                    .index
+                    .get(&s)
+                    .is_some_and(|i| scope.bound.contains(i));
+                Ok(self.flat.exprs.number(if bound { 1.0 } else { 0.0 }))
+            }
+            _ => {
+                let xs = args
+                    .iter()
+                    .map(|&a| self.expression(cx, a, read))
+                    .collect::<Lowered<Vec<ExprId>>>()?;
+                self.flat.exprs.here = span;
+                Ok(self.of_values(function, &xs))
+            }
+        }
+    }
+
+    /// A call of what is no builtin's name: a module function, or a table by
+    /// the name of its variable.
+    fn call_named(
+        &mut self,
+        cx: &Context,
+        f: Sym,
+        args: &[NodeId],
+        read: Read,
+        span: Span,
+    ) -> Lowered<ExprId> {
+        let name = self.names.str(f).to_string();
+        if let Some(x) = self.library_call(cx, &name, args, read, span)? {
+            return Ok(x);
+        }
+        let Some(v) = self.find(cx.scope, f) else {
+            return fault(
+                FindingKind::UnknownFunction,
+                span,
+                format!("there is no function named '{name}'"),
+            );
+        };
+        if self.flat.var(v).tables.1 == 0 {
+            return fault(
+                FindingKind::UnknownFunction,
+                span,
+                format!("'{name}' is a variable, not a function"),
+            );
+        }
+        let &[at] = args else {
+            let message = format!(
+                "'{name}' is a lookup table and takes 1 argument, but {} are given",
+                args.len()
+            );
+            return fault(FindingKind::Arguments, span, message);
+        };
+        let x = self.expression(cx, at, read)?;
+        let table = self.table_access(cx, v, None, read, span)?;
+        Ok(self.flat.exprs.push(Op::Lookup(None, v, table, x)))
+    }
+
+    /// A lookup function's call, whose first argument is the name of a table.
+    fn look_up(
+        &mut self,
+        cx: &Context,
+        mode: Option<Mode>,
+        args: &[NodeId],
+        read: Read,
+        span: Span,
+    ) -> Lowered<ExprId> {
+        let at = self.ast.span(args[0]);
+        let (name, subscripts) = match self.ast.node(args[0]) {
+            Node::Name(s) => (s, None),
+            Node::Index(s, subscripts) => (s, Some(self.ast.list(subscripts).to_vec())),
+            _ => {
+                return fault(
+                    FindingKind::Arguments,
+                    at,
+                    "a lookup's first argument is the name of a table",
+                );
+            }
+        };
+        let v = self.resolve(cx.scope, name, at)?;
+        if self.flat.var(v).tables.1 == 0 {
+            return fault(
+                FindingKind::Table,
+                at,
+                format!("'{}' has no lookup table", self.names.str(name)),
+            );
+        }
+        let table = self.table_access(cx, v, subscripts.as_deref(), read, at)?;
+        let x = self.expression(cx, args[1], read)?;
+        self.flat.exprs.here = span;
+        Ok(self.flat.exprs.push(Op::Lookup(mode, v, table, x)))
+    }
+
+    /// A call of a smooth, a delay or another function that is a model of this
+    /// compiler's own; `None` for another name.
+    fn library_call(
+        &mut self,
+        cx: &Context,
+        name: &str,
+        args: &[NodeId],
+        read: Read,
+        span: Span,
+    ) -> Lowered<Option<ExprId>> {
+        let mut given = args.to_vec();
+        let mut target = name.to_string();
+        if matches!(name, "smthn" | "delayn") {
+            // The third argument is how many stocks there are one after
+            // another.
+            if !(3..=4).contains(&args.len()) {
+                let message = format!(
+                    "{name} takes 3 or 4 arguments, but {} are given",
+                    args.len()
+                );
+                return fault(FindingKind::Arguments, span, message);
+            }
+            let order = self.expression(cx, given.remove(2), read)?;
+            let most = f64::from(library::MOST_ORDER);
+            let Op::Const(n) = self.flat.exprs.op(order) else {
+                return fault(
+                    FindingKind::Unsupported,
+                    span,
+                    format!("{name}'s order has to be a number"),
+                );
+            };
+            if n.fract() != 0.0 || !(1.0..=most).contains(&n) {
+                return fault(
+                    FindingKind::Arguments,
+                    span,
+                    format!("{name}'s order has to be a whole number from 1 to {most}"),
+                );
+            }
+            target = format!("{}{n}", &name[..name.len() - 1]);
+        }
+        // A person may have a model with a function's name that is not one.
+        let own = self.names.sym(&format!("{HIDDEN}{target}"));
+        let model = match self.by_name.get(&own) {
+            Some(&m) => m,
+            None => {
+                let Some(mut m) = library::function(&target) else {
+                    return Ok(None);
+                };
+                m.name = format!("{HIDDEN}{target}");
+                self.read_model(&m)
+            }
+        };
+        if given.is_empty() {
+            return fault(
+                FindingKind::Arguments,
+                span,
+                format!("{name} is given no arguments"),
+            );
+        }
+        self.instance(cx, (own, model), &given, read, span)
+            .map(Some)
+    }
+
+    /// A function of its arguments' values, element by element.
+    fn of_values(&mut self, function: Function, args: &[ExprId]) -> ExprId {
+        let exprs = &mut self.flat.exprs;
+        let arg = |i: usize| args[i];
+        use Function as F;
+        let unary = match function {
+            F::Abs => Unary::Abs,
+            F::Arccos => Unary::Arccos,
+            F::Arcsin => Unary::Arcsin,
+            F::Arctan => Unary::Arctan,
+            F::Cos => Unary::Cos,
+            F::Cosh => Unary::Cosh,
+            F::Exp => Unary::Exp,
+            F::Int => Unary::Int,
+            F::Ln => Unary::Ln,
+            F::Log10 => Unary::Log10,
+            F::Log if args.len() == 1 => Unary::Log10,
+            F::Round => Unary::Round,
+            F::Sign => Unary::Sign,
+            F::Sin => Unary::Sin,
+            F::Sinh => Unary::Sinh,
+            F::Sqrt => Unary::Sqrt,
+            F::Tan => Unary::Tan,
+            F::Tanh => Unary::Tanh,
+            F::Trunc => Unary::Trunc,
+            // What Vensim's games ask a person for is the variable's own value
+            // outside a game.
+            F::Game => return arg(0),
+            F::Log => {
+                let (a, b) = (
+                    exprs.unary(Unary::Ln, arg(0)),
+                    exprs.unary(Unary::Ln, arg(1)),
+                );
+                return exprs.binary(Binary::Div, a, b);
+            }
+            F::Mean => {
+                let sum = args[1..]
+                    .iter()
+                    .fold(arg(0), |sum, &x| exprs.binary(Binary::Add, sum, x));
+                let n = exprs.number(args.len() as f64);
+                return exprs.binary(Binary::Div, sum, n);
+            }
+            F::Power => return exprs.binary(Binary::Pow, arg(0), arg(1)),
+            F::Max => return exprs.binary(Binary::Max, arg(0), arg(1)),
+            F::Min => return exprs.binary(Binary::Min, arg(0), arg(1)),
+            F::Quantum => return exprs.binary(Binary::Quantum, arg(0), arg(1)),
+            F::Modulo => return exprs.binary(Binary::Mod, arg(0), arg(1)),
+            F::Rem => return exprs.binary(Binary::Rem, arg(0), arg(1)),
+            F::SafeDiv | F::Pulse => {
+                let third = args.get(2).copied().unwrap_or_else(|| exprs.number(0.0));
+                let op = if function == F::Pulse {
+                    Ternary::Pulse
+                } else {
+                    Ternary::SafeDiv
+                };
+                return exprs.push(Op::Ternary(op, arg(0), arg(1), third));
+            }
+            F::Sshape => return exprs.push(Op::Ternary(Ternary::Sshape, arg(0), arg(1), arg(2))),
+            F::Ramp => {
+                let end = args
+                    .get(2)
+                    .copied()
+                    .unwrap_or_else(|| exprs.push(Op::Clock(Clock::Stop)));
+                return exprs.push(Op::Ternary(Ternary::Ramp, arg(0), arg(1), end));
+            }
+            F::Step => {
+                // On from the step the time is nearest.
+                let (time, dt, two) = (
+                    exprs.push(Op::Clock(Clock::Time)),
+                    exprs.push(Op::Clock(Clock::Dt)),
+                    exprs.number(2.0),
+                );
+                let half = exprs.binary(Binary::Div, dt, two);
+                let near = exprs.binary(Binary::Add, time, half);
+                return exprs.push(Op::Ternary(Ternary::Step, arg(0), arg(1), near));
+            }
+            F::Pi => return exprs.number(std::f64::consts::PI),
+            F::Inf => return exprs.number(f64::INFINITY),
+            F::Time => return exprs.push(Op::Clock(Clock::Time)),
+            F::TimeStep | F::Dt => return exprs.push(Op::Clock(Clock::Dt)),
+            F::InitialTime | F::StartTime => return exprs.push(Op::Clock(Clock::Start)),
+            F::FinalTime | F::StopTime => return exprs.push(Op::Clock(Clock::Stop)),
+            _ => unreachable!("{} is not of values", function.name()),
+        };
+        exprs.unary(unary, arg(0))
+    }
+}
