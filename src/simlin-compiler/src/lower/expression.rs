@@ -367,7 +367,10 @@ impl Lower<'_> {
                     format!("{name}'s order has to be a whole number from 1 to {most}"),
                 );
             }
-            target = format!("{}{n}", &name[..name.len() - 1]);
+            target = match name {
+                "delayn" => format!("delayn{n}"),
+                _ => format!("smth{n}"),
+            };
         }
         // A person may have a model with a function's name that is not one.
         let own = self.names.sym(&format!("{HIDDEN}{target}"));

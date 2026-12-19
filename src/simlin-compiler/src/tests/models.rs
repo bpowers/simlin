@@ -7,6 +7,48 @@
 use super::*;
 use FindingKind::{Arguments, Circle, UnknownModel, UnknownVariable, Unsupported};
 
+/// A delay of so many stages has no more of them than there are steps in its
+/// time. The numbers of the first four are Vensim's
+/// (test/test-models/tests/delay_pipeline).
+#[test]
+fn a_delay_has_no_stage_shorter_than_a_step() {
+    let head = "run 0 to 4 by 0.5\nx = -1 + STEP(5, 3)\nhalf = 0.5";
+    let second = &[
+        6.0, 6.0, 1.52, -0.272, -0.8096, -0.95296, -0.98880, -0.99740,
+    ][..];
+    let near = |by: &str, want: &[f64]| {
+        let (compiled, specs) = compile(&format!("{head}\ny = {by}"), Limits::default()).unwrap();
+        let mut run = Run::new(compiled, specs).unwrap();
+        run.to_end().unwrap();
+        let got = series(&run, "y");
+        let same = got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-5);
+        assert!(same, "{by} is {got:?}, and not {want:?}");
+    };
+    near("DELAYN(x, 1.25, 2, 6)", second);
+    near("DELAYN(x, 1.25, 3, 6)", second);
+    near("DELAYN(x, 1, 2, 6)", &[6.0, 6.0, -1.0, -1.0]);
+    near("DELAYN(x, 1.5, 3, 6)", &[6.0, 6.0, 6.0, -1.0, -1.0]);
+    // As many as fit however many are asked for, one at the least, and by the
+    // time as the run starts.
+    near("DELAYN(x, 1.25, 9, 6)", second);
+    near("DELAYN(x, 0.5, 4, 6)", &[6.0, -1.0, -1.0]);
+    near("DELAYN(x, 0.25, 4, 6)", &[6.0, -8.0, 6.0]);
+    near(
+        "DELAYN(x, 1.25 + STEP(3, 1), 3, 6) - DELAYN(x, 1.25 + STEP(3, 1), 2, 6)",
+        &[0.0; 9],
+    );
+    // Three tenths are three steps of a tenth.
+    let tenths = "run 0 to 1 by 0.1\ny = DELAYN(-1, 0.3, 3, 6)";
+    check(&[(tenths, "y", &[6.0, 6.0, 6.0, -1.0])]);
+    // Without a value to start from it starts as it would be if its input had
+    // always been what it is.
+    near("DELAYN(x, 1.25, 3)", &[-1.0; 8]);
+    // Each element by its own time.
+    let each =
+        "run 0 to 2 by 0.5\ndim D = a b\nt[a] = 1.25\nt[b] = 1.5\ny[D] = DELAYN(-1, t[D], 3, 6)";
+    check(&[(each, "y[b]", &[6.0, 6.0, 6.0, -1.0])]);
+}
+
 /// A module is a name for some equations and not a step of its own: what it
 /// gives can go back into it.
 #[test]

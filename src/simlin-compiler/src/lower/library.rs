@@ -126,7 +126,7 @@ fn model(name: &str, parameters: &[&str], output: &str, variables: Vec<Variable>
 pub const MOST_ORDER: u32 = 1000;
 
 /// The model of a function, if it is one of these: `trend` and its like, or
-/// `smth` or `delay` with the order after it.
+/// `smth`, `delay` or `delayn` with the order after it.
 pub fn function(name: &str) -> Option<Model> {
     if let Some((_, parameters, rows)) = LIBRARY.iter().find(|entry| entry.0 == name) {
         let variables = rows.iter().map(|r| variable(r.0, r.1, r.2, r.3)).collect();
@@ -141,6 +141,7 @@ pub fn function(name: &str) -> Option<Model> {
     order("smth")
         .map(|n| smooth(name, n))
         .or_else(|| order("delay").map(|n| delay(name, n)))
+        .or_else(|| order("delayn").map(|n| delay_n(name, n)))
 }
 
 /// Stocks one after another, each closing on the one before it over its share
@@ -167,6 +168,60 @@ fn smooth(name: &str, order: u32) -> Model {
         name,
         &["input", "delay_time", "initial_value"],
         &format!("stock_{order}"),
+        variables,
+    )
+}
+
+/// `DELAYN`, Vensim's `DELAY N`: a delay of `order` stocks, or of as many as there
+/// are time steps in the delay time as the run starts, so that none empties in
+/// less than a step.
+///
+/// That is Vensim's: in its run of test/test-models/tests/delay_pipeline an order
+/// of 3 over two and a half steps gives what one of 2 does, and over three steps
+/// what 3 does. The run does not show that it cuts and never rounds, which is
+/// taken from what the rule is for, nor what becomes of the order when the time
+/// changes. Of a `SMOOTH N`, a `DELAY3` and a call in a model of Stella's none
+/// shows a stage shorter than a step, and the first two are as written:
+/// unverified.
+///
+/// The last stock is the output of any number of them. The input goes in where
+/// there are that many to go, and those before it stay empty.
+fn delay_n(name: &str, order: u32) -> Model {
+    let rows = [INPUT, DELAY_TIME, INITIAL_VALUE];
+    let mut variables: Vec<Variable> = rows.iter().map(|r| variable(r.0, r.1, r.2, r.3)).collect();
+    // A quotient that is a whole number but for its last bit is that number.
+    let steps = "int(delay_time/time_step + 0.000001)";
+    let stages = format!("init(max(1, min({order}, {steps})))");
+    variables.push(variable("stages", &stages, &[], &[]));
+    variables.push(variable("out_0", "0", &[], &[]));
+    for k in 1..=order {
+        let (into, stock, out) = (
+            format!("into_{k}"),
+            format!("stock_{k}"),
+            format!("out_{k}"),
+        );
+        let before = format!("out_{}", k - 1);
+        let first = format!("{k} = {order} + 1 - stages");
+        variables.push(variable(
+            &into,
+            &format!("if {first} then input else {before}"),
+            &[],
+            &[],
+        ));
+        variables.push(variable(
+            &out,
+            &format!("{stock}/(delay_time/stages)"),
+            &[],
+            &[],
+        ));
+        let start =
+            format!("if {k} < {order} + 1 - stages then 0 else ({START}) * (delay_time/stages)");
+        variables.push(variable(&stock, &start, &[&into], &[&out]));
+    }
+    model(
+        name,
+        &["input", "delay_time", "initial_value"],
+        &format!("out_{order}"),
         variables,
     )
 }

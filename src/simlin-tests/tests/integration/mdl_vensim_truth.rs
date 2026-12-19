@@ -300,11 +300,6 @@ const EXPECTED: &[(&str, Class, &str)] = &[
         "its control variables are not constants, so it runs with the defaults",
     ),
     (
-        "test/test-models/tests/delay_pipeline/test_pipeline_delays.mdl",
-        Class::Differs,
-        "DELAY N of order 3 over two and a half time steps: a stage is shorter than a step, and what Vensim does with one is not known",
-    ),
-    (
         "test/test-models/tests/delays/test_delays.mdl",
         Class::DoesNotSimulate,
         "DELAY N whose order is a variable",
