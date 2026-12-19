@@ -337,6 +337,16 @@ fn a_refusal_says_what_is_wrong_and_nothing_else() {
     let first: String = ["a", "b", "c"].map(of).concat();
     assert_eq!(refused, first + "and also in e, f");
 
+    // Once, however many of its elements are wrong.
+    let mut project = TestProject::new("p").named_dimension("D", &["i", "j", "k", "l"]);
+    for name in ["a", "b", "c", "e"] {
+        let each = ["i", "j", "k", "l"].map(|at| (at, "nosuch"));
+        project = project.array_with_ranges(&format!("{name}[D]"), each.to_vec());
+    }
+    let (_, refused) = said(&project.build_datamodel());
+    let first: String = ["a", "b", "c"].map(of).concat();
+    assert_eq!(refused.unwrap(), first + "and also in e");
+
     // One in another model, by which that is.
     let mut project = TestProject::new("p").build_datamodel();
     let mut sub = TestProject::new("s")
