@@ -451,19 +451,19 @@ impl<'input> ConversionContext<'input> {
         }))
     }
 
-    /// Find the 0-based index of an element within a dimension's element list.
-    /// Used to compute offsets for arrayed GET DIRECT cell reference adjustment.
+    /// Find the 0-based index of an element within a dimension's element list,
+    /// by its one spelling ([`Self::element_spellings`]): this is asked of every
+    /// element of an array, so it makes no name canonical. Used to compute
+    /// offsets for arrayed GET DIRECT cell reference adjustment.
     pub(super) fn element_index_in_dimension(
         &self,
         element: &str,
         dim_formatted: &str,
     ) -> Option<usize> {
-        let dim_canonical = canonical_name(dim_formatted);
-        let elem_canonical = canonical_name(element);
-        let elements = self.dimension_elements.get(&dim_canonical)?;
-        elements
-            .iter()
-            .position(|e| canonical_name(e) == elem_canonical)
+        let elements = self
+            .dimension_elements
+            .get(&canonical_name(dim_formatted))?;
+        elements.iter().position(|e| e == element)
     }
 
     /// The dimension an arrayed variable is over on one axis, given the
@@ -624,18 +624,20 @@ pub(in crate::mdl) fn numbered_along<'a>(
         return None;
     };
     let owner = owners.get(&canonical_name(elements.first()?))?;
+    if canonical_name(&dim.name) == *owner {
+        return None;
+    }
     let whole = dimensions
         .iter()
         .find(|other| canonical_name(&other.name) == *owner)?;
     let DimensionElements::Named(all) = &whole.elements else {
         return None;
     };
-    let place = |element: &String| {
-        all.iter()
-            .position(|other| canonical_name(other) == canonical_name(element))
-    };
-    let places: Vec<usize> = elements.iter().map(place).collect::<Option<_>>()?;
-    let renumbered = places.iter().enumerate().any(|(i, place)| i != *place);
+    let places: HashMap<String, usize> = all.iter().map(|e| canonical_name(e)).zip(0..).collect();
+    let mut renumbered = false;
+    for (i, element) in elements.iter().enumerate() {
+        renumbered |= *places.get(&canonical_name(element))? != i;
+    }
     renumbered.then_some(whole)
 }
 
@@ -685,6 +687,16 @@ n = 1
         ] {
             assert!(parents.contains(&(dim, parent)), "{dim}: {parents:?}");
         }
+    }
+
+    /// Numbering a part along its whole costs what the two are long, not their
+    /// product, which for these would be minutes.
+    #[test]
+    fn a_part_of_a_long_dimension_is_numbered_in_one_pass() {
+        let mdl = "All: (a1-a20000) ~~|\nTail: (a10001-a20000) ~~|\nn = 1 ~~|\n";
+        let project = convert_mdl(mdl).unwrap();
+        let tail = project.dimensions.iter().find(|dim| dim.name() == "Tail");
+        assert_eq!(tail.unwrap().parent.as_deref(), Some("All"));
     }
 
     #[test]
