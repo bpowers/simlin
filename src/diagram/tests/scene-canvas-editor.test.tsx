@@ -292,6 +292,25 @@ describe('the new diagram editor', () => {
     }
   });
 
+  it('P7: a double click on an alias`s name renames what it stands for', async () => {
+    const p = await Person.open('scene', PROJECT);
+    // The alias is at 600, 300, with its name to the right of it.
+    p.doubleClick({ x: 615, y: 302 });
+    expect(p.naming()).toBe('y');
+    await p.name('why');
+    expect(await p.element(9)).toMatchObject({ type: 'aux', name: 'why' });
+    expect(await p.element(12)).toMatchObject({ type: 'alias', aliasOfUid: 9 });
+    expect((await p.project()).models[0].auxiliaries.map(({ name }) => name).sort()).toEqual(['why', 'x', 'z']);
+  });
+
+  it('P13: the wheel`s button pans', async () => {
+    const p = await Person.open('scene', PROJECT);
+    p.drag(Y, by(Y, 50, 20), { button: 1 });
+    expect(p.windows).toEqual([{ x: 50, y: 20, zoom: 1 }]);
+    expect(await p.element('y')).toMatchObject({ x: 450, y: 200 });
+    expect(p.selections).toEqual([]);
+  });
+
   it('P7: two clicks far apart in time are not a double click', async () => {
     const p = await Person.open('scene', PROJECT);
     const { x, y } = p.names().get('y')!;

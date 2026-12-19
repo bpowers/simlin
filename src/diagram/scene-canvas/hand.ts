@@ -351,8 +351,8 @@ export class Hand {
       this.finishName();
       return;
     }
-    // A third finger, and any button but the first and the wheel, is nothing.
-    if (this.down.size >= 2 || e.button > 1) {
+    // A third finger is nothing, and so is a button past the right one.
+    if (this.down.size >= 2 || e.button > 2) {
       return;
     }
     this.down.set(e.pointerId, at);
@@ -371,11 +371,15 @@ export class Hand {
     const pointer = kindOf(e.pointerType);
     const reach = REACH[pointer] / this.view.zoom;
     const hit = this.session.hitTest(point.x, point.y, reach);
-    const { selection, selectedTool: tool, readOnly, pressesDisabled } = this.props;
+    const { selection, selectedTool, readOnly, pressesDisabled } = this.props;
+    // The Link tool starts nothing from nothing, and stays in hand. The engine
+    // leaves such a drag to the host, for a finger to pan by; a mouse draws a
+    // selection box with it, as with no tool. A right click only selects.
+    const idle = (selectedTool === 'link' && hit === undefined && pointer !== 'touch') || e.button === 2;
     const press: Press = {
       ...point,
       hit,
-      tool,
+      tool: idle ? undefined : selectedTool,
       selection: [...selection],
       toggle: e.shiftKey || e.ctrlKey || e.metaKey,
       pointer,
@@ -384,7 +388,15 @@ export class Hand {
     const pan = (): void => {
       this.act = { kind: 'pan', pointerId: e.pointerId, held: point, samples: [], moved: false };
     };
-    if (e.button === 1 || (hit === undefined && e.shiftKey && tool === undefined)) {
+    if (e.button === 2) {
+      // Done where it is pressed: the browser's menu takes the release.
+      this.down.delete(e.pointerId);
+      if (!pressesDisabled) {
+        this.apply(this.session.tap(press));
+      }
+      return;
+    }
+    if (e.button === 1 || (hit === undefined && e.shiftKey && selectedTool === undefined)) {
       pan();
       return;
     }
@@ -398,7 +410,7 @@ export class Hand {
     if (drags) {
       const { kind, selection: held } = this.session.peek(point.x, point.y) ?? { kind: null, selection: [] };
       act.selection = new Set(held);
-      if (tool !== undefined && !kind?.startsWith('create')) {
+      if (press.tool !== undefined && !kind?.startsWith('create')) {
         // A tool that means nothing here is put down.
         this.props.onClearSelectedTool();
       }

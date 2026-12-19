@@ -71,6 +71,10 @@ The other files named below drive the real canvas.
   Tested: `canvas-host-affordances.test.tsx`, `editor-keyboard.test.ts`.
 - **P11. A click moves the keyboard's focus** onto the canvas, so a field that was being typed in is done, and keys go to this editor.
   Tested: `canvas-gestures-selection.test.tsx`, `editor-keyboard-scoping.test.ts`.
+- **P12. A group** is drawn and is nothing to a press: it is not selected, dragged or deleted, and a press on its outline is one on what is under it.
+  Tested: `diagram-behaviours.test.tsx`.
+- **P13. A right click** selects what it is on, or clears the selection, and opens the browser's menu.
+  Tested: `diagram-behaviours.test.tsx`.
 
 ## Dragging
 
@@ -108,7 +112,7 @@ The other files named below drive the real canvas.
   Tested: `canvas-gestures-elements.test.tsx`, `gesture-planner.test.ts`.
 - **N2. The flow tool** draws from a stock or from nothing, to a stock or to nothing, and asks for a name.
   Tested: `canvas-gestures-elements.test.tsx`, `gesture-planner.test.ts`, `src/notebook-widget/e2e/diagram-editing.spec.ts`.
-- **N3. The link tool** draws from a variable, a module or an alias to a variable, a flow or a module, and stays in hand after a press on nothing.
+- **N3. The link tool** draws from a variable, a module or an alias to a variable, a flow or a module, and stays in hand after a press on nothing, from where a mouse draws a selection box and a finger pans.
   Tested: `canvas-gestures-elements.test.tsx`, `gesture-planner-classify.test.ts`, `gesture-planner.test.ts`.
 - **N4. A tool pressed where it means nothing** is put down, and the press is an ordinary one.
   Tested: `gesture-planner-classify.test.ts`.
@@ -191,7 +195,8 @@ A link's polarity and a link of several points are stored and not drawn; arrow k
 `2026-09-12-editing-core-in-rust.md` gives the reasons.
 
 - A new element is in the diagram, under its default name, as soon as it is placed; giving up the first name (N7) takes it out again.
-- A press within 4 pixels of an element, or of a flow's or link's end, is on it.
+- A press near an element, or near a flow's or link's end, is on it: within 4 pixels with a mouse, 8 with a pen and 22 with a finger.
+  On the SVG canvas it has to be on what is drawn.
 - An end that touches what it is attached to can be grabbed there.
 - A click on a name selects its element and opens its details; on the SVG canvas it does nothing.
 - A finger's tap on nothing clears the selection; on the SVG canvas it leaves it.
@@ -199,7 +204,10 @@ A link's polarity and a link of several points are stored and not drawn; arrow k
 - A name being typed is finished by a click on anything beside the canvas, which also does what it does; on the SVG canvas the first click there only finishes the name.
 - An undo while a name is typed takes that name back, and with it an element that was being given its first one; on the SVG canvas it takes back the edit before and leaves the name open.
 - Making an element and naming it is one step of undo, also for a flow, and an element whose first name is given up was never sent.
-- A dragged group outline moves without what is in it, as on the SVG canvas; the engine leaves room to change that.
+- A double click on an alias's name renames the variable it stands for; on the SVG canvas it changes nothing.
+- The wheel's button pans; on the SVG canvas it does what the first button does.
+- The engine would have a group selected, dragged and deleted by its outline, without what is in it.
+  Neither canvas does (P12), and what a group should do is for the owner to decide.
 
 ## Open for a decision, on both canvases
 

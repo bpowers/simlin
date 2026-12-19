@@ -17,6 +17,8 @@ import { describe, it, expect, afterAll, beforeAll, afterEach } from '@rstest/co
 
 import { act } from '@testing-library/react';
 
+import { DiagramDocument } from '@simlin/engine/diagram-document';
+
 import { loadEngine } from './support/engine';
 import {
   A,
@@ -420,6 +422,64 @@ for (const canvas of ['svg', 'scene'] as readonly CanvasKind[]) {
       const links = (await p.elements()).filter(({ type }) => type === 'link');
       expect(links).toHaveLength(2);
       expect(links[1]).toMatchObject({ fromUid: 9, toUid: 10 });
+    });
+
+    it('N3: the link tool dragged by a mouse from nothing draws a selection box', async () => {
+      const p = await open();
+      p.tool('Link');
+      p.press({ x: 420, y: 170 });
+      p.move({ x: 480, y: 320 });
+      expect(p.selectionBox()).toBe(true);
+      p.release({ x: 480, y: 320 });
+      expect(p.selections).toEqual([['y', 'z']]);
+      expect(p.windows).toEqual([]);
+      expect(p.hasTool('Link')).toBe(true);
+    });
+
+    it('P12: a group`s outline is drawn, and is nothing to a press', async () => {
+      const [main, child] = PROJECT.models;
+      const [view] = main.views!;
+      const group = { type: 'group', uid: 40, name: 'sector', x: 700, y: 400, width: 200, height: 160 };
+      const p = await Person.open(canvas, {
+        ...PROJECT,
+        models: [{ ...main, views: [{ ...view, elements: [...view.elements, group as never] }] }, child],
+      });
+      const document = DiagramDocument.open(p.controller.getSnapshot().committed as Uint8Array);
+      const drawnAs = document.scene('main').elements.find(({ kind }) => kind === 'group')!.shapes[0];
+      document.dispose();
+      const { x, y, width } = drawnAs as unknown as { x: number; y: number; width: number };
+      const outline = { x: x + width / 2, y };
+      p.click(X);
+      p.click(outline);
+      expect(p.selections).toEqual([['x'], []]);
+      p.key('Delete');
+      p.press(outline);
+      p.move(by(outline, 40, 40));
+      expect(p.selectionBox()).toBe(true);
+      p.release(by(outline, 40, 40));
+      p.tool('Variable');
+      p.click(outline);
+      expect(p.naming()).toBe('New Variable');
+      expect(p.hasTool('Variable')).toBe(true);
+      p.escape();
+      expect(await p.element(40)).toMatchObject(group);
+      expect(await p.elements()).toHaveLength(13);
+    });
+
+    it('P13: a right click selects, and drags nothing', async () => {
+      const p = await open();
+      p.press(Y, { button: 2 });
+      // The browser's own menu takes the release, and this is the next the page hears.
+      p.hover(by(Y, 60, 60));
+      expect(p.selections).toEqual([['y']]);
+      p.click(NOTHING, { button: 2 });
+      expect(p.selections).toEqual([['y'], []]);
+      p.tool('Variable');
+      p.press(X, { button: 2 });
+      p.hover(by(X, 60, 60));
+      expect(p.selections[2]).toEqual(['x']);
+      expect(await p.element('x')).toMatchObject({ x: 200, y: 200 });
+      expect(p.patches).toEqual([]);
     });
 
     it('N4: a tool pressed where it means nothing is put down, and the press is an ordinary one', async () => {

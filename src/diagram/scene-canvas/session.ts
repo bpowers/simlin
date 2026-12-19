@@ -145,8 +145,12 @@ export class DiagramSession {
 
   // --- gestures
 
+  /** What a press at a point is on. */
   hitTest(x: number, y: number, reach: number): Hit | undefined {
-    return this.attempt((document) => document.hitTest(this.modelName, x, y, reach));
+    const hit = this.attempt((document) => document.hitTest(this.modelName, x, y, reach));
+    // The engine would have a group taken by its outline. On the web a group is
+    // drawn and is nothing to a press, on either canvas.
+    return hit !== undefined && this.picture.get(hit.uid)?.kind === 'group' ? undefined : hit;
   }
 
   /** A press let go where it was. What it does is done; what it selects is the caller's to pass on. */

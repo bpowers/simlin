@@ -45,6 +45,8 @@ export interface Held {
   readonly command?: boolean;
   readonly touch?: boolean;
   readonly finger?: number;
+  /** The mouse's button, when it is not the first: 1 is the wheel, 2 the right one. */
+  readonly button?: number;
 }
 
 /** What is drawn of a name. */
@@ -450,8 +452,8 @@ export class Person {
         pointerId: h.finger ?? 1,
         pointerType: h.touch ? 'touch' : 'mouse',
         isPrimary: (h.finger ?? 1) === 1,
-        button: 0,
-        buttons: up ? 0 : 1,
+        button: h.button ?? 0,
+        buttons: up ? 0 : [1, 4, 2][h.button ?? 0],
         clientX: p.x,
         clientY: p.y,
         shiftKey: h.shift ?? false,
