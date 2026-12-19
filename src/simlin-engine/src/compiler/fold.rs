@@ -69,9 +69,25 @@ fn eval_const_binary_op(op: BinaryOp, l: f64, r: f64) -> Option<f64> {
     Some(result)
 }
 
-/// The element a subscript whose every index is a constant reads, by the
-/// VM's own test (`Opcode::PushSubscriptIndex`: floored, narrowed to `u16`,
-/// 1-based) and layout (`Opcode::LoadSubscript`: row-major over `bounds`),
+/// The 0-based element an index of `value` reads on an axis of `len`
+/// elements, by the VM's own test (`Opcode::PushSubscriptIndex`: floored,
+/// narrowed to `u16`, 1-based), or `None` when it names none.
+pub(super) fn element_at(value: f64, len: usize) -> Option<usize> {
+    let index = value.floor() as u16 as usize;
+    (1..=len).contains(&index).then(|| index - 1)
+}
+
+/// Whether one of the folded `indices` is a number that names no element of
+/// its axis: a read of not a number, whatever the others are.
+pub(super) fn names_no_element(indices: &[SubscriptIndex], bounds: &[usize]) -> bool {
+    indices.iter().zip(bounds).any(|(index, bound)| {
+        matches!(index, SubscriptIndex::Single(Expr::Const(value, _))
+            if element_at(*value, *bound).is_none())
+    })
+}
+
+/// The element a subscript whose every index is a constant reads
+/// ([`element_at`]), by the VM's layout (`Opcode::LoadSubscript`: row-major over `bounds`),
 /// or `None` when an index is computed as the model runs or reads no element.
 ///
 /// An offset in an equation for every element (`c[Age - 1]`) is such a
@@ -90,11 +106,7 @@ fn constant_element(indices: &[SubscriptIndex], bounds: &[usize]) -> Option<usiz
         let SubscriptIndex::Single(Expr::Const(value, _)) = index else {
             return None;
         };
-        let index = value.floor() as u16;
-        if index == 0 || index as usize > *bound {
-            return None;
-        }
-        element = element * bound + (index as usize - 1);
+        element = element * bound + element_at(*value, *bound)?;
     }
     Some(element)
 }
@@ -120,7 +132,7 @@ fn fold_whole_operand(expr: Expr) -> Expr {
     }
 }
 
-fn fold_indices(indices: Vec<SubscriptIndex>) -> Vec<SubscriptIndex> {
+pub(super) fn fold_indices(indices: Vec<SubscriptIndex>) -> Vec<SubscriptIndex> {
     indices
         .into_iter()
         .map(|idx| match idx {
@@ -130,6 +142,20 @@ fn fold_indices(indices: Vec<SubscriptIndex>) -> Vec<SubscriptIndex> {
             }
         })
         .collect()
+}
+
+/// Whether `kept`, as an array operand, ranges over every dimension `dropped`
+/// does: not where `dropped` ranges over elements only the run can tell.
+fn has_every_axis_of(kept: &Expr, dropped: &Expr) -> bool {
+    let mut views = Vec::new();
+    if !super::collect_expr_array_views(dropped, &mut views) {
+        return false;
+    }
+    let axes = super::find_expr_array_view(kept).map_or(vec![], |view| view.dim_names);
+    views
+        .iter()
+        .flat_map(|view| &view.dim_names)
+        .all(|axis| axes.contains(axis))
 }
 
 /// Recursively fold constant subtrees in a lowered expression.
@@ -197,8 +223,14 @@ pub(crate) fn fold_constants(expr: Expr) -> Expr {
                 // Mirrors the VM's SetCond/If pair: select on truthiness. Both
                 // branches were just folded, and the discarded branch cannot
                 // affect the selected value (the VM evaluates both eagerly and
-                // discards one), so dropping it is value-preserving.
-                return if is_truthy(cv) { t } else { f };
+                // discards one). What it can decide is how many values there
+                // are: in an array operand the conditional has one for each
+                // element of the dimensions of BOTH branches, so a branch is
+                // dropped only where the other has as many.
+                let (kept, dropped) = if is_truthy(cv) { (&t, &f) } else { (&f, &t) };
+                if has_every_axis_of(kept, dropped) {
+                    return if is_truthy(cv) { t } else { f };
+                }
             }
             Expr::If(Box::new(cond), Box::new(t), Box::new(f), loc)
         }

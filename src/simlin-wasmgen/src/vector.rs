@@ -17,7 +17,7 @@
 //! of `temp_storage`. Each emitter reproduces the matching VM dispatch arm
 //! element-for-element:
 //!
-//! - [`emit_vector_select`] -- `vm.rs:2444-2502`
+//! - [`emit_vector_select`] -- `simlin_engine::vm_oracle::vector_select`
 //! - [`emit_vector_elm_map`] -- `simlin_engine::vm_oracle::vector_elm_map`
 //! - [`emit_vector_sort_order`] -- `simlin_engine::vm_oracle::vector_sort_order`
 //! - [`emit_rank`] -- `vm.rs:2540-2584`
@@ -351,23 +351,22 @@ struct StorageBase {
     prev_fallback_gated: bool,
 }
 
-// ── VectorSelect (vm.rs:2444-2502) ──────────────────────────────────────────
+// ── VectorSelect (vm_vector_select.rs) ──────────────────────────────────────
 
-/// Lower `VectorSelect`, mirroring `vm.rs:2444-2502`. The two operands are on the
-/// wasm stack as `[max_value, action]` (`action` on top, matching the VM popping
-/// `action` then `max_value`); the views are `expr_view = top`, `sel_view =
-/// top-1`. Zips the two views to `min(sel.size, expr.size)` with independent
-/// odometers, collects each `expr` value where `is_truthy(sel)`, then for an
-/// empty selection pushes `max_value`, else dispatches the `action` reduction
-/// (1=min, 2=mean, 3=max, 4=product, else sum). The single scalar result is left
-/// on the stack. An invalid input view pushes one NaN.
+/// Lower `VectorSelect`, mirroring `simlin_engine::vm_oracle::vector_select`,
+/// which states the rule. The two operands are on the wasm stack as `[missing,
+/// action]` (`action` on top, matching the VM popping `action` then `missing`);
+/// the views are `values = top`, `selection = top-1`, over the same elements in
+/// the same order. Each value whose selection is truthy is weighed as the
+/// action has it and gathered; an empty gathering yields `missing`, else the
+/// action's combination of what was gathered, or NaN for an action there is
+/// none of. The single scalar result is left on the stack.
 ///
-/// The gather is unrolled over the (compile-time) zip size; each selected value
-/// is appended to the vector scratch region with a runtime count, and the
-/// reduction is a single runtime pass over the collected values (mirroring the
-/// VM's `selected` Vec). `min`/`max` reproduce Rust's `f64::min`/`f64::max`
-/// (NaN-ignoring), not wasm `f64.min`/`f64.max` (NaN-propagating), so the fold
-/// matches the VM's `fold(±inf, f64::min/max)` exactly.
+/// The gather is unrolled over the (compile-time) element count; each weighed
+/// value is appended to the vector scratch region with a runtime count, and the
+/// reduction is a single runtime pass over the gathered values (mirroring the
+/// VM's `picked`). `min`/`max` reproduce Rust's `f64::min`/`f64::max`
+/// (NaN-ignoring), not wasm `f64.min`/`f64.max` (NaN-propagating).
 pub(crate) fn emit_vector_select(
     sel_view: &ViewDesc,
     expr_view: &ViewDesc,
@@ -378,6 +377,12 @@ pub(crate) fn emit_vector_select(
         return Err(WasmGenError::Unsupported(
             "wasmgen: VectorSelect over a dynamically-subscripted view is not supported"
                 .to_string(),
+        ));
+    }
+    let size = sel_view.size();
+    if size != expr_view.size() {
+        return Err(WasmGenError::Unsupported(
+            "wasmgen: VectorSelect over two views of different sizes".to_string(),
         ));
     }
 
@@ -395,25 +400,44 @@ pub(crate) fn emit_vector_select(
     f.instruction(&Ins::LocalSet(action));
     f.instruction(&Ins::LocalSet(max_value));
 
-    let size = sel_view.size().min(expr_view.size());
-
     // count = 0
     f.instruction(&Ins::I32Const(0));
     f.instruction(&Ins::LocalSet(count));
 
-    // Gather: for each i in 0..size, if is_truthy(sel[i]) push expr[i] into the
-    // scratch region at scratch[count] and bump count. The two odometers run
-    // independently; element `i` of each view is its row-major iteration index.
+    // Gather: for each i in 0..size, if is_truthy(sel[i]) append the weighed
+    // expr[i] to the scratch region at scratch[count] and bump count. The
+    // accumulators are free until the reduction, so two of them hold the pair.
+    let (selection, value) = (acc_sum, acc_prod);
     for i in 0..size {
         emit_view_element_load(sel_view, i, ctx, f)?;
+        f.instruction(&Ins::LocalTee(selection));
         emit_is_truthy(ctx, f);
         f.instruction(&Ins::If(BlockType::Empty));
-        // scratch[count] = expr[i]. f64.store wants [addr_i32, value_f64];
-        // addr = vector_scratch_base + count*8 (the constant base in memarg).
+        emit_view_element_load(expr_view, i, ctx, f)?;
+        f.instruction(&Ins::LocalSet(value));
+        // f64.store wants [addr_i32, value_f64]; addr = vector_scratch_base +
+        // count*8 (the constant base in memarg).
         f.instruction(&Ins::LocalGet(count));
         f.instruction(&Ins::I32Const(SLOT_SIZE as i32));
         f.instruction(&Ins::I32Mul);
-        emit_view_element_load(expr_view, i, ctx, f)?;
+        // action == 5 -> value^selection; 0..=4 -> selection * value; else value
+        f.instruction(&Ins::LocalGet(action));
+        f.instruction(&Ins::I32Const(5));
+        f.instruction(&Ins::I32Eq);
+        f.instruction(&Ins::If(BlockType::Result(ValType::F64)));
+        f.instruction(&Ins::LocalGet(value));
+        f.instruction(&Ins::LocalGet(selection));
+        f.instruction(&Ins::Call(ctx.helpers.pow));
+        f.instruction(&Ins::Else);
+        f.instruction(&Ins::LocalGet(selection));
+        f.instruction(&Ins::LocalGet(value));
+        f.instruction(&Ins::F64Mul);
+        f.instruction(&Ins::LocalGet(value));
+        f.instruction(&Ins::LocalGet(action));
+        f.instruction(&Ins::I32Const(5));
+        f.instruction(&Ins::I32LtU);
+        f.instruction(&Ins::Select);
+        f.instruction(&Ins::End);
         f.instruction(&Ins::F64Store(memarg(u64::from(ctx.vector_scratch_base))));
         // count += 1
         f.instruction(&Ins::LocalGet(count));
@@ -488,31 +512,29 @@ pub(crate) fn emit_vector_select(
     f.instruction(&Ins::End); // end $reduce loop
     f.instruction(&Ins::End); // end $reduce_exit block
 
-    // result = match action { 1 => min, 2 => sum/count, 3 => max, 4 => prod,
-    //                         _ => sum }. wasm `select` pops [v1, v2, cond] and
-    // yields the DEEPER `v1` when cond != 0, so the running default (`sum`) is the
-    // deeper operand, each override is pushed shallower, and the condition is
-    // `action != n` -- keeping the running value unless `action == n`. (Same
-    // pattern as `math::emit_quadrant_select`.)
-    f.instruction(&Ins::LocalGet(acc_sum)); // default: sum (action 0/5/..)
-    // action == 4 -> product
-    f.instruction(&Ins::LocalGet(acc_prod));
-    push_action_ne(f, action, 4);
-    f.instruction(&Ins::Select);
-    // action == 3 -> max
-    f.instruction(&Ins::LocalGet(acc_max));
-    push_action_ne(f, action, 3);
-    f.instruction(&Ins::Select);
-    // action == 2 -> mean (sum / count)
+    // result = NaN, then each combination in turn where the action is one of
+    // its own. wasm `select` pops [v1, v2, cond] and yields the DEEPER `v1`
+    // when cond != 0, so the running value is the deeper operand, the
+    // combination is pushed shallower, and the condition keeps the running
+    // value unless the action names this one. (Same pattern as
+    // `math::emit_quadrant_select`.)
+    f.instruction(&f64_const(f64::NAN));
+    for (acc, actions) in [
+        (acc_sum, &[0, 6][..]),
+        (acc_prod, &[1, 5, 7][..]),
+        (acc_min, &[2, 8][..]),
+        (acc_max, &[3, 9][..]),
+    ] {
+        f.instruction(&Ins::LocalGet(acc));
+        push_action_is_none_of(f, action, actions);
+        f.instruction(&Ins::Select);
+    }
+    // mean (sum / count)
     f.instruction(&Ins::LocalGet(acc_sum));
     f.instruction(&Ins::LocalGet(count));
     f.instruction(&Ins::F64ConvertI32S);
     f.instruction(&Ins::F64Div);
-    push_action_ne(f, action, 2);
-    f.instruction(&Ins::Select);
-    // action == 1 -> min
-    f.instruction(&Ins::LocalGet(acc_min));
-    push_action_ne(f, action, 1);
+    push_action_is_none_of(f, action, &[4, 10]);
     f.instruction(&Ins::Select);
 
     f.instruction(&Ins::End); // end if count == 0
@@ -528,13 +550,16 @@ fn is_dynamic_select(sel_view: &ViewDesc, expr_view: &ViewDesc) -> bool {
     is_dynamic(sel_view) || is_dynamic(expr_view)
 }
 
-/// Push i32 `1` when the i32 in `action_local` does NOT equal `n` -- the "keep
-/// the running default" condition for the `VectorSelect` action-dispatch selects
-/// (the override is taken only when `action == n`).
-fn push_action_ne(f: &mut Function, action_local: u32, n: i32) {
-    f.instruction(&Ins::LocalGet(action_local));
-    f.instruction(&Ins::I32Const(n));
-    f.instruction(&Ins::I32Ne);
+/// Push i32 `1` when the i32 in `action_local` is none of `actions` -- the "keep
+/// the running value" condition of the `VectorSelect` action dispatch.
+fn push_action_is_none_of(f: &mut Function, action_local: u32, actions: &[i32]) {
+    f.instruction(&Ins::I32Const(1));
+    for &action in actions {
+        f.instruction(&Ins::LocalGet(action_local));
+        f.instruction(&Ins::I32Const(action));
+        f.instruction(&Ins::I32Ne);
+        f.instruction(&Ins::I32And);
+    }
 }
 
 /// Push `f64::min(a, b)` for `[a, b]` on the wasm stack, reproducing Rust's

@@ -1293,9 +1293,12 @@ pub(crate) fn emit_bytecode(
 /// condition / `Apply` locals.
 ///
 /// Each `ViewSubscriptDynamic` draws at most two fresh locals (a runtime-offset
-/// addend + a validity flag, allocated once per dynamically-subscripted view);
-/// each `PushSubscriptIndex` draws at most two (a 0-based index local + the
-/// shared validity flag of its accumulation). Counting two per opcode is a
+/// addend + a validity flag, allocated once per dynamically-subscripted view),
+/// given back when the view is popped; each `PushSubscriptIndex` draws at most
+/// two (a 0-based index local + the shared validity flag of its accumulation),
+/// given back at its `LoadSubscript`. An iteration's body is emitted once per
+/// element, and giving them back is what makes every emission of it take the
+/// locals one does. Counting two per opcode is a
 /// generous bound -- a real accumulation reuses one view's pair across several
 /// subscripts and one validity flag across several pushed indices -- but
 /// over-reserving unused i32 locals is free, and the bound keeps the reservation
@@ -1559,9 +1562,14 @@ fn emit_ops(
             // baked into the `PushStaticView` geometry by codegen, so the only
             // compile-time transforms are the two dynamic ones below.
             Opcode::PopView {} => {
-                state.view_stack.pop().ok_or_else(|| {
+                let view = state.view_stack.pop().ok_or_else(|| {
                     WasmGenError::Unsupported("wasmgen: PopView on empty view stack".to_string())
                 })?;
+                // Nothing reads a popped view, so the next takes its locals
+                // (as at `LoadSubscript`; the offset is the first it took).
+                if let Some(first) = view.runtime_off_local {
+                    state.next_i32_local = first;
+                }
             }
 
             // ── Dynamic view subscript (Phase 5 Task 4) ───────────────────
@@ -1729,9 +1737,8 @@ fn emit_ops(
                 }
                 let expr_view = state.view_stack[n - 1].clone();
                 let sel_view = state.view_stack[n - 2].clone();
-                // The gather unrolls over `min(sel, expr)` elements.
-                let size = sel_view.size().min(expr_view.size());
-                state.charge_unroll(size)?;
+                // The gather unrolls over the elements.
+                state.charge_unroll(sel_view.size())?;
                 super::vector::emit_vector_select(&sel_view, &expr_view, ctx, f)?;
             }
             Opcode::VectorElmMap {
@@ -2130,14 +2137,22 @@ fn emit_push_subscript_index(bounds: u16, state: &mut EmitState, f: &mut Functio
 /// Lower `LoadSubscript { off }` (Task 4, legacy scalar subscript): fold the
 /// accumulated 0-based runtime indices into a row-major flat offset and push
 /// `curr[module_off + off + flat]`, or NaN when the accumulation is invalid.
-/// Mirrors `vm.rs:1351-1366`: `flat = 0; for (i, b) in indices { flat = flat*b
-/// + i }`. Clears the accumulator.
+/// Mirrors the VM's arm: the indices were gathered last axis first, and
+/// `flat = 0; for (i, b) in indices, first axis first { flat = flat*b + i }`.
+/// Clears the accumulator.
 fn emit_load_subscript(off: u16, ctx: &EmitCtx, state: &mut EmitState, f: &mut Function) {
     use Instruction as Ins;
     use wasm_encoder::BlockType;
 
-    let indices = std::mem::take(&mut state.subscript.indices);
+    let mut indices = std::mem::take(&mut state.subscript.indices);
+    indices.reverse();
     let valid_local = state.subscript.valid_local.take();
+    // The gathered indices are read below and never again, so the next
+    // subscript takes the same locals (`count_extra_i32_locals`). The validity
+    // flag is the first local a gathering takes.
+    if let Some(first) = valid_local {
+        state.next_i32_local = first;
+    }
 
     let emit_load = |f: &mut Function| {
         // Dynamic address part = (module_off + flat) * 8, where the row-major

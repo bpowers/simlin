@@ -2143,6 +2143,98 @@ fn equation_reading_driven_flow_is_rejected() {
     assert_eq!(err.code, ErrorCode::ConveyorDrivenFlowRead);
 }
 
+/// A conveyor that can admit less than its inflow asks for changes that flow
+/// after every equation has read it, so an equation that reads it would see
+/// what was asked for: here 500 at each step while a full belt admits nothing.
+/// It is refused, whichever limit the conveyor has and whoever reads.
+#[test]
+fn an_equation_reading_a_limited_inflow_is_rejected() {
+    let refused = |conveyor: &str, readers: &str| {
+        let xml = wrap_model(&format!(
+            r#"
+    <stock name="Belt"><eqn>0</eqn><inflow>in_f</inflow><outflow>out_f</outflow>
+      {conveyor}</stock>
+    <flow name="in_f"><eqn>250</eqn></flow>
+    <flow name="out_f"><eqn>0</eqn></flow>
+    {readers}"#,
+        ));
+        let project = parse(&xml);
+        let main = project.models[0].name.clone();
+        let err = build_vm(&project, &main).expect_err(&format!("{conveyor} {readers}"));
+        assert_eq!(err.code, ErrorCode::ConveyorDrivenFlowRead);
+        err.get_details().unwrap_or_default()
+    };
+
+    let reader = r#"<aux name="reader"><eqn>in_f * 2</eqn></aux>"#;
+    for conveyor in [
+        "<conveyor><len>4</len><capacity>600</capacity></conveyor>",
+        "<conveyor><len>4</len><in_limit>100</in_limit></conveyor>",
+        "<conveyor><len>4</len><arrest>TIME > 5</arrest></conveyor>",
+        r#"<conveyor discrete="true"><len>4</len></conveyor>"#,
+    ] {
+        let why = refused(&conveyor.replace("> 5", "&gt; 5"), reader);
+        assert!(
+            why.contains("'reader'") && why.contains("'in_f'") && why.contains("'Belt'"),
+            "{conveyor}: {why}"
+        );
+    }
+
+    let full = "<conveyor><len>4</len><capacity>600</capacity></conveyor>";
+    for readers in [
+        r#"<stock name="reader"><eqn>in_f</eqn></stock>"#,
+        r#"<flow name="reader"><eqn>PREVIOUS(in_f, 0)</eqn></flow>"#,
+        r#"<aux name="reader"><eqn>SMTH1(in_f, 3)</eqn></aux>"#,
+        r#"<module name="reader"><connect to="reader.rate" from="in_f"/></module>
+        </variables></model><model name="reader"><variables>
+        <aux name="rate" access="input"><eqn>0</eqn></aux>"#,
+    ] {
+        let why = refused(full, readers);
+        assert!(why.contains("'reader'"), "{readers}: {why}");
+    }
+    let why = refused(
+        "<conveyor><len>4</len><capacity>in_f * 4</capacity></conveyor>",
+        "",
+    );
+    assert!(why.contains("<capacity>"), "{why}");
+}
+
+/// A conveyor with no limit admits what its inflow asks for, so an equation
+/// that reads the flow reads the right number, and is let: a report of the
+/// flows into a belt is ordinary (`test/conveyors/covid19_severity.stmx`).
+#[test]
+fn an_equation_may_read_the_inflow_of_a_conveyor_without_limits() {
+    let xml = wrap_model(
+        r#"
+    <stock name="belt"><eqn>0</eqn><inflow>in_f</inflow><outflow>out_f</outflow>
+      <conveyor><len>4</len></conveyor></stock>
+    <flow name="in_f"><eqn>250 + TIME</eqn></flow>
+    <flow name="out_f"><eqn>0</eqn></flow>
+    <aux name="reader"><eqn>in_f * 2</eqn></aux>"#,
+    );
+    let series = run_series(&xml, &["in_f", "reader"]);
+    assert!(series[0].iter().zip(&series[1]).all(|(f, r)| f * 2.0 == *r));
+}
+
+/// A module's input is a read like an equation's: of a conveyor's outflow it
+/// would be the placeholder 0.
+#[test]
+fn a_module_input_reading_driven_flow_is_rejected() {
+    let xml = wrap_model(
+        r#"
+    <stock name="belt"><eqn>0</eqn><inflow>in_f</inflow><outflow>out_f</outflow>
+      <conveyor><len>4</len></conveyor></stock>
+    <flow name="in_f"><eqn>250</eqn></flow>
+    <flow name="out_f"><eqn>0</eqn></flow>
+    <module name="reader"><connect to="reader.rate" from="out_f"/></module>
+    </variables></model><model name="reader"><variables>
+    <aux name="rate" access="input"><eqn>0</eqn></aux>"#,
+    );
+    let project = parse(&xml);
+    let main = project.models[0].name.clone();
+    let err = build_vm(&project, &main).expect_err("a module input reads the outflow");
+    assert_eq!(err.code, ErrorCode::ConveyorDrivenFlowRead);
+}
+
 #[test]
 fn conveyor_capacity_reading_driven_flow_is_rejected() {
     // A conveyor PARAMETER expression (here `<capacity>`) that references a

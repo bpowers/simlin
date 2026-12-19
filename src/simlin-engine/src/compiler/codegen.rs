@@ -175,8 +175,7 @@ fn refuse_unaddressable_snapshot(arg: &Expr) -> simlin_base::Error {
 /// The allocator reads ALL of a requester's XPriority columns, but the Vensim
 /// convention writes the argument collapsed (`pp[D,1]` -- "the priority vector
 /// starting at column 1"). `context::expand_pp_view_for_allocate` is what
-/// re-expands that back to the variable's full requester x XPriority array, and
-/// it only understands a direct variable reference: everything else falls
+/// widens that to the requester x XPriority array, and it only understands a direct variable reference: everything else falls
 /// through its `_ => Ok(lowered)` arm untouched. Before C3 that was harmless,
 /// because a `PREVIOUS` of an array did not compile at all and the position's
 /// only reachable non-reference shape (a computed profile) was rejected by
@@ -211,6 +210,68 @@ fn reject_snapshot_priority_profile(profile: &Expr) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// Whether an allocation can tell which priority is whose: the priorities (or,
+/// with `with_columns`, the profiles, of at least four columns each) are over
+/// the elements the requests are over, or over the requesters alone, the last
+/// dimension of the requests, for every row of them to share.
+///
+/// Otherwise the allocation would read one requester's priority for another,
+/// and it is refused.
+fn check_allocation_operands(requests: &Expr, priorities: &Expr, with_columns: bool) -> Result<()> {
+    let dims = |operand: &Expr| super::find_expr_array_view(operand).map(|view| view.dims);
+    // A scalar has no elements to pair, and reads as an array of one.
+    let (Some(requests), Some(mut priorities)) = (dims(requests), dims(priorities)) else {
+        return Ok(());
+    };
+    if with_columns {
+        let columns = priorities.pop().unwrap_or(0);
+        if columns < 4 {
+            return sim_err!(
+                NotSimulatable,
+                format!(
+                    "ALLOCATE AVAILABLE reads four numbers for each requester (type, priority, \
+                     width, extra) along the last dimension of its priority profile, from the \
+                     element named there on, and there are {columns}"
+                )
+            );
+        }
+    }
+    if priorities == requests || priorities[..] == requests[requests.len().saturating_sub(1)..] {
+        return Ok(());
+    }
+    sim_err!(
+        NotSimulatable,
+        format!(
+            "an allocation needs a priority for each request, and the requests are {requests:?} \
+             and the priorities {priorities:?}"
+        )
+    )
+}
+
+/// Whether each of `VECTOR ELM MAP`'s offsets has one element to be counted
+/// from: a source of part of a variable (`m[*, a]`) is counted from the
+/// element of the offset's own along each `*`, so the offsets have to range
+/// over it too. A whole variable is counted from its first element.
+fn check_elm_map_source(source: &Expr, offset: &Expr, full_source_len: u32) -> Result<()> {
+    let Some(view) = super::find_expr_array_view(source) else {
+        return Ok(());
+    };
+    if view.is_contiguous() && view.size() == full_source_len as usize {
+        return Ok(());
+    }
+    let offsets = super::find_expr_array_view(offset).map_or(Vec::new(), |view| view.dim_names);
+    match view.dim_names.iter().find(|name| !offsets.contains(name)) {
+        None => Ok(()),
+        Some(name) => sim_err!(
+            NotSimulatable,
+            format!(
+                "VECTOR ELM MAP counts from one element, and its first argument is all of \
+                 '{name}': name the element, or give an offset for each"
+            )
+        ),
+    }
 }
 
 /// Is this `PREVIOUS` fallback the default the unary spelling desugars to?
@@ -910,10 +971,22 @@ impl<'module> Compiler<'module> {
             Expr::Subscript(base, indices, bounds, _) => {
                 // Dynamic subscript with potential range indices
                 // First, push a full view for the base array using explicit bounds
-                let n_dims = bounds.len().min(4) as u8;
                 let mut dims = [0u16; 4];
-                for (i, &bound) in bounds.iter().take(4).enumerate() {
-                    dims[i] = bound as u16;
+                if bounds.len() > dims.len() {
+                    return sim_err!(
+                        NotSimulatable,
+                        format!(
+                            "'{}' has {} dimensions, and an array read at a subscript worked \
+                             out as the model runs can have at most {}",
+                            base.name,
+                            bounds.len(),
+                            dims.len()
+                        )
+                    );
+                }
+                let n_dims = bounds.len() as u8;
+                for (dim, &bound) in dims.iter_mut().zip(bounds) {
+                    *dim = bound as u16;
                 }
                 let dim_list_id = self.dim_lists.len() as DimListId;
                 self.dim_lists.push((n_dims, dims));
@@ -953,6 +1026,9 @@ impl<'module> Compiler<'module> {
                             });
                             singles_processed += 1; // Track collapse for subsequent indices
                         }
+                        // The whole of the axis, which the view has already.
+                        SubscriptIndex::Range(Expr::Const(start, _), Expr::Const(end, _))
+                            if *start == 1.0 && *end == bounds[i] as f64 => {}
                         SubscriptIndex::Range(start, end) => {
                             // Same propagation contract as the Single arm above:
                             // a range bound can carry a recoverable lowering Err.
@@ -1042,34 +1118,38 @@ impl<'module> Compiler<'module> {
                 Some(())
             }
             Expr::Subscript(base, indices, bounds, _) => {
-                // For scalar access (old-style Subscript), all indices must be Single
-                for (i, idx) in indices.iter().enumerate() {
-                    match idx {
-                        SubscriptIndex::Single(expr) => {
-                            // Propagate via `?` (matching the sibling walk_expr
-                            // call sites at the LookupForward/Backward and
-                            // PREVIOUS/INIT arms): a recoverable codegen Err here
-                            // -- e.g. a PREVIOUS whose arg survived helper
-                            // rewriting as a non-variable expression
-                            // (NotSimulatable) -- must flow back to the caller
-                            // (db/ltm/compile.rs gracefully drops the un-compilable
-                            // LTM synthetic fragment), never escalate to a panic (#363).
-                            self.walk_expr(expr)?.unwrap();
-                            let bounds = bounds[i] as VariableOffset;
-                            self.push(SymbolicOpcode::PushSubscriptIndex { bounds });
-                        }
-                        SubscriptIndex::Range(_, _) => {
-                            // Range subscripts should be handled via walk_expr_as_view
-                            // in reduction context, not through scalar walk_expr
-                            return sim_err!(
-                                Generic,
-                                "Range subscript in scalar context - use walk_expr_as_view"
-                                    .to_string()
-                            );
-                        }
-                    }
-                }
+                // Every index's value goes on the stack before the first is
+                // taken off it, because an index may read a subscript of its
+                // own (`m[i, y[j]]`): the VM gathers the indices of one read
+                // at a time, so a read inside another's would take the indices
+                // already gathered for its own. They come off last axis first.
                 assert!(indices.len() == bounds.len());
+                for idx in indices {
+                    let SubscriptIndex::Single(expr) = idx else {
+                        let why = if super::fold::names_no_element(indices, bounds) {
+                            "at a subscript that names none of its elements for some element of \
+                             the equation; read it only where it does (IF Age > 1 THEN ...)"
+                        } else {
+                            "over several elements, which ones the model works out as it runs; \
+                             give those elements a variable of their own"
+                        };
+                        return sim_err!(
+                            NotSimulatable,
+                            format!(
+                                "inside a larger array expression '{}' is read {why}",
+                                base.name
+                            )
+                        );
+                    };
+                    // An index is an arbitrary expression, so its refusal is
+                    // propagated rather than unwrapped (GH #363).
+                    self.walk_expr(expr)?.unwrap();
+                }
+                for &bound in bounds.iter().rev() {
+                    self.push(SymbolicOpcode::PushSubscriptIndex {
+                        bounds: bound as VariableOffset,
+                    });
+                }
                 self.push(SymbolicOpcode::LoadSubscript { var: base.clone() });
                 Some(())
             }
@@ -1528,6 +1608,26 @@ impl<'module> Compiler<'module> {
                         return Ok(Some(()));
                     }
                     BuiltinFn::VectorSelect(sel, expr, max_val, action, _err) => {
+                        // The opcode pairs the two element by element, and
+                        // `array_operand` has laid out over the same elements
+                        // every two arrays that can be.
+                        let elements = |operand: &Expr| {
+                            super::find_expr_array_view(operand)
+                                .map(|view| (view.dims, view.dim_names))
+                        };
+                        if elements(sel) != elements(expr)
+                            || super::is_a_moving_run(sel)
+                            || super::is_a_moving_run(expr)
+                        {
+                            return sim_err!(
+                                NotSimulatable,
+                                "VECTOR SELECT pairs the elements of its two arrays by dimension, \
+                                 and which elements one of them has is worked out as the model \
+                                 runs, or it names a dimension twice; give that one a variable \
+                                 of its own"
+                                    .to_string()
+                            );
+                        }
                         self.walk_expr_as_view(sel)?;
                         self.walk_expr_as_view(expr)?;
                         self.walk_expr(max_val)?.unwrap();
@@ -1672,9 +1772,6 @@ impl<'module> Compiler<'module> {
                 self.walk_expr(rhs)?.unwrap();
                 match op {
                     UnaryOp::Not => self.push(SymbolicOpcode::Not {}),
-                    UnaryOp::Transpose => {
-                        unreachable!("Transpose should be handled at compile time in lower()");
-                    }
                 };
                 Some(())
             }
@@ -1741,6 +1838,7 @@ impl<'module> Compiler<'module> {
                             // apply the out-of-range -> :NA: bound and the
                             // per-element base correctly.
                             let full_source_len = self.full_source_len(source);
+                            check_elm_map_source(source, offset, full_source_len)?;
                             self.walk_expr_as_view(source)?;
                             self.walk_expr_as_view(offset)?;
                             self.push(SymbolicOpcode::VectorElmMap {
@@ -1801,6 +1899,7 @@ impl<'module> Compiler<'module> {
                             reject_snapshot_priority_profile(profile)?;
                             self.walk_expr_as_view(requests)?;
                             self.walk_expr_as_view(profile)?;
+                            check_allocation_operands(requests, profile, true)?;
                             self.walk_expr(avail)?.unwrap();
                             self.push(SymbolicOpcode::AllocateAvailable {
                                 write_temp_id: *id as TempId,
@@ -1815,6 +1914,7 @@ impl<'module> Compiler<'module> {
                             // the view dimensions of the requests/priority arrays.
                             self.walk_expr_as_view(requests)?;
                             self.walk_expr_as_view(priority)?;
+                            check_allocation_operands(requests, priority, false)?;
                             self.walk_expr(width)?.unwrap();
                             self.walk_expr(supply)?.unwrap();
                             self.push(SymbolicOpcode::AllocateByPriority {
@@ -1996,6 +2096,22 @@ impl<'module> Compiler<'module> {
                     Err(_) => {}
                 }
             }
+            // A computed subscript reads one element for each step of the
+            // iteration, and its indices may read arrays to find it
+            // (`y[1 + v[*]]`).
+            Expr::Subscript(_, indices, _, _) => {
+                for idx in indices {
+                    match idx {
+                        SubscriptIndex::Single(e) => {
+                            self.collect_iter_source_views_impl(e, views, seen);
+                        }
+                        SubscriptIndex::Range(start, end) => {
+                            self.collect_iter_source_views_impl(start, views, seen);
+                            self.collect_iter_source_views_impl(end, views, seen);
+                        }
+                    }
+                }
+            }
             // Leaf expressions that don't contain views
             Expr::Const(_, _)
             | Expr::Var(_, _)
@@ -2003,8 +2119,7 @@ impl<'module> Compiler<'module> {
             | Expr::ModuleInput(_, _)
             | Expr::TempArrayElement(_, _, _, _) => {}
             // These shouldn't appear in iteration body expressions, but handle gracefully
-            Expr::Subscript(_, _, _, _)
-            | Expr::AssignCurr(_, _)
+            Expr::AssignCurr(_, _)
             | Expr::AssignNext(_, _)
             | Expr::AssignTemp(_, _, _)
             | Expr::EvalModule(_, _, _, _) => {}

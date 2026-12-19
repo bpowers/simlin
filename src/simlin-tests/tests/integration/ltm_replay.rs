@@ -81,7 +81,11 @@ const KNOWN: &[Known] = &[
         not_scored: 11,
         ..row(
             "test/vector_snapshot_operand/vector_snapshot_operand.xmile",
-            &[(Why::LiveLags, 9), (Why::WholeChange, 2)],
+            &[
+                (Why::LiveLags, 9),
+                (Why::ChangedLast, 1),
+                (Why::WholeChange, 2),
+            ],
         )
     },
     // The 44 are the elements of `SUM(RS HFC[COP,HFC type!] * GWP of HFC[HFC

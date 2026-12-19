@@ -584,6 +584,52 @@ fn dimension_parents_and_a_models_own_specs_are_compared() {
     );
 }
 
+/// Read back from MDL, a part of a dimension numbers its elements as the whole
+/// does, which is a change where an equation reads its name as a number and
+/// nowhere else: `y[Late]` is one element whatever its number.
+#[test]
+fn a_part_of_a_dimension_saved_as_mdl_changes_only_where_its_name_is_a_number() {
+    let project = |equation: &str| {
+        TestProject::new("p")
+            .named_dimension("Age", &["young", "adult", "old"])
+            .named_dimension("Late", &["adult", "old"])
+            .array_aux("y[Age]", "Age * 10")
+            .array_aux("x[Late]", equation)
+            .build_datamodel()
+    };
+    let becomes = "dimension 'Late' becomes a subdimension of 'age'";
+    for (equation, is_a_change) in [("y[Late] * 2", false), ("Late * 2", true)] {
+        let changes = check_save(&project(equation), SaveFormat::Mdl).unwrap();
+        assert_eq!(
+            reasons(&changes).contains(&becomes),
+            is_a_change,
+            "{equation}: {changes:?}"
+        );
+        assert_eq!(changes.is_empty(), !is_a_change, "{equation}: {changes:?}");
+    }
+
+    // Every place an equation can hold the name, over the definition the MDL
+    // reader gives: MDL has no subscript that is worked out.
+    for (equation, is_a_change) in [
+        ("y[Late] * 2", false),
+        ("SUM(y[*:Late])", false),
+        ("-Late", true),
+        ("1 + Late", true),
+        ("MAX(Late, 1)", true),
+        ("IF Late = 1 THEN 1 ELSE 2", true),
+        ("IF TIME > 1 THEN 1 ELSE Late", true),
+        ("y[Late - 1]", true),
+        ("SUM(y[1:Late])", true),
+        ("Late +", true),
+    ] {
+        let project = project(equation);
+        let mut read = project.clone();
+        read.dimensions[1].parent = Some("Age".to_string());
+        let told: &[&str] = if is_a_change { &[becomes] } else { &[] };
+        assert_eq!(structure(&project, &read), told, "{equation}");
+    }
+}
+
 /// A queue serves its outflows, and a conveyor admits its inflows, in their
 /// order, so the same flows in another order are a change. A flow listed
 /// twice counts once, as the engine counts it.

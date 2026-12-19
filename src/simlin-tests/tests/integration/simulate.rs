@@ -3192,9 +3192,36 @@ fn simulates_quantum_mdl() {
     simulate_mdl_path("../../test/sdeverywhere/models/quantum/quantum.mdl");
 }
 
+/// The names of a dimension and of its parts, read as values, against Vensim.
+#[test]
+fn simulates_subscript_values_mdl() {
+    simulate_mdl_path(
+        "../../test/test-models/tests/conditional_subscripts/test_conditional_subscripts.mdl",
+    );
+    simulate_mdl_path(
+        "../../test/test-models/tests/subscript_definition/test_subscript_definition.mdl",
+    );
+}
+
+/// VECTOR SELECT, every action, over one and two dimensions, against Vensim.
+#[test]
+fn simulates_vector_select_mdl() {
+    simulate_mdl_path("../../test/test-models/tests/vector_select/test_vector_select.mdl");
+}
+
+/// Its expected values are worked out by hand, not Vensim's.
 #[test]
 fn simulates_vector_simple_mdl() {
     simulate_mdl_path("../../test/sdeverywhere/models/vector_simple/vector_simple.mdl");
+}
+
+/// ALLOCATE BY PRIORITY over one, two, three and four dimensions, against
+/// Vensim.
+#[test]
+fn simulates_allocate_by_priority_mdl() {
+    simulate_mdl_path(
+        "../../test/test-models/tests/allocate_by_priority/test_allocate_by_priority.mdl",
+    );
 }
 
 #[test]

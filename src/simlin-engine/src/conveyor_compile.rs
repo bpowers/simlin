@@ -1499,6 +1499,7 @@ pub fn expand_conveyors(
             inflow.conveyor_driven = driven_set.contains(&inflow.flow);
         }
     }
+    let limited_inflows = limited_inflows(&project.models[model_idx], &metas);
     // A sorted view of the driven flows: the reference scans below return on the
     // first match, so iterating a sorted list keeps the diagnostic (which flow is
     // named when an equation reads more than one) deterministic across runs.
@@ -1525,6 +1526,25 @@ pub fn expand_conveyors(
         ));
     }
 
+    // An inflow a conveyor may admit less of is the pass's to write as well: a
+    // reader would see what the flow asks for. One of a conveyor that admits all
+    // of it already reads the right rate.
+    let limited_sorted: Vec<String> = limited_inflows.keys().cloned().collect();
+    if let Some((var, inflow)) =
+        find_driven_flow_read(&project.models[model_idx], &driven_set, &limited_sorted)
+    {
+        return Err((
+            ErrorCode::ConveyorDrivenFlowRead,
+            format!(
+                "variable '{var}' reads '{inflow}', and conveyor '{}' may admit less than \
+                 that flow asks for; what it admits is computed after the flows phase and \
+                 cannot be read by another equation. To read what is asked for, give it a \
+                 variable of its own",
+                limited_inflows[&inflow]
+            ),
+        ));
+    }
+
     // The conveyor's OWN parameter (`<len>`/`<capacity>`/`<in_limit>`/`<sample>`/
     // `<arrest>`) and leak-fraction expressions were lifted into `$conv$...` auxes
     // during Pass 1 and are not appended to `model.variables` until Pass 2, so the
@@ -1542,9 +1562,14 @@ pub fn expand_conveyors(
     // access rewrite below mutates the aux equations, so it sees the raw parameter
     // strings; a container access like `SUM(belt)` names the belt STOCK, never a
     // driven flow, so it is not a false positive here.
+    let pass_written: Vec<String> = driven_sorted
+        .iter()
+        .chain(&limited_sorted)
+        .cloned()
+        .collect();
     for aux in &new_auxes {
         if let Some(driven) =
-            first_driven_flow_referenced(&equation_strings(&aux.equation), &driven_sorted)
+            first_driven_flow_referenced(&equation_strings(&aux.equation), &pass_written)
         {
             let (conveyor, label) = param_origins
                 .get(&aux.ident)
@@ -1554,8 +1579,8 @@ pub fn expand_conveyors(
                 ErrorCode::ConveyorDrivenFlowRead,
                 format!(
                     "conveyor '{conveyor}' {label} references conveyor-driven flow \
-                     '{driven}'; a conveyor outflow/leak cannot be read by a conveyor \
-                     parameter (it is computed after the flows phase)"
+                     '{driven}'; a conveyor's outflow, leak or limited inflow cannot be \
+                     read by a conveyor parameter (it is computed after the flows phase)"
                 ),
             ));
         }
@@ -1690,6 +1715,42 @@ pub fn expand_conveyors(
     Ok((project, metas))
 }
 
+/// Each inflow whose conveyor may admit other than what the flow's equation
+/// asks for, with that conveyor's name: one with a capacity, an inflow limit or
+/// an arrest, and a discrete one, which admits whole units (§6.3, §6.4). The
+/// inflows a conveyor or a queue drives are theirs to refuse.
+fn limited_inflows(
+    model: &datamodel::Model,
+    metas: &[ConveyorMeta],
+) -> std::collections::BTreeMap<String, String> {
+    let mut owners = std::collections::BTreeMap::new();
+    let mut queue_outflows = std::collections::HashSet::new();
+    for v in &model.variables {
+        let datamodel::Variable::Stock(stock) = v else {
+            continue;
+        };
+        if stock.compat.queue.is_some() {
+            queue_outflows.extend(stock.outflows.iter().map(|flow| canon(flow)));
+        }
+        let name = canon(&stock.ident);
+        let Some(meta) = metas.iter().find(|meta| meta.stock == name) else {
+            continue;
+        };
+        if meta.cap_aux.is_none()
+            && meta.inlim_aux.is_none()
+            && meta.arrest_aux.is_none()
+            && !meta.discrete
+        {
+            continue;
+        }
+        for inflow in meta.inflows.iter().filter(|inflow| !inflow.conveyor_driven) {
+            owners.insert(inflow.flow.clone(), stock.ident.clone());
+        }
+    }
+    owners.retain(|flow, _| !queue_outflows.contains(flow));
+    owners
+}
+
 /// The scalar equation strings of a variable (one for a `Scalar`, each element
 /// plus the default for an `Arrayed`), used to scan for references. An `Aux`,
 /// `Flow`, or `Stock` all carry an `equation`; a `Module` carries none.
@@ -1737,12 +1798,12 @@ fn first_driven_flow_referenced(equations: &[String], driven_sorted: &[String]) 
     None
 }
 
-/// The first variable in `model` whose equation references a pass-driven flow:
-/// `Some((variable display ident, driven flow name))`, or `None` when no
-/// equation reads one. A pass-driven flow's own placeholder equation is not a
-/// reader, so members of `driven_set` are skipped; `driven_sorted` (the same
-/// names, sorted) keeps the reported flow deterministic when an equation reads
-/// more than one. Shared by the conveyor and queue driven-flow-read rejection
+/// The first variable in `model` whose equation, or whose input when it is a
+/// module, references a flow of `driven_sorted`, one a pass writes:
+/// `Some((variable display ident, flow name))`, or `None` when none does. A
+/// pass-driven flow's own placeholder equation is not a reader, so members of
+/// `driven_set` are skipped; the sorted names keep the reported flow
+/// deterministic when an equation reads more than one. Shared by the conveyor and queue driven-flow-read rejection
 /// scans ([`expand_conveyors`] / [`crate::queue_compile::expand_queues`]),
 /// which differ only in ErrorCode and message wording: both passes run after
 /// the flows phase, so a reader would see the pre-pass placeholder 0 instead
@@ -1756,8 +1817,15 @@ pub(crate) fn find_driven_flow_read<'m>(
         if driven_set.contains(&canon(v.get_ident())) {
             continue;
         }
-        if let Some(flow) = first_driven_flow_referenced(&equation_scalar_strings(v), driven_sorted)
-        {
+        let read = match v {
+            datamodel::Variable::Module(module) => module
+                .references
+                .iter()
+                .map(|input| canon(&input.src))
+                .find(|src| driven_sorted.contains(src)),
+            _ => first_driven_flow_referenced(&equation_scalar_strings(v), driven_sorted),
+        };
+        if let Some(flow) = read {
             return Some((v.get_ident(), flow));
         }
     }

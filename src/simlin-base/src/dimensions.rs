@@ -398,19 +398,20 @@ pub struct DimensionsContext {
     /// (cloned cold), which only costs re-deriving subdimension relations on
     /// first use.
     dimensions: std::sync::Arc<IdentMap<CanonicalDimensionName, Dimension>>,
-    /// For indexed subdimensions, maps child dimension name to its declared parent.
-    indexed_parents: std::sync::Arc<IdentMap<CanonicalDimensionName, CanonicalDimensionName>>,
+    /// Each dimension that declares a parent, with it
+    /// ([`datamodel::Dimension::parent`]).
+    declared_parents: std::sync::Arc<IdentMap<CanonicalDimensionName, CanonicalDimensionName>>,
     relationship_cache: RelationshipCache,
 }
 
-// A context's identity is its `dimensions` + `indexed_parents` maps; the
+// A context's identity is its `dimensions` + `declared_parents` maps; the
 // `relationship_cache` is pure memoization and must not affect equality.
 // Salsa backdates a re-executed query's memo by `PartialEq`, so this is what
 // lets `db::project_dimensions_context` (a `returns(ref)` query) early-cutoff
 // even when one side's cache has been populated.
 impl PartialEq for DimensionsContext {
     fn eq(&self, other: &Self) -> bool {
-        self.dimensions == other.dimensions && self.indexed_parents == other.indexed_parents
+        self.dimensions == other.dimensions && self.declared_parents == other.declared_parents
     }
 }
 
@@ -432,7 +433,7 @@ impl DimensionsContext {
             }
         }
 
-        let indexed_parents: IdentMap<CanonicalDimensionName, CanonicalDimensionName> = dimensions
+        let declared_parents: IdentMap<CanonicalDimensionName, CanonicalDimensionName> = dimensions
             .iter()
             .filter_map(|dim| {
                 dim.parent.as_ref().map(|parent_name| {
@@ -456,7 +457,7 @@ impl DimensionsContext {
                     })
                     .collect(),
             ),
-            indexed_parents: std::sync::Arc::new(indexed_parents),
+            declared_parents: std::sync::Arc::new(declared_parents),
             relationship_cache: RelationshipCache::default(),
         }
     }
@@ -1225,6 +1226,38 @@ impl DimensionsContext {
         (executed? == described).then_some(partner)
     }
 
+    /// The 1-based position the name of `dim` stands for, read as a value where
+    /// `element` is the element being computed.
+    ///
+    /// It is the element's index in `dim` itself, which is XMILE's rule (1.0,
+    /// section 3.7.1: a dimension's name is "bound to (replaced by) their index
+    /// in that dimension"), unless `dim` is a named one that declares a parent:
+    /// a part of a dimension of a Vensim model, whose elements keep the numbers
+    /// they have in the whole (`datamodel::Dimension::parent`). There, in an
+    /// index of an axis over `indexing`, the number is the one the element has
+    /// along that axis, so `x[Later - 1]` is the element before it whether `x`
+    /// is over the part or the whole.
+    pub fn position_as_a_value(
+        &self,
+        dim: &Dimension,
+        element: &CanonicalElementName,
+        indexing: Option<&CanonicalDimensionName>,
+    ) -> Option<usize> {
+        let whole = match dim {
+            Dimension::Named(..) => self.declared_parents.get(dim.canonical_name()),
+            Dimension::Indexed(..) => None,
+        };
+        let offset_along = |name| self.get(name).and_then(|dim| dim.get_offset(element));
+        whole
+            .and_then(|whole| {
+                indexing
+                    .and_then(offset_along)
+                    .or_else(|| offset_along(whole))
+            })
+            .or_else(|| dim.get_offset(element))
+            .map(|offset| offset + 1)
+    }
+
     /// Check if child is a subdimension of parent.
     /// For named dimensions, checks element containment. For indexed dimensions,
     /// uses the declared `parent` field.
@@ -1297,7 +1330,7 @@ impl DimensionsContext {
                 if *child_size > *parent_size {
                     return None;
                 }
-                if let Some(declared_parent) = self.indexed_parents.get(child)
+                if let Some(declared_parent) = self.declared_parents.get(child)
                     && declared_parent == parent
                 {
                     let parent_offsets = (0..*child_size as usize).collect();
@@ -3162,7 +3195,7 @@ mod tests {
 
     /// `DimensionsContext` is a salsa `returns(ref)` query value
     /// (`db::project_dimensions_context`), and salsa backdates a memo purely
-    /// by `PartialEq`. Its identity is its `dimensions` + `indexed_parents`
+    /// by `PartialEq`. Its identity is its `dimensions` + `declared_parents`
     /// maps; the relationship cache is pure memoization and must not affect
     /// equality, or a populated cache would spuriously invalidate every
     /// downstream query.

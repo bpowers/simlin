@@ -184,7 +184,8 @@ pub enum ArgKind {
     /// resolves. `true`: the builtin reads the argument's entire storage
     /// regardless of the enclosing element, so `vals[D]` in an equation over
     /// `D` is promoted back to the full axis (`VECTOR SORT ORDER`, `RANK`,
-    /// `VECTOR ELM MAP`, `ALLOCATE *`). `false`: the enclosing element pins the
+    /// `ALLOCATE *`); `VECTOR ELM MAP` reads it from the element named on
+    /// (`Context::lower_elm_map`). `false`: the enclosing element pins the
     /// axes it names and the builtin iterates the rest, so
     /// `SUM(matrix[D, *])` in an equation over `D` sums one row per element
     /// (the reducers, and `VECTOR SELECT`, which reduces the `*`-marked axis
@@ -674,6 +675,17 @@ impl BuiltinSig {
                     .collect()
             });
         BY_NAME.get(name).copied()
+    }
+
+    /// Whether argument `position` of a call that passes `count` of them is an
+    /// array operand, from the name alone: what [`BuiltinFn::arg_kinds`] says
+    /// of the typed call.
+    pub fn takes_an_array_at(&self, position: usize, count: usize) -> bool {
+        if self.unary_reduces && count == 1 {
+            return true;
+        }
+        let kind = self.arg_kinds.get(position).or(self.arg_kinds.last());
+        matches!(kind, Some(ArgKind::Array { .. }))
     }
 
     /// Whether the builtin is one of the `LOOKUP` family: its first argument

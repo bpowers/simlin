@@ -1457,7 +1457,7 @@
           }
         },
         "parent": {
-          "description": "For indexed subdimensions, the name of the parent dimension.",
+          "description": "The dimension this one is a part of: for a named one, whose elements keep the numbers they have in it.",
           "type": [
             "string",
             "null"

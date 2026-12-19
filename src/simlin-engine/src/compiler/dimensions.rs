@@ -2,9 +2,7 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
-use simlin_base::dimensions::{
-    Axis, Dimension, DimensionsContext, NoAxisRelations, match_axes, match_axes_partial,
-};
+use simlin_base::dimensions::{Dimension, DimensionsContext, match_axes};
 
 /// For each dimension of `dims`, the POSITION in `active_dims` whose subscript
 /// supplies it -- the implicit-subscript axis allocation behind a BARE arrayed
@@ -45,38 +43,11 @@ pub(crate) fn allocate_implicit_axes(
     })
 }
 
-/// The permutation that reads `source_names`'s axes in `target_names`'s order:
-/// `result[i]` is the source axis that belongs at target position `i`, the
-/// form `@N` subscripts and [`simlin_base::ast::ArrayView::reorder_dimensions`] take.
-///
-/// Reordering is a RELABELLING of one shape, so the two lists must name the
-/// same axes: equal arity, and every target axis supplied by a distinct source
-/// axis. That is [`simlin_base::dimensions::match_axes_partial`] run from the target
-/// side with no declared relations available -- these are dimension NAMES off
-/// an `ArrayView` or an `ArrayBounds`, and pairing `[DimA]` with `[DimB]`
-/// through a declared mapping would silently transpose one operand of an
-/// elementwise expression rather than reorder it.
-pub(super) fn axis_reordering(
-    source_names: &[String],
-    target_names: &[String],
-) -> Option<Vec<usize>> {
-    if source_names.len() != target_names.len() {
-        return None;
-    }
-    fn axes(names: &[String]) -> Vec<Axis<'_>> {
-        names.iter().map(|n| Axis::named(n.as_str(), 0)).collect()
-    }
-    match_axes_partial(&axes(target_names), &axes(source_names), &NoAxisRelations)
-        .into_iter()
-        .map(|m| m.map(|(source_idx, _)| source_idx))
-        .collect()
-}
-
-// simplified/lowered from ast::UnaryOp version
+/// The one prefix operator lowering leaves: negation is a subtraction from
+/// zero, and a transpose the view it turns (`context::Context`).
 #[derive(Debug, PartialEq, Eq, Hash, Copy, Clone)]
 pub enum UnaryOp {
     Not,
-    Transpose,
 }
 
 #[cfg(test)]
@@ -214,58 +185,6 @@ mod tests {
             "the mapping-matching axis must get the slot; a size match on an \
              earlier axis must not consume it first"
         );
-    }
-
-    /// [`axis_reordering`]'s own contract: equal arity, every target axis
-    /// supplied by a distinct source axis, and the result in TARGET order.
-    /// The name rule it runs on is a row of `dimensions::axis_match_tests`.
-    #[test]
-    fn axis_reordering_is_a_relabelling_or_nothing() {
-        let names = |ns: &[&str]| -> Vec<String> { ns.iter().map(|s| s.to_string()).collect() };
-
-        // identity, a 2-D transpose, and two 3-D rotations
-        assert_eq!(
-            axis_reordering(&names(&["a", "b", "c"]), &names(&["a", "b", "c"])),
-            Some(vec![0, 1, 2])
-        );
-        assert_eq!(
-            axis_reordering(&names(&["row", "col"]), &names(&["col", "row"])),
-            Some(vec![1, 0])
-        );
-        assert_eq!(
-            axis_reordering(&names(&["a", "b", "c"]), &names(&["b", "c", "a"])),
-            Some(vec![1, 2, 0])
-        );
-        assert_eq!(
-            axis_reordering(&names(&["a", "b", "c"]), &names(&["c", "a", "b"])),
-            Some(vec![2, 0, 1])
-        );
-
-        // disjoint axes, a target axis the source does not have, unequal
-        // arity, and a target that repeats an axis the source declares once
-        assert_eq!(
-            axis_reordering(&names(&["a", "b"]), &names(&["c", "d"])),
-            None
-        );
-        assert_eq!(
-            axis_reordering(&names(&["a", "b"]), &names(&["a", "c"])),
-            None
-        );
-        assert_eq!(
-            axis_reordering(&names(&["a", "b"]), &names(&["a", "b", "c"])),
-            None
-        );
-        assert_eq!(
-            axis_reordering(&names(&["a", "b"]), &names(&["a", "a"])),
-            None
-        );
-
-        // the degenerate ends
-        assert_eq!(
-            axis_reordering(&names(&["x"]), &names(&["x"])),
-            Some(vec![0])
-        );
-        assert_eq!(axis_reordering(&[], &[]), Some(vec![]));
     }
 
     #[test]

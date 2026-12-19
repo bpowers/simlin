@@ -737,7 +737,7 @@ fn frozen_view_position_slice_keeps_full_storage_reads() {
             None,
         )
         .array_aux("offs[K]", "2 - (INT(s) MOD 2)")
-        .array_aux("mapped[K]", "VECTOR ELM MAP(dep[r1, *], offs[K])")
+        .array_aux("mapped[K]", "VECTOR ELM MAP(dep[r1, *], offs[*])")
         .flow("g", "(mapped[k1] + 1) * 0.7", None)
         .stock("s", "10", &["g"], &[], None);
     let datamodel = project.build_datamodel();

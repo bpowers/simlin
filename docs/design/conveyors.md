@@ -456,10 +456,10 @@ The reference prototype asserts this on every scenario step.
 normal flow/stock timing ([§9.3](#93-runtime-vm-design)):
 
 - The conveyor's driven flows (primary outflow, leaks) and the *admitted*
-  values of its inflows are **this step's flow values**: any ordinary equation
-  that reads one of them (e.g. `x = graduating * 2`) is dependency-ordered
-  **after** the conveyor pass and sees the same value the CSV records — a
-  reader never sees a pre-clamp requested rate.
+  values of its inflows are **this step's flow values**, and the pass writes them after every ordinary equation has been evaluated.
+  An equation or a module input that reads one (e.g. `x = graduating * 2`) would see the placeholder `0`, or the rate asked for and not the one admitted, so it is refused with `ConveyorDrivenFlowRead` (GH #944): a reader never sees a pre-clamp requested rate.
+  An inflow is the pass's to change where the conveyor has a capacity, an inflow limit or an arrest, or is discrete.
+  Any other conveyor admits what the flow asks for, and its inflow is read like any flow; a negative request is the exception, which the belt admits none of while a reader sees it.
 - The conveyor's own stock value follows stock semantics: equations evaluated
   during step `t` read the **start-of-step** contents; the post-update
   `Σ slats.content` becomes the value at `t + DT`.
@@ -1024,10 +1024,8 @@ pushback on the inflow cannot be expressed as fixed equations):
   ([§4.3](#43-per-dt-update)) inside the Euler loop's `eval_step`, ordered
   **after** the equations the pass depends on (its inputs: requested inflow
   rates and the `arrest`/`sample`/`len`/`capacity`/`in_limit`/leak-fraction
-  expressions) and **before** both stock integration and any equation that
-  *reads* a pass output — the §4.3 "Visibility to other equations" rules are
-  the normative ordering; equations reading a driven flow are dependency-
-  ordered after the pass, not lumped with "ordinary flows" generally.
+  expressions) and **before** stock integration.
+  An equation that reads a pass output is refused, by the §4.3 "Visibility to other equations" rules.
   Phase A
   writes each conveyor's outflow and leak rates; Phase B writes admitted-inflow
   rates and advances the belts.
@@ -1276,6 +1274,7 @@ LTM-through-conveyor attribution is a separate enhancement.
 | `ConveyorMultipleNonLeakOutflows` | Error | conveyor with more than one non-leak outflow; the slat model has exactly one primary outflow plus `<leak/>` flows ([§3.3](#33-leakage-flows)) |
 | `ConveyorNonEulerMethod` | Error | any conveyor present under RK2/RK4 ([§9.4](#94-integration-method)) |
 | `ConveyorQueueUpstreamNotDiscrete` | Error | queue directly upstream of a non-discrete conveyor ([§11](#11-queues-and-the-conveyor-side-of-queueconveyor-coupling)) |
+| `ConveyorDrivenFlowRead` | Error | an equation, a module input or a conveyor parameter reads an outflow, a leak or a limited inflow ([§4.3](#43-per-dt-update)) |
 | `ConveyorTransitNotPositive` | Error | constant `<len>` ≤ 0 at compile time; non-finite/`≤ 0` initial latch at runtime ([§4.4](#44-runtime-expression-hygiene)) |
 | `ConveyorTransitNotDtMultiple` | Warning | `T/DT` not integral; message reports the effective transit `N × DT` ([§4.1](#41-slat-count-and-non-integer-transit-times)) |
 | `ConveyorLeakFractionsExceedOne` | Warning | constant linear leak fractions summing above 1 ([§5.1](#51-linear-leakage)) |

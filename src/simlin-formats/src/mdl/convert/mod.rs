@@ -232,6 +232,14 @@ impl<'input> ConversionContext<'input> {
         self.dims_ctx.take();
     }
 
+    /// Say which dimension each of [`Self::dimensions`] is a part of.
+    pub(in crate::mdl::convert) fn set_dimension_parents(&mut self, parents: Vec<Option<String>>) {
+        for (dim, parent) in self.dimensions.iter_mut().zip(parents) {
+            dim.parent = parent;
+        }
+        self.dims_ctx.take();
+    }
+
     /// The canonicalized form of [`Self::dimensions`], built once.
     pub(in crate::mdl::convert) fn dimensions_context(
         &self,

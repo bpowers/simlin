@@ -652,7 +652,7 @@ pub struct Dimension {
     /// Takes precedence over maps_to during deserialization.
     #[serde(skip_serializing_if = "is_empty_vec", default)]
     pub mappings: Vec<JsonDimensionMapping>,
-    /// For indexed subdimensions, the name of the parent dimension.
+    /// The dimension this one is a part of: for a named one, whose elements keep the numbers they have in it.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub parent: Option<String>,
 }

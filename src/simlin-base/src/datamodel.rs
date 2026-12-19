@@ -2089,11 +2089,17 @@ pub struct Dimension {
     /// indexed dimensions. Additionally, both dimensions in a mapping must have
     /// the same number of elements for valid positional correspondence.
     pub mappings: Vec<DimensionMapping>,
-    /// For indexed subdimensions, the name of the parent dimension this
-    /// subdimension belongs to. For example, if `SubIndex(3)` is a
-    /// subdimension of `FullIndex(5)`, then `parent = Some("FullIndex")`.
-    /// This enables `compute_subdimension_relation` to resolve Indexed/Indexed
-    /// pairs that share a parent-child relationship.
+    /// The dimension this one is a part of.
+    ///
+    /// For an indexed dimension: if `SubIndex(3)` is a subdimension of
+    /// `FullIndex(5)`, then `parent = Some("FullIndex")`, which is what lets
+    /// `compute_subdimension_relation` resolve the pair. A named one is part
+    /// of any dimension that has all its elements, declared or not; its parent
+    /// says that its elements keep their numbers in the whole. Where an equation
+    /// reads the dimension's name as a value, that is the number it gets
+    /// (`DimensionsContext::position_as_a_value`), as in Vensim, whose importer
+    /// sets it. XMILE counts within the dimension named, and an XMILE file has
+    /// no parent unless this project wrote it.
     pub parent: Option<String>,
 }
 
