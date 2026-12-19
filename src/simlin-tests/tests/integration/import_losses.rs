@@ -55,6 +55,20 @@ fn world3_reports_its_sketch_content_view_by_view() {
     assert!(project == open_vensim(&source).unwrap());
 }
 
+/// Its stock is over another dimension than its flows, so it takes a net flow
+/// and the flows are plain variables, drawn without their pipes.
+#[test]
+fn a_flow_that_becomes_a_plain_variable_reports_its_pipe() {
+    let path = "test/test-models/tests/subscript_switching/subscript_switching.mdl";
+    let source = fs::read_to_string(resolve_path(path)).unwrap();
+    let (_, warnings) = open_vensim_with_warnings(&source).unwrap();
+    let messages: Vec<&str> = warnings.iter().map(|w| w.message.as_str()).collect();
+    assert_eq!(
+        messages,
+        ["2 flows' pipes on view 'View 1' are not kept: 'Switching Out' and 'Switching In'"]
+    );
+}
+
 #[test]
 fn a_stella_model_reports_its_interface_pages() {
     let source = fs::read(resolve_path("test/conveyors/covid19_severity.stmx")).unwrap();
