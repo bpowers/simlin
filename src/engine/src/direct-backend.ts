@@ -55,6 +55,7 @@ import {
 } from './internal/sim';
 import {
   simlin_analyze_get_loops,
+  simlin_analyze_get_loops_runtime,
   simlin_analyze_get_links,
   simlin_analyze_links_from_wasm_results,
   readLoops,
@@ -128,6 +129,18 @@ function convertLinkPolarity(raw: SimlinLinkPolarity): LinkPolarity {
       return LinkPolarity.Unknown;
     default:
       throw new Error(`Invalid link polarity value: ${raw}`);
+  }
+}
+
+/**
+ * Convert loops read from WASM memory to the public Loop type.
+ * Frees the native loops pointer after reading.
+ */
+function convertLoops(loopsPtr: number): Loop[] {
+  try {
+    return readLoops(loopsPtr).map((loop) => ({ ...loop, polarity: loop.polarity as unknown as LoopPolarity }));
+  } finally {
+    simlin_free_loops(loopsPtr);
   }
 }
 
@@ -438,25 +451,7 @@ export class DirectBackend implements EngineBackend {
   }
 
   modelGetLoops(handle: ModelHandle): Loop[] {
-    const loopsPtr = simlin_analyze_get_loops(this.getModelPtr(handle));
-    if (loopsPtr === 0) {
-      return [];
-    }
-    let loops: Loop[] = [];
-    try {
-      const rawLoops = readLoops(loopsPtr);
-      loops = rawLoops.map((loop) => ({
-        id: loop.id,
-        variables: loop.variables,
-        polarity: loop.polarity as unknown as LoopPolarity,
-        name: loop.name,
-        polarityConfidence: loop.polarityConfidence,
-        partition: loop.partition,
-      }));
-    } finally {
-      simlin_free_loops(loopsPtr);
-    }
-    return loops;
+    return convertLoops(simlin_analyze_get_loops(this.getModelPtr(handle)));
   }
 
   modelGetLatexEquation(handle: ModelHandle, ident: string): string | null {
@@ -495,10 +490,8 @@ export class DirectBackend implements EngineBackend {
    * time on the handle entry. There is intentionally no VM fallback -- an
    * unsupported model surfaces the compile error to the caller.
    *
-   * When `enableLtm` is true the blob's result slab additionally carries the
-   * per-step LTM series, and we retain the model pointer (via simlin_model_ref)
-   * so the from-wasm analysis FFI in simGetLinks has a valid model handle to
-   * pair with the slab. Unlike the VM path -- which retains the model inside
+   * The model pointer is retained (via simlin_model_ref) so the from-wasm
+   * analysis FFI in simGetLinks has a valid model handle to pair with the slab. Unlike the VM path -- which retains the model inside
    * simlin_sim_new -- the wasm path never calls simlin_sim_new, so the model
    * refcount is bumped here and released in releaseWasmSimState.
    */
@@ -763,10 +756,8 @@ export class DirectBackend implements EngineBackend {
     const entry = this.getEntry(handle as number, 'sim');
     if (entry.engine === 'wasm') {
       // Marshal the saved rows of the blob's result slab + the layout bytes
-      // back to libsimlin's from-wasm analysis FFI, which deserializes the
-      // layout, maps the slab to the model's LTM series, and computes link
-      // scores through the SAME analysis pipeline the VM path uses (no logic
-      // is duplicated between backends). The slab is sized by the live
+      // back to libsimlin, which makes the run again from the numbers in them
+      // and scores it as it does one of its own. The slab is sized by the live
       // `saved_steps` counter (which `simGetStepCount` reads), not the blob's
       // `nChunks` capacity, so a fresh, just-reset, or partially-run sim
       // does not include uninit/stale tail rows in the analysis -- matching
@@ -787,5 +778,13 @@ export class DirectBackend implements EngineBackend {
     }
     const linksPtr = simlin_analyze_get_links(entry.ptr);
     return convertLinks(linksPtr);
+  }
+
+  simGetLoops(handle: SimHandle): Loop[] {
+    const entry = this.getEntry(handle as number, 'sim');
+    if (entry.engine === 'wasm') {
+      return convertLoops(simlin_analyze_get_loops(entry.wasmModelPtr!));
+    }
+    return convertLoops(simlin_analyze_get_loops_runtime(entry.ptr));
   }
 }

@@ -11,7 +11,7 @@
  */
 
 import { EngineBackend, SimHandle, SimEngine } from './backend';
-import { Link } from './types';
+import { Link, Loop } from './types';
 import { Model } from './model';
 import { Run } from './run';
 
@@ -88,7 +88,7 @@ export class Sim {
   }
 
   /**
-   * Whether LTM (Loops That Matter) analysis is enabled.
+   * Whether a Run made of this has its loops and link scores (Loops That Matter).
    */
   get ltmEnabled(): boolean {
     return this._enableLtm;
@@ -193,12 +193,23 @@ export class Sim {
   }
 
   /**
-   * Get causal links with LTM scores (if enabled).
+   * Get the links between variables, with the score of each at every saved step.
    * @returns Array of Link objects
    */
   async getLinks(): Promise<Link[]> {
     this.checkDisposed();
     return await this.backend.simGetLinks(this._handle);
+  }
+
+  /**
+   * Get the feedback loops of what was run so far, the most important first, with
+   * the sign that each showed. On the wasm engine they are those of the model's
+   * structure, as `Model.loops()` has them.
+   * @returns Array of Loop objects
+   */
+  async getLoops(): Promise<Loop[]> {
+    this.checkDisposed();
+    return await this.backend.simGetLoops(this._handle);
   }
 
   /**
@@ -216,11 +227,10 @@ export class Sim {
     varNames.forEach((name, i) => results.set(name, values.subarray(i * stepCount, (i + 1) * stepCount)));
 
     // The loops and the link scores are for a run whose analysis was asked for,
-    // on either engine. A run without it has no scores, and to list its loops is
-    // a search of the whole model that takes longer than the run on a large one:
-    // the editor makes a run after every edit and reads neither.
+    // on either engine: on a large model they take longer than the run, and the
+    // editor makes a run after every edit and reads neither.
     const analyzed = this.ltmEnabled;
-    const [loops, links] = analyzed ? await Promise.all([this._model.loops(), this.getLinks()]) : [[], []];
+    const [loops, links] = analyzed ? await Promise.all([this.getLoops(), this.getLinks()]) : [[], []];
 
     return new Run({
       varNames,

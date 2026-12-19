@@ -1,7 +1,14 @@
 # Loops That Matter (LTM): Implementation Design
 
-This document describes how Simlin implements the Loops That Matter method for
-feedback loop dominance analysis.
+The feedback loops that Simlin's products show are worked out by
+[simlin-compiler](/src/simlin-compiler/CLAUDE.md) ("Loops"), which runs a
+model's own equations again with one input moved, and are named by
+`simlin_engine::loops`.
+
+This document describes the other implementation, in the bytecode compiler:
+scores as generated equations that are compiled with the model.
+What of it is used is the structure of a model with a conveyor or a queue; its
+scores are what tests compare simlin-compiler's with.
 For a comprehensive technical description of the
 LTM method itself, see the [reference document](../reference/ltm--loops-that-matter.md).
 

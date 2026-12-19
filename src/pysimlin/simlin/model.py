@@ -164,34 +164,18 @@ class ModelPatchBuilder:
     def set_loop_name(
         self, name: str, variables: list[str], description: str | None = None
     ) -> None:
-        """Pin (name) a feedback loop by the variables forming its cycle.
+        """Name a feedback loop by the variables forming its cycle.
 
-        Pinning forces the LTM engine to ALWAYS score this loop, even in
-        discovery mode, whose reported list is capped and might not name it. The
-        pinned loop then appears in ``model.loops`` / ``run.loops`` and its
-        score is readable via ``Sim.get_relative_loop_score`` by the loop's
-        ``pin{n}`` id. ``variables`` lists the loop's member variables (order
-        is irrelevant; the cycle is recovered from the causal graph).
+        The loop then carries the name on ``model.loops``, ``run.loops`` and
+        ``model.analyze()``, and is among the loops of a run that has too many to
+        list them all, if it ever acted in it. ``variables`` lists the loop's
+        member variables (order is irrelevant), a module as one of them.
 
         ``variables`` must be plain variable idents. An element-subscripted
-        name (``"c_in_mixed_layer[deterministic]"``) is rejected with a
-        ``does_not_exist`` error -- and that is exactly the form
-        ``Analysis.loops`` reports on an arrayed model, so a discovered loop
-        cannot be handed back verbatim. Stripping the subscripts pins the whole
-        apply-to-all family rather than the single element instance discovery
-        found; pinning one element is not expressible today.
-
-        .. note::
-            A pinned loop occupies its own single-slot cycle partition.  When
-            it is the only loop scored in that partition -- always so in
-            discovery mode, where no enumerated loop scores exist --
-            ``Sim.get_relative_loop_score`` degenerates to ``+1``/``-1``
-            (active/inactive) because there is nothing to normalize against.
-            The RAW ``loop_score`` series is the informative one for a lone
-            pin; read it via ``Sim.get_series`` using the synthetic variable
-            name for the loop's raw score (the ``loop_score`` synthetic with
-            the ``pin{n}`` id, joined by the U+205A separator).  Multiple pins
-            on stocks in the same SCC partition DO normalize against each other.
+        name (``"c_in_mixed_layer[deterministic]"``), the form in which
+        ``Analysis.loops`` lists the loops of an array's elements, is rejected
+        with a ``does_not_exist`` error: a name is of the loops of all elements,
+        and naming that of one is not expressible today.
         """
         self._ops.append(SetLoopName(variables=list(variables), name=name, description=description))
 
@@ -678,10 +662,10 @@ class Model:
         )
 
     def _get_loops_and_partitions(self) -> tuple[list[Loop], list[Partition]]:
-        """Read the exhaustive/pinned loop list AND its cycle partitions from a
-        single FFI call, so a loop's ``partition`` index and the
-        ``Partition`` it names come from the same result (the indices are
-        result-scoped -- see :attr:`Loop.partition`).
+        """Read the model's loops AND their cycle partitions from a single FFI
+        call, so a loop's ``partition`` index and the ``Partition`` it names come
+        from the same result (the indices are result-scoped -- see
+        :attr:`Loop.partition`).
         """
         with self._lock:
             self._check_alive()
@@ -709,9 +693,8 @@ class Model:
                     polarity=LoopPolarity(c_loop.polarity),
                     polarity_confidence=float(c_loop.polarity_confidence),
                     name=c_to_string(c_loop.name),
-                    # -1 = no parent-level partition (a pure module-internal
-                    # loop); otherwise the result-scoped index into the
-                    # partitions list below.
+                    # The result-scoped index into the partitions list below, or
+                    # -1 for none.
                     partition=None if c_loop.partition < 0 else int(c_loop.partition),
                 )
                 loops.append(loop)
@@ -734,11 +717,7 @@ class Model:
             lib.simlin_free_loops(loops_ptr)
 
     def get_loops(self) -> list[Loop]:
-        """Get all feedback loops in the model.
-
-        Each loop carries a result-scoped :attr:`Loop.partition` index into
-        :attr:`loop_partitions`; the partitions' stock SETS agree with the
-        discovery surface (:attr:`Analysis.partitions`) for the same model.
+        """The feedback loops that the model's equations make (:attr:`loops`).
 
         Returns:
             List of Loop objects
@@ -748,11 +727,18 @@ class Model:
 
     @property
     def loops(self) -> tuple[Loop, ...]:
-        """Structural feedback loops (no behavior data).
+        """The feedback loops that the model's equations make, without a run.
 
-        Returns an immutable tuple of Loop objects.
-        For loops with behavior time series, use model.base_case.loops
-        or run.loops from a specific simulation run.
+        Each has the polarity it has where a run starts, found by moving its
+        variables a little there, and ``UNDETERMINED`` where that does not tell. The
+        loops that the elements of an array have alike are one loop, by the names of
+        its variables without their elements.
+
+        :attr:`Run.loops` has the same loops by the same ids, with what each did.
+
+        A model with more loops than can be listed (World3 has more than anyone can
+        count) has the shortest of them here, by ids that no run uses (``s1``,
+        ``s2``).
 
         Returns:
             Tuple of Loop objects (structural only, no behavior data)
@@ -764,109 +750,56 @@ class Model:
         """The cycle partitions referenced by :attr:`loops`.
 
         Each :attr:`Loop.partition` index from :attr:`loops` indexes this
-        tuple. A partition is a group of stocks connected by feedback (a
-        strongly-connected component of the stock-to-stock graph); loop scores
-        are only comparable WITHIN a partition, so group loops by partition to
-        present each feedback subsystem separately. Indices are dense and
-        result-scoped -- key on :attr:`Partition.stocks` for a durable
-        identity. Both the exhaustive (``Model.loops``) and discovery
-        (:attr:`Analysis.partitions`) surfaces partition stocks at ELEMENT
-        granularity (``population[nyc]``; plain names for scalar models), so
-        the stock set is a usable cross-surface key for scalar and arrayed
-        models alike.
+        tuple. A partition is a group of stocks connected by feedback, and copies of
+        it where the elements of an array each have their own; loop scores are only
+        comparable WITHIN a partition, so group loops by partition to present each
+        feedback subsystem separately. Indices are dense and result-scoped -- key
+        on :attr:`Partition.stocks` for a durable identity.
 
         Returns:
-            Tuple of Partition objects (exhaustive/structural surface).
+            Tuple of Partition objects.
         """
         _loops, partitions = self._get_loops_and_partitions()
         return tuple(partitions)
 
     def analyze(self, timeout: float | None = None) -> Analysis:
-        """Run post-simulation loop *discovery* on this model.
+        """Run the model as it is and list the loops of each element by itself.
 
-        Discovery is the "Loops That Matter" analysis over the recorded link
-        scores: it finds the feedback loops that drive behavior, even on large
-        models where the exhaustive structural enumeration behind
-        ``Model.loops`` / ``Run.loops`` returns nothing (because such models
-        auto-flip to discovery mode).
+        These are the loops of :attr:`Run.loops` for the base case, but that the
+        loop of each element of an array is one of its own, ``r1[north]``, in the
+        partition of the stocks that feed each other with it, and with a timeline
+        of its own. Only where elements of an array meet in a total are their loops
+        one, without periods. A loop that never acted is not among them.
 
-        This is an EXPLICIT, opt-in call: ``Model.run()`` never triggers
-        discovery, because discovery can be slow or even infeasible on very
-        large models. Pass a ``timeout`` to bound the wall-clock time spent
-        finding candidate loops; when it elapses before discovery finishes, the
-        returned :class:`Analysis` has ``truncated=True`` and its ``loops`` /
-        ``dominant_periods`` reflect only the work done so far.
+        Check the result in this order:
 
-        .. note::
-            The ``timeout`` bounds only the search for candidate loops. The
-            model must first be compiled with LTM instrumentation and
-            simulated, and that time is NOT counted against the timeout -- on
-            large models it can dominate the total wall-clock time of this
-            call. Scoring and ranking the candidates the search proposed also
-            run after the timeout, so a call can outlast it.
-
-        The analysis runs against the model's base configuration (no overrides
-        or time-range changes); it compiles and simulates internally in LTM
-        discovery mode.
-
-        How complete is the answer? Four fields on the result say so, and
-        they matter most on the large models discovery exists for. Check
-        them in this order -- the completeness fields are meaningless if
-        analysis never ran at all:
-
-        * ``analysis_error`` is non-``None`` when the model could not be
-          compiled/analyzed for LTM AT ALL (a malformed equation, an
-          unresolved reference, or a hard compile failure). When set,
-          ``loops``/``dominant_periods``/``partitions`` are
-          empty, ``enumeration_complete`` is False, and ``universe_loops`` is
-          ``None`` -- the SAME shape a genuinely sampled analysis with zero
-          discovered loops would report, which is exactly why this is the
-          field to check first: "never ran" (``analysis_error`` set) and
-          "sampled, found nothing" (``analysis_error`` is ``None``,
-          ``enumeration_complete`` False) are different claims that look
-          identical everywhere else.
-        * ``enumeration_complete`` is True when the engine ENUMERATED every
-          loop that could ever score and picked from that whole set. The
-          report is exact when it is True AND ``agg_recovery_truncated`` is
-          False (cross-aggregate reducer loops are recovered under their own
-          budget). False means the budgets or the ``timeout`` cut the
-          enumeration short and a shortest-path fallback SAMPLED the model's
-          loops instead -- a loop missing from a sampled analysis is not
-          evidence the model lacks it.
-        * ``universe_loops`` is how many loops that enumerated universe held,
-          or ``None`` on a sampled analysis (which has no universe to report;
-          ``None`` and ``0`` are different claims).
-        * ``retained_loops`` is how many loops passed the importance filter
-          before the report cap truncated ``loops``. When it exceeds
-          ``len(loops)``, ``loops`` is a coverage-aware SUBSET of the retained
-          set -- every step's dominant loop in each competing partition is
-          guaranteed a slot (while those dominant loops fit the cap) and the
-          rest is filled by mean importance -- so
-          it is presented in importance order but is not a strict
-          most-important-first prefix: an omitted loop can outrank a reported
-          one that anchors a step.
+        * ``analysis_error`` is non-``None`` when the model does not compile or
+          run, and every other field is then empty.
+        * ``enumeration_complete`` is True when every loop that acted was seen.
+          Otherwise there were too many, or the ``timeout`` elapsed, and ``loops``
+          has the strongest that were found: a loop missing from it is not evidence
+          that the model lacks it.
+        * ``universe_loops`` is how many loops acted, or ``None`` when nobody
+          counted them all (``None`` and ``0`` are different claims).
+        * ``retained_loops`` is how many loops ever held a thousandth of what went
+          on in their partition. When it exceeds what ``loops`` has, ``loops`` is a
+          SUBSET of them, with every step's leading loop in each partition and the
+          most important of the others.
 
         Args:
-            timeout: Maximum seconds to spend in discovery, or ``None`` for no
-                limit. Must be non-negative.
+            timeout: Maximum seconds to spend looking for loops, or ``None`` for no
+                limit but the engine's own. Must be non-negative. The run itself and
+                putting the answer together are not counted.
 
         Returns:
-            An :class:`Analysis` with the discovered loops (each carrying its
-            importance ``behavior_time_series``), the dominant periods, a
-            ``truncated`` flag, and the completeness fields above.
-            ``truncated`` is True when candidate generation stopped before
-            covering every saved step -- because the ``timeout`` elapsed OR
-            because the shortest-path fallback hit its candidate cap (a
-            byte budget over materialized score series, which a long run
-            can reach with ``timeout=None``); in the second case a longer
-            timeout cannot change the result.
+            An :class:`Analysis` with the loops (each with its share of its
+            partition at every step, ``behavior_time_series``), the dominant
+            periods, and the fields above.
 
         Example:
             >>> analysis = model.analyze(timeout=5.0)
             >>> if analysis.truncated:
-            ...     print("discovery hit the timeout; results are partial")
-            >>> if not analysis.enumeration_complete:
-            ...     print("loops below are a sample, not every loop")
+            ...     print("not every loop was looked at")
             >>> for loop in analysis.loops:
             ...     print(loop.id, loop.average_importance())
         """
@@ -986,7 +919,9 @@ class Model:
 
         Args:
             overrides: Variable value overrides
-            enable_ltm: Enable Loops That Matter tracking
+            enable_ltm: Whether the project's errors are to say so where the
+                model's loops have no scores (a model with a conveyor or a
+                queue). The loops of any simulation can be asked for.
 
         Returns:
             Sim context manager for step-by-step execution
@@ -1020,11 +955,6 @@ class Model:
         To run with different time bounds or a different time step, change the
         project's simulation specs first via ``model.project.set_sim_specs()``.
 
-        When ``analyze_loops`` is True but the LTM-instrumented compile fails
-        (very large models can exceed engine limits), the run degrades
-        gracefully: a ``RuntimeWarning`` explains why, and the simulation
-        reruns without loop analysis so results are still produced.
-
         Only variables the engine lays out as overridable constants can be
         overridden; a computed auxiliary, a flow, or a stock raises
         ``SimlinRuntimeError`` ("not found in offsets map"). An arrayed
@@ -1035,7 +965,9 @@ class Model:
         Args:
             overrides: Values for overridable constants, keyed by the name as
                 it appears in :meth:`Sim.get_var_names`
-            analyze_loops: Whether to compute loop dominance analysis (LTM)
+            analyze_loops: Whether :attr:`Run.ltm_mode` says that loops were
+                asked for. They are worked out when they are read, and
+                ``run.loops`` answers either way.
 
         Returns:
             Run object with results and analysis
@@ -1046,59 +978,9 @@ class Model:
         """
         from .run import Run
 
-        sim: Sim
-        if analyze_loops:
-            # The engine defers compilation errors from sim creation to run time
-            # (sim_new stores them and run_to_end reports them), so BOTH calls
-            # must be inside the fallback's try block.
-            try:
-                sim = self.simulate(overrides=overrides or {}, enable_ltm=True)
-                sim.run_to_end()
-            except SimlinRuntimeError as ltm_err:
-                # LTM instrumentation can push very large models over engine
-                # limits (e.g. the bytecode VM's 65,536-result-slot ceiling).
-                # Retry without LTM so the user still gets correct results; if
-                # the model is broken independent of LTM, this second attempt
-                # raises and that error propagates.
-                sim = self.simulate(overrides=overrides or {}, enable_ltm=False)
-                sim.run_to_end()
-                warnings.warn(
-                    f"loop analysis (LTM) could not be enabled for this run, so it "
-                    f"was skipped: run.loops will carry the model's structural loops "
-                    f"with structural polarity and no behavior series (no runtime "
-                    f"reclassification or relative scores). Pass analyze_loops=False "
-                    f"to silence this warning. Underlying error: {ltm_err}",
-                    RuntimeWarning,
-                    stacklevel=2,
-                )
-        else:
-            sim = self.simulate(overrides=overrides or {}, enable_ltm=False)
-            sim.run_to_end()
-
-        run = Run(sim, overrides or {})
-
-        # The discovery auto-flip warning below keys off whether the model has
-        # any enumerable structural loops; that is a separate question from the
-        # runtime loop surface `Run.loops` exposes, so query it directly here.
-        loops_structural = self.loops
-
-        # Surface the discovery auto-flip: on models too large for exhaustive
-        # loop enumeration, LTM resolves to post-simulation discovery,
-        # where run.loops contains only explicitly pinned loops.
-        # Without this warning an empty loop list is indistinguishable from
-        # "this model has no feedback loops".
-        if analyze_loops and not loops_structural and run.ltm_mode == "discovery":
-            warnings.warn(
-                "this model is too large for exhaustive feedback-loop enumeration, "
-                "so LTM resolved to discovery mode and run.loops is empty. Use "
-                "Model.analyze(timeout=...) for post-simulation loop discovery, or pin "
-                "the loops you care about with set_loop_name() in model.edit() so "
-                "they are always scored.",
-                RuntimeWarning,
-                stacklevel=2,
-            )
-
-        return run
+        sim = self.simulate(overrides=overrides or {}, enable_ltm=analyze_loops)
+        sim.run_to_end()
+        return Run(sim, overrides or {})
 
     @property
     def base_case(self) -> Run:

@@ -246,30 +246,30 @@ class TestAnalyzeOptIn:
 
 
 class TestAnalyzeTruncation:
-    """A tiny timeout truncates discovery without hanging."""
+    """A tiny timeout stops the search for loops without hanging."""
 
-    def test_tiny_timeout_truncates(self, large_horizon_model: simlin.Model) -> None:
-        # A 1ms timeout on a model with a very long time horizon exceeds the
-        # budget in candidate generation, so the result is marked truncated.
-        # The engine splits the budget: the exact enumeration is abandoned
-        # part way through copying one edge's 200k-step score series, and the
-        # shortest-path fallback runs on the remainder, stopping at the first
-        # saved step it cannot afford.  The contract here is the flag plus a
-        # prompt return.
-        analysis = large_horizon_model.analyze(timeout=0.001)
+    def test_tiny_timeout_tells_what_was_seen(self) -> None:
+        # Eleven stocks that all feed each other have five million loops. What was
+        # seen in a millisecond is told, and that it is not all: `universe_loops`
+        # is None, since nobody counted them, which is not the claim that the model
+        # has none.
+        from simlin.types import Flow, Stock
+
+        n = 11
+        project = simlin.Project.new(name="dense", sim_start=0.0, sim_stop=3.0, dt=1.0)
+        model = project.main_model
+        with model.edit() as (_current, patch):
+            for i in range(n):
+                others = " + ".join(f"s{j} * 0.0{1 + (i + j) % 8}" for j in range(n) if j != i)
+                patch.upsert(Flow(name=f"f{i}", equation=others))
+                patch.upsert(
+                    Stock(name=f"s{i}", initial_equation="10", inflows=[f"f{i}"], outflows=[])
+                )
+        analysis = model.analyze(timeout=0.001)
         assert analysis.truncated
-
-    def test_tiny_timeout_reports_a_sampled_analysis(
-        self, large_horizon_model: simlin.Model
-    ) -> None:
-        # The other arm of the completeness counters: the exact enumeration
-        # never finished, so the shortest-path fallback SAMPLED the loop
-        # universe. `enumeration_complete` says so, and `universe_loops` is
-        # None because a sample has no universe to report -- distinct from a
-        # count of 0, which would claim the model has no loops at all.
-        analysis = large_horizon_model.analyze(timeout=0.001)
         assert analysis.enumeration_complete is False
         assert analysis.universe_loops is None
+        assert analysis.loops
 
     def test_negative_timeout_rejected(self, logistic_model: simlin.Model) -> None:
         with pytest.raises(ValueError, match="non-negative"):

@@ -15,8 +15,8 @@
 //!
 //! Workloads (`--workload`, default `all`):
 //!
-//! - `open`: open the model, which builds no database; the datamodel, and
-//!   what a database synced to it holds, measured apart.
+//! - `open`: open the model, which compiles nothing; the datamodel, and how much
+//!   of it is variables and views.
 //! - `simulate`: compile and run, then read the series a diagram's sparklines
 //!   draw, as a host does after opening.
 //! - `diagnostics`: `simlin_project_get_errors` after the first run.
@@ -484,7 +484,7 @@ unsafe fn open_session(options: &Options) -> Session {
     }
 }
 
-/// The datamodel and a database synced to it, measured apart.
+/// The datamodel, and how much of it is variables and views.
 unsafe fn open_breakdown(session: &Session) {
     let contents = (*session.project).datamodel.lock().unwrap();
     let project: &simlin_base::datamodel::Project = &contents;
@@ -505,20 +505,12 @@ unsafe fn open_breakdown(session: &Session) {
         drop(v);
         size
     };
-    let before = live();
-    let mut db = simlin_engine::db::SimlinDb::default();
-    let empty_db = live() - before;
-    db.sync(&copy);
-    let synced_db = live() - before;
     println!(
-        "  datamodel {:.2} MiB (variables {:.2}, views {:.2}); empty db {:.2} MiB, synced db {:.2} MiB",
+        "  datamodel {:.2} MiB (variables {:.2}, views {:.2})",
         mib(datamodel),
         mib(variables),
-        mib(views),
-        mib(empty_db),
-        mib(synced_db)
+        mib(views)
     );
-    drop(db);
     drop(copy);
 }
 

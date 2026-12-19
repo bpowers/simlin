@@ -7,10 +7,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use simlin_base::datamodel;
-use simlin_engine::analysis::model_links;
 use simlin_engine::ltm::LinkPolarity;
-
-use super::{Workspace, source_model};
+use simlin_engine::simulation::Compilation;
 
 /// One read of a model, as [`model_reads`] reports it: `to` reads `from`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,19 +124,23 @@ fn names_of_option(
     names.collect()
 }
 
-/// The static polarity of each causal link of a model, by what is read and its
-/// reader. A read that is no causal link has none: one made only when the model
-/// starts, or of a table.
+/// The polarity of each causal link of a model where its runs start, by what is
+/// read and its reader, a module as one variable. A read that is no causal link
+/// has none: one made only when the model starts, or of a table.
 pub(crate) fn polarities(
-    ws: &Workspace<'_>,
+    project: &datamodel::Project,
     model: &datamodel::Model,
 ) -> HashMap<(String, String), LinkPolarity> {
-    let (db, source) = ws.loops_db(ws.project);
-    let Some(model) = source_model(&db, source, model) else {
-        return HashMap::new();
-    };
-    let links = model_links(&**db, model, source, None, false).into_iter();
-    links.map(|l| ((l.from, l.to), l.polarity)).collect()
+    let head = |name: &str| name.split('\u{b7}').next().unwrap_or(name).to_string();
+    let mut all: HashMap<(String, String), LinkPolarity> = HashMap::new();
+    for link in Compilation::new(project, &model.name).links(project) {
+        let polarity = all.entry((head(&link.from), head(&link.to)));
+        let polarity = polarity.or_insert(link.polarity);
+        if *polarity != link.polarity {
+            *polarity = LinkPolarity::Unknown;
+        }
+    }
+    all
 }
 
 /// The variables of a model whose reads no reader can know: an expression

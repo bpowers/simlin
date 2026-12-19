@@ -1043,9 +1043,8 @@ pub(crate) fn compile_ltm_synthetic_fragment(
 /// plain-function `compile_direct` path. Both walkers over the variable list --
 /// `assemble_module`'s pass 3 and [`model_ltm_fragment_diagnostics`] -- then
 /// compiled those from scratch, independently. On C-LEARN that is 5,985 of
-/// 7,125 variables, roughly half of a full compile stage, paid a second time on
-/// every `simlin_project_get_errors` / MCP `read_model`, and twice more on every
-/// MCP `edit_model` (which runs a pre- and a post-edit diagnostic pass).
+/// 7,125 variables, roughly half of a full compile stage, paid a second time by
+/// every collection of diagnostics under the overlay.
 ///
 /// Keyed by INDEX rather than by name because the index is what both walkers
 /// already have, and because it keeps this a salsa FIREWALL: the query reads
@@ -1190,9 +1189,7 @@ impl Drop for LtmFragmentFailureGuard {
 ///
 /// `model_all_diagnostics` drives this under `LtmOverlay::On` and emits what
 /// it returns, so the warning reaches `collect_all_diagnostics` exactly when
-/// the auto-flip warning does; libsimlin's `simlin_project_get_errors`
-/// harvests under `On` for a project that has requested LTM, so both reach it
-/// (GH #466).
+/// the auto-flip warning does (GH #466).
 ///
 /// Only the layout-independent compile failure is reported here. A
 /// fragment that compiles but whose variable references do not resolve

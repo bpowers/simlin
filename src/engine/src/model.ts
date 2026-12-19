@@ -421,8 +421,8 @@ export class Model {
    * @param overrides Variable value overrides
    * @param options Simulation options. `engine` selects the execution backend
    *   ('vm', the default, or 'wasm' for fast repeated re-runs). Both engines
-   *   support `enableLtm`; on `'wasm'`, link scores are produced via the
-   *   from-wasm analysis FFI after the run completes.
+   *   support `enableLtm`, which has a Run made of the simulation carry its loops
+   *   and link scores.
    * @returns Sim instance for step-by-step execution
    */
   async simulate(
@@ -437,10 +437,10 @@ export class Model {
   /**
    * Run simulation with optional variable overrides.
    *
-   * Defaults to `analyzeLtm=false` (matching `simulate()`): LTM analysis is
-   * opt-in because it can blow up compile time and memory on dense causal
-   * graphs (e.g. World3).  Callers that need Loops-That-Matter link/loop
-   * scores must pass `{ analyzeLtm: true }` explicitly.
+   * Defaults to `analyzeLtm=false` (matching `simulate()`): the loops and link
+   * scores of a run (Loops That Matter) are worked out after it, which on a large
+   * model takes longer than the run. A caller that wants them passes
+   * `{ analyzeLtm: true }`.
    *
    * @param overrides Override values for any model variables
    * @param options Run options. `engine` selects the execution backend ('vm',

@@ -26,7 +26,7 @@ export type SimHandle = Handle & { __brand: 'sim' };
 /**
  * Which execution backend a `Sim` runs on: the bytecode VM (the default) or the
  * per-model WebAssembly blob. The wasm engine is for fast repeated re-runs
- * (interactive scrubbing); it does not support LTM or `getLinks`.
+ * (interactive scrubbing).
  */
 export type SimEngine = 'vm' | 'wasm';
 
@@ -111,4 +111,6 @@ export interface EngineBackend {
   simGetVarNames(handle: SimHandle): MaybePromise<string[]>;
   simGetResults(handle: SimHandle): MaybePromise<SimResults>;
   simGetLinks(handle: SimHandle): MaybePromise<Link[]>;
+  /** The loops of what was run so far; on the wasm engine, those of the model's structure. */
+  simGetLoops(handle: SimHandle): MaybePromise<Loop[]>;
 }

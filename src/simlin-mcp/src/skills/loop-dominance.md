@@ -1,6 +1,6 @@
 # Loop Dominance Analysis
 
-Simlin uses the Loops That Matter (LTM) algorithm to identify which feedback loops drive model behavior over time. Loop dominance analysis is enabled by default when you call `model.run()`.
+Simlin uses the Loops That Matter (LTM) algorithm to identify which feedback loops drive model behavior over time. Any run has them: they are worked out when you first ask for `run.loops` or `run.dominant_periods`.
 
 > **Prerequisites:** Install the Python package with `pip install pysimlin` (see the `simlin://skills/pysimlin-basics` resource for full setup details). The Python module is imported as `simlin`.
 
@@ -26,8 +26,8 @@ for loop in run.loops:
 
 Each `Loop` has:
 
-- `id` -- Loop identifier string (e.g., `"R1"`, `"B2"`, `"U3"`)
-- `variables` -- Tuple of variable names forming the loop
+- `id` -- Loop identifier string (e.g., `"r1"`, `"b2"`, `"u3"`), the same in every run of a model
+- `variables` -- Tuple of variable names forming the loop. The loops that the elements of an array have alike are one loop, by the names without elements; `model.analyze()` lists each element's by itself (`"r1[north]"`)
 - `polarity` -- One of five `LoopPolarity` variants:
   - `LoopPolarity.REINFORCING` -- every loop-score sample is positive (R)
   - `LoopPolarity.BALANCING` -- every loop-score sample is negative (B)
@@ -35,9 +35,7 @@ Each `Loop` has:
   - `LoopPolarity.MOSTLY_BALANCING` -- mixed signs but balancing dominates above the same threshold (Bux)
   - `LoopPolarity.UNDETERMINED` -- mixed signs with neither side dominant enough to clear the threshold (U)
 
-  `Run.loops` can return any of the five; `Model.loops` (structural-only)
-  reports just `REINFORCING`/`BALANCING`/`UNDETERMINED` because the
-  `MOSTLY_*` variants require simulated runtime scores.
+  `Run.loops` can return any of the five; `Model.loops` reports the sign a loop has where a run starts, so never the `MOSTLY_*` variants.
 - `behavior_time_series` -- NumPy array of signed relative loop scores in `[-1, 1]` per timestep (from `Run.loops` and `Model.analyze()`; `None` for structural loops from `Model.loops`). Each value is the loop's share of its cycle partition's total absolute loop score, sign preserved (a balancing loop reads negative), so `abs(...)` is comparable across loops
 
 ### Importance Methods
@@ -66,6 +64,8 @@ Each `DominantPeriod` has:
 - `partition` -- Which cycle partition this period describes (the same index space as `Loop.partition`); a loop alone in its partition is trivially always-dominant there, so lead with partitions holding more than one loop
 - `duration()` -- Returns `end_time - start_time`
 - `contains_loop(loop_id)` -- Check if a specific loop dominates during this period
+
+Where the elements of an array meet in a total (a `SUM` that every element reads), no loop leads and the partition has no periods: each element's loop is a small part of what limits them all.
 
 ## Plotting Importance Over Time
 
@@ -135,15 +135,9 @@ for loop in model.loops:
     # loop.average_importance() returns None
 ```
 
-## Disabling Loop Analysis
+## Large Models
 
-If you do not need loop dominance and want faster simulation:
-
-```python
-run = model.run(analyze_loops=False)
-# run.loops will be an empty tuple
-# run.dominant_periods will be an empty tuple
-```
+`run.loops` has at most 200 loops: each step's leading loop in every partition and the most important of the others. `run.loops_complete` is `False` when there were too many loops to look at them all; a loop missing from the list is then not evidence that the model lacks it.
 
 ## Finding the Most Important Loop
 

@@ -194,12 +194,10 @@ fn test_project_apply_patch_upsert_flow() {
     }
 }
 
-/// F2 regression: `simlin_project_apply_patch` with `allow_errors=false` must
-/// ACCEPT a benign edit to a queue model. Before the `build_sim` dispatch, the
-/// staged-validation compile hit the `QueueNotExpanded` guard, so `sim_error`
-/// was `Some(QueueNotExpanded)`, the patch was rejected, and `db.restore` rolled
-/// back EVERY edit -- making queue models permanently un-editable. Queue
-/// fixtures emit no other Error-severity diagnostic, so the patch fully commits.
+/// `simlin_project_apply_patch` with `allow_errors=false` accepts a benign edit to
+/// a queue model. A check of the edit that compiled the model without expanding
+/// its queue would refuse every one (`QueueNotExpanded`), and the model could
+/// never be edited.
 #[test]
 fn test_project_apply_patch_queue_model_accepts_benign_edit() {
     let xml = include_str!("../../../../test/queues/queue_drain.xmile");
@@ -2233,7 +2231,7 @@ fn test_multiple_patches_then_sim() {
             simlin_error_free(collected2);
         }
 
-        // sim_new should compile with the latest DB state (birth_rate=0.05)
+        // sim_new compiles the model as it is (birth_rate=0.05)
         let model = simlin_project_get_model(proj, ptr::null(), &mut out_error);
         assert!(!model.is_null());
 

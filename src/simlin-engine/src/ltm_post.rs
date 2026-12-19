@@ -12,8 +12,7 @@
 //! slot of the `$⁚ltm⁚loop_score⁚{id}` synthetic); discovery holds them on
 //! its `FoundLoop`s.  Both feed [`group_totals`] and [`relative_series`], so
 //! the two surfaces cannot disagree on what "relative" means, and every
-//! reader of the exhaustive series -- the libsimlin FFI, the layout's
-//! importance series, the tests -- goes through [`compute_rel_loop_scores`]
+//! reader of the exhaustive series goes through [`compute_rel_loop_scores`]
 //! rather than dividing on its own.
 //!
 //! Normalization is per partition and nothing finer.  Every `(loop, slot)`
@@ -318,10 +317,7 @@ pub fn argmax_abs_by_step(series: &[f64], step_count: usize) -> Vec<f64> {
 
 /// [`argmax_abs_by_step`] over every loop of a [`compute_rel_loop_scores`]
 /// map: one signed importance series per loop, `step_count` long.  This is
-/// what a bare (unsubscripted) arrayed loop id means on every surface -- the
-/// layout's `FeedbackLoop::importance_series` and the FFI's
-/// `simlin_analyze_get_relative_loop_score("r1")` -- so the two cannot pick
-/// different slots.
+/// what a bare (unsubscripted) arrayed loop id means.
 pub fn aggregate_per_element_argmax_abs(
     per_element_rel_scores: &HashMap<String, Vec<f64>>,
     step_count: usize,
@@ -1701,8 +1697,7 @@ mod tests {
     }
 
     /// `LoopElementIndex` for a scalar loop reports empty dimensions
-    /// and `n_slots = 1`.  Used by the libsimlin FFI dispatch to detect
-    /// "this loop is not arrayed, reject subscripted IDs."
+    /// and `n_slots = 1`: it has no elements to name.
     #[test]
     fn loop_element_index_scalar_loop() {
         let ltm_vars = vec![crate::db::LtmSyntheticVar {

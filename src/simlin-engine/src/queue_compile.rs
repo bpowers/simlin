@@ -1816,14 +1816,7 @@ mod tests {
 
         // `build_sim` routes around it via the special build path and produces a
         // runnable VM whose queue stock simulates.
-        let mut vm = build_sim(
-            &mut db,
-            sync.project,
-            &project,
-            &main,
-            crate::db::LtmOverlay::Off,
-        )
-        .expect("build_sim compiles a queue model");
+        let mut vm = build_sim(&project, &main).expect("build_sim compiles a queue model");
         vm.run_to_end().expect("queue model runs");
         assert!(vm.series(&Ident::new("waiting")).is_some());
     }
@@ -1972,16 +1965,8 @@ mod tests {
             .expect("a main model")
             .name
             .clone();
-        let mut db = crate::db::SimlinDb::default();
-        let sync = crate::db::sync_from_datamodel_incremental(&mut db, project, None);
-        build_sim(
-            &mut db,
-            sync.project,
-            project,
-            &main,
-            crate::db::LtmOverlay::Off,
-        )
-        .expect_err("a special stock outside the main model must be rejected")
+        build_sim(project, &main)
+            .expect_err("a special stock outside the main model must be rejected")
     }
 
     #[test]
@@ -2565,16 +2550,8 @@ mod tests {
     fn stock_with_both_conveyor_and_queue_markers_rejected_by_build_sim() {
         let project = parse(BOTH_MARKERS_STOCK);
         let main = project.models[0].name.clone();
-        let mut db = crate::db::SimlinDb::default();
-        let sync = crate::db::sync_from_datamodel_incremental(&mut db, &project, None);
-        let err = build_sim(
-            &mut db,
-            sync.project,
-            &project,
-            &main,
-            crate::db::LtmOverlay::Off,
-        )
-        .expect_err("build_sim must reject a both-marked stock");
+        let err =
+            build_sim(&project, &main).expect_err("build_sim must reject a both-marked stock");
         assert_eq!(err.code, ErrorCode::StockBothConveyorAndQueue);
     }
 
@@ -4444,16 +4421,7 @@ mod tests {
     fn duplicate_canonical_idents_rejected_by_build_sim() {
         let project = parse(DUPLICATE_FLOW_CONVEYOR);
         let main = project.models[0].name.clone();
-        let mut db = crate::db::SimlinDb::default();
-        let sync = crate::db::sync_from_datamodel_incremental(&mut db, &project, None);
-        let err = build_sim(
-            &mut db,
-            sync.project,
-            &project,
-            &main,
-            crate::db::LtmOverlay::Off,
-        )
-        .expect_err("build_sim must reject the duplicate pair");
+        let err = build_sim(&project, &main).expect_err("build_sim must reject the duplicate pair");
         assert_eq!(err.code, simlin_base::common::ErrorCode::DuplicateVariable);
     }
 }

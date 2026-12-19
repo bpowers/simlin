@@ -6,20 +6,21 @@
 //! whichever of the two engines does the work.
 //!
 //! **Which engine runs a model:** [`simlin_compiler`] runs every model, except
-//! that the bytecode VM runs one with a conveyor or a queue and every run that
-//! is asked for its loops ([`runs_on_bytecode`]).
+//! that the bytecode VM runs one with a conveyor or a queue
+//! ([`runs_on_bytecode`]).
 //!
 //! There is no setting and no second try: a model that simlin-compiler refuses
-//! is refused, for a run with its loops and for WebAssembly too. A caller that
-//! needs the bytecode itself asks for it by its own name ([`bytecode`]): the
-//! code generator that makes WebAssembly of it.
+//! is refused, for WebAssembly too. A caller that needs the bytecode itself asks
+//! for it by its own name ([`bytecode`]): the code generator that makes
+//! WebAssembly of it, which is all that has a use for a database. Everything
+//! else is in the contents of the project alone.
 //!
-//! **What takes a database:** a run with loops, what the analysis of loops has
-//! to say, and the bytecode. Everything else is in the contents of the project
-//! alone.
+//! A run is made in one way whether anyone will ask for its loops or not, and
+//! [`loops`] works them out when they are asked for.
 
 mod findings;
 mod key;
+pub mod loops;
 mod project;
 #[cfg(test)]
 mod tests;
@@ -38,30 +39,26 @@ use simlin_compiler::Finding;
 pub use simlin_compiler::{Read, Reads};
 
 use crate::db::{LtmOverlay, SimlinDb, SourceProject};
-use crate::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticSeverity};
+use crate::diagnostic::Diagnostic;
 use crate::queue_compile::SimBuild;
 use crate::vm::Vm;
 
 pub use key::key;
 
 /// Whether the bytecode VM runs a model, and not simlin-compiler: it does where
-/// loops are asked for, and where any model of the project has a conveyor, a
-/// queue or a queue's overflow.
+/// any model of the project has a conveyor, a queue or a queue's overflow.
 ///
 /// That it is any model, and not only the one that runs, is since one in
 /// another model is an error that the bytecode compiler words
 /// (`ConveyorInSubmodelUnsupported` and its like).
-pub fn runs_on_bytecode(project: &datamodel::Project, overlay: LtmOverlay) -> bool {
+pub fn runs_on_bytecode(project: &datamodel::Project) -> bool {
     let is_special = |v: &datamodel::Variable| match v {
         datamodel::Variable::Stock(s) => s.compat.conveyor.is_some() || s.compat.queue.is_some(),
         datamodel::Variable::Flow(f) => f.compat.overflow,
         datamodel::Variable::Aux(_) | datamodel::Variable::Module(_) => false,
     };
-    overlay == LtmOverlay::On
-        || project
-            .models
-            .iter()
-            .any(|m| m.variables.iter().any(is_special))
+    let mut models = project.models.iter();
+    models.any(|m| m.variables.iter().any(is_special))
 }
 
 /// The bytecode of the model `main` of a project, which `db` holds as `source`,
@@ -74,7 +71,7 @@ pub fn bytecode(
     main: &str,
     overlay: LtmOverlay,
 ) -> Result<SimBuild> {
-    if !runs_on_bytecode(project, LtmOverlay::Off) {
+    if !runs_on_bytecode(project) {
         Simulation::compile(project, main)?;
     }
     crate::queue_compile::compile_sim(db, source, project, main, overlay)
@@ -102,10 +99,14 @@ struct Arrays {
     /// has no name where the model has a variable of that name.
     columns: IdentMap<Ident<Canonical>, usize>,
     places: Vec<u32>,
+    /// The names that the model gives loops, and the loops of its structure once
+    /// they were asked for.
+    given_names: loops::GivenNames,
+    structure: OnceLock<Option<Arc<loops::Named>>>,
 }
 
 impl Arrays {
-    fn new(compiled: simlin_compiler::Compiled) -> Arrays {
+    fn new(compiled: simlin_compiler::Compiled, given_names: loops::GivenNames) -> Arrays {
         const TIME: u32 = simlin_compiler::Compiled::TIME;
         let values = compiled.values();
         let mut places = Vec::with_capacity(values.len() + 1);
@@ -121,6 +122,8 @@ impl Arrays {
                 .collect(),
             places,
             compiled: Arc::new(compiled),
+            given_names,
+            structure: OnceLock::new(),
         }
     }
 }
@@ -131,6 +134,8 @@ impl Arrays {
 /// can keep it for as long as those stay as they are. A clone shares it.
 #[derive(Clone, Debug)]
 pub struct Compilation {
+    /// The model that runs, by the name it was asked for.
+    main: String,
     made: Result<Simulation>,
     said: Arc<Said>,
 }
@@ -148,7 +153,7 @@ struct Said {
 impl Compilation {
     /// Compiles the model `main` of a project.
     pub fn new(project: &datamodel::Project, main: &str) -> Compilation {
-        if runs_on_bytecode(project, LtmOverlay::Off) {
+        if runs_on_bytecode(project) {
             let mut db = SimlinDb::default();
             let source = db.sync(project);
             let rest = crate::db::collect_diagnostics_but_units(&db, source, LtmOverlay::Off);
@@ -156,6 +161,7 @@ impl Compilation {
             let made =
                 crate::queue_compile::compile_sim(&mut db, source, project, main, LtmOverlay::Off);
             return Compilation {
+                main: main.to_string(),
                 made: made.map(Simulation::of_bytecode),
                 said: Arc::new(Said {
                     all: OnceLock::from(all),
@@ -169,6 +175,7 @@ impl Compilation {
             Err(findings) => Err(refusal(main, &findings)),
         };
         Compilation {
+            main: main.to_string(),
             made,
             said: Arc::new(Said {
                 found: checked.findings,
@@ -235,19 +242,17 @@ pub fn reads(project: &datamodel::Project, model: &str) -> Option<BTreeMap<Strin
     Some(names.zip(all).collect())
 }
 
-/// What the analysis of loops has to say of the project that `db` holds as
-/// `source`, for a host that was asked for loops.
-pub fn loop_advice(db: &SimlinDb, source: SourceProject) -> Vec<Diagnostic> {
-    let is_advice = |d: &Diagnostic| {
-        d.severity == DiagnosticSeverity::Warning
-            && (d.category() == DiagnosticCategory::Assembly
-                || matches!(
-                    d.code(),
-                    ErrorCode::ConveyorLtmDegraded | ErrorCode::QueueLtmDegraded
-                ))
-    };
+/// What there is to say of the loops of a project, for a host that was asked for
+/// them: which stock keeps a model's from having scores.
+pub fn loop_advice(project: &datamodel::Project) -> Vec<Diagnostic> {
+    if !runs_on_bytecode(project) {
+        return Vec::new();
+    }
+    let db = &mut SimlinDb::default();
+    let source = db.sync(project);
     let mut all = crate::db::collect_diagnostics_but_units(db, source, LtmOverlay::On);
-    all.retain(is_advice);
+    let of_loops = [ErrorCode::ConveyorLtmDegraded, ErrorCode::QueueLtmDegraded];
+    all.retain(|d| of_loops.contains(&d.code()));
     all
 }
 
@@ -261,9 +266,9 @@ pub fn diagnostics(project: &datamodel::Project) -> Vec<Diagnostic> {
 }
 
 impl Simulation {
-    /// Compiles the model `main` of a project, for runs without loop scores.
+    /// Compiles the model `main` of a project.
     pub fn compile(project: &datamodel::Project, main: &str) -> Result<Simulation> {
-        if runs_on_bytecode(project, LtmOverlay::Off) {
+        if runs_on_bytecode(project) {
             let mut db = SimlinDb::default();
             let source = db.sync(project);
             let off = LtmOverlay::Off;
@@ -276,15 +281,17 @@ impl Simulation {
         }
     }
 
-    /// Compiles the model `main` of `project`, which `db` holds as `source`, for
-    /// runs with loop scores.
-    pub fn with_loops(
+    /// The model on the bytecode VM whether or not that is what runs it, with
+    /// the loop scores that the bytecode compiler writes into its runs if
+    /// `overlay` asks for them: what simlin-compiler and its loops are held to.
+    pub fn on_bytecode(
         db: &mut SimlinDb,
         source: SourceProject,
         project: &datamodel::Project,
         main: &str,
+        overlay: LtmOverlay,
     ) -> Result<Simulation> {
-        bytecode(db, source, project, main, LtmOverlay::On).map(Self::of_bytecode)
+        bytecode(db, source, project, main, overlay).map(Self::of_bytecode)
     }
 
     fn of_bytecode(build: SimBuild) -> Simulation {
@@ -308,7 +315,10 @@ impl Simulation {
         let specs = model.and_then(|m| m.sim_specs.as_ref());
         Simulation {
             specs: Specs::from(specs.unwrap_or(&project.sim_specs)),
-            program: Program::Arrays(Arc::new(Arrays::new(compiled))),
+            program: Program::Arrays(Arc::new(Arrays::new(
+                compiled,
+                loops::given_names(project, &main),
+            ))),
         }
     }
 
@@ -335,11 +345,9 @@ impl Simulation {
         }
     }
 
-    /// Whether its runs have loop scores. A model with a conveyor or a queue
-    /// has none, asked for or not.
-    pub fn has_loop_scores(&self, overlay: LtmOverlay) -> bool {
-        overlay == LtmOverlay::On
-            && matches!(&self.program, Program::Bytecode(build) if !build.special)
+    /// Whether the loops of its runs have scores ([`loops`]).
+    pub fn has_loop_scores(&self) -> bool {
+        matches!(&self.program, Program::Arrays(_))
     }
 
     /// The bytecode, where the VM runs it.
@@ -428,19 +436,9 @@ impl Simulation {
     }
 }
 
-/// A run of the model `main` of `project`, which `db` holds as `source`, for a
-/// caller that makes one: with loop scores if `overlay` asks for them.
-pub fn build_sim(
-    db: &mut SimlinDb,
-    source: SourceProject,
-    project: &datamodel::Project,
-    main: &str,
-    overlay: LtmOverlay,
-) -> Result<Run> {
-    match overlay {
-        LtmOverlay::Off => Simulation::compile(project, main)?.run(),
-        LtmOverlay::On => Simulation::with_loops(db, source, project, main)?.run(),
-    }
+/// A run of the model `main` of a project, for a caller that makes one.
+pub fn build_sim(project: &datamodel::Project, main: &str) -> Result<Run> {
+    Simulation::compile(project, main)?.run()
 }
 
 /// A run of a [`Simulation`], which can stop at any step, be read and given
@@ -557,6 +555,14 @@ impl Run {
         match &self.machine {
             Machine::Arrays { arrays, .. } => arrays.columns.get(name).copied(),
             Machine::Bytecode(vm) => vm.get_offset(name),
+        }
+    }
+
+    /// How many rows it has saved so far.
+    pub fn rows(&self) -> usize {
+        match &self.machine {
+            Machine::Arrays { run, .. } => run.rows(),
+            Machine::Bytecode(vm) => vm.saved_rows(),
         }
     }
 

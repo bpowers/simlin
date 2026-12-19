@@ -74,17 +74,16 @@ unsafe fn parse_filter(filter: *const c_char) -> Result<Option<String>, SimlinEr
 ///   series from the results region using `results_offset`, `n_slots`, and the
 ///   variable's `offset` from this map.
 ///
-/// Uses the project's persistent incremental compiler -- no `SimlinSim` is
-/// required. Unchanged compilation reuses the same queries as VM creation when
-/// the requested discovery mode matches the project setting.
+/// No `SimlinSim` is required. The bytecode compiler makes the program that the
+/// wasm is generated from, from the whole model and nothing kept, so a host keeps
+/// the module for as long as the model is the same.
 /// Any compile or codegen failure stores a `SimlinError` and leaves both
 /// output buffers NULL.
 ///
-/// `ltm_enabled` selects the LTM overlay and latches the project's LTM
-/// diagnostic request, as `simlin_sim_new` does. `ltm_discovery_mode` overrides
-/// discovery for this compile only; the shared project's prior flag is restored
-/// on success and failure. Special stocks follow the VM's expansion path and
-/// LTM degradation contract.
+/// `ltm_enabled` and `ltm_discovery_mode` do not change the module: the loops of
+/// a run of it are worked out from what it saved
+/// (`simlin_analyze_links_from_wasm_results`). `ltm_enabled` asks for a warning
+/// where they have no scores, as that of `simlin_sim_new` does.
 ///
 /// # Safety
 /// - `model` must be a valid pointer to a SimlinModel
@@ -102,6 +101,7 @@ pub unsafe extern "C" fn simlin_model_compile_to_wasm(
     out_layout_len: *mut usize,
     out_error: *mut *mut SimlinError,
 ) {
+    let _ = ltm_discovery_mode;
     clear_out_error(out_error);
     if out_wasm.is_null()
         || out_wasm_len.is_null()
@@ -129,37 +129,23 @@ pub unsafe extern "C" fn simlin_model_compile_to_wasm(
     };
 
     let project_ref = &*model_ref.project;
+    if ltm_enabled {
+        project_ref
+            .ltm_requested
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
     let build = {
-        // The contents and the db with them in it, as VM creation takes them,
-        // so special-stock dispatch cannot observe markers from a different
-        // revision than its source inputs.
-        let (datamodel, mut db, source_project) = project_ref.loops_db();
-        if ltm_enabled {
-            project_ref
-                .ltm_requested
-                .store(true, std::sync::atomic::Ordering::Release);
-        }
-        // Discovery is per-call, unlike the project's persistent input.
-        // Restore before inspecting the result so compilation errors cannot
-        // leak the override into VM creation, analysis, or diagnostics.
-        let prior_discovery = source_project.ltm_discovery_mode(&*db);
-        simlin_engine::db::set_project_ltm_discovery_mode(
+        let contents = project_ref.datamodel.lock().unwrap().shared();
+        let mut db = simlin_engine::db::SimlinDb::default();
+        let source = db.sync(&contents);
+        simlin_engine::simulation::bytecode(
             &mut db,
-            source_project,
-            ltm_discovery_mode,
-        );
-        let build = simlin_engine::simulation::bytecode(
-            &mut db,
-            source_project,
-            &datamodel,
+            source,
+            &contents,
             model_ref.model_name.as_str(),
-            simlin_engine::db::LtmOverlay::from(ltm_enabled),
-        );
-        simlin_engine::db::set_project_ltm_discovery_mode(&mut db, source_project, prior_discovery);
-        build
+            simlin_engine::db::LtmOverlay::Off,
+        )
     };
-    // Emission reads only the immutable compiled snapshot and its side plans;
-    // release the project locks before doing this independent work.
     let artifact = match build
         .map_err(|e| {
             simlin_wasmgen::WasmGenError::Unsupported(format!(
@@ -580,17 +566,8 @@ pub unsafe extern "C" fn simlin_model_get_incoming_links(
     *out_written = deps.len();
 }
 
-/// Gets all causal links in a model
-///
-/// Returns all causal links detected in the model, with their statically
-/// analyzed polarities. This includes flow-to-stock, stock-to-flow, and
-/// auxiliary-to-auxiliary links.
-///
-/// The view matches `simlin_analyze_get_links`'s default
-/// (`include_internal = false`): macro/module-internal synthetic nodes are
-/// collapsed into composite real-variable edges. Both functions funnel
-/// through the same `engine::analysis::model_links`, so the model-level (structural,
-/// score-less) and sim-level (scored) link sets cannot drift apart.
+/// Gets the links between a model's variables, with the sign of each: as
+/// `simlin_analyze_get_links` gives them, without scores.
 ///
 /// # Safety
 /// - `model` must be a valid pointer to a SimlinModel
@@ -601,33 +578,14 @@ pub unsafe extern "C" fn simlin_model_get_links(
     out_error: *mut *mut SimlinError,
 ) -> *mut SimlinLinks {
     clear_out_error(out_error);
-    let model_ref = match require_model(model) {
-        Ok(m) => m,
+    let links = require_model(model).and_then(|model| crate::analysis::links_of_model(model));
+    match links {
+        Ok(links) => crate::analysis::owned_links_to_ffi(links),
         Err(err) => {
             store_anyhow_error(out_error, err);
-            return ptr::null_mut();
+            ptr::null_mut()
         }
-    };
-    let (db_locked, source_model, source_project) = match model_ref.in_loops_db() {
-        Ok(found) => found,
-        Err(err) => {
-            store_error(out_error, err);
-            return ptr::null_mut();
-        }
-    };
-
-    // Structural-only call into the shared links core: no Results (so no
-    // scores), synthetic nodes collapsed.
-    let owned = simlin_engine::analysis::model_links(
-        &*db_locked,
-        source_model,
-        source_project,
-        None,
-        false,
-    );
-    drop(db_locked);
-
-    crate::analysis::owned_links_to_ffi(owned, out_error)
+    }
 }
 
 /// Gets the LaTeX representation of a variable's equation

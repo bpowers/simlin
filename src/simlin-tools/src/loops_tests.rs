@@ -149,29 +149,28 @@ fn kept_analysis(host: &mut Host, session: &mut Session, run: &str) -> Arc<LoopA
         .clone()
 }
 
-/// The model's loops from structure, as the tool reads them, out of discovery
-/// mode: `None` when the structure alone does not enumerate them.
-fn structure_of(host: &mut Host, model_name: &str) -> Option<Structure> {
-    let model = host
-        .project
+/// The model's loops from structure, as the tool reads them: `None` when the
+/// structure alone does not enumerate them.
+fn structure_of(host: &mut Host, model_name: &str) -> Option<Vec<AnalyzedLoop>> {
+    let project = &host.project;
+    let model = project
         .models
         .iter()
         .find(|m| m.name == model_name)
-        .unwrap()
-        .clone();
-    let project = host.project.clone();
-    let (db, source_project) = host.loops_db();
-    let source_model = source_model(db, source_project, &model)?;
-    with_discovery_mode(db, source_project, false, |db| {
-        structural_loops(db, source_project, source_model, &model, &project)
-    })
+        .unwrap();
+    let found = Compilation::new(project, model_name)
+        .loops(project)
+        .unwrap();
+    let list = found
+        .has_every_loop_of_the_model()
+        .then(|| found.never_acted());
+    list.map(|list| ModelNames::new(model).loops_of(&list, false))
 }
 
 /// What a loop analysis holds whatever the model, checked against what the
 /// engine says by other routes; the breaches, for `label`.
 ///
-/// - No two of its loops have one key, and it has as many loops as discovery
-///   found for the same run.
+/// - No two of its loops have one key.
 /// - A run's loop is one of the model's structural loops under the same key,
 ///   where the structure enumerates them; the loops it lists as inactive are
 ///   the rest of them.
@@ -194,48 +193,27 @@ fn breaches(
         return breaches;
     }
 
-    let structure = structure_of(host, model_name);
-    let project = host.project.clone();
-    let (db, source_project) = host.loops_db();
-    let discovered = simlin_engine::analysis::analyze_model(
-        &project,
-        db,
-        source_project,
-        model_name,
-        Some(DISCOVERY_BUDGET),
-    )
-    .unwrap()
-    .loop_dominance
-    .len();
-    if discovered != analysis.loops.len() {
-        breaches.push(format!(
-            "{label}: discovery found {discovered} loops, the analysis has {}",
-            analysis.loops.len()
-        ));
-    }
-
-    if let Some(structure) = structure {
-        let structural: HashSet<&Vec<String>> = structure.loops.iter().map(|l| &l.key).collect();
+    if let Some(structure) = structure_of(host, model_name) {
+        let structural: HashSet<&Vec<String>> = structure.iter().map(|l| &l.key).collect();
         for l in &analysis.loops {
-            if !structural.contains(&l.key) {
+            // One that stands for the loops of all elements is none of them.
+            if l.loops == 1 && !structural.contains(&l.key) {
                 breaches.push(format!("{label}: no structural loop is {:?}", l.key));
             }
         }
-        let inactive = analysis.inactive.as_ref().map_or(0, Vec::len);
-        if analysis.loops.len() + inactive != structure.loops.len() {
+        let count = |loops: &[AnalyzedLoop]| loops.iter().map(|l| l.loops).sum::<usize>();
+        let active = count(&analysis.loops);
+        let inactive = count(analysis.inactive.as_deref().unwrap_or_default());
+        if active + inactive != count(&structure) {
             breaches.push(format!(
-                "{label}: {} active and {inactive} inactive loops of {} structural",
-                analysis.loops.len(),
-                structure.loops.len()
+                "{label}: {active} active and {inactive} inactive loops of {} structural",
+                count(&structure)
             ));
         }
     }
 
     let steps = analysis.times.len();
     for (partition, members) in by_partition(analysis.loops.iter().map(|l| (l.partition, l))) {
-        if partition.is_none() {
-            continue;
-        }
         if analysis.complete() {
             let total: f64 = members.iter().filter_map(|l| l.share).sum();
             if (total - 1.0).abs() > 1e-6 {
@@ -243,6 +221,9 @@ fn breaches(
                     "{label}: partition {partition:?}'s shares sum to {total}"
                 ));
             }
+        }
+        if !analysis.can_lead(partition) {
+            continue;
         }
         // The loops that hold the lead at a step, read off the scores alone:
         // those within a tie of the largest share, none where no loop is
@@ -500,6 +481,27 @@ fn trend() -> TestProject {
             "(20 - level) / 4 + 0.5 * (level - SMTH1(level, 3))",
             None,
         )
+}
+
+/// Six stocks that all feed each other, each a little more than it is held back.
+fn all_to_all(initial: &str) -> TestProject {
+    let stocks: Vec<String> = (0..6).map(|i| format!("s{i}")).collect();
+    let project = TestProject::new("all to all").with_sim_time(0.0, 5.0, 0.5);
+    stocks
+        .iter()
+        .enumerate()
+        .fold(project, |project, (i, stock)| {
+            let others: Vec<String> = (0..6)
+                .filter(|&j| j != i)
+                .map(|j| format!("s{j} * 0.0{}", 1 + (i + 2 * j) % 7))
+                .collect();
+            let flow = format!("f{i}");
+            project.stock(stock, initial, &[&flow], &[], None).flow(
+                &flow,
+                &others.join(" + "),
+                None,
+            )
+        })
 }
 
 /// Each region's population grows on its own, from a seed: at rest until
@@ -766,31 +768,39 @@ fn a_model_without_feedback_says_so() {
     assert_eq!(output["note"], "The model has no feedback loops.");
 }
 
+/// Six stocks that all feed each other have 409 loops, more than are listed: at
+/// rest the shortest of them are given, and the answer says so.
 #[test]
 fn a_model_too_large_for_its_structure_alone_says_so_at_rest() {
-    let mut host = Host::from_test_project(&large_ring("0"));
+    let mut host = Host::from_test_project(&all_to_all("0"));
     let mut session = Session::new("main");
     let output = analyze(&mut host, &mut session, json!({}));
     assert_eq!(output["basis"], "structure");
     assert_eq!(output["complete"], false);
-    assert_eq!(output["partitions"], json!([]));
+    assert_eq!(output["partitions"][0]["loops"][0]["length"], 4);
     let note = output["note"].as_str().unwrap();
     assert!(
         note.contains("too many loops to list from its structure alone")
             && note.contains("run_experiment"),
         "{note}"
     );
-
-    // The same ring moving has its loop from the run: too long for an
-    // overview to chain, so given by its stocks, and whole by its id.
-    let mut host = Host::from_test_project(&large_ring("100"));
-    let mut session = Session::new("main");
-    let output = analyze(&mut host, &mut session, json!({}));
+    let mut host = Host::from_test_project(&all_to_all("100"));
+    let output = analyze(&mut host, &mut Session::new("main"), json!({}));
     assert_eq!(output["basis"], "run");
     assert!(
         output.get("inactive").is_none(),
         "no structure to say what else there is"
     );
+}
+
+/// A loop too long for an overview to chain is given by its stocks, and whole by
+/// its id.
+#[test]
+fn a_long_loop_is_given_by_its_stocks_and_whole_by_its_id() {
+    let mut host = Host::from_test_project(&large_ring("100"));
+    let mut session = Session::new("main");
+    let output = analyze(&mut host, &mut session, json!({}));
+    assert_eq!(output["basis"], "run");
     let ring = only_loop(&output, "balancing");
     let length = simlin_engine::ltm::MAX_LTM_SCC_NODES + 2;
     assert_eq!(
@@ -874,36 +884,6 @@ fn a_replaced_equation_names_the_links_and_loops_it_cut() {
 }
 
 #[test]
-fn an_analysis_leaves_the_projects_loop_mode_as_it_found_it() {
-    for prior in [false, true] {
-        let mut host = Host::from_test_project(&logistic());
-        let (db, source_project) = host.loops_db();
-        simlin_engine::db::set_project_ltm_discovery_mode(db, source_project, prior);
-        let mut session = Session::new("main");
-        host.call(
-            &mut session,
-            "run_experiment",
-            json!({
-                "name": "no crowding",
-                "set": [{"variable": "fractional_birth_rate", "equation": "max_rate"}]
-            }),
-        );
-        // A staged run, with the model's loops from structure for its cut.
-        analyze(&mut host, &mut session, json!({"run": "no crowding"}));
-        let (db, source_project) = host.loops_db();
-        assert_eq!(source_project.ltm_discovery_mode(db), prior);
-        // A run at rest, whose loops come from structure.
-        let mut host = Host::from_test_project(&at_rest());
-        let (db, source_project) = host.loops_db();
-        simlin_engine::db::set_project_ltm_discovery_mode(db, source_project, prior);
-        let mut session = Session::new("main");
-        analyze(&mut host, &mut session, json!({}));
-        let (db, source_project) = host.loops_db();
-        assert_eq!(source_project.ltm_discovery_mode(db), prior);
-    }
-}
-
-#[test]
 fn a_cut_in_a_model_too_large_for_its_structure_alone_names_the_loops_of_its_current_run() {
     let mut host = Host::from_test_project(&large_ring("100"));
     let mut session = Session::new("main");
@@ -933,16 +913,10 @@ fn a_cut_in_a_model_too_large_for_its_structure_alone_names_the_loops_of_its_cur
 }
 
 #[test]
-fn a_link_its_equation_cannot_sign_takes_the_runs_sign_unless_the_run_shows_both() {
-    let effect_input = |host: &mut Host, session: &mut Session| {
-        let record = host.call(session, "read_variables", json!({"names": ["effect"]}));
-        record["variables"][0]["inputs"][0]["polarity"].clone()
-    };
-
-    // Below the peak throughout: the run signs the link.
+fn a_link_has_the_sign_the_run_gives_it_unless_the_run_shows_both() {
+    // Below the peak throughout.
     let mut host = Host::from_test_project(&hump("0.2"));
     let mut session = Session::new("main");
-    assert_eq!(effect_input(&mut host, &mut session), "?", "the premise");
     let output = analyze(&mut host, &mut session, json!({}));
     let growth = only_loop(&output, "reinforcing");
     assert_eq!(
@@ -1196,10 +1170,10 @@ fn a_span_names_its_leader_and_the_rivals_with_half_its_share() {
 }
 
 /// Loops that pass through no stock of the model (their state is inside a
-/// builtin) are in no partition: each stands alone, so they are listed
-/// without a timeline or shares, and each leads wherever it is active.
+/// builtin) are in partitions that have no name for one, and each leads its own
+/// wherever it is active.
 #[test]
-fn loops_in_no_partition_stand_alone() {
+fn loops_through_no_stock_are_partitions_without_one() {
     let project = TestProject::new("smoothed")
         .with_sim_time(0.0, 10.0, 0.25)
         .aux("first", "SMTH1(first_goal, 2, 1)", None)
@@ -1212,12 +1186,14 @@ fn loops_in_no_partition_stand_alone() {
     assert_eq!(output["basis"], "run", "{output}");
     assert_eq!(output["found"], 2);
     let partitions = output["partitions"].as_array().unwrap();
-    assert_eq!(partitions.len(), 1);
-    assert_eq!(partitions[0]["stocks"], json!([]));
-    assert!(partitions[0].get("dominance").is_none(), "{output}");
-    for l in listed(&output) {
-        assert!(l.get("share").is_none(), "{l}");
-        assert_eq!(l["chain"][1]["via"], "smth1", "{l}");
+    assert_eq!(partitions.len(), 2);
+    for partition in partitions {
+        assert_eq!(partition["stocks"], json!([]));
+        let l = &partition["loops"][0];
+        assert_eq!(
+            (&l["share"], &l["chain"][1]["via"]),
+            (&json!(1.0), &json!("smth1"))
+        );
     }
     let analysis = kept_analysis(&mut host, &mut session, "current");
     let scored = analysis.times.len() - 1;
@@ -1615,36 +1591,47 @@ fn a_lead_that_changes_at_the_last_step_is_a_span_of_one_step() {
     );
 }
 
-/// A cycle of elements the structure reports twice -- the loop through a
-/// reducer, its aggregate node left out, beside the direct loop through the
-/// same elements -- is one loop with one id, whose sign is undetermined
-/// where the two disagree: `pop * 0.02` closes each element's loop
-/// reinforcing, `- SUM(pop[*]) * 0.001` the same cycle balancing.
+/// A population that feeds itself and is held back by the total of all is two
+/// loops, one straight and one through the total, whatever elements they have in
+/// common; and where elements meet in a total those of every element are one.
 #[test]
-fn a_cycle_the_structure_reports_twice_is_one_loop() {
-    let project = TestProject::new("twins")
-        .with_sim_time(0.0, 20.0, 0.25)
-        .named_dimension("region", &["a", "b"])
-        .array_stock("pop[region]", "0", &["growth"], &[], None)
-        .array_flow("growth[region]", "pop * 0.02 - SUM(pop[*]) * 0.001", None);
-    let mut host = Host::from_test_project(&project);
-    let output = analyze(&mut host, &mut Session::new("main"), json!({}));
-    assert_eq!(output["basis"], "structure", "{output}");
-    let ids: Vec<&Value> = listed(&output).iter().map(|l| &l["id"]).collect();
-    let mut distinct = ids.clone();
-    distinct.sort_by_key(|id| id.to_string());
-    distinct.dedup();
-    assert_eq!(ids.len(), distinct.len(), "each loop listed once: {output}");
-    assert_eq!(output["found"], ids.len(), "{output}");
-    let own: Vec<&Value> = listed(&output)
-        .into_iter()
-        .filter(|l| l["length"] == 2)
-        .collect();
-    assert_eq!(own.len(), 2, "each element's own loop: {output}");
-    assert!(
-        own.iter().all(|l| l["polarity"] == "undetermined"),
-        "{output}"
-    );
+fn a_loop_through_a_total_is_another_loop_than_the_direct_one() {
+    let twins = |initial: &str| {
+        TestProject::new("twins")
+            .with_sim_time(0.0, 20.0, 0.25)
+            .named_dimension("region", &["a", "b"])
+            .array_stock("pop[region]", initial, &["growth"], &[], None)
+            .array_flow("growth[region]", "pop * 0.02 - SUM(pop[*]) * 0.001", None)
+    };
+    for (initial, basis) in [("0", "structure"), ("10", "run")] {
+        let mut host = Host::from_test_project(&twins(initial));
+        let output = analyze(&mut host, &mut Session::new("main"), json!({}));
+        assert_eq!(
+            (&output["basis"], &output["found"]),
+            (&json!(basis), &json!(2))
+        );
+        let direct = only_loop(&output, "reinforcing");
+        let total = only_loop(&output, "balancing");
+        assert_eq!(chain(direct), steps(&[("pop", "+"), ("growth", "+")]));
+        assert_eq!(chain(total), steps(&[("pop", "-"), ("growth", "+")]));
+        assert_eq!((&direct["loops"], &total["loops"]), (&json!(2), &json!(2)));
+        assert_eq!(total["chain"][0]["via"], "sum");
+        assert!(
+            output["partitions"][0].get("dominance").is_none(),
+            "{output}"
+        );
+        let note = output["note"].as_str().unwrap();
+        assert_eq!(
+            note.contains("no loop is said to lead"),
+            basis == "run",
+            "{note}"
+        );
+    }
+    // An element's loops are found by either.
+    let mut host = Host::from_test_project(&twins("10"));
+    let mut session = Session::new("main");
+    let through = analyze(&mut host, &mut session, json!({"through": "pop[a]"}));
+    assert_eq!(through["found"], 2, "{through}");
 }
 
 /// The corpus's small arrayed and module-bearing models keep the rules
@@ -1711,12 +1698,9 @@ fn the_loops_a_run_left_inactive_are_listed_from_structure() {
     assert_eq!(output["note"], "No loop active in this run goes through x.");
 }
 
-/// An absence is shown only from every loop of the model. Where the
-/// structure lists the model's loops, the loops a capped analysis left out
-/// are among those listed as inactive, so an absence is shown from both; where
-/// it does not, an analysis that does not have every loop of the run shows
-/// none, since a variable only the others pass through is on a loop all the
-/// same.
+/// An absence is shown only from every loop of the model: of a model that has
+/// more loops than are listed an analysis that leaves some out shows none, since a
+/// variable only the others pass through is on a loop all the same.
 #[test]
 fn an_absence_is_shown_only_from_every_loop_of_the_model() {
     let mut host = Host::from_test_project(&twelve_paths());
@@ -1727,64 +1711,22 @@ fn an_absence_is_shown_only_from_every_loop_of_the_model() {
         (&json!(12), &json!(true))
     );
     let analysis = kept_analysis(&mut host, &mut session, "current");
-    let path_00 = analysis
-        .loops
-        .iter()
-        .find(|l| l.goes_through("path_00"))
-        .unwrap()
-        .key
-        .clone();
-    assert_eq!(
-        loops_through(&analysis, "path_00"),
-        Some(vec![(path_00.clone(), false)])
-    );
+    let through = loops_through(&analysis, "path_00").unwrap();
+    assert!(matches!(&through[..], [(_, false)]));
     assert_eq!(loops_through(&analysis, "level").map(|l| l.len()), Some(12));
 
-    // Discovery keeps the loops that lead at some step whatever its cap, so
-    // of twelve loops of which the strongest always leads, a cap of four
-    // keeps the four strongest; the weakest path's is listed as inactive.
-    let _cap = simlin_engine::ltm_finding::MaxLoopsGuard::new(4);
-    let mut host = Host::from_test_project(&twelve_paths());
-    let mut session = Session::new("main");
-    let capped = analyze(&mut host, &mut session, json!({}));
-    assert_eq!(capped["found"], 4);
-    assert_eq!(capped["complete"], false);
-    assert!(
-        capped["note"]
-            .as_str()
-            .unwrap()
-            .contains("keeps the 4 most important of the run's 12 loops"),
-        "{capped}"
-    );
-    let analysis = kept_analysis(&mut host, &mut session, "current");
-    assert_eq!(
-        loops_through(&analysis, "path_00"),
-        Some(vec![(path_00, true)])
-    );
-    let through = analyze(&mut host, &mut session, json!({"through": "path_00"}));
-    assert_eq!(through["found"], 0);
-    assert!(
-        through["note"].as_str().unwrap().ends_with(
-            "No loop this analysis reports for the run goes through path_00; the model's \
-                 other loops are listed as inactive."
-        ),
-        "{through}"
-    );
-    assert_eq!(through["inactive"]["loops"].as_array().unwrap().len(), 1);
-    drop(_cap);
-
-    // A ring the structure cannot enumerate, and a trickle out of its stock
-    // that never holds a thousandth of the activity: the analysis leaves the
-    // trickle's loop out, and nothing lists it.
-    let project = large_ring("100")
-        .aux("trickle", "level * 0.0000001", None)
+    // All feed each other, and out of one stock a trickle that never holds a
+    // thousandth of the activity: the analysis leaves its loop out, and nothing
+    // lists it.
+    let project = all_to_all("100")
+        .aux("trickle", "s0 * 0.0000001", None)
         .flow("seep", "trickle", None);
     let mut project = project.build_datamodel();
-    if let Some(datamodel::Variable::Stock(level)) = project.models[0]
+    if let Some(datamodel::Variable::Stock(s0)) = project.models[0]
         .variables
-        .find_mut(|v| v.get_ident() == "level")
+        .find_mut(|v| v.get_ident() == "s0")
     {
-        level.outflows.push("seep".to_string());
+        s0.outflows.push("seep".to_string());
     }
     let mut host = Host::new(project);
     let mut session = Session::new("main");
@@ -1794,7 +1736,7 @@ fn an_absence_is_shown_only_from_every_loop_of_the_model() {
     assert!(output.get("inactive").is_none(), "{output}");
     let note = output["note"].as_str().unwrap();
     assert!(
-        note.contains("leaves out 1 loop that never held a thousandth of its partition")
+        note.contains("loops that never held a thousandth of their partition")
             && note.contains("one it left out may"),
         "{note}"
     );
@@ -1802,24 +1744,25 @@ fn an_absence_is_shown_only_from_every_loop_of_the_model() {
     assert_eq!(loops_through(&analysis, "trickle"), None);
 }
 
-/// Discovery that runs out of room to enumerate searches the run for the
-/// strongest loops instead: a sample, which is not every loop of the run, and
-/// the answer says so. (A small memory budget makes the twelve paths' search a
-/// sample.)
+/// A search that was cut short is not every loop of the run, and the answer says
+/// so. (A model it is cut short on takes too long for this suite, so what the
+/// engine says of one is put in by hand: `simlin_engine::loops` holds that it says
+/// it.)
 #[test]
-fn a_sampled_analysis_is_not_complete_and_says_so() {
-    let _budget = simlin_engine::ltm_finding::MemoryBudgetGuard::new(4096);
+fn an_analysis_cut_short_is_not_complete_and_says_so() {
     let mut host = Host::from_test_project(&twelve_paths());
     let mut session = Session::new("main");
-    let output = analyze(&mut host, &mut session, json!({}));
-    assert_eq!(output["basis"], "run", "{output}");
-    assert_eq!(output["complete"], false, "{output}");
+    analyze(&mut host, &mut session, json!({}));
+    let analysis = kept_analysis(&mut host, &mut session, "current");
+    drop(session);
+    let mut analysis = Arc::into_inner(analysis).expect("no one else has it");
+    analysis.cut_short = true;
+    analysis.inactive = None;
+    assert!(!analysis.complete() && !analysis.shows_absence());
+    let note = note(&analysis, None, 12, &[]).unwrap();
     assert!(
-        output["note"]
-            .as_str()
-            .unwrap()
-            .contains("a sample, not every loop"),
-        "{output}"
+        note.contains("the search was cut short") && note.contains("not every loop"),
+        "{note}"
     );
 }
 
@@ -2248,11 +2191,10 @@ fn a_link_through_an_aggregate_is_signed() {
     }
 }
 
-/// A link discovery stitched across aggregates has the sign of the paths
-/// through them only where they agree: one element reaching another through
-/// a SUM that raises its growth and through a MAX that lowers it has none.
+/// One element that reaches another through a SUM that raises its growth and one
+/// that does through a MAX that lowers it are two links, each with its own sign.
 #[test]
-fn a_link_through_aggregates_that_disagree_is_unsigned() {
+fn links_through_two_totals_are_told_apart() {
     let project = TestProject::new("two reducers")
         .with_sim_time(0.0, 10.0, 0.5)
         .named_dimension("region", &["a", "b"])
@@ -2263,18 +2205,20 @@ fn a_link_through_aggregates_that_disagree_is_unsigned() {
             None,
         );
     let mut host = Host::from_test_project(&project);
-    let mut session = Session::new("main");
-    let output = analyze(&mut host, &mut session, json!({}));
+    let output = analyze(&mut host, &mut Session::new("main"), json!({}));
     assert_eq!(output["basis"], "run", "{output}");
-    let across: Vec<&Value> = listed(&output)
-        .into_iter()
-        .filter(|l| l["length"] == 4)
-        .collect();
-    assert!(!across.is_empty(), "{output}");
-    for l in across {
-        let signs: Vec<String> = chain(l).into_iter().map(|(_, sign)| sign).collect();
-        assert_eq!(signs, ["?", "+", "?", "+"], "{l}");
+    for l in listed(&output) {
+        for step in l["chain"].as_array().unwrap() {
+            let sign = if step["via"] == "max" { "-" } else { "+" };
+            assert_eq!(step["polarity"], sign, "{l}");
+        }
     }
+    let vias: HashSet<String> = listed(&output)
+        .into_iter()
+        .flat_map(|l| l["chain"].as_array().unwrap())
+        .filter_map(|step| Some(step.get("via")?.as_str()?.to_string()))
+        .collect();
+    assert_eq!(vias, HashSet::from(["sum".to_string(), "max".to_string()]));
 }
 
 #[test]
@@ -2529,23 +2473,6 @@ fn loops_by_id_over_the_budget_are_left_for_another_call() {
         ids[returned..],
         "the last asked for are left out, in order"
     );
-}
-
-/// The project's discovery mode is set back however an analysis ends, a
-/// panic included.
-#[test]
-fn the_discovery_mode_is_set_back_after_a_panic() {
-    let mut host = Host::from_test_project(&logistic());
-    let (db, source_project) = host.loops_db();
-    let before = source_project.ltm_discovery_mode(db);
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        with_discovery_mode(db, source_project, !before, |_| {
-            panic!("an analysis that fails partway")
-        })
-    }));
-    assert!(result.is_err());
-    let (db, source_project) = host.loops_db();
-    assert_eq!(source_project.ltm_discovery_mode(db), before);
 }
 
 /// A link whose sign changes over the run reads "?", as the loop it makes

@@ -59,7 +59,7 @@ use schemars::JsonSchema;
 use simlin_base::common::CanonicalElementName;
 use simlin_base::datamodel::{self, AiState, Equation, Variable};
 use simlin_base::project_patch::{ModelOperation, ModelPatch, ProjectOperation, ProjectPatch};
-use simlin_engine::simulation::diagnostics;
+use simlin_engine::simulation::{Compilation, diagnostics};
 // The whole layout of a model nothing draws yet. This crate's own tests make the
 // quick one: they are about what an edit does to the model and its view, and
 // the thorough search would be more than half of what running them takes.
@@ -1069,9 +1069,8 @@ impl<'a> Built<'a> {
         } = self;
         if !builder.pins.is_empty() {
             ws.yield_point()?;
-            let (db, source) = ws.loops_db(&builder.working);
-            for ((name, variables), place) in builder.pins.iter().zip(&pin_operations) {
-                if let Some(why) = no_loop(&db, source, &model.name, name, variables) {
+            for (variables, place) in builder.pins.iter().zip(&pin_operations) {
+                if let Some(why) = no_loop(&builder.working, &model.name, variables) {
                     return Err(ToolError::new(format!(
                         "operation {place} (name_loop): {why}; analyze_loops lists the model's \
                          loops, each with an id to name it by"
@@ -1135,28 +1134,12 @@ impl<'a> Built<'a> {
     }
 }
 
-/// Why `variables`, named as the loop `name` in the model `model_name` of
-/// the staged project, are no feedback loop the engine scores; `None` when
-/// they are one. The engine reads a loop's variables as a set and orders
-/// them by the causal graph (`db::model_pinned_loops`, the one judge of a
-/// named loop), so the order they are given in is no part of it. The reason
-/// names a missing link when one is plain: a variable none of the others
-/// reads, or one that reads none of them.
-fn no_loop(
-    db: &simlin_engine::db::SimlinDb,
-    project: simlin_engine::db::SourceProject,
-    model_name: &str,
-    name: &str,
-    variables: &[String],
-) -> Option<String> {
-    let canonical = simlin_base::canonicalize(model_name);
-    let model = project.models(db).get(canonical.as_ref()).copied()?;
-    let pinned = simlin_engine::db::model_pinned_loops(db, model, project);
-    if pinned.loops.iter().any(|pin| pin.name == name)
-        && !pinned.invalid.iter().any(|(invalid, _)| invalid == name)
-    {
-        return None;
-    }
+/// Why `variables` are no feedback loop of the model `model_name` of `project`;
+/// `None` when they are one. A loop is known by its variables as a set, so the
+/// order they are given in is no part of it. The reason names a missing link when
+/// one is plain: a variable none of the others reads, or one that reads none of
+/// them.
+fn no_loop(project: &datamodel::Project, model_name: &str, variables: &[String]) -> Option<String> {
     let listed = variables.join(", ");
     let members: BTreeSet<String> = variables
         .iter()
@@ -1168,45 +1151,43 @@ fn no_loop(
             members.len()
         ));
     }
-    let graph = simlin_engine::db::causal_graph_with_modules(db, model, project);
-    let reads = |reader: &str, read: &str| {
-        graph
-            .edges
-            .get(&simlin_base::common::Ident::<simlin_base::common::Canonical>::new(read))
-            .is_some_and(|to| to.iter().any(|t| t.as_str() == reader))
+    let compilation = Compilation::new(project, model_name);
+    let loops = match compilation.loops(project) {
+        Ok(loops) => loops.by_family().loops,
+        Err(err) => {
+            return Some(format!(
+                "the loops of a model that does not compile are not known ({})",
+                super::evidence::explain_helpers(err.reason())
+            ));
+        }
     };
+    if loops.iter().any(|l| l.own_variables() == members) {
+        return None;
+    }
+    let links = compilation.links(project);
+    let own = |name: &str| name.split('\u{b7}').next().unwrap_or(name).to_string();
+    let links: BTreeSet<(String, String)> =
+        links.iter().map(|l| (own(&l.from), own(&l.to))).collect();
+    let is_linked = |from: &str, to: &str| links.contains(&(from.to_string(), to.to_string()));
     // In the order given, so the link named is the first a reader of the
     // refusal would look for.
-    for (spelled, member) in variables
-        .iter()
-        .map(|v| (v, simlin_base::canonicalize(v).into_owned()))
-    {
-        if !members
-            .iter()
-            .any(|other| *other != member && reads(other, &member))
-        {
+    for spelled in variables {
+        let member = simlin_base::canonicalize(spelled).into_owned();
+        let mut others = members.iter().filter(|o| **o != member);
+        if !others.clone().any(|other| is_linked(&member, other)) {
             return Some(format!(
                 "{listed} are no feedback loop: none of the others reads '{spelled}'"
             ));
         }
-        if !members
-            .iter()
-            .any(|other| *other != member && reads(&member, other))
-        {
+        if !others.any(|other| is_linked(other, &member)) {
             return Some(format!(
                 "{listed} are no feedback loop: '{spelled}' reads none of the others"
             ));
         }
     }
-    let reason = pinned
-        .invalid
-        .iter()
-        .find(|(invalid, _)| invalid == name)
-        .map(|(_, reason)| reason.clone());
-    Some(match reason {
-        Some(reason) => format!("{listed} are no feedback loop the engine scores: {reason}"),
-        None => format!("{listed} are no one feedback loop through them all"),
-    })
+    Some(format!(
+        "{listed} are no one feedback loop through them all"
+    ))
 }
 
 /// The names an edit's renames leave, by canonical name before the edit: a
@@ -1293,10 +1274,10 @@ struct Builder<'a> {
     /// edit leaves them: what provenance marks, and whose equations the gate
     /// holds the edit to.
     touched: BTreeMap<String, Touch>,
-    /// The loops the edit names, as `(name, variables)`, judged once the
+    /// The variables of each loop the edit names, judged once the
     /// edit is whole ([`Built::finish`]): a later operation can make or
     /// break the loop.
-    pins: Vec<(String, Vec<String>)>,
+    pins: Vec<Vec<String>>,
 }
 
 impl<'a> Builder<'a> {
@@ -1815,7 +1796,7 @@ impl<'a> Builder<'a> {
                         ));
                     }
                 };
-                self.pins.push((name.trim().to_string(), variables.clone()));
+                self.pins.push(variables.clone());
                 self.apply(vec![ModelOperation::SetLoopName {
                     variables,
                     name: name.trim().to_string(),
@@ -2018,8 +1999,7 @@ impl<'a> Builder<'a> {
     }
 
     /// The variables of the loop this session calls `id`, as the model
-    /// names them. A loop's key holds the engine's nodes, a builtin's
-    /// instance among them, which is no variable of the model.
+    /// names them.
     fn loop_variables(&self, id: &str) -> Result<Vec<String>, ToolError> {
         let key = self.evidence.loop_key(id.trim()).ok_or_else(|| {
             ToolError::new(format!(
@@ -2028,9 +2008,9 @@ impl<'a> Builder<'a> {
         })?;
         let model = self.model()?;
         let mut seen = BTreeSet::new();
-        key.iter()
-            .filter(|node| !simlin_engine::ltm::is_synthetic_node_name(node))
-            .map(|node| simlin_engine::ltm::strip_subscript(node))
+        // What is inside a module is the module's.
+        super::loops::variables_in(key)
+            .map(|name| name.split('\u{b7}').next().unwrap_or(name))
             .filter(|name| seen.insert(name.to_string()))
             .map(|name| {
                 model

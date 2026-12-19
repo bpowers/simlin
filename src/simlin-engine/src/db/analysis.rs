@@ -2596,7 +2596,7 @@ pub fn model_loop_circuits(
 /// A2A cycles (one arrayed loop), cross-element/mixed cycles (one loop per
 /// element instance, element-subscripted variables -- like a cross-element
 /// pin's), and agg-routed cycles. The runtime id join
-/// (`reclassify_loops_from_results`, pysimlin's `get_relative_loop_score`)
+/// (`reclassify_loops_from_results`)
 /// depends on this bijection; see the comment on the enumeration below.
 ///
 /// **Discovery gate**: this query consults the SHARED [`model_ltm_mode`]
@@ -2618,10 +2618,9 @@ pub fn model_loop_circuits(
 /// Discovery mode is also where exhaustive enumeration would blow up: Johnson's
 /// enumeration on an SCC larger than [`crate::ltm::MAX_LTM_SCC_NODES`] can
 /// produce millions of elementary circuits (1.86M on WRLD3's 166-node SCC) and
-/// consume gigabytes of intermediate state. FFI callers
-/// (`simlin_analyze_get_loops`) and the layout path
-/// (`layout::try_detect_ltm_loops_incremental`) hit this function directly, so
-/// the shared gate protects them too.
+/// consume gigabytes of intermediate state. A host's loops of a model with a
+/// conveyor or a queue come straight from here
+/// (`simulation::Compilation::loops`), so the shared gate protects them too.
 /// Resolve each loop's cycle partition over the ELEMENT-level stock graph
 /// (`model_element_cycle_partitions` -- the same granularity the scored
 /// surface's `loop_partitions` and `ltm_finding::attach_partition_metadata`
@@ -2779,7 +2778,7 @@ pub fn model_detected_loops(
     // (which runs `assign_loop_ids` over the merged set), and the SAME
     // `recover_agg_hop_polarities` pass. The polarity-prefixed loop ids
     // reported here are the key the runtime join
-    // (`reclassify_loops_from_results`, pysimlin's `get_relative_loop_score`)
+    // (`reclassify_loops_from_results`)
     // reads `$⁚ltm⁚loop_score⁚{id}` with, so ANY divergence in loop set,
     // polarity, or ordering between the surfaces makes a detected loop read
     // ANOTHER loop's series. Sharing the builder makes the two id sequences
@@ -3059,23 +3058,10 @@ fn detected_loop_from_loop(l: &crate::ltm::Loop, pin_name: &str) -> DetectedLoop
 /// simply absent) keeps its structural polarity and confidence untouched --
 /// there is no runtime evidence to override it.
 ///
-/// # Status: in-engine primitive, wired to the sim-bearing loops FFI
-///
-/// This is the canonical in-engine reclassification primitive. Its production
-/// caller (GH #679) is libsimlin's `simlin_analyze_get_loops_runtime(sim, ..)`
-/// -- the sim-bearing sibling of the structural-only `simlin_analyze_get_loops`
-/// (model-only) surface. The structural FFI takes no `Results` and reports R/B
-/// at confidence 1.0 / U at 0.0; the runtime FFI builds the same exhaustive
-/// loop set and calls this helper over the completed sim's `loop_score`
-/// series, so the exhaustive surface can report `Mostly*` (Rux/Bux) or a
-/// runtime sign flip. (GH #495 surfaces all five polarity variants along with
-/// the confidence verbatim across the FFI, so there is no
-/// coalescing/confidence-drop at the boundary.) pysimlin's `Run.loops` rides
-/// this same helper -- bound as `Sim.get_loops_runtime` -- so Python performs
-/// no reclassification of its own and the classification rules live only in
-/// [`crate::ltm::LoopPolarity::from_runtime_scores`]. The engine
-/// `analyze_model` / MCP surface is discovery-based and reclassifies through
-/// the `FoundLoop` path.
+/// This is the bytecode compiler's exhaustive surface with a run's signs (GH
+/// #679), which only tests read: a host's loops are simlin-compiler's
+/// (`simulation::loops`), and `analyze_model` reclassifies through the
+/// `FoundLoop` path.
 ///
 /// # The base is the partition-relative series
 ///

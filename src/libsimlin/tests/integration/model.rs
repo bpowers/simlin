@@ -304,31 +304,26 @@ fn test_model_get_latex_equation_module_var_no_ast() {
     }
 }
 
+/// A name with a NUL in it, which a C string cannot have, is there with something
+/// in the place of the NUL: a link is not left out in silence, nor does it keep
+/// the others from being told.
 #[test]
-fn test_model_get_links_rejects_nul() {
+fn a_link_from_a_name_with_a_nul_is_told() {
     let datamodel = TestProject::new("nul_links")
         .stock("stock", "0", &["bad\0flow"], &[], None)
+        .flow("bad\0flow", "1", None)
         .build_datamodel();
     let proj = open_project_from_datamodel(&datamodel);
 
     unsafe {
         let mut err: *mut SimlinError = ptr::null_mut();
         let model = simlin_project_get_model(proj, ptr::null(), &mut err);
-        assert!(!model.is_null());
+        let links = simlin_model_get_links(model, &mut err);
         assert!(err.is_null());
-
-        let mut out_error: *mut SimlinError = ptr::null_mut();
-        let links = simlin_model_get_links(model, &mut out_error);
-        assert!(links.is_null());
-        assert!(!out_error.is_null());
-        assert_eq!(simlin_error_get_code(out_error), SimlinErrorCode::Generic);
-
-        let msg_ptr = simlin_error_get_message(out_error);
-        assert!(!msg_ptr.is_null());
-        let msg = CStr::from_ptr(msg_ptr).to_str().unwrap();
-        assert!(msg.contains("NUL"));
-
-        simlin_error_free(out_error);
+        assert_eq!((*links).count, 1);
+        let from = CStr::from_ptr((*(*links).links).from).to_str().unwrap();
+        assert_eq!(from, "bad\u{fffd}flow");
+        simlin_free_links(links);
         simlin_model_unref(model);
         simlin_project_unref(proj);
     }

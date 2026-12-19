@@ -1,0 +1,633 @@
+// Copyright 2026 The Simlin Authors. All rights reserved.
+// Use of this source code is governed by the Apache License,
+// Version 2.0, that can be found in the LICENSE file.
+
+//! What loops are called, and which are listed as one. That they are the loops of
+//! the model with the scores they should have is held in simlin-compiler, and
+//! against the bytecode compiler's over the corpus in simlin-tests
+//! (`two_engines_loops`).
+
+use super::*;
+use crate::test_common::TestProject;
+
+fn simulation(project: &datamodel::Project) -> Simulation {
+    let compilation = Compilation::new(project, "main");
+    compilation.simulation().expect("it compiles")
+}
+
+/// The loops of a run that was given some numbers from the start.
+#[track_caller]
+fn loops_given(of: &TestProject, given: &[(&str, f64)]) -> LoopAnalysis {
+    let simulation = simulation(&of.build_datamodel());
+    let mut run = simulation.run().unwrap();
+    for (name, value) in given {
+        let name = simlin_base::common::Ident::new(name);
+        run.set_value(&name, *value).unwrap();
+    }
+    run.run_to_end().unwrap();
+    run.loops(&simulation).unwrap()
+}
+
+#[track_caller]
+fn loops_of(of: &TestProject) -> LoopAnalysis {
+    loops_given(of, &[])
+}
+
+/// Each entry as its id and its variables.
+fn told(list: &LoopList) -> Vec<String> {
+    let of = |l: &LoopSummary| format!("{}: {}", l.id, l.variables().join(" "));
+    let mut all: Vec<String> = list.loops.iter().map(of).collect();
+    all.sort();
+    all
+}
+
+/// A population that grows to a limit.
+fn crowded() -> TestProject {
+    TestProject::new("crowded")
+        .with_sim_time(0.0, 30.0, 0.25)
+        .aux("rate", "0.4", None)
+        .stock("people", "10", &["births"], &["deaths"], None)
+        .flow("births", "people * rate", None)
+        .flow("deaths", "people * people * 0.0004", None)
+}
+
+/// The same for each region, one of which begins at its limit and stays there.
+fn regions() -> TestProject {
+    TestProject::new("regions")
+        .with_sim_time(0.0, 30.0, 0.25)
+        .named_dimension("region", &["north", "south", "west"])
+        .array_with_ranges(
+            "first[region]",
+            vec![("north", "10"), ("south", "100"), ("west", "1000")],
+        )
+        .array_stock("people[region]", "first", &["births"], &["deaths"], None)
+        .array_flow("births[region]", "people * 0.4", None)
+        .array_flow("deaths[region]", "people * people * 0.0004", None)
+}
+
+/// Regions that share one limit.
+fn shared() -> TestProject {
+    TestProject::new("shared")
+        .with_sim_time(0.0, 30.0, 0.25)
+        .named_dimension("region", &["north", "south"])
+        .array_stock("people[region]", "10", &["births"], &["deaths"], None)
+        .array_flow("births[region]", "people * 0.4", None)
+        .array_flow("deaths[region]", "people * SUM(people[*]) * 0.0004", None)
+}
+
+/// `n` stocks that all feed each other or hold each other back.
+fn all_to_all(n: usize) -> TestProject {
+    let project = TestProject::new("dense").with_sim_time(0.0, 5.0, 1.0);
+    (0..n).fold(project, |project, i| {
+        let others = (0..n).filter(|&j| j != i);
+        let sum: Vec<String> = others
+            .map(|j| format!("s{j} * {}0.0{}", ["", "-"][j % 2], 2 + (i + 2 * j) % 3))
+            .collect();
+        let (stock, flow) = (format!("s{i}"), format!("f{i}"));
+        project
+            .stock(&stock, "10", &[&flow], &[], None)
+            .flow(&flow, &sum.join(" + "), None)
+    })
+}
+
+/// The loops of a model have their ids from its structure, and a run's are those,
+/// whatever numbers it is given and whichever of them act in it.
+#[test]
+fn an_id_is_the_same_loop_in_every_run() {
+    let structure = simulation(&crowded().build_datamodel()).loops().unwrap();
+    assert!(!structure.has_scores() && structure.is_complete());
+    let by_structure = structure.by_family();
+    let all = ["b1: deaths people", "r1: births people"];
+    assert_eq!(told(&by_structure), all);
+    assert!(by_structure.periods.is_empty());
+    assert!(by_structure.loops.iter().all(|l| l.share.is_empty()));
+
+    let run = loops_of(&crowded());
+    assert!(run.has_scores() && run.is_complete() && run.counts() == (2, 2));
+    assert_eq!(told(&run.by_family()), all);
+    assert_eq!(told(&run.by_element()), all);
+    assert_eq!(run.never_acted().loops, []);
+
+    // With a rate below zero the loop of the births holds the people back, and is
+    // the same loop.
+    let other = loops_given(&crowded(), &[("rate", -0.4)]);
+    let births = other.find("r1").unwrap();
+    assert_eq!(births.variables(), ["births", "people"]);
+    assert_eq!(births.polarity, LoopPolarity::Balancing);
+
+    // Without births their loop does nothing. It is listed last, with nothing to
+    // its share, and is one of those that never acted.
+    let none = loops_given(&crowded(), &[("rate", 0.0)]);
+    let list = none.by_family();
+    let last = &list.loops[1];
+    assert_eq!(
+        (&last.id[..], last.mean, last.partition),
+        ("r1", 0.0, Some(0))
+    );
+    assert_eq!(last.share, vec![0.0; 121]);
+    assert_eq!(last.polarity, LoopPolarity::Reinforcing, "by its structure");
+    assert_eq!(told(&none.by_element()), ["b1: deaths people"]);
+    assert_eq!(told(&none.never_acted()), ["r1: births people"]);
+}
+
+/// The periods of a list are by the times of the rows, and each partition's.
+#[test]
+fn periods_begin_and_end_at_the_rows_times() {
+    let mut project = crowded().build_datamodel();
+    // The rows are not evenly spaced, so that a time counted in save steps from
+    // the start would be at no row's.
+    project.sim_specs.save_step = Some(datamodel::Dt::Dt(0.3));
+    let specs = simlin_base::results::Specs::from(&project.sim_specs);
+    let rows: Vec<f64> = (0..specs.n_chunks as u64)
+        .map(|row| specs.time_at(specs.saved_row_step(row) as u64))
+        .collect();
+    let analysis = analyze(&Compilation::new(&project, "main"), None);
+    assert_eq!(analysis.time, rows);
+    let periods = analysis.by_family().periods;
+    let led: Vec<&[String]> = periods.iter().map(|p| &p.dominant_loops[..]).collect();
+    assert_eq!(led, [["r1".to_string()], ["b1".to_string()]]);
+    assert_eq!(
+        (periods[0].start, periods[1].end),
+        (rows[1], rows[rows.len() - 1])
+    );
+    let at = |time: f64| rows.iter().position(|&t| t == time);
+    let (end, start) = (at(periods[0].end), at(periods[1].start));
+    assert!(end.is_some() && end.map(|e| e + 1) == start);
+    assert_eq!(periods, analysis.by_element().periods);
+}
+
+/// Elements that go their own way have one line in a list by family, with the
+/// mean of what those that act do, and one each in a list by element.
+#[test]
+fn separate_elements_are_one_line_or_one_each() {
+    let run = loops_of(&regions());
+    let by_family = run.by_family();
+    assert_eq!(told(&by_family), ["b1: deaths people", "r1: births people"]);
+    let stocks = ["people[north]", "people[south]", "people[west]"];
+    assert_eq!(by_family.partitions.len(), 1);
+    assert!(by_family.partitions[0].stocks == stocks[..2] && !by_family.partitions[0].meets);
+    assert!(by_family.loops.iter().all(|l| l.loops == 3));
+
+    let by_element = run.by_element();
+    assert_eq!(
+        told(&by_element),
+        [
+            "b1[north]: deaths[north] people[north]",
+            "b1[south]: deaths[south] people[south]",
+            "r1[north]: births[north] people[north]",
+            "r1[south]: births[south] people[south]",
+        ]
+    );
+    assert_eq!(by_element.partitions.len(), 2);
+    // Each says when its own changed hands.
+    for (p, partition) in by_element.partitions.iter().enumerate() {
+        let periods = by_element.periods.iter().filter(|x| x.partition == Some(p));
+        let led: Vec<&str> = periods
+            .flat_map(|x| &x.dominant_loops)
+            .map(|s| &s[..])
+            .collect();
+        let element = &partition.stocks[0]["people".len()..];
+        assert_eq!(led, [format!("r1{element}"), format!("b1{element}")]);
+        assert_eq!(partition.loop_count, 2);
+    }
+    let both = by_family.loops.iter().find(|l| l.id == "r1").unwrap();
+    let each = |id: &str| run.find(id).unwrap().share;
+    for (t, share) in both.share.iter().enumerate() {
+        let mean = (each("r1[north]")[t] + each("r1[south]")[t]) / 2.0;
+        assert!((share - mean).abs() < 1e-12);
+    }
+
+    // The west stands still, so its loops never act, and are known all the same.
+    assert_eq!(
+        told(&run.never_acted()),
+        [
+            "b1[west]: deaths[west] people[west]",
+            "r1[west]: births[west] people[west]",
+        ]
+    );
+    assert!(run.has_every_loop_of_the_model());
+    assert_eq!(run.find("r1[west]").unwrap().share, vec![0.0; 121]);
+}
+
+/// Where elements meet in a total their loops are one line in either list, and
+/// none of them is said to lead.
+#[test]
+fn elements_that_meet_in_a_total_are_one_line_and_none_leads() {
+    let run = loops_of(&shared());
+    for list in [run.by_family(), run.by_element()] {
+        assert_eq!(
+            told(&list).len(),
+            3,
+            "births, deaths by the people, and by the total"
+        );
+        assert!(
+            list.loops.iter().all(|l| l.loops == 2 || l.loops == 4),
+            "{:?}",
+            told(&list)
+        );
+        assert_eq!((list.partitions.len(), list.periods.len()), (1, 0));
+        assert!(list.partitions[0].meets);
+        for t in 1..121 {
+            let sum: f64 = list.loops.iter().map(|l| l.share[t].abs()).sum();
+            assert!((sum - 1.0).abs() < 1e-9);
+        }
+    }
+    // Each element's can still be asked for.
+    let north = run.find("r1[north]").unwrap();
+    assert_eq!(north.variables(), ["births[north]", "people[north]"]);
+}
+
+#[test]
+fn a_loop_is_found_by_its_id() {
+    let run = loops_of(&regions());
+    for id in ["r1[north]", " r1 [ North ] ", "r1[NORTH]"] {
+        assert_eq!(run.find(id).unwrap().id, "r1[north]");
+    }
+    let refused = [
+        ("r9", "there is no loop 'r9'"),
+        (
+            "r1[east]",
+            "the loop 'r1' has no element 'east' among those that are listed: north; south; west",
+        ),
+        ("r1[]", "'r1[]' is not the id of a loop"),
+        ("r1[north", "'r1[north' is not the id of a loop"),
+        (
+            "r1[north][south]",
+            "'r1[north][south]' is not the id of a loop",
+        ),
+        ("", "there is no loop ''"),
+    ];
+    for (id, why) in refused {
+        let error = run.find(id).unwrap_err();
+        assert!(error.starts_with(why), "{id}: {error}");
+    }
+    let error = loops_of(&crowded()).find("r1[north]").unwrap_err();
+    assert_eq!(error, "the loop 'r1' is one loop, and has no elements");
+}
+
+/// A loop that passes different elements is told from the others of its family by
+/// all of them.
+#[test]
+fn a_loop_across_elements_is_named_by_them() {
+    let project = TestProject::new("across")
+        .with_sim_time(0.0, 10.0, 1.0)
+        .indexed_dimension("place", 3)
+        .array_stock("level[place]", "place * 10", &["in"], &["out"], None)
+        .array_flow("in[place]", "level[(place MOD 3) + 1] * 0.05", None)
+        .array_flow("out[place]", "level[((place + 1) MOD 3) + 1] * 0.03", None);
+    let run = loops_of(&project);
+    let list = run.by_element();
+    let ids: BTreeSet<&str> = list.loops.iter().map(|l| &l.id[..]).collect();
+    assert_eq!(ids.len(), list.loops.len(), "{ids:?}");
+    for l in &list.loops {
+        assert_eq!(run.find(&l.id).as_ref().map(|f| &f.chain), Ok(&l.chain));
+    }
+    assert!(ids.iter().any(|id| id.contains(" > ")), "{ids:?}");
+}
+
+/// A model with more loops than its structure can list has the shortest of them
+/// there, by ids that no run uses, and a run numbers its own by what they did.
+#[test]
+fn a_model_with_too_many_loops_to_number_numbers_those_of_each_run() {
+    let project = all_to_all(6);
+    let structure = simulation(&project.build_datamodel()).loops().unwrap();
+    assert!(!structure.is_complete() && !structure.has_every_loop_of_the_model());
+    let shortest = structure.by_family().loops;
+    assert!(shortest.iter().all(|l| l.id.starts_with('s')));
+    assert_eq!(shortest[0].chain.len(), 4);
+
+    let run = loops_of(&project);
+    assert!(run.is_complete() && run.counts().0 == 409);
+    let list = run.by_element();
+    assert_eq!(list.loops.len(), run.counts().1, "those worth telling");
+    let mut last = HashMap::new();
+    for l in &list.loops {
+        let (kind, number) = l.id.split_at(1);
+        let last = last.entry(kind.to_string()).or_insert(0);
+        *last += 1;
+        assert_eq!(number, last.to_string());
+    }
+    assert!(!last.contains_key("s"), "{last:?}");
+    assert!(list.loops.windows(2).all(|w| w[0].mean >= w[1].mean));
+    assert!(run.never_acted().loops.is_empty(), "they are not known");
+}
+
+/// A search that is stopped tells the loops it saw, and that they are not all.
+#[test]
+fn a_search_that_is_stopped_says_so() {
+    let simulation = simulation(&all_to_all(10).build_datamodel());
+    let mut run = simulation.run().unwrap();
+    run.run_to_end().unwrap();
+    let mut asked = 0;
+    let mut go_on = || {
+        asked += 1;
+        false
+    };
+    let stopped = simulation.loops_of(&run.history().unwrap(), &mut go_on);
+    let stopped = stopped.unwrap();
+    assert_eq!(asked, 1);
+    assert!(stopped.has_scores() && !stopped.is_complete());
+    assert!(!stopped.by_family().loops.is_empty());
+}
+
+/// A model at rest has the loops of its structure, with a share of nothing at
+/// every row of the run.
+#[test]
+fn a_run_at_rest_has_the_loops_of_the_structure() {
+    let still = loops_given(&crowded(), &[("rate", 0.004)]);
+    assert!(!still.has_scores() && still.is_complete());
+    assert_eq!(still.time.len(), 121);
+    let list = still.by_family();
+    assert_eq!(told(&list), ["b1: deaths people", "r1: births people"]);
+    assert!(list.loops.iter().all(|l| l.share == vec![0.0; 121]));
+    assert!(list.periods.is_empty() && still.by_element().loops.is_empty());
+
+    // One whose stocks move and whose loops do not is the same.
+    let apart = TestProject::new("apart")
+        .with_sim_time(0.0, 10.0, 1.0)
+        .stock("level", "100", &["change"], &[], None)
+        .flow("change", "(100 - level) / 4", None)
+        .stock("tally", "0", &["arrivals"], &[], None)
+        .flow("arrivals", "1", None);
+    let still = loops_of(&apart);
+    assert!(!still.has_scores() && still.is_complete());
+    assert_eq!(told(&still.never_acted()), ["b1: change level"]);
+}
+
+/// The names that a model gives loops, by the numbers of their variables in no
+/// order. One that is deleted, that has no name or that names a variable the model
+/// does not have is none; and one round a module is by the module.
+#[test]
+fn a_loop_has_the_name_the_model_gives_it() {
+    let mut project = crowded().build_datamodel();
+    let model = &mut project.models[0];
+    model.variables.rewrite(|all| {
+        for (i, v) in all.iter_mut().enumerate() {
+            match v {
+                datamodel::Variable::Stock(s) => s.uid = Some(i as i32),
+                datamodel::Variable::Flow(f) => f.uid = Some(i as i32),
+                datamodel::Variable::Aux(a) => a.uid = Some(i as i32),
+                datamodel::Variable::Module(m) => m.uid = Some(i as i32),
+            }
+        }
+    });
+    let uid = |model: &datamodel::Model, name: &str| {
+        let mut all = model.variables.iter();
+        all.position(|v| v.get_ident() == name).unwrap() as i32
+    };
+    let (people, births, deaths) = (
+        uid(model, "people"),
+        uid(model, "births"),
+        uid(model, "deaths"),
+    );
+    let named = |uids: Vec<i32>, name: &str, deleted: bool| datamodel::LoopMetadata {
+        uids,
+        deleted,
+        name: name.to_string(),
+        description: String::new(),
+    };
+    model.loop_metadata = vec![
+        named(vec![births, people], "gone", true),
+        named(vec![births, people], "", false),
+        named(vec![births, people, 99], "of nothing", false),
+        named(vec![people, births], "Growth", false),
+        named(vec![deaths, births, people], "no loop", false),
+    ];
+    let run = analyze(&Compilation::new(&project, "main"), None);
+    let name = |id: &str| run.find(id).unwrap().name;
+    assert_eq!((name("r1"), name("b1")), (Some("Growth".into()), None));
+
+    // Round a module, which has the only stock.
+    let mut project = TestProject::new("around")
+        .with_sim_time(0.0, 10.0, 1.0)
+        .aux("goal", "10 - tank.level * 0.1", None)
+        .build_datamodel();
+    let inside = TestProject::new("tank")
+        .aux("to", "0", None)
+        .stock("level", "1", &["fill"], &[], None)
+        .flow("fill", "(to - level) / 4", None)
+        .build_datamodel();
+    project.models.push(datamodel::Model {
+        name: "tank".into(),
+        ..inside.models[0].clone()
+    });
+    let model = &mut project.models[0];
+    model
+        .variables
+        .push(datamodel::Variable::Module(datamodel::Module {
+            ident: "tank".into(),
+            model_name: "tank".into(),
+            documentation: String::new(),
+            units: None,
+            references: vec![datamodel::ModuleReference {
+                src: "goal".into(),
+                dst: "tank.to".into(),
+            }],
+            ai_state: None,
+            uid: Some(2),
+            compat: datamodel::Compat::default(),
+        }));
+    model.variables.rewrite(|all| {
+        if let datamodel::Variable::Aux(a) = &mut all[0] {
+            a.uid = Some(1);
+        }
+    });
+    model.loop_metadata = vec![named(vec![2, 1], "Round", false)];
+    let run = analyze(&Compilation::new(&project, "main"), None);
+    let round: Vec<(Vec<String>, Option<String>)> = run
+        .by_family()
+        .loops
+        .into_iter()
+        .map(|l| (l.variables(), l.name))
+        .collect();
+    let of = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    assert_eq!(round.len(), 2, "{round:?}");
+    assert!(round.contains(&(
+        of(&["goal", "tank\u{b7}to", "tank\u{b7}fill", "tank\u{b7}level"]),
+        Some("Round".into())
+    )));
+    assert!(round.contains(&(of(&["tank\u{b7}fill", "tank\u{b7}level"]), None)));
+}
+
+/// A run made elsewhere is made again from what it saved, whatever it was given at
+/// the start or between two rows a step apart, as far as it had got. A number that
+/// changed between rows further apart has no time to give it at.
+#[test]
+fn a_run_is_made_again_from_its_results() {
+    let mut project = crowded().build_datamodel();
+    project.sim_specs.dt = datamodel::Dt::Dt(0.25);
+    let simulation = simulation(&project);
+    let given = |until: f64| {
+        let mut run = simulation.run().unwrap();
+        let rate = simlin_base::common::Ident::new("rate");
+        run.set_value(&rate, 0.5).unwrap();
+        run.run_to(8.0).unwrap();
+        run.set_value(&rate, 0.3).unwrap();
+        run.run_to(until).unwrap();
+        run
+    };
+    for until in [4.0, 20.0, 30.0] {
+        let run = given(until);
+        let loops = run.loops(&simulation).unwrap();
+        let again = simulation.made_again(&run.into_results()).unwrap();
+        let of_again = again.loops(&simulation).unwrap();
+        assert_eq!(of_again.time, loops.time);
+        assert_eq!(of_again.by_family(), loops.by_family());
+    }
+
+    project.sim_specs.save_step = Some(datamodel::Dt::Dt(1.0));
+    let simulation = self::simulation(&project);
+    let mut run = simulation.run().unwrap();
+    let rate = simlin_base::common::Ident::new("rate");
+    run.set_value(&rate, 0.5).unwrap();
+    run.run_to_end().unwrap();
+    let results = run.into_results();
+    let again = simulation.made_again(&results).unwrap().into_results();
+    assert_eq!(again.data, results.data);
+    let mut run = simulation.run().unwrap();
+    run.run_to(8.5).unwrap();
+    run.set_value(&rate, 0.3).unwrap();
+    run.run_to_end().unwrap();
+    let refused = simulation.made_again(&run.into_results()).unwrap_err();
+    assert!(
+        refused.reason().contains("between the times 8 and 9"),
+        "{refused}"
+    );
+}
+
+/// The links of a model that was not run have signs alone, and those of a run what
+/// each made. Whichever engine runs the model, what is linked is listed.
+#[test]
+fn links_have_signs_and_in_a_run_scores() {
+    let project = crowded().build_datamodel();
+    let simulation = simulation(&project);
+    let of = |links: &[ModelLink]| -> Vec<String> {
+        let told = links
+            .iter()
+            .map(|l| format!("{} {} {:?}", l.from, l.to, l.polarity));
+        told.collect()
+    };
+    let links = simulation.links().unwrap();
+    assert_eq!(
+        of(&links),
+        [
+            "births people Positive",
+            "deaths people Negative",
+            "people births Positive",
+            "people deaths Positive",
+            "rate births Positive",
+        ]
+    );
+    let unscored = |l: &ModelLink| l.score.is_none() && l.relative_score.is_none();
+    assert!(links.iter().all(unscored));
+    let mut run = simulation.run().unwrap();
+    run.run_to_end().unwrap();
+    let scored = links_of(&run.history().unwrap()).unwrap();
+    assert_eq!(of(&scored), of(&links));
+    // Two links into the stock, and a constant that never moves beside the one
+    // that does.
+    let inputs: Vec<usize> = scored.iter().map(|l| l.scored_input_count).collect();
+    assert_eq!(inputs, [2, 2, 1, 1, 1]);
+    let rate = scored[4].score.as_ref().unwrap();
+    assert!(rate.len() == 121 && rate.iter().all(|&s| s == 0.0));
+
+    let compilation = Compilation::new(&project, "main");
+    assert_eq!(compilation.links(&project), links);
+}
+
+/// A model that the VM runs has the loops of its structure that pass no conveyor,
+/// and no scores, and there is no loop of a run of it to ask for.
+#[test]
+fn a_model_with_a_conveyor_has_the_loops_that_pass_none() {
+    let mut project = crowded()
+        .stock("belt", "5", &["on"], &["off"], None)
+        .flow("on", "1", None)
+        .flow("off", "0", None)
+        .build_datamodel();
+    project.models[0].variables.rewrite(|all| {
+        for v in all {
+            if let datamodel::Variable::Stock(s) = v
+                && s.ident == "belt"
+            {
+                s.compat.conveyor = Some(datamodel::Conveyor {
+                    transit_time: "2".to_string(),
+                    capacity: None,
+                    inflow_limit: None,
+                    sample: None,
+                    arrest: None,
+                    discrete: false,
+                    batch_integrity: false,
+                    one_at_a_time: true,
+                    exponential_leak: false,
+                    ignore_earlier_zone_losses: false,
+                });
+            }
+        }
+    });
+    let compilation = Compilation::new(&project, "main");
+    let loops = compilation.loops(&project).unwrap();
+    assert!(!loops.has_scores() && !loops.is_complete());
+    let list = loops.by_family();
+    assert_eq!(list.loops.len(), 2);
+    assert_eq!(list.partitions[0].stocks, ["people"]);
+    assert!(
+        list.loops
+            .iter()
+            .all(|l| l.partition == Some(0) && l.share.is_empty())
+    );
+
+    let analysis = analyze(&compilation, None);
+    assert_eq!((analysis.error, analysis.time.len()), (None, 121));
+    let simulation = compilation.simulation().unwrap();
+    assert!(!simulation.has_loop_scores() && simulation.links().unwrap().is_empty());
+    let links = compilation.links(&project);
+    let births = links
+        .iter()
+        .find(|l| l.from == "people" && l.to == "births");
+    assert_eq!(births.unwrap().polarity, LinkPolarity::Positive);
+}
+
+/// A model that does not compile has no loops, and says why.
+#[test]
+fn a_model_that_does_not_compile_says_why_it_has_no_loops() {
+    let project = crowded()
+        .aux("broken", "nothing + 1", None)
+        .build_datamodel();
+    let compilation = Compilation::new(&project, "main");
+    let analysis = analyze(&compilation, None);
+    let why = analysis.error.as_deref().unwrap_or_default();
+    assert!(why.contains("broken") && why.contains("nothing"), "{why}");
+    assert!(!analysis.is_complete() && analysis.by_family().loops.is_empty());
+    assert!(compilation.loops(&project).is_err());
+    // Its links are those of what can be read, and their signs are not known.
+    let links = compilation.links(&project);
+    let whole = Compilation::new(&crowded().build_datamodel(), "main");
+    let ends = |links: &[ModelLink]| -> Vec<(String, String)> {
+        let of = links.iter().map(|l| (l.from.clone(), l.to.clone()));
+        of.collect()
+    };
+    assert_eq!(
+        ends(&links),
+        ends(&whole.links(&crowded().build_datamodel()))
+    );
+    assert!(links.iter().all(|l| l.polarity == LinkPolarity::Unknown));
+}
+
+#[test]
+fn main_is_the_first_model_where_none_has_that_name() {
+    let mut project = crowded().build_datamodel();
+    assert_eq!(
+        analyzed_model(&project, "main").map(|m| &m.name[..]),
+        Ok("main")
+    );
+    assert!(analyzed_model(&project, "other").is_err());
+    project.models[0].name = "Growth".into();
+    assert_eq!(
+        analyzed_model(&project, "main").map(|m| &m.name[..]),
+        Ok("Growth")
+    );
+    assert_eq!(
+        analyzed_model(&project, "Growth").map(|m| &m.name[..]),
+        Ok("Growth")
+    );
+}

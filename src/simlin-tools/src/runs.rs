@@ -31,9 +31,8 @@
 //! the agent's `list_runs` does, and forgets one when the person discards it,
 //! after which no tool reads it.
 //!
-//! A run is made without loop scores. Its loops are analyzed on demand by
-//! replaying its plan with them ([`execute_with_loops`], `loops`), and the
-//! analysis is kept with the run.
+//! A run keeps what it was made from beside its results ([`Ran`]), and its loops
+//! are worked out from that when they are asked for (`loops`) and kept with it.
 
 use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
@@ -46,11 +45,12 @@ use serde::{Deserialize, Serialize};
 use simlin_base::common::{Canonical, Ident};
 use simlin_base::datamodel::{self, Equation, Variable};
 use simlin_base::results::{Results, written, written_count, written_rows};
-use simlin_engine::db::{DiagnosticSeverity, SimlinDb, SourceProject};
+use simlin_engine::db::DiagnosticSeverity;
+use simlin_engine::loops::History;
 use simlin_engine::simulation::{self, Simulation, diagnostics};
 
 use super::evidence::{QUOTE_CHARS, window};
-use super::loops::{LoopAnalysis, with_discovery_mode};
+use super::loops::LoopAnalysis;
 use super::outline::IntegrationMethod;
 use super::{Session, ToolError, Workspace, resolve_model};
 
@@ -345,24 +345,23 @@ pub(crate) struct Run {
     pub key: u64,
     pub plan: RunPlan,
     pub results: Results,
+    /// The model it is a run of, as the plan has it, and what it was given: what
+    /// its loops are worked out from. `None` for a model with a conveyor or a
+    /// queue, whose loops have no scores.
+    pub made: Option<(Simulation, History)>,
     /// The run's loop analysis, once asked for.
     pub loops: OnceLock<Arc<LoopAnalysis>>,
 }
 
 impl Run {
-    pub(crate) fn new(
-        name: String,
-        revision: u64,
-        key: u64,
-        plan: RunPlan,
-        results: Results,
-    ) -> Run {
+    pub(crate) fn new(name: String, revision: u64, key: u64, plan: RunPlan, ran: Ran) -> Run {
         Run {
             name,
             revision,
             key,
             plan,
-            results,
+            results: ran.results,
+            made: ran.made,
             loops: OnceLock::new(),
         }
     }
@@ -686,7 +685,7 @@ impl RunStore {
             return Ok(run.clone());
         }
         ws.yield_point()?;
-        let results = execute(ws, model, &RunPlan::default()).map_err(|failure| {
+        let ran = execute(ws, model, &RunPlan::default()).map_err(|failure| {
             failure.refusal(|reason| {
                 ToolError::new(format!(
                     "the model does not simulate: {reason}; read_model lists its diagnostics"
@@ -698,7 +697,7 @@ impl RunStore {
             ws.revision,
             key,
             RunPlan::default(),
-            results,
+            ran,
         ));
         self.current = Some(run.clone());
         Ok(run)
@@ -739,12 +738,12 @@ impl RunStore {
             }
         };
         ws.yield_point()?;
-        let results = execute(ws, model, &plan).map_err(|failure| {
+        let ran = execute(ws, model, &plan).map_err(|failure| {
             failure.refusal(|reason| {
                 ToolError::new(format!("run '{name}' does not run again: {reason}"))
             })
         })?;
-        let run = Arc::new(Run::new(name.to_string(), revision, key, plan, results));
+        let run = Arc::new(Run::new(name.to_string(), revision, key, plan, ran));
         self.named.insert(name.to_string(), Kept::Run(run.clone()));
         self.within_budget(name);
         Ok(run)
@@ -829,44 +828,48 @@ impl RunStore {
     }
 }
 
-/// Compile and run `model` under `plan`, on the workspace's database, and
-/// return the results; the reason, in words, when it does not simulate, and
-/// [`RunFailure::Stopped`] when other work waits for the project between two
-/// of its slices.
+/// What a run gave: the rows it saved, and what it was made from ([`Run::made`]).
+pub(crate) struct Ran {
+    pub results: Results,
+    pub made: Option<(Simulation, History)>,
+}
+
+/// Compile and run `model` under `plan`; the reason, in words, when it does not
+/// simulate, and [`RunFailure::Stopped`] when other work waits for the project
+/// between two of its slices. What the run costs is held against the model's own
+/// specs.
 pub(crate) fn execute(
     ws: &mut Workspace<'_>,
     model: &datamodel::Model,
     plan: &RunPlan,
-) -> Result<Results, RunFailure> {
-    let project = planned_project(ws.project, &model.name, plan)?;
-    let compiled = Simulation::compile(&project, &model.name);
-    simulate(compiled, ws.project, &project, model, plan, ws.waiting)
-}
-
-/// [`execute`] with the scores of the model's loops, every link's of them
-/// (`loops::with_discovery_mode`), calling `after` with the database, the
-/// project the run compiled and its results while the database holds that
-/// project: for a plan that replaces equations, a copy that has them, which an
-/// analysis of the run reads the structure of.
-pub(crate) fn execute_with_loops<T>(
-    ws: &mut Workspace<'_>,
-    model: &datamodel::Model,
-    plan: &RunPlan,
-    after: impl FnOnce(&mut SimlinDb, SourceProject, &Results) -> T,
-) -> Result<(Results, T), RunFailure> {
-    let project = planned_project(ws.project, &model.name, plan)?;
-    let (mut db, source_project) = ws.loops_db(&project);
-    with_discovery_mode(&mut db, source_project, true, |db| {
-        let compiled = Simulation::with_loops(db, source_project, &project, &model.name);
-        let results = simulate(compiled, ws.project, &project, model, plan, ws.waiting)?;
-        let analysis = after(db, source_project, &results);
-        Ok((results, analysis))
+) -> Result<Ran, RunFailure> {
+    let planned = planned_project(ws.project, &model.name, plan)?;
+    let specs = super::changes::effective_specs(ws.project, model);
+    let own = simlin_base::results::Specs::from(specs);
+    let under = simlin_base::results::Specs::from(&plan.specs.applied_to(specs));
+    // Specs a plan changed are an agent's; the model's own run as they are.
+    if let Some(reason) = no_run(&under).filter(|_| !plan.specs.is_empty()) {
+        return Err(RunFailure::from(format!("under its specs, {reason}")));
+    }
+    let compiled = Simulation::compile(&planned, &model.name);
+    let built = run_under(compiled, &own, Some(under));
+    let (run, simulation) = built.map_err(|err| match err {
+        Unbuilt::Compile(err) if matches!(planned, Cow::Owned(_)) => {
+            refusal_reason(&planned, &model.name, &err)
+        }
+        Unbuilt::Compile(err) => describe(&err),
+        Unbuilt::Cost(reason) => reason,
+    })?;
+    let run = run_values(run, plan, ws.waiting)?;
+    Ok(Ran {
+        made: run.history().map(|history| (simulation, history)),
+        results: run.into_results(),
     })
 }
 
 /// The project that a plan's run compiles: `project` itself, unless the plan
 /// changes more than what a run is given.
-fn planned_project<'p>(
+pub(crate) fn planned_project<'p>(
     project: &'p datamodel::Project,
     model_name: &str,
     plan: &RunPlan,
@@ -876,34 +879,6 @@ fn planned_project<'p>(
     } else {
         Ok(Cow::Borrowed(project))
     }
-}
-
-/// Run `model` as it was `compiled` in `planned`, the project `plan` makes of
-/// `project`, under `plan`'s specs and values, a slice at a time. What the run
-/// costs is held against the model's own specs.
-fn simulate(
-    compiled: simlin_base::Result<Simulation>,
-    project: &datamodel::Project,
-    planned: &datamodel::Project,
-    model: &datamodel::Model,
-    plan: &RunPlan,
-    waiting: Option<&(dyn Fn() -> bool + Sync)>,
-) -> Result<Results, RunFailure> {
-    let specs = super::changes::effective_specs(project, model);
-    let own = simlin_base::results::Specs::from(specs);
-    let run = simlin_base::results::Specs::from(&plan.specs.applied_to(specs));
-    // Specs a plan changed are an agent's; the model's own run as they are.
-    if let Some(reason) = no_run(&run).filter(|_| !plan.specs.is_empty()) {
-        return Err(RunFailure::from(format!("under its specs, {reason}")));
-    }
-    let run = run_under(compiled, &own, Some(run)).map_err(|err| match err {
-        Unbuilt::Compile(err) if !std::ptr::eq(project, planned) => {
-            refusal_reason(planned, &model.name, &err)
-        }
-        Unbuilt::Compile(err) => describe(&err),
-        Unbuilt::Cost(reason) => reason,
-    })?;
-    run_values(run, plan, waiting)
 }
 
 /// Run each of `plans`, which change values only, on one compile of `model`,
@@ -937,7 +912,7 @@ pub(crate) fn execute_values<T: Send>(
         }
         let run = simulation.run().map_err(|err| describe(&err))?;
         match run_values(run, plan, waiting) {
-            Ok(results) => Ok(summarize(plan, results)),
+            Ok(run) => Ok(summarize(plan, run.into_results())),
             Err(RunFailure::Failed(reason)) => Err(reason),
             Err(RunFailure::Stopped) => {
                 stopped.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -977,7 +952,7 @@ fn run_values(
     mut run: simulation::Run,
     plan: &RunPlan,
     waiting: Option<&(dyn Fn() -> bool + Sync)>,
-) -> Result<Results, RunFailure> {
+) -> Result<simulation::Run, RunFailure> {
     // Values from the start go in before the run, so initial values read
     // them; the others at their times, in order. A value from `t` holds from
     // the first step at or after `t` (`Run::run_until` stops at it, before it
@@ -1014,7 +989,7 @@ fn run_values(
     }
     slices.run_until(&mut run, specs.stop)?;
     run.run_to_end().map_err(|err| describe(&err))?;
-    Ok(run.into_results())
+    Ok(run)
 }
 
 /// A run taken a slice at a time, counted in steps as the run counts them:
@@ -1067,17 +1042,18 @@ pub(crate) fn build_run(
     model_name: &str,
     own: &simlin_base::results::Specs,
 ) -> Result<simulation::Run, Unbuilt> {
-    run_under(Simulation::compile(project, model_name), own, None)
+    let built = run_under(Simulation::compile(project, model_name), own, None);
+    built.map(|(run, _)| run)
 }
 
-/// A run of what was `compiled`, under `run` when given in place of the specs
+/// A run of what was `compiled`, and that, under `run` when given in place of the specs
 /// the model has: a plan's specs, on a model whose program does not depend on
 /// them ([`RunPlan::stages`] says which).
 fn run_under(
     compiled: simlin_base::Result<Simulation>,
     own: &simlin_base::results::Specs,
     run: Option<simlin_base::results::Specs>,
-) -> Result<simulation::Run, Unbuilt> {
+) -> Result<(simulation::Run, Simulation), Unbuilt> {
     let simulation = compiled.map_err(Unbuilt::Compile)?;
     // One that takes no other specs runs under its own; a plan that changes
     // them staged a copy that has them.
@@ -1087,7 +1063,8 @@ fn run_under(
     if let Some(reason) = over_budget(&run, simulation.row_len(), own) {
         return Err(Unbuilt::Cost(reason));
     }
-    simulation.run_under(run).map_err(Unbuilt::Compile)
+    let run = simulation.run_under(run).map_err(Unbuilt::Compile)?;
+    Ok((run, simulation))
 }
 
 /// Why no run can be made under `specs`, or `None`: a start, stop or DT that
@@ -1358,7 +1335,7 @@ fn refusal_reason(
 
 /// An engine error in words: the raising site's reason, else what its code
 /// means ([`simlin_base::common::Error::reason`]).
-fn describe(err: &simlin_base::common::Error) -> String {
+pub(crate) fn describe(err: &simlin_base::common::Error) -> String {
     err.reason().to_string()
 }
 

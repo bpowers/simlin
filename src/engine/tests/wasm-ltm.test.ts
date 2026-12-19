@@ -75,8 +75,8 @@ describe('LTM on the wasm engine (public API)', () => {
     await sim.dispose();
   });
 
-  // To list a model's loops is a search of its own, and dear on a large model:
-  // the editor runs the model on every edit and shows none.
+  // The loops of a large model take longer than its run: the editor runs the model
+  // on every edit and shows none.
   it.each(['vm', 'wasm'] as const)('a %s run has loops and links only where it is asked for them', async (engine) => {
     const model = await project.mainModel();
     const plain = await model.run({}, { engine });
@@ -84,8 +84,11 @@ describe('LTM on the wasm engine (public API)', () => {
     expect(plain.links).toEqual([]);
 
     const analyzed = await model.run({}, { engine, analyzeLtm: true });
-    expect(analyzed.loops.length).toBeGreaterThan(0);
-    expect(analyzed.loops).toEqual(await model.loops());
+    // The model's loops, by the same ids. Those of a vm run come with the most
+    // important first: the limit rules longer than the growth.
+    const byId = [...analyzed.loops].sort((a, b) => (a.id > b.id ? -1 : 1));
+    expect(byId).toEqual(await model.loops());
+    expect(analyzed.loops.map((l) => l.id)).toEqual(engine === 'vm' ? ['b1', 'r1'] : ['r1', 'b1']);
     expect(analyzed.links.length).toBeGreaterThan(0);
   });
 

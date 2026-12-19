@@ -30,7 +30,8 @@ import {
 /**
  * Create a new simulation context.
  * @param model Model pointer
- * @param enableLtm Enable Loop Tendency Method analysis
+ * @param enableLtm Have the project's errors say so where the model's loops have
+ *   no scores. The loops of any simulation can be asked for.
  * @returns Simulation pointer
  */
 export function simlin_sim_new(model: SimlinModelPtr, enableLtm: boolean): SimlinSimPtr {

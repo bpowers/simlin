@@ -19,23 +19,17 @@ fn reads_of(project: &datamodel::Project) -> Vec<ModelRead> {
 
 /// The polarities of `project`'s first model.
 fn polarities_of(project: &datamodel::Project) -> HashMap<(String, String), LinkPolarity> {
-    let ws = Workspace {
-        project,
-        loops: &std::cell::RefCell::default(),
-        revision: 1,
-        waiting: None,
-        cancelled: None,
-    };
-    polarities(&ws, &project.models[0])
+    polarities(project, &project.models[0])
 }
 
-/// The causal links of `project`'s first model, as `(from, to)`.
+/// The causal links of `project`'s first model as the bytecode compiler has them,
+/// as `(from, to)`.
 fn links_of(project: &datamodel::Project) -> BTreeSet<(String, String)> {
     let db = SimlinDb::default();
     let source_project = simlin_engine::db::sync_from_datamodel(&db, project).project;
     let name = simlin_base::canonicalize(&project.models[0].name).into_owned();
     let model = source_project.models(&db)[name.as_str()];
-    model_links(&db, model, source_project, None, false)
+    simlin_engine::analysis::model_links(&db, model, source_project, None, false)
         .into_iter()
         .map(|link| (link.from, link.to))
         .collect()

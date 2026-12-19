@@ -11,15 +11,10 @@
 //! [`calculate_dominant_periods`], the per-cycle-partition Praxis-style
 //! selection, parameterized by the caller-declared [`PartitionSurface`].
 //!
-//! This is an LTM/analysis module with TWO consumer families:
-//! `analysis::analyze_model` (the discovery surface, reaching the FFI /
-//! pysimlin / MCP / TS through `ModelAnalysis::dominant_loops_by_period`)
-//! and the layout pipeline (`layout::detect_ltm_loops` builds
-//! `FeedbackLoop`s to rank loops for diagram placement, and
-//! `layout::metadata::ComputedMetadata` carries them). It deliberately sits
-//! OUTSIDE `layout`: layout consuming LTM analysis is the right dependency
-//! direction; the analysis surface depending on a layout submodule (where
-//! these types historically lived) was backwards.
+//! `analysis::analyze_model` reads the periods, and the agent tools read the
+//! timeline ([`strongest`], [`leader_timeline`], [`MeanShares`]) over the
+//! shares that `simulation::loops` gives them. [`DominantPeriod`] is the type
+//! that every host's periods have, whichever compiler found the loops.
 
 use std::collections::BTreeMap;
 

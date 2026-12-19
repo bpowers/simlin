@@ -26,8 +26,7 @@
 //! - `apply-equation` and `sim-new`: an equation edit, which validates through a
 //!   compile, and the simulation a host creates after it. The edit holds the
 //!   datamodel lock throughout, so it is how long a hit test or a press from
-//!   another thread waits meanwhile; the simulation holds it only until it has
-//!   the database, and compiles with it released;
+//!   another thread waits meanwhile; the simulation compiles with it released;
 //! - `hover-landing`: hit tests one display frame apart while another thread
 //!   lands an equation edit every `LANDING_PERIOD` the way a host lands an edit
 //!   (apply, then simulate, then fetch diagnostics; the apply holds the

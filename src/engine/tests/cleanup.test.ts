@@ -79,6 +79,7 @@ function createRejectingBackend(): EngineBackend {
     simGetSeries: () => Promise.reject(new Error('not implemented')),
     simGetVarNames: () => Promise.reject(new Error('not implemented')),
     simGetLinks: () => Promise.reject(new Error('not implemented')),
+    simGetLoops: () => Promise.reject(new Error('not implemented')),
   };
 }
 

@@ -16,7 +16,7 @@ use crate::test_common::TestProject;
 /// Each thing the VM runs a model for, alone, in the model that is run and in
 /// another: no other model comes to it.
 #[test]
-fn the_vm_runs_conveyors_queues_and_loops_and_nothing_else() {
+fn the_vm_runs_conveyors_and_queues_and_nothing_else() {
     use datamodel::Variable::{Flow, Stock};
     let ordinary = TestProject::new("p")
         .stock("s", "1", &["f"], &[], None)
@@ -51,8 +51,7 @@ fn the_vm_runs_conveyors_queues_and_loops_and_nothing_else() {
             }
         }),
     ];
-    assert!(!runs_on_bytecode(&ordinary, LtmOverlay::Off));
-    assert!(runs_on_bytecode(&ordinary, LtmOverlay::On));
+    assert!(!runs_on_bytecode(&ordinary));
     for (what, mark) in marks {
         for model in ["main", "other"] {
             let mut project = ordinary.clone();
@@ -66,18 +65,11 @@ fn the_vm_runs_conveyors_queues_and_loops_and_nothing_else() {
             } else {
                 project.models.push(marked);
             }
-            assert!(
-                runs_on_bytecode(&project, LtmOverlay::Off),
-                "{what} in {model}"
-            );
+            assert!(runs_on_bytecode(&project), "{what} in {model}");
         }
     }
-    let alone = Simulation::compile(&ordinary, "main").expect("it compiles");
-    assert!(alone.bytecode().is_none());
-    let mut db = SimlinDb::default();
-    let source = db.sync(&ordinary);
-    let with_loops = Simulation::with_loops(&mut db, source, &ordinary, "main");
-    assert!(with_loops.expect("it compiles").bytecode().is_some());
+    let simulation = Simulation::compile(&ordinary, "main").expect("it compiles");
+    assert!(simulation.bytecode().is_none() && simulation.has_loop_scores());
 }
 
 /// A module with one connection.
@@ -376,11 +368,11 @@ fn a_refusal_says_what_is_wrong_and_nothing_else() {
     );
 }
 
-/// What is refused is refused whatever is asked of it: a run, a run with its
-/// loops, or the bytecode that WebAssembly is made of. The bytecode compiler
-/// alone would read `x[A]` here by place.
+/// What is refused is refused whatever is asked of it: a run, its loops, or the
+/// bytecode that WebAssembly is made of. The bytecode compiler alone would read
+/// `x[A]` here by place.
 #[test]
-fn what_is_refused_is_refused_with_its_loops() {
+fn what_is_refused_is_refused_whatever_is_asked_of_it() {
     let project = TestProject::new("p")
         .named_dimension("A", &["a1", "a2"])
         .named_dimension("B", &["b1", "b2"])
@@ -389,12 +381,14 @@ fn what_is_refused_is_refused_with_its_loops() {
         .build_datamodel();
     let mut db = SimlinDb::default();
     let source = db.sync(&project);
+    let compilation = Compilation::new(&project, "main");
     let mut refused = vec![
         Simulation::compile(&project, "main").err(),
-        Simulation::with_loops(&mut db, source, &project, "main").err(),
+        compilation.loops(&project).err(),
     ];
     for overlay in [LtmOverlay::Off, LtmOverlay::On] {
-        refused.push(bytecode(&mut db, source, &project, "main", overlay).err());
+        let bytecode = bytecode(&mut db, source, &project, "main", overlay);
+        refused.push(bytecode.err());
     }
     let why = "y: the equation is not over the dimension 'a'";
     for (k, error) in refused.iter().enumerate() {

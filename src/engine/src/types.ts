@@ -546,10 +546,8 @@ export enum LinkPolarity {
  * `MostlyReinforcing`/`MostlyBalancing` ("Rux"/"Bux" in the LTM literature)
  * are the mixed-sign runtime polarities: the loop expressed both signs over
  * the simulation but one dominates with high confidence (see
- * {@link Loop.polarityConfidence}). They appear only on a run's loop surface
- * (libsimlin's `simlin_analyze_get_loops_runtime`), which this package does
- * not bind yet (GH #731); the structural surface reports only Reinforcing/
- * Balancing/Undetermined.
+ * {@link Loop.polarityConfidence}). Only a run's loops have them; those of a
+ * model that was not run are Reinforcing, Balancing or Undetermined.
  */
 export enum LoopPolarity {
   /** Reinforcing: amplifies changes (positive feedback) */
@@ -575,7 +573,7 @@ export interface Link {
   /** Polarity of the causal relationship */
   readonly polarity: LinkPolarity;
   /**
-   * Raw LTM (Loops That Matter) link scores over time, if available.
+   * Link scores (Loops That Matter) at each saved step, if there is a run.
    *
    * The raw score divides by the change in `to`, so it is NOT comparable
    * across different targets and is unusable for ranking links globally
@@ -583,7 +581,7 @@ export interface Link {
    */
   readonly score?: Float64Array;
   /**
-   * Relative LTM link scores over time, if available.
+   * Relative link scores at each saved step, if there is a run.
    *
    * The raw {@link score} normalized, per target and per timestep, against
    * the sum of `|score|` over all of `to`'s scored inputs -- a value in
@@ -594,9 +592,8 @@ export interface Link {
   readonly relativeScore?: Float64Array;
   /**
    * The size of {@link relativeScore}'s normalization group: how many
-   * CONTRIBUTING links share this link's `to` target, itself included; 0
-   * when this link never contributes (no score series, or an all-NaN one,
-   * which adds no summand to any step's denominator). A group of ONE reads
+   * links to this link's `to` target ever acted; 0 where there is no run. A
+   * group of ONE reads
    * exactly ±1 at every step BY CONSTRUCTION, so ranking links globally by
    * `|relativeScore|` floats such no-competition links to the top -- group
    * links by `to` and rank within a group, using this field to detect the
@@ -611,13 +608,16 @@ export interface Link {
 export interface Loop {
   /** Loop identifier */
   readonly id: string;
-  /** Variables in the loop (in order) */
+  /**
+   * Variables in the loop (in order). The loops that the elements of an array have
+   * alike are one, by the names of its variables without their elements.
+   */
   readonly variables: readonly string[];
   /** Loop polarity (reinforcing or balancing) */
   readonly polarity: LoopPolarity;
   /**
    * Modeler-assigned loop name (via `setLoopName`), or null when the loop has
-   * no assigned name. Non-null only for pinned loops.
+   * no assigned name.
    */
   readonly name: string | null;
   /**
@@ -629,11 +629,9 @@ export interface Loop {
   readonly polarityConfidence: number;
   /**
    * Result-scoped index naming this loop's cycle partition (GH #685), or
-   * `null` for a loop with no parent-level partition (a pure module-internal
-   * loop). Indices are dense, in first-appearance order over the loop list;
-   * they are NOT stable across model edits, so key on the partition's stock
-   * set for a durable identity. The exhaustive (`Model.loops`) and discovery
-   * surfaces report the same partition stock sets for a given model.
+   * `null` for a loop that is in none. Indices are dense, in first-appearance
+   * order over the loop list; they are NOT stable across model edits, so key on
+   * the partition's stock set for a durable identity.
    */
   readonly partition: number | null;
 }

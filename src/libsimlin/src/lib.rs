@@ -68,11 +68,10 @@ static GLOBAL: allocator::Allocator = allocator::Allocator::new();
 use anyhow::{Error as AnyError, Result};
 use std::collections::HashMap;
 use std::ffi::CString;
-use std::ops::{Deref, DerefMut};
 use std::os::raw::c_char;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use simlin_engine::simulation::Compilation;
 
@@ -132,7 +131,7 @@ pub use ffi::{
     SimlinLtmMode, SimlinSaveFormat,
 };
 pub use ffi_error::{ErrorDetail as ErrorDetailData, FfiError, SimlinError};
-use lock_order::{OrderedGuard, OrderedMutex, Rank};
+use lock_order::{OrderedMutex, Rank};
 
 // ── shared types ───────────────────────────────────────────────────────
 
@@ -191,11 +190,10 @@ pub enum SimlinErrorCode {
     DuplicateUnit = 43,
     ExpectedModule = 44,
     ExpectedIdent = 45,
-    /// The entry point stopped for other work on the project that was
-    /// waiting for it (a person's edit, a simulation) and kept nothing: made
-    /// again once that work is done, it answers. A host's read of a tool
-    /// session's run (`simlin_tool_session_get_run`) reports it, where no such
-    /// run is `DoesNotExist`.
+    /// The entry point stopped for an edit that was waiting for it and kept
+    /// nothing: made again once the edit is made, it answers. A host's read of a
+    /// tool session's run (`simlin_tool_session_get_run`) reports it, where no
+    /// such run is `DoesNotExist`.
     Interrupted = 46,
 }
 
@@ -496,232 +494,28 @@ pub struct SimlinErrorDetail {
 /// Opaque project structure
 pub struct SimlinProject {
     /// The datamodel, with the indexes derived from it, which any mutable
-    /// borrow of the datamodel drops (`ProjectContents`). Locked before `db`
-    /// when both are needed.
+    /// borrow of the datamodel drops (`ProjectContents`). What only reads them
+    /// locks this to share them and no longer, so whatever is worked out from them
+    /// -- a run, the loops, what is wrong with the model -- keeps no one waiting,
+    /// and an edit that lands meanwhile leaves it the contents it has.
     pub datamodel: OrderedMutex<ProjectContents>,
-    /// The database that the model's loops are analyzed in, made the first time
-    /// an entry point asks for loops and brought up to the contents each time one
-    /// does (`SimlinProject::loops_db`). Nothing else has a use for it: an edit,
-    /// a run without loop scores and a read of what is wrong with the model are
-    /// answered from the contents alone, and no edit brings it up to date. So
-    /// what it holds between two analyses is of some earlier contents, and no one
-    /// relies on it.
-    ///
-    /// Private so that the lock accessors are the only way to reach it: the
-    /// [`DbLock`] they return is what releases superseded memos, and a raw
-    /// lock would run queries whose garbage no entry point sweeps until an
-    /// unrelated one happens to.
-    db: OnceLock<OrderedMutex<simlin_engine::db::SimlinDb>>,
-    /// Latches true the first time any simulation is created on this project
-    /// with `enable_ltm = true`. `simlin_project_get_errors` reads it to
-    /// decide whether to collect diagnostics under the LTM overlay, so the
-    /// LTM diagnostic pipeline (the auto-flip-to-discovery warning,
-    /// synthetic-fragment compile failures, the GH #311 partial-equation
-    /// warnings) reaches the caller of a
-    /// project that simulated with LTM (GH #466), while a project that never
-    /// requested LTM pays no LTM synthesis cost in `get_errors`. The overlay
-    /// is an argument of the queries, not a flag on the project, so no
-    /// toggle or restore is involved. An `AtomicBool` (not a mutex) because
-    /// the value is set-once-and-monotone.
+    /// Whether any simulation of this project was made with `enable_ltm`. A model
+    /// with a conveyor or a queue then gets a warning that its loops have no
+    /// scores (`simlin_project_get_errors`), which is of no interest to one who
+    /// never asked for them (GH #466).
     pub(crate) ltm_requested: AtomicBool,
-    /// How many entry points wait for the loops' database: a simulation with
-    /// loop scores (`simlin_sim_new`), a read of the diagnostics once one was
-    /// asked for (`simlin_project_get_errors`), the model's links and loops, a
-    /// wasm compile. That is a person's wait, so a tool call that reads, which
-    /// holds the database while it analyzes loops, checks this between units of
-    /// its work and stops while it is not zero (`simlin_tools::Workspace::waiting`).
-    /// A call of a tool that edits counts from before it waits for its session,
-    /// which a call that reads holds for all of its length.
-    waiting_for_db: AtomicUsize,
     pub ref_count: AtomicUsize,
 }
 
-/// A waiter counted in `SimlinProject::waiting_for_db`
-/// (`SimlinProject::count_waiting`), uncounted when it drops however the wait
-/// ends, a poisoned lock's panic included.
-pub(crate) struct Waiting<'a>(&'a AtomicUsize);
-
-impl Drop for Waiting<'_> {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-    }
-}
-
-/// The loops' database, locked.
-///
-/// Every entry point that runs queries locks the database through one of
-/// [`SimlinProject`]'s accessors -- the field is private and these are its
-/// only guards -- and dropping the lock releases the memos those queries
-/// superseded (`SimlinDb::release_replaced_memos`, whose rustdoc holds the
-/// salsa mechanics), so the policy has one owner and no entry point can
-/// forget it.
-///
-/// The release runs on every drop, read-only entry points included. When
-/// nothing was superseded it costs one exclusive salsa access -- a
-/// `parking_lot` lock, a wait on database clones `SimlinDb` never has, an
-/// empty deferred-delete list per tracked function: microseconds. Its one
-/// side effect is that salsa counts exclusive accesses in a `u8` and opens a
-/// synthetic revision on the 256th without an input write, after which the
-/// next entry point deep-verifies the transitive cone of every memo it
-/// touches, once: for a compile or a diagnostics pass essentially the whole
-/// database, ~1,880 instructions per memo (~27 M instructions on C-LEARN
-/// plain, tens of milliseconds under LTM), re-executing nothing except the
-/// untracked-read `model_all_diagnostics`, which re-executes by design and
-/// backdates.
-///
-/// Never gate the release on a writer-set dirty flag: it is unsound, not
-/// merely imprecise. A memo an edit superseded is replaced in whichever
-/// LATER entry point first re-executes it, not in the first one after the
-/// edit -- `simlin_model_get_links` (the write, and queries on the links alone;
-/// releases and would clear the flag) -> `simlin_sim_new` (overlay `On`;
-/// replaces the 117 MiB LTM cone with the flag clear) leaves that cone resident
-/// until the next edit, which is the one-edit-late deferral the release exists
-/// to remove. An exact gate on salsa's
-/// `WillExecute` event (the event before every body execution, and a body
-/// execution is what replaces a memo) needs an event callback registered on
-/// the storage, and with one registered salsa constructs a
-/// `WillCheckCancellation` event -- `thread::current().id()` included -- on
-/// every memo fetch (salsa's `zalsa.rs` `unwind_if_revision_cancelled`,
-/// `function/fetch.rs`, `event.rs` `Event::new`): a cost on every hit to save
-/// a bounded walk.
-pub struct DbLock<'a>(OrderedGuard<'a, simlin_engine::db::SimlinDb>);
-
-impl Deref for DbLock<'_> {
-    type Target = simlin_engine::db::SimlinDb;
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl DerefMut for DbLock<'_> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
-impl Drop for DbLock<'_> {
-    fn drop(&mut self) {
-        self.0.release_replaced_memos();
-    }
-}
-
-/// Where an entry point stands when a test's hook is run.
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Section {
-    /// A tool's call that reads has the contents it answers from, and has let go
-    /// of the datamodel.
-    Contents,
-    /// It has the loops' database, a tool's call or another.
-    Database,
-}
-
-#[cfg(test)]
-type SectionTestHook = Arc<dyn Fn(Section, &SimlinProject) + Send + Sync + 'static>;
-
-#[cfg(test)]
-static SECTION_TEST_HOOK: std::sync::Mutex<Option<SectionTestHook>> = std::sync::Mutex::new(None);
-
-/// Held by each installed hook's guard, so tests that install one run one at
-/// a time: there is one hook for every project.
-#[cfg(test)]
-static SECTION_TEST_HOOK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-/// Runs `hook` at each [`Section`] while the guard lives: what a test of the
-/// locks waits at.
-#[cfg(test)]
-pub(crate) fn install_section_test_hook(hook: SectionTestHook) -> SectionTestHookGuard {
-    let lock = SECTION_TEST_HOOK_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    *SECTION_TEST_HOOK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(hook);
-    SectionTestHookGuard { _lock: lock }
-}
-
-#[cfg(test)]
-pub(crate) struct SectionTestHookGuard {
-    _lock: std::sync::MutexGuard<'static, ()>,
-}
-
-#[cfg(test)]
-impl Drop for SectionTestHookGuard {
-    fn drop(&mut self) {
-        *SECTION_TEST_HOOK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn invoke_section_test_hook(section: Section, project: &SimlinProject) {
-    let hook = SECTION_TEST_HOOK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone();
-    if let Some(hook) = hook {
-        hook(section, project);
-    }
-}
-
 impl SimlinProject {
-    /// A project holding `datamodel`, with no database and no derived index
-    /// yet: the one constructor every open function shares.
+    /// A project holding `datamodel`, with nothing worked out from it yet: the one
+    /// constructor every open function shares.
     pub(crate) fn new(datamodel: simlin_base::datamodel::Project) -> SimlinProject {
         SimlinProject {
             datamodel: OrderedMutex::new(Rank::Contents, ProjectContents::new(datamodel)),
-            db: OnceLock::new(),
             ltm_requested: AtomicBool::new(false),
-            waiting_for_db: AtomicUsize::new(0),
             ref_count: AtomicUsize::new(1),
         }
-    }
-
-    /// The contents, and the loops' database with them in it, held for as long as
-    /// the lock is: what an analysis of loops reads. The datamodel is locked only
-    /// to share the contents, so its readers and its edits wait for no analysis,
-    /// and one that lands meanwhile leaves this pair as it is.
-    ///
-    /// While it waits for the database, the caller counts among those that a
-    /// tool call stops for (`waiting_for_db`): the analysis is the person's, and
-    /// uncounted it would wait a call's whole length. `pub` so the
-    /// integration-test crate reads the database through the same guard as every
-    /// entry point.
-    pub fn loops_db(
-        &self,
-    ) -> (
-        Arc<simlin_base::datamodel::Project>,
-        DbLock<'_>,
-        simlin_engine::db::SourceProject,
-    ) {
-        let contents = self.datamodel.lock().unwrap().shared();
-        let mut db = self.lock_db();
-        let source = db.sync(&contents);
-        #[cfg(test)]
-        invoke_section_test_hook(Section::Database, self);
-        (contents, db, source)
-    }
-
-    /// The loops' database as it is, locked, for a caller that brings it up to
-    /// the contents it analyzes. While it waits, it is counted
-    /// (`waiting_for_db`).
-    pub(crate) fn lock_db(&self) -> DbLock<'_> {
-        // Never try the lock uncounted first: a call asks whether anyone waits
-        // only while it holds the database, when every other acquisition is a
-        // wait, so an uncounted attempt saves nothing and opens a window in
-        // which a waiter is not seen.
-        let _waiting = self.count_waiting();
-        self.lock_db_uncounted()
-    }
-
-    /// As [`SimlinProject::lock_db`], but never counted, for a call of a tool
-    /// that reads: two calls that stopped for each other would never finish.
-    pub(crate) fn lock_db_uncounted(&self) -> DbLock<'_> {
-        let db = self.db.get_or_init(|| {
-            OrderedMutex::new(Rank::Database, simlin_engine::db::SimlinDb::default())
-        });
-        DbLock(db.lock().unwrap())
     }
 
     /// What the model `model_name` comes to and what there is to say of the
@@ -771,29 +565,6 @@ impl SimlinProject {
         locked.keep_reads(&contents, model_name, &reads);
         Some(reads)
     }
-
-    /// Whether one of the person's entry points waits for the database: what
-    /// a tool call stops for.
-    #[cfg(any(test, feature = "agent_tools"))]
-    pub(crate) fn is_waited_on(&self) -> bool {
-        self.waiting_for_db
-            .load(std::sync::atomic::Ordering::SeqCst)
-            > 0
-    }
-
-    /// Count the caller among the waiters a reading tool call stops for
-    /// (`waiting_for_db`) until the guard drops.
-    pub(crate) fn count_waiting(&self) -> Waiting<'_> {
-        self.waiting_for_db
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Waiting(&self.waiting_for_db)
-    }
-
-    /// Whether the database has been made.
-    #[cfg(test)]
-    pub(crate) fn has_db(&self) -> bool {
-        self.db.get().is_some()
-    }
 }
 
 /// Opaque model structure
@@ -801,32 +572,6 @@ pub struct SimlinModel {
     pub(crate) project: *const SimlinProject,
     pub model_name: Arc<String>,
     pub ref_count: AtomicUsize,
-}
-
-impl SimlinModel {
-    /// The model in the loops' database, held until the lock drops
-    /// ([`SimlinProject::loops_db`]).
-    pub(crate) fn in_loops_db(
-        &self,
-    ) -> Result<
-        (
-            DbLock<'_>,
-            simlin_engine::db::SourceModel,
-            simlin_engine::db::SourceProject,
-        ),
-        SimlinError,
-    > {
-        // The model keeps its project alive.
-        let project = unsafe { &*self.project };
-        let (_, db, source) = project.loops_db();
-        let name = simlin_base::canonicalize(&self.model_name);
-        let model = source.models(&*db).get(name.as_ref()).copied();
-        match model {
-            Some(model) => Ok((db, model, source)),
-            None => Err(SimlinError::new(SimlinErrorCode::BadModelName)
-                .with_message(format!("model '{}' not found", self.model_name))),
-        }
-    }
 }
 
 /// Internal state for SimlinSim
@@ -844,51 +589,12 @@ pub(crate) struct SimState {
     /// The values set, by column. They outlive a run, and are set again in the
     /// one that a reset makes.
     pub(crate) overrides: HashMap<usize, f64>,
-    /// Snapshot of `model_ltm_variables().loop_partitions` taken at
-    /// `simlin_sim_new` time, while the db is locked.  The value is the loop's
-    /// **per-slot** cycle-partition vector (length 1 for a
-    /// scalar/cross-element/mixed loop, one entry per element for an
-    /// A2A loop).  Binds post-sim relative-loop-score queries to the
-    /// loop grouping the VM actually ran under, so the FFI stays
-    /// consistent when the project is patched (rename/delete/restructure)
-    /// after the simulation is created.  Empty when LTM was not enabled,
-    /// when the LTM pipeline auto-flipped to discovery (which empties
-    /// `loop_partitions` intentionally), or when compilation itself
-    /// failed.
-    ///
-    /// `simlin_analyze_get_relative_loop_score` normalizes every `(loop, slot)`
-    /// within *that slot's* partition (`loop_partitions[id][k]`) through the
-    /// engine's one owner, `ltm_post::compute_rel_loop_scores`, so the FFI
-    /// reads exactly the numbers the engine's own consumers see.  When
-    /// populated alongside `loop_element_index`, the two agree on slot count
-    /// for every loop (see the `debug_assert!` in `simlin_sim_new`).
-    pub(crate) loop_partitions: simlin_engine::indexmap::IndexMap<String, Vec<Option<usize>>>,
-    /// Snapshot of per-loop dimension metadata taken at
-    /// `simlin_sim_new` time.  Used by the FFI subscript resolver to
-    /// turn a user-supplied loop ID like `r1[Boston]` into a slot
-    /// offset within the loop_score's `n_slots`.  Empty when LTM was
-    /// not enabled or compilation failed; loop_score variables that
-    /// weren't generated (e.g. discovery mode) are simply absent
-    /// from the map and the resolver naturally falls back to the
-    /// "loop unknown" error.
-    pub(crate) loop_element_index: HashMap<String, simlin_engine::ltm_post::LoopElementIndex>,
-    /// The loop-enumeration mode the LTM pipeline resolved at
-    /// `simlin_sim_new` time (captured while the db was locked, like
-    /// `loop_partitions`).  `None` when the sim was created
-    /// with `enable_ltm = false` or compilation failed; `Some(mode)`
-    /// otherwise.  Surfaced through `simlin_sim_get_ltm_mode` so a caller can
-    /// tell exhaustive Johnson enumeration apart from the auto-flipped
-    /// post-simulation discovery.
-    pub(crate) ltm_mode: Option<simlin_engine::db::LtmMode>,
-    /// The per-`(loop, slot)` relative loop scores of `results`
-    /// (`ltm_post::compute_rel_loop_scores` over `loop_partitions`), computed
-    /// on the first `simlin_analyze_get_relative_loop_score` query and reused
-    /// by every later one.  pysimlin's `_populate_loop_behavior` walks every
-    /// loop in a project; with this cache the partition sums are accumulated
-    /// once.  Invalidated in lockstep with `results`: reset to `None` on
-    /// `simlin_sim_run_to_end`, `simlin_sim_reset`, and
-    /// `simlin_sim_set_value_by_offset`.
-    pub(crate) cached_rel_loop_scores: Option<HashMap<String, Vec<f64>>>,
+    /// What `results` were made from, which is what their loops are worked out
+    /// from; `None` for a model with a conveyor or a queue.
+    pub(crate) history: Option<simlin_engine::loops::History>,
+    /// The loops of what was run so far, once someone asked for them. Whatever
+    /// moves the run or sets a value drops them.
+    pub(crate) loops: Option<Arc<simlin_engine::loops::LoopAnalysis>>,
 }
 
 impl SimState {
@@ -898,6 +604,19 @@ impl SimState {
     pub(crate) fn is_settable(&self, column: usize) -> bool {
         let simulation = self.simulation.as_ref();
         simulation.is_some_and(|simulation| simulation.is_settable(column))
+    }
+
+    /// Whether anything was run since the start or the last reset.
+    pub(crate) fn has_run(&self) -> bool {
+        self.results.is_some() || self.run.as_ref().is_some_and(|run| run.rows() > 0)
+    }
+
+    /// What the run so far was made from, to ask for its loops.
+    pub(crate) fn history(&self) -> Option<simlin_engine::loops::History> {
+        match &self.run {
+            Some(run) => run.history(),
+            None => self.history.clone(),
+        }
     }
 }
 
@@ -1028,18 +747,6 @@ pub(crate) unsafe fn drop_link(link: &mut SimlinLink) {
     drop_f64_array(link.relative_score, link.relative_score_len);
 }
 
-pub(crate) unsafe fn drop_loops_vec(loops: &mut Vec<SimlinLoop>) {
-    for mut loop_item in loops.drain(..) {
-        drop_loop(&mut loop_item);
-    }
-}
-
-pub(crate) unsafe fn drop_links_vec(links: &mut Vec<SimlinLink>) {
-    for mut link in links.drain(..) {
-        drop_link(&mut link);
-    }
-}
-
 pub(crate) unsafe fn drop_discovered_loop(loop_item: &mut ffi::SimlinDiscoveredLoop) {
     drop_c_string(loop_item.id);
     drop_c_string_array(loop_item.variables, loop_item.var_count);
@@ -1047,32 +754,8 @@ pub(crate) unsafe fn drop_discovered_loop(loop_item: &mut ffi::SimlinDiscoveredL
     drop_c_string(loop_item.name);
 }
 
-pub(crate) unsafe fn drop_discovered_loops_vec(loops: &mut Vec<ffi::SimlinDiscoveredLoop>) {
-    for mut loop_item in loops.drain(..) {
-        drop_discovered_loop(&mut loop_item);
-    }
-}
-
-pub(crate) unsafe fn drop_dominant_period(period: &mut ffi::SimlinDominantPeriod) {
-    drop_c_string_array(period.dominant_loops, period.dominant_loop_count);
-}
-
-pub(crate) unsafe fn drop_dominant_periods_vec(periods: &mut Vec<ffi::SimlinDominantPeriod>) {
-    for mut period in periods.drain(..) {
-        drop_dominant_period(&mut period);
-    }
-}
-
 pub(crate) unsafe fn drop_discovered_partition(partition: &mut ffi::SimlinDiscoveredPartition) {
     drop_c_string_array(partition.stocks, partition.stock_count);
-}
-
-pub(crate) unsafe fn drop_discovered_partitions_vec(
-    partitions: &mut Vec<ffi::SimlinDiscoveredPartition>,
-) {
-    for mut partition in partitions.drain(..) {
-        drop_discovered_partition(&mut partition);
-    }
 }
 
 pub(crate) fn build_simlin_error(
@@ -1307,10 +990,6 @@ pub(crate) unsafe fn sim_unref(sim: *mut SimlinSim) {
 #[cfg(test)]
 #[path = "entry_point_tests.rs"]
 mod entry_point_tests;
-
-#[cfg(test)]
-#[path = "database_tests.rs"]
-mod database_tests;
 
 #[cfg(test)]
 mod tests {

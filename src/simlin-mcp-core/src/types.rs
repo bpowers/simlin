@@ -323,7 +323,7 @@ pub struct LoopDominanceSummary {
     pub polarity: String,
     pub variables: Vec<String>,
     /// Per-timestep SIGNED partition-relative loop score in `[-1, 1]` (the
-    /// engine `LoopSummary.importance`): the loop's share of its cycle
+    /// engine's `LoopSummary::share`): the loop's share of its cycle
     /// partition's total |loop score|, sign preserved.  Comparable across
     /// loops/partitions, so a larger `|importance|` means a more dominant loop.
     #[serde(serialize_with = "serialize_importance")]
@@ -346,14 +346,25 @@ pub struct LoopDominanceSummary {
     pub partition: Option<usize>,
 }
 
-impl From<simlin_engine::analysis::LoopSummary> for LoopDominanceSummary {
-    fn from(ls: simlin_engine::analysis::LoopSummary) -> Self {
+impl From<simlin_engine::loops::LoopSummary> for LoopDominanceSummary {
+    fn from(ls: simlin_engine::loops::LoopSummary) -> Self {
+        use simlin_engine::loops::LoopPolarity;
+        // The names of the Loops That Matter literature's R, B, Rux, Bux and U,
+        // spelled out. `simlin-mcp/src/instructions.md` and
+        // `skills/loop-dominance.md` explain them to an agent.
+        let polarity = match ls.polarity {
+            LoopPolarity::Reinforcing => "reinforcing",
+            LoopPolarity::Balancing => "balancing",
+            LoopPolarity::MostlyReinforcing => "mostly_reinforcing",
+            LoopPolarity::MostlyBalancing => "mostly_balancing",
+            LoopPolarity::Undetermined => "undetermined",
+        };
         Self {
-            loop_id: ls.loop_id,
+            variables: ls.variables(),
+            loop_id: ls.id,
             name: ls.name,
-            polarity: ls.polarity,
-            variables: ls.variables,
-            importance: ls.importance,
+            polarity: polarity.to_string(),
+            importance: ls.share,
             polarity_confidence: ls.polarity_confidence,
             partition: ls.partition,
         }
@@ -362,30 +373,17 @@ impl From<simlin_engine::analysis::LoopSummary> for LoopDominanceSummary {
 
 /// One cycle partition referenced by an analyze result's loops: a group of
 /// stocks connected by feedback, within which relative loop scores are
-/// comparable.  Mirrors the engine `DiscoveredPartition` / pysimlin
-/// `Partition`; lets a client group loops partition-by-partition.
+/// comparable.  Lets a client group loops partition-by-partition.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PartitionOutput {
     /// The partition's stock names (element-level for arrayed models, e.g.
     /// `population[nyc]`), sorted lexicographically.  This SET is the durable
-    /// per-result identity.  Since GH #746 the exhaustive (`Model.loops`)
-    /// surface partitions at the same ELEMENT granularity, so the stock sets
-    /// agree across the two surfaces for scalar AND arrayed models (indices
-    /// remain result-scoped and may differ).
+    /// per-result identity.
     pub stocks: Vec<String>,
     /// Number of loops in the returned `loopDominance` list that belong to
     /// this partition.
     pub loop_count: usize,
-}
-
-impl From<&simlin_engine::ltm_finding::DiscoveredPartition> for PartitionOutput {
-    fn from(p: &simlin_engine::ltm_finding::DiscoveredPartition) -> Self {
-        Self {
-            stocks: p.stocks.clone(),
-            loop_count: p.loop_count,
-        }
-    }
 }
 
 /// A time interval during which specific loops dominate model behavior.
@@ -394,8 +392,9 @@ impl From<&simlin_engine::ltm_finding::DiscoveredPartition> for PartitionOutput 
 /// importance is its share of its own partition's total, so cross-partition
 /// ranking is not well-defined.  `partition` says which partition the period
 /// describes (indexing the result's `partitions` list, the same space as
-/// `LoopDominanceSummary::partition`); the output carries one period
-/// timeline per partition, most-competitive partition first.
+/// `LoopDominanceSummary::partition`).  A partition in which elements of an
+/// array meet in a total has none: each element's loop is then a small part of
+/// what limits them all, and no loop leads.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DominantPeriodOutput {
@@ -406,13 +405,83 @@ pub struct DominantPeriodOutput {
     pub partition: Option<usize>,
 }
 
-impl From<simlin_engine::ltm_dominance::DominantPeriod> for DominantPeriodOutput {
-    fn from(dp: simlin_engine::ltm_dominance::DominantPeriod) -> Self {
+impl From<simlin_engine::loops::DominantPeriod> for DominantPeriodOutput {
+    fn from(dp: simlin_engine::loops::DominantPeriod) -> Self {
         Self {
             dominant_loops: dp.dominant_loops,
             start_time: dp.start,
             end_time: dp.end,
             partition: dp.partition,
+        }
+    }
+}
+
+/// The feedback loops of a run of the model as it is, which both ReadModel and
+/// EditModel answer with.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoopsOutput {
+    pub time: Vec<f64>,
+    /// The loops that acted, the most important first, at most 200.  The loop of
+    /// each element of an array is one of its own (`r1[north]`), but where
+    /// elements meet in a total their loops are one.
+    pub loop_dominance: Vec<LoopDominanceSummary>,
+    /// The cycle partitions referenced by `loopDominance` (each summary's
+    /// `partition` indexes this list).  Elided when empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub partitions: Vec<PartitionOutput>,
+    pub dominant_loops_by_period: Vec<DominantPeriodOutput>,
+    /// True when there were too many loops to look at them all, so that
+    /// `loopDominance` has the strongest that were found by following the
+    /// strongest links at each step, and shares are of the loops that were seen.
+    /// Elided when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
+    /// Whether every loop that acted was seen, so that a loop absent from
+    /// `loopDominance` never acted or never mattered.  Always serialized: a
+    /// reader that cannot see it cannot tell a whole answer from one cut short.
+    pub enumeration_complete: bool,
+    /// How many loops ever held a thousandth of what went on in their partition.
+    /// More than `loopDominance` stands for when there were more than it lists:
+    /// it then has each step's leading loop and fills up with the most important
+    /// of the others.
+    pub retained_loops: usize,
+    /// How many loops acted at all, which importance is a share of.  Elided when
+    /// `enumerationComplete` is false, since nobody counted them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub universe_loops: Option<usize>,
+    /// Why there are no loops, when the model does not compile or run (GH #660).
+    /// Elided when it does, and an empty `loopDominance` then means that the model
+    /// has none that acted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub analysis_error: Option<String>,
+}
+
+impl LoopsOutput {
+    /// Runs the model `name` of a project and finds the loops of the run.
+    pub fn of(project: &datamodel::Project, name: &str) -> LoopsOutput {
+        let compilation = simlin_engine::simulation::Compilation::new(project, name);
+        let analysis = simlin_engine::loops::analyze(&compilation, None);
+        let list = analysis.by_element();
+        let (found, worth) = analysis.counts();
+        let complete = analysis.error.is_none() && analysis.is_complete();
+        LoopsOutput {
+            loop_dominance: list.loops.into_iter().map(Into::into).collect(),
+            partitions: list
+                .partitions
+                .into_iter()
+                .map(|p| PartitionOutput {
+                    stocks: p.stocks,
+                    loop_count: p.loop_count,
+                })
+                .collect(),
+            dominant_loops_by_period: list.periods.into_iter().map(Into::into).collect(),
+            truncated: analysis.has_scores() && !complete,
+            enumeration_complete: complete,
+            retained_loops: worth,
+            universe_loops: complete.then_some(found),
+            time: analysis.time,
+            analysis_error: analysis.error,
         }
     }
 }

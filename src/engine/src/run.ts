@@ -95,16 +95,16 @@ export class Run {
   }
 
   /**
-   * Get the model's feedback loops: empty unless the run was made with
-   * `analyzeLtm`. `Model.loops()` has them without a run.
+   * Get the feedback loops of the run, the most important first: empty unless it
+   * was made with `analyzeLtm`. `Model.loops()` has the model's without a run.
    */
   get loops(): readonly Loop[] {
     return this._loops;
   }
 
   /**
-   * Get causal links with LTM scores: empty unless the run was made with
-   * `analyzeLtm`.
+   * Get the links between variables, with their scores: empty unless the run was
+   * made with `analyzeLtm`.
    */
   get links(): readonly Link[] {
     return this._links;

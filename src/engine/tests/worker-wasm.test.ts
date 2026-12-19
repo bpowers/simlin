@@ -280,12 +280,8 @@ describe('WorkerBackend wasm engine parity (Phase 3)', () => {
   });
 });
 
-// AC1.4: LTM on the wasm engine survives the worker boundary. The Phase 3
-// DirectBackend change (cc0abdd) enabled enableLtm + engine:'wasm' end-to-end;
-// because WorkerServer wraps a DirectBackend and simGetLinks is already in the
-// worker protocol (the VM path used it), no protocol change is needed -- this
-// test pins that promise by exercising the full WorkerBackend round-trip and
-// comparing against the same model on node DirectBackend (exact) and on the VM
+// AC1.4: the loops and link scores of a run survive the worker boundary, on either
+// engine: the full WorkerBackend round-trip, compared against the same model on node DirectBackend (exact) and on the VM
 // (within the engine's parity tolerance). The shared helpers (expectScoresClose,
 // linkKey, linksByKey) are imported from ltm-test-helpers.ts, which also
 // documents the 1e-6 tolerance rationale.
@@ -301,6 +297,22 @@ describe('WorkerBackend LTM on the wasm engine (Phase 6)', () => {
 
   afterAll(() => {
     oracle.reset();
+  });
+
+  it('worker getLoops matches node', async () => {
+    const { backend } = createWorkerWasmPair();
+    await backend.init(loadWasmSource());
+    const model = await backend.projectGetModel(await backend.projectOpenXmile(loadLogisticGrowthLtmXmile()), null);
+    const nodeModel = oracle.projectGetModel(oracle.projectOpenXmile(loadLogisticGrowthLtmXmile()), null);
+    for (const engine of ['vm', 'wasm'] as const) {
+      const sim = await backend.simNew(model, true, engine);
+      await backend.simRunToEnd(sim);
+      const nodeSim = oracle.simNew(nodeModel, true, engine);
+      oracle.simRunToEnd(nodeSim);
+      const loops = await backend.simGetLoops(sim);
+      expect(loops.length).toBe(2);
+      expect(loops).toEqual(oracle.simGetLoops(nodeSim));
+    }
   });
 
   // AC1.4: identical link set, identical polarities, identical per-step scores

@@ -113,13 +113,17 @@ fn inputs_and_readers_carry_each_links_polarity() {
             .unwrap()
             .contains(&json!({"name": "production", "polarity": "-"}))
     );
-    let production = &output["variables"][1];
-    assert!(
-        production["inputs"]
-            .as_array()
-            .unwrap()
-            .contains(&json!({"name": "adjustment_time", "polarity": "-"}))
-    );
+    // The inventory starts at what is desired, so how fast a gap is closed says
+    // nothing yet; which way each end of the gap pulls does not wait for one.
+    let production = output["variables"][1]["inputs"].as_array().unwrap();
+    for (name, polarity) in [
+        ("adjustment_time", "?"),
+        ("desired_inventory", "+"),
+        ("Inventory", "-"),
+    ] {
+        let input = json!({"name": name, "polarity": polarity});
+        assert!(production.contains(&input), "{input} {production:?}");
+    }
 }
 
 /// A constant the model reads only as it starts -- in a stock's initial value,

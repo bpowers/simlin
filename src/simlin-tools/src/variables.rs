@@ -172,8 +172,9 @@ impl From<LinkPolarity> for LinkPolarityName {
 #[serde(rename_all = "camelCase")]
 pub struct LinkRef {
     pub name: String,
-    /// The sign of the causal link; `?` for a read that is no causal link (a
-    /// table looked up, a read made only at the start).
+    /// The sign of the causal link where the model's runs start; `?` where it
+    /// pulls both ways or neither there, and for a read that is no causal link
+    /// (a table looked up, a read made only at the start).
     pub polarity: LinkPolarityName,
     /// Set when the read is made only as the model starts (a stock's initial
     /// value, an `INIT` argument): it sets where the reader starts and does
@@ -441,7 +442,7 @@ pub(crate) fn read_variables(
         Err(refusal) => (None, Some(refusal.error)),
     };
     let reads = crate::model_reads::model_reads(ws.project, model);
-    let polarities = crate::model_reads::polarities(ws, model);
+    let polarities = crate::model_reads::polarities(ws.project, model);
     let polarity = |read: &crate::model_reads::ModelRead| {
         let of = polarities.get(&(read.from.clone(), read.to.clone()));
         of.filter(|_| !read.start_only).copied()

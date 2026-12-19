@@ -189,8 +189,7 @@ fn test_ac3_3_sequential_patches() {
     }
 }
 
-/// Dry-run patches must not affect the db state visible to subsequent
-/// simlin_sim_new calls. After a dry_run patch that changes alpha from
+/// Dry-run patches must not affect what subsequent simlin_sim_new calls see. After a dry_run patch that changes alpha from
 /// 100 to 999, a simulation created afterwards must still see 100.
 #[test]
 fn test_dry_run_does_not_leak_staged_state() {
@@ -256,7 +255,7 @@ fn test_dry_run_does_not_leak_staged_state() {
 }
 
 /// Rejected patches (due to errors, when allow_errors=false) must not
-/// leak staged state to the db. After a rejected patch that introduces
+/// leak staged state. After a rejected patch that introduces
 /// an unknown dependency, sim_new must still see the original value.
 #[test]
 fn test_rejected_patch_does_not_leak_staged_state() {
@@ -626,7 +625,7 @@ fn test_incremental_compile_error_preserved_in_sim() {
 
 // ── AC2 verification tests ─────────────────────────────────────────────
 //
-// These tests verify salsa-consolidation.AC2: what a patch is refused for.
+// What a patch is refused for.
 
 /// AC2.1: Patch with a syntax error is rejected with a specific
 /// equation error code, and the model state is unchanged.

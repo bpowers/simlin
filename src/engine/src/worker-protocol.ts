@@ -104,7 +104,8 @@ export type WorkerRequest =
   | { type: 'simGetSeries'; requestId: number; handle: WorkerSimHandle; name: string }
   | { type: 'simGetVarNames'; requestId: number; handle: WorkerSimHandle }
   | { type: 'simGetResults'; requestId: number; handle: WorkerSimHandle }
-  | { type: 'simGetLinks'; requestId: number; handle: WorkerSimHandle };
+  | { type: 'simGetLinks'; requestId: number; handle: WorkerSimHandle }
+  | { type: 'simGetLoops'; requestId: number; handle: WorkerSimHandle };
 
 // ---- Response Messages ----
 
@@ -213,6 +214,7 @@ export const VALID_REQUEST_TYPES: ReadonlySet<string> = new Set([
   'simGetVarNames',
   'simGetResults',
   'simGetLinks',
+  'simGetLoops',
 ]);
 
 export function isValidRequest(msg: unknown): msg is WorkerRequest {

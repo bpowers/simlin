@@ -9,6 +9,7 @@ guards Python-level invariants.
 from __future__ import annotations
 
 import threading
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Self
 
 import numpy as np
@@ -31,7 +32,7 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
 
     from .model import Model
-    from .run import Run
+    from .run import DominantPeriod, Run, RunLoops
 
 
 class Sim:
@@ -282,20 +283,15 @@ class Sim:
     def get_links(self, include_internal: bool = False) -> list[Link]:
         """Get all causal links from the simulation.
 
-        If the simulation was run with LTM enabled, link scores will be included.
+        Each has its score at every step that was saved so far; before the
+        simulation has run, its polarity alone. A link that goes through a
+        ``SMTH1``, a macro or a sum inside an equation is one link, from the
+        variable that goes in to the one whose equation it is, and a module's
+        variables are named with it (``hares·births``).
 
         Args:
-            include_internal: When ``False`` (the default), macro/module-internal
-                synthetic nodes (the ``$:{var}:{n}:{func}`` macro-instantiation
-                internals and ``$:ltm:...`` LTM nodes, where ``:`` is the
-                reserved U+205A separator) are collapsed out of the returned
-                graph. Each chain ``X -> internal -> Y`` becomes a
-                single composite edge ``X -> Y`` whose polarity is the product
-                of the collapsed links and whose score is the composite
-                (largest-magnitude path) link score, so the contribution that
-                flows *through* a SMOOTH/DELAY/module is preserved rather than
-                dropped. When ``True``, the raw causal graph (including every
-                synthetic node) is returned.
+            include_internal: Has no effect. What a function is made of inside is
+                nobody's variable.
 
         Returns:
             List of Link objects with optional score data
@@ -349,101 +345,91 @@ class Sim:
             lib.simlin_free_links(links_ptr)
 
     def get_loops_runtime(self) -> list[Loop]:
-        """Get the exhaustive feedback loops with RUNTIME polarity.
+        """The feedback loops of what was run so far, the most important first.
 
-        This is the sim-bearing sibling of :meth:`Model.get_loops` (which takes
-        only a model and reports STRUCTURAL polarity).  It builds the same
-        exhaustive structural loop set, then reclassifies each loop's polarity
-        and ``polarity_confidence`` from its post-simulation
-        ``$:ltm:loop_score:{id}`` series, normalized to the loop's share of its
-        cycle partition at each step, via the engine's
-        ``reclassify_loops_from_results`` primitive (GH #679): the LTM papers'
-        Rux/Bux/U runtime classification with the 0.99 confidence gate, read on
-        the partition-relative series (the same series
-        :attr:`Loop.behavior_time_series` carries).  A loop
-        whose runtime score is never active keeps its structural classification;
-        loop ids are stable across the two surfaces.
+        Each has the polarity it showed, which for a loop of both signs is
+        ``MOSTLY_REINFORCING`` or ``MOSTLY_BALANCING`` where at least 0.99 of what
+        it did was of one, and ``UNDETERMINED`` otherwise. A loop that never acted
+        has the polarity its equations give it. The ids are those of
+        :attr:`Model.loops`.
 
-        This is the single Rust source of truth for runtime loop polarity.  It
-        is the only path on which the exhaustive loop surface can report
-        ``MOSTLY_REINFORCING`` / ``MOSTLY_BALANCING``, or a runtime sign flip the
-        static analysis could not express.  :attr:`Run.loops` is built directly
-        on this primitive (it attaches the per-step behavior series on top), so
-        the two report the same polarity / confidence / partition.
-
-        .. note::
-            **A2A (arrayed) classification.**  The engine primitive concatenates
-            ALL element slots of an arrayed loop's ``loop_score`` series into one
-            sample set before classifying, so an A2A loop with one reinforcing
-            element and one balancing element classifies ``UNDETERMINED`` -- the
-            whole-loop behavior rather than any single slot.  See the note on
-            ``engine::db::reclassify_loops_from_results`` in the Rust engine.
-
-        Requires the simulation to have been created with ``enable_ltm=True`` and
-        run to completion.
-
-        Returns:
-            List of Loop objects with runtime-reclassified polarity and
-            confidence (empty if the model has no feedback loops).
+        :attr:`Run.loops` has the same loops, with the share of each at every step.
 
         Raises:
             SimlinRuntimeError: If the simulation has no results (never run).
         """
+        return self._read_loops()[0]
+
+    def _run_loops(self) -> RunLoops:
+        """The loops with the share of each, and when each led."""
+        from .run import RunLoops
+
+        # One analysis answers every call below, so nothing may move the
+        # simulation between them.
+        with self._lock:
+            loops, periods, complete = self._read_loops()
+            scored: list[Loop] = []
+            for loop in loops:
+                try:
+                    shares = self.get_relative_loop_score(loop.id)
+                except SimlinRuntimeError:
+                    # The loops of a model with a conveyor or a queue have none.
+                    scored.append(loop)
+                    continue
+                scored.append(replace(loop, behavior_time_series=shares))
+        return RunLoops(tuple(scored), tuple(periods), complete)
+
+    def _read_loops(self) -> tuple[list[Loop], list[DominantPeriod], bool]:
+        """The loops of the run so far, when each led, and whether they are all."""
+        from .run import DominantPeriod
+
         with self._lock:
             self._check_alive()
             err_ptr = ffi.new("SimlinError **")
             loops_ptr = lib.simlin_analyze_get_loops_runtime(self._ptr, err_ptr)
             check_out_error(err_ptr, "Get runtime loops")
 
-        if loops_ptr == ffi.NULL:
-            return []
-
         try:
-            if loops_ptr.count == 0:
-                return []
-
             loops = []
             for i in range(loops_ptr.count):
                 c_loop = loops_ptr.loops[i]
-
-                variables = []
-                for j in range(c_loop.var_count):
-                    var_name = c_to_string(c_loop.variables[j])
-                    if var_name:
-                        variables.append(var_name)
-
+                names = (c_to_string(c_loop.variables[j]) for j in range(c_loop.var_count))
                 loops.append(
                     Loop(
                         id=c_to_string(c_loop.id) or f"loop_{i}",
-                        variables=tuple(variables),
+                        variables=tuple(name for name in names if name),
                         polarity=LoopPolarity(c_loop.polarity),
                         polarity_confidence=float(c_loop.polarity_confidence),
                         name=c_to_string(c_loop.name),
-                        # The runtime loops come from the same FFI loop list as
-                        # Model.get_loops, so they carry the same cycle-partition
-                        # index (GH #685).
                         partition=None if c_loop.partition < 0 else int(c_loop.partition),
                     )
                 )
-
-            return loops
-
+            periods = []
+            for i in range(loops_ptr.period_count):
+                c_period = loops_ptr.periods[i]
+                ids = (
+                    c_to_string(c_period.dominant_loops[j])
+                    for j in range(c_period.dominant_loop_count)
+                )
+                periods.append(
+                    DominantPeriod(
+                        dominant_loops=tuple(id for id in ids if id),
+                        start_time=float(c_period.start),
+                        end_time=float(c_period.end),
+                        partition=None if c_period.partition < 0 else int(c_period.partition),
+                    )
+                )
+            return loops, periods, bool(loops_ptr.complete)
         finally:
             lib.simlin_free_loops(loops_ptr)
 
     def get_ltm_mode(self) -> LtmMode:
-        """Return the LTM loop-enumeration mode this simulation resolved to.
-
-        The mode is determined when the simulation is created, so this is
-        available without running the simulation.
+        """Whether this simulation was asked for its loops, and they have scores.
 
         Returns:
-            :class:`~simlin.analysis.LtmMode`: ``DISABLED`` when the sim was
-            created with ``enable_ltm=False``, ``EXHAUSTIVE`` when every
-            feedback loop was enumerated, or ``DISCOVERY`` when the model
-            tripped the SCC-size gate (or discovery was requested directly)
-            so loops are found post-simulation from the recorded link
-            scores.
+            :class:`~simlin.analysis.LtmMode`: ``EXHAUSTIVE``, or ``DISABLED`` for
+            one created with ``enable_ltm=False`` and for a model with a conveyor
+            or a queue. The loops of any simulation can be asked for.
 
         Raises:
             SimlinRuntimeError: If the underlying query fails.
@@ -462,29 +448,11 @@ class Sim:
     ) -> NDArray[np.float64]:
         """Get the relative loop score time series for a specific loop.
 
-        The relative loop score normalizes a loop's raw ``loop_score`` by the
-        magnitudes of all loops that share its cycle-partition, so it reads as
-        the loop's fractional contribution to model behavior at each step.
-        Every element of an arrayed loop is one member of its element's
-        partition, alongside the loop's other elements, other arrayed loops'
-        elements and scalar loops, so the magnitudes over a partition's
-        members sum to 1 at every active step.
-
-        This requires the simulation to have been run with enable_ltm=True.
-
-        .. note::
-            **Pinned loops (``pin{n}`` ids) alone in their partition.** A
-            pinned loop is placed in its own single-slot cycle partition.  When
-            it is the *only* loop scored in that partition -- always the case in
-            discovery mode (where no enumerated loop scores exist), and in
-            exhaustive mode whenever the pin is the lone loop through its stock
-            -- normalization has nothing else to divide against, so the relative
-            score degenerates to exactly ``+1`` while the loop is active and
-            ``-1`` while it opposes (the sign of the raw score).  This is
-            expected, not a bug.  For a lone pin the **raw** ``loop_score``
-            series is the informative one: read it via :meth:`get_loop_score`,
-            which takes the same loop-id / ``element`` arguments as this
-            method (per-element access included, GH #998).
+        It is the loop's share of what all the loops of its cycle partition did at
+        each step, from -1 to 1, negative where it balances: the sizes of the shares
+        of a partition add up to 1 at every step at which it acts. A loop alone in
+        its partition has a share of 1 whatever it does, and :meth:`get_loop_score`
+        says more of it.
 
         Args:
             loop_id: The identifier of the loop (e.g. ``"r1"``).
@@ -494,18 +462,16 @@ class Sim:
                 dims (1-based, ``2``), or a tuple for multi-dim
                 loops (``("Boston", 2)``).  When ``None`` (default):
                 scalar loops return their single series; arrayed
-                loops return a signed argmax-abs aggregate across
-                slots (the dominant element's contribution at each
-                step, with sign preserved).
+                loops return what the loops of all elements are
+                together, or where the elements do not feed each other
+                the mean of what each is.
 
         Returns:
             NumPy array of relative loop scores over time.
 
         Raises:
-            SimlinRuntimeError: If LTM wasn't enabled, the loop
-                doesn't exist, the element name isn't found in the
-                loop's dimension, or the dimension count of
-                ``element`` doesn't match the loop's arity.
+            SimlinRuntimeError: If the simulation has not run, there is no
+                such loop, or it has no such element.
         """
         with self._lock:
             self._check_alive()
@@ -538,36 +504,21 @@ class Sim:
     ) -> NDArray[np.float64]:
         """Get the RAW loop score time series for a specific loop (GH #998).
 
-        The raw sibling of :meth:`get_relative_loop_score`: same loop-id and
-        ``element`` arguments, same slot resolution, but the series is the
-        loop's raw ``loop_score`` with NO partition normalization.
-
-        This is the informative series for a loop ALONE in its cycle
-        partition (most notably a lone pinned loop), whose relative score
-        degenerates to exactly ``±1`` by construction.  Unlike reading the
-        raw synthetic through :meth:`get_series` -- which resolves to
-        element 0 only on an arrayed loop -- this accessor supports
-        per-element access through the same subscript resolution the
-        relative accessor uses.
+        It is the product of the scores of its links, before it is made a share of
+        its cycle partition: what says something of a loop that is alone in its
+        partition, whose share is 1 whatever it does.
 
         Args:
-            loop_id: The identifier of the loop (e.g. ``"r1"``, ``"pin1"``).
+            loop_id: The identifier of the loop (e.g. ``"r1"``).
             element: For arrayed (Apply-to-All) loops, the specific element
                 slot to read (same forms as
-                :meth:`get_relative_loop_score`).  When ``None``: scalar
-                loops return their single series; arrayed loops return the
-                signed argmax-abs aggregate across slots -- note the
-                dominant slot is picked by raw magnitude here and by
-                relative magnitude there, so the two bare aggregates can
-                pick different slots when slots sit in different partitions.
+                :meth:`get_relative_loop_score`).
 
         Returns:
             NumPy array of raw loop scores over time.
 
         Raises:
-            SimlinRuntimeError: If LTM wasn't enabled, the loop doesn't
-                exist, or the ``element`` doesn't resolve (same error surface
-                as :meth:`get_relative_loop_score`).
+            SimlinRuntimeError: As :meth:`get_relative_loop_score`.
         """
         with self._lock:
             self._check_alive()
@@ -594,19 +545,13 @@ class Sim:
             return results
 
     def get_loop_element_count(self, loop_id: str) -> int:
-        """Return the number of element slots a loop's score series occupies.
+        """Return how many loops an id stands for.
 
-        Scalar loops return ``1``; arrayed (Apply-to-All) loops return
-        the product of their dimension lengths.  Useful when callers
-        want to detect whether a loop supports subscripted access via
-        :meth:`get_relative_loop_score` before passing an ``element``
-        argument.
+        One, or as many as the elements of an array have alike, each of which can be
+        read by its ``element`` (:meth:`get_relative_loop_score`).
 
         Raises:
-            SimlinRuntimeError: If the loop is not present in the LTM
-                snapshot (e.g. the sim was created with
-                ``enable_ltm=False``, or the loop was added in a
-                later patch).
+            SimlinRuntimeError: If there is no such loop.
         """
         with self._lock:
             self._check_alive()
@@ -637,9 +582,8 @@ class Sim:
     def get_run(self) -> Run:
         """Get simulation results as a Run object.
 
-        Loop analysis is included if the simulation was created with
-        enable_ltm=True. Can be called mid-run for partial results; calling
-        it on a simulation with no results yet raises ``SimlinRuntimeError``.
+        Can be called mid-run for partial results; calling it on a simulation
+        with no results yet raises ``SimlinRuntimeError``.
 
         The returned Run is a self-contained snapshot taken at call time: it
         stays fully usable after this Sim is closed (e.g. after the

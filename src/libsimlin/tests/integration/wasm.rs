@@ -13,7 +13,7 @@
 //! stride from the results region (using only the returned layout) is checked
 //! against the bytecode VM via `simlin_sim_get_series`.
 
-mod incremental;
+mod compile;
 
 use std::ptr;
 
@@ -395,81 +395,6 @@ fn compile_to_wasm_unsupported_model_surfaces_error() {
             "error message should describe the codegen failure, got: {msg}"
         );
         // Both output buffers stay NULL on failure.
-        assert!(
-            out_wasm.is_null() && out_wasm_len == 0,
-            "wasm buffer stays NULL on error"
-        );
-        assert!(
-            out_layout.is_null() && out_layout_len == 0,
-            "layout buffer stays NULL on error"
-        );
-
-        simlin_error_free(err);
-        simlin_model_unref(model);
-        simlin_project_unref(project);
-    }
-}
-
-/// wasm-ltm.AC3.1 (FFI side): an LTM-enabled compile of an unlowerable model
-/// returns a clean `SimlinError` with both output buffers NULL and never
-/// panics across the FFI boundary. The fixture combines a real feedback loop
-/// (so LTM is genuinely enabled and link/loop scores would be emitted on the
-/// VM path) with `SUM(source[lo:hi])` -- the dynamic-range subscript the
-/// fully-unrolled emitter cannot express (GH #612). Loaded from a real XMILE
-/// file rather than a `TestProject` builder so the same fixture serves the
-/// engine-level twin (`unsupported_ltm_model_returns_wasmgen_error` in
-/// `simulate_ltm_wasm.rs`) and the TS twin in `wasm-ltm.test.ts`.
-#[test]
-fn compile_to_wasm_unsupported_ltm_model_surfaces_error() {
-    let path = std::path::Path::new("../../test/ltm_dynamic_range_unsupported/model.stmx");
-    let stmx =
-        std::fs::read(path).unwrap_or_else(|e| panic!("missing fixture {}: {e}", path.display()));
-    unsafe {
-        let mut err: *mut SimlinError = ptr::null_mut();
-        let project = simlin_project_open_xmile(stmx.as_ptr(), stmx.len(), &mut err);
-        assert!(err.is_null(), "open_xmile must succeed for a valid XMILE");
-        assert!(!project.is_null());
-
-        let model_name = std::ffi::CString::new("main").unwrap();
-        let mut err: *mut SimlinError = ptr::null_mut();
-        let model = simlin_project_get_model(project, model_name.as_ptr(), &mut err);
-        assert!(err.is_null(), "get_model must succeed");
-        assert!(!model.is_null());
-
-        let mut out_wasm: *mut u8 = ptr::null_mut();
-        let mut out_wasm_len: usize = 0;
-        let mut out_layout: *mut u8 = ptr::null_mut();
-        let mut out_layout_len: usize = 0;
-        let mut err: *mut SimlinError = ptr::null_mut();
-        // Phase 1's 8-arg signature with the LTM flag set: this is the path
-        // an LTM-on-wasm caller takes, and the failure must surface cleanly
-        // here -- not panic across the FFI boundary and not silently fall
-        // back to a non-LTM blob.
-        simlin_model_compile_to_wasm(
-            model,
-            /* ltm_enabled */ true,
-            /* ltm_discovery_mode */ false,
-            &mut out_wasm,
-            &mut out_wasm_len,
-            &mut out_layout,
-            &mut out_layout_len,
-            &mut err,
-        );
-
-        assert!(
-            !err.is_null(),
-            "an unsupported LTM model must populate out_error (no panic, no silent success)"
-        );
-        let msg_ptr = simlin_error_get_message(err);
-        assert!(!msg_ptr.is_null(), "the error must carry a message");
-        let msg = std::ffi::CStr::from_ptr(msg_ptr).to_str().unwrap();
-        assert!(
-            msg.contains("ViewRangeDynamic") || msg.contains("code generation failed"),
-            "error message should describe the codegen failure, got: {msg}"
-        );
-
-        // Both output buffers stay NULL on failure -- no half-populated blob,
-        // no layout-without-blob (or vice versa) the caller could misread.
         assert!(
             out_wasm.is_null() && out_wasm_len == 0,
             "wasm buffer stays NULL on error"
@@ -993,19 +918,15 @@ unsafe fn vm_series(
     results
 }
 
-// ── from-wasm analyze parity (phase 2 subcomponent B, tasks 4 & 5) ─────────
+// ── the loops and links of a run that a module made ──────────────────────
 
-/// Read the logistic-growth-LTM fixture from the repo `test/` tree.  This is
-/// a small scalar LTM model -- 1 stock, 1 flow, 4 auxes, one reinforcing
-/// feedback loop -- so it exercises the full link-score + rel-loop-score
-/// path without the surface area an arrayed model would add (which Phase 4
-/// covers).
+/// A model of one stock with a loop of each sign.
 fn read_logistic_growth_stmx() -> Vec<u8> {
     let path = std::path::Path::new("../../test/logistic_growth_ltm/logistic_growth.stmx");
     std::fs::read(path).unwrap_or_else(|e| panic!("missing fixture {}: {e}", path.display()))
 }
 
-/// Run the LTM-enabled wasm blob and lift out its full result slab (the
+/// Run the wasm blob and lift out its full result slab (the
 /// `n_chunks * n_slots` f64 region starting at `results_offset` in the
 /// blob's linear memory).  Mirrors the `run_and_stride` pattern but returns
 /// every variable's column rather than one variable's series.
@@ -1033,8 +954,7 @@ fn run_and_extract_slab(wasm: &[u8], layout: &ParsedLayout) -> Vec<u8> {
 }
 
 /// Container holding everything a parity test needs after compiling +
-/// running the wasm blob with LTM enabled.  The held buffers are freed by
-/// `Drop`.
+/// running the wasm blob.  The held buffers are freed by `Drop`.
 struct WasmRun {
     project: *mut SimlinProject,
     model: *mut SimlinModel,
@@ -1055,11 +975,10 @@ impl Drop for WasmRun {
     }
 }
 
-/// Compile the logistic-growth LTM model to a wasm blob (with `ltm_enabled =
-/// true`), run it under the DLR-FT interpreter, and return both the raw
-/// blob outputs (held for the FFI parity calls) and the strided slab the
-/// host extracted out of linear memory.
-unsafe fn compile_and_run_logistic_growth_ltm() -> WasmRun {
+/// Compile the logistic-growth model to a wasm blob, run it under the DLR-FT
+/// interpreter, and return both the raw blob outputs (held for the FFI parity
+/// calls) and the strided slab the host extracted out of linear memory.
+unsafe fn compile_and_run_logistic_growth() -> WasmRun {
     let stmx = read_logistic_growth_stmx();
     let mut err: *mut SimlinError = ptr::null_mut();
     let project = simlin_project_open_xmile(stmx.as_ptr(), stmx.len(), &mut err);
@@ -1077,11 +996,9 @@ unsafe fn compile_and_run_logistic_growth_ltm() -> WasmRun {
     let mut out_layout: *mut u8 = ptr::null_mut();
     let mut out_layout_len: usize = 0;
     let mut err: *mut SimlinError = ptr::null_mut();
-    // Compile with the new ABI flag carried by Phase 1's signature change:
-    // `ltm_enabled = true`, `ltm_discovery_mode = false`.
     simlin_model_compile_to_wasm(
         model,
-        true,
+        false,
         false,
         &mut out_wasm,
         &mut out_wasm_len,
@@ -1089,10 +1006,7 @@ unsafe fn compile_and_run_logistic_growth_ltm() -> WasmRun {
         &mut out_layout_len,
         &mut err,
     );
-    assert!(
-        err.is_null(),
-        "compile_to_wasm(ltm_enabled=true) must succeed for the scalar LTM model"
-    );
+    assert!(err.is_null(), "compile_to_wasm must succeed");
     assert!(!out_wasm.is_null() && out_wasm_len > 0);
     assert!(!out_layout.is_null() && out_layout_len > 0);
 
@@ -1112,26 +1026,22 @@ unsafe fn compile_and_run_logistic_growth_ltm() -> WasmRun {
     }
 }
 
-/// Run the VM oracle on the same logistic-growth model with LTM enabled and
+/// Run the same logistic-growth model in a simulation and
 /// return the FFI `SimlinLinks*` from `simlin_analyze_get_links`.  Caller
 /// frees with `simlin_free_links`.  Borrows the already-opened project so
-/// it can share the project handle with the from-wasm caller (and therefore
-/// the same db / sync state).
+/// it can share the project handle with the from-wasm caller.
 unsafe fn vm_oracle_links(project: *mut SimlinProject) -> *mut SimlinLinks {
     let model_name = std::ffi::CString::new("main").unwrap();
     let mut err: *mut SimlinError = ptr::null_mut();
     let model = simlin_project_get_model(project, model_name.as_ptr(), &mut err);
     assert!(err.is_null());
     let mut err: *mut SimlinError = ptr::null_mut();
-    let sim = simlin_sim_new(model, true, &mut err);
-    assert!(err.is_null(), "sim_new with enable_ltm=true must succeed");
+    let sim = simlin_sim_new(model, false, &mut err);
+    assert!(err.is_null(), "sim_new must succeed");
     let mut err: *mut SimlinError = ptr::null_mut();
     simlin_sim_run_to_end(sim, &mut err);
     assert!(err.is_null(), "VM run_to_end must succeed");
     let mut err: *mut SimlinError = ptr::null_mut();
-    // Raw graph (include_internal=true) so the VM/wasm parity test below
-    // compares the same view on both sides; logistic_growth has no macros, so
-    // the collapsed view would be identical anyway.
     let links = simlin_analyze_get_links(sim, true, &mut err);
     assert!(err.is_null(), "VM analyze_get_links must succeed");
     assert!(!links.is_null());
@@ -1184,7 +1094,7 @@ unsafe fn snapshot_links(links: *mut SimlinLinks) -> Vec<LinkSnapshot> {
 #[test]
 fn links_from_wasm_match_vm() {
     unsafe {
-        let run = compile_and_run_logistic_growth_ltm();
+        let run = compile_and_run_logistic_growth();
 
         let mut err: *mut SimlinError = ptr::null_mut();
         let from_wasm = simlin_analyze_links_from_wasm_results(
@@ -1373,26 +1283,14 @@ unsafe fn from_wasm_rel_loop_series(run: &WasmRun, loop_id: &str, n_chunks: usiz
     scores
 }
 
-/// AC2.2: rel-loop-score series returned by
-/// `simlin_analyze_rel_loop_score_from_wasm_results` match the VM oracle to
-/// within 1e-6 for every loop id `simlin_analyze_get_loops` enumerates on a
-/// scalar LTM model.
-///
-/// The logistic-growth scalar fixture only exposes scalar (bare-id) loops, so
-/// the subscripted-id parity that Phase 4 covers is asserted via the existing
-/// VM-rel-loop-score tests in `tests/analysis.rs` (the
-/// `test_arrayed_*`/`test_subscripted_*` suite) -- the new from-wasm twin
-/// will pick up subscripted-id coverage when Phase 4's arrayed wasm-LTM
-/// model lands.  Documenting the deferral here so a reader doesn't read this
-/// test's "scalar only" coverage as a gap.
+/// The shares that `simlin_analyze_rel_loop_score_from_wasm_results` gives are
+/// those of a simulation of the same model, for every loop it has. How an id names
+/// the loop of one element is `find`'s business, which both go through.
 #[test]
 fn rel_loop_score_from_wasm_matches_vm() {
     unsafe {
-        let run = compile_and_run_logistic_growth_ltm();
+        let run = compile_and_run_logistic_growth();
 
-        // Enumerate the loop ids by going through the VM FFI's
-        // simlin_analyze_get_loops (the loop set is structure-driven, so
-        // the choice of FFI here is incidental -- both backends agree).
         let mut err: *mut SimlinError = ptr::null_mut();
         let loops = simlin_analyze_get_loops(run.model, &mut err);
         assert!(err.is_null(), "analyze_get_loops must succeed");
@@ -1409,9 +1307,6 @@ fn rel_loop_score_from_wasm_matches_vm() {
             .collect();
         simlin_free_loops(loops);
 
-        // Build a VM-backed sim once, reuse it across all loop ids -- the
-        // VM-side cache amortizes the partition denominators across queries
-        // (mirrors how `pysimlin`/the TS engine drive the FFI).
         let model_name = std::ffi::CString::new("main").unwrap();
         let mut err: *mut SimlinError = ptr::null_mut();
         let vm_model = simlin_project_get_model(run.project, model_name.as_ptr(), &mut err);
@@ -1428,7 +1323,6 @@ fn rel_loop_score_from_wasm_matches_vm() {
         assert!(err.is_null());
 
         let mut any_nonzero = false;
-        let mut subscripted_seen = false;
         for loop_id in &loop_ids {
             let vm = vm_rel_loop_series(vm_sim, loop_id, step_count);
             let from_wasm = from_wasm_rel_loop_series(&run, loop_id, step_count);
@@ -1446,21 +1340,11 @@ fn rel_loop_score_from_wasm_matches_vm() {
                     any_nonzero = true;
                 }
             }
-            if loop_id.contains('[') {
-                subscripted_seen = true;
-            }
         }
         assert!(
             any_nonzero,
             "expected at least one nonzero rel-loop-score sample across all loops"
         );
-
-        // The scalar logistic-growth model has no subscripted loop ids.  When
-        // Phase 4 lands an arrayed wasm-LTM fixture, the assertion below will
-        // exercise the subscripted-id path in this same test (rather than a
-        // separate one); for now, the assertion is a documented deferral, not
-        // a coverage gap.
-        let _ = subscripted_seen;
     }
 }
 
@@ -1479,7 +1363,7 @@ fn rel_loop_score_from_wasm_matches_vm() {
 #[test]
 fn links_from_wasm_truncated_slab_matches_prefix() {
     unsafe {
-        let run = compile_and_run_logistic_growth_ltm();
+        let run = compile_and_run_logistic_growth();
         let layout = parse_layout(std::slice::from_raw_parts(
             run.layout_bytes_ptr,
             run.layout_bytes_len,
@@ -1542,12 +1426,6 @@ fn links_from_wasm_truncated_slab_matches_prefix() {
             let full_scores = full_map
                 .remove(&k)
                 .unwrap_or_else(|| panic!("truncated run produced unknown link {:?}", k));
-            // Empty score series means "this edge has no LTM column" (e.g.
-            // self-loops); both calls agree on that by construction.
-            if full_scores.is_empty() {
-                assert!(h.3.is_empty(), "link {:?} should also be unscored", k);
-                continue;
-            }
             assert_eq!(
                 h.3.len(),
                 half_rows,
@@ -1583,7 +1461,7 @@ fn links_from_wasm_truncated_slab_matches_prefix() {
 #[test]
 fn links_from_wasm_rejects_invalid_slab_lengths() {
     unsafe {
-        let run = compile_and_run_logistic_growth_ltm();
+        let run = compile_and_run_logistic_growth();
         let layout = parse_layout(std::slice::from_raw_parts(
             run.layout_bytes_ptr,
             run.layout_bytes_len,

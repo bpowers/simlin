@@ -1,11 +1,8 @@
-"""A detected loop's ``variables`` is its element circuit, each node once.
+"""A loop's ``variables`` is its circuit, each variable once.
 
-The fixture is the arrays investigation's ``bare_reducer`` model: a
-per-element growth loop closed through ``total = SUM(pop)``.  Its three mixed
-loops were reported as ``growth -> pop[boston] -> total -> growth[boston]``
-(four nodes, ``growth`` twice, once bare); the engine's
-``mixed_loops_through_a_variable_backed_reducer_report_the_element_circuit``
-pins the same sequences on the Rust side.
+The fixture is a per-element growth loop closed through ``total = SUM(pop)``. The
+loops of all elements are one, by the names of the variables without elements, and
+the elements meet in the total, so ``Model.analyze`` has them as one too.
 """
 
 from __future__ import annotations
@@ -59,25 +56,19 @@ def _bare_reducer_json() -> dict[str, Any]:
     }
 
 
-def _rotation(nodes: tuple[str, ...]) -> tuple[str, ...]:
-    start = min(range(len(nodes)), key=lambda i: nodes[i])
-    return nodes[start:] + nodes[:start]
-
-
-def test_mixed_loops_through_a_reducer_report_the_element_circuit(tmp_path: Path) -> None:
+def test_loops_through_a_total_report_their_circuit_once(tmp_path: Path) -> None:
     path = tmp_path / "bare_reducer.sd.json"
     path.write_text(json.dumps(_bare_reducer_json()))
     model = simlin.load(path)
-    cycles = set()
-    for loop in model.loops:
-        assert len(set(loop.variables)) == len(loop.variables), (loop.id, loop.variables)
-        cycles.add(_rotation(tuple(loop.variables)))
-    assert cycles == {
-        _rotation(("pop", "growth")),
-        _rotation(("growth[nyc]", "pop[nyc]", "total")),
-        _rotation(("growth[boston]", "pop[boston]", "total")),
-        _rotation(("growth[la]", "pop[la]", "total")),
-    }
-    # The runtime surface reports the same circuits.
+    circuits = {("growth", "pop"), ("growth", "pop", "total")}
+    assert {loop.variables for loop in model.loops} == circuits
     run = model.run(analyze_loops=True)
-    assert {_rotation(tuple(lp.variables)) for lp in run.loops} == cycles
+    analysis = model.analyze()
+    for loops in (run.loops, analysis.loops):
+        assert {loop.variables for loop in loops} == circuits
+    # No loop leads where elements meet in a total.
+    assert run.dominant_periods == analysis.dominant_periods == ()
+    with model.simulate() as sim:
+        sim.run_to_end()
+        for loop in run.loops:
+            assert sim.get_loop_element_count(loop.id) == 3

@@ -72,8 +72,7 @@ class TestLtmReinforcingLoop:
         sim = model.simulate(enable_ltm=True)
         sim.run_to_end()
 
-        loop_score_var = f"$\u205altm\u205aloop_score\u205a{r_loop.id}"
-        loop_scores = sim.get_series(loop_score_var)
+        loop_scores = sim.get_loop_score(r_loop.id)
 
         # Filter out NaN and zero values (initial timesteps and equilibrium)
         valid_scores = [s for s in loop_scores if not math.isnan(s) and s != 0.0]
@@ -162,8 +161,7 @@ class TestLtmBalancingLoop:
         sim = model.simulate(enable_ltm=True)
         sim.run_to_end()
 
-        loop_score_var = f"$\u205altm\u205aloop_score\u205a{b_loop.id}"
-        loop_scores = sim.get_series(loop_score_var)
+        loop_scores = sim.get_loop_score(b_loop.id)
 
         # Filter out NaN and zero values (initial timesteps and equilibrium)
         valid_scores = [s for s in loop_scores if not math.isnan(s) and s != 0.0]
@@ -177,85 +175,36 @@ class TestLtmBalancingLoop:
             )
 
 
-class TestLtmModuleBoundaryReclassification:
-    """GH #679 regression guard: `Run.loops` already reclassifies an
-    exhaustive-mode loop whose static polarity is Undetermined from its runtime
-    loop-score series (this is pre-existing pysimlin behavior, predating the
-    GH #679 engine work).  This test pins the module-boundary case that GH #679
-    called out -- a loop through a module whose static polarity is Unknown --
-    so the existing Python reclassification cannot silently regress."""
+class TestALoopThroughAFunction:
+    """A loop through ``SMTH1`` and a parabola, which rises where the run is: the
+    model's loop and the run's say so, by one id."""
 
-    def test_module_loop_undetermined_structural_reclassifies_to_reinforcing(
-        self,
-    ) -> None:
-        """A loop that runs `s -> SMTH1(s) -> parabola(effect) -> s` is
-        structurally Undetermined (the parabola makes the smoothed-output ->
-        effect link Unknown), but the simulation stays on the rising arm of
-        the parabola so the runtime loop score is single-signed positive.
-
-        `Model.loops` (pre-simulation, structural) reports `U`; `Run.loops`
-        (post-simulation) must report `R`, with the loop id unchanged."""
-        project = Project.new(
-            name="module_parabola",
-            sim_start=0.0,
-            sim_stop=8.0,
-            dt=1.0,
-        )
+    def test_it_is_reinforcing_where_the_parabola_rises(self) -> None:
+        project = Project.new(name="module_parabola", sim_start=0.0, sim_stop=8.0, dt=1.0)
         model = project.main_model
         with model.edit() as (_current, patch):
             from simlin.types import Aux, Flow, Stock
 
             patch.upsert(Stock(name="s", initial_equation="100", inflows=["growth"], outflows=[]))
             patch.upsert(Aux(name="smoothed", equation="SMTH1(s, 3)"))
-            # A parabola in the smoothed output: the smoothed value appears
-            # with conflicting signs, so the static analyzer cannot sign the
-            # smoothed -> effect link and the loop is structurally Undetermined.
-            patch.upsert(
-                Aux(
-                    name="effect",
-                    equation="smoothed * (1000 - smoothed) / 100000",
-                )
-            )
+            patch.upsert(Aux(name="effect", equation="smoothed * (1000 - smoothed) / 100000"))
             patch.upsert(Flow(name="growth", equation="effect"))
 
-        # The structural surface (no runtime data) classifies the loop as U.
-        structural = model.loops
-        assert len(structural) == 1, "expected exactly one feedback loop"
-        assert structural[0].polarity == LoopPolarity.UNDETERMINED, (
-            "static polarity through the parabola-consumed module output is "
-            f"Undetermined, got {structural[0].polarity}"
-        )
-        structural_id = structural[0].id
-
         run = model.run(analyze_loops=True)
-        assert run.ltm_mode == "exhaustive"
-        loops = run.loops
-        assert len(loops) == 1, "expected exactly one behavioral loop"
-        loop = loops[0]
-        assert loop.polarity == LoopPolarity.REINFORCING, (
-            "the runtime loop score is single-signed positive, so the loop must "
-            f"reclassify to Reinforcing, not stay Undetermined; got {loop.polarity}"
-        )
-        assert loop.id == structural_id, (
-            "the loop id must stay stable across runtime reclassification "
-            f"(structural {structural_id} vs behavioral {loop.id})"
-        )
+        for loops in (model.loops, run.loops):
+            assert [(loop.id, loop.polarity) for loop in loops] == [
+                ("r1", LoopPolarity.REINFORCING)
+            ]
 
 
 class TestRuntimeLoopsFfiAgreesWithPython:
-    """GH #679/#685: `Run.loops` is the single authoritative runtime loop
-    surface -- its polarity / confidence / partition come from the engine's
-    `reclassify_loops_from_results` primitive (bound as `Sim.get_loops_runtime`,
-    the all-slots Rust source of truth), with `behavior_time_series` attached on
-    top.  These tests pin that `Run.loops` reports the engine's runtime
-    classification (not the static structural one) and that the low-level
-    `Sim.get_loops_runtime` primitive it builds on still behaves."""
+    """`Run.loops` has the loops of `Sim.get_loops_runtime`, with the share of each
+    at every step."""
 
     def _sign_flipping_logistic(self) -> Project:
-        """A logistic loop whose runtime loop_score straddles zero: the
-        `stock -> net` link is reinforcing while `stock < K/2` and balancing
-        once it saturates, so the static analyzer cannot sign it (structurally
-        Undetermined) but the simulation expresses both signs."""
+        """A logistic loop whose score straddles zero: it is reinforcing while
+        `stock < K/2`, as it is where the run starts, and balancing once it
+        saturates."""
         project = Project.new(
             name="logistic_flip",
             sim_start=0.0,
@@ -305,50 +254,34 @@ class TestRuntimeLoopsFfiAgreesWithPython:
         assert run_loop.behavior_time_series is not None
 
     def test_run_loops_differs_from_structural(self) -> None:
-        """`Run.loops` must report a label/confidence the STRUCTURAL surface
-        (`Model.loops`) cannot: the structural loop is Undetermined at
-        confidence 0.0, the runtime one carries a genuine dominance ratio."""
+        """The model's loop has the sign it has where a run starts, and the run's
+        says that it showed both."""
         project = self._sign_flipping_logistic()
         model = project.main_model
 
         structural = model.loops
         assert len(structural) == 1
-        assert structural[0].polarity == LoopPolarity.UNDETERMINED
-        assert structural[0].polarity_confidence == 0.0
+        assert structural[0].polarity == LoopPolarity.REINFORCING
+        assert structural[0].polarity_confidence == 1.0
 
         run = model.run(analyze_loops=True)
         run_loop = run.loops[0]
-        # A strictly-intermediate confidence is only reachable when the runtime
-        # loop_score series carries both signs -- evidence of the sign flip.
+        assert run_loop.polarity == LoopPolarity.UNDETERMINED
         assert 0.0 < run_loop.polarity_confidence < 1.0, (
             "the sign-straddling loop must reclassify to a strictly intermediate "
             f"confidence, got {run_loop.polarity_confidence}"
         )
 
-    def test_runtime_loops_empty_without_ltm(self) -> None:
-        """When LTM is disabled the loop_score series are absent, so the engine
-        primitive leaves the structural loops untouched; the FFI still returns
-        them (the structural set) rather than erroring."""
+    def test_runtime_loops_are_there_without_being_asked_for(self) -> None:
+        """A simulation that was not made for its loops has them all the same."""
         project = self._sign_flipping_logistic()
         sim = project.main_model.simulate(enable_ltm=False)
         sim.run_to_end()
-        # No LTM -> no loop_score columns -> structural classification preserved.
         loops = sim.get_loops_runtime()
-        assert len(loops) == 1
-        assert loops[0].polarity == LoopPolarity.UNDETERMINED
+        assert [loop.polarity for loop in loops] == [LoopPolarity.UNDETERMINED]
 
-    def test_run_loops_arrayed_uses_engine_all_slots_classification(self) -> None:
-        """On an ARRAYED (A2A) model, `Run.loops` must report the engine's
-        all-slots runtime classification, not a slot-0-only one.
-
-        This pins the GH #679/#685 consolidation: `Run.loops` sources polarity /
-        confidence / partition from the engine primitive
-        (`Sim.get_loops_runtime`), which concatenates ALL element slots of an
-        arrayed loop's `loop_score` before classifying.  Before the
-        consolidation `Run.loops` reclassified off slot 0 only, which could
-        disagree with the engine on a sign-heterogeneous arrayed loop; now the
-        two surfaces are the same source of truth by construction.
-        """
+    def test_run_loops_of_an_array_are_those_of_the_sim(self) -> None:
+        """On a model with arrays too, where a loop is of all elements."""
         import os
         from pathlib import Path
 

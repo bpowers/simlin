@@ -1409,20 +1409,13 @@ fn test_rel_loop_score_partition_sums_to_one_for_in_partition_loops() {
     }
 }
 
-/// GH #750 (the FFI streaming path): two UNRELATED loops whose only state
-/// lives inside different module instances both resolve a `None` cycle
-/// partition.  The relative-loop-score FFI must normalize each ALONE (its
-/// score is 0 or +/-1 at every step), not against the other's activity --
-/// the streaming `ensure_denom_for_element` membership rule must match the
-/// engine's full-sweep `NormGroup::Solo` grouping.
+/// A module's stock is a stock like any other: two loops that go through a module
+/// each compete with the loop inside it, and not with each other.
 #[test]
-fn test_rel_loop_score_unpartitioned_loops_do_not_cross_normalize() {
+fn loops_through_modules_compete_with_those_inside_them() {
     use simlin_base::datamodel;
 
-    // Two disjoint module-internal-stock loops:
     //   driver{i} -> sub{i}(internal INTEG) -> reader{i} -> driver{i}
-    // Different gains so the two raw loop scores genuinely differ (a pooled
-    // denominator would visibly dilute both).
     let mut p = TestProject::new("two_module_loops")
         .with_sim_time(0.0, 12.0, 0.25)
         .aux("driver1", "100 + reader1 * 0.5", None)
@@ -1447,97 +1440,42 @@ fn test_rel_loop_score_unpartitioned_loops_do_not_cross_normalize() {
                 compat: datamodel::Compat::default(),
             }));
     }
+    let sub = TestProject::new("sub")
+        .aux("input", "0", None)
+        .flow("chg", "(input - output) / 3", None)
+        .stock("output", "0", &["chg"], &[], None)
+        .build_datamodel();
     p.models.push(datamodel::Model {
         name: "sub".to_string(),
-        sim_specs: None,
-        variables: vec![
-            datamodel::Variable::Aux(datamodel::Aux {
-                ident: "input".to_string(),
-                equation: datamodel::Equation::Scalar("0".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                ai_state: None,
-                uid: None,
-                compat: datamodel::Compat::default(),
-            }),
-            datamodel::Variable::Flow(datamodel::Flow {
-                ident: "chg".to_string(),
-                equation: datamodel::Equation::Scalar("(input - output) / 3".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                ai_state: None,
-                uid: None,
-                compat: datamodel::Compat::default(),
-            }),
-            datamodel::Variable::Stock(datamodel::Stock {
-                ident: "output".to_string(),
-                equation: datamodel::Equation::Scalar("0".to_string()),
-                documentation: String::new(),
-                units: None,
-                inflows: vec!["chg".to_string()],
-                outflows: vec![],
-                ai_state: None,
-                uid: None,
-                compat: datamodel::Compat::default(),
-            }),
-        ]
-        .into(),
-        views: vec![],
-        loop_metadata: vec![],
-        groups: vec![],
-        macro_spec: None,
+        ..sub.models[0].clone()
     });
-
-    let project = engine_serde::serialize(&p).unwrap();
-    let buf = project.encode_to_vec();
+    let buf = engine_serde::serialize(&p).unwrap().encode_to_vec();
 
     unsafe {
+        let (proj, model, sim) = open_arrayed_sim_with_ltm(&buf);
         let mut err: *mut SimlinError = ptr::null_mut();
-        let proj = simlin_project_open_protobuf(buf.as_ptr(), buf.len(), &mut err);
+        let loops = simlin_analyze_get_loops_runtime(sim, &mut err);
         assert!(err.is_null());
-        err = ptr::null_mut();
-        let model = simlin_project_get_model(proj, ptr::null(), &mut err);
-        assert!(err.is_null());
-        err = ptr::null_mut();
-        let sim = simlin_sim_new(model, true, &mut err);
-        assert!(err.is_null());
-        err = ptr::null_mut();
-        simlin_sim_run_to_end(sim, &mut err);
-        assert!(err.is_null());
+        let partitions = std::slice::from_raw_parts((*loops).partitions, (*loops).partition_count);
+        let stocks: std::collections::BTreeSet<Vec<String>> = partitions
+            .iter()
+            .map(|p| c_string_array(p.stocks, p.stock_count))
+            .collect();
+        let of = |i: &str| vec![format!("sub{i}\u{b7}output")];
+        assert_eq!(stocks, std::collections::BTreeSet::from([of("1"), of("2")]));
 
-        err = ptr::null_mut();
-        let loops = simlin_analyze_get_loops(model, &mut err);
-        assert!(err.is_null());
-        let loop_slice = std::slice::from_raw_parts((*loops).loops, (*loops).count);
-        assert_eq!(
-            (*loops).count,
-            2,
-            "the two disjoint module loops must both surface"
-        );
-
-        let mut saw_active = false;
-        for l in loop_slice {
-            let id = CStr::from_ptr(l.id).to_str().unwrap().to_string();
-            assert_eq!(
-                l.partition, -1,
-                "a module-internal-stock loop has no parent-level partition"
-            );
-            let rel = get_rel_score(sim, &id);
-            for (t, &v) in rel.iter().enumerate() {
-                assert!(
-                    v == 0.0 || (v.abs() - 1.0).abs() < 1e-12,
-                    "an unpartitioned loop normalizes alone, so its relative \
-                     score is 0 or +/-1; {id}[{t}] = {v}"
-                );
-                if v != 0.0 {
-                    saw_active = true;
-                }
-            }
+        let mut sums = vec![vec![0.0; 49]; 2];
+        for l in std::slice::from_raw_parts((*loops).loops, (*loops).count) {
+            let id = CStr::from_ptr(l.id).to_str().unwrap();
+            let sum = &mut sums[l.partition as usize];
+            let shares = get_rel_score(sim, id);
+            sum.iter_mut()
+                .zip(shares)
+                .for_each(|(sum, s)| *sum += s.abs());
         }
-        assert!(saw_active, "the loops transfer signal, so scores activate");
-
+        for sum in sums {
+            assert!(sum[1..].iter().all(|s| (s - 1.0).abs() < 1e-12), "{sum:?}");
+        }
         simlin_free_loops(loops);
         simlin_sim_unref(sim);
         simlin_model_unref(model);
@@ -2015,49 +1953,12 @@ fn test_raw_loop_score_per_element_access() {
             "Boston's raw magnitude must dominate (4x birth rate)"
         );
 
-        // Bare id = signed argmax-abs across slots: at every step it equals
-        // one of the per-element values, and at the max-|value| step it is
-        // Boston's.
+        // By its id alone a loop is what its elements' loops are on average where
+        // they do not feed each other.
         for t in 0..bare.len() {
-            assert!(
-                bare[t] == nyc[t] || bare[t] == boston[t],
-                "bare raw aggregate at step {t} must match one element's value"
-            );
+            let mean = (nyc[t] + boston[t]) / 2.0;
+            assert!((bare[t] - mean).abs() < 1e-12, "step {t}: {}", bare[t]);
         }
-        assert!(
-            (max_abs(&bare) - max_abs(&boston)).abs() < 1e-12,
-            "the aggregate's peak must be the dominant (Boston) slot's"
-        );
-
-        // The legacy raw read (`get_series` on the synthetic name) is slot 0
-        // only: it must equal NYC's series, NOT the bare aggregate -- the
-        // silent mismatch GH #998 documented, now resolvable per element.
-        let synthetic = format!("$\u{205A}ltm\u{205A}loop_score\u{205A}{loop_id}");
-        let mut step_count: usize = 0;
-        err = ptr::null_mut();
-        simlin_sim_get_stepcount(sim, &mut step_count, &mut err);
-        assert!(err.is_null());
-        let mut legacy = vec![0.0_f64; step_count];
-        let name_c = CString::new(synthetic).unwrap();
-        let mut written: usize = 0;
-        err = ptr::null_mut();
-        simlin_sim_get_series(
-            sim,
-            name_c.as_ptr(),
-            legacy.as_mut_ptr(),
-            legacy.len(),
-            &mut written,
-            &mut err,
-        );
-        assert!(
-            err.is_null(),
-            "the synthetic loop_score series must resolve"
-        );
-        legacy.truncate(written);
-        assert_eq!(
-            legacy, nyc,
-            "the legacy get_series read is element 0 (NYC) only"
-        );
 
         // Error surface is shared with the relative accessor.
         let res = read_raw_loop_series(sim, &format!("{loop_id}[Tokyo]"));
@@ -2099,10 +2000,7 @@ fn test_arrayed_errors_for_bad_subscripts() {
         // Wrong dim count (too many subscripts).
         let res = read_relative_loop_series(sim, &format!("{loop_id}[NYC, 2]"));
         let (_, msg) = res.expect_err("dim count mismatch should error");
-        assert!(
-            msg.contains("dimension") || msg.contains("subscript"),
-            "error should mention dimension/subscript: {msg}"
-        );
+        assert!(msg.contains("has no element 'NYC, 2'"), "{msg}");
 
         // Empty brackets.
         let res = read_relative_loop_series(sim, &format!("{loop_id}[]"));
@@ -2203,20 +2101,10 @@ fn test_get_loop_element_count_arrayed_vs_scalar() {
     }
 }
 
-// === Two-A2A-subsystem round-trip (GH #487, AC2.5) ===
-//
-// Two disconnected reinforcing apply-to-all feedback loops over *different*
-// dimensions: `pop[Region] -> births[Region] = pop[Region]*0.1 -> pop[Region]`
-// over `Region = {a, b, c}`, and `widgets[Product] -> production[Product] =
-// widgets[Product]*0.05 -> widgets[Product]` over `Product = {x, y}`.  Each
-// element of each loop is its own cycle partition (element-wise uncoupled), so
-// every per-element relative loop score is +1 (a single-loop partition).  Before
-// the partition-correctness fix the two A2A loops both fell into the catch-all
-// `None` cohort and cross-normalized to a pooled value (each ~0.5); the per-slot
-// `loop_partitions` keep them separate.  This test confirms the FFI exposes the
-// per-slot data correctly (the subscripted-loop-id accessor) and that what it
-// returns matches the engine's `compute_rel_loop_scores` exactly --
-// i.e. a round trip through the C API preserves the per-slot partitions.
+// Two reinforcing loops over arrays of their own that have nothing to do with each
+// other, `pop[Region]` and `widgets[Product]`. No element feeds another, so each
+// element's loop is alone in its partition and has a share of one at every step
+// once anything moves, whatever the other array does (GH #487).
 
 /// Build the two-A2A-subsystem datamodel project.
 fn two_a2a_subsystems_project() -> simlin_base::datamodel::Project {
@@ -2231,52 +2119,9 @@ fn two_a2a_subsystems_project() -> simlin_base::datamodel::Project {
         .build_datamodel()
 }
 
-/// Compute the engine's reference per-element relative loop scores for `project`
-/// (the same path `simlin_analyze_get_relative_loop_score` re-derives from its
-/// snapshots): compile with LTM, run the VM, then call the production
-/// post-simulation normalizer.  Returns `(rel_per_element, n_slots_by_loop)`.
-fn engine_reference_rel_per_element(
-    project: &simlin_base::datamodel::Project,
-) -> (
-    std::collections::HashMap<String, Vec<f64>>,
-    std::collections::HashMap<String, usize>,
-) {
-    use simlin_engine::db::{
-        compile_project_incremental, model_ltm_variables, sync_from_datamodel_incremental, SimlinDb,
-    };
-    use simlin_engine::Vm;
-
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, project, None);
-    let compiled =
-        compile_project_incremental(&db, sync.project, "main", simlin_engine::db::LtmOverlay::On)
-            .unwrap();
-    let source_model = sync.models["main"].source_model;
-    let ltm_vars = model_ltm_variables(&db, source_model, sync.project);
-    let loop_partitions = ltm_vars.loop_partitions.clone();
-    let n_slots_by_loop: std::collections::HashMap<String, usize> = loop_partitions
-        .iter()
-        .map(|(id, pv)| (id.clone(), pv.len().max(1)))
-        .collect();
-
-    let mut vm = Vm::new(compiled).unwrap();
-    vm.run_to_end().unwrap();
-    let results = vm.into_results();
-
-    let rel = simlin_engine::ltm_post::compute_rel_loop_scores(&results, &loop_partitions);
-    (rel, n_slots_by_loop)
-}
-
 #[test]
 fn test_two_a2a_subsystems_per_slot_rel_score_round_trips() {
     let project = two_a2a_subsystems_project();
-    let (engine_rel, engine_n_slots) = engine_reference_rel_per_element(&project);
-    assert_eq!(
-        engine_rel.len(),
-        2,
-        "two disconnected A2A subsystems should produce exactly two loop_score series"
-    );
-
     let pb = engine_serde::serialize(&project).unwrap();
     let buf = pb.encode_to_vec();
 
@@ -2319,59 +2164,24 @@ fn test_two_a2a_subsystems_per_slot_rel_score_round_trips() {
         let region_names = ["a", "b", "c"];
         let product_names = ["x", "y"];
         for (loop_id, n_elements) in &loop_ids {
-            let engine_series = engine_rel
-                .get(loop_id)
-                .unwrap_or_else(|| panic!("engine reference missing loop {loop_id}"));
-            let engine_stride = engine_series.len() / step_count;
-            // For a pure-A2A loop in its own partition the engine stride is
-            // exactly the loop's slot count.
-            assert_eq!(*engine_n_slots.get(loop_id).unwrap(), *n_elements);
-            assert_eq!(engine_stride, *n_elements);
-
-            // The FFI bare-arrayed-id form is the argmax-abs aggregator over the
-            // loop's slots; since every per-element score is +1 here, it must be
-            // +1 at every nonzero step too.
             let bare = read_relative_loop_series(sim, loop_id).expect("bare access works");
             assert_eq!(bare.len(), step_count);
             for v in &bare {
-                assert!(
-                    *v == 0.0 || *v == 1.0,
-                    "bare aggregator should be 0 or 1, got {v}"
-                );
+                assert!(*v == 0.0 || *v == 1.0, "the mean of ones is one, got {v}");
             }
 
-            // The FFI subscripted form must reproduce the engine's per-element
-            // series bit-for-bit.
             let elem_names: &[&str] = if *n_elements == 3 {
                 &region_names
             } else {
                 &product_names
             };
-            for (elem_idx, elem_name) in elem_names.iter().enumerate() {
-                let ffi_series = read_relative_loop_series(sim, &format!("{loop_id}[{elem_name}]"))
+            for elem_name in elem_names {
+                let series = read_relative_loop_series(sim, &format!("{loop_id}[{elem_name}]"))
                     .unwrap_or_else(|(c, m)| {
                         panic!("subscripted access {loop_id}[{elem_name}] failed: {c:?} {m}")
                     });
-                assert_eq!(ffi_series.len(), step_count);
-                for (s, &ffi_v) in ffi_series.iter().enumerate() {
-                    let engine_v = engine_series[s * engine_stride + elem_idx];
-                    assert_eq!(
-                        ffi_v, engine_v,
-                        "FFI rel-loop-score for {loop_id}[{elem_name}] at step {s} must match \
-                         compute_rel_loop_scores ({ffi_v} vs {engine_v})"
-                    );
-                    // AC2.1: each loop is alone in its (per-element) partition,
-                    // so the score is +1 once dynamics are nonzero -- NOT the
-                    // pre-fix pooled ~0.5 the two loops would share if they
-                    // cross-normalized.
-                    if ffi_v != 0.0 {
-                        assert_eq!(
-                            ffi_v, 1.0,
-                            "single-loop-per-partition rel score for {loop_id}[{elem_name}] at \
-                             step {s} should be 1.0, not pooled"
-                        );
-                    }
-                }
+                assert_eq!(series.len(), step_count);
+                assert!(series[0] == 0.0 && series[1..].iter().all(|&v| v == 1.0));
             }
         }
 
@@ -2571,68 +2381,34 @@ fn discover_loops_reports_enumeration_completeness() {
     }
 }
 
+/// Ten stocks that all feed each other have half a million loops, which takes far
+/// longer than a millisecond to look through: what was seen by then is told, and
+/// that it is not all.
 #[test]
 fn discover_loops_tiny_budget_truncates() {
     unsafe {
-        // A goal-seeking (balancing) model over many saved timesteps. Values
-        // stay bounded (population converges toward the goal), and the large
-        // step count makes candidate generation reliably take well over a
-        // millisecond -- so a 1ms budget truncates rather than hanging.
-        //
-        // What the budget buys is split: the enumeration path gets half of it
-        // and copying 200k steps of per-edge score rows exceeds that on its
-        // own, so it is abandoned at the first block boundary past its half
-        // -- a block being a fixed number of VALUES, so one edge's long
-        // series is cut mid-copy rather than overrunning to the next edge.
-        // The shortest-path fallback then runs on the remainder and stops at
-        // the top of the first saved step it cannot afford. `truncated` is
-        // therefore the FALLBACK's verdict, and it is reachable only because
-        // the split leaves the fallback time to reach it -- an undivided
-        // budget would have been spent entirely inside the abandoned
-        // enumeration and the caller would get nothing at all.
-        let test_project = TestProject::new("main")
-            .with_sim_time(0.0, 200_000.0, 1.0)
-            .stock("population", "10", &["adjustment"], &[], None)
-            .flow("adjustment", "(goal - population) * 0.1", None)
-            .aux("goal", "1000", None);
-        let datamodel_project = test_project.build_datamodel();
-        let project = engine_serde::serialize(&datamodel_project).unwrap();
-        let buf = project.encode_to_vec();
-
+        let stocks: Vec<String> = (0..10).map(|i| format!("s{i}")).collect();
+        let mut dense = TestProject::new("main").with_sim_time(0.0, 3.0, 1.0);
+        for (i, stock) in stocks.iter().enumerate() {
+            let others = (0..10).filter(|&j| j != i);
+            let sum: Vec<String> = others
+                .map(|j| format!("s{j} * 0.0{}", 1 + (i + j) % 8))
+                .collect();
+            let flow = format!("f{i}");
+            dense =
+                dense
+                    .stock(stock, "10", &[&flow], &[], None)
+                    .flow(&flow, &sum.join(" + "), None);
+        }
+        let project = engine_serde::serialize(&dense.build_datamodel()).unwrap();
+        let (proj, model) = open_project_and_model(&project.encode_to_vec());
         let mut err: *mut SimlinError = ptr::null_mut();
-        let proj = simlin_project_open_protobuf(buf.as_ptr(), buf.len(), &mut err);
-        assert!(err.is_null());
-        assert!(!proj.is_null());
-        let mut err_model: *mut SimlinError = ptr::null_mut();
-        let model = simlin_project_get_model(proj, ptr::null(), &mut err_model);
-        assert!(err_model.is_null());
-        assert!(!model.is_null());
-
-        err = ptr::null_mut();
         let result = simlin_analyze_discover_loops(model, 1, &mut err);
-        assert!(
-            err.is_null(),
-            "discovery should not error even when truncated"
-        );
-        assert!(!result.is_null());
-
+        assert!(err.is_null(), "it is no error to be stopped");
         let res = &*result;
-        assert!(
-            res.truncated,
-            "a 1ms budget on a 200k-step sweep must report truncated discovery"
-        );
-        // The fallback generated whatever was found, so the report is a
-        // sample: it names no universe (`-1`, the sentinel that keeps
-        // "the fallback ran" distinct from "the universe is empty").
-        assert!(
-            !res.enumeration_complete,
-            "a budget the enumeration cannot meet reports an incomplete enumeration"
-        );
-        assert_eq!(
-            res.universe_loops, -1,
-            "a sampled report has no universe count"
-        );
-
+        assert!(res.truncated && !res.enumeration_complete);
+        assert_eq!(res.universe_loops, -1, "nobody counted them");
+        assert!(res.loop_count > 0, "what was seen is told");
         simlin_free_discovery_result(result);
         simlin_model_unref(model);
         simlin_project_unref(proj);
@@ -2849,60 +2625,30 @@ fn ltm_mode_null_sim_errors_without_panic() {
     }
 }
 
+/// A link through a macro is one link, from what goes in to what the macro is of,
+/// whichever view is asked for: what is inside is nobody's variable.
 #[test]
-fn get_links_collapses_macro_internals_by_default() {
+fn a_link_through_a_macro_is_one_link() {
     let buf = build_smooth_feedback_protobuf();
     unsafe {
         let (proj, model) = open_project_and_model(&buf);
         let mut err: *mut SimlinError = ptr::null_mut();
         let sim = simlin_sim_new(model, true, &mut err);
         assert!(err.is_null());
-        let mut err: *mut SimlinError = ptr::null_mut();
         simlin_sim_run_to_end(sim, &mut err);
         assert!(err.is_null());
 
-        // Default (include_internal = false): no synthetic node survives, and
-        // the macro chain `level -> smth1 -> smoothed_level` collapses to one
-        // composite edge `level -> smoothed_level`.
-        let mut err: *mut SimlinError = ptr::null_mut();
-        let collapsed_ptr = simlin_analyze_get_links(sim, false, &mut err);
-        assert!(err.is_null());
-        let collapsed = snapshot_link_edges(collapsed_ptr);
-        simlin_free_links(collapsed_ptr);
-
-        assert!(
-            collapsed
+        for include_internal in [false, true] {
+            let links = simlin_analyze_get_links(sim, include_internal, &mut err);
+            assert!(err.is_null());
+            let edges = snapshot_link_edges(links);
+            simlin_free_links(links);
+            assert!(edges
                 .iter()
-                .all(|(f, t)| !f.starts_with('$') && !t.starts_with('$')),
-            "collapsed view leaked a synthetic node: {collapsed:?}"
-        );
-        assert!(
-            collapsed
-                .iter()
-                .any(|(f, t)| f == "level" && t == "smoothed_level"),
-            "composite level -> smoothed_level edge missing: {collapsed:?}"
-        );
-
-        // Raw view (include_internal = true): synthetic macro nodes are
-        // present, and there are strictly more edges than the collapsed view.
-        let mut err: *mut SimlinError = ptr::null_mut();
-        let raw_ptr = simlin_analyze_get_links(sim, true, &mut err);
-        assert!(err.is_null());
-        let raw = snapshot_link_edges(raw_ptr);
-        simlin_free_links(raw_ptr);
-
-        assert!(
-            raw.iter()
-                .any(|(f, t)| f.starts_with('$') || t.starts_with('$')),
-            "raw view should expose a synthetic macro node: {raw:?}"
-        );
-        assert!(
-            collapsed.len() < raw.len(),
-            "collapsed view ({}) should have fewer edges than raw ({})",
-            collapsed.len(),
-            raw.len()
-        );
-
+                .all(|(f, t)| !f.starts_with('$') && !t.starts_with('$')));
+            let through = ("level".to_string(), "smoothed_level".to_string());
+            assert!(edges.contains(&through), "{edges:?}");
+        }
         simlin_sim_unref(sim);
         simlin_model_unref(model);
         simlin_project_unref(proj);
@@ -2946,17 +2692,12 @@ fn collapsed_macro_edge_carries_composite_score() {
     }
 }
 
-/// Build a datamodel with a 60-stock ring (forcing LTM discovery mode) plus a
-/// small two-stock loop pinned by name, serialized to protobuf.
-///
-/// The ring's 60-node SCC trips the auto-flip gate, so exhaustive enumeration
-/// is skipped and `simlin_analyze_get_loops` would normally report nothing.
-/// The pinned `a<->b` loop is the LOOPSCORE escape hatch: it must still be
-/// surfaced and readable through the FFI.
-fn build_discovery_with_pin_protobuf() -> Vec<u8> {
+/// A ring of sixty stocks, and beside it a loop of two that the model has a name
+/// for, serialized to protobuf.
+fn build_named_loop_protobuf() -> Vec<u8> {
     use simlin_base::datamodel;
 
-    let mut builder = TestProject::new("discovery_pin").with_sim_time(0.0, 5.0, 0.25);
+    let mut builder = TestProject::new("named_loop").with_sim_time(0.0, 5.0, 0.25);
     const RING: usize = 60;
     for i in 0..RING {
         let next = (i + 1) % RING;
@@ -3012,95 +2753,46 @@ fn build_discovery_with_pin_protobuf() -> Vec<u8> {
     project.encode_to_vec()
 }
 
-/// The pinned loop must surface through `simlin_analyze_get_loops` and be
-/// readable by id via `simlin_analyze_get_relative_loop_score` even in
-/// discovery mode, where exhaustive enumeration is skipped.
+/// A loop that the model names has its name on every surface, with the id it has
+/// there, and its scores are read by that id. A loop through many stocks is
+/// beside it.
 #[test]
-fn pinned_loop_surfaces_through_ffi_in_discovery_mode() {
-    let buf = build_discovery_with_pin_protobuf();
+fn a_named_loop_has_its_name_and_its_scores() {
+    let buf = build_named_loop_protobuf();
     unsafe {
+        let (proj, model, sim) = open_arrayed_sim_with_ltm(&buf);
         let mut err: *mut SimlinError = ptr::null_mut();
-        let proj = simlin_project_open_protobuf(buf.as_ptr(), buf.len(), &mut err);
-        assert!(err.is_null());
-        assert!(!proj.is_null());
-
-        let mut errm: *mut SimlinError = ptr::null_mut();
-        let model = simlin_project_get_model(proj, ptr::null(), &mut errm);
-        assert!(errm.is_null());
-
-        err = ptr::null_mut();
-        let sim = simlin_sim_new(model, true, &mut err);
-        assert!(err.is_null());
-        err = ptr::null_mut();
-        simlin_sim_run_to_end(sim, &mut err);
-        assert!(err.is_null());
-
-        // Discovery mode is in effect (the 60-node ring tripped the gate).
-        err = ptr::null_mut();
         let mode = simlin_sim_get_ltm_mode(sim, &mut err);
-        assert!(err.is_null());
-        assert_eq!(mode, SimlinLtmMode::Discovery);
+        assert!(err.is_null() && mode == SimlinLtmMode::Exhaustive);
 
-        // The pinned loop is the ONLY loop reported (enumeration is skipped).
-        err = ptr::null_mut();
-        let loops = simlin_analyze_get_loops(model, &mut err);
-        assert!(err.is_null());
-        assert!(!loops.is_null());
-        assert_eq!((*loops).count, 1, "only the pinned loop should surface");
-        let loop_slice = std::slice::from_raw_parts((*loops).loops, (*loops).count);
-        let loop_id = CStr::from_ptr(loop_slice[0].id)
-            .to_str()
-            .unwrap()
-            .to_string();
-        assert_eq!(loop_id, "pin1");
-
-        // The modeler-assigned loop name must come through the FFI so a caller
-        // can recover the human-meaningful label instead of the bare pin id.
-        assert!(
-            !loop_slice[0].name.is_null(),
-            "pinned loop must carry its assigned name through the FFI"
-        );
-        let loop_name = CStr::from_ptr(loop_slice[0].name).to_str().unwrap();
-        assert_eq!(loop_name, "ab loop");
-
-        // Its relative loop score is readable by id and finite & non-zero.
-        let mut step_count: usize = 0;
-        err = ptr::null_mut();
-        simlin_sim_get_stepcount(sim, &mut step_count, &mut err);
-        assert!(err.is_null());
-        let id_c = CString::new(loop_id).unwrap();
-        let mut scores = vec![0.0_f64; step_count];
-        let mut written: usize = 0;
-        err = ptr::null_mut();
-        simlin_analyze_get_relative_loop_score(
-            sim,
-            id_c.as_ptr(),
-            scores.as_mut_ptr(),
-            scores.len(),
-            &mut written,
-            &mut err,
-        );
-        assert!(err.is_null(), "pinned loop rel score must be readable");
-        assert_eq!(written, scores.len());
-        for s in &scores {
-            assert!(s.is_finite(), "no NaN from the API");
+        let mut ids = Vec::new();
+        for loops in [
+            simlin_analyze_get_loops(model, &mut err),
+            simlin_analyze_get_loops_runtime(sim, &mut err),
+        ] {
+            assert!(err.is_null());
+            assert!((*loops).complete);
+            let all = std::slice::from_raw_parts((*loops).loops, (*loops).count);
+            let lengths: std::collections::BTreeSet<usize> =
+                all.iter().map(|l| l.var_count).collect();
+            assert_eq!(lengths, std::collections::BTreeSet::from([4, 120]));
+            for l in all {
+                let name = (!l.name.is_null()).then(|| CStr::from_ptr(l.name).to_str().unwrap());
+                assert_eq!(name, (l.var_count == 4).then_some("ab loop"));
+                if name.is_some() {
+                    ids.push(CStr::from_ptr(l.id).to_str().unwrap().to_string());
+                }
+            }
+            simlin_free_loops(loops);
         }
-        // The pin is the only loop, so its rel score is +/-1 once active.
-        let nonzero: Vec<f64> = scores.iter().copied().filter(|s| *s != 0.0).collect();
-        assert!(
-            !nonzero.is_empty(),
-            "pinned loop should have non-zero score"
-        );
+        assert!(ids.len() == 2 && ids[0] == ids[1], "{ids:?}");
+        let shares = get_rel_score(sim, &ids[0]);
+        assert!(shares[0] == 0.0 && shares[1..].iter().all(|&s| s == 1.0));
 
-        // Element count for the scalar pinned loop is 1.
-        let id_c2 = CString::new("pin1").unwrap();
+        let id = CString::new(ids[0].as_str()).unwrap();
         let mut count: usize = 0;
-        err = ptr::null_mut();
-        simlin_analyze_get_loop_element_count(sim, id_c2.as_ptr(), &mut count, &mut err);
-        assert!(err.is_null());
-        assert_eq!(count, 1, "scalar pinned loop has 1 element slot");
-
-        simlin_free_loops(loops);
+        simlin_analyze_get_loop_element_count(sim, id.as_ptr(), &mut count, &mut err);
+        assert!(err.is_null() && count == 1);
         simlin_sim_unref(sim);
         simlin_model_unref(model);
         simlin_project_unref(proj);
@@ -3249,19 +2941,12 @@ unsafe fn setup_logistic_sign_flip_sim() -> (*mut SimlinProject, *mut SimlinMode
 /// runtime surface (`simlin_analyze_get_loops_runtime`) disagree exactly when
 /// the runtime loop score expresses a sign the static analysis could not.
 ///
-/// For the logistic fixture: structurally the single loop is Undetermined
-/// (confidence 0.0) because the `stock -> net` parabola link has no fixed
-/// sign.  At runtime the `loop_score` straddles zero (reinforcing while the
-/// stock climbs through `K/2`, balancing as it saturates), so the runtime
-/// surface reclassifies it from the dominance ratio.  A smooth logistic's
-/// per-step scores shrink to zero as it saturates, so the balancing arm never
-/// overwhelms the reinforcing arm past the 0.99 gate -- the loop stays
-/// Undetermined but now carries a STRICTLY INTERMEDIATE confidence in `(0, 1)`
-/// that only a genuinely sign-straddling series can produce.  This is the
-/// third #679-described outcome (the Rux/Bux outcomes are the same code path
-/// with a more lopsided series); the point is that the runtime surface
-/// reports a value the structural surface (a hard 0.0/1.0) can never express.
-/// The loop id is stable across the two surfaces.
+/// For the logistic fixture the single loop is Reinforcing where the run starts,
+/// which is where the structure is tried, and in the run it straddles zero:
+/// reinforcing while the stock climbs through `K/2`, balancing as it saturates. A
+/// smooth logistic's scores do not favor either by 0.99, so the run says
+/// Undetermined, with a confidence strictly between 0 and 1 that only a series of
+/// both signs has. The loop's id is the same on both.
 #[test]
 fn runtime_loops_reclassify_sign_flipping_loop() {
     unsafe {
@@ -3292,13 +2977,10 @@ fn runtime_loops_reclassify_sign_flipping_loop() {
             }
         };
         assert!(
-            struct_loop.polarity == SimlinLoopPolarity::Undetermined,
-            "the parabolic stock->net link is structurally Unknown, so the loop is Undetermined"
+            struct_loop.polarity == SimlinLoopPolarity::Reinforcing,
+            "where the run starts, more stock is more growth"
         );
-        assert_eq!(
-            struct_loop.polarity_confidence, 0.0,
-            "an Undetermined structural loop has confidence 0.0"
-        );
+        assert_eq!(struct_loop.polarity_confidence, 1.0);
 
         // Runtime surface: same loop id, but reclassified from the loop_score
         // series.  The trajectory spends time on both the reinforcing and the
@@ -3347,15 +3029,11 @@ fn runtime_loops_reclassify_sign_flipping_loop() {
             rt_loop.polarity_confidence
         );
 
-        // The two surfaces must actually DIFFER -- either the label changed,
-        // or (for a borderline U-stays-U) the confidence moved off 0.0.  A
-        // run where neither moved would mean reclassification silently no-op'd.
         let surfaces_differ = rt_loop.polarity != struct_loop.polarity
             || rt_loop.polarity_confidence != struct_loop.polarity_confidence;
         assert!(
             surfaces_differ,
-            "runtime reclassification must change the label or the confidence \
-             (#679 raison d'etre); got polarity {} conf {} on both",
+            "the run must change the label or the confidence; got polarity {} conf {} on both",
             polarity_label(rt_loop.polarity),
             rt_loop.polarity_confidence
         );
@@ -3602,18 +3280,12 @@ fn test_get_loops_carries_cycle_partition() {
     }
 }
 
-/// GH #746: the runtime id join must be sound for a feedback cycle through an
-/// ARRAYED variable.  Pre-fix, `model_detected_loops` reported one
-/// variable-level loop per cycle while the scored surface enumerated the
-/// pool/growth cycle as an A2A loop plus the feeder cycle PER ELEMENT, both
-/// numbering from the shared `r{n}` namespace -- so the detected pool/growth
-/// loop's id resolved to a per-slot FEEDER loop's scalar series: reading
-/// `simlin_analyze_get_relative_loop_score("{id}[a]")` for it errored ("not
-/// arrayed") and `simlin_analyze_get_loops_runtime` classified it from the
-/// wrong series.  Post-fix the detected surface shares the scored surface's
-/// loop builder, so ids biject for every model shape.
+/// An array's loops are one, by the names of its variables, with the same id on
+/// both surfaces, and that id with an element is the loop of the element: the one
+/// from `pool` to its own growth, and the one that goes round through the total of
+/// all pools, which is of as many loops as there are pools (GH #746).
 #[test]
-fn gh746_arrayed_cycle_runtime_join_is_sound() {
+fn an_arrays_loops_are_one_with_a_loop_for_each_element() {
     let test_project = TestProject::new("gh746_arrayed_ffi")
         .with_sim_time(0.0, 6.0, 1.0)
         .named_dimension("r1", &["a", "b"])
@@ -3626,107 +3298,65 @@ fn gh746_arrayed_cycle_runtime_join_is_sound() {
             None,
         )
         .aux("scale", "0.001 * SUM(pool[*]) + 0.01", None);
-    let datamodel_project = test_project.build_datamodel();
-    let project = engine_serde::serialize(&datamodel_project).unwrap();
+    let project = engine_serde::serialize(&test_project.build_datamodel()).unwrap();
     let buf = project.encode_to_vec();
 
     unsafe {
         let (proj, model, sim) = open_arrayed_sim_with_ltm(&buf);
-
-        // The structural surface enumerates the SAME loop set the scored
-        // surface emits series for: the pool/growth A2A loop plus one feeder
-        // loop per r1 element (pre-fix: two variable-level loops).
         let mut err: *mut SimlinError = ptr::null_mut();
-        let loops = simlin_analyze_get_loops(model, &mut err);
+        let told = |loops: *mut SimlinLoops| -> Vec<(String, Vec<String>)> {
+            let all = std::slice::from_raw_parts((*loops).loops, (*loops).count);
+            let mut all: Vec<_> = all
+                .iter()
+                .map(|l| {
+                    let id = CStr::from_ptr(l.id).to_str().unwrap().to_string();
+                    (id, c_string_array(l.variables, l.var_count))
+                })
+                .collect();
+            simlin_free_loops(loops);
+            all.sort();
+            all
+        };
+        let structure = told(simlin_analyze_get_loops(model, &mut err));
         assert!(err.is_null());
-        assert!(!loops.is_null());
+        let vars = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
         assert_eq!(
-            (*loops).count,
-            3,
-            "one A2A pool/growth loop + one feeder loop per r1 element"
+            structure,
+            [
+                ("r1".to_string(), vars(&["growth", "pool"])),
+                ("r2".to_string(), vars(&["growth", "pool", "scale"])),
+            ]
         );
-        let loop_slice = std::slice::from_raw_parts((*loops).loops, (*loops).count);
-
-        // Find the A2A pool/growth loop: the one whose variable list does not
-        // mention the scalar feeder `scale`.
-        let a2a = loop_slice
-            .iter()
-            .find(|l| {
-                let vars = c_string_array(l.variables, l.var_count);
-                !vars.iter().any(|v| v == "scale")
-            })
-            .expect("the pool/growth A2A loop must be detected");
-        let a2a_id = CStr::from_ptr(a2a.id).to_str().unwrap().to_string();
-
-        // Its id must join the ARRAYED loop-score series: an
-        // element-subscripted query resolves.  Pre-fix this id landed on a
-        // feeder loop's scalar series and the subscripted query errored.
-        let by_element = read_relative_loop_series(sim, &format!("{a2a_id}[a]"));
-        assert!(
-            by_element.is_ok(),
-            "the A2A loop id must accept an element-subscripted rel-score query \
-             (proof it joined the arrayed series); got {by_element:?}"
-        );
-
-        // Every loop's id resolves to SOME series (bijection: no silent
-        // absence either).
-        for l in loop_slice {
-            let id = CStr::from_ptr(l.id).to_str().unwrap().to_string();
-            let series = read_relative_loop_series(sim, &id);
-            assert!(
-                series.is_ok(),
-                "loop {id} must have a relative-score series; got {series:?}"
-            );
-        }
-
-        // The runtime surface classifies every loop from its OWN series: all
-        // hops here are positive, so every loop stays in the reinforcing
-        // family.
-        err = ptr::null_mut();
         let runtime = simlin_analyze_get_loops_runtime(sim, &mut err);
         assert!(err.is_null());
-        assert!(!runtime.is_null());
-        assert_eq!((*runtime).count, (*loops).count);
-        let rt_slice = std::slice::from_raw_parts((*runtime).loops, (*runtime).count);
-        for l in rt_slice {
-            let id = CStr::from_ptr(l.id).to_str().unwrap();
-            assert!(
-                matches!(
-                    l.polarity,
-                    SimlinLoopPolarity::Reinforcing | SimlinLoopPolarity::MostlyReinforcing
-                ),
-                "loop {id} must classify reinforcing from its own runtime series"
-            );
+        // The pools meet in a total, so no loop is said to have led.
+        assert_eq!(
+            ((*runtime).partition_count, (*runtime).period_count),
+            (1, 0)
+        );
+        assert_eq!(told(runtime), structure);
+        let mut sum = vec![0.0; 7];
+        for (id, _) in &structure {
+            let whole = read_relative_loop_series(sim, id).unwrap();
+            let each =
+                ["a", "b"].map(|e| read_relative_loop_series(sim, &format!("{id}[{e}]")).unwrap());
+            for t in 0..7 {
+                assert!((whole[t] - each[0][t] - each[1][t]).abs() < 1e-12);
+                sum[t] += whole[t];
+            }
         }
+        assert!(sum[1..].iter().all(|s| (s - 1.0).abs() < 1e-12), "{sum:?}");
 
-        simlin_free_loops(runtime);
-        simlin_free_loops(loops);
         simlin_sim_unref(sim);
         simlin_model_unref(model);
         simlin_project_unref(proj);
     }
 }
 
-/// The runtime classifier reads the loop-score slot width off the SIM's own
-/// compile-era snapshot (`SimState::loop_partitions`), never off the current
-/// revision: after an edit that widens an A2A loop's dimension, the current
-/// derivation's width would make `reclassify_loops_from_results` read the
-/// column after the loop's last slot as one of its scores.
-///
-/// The fixture makes that column's content deterministic. The layout lays the
-/// LTM section out in name order, so `$⁚ltm⁚loop_score⁚b1` (the balancing
-/// `pop`/`deaths` loop, two slots of `-1`) is immediately followed by
-/// `$⁚ltm⁚loop_score⁚r1` (the reinforcing `cash`/`interest` loop, two slots of
-/// `+1`); the test pins that adjacency before patching so it cannot pass by
-/// the neighbour happening to agree. Moving `pop`/`deaths` onto the unused
-/// 3-element `Big` dimension makes the CURRENT derivation report `b1` three
-/// slots wide (pinned through a fresh sim) while the old sim's results carry
-/// two: a width taken from the current revision concatenates `r1[x]`'s
-/// positive scores into `b1`'s sample set and downgrades it from `Balancing`
-/// at confidence 1.0 to `Undetermined`; a width taken from the snapshot keeps
-/// the pre-patch classification.
+/// The loops of a simulation are of the model as it was when it was made: an edit
+/// that gives a loop more elements leaves the ones it ran with as they were.
 #[test]
-fn runtime_loops_read_slot_width_from_the_sims_own_snapshot() {
+fn a_simulation_keeps_its_loops_when_the_project_is_edited() {
     let test_project = TestProject::new("stale_partition_width")
         .with_sim_time(0.0, 5.0, 1.0)
         .named_dimension("Region", &["a", "b"])
@@ -3766,25 +3396,7 @@ fn runtime_loops_read_slot_width_from_the_sims_own_snapshot() {
             CStr::from_ptr(l.id).to_str().unwrap().to_string()
         };
         let balancing_id = loop_id_containing("pop");
-        let reinforcing_id = loop_id_containing("cash");
         simlin_free_loops(structural);
-
-        // Precondition: the reinforcing loop's slots directly follow the
-        // balancing loop's, so a width one too wide reads a `+1` column.
-        let loop_score_offset = |id: &str| -> usize {
-            let name = CString::new(format!("$\u{205A}ltm\u{205A}loop_score\u{205A}{id}")).unwrap();
-            let mut off: usize = 0;
-            let mut err: *mut SimlinError = ptr::null_mut();
-            simlin_sim_get_offset(sim, name.as_ptr(), &mut off, &mut err);
-            expect_no_error(err, "loop_score offset lookup");
-            off
-        };
-        assert_eq!(
-            loop_score_offset(&reinforcing_id),
-            loop_score_offset(&balancing_id) + 2,
-            "the LTM layout is name-ordered, so `{reinforcing_id}`'s slots must \
-             immediately follow `{balancing_id}`'s two slots"
-        );
 
         let runtime_polarity_of = |id: &str| -> (SimlinLoopPolarity, f64) {
             let mut err: *mut SimlinError = ptr::null_mut();
@@ -3848,8 +3460,8 @@ fn runtime_loops_read_slot_width_from_the_sims_own_snapshot() {
         }
         expect_no_error(err, "widening patch");
 
-        // Premise: the current derivation now carries the balancing loop three
-        // slots wide under the same id, while the old sim's snapshot keeps two.
+        // A simulation of the model as it is now has three elements' loops under
+        // the same id, and the old one has two.
         let element_count = |sim: *mut SimlinSim| -> usize {
             let id = CString::new(balancing_id.as_str()).unwrap();
             let mut n: usize = 0;
@@ -3892,15 +3504,11 @@ fn polarity_label(p: SimlinLoopPolarity) -> &'static str {
     }
 }
 
-// The FFI relative-loop-score accessor reads the engine's one normalization
-// owner (`ltm_post::compute_rel_loop_scores`), so on a COUPLED arrayed model
-// every `(loop, slot)` of a partition divides by the same partition sum.
-// `test/cross_element_ltm` is the hand-computed case (the engine-side twin is
-// `ltm_relative_scores::cross_element_loops_normalize_over_the_whole_partition`):
-// one partition holds both regions; the births loop scores +1 at both slots,
-// the NYC migration_out loop -0.5, the cross-element migration_in loop +0.5,
-// every other loop 0; so the shares are 1/3, 1/3, -1/6 and +1/6 and their
-// magnitudes sum to 1.
+// On a COUPLED arrayed model every element's loops are a share of one partition.
+// `test/cross_element_ltm` is the hand-computed case: one partition holds both
+// regions; the births loop scores +1 in both, the NYC migration_out loop -0.5, the
+// cross-element migration_in loop +0.5, every other loop 0; so the shares are 1/3,
+// 1/3, -1/6 and +1/6 and their magnitudes sum to 1.
 
 /// The FFI loop whose variable set is exactly `vars`; returns its id.
 unsafe fn ffi_loop_id_with_variables(loops: *mut SimlinLoops, vars: &[&str]) -> String {
@@ -3947,11 +3555,7 @@ fn test_cross_element_rel_scores_share_one_partition_denominator_via_ffi() {
         );
         let cross = ffi_loop_id_with_variables(
             loops,
-            &[
-                "population[nyc]",
-                "migration_pressure[boston]",
-                "migration_in[nyc]",
-            ],
+            &["population", "migration_pressure", "migration_in"],
         );
         simlin_free_loops(loops);
 
@@ -3979,14 +3583,14 @@ fn test_cross_element_rel_scores_share_one_partition_denominator_via_ffi() {
             };
             close(births_nyc[step], 1.0 / 3.0, "births[NYC]");
             close(births_boston[step], 1.0 / 3.0, "births[Boston]");
-            close(births_bare[step], 1.0 / 3.0, "births (bare id, argmax-abs)");
+            close(births_bare[step], 2.0 / 3.0, "births of both together");
             close(out_nyc[step], -1.0 / 6.0, "migration_out loop[NYC]");
             close(out_boston[step], 0.0, "migration_out loop[Boston]");
             close(out_bare[step], -1.0 / 6.0, "migration_out loop (bare id)");
             close(
                 cross_series[step],
                 1.0 / 6.0,
-                "cross-element migration_in loop",
+                "cross-element migration_in loops",
             );
         }
 

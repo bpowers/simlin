@@ -433,6 +433,11 @@ export class WorkerServer {
         this.sendSuccess(requestId, this.backend.simGetLinks(handle));
         return;
       }
+      case 'simGetLoops': {
+        const handle = this.getSimHandle(request.handle);
+        this.sendSuccess(requestId, this.backend.simGetLoops(handle));
+        return;
+      }
 
       // Lifecycle types are handled before handleOperation is called
       case 'init':

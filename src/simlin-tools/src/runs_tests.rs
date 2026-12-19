@@ -80,6 +80,15 @@ impl Change {
     }
 }
 
+/// Results without what they were made from, of a run whose loops nobody asks
+/// for.
+fn unmade(results: Results) -> Ran {
+    Ran {
+        results,
+        made: None,
+    }
+}
+
 /// A variable's changes are a timeline: a change of this plan's replaces the
 /// changes the base made to the variable from that time on, and keeps what the
 /// base set before it. Every pairing of how the base changed a variable with
@@ -165,7 +174,9 @@ fn the_current_run_is_run_once_per_revision() {
 fn a_plan_that_replaces_an_equation_leaves_the_model_as_it_is() {
     let mut host = Host::from_test_project(&inventory());
     let model = host.project.models[0].clone();
-    let before = execute(&mut host.workspace(), &model, &RunPlan::default()).unwrap();
+    let before = execute(&mut host.workspace(), &model, &RunPlan::default())
+        .unwrap()
+        .results;
     let staged = RunPlan {
         equations: vec![equation("production", "10")],
         specs: SpecsChange {
@@ -174,21 +185,20 @@ fn a_plan_that_replaces_an_equation_leaves_the_model_as_it_is() {
         },
         ..RunPlan::default()
     };
-    let changed = execute(&mut host.workspace(), &model, &staged).unwrap();
+    let changed = execute(&mut host.workspace(), &model, &staged)
+        .unwrap()
+        .results;
     assert!(changed.step_count < before.step_count);
-    let after = execute(&mut host.workspace(), &model, &RunPlan::default()).unwrap();
+    let after = execute(&mut host.workspace(), &model, &RunPlan::default())
+        .unwrap()
+        .results;
     assert_eq!(after.data, before.data, "the model runs exactly as before");
-    assert!(
-        host.loops.borrow().is_none(),
-        "a run without loops makes no database"
-    );
 }
 
 /// A plan that changes only the run specs runs the model's own program under
-/// them, with its loops or without. The run is the one a model with those specs
-/// makes, bit for bit. A plan that replaces an equation has a copy of the project
-/// compiled, and so has a spec change on a model with a conveyor, whose expansion
-/// reads the specs.
+/// them. The run is the one a model with those specs makes, bit for bit. A plan
+/// that replaces an equation has a copy of the project compiled, and so has a spec
+/// change on a model with a conveyor, whose expansion reads the specs.
 #[test]
 fn a_plan_of_run_specs_alone_runs_the_models_own_program() {
     let project = inventory().build_datamodel();
@@ -205,15 +215,13 @@ fn a_plan_of_run_specs_alone_runs_the_models_own_program() {
     };
     let planned = planned_project(&project, &model.name, &plan).unwrap();
     assert!(matches!(planned, Cow::Borrowed(_)));
-    let results = execute(&mut host.workspace(), &model, &plan).unwrap();
-    let (with_loops, ()) =
-        execute_with_loops(&mut host.workspace(), &model, &plan, |_, _, _| ()).unwrap();
-    for results in [&results, &with_loops] {
-        assert_eq!(
-            (results.specs.stop, results.specs.dt, results.specs.method),
-            (33.0, 0.125, simlin_base::results::Method::RungeKutta4)
-        );
-    }
+    let results = execute(&mut host.workspace(), &model, &plan)
+        .unwrap()
+        .results;
+    assert_eq!(
+        (results.specs.stop, results.specs.dt, results.specs.method),
+        (33.0, 0.125, simlin_base::results::Method::RungeKutta4)
+    );
 
     // The same specs written into the model.
     let mut written = project.clone();
@@ -222,7 +230,9 @@ fn a_plan_of_run_specs_alone_runs_the_models_own_program() {
     written.sim_specs.sim_method = datamodel::SimMethod::RungeKutta4;
     let mut other = Host::new(written);
     let other_model = other.project.models[0].clone();
-    let expected = execute(&mut other.workspace(), &other_model, &RunPlan::default()).unwrap();
+    let expected = execute(&mut other.workspace(), &other_model, &RunPlan::default())
+        .unwrap()
+        .results;
     let bits = |r: &Results| -> Vec<u64> {
         r.iter()
             .flat_map(|row| row.iter().map(|v| v.to_bits()))
@@ -257,7 +267,9 @@ fn a_plan_of_run_specs_alone_runs_the_models_own_program() {
         ..RunPlan::default()
     };
     assert!(plan.stages(&host.project, &model.name));
-    let shorter = execute(&mut host.workspace(), &model, &plan).unwrap();
+    let shorter = execute(&mut host.workspace(), &model, &plan)
+        .unwrap()
+        .results;
     assert_eq!(shorter.specs.stop, 6.0);
     assert_eq!(shorter.step_count, 25);
 }
@@ -280,7 +292,9 @@ fn a_coarser_dt_than_the_save_step_saves_every_step() {
         },
         ..RunPlan::default()
     };
-    let results = execute(&mut host.workspace(), &model, &coarse).unwrap();
+    let results = execute(&mut host.workspace(), &model, &coarse)
+        .unwrap()
+        .results;
     assert_eq!(results.specs.dt, 2.0);
     assert_eq!(results.specs.save_step, 2.0);
 }
@@ -303,8 +317,10 @@ fn values_apply_at_their_times_in_order() {
         values: vec![at(6.0, 3.0), at(2.0, 2.0)],
         ..RunPlan::default()
     };
-    let results = execute(&mut host.workspace(), &model, &plan).unwrap();
-    let run = Run::new("steps".to_string(), 0, 0, plan, results);
+    let results = execute(&mut host.workspace(), &model, &plan)
+        .unwrap()
+        .results;
+    let run = Run::new("steps".to_string(), 0, 0, plan, unmade(results));
     let offset = run.results.offsets[&Ident::<Canonical>::new("s")];
     let s = run.series(offset);
     // 1 a step to t = 2, 2 a step to t = 6, 3 a step after.
@@ -330,7 +346,9 @@ fn a_value_at_the_start_time_reaches_initial_values_and_one_between_steps_takes_
             }],
             ..RunPlan::default()
         };
-        let results = execute(&mut host.workspace(), &model, &plan).unwrap();
+        let results = execute(&mut host.workspace(), &model, &plan)
+            .unwrap()
+            .results;
         let offset = results.offsets[&Ident::<Canonical>::new("s")];
         results.iter().map(|row| row[offset]).collect::<Vec<f64>>()
     };
@@ -387,7 +405,9 @@ fn a_value_from_a_time_holds_from_the_first_step_at_or_after_it() {
                 }],
                 ..RunPlan::default()
             };
-            let results = execute(&mut host.workspace(), &model, &plan).unwrap();
+            let results = execute(&mut host.workspace(), &model, &plan)
+                .unwrap()
+                .results;
             let rate = results.offsets[&Ident::<Canonical>::new("rate")];
             let rates: Vec<f64> = results.iter().map(|row| row[rate]).collect();
             assert_eq!(
@@ -411,7 +431,9 @@ fn a_value_from_a_time_holds_from_the_first_step_at_or_after_it() {
                 .set_scalar_equation(&format!("IF TIME >= {time} THEN 3 ELSE 1"));
             let mut other = Host::new(written);
             let model = other.project.models[0].clone();
-            let results = execute(&mut other.workspace(), &model, &RunPlan::default()).unwrap();
+            let results = execute(&mut other.workspace(), &model, &RunPlan::default())
+                .unwrap()
+                .results;
             let expected: Vec<f64> = results.iter().map(|row| row[offset]).collect();
             assert_eq!(changed, expected, "dt {dt}, from {time}");
         }
@@ -497,8 +519,16 @@ fn a_run_is_the_rows_it_saved_whatever_the_specs() {
     datamodel.sim_specs.save_step = Some(datamodel::Dt::Dt(0.1));
     let mut host = Host::new(datamodel);
     let model = host.project.models[0].clone();
-    let results = execute(&mut host.workspace(), &model, &RunPlan::default()).unwrap();
-    let run = Run::new("uneven".to_string(), 0, 0, RunPlan::default(), results);
+    let results = execute(&mut host.workspace(), &model, &RunPlan::default())
+        .unwrap()
+        .results;
+    let run = Run::new(
+        "uneven".to_string(),
+        0,
+        0,
+        RunPlan::default(),
+        unmade(results),
+    );
     let times = run.times();
     assert_eq!(times.len(), 101);
     assert_eq!(times[100], 10.0);
@@ -526,7 +556,9 @@ fn a_finer_dt_saves_the_rows_the_models_own_run_does() {
     let mut host = Host::new(project);
     let model = host.project.models[0].clone();
 
-    let own = execute(&mut host.workspace(), &model, &RunPlan::default()).unwrap();
+    let own = execute(&mut host.workspace(), &model, &RunPlan::default())
+        .unwrap()
+        .results;
     let finer = RunPlan {
         specs: SpecsChange {
             dt: Some(dt / 4.0),
@@ -535,7 +567,9 @@ fn a_finer_dt_saves_the_rows_the_models_own_run_does() {
         },
         ..RunPlan::default()
     };
-    let refined = execute(&mut host.workspace(), &model, &finer).unwrap();
+    let refined = execute(&mut host.workspace(), &model, &finer)
+        .unwrap()
+        .results;
     let times = |results: &Results| -> Vec<f64> { results.iter().map(|row| row[0]).collect() };
     let (own_times, refined_times) = (times(&own), times(&refined));
     assert_eq!((own_times.len(), refined_times.len()), (1001, 1001));
@@ -560,39 +594,6 @@ fn a_finer_dt_saves_the_rows_the_models_own_run_does() {
         panic!("the experiment's run is kept");
     };
     assert_eq!(times(&kept.results), refined_times);
-}
-
-/// What is left in the loops' database is nobody's to rely on: after a plan that
-/// replaces an equation, one whose analysis panicked included, the next analysis
-/// is of the model as it is.
-#[test]
-fn an_analysis_of_a_plan_leaves_the_next_one_its_own_model() {
-    let mut host = Host::from_test_project(&inventory());
-    let model = host.project.models[0].clone();
-    let plan = RunPlan {
-        equations: vec![equation("coverage", "99")],
-        ..RunPlan::default()
-    };
-    let coverage = |results: &Results| {
-        let offset = results.offsets[&Ident::<Canonical>::new("coverage")];
-        results.iter().next().unwrap()[offset]
-    };
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        execute_with_loops(&mut host.workspace(), &model, &plan, |_, _, results| {
-            assert_eq!(coverage(results), 99.0);
-            panic!("an analysis that fails partway");
-        })
-    }));
-    assert!(result.is_err_and(|p| p.is::<&str>()));
-    let own = RunPlan::default();
-    let (results, mode) = execute_with_loops(&mut host.workspace(), &model, &own, |_, _, _| ())
-        .map(|(results, ())| {
-            let (db, source) = host.loops_db();
-            (results, source.ltm_discovery_mode(db))
-        })
-        .unwrap();
-    assert_eq!(coverage(&results), 4.0, "the project's own value");
-    assert!(!mode, "the mode is an analysis' own");
 }
 
 /// Specs from `start` to `stop` in steps of `dt`, saved every `save`.
@@ -773,7 +774,9 @@ fn a_run_in_slices_is_the_run_whole_and_stops_between_slices() {
         }],
         ..RunPlan::default()
     };
-    let sliced = execute(&mut host.workspace(), &model, &plan).unwrap();
+    let sliced = execute(&mut host.workspace(), &model, &plan)
+        .unwrap()
+        .results;
     let mut vm = Simulation::compile(&host.project, "main")
         .and_then(|simulation| simulation.run())
         .ok()
@@ -866,7 +869,7 @@ fn sized_run(name: &str, rows: usize) -> Run {
         specs,
         is_vensim: false,
     };
-    Run::new(name.to_string(), 0, 0, RunPlan::default(), results)
+    Run::new(name.to_string(), 0, 0, RunPlan::default(), unmade(results))
 }
 
 /// Which named runs still hold their results, in the store's order.

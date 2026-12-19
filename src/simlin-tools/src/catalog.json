@@ -1128,7 +1128,7 @@
                 "type": "string"
               },
               "polarity": {
-                "description": "The sign of the causal link; `?` for a read that is no causal link (a\ntable looked up, a read made only at the start).",
+                "description": "The sign of the causal link where the model's runs start; `?` where it\npulls both ways or neither there, and for a read that is no causal link\n(a table looked up, a read made only at the start).",
                 "$ref": "#/$defs/LinkPolarityName"
               },
               "startOnly": {
@@ -2981,7 +2981,7 @@
                 "const": "run"
               },
               {
-                "description": "The model's structure, because no loop was active in the run: loops\nwith their equations' polarity, and no dominance.",
+                "description": "The model's structure, because no loop was active in the run: loops\nwith the polarity each has where the run starts, and no dominance.",
                 "type": "string",
                 "const": "structure"
               }
@@ -2992,7 +2992,7 @@
             "type": "object",
             "properties": {
               "stocks": {
-                "description": "Its stocks, as the model names them (an arrayed stock by element); at\nmost 12. Empty for the loops that pass through no stock of this model\n(inside a module, or closed through a lagged value): each of those\nstands alone, so they have no timeline and no shares.",
+                "description": "Its stocks, as the model names them (an arrayed stock by element); at\nmost 12. Empty where its loops pass through no stock of the model, but\nthrough one inside a builtin or through a lagged value.",
                 "type": "array",
                 "items": {
                   "type": "string"
@@ -3011,7 +3011,7 @@
                 "minimum": 0
               },
               "dominance": {
-                "description": "Which loops led, span by span: the run's saved steps from its start to\nits end, cut at the steps the lead changed, in at most 12 spans (the\nshortest joined to their neighbours past that), each from the time of\nits first step to the time of its last. With `through`, which of the\nloops through it led. Absent for loops from structure.",
+                "description": "Which loops led, span by span: the run's saved steps from its start to\nits end, cut at the steps the lead changed, in at most 12 spans (the\nshortest joined to their neighbours past that), each from the time of\nits first step to the time of its last. With `through`, which of the\nloops through it led. Absent for loops from structure, and in a\npartition where elements of an array meet in a total, where no loop\nleads.",
                 "type": "array",
                 "items": {
                   "$ref": "#/$defs/DominanceSpan"
@@ -3097,6 +3097,12 @@
                 "format": "uint",
                 "minimum": 0
               },
+              "loops": {
+                "description": "How many loops it stands for, where the elements of an array have the\nsame one and meet in a total: its variables are then named without\nelements, and its share is that of all of them together.",
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              },
               "chain": {
                 "description": "The loop from a stock (when it has one) around to where it started:\neach step is a variable and the sign of the link from it to the next\nstep's variable, the last step's link returning to the first. Absent\nfor a loop of more than 12 variables, unless it was asked for by id.",
                 "type": [
@@ -3115,7 +3121,7 @@
                 }
               },
               "share": {
-                "description": "Its share of the partition's loop activity, from 0 to 1, averaged over\nthe steps at which the partition was active: the shares of a\npartition's loops sum to 1. Absent for loops from structure, and for a\nloop in no partition.",
+                "description": "Its share of the partition's loop activity, from 0 to 1, averaged over\nthe steps at which the partition was active: the shares of a\npartition's loops sum to 1. Absent for loops from structure.",
                 "type": [
                   "number",
                   "null"
@@ -3148,7 +3154,7 @@
                 "type": "string"
               },
               "polarity": {
-                "description": "The sign of the link from this variable to the next: the run's, when\nthe run scored the link, so `?` there means its sign changed over the\nrun; otherwise its equation's.",
+                "description": "The sign of the link from this variable to the next: the run's, when\nthe run scored the link, so `?` there means its sign changed over the\nrun; otherwise the one it has where the run starts.",
                 "$ref": "#/$defs/LinkPolarityName"
               },
               "via": {
@@ -3288,7 +3294,7 @@
             "minimum": 0
           },
           "complete": {
-            "description": "Whether those are every such loop. False when the analysis left out\nloops that never held a thousandth of their partition's activity;\nwhen it kept only the most important of the run's loops; when the\nmodel has too many to enumerate, so the run's were found by searching\nfor the strongest (a sample); when the model has too many for its\nstructure alone to list; or when it has a conveyor or a queue, whose\nloops are not analyzed.\nThat no loop goes through a variable is shown only from every loop\nof the model: a complete analysis, or the active loops with the\n`inactive` ones, where the structure lists them.",
+            "description": "Whether those are every such loop. False when the analysis left out\nloops that never held a thousandth of their partition's activity;\nwhen it kept only the most important of the run's loops; when the\nsearch of the run was cut short, so that these are the strongest it\nfound; when the model has too many for its structure alone to list; or\nwhen it has a conveyor or a queue, whose loops are not analyzed.\nThat no loop goes through a variable is shown only from every loop\nof the model: a complete analysis, or the active loops with the\n`inactive` ones, where the structure lists them.",
             "type": "boolean"
           },
           "partitions": {
@@ -5276,7 +5282,7 @@
                 ]
               },
               {
-                "description": "`variable` reads `reads`, through a link of `polarity` (its equation's\nsign) when given.",
+                "description": "`variable` reads `reads`, through a link of `polarity` (the sign it has\nwhere the model's runs start) when given.",
                 "type": "object",
                 "properties": {
                   "cites": {

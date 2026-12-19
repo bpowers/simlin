@@ -522,20 +522,20 @@ print(pd.DataFrame(scenarios).tail())
 
 ### Feedback Loop Analysis
 
-Every `run()` scores each feedback loop's contribution to model behavior at
-every timestep, using the Loops that Matter method (Schoenberg, Eberlein &
-Rahmandad, 2020):
+A run tells what each feedback loop contributed to the model's behavior at
+every timestep, by the Loops that Matter method (Schoenberg, Eberlein &
+Rahmandad, 2020). It is worked out when you first ask for it:
 
-- `run.loops` -- every feedback loop, with runtime polarity and a
-  `behavior_time_series`: the loop's signed share, in [-1, 1], of the total
-  loop activity in its part of the model at each timestep.
+- `run.loops` -- the feedback loops, the most important first, with runtime
+  polarity and a `behavior_time_series`: the loop's signed share, in [-1, 1],
+  of the total loop activity in its part of the model at each timestep.
 - `loop.average_importance()` / `loop.max_importance()` -- reductions of
   the absolute value of that series, in [0, 1]. Comparable across loops in
   the same cycle partition (see below), so they rank loops by dominance.
 - `run.dominant_periods` -- contiguous intervals in which one set of
   same-polarity loops explains the majority of behavior.
-- `run.ltm_mode` -- `"exhaustive"`, `"discovery"`, or `"disabled"` (see the
-  next section).
+- `run.loops_complete` -- whether every loop that acted was looked at (see
+  "Loops of Large Models" below).
 
 ```python
 run = model.run()
@@ -553,8 +553,15 @@ subsystems have several partitions, and scores are only comparable between
 loops in the same one (`loop.partition` indexes `model.loop_partitions`); a
 loop alone in its partition scores exactly 1 by construction.
 
-For loop structure without simulating, use `model.loops`: the same loops
-with structural polarity and no behavior series.
+For loop structure without simulating, use `model.loops`: the same loops by
+the same ids, with the polarity each has where a run starts and no behavior
+series.
+
+The loops that the elements of an array have alike are one loop here.
+`model.analyze()` lists each element's loop by itself (`r1[north]`), and
+`sim.get_relative_loop_score("r1", element="north")` reads one. Where the
+elements of an array meet in a total, no loop is said to lead and there are no
+dominant periods: each element's loop is a small part of what limits them all.
 
 #### Loop Polarity
 
@@ -573,25 +580,21 @@ reinforcing = [l for l in run.loops if l.polarity == LoopPolarity.REINFORCING]
 balancing = [l for l in run.loops if l.polarity == LoopPolarity.BALANCING]
 ```
 
-### Loop Discovery for Large Models
+### Loops of Large Models
 
-The surfaces above enumerate every feedback loop, which is only tractable
-for smaller models. Past a size gate the engine switches to *discovery*
-mode: `run()` emits a `RuntimeWarning`, `run.ltm_mode` reports
-`"discovery"`, and `run.loops` is empty. For these models, call
-`Model.analyze()` -- an explicit, timeout-guarded search for the loops that
-drive behavior:
+A model can have more loops than anyone can read. `run.loops` and
+`Model.analyze()` then list the ones that mattered: at most 200, with every
+step's leading loop in each partition and the most important of the others.
+`Model.analyze()` says how the list was made:
 
 <!-- pysimlin-test: skip -->
 ```python
 model = simlin.load("wrld3-03.mdl")   # World3: 311 variables
-analysis = model.analyze(timeout=30.0)
+analysis = model.analyze()
 
-if analysis.truncated:
-    print("timeout elapsed; results are partial")
-
+print(f"{analysis.universe_loops} loops acted")
 if not analysis.enumeration_complete:
-    print("loops below are a sample, not every loop the model has")
+    print("not every loop was looked at")
 
 for loop in analysis.loops[:3]:
     chain = " -> ".join(loop.variables[:3])
@@ -600,13 +603,13 @@ for loop in analysis.loops[:3]:
 
 Output for World3, the *Limits to Growth* model
 ([`test/metasd/WRLD3-03/wrld3-03.mdl`](https://github.com/bpowers/simlin/tree/main/test/metasd/WRLD3-03)
-in the Simlin repository), where discovery finds 200 loops across 15
-feedback-coupled stocks in under a second:
+in the Simlin repository), whose 15 stocks all feed each other:
 
 ```
-b51 (B) importance 0.052: population_0_to_14 -> maturation_14_to_15 -> population_15_to_44 ...
-r55 (R) importance 0.033: persistent_pollution -> persistent_pollution_index -> land_fertility_degredation_rate ...
-b24 (B) importance 0.031: persistent_pollution -> persistent_pollution_index -> land_fertility_degredation_rate ...
+150827 loops acted
+b1 (B) importance 0.023: agricultural_input_per_hectare -> persistent_pollution_generation_agriculture -> persistent_pollution_generation_rate ...
+r1 (R) importance 0.015: agricultural_input_per_hectare -> persistent_pollution_generation_agriculture -> persistent_pollution_generation_rate ...
+r2 (R) importance 0.013: food -> food_per_capita -> food_ratio ...
 ```
 
 `analysis.loops` is ranked most-important-first, except that loops with no
@@ -618,33 +621,26 @@ of loops the per-timestep dominant sets are fine-grained -- ranking by
 `average_importance()` and reading the top loops' variable chains is
 usually the more legible summary.
 
-Three fields say how complete that list is.
-`analysis.enumeration_complete` distinguishes an EXACT analysis -- the engine
-enumerated every loop that could ever score and picked from that whole set --
-from a SAMPLED one, where a budget cut the enumeration short and a
-shortest-path search stood in for it; a loop missing from a sampled analysis
-is not evidence the model lacks it. `analysis.universe_loops` is how large
-that enumerated universe was (`None` when sampled, which is a different claim
-from `0`), and `analysis.retained_loops` is how many loops cleared the
-importance filter before the report cap. On a model like World3 both run to
-thousands against the 200 loops reported, which is what tells you the list is
-a ranked prefix rather than the whole story.
+`analysis.enumeration_complete` says whether every loop that acted was looked
+at. On a model with too many for that, or when the `timeout` elapsed, it is
+`False`: the loops are then the strongest that were found by following the
+strongest links, and a loop missing from them is not evidence the model lacks
+it. `analysis.universe_loops` is how many loops acted (`None` when nobody
+counted them all, a different claim from `0`), and `analysis.retained_loops` is
+how many of them ever held a thousandth of what went on in their partition.
 
-Two details worth knowing: the `timeout` bounds only the discovery sweep --
-the model is first compiled and simulated with loop instrumentation, and
-that time is not counted against it; and if there are specific loops you
-always want scored, pin them by name with `patch.set_loop_name()` inside
-`model.edit()`.
+If there are specific loops you always want listed, name them with
+`patch.set_loop_name()` inside `model.edit()`.
 
 ### Link Scores
 
-Loop scores are built from link scores: with loop analysis enabled, every
-causal link is scored at every timestep. `average_relative_score()` gives
+Loop scores are built from link scores: every causal link is scored at every
+timestep of a run. `average_relative_score()` gives
 the fraction of the target's change attributable to that input, in
 [-1, 1] -- use it to rank the inputs of one variable:
 
 ```python
-with model.simulate(enable_ltm=True) as sim:
+with model.simulate() as sim:
     sim.run_to_end()
     links = sim.get_links()
 

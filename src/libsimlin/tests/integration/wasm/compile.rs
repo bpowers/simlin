@@ -2,13 +2,13 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
-//! Persistent compilation through the public WASM FFI. Reuse is measured by
-//! actual salsa body executions, not equal output or memo pointer identity.
+//! `simlin_model_compile_to_wasm`: one module of a model whatever its flags, of the
+//! model as it is, and an error where there is none to be made.
 
 use super::{parse_layout, run_and_stride, ParsedLayout};
 use crate::common::{expect_no_error, open_project_from_datamodel};
 use simlin::*;
-use simlin_engine::{db::exec_probe::ProbedDb, test_common::TestProject};
+use simlin_engine::test_common::TestProject;
 use std::{ffi::CStr, ptr};
 
 struct Fixture {
@@ -59,21 +59,6 @@ impl Fixture {
             Ok((blob, parsed))
         }
     }
-
-    fn discovery(&self) -> bool {
-        let (_, db, source) = unsafe { &*self.project }.loops_db();
-        source.ltm_discovery_mode(&*db)
-    }
-
-    fn set_discovery(&self, value: bool) {
-        let (_, mut db, source) = unsafe { &*self.project }.loops_db();
-        simlin_engine::db::set_project_ltm_discovery_mode(&mut db, source, value);
-    }
-
-    fn swap_db(&self, probe: &mut ProbedDb) {
-        let (_, mut db, _) = unsafe { &*self.project }.loops_db();
-        std::mem::swap(&mut *db, probe.db_mut());
-    }
 }
 
 impl Drop for Fixture {
@@ -94,98 +79,25 @@ fn feedback_model() -> simlin_base::datamodel::Project {
         .build_datamodel()
 }
 
-/// Cover both overlay values and transition directions under each matching
-/// project/call discovery setting. A differing per-call discovery override
-/// changes salsa inputs and is tested for isolation below, not cache reuse.
-/// The initial cold
-/// call must populate THIS project's db; otherwise a throwaway compiler would
-/// falsely look like zero query executions on every subsequent call.
+/// The module is the same whether loops are wanted of its runs or not.
 #[test]
-fn compile_to_wasm_reuses_project_queries_across_overlay_toggles() {
-    for discovery in [false, true] {
-        let datamodel = feedback_model();
-        let fixture = Fixture::new(&datamodel);
-        let mut probe = ProbedDb::new();
-        // The same sync entry point project constructors use supplies real source
-        // inputs; the probe changes only salsa's event sink, not the input shape.
-        let source = probe.db_mut().sync(&datamodel);
-        simlin_engine::db::set_project_ltm_discovery_mode(probe.db_mut(), source, discovery);
-        for (ltm, cold) in [
-            (false, true),
-            (false, false),
-            (true, true),
-            (true, false),
-            (false, false),
-            (true, false),
-        ] {
-            probe.reset();
-            fixture.swap_db(&mut probe);
-            let result = fixture.compile(ltm, discovery);
-            fixture.swap_db(&mut probe);
-            let (_, layout) = result.unwrap();
-            let counts = probe.counts();
-            if cold {
-                assert!(
-                    counts
-                        .get("assemble_simulation")
-                        .is_some_and(|(runs, _)| *runs > 0),
-                    "first overlay={ltm} compile must execute in the project db: {counts:?}"
-                );
-            } else {
-                assert!(
-                    counts.is_empty(),
-                    "overlay={ltm} must reuse query results: {counts:?}"
-                );
-            }
-            assert_eq!(
-                layout
-                    .var_offsets
-                    .iter()
-                    .any(|(name, _)| name.starts_with("$⁚ltm⁚")),
-                ltm
-            );
-        }
-    }
-}
-
-/// Every cross-product arm matters: the per-call discovery flag overrides the
-/// project flag even with the overlay disabled, then restores either prior
-/// value. Separate tests below cover compile and codegen failure paths.
-#[test]
-fn compile_to_wasm_discovery_flags_are_per_call() {
+fn compile_to_wasm_makes_one_module_whatever_its_flags() {
     let fixture = Fixture::new(&feedback_model());
-    for prior in [false, true] {
-        fixture.set_discovery(prior);
-        for ltm in [false, true] {
-            for discovery in [false, true] {
-                let (blob, layout) = fixture.compile(ltm, discovery).unwrap();
-                assert_eq!(fixture.discovery(), prior);
-                let loop_columns = layout
-                    .var_offsets
-                    .iter()
-                    .any(|(name, _)| name.starts_with("$⁚ltm⁚loop_score⁚"));
-                assert_eq!(
-                    loop_columns,
-                    ltm && !discovery,
-                    "ltm={ltm}, discovery={discovery}, prior={prior}"
-                );
-                let level = layout
-                    .var_offsets
-                    .iter()
-                    .find(|(name, _)| name == "level")
-                    .unwrap()
-                    .1;
-                assert_eq!(
-                    run_and_stride(&blob, &layout, level),
-                    vec![1.0, 1.1, 1.2100000000000002, 1.3310000000000002]
-                );
-            }
-        }
+    let mut first = None;
+    for (ltm, discovery) in [(false, false), (true, false), (false, true), (true, true)] {
+        let (blob, layout) = fixture.compile(ltm, discovery).unwrap();
+        let level = layout.var_offsets.iter().find(|(name, _)| name == "level");
+        assert_eq!(
+            run_and_stride(&blob, &layout, level.unwrap().1),
+            vec![1.0, 1.1, 1.2100000000000002, 1.3310000000000002]
+        );
+        let first = first.get_or_insert_with(|| blob.clone());
+        assert!(blob == *first, "{ltm} {discovery}");
     }
 }
 
 #[test]
-fn compile_to_wasm_patch_invalidates_the_program() {
+fn compile_to_wasm_is_of_the_model_as_it_is() {
     let fixture = Fixture::new(&super::simple_model());
     let (before, before_layout) = fixture.compile(false, false).unwrap();
     let patch = br#"{"models":[{"name":"main","ops":[{"type":"upsertAux","payload":{"aux":{"name":"inflow_rate","equation":"3"}}}]}]}"#;
@@ -232,10 +144,10 @@ fn compile_to_wasm_patch_invalidates_the_program() {
     );
 }
 
-/// Engine compilation and WASM lowering fail at different stages. Both must
-/// restore either prior discovery flag and leave both FFI buffers unset.
+/// A model that does not compile and one that the code generator cannot make a
+/// module of give an error and leave both FFI buffers unset.
 #[test]
-fn compile_to_wasm_errors_restore_discovery() {
+fn compile_to_wasm_says_why_there_is_no_module() {
     let invalid = TestProject::new("invalid")
         .aux("a", "missing_variable + 1", None)
         .build_datamodel();
@@ -248,16 +160,7 @@ fn compile_to_wasm_errors_restore_discovery() {
         .scalar_aux("total", "SUM(source[lo:hi])")
         .build_datamodel();
     for datamodel in [&invalid, &unsupported] {
-        let fixture = Fixture::new(datamodel);
-        for prior in [false, true] {
-            fixture.set_discovery(prior);
-            for ltm in [false, true] {
-                for discovery in [false, true] {
-                    assert!(fixture.compile(ltm, discovery).is_err());
-                    assert_eq!(fixture.discovery(), prior);
-                }
-            }
-        }
+        assert!(Fixture::new(datamodel).compile(false, false).is_err());
     }
 }
 

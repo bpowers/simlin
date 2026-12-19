@@ -398,13 +398,14 @@ fn run_ltm_pipeline(
     // loops" result. Format it the same way regardless of origin: prefer the
     // rich `details` (the failing variable's name, say), fall back to the
     // code's Display when a bare error carries none.
-    let mut vm = crate::build_sim(
+    let mut vm = crate::simulation::Simulation::on_bytecode(
         db,
         source_project,
         project,
         &canonical_name,
         crate::db::LtmOverlay::On,
     )
+    .and_then(|s| s.run())
     .map_err(|e| e.details.unwrap_or_else(|| e.code.to_string()))?;
     vm.run_to_end()
         .map_err(|e| e.details.unwrap_or_else(|| e.code.to_string()))?;
@@ -777,9 +778,10 @@ pub struct ModelLink {
 
 /// A model's unique causal links with their static polarities and, when
 /// `results` is `Some`, each link's LTM link-score series: the one owner of
-/// "which links does this model have", shared by every surface that reports
-/// them (libsimlin's model- and sim-level link queries, the wasm-results twin,
-/// the agent tools), so the structural and scored link sets cannot drift apart.
+/// "which links does this model have" for the bytecode compiler, so the
+/// structural and scored link sets cannot drift apart. A host reads it, by
+/// `simulation::Compilation::links`, of a model that simlin-compiler does not
+/// run.
 ///
 /// `results` is `Option` because a run without the LTM overlay, or no run at
 /// all, has no score series; a link whose score is absent from `results` keeps
@@ -970,8 +972,15 @@ mod tests {
         assert_eq!(analysis.time, rows);
 
         crate::db::set_project_ltm_discovery_mode(&mut db, sp, true);
-        let mut vm = crate::build_sim(&mut db, sp, &project, "main", crate::db::LtmOverlay::On)
-            .expect("the model compiles under the overlay");
+        let mut vm = crate::simulation::Simulation::on_bytecode(
+            &mut db,
+            sp,
+            &project,
+            "main",
+            crate::db::LtmOverlay::On,
+        )
+        .and_then(|s| s.run())
+        .expect("the model compiles under the overlay");
         vm.run_to_end().expect("the model runs");
         let results = vm.into_results();
         let discovery =
@@ -2344,8 +2353,15 @@ mod tests {
     fn scored_links(project: &datamodel::Project) -> Vec<ModelLink> {
         let (mut db, sp) = synced_db(project);
         crate::db::set_project_ltm_discovery_mode(&mut db, sp, true);
-        let mut vm = crate::build_sim(&mut db, sp, project, "main", crate::db::LtmOverlay::On)
-            .expect("the model compiles under the overlay");
+        let mut vm = crate::simulation::Simulation::on_bytecode(
+            &mut db,
+            sp,
+            project,
+            "main",
+            crate::db::LtmOverlay::On,
+        )
+        .and_then(|s| s.run())
+        .expect("the model compiles under the overlay");
         vm.run_to_end().expect("the model runs");
         let results = vm.into_results();
         let model = *sp.models(&db).get("main").unwrap();

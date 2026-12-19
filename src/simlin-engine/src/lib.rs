@@ -110,7 +110,7 @@ mod vm_vector_elm_map;
 mod vm_vector_select;
 mod vm_vector_sort_order;
 
-pub use self::simulation::build_sim;
+pub use self::simulation::{build_sim, loops};
 pub use self::variable::{
     DepClassification, DepLag, DepOccurrence, SourceVariableKind, Variable, is_lookup_only,
     parse_table,

@@ -1214,12 +1214,11 @@ pub unsafe extern "C" fn simlin_project_get_errors(
     // analysis of a model, not a part of whether it is a valid one. What the
     // analysis has to say is asked for once any simulation of this project
     // requested it (GH #466), and a project that never did pays nothing for it.
-    let (contents, advice) = if proj.ltm_requested.load(Ordering::Acquire) {
-        let (contents, db, source_project) = proj.loops_db();
-        let advice = simlin_engine::simulation::loop_advice(&db, source_project);
-        (contents, advice)
+    let contents = proj.datamodel.lock().unwrap().shared();
+    let advice = if proj.ltm_requested.load(Ordering::Acquire) {
+        simlin_engine::simulation::loop_advice(&contents)
     } else {
-        (proj.datamodel.lock().unwrap().shared(), Vec::new())
+        Vec::new()
     };
     let compilation = proj.compilation_of(&contents, "main");
     let diagnostics = compilation.diagnostics(&contents).iter().chain(&advice);

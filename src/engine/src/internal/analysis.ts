@@ -2,7 +2,7 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
-// Analysis functions (loops, links, LTM)
+// Analysis functions (loops, links and their scores)
 
 import { getExports, getMemory } from '@simlin/engine/internal/wasm';
 import {
@@ -35,19 +35,12 @@ import {
   SimlinError,
 } from './error';
 
-/**
- * Analyze a model and get feedback loops.
- * @param model Model pointer
- * @returns Loops pointer
- */
-export function simlin_analyze_get_loops(model: SimlinModelPtr): SimlinLoopsPtr {
-  const exports = getExports();
-  const fn = exports.simlin_analyze_get_loops as (model: number, outErr: number) => number;
-
+/** Calls a function that takes a handle and gives a structure or an error. */
+function callForPtr(name: string, handle: number): number {
+  const fn = getExports()[name] as (handle: number, outErr: number) => number;
   const outErrPtr = allocOutPtr();
-
   try {
-    const result = fn(model, outErrPtr);
+    const result = fn(handle, outErrPtr);
     const errPtr = readOutPtr(outErrPtr);
 
     if (errPtr !== 0) {
@@ -65,6 +58,25 @@ export function simlin_analyze_get_loops(model: SimlinModelPtr): SimlinLoopsPtr 
 }
 
 /**
+ * Get the feedback loops that a model's equations make.
+ * @param model Model pointer
+ * @returns Loops pointer
+ */
+export function simlin_analyze_get_loops(model: SimlinModelPtr): SimlinLoopsPtr {
+  return callForPtr('simlin_analyze_get_loops', model);
+}
+
+/**
+ * Get the feedback loops of what a simulation has run so far, the most important
+ * first, with the sign that each showed.
+ * @param sim Simulation pointer
+ * @returns Loops pointer
+ */
+export function simlin_analyze_get_loops_runtime(sim: SimlinSimPtr): SimlinLoopsPtr {
+  return callForPtr('simlin_analyze_get_loops_runtime', sim);
+}
+
+/**
  * Free loops structure.
  * @param loops Loops pointer
  */
@@ -76,15 +88,11 @@ export function simlin_free_loops(loops: SimlinLoopsPtr): void {
 }
 
 /**
- * Analyze a simulation and get links with LTM scores.
- *
- * When `includeInternal` is false, macro/module-internal synthetic nodes are
- * collapsed out (each `X -> internal -> Y` chain becomes one composite edge
- * carrying the composite link score). When true (the default, preserving the
- * historical TS behavior), the raw causal graph is returned.
+ * Get the links between the variables of a simulation, with their scores.
  *
  * @param sim Simulation pointer
- * @param includeInternal Whether to keep macro/module-internal synthetic nodes
+ * @param includeInternal Has no effect: what a function is made of inside is no
+ *   variable.
  * @returns Links pointer
  */
 export function simlin_analyze_get_links(sim: SimlinSimPtr, includeInternal = true): SimlinLinksPtr {
@@ -112,12 +120,10 @@ export function simlin_analyze_get_links(sim: SimlinSimPtr, includeInternal = tr
 }
 
 /**
- * Analyze a wasm-produced result slab and get links with LTM scores -- the
- * from-wasm twin of `simlin_analyze_get_links` for the per-model wasm blob
- * backend. The blob runs the LTM-instrumented model and accumulates the
- * per-step LTM series into its result slab; libsimlin re-uses the VM's
- * analysis pipeline by treating those serialized bytes (slab + layout) as
- * input, so no analysis logic is duplicated between backends.
+ * Get the links of a run that a per-model wasm module made, with their scores, as
+ * `simlin_analyze_get_links` does of a simulation. libsimlin makes the run again
+ * from the numbers in the module's result slab, so the module knows nothing of
+ * loops and the two have one way of scoring.
  *
  * The caller-owned `slab` and `layoutBytes` are copied into the libsimlin
  * singleton's linear memory for the FFI call (libsimlin reads but does not
@@ -186,13 +192,8 @@ export function simlin_free_links(links: SimlinLinksPtr): void {
 /**
  * Get relative loop score for a specific loop.
  *
- * The relative score normalizes a loop's raw `loop_score` against the
- * magnitudes of all loops sharing its cycle-partition. Caveat: a modeler-pinned
- * loop (`pin{n}` id) sits in its own single-slot partition, so when it is the
- * only loop scored there (always so in discovery mode) the relative score
- * degenerates to +/-1 (active/inactive) -- the raw `$⁚ltm⁚loop_score⁚pin{n}`
- * series is the informative one for a lone pin. See the engine's
- * `compute_rel_loop_scores` rustdoc.
+ * It is the loop's share of what all the loops of its partition did at each step.
+ * A loop alone in its partition has a share of one whatever it does.
  *
  * @param sim Simulation pointer
  * @param loopId Loop identifier
@@ -343,9 +344,10 @@ export function readLoops(loopsPtr: SimlinLoopsPtr): Loop[] {
     // 4-byte pad at ptr + 20 aligns the f64 polarity_confidence to offset 24.
     const polarityConfidence = view.getFloat64(ptr + 24, true);
     // partition is a SIGNED i32 at offset 32; -1 means no parent-level
-    // partition (mapped to null below). The trailing partitions array of the
-    // SimlinLoops container is intentionally left unread here -- no TS/diagram
-    // consumer needs it yet; it is available via the C ABI / pysimlin / MCP.
+    // partition (mapped to null below). The rest of the SimlinLoops container
+    // (partitions, periods, whether the loops are all there are) is left unread
+    // here -- no TS/diagram consumer needs it yet; it is available via the C ABI
+    // and pysimlin.
     const partition = view.getInt32(ptr + 32, true);
 
     // Read variable names

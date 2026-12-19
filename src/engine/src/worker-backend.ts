@@ -647,4 +647,12 @@ export class WorkerBackend implements EngineBackend {
       handle,
     }));
   }
+
+  simGetLoops(handle: SimHandle): Promise<Loop[]> {
+    return this.sendRequest<Loop[]>((requestId) => ({
+      type: 'simGetLoops',
+      requestId,
+      handle,
+    }));
+  }
 }

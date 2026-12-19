@@ -155,8 +155,8 @@ pub enum Citation {
         variable: String,
         readers: Vec<String>,
     },
-    /// `variable` reads `reads`, through a link of `polarity` (its equation's
-    /// sign) when given.
+    /// `variable` reads `reads`, through a link of `polarity` (the sign it has
+    /// where the model's runs start) when given.
     Reads {
         variable: String,
         reads: String,
@@ -531,7 +531,7 @@ fn check(
                 ));
             };
             let Some(cited) = polarity else { return Ok(()) };
-            let sign = crate::model_reads::polarities(ws, model)
+            let sign = crate::model_reads::polarities(ws.project, model)
                 .get(&(from_ident, to_ident))
                 .copied()
                 .filter(|_| !link.start_only)

@@ -19,17 +19,9 @@
 /// a file exercising a simpler function than the one that ships.
 pub use crate::fs_access::FileSystemAccess as TestFileSystemAccess;
 
-/// Build a native-JSON project whose causal graph is a single SCC of
-/// `total_nodes` nodes (a stock, a flow, and `total_nodes - 2` chained auxes),
-/// which trips the engine's `MAX_LTM_SCC_NODES = 50` auto-flip gate when
-/// `total_nodes >= 51`. Compiling with LTM enabled emits the "auto-switched ...
-/// to discovery mode" Warning diagnostic.
-///
-/// Chain: `cap_stock -> aux_{N-3} -> ... -> aux_0 -> cap_flow -> cap_stock`.
-///
-/// Shared by the `read_model` and `edit_model` integration suites, which both
-/// need a model that auto-flips to discovery mode to exercise the GH #662
-/// LTM-warning surfacing.
+/// Build a native-JSON project with one loop, through `total_nodes` variables: a
+/// stock that grows, its flow, and `total_nodes - 2` auxiliaries in a chain,
+/// `cap_stock -> aux_{N-3} -> ... -> aux_0 -> cap_flow -> cap_stock`.
 pub fn chain_scc_project_json(total_nodes: usize) -> serde_json::Value {
     let aux_count = total_nodes - 2;
     let auxiliaries: Vec<serde_json::Value> = (0..aux_count)
@@ -60,7 +52,7 @@ pub fn chain_scc_project_json(total_nodes: usize) -> serde_json::Value {
         "models": [{
             "name": "main",
             "stocks": [
-                {"uid": 1, "name": "cap_stock", "initialEquation": "0",
+                {"uid": 1, "name": "cap_stock", "initialEquation": "1",
                  "inflows": ["cap_flow"], "outflows": []}
             ],
             "flows": [
