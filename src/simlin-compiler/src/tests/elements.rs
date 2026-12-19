@@ -330,6 +330,13 @@ fn parts_of_an_array() {
     check_with(
         head,
         &[
+            // A map counts along the elements as they were declared, however
+            // those are kept that wait for each other along the second.
+            (
+                "x[E,D] = IF D = 1 THEN E * 10 ELSE x[E,D-1] + 1\ny = VECTOR ELM MAP(x[p,a], 1)",
+                "y",
+                &[11.0],
+            ),
             // The dimension that is not the last is the one taken apart, and
             // the other way about.
             (

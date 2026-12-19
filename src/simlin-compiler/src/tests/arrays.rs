@@ -776,6 +776,15 @@ fn slices_that_go_together_have_one_length() {
     }
 }
 
+/// A part of a longer array is no second name for it: its elements are not side
+/// by side there.
+#[test]
+fn a_part_by_a_second_name() {
+    let head =
+        "dim N = 5\ndim P = 3 of N\ndim E = p q\nx[E,N] = E * 10 + N + TIME * 0\ny[E,P] = x[E,P]";
+    check(&[(head, "y[q,1]", &[21.0]), (head, "y[q,3]", &[23.0])]);
+}
+
 /// What an allocation is: nobody gets more than was asked for, together they get
 /// no more than there is, and they get all of it but for what whole numbers and
 /// a fixed quantity leave over. Whatever the curves are, how far apart, and how

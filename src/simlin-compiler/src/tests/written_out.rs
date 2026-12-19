@@ -9,7 +9,9 @@
 //! hard: elements that wait for each other, in one variable or through others
 //! or by a second name; equations for each element, in one form and not;
 //! subscripts that move, reductions in reductions, and functions with a state.
-//! Many go round in a circle, and then both have to be refused for that.
+//! Many go round in a circle, and then both have to be refused for that. In some
+//! a variable is in a module, or an expression in a function that is called,
+//! which written out is all the same.
 
 use super::*;
 
@@ -150,6 +152,8 @@ struct Model {
     /// Whether `P` is declared to be of `D`, and its elements have the numbers
     /// they have there.
     of_whole: bool,
+    /// The variable that is in a module.
+    in_module: Option<usize>,
 }
 
 /// Every way to take one element of each of some dimensions, the last fastest.
@@ -204,6 +208,7 @@ impl Model {
             stocks: Vec::new(),
             zero: "0",
             of_whole,
+            in_module: None,
         };
         // First the variables there are, so that an equation can read any.
         let add = |m: &mut Model, name: String, dims: &[Dim]| {
@@ -259,6 +264,9 @@ impl Model {
             if v > 1 && !is_other_name && m.vars[v].equations.len() == 1 && m.random.one_in(8) {
                 m.vars[v].initial = Some(m.expression(v, 1, false));
             }
+        }
+        if m.random.one_in(4) {
+            m.in_module = (0..m.vars.len()).rfind(|&v| m.vars[v].name.starts_with('v'));
         }
         m
     }
@@ -527,9 +535,10 @@ impl Model {
         }
         let go = |m: &mut Model| m.expression(me, deep - 1, reduced);
         match self.random.below(14) {
-            0..=2 => two(self.random.pick(&["+", "-"]), go(self), go(self)),
+            0..=2 => two(self.random.pick(&["+", "-", "plus"]), go(self), go(self)),
             3 | 4 => two("*", go(self), go(self)),
             5 => X::If(Box::new([go(self), go(self), go(self), go(self)])),
+            6 if self.random.one_in(4) => X::Call("lag", Box::new(go(self)), ""),
             6 => X::Call("PREVIOUS", Box::new(go(self)), ", 2"),
             7 => X::Call("INIT", Box::new(go(self)), ""),
             8 => X::Call("SMTH1", Box::new(go(self)), ", 2"),
@@ -597,6 +606,10 @@ impl Model {
         let zero = self.zero;
         match x {
             X::Text(t) => t.clone(),
+            // The model's own functions are what they stand for.
+            X::Two("plus", xs) if at.is_none() => format!("plus({}, {})", go(&xs[0]), go(&xs[1])),
+            X::Two("plus", xs) => format!("({} + {})", go(&xs[0]), go(&xs[1])),
+            X::Call("lag", x, _) if at.is_some() => format!("PREVIOUS({}, 2)", go(x)),
             X::Two(op, xs) => format!("({} {op} {})", go(&xs[0]), go(&xs[1])),
             X::Call(f, x, rest) => format!("{f}({}{rest})", go(x)),
             X::If(xs) => {
@@ -931,32 +944,60 @@ impl Model {
             "{}\ndim D = a b c\ndim E = p q\ndim P = b c{of}\ndim F = c a b\ndim N = 3\ndim M = 2 of N\n",
             self.clock
         );
-        for (v, var) in self.vars.iter().enumerate() {
-            let names: Vec<String> = var.dims.iter().map(|d| format!("{d:?}")).collect();
-            let all = subscripted(&var.name, &names);
-            match &var.equations[..] {
-                [] => {
+        let all: Vec<String> = (0..self.vars.len()).map(|v| self.in_arrays(v)).collect();
+        let functions = "model plus(p, q) = o\np = 0\nq = 0\no = p + q\nmodel lag(p) = o\np = 0\no = PREVIOUS(p, 2)\n";
+        let Some(inside) = self.in_module else {
+            return out + &all.concat() + functions;
+        };
+        // What the variable in the module reads comes to it by ports of the same
+        // names, and what is outside reads it by the module's.
+        let name = &self.vars[inside].name;
+        let (mut module, mut ports) = ("module m = sub".to_string(), String::new());
+        for (v, var) in self.vars.iter().enumerate().filter(|(v, _)| *v != inside) {
+            out += &all[v].replace(name, &format!("m.{name}"));
+            if all[inside].contains(&var.name) {
+                module += &format!(" {0}<-{0}", var.name);
+                ports += &format!("{} = 0\n", self.over(var));
+            }
+        }
+        format!(
+            "{out}{module}\nmodel sub\n{ports}{}{functions}",
+            all[inside]
+        )
+    }
+
+    /// A variable with its dimensions.
+    fn over(&self, var: &Var) -> String {
+        let names: Vec<String> = var.dims.iter().map(|d| format!("{d:?}")).collect();
+        subscripted(&var.name, &names)
+    }
+
+    /// The equations of a variable as they are with arrays.
+    fn in_arrays(&self, v: usize) -> String {
+        let (var, mut out) = (&self.vars[v], String::new());
+        let all = self.over(var);
+        match &var.equations[..] {
+            [] => {
+                out += &format!(
+                    "stock {all} = {} + {}\n",
+                    self.vars[v + 1].name,
+                    self.vars[v + 2].name
+                )
+            }
+            [x] => out += &format!("{all} = {}\n", self.text(x, &var.dims, None)),
+            xs => {
+                for (x, e) in xs.iter().zip(var.dims[0].elements()) {
                     out += &format!(
-                        "stock {all} = {} + {}\n",
-                        self.vars[v + 1].name,
-                        self.vars[v + 2].name
-                    )
-                }
-                [x] => out += &format!("{all} = {}\n", self.text(x, &var.dims, None)),
-                xs => {
-                    for (x, e) in xs.iter().zip(var.dims[0].elements()) {
-                        out += &format!(
-                            "{}[{:?}.{e}] = {}\n",
-                            var.name,
-                            var.dims[0],
-                            self.text(x, &[], None)
-                        );
-                    }
+                        "{}[{:?}.{e}] = {}\n",
+                        var.name,
+                        var.dims[0],
+                        self.text(x, &[], None)
+                    );
                 }
             }
-            if let Some(x) = &var.initial {
-                out += &format!("init {} = {}\n", var.name, self.text(x, &var.dims, None));
-            }
+        }
+        if let Some(x) = &var.initial {
+            out += &format!("init {} = {}\n", var.name, self.text(x, &var.dims, None));
         }
         out
     }
@@ -1017,8 +1058,21 @@ fn values(
 ) -> Result<Values, Vec<Finding>> {
     let (compiled, specs) = compiled?;
     let mut run = Run::new(compiled, specs).unwrap();
-    let name = |n: &str| n.replace(['[', ','], "_").replace(']', "");
+    // One in the module is as it would be outside, and a port of it is another by
+    // a second name.
     let mut values = run.compiled().values();
+    let is_port = |n: &str| {
+        let name = n.strip_prefix("m\u{b7}");
+        name.is_some_and(|name| values.iter().any(|v| v.0 == name))
+    };
+    let ports: Vec<bool> = values.iter().map(|v| is_port(&v.0)).collect();
+    let mut kept = ports.iter();
+    values.retain(|_| !kept.next().unwrap());
+    let name = |n: &str| {
+        n.replace("m\u{b7}", "")
+            .replace(['[', ','], "_")
+            .replace(']', "")
+    };
     values.iter_mut().for_each(|v| v.0 = name(&v.0));
     run.to_step(at as f64).unwrap();
     for (n, x) in given {
@@ -1075,6 +1129,13 @@ fn check_both(seed: u64) -> bool {
             );
         }
     };
+    // By a reader that shares nothing with the crate, for all but the clock.
+    let mut read = reader::read(&written_out, given);
+    let is_clock =
+        |v: &&(String, Vec<f64>)| ["time", "dt", "initial_time", "final_time"].contains(&&v.0[..]);
+    read.extend(ran.iter().filter(is_clock).cloned());
+    read.sort_by(|a, b| a.0.cmp(&b.0));
+    same("by a reader of its own", Ok(read), 1e-9);
     let written_out = usual(&written_out);
     if !no_room(&written_out) {
         same("written out", written_out, 1e-9);

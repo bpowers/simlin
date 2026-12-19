@@ -134,6 +134,10 @@ fn a_reduction_in_a_loop_gives_the_same_bits() {
         "y = SUM(x[*] * w[*] / k[*] * SUM(k[*] / x[*]))",
         "y = SUM(IF E = 30 THEN 0 ELSE x[*] / w[E + 1])",
         "y = SUM(x[*] / w[E + 1])",
+        // Along the one that goes past the end.
+        "y = SUM(w[E + 1] / x[*])",
+        "y = SUM(IF E = 30 THEN 0 ELSE w[E + 1] / x[*])",
+        "y = SUM(n[E + 1,*])",
         "y = SUM(D * w[*] / E)",
         "dim P = 2 of D\ny = SUM(x[*:P] / w[*])",
         // An index worked out as it runs, one arm or the other, a table, and

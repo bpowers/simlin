@@ -28,6 +28,7 @@ The root `CLAUDE.md` holds the development rules; this file is a map of where fu
 - **Every element is as if it had been written out.**
   An array equation means its elements' equations; `tests/written_out.rs` holds random models to that, a few hundred in the suite and many as a gate.
   When a part of the language that arrays can have is added, add it to the generator there.
+  What each is written out to is also worked out by `tests/reader.rs`, which shares no code with the crate: keep it so, and what it knows to what those texts have.
 - **What is checked is checked of each.**
   Equations worked out together, the edges of a graph, the elements of a list: a check of the first or of a neighbour does not stand for the rest.
   An order that misses one edge, or one equation too many in a group, gives a wrong number and says nothing.
