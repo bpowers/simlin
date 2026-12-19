@@ -735,8 +735,52 @@ impl TestProject {
         let mut vm = Vm::new(compiled).map_err(|e| format!("VM creation failed: {e:?}"))?;
         vm.run_to_end()
             .map_err(|e| format!("VM run failed: {e:?}"))?;
-        let results = vm.into_results();
-        Ok(collect_results(&results))
+        let results = collect_results(&vm.into_results());
+        self.assert_production_gives(&results);
+        Ok(results)
+    }
+
+    /// Holds the run that a host makes of the project to the bytecode VM's, so
+    /// that what a test says of one it says of both. [`REFUSED`] and
+    /// [`DIFFERENT`] are where the two part.
+    fn assert_production_gives(&self, vm: &HashMap<String, Vec<f64>>) {
+        let project = self.build_datamodel();
+        let run = crate::simulation::Simulation::compile_alone(&project, "main").and_then(|s| {
+            let mut run = s.run()?;
+            run.run_to_end()?;
+            Ok(run.into_results())
+        });
+        let production = match run {
+            Ok(results) => collect_results(&results),
+            Err(e) => {
+                let why = e.to_string();
+                let on_purpose = REFUSED.iter().any(|refused| why.contains(refused));
+                assert!(
+                    on_purpose,
+                    "the VM runs this and production does not: {why}"
+                );
+                return;
+            }
+        };
+        let same = |a: f64, b: f64| {
+            a == b
+                || a.is_nan() && b.is_nan()
+                || (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1.0)
+        };
+        for (name, theirs) in vm.iter().filter(|(name, _)| !name.contains('$')) {
+            let ours = production
+                .get(name)
+                .unwrap_or_else(|| panic!("production has no '{name}'"));
+            if ours.len() == theirs.len() && ours.iter().zip(theirs).all(|(&a, &b)| same(a, b)) {
+                continue;
+            }
+            let equations = format!("{:?}", project.models);
+            let known = DIFFERENT.iter().any(|known| equations.contains(known));
+            assert!(
+                known,
+                "'{name}' is {ours:?} in production, and {theirs:?} on the VM"
+            );
+        }
     }
 
     /// Test that VM evaluation succeeds and returns expected values
@@ -938,6 +982,44 @@ impl TestProject {
         );
     }
 }
+
+/// What simlin-compiler says of the equations that it refuses and the bytecode
+/// compiler reads somehow. No model checked in has one, but for the first.
+const REFUSED: &[&str] = &[
+    "a range whose ends change as the model runs is not supported",
+    // Two dimensions with no element and no mapping between them, which the
+    // bytecode compiler pairs by place.
+    "has no element for",
+    // A part of a dimension, as `x[*:Part]`, that the equation goes beyond.
+    "is an array over",
+    // `@2` in a reduction, of an equation with no second dimension.
+    "is the equation's dimension of that place",
+    "VECTOR ELM MAP counts from an element of an array",
+    "which element VECTOR ELM MAP counts from cannot change",
+    // The variables that the bytecode compiler makes are not here.
+    "there is no variable named '$",
+];
+
+/// The equations that the two engines give different numbers for.
+const DIFFERENT: &[&str] = &[
+    // The bytecode is wrong: the shares of an allocation, and `VECTOR SELECT`,
+    // which weighs each value by its selection (the Vensim output that says so
+    // is of the models that simlin-tests' `two_engines` lists).
+    "allocate_",
+    "vector_select(sel[*], expr[*], 0, 1, 0)",
+    "vector_select(sel[*], expr[*], 0, 2, 0)",
+    "vector_select(sel[*], expr[*], 0, 4, 0)",
+    "VECTOR SELECT(PREVIOUS(offs[d]), vals[d], 0, 1, 0)",
+    "VECTOR SELECT(cap[d], vals[d], 0, 1, 0)",
+    // From the element that the source is at, or from the array's first
+    // (`map_source` in simlin-compiler).
+    "VECTOR ELM MAP(vals[d], ",
+    "VECTOR ELM MAP(matrix[1,*], ",
+    "VECTOR ELM MAP(src[*,t1], ",
+    // `square[d,d]` in an equation over `d` once: what a variable with that
+    // equation would hold, which is the diagonal, or all of the array.
+    "(square[d,d], 1))",
+];
 
 /// Extract variable timeseries from simulation results, including
 /// aggregated base-name entries for arrayed variables.
