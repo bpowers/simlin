@@ -27,6 +27,8 @@ export interface NameEditorProps {
   readonly onType: (text: string) => void;
   readonly onDone: () => void;
   readonly onCancel: () => void;
+  /** Something else took the keyboard. */
+  readonly onLeave: () => void;
 }
 
 /** A field laid over an element's label, with all of its name selected. */
@@ -75,6 +77,13 @@ export function NameEditor(props: NameEditorProps): React.ReactElement {
         }}
         onChange={(e) => props.onType(e.target.value)}
         onKeyDown={handleKeyDown}
+        onBlur={(e) => {
+          // When it is the window that lost the keyboard, this is still where it
+          // comes back to.
+          if (document.activeElement !== e.target) {
+            props.onLeave();
+          }
+        }}
       />
       {error !== undefined && (
         <div id={errorId} className={styles.nameError} role="alert">

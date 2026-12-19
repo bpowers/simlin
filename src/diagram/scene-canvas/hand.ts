@@ -81,13 +81,6 @@ export interface WheelInput {
   readonly metaKey: boolean;
 }
 
-/** An open name editor. */
-export interface Naming {
-  readonly uid: UID;
-  readonly text: string;
-  readonly error: string | undefined;
-}
-
 /** What the pointers that are down are doing. */
 type Act =
   | {
@@ -150,7 +143,6 @@ export class Hand {
   private readonly down = new Map<number, Point>();
   private act: Act | undefined;
   private tapped: { readonly hit: Hit; readonly at: number } | undefined;
-  private name: Naming | undefined;
   private drawing: number | undefined;
 
   constructor(session: DiagramSession, surface: Surface, props: HandProps) {
@@ -159,9 +151,11 @@ export class Hand {
     this.props = props;
     this.given = this.view = windowOf(props);
     session.onChange = (change) => {
-      if (change !== 'edited') {
-        this.forget(change === 'moved');
+      if (change === 'replaced' && this.act?.kind === 'press') {
+        // What was being done was planned on a diagram that is gone.
+        this.act = undefined;
       }
+      this.surface.onNaming();
       this.invalidate();
     };
   }
@@ -195,14 +189,6 @@ export class Hand {
           this.act = undefined;
           this.down.clear();
         }
-      }
-    }
-    if (this.name !== undefined) {
-      if (props.pressesDisabled && !before.pressesDisabled) {
-        // An undo is about to replace what is being named.
-        this.cancelName();
-      } else if (props.selectedTool !== before.selectedTool) {
-        this.finishName();
       }
     }
     if (props.readOnly && !before.readOnly) {
@@ -361,7 +347,7 @@ export class Hand {
 
   pointerDown(e: PointerInput): void {
     const at = { x: e.clientX, y: e.clientY };
-    if (this.name !== undefined) {
+    if (this.session.naming !== undefined) {
       this.finishName();
       return;
     }
@@ -512,7 +498,7 @@ export class Hand {
           this.apply(this.session.release(x, y));
         }
     }
-    if (this.name === undefined) {
+    if (this.session.naming === undefined) {
       this.surface.focus();
     }
     this.invalidate();
@@ -559,7 +545,7 @@ export class Hand {
       const element = this.session.picture.get(hit.uid);
       if (hit.part === 'label' && drags && press.tool === undefined) {
         this.props.onSetSelection(new Set([hit.uid]));
-        this.openName(hit.uid);
+        this.session.openName(hit.uid);
         return;
       }
       if (hit.part === 'body' && element?.kind === 'module' && element.ident !== null) {
@@ -579,7 +565,6 @@ export class Hand {
     }
     if (outcome.handoff !== null) {
       this.select(EMPTY);
-      this.openName(outcome.handoff);
       return;
     }
     this.select(new Set(outcome.selection));
@@ -596,66 +581,25 @@ export class Hand {
     }
   }
 
-  /** What was being done was planned on a diagram that is gone. A name stays open while its element is there. */
-  private forget(moved: boolean): void {
-    if (this.act?.kind === 'press') {
-      this.act = undefined;
-    }
-    if (this.name !== undefined && (moved || this.session.nameOf(this.name.uid) === undefined)) {
-      this.closeName(false);
-    }
-  }
-
   // --- names
 
-  get naming(): Naming | undefined {
-    return this.name;
-  }
-
-  private openName(uid: UID): void {
-    const text = this.session.nameOf(uid);
-    if (text !== undefined) {
-      this.name = { uid, text, error: undefined };
-      this.surface.onNaming();
-      this.invalidate();
-    }
-  }
-
-  type(text: string): void {
-    if (this.name !== undefined) {
-      this.name = { ...this.name, text, error: undefined };
-      this.surface.onNaming();
-    }
-  }
-
+  /** Finishes the name by the canvas's own means: Enter, or a press on it. */
   finishName(): void {
-    const { name } = this;
-    if (name === undefined) {
-      return;
+    if (this.session.finishName()) {
+      this.nameClosed();
     }
-    const error = this.session.name(name.uid, name.text);
-    if (error !== undefined) {
-      this.name = { ...name, error };
-      this.surface.onNaming();
-      return;
-    }
-    this.closeName(true);
   }
 
   cancelName(): void {
-    if (this.name !== undefined) {
+    if (this.session.naming !== undefined) {
       this.session.cancelName();
-      this.closeName(true);
+      this.nameClosed();
     }
   }
 
-  private closeName(settled: boolean): void {
-    this.name = undefined;
-    this.surface.onNaming();
-    if (settled) {
-      this.props.onSetSelection(EMPTY);
-      this.surface.focus();
-    }
+  private nameClosed(): void {
+    this.props.onSetSelection(EMPTY);
+    this.surface.focus();
     this.invalidate();
   }
 
@@ -690,7 +634,7 @@ export class Hand {
     if (press?.to !== undefined) {
       this.follow(press, press.to);
     }
-    const naming = this.name?.uid;
+    const naming = this.session.naming?.uid;
     const to = press?.band && press.to ? this.toModel(press.to) : undefined;
     this.surface.draw(this.view, this.size, {
       selection: press?.selection ?? (naming === undefined ? this.props.selection : new Set([naming])),

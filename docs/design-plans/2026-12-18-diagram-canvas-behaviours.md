@@ -196,6 +196,8 @@ A link's polarity and a link of several points are stored and not drawn; arrow k
 - A click on a name selects its element and opens its details; on the SVG canvas it does nothing.
 - A finger's tap on nothing clears the selection; on the SVG canvas it leaves it.
 - A drag that starts with Shift or Command on something selected moves the selection; on the SVG canvas it takes that out of the selection and starts no drag.
+- A name being typed is finished by a click on anything beside the canvas, which also does what it does; on the SVG canvas the first click there only finishes the name.
+- An undo while a name is typed takes that name back, and with it an element that was being given its first one; on the SVG canvas it takes back the edit before and leaves the name open.
 - Making an element and naming it is one step of undo, also for a flow, and an element whose first name is given up was never sent.
 - A dragged group outline moves without what is in it, as on the SVG canvas; the engine leaves room to change that.
 

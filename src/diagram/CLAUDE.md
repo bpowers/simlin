@@ -199,7 +199,7 @@ It is mounted in place of `drawing/Canvas.tsx` while the Editor's `newDiagramEdi
   The Editor imports it when it is wanted, because importing it is what loads the engine a second time.
 - `SceneCanvas.tsx` -- The React component: the canvas, the name editor over it, and a list of what is in the diagram for screen readers.
   Its canvas is not positioned, so the Editor's panels, which come before it in the page, lie over it.
-- `hand.ts` -- `Hand`: presses, taps, double clicks, drags, pans, coasts, pinches, the wheel and names, as calls of the session, with the window arithmetic of `drawing/viewport.ts`.
+- `hand.ts` -- `Hand`: presses, taps, double clicks, drags, pans, coasts, pinches and the wheel, as calls of the session, with the window arithmetic of `drawing/viewport.ts`.
   The window is the hand's while it moves and the host's once it rests: `onViewBoxChange` is called once, and a window the host changes ends what is moving it.
   A drag is planned once for each frame that is drawn, wherever the pointer is by then.
 - `NameEditor.tsx` -- A text field over the label being named.
@@ -208,6 +208,8 @@ It is mounted in place of `drawing/Canvas.tsx` while the Editor's `newDiagramEdi
   Once no edit is on its way (`ProjectSnapshot.editsQueued`) it is held to the controller's `committed` bytes and takes those where they differ: that one rule covers a refused edit, undo, and an edit made in a panel.
   A copy is only ever opened then, by the Editor and after a breakdown alike: one that lacks an edit on its way gives what it makes next the uid of what that edit makes, and routes a flow to where that edit's stock was.
   A new element is sent together with its first name, so making one is one step of undo and giving up the name leaves no trace.
+  The name being typed is the session's (`naming`), because whatever comes next has to finish it first: the field losing the keyboard, and an undo, a delete, another model or the end of the session by `leaveName`.
+  A name that is refused stays open for the first of these and is let go for the others, and its element keeps the name it was drawn with.
   When the engine breaks down on this thread, what was drawn stays and answers to nothing until the project can be opened again; when that fails too, the host is told to draw another way.
 - `picture.ts` -- What is drawn: a scene, with a drag's frame over it.
   Letting go keeps the frame as part of the scene, so an edit builds no new one; `tests/scene-canvas-picture.test.ts` holds that to a scene built afresh after every kind of drag.

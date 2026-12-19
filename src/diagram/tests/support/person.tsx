@@ -537,17 +537,28 @@ export class Person {
     this.frame();
   }
 
-  button(label: string): void {
-    const found = [...this.root.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === label);
-    if (found === undefined) {
-      throw new Error(`no button '${label}'`);
-    }
+  /** Clicks something beside the diagram. It takes the keyboard, as it does in a browser, unless it says not to. */
+  clickOn(found: HTMLElement): void {
     act(() => {
       fireEvent.pointerDown(found);
+      if (fireEvent.mouseDown(found)) {
+        (found.closest<HTMLElement>('button, input, [contenteditable="true"], [tabindex]') ?? found).focus();
+      }
       fireEvent.pointerUp(found);
+      fireEvent.mouseUp(found);
       fireEvent.click(found);
     });
     this.frame();
+  }
+
+  button(label: string): void {
+    const found = [...this.root.querySelectorAll('button')].find(
+      (b) => (b.getAttribute('aria-label') ?? b.textContent) === label,
+    );
+    if (found === undefined) {
+      throw new Error(`no button '${label}'`);
+    }
+    this.clickOn(found);
   }
 
   tool(name: 'Stock' | 'Flow' | 'Variable' | 'Link' | 'Module'): void {
@@ -585,7 +596,8 @@ export class Person {
 
   /** Types into the search box, and takes the first thing it offers. */
   search(text: string): void {
-    const box = this.root.querySelector('input[role="combobox"]')!;
+    const box = this.root.querySelector<HTMLElement>('input[role="combobox"]')!;
+    this.clickOn(box);
     act(() => {
       fireEvent.change(box, { target: { value: text } });
     });

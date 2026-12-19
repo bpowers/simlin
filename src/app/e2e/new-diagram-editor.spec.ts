@@ -14,6 +14,8 @@
  * tests/diagram-behaviours.test.tsx.
  */
 
+import * as fs from 'node:fs';
+
 import { expect, test, type CDPSession, type Page } from '@playwright/test';
 
 import type { JsonModel, JsonViewElement } from '@simlin/engine';
@@ -212,6 +214,28 @@ test('a flow`s pipe is bent and a link is curved, and both are saved', async ({ 
     .poll(async () => (await site.saved('bent')).views![0].elements.find((el) => el.uid === 5))
     .toMatchObject({ type: 'link', arc: expect.any(Number) });
   expect(await apart(page, 'bent')).toBeLessThan(1);
+});
+
+test('a name being typed is in what is downloaded and in what is left', async ({ page }) => {
+  await site.keep('typed', { views: [{ elements: [], viewBox }] });
+  await site.open(page, 'typed', true);
+  await tool(page, 'Variable');
+  await page.mouse.click(500, 400);
+  await page.keyboard.type('caught');
+  // One click, on what a person wanted next.
+  await page.getByRole('button', { name: 'Menu' }).click();
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download model' }).click();
+  expect(fs.readFileSync(await (await download).path(), 'utf8')).toContain('caught');
+  await page.getByRole('button', { name: 'Close' }).first().click();
+
+  await page.mouse.click(600, 500);
+  await page.keyboard.type('also caught');
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await expect.poll(async () => (await site.saved('typed')).auxiliaries?.length).toBe(2);
+  await page.getByRole('link', { name: 'Exit' }).click();
+  await expect(page).toHaveURL(`${site.url}/`);
+  expect((await site.saved('typed')).auxiliaries.map(({ name }) => name).sort()).toEqual(['also caught', 'caught']);
 });
 
 test('an edit the worker refuses goes back, says so, and leaves what was saved', async ({ page }) => {

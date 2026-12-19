@@ -11,15 +11,15 @@
 
 import { describe, it, expect, beforeAll, afterEach, rs } from '@rstest/core';
 
-import { fireEvent } from '@testing-library/react';
+import { act, fireEvent } from '@testing-library/react';
 
 import type { JsonProject, JsonView } from '@simlin/engine';
 import { DiagramDocument } from '@simlin/engine/diagram-document';
 
 import { DiagramSession } from '../scene-canvas/session';
-import { A, aux, B, by, NOTHING, PROJECT, X, Y } from './support/behaviour-project';
+import { A, aux, B, by, M, NOTHING, PROJECT, X, Y } from './support/behaviour-project';
 import { loadEngine } from './support/engine';
-import { named, Person } from './support/person';
+import { named, Person, type Spot } from './support/person';
 
 describe('the new diagram editor', () => {
   beforeAll(async () => {
@@ -304,19 +304,173 @@ describe('the new diagram editor', () => {
     expect(p.naming()).toBe('y');
   });
 
-  it('K3: an undo while a new element waits for its name gives the element up', async () => {
-    const p = await Person.open('scene', PROJECT);
-    p.drag(Y, by(Y, 30, 0));
-    await p.settled();
-    p.tool('Variable');
-    p.click(NOTHING);
-    expect(p.naming()).toBe('New Variable');
-    p.button('Undo');
-    expect(p.naming()).toBeUndefined();
-    expect(await p.element('y')).toMatchObject({ x: 450, y: 200 });
-    expect(await p.elements()).toHaveLength(12);
-    p.button('Redo');
-    expect(await p.element('y')).toMatchObject({ x: 480, y: 200 });
+  describe('a name being typed', () => {
+    const label = (p: Person, name: string): Spot => {
+      const { x, y } = p.names().get(name)!;
+      return { x: x + 2, y: y - 2 };
+    };
+    /** Opens x's name, or makes an element and opens its first one, and types without finishing. */
+    const typed = async (p: Person, what: 'a name' | 'a first name', text = 'typed'): Promise<void> => {
+      if (what === 'a name') {
+        p.doubleClick(label(p, 'x'));
+      } else {
+        // It stays in hand after the first.
+        if (!p.hasTool('Variable')) {
+          p.tool('Variable');
+        }
+        p.click(NOTHING);
+      }
+      await p.type(text);
+      expect(p.naming()).toBe(text);
+    };
+    const names = async (p: Person, model = 0): Promise<string[]> =>
+      (await p.project()).models[model].auxiliaries.map(({ name }) => name).sort();
+    const with_ = { 'a name': ['typed', 'y', 'z'], 'a first name': ['typed', 'x', 'y', 'z'] } as const;
+
+    for (const what of ['a name', 'a first name'] as const) {
+      for (const [where, go] of [
+        ['the menu', (p: Person) => p.button('Menu')],
+        ['the search box', (p: Person) => p.search('y')],
+        ['the zoom', (p: Person) => p.button('Zoom In')],
+        ['another tool', (p: Person) => p.tool('Stock')],
+        ['Undo`s neighbour, the errors', (p: Person) => p.clickOn(p.root.querySelector('[class*="status"]')!)],
+      ] as const) {
+        it(`${what} is finished by a click on ${where}, which also does what it does`, async () => {
+          const p = await Person.open('scene', PROJECT);
+          await typed(p, what);
+          go(p);
+          expect(p.naming()).toBeUndefined();
+          expect(p.names().has('typed')).toBe(true);
+          expect(await names(p)).toEqual(with_[what]);
+        });
+      }
+
+      it(`${what} is what Undo takes back, and Redo gives again`, async () => {
+        const p = await Person.open('scene', PROJECT);
+        p.drag(Y, by(Y, 30, 0));
+        await p.settled();
+        await typed(p, what);
+        p.button('Undo');
+        expect(p.naming()).toBeUndefined();
+        await p.settled();
+        expect(await names(p)).toEqual(['x', 'y', 'z']);
+        expect(await p.element('y')).toMatchObject({ x: 480, y: 200 });
+        expect(await p.elements()).toHaveLength(12);
+        p.button('Redo');
+        await p.settled();
+        expect(await names(p)).toEqual(with_[what]);
+        expect(p.names().has('typed')).toBe(true);
+      });
+
+      it(`${what} is kept when the setting is turned off`, async () => {
+        const p = await Person.open('scene', PROJECT);
+        await typed(p, what);
+        await p.turn('svg');
+        expect(p.names().has('typed')).toBe(true);
+        expect(await names(p)).toEqual(with_[what]);
+      });
+
+      it(`${what} is kept in its own model by the Back button`, async () => {
+        const p = await Person.open('scene', PROJECT);
+        p.doubleClick(M);
+        await p.settled();
+        if (what === 'a name') {
+          p.doubleClick(label(p, 'inner'));
+        } else {
+          p.tool('Variable');
+          p.click(NOTHING);
+        }
+        await p.type('typed');
+        p.button('Back');
+        await p.settled();
+        const project = await p.project();
+        const child = project.models.find(({ name }) => name === 'child')!;
+        expect(child.auxiliaries.map(({ name }) => name).sort()).toEqual(
+          what === 'a name' ? ['typed'] : ['inner', 'typed'],
+        );
+        expect(await names(p)).toEqual(['x', 'y', 'z']);
+      });
+    }
+
+    it('leaves the panel it was opened beside as it is, for the click that finished it', async () => {
+      const p = await Person.open('scene', PROJECT);
+      await typed(p, 'a name');
+      expect(p.details()).toBeDefined();
+      p.clickOn(p.root.querySelector<HTMLElement>('[data-simlin-details-slot] [contenteditable="true"]')!);
+      expect(p.naming()).toBeUndefined();
+      expect(p.details()).toBeDefined();
+      expect(p.selections).toEqual([['x']]);
+      expect(p.root.querySelector('[data-simlin-details-slot]')!.contains(document.activeElement)).toBe(true);
+    });
+
+    it('stays open when it is the window that loses the keyboard', async () => {
+      const p = await Person.open('scene', PROJECT);
+      await typed(p, 'a name');
+      // The browser says so, and the field is still the active element.
+      act(() => {
+        fireEvent.blur(document.activeElement!);
+      });
+      expect(p.naming()).toBe('typed');
+    });
+
+    it('that is taken stays open to be put right, and gives way to an edit, with the element as it was drawn', async () => {
+      const p = await Person.open('scene', PROJECT);
+      const taken = async (): Promise<void> => {
+        await typed(p, 'a first name', 'X');
+        p.button('Menu');
+        expect(p.naming()).toBe('X');
+        expect(p.root.querySelector('[role="alert"]')!.textContent).toBe("A variable named 'X' already exists");
+      };
+      p.drag(Y, by(Y, 30, 0));
+      await p.settled();
+      await taken();
+      p.button('Undo');
+      expect(p.naming()).toBeUndefined();
+      expect(await names(p)).toEqual(['x', 'y', 'z']);
+      expect(await p.element('y')).toMatchObject({ x: 480, y: 200 });
+
+      await taken();
+      p.search('z');
+      p.button('Delete');
+      expect(p.naming()).toBeUndefined();
+      expect(await names(p)).toEqual(['New Variable', 'x', 'y']);
+    });
+
+    it('opened and left as it was stands in the way of nothing', async () => {
+      const p = await Person.open('scene', PROJECT);
+      p.drag(Y, by(Y, 30, 0));
+      await p.settled();
+      p.button('Undo');
+      await p.settled();
+      p.doubleClick(label(p, 'x'));
+      p.button('Redo');
+      await p.settled();
+      expect(p.naming()).toBeUndefined();
+      expect(await p.element('y')).toMatchObject({ x: 480, y: 200 });
+    });
+
+    it('goes with its flow when the stock it was drawn from is deleted, which gives the flow a cloud', async () => {
+      const p = await Person.open('scene', PROJECT);
+      p.tool('Flow');
+      p.drag(B, { x: 420, y: 60 });
+      await p.type('waits');
+      p.search('B');
+      p.button('Delete');
+      await p.settled();
+      const elements = await p.elements();
+      const flow = elements.find((el) => named(el) === 'waits') as unknown as {
+        points: Array<{ attachedToUid: number }>;
+      };
+      const kinds = new Map(elements.map(({ uid, type }) => [uid, type]));
+      expect(
+        flow.points
+          .map(({ attachedToUid }) => attachedToUid)
+          .filter((uid) => uid !== undefined)
+          .map((uid) => kinds.get(uid)),
+      ).toEqual(['cloud', 'cloud']);
+      expect((await p.project()).models[0].flows.map(({ name }) => name)).toEqual(['f', 'h', 'waits']);
+      expect(p.names().has('New Flow')).toBe(false);
+    });
   });
 
   it('H2: mounts twice, as React`s strict mode has it, and leaves nothing behind', async () => {

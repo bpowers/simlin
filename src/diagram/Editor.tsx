@@ -761,6 +761,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     });
     return () => {
       closed = true;
+      // Finishes a name being typed, whose edit is the controller's to hold.
       r.diagram?.session.dispose();
       r.diagram = undefined;
       setDiagram(undefined);
@@ -1850,6 +1851,8 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     if (!controller) {
       return;
     }
+    // A name being typed belongs to the model that is being left.
+    r.diagram?.session.leaveName();
     // The controller restores the parent's viewport internally (its modelName
     // updates synchronously, so its getView resolves to the restored model
     // with no setState-callback deferral) and returns the parent's selection
@@ -1871,6 +1874,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     if (!controller) {
       return;
     }
+    r.diagram?.session.leaveName();
     const outcome = controller.navigateToLevel(targetLevel);
     if (!outcome.restoredSelection) {
       return;
@@ -2537,9 +2541,12 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     // committed state at dequeue, so it applies on top of the redone project and
     // neither is lost (submitting first would record the draft and discard the
     // redo branch).
+    // A name being typed is as much the latest change, and an edit like any
+    // other: undo takes it back, and there is nothing to redo after it.
+    const named = r.diagram?.session.leaveName() ?? false;
     if (kind === 'undo') {
       const submittedDraft = r.draftFlush?.() ?? false;
-      r.controller?.undoRedo(kind, { afterQueuedEdits: submittedDraft });
+      r.controller?.undoRedo(kind, { afterQueuedEdits: submittedDraft || named });
     } else {
       r.controller?.undoRedo(kind);
       r.draftFlush?.();

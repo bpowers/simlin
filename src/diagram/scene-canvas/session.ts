@@ -35,11 +35,19 @@ export interface SessionHost {
 }
 
 /**
- * How what is drawn changed: by an edit made here; by the project being
- * `replaced`, so that a gesture under way was planned on what is gone; or by
- * another model being shown.
+ * What changed: what is drawn, by an edit made here; the project, `replaced` or
+ * with another model shown, so that a gesture under way was planned on what is
+ * gone; or the name being typed.
  */
-export type SessionChange = 'edited' | 'replaced' | 'moved';
+export type SessionChange = 'edited' | 'replaced' | 'named';
+
+/** A name being typed. */
+export interface Naming {
+  readonly uid: number;
+  readonly text: string;
+  /** Why it was refused as it was last given. */
+  readonly error: string | undefined;
+}
 
 /** Why an edit did not land in the copy. A breakdown has no reason, and was told of when it happened. */
 interface Refusal {
@@ -72,7 +80,7 @@ interface Unnamed {
  */
 export class DiagramSession {
   readonly picture = new Picture();
-  /** Called when what is drawn has changed. */
+  /** Called when something of it has changed. */
   onChange: (change: SessionChange) => void = () => {};
 
   private readonly host: SessionHost;
@@ -85,6 +93,9 @@ export class DiagramSession {
   /** Whether the controller has edits that `committed` does not hold yet. */
   private editsQueued = false;
   private unnamed: Unnamed | undefined;
+  private typing: Naming | undefined;
+  /** How many edits were sent. */
+  private sent = 0;
   private drag: Drag | undefined;
   private disposed = false;
 
@@ -124,7 +135,7 @@ export class DiagramSession {
     }
     if (moved) {
       this.attempt((document) => this.redraw(document));
-      this.onChange('moved');
+      this.onChange('replaced');
     }
   }
 
@@ -207,12 +218,14 @@ export class DiagramSession {
       before?.dispose();
     } else if (handoff !== null && before !== undefined) {
       this.unnamed = { uid: handoff, label, patch, before };
+      this.openName(handoff);
     } else {
       this.submit(label, patch);
     }
   }
 
   delete(uids: readonly number[]): void {
+    this.leaveName();
     if (this.drag !== undefined) {
       this.drop();
       this.onChange('replaced');
@@ -240,6 +253,50 @@ export class DiagramSession {
     return this.unnamed?.uid;
   }
 
+  // --- names
+
+  get naming(): Naming | undefined {
+    return this.typing;
+  }
+
+  openName(uid: number): void {
+    const text = this.nameOf(uid);
+    this.typing = text === undefined ? undefined : { uid, text, error: undefined };
+    this.onChange('named');
+  }
+
+  typeName(text: string): void {
+    if (this.typing !== undefined) {
+      this.typing = { uid: this.typing.uid, text, error: undefined };
+      this.onChange('named');
+    }
+  }
+
+  /** Gives the name as it is typed, if one is. One that is refused stays open, and says why; then this is false. */
+  finishName(): boolean {
+    const { typing } = this;
+    const error = typing && this.name(typing.uid, typing.text);
+    if (typing !== undefined && error !== undefined) {
+      this.typing = { ...typing, error };
+      this.onChange('named');
+    }
+    return error === undefined;
+  }
+
+  /**
+   * Finishes the name because something else is about to be done, an undo
+   * included, that would otherwise be done without it. One that is refused is
+   * let go, and its element keeps the name it was drawn with. Returns whether
+   * that sent an edit.
+   */
+  leaveName(): boolean {
+    const { sent, typing } = this;
+    if (typing !== undefined && !this.finishName()) {
+      this.name(typing.uid, this.nameOf(typing.uid) ?? '');
+    }
+    return this.sent > sent;
+  }
+
   /** The text of an element's label, as it is opened for editing. */
   nameOf(uid: number): string | undefined {
     return this.picture
@@ -259,6 +316,7 @@ export class DiagramSession {
     const before = this.nameOf(uid);
     const ident = this.picture.get(uid)?.ident ?? undefined;
     if (before === undefined || ident === undefined) {
+      this.closeName();
       return undefined;
     }
     if (name === '') {
@@ -275,6 +333,7 @@ export class DiagramSession {
           : (refusal.reason ?? 'The name could not be given');
       }
     }
+    this.closeName();
     if (unnamed !== undefined && this.unnamed === unnamed) {
       this.unnamed = undefined;
       unnamed.before.dispose();
@@ -285,9 +344,17 @@ export class DiagramSession {
     return undefined;
   }
 
+  private closeName(): void {
+    if (this.typing !== undefined) {
+      this.typing = undefined;
+      this.onChange('named');
+    }
+  }
+
   /** Closes a name without changing it. A new element's first name takes the element with it. */
   cancelName(): void {
     const { unnamed } = this;
+    this.closeName();
     if (unnamed === undefined) {
       return;
     }
@@ -330,6 +397,7 @@ export class DiagramSession {
   }
 
   private submit(label: string, patch: JsonProjectPatch): void {
+    this.sent++;
     void this.host.submit({ label, modelName: this.modelName, patch }).then((landed) => {
       if (!landed && this.unnamed !== undefined) {
         // It was made on top of what the project does not have.
@@ -358,6 +426,9 @@ export class DiagramSession {
         if (JSON.stringify(scene.elements) !== before) {
           this.drop();
           this.picture.replace(scene);
+          if (this.typing !== undefined && this.nameOf(this.typing.uid) === undefined) {
+            this.typing = undefined;
+          }
           this.onChange('replaced');
         }
       }
@@ -390,6 +461,7 @@ export class DiagramSession {
     this.document = undefined;
     this.drag = undefined;
     this.unnamed = undefined;
+    this.typing = undefined;
     this.picture.clear();
     this.host.onError('Something went wrong in the diagram, and your last change may not have been made');
     if (this.editsQueued) {
@@ -418,7 +490,9 @@ export class DiagramSession {
     }
   }
 
+  /** Closes the copy. A name being typed is finished first. */
   dispose(): void {
+    this.leaveName();
     this.drop();
     this.attempt((document) => {
       this.unnamed?.before.dispose();

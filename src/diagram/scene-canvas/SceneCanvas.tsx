@@ -193,9 +193,9 @@ export const SceneCanvas = React.memo(function SceneCanvas(props: SceneCanvasPro
       hand.current?.[what](e);
     };
 
-  const naming = hand.current?.naming;
+  const { naming } = session;
   const label = naming && session.picture.get(naming.uid)?.label;
-  const at = label && hand.current!.toCanvas(label.lines[0].x, label.lines[0].y);
+  const at = label && hand.current?.toCanvas(label.lines[0].x, label.lines[0].y);
   return (
     <div ref={root} className={`${styles.canvas} simlin-canvas`} tabIndex={-1}>
       <canvas
@@ -217,7 +217,8 @@ export const SceneCanvas = React.memo(function SceneCanvas(props: SceneCanvasPro
             zoom={hand.current!.zoom}
             text={naming.text}
             error={naming.error}
-            onType={(text) => hand.current?.type(text)}
+            onType={(text) => session.typeName(text)}
+            onLeave={() => session.finishName()}
             onDone={() => hand.current?.finishName()}
             onCancel={() => hand.current?.cancelName()}
           />
