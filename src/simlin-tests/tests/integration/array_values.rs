@@ -1343,3 +1343,45 @@ fn a_function_of_an_array_given_one_number_has_one_answer() {
         );
     }
 }
+
+/// An index that is an array function's (`w[RANK(v[*], 0)]`), in the operand of
+/// another, picks an element for each it gives, as an index that reads an array
+/// does, in an equation for each element as in one with no dimensions.
+#[test]
+fn an_index_that_ranks_an_array_picks_an_element_for_each() {
+    // `v` is 0, 1, 2 and `w` 1, 2, 3, so the ranks downwards are 3, 2, 1.
+    for (equation, want) in [
+        ("SUM(w[RANK(v[*], 0)] * w[*])", 10.0),
+        ("SUM(w[RANK(v[*], 0)])", 6.0),
+        ("SUM(w[1 + VECTOR SORT ORDER(v[*], 0)] * w[*])", 10.0),
+        ("MAX(w[RANK(v[*], 0)] - w[*])", 2.0),
+    ] {
+        assert_computes(&over_e_and_d(&aux_t("", equation)), &[("t", &[want; 3])]);
+        let want = [want; 3];
+        assert_computes(
+            &over_e_and_d(&aux_t("E", equation)),
+            &[("t[p]", &want), ("t[r]", &want)],
+        );
+    }
+    for (equation, want) in [
+        ("VECTOR SORT ORDER(w[RANK(v[E], 0)], 1)", [2.0, 1.0, 0.0]),
+        ("RANK(w[RANK(v[E], 0)], 1)", [3.0, 2.0, 1.0]),
+        // Each asks for 20 by the priorities 3, 2, 1.
+        (
+            "ALLOCATE_BY_PRIORITY(0 * v[E] + 20, w[RANK(v[E], 0)], 3, 0.1, 30)",
+            [20.0, 10.0, 0.0],
+        ),
+        // Outside another function the index is the element's own.
+        ("w[RANK(v[E], 0)]", [3.0, 2.0, 1.0]),
+        ("w[RANK(v[E], 0)] + SUM(w[*])", [9.0, 8.0, 7.0]),
+    ] {
+        assert_computes(
+            &over_e_and_d(&aux_t("E", equation)),
+            &[
+                ("t[p]", &[want[0]; 3]),
+                ("t[q]", &[want[1]; 3]),
+                ("t[r]", &[want[2]; 3]),
+            ],
+        );
+    }
+}

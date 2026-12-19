@@ -453,12 +453,11 @@ impl Materializer<'_> {
                 let indices = indices
                     .into_iter()
                     .map(|idx| match idx {
-                        SubscriptIndex::Single(e) => SubscriptIndex::Single(self.rewrite(
-                            e,
-                            Position::Scalar,
-                            element,
-                            group,
-                        )),
+                        // In an array operand an index may be an array, and
+                        // picks an element for each it has.
+                        SubscriptIndex::Single(e) => {
+                            SubscriptIndex::Single(self.rewrite(e, pos, element, group))
+                        }
                         SubscriptIndex::Range(start, end) => SubscriptIndex::Range(
                             self.rewrite(start, Position::Scalar, element, group),
                             self.rewrite(end, Position::Scalar, element, group),
