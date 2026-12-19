@@ -72,11 +72,11 @@ pub(super) fn axis_reordering(
         .collect()
 }
 
-// simplified/lowered from ast::UnaryOp version
+/// The one prefix operator lowering leaves: negation is a subtraction from
+/// zero, and a transpose the view it turns (`context::Context`).
 #[derive(Debug, PartialEq, Eq, Hash, Copy, Clone)]
 pub enum UnaryOp {
     Not,
-    Transpose,
 }
 
 #[cfg(test)]

@@ -992,13 +992,9 @@ impl Context<'_> {
         })))
     }
 
-    /// Apply dimension reordering to an expression
-    fn apply_dimension_reordering(
-        &self,
-        expr: Expr,
-        reordering: Vec<usize>,
-        loc: Loc,
-    ) -> Result<Expr> {
+    /// `expr` with its axes in the order `reordering` gives, when it is a view
+    /// over a variable's storage.
+    fn apply_dimension_reordering(&self, expr: Expr, reordering: Vec<usize>, loc: Loc) -> Expr {
         // The reordering vector contains 0-based indices indicating the new position of each dimension
         // For example, [1, 0] means swap dimensions (transpose for 2D)
         // [1, 2, 0] means the first output dim is the second input dim, etc.
@@ -1015,34 +1011,28 @@ impl Context<'_> {
 
                     // Create a contiguous view with names and apply reordering
                     let view = ArrayView::contiguous_with_names(orig_dims, orig_dim_names);
-                    return Ok(Expr::StaticSubscript(
+                    return Expr::StaticSubscript(
                         var.clone(),
                         view.reorder_dimensions(&reordering),
                         loc,
-                    ));
+                    );
                 }
             }
             Expr::StaticSubscript(var, view, _) => {
                 // Apply reordering to existing view
-                return Ok(Expr::StaticSubscript(
+                return Expr::StaticSubscript(
                     var.clone(),
                     view.reorder_dimensions(&reordering),
                     loc,
-                ));
+                );
             }
             _ => {}
         }
 
-        // For other expressions, fall back to transpose for 2D
-        if reordering.len() == 2 && reordering == vec![1, 0] {
-            // This is a simple transpose
-            Ok(Expr::Op1(UnaryOp::Transpose, Box::new(expr), loc))
-        } else {
-            // For more complex reordering, we'd need to create a view with reordered strides
-            // For now, just return the expression unchanged
-            // TODO: Implement general dimension reordering
-            Ok(expr)
-        }
+        // An array the equation works out keeps the order it is written in:
+        // the loop that combines the two reads each at its own axes, by
+        // dimension (`dimensions::match_dimensions_two_pass`).
+        expr
     }
 
     /// The declared dimensions of the variable a reference addresses in
@@ -1463,10 +1453,14 @@ impl Context<'_> {
                                 Expr::StaticSubscript(base, view, expr_loc) => {
                                     Ok(Expr::StaticSubscript(base, view.transpose(), expr_loc))
                                 }
-                                _ => {
-                                    // For other expressions, wrap in a transpose operation
-                                    Ok(Expr::Op1(UnaryOp::Transpose, Box::new(lowered), *loc))
-                                }
+                                // An array the equation works out has no
+                                // storage whose axes could be turned.
+                                _ => sim_err!(
+                                    NotSimulatable,
+                                    "the transpose of a computed array is not supported here; \
+                                     transpose each array in it, or give it a variable of its own"
+                                        .to_string()
+                                ),
                             }
                         }
                     }
@@ -1518,13 +1512,11 @@ impl Context<'_> {
                         {
                             // Check if r can be reordered to match l
                             if let Some(reordering) = axis_reordering(r_names, l_names) {
-                                r_expr =
-                                    self.apply_dimension_reordering(r_expr, reordering, *loc)?;
+                                r_expr = self.apply_dimension_reordering(r_expr, reordering, *loc);
                             }
                             // Otherwise check if l can be reordered to match r
                             else if let Some(reordering) = axis_reordering(l_names, r_names) {
-                                l_expr =
-                                    self.apply_dimension_reordering(l_expr, reordering, *loc)?;
+                                l_expr = self.apply_dimension_reordering(l_expr, reordering, *loc);
                             }
                         }
                     }

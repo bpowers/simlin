@@ -235,3 +235,32 @@ fn a_moving_element_is_combined_with_every_element_of_an_array() {
         ],
     );
 }
+
+/// Arrays declared on the same dimensions in another order are lined up by
+/// dimension, also where one of them is itself worked out.
+#[test]
+fn arrays_in_two_orders_are_lined_up_by_dimension() {
+    // `m[E,D]` is 11..33 and `n[D,E]` 99, 98, .. 297: `n[d,e]` is 100 d - e.
+    let of = |eqn: &str| {
+        over_e(&format!(
+            r#"<aux name="m"><dimensions><dim name="E"/><dim name="D"/></dimensions><eqn>E * 10 + D</eqn></aux>
+<aux name="n"><dimensions><dim name="D"/><dim name="E"/></dimensions><eqn>D * 100 - E</eqn></aux>
+<aux name="t"><eqn>{eqn}</eqn></aux>"#
+        ))
+    };
+    // The sums over all nine pairs: of m 198, of n 1782. The largest of
+    // `m - n` is at e = 3, d = 1: 31 - 97.
+    for (eqn, want) in [
+        ("SUM(m[*,*] + n[*,*])", 1980.0),
+        ("SUM(m[*,*] + (n[*,*] - 1))", 1971.0),
+        ("SUM((n[*,*] - 1) + m[*,*])", 1971.0),
+        ("MAX(m[*,*] - (n[*,*] + 0 * TIME))", -66.0),
+        ("MAX((0 * TIME - n[*,*]) + m[*,*])", -66.0),
+    ] {
+        assert_computes(&of(eqn), &[("t", &[want; 3])]);
+    }
+    // A transpose of an array lines up the same way; one of an array the
+    // equation works out has nothing to turn.
+    assert_computes(&of("MAX(m[*,*] - n')"), &[("t", &[-66.0; 3])]);
+    assert_refused(&of("SUM((m[*,*] * 2)')"), "t", "transpose");
+}

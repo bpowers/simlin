@@ -1671,9 +1671,6 @@ impl<'module> Compiler<'module> {
                 self.walk_expr(rhs)?.unwrap();
                 match op {
                     UnaryOp::Not => self.push(SymbolicOpcode::Not {}),
-                    UnaryOp::Transpose => {
-                        unreachable!("Transpose should be handled at compile time in lower()");
-                    }
                 };
                 Some(())
             }
