@@ -3264,7 +3264,7 @@ impl Vm {
     /// Share `avail` among each row of `n` requests, the last dimension of
     /// what is allocated, by the requesters' own profiles: one for each
     /// request, or one row of them (`n_profiles` is `n`) that every row of
-    /// requests shares (`codegen::check_allocation_operands`).
+    /// requests shares (`Context::check_allocation_operands`).
     fn allocate_rows(
         requests: &[f64],
         n: usize,

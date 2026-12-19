@@ -809,6 +809,39 @@ total[Row] = SUM(VECTOR ELM MAP(m[Row, a], off[Part!])) ~~|");
             "SUM(VECTOR ELM MAP(y[p], v[E]))",
             &[("t[p]", &[10.0; 3]), ("t[r]", &[30.0; 3])],
         ),
+        // Under a reducer a `*` is the element of each term, as it is in
+        // `SUM(y[*] * w[*])`, of a whole variable and of a row alike.
+        (
+            "",
+            "SUM(VECTOR ELM MAP(y[*], 0 * v[*]))",
+            &[("t", &[60.0; 3])],
+        ),
+        (
+            "",
+            "SUM(VECTOR ELM MAP(m[*, *], 0 * m[*, *]))",
+            &[("t", &[198.0; 3])],
+        ),
+        (
+            "E",
+            "SUM(VECTOR ELM MAP(m[E, *], 0 * k[*]))",
+            &[("t[p]", &[36.0; 3]), ("t[r]", &[96.0; 3])],
+        ),
+        (
+            "",
+            "SUM(VECTOR ELM MAP(y[*], 1 - w[*]))",
+            &[("t", &[30.0; 3])],
+        ),
+        (
+            "",
+            "SUM(VECTOR ELM MAP(PREVIOUS(y[*]), 0 * v[*]))",
+            &[("t", &[0.0, 60.0, 60.0])],
+        ),
+        // Of a whole variable anywhere else it is the first.
+        (
+            "E",
+            "VECTOR ELM MAP(y[*], v[*])",
+            &[("t[p]", &[10.0; 3]), ("t[r]", &[30.0; 3])],
+        ),
         (
             "",
             "VECTOR ELM MAP(y[q], i - 1)",
@@ -849,7 +882,248 @@ total[Row] = SUM(VECTOR ELM MAP(m[Row, a], off[Part!])) ~~|");
             "SUM(VECTOR ELM MAP(y[1 + v[*]], 0))",
             "reads several elements of 'y'",
         ),
+        // Each term has a row and a column to be counted from, and an offset
+        // for the column alone.
+        (
+            "",
+            "SUM(VECTOR ELM MAP(m[*, *], k[*]))",
+            "its first argument is all of 'e'",
+        ),
     ] {
         assert_refused(&over_e_and_d(&aux_t(dims, eqn)), "t", why);
+    }
+}
+
+/// An array function given a part of a dimension by name works along the part:
+/// it shares, sorts and ranks among those elements alone, as the same function
+/// over `*` of the part does. For an allocation Vensim's rule says so (it goes
+/// along the last subscript of the requests); that a sort or a rank numbers its
+/// elements along the part is unverified, since no run checked in has one.
+#[test]
+fn an_array_function_over_a_part_of_a_dimension_works_along_the_part() {
+    let farms = |dims: &str, equation: &str| {
+        xmile(
+            r#"<dim name="Farm"><elem name="f1"/><elem name="f2"/><elem name="f3"/><elem name="f4"/></dim>
+<dim name="Late"><elem name="f3"/><elem name="f4"/></dim>
+<dim name="Ends"><elem name="f1"/><elem name="f4"/></dim>
+<dim name="Turned"><elem name="f4"/><elem name="f3"/><elem name="f2"/><elem name="f1"/></dim>
+<dim name="Year"><elem name="y1"/><elem name="y2"/></dim>
+<dim name="Slot" size="4"/><dim name="Early" size="2"/>"#,
+            &format!(
+                r#"<aux name="demand"><dimensions><dim name="Farm"/></dimensions><eqn>10</eqn></aux>
+<aux name="prio"><dimensions><dim name="Farm"/></dimensions><eqn>10 - Farm</eqn></aux>
+<aux name="numbered"><dimensions><dim name="Slot"/></dimensions><eqn>10 - Slot</eqn></aux>
+<aux name="by_year"><dimensions><dim name="Year"/><dim name="Farm"/></dimensions><eqn>IF Year = 1 THEN 10 - Farm ELSE Farm</eqn></aux>
+{}"#,
+                aux_t(dims, equation)
+            ),
+            "",
+        )
+    };
+    type Case<'a> = (&'a str, &'a str, &'a [(&'a str, f64)]);
+    let cases: &[Case] = &[
+        // The priorities are 9, 8, 7, 6: `f3` and `f4` share 15 as 10 and 5.
+        (
+            "Late",
+            "ALLOCATE_BY_PRIORITY(demand[Late], prio[Late], 0, 1, 15)",
+            &[("t[f3]", 10.0), ("t[f4]", 5.0)],
+        ),
+        (
+            "Late",
+            "ALLOCATE_BY_PRIORITY(demand[*:Late], prio[Late], 0, 1, 15)",
+            &[("t[f3]", 10.0), ("t[f4]", 5.0)],
+        ),
+        (
+            "Ends",
+            "ALLOCATE_BY_PRIORITY(demand[Ends], prio[Ends], 0, 1, 15)",
+            &[("t[f1]", 10.0), ("t[f4]", 5.0)],
+        ),
+        (
+            "Year,Late",
+            "ALLOCATE_BY_PRIORITY(demand[Late], by_year[Year, Late], 0, 0.5, 15)",
+            &[
+                ("t[y1,f3]", 10.0),
+                ("t[y1,f4]", 5.0),
+                ("t[y2,f3]", 5.0),
+                ("t[y2,f4]", 10.0),
+            ],
+        ),
+        (
+            "Late",
+            "VECTOR SORT ORDER(prio[Late], -1)",
+            &[("t[f3]", 0.0), ("t[f4]", 1.0)],
+        ),
+        (
+            "Late",
+            "VECTOR SORT ORDER(prio[Late] * 2, 1)",
+            &[("t[f3]", 1.0), ("t[f4]", 0.0)],
+        ),
+        (
+            "Ends",
+            "VECTOR SORT ORDER(prio[Ends], 1)",
+            &[("t[f1]", 1.0), ("t[f4]", 0.0)],
+        ),
+        (
+            "Turned",
+            "VECTOR SORT ORDER(prio[Turned], 1)",
+            &[("t[f4]", 0.0), ("t[f1]", 3.0)],
+        ),
+        (
+            "Late",
+            "RANK(prio[Late], 1)",
+            &[("t[f3]", 2.0), ("t[f4]", 1.0)],
+        ),
+        (
+            "Late",
+            "SUM(VECTOR SORT ORDER(prio[Late], 1) * demand[*:Late])",
+            &[("t[f3]", 10.0), ("t[f4]", 10.0)],
+        ),
+        (
+            "Early",
+            "VECTOR SORT ORDER(numbered[Early], 1)",
+            &[("t[1]", 1.0), ("t[2]", 0.0)],
+        ),
+        // All of the dimension is still all of it.
+        (
+            "Farm",
+            "VECTOR SORT ORDER(prio[Farm], 1)",
+            &[("t[f1]", 3.0), ("t[f4]", 0.0)],
+        ),
+    ];
+    for (dims, equation, expected) in cases {
+        let expected: Vec<(&str, [f64; 3])> =
+            expected.iter().map(|(name, v)| (*name, [*v; 3])).collect();
+        let expected: Vec<(&str, &[f64])> =
+            expected.iter().map(|(name, v)| (*name, &v[..])).collect();
+        assert_computes(&farms(dims, equation), &expected);
+    }
+}
+
+/// An allocation reads its requests and its priorities place by place, so
+/// priorities over a dimension that has the requesters in another order are
+/// refused, which would serve one requester by another's priority; priorities
+/// over one with each of them in the same place are read.
+#[test]
+fn an_allocation_by_priorities_in_another_order_is_refused() {
+    let farms = |variables: &str| {
+        xmile(
+            r#"<dim name="Farm"><elem name="f1"/><elem name="f2"/><elem name="f3"/></dim>
+<dim name="Order"><elem name="f3"/><elem name="f1"/><elem name="f2"/></dim>
+<dim name="Again"><elem name="f1"/><elem name="f2"/><elem name="f3"/></dim>
+<dim name="Owner"><elem name="o1"/><elem name="o2"/><elem name="o3"/><simlin:mapping target="Farm"/></dim>
+<dim name="Turned"><elem name="u1"/><elem name="u2"/><elem name="u3"/>
+<simlin:mapping target="Farm"><simlin:elem from="u1" to="f3"/><simlin:elem from="u2" to="f2"/><simlin:elem from="u3" to="f1"/></simlin:mapping></dim>
+<dim name="Row" size="3"/><dim name="Col" size="3"/>"#,
+            &format!(
+                r#"<aux name="demand"><dimensions><dim name="Farm"/></dimensions><eqn>10</eqn></aux>
+<aux name="want"><dimensions><dim name="Row"/><dim name="Col"/></dimensions><eqn>10</eqn></aux>
+<aux name="first"><dimensions><dim name="Col"/></dimensions><eqn>4 - Col</eqn></aux>
+<aux name="turned"><dimensions><dim name="Col"/><dim name="Row"/></dimensions><eqn>4 - Col</eqn></aux>
+{variables}"#
+            ),
+            "",
+        )
+    };
+    let over = |dim: &str| {
+        farms(&format!(
+            r#"<aux name="prio"><dimensions><dim name="{dim}"/></dimensions><eqn>10 - {dim}</eqn></aux>
+{}"#,
+            aux_t("Farm", "ALLOCATE_BY_PRIORITY(demand[*], prio[*], 0, 1, 10)")
+        ))
+    };
+    for dim in ["Farm", "Again", "Owner"] {
+        assert_computes(&over(dim), &[("t[f1]", &[10.0; 3]), ("t[f3]", &[0.0; 3])]);
+    }
+    for dim in ["Order", "Turned"] {
+        assert_refused(&over(dim), "t", "in the same order");
+    }
+    // Two numbered dimensions of one length have their elements in the same
+    // places, but not those of the rows and the columns of a square.
+    let of = |equation: &str| farms(&aux_t("Row,Col", equation));
+    assert_computes(
+        &of("ALLOCATE_BY_PRIORITY(want[*,*], first[*], 0, 1, 10)"),
+        &[("t[2,1]", &[10.0; 3]), ("t[2,3]", &[0.0; 3])],
+    );
+    assert_refused(
+        &of("ALLOCATE_BY_PRIORITY(want[*,*], turned[*,*], 0, 1, 10)"),
+        "t",
+        "in the same order",
+    );
+}
+
+/// An IF inside a sum that reads a row only where there is one (`IF E > 1 THEN
+/// m[E - 1, *]`) runs: the element with no such row takes the other branch, and
+/// the one it does not take is no read.
+#[test]
+fn a_sum_reads_a_row_only_where_its_condition_does() {
+    // `m[E,D]` sums to 36, 66 and 96 along its rows, and `k[D]` is 3, 2, 1.
+    let cases: &[(&str, &[(&str, f64)])] = &[
+        (
+            "SUM(IF E > 1 THEN m[E - 1, *] ELSE k[*])",
+            &[("t[p]", 6.0), ("t[q]", 36.0), ("t[r]", 66.0)],
+        ),
+        // One number beside a row is that number for each of the row.
+        (
+            "SUM(IF E > 1 THEN m[E - 1, *] ELSE 2)",
+            &[("t[p]", 6.0), ("t[q]", 36.0), ("t[r]", 66.0)],
+        ),
+        (
+            "SUM(IF E > 1 THEN m[E - 1, *] * 2 + k[*] ELSE k[*])",
+            &[("t[p]", 6.0), ("t[q]", 78.0), ("t[r]", 138.0)],
+        ),
+        (
+            "SUM(IF E = 3 THEN k[*] ELSE IF E = 2 THEN m[E + 1, *] ELSE m[E - 0, *])",
+            &[("t[p]", 36.0), ("t[q]", 96.0), ("t[r]", 6.0)],
+        ),
+        (
+            "MAX(IF E < 3 THEN m[E + 1, *] ELSE k[*])",
+            &[("t[p]", 23.0), ("t[q]", 33.0), ("t[r]", 3.0)],
+        ),
+    ];
+    for (equation, expected) in cases {
+        let expected: Vec<(&str, [f64; 3])> =
+            expected.iter().map(|(name, v)| (*name, [*v; 3])).collect();
+        let expected: Vec<(&str, &[f64])> =
+            expected.iter().map(|(name, v)| (*name, &v[..])).collect();
+        assert_computes(&over_e_and_d(&aux_t("E", equation)), &expected);
+    }
+    // Where the row that is taken is no row, it is still told.
+    assert_refused(
+        &over_e_and_d(&aux_t("E", "SUM(IF E > 0 THEN m[E - 1, *] * 2 ELSE k[*])")),
+        "t",
+        "names none of its elements",
+    );
+}
+
+/// A mean of an array worked out over one dimension twice is refused, as a sum
+/// of one is: no array of the run's says which of the two each element is
+/// along, so inside another sum the mean read the diagonal. The square itself,
+/// and a mean over two dimensions, are read.
+#[test]
+fn a_mean_over_one_dimension_twice_is_refused_where_a_sum_is() {
+    let square = |equation: &str| {
+        over_e_and_d(&format!(
+            r#"<aux name="sq"><dimensions><dim name="D"/><dim name="D"/></dimensions><eqn>5</eqn>
+<element subscript="a,b"><eqn>14</eqn></element></aux>
+<aux name="five"><eqn>5</eqn></aux>{}"#,
+            aux_t("", equation)
+        ))
+    };
+    for equation in [
+        "SUM(k[*] * MEAN(MIN(sq[*,*], five)))",
+        "SUM(k[*] * SUM(MIN(sq[*,*], five)))",
+        "SUM(k[*] * MEAN(sq[*,*] * 2))",
+        "SUM(k[*] * MEAN(sq[*,*] + k[*]))",
+    ] {
+        assert_refused(&square(equation), "t", "an array operand here must be");
+    }
+    // `m` is 11 to 33 and `k` sums to 6.
+    for (equation, want) in [
+        ("SUM(k[*] * MEAN(m[*,*] * 2))", 6.0 * 44.0),
+        ("SUM(k[*] * MEAN(MIN(m[*,*], five)))", 6.0 * 5.0),
+        ("SUM(k[*] * MEAN(i * 0 + five))", 6.0 * 5.0),
+        ("MEAN(five * 2)", 10.0),
+    ] {
+        assert_computes(&square(equation), &[("t", &[want; 3])]);
     }
 }

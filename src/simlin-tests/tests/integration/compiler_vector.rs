@@ -86,7 +86,7 @@ fn nested_vector_elm_map_inside_sum_vm() {
         .indexed_dimension("D", 3)
         .array_with_ranges("source[D]", vec![("1", "10"), ("2", "20"), ("3", "30")])
         .array_with_ranges("offsets[D]", vec![("1", "2"), ("2", "0"), ("3", "1")])
-        .scalar_aux("result", "sum(vector_elm_map(source[*], offsets[*]))");
+        .scalar_aux("result", "sum(vector_elm_map(source[1], offsets[*]))");
 
     project.assert_vm_result("result", &[60.0, 60.0]);
 }
@@ -97,7 +97,7 @@ fn nested_vector_elm_map_inside_sum_in_array_context_vm() {
         .indexed_dimension("D", 3)
         .array_with_ranges("source[D]", vec![("1", "10"), ("2", "20"), ("3", "30")])
         .array_with_ranges("offsets[D]", vec![("1", "2"), ("2", "0"), ("3", "1")])
-        .array_aux("result[D]", "sum(vector_elm_map(source[*], offsets[*]))");
+        .array_aux("result[D]", "sum(vector_elm_map(source[1], offsets[*]))");
 
     project.assert_vm_result("result", &[60.0, 60.0, 60.0]);
 }

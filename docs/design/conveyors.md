@@ -459,7 +459,8 @@ normal flow/stock timing ([§9.3](#93-runtime-vm-design)):
   values of its inflows are **this step's flow values**, and the pass writes them after every ordinary equation has been evaluated.
   An equation or a module input that reads one (e.g. `x = graduating * 2`) would see the placeholder `0`, or the rate asked for and not the one admitted, so it is refused with `ConveyorDrivenFlowRead` (GH #944): a reader never sees a pre-clamp requested rate.
   An inflow is the pass's to change where the conveyor has a capacity, an inflow limit or an arrest, or is discrete.
-  Any other conveyor admits what the flow asks for, and its inflow is read like any flow; a negative request is the exception, which the belt admits none of while a reader sees it.
+  A limit that is a constant and limits nothing (`<capacity>INF</capacity>`, XMILE's default, or `<arrest>0</arrest>`) is none.
+  Any other conveyor admits all the flow asks for that is not negative, so expansion bounds the flow's equation at 0 and the flow is read like any other; a flow whose own table goes below 0 is refused to readers as a limited one is.
 - The conveyor's own stock value follows stock semantics: equations evaluated
   during step `t` read the **start-of-step** contents; the post-update
   `Σ slats.content` becomes the value at `t + DT`.

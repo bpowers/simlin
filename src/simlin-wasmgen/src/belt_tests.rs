@@ -4620,6 +4620,30 @@ fn a_reader_of_a_limited_inflow_is_refused() {
     assert_shared_dispatch_refusal(&parse(&read), ErrorCode::ConveyorDrivenFlowRead);
 }
 
+/// With no limit but XMILE's default the belt admits all that is not negative, and
+/// a reader reads that on either backend, a request that falls below 0 included.
+#[test]
+fn a_reader_of_an_unlimited_inflow_matches_vm() {
+    let read = one_belt_xmile(
+        "0.5",
+        "6",
+        "0",
+        "2",
+        "8 - 2 * TIME",
+        "<capacity>INF</capacity>",
+    )
+    .replace(
+        "</variables>",
+        r#"<aux name="reader"><eqn>in_f * 2</eqn></aux></variables>"#,
+    );
+    let project = parse(&read);
+    let artifact = artifact_for(&project);
+    assert_slab_matches_vm(&project, &artifact);
+    let slab = run_artifact(&artifact);
+    let reader = wasm_series(&artifact, &slab, "reader");
+    assert_eq!((reader[0], reader[reader.len() - 1]), (16.0, 0.0));
+}
+
 /// Assert that BOTH backends refuse `project` for the same shared-dispatch reason,
 /// identified by `code`.
 ///
