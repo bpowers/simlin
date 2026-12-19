@@ -12,12 +12,12 @@
 
 use super::models::{ModelVar, VarKind};
 use super::{Lower, library};
-use crate::dims::{DimId, Pairing};
+use crate::dims::{DimId, NONE, Pairing};
 use crate::finding::Limits;
 use crate::function::Function;
 use crate::ir::Axis;
 use crate::names::{HIDDEN, Map, PATH, Sym};
-use crate::parse::{List, Node, NodeId, names_in};
+use crate::parse::{List, Node, NodeId, names_in, parse};
 use crate::project::Project;
 
 /// What a variable reads.
@@ -160,6 +160,7 @@ impl Reader<'_> {
                 }
             }
             self.garbled(at, i, &mut out);
+            self.left_out(at, i, &mut out);
         }
         // What a module has inside gives it nothing, though Stella writes such
         // connections.
@@ -178,25 +179,61 @@ impl Reader<'_> {
     fn garbled(&mut self, at: At, i: usize, out: &mut Reads) {
         let garbled = self.lower.models[at.model].vars[i].garbled.clone();
         for (clause, initial) in garbled {
-            out.is_garbled = true;
             let clause = &self.lower.project.models[at.model].variables[i].clauses[clause];
             let text = if initial {
                 &clause.initial
             } else {
                 &clause.equation
             };
-            let names = names_in(text.as_deref().unwrap_or(""), &mut self.lower.names);
-            let at = At {
+            self.names_of(at, text.as_deref().unwrap_or(""), initial, out);
+        }
+    }
+
+    /// The names in a text that is no equation, `initial` being whether it is of
+    /// an initial one.
+    fn names_of(&mut self, at: At, text: &str, initial: bool, out: &mut Reads) {
+        out.is_garbled = true;
+        let names = names_in(text, &mut self.lower.names);
+        let at = At {
+            at_start: at.at_start || initial,
+            garbled: true,
+            ..at
+        };
+        for (name, in_subscript) in names {
+            let dims = &self.lower.flat.dims;
+            let is_dimension = dims.named(name).is_some() || dims.element(name).is_some();
+            if !(in_subscript && is_dimension) {
+                self.mention(at, name, false, &mut out.reads);
+            }
+        }
+    }
+
+    /// What the equations of a variable name that are for no element of it. No
+    /// run has them, so nothing else reads them.
+    fn left_out(&mut self, at: At, i: usize, out: &mut Reads) {
+        // The compiler's own functions are models that the project does not have,
+        // and are written as they should be.
+        let Some(written) = self.lower.project.models.get(at.model) else {
+            return;
+        };
+        let written = &written.variables[i];
+        let clauses = &self.lower.models[at.model].vars[i].clauses;
+        let of_nothing: Vec<_> = clauses
+            .iter()
+            .zip(&written.clauses)
+            .filter(|(c, _)| c.element == Some(NONE))
+            .flat_map(|(_, w)| [(w.equation.clone(), false), (w.initial.clone(), true)])
+            .collect();
+        for (text, initial) in of_nothing {
+            let Some(text) = text else { continue };
+            let start = At {
                 at_start: at.at_start || initial,
-                garbled: true,
                 ..at
             };
-            for (name, in_subscript) in names {
-                let dims = &self.lower.flat.dims;
-                let is_dimension = dims.named(name).is_some() || dims.element(name).is_some();
-                if !(in_subscript && is_dimension) {
-                    self.mention(at, name, false, &mut out.reads);
-                }
+            match parse(&text, &mut self.lower.names, &mut self.lower.ast) {
+                Ok(None) => {}
+                Ok(Some(n)) => self.node(start, n, &mut out.reads),
+                Err(_) => self.names_of(at, &text, initial, out),
             }
         }
     }

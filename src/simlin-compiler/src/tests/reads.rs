@@ -6,14 +6,18 @@
 
 use super::text;
 use crate::lower::{Read, reads};
+use crate::project::{At, Project};
 
 /// The reads of the first variable of the main model: `a`, `a@start`,
 /// `table t`, `flow f` for one of a stock's, `m.x` for what a module has inside,
 /// `?a` for what is in a text that is no equation, and `?` first where there is
 /// such a text.
 fn of_first(model: &str) -> String {
-    let (project, _) = text::read(model);
-    let all = reads(&project, "main").unwrap();
+    of_first_in(&text::read(model).0)
+}
+
+fn of_first_in(project: &Project) -> String {
+    let all = reads(project, "main").unwrap();
     assert_eq!(all.len(), project.models[0].variables.len());
     let one = |r: &Read| {
         format!(
@@ -124,6 +128,33 @@ fn a_variable_with_the_name_of_a_dimension() {
         let model = format!("dim D = p q\n{equation}{rest}");
         assert_eq!(of_first(&model), want, "{equation}");
     }
+}
+
+/// The equation of an element that there is none of is left out of a run, but it
+/// is written, and a person sees it: what it names is read as what any other
+/// names is.
+#[test]
+fn an_equation_for_no_element_is_read() {
+    let rest = "\na = 1\nb = 1\nc = 1\ntable t = (0,1) (1,2)";
+    for (equation, want) in [
+        ("b * t(c) + nosuch", "a, b, table t, c"),
+        ("INIT(b) + x[p]", "a, b@start, x"),
+        ("b + (", "?, a, ?b"),
+        ("", "a"),
+    ] {
+        let mut project = text::read(&format!("dim D = p q\nx[p] = a\nx[q] = 1{rest}")).0;
+        let clauses = &mut project.models[0].variables[0].clauses;
+        clauses[1].at = At::Element("zz".into());
+        clauses[1].equation = Some(equation.to_string());
+        assert_eq!(of_first_in(&project), want, "{equation}");
+        clauses_initial(&mut project, "c");
+        assert!(of_first_in(&project).ends_with("c@start"), "{equation}");
+    }
+}
+
+/// Gives the second equation of the first variable an initial one.
+fn clauses_initial(project: &mut Project, text: &str) {
+    project.models[0].variables[0].clauses[1].initial = Some(text.to_string());
 }
 
 /// What a module or a function does with what it is given goes as deep as they
