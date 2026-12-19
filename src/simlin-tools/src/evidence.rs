@@ -37,9 +37,11 @@ use schemars::JsonSchema;
 
 use simlin_base::common::ErrorCode;
 use simlin_base::datamodel;
-use simlin_engine::db::{Diagnostic, DiagnosticCategory, DiagnosticSeverity, LtmOverlay};
+use simlin_engine::db::{
+    Diagnostic, DiagnosticCategory, DiagnosticError, DiagnosticSeverity, LtmOverlay,
+};
 use simlin_engine::errors::format_diagnostic_with_datamodel;
-use simlin_engine::simulation::diagnostics;
+use simlin_engine::simulation::{Compilation, diagnostics};
 
 use super::{ResolvedModel, Workspace};
 
@@ -235,17 +237,32 @@ impl Evidence {
     /// written, without the LTM overlay: an analysis's advisories belong to
     /// the analysis), each under its id. Project-level diagnostics, which
     /// belong to no model, are the model's too, since they stop it compiling.
+    /// Where none of these is an error and the model does not run all the same,
+    /// for its clock or for a model that it uses, that is one.
     pub(crate) fn report_diagnostics(
         &mut self,
         ws: &Workspace<'_>,
         resolved: &ResolvedModel<'_>,
     ) -> Vec<DiagnosticReport> {
         let model_name = simlin_base::canonicalize(&resolved.model.name).into_owned();
-        let own: Vec<Diagnostic> =
+        let mut own: Vec<Diagnostic> =
             diagnostics(ws.db, resolved.source_project, ws.project, LtmOverlay::Off)
                 .into_iter()
                 .filter(|d| d.model.is_empty() || simlin_base::canonicalize(&d.model) == model_name)
                 .collect();
+        let is_error = |d: &Diagnostic| d.severity == DiagnosticSeverity::Error;
+        if !own.iter().any(is_error)
+            && let Some(why) = Compilation::new(ws.project, &model_name).refusal()
+        {
+            let row = Diagnostic {
+                model: String::new(),
+                variable: None,
+                owner: None,
+                severity: DiagnosticSeverity::Error,
+                error: DiagnosticError::Model(why),
+            };
+            own.insert(0, row);
+        }
         let described: Vec<Described> = own
             .iter()
             .map(|diagnostic| describe(diagnostic, ws.project, resolved.model))

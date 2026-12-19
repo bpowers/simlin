@@ -89,6 +89,59 @@ fn each_entry_carries_the_ids_of_its_own_diagnostics() {
     assert!(outline["counts"]["errors"].as_u64().unwrap() >= 1);
 }
 
+/// A model that does not run has an error that says why, though no variable of
+/// its own is wrong: the project may be, or the clock, or a model that it uses.
+#[test]
+fn a_model_that_does_not_run_says_why() {
+    let reasons = |project: datamodel::Project| -> Vec<(String, String)> {
+        let outline = outline_of(project);
+        let all = outline["diagnostics"].as_array().cloned();
+        let text = |d: &Value, key: &str| d[key].as_str().unwrap_or_default().to_string();
+        let one = |d: &Value| (text(d, "severity"), text(d, "reason"));
+        all.unwrap_or_default().iter().map(one).collect()
+    };
+    let error = |reason: &str| vec![("error".to_string(), reason.to_string())];
+    let ordinary = || TestProject::new("p").aux("x", "1", None).build_datamodel();
+    assert_eq!(reasons(ordinary()), vec![]);
+
+    let mut twice = ordinary();
+    for name in ["Region", "region"] {
+        let elements = vec!["north".to_string()];
+        twice
+            .dimensions
+            .push(datamodel::Dimension::named(name.to_string(), elements));
+    }
+    assert_eq!(reasons(twice), error("two dimensions are named 'region'"));
+
+    let mut still = ordinary();
+    still.sim_specs.dt = datamodel::Dt::Dt(0.0);
+    assert_eq!(reasons(still), error("dt must be greater than 0"));
+
+    let mut uses = ordinary();
+    let sub = TestProject::new("sub").aux("z", "nosuch", None);
+    let mut sub = sub.build_datamodel().models.remove(0);
+    sub.name = "Sub".to_string();
+    uses.models.push(sub);
+    // One that is not used is no reason.
+    assert_eq!(reasons(uses.clone()), vec![]);
+    uses.models[0]
+        .variables
+        .push(datamodel::Variable::Module(datamodel::Module {
+            ident: "m".to_string(),
+            model_name: "Sub".to_string(),
+            documentation: String::new(),
+            units: None,
+            references: vec![],
+            compat: datamodel::Compat::default(),
+            ai_state: None,
+            uid: None,
+        }));
+    assert_eq!(
+        reasons(uses),
+        error("z in the model 'Sub': there is no variable named 'nosuch'")
+    );
+}
+
 #[test]
 fn a_stock_that_lists_a_flow_twice_is_outlined_with_it_once() {
     let project = TestProject::new("p")

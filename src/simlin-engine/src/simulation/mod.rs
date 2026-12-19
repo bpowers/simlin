@@ -156,6 +156,15 @@ impl Compilation {
         self.made.as_ref()?.as_ref().ok()
     }
 
+    /// Why the model does not run, its clock and its size included, if it does
+    /// not and simlin-compiler is what runs it.
+    pub fn refusal(&self) -> Option<Error> {
+        match self.made.as_ref()? {
+            Ok(simulation) => simulation.run().err(),
+            Err(findings) => Some(refusal(&self.main, findings)),
+        }
+    }
+
     /// The model's simulation without loops, or why there is none. `project` is
     /// the one it is of, which `db` holds as `source`.
     pub fn finish(
