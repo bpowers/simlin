@@ -942,42 +942,87 @@ impl TestProject {
     }
 }
 
-/// What simlin-compiler says of the equations that it refuses and the bytecode
-/// compiler reads somehow. No model checked in has one.
-const REFUSED: &[&str] = &[
+/// A difference between the two engines that is meant: what the message or the
+/// equation has in it, and an equation or two that show it, added to a project
+/// with a few arrays. A test holds each to that, so that an entry goes when the
+/// engines agree.
+type Parting = (&'static str, fn(TestProject) -> TestProject);
+
+/// What a host refuses and the bytecode VM runs, by a part of what is said. No
+/// model checked in has one.
+const REFUSED: &[Parting] = &[
     // `y[D] = x[a:b]`, in no reduction, which the bytecode compiler fills out
     // with what is no number.
-    "a range whose ends change as the model runs is for SUM and its like",
+    (
+        "a range whose ends change as the model runs is for SUM and its like",
+        |p| p.aux("n", "2", None).array_aux("y[D]", "x[1:n]"),
+    ),
     // Two dimensions with no element and no mapping between them, which the
     // bytecode compiler pairs by place.
-    "has no element for",
+    ("has no element for", |p| {
+        p.array_aux("w[E]", "1").array_aux("y[D]", "w[D]")
+    }),
     // A part of a dimension, as `x[*:Part]`, that the equation goes beyond.
-    "is an array over",
+    ("is an array over", |p| p.array_aux("y[D]", "x[*:Part]")),
     // `@2` in a reduction, of an equation with no second dimension.
-    "is the equation's dimension of that place",
+    ("is the equation's dimension of that place", |p| {
+        p.array_aux("m[D,E]", "1").aux("y", "SUM(m[@2, @1])", None)
+    }),
     // `x[*]` as the source of a map in no reduction.
-    "VECTOR ELM MAP counts from one element, and this is several",
+    (
+        "VECTOR ELM MAP counts from one element, and this is several",
+        |p| {
+            p.array_aux("m[D,E]", "1")
+                .array_aux("y[D,E]", "VECTOR ELM MAP(m[*,e1], m[*,*] * 0)")
+        },
+    ),
     // The variables that the bytecode compiler makes are not here.
-    "there is no variable named '$",
+    ("there is no variable named '$", |p| {
+        p.aux("start", "INIT(TIME * 2)", None).aux(
+            "y",
+            "\"$\u{205a}start\u{205a}0\u{205a}arg0\"",
+            None,
+        )
+    }),
 ];
 
 /// The equations that the two engines give different numbers for. In each the
 /// host's is what a variable that holds the argument would give.
-const DIFFERENT: &[&str] = &[
+const DIFFERENT: &[Parting] = &[
     // `square[d,d]` in an equation over `d` once: the diagonal, where the
     // bytecode has all of the array.
-    "(square[d,d], 1))",
+    ("(square[d,d], 1))", |p| {
+        p.array_aux("square[D,D]", "1")
+            .array_aux("y[D]", "SUM(VECTOR SORT ORDER(square[d,d], 1))")
+    }),
     // A smooth of `xam[a, m]` over `m`, which is mapped to `a`: a mean over all
     // of `a`, where the bytecode has the one that `m` is mapped to. Both give
     // `MEAN(xam)` as the host gives this.
-    "MEAN(DELAY1(xam, 2))",
+    ("MEAN(DELAY1(xam, 2))", |p| {
+        p.named_dimension("a", &["a1", "a2"])
+            .named_dimension_with_mapping("m", &["m1", "m2"], "a")
+            .array_aux("xam[a,m]", "a * 10 + m")
+            .array_aux("y[m]", "MEAN(DELAY1(xam, 2))")
+    }),
     // In the equation of a variable that has a dimension's name, over that
     // dimension: the number of the element, which is what both read it as in
     // another variable's, where the bytecode has 0.
-    "\"b * 13\"",
+    ("\"b * 13\"", |p| {
+        p.named_dimension("b", &["b1", "b2"])
+            .array_aux("b[b]", "b * 13")
+    }),
     // Profiles that are 0 at the first step, three steps at one price. Those who
     // are on a step share what there is, where the bytecode gives nothing out.
-    "allocate_available(request[d], frozen[d,1], supply)",
+    ("allocate_available(request[d], frozen[d,1], supply)", |p| {
+        p.indexed_dimension("xp", 4)
+            .array_aux("request[D]", "10")
+            .array_aux("frozen[D,xp]", "0")
+            .aux("supply", "15", None)
+            .array_aux(
+                "y[D]",
+                "allocate_available(request[d], frozen[d,1], supply)",
+            )
+    }),
 ];
 
 /// What a run of `project`'s model `main` gives, made as every host makes it,
@@ -986,11 +1031,7 @@ const DIFFERENT: &[&str] = &[
 /// test says of one it says of both.
 pub fn run_as_a_host_does(project: &Project, main: &str) -> simlin_base::Result<Results> {
     let run = run_of_a_host(project, main);
-    let vm = crate::queue_compile::build_vm(project, main).and_then(|mut vm| {
-        vm.run_to_end()?;
-        Ok(vm.into_results())
-    });
-    if let Ok(vm) = vm {
+    if let Ok(vm) = run_of_the_vm(project, main) {
         assert_same(project, &vm, run.clone());
     }
     run
@@ -1002,37 +1043,56 @@ fn run_of_a_host(project: &Project, main: &str) -> simlin_base::Result<Results> 
     Ok(run.into_results())
 }
 
+fn run_of_the_vm(project: &Project, main: &str) -> simlin_base::Result<Results> {
+    let mut vm = crate::queue_compile::build_vm(project, main)?;
+    vm.run_to_end()?;
+    Ok(vm.into_results())
+}
+
+/// Whether a list has what a text has in it.
+fn has(list: &[Parting], text: &str) -> bool {
+    list.iter().any(|known| text.contains(known.0))
+}
+
 /// Holds a host's run of `project` to the bytecode VM's.
 fn assert_same(project: &Project, vm: &Results, host: simlin_base::Result<Results>) {
     let host = match host {
-        Ok(results) => collect_results(&results),
+        Ok(results) => results,
         Err(e) => {
             let why = e.to_string();
-            let on_purpose = REFUSED.iter().any(|refused| why.contains(refused));
-            assert!(on_purpose, "the VM runs this and a host does not: {why}");
+            assert!(
+                has(REFUSED, &why),
+                "the VM runs this and a host does not: {why}"
+            );
             return;
         }
     };
+    if let Some(difference) = difference(vm, &host) {
+        let equations = format!("{:?}", project.models);
+        assert!(has(DIFFERENT, &equations), "{difference}: {equations}");
+    }
+}
+
+/// The first value that a host's run and the bytecode VM's differ in.
+fn difference(vm: &Results, host: &Results) -> Option<String> {
     let same = |a: f64, b: f64| {
         a == b || a.is_nan() && b.is_nan() || (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1.0)
     };
+    let host = collect_results(host);
     for (name, theirs) in &collect_results(vm) {
         if name.contains('$') {
             continue;
         }
-        let ours = host
-            .get(name)
-            .unwrap_or_else(|| panic!("a host's run has no '{name}'"));
-        if ours.len() == theirs.len() && ours.iter().zip(theirs).all(|(&a, &b)| same(a, b)) {
-            continue;
+        let Some(ours) = host.get(name) else {
+            return Some(format!("a host's run has no '{name}'"));
+        };
+        if ours.len() != theirs.len() || !ours.iter().zip(theirs).all(|(&a, &b)| same(a, b)) {
+            return Some(format!(
+                "'{name}' is {ours:?} in a host's run, and {theirs:?} on the VM"
+            ));
         }
-        let equations = format!("{:?}", project.models);
-        let known = DIFFERENT.iter().any(|known| equations.contains(known));
-        assert!(
-            known,
-            "'{name}' is {ours:?} in a host's run, and {theirs:?} on the VM: {equations}"
-        );
     }
+    None
 }
 
 /// Extract variable timeseries from simulation results, including
@@ -1477,6 +1537,34 @@ pub fn assert_segmented_run_identical(project: &datamodel::Project, rests: &[f64
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A project with what the entries of the two lists read.
+    fn with_arrays() -> TestProject {
+        TestProject::new("parting")
+            .named_dimension("D", &["d1", "d2", "d3"])
+            .named_dimension("E", &["e1", "e2", "e3"])
+            .named_dimension("Part", &["d1", "d2"])
+            .array_aux("x[D]", "D * 10")
+    }
+
+    /// Every difference that is let by is one: an entry whose model the engines
+    /// agree on is to go.
+    #[test]
+    fn the_engines_still_part_where_they_are_let() {
+        for (says, model) in REFUSED {
+            let project = model(with_arrays()).build_datamodel();
+            let why = run_of_a_host(&project, "main").expect_err(says).to_string();
+            assert!(why.contains(says), "{why}");
+            run_of_the_vm(&project, "main").expect(says);
+        }
+        for (equation, model) in DIFFERENT {
+            let project = model(with_arrays()).build_datamodel();
+            assert!(format!("{:?}", project.models).contains(equation));
+            let host = run_of_a_host(&project, "main").expect(equation);
+            let vm = run_of_the_vm(&project, "main").expect(equation);
+            assert!(difference(&vm, &host).is_some(), "{equation}");
+        }
+    }
 
     #[test]
     fn test_array_stock_and_flow_build() {
