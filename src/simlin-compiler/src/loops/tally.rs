@@ -201,7 +201,7 @@ impl Seen {
         let tally = &mut self.tallies[group as usize];
         let (any, worth) = tally.add(edges.rows, from, series, ask.worth);
         // Numbers go several at once, where a link is tried by itself.
-        budget.spend((work + 2 * series.len()) / 4);
+        budget.spend((work + 2 * series.len() + path.len()) / 4);
         if !any {
             return;
         }

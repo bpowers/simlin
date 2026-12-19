@@ -17,14 +17,21 @@ use std::collections::{BinaryHeap, HashSet};
 use super::edges::{Budget, Edges};
 use crate::dims::NONE;
 
-/// About how much work it may be to look at one row from one node.
-const UNIT: usize = 4_000_000;
+/// About how much work it may be to look at one row from one node, some
+/// milliseconds: past it ways are made no longer. In a small model they are as long
+/// as they can be before that.
+const UNIT: u64 = 2_000_000;
+
+/// How many words are copied in the time that one number is read.
+const COPIED: usize = 4;
 
 pub struct Strong {
     /// Edges by the node they leave.
     out: Vec<Vec<u32>>,
-    /// The nodes to begin at, the one with the most ways through it first.
+    /// The nodes to begin at, the one with the most ways through it first, and
+    /// where each node is among them.
     nodes: Vec<u32>,
+    place: Vec<u32>,
     /// The rows to look at, far apart first, so that wherever it stops it has
     /// looked at all of the run.
     rows: Vec<u32>,
@@ -32,8 +39,6 @@ pub struct Strong {
     /// product is least, so that a few nodes are looked at in many rows and many
     /// nodes in a few.
     next: BinaryHeap<Reverse<(usize, usize, usize)>>,
-    /// How many steps are followed at most.
-    longest: usize,
     /// The loops found, as [`Edges::turned`] gives them.
     pub found: HashSet<Vec<u32>>,
 }
@@ -44,16 +49,19 @@ impl Strong {
     pub fn new(out: Vec<Vec<u32>>, ways: &dyn Fn(u32) -> u64, rows: usize) -> Strong {
         let mut nodes: Vec<u32> = (0..out.len() as u32).filter(|&v| ways(v) > 0).collect();
         nodes.sort_by_key(|&v| Reverse(ways(v)));
-        let edges: usize = out.iter().map(Vec::len).sum();
+        let mut place = vec![NONE; out.len()];
+        for (i, &v) in nodes.iter().enumerate() {
+            place[v as usize] = i as u32;
+        }
         // The first row is before any change.
         let mut rows: Vec<u32> = (1..rows as u32).collect();
         rows.sort_by_key(|t| t.reverse_bits());
         let first = (0..nodes.len()).filter(|_| !rows.is_empty());
         Strong {
             next: first.map(|n| Reverse((n + 1, n, 0))).collect(),
-            longest: nodes.len().min((UNIT / edges.max(1)).max(3)),
             out,
             nodes,
+            place,
             rows,
             found: HashSet::new(),
         }
@@ -69,32 +77,41 @@ impl Strong {
             let next = ((node + 1) * (row + 2), node, row + 1);
             self.next.push(Reverse(next));
         }
-        let (root, t) = (self.nodes[node], self.rows[row] as usize);
-        let n = self.out.len();
+        // Everything here goes by where nodes are among `nodes`.
+        let t = self.rows[row] as usize;
+        let n = self.nodes.len();
         let words = n.div_ceil(64);
-        // Of the ways of so many steps, how strong each is and which nodes it
-        // passes; and for each number of steps the edge that each comes by.
+        // Of the ways of so many steps, which nodes they end at, how strong each is
+        // and which nodes it passes; and for each number of steps the edge that
+        // each comes by.
+        let (mut ends, mut next_ends) = (vec![node], Vec::new());
         let (mut size, mut on) = (vec![0.0; n], vec![0u64; n * words]);
         let (mut next_size, mut next_on) = (size.clone(), on.clone());
         let mut by: Vec<u32> = Vec::new();
-        size[root as usize] = 1.0;
+        size[node] = 1.0;
+        budget.spend(2 * (n + n * words) / COPIED);
         // For each edge back to where it began, how strong the strongest loop is
         // that ends with it, and how many steps there are before.
         let mut back: Vec<(u32, f64, usize)> = Vec::new();
-        for steps in 0..self.longest {
+        let end = budget.spent + UNIT;
+        for steps in 0..n {
+            if budget.spent > end {
+                break;
+            }
             by.resize((steps + 1) * n, NONE);
+            budget.spend(n / COPIED);
             let by = &mut by[steps * n..];
-            next_size.fill(0.0);
-            for &v in self.nodes.iter().filter(|&&v| size[v as usize] > 0.0) {
-                let passed = v as usize * words..(v as usize + 1) * words;
-                budget.spend(2 * self.out[v as usize].len());
-                for &e in &self.out[v as usize] {
-                    let to = edges.to[e as usize];
-                    let all = size[v as usize] * edges.series(e)[t].abs();
+            for &v in &ends {
+                let passed = v * words..(v + 1) * words;
+                let out = &self.out[self.nodes[v] as usize];
+                budget.spend(2 * out.len());
+                for &e in out {
+                    let to = self.place[edges.to[e as usize] as usize] as usize;
+                    let all = size[v] * edges.series(e)[t].abs();
                     if !(all > 0.0 && all.is_finite()) {
                         continue;
                     }
-                    if to == root {
+                    if to == node {
                         match back.iter_mut().find(|b| b.0 == e) {
                             Some(b) if b.1 >= all => {}
                             Some(b) => *b = (e, all, steps),
@@ -102,19 +119,27 @@ impl Strong {
                         }
                         continue;
                     }
-                    let (word, bit) = (to as usize / 64, 1u64 << (to % 64));
-                    let to = to as usize;
+                    let (word, bit) = (to / 64, 1u64 << (to % 64));
                     if all <= next_size[to] || on[passed.start + word] & bit != 0 {
                         continue;
+                    }
+                    if next_size[to] == 0.0 {
+                        next_ends.push(to);
                     }
                     (next_size[to], by[to]) = (all, e);
                     next_on[to * words..][..words].copy_from_slice(&on[passed.clone()]);
                     next_on[to * words + word] |= bit;
+                    budget.spend(words / COPIED);
                 }
             }
-            if next_size.iter().all(|&s| s == 0.0) {
+            if next_ends.is_empty() {
                 break;
             }
+            ends.drain(..).for_each(|v| size[v] = 0.0);
+            // The order that ways are made longer in settles which of two that are
+            // as strong as each other is kept.
+            next_ends.sort_unstable();
+            std::mem::swap(&mut ends, &mut next_ends);
             std::mem::swap(&mut size, &mut next_size);
             std::mem::swap(&mut on, &mut next_on);
         }
@@ -122,12 +147,40 @@ impl Strong {
             let mut path = vec![e];
             for k in (0..steps).rev() {
                 let at = edges.from[path[path.len() - 1] as usize];
-                path.push(by[k * n + at as usize]);
+                path.push(by[k * n + self.place[at as usize] as usize]);
             }
             path.reverse();
             budget.spend(path.len());
             self.found.insert(edges.turned(&path));
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::edges::Of;
+    use super::*;
+
+    /// To look at one row is about as much work whatever the size of the model, all
+    /// that is copied counted: that is what a search is stopped by.
+    #[test]
+    fn a_look_is_no_more_work_in_a_large_model() {
+        for n in [50u32, 1000, 6000] {
+            let mut edges = Edges::new(2, false);
+            let mut out = vec![Vec::new(); n as usize];
+            for v in 0..n {
+                for to in [(v + 1) % n, (v + 7) % n] {
+                    let e = edges.push(v, to, Of::Link(0), [0.0, 0.9].into_iter());
+                    out[v as usize].extend(e);
+                }
+            }
+            let mut strong = Strong::new(out, &|_| 4, 2);
+            let mut budget = Budget::new(u64::MAX);
+            assert!(strong.look(&edges, &mut budget));
+            let whole = u64::from(n * n / 2);
+            assert!(budget.spent > whole.min(UNIT), "{n}: {}", budget.spent);
+            assert!(budget.spent < 2 * UNIT, "{n}: {}", budget.spent);
+        }
     }
 }
