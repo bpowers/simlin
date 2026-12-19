@@ -256,6 +256,9 @@ fn arrays_in_two_orders_are_lined_up_by_dimension() {
         ("SUM((n[*,*] - 1) + m[*,*])", 1971.0),
         ("MAX(m[*,*] - (n[*,*] + 0 * TIME))", -66.0),
         ("MAX((0 * TIME - n[*,*]) + m[*,*])", -66.0),
+        // One element of the second is a number like any other.
+        ("SUM(m[*,*] * n[1, 2])", 198.0 * 98.0),
+        ("SUM(n[a, q] + m[*,*])", 198.0 + 9.0 * 98.0),
     ] {
         assert_computes(&of(eqn), &[("t", &[want; 3])]);
     }

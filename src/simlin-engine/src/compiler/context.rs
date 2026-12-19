@@ -21,7 +21,7 @@ use simlin_base::dimensions::{
 };
 use simlin_base::{Error, sim_err};
 
-use super::dimensions::{UnaryOp, allocate_implicit_axes, axis_reordering};
+use super::dimensions::{UnaryOp, allocate_implicit_axes};
 use super::expr::{BuiltinFn, Expr, SubscriptIndex, VarRef};
 use super::subscript::{
     IndexOp, Subscript3Config, ViewBuildConfig, ViewBuildResult, build_view_from_ops,
@@ -992,70 +992,6 @@ impl Context<'_> {
         })))
     }
 
-    /// `expr` with its axes in the order `reordering` gives, when it is a view
-    /// over a variable's storage.
-    fn apply_dimension_reordering(&self, expr: Expr, reordering: Vec<usize>, loc: Loc) -> Expr {
-        // The reordering vector contains 0-based indices indicating the new position of each dimension
-        // For example, [1, 0] means swap dimensions (transpose for 2D)
-        // [1, 2, 0] means the first output dim is the second input dim, etc.
-
-        // Check if this is a simple variable or static subscript that we can reorder directly
-        match &expr {
-            Expr::Var(var, _) => {
-                // This is a bare array variable - create a StaticSubscript with reordered view
-                // First, get the variable's declared dimensions
-                if let Some(dims) = self.whole_var_dims(var) {
-                    let orig_dims: Vec<usize> = dims.iter().map(|d| d.len()).collect();
-                    let orig_dim_names: Vec<String> =
-                        dims.iter().map(|d| d.name().to_string()).collect();
-
-                    // Create a contiguous view with names and apply reordering
-                    let view = ArrayView::contiguous_with_names(orig_dims, orig_dim_names);
-                    return Expr::StaticSubscript(
-                        var.clone(),
-                        view.reorder_dimensions(&reordering),
-                        loc,
-                    );
-                }
-            }
-            Expr::StaticSubscript(var, view, _) => {
-                // Apply reordering to existing view
-                return Expr::StaticSubscript(
-                    var.clone(),
-                    view.reorder_dimensions(&reordering),
-                    loc,
-                );
-            }
-            _ => {}
-        }
-
-        // An array the equation works out keeps the order it is written in:
-        // the loop that combines the two reads each at its own axes, by
-        // dimension (`dimensions::match_dimensions_two_pass`).
-        expr
-    }
-
-    /// The declared dimensions of the variable a reference addresses in
-    /// *whole*.
-    ///
-    /// `None` for a reference into the middle of a variable: a mid-variable
-    /// reference names an element, not the array, so neither the array's
-    /// dimensions nor its extent apply to it.
-    ///
-    /// The sole reader is [`Self::apply_dimension_reordering`], which wants a
-    /// bare array reference's declared DIMENSIONS. A CROSS-MODULE reference
-    /// names the module instance here, whose shape declares no dimensions, so
-    /// the reorder falls through to its generic path rather than specializing
-    /// -- correct, if unspecialized. Do not reach for this to answer a question
-    /// about a reference's EXTENT: [`super::VarSizes`] is where that lives,
-    /// precisely because it resolves the cross-module case.
-    fn whole_var_dims(&self, var: &VarRef) -> Option<&[Dimension]> {
-        if !var.is_whole_var() {
-            return None;
-        }
-        self.deps.get(&var.name)?.dimensions()
-    }
-
     /// Full element count of the variable `base` addresses in whole. `None` for
     /// a reference that does not start at a variable's base. Used by the GH #578
     /// scalar-source VECTOR ELM MAP fold to bound the per-element static read.
@@ -1315,69 +1251,7 @@ impl Context<'_> {
                             && err.read().is_some()
                             && let Some(source_dims) = self.dims_of(id)
                         {
-                            // This is an array variable - check if we need dimension reordering
                             let base = self.get_base_ref(id)?;
-
-                            // Check if we're in an A2A context and need to reorder dimensions
-                            if let Some(target_dims) = &self.active_dimension {
-                                // Get dimension names
-                                let source_dim_names: Vec<String> =
-                                    source_dims.iter().map(|d| d.name().to_string()).collect();
-                                let target_dim_names: Vec<String> =
-                                    target_dims.iter().map(|d| d.name().to_string()).collect();
-
-                                // Check if dimensions can be reordered
-                                if let Some(reordering) =
-                                    axis_reordering(&source_dim_names, &target_dim_names)
-                                {
-                                    // Check if reordering is needed (not identity)
-                                    let needs_reordering =
-                                        reordering.iter().enumerate().any(|(i, &idx)| i != idx);
-
-                                    if needs_reordering {
-                                        // Create a transposed view
-                                        let orig_dims: Vec<usize> =
-                                            source_dims.iter().map(|d| d.len()).collect();
-
-                                        // Reorder the dimensions
-                                        let reordered_dims: Vec<usize> = target_dims
-                                            .iter()
-                                            .map(|target_dim| {
-                                                source_dims
-                                                    .iter()
-                                                    .find(|source_dim| {
-                                                        canonicalize(source_dim.name())
-                                                            == canonicalize(target_dim.name())
-                                                    })
-                                                    .unwrap()
-                                                    .len()
-                                            })
-                                            .collect();
-
-                                        // Create strides for the reordered view
-                                        let mut strides = vec![1isize; orig_dims.len()];
-                                        for i in (0..orig_dims.len() - 1).rev() {
-                                            strides[i] = strides[i + 1] * orig_dims[i + 1] as isize;
-                                        }
-
-                                        // Reorder the strides according to the dimension reordering
-                                        let reordered_strides: Vec<isize> =
-                                            reordering.iter().map(|&idx| strides[idx]).collect();
-
-                                        let view = ArrayView {
-                                            dims: reordered_dims,
-                                            strides: reordered_strides,
-                                            offset: 0,
-                                            sparse: Vec::new(),
-                                            dim_names: target_dim_names.clone(),
-                                        };
-
-                                        return Ok(Expr::StaticSubscript(base, view, *loc));
-                                    }
-                                }
-                            }
-
-                            // No reordering needed or not in A2A context
                             let orig_dims: Vec<usize> =
                                 source_dims.iter().map(|d| d.len()).collect();
                             let dim_names: Vec<String> =
@@ -1483,44 +1357,12 @@ impl Context<'_> {
                 }
             }
 
-            Expr3::Op2(op, left, right, array_bounds, loc) => {
-                // Lower both operands
-                let mut l_expr = self.lower_from_expr3(left)?;
-                let mut r_expr = self.lower_from_expr3(right)?;
-
-                // Only apply dimension reordering if we're NOT in an A2A context.
-                // In A2A context, the implicit subscripts already handle dimension reordering.
-                if self.active_dimension.is_none() {
-                    // If the result is an array, check if operand dimension reordering is needed.
-                    if let Some(bounds) = array_bounds
-                        && bounds.dim_names().is_some()
-                    {
-                        let l_dim_names: Option<Vec<String>> =
-                            match left.get_array_bounds().and_then(|b| b.dim_names()) {
-                                Some(names) => Some(names.iter().map(|s| s.to_string()).collect()),
-                                None => self.get_expr3_dimension_names(left),
-                            };
-                        let r_dim_names: Option<Vec<String>> =
-                            match right.get_array_bounds().and_then(|b| b.dim_names()) {
-                                Some(names) => Some(names.iter().map(|s| s.to_string()).collect()),
-                                None => self.get_expr3_dimension_names(right),
-                            };
-
-                        // Check if right needs reordering to match left's dimension order
-                        if let (Some(l_names), Some(r_names)) = (&l_dim_names, &r_dim_names)
-                            && l_names != r_names
-                        {
-                            // Check if r can be reordered to match l
-                            if let Some(reordering) = axis_reordering(r_names, l_names) {
-                                r_expr = self.apply_dimension_reordering(r_expr, reordering, *loc);
-                            }
-                            // Otherwise check if l can be reordered to match r
-                            else if let Some(reordering) = axis_reordering(l_names, r_names) {
-                                l_expr = self.apply_dimension_reordering(l_expr, reordering, *loc);
-                            }
-                        }
-                    }
-                }
+            // Two arrays declared on the same dimensions in another order are
+            // lined up by dimension where they are read
+            // (`dimensions::match_dimensions_two_pass`), so neither is turned.
+            Expr3::Op2(op, left, right, _bounds, loc) => {
+                let l_expr = self.lower_from_expr3(left)?;
+                let r_expr = self.lower_from_expr3(right)?;
 
                 let bin_op = match op {
                     ast::BinaryOp::Add => BinaryOp::Add,
@@ -2272,17 +2114,6 @@ impl Context<'_> {
             .map(|(i, arg)| self.lower_index_expr3(arg, id, i, dims, &orig_dims, loc))
             .collect();
         Ok(Expr::Subscript(base, args?, orig_dims, loc))
-    }
-
-    /// Get dimension names from an Expr3 if it's an array variable
-    fn get_expr3_dimension_names(&self, expr: &Expr3) -> Option<Vec<String>> {
-        match expr {
-            Expr3::Var(ident, _, _) | Expr3::Subscript(ident, _, _, _) => {
-                let dims = self.dims_of(ident)?;
-                Some(dims.iter().map(|d| d.name().to_string()).collect())
-            }
-            _ => None,
-        }
     }
 
     /// The snapshot storage a bare `PREVIOUS`/`INIT` argument `ident` reads
