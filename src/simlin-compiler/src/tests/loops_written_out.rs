@@ -10,20 +10,12 @@
 //! loop counts them as. What the definition is of functions with a state is in
 //! `reader`: what a `PREVIOUS` takes is a node, and a smooth is a step.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use super::reader::{Scored, mark, scores};
+use super::reader::{Link, Scored, mark, scores};
 use super::written_out::{given, scored_as_written};
 use super::*;
-use crate::loops::LoopSearch;
-
-/// A way from one variable to another: a link, or the strongest through what is
-/// between them at each step.
-struct Way {
-    from: usize,
-    to: usize,
-    score: Vec<f64>,
-}
+use crate::loops::{LoopSearch, links};
 
 fn acts(v: f64) -> bool {
     v != 0.0 && !v.is_nan()
@@ -49,28 +41,26 @@ fn reached(n: usize, links: &[(usize, usize)]) -> Vec<Vec<bool>> {
     reach
 }
 
-/// The ways between variables, those through nodes that nobody wrote being one
-/// for each lot of them that touch.
-fn ways(s: &Scored) -> Vec<Way> {
-    let (n, all) = (s.names.len(), s.stocks.len());
-    let active: Vec<_> = s
-        .links
+/// The links between nodes that are not `hidden`, with the strongest way at each
+/// step through the hidden ones as one for each lot of them that touch.
+fn ways(links: &[Link], stocks: &[bool], hidden: &dyn Fn(usize) -> bool) -> Vec<Link> {
+    let all = stocks.len();
+    let active: Vec<_> = links
         .iter()
         .filter(|l| l.score.iter().any(|&v| acts(v)))
         .collect();
-    let hidden = |v: usize| v >= n;
     let between = active.iter().filter(|l| hidden(l.from) && hidden(l.to));
     let both: Vec<(usize, usize)> = between
         .flat_map(|l| [(l.from, l.to), (l.to, l.from)])
         .collect();
     let touch = reached(all, &both);
     // The first of those that a node touches stands for all of them.
-    let part = |v: usize| (n..all).find(|&w| w == v || touch[v][w]).unwrap_or(v);
-    let mut out: Vec<Way> = Vec::new();
+    let part = |v: usize| (0..all).find(|&w| w == v || touch[v][w]).unwrap_or(v);
+    let mut out: Vec<Link> = Vec::new();
     let mut through: BTreeMap<(usize, usize, usize), Vec<f64>> = BTreeMap::new();
     for l in active.iter().filter(|l| !hidden(l.from)) {
         if !hidden(l.to) {
-            out.push(Way {
+            out.push(Link {
                 from: l.from,
                 to: l.to,
                 score: l.score.clone(),
@@ -100,9 +90,10 @@ fn ways(s: &Scored) -> Vec<Way> {
     }
     for ((from, to, p), score) in through {
         // A variable that reads what it was, or a stock it is smoothed into.
-        let holds = s.stocks[from] || (n..all).any(|v| s.stocks[v] && part(v) == p);
+        let is_of_lot = |v: usize| hidden(v) && part(v) == p;
+        let holds = stocks[from] || (0..all).any(|v| stocks[v] && is_of_lot(v));
         if (from != to || holds) && score.iter().any(|&v| acts(v)) {
-            out.push(Way { from, to, score });
+            out.push(Link { from, to, score });
         }
     }
     out
@@ -118,7 +109,7 @@ struct Told {
 
 /// Every loop by the definition, or nothing where there are too many to try.
 fn by_definition(s: &Scored) -> Option<Vec<Told>> {
-    let ways = ways(s);
+    let ways = ways(&s.links, &s.stocks, &|v| v >= s.names.len());
     let mut found: Vec<Told> = Vec::new();
     for root in 0..s.names.len() {
         let mut todo = vec![(root, vec![root], vec![1.0; s.clear.len()])];
@@ -146,6 +137,80 @@ fn by_definition(s: &Scored) -> Option<Vec<Told>> {
         }
     }
     Some(found)
+}
+
+/// The links between variables with all their elements: what those of the one
+/// make of an element of the other together, by every way through the reductions
+/// of its equation, on average over the elements that any variable makes something
+/// of.
+fn between_variables(s: &Scored, run: &Run) -> BTreeMap<(String, String), Vec<f64>> {
+    let (n, steps) = (s.names.len(), s.clear.len());
+    // What an element is written out as, and what it is an element of.
+    let written = |name: &str| name.replace(['[', ','], "_").replace(']', "");
+    let of: BTreeMap<String, String> = run
+        .compiled()
+        .values()
+        .into_iter()
+        .map(|(name, _)| {
+            let variable = name.split('[').next().unwrap_or(&name).to_string();
+            (written(&name), variable)
+        })
+        .collect();
+    let is_node = |v: usize| s.names[v].starts_with("node_");
+    let links = ways(&s.links, &s.stocks, &|v| v >= n);
+    // By the source, and the element: the sum of what there is and of its size.
+    let mut made: BTreeMap<(&String, usize), Vec<(f64, f64)>> = BTreeMap::new();
+    let mut todo: Vec<(usize, usize, Vec<f64>)> = links
+        .iter()
+        .filter(|l| !is_node(l.from))
+        .map(|l| (l.from, l.to, l.score.clone()))
+        .collect();
+    while let Some((from, at, score)) = todo.pop() {
+        if is_node(at) {
+            let on = links.iter().filter(|l| l.from == at);
+            todo.extend(on.map(|l| (from, l.to, times(&score, &l.score))));
+        } else if from != at {
+            let sums = made.entry((&of[&s.names[from]], at));
+            let sums = sums.or_insert_with(|| vec![(0.0, 0.0); steps]);
+            for ((sum, size), s) in sums.iter_mut().zip(&score).filter(|(_, s)| acts(**s)) {
+                (*sum, *size) = (*sum + s, *size + s.abs());
+            }
+        }
+    }
+    let net = |(sum, size): &(f64, f64)| {
+        if sum.abs() > 1e-9 * size.min(f64::MAX) {
+            *sum
+        } else {
+            0.0
+        }
+    };
+    let mut acting: BTreeMap<&String, Vec<BTreeSet<usize>>> = BTreeMap::new();
+    for ((_, to), sums) in &made {
+        let of = acting.entry(&of[&s.names[*to]]);
+        let of = of.or_insert_with(|| vec![BTreeSet::new(); steps]);
+        for (of, _) in of.iter_mut().zip(sums).filter(|(_, s)| net(s) != 0.0) {
+            of.insert(*to);
+        }
+    }
+    let mut out: BTreeMap<(String, String), Vec<f64>> = BTreeMap::new();
+    for ((from, to), sums) in &made {
+        let to = &of[&s.names[*to]];
+        let link = out.entry((from.to_string(), to.clone()));
+        let link = link.or_insert_with(|| vec![0.0; steps]);
+        for (t, s) in sums.iter().enumerate().filter(|(_, s)| net(s) != 0.0) {
+            link[t] += net(s) / acting[to][t].len() as f64;
+        }
+    }
+    out
+}
+
+/// How far two series are from each other, or 0 where that may be rounding.
+fn apart(a: &[f64], b: &[f64]) -> f64 {
+    let apart = |(a, b): (&f64, &f64)| {
+        let near = a == b || (a - b).abs() <= 1e-5 * b.abs().max(1e-3);
+        if near { 0.0 } else { (a - b).abs() }
+    };
+    a.iter().zip(b).map(apart).fold(0.0, f64::max)
 }
 
 fn turned(mut names: Vec<String>) -> Vec<String> {
@@ -195,14 +260,7 @@ fn check(seed: u64) -> Option<usize> {
     let mut same: Vec<(&Told, usize)> = Vec::new();
     for told in theirs.iter().filter(|t| some(&t.score)) {
         let score = at_clear(&told.score);
-        let far = |i: usize| {
-            let of = at_clear(&ours.loops[i].score);
-            let apart = |(a, b): (&f64, &f64)| {
-                let near = a == b || (a - b).abs() <= 1e-5 * b.abs().max(1e-3);
-                if near { 0.0 } else { (a - b).abs() }
-            };
-            of.iter().zip(&score).map(apart).fold(0.0, f64::max)
-        };
+        let far = |i: usize| apart(&at_clear(&ours.loops[i].score), &score);
         let like = |i: &usize| {
             let names = ours.loops[*i].chain.iter().map(name).collect();
             turned(names) == told.names
@@ -227,17 +285,38 @@ fn check(seed: u64) -> Option<usize> {
         fail(format!("there is no {:?}", ours.loops[i]));
     }
 
+    // The links between variables, whatever the elements.
+    let ours_of: BTreeMap<(String, String), Vec<f64>> = links(&run.history())
+        .unwrap()
+        .links
+        .into_iter()
+        .map(|l| ((l.from, l.to), at_clear(&l.score)))
+        .collect();
+    let mut theirs_of = between_variables(&scored, &run);
+    theirs_of.retain(|_, score| some(score));
+    let either: BTreeSet<_> = ours_of.keys().chain(theirs_of.keys()).collect();
+    for name in either {
+        let nothing = || vec![0.0; clear.len()];
+        let ours = ours_of.get(name).cloned().unwrap_or_else(nothing);
+        let theirs = theirs_of.get(name).map_or_else(nothing, |s| at_clear(s));
+        if apart(&ours, &theirs) != 0.0 {
+            fail(format!(
+                "the link {name:?} is {theirs:?}, and here {ours:?}"
+            ));
+        }
+    }
+
     // Loops that act together are of one group, and those of one group are of
     // variables that feed each other. Between the two it can go either way: an
     // equation that is taken apart does not read what an element of it never
     // takes.
     let nodes = scored.stocks.len();
-    let links = |all: bool| -> Vec<(usize, usize)> {
+    let ends = |all: bool| -> Vec<(usize, usize)> {
         let of = scored.links.iter();
         let some = of.filter(|l| all || l.score.iter().any(|&v| acts(v)));
         some.map(|l| (l.from, l.to)).collect()
     };
-    let (most, least) = (reached(nodes, &links(true)), reached(nodes, &links(false)));
+    let (most, least) = (reached(nodes, &ends(true)), reached(nodes, &ends(false)));
     let peers = |r: &Vec<Vec<bool>>, a: usize, b: usize| a == b || r[a][b] && r[b][a];
     let group = |i: usize| ours.loops[i].group;
     for (a, i) in &same {

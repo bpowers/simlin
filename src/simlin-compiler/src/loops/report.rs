@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap};
 use super::Ready;
 use super::choose::{self, Found};
 use super::edges::{Budget, Edges, Node, Of, collapse};
-use super::links::How;
+use super::links::{By, How};
 use super::periods::{self, Period};
 use super::score::{self, Scores};
 use super::search::{Ask, Search};
@@ -554,7 +554,7 @@ fn hop_sign(edges: &Edges, hop: &[u32], share: &[f64]) -> Sign {
 /// The sign of what had so much of a plus and so much of a minus, and how far it
 /// is one sign and not the other (the reference, section 13.7, with Stella's
 /// 0.99).
-fn sign((plus, minus): (f64, f64)) -> (Sign, f64) {
+pub(super) fn sign((plus, minus): (f64, f64)) -> (Sign, f64) {
     let confidence = if plus + minus > 0.0 {
         (plus - minus).abs() / (plus + minus)
     } else {
@@ -580,12 +580,13 @@ pub struct Link {
     /// The sign that the run shows, or where it shows none the one found by
     /// trying the link where the run starts.
     pub sign: Sign,
-    /// How much of the target's change the source makes at each row. Of arrays
-    /// it is what all the elements of the source make together, on average over
-    /// the elements of the target that changed.
+    /// How much of the target's change the source makes at each row, by all the
+    /// ways from the one to the other. Of arrays it is what all the elements of
+    /// the source make together, on average over the elements of the target that
+    /// any variable makes something of.
     pub score: Vec<f64>,
-    /// The same over the sum of the sizes of what every link to that element
-    /// makes: the shares of a target add up to one.
+    /// The same over the sum of the sizes of what every variable makes of that
+    /// element: the shares of a target add up to one.
     pub share: Vec<f64>,
 }
 
@@ -604,56 +605,57 @@ pub fn links(history: &History) -> Result<Links, Box<Finding>> {
     let ready = Ready::new(&history.compiled, true)?;
     let tried = score::tried(&ready, history)?;
     let (_, scores) = score::scores(&ready, history)?;
-    let (all, followed) = ready.between_shown(&tried);
-    let (acted, whole) = ready.between_shown(&scores);
+    let (tried, followed) = ready.made(&tried);
+    let (made, whole) = ready.made(&scores);
     let flat = ready.compiled.flat();
-    let owners = |edges: &Edges, e: usize| {
-        let of = |place: u32| ready.owner[place as usize].0;
-        (of(edges.from[e]), of(edges.to[e]))
-    };
     let mut links: BTreeMap<(u32, u32), Link> = BTreeMap::new();
-    for e in 0..all.len() {
-        let (from, to) = owners(&all, e);
-        let (tried, _) = sign(choose::sides(all.series(e as u32)));
-        let link = links.entry((from, to)).or_insert_with(|| Link {
-            from: flat.name(VarId(from)),
-            to: flat.name(VarId(to)),
-            sign: tried,
-            score: vec![0.0; scores.rows],
-            share: vec![0.0; scores.rows],
-        });
-        if link.sign != tried {
-            link.sign = Sign::Mixed;
+    for (place, made) in tried {
+        let to = ready.owner[place as usize].0;
+        for (from, [up, down]) in made {
+            let (tried, _) = sign((up.iter().sum(), down.iter().sum()));
+            let link = links.entry((from, to)).or_insert_with(|| Link {
+                from: flat.name(VarId(from)),
+                to: flat.name(VarId(to)),
+                sign: tried,
+                score: vec![0.0; scores.rows],
+                share: vec![0.0; scores.rows],
+            });
+            if link.sign != tried {
+                link.sign = Sign::Mixed;
+            }
         }
     }
-    // What all the links to a place make, and how many places of a variable any
-    // link makes something of.
-    let mut totals: Map<u32, Vec<f64>> = Map::default();
+    // What all the variables make of each place, and how many places of a variable
+    // any makes something of.
+    let none = || vec![0.0; scores.rows];
+    let number = |v: f64| if v.is_nan() { 0.0 } else { v };
     let mut acting: Map<u32, Vec<f64>> = Map::default();
-    for (e, &to) in acted.to.iter().enumerate() {
-        let none = || vec![0.0; scores.rows];
-        let total = totals.entry(to).or_insert_with(none).iter_mut();
-        let scores = total.zip(acted.series(e as u32));
-        let defined = scores.filter(|(_, s)| !s.is_nan());
-        defined.for_each(|(total, s)| *total += s.abs());
-    }
-    for (&place, total) in &totals {
-        let v = ready.owner[place as usize].0;
-        let acting = acting.entry(v).or_insert_with(|| vec![0.0; scores.rows]);
-        let acts = acting.iter_mut().zip(total).filter(|(_, t)| **t > 0.0);
-        acts.for_each(|(acting, _)| *acting += 1.0);
-    }
-    for e in 0..acted.len() {
-        let (from, to) = owners(&acted, e);
-        let Some(link) = links.get_mut(&(from, to)) else {
-            continue;
+    let of_place = |(place, made): (u32, Made)| {
+        let own = |(from, [up, down]): (u32, [Vec<f64>; 2])| {
+            let score = up.iter().zip(&down).map(|(&up, &down)| net(up, down));
+            (from, score.collect::<Vec<f64>>())
         };
-        let (total, acting) = (&totals[&acted.to[e]], &acting[&to]);
-        for (t, s) in acted.series(e as u32).iter().enumerate() {
-            if !s.is_nan() && *s != 0.0 {
+        let made: Vec<(u32, Vec<f64>)> = made.into_iter().map(own).collect();
+        let mut total = none();
+        for (_, score) in &made {
+            total.iter_mut().zip(score).for_each(|(t, s)| *t += s.abs());
+        }
+        let to = ready.owner[place as usize].0;
+        let acting = acting.entry(to).or_insert_with(none).iter_mut();
+        let acts = acting.zip(&total).filter(|(_, t)| **t > 0.0);
+        acts.for_each(|(acting, _)| *acting += 1.0);
+        (to, made, total)
+    };
+    let made: Vec<_> = made.into_iter().map(of_place).collect();
+    for (to, made, total) in made {
+        let acting = &acting[&to];
+        for (from, score) in made {
+            let Some(link) = links.get_mut(&(from, to)) else {
+                continue;
+            };
+            for (t, s) in score.iter().enumerate().filter(|(_, s)| **s != 0.0) {
                 link.score[t] += s / acting[t];
-                let share = s / total[t];
-                link.share[t] += if share.is_nan() { 0.0 } else { share } / acting[t];
+                link.share[t] += number(s / total[t]) / acting[t];
             }
         }
     }
@@ -672,18 +674,82 @@ pub fn links(history: &History) -> Result<Links, Box<Finding>> {
     })
 }
 
-impl Ready {
-    /// The links that acted between variables that a person wrote, whatever they
-    /// go through on the way, and whether every way was followed.
-    fn between_shown(&self, scores: &Scores) -> (Edges, bool) {
-        let hide = |n: Node| Node {
-            hidden: !n.shown,
-            ..n
-        };
-        let nodes: Vec<Node> = self.nodes().into_iter().map(hide).collect();
-        let work = Ask::default().work;
-        let (mut edges, whole) = collapse(self.edges(scores), &nodes, &mut Budget::new(work));
-        edges.retain(|edges, e| edges.from[e] != edges.to[e]);
-        (edges, whole)
+/// What is left of what has a plus and what has a minus. Where they cancel but for
+/// rounding that is nothing, or it would be all there is where nothing else acts.
+fn net(up: f64, down: f64) -> f64 {
+    let net = up - down;
+    if net.is_nan() || net.abs() <= 1e-9 * (up + down).min(f64::MAX) {
+        0.0
+    } else {
+        net
     }
+}
+
+/// What variables make of one place at each row, by the variable: how much with a
+/// plus, and how much with a minus.
+type Made = BTreeMap<u32, [Vec<f64>; 2]>;
+
+impl Ready {
+    /// What the variables that a person wrote make of each place of the others, all
+    /// the elements of one together, and whether every way was followed.
+    ///
+    /// A variable makes what it does by all the ways there are: read as it is, and
+    /// in each total that the equation has. Of the ways through a function the
+    /// strongest counts, as in a loop.
+    fn made(&self, scores: &Scores) -> (Vec<(u32, Made)>, bool) {
+        let nodes = self.nodes();
+        let mut budget = Budget::new(Ask::default().work);
+        let (edges, whole) = collapse(self.edges(scores), &nodes, &mut budget);
+        let into = By::new(nodes.len(), edges.ends().map(|(from, to)| (to, from)));
+        let mut totals: Map<u32, Made> = Map::default();
+        let shown = (0..nodes.len() as u32).filter(|&p| nodes[p as usize].shown);
+        let made = shown.map(|p| (p, made_of(p, &edges, &into, &nodes, &mut totals)));
+        (made.filter(|(_, made)| !made.is_empty()).collect(), whole)
+    }
+}
+
+/// What each variable makes of a place. `totals` has it of the nodes that nobody
+/// wrote, which are reductions, once each is known; what one of them adds up is
+/// itself part of an equation, so none waits for itself.
+fn made_of(
+    place: u32,
+    edges: &Edges,
+    into: &By,
+    nodes: &[Node],
+    totals: &mut Map<u32, Made>,
+) -> Made {
+    let mut made = Made::new();
+    let mut add = |from: u32, parts: [&mut dyn Iterator<Item = f64>; 2]| {
+        let none = || [(); 2].map(|()| vec![0.0; edges.rows]);
+        let sums = made.entry(from).or_insert_with(none);
+        for (sum, part) in sums.iter_mut().zip(parts) {
+            let numbers = sum.iter_mut().zip(part).filter(|(_, v)| !v.is_nan());
+            numbers.for_each(|(sum, v)| *sum += v);
+        }
+    };
+    for &e in into.of(place) {
+        let (from, score) = (edges.from[e as usize], edges.series(e));
+        let node = &nodes[from as usize];
+        let (up, down) = (|s: &f64| s.max(0.0), |s: &f64| (-s).max(0.0));
+        if from == place {
+            continue;
+        }
+        if node.shown {
+            let parts: [&mut dyn Iterator<Item = f64>; 2] =
+                [&mut score.iter().map(up), &mut score.iter().map(down)];
+            add(node.variable, parts);
+            continue;
+        }
+        if !totals.contains_key(&from) {
+            let made = made_of(from, edges, into, nodes, totals);
+            totals.insert(from, made);
+        }
+        for (&variable, [plus, minus]) in &totals[&from] {
+            let both = || plus.iter().zip(minus).zip(score);
+            let with = both().map(|((p, m), s)| p * up(s) + m * down(s));
+            let against = both().map(|((p, m), s)| p * down(s) + m * up(s));
+            add(variable, [&mut { with }, &mut { against }]);
+        }
+    }
+    made
 }

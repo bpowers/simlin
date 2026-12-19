@@ -315,12 +315,11 @@ impl Ways<'_> {
 /// elements are one edge too, and their scores add up.
 ///
 /// A loop that stays inside a macro goes with it. One from a variable back to
-/// itself is kept where a stock is on it, the variable or one it goes through: a
-/// stock that drains by what it holds is a loop, and `x` reading what it was a
-/// step ago is not.
+/// itself is kept where it goes through a stock: `x` reading a smooth of itself
+/// is a loop, and `x` reading what it was a step ago is not.
 pub fn collapse(edges: Edges, nodes: &[Node], budget: &mut Budget) -> (Edges, bool) {
     let hidden = |v: u32| nodes[v as usize].hidden;
-    if !edges.to.iter().any(|&v| hidden(v)) {
+    if !edges.ends().any(|(a, b)| hidden(a) || hidden(b)) {
         return (edges, true);
     }
     let n = nodes.len();
@@ -342,7 +341,7 @@ pub fn collapse(edges: Edges, nodes: &[Node], budget: &mut Budget) -> (Edges, bo
     let mut holds = vec![false; n];
     for v in 0..n as u32 {
         let r = root(&mut part, v);
-        holds[r as usize] |= nodes[v as usize].stock;
+        holds[r as usize] |= hidden(v) && nodes[v as usize].stock;
     }
     let mut ways = Ways {
         edges: &edges,
@@ -376,8 +375,7 @@ pub fn collapse(edges: Edges, nodes: &[Node], budget: &mut Budget) -> (Edges, bo
         for (_, more) in rest {
             series.iter_mut().zip(more).for_each(|(sum, s)| *sum += *s);
         }
-        let stocks = holds[way.part as usize] || nodes[way.from as usize].stock;
-        if way.from != way.to || stocks {
+        if way.from != way.to || holds[way.part as usize] {
             kept.push(
                 way.from,
                 way.to,

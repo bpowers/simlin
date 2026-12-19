@@ -18,8 +18,11 @@ pub struct Period {
 }
 
 /// Loops equal by construction differ in their last bits, on which a lead must
-/// not change hands.
+/// not change hands: neither from one loop to another, nor from one sign to the
+/// other, nor from one loop to two.
 const TIE: f64 = 1e-9;
+/// What is half of all activity, near enough.
+const HALF: f64 = 0.5 * (1.0 - TIE);
 
 /// The periods of one group of loops, given the number and the share at every
 /// row of each, the most important first. At a row the reinforcing or the
@@ -44,16 +47,16 @@ pub fn periods(shares: &[(usize, &[f64])]) -> Vec<Period> {
                 }
             })
         };
-        let up = side(true).sum::<f64>() >= side(false).sum::<f64>();
+        let up = side(true).sum::<f64>() >= side(false).sum::<f64>() * (1.0 - TIE);
         let mut left: Vec<f64> = side(up).collect();
         let (mut loops, mut share) = (Vec::new(), 0.0);
-        while share < 0.5
+        while share < HALF
             && let Some(i) = strongest(&left)
         {
             loops.push(shares[i].0);
             share += std::mem::take(&mut left[i]);
         }
-        if share < 0.5 {
+        if share < HALF {
             open = false;
             continue;
         }

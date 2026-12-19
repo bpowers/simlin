@@ -86,6 +86,19 @@ fn a_flow_scores_its_part_of_the_net_flow() {
     assert_eq!(link(text, "s", "in").score, [0.0; 6]);
 }
 
+/// A flow that stands still makes no change, alone or beside another, and one that
+/// goes in and out again makes none however it moves.
+#[test]
+fn a_flow_that_changes_nothing_scores_nothing() {
+    let alone = "run 0 to 4 by 1\nstock s = 100 + in\nin = 5 + STEP(5, 3)";
+    near(&link(alone, "in", "s").score, &[0.0, 0.0, 0.0, 1.0, 0.0]);
+    let beside = &format!("{alone}\nstock t = 9 + in + more\nmore = 0.1 * t");
+    near(&link(beside, "in", "t").score[..3], &[0.0; 3]);
+    let told =
+        loops("run 0 to 4 by 1\nstock s = 10 + in + pass - pass\nin = 0.1 * s\npass = 0.3 * s");
+    assert_eq!(chains(&told), ["in s"]);
+}
+
 #[test]
 fn a_loop_alone_is_one_whatever_its_gain_step_or_method() {
     for clock in ["1", "0.25", "1 rk2", "0.25 rk2", "1 rk4", "0.25 rk4"] {
@@ -122,6 +135,31 @@ fn a_lagged_read_is_scored_by_the_change_it_sees() {
         -1.0,
     ];
     near(&link(text, "x", "z").score, &want);
+}
+
+/// An element that others read too, on no loop with them, is not moved with what
+/// they are scored by, whether it comes before them or after.
+#[test]
+fn a_source_that_is_on_no_loop_is_not_moved_with_one_that_is() {
+    for (all, one) in [("a", "b"), ("b", "a")] {
+        let told = loops(&format!(
+            "run 0 to 9 by 1\ndim R = a b\nstock s[R] = 10 + f\nf[R] = 0.1 * s[R] + 0.05 * s[{all}]"
+        ));
+        assert_eq!(chains(&told), ["f[a] s[a]", "f[b] s[b]"]);
+        let score = |of: &str| {
+            let name = format!("s[{of}]");
+            let l = told.loops.iter().find(|l| l.chain[1].name == name);
+            &l.unwrap().score[1..]
+        };
+        near(score(all), &[1.0; 9]);
+        let (mut x, mut y, mut want) = (10.0, 10.0, Vec::new());
+        for _ in 1..10 {
+            let (dx, dy) = (0.15 * x, 0.1 * y + 0.05 * x);
+            want.push(0.1 * dy / (0.1 * dy + 0.05 * dx));
+            (x, y) = (x + dx, y + dy);
+        }
+        near(score(one), &want);
+    }
 }
 
 /// What comes out of a fixed delay is what went in, and until something has it
@@ -194,6 +232,18 @@ fn a_reduction_for_every_element_is_one_node() {
             assert!((sum - 1.0).abs() < 1e-9, "{equation}: {sum}");
         }
     }
+}
+
+/// One that an equation has twice is one node, and a loop through it one loop.
+#[test]
+fn a_reduction_written_twice_is_one_node() {
+    let told = loops(
+        "run 0 to 8 by 1\ndim R = a b\nstock pop[R] = 10 + grow\ngrow[R] = 0.01 * SUM(pop[*]) + 0.1 * SQRT(SUM(pop[*]))",
+    );
+    assert_eq!(
+        chains(&told),
+        ["grow[a] pop[a] (sum)", "grow[b] pop[b] (sum)"]
+    );
 }
 
 /// A thousand equal elements are each under the cutoff, and their families are
@@ -319,6 +369,35 @@ fn nothing_leads_where_elements_meet_in_a_total() {
     );
 }
 
+/// A total that only one element feeds and is fed by is no meeting of elements,
+/// though it adds up all of them.
+#[test]
+fn a_total_that_one_element_waits_for_is_no_meeting() {
+    let told = loops(
+        "run 0 to 20 by 1\ndim R = a b c\nstock pop[R] = 10 + grow\ngrow[a] = 0.1 * pop[a] * (1 - SUM(pop[*]) / 1000)\ngrow[b] = 0.1 * pop[b]\ngrow[c] = 1",
+    );
+    assert_eq!(told.groups.len(), 2);
+    for g in &told.groups {
+        assert_eq!((g.meets, g.periods.len()), (false, 1));
+    }
+}
+
+/// Loops that have a group to themselves say nothing by their share, which is one
+/// whatever they do, and come after those that compete.
+#[test]
+fn a_loop_alone_comes_last() {
+    let told = loops(
+        "run 0 to 20 by 1\nstock a = 10 + f\nf = 0.1 * a\nstock s = 10 + in - out\nin = 0.3 * s\nout = 0.1 * s",
+    );
+    assert_eq!(chains(&told), ["a f", "in s", "out s"]);
+    let last = &told.loops[2];
+    assert_eq!(
+        (names(&told.families[2]), last.competes),
+        (vec!["a", "f"], false)
+    );
+    assert!(told.loops[0].mean < last.mean);
+}
+
 /// Every read of a source moves together, however many terms of a reduction
 /// read it: the score is what the whole equation gives with the source moved.
 #[test]
@@ -330,7 +409,10 @@ fn a_source_read_by_many_terms_is_one_link() {
         let i = x.iter().position(|v| *v >= at).unwrap_or(3).max(1);
         y[i - 1] + (at.min(20.0) - x[i - 1]) * (y[i] - y[i - 1]) / (x[i] - x[i - 1])
     }
-    let forms: [Form; 9] = [
+    let forms: [Form; 11] = [
+        // Terms that are the same all along an axis are there as often.
+        ("SUM(IF 1 > 2 THEN w[*] ELSE x * x)", |x, _| 4.0 * x * x),
+        ("MEAN(IF 1 > 2 THEN w[*] ELSE x * x)", |x, _| x * x),
         ("SUM(IF w[*] > x THEN w[*] - x ELSE 0)", |x, w| {
             w.iter().map(|w| if *w > x { w - x } else { 0.0 }).sum()
         }),
@@ -452,6 +534,44 @@ fn a_function_is_told_by_the_name_it_is_called_by() {
     assert_eq!(told.groups[0].stocks, ["m\u{b7}s"]);
 }
 
+/// A total inside a function is part of the function, and of the ways through one
+/// the strongest is the function's (the reference, sections 6.3 and 6.4).
+#[test]
+fn what_is_inside_a_function_is_its_own() {
+    let told = loops(
+        "dim R = 3\nrun 0 to 9 by 1\nstock s = 10 + f\nf = spread(s)\nmodel spread(p) = o\np = 0\nq[R] = 0.01 * p * R\no = SUM(q[*])",
+    );
+    assert_eq!(chains(&told), ["f s (spread)"]);
+    for (a, b, strongest) in [("3", "0 - 2", 3.0), ("2", "0 - 3", -3.0)] {
+        let text = format!(
+            "run 0 to 4 by 1\nx = TIME * TIME\nz = two(x)\nmodel two(p) = o\np = 0\na = ({a}) * p\nb = ({b}) * p\no = a + b"
+        );
+        let want = [0.0, strongest, strongest, strongest, strongest];
+        near(&link(&text, "x", "z").score, &want);
+    }
+}
+
+/// A source that every element of what a total adds up reads moves them all at
+/// once, whatever they go through on the way: it scores what it does where one
+/// variable is in place of the array.
+#[test]
+fn the_ways_through_an_arrays_elements_add_up() {
+    for (parts, whole) in [
+        ("SUM(x * w[*])", "x * 10"),
+        ("SUM(PREVIOUS(x * w[*], 0))", "PREVIOUS(x * 10, 0)"),
+        ("SUM(SMTH1(x * w[*], 3))", "SMTH1(x * 10, 3)"),
+        ("1 + SUM(DELAY(x * w[*], 2, 0))", "1 + DELAY(x * 10, 2, 0)"),
+    ] {
+        let head = "run 0 to 6 by 1\ndim R = 4\nw[R] = R\n";
+        let of = |z: &str| link(&format!("{head}x = TIME * TIME\nz = {z}"), "x", "z");
+        near(&of(parts).score, &of(whole).score);
+        let of = |z: &str| loops(&format!("{head}stock x = 1 + z\nz = 0.01 * ({z})"));
+        let (parts, whole) = (of(parts), of(whole));
+        assert_eq!((parts.found, whole.found), (1, 1));
+        near(&parts.loops[0].score, &whole.loops[0].score);
+    }
+}
+
 /// Scores have no units: the same model in units a billion billion times larger
 /// has the same ones.
 #[test]
@@ -550,11 +670,108 @@ fn a_loop_is_known_again_in_another_run() {
     }
 }
 
+/// A loop is the same one where only some of the ways through a function that it
+/// goes by do anything in a run.
+#[test]
+fn a_loop_is_the_same_by_whichever_way_it_goes() {
+    let text = "run 0 to 9 by 1\none = 1\ntwo = 1\nstock s = 10 + f\nf = 0.1 * mix(s, one, two)\nmodel mix(p, a, b) = o\np = 0\na = 0\nb = 0\nseen = SMTH1(p, 2)\no = a * seen + b * PREVIOUS(seen, 9)";
+    let ids = [[1.0, 1.0], [0.0, 1.0], [1.0, 0.0]].map(|given| {
+        let mut run = ready(text);
+        for (name, value) in ["one", "two"].iter().zip(given) {
+            assert!(run.set(place(&run, name), value));
+        }
+        run.to_end().unwrap();
+        let told = loops_of(&run.history());
+        assert_eq!(chains(&told), ["f s (mix)"]);
+        told.families[0].id
+    });
+    assert!(ids[0] == ids[1] && ids[0] == ids[2], "{ids:?}");
+}
+
 /// A stock that goes past every number has not stood still.
 #[test]
 fn a_run_that_overflows_is_not_at_rest() {
     let told = loops("run 0 to 12 by 1\nstock s = 10 + f\nf = s * s");
     assert_eq!((told.structure, told.found), (false, 1));
+}
+
+/// What is left of flows that should cancel, by the rounding of each, is no
+/// movement.
+#[test]
+fn a_run_that_moves_by_rounding_is_at_rest() {
+    let history = history(
+        "run 0 to 20 by 1\nstock s = 7.7 + in - out\nin = 0.1 * s\nout = 0.7 * s - 0.6 * s",
+    );
+    let links = links(&history).unwrap().links;
+    let moves = |l: &&Link| l.to == "in" && l.score.iter().any(|s| *s != 0.0);
+    assert!(links.iter().any(|l| moves(&l)), "it does not even move");
+    assert!(loops_of(&history).structure);
+    assert!(!loops("run 0 to 20 by 1\nstock s = 7.7 + in\nin = 1e-9 * s").structure);
+}
+
+/// Links that there are too many of to lay out are left out, and with them their
+/// loops, and the answer says that it is not whole.
+#[test]
+fn what_is_left_out_is_said() {
+    let text = |n: usize| {
+        format!(
+            "run 0 to 2 by 1\ndim R = {n}\nstock s[R] = R + f\nf[R] = 0.01 * RANK(s[*], 1)\nstock a = 1 + g\ng = 0.1 * a"
+        )
+    };
+    let (all, some) = (loops(&text(3)), loops(&text(2100)));
+    assert!(all.complete && some.found == 1 && !some.complete);
+    assert_eq!(chains(&some), ["a g"]);
+}
+
+/// A loop that is named is told however little it does, and however many there
+/// are.
+#[test]
+fn a_loop_that_is_asked_for_is_told() {
+    let n = 6;
+    let mut text = String::from("run 0 to 9 by 1\n");
+    for i in 0..n {
+        let others = (0..n).filter(|j| *j != i);
+        let sum: Vec<String> = others
+            .map(|j| format!("{} * s{j}", 0.001 * (i + j) as f64))
+            .collect();
+        text += &format!(
+            "stock s{i} = {} + f{i}\nf{i} = {}\n",
+            5 + i,
+            sum.join(" + ")
+        );
+    }
+    let history = history(&text);
+    let told = |kept: &[Vec<String>]| {
+        let mut search = LoopSearch::of_run(&history).unwrap();
+        assert!(search.advance(u64::MAX));
+        search.finish(kept)
+    };
+    let found = told(&[]);
+    assert_eq!(found.found, 409);
+    let many = found.loops.len();
+    // Each set of the stocks, by its bits, with the flows between them.
+    let around = |set: usize| -> Vec<String> {
+        let of = (0..n).filter(|i| set >> i & 1 == 1);
+        of.flat_map(|i| [format!("s{i}"), format!("f{i}")])
+            .collect()
+    };
+    let is_told = |of: &Loops, names: &[String]| {
+        let same = |l: &crate::loops::Loop| {
+            l.chain.len() == names.len() && l.chain.iter().all(|s| names.contains(&s.name))
+        };
+        of.loops.iter().any(same)
+    };
+    let sets = (0..1 << n).map(around).filter(|names| names.len() > 2);
+    let left = sets.clone().find(|names| !is_told(&found, names));
+    let left = left.expect("some are too weak to be told");
+    let more = told(&[left.clone(), vec!["nobody".into()]]);
+    assert!(is_told(&more, &left) && more.loops.len() > many);
+    let others = sets.filter(|names| *names != left);
+    assert!(
+        others
+            .into_iter()
+            .all(|names| is_told(&more, &names) == is_told(&found, &names))
+    );
 }
 
 /// The loops are of the run they are asked of: with the numbers it was given,

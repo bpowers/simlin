@@ -568,7 +568,12 @@ impl Model {
         match kind {
             0..=2 => two(self.random.pick(&["+", "-", "plus"]), go(self), go(self)),
             3 | 4 => two("*", go(self), go(self)),
-            5 => X::If(Box::new([go(self), go(self), go(self), go(self)])),
+            5 => {
+                let x = X::If(Box::new([go(self), go(self), go(self), go(self)]));
+                // What is never taken is no part of a node.
+                let taken = x.taken().filter(|_| self.for_loops).cloned();
+                taken.unwrap_or(x)
+            }
             6 if !self.for_loops && self.random.one_in(4) => X::Call("lag", Box::new(go(self)), ""),
             6 => X::Call("PREVIOUS", Box::new(go(self)), ", 2"),
             7 => X::Call("INIT", Box::new(go(self)), ""),
@@ -643,10 +648,6 @@ impl Model {
             X::Call("lag", x, _) if at.is_some() => format!("PREVIOUS({}, 2)", go(x)),
             X::Two(op, xs) => format!("({} {op} {})", go(&xs[0]), go(&xs[1])),
             X::Call(f, x, rest) => format!("{f}({}{rest})", go(x)),
-            // What is never taken is no part of a node.
-            X::If(xs) if self.nodes.is_some() && x.taken().is_some() => {
-                go(x.taken().unwrap_or(&xs[2]))
-            }
             X::If(xs) => {
                 let [a, b, c, d] = xs.each_ref().map(go);
                 format!("(IF {a} > {b} THEN {c} ELSE {d})")
@@ -1120,8 +1121,7 @@ impl X {
         Some(&xs[if holds { 2 } else { 3 }])
     }
 
-    /// Calls `f` for this and all that it is made of, but for what is never
-    /// taken.
+    /// Calls `f` for this and all that it is made of.
     fn each(&self, f: &mut dyn FnMut(&X)) {
         f(self);
         let found = |ix: &[Ix], f: &mut dyn FnMut(&X)| {
@@ -1135,7 +1135,6 @@ impl X {
             X::Text(_) | X::Place(_) => {}
             X::Read(_, ix) => found(ix, f),
             X::Two(_, xs) | X::Select(xs) => xs.iter().for_each(|x| x.each(f)),
-            X::If(_) if self.taken().is_some() => self.taken().into_iter().for_each(|x| x.each(f)),
             X::If(xs) => xs.iter().for_each(|x| x.each(f)),
             X::Call(_, x, _) | X::Reduce(_, x) | X::Rank(x, _) => x.each(f),
             X::Ranged(_, _, ix, _, ends) => {

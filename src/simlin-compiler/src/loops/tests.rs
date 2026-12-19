@@ -229,9 +229,8 @@ fn a_search_that_is_too_much_stops_and_says_so() {
     }
 }
 
-/// A stock that drains by what it holds, through a net flow that no one named,
-/// is a loop; a variable that reads itself a step ago is the same shape and is
-/// not.
+/// A variable that reads a smooth of itself is a loop, through the smooth's stock;
+/// one that reads itself a step ago is the same shape and is not.
 #[test]
 fn a_node_back_to_itself_is_a_loop_if_it_holds_something() {
     for (stock, loops) in [(true, 1), (false, 0)] {
@@ -239,11 +238,11 @@ fn a_node_back_to_itself_is_a_loop_if_it_holds_something() {
         edges.push(0, 1, Of::Link(0), [0.0, -1.0, -1.0].into_iter());
         edges.push(1, 0, Of::Link(1), [0.0, 1.0, 1.0].into_iter());
         let mut nodes = nodes(2);
-        nodes[0].stock = stock;
+        nodes[0].stock = false;
         nodes[1] = Node {
             shown: false,
             hidden: true,
-            stock: false,
+            stock,
             ..nodes[1]
         };
         assert_eq!(find(edges, &nodes, &[], Ask::default()).found, loops);
@@ -301,5 +300,75 @@ fn families_that_are_too_many_to_add_up_are_of_the_loops_told() {
     for (a, b) in added.iter().zip(&told) {
         assert_eq!((a.id, a.loops, a.sign), (b.id, b.loops, b.sign));
         assert!((a.mean - b.mean).abs() < 1e-12);
+    }
+}
+
+/// Each row is a loop with its share at each step, and what is wanted is who leads
+/// from which step to which, and by how much on average.
+#[test]
+fn who_leads_and_when() {
+    type Want = (usize, usize, &'static [usize], f64);
+    let rows: [(&[&[f64]], &[Want]); 8] = [
+        // Nothing goes on at the start.
+        (&[&[0.0, 1.0, 1.0]], &[(1, 2, &[0], 1.0)]),
+        // One is enough where it is half, and as many as it takes where not.
+        (
+            &[&[0.5, 0.4], &[0.3, 0.3], &[0.2, 0.3]],
+            &[(0, 0, &[0], 0.5), (1, 1, &[0, 1], 0.7)],
+        ),
+        // One sign wins by its sum, and a tie goes to the plus.
+        (
+            &[&[-0.4, -0.5], &[0.35, 0.5], &[0.25, 0.0]],
+            &[(0, 0, &[1, 2], 0.6), (1, 1, &[1], 0.5)],
+        ),
+        // The same loops in another order are the same.
+        (
+            &[&[0.4, 0.3], &[0.3, 0.4], &[-0.3, -0.3]],
+            &[(0, 1, &[0, 1], 0.7)],
+        ),
+        // Two that are equal but for their last bits do not take turns, whatever
+        // their signs.
+        (
+            &[&[0.5, 0.5 - 1e-13], &[-0.5, -0.5 - 1e-13]],
+            &[(0, 1, &[0], 0.5)],
+        ),
+        (
+            &[&[0.5, 0.5 - 1e-13], &[0.5, 0.5 + 1e-13]],
+            &[(0, 1, &[0], 0.5)],
+        ),
+        // Nobody leads where all that is told is less than half, and what comes
+        // after begins again.
+        (&[&[0.6, 0.2, 0.6]], &[(0, 0, &[0], 0.6), (2, 2, &[0], 0.6)]),
+        // What is no number is nothing.
+        (&[&[f64::NAN, 0.2], &[0.9, 0.8]], &[(0, 1, &[1], 0.85)]),
+    ];
+    for (shares, want) in rows {
+        let shares: Vec<(usize, &[f64])> = shares.iter().copied().enumerate().collect();
+        let got = super::periods(&shares);
+        let is = |(p, w): (&super::Period, &Want)| {
+            (p.first, p.last, &p.loops[..]) == (w.0, w.1, w.2) && (p.share - w.3).abs() < 1e-9
+        };
+        let same = got.len() == want.len() && got.iter().zip(want).all(is);
+        assert!(same, "{shares:?}: {got:?}");
+    }
+}
+
+/// A sign is what 99 parts of 100 are.
+#[test]
+fn a_sign_is_what_nearly_all_of_it_is() {
+    use super::Sign::*;
+    for (plus, minus, want, confidence) in [
+        (2.0, 0.0, Plus, 1.0),
+        (0.0, 2.0, Minus, 1.0),
+        (0.0, 0.0, None, 0.0),
+        (199.0, 1.0, MostlyPlus, 0.99),
+        (1.0, 199.0, MostlyMinus, 0.99),
+        (198.0, 2.0, Mixed, 0.98),
+        (2.0, 198.0, Mixed, 0.98),
+        (1.0, 1.0, Mixed, 0.0),
+    ] {
+        let (sign, sure) = super::report::sign((plus, minus));
+        assert_eq!(sign, want, "{plus} and {minus}");
+        assert!((sure - confidence).abs() < 1e-12, "{sure}");
     }
 }

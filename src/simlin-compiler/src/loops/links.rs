@@ -158,8 +158,7 @@ impl By {
     }
 }
 
-/// The variables that can be on a loop: those in a group that feed each other,
-/// and a stock whose net flow, having no name of its own, reads the stock.
+/// The variables that can be on a loop: those in a group that feed each other.
 /// `changes` says whether a computed value can from step to step.
 pub fn on_loops(flat: &Flat, changes: &dyn Fn(VarId) -> bool) -> Vec<bool> {
     let moves = |v: VarId| match flat.var(v).class {
@@ -178,11 +177,7 @@ pub fn on_loops(flat: &Flat, changes: &dyn Fn(VarId) -> bool) -> Vec<bool> {
         }
     }
     let group = grouped(flat.vars.len(), edges.iter().copied());
-    let mut on: Vec<bool> = group.iter().map(|&g| g != NONE).collect();
-    for (v, _) in edges.iter().filter(|(a, b)| a == b) {
-        on[*v as usize] |= flat.vars[*v as usize].class == Class::Stock;
-    }
-    on
+    group.iter().map(|&g| g != NONE).collect()
 }
 
 /// Every variable that has a value, whether or not it changes as the model

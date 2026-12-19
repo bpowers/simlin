@@ -103,6 +103,8 @@ What holds there:
 - **A loop passes a reduction once.**
   A reduction in a person's equation is a node wherever it stands: at the top, in an argument, in what a `PREVIOUS` takes.
   One inside a function is the function's, which is a step on the way and no node (`Flat::is_inside`).
+- **A link is all the ways there are** from one variable to another (`links`), as they are read and in each total of the equation, with all the elements of an array together.
+  Of the ways through a function the strongest is the function's, in a link as in a loop.
 - **A loop is measured against its group:** the places that all feed each other, elements each by themselves.
 - **No loop leads where elements of an array meet in a total** (`Ready::meets`), which is one rule in one place because it may change.
 - **A family is known by its `id`,** which is made of what its loops go through, so it is one family in every run of a model and in its structure; a group has one as well.
