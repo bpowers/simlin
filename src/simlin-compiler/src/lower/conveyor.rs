@@ -13,6 +13,8 @@
 //!
 //! They deal in amounts and not in rates, so that whole units stay whole at any
 //! time step, and what one conveyor lets go is what another takes in.
+//!
+//! [`crate::belt`] has the addresses of isee's pages, which are cited by title.
 
 use std::ops::{Add, Div, Mul, Sub};
 use std::rc::Rc;
@@ -412,7 +414,7 @@ impl Lower<'_> {
                 }
             });
         // "The Arrest option is disabled when an inflow to the conveyor comes from
-        // a conveyor" (isee's help, "Equation tab"): that one goes on.
+        // a conveyor" (isee's help, "Equation Tab"): that one goes on.
         let fed = inflows
             .iter()
             .find(|f| model.conveyors.leaves.contains_key(&f.0));

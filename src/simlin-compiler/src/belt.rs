@@ -11,10 +11,18 @@
 //! [`Part::Turn`] puts it in place when every belt has been moved, so belts that
 //! feed each other need no order among them.
 //!
-//! What a belt does is isee's "traditional conveyor", by its help pages under
-//! <https://www.iseesystems.com/resources/help/v3/Content/08-Reference/>, which
-//! are cited by their titles. No run of Stella has been compared with it but
-//! the one of `depreciate` (`test/conveyors/README.md`).
+//! What a belt does is isee's "traditional conveyor", by its help pages, which are
+//! cited by their titles here and in `lower::conveyor`:
+//!
+//! - "Traditional Conveyor Computation"
+//!   <https://www.iseesystems.com/resources/help/v3/Content/08-Reference/05-Computational_Details/TraditionalConveyors.htm>
+//! - "Spreading Conveyor Inputs"
+//!   <https://www.iseesystems.com/resources/help/v3/Content/08-Reference/05-Computational_Details/SpreadingConveyorInputs.htm>
+//! - "Equation Tab"
+//!   <https://www.iseesystems.com/resources/help/v3/Content/08-Reference/01-ObjectsAndProperties/01-BuildingBlocks/07-SharedProperties/Equation_tab.htm>
+//!
+//! No run of Stella has been compared with it but the one of `depreciate`
+//! (`test/conveyors/README.md`).
 
 use crate::arithmetic::STEP_TOLERANCE;
 use crate::finding::Limits;
@@ -256,7 +264,7 @@ impl Shape {
     /// is more than all, and one that is not a number is none.
     ///
     /// isee has every fraction "forced to the nearest endpoint" of 0 to 1 ("Equation
-    /// tab"). One that is for a unit of time can be more, by the choice of the
+    /// Tab"). One that is for a unit of time can be more, by the choice of the
     /// unit; that Stella makes 1 of it is unverified.
     fn fractions(&self, out: &mut Vec<f64>, given: &Arguments, first: usize) {
         let most = if self.is_exponential {

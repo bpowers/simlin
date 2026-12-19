@@ -7,7 +7,13 @@ Both cite these sources where they use them, and `src/simlin-compiler/src/tests/
 **Sources.**
 
 - XMILE 1.0 (`docs/reference/xmile-v1.0.html`), sections 3.7.2, 4.2, 4.2.1 and 4.3: what a file has, and what it means in outline.
-- isee's help pages, for what happens in a time step: "Traditional Conveyor Computation", "Spreading Conveyor Inputs", "Equation tab", "FIFO Conveyor Computation" and "Initializing Discrete Stocks", under <https://www.iseesystems.com/resources/help/v3/Content/08-Reference/>.
+- isee's help pages, for what happens in a time step; the code cites them by these titles:
+  - ["Traditional Conveyor Computation"](https://www.iseesystems.com/resources/help/v3/Content/08-Reference/05-Computational_Details/TraditionalConveyors.htm)
+  - ["Spreading Conveyor Inputs"](https://www.iseesystems.com/resources/help/v3/Content/08-Reference/05-Computational_Details/SpreadingConveyorInputs.htm)
+  - ["Equation Tab"](https://www.iseesystems.com/resources/help/v3/Content/08-Reference/01-ObjectsAndProperties/01-BuildingBlocks/07-SharedProperties/Equation_tab.htm)
+  - ["FIFO Conveyor Computation"](https://www.iseesystems.com/resources/help/v3/Content/08-Reference/05-Computational_Details/FIFOConveyors.htm)
+  - ["Initializing Discrete Stocks"](https://www.iseesystems.com/resources/help/v3/Content/08-Reference/05-Computational_Details/InitializingDiscreteStocks.htm)
+  - ["Graphical builtins"](https://www.iseesystems.com/resources/help/v3/Content/08-Reference/07-Builtins/Graphical_builtins.htm), for `LOOKUPMEAN`
 - `test/conveyors/depreciate.stmx`, the one real model with a recorded run.
 
 **Where XMILE and Stella differ, Stella is right.**

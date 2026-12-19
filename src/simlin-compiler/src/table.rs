@@ -93,8 +93,9 @@ impl Table {
     }
 
     /// The mean of x up to `to`, the values at each saying how much there is of it.
-    /// isee's page on `LOOKUPMEAN` has it "the expected value of X" (its help,
-    /// "Graphical function builtins"), by the area under the curve.
+    /// isee's page on `LOOKUPMEAN` has it "the expected value of X", by the area
+    /// under the curve:
+    /// <https://www.iseesystems.com/resources/help/v3/Content/08-Reference/07-Builtins/Graphical_builtins.htm>
     pub(crate) fn mean(&self, to: f64) -> f64 {
         let (mut area, mut moment) = (0.0, 0.0);
         let pairs = self.x.windows(2).zip(self.y.windows(2));

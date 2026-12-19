@@ -4,7 +4,8 @@
 
 //! What a conveyor means. The numbers are from isee's documentation and XMILE
 //! 1.0 where they give any, and are worked out by hand where they do not. What a
-//! quotation is from is said in `belt.rs` and `lower/conveyor.rs`.
+//! quotation is from is said in `belt.rs`, which has the addresses, and in
+//! `lower/conveyor.rs`.
 
 use super::*;
 
@@ -141,8 +142,8 @@ fn a_linear_leak_takes_a_share_of_what_came_in() {
     check_with(
         ONCE,
         &[
-            // "A transit time of 5 with a 50% leakage will leak 10% each time
-            // period", and the next material, at 2, "25%".
+            // Half of what came in, over a transit time of 5, "will leak 10% each time
+            // period", and the next material, at 2, "25% of its material".
             (
                 "conveyor s = 0 + in - out - a! | len 5\na = 0.5",
                 "a",

@@ -140,8 +140,9 @@ fn changes_a_run<'a>(
     }
     // By its name this is isee's "Leak same fraction for all durations", which
     // makes the leakage "the specified fraction of the input regardless of how
-    // the input is spread when flowing into the conveyor" (isee's help, "Equation
-    // tab"). So it says nothing where all that flows in enters at the start.
+    // the input is spread when flowing into the conveyor":
+    // <https://www.iseesystems.com/resources/help/v3/Content/08-Reference/01-ObjectsAndProperties/01-BuildingBlocks/07-SharedProperties/Equation_tab.htm>
+    // So it says nothing where all that flows in enters at the start.
     let is_spread = |name: &String| {
         let spread = flow(m, name).and_then(|f| f.spreadflow.as_ref());
         spread.is_some_and(|s| *s != datamodel::SpreadFlow::Beginning)

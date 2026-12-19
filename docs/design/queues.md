@@ -36,7 +36,8 @@ To simulate one takes the answers of someone who has Stella, or a real model wit
 
 ## What isee says of them
 
-For whoever simulates them, from the help pages "Queues", "Flow Prioritization", "Equation tab" and "Initializing Discrete Stocks" (under <https://www.iseesystems.com/resources/help/v3/Content/08-Reference/>), and where the bytecode VM does something else.
+For whoever simulates them, and where the bytecode VM does something else.
+The pages are ["Queue Computation"](https://www.iseesystems.com/resources/help/v3/Content/08-Reference/05-Computational_Details/Queues.htm), ["Flow prioritization"](https://www.iseesystems.com/resources/help/v3/Content/08-Reference/05-Computational_Details/Flow_prioritization.htm), ["Equation Tab"](https://www.iseesystems.com/resources/help/v3/Content/08-Reference/01-ObjectsAndProperties/01-BuildingBlocks/07-SharedProperties/Equation_tab.htm) and ["Initializing Discrete Stocks"](https://www.iseesystems.com/resources/help/v3/Content/08-Reference/05-Computational_Details/InitializingDiscreteStocks.htm).
 
 | | isee, or XMILE | The bytecode VM |
 |---|---|---|
