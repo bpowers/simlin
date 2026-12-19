@@ -99,7 +99,18 @@ impl IndexExpr2 {
     pub(crate) fn from<C: Expr2Context>(expr: IndexExpr1, ctx: &mut C) -> EquationResult<Self> {
         let expr = match expr {
             IndexExpr1::Wildcard(loc) => IndexExpr2::Wildcard(loc),
+            // Refused here and not where the subscripted variable's axes are
+            // known, so it is named whatever is subscripted: a scalar, a
+            // module's output, a variable that does not exist.
             IndexExpr1::StarRange(ident, loc) => {
+                if !ctx.is_dimension_name(ident.as_str()) {
+                    return eqn_err!(
+                        BadDimensionName,
+                        loc.start,
+                        loc.end,
+                        format!("'{}' is not a declared dimension", ident.to_source_repr())
+                    );
+                }
                 IndexExpr2::StarRange(CanonicalDimensionName::from(&ident), loc)
             }
             IndexExpr1::Range(l, r, loc) => {
@@ -743,17 +754,14 @@ impl Expr2 {
                                 }
                                 IndexExpr2::StarRange(subdim_name, _) => {
                                     // Star ranges use the subdimension's length, not the parent's
-                                    // This is critical for correct temp array sizing
-                                    if let Some(subdim_len) = ctx.get_dimension_len(subdim_name) {
-                                        result_dims.push(subdim_len);
-                                        // Use the subdimension name, not the parent dimension
-                                        result_dim_names.push(subdim_name.as_str().to_string());
-                                    } else {
-                                        unreachable!(
-                                            "StarRange subdimension '{}' should exist - validated during compilation",
-                                            subdim_name.as_str()
-                                        );
-                                    }
+                                    // This is critical for correct temp array sizing.
+                                    // It is a declared dimension (`IndexExpr2::from`);
+                                    // one whose length the context cannot report has the
+                                    // whole axis as its bound.
+                                    let len = ctx.get_dimension_len(subdim_name);
+                                    result_dims.push(len.unwrap_or(dims[i].len()));
+                                    // Use the subdimension name, not the parent dimension
+                                    result_dim_names.push(subdim_name.as_str().to_string());
                                 }
                                 IndexExpr2::Expr(_) | IndexExpr2::DimPosition(_, _) => {
                                     // These reduce the dimension

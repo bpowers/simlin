@@ -26,6 +26,7 @@
 mod test_helpers;
 
 mod array_values;
+mod broken_equations;
 mod build_determinism;
 mod clearn_unit_errors;
 mod compiler_vector;
