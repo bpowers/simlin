@@ -638,7 +638,7 @@ fn bin_op_assign_curr_operand_order_matches_vm() {
 // Note: every `Op2` variant is supported as of Phase 2 (Mod/Exp landed in
 // Task 3), so there is no longer an unsupported operator to drive the
 // `BinOpAssign*` error-propagation path. The fused-`Mod` form is exercised
-// for correctness by `bin_op_assign_curr_mod_stores_rem_euclid`; the
+// for correctness by `bin_op_assign_curr_mod_stores_the_modulus`; the
 // clean-error-on-unsupported-*opcode* path is covered by
 // `unsupported_lookup_returns_error` / `unsupported_array_opcode_returns_error`.
 
@@ -749,7 +749,7 @@ fn div_by_zero_matches_vm_ieee() {
     assert!(nan.is_nan());
 }
 
-// ── Op2::Exp (pow) / Op2::Mod (rem_euclid) numeric parity ─────────────
+// ── Op2::Exp (pow) / Op2::Mod numeric parity ─────────────────────────
 
 /// Evaluate `l Op2::Exp r` (push l, push r, Op2::Exp) -> f64.
 fn eval_exp(l: f64, r: f64) -> f64 {
@@ -802,10 +802,10 @@ fn eval_mod(l: f64, r: f64) -> f64 {
 }
 
 #[test]
-fn op2_mod_matches_rem_euclid_all_sign_combos() {
-    // The VM's `eval_op2` Mod is `l.rem_euclid(r)` (result in [0, |r|)),
-    // NOT a truncated remainder. Cover all four sign combinations and
-    // non-integer operands.
+fn op2_mod_has_the_sign_of_the_divisor_in_all_sign_combos() {
+    // The VM's `eval_op2` Mod is the floored modulus (XMILE 1.0 section
+    // 3.3.1), NOT a truncated remainder. Cover all four sign combinations
+    // and non-integer operands.
     let cases: &[(f64, f64)] = &[
         (7.0, 3.0),
         (-7.0, 3.0),
@@ -825,23 +825,21 @@ fn op2_mod_matches_rem_euclid_all_sign_combos() {
         (2.0, 4.0),
     ];
     for &(l, r) in cases {
-        let want = l.rem_euclid(r);
+        let want = l - r * (l / r).floor();
         let got = eval_mod(l, r);
         assert!(
             (got - want).abs() < 1e-12,
             "Mod({l}, {r}): got {got}, want {want}",
         );
-        // The euclidean remainder is always in [0, |r|).
         assert!(
-            (0.0..r.abs()).contains(&got),
-            "Mod({l}, {r}) = {got} not in [0, {})",
-            r.abs(),
+            got == 0.0 || (got < 0.0) == (r < 0.0) && got.abs() < r.abs(),
+            "Mod({l}, {r}) = {got} is not within {r}",
         );
     }
 }
 
 #[test]
-fn bin_op_assign_curr_mod_stores_rem_euclid() {
+fn bin_op_assign_curr_mod_stores_the_modulus() {
     // The peephole-fused `Op2::Mod; AssignCurr` form must also lower (it was
     // an Unsupported case in Phase 1). -7 mod 3 = 2 -> curr slot 5 (byte 40).
     let code = vec![
