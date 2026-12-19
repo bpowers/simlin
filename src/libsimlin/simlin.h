@@ -1489,12 +1489,20 @@ void simlin_clear_panic_message(void);
 // - `deleteDimension {name}`: refused while anything uses the dimension,
 //   naming what does.
 //
+// `allow_errors` commits a patch whatever errors the model then has, and
+// `out_collected_errors` receives them. With `allow_errors` and a NULL
+// `out_collected_errors` a caller asks nothing of the model, so none of it is
+// diagnosed or compiled: a host that keeps a copy of a project to draw and
+// edit, and has another check it, lands an edit in the copy for the price of
+// the edit. A patch that does not apply is refused into `out_error` either
+// way.
+//
 // # Safety
 // - `project` must point to a valid `SimlinProject`.
 // - `patch_data` must either be null with `patch_len == 0` or reference at
 //   least `patch_len` bytes containing UTF-8 JSON.
 // - `out_collected_errors` and `out_error` must be valid pointers for writing
-//   error details and may be set to null on success.
+//   error details, or null, and may be set to null on success.
 //
 // # Thread Safety
 // - This function is thread-safe for concurrent calls with the same `project` pointer.
