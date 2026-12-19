@@ -11,22 +11,41 @@
 // Projects are told apart by their path in the API (projectApiPath).
 
 import type { SaveErrorReason } from './hosted-web-editor-core';
+import type { ServerCopy } from './project-saver';
 
-/** A project that was left and could not be saved. */
-export interface UnsavedProject {
+export interface ProjectName {
   readonly path: string;
   readonly username: string;
   readonly projectName: string;
-  readonly reason: SaveErrorReason;
-  /** What was to be saved, over which version. Undefined if it never came to a save. */
-  readonly work?: { readonly data: Readonly<Uint8Array>; readonly version: number };
 }
 
-const unsaved = new Set<string>();
+/** A project that was left and could not be saved. */
+export interface KeptProject extends ProjectName {
+  readonly reason: SaveErrorReason;
+  /**
+   * What was to be saved, over which version, and what the server is known to
+   * have. Undefined if it never came to a save.
+   */
+  readonly work?: {
+    readonly data: Readonly<Uint8Array>;
+    readonly version: number;
+    readonly serverCopy: ServerCopy;
+  };
+}
+
+/** The projects that were left and are not saved. */
+export interface NotSaved {
+  /** On their way to the server. */
+  readonly saving: readonly ProjectName[];
+  /** Those that could not be. */
+  readonly kept: readonly KeptProject[];
+}
+
+const unsaved = new Map<string, ProjectName>();
 const closing = new Map<string, Promise<void>>();
-const kept = new Map<string, UnsavedProject>();
-// What useSyncExternalStore is given: the same array until it changes.
-let left: readonly UnsavedProject[] = [];
+const kept = new Map<string, KeptProject>();
+// What useSyncExternalStore is given: the same object until it changes.
+let left: NotSaved = { saving: [], kept: [] };
 const listeners = new Set<() => void>();
 
 function ask(e: BeforeUnloadEvent): void {
@@ -36,8 +55,8 @@ function ask(e: BeforeUnloadEvent): void {
 }
 
 function changed(): void {
-  left = [...kept.values()];
-  if (unsaved.size > 0 || left.some(({ work }) => work !== undefined)) {
+  left = { saving: [...unsaved.values()].filter(({ path }) => closing.has(path)), kept: [...kept.values()] };
+  if (unsaved.size > 0 || left.kept.some(({ work }) => work !== undefined)) {
     window.addEventListener('beforeunload', ask);
   } else {
     window.removeEventListener('beforeunload', ask);
@@ -46,37 +65,39 @@ function changed(): void {
 }
 
 /** An editor has something to save, or has it saved. */
-export function setUnsaved(path: string, is: boolean): void {
+export function setUnsaved(project: ProjectName, is: boolean): void {
   if (is) {
-    unsaved.add(path);
+    unsaved.set(project.path, project);
   } else {
-    unsaved.delete(path);
+    unsaved.delete(project.path);
   }
   changed();
 }
 
 /** A project was left. `closed` settles once it is saved, or gives what could not be. */
-export function projectLeft(path: string, closed: Promise<UnsavedProject | undefined>): void {
+export function projectLeft({ path }: ProjectName, closed: Promise<KeptProject | undefined>): void {
   const done = closed.then((failed) => {
     if (closing.get(path) === done) {
       closing.delete(path);
     }
-    unsaved.delete(path);
-    if (failed !== undefined) {
+    // Unless the person let go of it meanwhile.
+    if (failed !== undefined && unsaved.has(path)) {
       kept.set(path, failed);
     }
+    unsaved.delete(path);
     changed();
   });
   closing.set(path, done);
+  changed();
 }
 
-/** Waits for a project that was left, or for all of them, to be saved or not. */
-export async function whenClosed(path?: string): Promise<void> {
-  await (path === undefined ? Promise.all(closing.values()) : closing.get(path));
+/** Waits for a project that was left to be saved, or not. */
+export async function whenClosed(path: string): Promise<void> {
+  await closing.get(path);
 }
 
 /** Gives a project that could not be saved to an editor again, whose it is from now on. */
-export function takeBack(path: string): UnsavedProject | undefined {
+export function takeBack(path: string): KeptProject | undefined {
   const project = kept.get(path);
   if (project !== undefined) {
     kept.delete(path);
@@ -97,7 +118,7 @@ export function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-/** The projects that were left and could not be saved. */
-export function leftUnsaved(): readonly UnsavedProject[] {
+/** The projects that were left and that the server does not have as they were. */
+export function notSaved(): NotSaved {
   return left;
 }

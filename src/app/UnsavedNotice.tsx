@@ -7,7 +7,7 @@ import * as React from 'react';
 import { Link } from 'wouter';
 import Button from '@simlin/diagram/components/Button';
 import type { SaveErrorReason } from '@simlin/diagram/hosted-web-editor-core';
-import { discard, leftUnsaved, subscribe } from '@simlin/diagram/unsaved-projects';
+import { discard, notSaved, subscribe } from '@simlin/diagram/unsaved-projects';
 
 import styles from './UnsavedNotice.module.css';
 
@@ -15,7 +15,8 @@ const WHY: Readonly<Record<SaveErrorReason, string>> = {
   conflict: 'The project was changed somewhere else meanwhile.',
   unauthorized: 'Your session has expired.',
   'too-large': 'The project is too large to save.',
-  other: 'The server did not take them.',
+  lost: 'The connection to the server was lost before it answered.',
+  other: 'They did not reach the server, or it could not save them.',
 };
 
 /**
@@ -24,12 +25,15 @@ const WHY: Readonly<Record<SaveErrorReason, string>> = {
  * anew, and the editor says what stands in the way.
  */
 export function UnsavedNotice({ user }: { user: string }): React.JSX.Element {
-  const mine = React.useSyncExternalStore(subscribe, leftUnsaved).filter(({ username }) => username === user);
+  const { kept } = React.useSyncExternalStore(subscribe, notSaved);
+  const mine = kept.filter(({ username }) => username === user);
   return (
     <div className={styles.notices}>
       {mine.map(({ projectName, reason, path, work }) => (
         <div key={path} className={styles.notice} role="alert">
-          <p className={styles.title}>Your last changes to {projectName} are not saved</p>
+          <p className={styles.title}>
+            Your last changes to {projectName} {reason === 'lost' ? 'may not be' : 'are not'} saved
+          </p>
           <p className={styles.body}>
             {WHY[reason]} {work ? 'They are kept until you close this tab.' : 'They are lost.'}
           </p>

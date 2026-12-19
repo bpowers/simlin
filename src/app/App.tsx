@@ -18,7 +18,7 @@ import { useLocation, Route, RouteComponentProps, Switch, Redirect } from 'woute
 
 import { defined } from '@simlin/core/common';
 import { HostedWebEditor } from '@simlin/diagram/HostedWebEditor';
-import { whenClosed } from '@simlin/diagram/unsaved-projects';
+import { notSaved, whenClosed } from '@simlin/diagram/unsaved-projects';
 
 import Home from './Home';
 import { Login } from './Login';
@@ -320,7 +320,7 @@ export function InnerApp(): React.JSX.Element {
   // user stuck "logged in" with no way out.
   const handleLogout = React.useCallback(async (): Promise<void> => {
     // A project that was just left is saved with this session.
-    await whenClosed();
+    await Promise.all(notSaved().saving.map(({ path }) => whenClosed(path)));
     try {
       await fetch(`${getBaseURL()}/session`, {
         credentials: 'same-origin',

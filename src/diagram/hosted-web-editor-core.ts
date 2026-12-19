@@ -74,10 +74,12 @@ export async function loadProject(endpoint: ProjectEndpoint): Promise<LoadResult
 // recovery: `conflict` (409 -- the server's currVersion check failed because the
 // project changed in another tab/session), `unauthorized` (401/403 -- an
 // expired/cleared session; see src/server/authz.ts), `too-large` (413 -- the
-// project does not fit where the server keeps it, or in a request), and `other`
-// (everything else: 5xx, malformed bodies, network failures). The next edit
-// retries the last two: it may be the one that makes the project small enough.
-export type SaveErrorReason = 'conflict' | 'unauthorized' | 'too-large' | 'other';
+// project does not fit where the server keeps it, or in a request), `lost` (no
+// answer that says whether it was saved: a network failure, a malformed body),
+// and `other` (every other status). The next edit retries the last three: it may
+// be the one that makes the project small enough. ProjectSaver looks at what the
+// server has, and says `lost` only when it cannot find out.
+export type SaveErrorReason = 'conflict' | 'unauthorized' | 'too-large' | 'lost' | 'other';
 
 // The result of saveProject(). Like loadProject, saveProject never rejects: the
 // save queue treats a resolved-undefined as "failed, retry with the next edit",
@@ -158,12 +160,12 @@ export async function saveProject(
 
     const projectResponse = (await response.json()) as { version?: unknown };
     if (typeof projectResponse?.version !== 'number') {
-      return { kind: 'error', reason: 'other', message: `malformed save response from ${apiPath}` };
+      return { kind: 'error', reason: 'lost', message: `malformed save response from ${apiPath}` };
     }
     return { kind: 'saved', version: projectResponse.version };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    return { kind: 'error', reason: 'other', message: `unable to save ${apiPath}: ${msg}` };
+    return { kind: 'error', reason: 'lost', message: `unable to save ${apiPath}: ${msg}` };
   }
 }
 

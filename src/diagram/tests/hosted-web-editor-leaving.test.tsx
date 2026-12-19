@@ -17,7 +17,7 @@ import { fromUint8Array } from '@simlin/core/base64';
 
 import type { ProtobufProjectData } from '../Editor';
 import * as core from '../hosted-web-editor-core';
-import { discard, leftUnsaved, whenClosed } from '../unsaved-projects';
+import { discard, notSaved, whenClosed } from '../unsaved-projects';
 
 interface EditorProps {
   readonly initialProjectBinary: Uint8Array;
@@ -42,7 +42,7 @@ import { HostedWebEditor } from '../HostedWebEditor';
 const PATH = '/api/projects/me/fish';
 const project = (byte: number): ProtobufProjectData => ({ format: 'protobuf', data: new Uint8Array([byte]) });
 
-/** What the server answers a save with, and what it was asked. */
+/** What the server answers a save with (0: the connection is lost), and what it was asked. */
 let status = 200;
 let asked: string[] = [];
 
@@ -58,6 +58,8 @@ async function open(readOnlyMode = false): Promise<() => void> {
 /** Leaves the project; the function it gives settles what the Editor says of the end of it. */
 function leave(unmount: () => void): (saved: boolean) => Promise<void> {
   let settle!: (saved: boolean) => void;
+  // As the controller says while there is something that `closed` is false for.
+  given!.onUnsaved!(true);
   given!.onClose!(new Promise((resolve) => (settle = resolve)));
   unmount();
   return async (saved) => {
@@ -82,6 +84,9 @@ describe('leaving a project', () => {
     [status, asked] = [200, []];
     globalThis.fetch = rs.fn(async (path: string, init?: RequestInit) => {
       asked.push(init?.method ?? 'GET');
+      if (status === 0) {
+        throw new TypeError('Failed to fetch');
+      }
       const loaded = { pb: fromUint8Array(new Uint8Array([1])), version: 5 };
       return init === undefined
         ? { status: 200, json: async () => loaded }
@@ -107,7 +112,7 @@ describe('leaving a project', () => {
     expect(asks()).toBe(true);
     await closed(true);
     expect(asks()).toBe(false);
-    expect(leftUnsaved()).toEqual([]);
+    expect(notSaved().kept).toEqual([]);
   });
 
   for (const [code, reason] of [
@@ -115,6 +120,7 @@ describe('leaving a project', () => {
     [401, 'unauthorized'],
     [413, 'too-large'],
     [500, 'other'],
+    [0, 'lost'],
   ] as const) {
     it(`keeps what the server would not take (${reason}), and gives it to the editor again`, async () => {
       const unmount = await open();
@@ -124,7 +130,8 @@ describe('leaving a project', () => {
       await save(8);
       await closed(false);
       const work = { data: new Uint8Array([8]), version: 5 };
-      expect(leftUnsaved()).toEqual([{ path: PATH, username: 'me', projectName: 'fish', reason, work }]);
+      expect(notSaved().kept).toMatchObject([{ path: PATH, username: 'me', projectName: 'fish', reason, work }]);
+      expect(notSaved().kept[0].work!.serverCopy.stored).toEqual(new Uint8Array([1]));
       expect(asks()).toBe(true);
 
       asked = [];
@@ -135,9 +142,26 @@ describe('leaving a project', () => {
         initialProjectUnsaved: true,
       });
       expect(asked).toEqual([]);
-      expect(leftUnsaved()).toEqual([]);
+      expect(notSaved().kept).toEqual([]);
+      // It looks at what the server has before it saves over it.
+      status = 200;
+      await save(8);
+      expect(asked).toEqual(['GET', 'POST']);
     });
   }
+
+  it('keeps nothing that the person has let go of while it was being saved', async () => {
+    const unmount = await open();
+    status = 500;
+    const closed = leave(unmount);
+    expect(notSaved().saving).toEqual([{ path: PATH, username: 'me', projectName: 'fish' }]);
+    await save(7);
+    discard(PATH);
+    expect(notSaved().saving).toEqual([]);
+    await closed(false);
+    expect(notSaved().kept).toEqual([]);
+    expect(asks()).toBe(false);
+  });
 
   it('opens a project that is still being saved only when that is done', async () => {
     const closed = leave(await open());
@@ -158,23 +182,23 @@ describe('leaving a project', () => {
     (await open())();
     await closed(false);
     await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(leftUnsaved()).toHaveLength(1);
+    expect(notSaved().kept).toHaveLength(1);
     // Nor is it for someone who may only read the project.
     await open(true);
     expect(given!.initialProjectBinary).toEqual(new Uint8Array([1]));
     expect([given!.onClose, given!.onUnsaved]).toEqual([undefined, undefined]);
-    expect(leftUnsaved()).toHaveLength(1);
+    expect(notSaved().kept).toHaveLength(1);
   });
 
   it('says so when a change never came to a save, and has nothing to go back to', async () => {
     const closed = leave(await open());
     await closed(false);
-    expect(leftUnsaved()).toEqual([{ path: PATH, username: 'me', projectName: 'fish', reason: 'other' }]);
+    expect(notSaved().kept).toEqual([{ path: PATH, username: 'me', projectName: 'fish', reason: 'other' }]);
     expect(asks()).toBe(false);
     asked = [];
     await open();
     expect(asked).toEqual(['GET']);
-    expect(leftUnsaved()).toEqual([]);
+    expect(notSaved().kept).toEqual([]);
   });
 
   it('does not ask a person who chose to reload, or to delete the project', async () => {

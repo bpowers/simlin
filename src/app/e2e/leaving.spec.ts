@@ -18,7 +18,7 @@ import { holdWorker, Site } from './site';
 
 let site: Site;
 /** How the server takes a save, and what it did, in turn. */
-const server = { delay: 0, refuse: 0, asked: [] as string[] };
+const server = { delay: 0, refuse: 0, loseAnswer: false, asked: [] as string[] };
 
 test.beforeAll(async () => {
   site = await Site.start();
@@ -43,6 +43,12 @@ test.beforeAll(async () => {
           return;
         }
         server.asked.push('save');
+        if (server.loseAnswer) {
+          response.end = () => {
+            request.socket.destroy();
+            return response;
+          };
+        }
         if (server.refuse > 0) {
           json(server.refuse, { error: 'not now' });
         } else {
@@ -56,7 +62,7 @@ test.afterAll(async () => {
   await site.stop();
 });
 test.beforeEach(() => {
-  Object.assign(server, { delay: 0, refuse: 0, asked: [] });
+  Object.assign(server, { delay: 0, refuse: 0, loseAnswer: false, asked: [] });
 });
 
 const viewBox = { x: 0, y: 0, width: 1280, height: 900 };
@@ -227,6 +233,43 @@ for (const [field, y, text] of [
     expect(await closeTab(page, true)).toBe(false);
   });
 }
+
+test('changes that were kept are not saved over another project of that name', async ({ page }) => {
+  await site.keep('again', model('111'));
+  await site.open(page, 'again', false);
+  server.refuse = 503;
+  await drag(page, [400, 300], [450, 380]);
+  await exit(page);
+  await expect(page.getByRole('alert')).toContainText('Your last changes to again are not saved');
+  server.refuse = 0;
+  // Deleted elsewhere, and made again: at version 1, as the first one was.
+  await site.keep('again', model('222'));
+  await page.getByRole('link', { name: 'Go back to them' }).click();
+  await expect(page.getByRole('alert')).toContainText('This project changed somewhere else');
+  await drag(page, [450, 380], [460, 390]);
+  await page.waitForTimeout(500);
+  expect((await site.saved('again')).auxiliaries[0].equation).toBe('222');
+  expect(await place('again')).toEqual([400, 300]);
+});
+
+test('a save whose answer is lost is known to be saved', async ({ page }) => {
+  await site.keep('answer', model());
+  await site.open(page, 'answer', false);
+  server.loseAnswer = true;
+  await drag(page, [400, 300], [450, 380]);
+  await expect.poll(() => place('answer')).toEqual([450, 380]);
+  server.loseAnswer = false;
+  await drag(page, [450, 380], [460, 390]);
+  await expect.poll(() => place('answer')).toEqual([460, 390]);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  server.loseAnswer = true;
+  await drag(page, [460, 390], [470, 390]);
+  await exit(page);
+  await expect.poll(() => place('answer')).toEqual([470, 390]);
+  await page.waitForTimeout(500);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  expect(await closeTab(page, true)).toBe(false);
+});
 
 test('signing out waits for the project that was just left', async ({ page }) => {
   await site.keep('out', model());

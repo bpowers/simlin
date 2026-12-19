@@ -7,20 +7,22 @@ import * as React from 'react';
 import { describe, it, expect, afterEach } from '@rstest/core';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
-import { discard, projectLeft, whenClosed, type UnsavedProject } from '@simlin/diagram/unsaved-projects';
+import { discard, projectLeft, setUnsaved, whenClosed, type KeptProject } from '@simlin/diagram/unsaved-projects';
 
 import { UnsavedNotice } from '../UnsavedNotice';
 
-const work = { data: new Uint8Array([1]), version: 1 };
+const work = {
+  data: new Uint8Array([1]),
+  version: 1,
+  serverCopy: { stored: new Uint8Array([0]), inDoubt: true },
+};
 
-async function left(
-  username: string,
-  projectName: string,
-  rest: Pick<UnsavedProject, 'reason' | 'work'>,
-): Promise<void> {
+async function left(username: string, projectName: string, rest: Pick<KeptProject, 'reason' | 'work'>): Promise<void> {
   const path = `${username}/${projectName}`;
-  projectLeft(path, Promise.resolve({ path, username, projectName, ...rest }));
-  await act(() => whenClosed());
+  const project = { path, username, projectName };
+  setUnsaved(project, true);
+  projectLeft(project, Promise.resolve({ ...project, ...rest }));
+  await act(() => whenClosed(path));
 }
 
 describe('the notice of what is not saved', () => {
@@ -30,14 +32,16 @@ describe('the notice of what is not saved', () => {
     ['conflict', 'changed somewhere else'],
     ['unauthorized', 'session has expired'],
     ['too-large', 'too large'],
-    ['other', 'server did not take'],
+    ['lost', 'connection to the server was lost'],
+    ['other', 'did not reach the server, or it could not save'],
   ] as const) {
     it(`says why (${reason}), and leads back`, async () => {
       render(<UnsavedNotice user="me" />);
       expect(screen.queryByRole('alert')).toBeNull();
       await left('me', 'fish', { reason, work });
       const notice = screen.getByRole('alert');
-      expect(notice.textContent).toContain('Your last changes to fish are not saved');
+      const isIt = reason === 'lost' ? 'may not be' : 'are not';
+      expect(notice.textContent).toContain(`Your last changes to fish ${isIt} saved`);
       expect(notice.textContent).toContain(why);
       expect(within(notice).getByRole('link').getAttribute('href')).toBe('/me/fish');
       fireEvent.click(within(notice).getByRole('button', { name: 'Discard them' }));

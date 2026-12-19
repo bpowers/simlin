@@ -7,7 +7,7 @@
 // resolved-undefined as "save failed, retry with the next edit", but a rejection
 // used to escape before the failure was even recorded (issue #928) -- a proxy
 // HTML error page or an empty body made response.json() throw out of the non-2xx
-// branch. Failures are classified (conflict/unauthorized/other) so the shell can
+// branch. Failures are classified (conflict/unauthorized/too-large/lost/other) so the shell can
 // offer the right recovery. The function is framework-free and calls the global
 // `fetch` directly (native fetch throws "Illegal invocation" when called as a
 // method of any object but the global), so these tests stub `globalThis.fetch`.
@@ -142,7 +142,7 @@ describe('saveProject', () => {
 
     expect(result.kind).toBe('error');
     if (result.kind === 'error') {
-      expect(result.reason).toBe('other');
+      expect(result.reason).toBe('lost');
       expect(result.message).toContain('connection refused');
     }
   });
@@ -154,7 +154,7 @@ describe('saveProject', () => {
 
     expect(result.kind).toBe('error');
     if (result.kind === 'error') {
-      expect(result.reason).toBe('other');
+      expect(result.reason).toBe('lost');
     }
   });
 
@@ -165,7 +165,7 @@ describe('saveProject', () => {
 
     expect(result.kind).toBe('error');
     if (result.kind === 'error') {
-      expect(result.reason).toBe('other');
+      expect(result.reason).toBe('lost');
       expect(result.message).toContain('malformed');
     }
   });
