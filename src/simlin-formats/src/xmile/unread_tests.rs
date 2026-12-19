@@ -152,6 +152,92 @@ fn a_file_of_only_what_the_project_keeps_reports_nothing() {
     assert!(warnings.is_empty(), "{warnings:?}");
 }
 
+/// STELLA 10 wrote a draft of XMILE that holds a model's variables in the
+/// model itself. They are read (`simulate::corpus`, `draft_*`, runs these files
+/// against Stella's output); where they are drawn is not, and is reported, as
+/// is what is reported of any variable.
+#[test]
+fn a_draft_files_diagram_is_reported_and_its_variables_are_read() {
+    let file = std::fs::read_to_string("../../test/test-models/samples/teacup/teacup_legacy.stmx")
+        .expect("the sample");
+    assert_eq!(report(&file), ["1 diagram in the model is not kept"]);
+    let project = project_from_reader(&mut file.as_bytes()).unwrap();
+    assert_eq!(project.models[0].variables.len(), 4);
+    assert!(project.models[0].views.is_empty());
+
+    let odd_table = "<aux name=\"odd\"><eqn>1</eqn>\
+                     <gf type=\"stepwise\"><xpts>0,1</xpts><ypts>0,1</ypts></gf></aux></model>";
+    assert_eq!(
+        report(&format!(
+            "{}{odd_table}</xmile>",
+            &file[..file.rfind("</model>").unwrap()]
+        )),
+        [
+            "1 diagram in the model is not kept",
+            "1 graphical function type in the model is not one the reader knows, so its \
+             function is read as continuous: 'type=\"stepwise\" on odd'"
+        ]
+    );
+}
+
+/// Every part of an XMILE file may be left out, so any XML could be read as a
+/// project of nothing.
+#[test]
+fn a_file_with_no_model_is_refused() {
+    let header =
+        "<header><name>n</name><vendor>v</vendor><product version=\"1\">p</product></header>";
+    for file in [
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><g/></svg>".to_string(),
+        format!("<xmile version=\"1.0\">{header}</xmile>"),
+        format!(
+            "<xmile version=\"1.0\">{header}<sim_specs><start>0</start><stop>1</stop></sim_specs></xmile>"
+        ),
+    ] {
+        for refused in [
+            project_from_reader(&mut file.as_bytes()).err(),
+            project_from_reader_with_warnings(&mut file.as_bytes()).err(),
+        ] {
+            let reason = refused
+                .unwrap_or_else(|| panic!("{file} opens"))
+                .to_string();
+            assert!(reason.contains("the file holds no <model>"), "{reason}");
+        }
+    }
+    // A model with nothing in it yet is a model.
+    let empty = format!("<xmile version=\"1.0\">{header}<model/></xmile>");
+    assert_eq!(
+        project_from_reader(&mut empty.as_bytes())
+            .unwrap()
+            .models
+            .len(),
+        1
+    );
+}
+
+/// A connection's `to` is the name of an input within the module (XMILE 1.0
+/// section 4.7.1, whose example this is); Stella writes the module's name
+/// before it. Either is the module's input.
+#[test]
+fn a_connection_names_an_input_within_its_module_with_or_without_the_modules_name() {
+    for to in ["Input", "Sub_Model.Input"] {
+        let file = format!(
+            r#"<xmile version="1.0" xmlns="http://docs.oasis-open.org/xmile/ns/XMILE/v1.0">
+<header><name>t</name><vendor>v</vendor><product version="1">p</product></header>
+<sim_specs><start>0</start><stop>1</stop></sim_specs>
+<model><variables>
+<module name="Sub Model"><connect to="{to}" from=".Root_Model_Output"/></module>
+<aux name="Root_Model_Output" access="output"><eqn>7</eqn></aux>
+<aux name="x"><eqn>Sub_Model.Output</eqn></aux>
+</variables></model>
+<model name="Sub Model"><variables>
+<aux name="Input" access="input"><eqn>1</eqn></aux>
+<aux name="Output" access="output"><eqn>Input * 2</eqn></aux>
+</variables></model></xmile>"#
+        );
+        assert_eq!(after_one_step(&file), 14.0, "{file}");
+    }
+}
+
 /// A file of one auxiliary, drawn, with `variables` added among its
 /// variables and `views` among its views after the diagram, whose own
 /// objects `diagram` adds to.

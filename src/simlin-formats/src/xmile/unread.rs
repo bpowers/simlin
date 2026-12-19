@@ -11,7 +11,8 @@
 //! objects any other view (an interface page) holds, since no such view is
 //! read, the stories of story mode, and what a model's variables hold that
 //! is not a variable (a standalone graphical function, a group's member
-//! list). Also reported: a graphical function attribute the reader does not
+//! list), and the diagram of a file in the draft of XMILE that STELLA 10 wrote,
+//! whose variables are read and whose drawing is not. Also reported: a graphical function attribute the reader does not
 //! act on (a type it does not know, a draft-format `discrete="true"`),
 //! wherever the reader reads a graphical function, a macro's body included,
 //! with the kind the function is read as; and an integration `method` that
@@ -126,6 +127,9 @@ pub(crate) fn unread_content(xml: &[u8]) -> Vec<ImportWarning> {
             "in the model".to_string()
         };
         report_by_tag(&place, &model.variables, true, &mut warnings);
+        if model.draft_diagram {
+            warnings.push(not_kept(1, "diagram", "diagrams", &place, &[]));
+        }
         report_unread_gf_attributes(&place, &model.unread_gf_attributes, &mut warnings);
 
         // An unnamed view is called by its number among the views of its
@@ -210,6 +214,9 @@ struct Model {
     in_macro: bool,
     variables: Vec<Unread>,
     unread_gf_attributes: Vec<UnreadGfAttribute>,
+    /// Whether the model holds its diagram as STELLA 10's draft of XMILE does,
+    /// in a `<display>` of its own and one in each variable.
+    draft_diagram: bool,
     views: Vec<View>,
     stories: Vec<Unread>,
 }
@@ -415,6 +422,7 @@ fn scan(xml: &[u8]) -> Scanned {
                             in_macro,
                             variables: Vec::new(),
                             unread_gf_attributes: Vec::new(),
+                            draft_diagram: false,
                             views: Vec::new(),
                             stories: Vec::new(),
                         });
@@ -427,6 +435,12 @@ fn scan(xml: &[u8]) -> Scanned {
                     (Some(Scope::Model), b"variables") => Scope::Variables,
                     (Some(Scope::Macro), b"variables") => Scope::MacroVariables,
                     (Some(Scope::Model), b"views") => Scope::Views,
+                    (Some(Scope::Model), b"display") => {
+                        if let Some(model) = models.last_mut() {
+                            model.draft_diagram = true;
+                        }
+                        Scope::Elsewhere
+                    }
                     (Some(Scope::Views), b"view") => {
                         let kind = view_kind(&element);
                         if let Some(model) = models.last_mut() {
@@ -443,7 +457,8 @@ fn scan(xml: &[u8]) -> Scanned {
                         capture = unread_at(Place::Variables);
                         Scope::Elsewhere
                     }
-                    (Some(Scope::Variables | Scope::MacroVariables), tag)
+                    // A draft-format model holds its variables itself.
+                    (Some(Scope::Variables | Scope::MacroVariables | Scope::Model), tag)
                         if OWN_TABLE.contains(&tag) || ELEMENT_TABLES.contains(&tag) =>
                     {
                         table_of = Label::from_attributes(&element).name;

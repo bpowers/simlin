@@ -114,6 +114,14 @@ corpus_tests! {
     samples_sir_sir_reciprocal_dt => "test/test-models/samples/SIR/SIR_reciprocal-dt.xmile",
     samples_teacup_teacup_w_diagram => "test/test-models/samples/teacup/teacup_w_diagram.xmile",
     samples_teacup => "test/test-models/samples/teacup/teacup.xmile",
+    // Files STELLA 10 wrote, in the draft of XMILE that holds a model's
+    // variables in the model itself.
+    draft_teacup => "test/test-models/samples/teacup/teacup_legacy.stmx",
+    draft_sir => "test/test-models/samples/SIR/SIR_legacy.stmx",
+    draft_hares_and_lynxes => "test/test-models/samples/bpowers-hares_and_lynxes_modules/model_legacy.stmx",
+    draft_comparisons => "test/test-models/tests/comparisons/comparisons.stmx",
+    draft_eval_order => "test/test-models/tests/eval_order/eval_order.stmx",
+    draft_lookups => "test/test-models/tests/lookups/test_lookups_no-indirect.stmx",
     tests_abs_test_abs => "test/test-models/tests/abs/test_abs.xmile",
     tests_builtin_max => "test/test-models/tests/builtin_max/builtin_max.xmile",
     tests_builtin_mean => "test/test-models/tests/builtin_mean/builtin_mean.xmile",

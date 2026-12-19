@@ -146,6 +146,11 @@ impl<'input> ConversionContext<'input> {
         let mut reader = EquationReader::new(source);
         let items: Result<Vec<MdlItem<'input>>, _> = reader.by_ref().collect();
         let items = items?;
+        if items.is_empty() {
+            return Err(ConvertError::Other(
+                "the file holds no equations, so it is not a Vensim model".to_string(),
+            ));
+        }
 
         // Parse views and settings from remaining source (after equations)
         let remaining = reader.remaining();

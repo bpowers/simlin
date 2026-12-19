@@ -1542,9 +1542,10 @@ pub fn project_from_reader_with_warnings(
 
 /// Convert a parsed XMILE `File` into a `datamodel::Project`.
 ///
-/// Fallible because a `<macro>` with a non-empty per-macro `<sim_specs>` is
-/// the documented unsupported limitation (a macro running with its own
-/// dt/stop time) and is rejected here with a clear error.
+/// Fallible because a file with no model is refused, and because a `<macro>`
+/// with a non-empty per-macro `<sim_specs>` is the documented unsupported
+/// limitation (a macro running with its own dt/stop time) and is rejected
+/// here with a clear error.
 pub fn convert_file_to_project(mut file: File) -> Result<datamodel::Project> {
     // Move the macros out *before* the `File -> Project` conversion: that
     // `From` impl consumes `file` by value but never reads `file.macros`
@@ -1561,6 +1562,15 @@ pub fn convert_file_to_project(mut file: File) -> Result<datamodel::Project> {
     // *body* reuses the per-`Model` `xmile::Variables` conversion).
     for mac in macros {
         project.models.push(macro_to_datamodel(mac)?);
+    }
+
+    // Every part of a file may be left out, so any XML reads as a file of
+    // nothing: an SVG drawing would open as a project with no model in it.
+    if project.models.is_empty() {
+        return import_err!(
+            XmlDeserialization,
+            "the file holds no <model>, so it is not an XMILE model".to_string()
+        );
     }
 
     Ok(project)

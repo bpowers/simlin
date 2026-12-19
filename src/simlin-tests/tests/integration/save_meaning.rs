@@ -148,6 +148,7 @@ const EXPECTED: &[Expected] = &[
     row("test/test-models/samples/bpowers-hares_and_lynxes_modules/model_legacy.stmx", Xmile, Mdl, Refused, ONE_MODEL),
     row("test/test-models/samples/display/1style.stmx", Xmile, Mdl, Definition, NON_NEGATIVE),
     row("test/test-models/samples/teacup/teacup.stmx", Xmile, Mdl, ResultsChange, NON_NEGATIVE),
+    row("test/test-models/samples/teacup/teacup_legacy.stmx", Xmile, Mdl, ResultsChange, NON_NEGATIVE),
     row("test/test-models/tests/delay_xmile/test_delay_xmile.xmile", Xmile, Mdl, Definition, NON_NEGATIVE),
     row("test/test-models/tests/input_functions/test_inputs.xmile", Xmile, Mdl, Definition, PULSE_SPELLED),
     row("test/test-models/tests/logicals/test_logicals.stmx", Xmile, Mdl, Definition, UNPARSED_EQUATION),
@@ -174,7 +175,6 @@ const EXPECTED: &[Expected] = &[
     row("test/test-models/tests/subscript_updimensioning/test_subscript_updimensioning.stmx", Xmile, Mdl, ResultsChange, UNREADABLE),
     row("test/test-models/tests/subscripted_flows/test_subscripted_flows.stmx", Xmile, Mdl, ResultsChange, UNREADABLE),
     row("test/test-models/tests/subscripted_trig/test_subscripted_trig.xmile", Xmile, Mdl, Definition, FUNCTION_AS_TABLE),
-    row("test/xmutil_test_models/C-LEARN v77 for Vensim.xmile", Xmile, Mdl, Refused, ONE_MODEL),
 ];
 
 /// The format a file is read from.
@@ -414,7 +414,7 @@ fn failures(files: &[String], swept: &[Swept]) -> Vec<String> {
 /// The number of saves the whole corpus makes: every file that opens, in
 /// every target format. A file added to the corpus moves it; a reader that
 /// stops opening files moves it too, which is what it is asserted for.
-const CORPUS_SAVES: usize = 1940;
+const CORPUS_SAVES: usize = 1936;
 
 /// Every corpus model, C-LEARN included, saved in every format.
 #[test]
