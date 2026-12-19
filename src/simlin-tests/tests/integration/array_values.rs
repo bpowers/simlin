@@ -1165,3 +1165,30 @@ m[R, D] = 1, 2, 3; 10, 20, 30; ~~|\n"
         }
     }
 }
+
+/// A mapping's source that is kept in a variable of the compiler's own (a
+/// smooth, a lagged element picked as the model runs) is refused: the offsets
+/// went over that variable, one value for each element of the equation, and
+/// not over the one the person wrote. Vensim refuses any source that is not a
+/// variable.
+#[test]
+fn a_mapping_of_a_value_kept_beside_the_equation_is_refused() {
+    for (dims, equation) in [
+        ("E", "VECTOR ELM MAP(PREVIOUS(y[INT(i)], 0), v[E])"),
+        ("E", "VECTOR ELM MAP(INIT(y[INT(i)]), v[E])"),
+        ("E", "VECTOR ELM MAP(PREVIOUS(y[E] + 0, 0), v[E])"),
+        ("E", "VECTOR ELM MAP(SMTH1(y[E], 3), v[E])"),
+        ("", "VECTOR ELM MAP(SMTH1(y[q], 3), 1)"),
+    ] {
+        assert_refused(
+            &over_e_and_d(&aux_t(dims, equation)),
+            "t",
+            "has to be a variable",
+        );
+    }
+    // A lag of an element that is named is a read of the variable's last step.
+    assert_computes(
+        &over_e_and_d(&aux_t("E", "VECTOR ELM MAP(PREVIOUS(y[p], 0), v[E])")),
+        &[("t[p]", &[0.0, 10.0, 10.0]), ("t[r]", &[0.0, 30.0, 30.0])],
+    );
+}

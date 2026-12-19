@@ -2681,6 +2681,17 @@ impl Context<'_> {
         };
         let source = match read_of(source) {
             Some(id) => {
+                // A helper holds the equation's own values, and the offsets
+                // would go over those and not over a variable of the model.
+                if crate::capture::synthetic_parent(id.as_str()).is_some() {
+                    return sim_err!(
+                        NotSimulatable,
+                        "the first argument of VECTOR ELM MAP has to be a variable, for the \
+                         offsets to go over; give the value that is worked out there a variable \
+                         of its own"
+                            .to_string()
+                    );
+                }
                 let mut lowered = ctx.lower_from_expr3(source)?;
                 // An index that reads an array names an element for each of it.
                 if matches!(lowered, Expr::Subscript(..))
