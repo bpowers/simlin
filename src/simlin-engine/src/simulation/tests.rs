@@ -170,11 +170,12 @@ fn an_option_of_a_conveyor_that_no_run_heeds_is_refused_by_its_name() {
     assert_eq!(told(&["fifo=false", "other=2"], None), says("other"));
     assert_eq!(told(&["fifo=False"], None), Vec::<String>::new());
     // One that says how leaks go with what is spread along the conveyor.
-    let force = "force_leak_fraction";
-    for spread in [None, Some(Beginning)] {
-        assert!(told(&[&format!("{force}=true")], spread).is_empty());
+    for force in ["force_leak_fraction", "isee:force_leak_fraction"] {
+        for spread in [None, Some(Beginning)] {
+            assert!(told(&[&format!("{force}=true")], spread).is_empty());
+        }
+        assert_eq!(told(&[&format!("{force}=true")], Some(Even)), says(force));
     }
-    assert_eq!(told(&[&format!("{force}=true")], Some(Even)), says(force));
 }
 
 /// What enters a conveyor rides whole time steps, and one whose transit time is

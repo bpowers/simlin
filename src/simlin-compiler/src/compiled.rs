@@ -210,11 +210,14 @@ fn finish(
     let delays = delayed.map(|(var, v)| (VarId(var.tables.0), too_large(v)));
     let delays = delays.collect();
     let belts = flat.conveyors.iter().map(|c| {
-        let kind = FindingKind::TransitTime;
-        (
-            c.belt,
-            flat.finding(project, c.var, kind, None, String::new()),
-        )
+        // Of the uses that its model may have, which it is in.
+        let scope = &flat.scopes[flat.var(c.var).scope as usize];
+        let whose = scope.by.map_or(String::new(), |by| {
+            let name = flat.name(flat.in_text(project, by)).replace(PATH, ".");
+            format!("in '{name}', ")
+        });
+        let finding = flat.finding(project, c.var, FindingKind::Stopped, None, whose);
+        (c.belt, finding)
     });
     let belts = belts.collect();
     Ok(Compiled {
@@ -466,32 +469,30 @@ impl Compiled {
                 format!("{x:e}")
             }
         };
-        let steps = written((stopped.time / memory[1]).round());
-        let [time, dt, transit] = [memory[0], memory[1], stopped.time].map(written);
-        let (kind, message) = match stopped.why {
-            Why::NoTime => (
-                FindingKind::TransitTime,
-                format!(
-                    "at time {time} the transit time{whose} is {transit}, and it has to be more than 0"
-                ),
+        let steps = written((stopped.value / memory[1]).round());
+        let [time, dt, value] = [memory[0], memory[1], stopped.value].map(written);
+        // What the finding has for a message is where the conveyor is.
+        let at = format!("{}at time {time}", finding.message);
+        let transit = format!("{at} the transit time{whose} is {value}");
+        let long = format!("{transit}, which is {steps} time steps of {dt}");
+        let message = match stopped.why {
+            Why::NoTime => format!("{transit}, and it has to be more than 0"),
+            Why::TooLong => format!("{long}, and the most there can be is {}", self.limits.slats),
+            Why::NoRoom => format!(
+                "{long}: with those the model's conveyors and fixed delays would hold more than there is room for, which is {} numbers",
+                self.limits.numbers
             ),
-            Why::TooLong => (
-                FindingKind::TransitTime,
-                format!(
-                    "at time {time} the transit time{whose} is {transit}, which is {steps} time steps of {dt}, and the most there can be is {}",
-                    self.limits.slats
-                ),
+            Why::TooSlow => format!(
+                "{long}: to move what is on the model's conveyors along in every step of a run this long would take too long"
             ),
-            Why::NoRoom => (
-                FindingKind::TooLarge,
-                format!(
-                    "at time {time} the transit time{whose} is {transit}, which is {steps} time steps of {dt}: with those the model's conveyors and fixed delays would hold more than there is room for, which is {} numbers",
-                    self.limits.numbers
-                ),
+            Why::Negative => format!(
+                "{at} what is on it{whose} is {value}, and there cannot be less than nothing on a conveyor"
+            ),
+            Why::Backwards => format!(
+                "{at} what flows into it{whose} from outside its model is {value}, and nothing flows into a conveyor backwards"
             ),
         };
         Finding {
-            kind,
             message,
             element: Some(element).filter(|e| !e.is_empty()),
             ..finding.clone()
@@ -523,7 +524,7 @@ impl Compiled {
                 ..largest.clone()
             }));
         }
-        belts.most = most - (total as u64 - belts.held);
+        belts.room = most - (total as u64 - belts.held);
         Ok(())
     }
 }

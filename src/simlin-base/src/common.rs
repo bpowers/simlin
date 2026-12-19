@@ -767,6 +767,10 @@ pub enum ErrorCode {
     /// run is made of: a queue, or the overflow of one. Nothing about the model
     /// is wrong, so no edit of it is refused for this.
     NotSimulated,
+    /// A run that began cannot go on from the time it has come to: how long what
+    /// enters a conveyor rides came to 0 there. The model compiled, and the rows up
+    /// to then are what they are.
+    RunStopped,
 }
 
 impl fmt::Display for ErrorCode {
@@ -859,6 +863,7 @@ impl fmt::Display for ErrorCode {
             MissingElementEquation => "missing_element_equation",
             SaveStepOffTheStepGrid => "save_step_off_the_step_grid",
             NotSimulated => "not_simulated",
+            RunStopped => "run_stopped",
             SubscriptOutOfRange => "subscript_out_of_range",
         };
 
@@ -975,6 +980,7 @@ impl ErrorCode {
             MissingElementEquation => "some of the variable's elements have no equation",
             SaveStepOffTheStepGrid => "the save step is not a whole number of time steps",
             NotSimulated => "this is opened and saved, but not simulated",
+            RunStopped => "the run stopped before its end",
             SubscriptOutOfRange => {
                 "a subscript reads before the first or past the last element of a dimension"
             }

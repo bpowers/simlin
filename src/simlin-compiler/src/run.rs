@@ -217,7 +217,7 @@ impl Run {
         let kept = Kept {
             hints: vec![0; p.hints as usize],
             delays: vec![(Vec::new(), 0); p.delays as usize],
-            belts: Belts::new(p.belts.len, limits),
+            belts: Belts::new(p.belts.len, limits, (grid.last + 1) as f64),
         };
         Ok(Run {
             memory: vec![0.0; p.image.len()],
@@ -418,7 +418,8 @@ impl Run {
         self.memory[..4].copy_from_slice(&[start, dt, start, stop]);
         self.kept.hints.fill(0);
         self.kept.delays.fill((Vec::new(), 0));
-        self.kept.belts.clear(self.compiled.limits());
+        let steps = (self.grid.last + 1) as f64;
+        self.kept.belts = Belts::new(p.belts.len, self.compiled.limits(), steps);
         self.phase(Phase::Start);
         self.go_on()?;
         self.compiled

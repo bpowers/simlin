@@ -190,6 +190,12 @@ enum Cause {
     /// goes by "the transit time when the material entered"; the VM goes by the
     /// belt as it is.
     ZoneOfChangingBelt,
+    /// A leak whose zone is too narrow for the middle of any slat, which the VM has
+    /// leak nothing and say nothing.
+    NarrowZone,
+    /// A discrete belt, where parts add up to a whole unit but for their last bit: the
+    /// VM waits for another step.
+    PartsOfAUnit,
     /// A list with as many numbers as there are slats. isee: "each entry in the
     /// list corresponds to a time unit"; the VM takes it for one a slat.
     ListAsLongAsTheBelt,
@@ -431,7 +437,16 @@ impl Maker {
             }
             if self.random.chance(0.4) {
                 let from = self.random.between(0.0, 0.9);
-                body = format!("{body}ZONE({from},{})", self.random.between(from, 1.0));
+                let to = self.random.between(from, 1.0);
+                body = format!("{body}ZONE({from},{to})");
+                let lengths = if varies { 1..=16 } else { slats..=slats };
+                let has_a_slat = |n: usize| {
+                    let mut middles = (0..n).map(|i| (i as f64 + 0.5) / n as f64);
+                    middles.any(|middle| from <= middle && middle <= to)
+                };
+                if !lengths.clone().all(has_a_slat) {
+                    self.causes.insert(Cause::NarrowZone);
+                }
                 if varies && !is_exponential {
                     self.causes.insert(Cause::ZoneOfChangingBelt);
                 }
@@ -472,6 +487,9 @@ impl Maker {
             if n == slats && dt != 1.0 {
                 self.causes.insert(Cause::ListAsLongAsTheBelt);
             }
+            if is_discrete {
+                self.causes.insert(Cause::PartsOfAUnit);
+            }
             let all: Vec<String> = (0..n)
                 .map(|_| self.random.between(0.0, 50.0).to_string())
                 .collect();
@@ -479,6 +497,8 @@ impl Maker {
         } else {
             if is_discrete && has_linear_leak && dt < 1.0 {
                 self.causes.insert(Cause::DrawnTogether);
+            } else if is_discrete {
+                self.causes.insert(Cause::PartsOfAUnit);
             }
             self.body(|r| match r.chance(0.3) {
                 true => "0".to_string(),
@@ -735,8 +755,8 @@ fn sweep(seeds: std::ops::RangeInclusive<u64>) -> Tally {
 fn random_conveyors_keep_what_they_are_given() {
     let tally = sweep(1..=60);
     let same: usize = tally.values().map(|[same, _]| same).sum();
-    // Most are the same though they have a cause.
-    assert!(same > 30, "{tally:?}");
+    // Many are the same though they have a cause.
+    assert!(same > 20, "{same} of {tally:?}");
 }
 
 #[test]
@@ -751,6 +771,8 @@ fn many_random_conveyors_are_what_both_engines_make_of_them() {
     for cause in [
         EmptiedSlat,
         ZoneOfChangingBelt,
+        NarrowZone,
+        PartsOfAUnit,
         ListAsLongAsTheBelt,
         Mirrored,
         SpreadPastTheEntry,

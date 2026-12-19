@@ -147,7 +147,8 @@ fn changes_a_run<'a>(
         let spread = flow(m, name).and_then(|f| f.spreadflow.as_ref());
         spread.is_some_and(|s| *s != datamodel::SpreadFlow::Beginning)
     };
-    if name == "force_leak_fraction" && !s.inflows.iter().any(is_spread) {
+    let is_force = name.trim_start_matches("isee:") == "force_leak_fraction";
+    if is_force && !s.inflows.iter().any(is_spread) {
         return None;
     }
     Some(name)

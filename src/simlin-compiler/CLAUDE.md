@@ -25,7 +25,7 @@ The root `CLAUDE.md` holds the development rules; this file is a map of where fu
 
 ## Conveyors
 
-A conveyor is one state that the machine keeps, its belt (`belt.rs`: what is on it, by how many steps that has still to ride), one operation that asks something of a belt (`Op::Belt`), and otherwise equations like any other (`lower/conveyor.rs`).
+A conveyor is one state that the machine keeps, its belt (`belt.rs`: the lots of material on it, each by how many steps it has still to ride), one operation that asks something of a belt (`Op::Belt`), and otherwise equations like any other (`lower/conveyor.rs`).
 
 - The conveyor itself is a variable that is what its belt holds, and the belt is a variable of a class of its own (`Class::Belt`), which is worked out at the end of a step like any other state.
   So whatever reads a conveyor or one of its flows is put in order like any other equation, and conveyors that feed each other need no order among them.
@@ -33,11 +33,14 @@ A conveyor is one state that the machine keeps, its belt (`belt.rs`: what is on 
   The next belt is made beside the one that is, and they change places when every one has been made.
 - Everything is in amounts and not in rates, and a flow is what it moves in a step over the time step: whole units stay whole at any time step, and what one conveyor lets go is what the next takes in.
 - What enters is never less than nothing, and what may enter is worked out before it does (`Lower::inflows`); a belt takes what it is given.
-- A transit time that is not above 0, is not a number, or is more than a belt may be long stops the run (`belt::Stopped`, `Run::stopped`), which is the one way in which a run ends before its last step.
+  What comes in by a port of its model has to be what it is outside, so where a conveyor may hold it back it is refused (`refuse_ports`).
+- What a belt cannot go on from stops the run (`belt::Why`, `Run::stopped`), which is the one way in which a run ends before its last step: the rows up to then are there, and `Compiled::why_stopped` has a sentence for each.
 - What an isee page says is cited beside the code that does it, by the title of the page; where the pages contradict each other, or say nothing, that says so.
 - What Stella has and this does not is refused with a sentence, never left out.
 
 `docs/design/conveyors.md` has what a conveyor does in prose, and `tests/conveyors.rs` holds it to that in a few lines each.
+`tests/rides.rs` is a conveyor by those rules alone, for `tests/reader.rs`, and `tests/many_conveyors.rs` holds random models to it, a hundred in the suite and 100,000 as a gate.
+There is no list of what the two may differ by: where they do, one of them is wrong.
 
 ## Units
 

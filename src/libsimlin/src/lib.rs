@@ -194,6 +194,10 @@ pub enum SimlinErrorCode {
     /// tool session's run (`simlin_tool_session_get_run`) reports it, where no
     /// such run is `DoesNotExist`.
     Interrupted = 46,
+    /// A run that began cannot go on from the time it has come to, which the
+    /// message says. `simlin_sim_get_stepcount` and `simlin_sim_get_series` have
+    /// the rows up to then.
+    RunStopped = 47,
 }
 
 impl TryFrom<u32> for SimlinErrorCode {
@@ -248,6 +252,7 @@ impl TryFrom<u32> for SimlinErrorCode {
             44 => Ok(SimlinErrorCode::ExpectedModule),
             45 => Ok(SimlinErrorCode::ExpectedIdent),
             46 => Ok(SimlinErrorCode::Interrupted),
+            47 => Ok(SimlinErrorCode::RunStopped),
             _ => Err(()),
         }
     }
@@ -370,6 +375,7 @@ impl From<simlin_base::ErrorCode> for SimlinErrorCode {
             // Generic code; the message says what the saved rows are.
             simlin_base::ErrorCode::SaveStepOffTheStepGrid => SimlinErrorCode::Generic,
             simlin_base::ErrorCode::NotSimulated => SimlinErrorCode::NotSimulatable,
+            simlin_base::ErrorCode::RunStopped => SimlinErrorCode::RunStopped,
             simlin_base::ErrorCode::SubscriptOutOfRange => SimlinErrorCode::Generic,
         }
     }

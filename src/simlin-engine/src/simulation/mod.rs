@@ -581,6 +581,14 @@ impl Run {
         }
     }
 
+    /// Whether it has been run at all, as far as it came.
+    pub fn is_begun(&self) -> bool {
+        match &self.machine {
+            Machine::Arrays { run, .. } => run.is_started() || run.stopped().is_some(),
+            Machine::Bytecode(vm) => vm.saved_rows() > 0,
+        }
+    }
+
     /// The rows it has saved.
     pub fn into_results(self) -> Results {
         let (run, arrays) = match self.machine {
@@ -683,7 +691,7 @@ fn code(kind: simlin_compiler::FindingKind) -> ErrorCode {
         FindingKind::UnitText => ErrorCode::UnitDefinitionErrors,
         FindingKind::DuplicateUnit => ErrorCode::DuplicateUnit,
         FindingKind::Units => ErrorCode::UnitMismatch,
-        FindingKind::TransitTime => ErrorCode::ConveyorTransitNotPositive,
+        FindingKind::Stopped => ErrorCode::RunStopped,
         FindingKind::TooManyLeaks => ErrorCode::ConveyorLeakFractionsExceedOne,
         FindingKind::NotRun => ErrorCode::NotSimulated,
         FindingKind::TooLarge | FindingKind::Unsupported | FindingKind::Conveyor => {

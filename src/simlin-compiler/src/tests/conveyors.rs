@@ -203,14 +203,34 @@ fn two_lots_on_one_slat() {
                 "a",
                 &[0.0, 50.0, 50.0, 100.0, 0.0],
             ),
-            // Together they leak where the one with the longer ride does.
+            // Each leaks where it would by itself: "the meaning of the leak zone is
+            // determined based on the transit time when the material entered".
             (
                 "conveyor s = 0 + in - out - a!0.5..1 | len IF TIME = 0 THEN 4 ELSE 2\na = 0.5",
                 "a",
-                &[0.0, 0.0, 0.0, 75.0, 75.0, 0.0],
+                &[0.0, 0.0, 0.0, 25.0, 75.0, 0.0],
+            ),
+            (
+                "conveyor s = 0 + in - out - a!0..0.5 | len IF TIME = 0 THEN 4 ELSE 2\na = 0.5",
+                "a",
+                &[0.0, 25.0, 25.0, 50.0, 0.0],
             ),
         ],
     );
+    // A whole unit is taken from the one with the longest ride, which no page says.
+    // The leak that is on the first half of a ride takes its share of the other, of
+    // which half is due to the first leak too.
+    check(&[(
+        "run 0 to 5 by 1\nin = IF (TIME = 0) OR (TIME = 2) THEN 1 ELSE 0\nconveyor s = 0 + in - out - a!whole - b!0..0.5 | len IF TIME = 0 THEN 4 ELSE 2\na = 1\nb = IF TIME = 3 THEN 1 ELSE 0",
+        "b",
+        &[0.0, 0.0, 0.0, 0.5, 0.0],
+    )]);
+    // One that is spread may come from a longer ride than what is there.
+    let spread = "run 0 to 5 by 1\nin = IF TIME < 2 THEN 100 ELSE 0\nconveyor s = 0 + in@even - out - a!0..0.5 | len IF TIME = 0 THEN 2 ELSE 4\na = 0.5";
+    check(&[
+        (spread, "a", &[0.0, 25.0, 12.5, 6.25, 0.0]),
+        (spread, "out", &[0.0, 50.0, 50.0, 25.0, 18.75, 12.5]),
+    ]);
     // What is spread as what is there is, further back than new material enters, has
     // as long to leak as it rides.
     let third = 12.5 + 50.0 / 3.0;
@@ -244,6 +264,39 @@ fn a_leak_may_be_on_a_part_of_the_belt() {
             ),
         ],
     );
+    // One that is too narrow for the middle of any slat is on the slat where its own
+    // middle is, and leaks its fraction there.
+    check_with(
+        ONCE,
+        &[
+            (
+                "conveyor s = 0 + in - out - a!0..0.2 | len 2\na = 0.3",
+                "a",
+                &[0.0, 30.0, 0.0],
+            ),
+            (
+                "conveyor s = 0 + in - out - a!0.6..0.6 | len 2\na = 0.3",
+                "a",
+                &[0.0, 0.0, 30.0, 0.0],
+            ),
+            // Between two, the one nearer the entry.
+            (
+                "conveyor s = 0 + in - out - a!0.8..0.8 | len 5\na = 0.3",
+                "a",
+                &[0.0, 0.0, 0.0, 0.0, 30.0, 0.0],
+            ),
+            (
+                "conveyor s = 0 + in - out - a!1..1 | len 2\na = 0.3",
+                "a",
+                &[0.0, 0.0, 30.0, 0.0],
+            ),
+            (
+                "conveyor s = 0 + in - out - a!0..0 | len 2 | exponential\na = 0.3",
+                "a",
+                &[0.0, 30.0, 0.0],
+            ),
+        ],
+    );
     // Where a leak is goes by the time that its material was given as it entered:
     // this one, given 4, leaks over its last two steps, though what enters later
     // rides 8.
@@ -260,6 +313,12 @@ fn an_exponential_leak_takes_a_share_of_what_is_there() {
     check_with(
         ONCE,
         &[
+            // One without an end takes all, though all of it is without an end too.
+            (
+                "conveyor s = 0 + in - out - a! | len 3 | exponential\na = 1/0",
+                "a",
+                &[0.0, 100.0, 0.0],
+            ),
             (
                 "conveyor s = 0 + in - out - a! | len 3 | exponential\na = 0.1",
                 "a",
@@ -291,6 +350,41 @@ fn a_leak_may_take_whole_units() {
             "run 0 to 5 by 1\nin = IF TIME = 0 THEN 10 ELSE 0\nconveyor s = 0 + in - out - a!whole | len 4 | exponential\na = 0.25",
             "out",
             &[0.0, 0.0, 0.0, 0.0, 3.0, 0.0],
+        ),
+    ]);
+}
+
+/// Numbers that would be so but for their last bit: ten tenths are one, and one less
+/// ten tenths is nothing.
+#[test]
+fn what_is_so_but_for_rounding_is_so() {
+    let once = "run 0 to 1 by 0.1 save 1\nin = IF TIME = 0 THEN 10 ELSE 0\na = 1";
+    let is_some = |of: &str| format!("x = IF {of} > 0 THEN 1 ELSE 0");
+    let whole = format!("{once}\nconveyor s = 0 + in - out - a!whole | len 1");
+    let emptied = format!(
+        "{once}\nconveyor s = 0 + in - out - a! | len 1\n{}",
+        is_some("out")
+    );
+    let full = format!(
+        "conveyor s = 0, 0.1, 0.7 + in - out | len 3 | capacity 0.8\nin = 9\n{}",
+        is_some("in")
+    );
+    let forty_ninth = 1.0 / 49.0;
+    check(&[
+        (&whole, "a", &[0.0, 10.0]),
+        (&whole, "out", &[0.0, 0.0]),
+        (&emptied, "x", &[0.0, 0.0]),
+        (&full, "x", &[0.0, 1.0]),
+        (
+            "run 0 to 1 by 0.1 save 1\nin = 1\nconveyor s = 0 + in - out | len 5 | discrete",
+            "s",
+            &[0.0, 1.0],
+        ),
+        // The second number of a list from when it is time for that.
+        (
+            &format!("run 0 to 1 by {forty_ninth} save 1\nconveyor s = 4, 8 - out | len 2"),
+            "out",
+            &[4.0, 8.0],
         ),
     ]);
 }
@@ -793,10 +887,11 @@ fn what_is_on_a_conveyor_can_be_read() {
 
 /// How far a run comes that cannot go on, and what is said then.
 #[track_caller]
-fn stops(text: &str, limits: Limits, rows: usize, kind: FindingKind, says: &str) -> Run {
+fn stops(text: &str, limits: Limits, rows: usize, says: &str) -> Run {
     let (compiled, specs) = compile(text, limits).unwrap_or_else(|f| panic!("{text}\n{f:?}"));
     let mut run = Run::new(compiled, specs).unwrap();
     let why = run.to_end().unwrap_err();
+    let kind = FindingKind::Stopped;
     assert_eq!((why.kind, &why.message[..]), (kind, says), "{text}");
     assert_eq!(why.variable.as_deref(), Some("s"), "{text}");
     assert_eq!(run.rows(), rows, "{text}");
@@ -810,10 +905,9 @@ fn stops(text: &str, limits: Limits, rows: usize, kind: FindingKind, says: &str)
 
 #[test]
 fn a_transit_time_that_is_none_stops_the_run() {
-    use FindingKind::{TooLarge, TransitTime};
     let none = |rows, len: &str, says: &str| {
         let text = format!("run 5 to 9 by 0.5\nconveyor s = 5 + in - out | len {len}\nin = 1");
-        stops(&text, Limits::default(), rows, TransitTime, says);
+        stops(&text, Limits::default(), rows, says);
     };
     none(
         0,
@@ -855,12 +949,12 @@ fn a_transit_time_that_is_none_stops_the_run() {
     // In an array it is told which it is.
     let one = "run 0 to 3 by 1\ndim D = a b\nconveyor s[D] = 6 - out | len 3 - D*TIME";
     let says = "at time 2 the transit time of 'b' is -1, and it has to be more than 0";
-    let run = stops(one, Limits::default(), 3, TransitTime, says);
+    let run = stops(one, Limits::default(), 3, says);
     assert_eq!(run.stopped().unwrap().element.as_deref(), Some("b"));
     // The first is told of, and not those that have none because of it.
     let two = "conveyor s = 5 - x | len 0\nconveyor a = 5 - y | len x\nconveyor z = 5 - w | len x";
     let says = "at time 0 the transit time is 0, and it has to be more than 0";
-    stops(two, Limits::default(), 0, TransitTime, says);
+    stops(two, Limits::default(), 0, says);
     // As many steps as there may be are not too many.
     let short = Limits {
         slats: 5.0,
@@ -868,32 +962,97 @@ fn a_transit_time_that_is_none_stops_the_run() {
     };
     let says = "at time 1 the transit time is 6, which is 6 time steps of 1, and the most there can be is 5";
     let longer = "run 0 to 3 by 1\nconveyor s = 5 - x | len 5 + TIME";
-    stops(longer, short, 2, TransitTime, says);
+    stops(longer, short, 2, says);
     // And how much there is room for is shared by all belts, and with the lines of
-    // DELAY.
+    // DELAY. A slat takes four numbers, two of what is there and two of what will be.
     let small = Limits {
-        numbers: 1000,
+        numbers: 2000,
         ..Limits::default()
     };
     let two = "run 0 to 9 by 1\nconveyor r = 1 - x | len 200\nconveyor s = 1 + in - y | len 100 + TIME*40\nin = 0";
-    let says = "at time 6 the transit time is 340, which is 340 time steps of 1: with those the model's conveyors and fixed delays would hold more than there is room for, which is 1000 numbers";
-    let mut run = stops(two, small, 7, TooLarge, says);
+    let says = "at time 6 the transit time is 340, which is 340 time steps of 1: with those the model's conveyors and fixed delays would hold more than there is room for, which is 2000 numbers";
+    let mut run = stops(two, small, 7, says);
     run.reset();
     run.to_step(6.0).unwrap();
     assert_eq!(run.rows(), 6);
-    let delay = "run 0 to 900 by 1\nz = DELAY(TIME, 500)\nconveyor s = 1 + in - y | len 100 + TIME*100\nin = 0";
-    let says = "at time 2 the transit time is 300, which is 300 time steps of 1: with those the model's conveyors and fixed delays would hold more than there is room for, which is 1000 numbers";
-    stops(delay, small, 3, TooLarge, says);
+    let delay = "run 0 to 1800 by 1\nz = DELAY(TIME, 1000)\nconveyor s = 1 + in - y | len 100 + TIME*100\nin = 0";
+    let says = "at time 2 the transit time is 300, which is 300 time steps of 1: with those the model's conveyors and fixed delays would hold more than there is room for, which is 2000 numbers";
+    stops(delay, small, 3, says);
     let delay =
-        "run 0 to 900 by 1\nz = DELAY(TIME, 700)\nconveyor s = 1 + in - y | len 200\nin = 0";
+        "run 0 to 1800 by 1\nz = DELAY(TIME, 1400)\nconveyor s = 1 + in - y | len 200\nin = 0";
     let (compiled, specs) = compile(delay, small).unwrap();
     let why = Run::new(compiled, specs).unwrap().to_end().unwrap_err();
     assert_eq!(why.variable.as_deref(), Some("z"));
     assert!(
-        why.message.contains("would hold 1100 numbers of the past"),
+        why.message.contains("would hold 2200 numbers of the past"),
         "{}",
         why.message
     );
+}
+
+/// What stops a run besides: less than nothing, as it starts or later, and more to
+/// move along than there is time for.
+#[test]
+fn what_no_conveyor_can_hold_stops_the_run() {
+    let start = |x: &str| format!("conveyor s = {x} - out | len 2\nk = 0 - 6");
+    let below = |x: &str| {
+        format!(
+            "at time 0 what is on it is {x}, and there cannot be less than nothing on a conveyor"
+        )
+    };
+    stops(&start("k"), Limits::default(), 0, &below("-6"));
+    stops(&start("3, k / 2"), Limits::default(), 0, &below("-3"));
+    // What a module is given flows in as it is outside.
+    let given = |p: &str| {
+        format!(
+            "run 0 to 3 by 0.5\np = {p}\nstock up = 100 - p\nmodule m = sub q<-p\nmodel sub\nq = 0\nconveyor s = 0 + q - out | len 1"
+        )
+    };
+    check(&[(
+        &given("4 - TIME"),
+        "m\u{b7}s",
+        &[0.0, 2.0, 3.75, 3.25, 2.75, 2.25, 1.75],
+    )]);
+    let says = "in 'm', at time 1.5 what flows into it from outside its model is -0.5, and nothing flows into a conveyor backwards";
+    stops(&given("1 - TIME"), Limits::default(), 4, says);
+    // As one that is not a number does, which makes none of what is there.
+    let none = given("0/(TIME - 0.5)*TIME*0");
+    check(&[(&none, "m\u{b7}s", &[0.0, 0.0, NAN, NAN, 0.0])]);
+    // Ten slats of four numbers in each of ten steps.
+    let few = Limits {
+        moved: 400.0,
+        ..Limits::default()
+    };
+    let grows = "run 0 to 9 by 1\nconveyor s = 1 - out | len 7 + TIME";
+    let says = "at time 4 the transit time is 11, which is 11 time steps of 1: to move what is on the model's conveyors along in every step of a run this long would take too long";
+    stops(grows, few, 5, says);
+    // Lots that came to one slat by different rides count as slats do.
+    let lots = "run 0 to 99 by 1\nin = 1\nlost = 0.1\nconveyor s = 0 + in@even - out - lost!0..0.5 | len 5 + TIME MOD 4";
+    let few = Limits {
+        moved: 100.0 * 8.0 * 20.0,
+        ..Limits::default()
+    };
+    let (compiled, specs) = compile(lots, few).unwrap();
+    assert!(Run::new(compiled, specs).unwrap().to_end().is_err());
+}
+
+/// Which use of its model a conveyor is in that stops a run.
+#[test]
+fn a_stop_says_which_use_of_a_model_it_is_in() {
+    let of = |uses: &str| {
+        format!(
+            "run 0 to 5 by 1\na = 2\nb = 2 - TIME\n{uses}\nmodel sub\nt = 1\nconveyor s = 1 - out | len t\nmodel top\nu = 1\nmodule low = sub t<-u\nmodel f(t) = o\nt = 1\no = s\nconveyor s = 1 - out | len t"
+        )
+    };
+    for (uses, whose) in [
+        ("module m1 = sub t<-a\nmodule m2 = sub t<-b", "m2"),
+        ("module m1 = top u<-b\nmodule m2 = top u<-a", "m1.low"),
+        ("x = f(a)\ny = f(b)", "y"),
+    ] {
+        let says =
+            format!("in '{whose}', at time 2 the transit time is 0, and it has to be more than 0");
+        stops(&of(uses), Limits::default(), 3, &says);
+    }
 }
 
 /// A run that stops anywhere and goes on, or is begun again, gives what one that
@@ -950,6 +1109,22 @@ fn what_is_wrong_with_a_conveyor_is_told() {
     use FindingKind::*;
     let s = |options: &str| format!("conveyor s = 0 + in - out{options}\nin = 1");
     for (text, kind, says) in [
+        // What it holds back of a flow from outside would be lost there.
+        (
+            "p = 6\nmodule m = sub q<-p\nmodel sub\nq = 0\nconveyor s = 0 + q - out | len 2 | capacity 5".to_string(),
+            Conveyor,
+            "'q' is an input of its model, and the conveyor may hold back some of what flows there, which would be lost outside",
+        ),
+        (
+            "x = f(6)\nmodel f(q) = o\nq = 0\no = s\nconveyor s = 0 + q - out | len 2 | discrete".into(),
+            Conveyor,
+            "'q' is an input of its model, and the conveyor may hold back",
+        ),
+        (
+            "p = 6\nmodule m = sub out<-p\nmodel sub\nin = 1\nout = 0\nconveyor s = 0 + in - out | len 2".into(),
+            Conveyor,
+            "'out' is an input of its model, and how much leaves a conveyor is its own to say",
+        ),
         (
             "conveyor s = 0 + in - out! | len 2\nin = 1\nout = 0.5".to_string(),
             Conveyor,

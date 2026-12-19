@@ -63,6 +63,7 @@ export enum SimlinErrorCode {
   ExpectedModule = 44,
   ExpectedIdent = 45,
   Interrupted = 46,
+  RunStopped = 47,
 }
 
 // Error kind categorizing where in the project the error originates

@@ -126,9 +126,9 @@ pub enum FindingKind {
     Units,
     /// A conveyor that is not put together as one.
     Conveyor,
-    /// How long what enters a conveyor rides, where that is no time. It is known
-    /// only as a model runs.
-    TransitTime,
+    /// What a run cannot go on from, which is known only as it is made: how long
+    /// what enters a conveyor rides, where that is no time.
+    Stopped,
     /// Leaks of a conveyor that are to take more than all of what enters it.
     TooManyLeaks,
     /// Something that the host says it does not run (`Variable::not_run`).
@@ -155,6 +155,9 @@ pub(crate) struct Limits {
     pub steps: f64,
     /// The most steps that what is on a conveyor may ride.
     pub slats: f64,
+    /// The most numbers of belts that a run may move, in all its steps: a quarter
+    /// of a minute of them.
+    pub moved: f64,
     /// The most points a reduction goes through all at once. A larger one goes
     /// along one of its axes a position at a time.
     pub at_once: u64,
@@ -192,6 +195,7 @@ impl Default for Limits {
             saved: 100_000_000,
             steps: 1e8,
             slats: 1e6,
+            moved: 1e10,
             at_once: 1 << 15,
             at_a_position: 64,
             tallest: 100,

@@ -4,11 +4,14 @@
 
 //! A reader of models without arrays that shares nothing with the crate: its
 //! own parser, its own arithmetic and its own steps, each value worked out when
-//! something asks for it. It has what the random models are written out in, and
-//! no more.
+//! something asks for it, and conveyors by the rules alone ([`super::rides`]). It
+//! has what the random models are written out in, and no more.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
+
+use super::rides::{Belt, Leaving, Put, Rules, Zone, unit_of, units};
 
 enum Tree {
     Number(f64),
@@ -21,6 +24,26 @@ enum Tree {
     Call(String, Vec<Tree>),
     /// What was, by its number among the states.
     State(usize),
+    /// A place on a conveyor, counted from 1 at its end, by the conveyor's variable.
+    Place(usize, Box<Tree>),
+}
+
+/// A conveyor: its variable, its equations, and the variables that flow in and out,
+/// the one that is no leak first.
+#[derive(Default)]
+struct Conveyor {
+    of: usize,
+    rules: Rules,
+    start: Vec<Tree>,
+    time: Option<Tree>,
+    capacity: Option<Tree>,
+    limit: Option<Tree>,
+    sample: Option<Tree>,
+    arrest: Option<Tree>,
+    inflows: Vec<usize>,
+    outflows: Vec<usize>,
+    /// A leak's own fraction, where that is not its variable's equation.
+    fractions: Vec<Option<Tree>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -140,12 +163,86 @@ impl Text {
                 self.expect(")");
                 self.call(word, arguments)
             }
-            _ => match (self.names.get(&word), word.parse()) {
-                (Some(&v), _) => Tree::Variable(v),
+            _ => match (self.names.get(&word).copied(), word.parse()) {
+                (Some(v), _) if self.next_is("[") => {
+                    let n = self.expression(0);
+                    self.expect("]");
+                    Tree::Place(v, Box::new(n))
+                }
+                (Some(v), _) => Tree::Variable(v),
                 (None, Ok(number)) => Tree::Number(number),
                 _ => panic!("'{word}' is nothing"),
             },
         }
+    }
+
+    /// A conveyor by its line: `4, 8 + in@even - out - lost!0..0.5 | len 2`.
+    fn conveyor(&mut self, of: usize, line: &str, tables: &HashMap<String, Table>) -> Conveyor {
+        let mut c = Conveyor {
+            of,
+            ..Conveyor::default()
+        };
+        let mut parts = line.split(" | ");
+        let mut flows = parts.next().unwrap().split(' ').peekable();
+        let is_sign = |word: &&str| *word == "+" || *word == "-";
+        let mut start = String::new();
+        while let Some(word) = flows.next_if(|w| !is_sign(w)) {
+            start += word;
+        }
+        c.start = start.split(',').map(|x| self.tree(x)).collect();
+        while let (Some(sign), Some(flow)) = (flows.next(), flows.next()) {
+            if sign == "+" {
+                let (flow, put) = flow.split_once('@').unwrap_or((flow, ""));
+                let flow = self.names[flow];
+                c.inflows.push(flow);
+                c.rules.puts.push(match put {
+                    "" => Put::AtTheEntry,
+                    "even" => Put::Evenly,
+                    "content" => Put::AsWhatIsThere,
+                    // Which conveyor's leak it is, is known when all are read.
+                    "source" => Put::AsItWas(flow, 0),
+                    table => Put::By(tables[table].clone()),
+                });
+                continue;
+            }
+            let mut marks = flow.split('!');
+            let flow = self.names[marks.next().unwrap()];
+            if !flow_is_leak(line, &self.names, flow) {
+                c.outflows.insert(0, flow);
+                continue;
+            }
+            let (mut zone, mut fraction) = ((0.0, 1.0), None);
+            let mut is_whole = false;
+            for mark in marks.filter(|m| !m.is_empty()) {
+                if mark == "whole" {
+                    is_whole = true;
+                } else if let Some((from, to)) = mark.split_once("..") {
+                    zone = (from.parse().unwrap(), to.parse().unwrap());
+                } else {
+                    fraction = Some(self.tree(mark));
+                }
+            }
+            let (from, to) = zone;
+            c.rules.leaks.push(Zone { from, to, is_whole });
+            c.outflows.push(flow);
+            c.fractions.push(fraction);
+        }
+        for option in parts {
+            let (name, text) = option.split_once(' ').unwrap_or((option, ""));
+            let mut tree = || Some(self.tree(text));
+            match name {
+                "len" => c.time = tree(),
+                "capacity" => c.capacity = tree(),
+                "limit" => c.limit = tree(),
+                "sample" => c.sample = tree(),
+                "arrest" => c.arrest = tree(),
+                "discrete" => c.rules.is_discrete = true,
+                "exponential" => c.rules.is_exponential = true,
+                "ignore" => c.rules.ignores_earlier = true,
+                _ => panic!("'{option}' is no option"),
+            }
+        }
+        c
     }
 
     /// A call, one of a function with a state being that state.
@@ -166,18 +263,38 @@ impl Text {
     }
 }
 
+type Table = Vec<(f64, f64)>;
+
+/// Whether a flow of a conveyor's line is marked for a leak.
+fn flow_is_leak(line: &str, names: &HashMap<String, usize>, flow: usize) -> bool {
+    let mut marked = line.split(' ').filter_map(|word| word.split_once('!'));
+    marked.any(|(name, _)| names.get(name) == Some(&flow))
+}
+
 struct Variable {
     name: String,
     /// None for a stock's, which is a state.
     equation: Option<Tree>,
     initial: Option<Tree>,
     stock: Option<usize>,
+    /// The conveyor it is, the one it leaves, by which of its outflows, and the one
+    /// it enters, by which of its inflows.
+    conveyor: Option<usize>,
+    leaves: Option<(usize, usize)>,
+    enters: Option<(usize, usize)>,
 }
 
 /// A run, where it stands.
 struct Run<'a> {
     variables: &'a [Variable],
     states: &'a [State],
+    conveyors: &'a [Conveyor],
+    dt: f64,
+    /// What an equation reads of a conveyor and its flows is as many times what it
+    /// is.
+    reads: f64,
+    /// What is on each conveyor, once the run has started.
+    belts: Vec<Rc<Belt>>,
     /// Numbers that variables are given, from now on.
     given: Vec<(usize, f64)>,
     time: f64,
@@ -200,13 +317,19 @@ impl Run<'_> {
             let variable = &self.variables[v];
             let initial = variable.initial.as_ref().filter(|_| self.is.is_none());
             let given = self.given.iter().find(|g| g.0 == v);
+            let own = || {
+                let own = initial.or(variable.equation.as_ref());
+                self.tree(own.expect("it is a stock or has an equation"))
+            };
             let value = match (given, variable.stock) {
                 (Some(given), _) => given.1,
                 (None, Some(stock)) => self.state(stock),
-                (None, None) => {
-                    let own = initial.or(variable.equation.as_ref());
-                    self.tree(own.expect("it is a stock or has an equation"))
-                }
+                (None, None) => match (variable.conveyor, variable.leaves, variable.enters) {
+                    (Some(c), _, _) => self.on(c) * self.reads,
+                    (_, Some((c, port)), _) => self.leaves(c, port) / self.dt * self.reads,
+                    (_, _, Some((c, port))) => self.brings(c, port).0 / self.dt * self.reads,
+                    _ => own(),
+                },
             };
             self.known.borrow_mut()[v] = Some(value);
             value
@@ -221,10 +344,175 @@ impl Run<'_> {
         self.is.as_ref().map_or_else(start, |is| is[s])
     }
 
+    /// How much is on a conveyor. What it starts with waits for nothing else, but
+    /// where a list says what.
+    fn on(&self, c: usize) -> f64 {
+        match &self.conveyors[c].start[..] {
+            [total] if self.is.is_none() => self.tree(total),
+            _ => self.belt(c).total(),
+        }
+    }
+
+    /// What is on a conveyor.
+    fn belt(&self, c: usize) -> Rc<Belt> {
+        if self.is.is_some() {
+            return self.belts[c].clone();
+        }
+        let of = &self.conveyors[c];
+        let start: Vec<f64> = of.start.iter().map(|x| self.tree(x)).collect();
+        let (time, fractions) = (self.tree(of.time.as_ref().unwrap()), self.fractions(c));
+        let mut belt = Belt::new(&of.rules, time, &fractions, &start, self.dt);
+        belt.unit = unit_of(self.time / self.dt, self.dt);
+        Rc::new(belt)
+    }
+
+    fn fractions(&self, c: usize) -> Vec<f64> {
+        let of = &self.conveyors[c];
+        let one = |(own, flow): (&Option<Tree>, &usize)| match own {
+            Some(own) => self.tree(own),
+            None => self.own(*flow),
+        };
+        of.fractions
+            .iter()
+            .zip(&of.outflows[1..])
+            .map(one)
+            .collect()
+    }
+
+    /// What the equation of a flow says, whatever becomes of that.
+    fn own(&self, flow: usize) -> f64 {
+        let v = &self.variables[flow];
+        let initial = v.initial.as_ref().filter(|_| self.is.is_none());
+        let given = self.given.iter().find(|g| g.0 == flow);
+        given.map_or_else(
+            || self.tree(initial.or(v.equation.as_ref()).unwrap()),
+            |g| g.1,
+        )
+    }
+
+    fn leaving(&self, c: usize) -> Leaving {
+        self.belt(c)
+            .leaving(&self.conveyors[c].rules, &self.fractions(c), self.dt)
+    }
+
+    fn is_so(&self, condition: &Option<Tree>, or_else: bool) -> bool {
+        let holds = |x: f64| !equal(x, 0.0) && !x.is_nan();
+        condition.as_ref().map_or(or_else, |x| holds(self.tree(x)))
+    }
+
+    /// How much leaves a conveyor in this step, by its outflow.
+    fn leaves(&self, c: usize, port: usize) -> f64 {
+        if self.is_so(&self.conveyors[c].arrest, false) {
+            return 0.0;
+        }
+        let leaving = self.leaving(c);
+        match port {
+            0 => leaving.at_the_end,
+            _ => leaving.leaked(port - 1),
+        }
+    }
+
+    /// How much an inflow brings in this step, and how much of what its conveyor
+    /// lets in it takes up: for whole units that is not the same.
+    fn brings(&self, c: usize, port: usize) -> (f64, f64) {
+        let of = &self.conveyors[c];
+        // What another one lets go is never turned away.
+        if let Some((other, port)) = self.variables[of.inflows[port]].leaves {
+            return (self.leaves(other, port), 0.0);
+        }
+        if self.is_so(&of.arrest, false) {
+            return (0.0, 0.0);
+        }
+        // As the run starts nothing has come on yet, and nothing has to be known of
+        // what is there.
+        let belt = self.is.is_some().then(|| self.belt(c));
+        let is_theirs = |port: &usize| self.variables[of.inflows[*port]].leaves.is_some();
+        // Those that are served before it.
+        let before = (0..port).filter(|port| !is_theirs(port));
+        let before: Vec<(f64, f64)> = before.map(|port| self.brings(c, port)).collect();
+        let came_on: f64 = before.iter().map(|b| b.0).sum();
+        // What they leave, one after the other: the last of it is then all of it.
+        let left = |all: f64| before.iter().fold(all, |left, b| left - b.1);
+        // A capacity or a limit that is no number is none.
+        let or_none = |x: f64| if x.is_nan() { f64::INFINITY } else { x };
+        let room = of.capacity.as_ref().map_or(f64::INFINITY, |x| {
+            let theirs = (0..of.inflows.len()).filter(is_theirs);
+            let theirs: f64 = theirs.map(|port| self.brings(c, port).0).sum();
+            let capacity = self.tree(x);
+            let left = capacity - self.on(c) + self.leaving(c).all() - theirs;
+            // One that is full but for rounding is full.
+            let is_full = left < capacity * 1e-12;
+            if is_full { 0.0 } else { or_none(left).max(0.0) }
+        });
+        let open = of.limit.as_ref().map_or(f64::INFINITY, |x| {
+            let limit = or_none(self.tree(x));
+            if !of.rules.is_discrete {
+                return limit.max(0.0) * self.dt;
+            }
+            let unit = unit_of(self.time / self.dt, self.dt);
+            let spent = belt
+                .as_ref()
+                .filter(|b| b.unit == unit)
+                .map_or(0.0, |b| b.spent);
+            (limit - spent).max(0.0)
+        });
+        let asks = self.own(of.inflows[port]) * self.dt;
+        let asks = if asks > 0.0 { asks } else { 0.0 };
+        let let_in = asks.min(left(room)).min(left(open));
+        if !of.rules.is_discrete {
+            return (let_in, let_in);
+        }
+        let whole = units(belt.map_or(0.0, |b| b.parts[port]) + let_in);
+        // What is left of infinitely much is no number, and brings nothing.
+        let whole = if whole.is_nan() { 0.0 } else { whole };
+        (whole.min(units(room) - came_on).max(0.0), let_in)
+    }
+
+    /// What is on a conveyor a step on.
+    fn moved(&self, c: usize) -> Belt {
+        let of = &self.conveyors[c];
+        let belt = self.belt(c);
+        let brings = (0..of.inflows.len()).map(|port| self.brings(c, port));
+        let brings: Vec<(f64, f64)> = brings.collect();
+        let mut next = if self.is_so(&of.arrest, false) {
+            (*belt).clone()
+        } else {
+            let time = self.is_so(&of.sample, true);
+            let time = time.then(|| self.tree(of.time.as_ref().unwrap()));
+            let others: Vec<Leaving> = (0..self.conveyors.len()).map(|c| self.leaving(c)).collect();
+            let all: Vec<f64> = brings.iter().map(|b| b.0).collect();
+            let from = |other: usize| (&others[other], self.belt(other).places);
+            belt.next(&of.rules, &others[c], time, &all, from)
+        };
+        let unit = unit_of(self.time / self.dt, self.dt);
+        next.spent = if unit == belt.unit { belt.spent } else { 0.0 };
+        next.unit = unit;
+        for (port, (units, let_in)) in brings.into_iter().enumerate() {
+            next.spent += let_in;
+            if self.variables[of.inflows[port]].leaves.is_none() {
+                next.parts[port] += let_in - units;
+            }
+        }
+        next
+    }
+
     fn tree(&self, tree: &Tree) -> f64 {
         let truth = |b: bool| f64::from(u8::from(b));
         let holds = |x: f64| !equal(x, 0.0);
         match tree {
+            Tree::Place(v, n) => {
+                let held = self.belt(self.variables[*v].conveyor.unwrap()).held();
+                let n = self.tree(n).floor();
+                let is_there = n >= 1.0 && n <= held.len() as f64;
+                if is_there {
+                    held[n as usize - 1]
+                } else {
+                    f64::NAN
+                }
+            }
+            Tree::Call(name, arguments) if self.of_places(name, arguments).is_some() => {
+                self.of_places(name, arguments).unwrap()
+            }
             Tree::Number(n) => *n,
             Tree::Time => self.time,
             Tree::Variable(v) => self.variable(*v),
@@ -255,6 +543,7 @@ impl Run<'_> {
                     ("EXP", [x]) => x.exp(),
                     ("INT", [x]) => x.floor(),
                     ("SQRT", [x]) => x.sqrt(),
+                    ("SIN", [x]) => x.sin(),
                     ("SIGN", [x]) if *x == 0.0 || x.is_nan() => 0.0,
                     ("SIGN", [x]) => x.signum(),
                     // The second if either is no number.
@@ -278,6 +567,27 @@ impl Run<'_> {
         }
     }
 
+    /// A reduction of a conveyor, which is of what its places hold.
+    fn of_places(&self, name: &str, arguments: &[Tree]) -> Option<f64> {
+        let [Tree::Variable(v)] = arguments else {
+            return None;
+        };
+        if !["SUM", "MEAN", "SIZE", "MAX", "MIN", "STDDEV"].contains(&name) {
+            return None;
+        }
+        let held = self.belt(self.variables[*v].conveyor?).held();
+        let n = held.len() as f64;
+        let mean = held.iter().sum::<f64>() / n;
+        Some(match name {
+            "SUM" => held.iter().sum(),
+            "MEAN" => mean,
+            "SIZE" => n,
+            "MAX" => held.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+            "MIN" => held.iter().copied().fold(f64::INFINITY, f64::min),
+            _ => (held.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / n).sqrt(),
+        })
+    }
+
     /// What each state is a step on, if it goes on as it does now.
     fn next(&self, dt: f64) -> Vec<f64> {
         let next = |(s, state): (usize, &State)| {
@@ -297,8 +607,12 @@ impl Run<'_> {
         self.known.borrow_mut().fill(None);
     }
 
-    /// One step from where it stands, by so many stages.
-    fn step(&mut self, dt: f64, stages: usize) {
+    /// One step from where it stands to a time, by so many stages, of which there is
+    /// one where there are conveyors.
+    fn step(&mut self, to: f64, stages: usize) {
+        let dt = self.dt;
+        let belts = (0..self.conveyors.len()).map(|c| Rc::new(self.moved(c)));
+        let belts = belts.collect();
         let (time, from) = (self.time, self.is.clone().unwrap_or_default());
         let lagged = |state: &State| match state.kind {
             Kind::Previous => Some(self.tree(&state.of)),
@@ -340,10 +654,8 @@ impl Run<'_> {
                 .collect();
         }
         let next = next.into_iter().zip(lagged);
-        self.go(
-            time + dt,
-            next.map(|(x, lagged)| lagged.unwrap_or(x)).collect(),
-        );
+        self.belts = belts;
+        self.go(to, next.map(|(x, lagged)| lagged.unwrap_or(x)).collect());
     }
 }
 
@@ -352,6 +664,7 @@ struct Model {
     names: HashMap<String, usize>,
     variables: Vec<Variable>,
     states: Vec<State>,
+    conveyors: Vec<Conveyor>,
     dt: f64,
     stages: usize,
     last: usize,
@@ -364,30 +677,59 @@ fn model(model: &str) -> Model {
         states: Vec::new(),
     };
     let (mut dt, mut stages, mut last) = (1.0, 1, 0);
-    let mut equations = Vec::new();
+    let (mut equations, mut tables) = (Vec::new(), HashMap::new());
     for line in model.lines() {
         if let Some(clock) = line.strip_prefix("run 0 to ") {
             let clock: Vec<&str> = clock.split(' ').collect();
             dt = clock[2].parse().unwrap();
-            last = (clock[0].parse::<f64>().unwrap() / dt) as usize;
+            last = (clock[0].parse::<f64>().unwrap() / dt).round() as usize;
             stages = clock.get(3).map_or(1, |rk| rk[2..].parse().unwrap());
             continue;
         }
         let (name, equation) = line.split_once(" = ").expect("a line is an equation");
+        if let Some(name) = name.strip_prefix("table ") {
+            let points = equation.trim_matches(['(', ')']).split(") (");
+            let point = |p: &str| {
+                let (x, y) = p.split_once(',').unwrap();
+                (x.parse().unwrap(), y.parse().unwrap())
+            };
+            tables.insert(name.to_string(), points.map(point).collect::<Table>());
+            continue;
+        }
         equations.push((name, equation));
     }
     // An `init` is of the variable before it.
     let own = equations.iter().filter(|e| !e.0.starts_with("init "));
-    text.names = own
-        .enumerate()
-        .map(|(v, e)| (e.0.trim_start_matches("stock ").to_string(), v))
-        .collect();
+    let name_of = |name: &str| {
+        let name = name.trim_start_matches("stock ");
+        name.trim_start_matches("conveyor ").to_string()
+    };
+    let mut names: Vec<String> = own.map(|e| name_of(e.0)).collect();
+    // What leaves at the end of a conveyor has no line of its own.
+    for (name, line) in &equations {
+        if name.starts_with("conveyor ") {
+            let flows = line.split(" | ").next().unwrap().split(" - ").skip(1);
+            let out = flows.map(|f| f.split(" + ").next().unwrap());
+            for out in out.filter(|f| !f.contains('!')) {
+                if !names.iter().any(|n| n == out) {
+                    names.push(out.to_string());
+                }
+            }
+        }
+    }
+    let numbered = names.iter().enumerate().map(|(v, n)| (n.clone(), v));
+    text.names = numbered.collect();
+    let mut conveyors: Vec<Conveyor> = Vec::new();
     let mut variables: Vec<Variable> = Vec::new();
     for (name, equation) in equations {
         if name.starts_with("init ") {
             variables.last_mut().unwrap().initial = Some(text.tree(equation));
             continue;
         }
+        let conveyor = name.strip_prefix("conveyor ").map(|_| {
+            conveyors.push(text.conveyor(variables.len(), equation, &tables));
+            conveyors.len() - 1
+        });
         let stock = name.strip_prefix("stock ").map(|_| {
             let (start, flow) = equation.split_once(" + ").unwrap();
             let state = State {
@@ -398,17 +740,49 @@ fn model(model: &str) -> Model {
             text.states.push(state);
             text.states.len() - 1
         });
+        let has_own = stock.is_none() && conveyor.is_none();
         variables.push(Variable {
-            name: name.trim_start_matches("stock ").to_string(),
-            equation: stock.is_none().then(|| text.tree(equation)),
+            name: name_of(name),
+            equation: has_own.then(|| text.tree(equation)),
             initial: None,
             stock,
+            conveyor,
+            leaves: None,
+            enters: None,
         });
+    }
+    let missing = names[variables.len()..].iter();
+    variables.extend(missing.map(|name| Variable {
+        name: name.clone(),
+        equation: None,
+        initial: None,
+        stock: None,
+        conveyor: None,
+        leaves: None,
+        enters: None,
+    }));
+    for (c, conveyor) in conveyors.iter().enumerate() {
+        assert_eq!(variables[conveyor.of].conveyor, Some(c));
+        for (port, &flow) in conveyor.outflows.iter().enumerate() {
+            variables[flow].leaves = Some((c, port));
+        }
+        for (port, &flow) in conveyor.inflows.iter().enumerate() {
+            variables[flow].enters = Some((c, port));
+        }
+    }
+    for conveyor in &mut conveyors {
+        for put in &mut conveyor.rules.puts {
+            if let Put::AsItWas(flow, _) = *put {
+                let (other, port) = variables[flow].leaves.expect("it leaks from another");
+                *put = Put::AsItWas(other, port - 1);
+            }
+        }
     }
     Model {
         names: text.names,
         variables,
         states: text.states,
+        conveyors,
         dt,
         stages,
         last,
@@ -423,19 +797,30 @@ struct Row {
 }
 
 impl Model {
+    /// A run at a time, with nothing known but what is given.
+    fn at(&self, time: f64, is: Option<Vec<f64>>, known: Vec<Option<f64>>) -> Run<'_> {
+        Run {
+            variables: &self.variables,
+            states: &self.states,
+            conveyors: &self.conveyors,
+            dt: self.dt,
+            reads: 1.0,
+            belts: Vec::new(),
+            given: Vec::new(),
+            time,
+            is,
+            known: RefCell::new(known),
+        }
+    }
+
     /// Every step of a run, which from step `at` on has the numbers that some
     /// variables are `given`.
-    fn run(&self, (at, given): (usize, &[(&str, f64)])) -> Vec<Row> {
+    fn run(&self, (at, given): (usize, &[(&str, f64)]), reads: f64) -> Vec<Row> {
         let variables = &self.variables;
-        let mut run = Run {
-            variables,
-            states: &self.states,
-            given: Vec::new(),
-            time: 0.0,
-            is: None,
-            known: RefCell::new(vec![None; variables.len()]),
-        };
+        let mut run = self.at(0.0, None, vec![None; variables.len()]);
+        run.reads = reads;
         let first = (0..run.states.len()).map(|s| run.state(s)).collect();
+        run.belts = (0..run.conveyors.len()).map(|c| run.belt(c)).collect();
         run.go(0.0, first);
         let mut rows = Vec::new();
         for n in 0..=self.last {
@@ -451,7 +836,7 @@ impl Model {
                 values: (0..variables.len()).map(|v| run.variable(v)).collect(),
                 states: run.is.clone().unwrap_or_default(),
             });
-            run.step(self.dt, self.stages);
+            run.step((n + 1) as f64 * self.dt, self.stages);
         }
         rows
     }
@@ -459,9 +844,13 @@ impl Model {
 
 /// The value of every variable at every step of a model's run, by their names'
 /// order, which from step `at` on has the numbers that some are `given`.
-pub fn read(text: &str, given: (usize, &[(&str, f64)])) -> Vec<(String, Vec<f64>)> {
+///
+/// What is on a conveyor is a sum, which is not to the last bit what other sums of
+/// the same are. An equation that tells 1 from a little less can so be right in two
+/// ways, and `reads` a little more or less than 1 gives the other.
+pub fn read(text: &str, given: (usize, &[(&str, f64)]), reads: f64) -> Vec<(String, Vec<f64>)> {
     let model = model(text);
-    let rows = model.run(given);
+    let rows = model.run(given, reads);
     let named = model.variables.iter().enumerate();
     let series = |v: usize| rows.iter().map(|r| r.values[v]).collect();
     let mut out: Vec<(String, Vec<f64>)> =
@@ -515,6 +904,10 @@ impl Tree {
             Tree::Binary(_, xs) => xs.iter().for_each(|x| x.sources(states, out)),
             Tree::If(xs) => xs.iter().for_each(|x| x.sources(states, out)),
             Tree::Call(_, xs) => xs.iter().for_each(|x| x.sources(states, out)),
+            Tree::Place(v, x) => {
+                add(Source::Variable(*v));
+                x.sources(states, out);
+            }
         }
     }
 }
@@ -531,7 +924,7 @@ fn score(source: (f64, f64), target: (f64, f64), moved: f64) -> f64 {
 
 pub fn scores(text: &str, given: (usize, &[(&str, f64)])) -> Scored {
     let model = model(text);
-    let rows = model.run(given);
+    let rows = model.run(given, 1.0);
     let n = model.variables.len();
     let mut out = Scored {
         names: model.variables.iter().map(|v| v.name.clone()).collect(),
@@ -548,15 +941,8 @@ pub fn scores(text: &str, given: (usize, &[(&str, f64)])) -> Scored {
             Some((Source::State(s), next)) => states[s] = next.states[s],
             None => {}
         }
-        let run = Run {
-            variables: &model.variables,
-            states: &model.states,
-            given: Vec::new(),
-            time: row.time,
-            is: Some(states),
-            known: RefCell::new(values.into_iter().map(Some).collect()),
-        };
-        run.tree(tree)
+        let known = values.into_iter().map(Some).collect();
+        model.at(row.time, Some(states), known).tree(tree)
     };
     // Each state is its last node: `n` and its number. What it takes and what
     // flows into it are nodes of their own.

@@ -303,10 +303,20 @@ impl Model {
                     m.vars[v].belt = Some(m.belt(v));
                     Vec::new()
                 }
+                // There is never less than nothing on a conveyor, and nothing is
+                // known of what goes on where there is no end of it.
+                _ if ["load", "in"].iter().any(|n| m.vars[v].name.starts_with(n)) => {
+                    let some =
+                        |x| X::Call("ABS", Box::new(X::Call("MIN", Box::new(x), ", 99")), "");
+                    m.equations(v).into_iter().map(some).collect()
+                }
                 _ => m.equations(v),
             };
-            let is_other_name = m.vars[v].name.starts_with("first");
-            if v > 1 && !is_other_name && m.vars[v].equations.len() == 1 && m.random.one_in(8) {
+            // What another is by a second name is that as the run starts too.
+            let is_as_it_is = ["first", "load", "in"]
+                .iter()
+                .any(|n| m.vars[v].name.starts_with(n));
+            if v > 1 && !is_as_it_is && m.vars[v].equations.len() == 1 && m.random.one_in(8) {
                 m.vars[v].initial = Some(m.expression(v, 1, false));
             }
         }
@@ -1364,10 +1374,10 @@ fn subscripted(name: &str, subscripts: &[String]) -> String {
 }
 
 /// Every value's series, by its written-out name.
-type Values = Vec<(String, Vec<f64>)>;
+pub type Values = Vec<(String, Vec<f64>)>;
 
 /// A run that stops at a step, is given numbers, and goes on.
-fn values(
+pub fn values(
     compiled: Result<(Arc<Compiled>, Specs), Vec<Finding>>,
     (at, given): (usize, &[(&str, f64)]),
 ) -> Result<Values, Vec<Finding>> {
@@ -1402,6 +1412,45 @@ fn values(
         .collect())
 }
 
+/// The first of all values that two runs do not agree about, and what each has.
+pub fn differs(ran: &Values, other: &Values, near: f64) -> Option<String> {
+    // Whichever sign what is no number has is not a difference.
+    let same = |a: f64, b: f64| {
+        a.to_bits() == b.to_bits()
+            || a.is_nan() && b.is_nan()
+            || near > 0.0 && (a == b || (a - b).abs() <= near * a.abs().max(b.abs()).max(1e-3))
+    };
+    assert_eq!(ran.len(), other.len());
+    ran.iter().zip(other).find_map(|((name, a), (theirs, b))| {
+        assert_eq!((name, a.len()), (theirs, b.len()));
+        let at = (0..a.len()).find(|&i| !same(a[i], b[i]))?;
+        let [a, b] = [a, b].map(|all| &all[at.saturating_sub(2)..=at]);
+        Some(format!("{name} comes at step {at} to {a:?}, and to {b:?}"))
+    })
+}
+
+/// Whether the reader of its own reads a model as it ran, for all but the clock.
+pub fn reads_the_same(
+    ran: &Values,
+    model: &str,
+    given: (usize, &[(&str, f64)]),
+    near: f64,
+) -> Result<(), String> {
+    let is_clock =
+        |v: &&(String, Vec<f64>)| ["time", "dt", "initial_time", "final_time"].contains(&&v.0[..]);
+    let by = |reads: f64| {
+        let mut read = reader::read(model, given, reads);
+        read.extend(ran.iter().filter(is_clock).cloned());
+        read.sort_by(|a, b| a.0.cmp(&b.0));
+        differs(ran, &read, near)
+    };
+    let Some(difference) = by(1.0) else {
+        return Ok(());
+    };
+    let has_other = [1.0 + 1e-12, 1.0 - 1e-12].iter().any(|r| by(*r).is_none());
+    if has_other { Ok(()) } else { Err(difference) }
+}
+
 /// Checks the model of a seed both ways, and says whether it has an order.
 fn check_both(seed: u64) -> bool {
     let mut m = Model::new(seed, false);
@@ -1427,31 +1476,13 @@ fn check_both(seed: u64) -> bool {
     };
     let same = |what: &str, other: Result<Values, Vec<Finding>>, near: f64| {
         let other = other.unwrap_or_else(|f| panic!("seed {seed}: {f:?} {what}\n{arrays}"));
-        assert_eq!(ran.len(), other.len(), "seed {seed}\n{arrays}");
-        for ((name, a), (other, b)) in ran.iter().zip(&other) {
-            // Whichever sign what is no number has is not a difference.
-            let same = |(a, b): (&f64, &f64)| {
-                a.to_bits() == b.to_bits()
-                    || a.is_nan() && b.is_nan()
-                    || near > 0.0
-                        && (a == b || (a - b).abs() <= near * a.abs().max(b.abs()).max(1e-3))
-            };
-            assert!(
-                name == other && a.len() == b.len() && a.iter().zip(b).all(same),
-                "seed {seed}: {name} is {a:?}, and {b:?} {what}\n{arrays}"
-            );
+        if let Some(difference) = differs(&ran, &other, near) {
+            panic!("seed {seed}: {difference} {what}\n{arrays}");
         }
     };
-    // By a reader that shares nothing with the crate, for all but the clock. It has
-    // no conveyors: random ones are held to another engine's, in simlin-tests.
-    if m.vars.iter().all(|v| v.belt.is_none()) {
-        let mut read = reader::read(&written_out, given);
-        let is_clock = |v: &&(String, Vec<f64>)| {
-            ["time", "dt", "initial_time", "final_time"].contains(&&v.0[..])
-        };
-        read.extend(ran.iter().filter(is_clock).cloned());
-        read.sort_by(|a, b| a.0.cmp(&b.0));
-        same("by a reader of its own", Ok(read), 1e-9);
+    // By a reader that shares nothing with the crate, for all but the clock.
+    if let Err(difference) = reads_the_same(&ran, &written_out, given, 1e-9) {
+        panic!("seed {seed}: {difference} by a reader of its own\n{arrays}");
     }
     let written_out = usual(&written_out);
     if !no_room(&written_out) {

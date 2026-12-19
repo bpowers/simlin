@@ -1417,6 +1417,52 @@ fn test_conveyor_model_simulates_via_ffi() {
     }
 }
 
+/// A run that stops on its way has a code of its own, and can be read up to there:
+/// as many rows as there are, and not as many as there were to be.
+#[test]
+fn test_a_run_that_stops_can_be_read_up_to_there() {
+    let xml = include_str!("../../../../test/conveyors/minimal_conveyor.xmile")
+        .replace("<len>4</len>", "<len>4 - TIME</len>");
+    let datamodel = simlin_formats::open_xmile(&mut std::io::BufReader::new(xml.as_bytes()))
+        .expect("parse the conveyor");
+    unsafe {
+        let (proj, model, sim) = create_test_sim(&datamodel);
+        let mut err: *mut SimlinError = ptr::null_mut();
+        let mut rows = 0;
+        simlin_sim_get_stepcount(sim, &mut rows, &mut err as *mut *mut SimlinError);
+        assert!(!err.is_null(), "it has not been run");
+        simlin_error_free(err);
+        // Part of the way there are the rows so far.
+        err = ptr::null_mut();
+        simlin_sim_run_to(sim, 2.0, &mut err as *mut *mut SimlinError);
+        assert!(err.is_null());
+        simlin_sim_get_stepcount(sim, &mut rows, &mut err as *mut *mut SimlinError);
+        assert!(err.is_null());
+        assert_eq!(rows, 9);
+        for _ in 0..2 {
+            simlin_sim_run_to_end(sim, &mut err as *mut *mut SimlinError);
+            assert_eq!(simlin_error_get_code(err), SimlinErrorCode::RunStopped);
+            let message = CStr::from_ptr(simlin_error_get_message(err))
+                .to_str()
+                .unwrap();
+            assert!(
+                message.contains("at time 4 the transit time is 0"),
+                "{message}"
+            );
+            simlin_error_free(err);
+            err = ptr::null_mut();
+            simlin_sim_get_stepcount(sim, &mut rows, &mut err as *mut *mut SimlinError);
+            assert!(err.is_null());
+            assert_eq!(rows, 17);
+            let time = get_series_vec(sim, "time", 4096);
+            assert_eq!((time.len(), time[16]), (17, 4.0));
+        }
+        simlin_sim_unref(sim);
+        simlin_model_unref(model);
+        simlin_project_unref(proj);
+    }
+}
+
 /// A queue is opened and saved, and not simulated: a run of a model with one
 /// gives that as its reason, and no numbers.
 #[test]

@@ -123,8 +123,14 @@ impl FormattedErrors {
 /// A failure to build the VM is always fatal, so this is unconditionally
 /// `Error`-severity (there is no `Diagnostic` to read a severity from).
 pub fn format_simulation_error(model_name: &str, error: &Error) -> FormattedError {
+    // One that stopped was compiled, and ran for a while.
+    let doing = if error.code == ErrorCode::RunStopped {
+        "running"
+    } else {
+        "compiling"
+    };
     let message = format!(
-        "error compiling model '{model_name}': {}",
+        "error {doing} model '{model_name}': {}",
         code_and_reason(error.code, error.details.as_deref())
     );
     FormattedError {

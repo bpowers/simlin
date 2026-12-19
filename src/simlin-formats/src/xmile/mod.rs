@@ -1512,15 +1512,24 @@ pub fn project_to_xmile(project: &datamodel::Project) -> Result<String> {
 }
 
 pub fn project_from_reader(reader: &mut dyn BufRead) -> Result<datamodel::Project> {
-    use quick_xml::de;
-    let file: File = match de::from_reader(reader) {
+    let mut xml = Vec::new();
+    if let Err(err) = reader.read_to_end(&mut xml) {
+        return import_err!(XmlDeserialization, err.to_string());
+    }
+    project_from_xml(&xml)
+}
+
+fn project_from_xml(xml: &[u8]) -> Result<datamodel::Project> {
+    let file: File = match quick_xml::de::from_reader(xml) {
         Ok(file) => file,
         Err(err) => {
             return import_err!(XmlDeserialization, err.to_string());
         }
     };
 
-    convert_file_to_project(file)
+    let mut project = convert_file_to_project(file)?;
+    variables::name_other_options(&mut project, xml);
+    Ok(project)
 }
 
 /// [`project_from_reader`], also returning what the file holds that the
@@ -1536,7 +1545,7 @@ pub fn project_from_reader_with_warnings(
     if let Err(err) = reader.read_to_end(&mut xml) {
         return import_err!(XmlDeserialization, err.to_string());
     }
-    let project = project_from_reader(&mut xml.as_slice())?;
+    let project = project_from_xml(&xml)?;
     Ok((project, unread::unread_content(&xml)))
 }
 

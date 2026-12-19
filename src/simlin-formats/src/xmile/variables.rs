@@ -205,9 +205,63 @@ impl<'de> Deserialize<'de> for Conveyor {
     }
 }
 
+/// Isee's own names, the one namespace that a file has besides XMILE's and this
+/// program's.
+const ISEE: &str = "isee:";
+
+/// Gives the options of conveyors that have no meaning here the names that their
+/// file has. The deserializer leaves a prefix out, and Stella may not know an
+/// option of its own without.
+pub(crate) fn name_other_options(project: &mut datamodel::Project, xml: &[u8]) {
+    let has_some = |v: &datamodel::Variable| match v {
+        datamodel::Variable::Stock(s) => {
+            let conveyor = s.compat.conveyor.as_ref();
+            conveyor.is_some_and(|c| !c.other_options.is_empty())
+        }
+        _ => false,
+    };
+    let all = project.models.iter().flat_map(|m| m.variables.iter());
+    if !all.into_iter().any(has_some) {
+        return;
+    }
+    let mut prefixed = std::collections::BTreeSet::new();
+    let mut reader = quick_xml::Reader::from_reader(xml);
+    while let Ok(event) = reader.read_event() {
+        use quick_xml::events::Event;
+        let conveyor = match &event {
+            Event::Eof => break,
+            Event::Start(e) | Event::Empty(e) if e.local_name().as_ref() == b"conveyor" => e,
+            _ => continue,
+        };
+        let names = conveyor.attributes().flatten();
+        let names = names.filter_map(|a| String::from_utf8(a.key.as_ref().to_vec()).ok());
+        prefixed.extend(names.filter_map(|n| n.strip_prefix(ISEE).map(str::to_string)));
+    }
+    for model in &mut project.models {
+        model.variables.rewrite(|all| {
+            for v in all.iter_mut().filter(|v| has_some(v)) {
+                let datamodel::Variable::Stock(s) = v else {
+                    continue;
+                };
+                for option in s
+                    .compat
+                    .conveyor
+                    .iter_mut()
+                    .flat_map(|c| &mut c.other_options)
+                {
+                    let name = option.split('=').next().unwrap_or_default();
+                    if prefixed.contains(name) {
+                        *option = format!("{ISEE}{option}");
+                    }
+                }
+            }
+        });
+    }
+}
+
 /// Whether a text can be the name of an attribute as it is.
 fn is_attribute_name(name: &str) -> bool {
-    let mut chars = name.chars();
+    let mut chars = name.strip_prefix(ISEE).unwrap_or(name).chars();
     chars.next().is_some_and(|c| c.is_alphabetic() || c == '_')
         && chars.all(|c| c.is_alphanumeric() || "_-.".contains(c))
 }
@@ -1640,7 +1694,25 @@ mod conveyor_tests {
         let p = roundtrip(&parse(&xml));
         let c = find_stock(&p, "belt").compat.conveyor.as_ref().unwrap();
         assert!(c.exponential_leak);
-        assert_eq!(c.other_options, ["force_leak_fraction=true", "fifo=a & b"]);
+        assert_eq!(
+            c.other_options,
+            ["force_leak_fraction=true", "isee:fifo=a & b"]
+        );
+        // As its file has it, and nothing that would be no XML.
+        let mut p = p.clone();
+        p.models[0].variables.rewrite(|all| {
+            for v in all.iter_mut() {
+                if let datamodel::Variable::Stock(s) = v {
+                    let c = s.compat.conveyor.as_mut().unwrap();
+                    c.other_options.push("a:b=1".to_string());
+                    c.other_options.push("no name=1".to_string());
+                }
+            }
+        });
+        let xml = project_to_xmile(&p).expect("serialize");
+        assert!(xml.contains("isee:fifo=\"a &amp; b\""), "{xml}");
+        assert!(xml.contains(" force_leak_fraction=\"true\""), "{xml}");
+        assert!(!xml.contains("a:b") && !xml.contains("no name"), "{xml}");
     }
 
     #[test]

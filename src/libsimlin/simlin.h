@@ -130,6 +130,10 @@ typedef enum {
   // tool session's run (`simlin_tool_session_get_run`) reports it, where no
   // such run is `DoesNotExist`.
   SIMLIN_ERROR_CODE_INTERRUPTED = 46,
+  // A run that began cannot go on from the time it has come to, which the
+  // message says. `simlin_sim_get_stepcount` and `simlin_sim_get_series` have
+  // the rows up to then.
+  SIMLIN_ERROR_CODE_RUN_STOPPED = 47,
 } SimlinErrorCode;
 
 // Error kind categorizing where in the project the error originates.
@@ -2041,8 +2045,9 @@ void simlin_sim_run_to(SimlinSim *sim, double time, SimlinError **out_error);
 // - `sim` must be a valid pointer to a SimlinSim
 void simlin_sim_run_to_end(SimlinSim *sim, SimlinError **out_error);
 
-// Gets the number of time steps in the results, or of a run that is not at its end
-// that it has saved so far. It is an error to ask before it has run at all.
+// Gets the number of rows there are: of a run that is over, or of one that stopped
+// on its way or was run to a time, those up to there. It is an error to ask before
+// it has run at all.
 //
 // # Safety
 // - `sim` must be a valid pointer to a SimlinSim

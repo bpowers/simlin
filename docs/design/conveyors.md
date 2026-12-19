@@ -3,6 +3,7 @@
 What a conveyor does in Simlin, where each rule is from, and what is not settled.
 The code is simlin-compiler's: `belt.rs` has what is on a conveyor and how it moves, and `lower/conveyor.rs` everything else, as equations.
 Both cite these sources where they use them, and `src/simlin-compiler/src/tests/conveyors.rs` holds each rule in a line or two.
+`tests/rides.rs` beside it is a conveyor by these rules alone, which shares nothing with the crate, and random models are held to it.
 
 **Sources.**
 
@@ -29,6 +30,7 @@ On the way some may leak.
   A transit time that is no whole number of steps is rounded to one, half a step or more up, with a warning; there is always one slat.
 - Material rides as long as the transit time was when it entered.
   So where the transit time falls, what enters later may leave first, and what lands on the same slat leaves together.
+  Until then each leaks as it would by itself: what is on one slat by rides of two lengths is two lots.
   Stella's other kind, the FIFO conveyor, is not simulated.
 - The conveyor's value is all that is on it.
 
@@ -92,6 +94,7 @@ A model with a conveyor runs by Euler's method, and is refused under another.
 - **An option that we do not have** is kept with the conveyor (`datamodel::Conveyor::other_options`) and saved, and a model whose numbers it may change is refused with its name.
   The one that is known from a file is `force_leak_fraction`, which by its name is isee's "Leak same fraction for all durations"; that says something only where an inflow is spread, so `depreciate.stmx`, which has it, runs.
   How Stella writes "FIFO" and "Ignore losses from earlier leak zones" is not known.
+  An option that its file has as `isee:fifo` is kept and saved as that.
   The second can be set in Simlin's own formats (`ignore_earlier_zone_losses`), and is lost in an XMILE file, which the check of a save says.
 - **Of an arrayed conveyor** each option is one equation, over the conveyor's dimensions.
   XMILE lets an `<element>` have a transit time of its own; what is there is not kept, which the list of what a file has that is not kept says.
@@ -100,13 +103,17 @@ A model with a conveyor runs by Euler's method, and is refused under another.
 ## What flows in
 
 - Nothing flows in backwards, and an inflow that is not a number brings nothing.
-- **Room** is the capacity less what is on it, plus what leaves in this step.
+- **An inflow that is an input of its model** has to be what it is outside, where it goes on as it was.
+  So it is refused where the conveyor may hold some of it back, by a capacity, a limit, an arrest or as a discrete one: that would be lost.
+  Put those on a conveyor outside, or let the module have the stock that the flow leaves.
+- **Room** is the capacity less what is on it, plus what leaves in this step, by leaks too.
   Inflows are served in the order that the stock lists them, while there is room and the limit is not reached.
   What a flow does not bring stays in the stock that it comes from, and whatever reads the flow reads what it brought.
 - **What another conveyor delivers is never turned away**, by a capacity or by a limit, though it takes up room.
   For the same reason a conveyor that another one feeds cannot be arrested, as in Stella.
 - **A discrete conveyor** takes whole units.
   Of each inflow, what is short of a unit is remembered, and enters with what makes it whole.
+  Ten tenths are a unit, though their sum is less by the last bit.
   Its limit is for a unit of time: all of it may enter in one step, and then no more until the next unit begins.
 
 **Where it lands**, by `isee:spreadflow`:
@@ -126,6 +133,8 @@ The one real model that uses a table (`test/conveyors/sir_social_distancing_mixn
 ## What leaks
 
 A leak has a zone, a part of the way from where material enters (0) to the exit (1), and leaks nowhere else.
+It leaks from the slats whose middles are in its zone.
+A zone that is too narrow for the middle of any has the slat that its own middle is on, so that its fraction leaks all the same.
 
 - **A linear leak's** fraction is of what comes in: over its zone it takes that much of it, the same in each step.
   The fraction is read at each step.
@@ -138,6 +147,8 @@ A leak has a zone, a part of the way from where material enters (0) to the exit 
 - Leaks whose fractions come to more than 1 are told of, where they are numbers.
 - **A leak of whole units** (`<leak_integers/>`) adds up what is due and lets it go a unit at a time, from the slats nearest the exit.
 - A fraction below 0, or one that is not a number, is none, and a linear one above 1 is 1.
+
+A slat with 10 on it and 0.5 a step to leak in 10 steps ends with nothing, and not with what rounding leaves: later material that is spread as what is there would follow it.
 
 ## What it starts with
 
@@ -155,9 +166,18 @@ Of an array of conveyors they are of the elements where it says so, `MAX(belt[*]
 
 ## When a run stops
 
-A transit time that is not above 0, is not a number, or is more than a million steps stops the run, whenever it comes to that, with a sentence that has the conveyor, the time and the value: `belt: at time 6.5 the transit time is 0, and it has to be more than 0`.
-So do belts that would together, and with the lines of `DELAY`, hold more numbers than there is room for.
-One that is not heeded, since `sample` is false or the conveyor is arrested, stops nothing.
+A run stops where a conveyor comes to something that has no meaning, or that would never end.
+It says which conveyor, when, and what the number is, `belt: at time 6.5 the transit time is 0, and it has to be more than 0`, and has the rows up to then.
+Where the conveyor's model is used more than once it says in which use: `in 'north', at time 6.5 ...`.
+
+- **The transit time** is not above 0, or is not a number, or is more than a million steps.
+  One that is not heeded, since `sample` is false or the conveyor is arrested, stops nothing.
+- **There is no room**: the belts would together, and with the lines of `DELAY`, hold more numbers than a run may.
+- **It would take too long**: what is on the belts, moved along in every step of the run, would be more numbers than a run may move, 1e10 (`Limits::moved`), which is a quarter of a minute at most.
+- **It starts with less than nothing.**
+  isee's pages say nothing of a conveyor that does, and each other rule would then have to say what a leak of less than nothing is.
+- **An inflow that is an input of its model is less than nothing.**
+  Outside it flows that way.
 
 ## Units
 
@@ -172,7 +192,7 @@ A person with Stella could settle them with a small model each.
 
 - Which slats a leak of whole units takes from.
 - How a discrete conveyor's first contents become whole: isee's pages and XMILE have three accounts.
-- What two lots on one slat leak that came by different transit times.
+- What a leak does whose zone is too narrow for the middle of any slat.
 - What `dest` does as a conveyor shortens.
 - Whether a leak that lands on another conveyor by `source` is there a step later, as here, or at once.
 - That an arrayed flow of conveyors is summed where it joins a stock that is not arrayed, as in `test/conveyors/covid19_severity.stmx`: nothing says so, but nothing else keeps what flows.

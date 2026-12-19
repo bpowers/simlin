@@ -24,7 +24,7 @@ use super::models::{Model, ModelVar, VarKind, unknown_variable};
 use super::reference::Read;
 use super::{Class, Failed, Fault, Flat, Lower, Lowered, Var};
 use crate::arithmetic::STEP_TOLERANCE;
-use crate::belt::{Leak, Part, Place, Shape};
+use crate::belt::{Leak, Part, Place, ROUNDING, Shape};
 use crate::dims::{DimId, Pairing};
 use crate::finding::FindingKind;
 use crate::function::Function;
@@ -181,6 +181,11 @@ impl Sum {
 
     fn floor(self) -> Sum {
         Sum::Floor(Box::new(self))
+    }
+
+    /// The whole units that there are of this.
+    fn units(self) -> Sum {
+        (self + Sum::Number(ROUNDING)).floor()
     }
 
     /// This, or nothing while a conveyor stands still.
@@ -565,11 +570,10 @@ impl Lower<'_> {
         for (flow, name) in &c.inflows {
             tables.push(name.as_ref().map(|name| self.spread_by(at(*flow), name)));
         }
-        let holds_back = options[1..3]
-            .iter()
-            .chain(&options[4..])
-            .any(Option::is_some);
+        let mut limits = options[1..3].iter().chain(&options[4..]);
+        let holds_back = c.shape.is_discrete || limits.any(Option::is_some);
         self.same_shapes(v, &c, first, holds_back, &mut wrong);
+        self.refuse_ports(scope, &c, holds_back, &mut wrong);
         let start = self.clauses(v, model, i, false);
         let start = start.unwrap_or_else(|w| {
             wrong.extend(w);
@@ -663,9 +667,30 @@ impl Lower<'_> {
             say(i, "is where its contents leave");
         }
         if let Some(i) = c.inflows.iter().map(|f| f.0).find(is_other)
-            && (holds_back || c.shape.is_discrete)
+            && holds_back
         {
             say(i, "how much of it each may hold back is not clear");
+        }
+    }
+
+    /// Refuses a flow that is an input of its model where the conveyor may make
+    /// another number of it than it is given: outside, the flow it is given goes on
+    /// as it was, and what the conveyor holds back of that would be lost.
+    fn refuse_ports(&self, scope: u32, c: &Conveyor, holds_back: bool, wrong: &mut Vec<Failed>) {
+        let super::Scope { bound, first, .. } = &self.flat.scopes[scope as usize];
+        let inflows = c.inflows.iter().filter(|_| holds_back).map(|f| f.0);
+        let ends = c.outflows.iter().take(1).map(|f| f.0);
+        let why = [
+            "the conveyor may hold back some of what flows there, which would be lost outside",
+            "how much leaves a conveyor is its own to say",
+        ];
+        let all = inflows.zip(std::iter::repeat(why[0]));
+        for (i, why) in all.chain(ends.zip([why[1]])) {
+            if bound.contains(&i) {
+                let name = self.names.str(self.flat.var(VarId(first + i)).name);
+                let message = format!("'{name}' is an input of its model, and {why}");
+                wrong.push(of_conveyor(message));
+            }
         }
     }
 
@@ -751,7 +776,8 @@ impl Lower<'_> {
     /// in order, while there is room and the limit is not reached. Gives what each
     /// asks for.
     fn inflows(&mut self, c: &FlatConveyor, model: usize) -> Lowered<Vec<(VarId, VarId)>> {
-        let first = self.flat.scopes[self.flat.var(c.var).scope as usize].first;
+        let scope = self.flat.var(c.var).scope;
+        let first = self.flat.scopes[scope as usize].first;
         // What another conveyor delivers is never turned away: "the conveyor
         // itself determines the value of the outflow" (isee's help, "Traditional
         // Conveyor Computation").
@@ -778,8 +804,13 @@ impl Lower<'_> {
             for &flow in &theirs {
                 left = left - Sum::Of(self.moved(flow)?);
             }
+            // On one that is full there is none, and not what rounding leaves, or a
+            // speck of material would hold a place on it.
+            let least = Sum::Of(capacity) * Sum::Number(1e-12);
+            let is_full = two(Binary::Lt, left.clone(), least);
+            let left = Sum::If(Box::new([is_full, Sum::Number(0.0), left.or_none()]));
             let top = self.beside(c.var, "room", Class::Value)?;
-            self.write(top, left.or_none())?;
+            self.write(top, left)?;
             tops.push(top);
             room = Some(top);
         }
@@ -808,14 +839,20 @@ impl Lower<'_> {
         // What is left of each once the inflows so far are served; and of the
         // room, for whole units.
         let mut tops: Vec<Sum> = tops.into_iter().map(Sum::Of).collect();
-        let mut units_left = room.map(|room| Sum::Of(room).floor());
+        let mut units_left = room.map(|room| Sum::Of(room).units());
         let mut all_asked = Vec::with_capacity(ours.len());
         for (k, &flow) in ours.iter().enumerate() {
             let Some(asked) = self.given(flow) else {
                 continue;
             };
             all_asked.push((flow, asked));
-            let asked = Sum::Of(asked).or_nothing();
+            // One from outside its model has to be what it is there: the belt says so
+            // if that is less than nothing.
+            let is_ours = !self.flat.scopes[scope as usize]
+                .bound
+                .contains(&(flow.0 - first));
+            let asked = Sum::Of(asked);
+            let asked = if is_ours { asked.or_nothing() } else { asked };
             let moved = self.moved(flow)?;
             if tops.is_empty() && c.arrest.is_none() && !is_discrete {
                 self.write(flow, asked)?;
@@ -835,7 +872,7 @@ impl Lower<'_> {
                 // Whole units enter, and what is short of one waits for the rest.
                 let part = self.state(flow, "part", Sum::Number(0.0))?;
                 let sum = Sum::Of(part) + Sum::Of(cleared);
-                let units = sum.clone().floor();
+                let units = sum.clone().units();
                 let units = match &units_left {
                     Some(left) => units.at_most(left.clone()),
                     None => units,
