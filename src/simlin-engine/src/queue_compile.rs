@@ -2448,8 +2448,16 @@ mod tests {
     fn equation_reading_queue_driven_outflow_is_rejected() {
         // An ordinary aux reading the queue's driven outflow would see the
         // pre-pass placeholder 0 (the pass runs after Flows), so `x` would be 0
-        // every step instead of 20. Reject it loudly (§2 "Driven outflow").
-        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+        // every step instead of 20, and so would a module it feeds. Reject it
+        // loudly (§2 "Driven outflow").
+        for reader in [
+            r#"<aux name="x"><eqn>into_service * 2</eqn></aux>"#,
+            r#"<module name="x"><connect to="x.rate" from="into_service"/></module>
+            </variables></model><model name="x"><variables>
+            <aux name="rate" access="input"><eqn>0</eqn></aux>"#,
+        ] {
+            let xml = format!(
+                r#"<?xml version="1.0" encoding="utf-8"?>
 <xmile version="1.0" xmlns="http://docs.oasis-open.org/xmile/ns/XMILE/v1.0">
   <header><name>q</name><vendor>t</vendor><product version="1.0">t</product></header>
   <sim_specs method="Euler"><start>0</start><stop>2</stop><dt>0.5</dt></sim_specs>
@@ -2457,18 +2465,20 @@ mod tests {
     <stock name="waiting"><eqn>0</eqn><inflow>arrivals</inflow><outflow>into_service</outflow><queue/></stock>
     <flow name="arrivals"><eqn>10</eqn><non_negative/></flow>
     <flow name="into_service"><eqn>0</eqn></flow>
-    <aux name="x"><eqn>into_service * 2</eqn></aux>
+    {reader}
   </variables></model>
-</xmile>"#;
-        let project = parse(xml);
-        let (code, msg) =
-            expand_queues(&project, &project.models[0].name).expect_err("reader must be rejected");
-        assert_eq!(code, ErrorCode::QueueDrivenFlowRead);
-        assert!(
-            msg.contains("into_service"),
-            "message names the outflow: {msg}"
-        );
-        assert!(msg.contains('x'), "message names the reader: {msg}");
+</xmile>"#
+            );
+            let project = parse(&xml);
+            let (code, msg) = expand_queues(&project, &project.models[0].name)
+                .expect_err("reader must be rejected");
+            assert_eq!(code, ErrorCode::QueueDrivenFlowRead);
+            assert!(
+                msg.contains("into_service"),
+                "message names the outflow: {msg}"
+            );
+            assert!(msg.contains('x'), "message names the reader: {msg}");
+        }
     }
 
     #[test]
