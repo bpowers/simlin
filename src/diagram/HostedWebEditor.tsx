@@ -10,11 +10,19 @@ import { Editor, ProtobufProjectData } from './Editor';
 import Button from './components/Button';
 import CircularProgress from './components/CircularProgress';
 import { ErrorBoundary } from './ErrorBoundary';
-import { LoadErrorReason, ProjectEndpoint, SaveErrorReason, loadProject, saveProject } from './hosted-web-editor-core';
+import {
+  LoadErrorReason,
+  ProjectEndpoint,
+  SaveErrorReason,
+  loadProject,
+  projectApiPath,
+  saveProject,
+} from './hosted-web-editor-core';
 // Imported as a namespace so the delete-flow navigation and DELETE go through
 // `core.*`, which a test can intercept with a spy (jsdom's
 // window.location.assign is itself non-spyable).
 import * as core from './hosted-web-editor-core';
+import { discard, projectLeft, setUnsaved, takeBack, whenClosed, type UnsavedProject } from './unsaved-projects';
 
 import styles from './HostedWebEditor.module.css';
 
@@ -81,6 +89,12 @@ export function HostedWebEditor(props: HostedWebEditorProps): React.ReactElement
   // Cleared on a successful save and irrelevant after the reload recovery.
   const staleVersion = React.useRef<number | undefined>(undefined);
 
+  // The project came from what could not be saved the last time it was left.
+  const [takenBack, setTakenBack] = React.useState(false);
+  // What the last save could not save. Kept beside the state, which is gone
+  // when the project is saved after it was left.
+  const failed = React.useRef<Pick<UnsavedProject, 'reason' | 'work'> | undefined>(undefined);
+
   const getBaseURL = (): string => props.baseURL ?? baseURL;
 
   // The project endpoint is rebuilt per call (cheap) so escaped async callbacks
@@ -90,6 +104,7 @@ export function HostedWebEditor(props: HostedWebEditorProps): React.ReactElement
     username,
     projectName,
   });
+  const path = projectApiPath(makeEndpoint());
 
   // Mount guard for post-await setState, mirroring the class's `unmounted` flag.
   // Cleared in the effect cleanup so a load that already left the macrotask queue
@@ -123,6 +138,19 @@ export function HostedWebEditor(props: HostedWebEditorProps): React.ReactElement
   const runLoad = async (): Promise<void> => {
     loadAttemptAuth.current = latestAuth.current;
     loadInFlight.current = true;
+    // Left a moment ago, it may still be on its way to the server.
+    await whenClosed(path);
+    if (!mounted.current) {
+      return;
+    }
+    const work = readOnlyMode ? undefined : takeBack(path)?.work;
+    if (work !== undefined) {
+      loadInFlight.current = false;
+      setTakenBack(true);
+      setProjectBinary(work.data);
+      setProjectVersion(work.version);
+      return;
+    }
     const result = await loadProject(makeEndpoint());
     loadInFlight.current = false;
     if (!mounted.current) {
@@ -205,11 +233,13 @@ export function HostedWebEditor(props: HostedWebEditorProps): React.ReactElement
 
   const handleSave = async (project: ProtobufProjectData, currVersion: number): Promise<number | undefined> => {
     if (readOnlyMode) return undefined;
+    const work = { data: project.data, version: currVersion };
 
     if (staleVersion.current === currVersion) {
       // A known-stale version: re-POSTing would just 409 again (see the
       // staleVersion comment above). The conflict banner is already up; keep
       // the editor's in-memory work intact and skip the request.
+      failed.current = { reason: 'conflict', work };
       return undefined;
     }
 
@@ -218,13 +248,30 @@ export function HostedWebEditor(props: HostedWebEditorProps): React.ReactElement
       if (result.reason === 'conflict') {
         staleVersion.current = currVersion;
       }
+      failed.current = { reason: result.reason, work };
       setSaveFailure({ reason: result.reason, message: result.message });
       return undefined;
     }
+    failed.current = undefined;
     staleVersion.current = undefined;
     setSaveFailure(undefined);
     setProjectVersion(result.version);
     return result.version;
+  };
+
+  const handleUnsaved = (unsaved: boolean): void => setUnsaved(path, unsaved);
+
+  // Left, the project is saved while the person goes on elsewhere.
+  const handleClose = (closed: Promise<boolean>): void => {
+    projectLeft(
+      path,
+      closed.then((saved) => (saved ? undefined : { path, username, projectName, reason: 'other', ...failed.current })),
+    );
+  };
+
+  const handleReload = (): void => {
+    discard(path);
+    core.reloadPage();
   };
 
   const handleDelete = async (): Promise<void> => {
@@ -234,6 +281,7 @@ export function HostedWebEditor(props: HostedWebEditorProps): React.ReactElement
     // stays open for a retry) can surface the message; once a project loads,
     // loadFailure is no longer rendered. On success it returns the home URL.
     const homeUrl = await core.deleteProject(makeEndpoint());
+    discard(path);
     // Full navigation back to the project list so it refetches without the
     // just-deleted project. Routed through the core namespace so it is mockable.
     core.redirectToHome(homeUrl);
@@ -295,7 +343,7 @@ export function HostedWebEditor(props: HostedWebEditorProps): React.ReactElement
         // Reload discards local work, so it is styled as a destructive choice,
         // not the primary happy path; "keep editing" is simply not clicking.
         action = (
-          <Button variant="outlined" color="error" size="small" onClick={() => core.reloadPage()}>
+          <Button variant="outlined" color="error" size="small" onClick={handleReload}>
             Reload and discard my changes
           </Button>
         );
@@ -353,7 +401,11 @@ export function HostedWebEditor(props: HostedWebEditorProps): React.ReactElement
           initialProjectVersion={projectVersion}
           name={projectName}
           embedded={embedded}
+          initialProjectUnsaved={takenBack}
           onSave={handleSave}
+          onUnsaved={readOnlyMode ? undefined : handleUnsaved}
+          onClose={readOnlyMode ? undefined : handleClose}
+          onReload={handleReload}
           onDeleteProject={readOnlyMode ? undefined : handleDelete}
           readOnlyMode={readOnlyMode}
           moduleCreationEnabled={moduleCreationEnabled}

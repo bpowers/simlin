@@ -18,10 +18,12 @@ import { useLocation, Route, RouteComponentProps, Switch, Redirect } from 'woute
 
 import { defined } from '@simlin/core/common';
 import { HostedWebEditor } from '@simlin/diagram/HostedWebEditor';
+import { whenClosed } from '@simlin/diagram/unsaved-projects';
 
 import Home from './Home';
 import { Login } from './Login';
 import { NewUser } from './NewUser';
+import { UnsavedNotice } from './UnsavedNotice';
 import { User } from './User';
 
 import styles from './App.module.css';
@@ -317,6 +319,8 @@ export function InnerApp(): React.JSX.Element {
   // network calls fail we still clear local state rather than leaving the
   // user stuck "logged in" with no way out.
   const handleLogout = React.useCallback(async (): Promise<void> => {
+    // A project that was just left is saved with this session.
+    await whenClosed();
     try {
       await fetch(`${getBaseURL()}/session`, {
         credentials: 'same-origin',
@@ -454,6 +458,7 @@ export function InnerApp(): React.JSX.Element {
         <Route path="/new" component={home} />
         <Route path="/:username/:projectName" component={editor} />
       </Switch>
+      {state.user ? <UnsavedNotice user={state.user.id} /> : null}
     </div>
   );
 }

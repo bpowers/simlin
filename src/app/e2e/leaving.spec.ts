@@ -1,0 +1,204 @@
+// Copyright 2026 The Simlin Authors. All rights reserved.
+// Use of this source code is governed by the Apache License,
+// Version 2.0, that can be found in the LICENSE file.
+
+/**
+ * What becomes of the last change when a project is left, or its tab closed,
+ * right after it: with an engine and a server that take their time, and with a
+ * server that will not have it.
+ */
+
+import * as http from 'node:http';
+
+import { expect, test, type Page } from '@playwright/test';
+
+import type { JsonModel, JsonViewElement } from '@simlin/engine';
+
+import { holdWorker, Site } from './site';
+
+let site: Site;
+/** How the server takes a save, and what it did, in turn. */
+const server = { delay: 0, refuse: 0, asked: [] as string[] };
+
+test.beforeAll(async () => {
+  site = await Site.start();
+  const listener = (site as unknown as { server: http.Server }).server;
+  const [answer] = listener.listeners('request') as http.RequestListener[];
+  listener.removeAllListeners('request');
+  listener.on('request', (request: http.IncomingMessage, response: http.ServerResponse) => {
+    const json = (status: number, value: unknown): void => {
+      response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value));
+    };
+    if (request.url === '/api/projects') {
+      json(200, []);
+    } else if (request.url === '/session') {
+      server.asked.push('sign out');
+      json(200, {});
+    } else if (request.method === 'GET') {
+      answer(request, response);
+    } else {
+      setTimeout(() => {
+        // Given up by the browser before it was through.
+        if (request.destroyed) {
+          return;
+        }
+        server.asked.push('save');
+        if (server.refuse > 0) {
+          json(server.refuse, { error: 'not now' });
+        } else {
+          answer(request, response);
+        }
+      }, server.delay);
+    }
+  });
+});
+test.afterAll(async () => {
+  await site.stop();
+});
+test.beforeEach(() => {
+  Object.assign(server, { delay: 0, refuse: 0, asked: [] });
+});
+
+const viewBox = { x: 0, y: 0, width: 1280, height: 900 };
+const model = (equation = '1'): Partial<JsonModel> =>
+  ({
+    auxiliaries: [{ name: 'one', equation }],
+    views: [{ viewBox, elements: [{ type: 'aux', uid: 1, name: 'one', x: 400, y: 300, labelSide: 'bottom' }] }],
+  }) as unknown as Partial<JsonModel>;
+
+async function place(name: string): Promise<[number, number]> {
+  const { x, y } = (await site.saved(name)).views![0].elements![0] as JsonViewElement & { x: number; y: number };
+  return [x, y];
+}
+
+async function drag(page: Page, from: [number, number], to: [number, number]): Promise<void> {
+  await page.mouse.move(...from);
+  await page.mouse.down();
+  await page.mouse.move(...to, { steps: 6 });
+  await page.mouse.up();
+}
+
+async function exit(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await page.getByRole('link', { name: 'Exit' }).click();
+}
+
+const home = (page: Page) => page.getByRole('button', { name: 'New Project' }).first();
+const go = (page: Page, to: string): Promise<void> =>
+  page.evaluate((path) => window.history.pushState({}, '', path), to);
+const editor = (page: Page) => page.locator('svg.simlin-canvas');
+
+/** Has the browser close the tab, and tells whether it asked first. Asked, it stays unless told to go. */
+async function closeTab(page: Page, leave: boolean): Promise<boolean> {
+  let asked = false;
+  page.once('dialog', (dialog) => {
+    asked = dialog.type() === 'beforeunload';
+    void (leave ? dialog.accept() : dialog.dismiss());
+  });
+  await page.close({ runBeforeUnload: true });
+  await expect.poll(() => asked || page.isClosed()).toBe(true);
+  return asked;
+}
+
+test('a change made just before leaving is saved, while the person goes on', async ({ page }) => {
+  await site.keep('left', model());
+  await site.open(page, 'left', false);
+  await holdWorker(page, { delay: 1500 });
+  server.delay = 1500;
+  // Two changes, so that one still waits behind the other.
+  await drag(page, [400, 300], [450, 380]);
+  await drag(page, [450, 380], [500, 460]);
+  await exit(page);
+  await expect(home(page)).toBeVisible({ timeout: 1000 });
+  expect(await place('left')).toEqual([400, 300]);
+  // Opened again at once, it is shown as it was left, not as the server still has it.
+  await go(page, '/me/left');
+  await expect(editor(page)).toBeVisible({ timeout: 20_000 });
+  expect(await place('left')).toEqual([500, 460]);
+  await holdWorker(page, { delay: 0 });
+  await drag(page, [500, 460], [520, 460]);
+  // By the browser's own button, too.
+  await page.goBack();
+  await expect(home(page)).toBeVisible({ timeout: 1000 });
+  await expect.poll(() => place('left'), { timeout: 10_000 }).toEqual([520, 460]);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('a change that could not be saved after leaving is told of, and is there to go back to', async ({ page }) => {
+  await site.keep('failed', model());
+  await site.open(page, 'failed', false);
+  server.refuse = 503;
+  await drag(page, [400, 300], [450, 380]);
+  await exit(page);
+  const notice = page.getByRole('alert');
+  await expect(notice).toContainText('Your last changes to failed are not saved');
+  expect(await place('failed')).toEqual([400, 300]);
+  expect(await closeTab(page, false)).toBe(true);
+
+  server.refuse = 0;
+  await notice.getByRole('link', { name: 'Go back to them' }).click();
+  await expect(editor(page)).toBeVisible();
+  await expect(notice).toHaveCount(0);
+  await expect.poll(() => place('failed')).toEqual([450, 380]);
+  await drag(page, [450, 380], [450, 400]);
+  await expect.poll(() => place('failed')).toEqual([450, 400]);
+
+  // Or to let go of.
+  server.refuse = 503;
+  await drag(page, [450, 400], [600, 400]);
+  await exit(page);
+  await notice.getByRole('button', { name: 'Discard them' }).click();
+  await expect(notice).toHaveCount(0);
+  expect(await closeTab(page, true)).toBe(false);
+  expect(await place('failed')).toEqual([450, 400]);
+});
+
+test('the browser asks before the tab is closed only while something is not saved', async ({ page }) => {
+  await site.keep('asks', model());
+  await site.open(page, 'asks', false);
+  // Looked around in and run, but not changed.
+  await page.mouse.move(700, 600);
+  await page.mouse.wheel(40, 40);
+  await page.waitForTimeout(500);
+  await page.mouse.wheel(-40, -40);
+  await page.reload();
+  await expect(editor(page)).toBeVisible();
+
+  await holdWorker(page, { delay: 800 });
+  server.delay = 800;
+  await drag(page, [400, 300], [450, 380]);
+  expect(await closeTab(page, false)).toBe(true);
+  await expect.poll(() => place('asks')).toEqual([450, 380]);
+  await page.waitForTimeout(300);
+  expect(await closeTab(page, true)).toBe(false);
+});
+
+test('one project is never saved over another that is opened straight from it', async ({ page }) => {
+  await site.keep('first', model('111'));
+  await site.keep('second', model('222'));
+  await site.open(page, 'first', false);
+  await holdWorker(page, { delay: 700 });
+  await drag(page, [400, 300], [450, 380]);
+  await go(page, '/me/second');
+  await expect(editor(page)).toBeVisible();
+  await page.waitForTimeout(300);
+  await drag(page, [400, 300], [300, 200]);
+  await expect.poll(() => place('second')).toEqual([300, 200]);
+  expect(await place('first')).toEqual([450, 380]);
+  const equations = await Promise.all(
+    ['first', 'second'].map(async (n) => (await site.saved(n)).auxiliaries[0].equation),
+  );
+  expect(equations).toEqual(['111', '222']);
+});
+
+test('signing out waits for the project that was just left', async ({ page }) => {
+  await site.keep('out', model());
+  await site.open(page, 'out', false);
+  server.delay = 1000;
+  await drag(page, [400, 300], [450, 380]);
+  await exit(page);
+  await page.locator('button[aria-haspopup=true]').click();
+  await page.getByRole('menuitem', { name: 'Logout' }).click();
+  await expect.poll(() => server.asked).toEqual(['save', 'sign out']);
+  expect(await place('out')).toEqual([450, 380]);
+});

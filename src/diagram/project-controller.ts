@@ -182,6 +182,10 @@ export interface ProjectSnapshot {
   // because the restored project no longer contains the viewed model. The
   // Editor watches this to clear its own selection/details/tool UI state.
   readonly navResetSeq: number;
+  // True while there is something the host does not have: an edit or an undo on
+  // its way, or one that landed and that no save has carried yet. A failed save
+  // leaves it true until one goes well.
+  readonly unsaved: boolean;
 }
 
 /** The subset of the engine `Project` API the controller depends on. */
@@ -254,6 +258,8 @@ export interface ProjectControllerConfig {
   // saves. Ignored when the view is absent or the viewport is unusable (a
   // non-finite coordinate, a non-positive zoom).
   readonly initialViewport?: Viewport;
+  // The input has changes that were never saved: it is saved once it is open.
+  readonly initialProjectUnsaved?: boolean;
   readonly openProtobuf: (data: Uint8Array) => Promise<EngineApi>;
   readonly openJson: (data: string) => Promise<EngineApi>;
   readonly save: (
@@ -769,6 +775,12 @@ type MaintenanceKind = 'save' | 'errors' | 'connectors' | 'sim';
 const QUICK_RUN_ORDER: readonly MaintenanceKind[] = ['save', 'sim', 'errors', 'connectors'];
 const SLOW_RUN_ORDER: readonly MaintenanceKind[] = ['save', 'errors', 'connectors', 'sim'];
 
+/** A project on its way to the host, and how many of the `changes` it has in it. */
+interface PendingSave {
+  readonly project: { readonly format: 'protobuf'; data: Uint8Array } | { readonly format: 'json'; data: string };
+  readonly changes: number;
+}
+
 interface ItemBase {
   readonly settle: (landed: boolean) => void;
 }
@@ -869,11 +881,15 @@ export class ProjectController {
   // --- save flush (outside the executor: a host save is a network call, not
   // an engine call, and must not hold edits back)
   private inSave = false;
-  private queuedSave: { format: 'protobuf'; data: Uint8Array } | { format: 'json'; data: string } | undefined =
-    undefined;
+  private queuedSave: PendingSave | undefined = undefined;
+  // How often there was something new to save, and how much of that the last
+  // acknowledged save had in it. They are equal when everything is saved.
+  private changes = 0;
+  private savedChanges = 0;
 
   // --- lifecycle
   private disposed = false;
+  private closing = false;
 
   // --- publication
   private snapshot: ProjectSnapshot;
@@ -895,6 +911,7 @@ export class ProjectController {
     this.projectVersion = config.initialProjectVersion;
     this.serverVersion = config.initialProjectVersion;
     this.projectHistory = config.input.format === 'protobuf' ? [config.input.data] : [];
+    this.changes = config.initialProjectUnsaved ? 1 : 0;
     this.snapshot = this.buildSnapshot();
   }
 
@@ -936,6 +953,7 @@ export class ProjectController {
       restoreSeq: this.restoreSeq,
       engineUnavailable: this.engineUnavailable,
       navResetSeq: this.navResetSeq,
+      unsaved: this.unsaved(),
     };
   }
 
@@ -1069,6 +1087,10 @@ export class ProjectController {
 
   private editsQueued(): boolean {
     return this.queue.some((item) => item.kind === 'edit' || item.kind === 'undoRedo');
+  }
+
+  private unsaved(): boolean {
+    return this.changes !== this.savedChanges || this.editsQueued();
   }
 
   private undoRedoQueued(): boolean {
@@ -1345,6 +1367,12 @@ export class ProjectController {
       return;
     }
     for (const kind of kinds) {
+      if (kind === 'save') {
+        this.changes += 1;
+      } else if (this.closing) {
+        // No one is there to see it.
+        continue;
+      }
       this.maintenance.add(kind);
     }
     this.kick();
@@ -1494,6 +1522,9 @@ export class ProjectController {
       }
       this.notify();
     });
+    if (this.changes !== this.savedChanges) {
+      this.requestMaintenance('save');
+    }
     this.requestMaintenance('errors', 'connectors', 'sim');
   }
 
@@ -1957,11 +1988,12 @@ export class ProjectController {
   }
 
   private async serializeForSave(engine: EngineApi): Promise<void> {
+    const { changes } = this;
     const project =
       this.config.input.format === 'json'
         ? { format: 'json' as const, data: await engine.serializeJson() }
         : { format: 'protobuf' as const, data: await engine.serializeProtobuf() };
-    void this.flushSave(project);
+    void this.flushSave({ project, changes });
   }
 
   /**
@@ -1976,18 +2008,17 @@ export class ProjectController {
    * in a finally block: a thrown host save must not leave it stuck true, or
    * every later save would queue forever.
    */
-  private async flushSave(
-    project: { format: 'protobuf'; data: Uint8Array } | { format: 'json'; data: string },
-  ): Promise<void> {
+  private async flushSave(pending: PendingSave): Promise<void> {
     if (this.inSave) {
-      this.queuedSave = project;
+      this.queuedSave = pending;
       return;
     }
     this.inSave = true;
     try {
-      const version = await this.config.save(project, this.serverVersion);
+      const version = await this.config.save(pending.project, this.serverVersion);
       if (version) {
         this.serverVersion = version;
+        this.savedChanges = pending.changes;
         this.notify();
       }
     } catch (err) {
@@ -2092,6 +2123,31 @@ export class ProjectController {
   }
 
   // --- engine lifecycle
+
+  /**
+   * Dispose once every edit is applied and saved, and say whether all of them
+   * are. A save that had failed is tried once more. Edits are taken until then:
+   * what is torn down with the editor may still have one to make.
+   */
+  async close(): Promise<boolean> {
+    await Promise.resolve();
+    this.closing = true;
+    for (const kind of this.maintenance) {
+      if (kind !== 'save') {
+        this.maintenance.delete(kind);
+      }
+    }
+    if (this.unsaved()) {
+      if (this.changes !== this.savedChanges && !this.inSave) {
+        this.maintenance.add('save');
+      }
+      this.kick();
+      await this.whenIdle();
+    }
+    const saved = !this.unsaved();
+    await this.dispose();
+    return saved;
+  }
 
   /**
    * Latch the controller disposed and release the engine once the running item

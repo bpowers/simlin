@@ -396,6 +396,17 @@ interface EditorPropsBase {
   // the page. A host whose page reload would not reload the project (or would
   // discard more than the Editor) supplies its own.
   onReload?: () => void;
+  // The initial project has changes that were never saved: they are, at once.
+  initialProjectUnsaved?: boolean;
+  // Told when there starts and stops being something that `onSave` has not
+  // taken: an edit on its way to the engine, or a save that has not gone well.
+  // It is told after the unmount as well, while `onClose` says it is closing.
+  onUnsaved?: (unsaved: boolean) => void;
+  // For a host that can go on without the Editor: on unmount what is not saved
+  // yet is, through `onSave`, and this is given the end of it, true if all of it
+  // was. Without it the unmount drops what is on its way, which is right for a
+  // host that unmounts to show another version of the project.
+  onClose?: (closed: Promise<boolean>) => void;
 }
 
 export type EditorProps = EditorPropsBase & ProjectInputProps;
@@ -501,6 +512,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
           ? { format: 'protobuf', data: p.initialProjectBinary }
           : { format: 'json', data: p.initialProjectJson },
       initialViewport: p.initialViewport,
+      initialProjectUnsaved: p.initialProjectUnsaved,
       // The concrete engine Project/Model/Run structurally satisfy the
       // controller's EngineApi surface; cast through unknown to bridge the
       // nominal type difference.
@@ -634,6 +646,14 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     // identity drive the re-render; an unchanged snapshot is a no-op. Seed
     // state from the (fresh) snapshot in case makeController ran just above.
     setState({ controllerSnapshot: controller.getSnapshot() });
+    let unsaved = false;
+    const tellUnsaved = (): void => {
+      if (controller.getSnapshot().unsaved !== unsaved) {
+        unsaved = !unsaved;
+        latest.current.props.onUnsaved?.(unsaved);
+      }
+    };
+    tellUnsaved();
     r.unsubscribe = controller.subscribe(() => {
       const c = r.controller;
       if (c) {
@@ -643,6 +663,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
         }
         setState({ controllerSnapshot: snapshot });
       }
+      tellUnsaved();
     });
 
     // NOTE: the read-only indication is deliberately NOT appended here. It
@@ -695,13 +716,20 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
         releaseEditorRoot(root);
       }
 
+      const { onClose } = latest.current.props;
       if (r.unsubscribe) {
-        r.unsubscribe();
+        // While it is closing the host still hears what is not saved; the
+        // controller drops the subscription when it is done.
+        if (!onClose) {
+          r.unsubscribe();
+        }
         r.unsubscribe = undefined;
       }
       const controllerToDispose = r.controller;
       r.controller = undefined;
-      if (controllerToDispose) {
+      if (controllerToDispose && onClose) {
+        onClose(controllerToDispose.close());
+      } else if (controllerToDispose) {
         // dispose() resolves by contract (it swallows engine-teardown errors),
         // but attach a catch defensively so a rejected teardown can never
         // become an unhandled rejection that crashes the host.
