@@ -47,6 +47,7 @@ mod test_sir_xmile;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 pub mod vdf;
+mod written_names;
 pub mod xmile;
 
 pub use self::import_losses::ImportWarning;

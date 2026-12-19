@@ -49,6 +49,22 @@ const readFile = (file: Blob): Promise<string> => {
   });
 };
 
+// Why the server did not create the project. The body is best-effort: a proxy, the
+// body parser, or a server that failed answers with a page and not JSON.
+const createFailure = async (response: Response): Promise<string> => {
+  try {
+    const body = (await response.json()) as { error?: unknown };
+    if (typeof body?.error === 'string' && body.error !== '') {
+      return body.error;
+    }
+  } catch {
+    // no reason given
+  }
+  return response.status === 413
+    ? 'this project is too large to save'
+    : `We couldn't create your project (HTTP ${response.status}). Please try again.`;
+};
+
 export function NewProject(props: NewProjectProps): React.JSX.Element {
   const [projectNameField, setProjectNameField] = React.useState('');
   const [descriptionField, setDescriptionField] = React.useState('');
@@ -121,12 +137,7 @@ export function NewProject(props: NewProjectProps): React.JSX.Element {
 
     const status = response.status;
     if (!(status >= 200 && status < 400)) {
-      const body = await response.json();
-      const errorMsg =
-        body && body.error
-          ? (body.error as string)
-          : `We couldn't create your project (HTTP ${status}). Please try again.`;
-      setErrorMsg(errorMsg);
+      setErrorMsg(await createFailure(response));
       return;
     }
 

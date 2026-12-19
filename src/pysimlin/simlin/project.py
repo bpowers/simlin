@@ -76,6 +76,7 @@ from ._formats import (
     resolve_write_format,
 )
 from ._sync import ChangeEvent, SyncState
+from ._widget_core import user_stacklevel
 from .errors import (
     ErrorDetail,
     SimlinError,
@@ -386,6 +387,34 @@ class Project:
             raise SimlinImportError(f"Open {format.name} project returned no project")
         return ptr
 
+    @staticmethod
+    def _warn_of_losses(data: bytes, format: FileFormat, path: Path) -> None:
+        """Warn of what the file at ``path`` holds that the project opened
+        from it does not keep, or runs otherwise than the file says.
+
+        Said once, by :func:`simlin.load` and :meth:`open`; a reload of the
+        file does not say it again.
+        """
+        formats = {
+            FileFormat.MDL: lib.SIMLIN_SAVE_FORMAT_MDL,
+            FileFormat.XMILE: lib.SIMLIN_SAVE_FORMAT_XMILE,
+        }
+        if format not in formats:
+            return
+        losses_ptr = ffi.new("SimlinError **")
+        err_ptr = ffi.new("SimlinError **")
+        lib.simlin_import_losses(formats[format], data, len(data), ffi.NULL, 0, losses_ptr, err_ptr)
+        check_out_error(err_ptr, f"Report on {format.name} file")
+        if losses_ptr[0] == ffi.NULL:
+            return
+        try:
+            summary = c_to_string(lib.simlin_error_get_message(losses_ptr[0]))
+        finally:
+            lib.simlin_error_free(losses_ptr[0])
+        warnings.warn(
+            f"simlin: {path.name}: {summary}", RuntimeWarning, stacklevel=user_stacklevel()
+        )
+
     @classmethod
     def _from_bytes(cls, data: bytes, format: FileFormat) -> Project:
         """An in-memory project parsed from ``data`` in ``format``."""
@@ -441,6 +470,7 @@ class Project:
             writable=not is_read_only_suffix(p),
             disk_hash=content_hash(data),
         )
+        cls._warn_of_losses(data, fmt, p)
         if watch:
             project.watch(True)
         return project

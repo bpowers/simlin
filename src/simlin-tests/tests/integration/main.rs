@@ -25,6 +25,8 @@
 
 mod test_helpers;
 
+mod array_values;
+mod broken_equations;
 mod build_determinism;
 mod clearn_unit_errors;
 mod compiler_vector;
@@ -47,6 +49,7 @@ mod ltm_replay;
 mod ltm_snapshot_inputs;
 mod mdl_roundtrip;
 mod mdl_saves_of_arrays;
+mod mdl_saves_of_edits;
 mod mdl_saves_of_names;
 mod mdl_saves_of_xmile;
 mod mdl_saves_with_a_view;

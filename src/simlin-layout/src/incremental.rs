@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use simlin_base::common::canonicalize;
 use simlin_base::datamodel::view_element::{self, FlowPoint, LabelSide, LinkShape};
 use simlin_base::datamodel::{self, ViewElement};
-use simlin_edit::editing::Point;
+use simlin_edit::editing::{Point, Sheets, put_on_sheets};
 
 use super::elements::{
     arrayed_idents, create_element, finish_flow_geometry, linked_dependencies,
@@ -1029,6 +1029,53 @@ fn created_links(state: &LayoutState, old_view: &datamodel::StockFlow) -> HashSe
         .collect()
 }
 
+/// Draws each of `links` whose ends are on two sheets of a Vensim sketch, where
+/// no arrow can run, from a ghost of its source on its reader's sheet: one that
+/// is there, or a new one, which joins `created`. Returns the diagram's sheets.
+fn ghosts_across_sheets(
+    state: &mut LayoutState,
+    old_view: &datamodel::StockFlow,
+    links: &HashSet<i32>,
+    created: &mut HashSet<i32>,
+) -> Sheets {
+    let mut sheets = Sheets::of(state.elements.iter(), old_view);
+    for at in 0..state.elements.len() {
+        let ViewElement::Link(link) = &state.elements[at] else {
+            continue;
+        };
+        let (from, to) = (link.from_uid, link.to_uid);
+        if !links.contains(&link.uid) || sheets.together(from, to) {
+            continue;
+        }
+        let there = state.elements.iter().find_map(|e| match e {
+            ViewElement::Alias(ghost)
+                if ghost.alias_of_uid == from && sheets.together(ghost.uid, to) =>
+            {
+                Some(ghost.uid)
+            }
+            _ => None,
+        });
+        let ghost = there.unwrap_or_else(|| {
+            let uid = state.uid_manager.alloc("");
+            state.elements.push(ViewElement::Alias(view_element::Alias {
+                uid,
+                alias_of_uid: from,
+                x: 0.0,
+                y: 0.0,
+                label_side: LabelSide::Bottom,
+                compat: None,
+            }));
+            created.insert(uid);
+            sheets.put_beside(uid, to);
+            uid
+        });
+        if let ViewElement::Link(link) = &mut state.elements[at] {
+            link.from_uid = ghost;
+        }
+    }
+    sheets
+}
+
 /// Place the nodes in `created` and bow the `links`, with everything else held
 /// as it is, and choose the side of every name `resides` accepts.
 fn place_created(
@@ -1036,6 +1083,7 @@ fn place_created(
     model: &datamodel::Model,
     created: &HashSet<i32>,
     links: &HashSet<i32>,
+    sheets: &Sheets,
     resides: &impl Fn(i32) -> bool,
 ) {
     let renamed: HashSet<i32> = state
@@ -1068,6 +1116,7 @@ fn place_created(
             nodes: created,
             links,
             renamed: &renamed,
+            sheets,
         },
         &names,
         &mut || uid_manager.alloc(""),
@@ -1204,36 +1253,31 @@ pub fn incremental_layout(
     // upserted, renamed, or re-listed that variable), or where either end is an
     // element drawn for the first time, which carries no author's choice about
     // its connectors. A connector an author left out anywhere else stays out.
-    let named: HashSet<String> = patch
-        .ops
-        .iter()
-        .filter_map(|op| {
-            let ident = match op {
-                simlin_base::project_patch::ModelOperation::UpsertStock(s) => &s.ident,
-                simlin_base::project_patch::ModelOperation::UpsertFlow(f) => &f.ident,
-                simlin_base::project_patch::ModelOperation::UpsertAux(a) => &a.ident,
-                simlin_base::project_patch::ModelOperation::UpsertModule(m) => &m.ident,
-                simlin_base::project_patch::ModelOperation::RenameVariable { to, .. } => to,
-                simlin_base::project_patch::ModelOperation::UpdateStockFlows { ident, .. } => ident,
-                // A field edit that can change what the variable reads names it,
-                // as an upsert does; units and notes change no reads.
-                simlin_base::project_patch::ModelOperation::SetEquation { ident, .. }
-                | simlin_base::project_patch::ModelOperation::SetElementEquation {
-                    ident, ..
-                }
-                | simlin_base::project_patch::ModelOperation::SetLookup { ident, .. }
-                | simlin_base::project_patch::ModelOperation::SetDimensions { ident, .. } => ident,
-                simlin_base::project_patch::ModelOperation::SetUnits { .. }
-                | simlin_base::project_patch::ModelOperation::SetNotes { .. }
-                | simlin_base::project_patch::ModelOperation::DeleteVariable { .. }
-                | simlin_base::project_patch::ModelOperation::UpsertView { .. }
-                | simlin_base::project_patch::ModelOperation::DeleteView { .. }
-                | simlin_base::project_patch::ModelOperation::SetLoopName { .. }
-                | simlin_base::project_patch::ModelOperation::EditView { .. } => return None,
-            };
-            Some(canonicalize(ident).into_owned())
-        })
-        .collect();
+    let named_by = |op: &simlin_base::project_patch::ModelOperation| {
+        let ident = match op {
+            simlin_base::project_patch::ModelOperation::UpsertStock(s) => &s.ident,
+            simlin_base::project_patch::ModelOperation::UpsertFlow(f) => &f.ident,
+            simlin_base::project_patch::ModelOperation::UpsertAux(a) => &a.ident,
+            simlin_base::project_patch::ModelOperation::UpsertModule(m) => &m.ident,
+            simlin_base::project_patch::ModelOperation::RenameVariable { to, .. } => to,
+            simlin_base::project_patch::ModelOperation::UpdateStockFlows { ident, .. } => ident,
+            // A field edit that can change what the variable reads names it,
+            // as an upsert does; units and notes change no reads.
+            simlin_base::project_patch::ModelOperation::SetEquation { ident, .. }
+            | simlin_base::project_patch::ModelOperation::SetElementEquation { ident, .. }
+            | simlin_base::project_patch::ModelOperation::SetLookup { ident, .. }
+            | simlin_base::project_patch::ModelOperation::SetDimensions { ident, .. } => ident,
+            simlin_base::project_patch::ModelOperation::SetUnits { .. }
+            | simlin_base::project_patch::ModelOperation::SetNotes { .. }
+            | simlin_base::project_patch::ModelOperation::DeleteVariable { .. }
+            | simlin_base::project_patch::ModelOperation::UpsertView { .. }
+            | simlin_base::project_patch::ModelOperation::DeleteView { .. }
+            | simlin_base::project_patch::ModelOperation::SetLoopName { .. }
+            | simlin_base::project_patch::ModelOperation::EditView { .. } => return None,
+        };
+        Some(canonicalize(ident).into_owned())
+    };
+    let named: HashSet<String> = patch.ops.iter().filter_map(named_by).collect();
     let drawn_before: HashSet<String> = state
         .elements
         .iter()
@@ -1252,11 +1296,23 @@ pub fn incremental_layout(
         named.contains(to) || !drawn_before.contains(from) || !drawn_before.contains(to)
     };
     // Likewise a link the view draws for no dependency the model has goes only
-    // with an edit to its reader, and a variable the view does not draw is
-    // drawn only when the patch names it: an author who left a variable out of
-    // a view keeps it out whatever unrelated edit follows. Whatever the view
-    // drew stays drawn, rebuilt where its kind or attachment changed.
-    let keeps_connector = |to: &str| !named.contains(to);
+    // with an edit to its reader, which a rename, changing no reads, is not. A
+    // variable the view does not draw is drawn only when the patch names it: an
+    // author who left a variable out of a view keeps it out whatever unrelated
+    // edit follows. Whatever the view drew stays drawn, rebuilt where its kind
+    // or attachment changed.
+    let edited: HashSet<String> = patch
+        .ops
+        .iter()
+        .filter(|op| {
+            !matches!(
+                op,
+                simlin_base::project_patch::ModelOperation::RenameVariable { .. }
+            )
+        })
+        .filter_map(named_by)
+        .collect();
+    let keeps_connector = |to: &str| !edited.contains(to);
     let draws_element = |ident: &str| named.contains(ident) || drawn_before.contains(ident);
 
     // Between steps 3 and 4a: detect variables whose type changed (e.g., Aux -> Stock).
@@ -1540,7 +1596,7 @@ pub fn incremental_layout(
         };
         create_element(&mut state, &metadata, var, &|stock| drawn.contains(stock));
     }
-    let created: HashSet<i32> = state.elements[first_created..]
+    let mut created: HashSet<i32> = state.elements[first_created..]
         .iter()
         .map(ViewElement::get_uid)
         .collect();
@@ -1550,7 +1606,15 @@ pub fn incremental_layout(
 
     // Step 6: Place it.
     let links = created_links(&state, old_view);
-    place_created(&mut state, model, &created, &links, &needs_label_placement);
+    let sheets = ghosts_across_sheets(&mut state, old_view, &links, &mut created);
+    place_created(
+        &mut state,
+        model,
+        &created,
+        &links,
+        &sheets,
+        &needs_label_placement,
+    );
     drop_unused_ghosts(&mut state, old_view);
     let created_flows: HashSet<i32> = state
         .elements
@@ -1567,7 +1631,9 @@ pub fn incremental_layout(
     rebow_moved_links(&mut state.elements, old_view);
 
     validate_view_completeness(&state, model, draws_element)?;
-    Ok(build_stock_flow_from_state(state, old_view))
+    let mut view = build_stock_flow_from_state(state, old_view);
+    put_on_sheets(&mut view, old_view);
+    Ok(view)
 }
 
 /// `view` with every number in it one a diagram can hold, or `None` where it has

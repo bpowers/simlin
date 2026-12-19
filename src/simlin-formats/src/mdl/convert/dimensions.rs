@@ -4,18 +4,29 @@
 
 //! Dimension building methods for MDL to datamodel conversion.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use simlin_base::datamodel::{self, Dimension, DimensionElements};
 
-use crate::mdl::ast::{Equation as MdlEquation, MdlItem, SubscriptElement};
+use crate::mdl::ast::{Equation as MdlEquation, Lhs, MdlItem, Subscript, SubscriptElement};
 use crate::mdl::xmile_compat::space_to_underbar;
 
 use super::ConversionContext;
 use super::external_data;
-use super::helpers::{canonical_name, expand_range};
+use super::helpers::{canonical_name, cartesian_product, expand_range};
 use super::types::ConvertError;
 use crate::mdl::builtins::eq_lower_space;
+
+/// The elements one equation defines, by its left-hand side.
+pub(super) struct DefinedElements {
+    /// The dimension each subscript is of, formatted.
+    pub(super) dims: Vec<String>,
+    /// The subscripts as written, one for each of `dims`.
+    pub(super) subscripts: Vec<String>,
+    /// The elements as comma-joined keys in row-major order, less those the
+    /// left-hand side excepts.
+    pub(super) keys: Vec<String>,
+}
 
 impl<'input> ConversionContext<'input> {
     /// Pass 2: Build dimensions from subscript definitions.
@@ -74,8 +85,23 @@ impl<'input> ConversionContext<'input> {
             }
         }
 
-        // Phase 4: establish element ownership.
+        // Phase 4: establish element ownership, and spell each element one way
+        // in every dimension: as the first that holds it declares it. Vensim's
+        // names do not depend on case, so `x[A1]` may name the `a1` of its
+        // dimension, and equations are matched to elements by these names.
         self.element_owners = element_owners(&self.dimensions);
+        for dim in &self.dimensions {
+            if let DimensionElements::Named(elements) = &dim.elements {
+                for element in elements {
+                    self.element_spellings
+                        .entry(canonical_name(element))
+                        .or_insert_with(|| element.clone());
+                }
+            }
+        }
+        for element in self.dimension_elements.values_mut().flatten() {
+            *element = self.element_spellings[&canonical_name(element)].clone();
+        }
 
         // Phase 5: materialize equivalence dimensions as actual Dimension entries
         // and add them to dimension_elements for expand_subscript to find them
@@ -119,11 +145,24 @@ impl<'input> ConversionContext<'input> {
         }
         for (src, alias) in aliases {
             // Add alias to dimension_elements so expand_subscript can find it
-            if let DimensionElements::Named(elements) = &alias.elements {
+            if let Some(elements) = self.dimension_elements.get(&self.equivalences[&src]) {
                 self.dimension_elements.insert(src, elements.clone());
             }
             self.push_dimension(alias);
         }
+
+        // Phase 6: say which dimension each part of one is a part of. An
+        // element keeps the number it has in the dimension that owns it, and
+        // that is the number Vensim gives the name of a part, read as a value
+        // (its output in test/test-models/tests/conditional_subscripts and
+        // subscript_definition).
+        let owners = element_owners(&self.dimensions);
+        let parents: Vec<Option<String>> = self
+            .dimensions
+            .iter()
+            .map(|dim| Some(numbered_along(dim, &self.dimensions, &owners)?.name.clone()))
+            .collect();
+        self.set_dimension_parents(parents);
 
         Ok(())
     }
@@ -350,7 +389,10 @@ impl<'input> ConversionContext<'input> {
         if let Some(dim_canonical) = self.element_owners.get(&canonical) {
             // Look up the original dimension name for proper casing
             let formatted_dim = self.get_formatted_dimension_name(dim_canonical);
-            return Some((formatted_dim, vec![space_to_underbar(sub_name)]));
+            return Some((
+                formatted_dim,
+                vec![self.element_spellings[&canonical].clone()],
+            ));
         }
 
         // If it's a dimension, return all its elements
@@ -364,19 +406,64 @@ impl<'input> ConversionContext<'input> {
         None
     }
 
-    /// Find the 0-based index of an element within a dimension's element list.
-    /// Used to compute offsets for arrayed GET DIRECT cell reference adjustment.
+    /// The elements a subscripted left-hand side defines: every combination
+    /// of its subscripts' elements, less those of each group it excepts
+    /// (`:EXCEPT: [A1], [A2]`). None when the file declares no such subscript.
+    ///
+    /// The one owner of the rule, for every part of an equation the reader
+    /// takes apart: a stock's rate and its initial value define one set of
+    /// elements.
+    pub(super) fn defined_elements(
+        &self,
+        lhs: &Lhs<'_>,
+    ) -> Result<Option<DefinedElements>, ConvertError> {
+        let (mut dims, mut subscripts, mut elements) = (Vec::new(), Vec::new(), Vec::new());
+        for subscript in &lhs.subscripts {
+            let (Subscript::Element(name, _) | Subscript::BangElement(name, _)) = subscript;
+            let Some((dim, expanded)) = self.expand_subscript(name) else {
+                return Ok(None);
+            };
+            dims.push(dim);
+            subscripts.push(name.to_string());
+            elements.push(expanded);
+        }
+        let mut keys = cartesian_product(&elements)?;
+
+        let mut excepted = HashSet::new();
+        for group in lhs.except.iter().flat_map(|except| &except.subscripts) {
+            // A group naming a subscript the file does not declare excepts
+            // nothing.
+            let expanded: Option<Vec<Vec<String>>> = group
+                .iter()
+                .map(|subscript| {
+                    let (Subscript::Element(name, _) | Subscript::BangElement(name, _)) = subscript;
+                    Some(self.expand_subscript(name)?.1)
+                })
+                .collect();
+            excepted.extend(cartesian_product(&expanded.unwrap_or_default())?);
+        }
+        keys.retain(|key| !excepted.contains(key));
+
+        Ok(Some(DefinedElements {
+            dims,
+            subscripts,
+            keys,
+        }))
+    }
+
+    /// Find the 0-based index of an element within a dimension's element list,
+    /// by its one spelling ([`Self::element_spellings`]): this is asked of every
+    /// element of an array, so it makes no name canonical. Used to compute
+    /// offsets for arrayed GET DIRECT cell reference adjustment.
     pub(super) fn element_index_in_dimension(
         &self,
         element: &str,
         dim_formatted: &str,
     ) -> Option<usize> {
-        let dim_canonical = canonical_name(dim_formatted);
-        let elem_canonical = canonical_name(element);
-        let elements = self.dimension_elements.get(&dim_canonical)?;
-        elements
-            .iter()
-            .position(|e| canonical_name(e) == elem_canonical)
+        let elements = self
+            .dimension_elements
+            .get(&canonical_name(dim_formatted))?;
+        elements.iter().position(|e| e == element)
     }
 
     /// The dimension an arrayed variable is over on one axis, given the
@@ -524,11 +611,93 @@ pub(in crate::mdl) fn element_owners(dimensions: &[Dimension]) -> HashMap<String
     owners
 }
 
+/// The dimension of `dimensions` along which Vensim numbers the elements of
+/// `dim`, where that is another and numbers any of them otherwise: the one that
+/// owns them all (`owners`, [`element_owners`]). The writer asks it what a
+/// dimension's name, read as a number, will be read as.
+pub(in crate::mdl) fn numbered_along<'a>(
+    dim: &Dimension,
+    dimensions: &'a [Dimension],
+    owners: &HashMap<String, String>,
+) -> Option<&'a Dimension> {
+    let DimensionElements::Named(elements) = &dim.elements else {
+        return None;
+    };
+    let owner = owners.get(&canonical_name(elements.first()?))?;
+    if canonical_name(&dim.name) == *owner {
+        return None;
+    }
+    let whole = dimensions
+        .iter()
+        .find(|other| canonical_name(&other.name) == *owner)?;
+    let DimensionElements::Named(all) = &whole.elements else {
+        return None;
+    };
+    let places: HashMap<String, usize> = all.iter().map(|e| canonical_name(e)).zip(0..).collect();
+    let mut renumbered = false;
+    for (i, element) in elements.iter().enumerate() {
+        renumbered |= *places.get(&canonical_name(element))? != i;
+    }
+    renumbered.then_some(whole)
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::convert_mdl;
     use super::*;
     use simlin_base::datamodel::Variable;
+
+    /// A part of a dimension says so where its elements have other numbers in
+    /// the whole, and nowhere else: `Head` numbers its elements as `All` does,
+    /// `Mixed` has elements no one dimension owns, and `Again` is an alias.
+    #[test]
+    fn a_part_that_numbers_its_elements_otherwise_names_the_whole() {
+        let mdl = "All: a, b, c, d
+~ ~|
+Other: x, y, z
+~ ~|
+Head: a, b
+~ ~|
+Tail: c, d
+~ ~|
+Turned: d, c, b, a
+~ ~|
+Mixed: a, x
+~ ~|
+Again <-> Tail
+~ ~|
+n = 1
+~ ~|
+\\\\\\---///
+";
+        let project = convert_mdl(mdl).unwrap();
+        let parents: Vec<(&str, Option<&str>)> = project
+            .dimensions
+            .iter()
+            .map(|dim| (dim.name(), dim.parent.as_deref()))
+            .collect();
+        for (dim, parent) in [
+            ("All", None),
+            ("Other", None),
+            ("Head", None),
+            ("Tail", Some("All")),
+            ("Turned", Some("All")),
+            ("Mixed", None),
+            ("Again", Some("All")),
+        ] {
+            assert!(parents.contains(&(dim, parent)), "{dim}: {parents:?}");
+        }
+    }
+
+    /// Numbering a part along its whole costs what the two are long, not their
+    /// product, which for these would be minutes.
+    #[test]
+    fn a_part_of_a_long_dimension_is_numbered_in_one_pass() {
+        let mdl = "All: (a1-a20000) ~~|\nTail: (a10001-a20000) ~~|\nn = 1 ~~|\n";
+        let project = convert_mdl(mdl).unwrap();
+        let tail = project.dimensions.iter().find(|dim| dim.name() == "Tail");
+        assert_eq!(tail.unwrap().parent.as_deref(), Some("All"));
+    }
 
     #[test]
     fn test_element_ownership_larger_dimension_wins() {

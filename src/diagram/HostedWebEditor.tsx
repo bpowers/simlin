@@ -311,6 +311,13 @@ export function HostedWebEditor(props: HostedWebEditorProps): React.ReactElement
           </Button>
         );
         break;
+      case 'too-large':
+        title = 'This project is too large to save';
+        body =
+          "Your changes are still here, but they won't be saved while the project is this large. " +
+          'To keep a copy, choose Download model in the menu.';
+        action = undefined;
+        break;
       default:
         title = 'Changes not saved';
         body = "We couldn't save your latest changes. We'll try again as you keep editing.";

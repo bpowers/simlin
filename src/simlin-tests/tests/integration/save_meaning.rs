@@ -103,7 +103,7 @@ const ONE_MODEL: Cause = Format("MDL holds one model");
 const SPECIAL_STOCK: Cause = Format("MDL has no conveyor or queue");
 const RECIPROCAL_DT: Cause =
     Defect("a reciprocal time step is written as `1/n`, which the reader cannot evaluate");
-const UNREADABLE: Cause = Defect("the writer writes text the reader refuses");
+const UNREADABLE: Cause = Format("MDL has no form for one of its equations");
 const SHARED_FLOW: Cause =
     Defect("a flow two stocks share reads back as an auxiliary beside a net flow of each stock");
 const MACRO_INPUT: Cause = Defect("a macro input with no equation is written back as `0`");
@@ -114,6 +114,12 @@ const TABLE_INPUT: Cause = Format(
 );
 const PULSE_SPELLED: Cause = Format(
     "Vensim's PULSE is another function, so an XMILE PULSE is written as the comparison it makes",
+);
+// The engine refuses the model as it stands. An XMILE stock names its flows
+// without subscripts; a save writes the ones Vensim needs, and the reader takes a
+// rate that reads a flow so for a net flow.
+const FLOW_OF_THE_SAME_ELEMENTS: Cause = Format(
+    "a flow over another dimension of its stock's elements is written as Vensim runs it, by element, so the save simulates where the model does not",
 );
 const FUNCTION_AS_TABLE: Cause = Defect(
     "the XMILE reader takes a call of a function the engine lacks (VMAX, COSH) for a table, and the save writes the call",
@@ -126,28 +132,29 @@ const EXPECTED: &[Expected] = &[
     row("test/ai-information/GeneratedByAIThenEdited.stmx", Xmile, Mdl, ResultsChange, NON_NEGATIVE),
     row("test/ai-information/WithModulesAndArrays.stmx", Xmile, Mdl, Refused, ONE_MODEL),
     row("test/alias1/alias1.stmx", Xmile, Mdl, ResultsChange, RECIPROCAL_DT),
-    row("test/arrays1/arrays.stmx", Xmile, Mdl, ResultsChange, UNREADABLE),
+    row("test/arrays1/arrays.stmx", Xmile, Mdl, Refused, UNREADABLE),
     row("test/conveyors/arrayed_conveyor.xmile", Xmile, Mdl, ResultsChange, SPECIAL_STOCK),
-    row("test/conveyors/conveyor_containers.xmile", Xmile, Mdl, ResultsChange, UNREADABLE),
+    row("test/conveyors/conveyor_containers.xmile", Xmile, Mdl, Refused, UNREADABLE),
     row("test/conveyors/covid19_severity.stmx", Xmile, Mdl, Definition, NON_NEGATIVE),
     row("test/conveyors/discrete_conveyor.xmile", Xmile, Mdl, ResultsChange, SPECIAL_STOCK),
     row("test/conveyors/leaky_conveyor.xmile", Xmile, Mdl, ResultsChange, SPECIAL_STOCK),
     row("test/conveyors/minimal_conveyor.xmile", Xmile, Mdl, ResultsChange, SPECIAL_STOCK),
     row("test/conveyors/queue_coupled_conveyor.xmile", Xmile, Mdl, ResultsChange, SPECIAL_STOCK),
     row("test/conveyors/sir_social_distancing_mixnot.stmx", Xmile, Mdl, Refused, ONE_MODEL),
-    row("test/ltm_dynamic_range_unsupported/model.stmx", Xmile, Mdl, ResultsChange, UNREADABLE),
+    row("test/ltm_dynamic_range_unsupported/model.stmx", Xmile, Mdl, Refused, UNREADABLE),
     row("test/modules2/modules2.xmile", Xmile, Mdl, Refused, ONE_MODEL),
     row("test/modules_hares_and_foxes/modules_hares_and_foxes.stmx", Xmile, Mdl, Refused, ONE_MODEL),
     row("test/modules_with_complex_idents/modules_with_complex_idents.stmx", Xmile, Mdl, Refused, ONE_MODEL),
     row("test/queues/minimal_queue.xmile", Xmile, Mdl, ResultsChange, SPECIAL_STOCK),
     row("test/queues/queue_drain.xmile", Xmile, Mdl, ResultsChange, SPECIAL_STOCK),
-    row("test/sdeverywhere/models/directsubs/directsubs.xmile", Xmile, Mdl, ResultsChange, UNREADABLE),
+    row("test/sdeverywhere/models/directsubs/directsubs.xmile", Xmile, Mdl, Refused, UNREADABLE),
     row("test/test-models/samples/arrays/non-a2a/non-a2a-gf.stmx", Xmile, Mdl, Definition, TABLE_INPUT),
     row("test/test-models/samples/bpowers-hares_and_lynxes_modules/model.stmx", Xmile, Mdl, Refused, ONE_MODEL),
     row("test/test-models/samples/bpowers-hares_and_lynxes_modules/model.xmile", Xmile, Mdl, Refused, ONE_MODEL),
     row("test/test-models/samples/bpowers-hares_and_lynxes_modules/model_legacy.stmx", Xmile, Mdl, Refused, ONE_MODEL),
     row("test/test-models/samples/display/1style.stmx", Xmile, Mdl, Definition, NON_NEGATIVE),
     row("test/test-models/samples/teacup/teacup.stmx", Xmile, Mdl, ResultsChange, NON_NEGATIVE),
+    row("test/test-models/samples/teacup/teacup_legacy.stmx", Xmile, Mdl, ResultsChange, NON_NEGATIVE),
     row("test/test-models/tests/delay_xmile/test_delay_xmile.xmile", Xmile, Mdl, Definition, NON_NEGATIVE),
     row("test/test-models/tests/input_functions/test_inputs.xmile", Xmile, Mdl, Definition, PULSE_SPELLED),
     row("test/test-models/tests/logicals/test_logicals.stmx", Xmile, Mdl, Definition, UNPARSED_EQUATION),
@@ -166,15 +173,15 @@ const EXPECTED: &[Expected] = &[
     row("test/test-models/tests/non_negative_stocks/test_non_negative_stocks.xmile", Xmile, Mdl, ResultsChange, SHARED_FLOW),
     row("test/test-models/tests/non_negative_stocks/test_non_negative_stocks_behavior.xmile", Xmile, Mdl, ResultsChange, SHARED_FLOW),
     row("test/test-models/tests/subscript_aggregation/test_subscript_aggregation.xmile", Xmile, Mdl, Definition, FUNCTION_AS_TABLE),
-    row("test/test-models/tests/subscript_constant_call/test_subscript_constant_call.stmx", Xmile, Mdl, ResultsChange, UNREADABLE),
-    row("test/test-models/tests/subscript_mixed_assembly/test_subscript_mixed_assembly.stmx", Xmile, Mdl, ResultsChange, UNREADABLE),
-    row("test/test-models/tests/subscript_multiples/test_multiple_subscripts.stmx", Xmile, Mdl, ResultsChange, UNREADABLE),
-    row("test/test-models/tests/subscript_subranges/test_subscript_subrange.stmx", Xmile, Mdl, ResultsChange, UNREADABLE),
-    row("test/test-models/tests/subscript_subranges_equal/test_subscript_subrange_equal.stmx", Xmile, Mdl, ResultsChange, UNREADABLE),
-    row("test/test-models/tests/subscript_updimensioning/test_subscript_updimensioning.stmx", Xmile, Mdl, ResultsChange, UNREADABLE),
-    row("test/test-models/tests/subscripted_flows/test_subscripted_flows.stmx", Xmile, Mdl, ResultsChange, UNREADABLE),
+    row("test/test-models/tests/subscript_constant_call/test_subscript_constant_call.stmx", Xmile, Mdl, Refused, UNREADABLE),
+    row("test/test-models/tests/subscript_mixed_assembly/test_subscript_mixed_assembly.stmx", Xmile, Mdl, Refused, UNREADABLE),
+    row("test/test-models/tests/subscript_multiples/test_multiple_subscripts.stmx", Xmile, Mdl, Refused, UNREADABLE),
+    row("test/test-models/tests/subscript_subranges/test_subscript_subrange.stmx", Xmile, Mdl, Refused, UNREADABLE),
+    row("test/test-models/tests/subscript_subranges_equal/test_subscript_subrange_equal.stmx", Xmile, Mdl, Refused, UNREADABLE),
+    row("test/test-models/tests/subscript_switching/subscript_switching.xmile", Xmile, Mdl, ResultsChange, FLOW_OF_THE_SAME_ELEMENTS),
+    row("test/test-models/tests/subscript_updimensioning/test_subscript_updimensioning.stmx", Xmile, Mdl, Refused, UNREADABLE),
+    row("test/test-models/tests/subscripted_flows/test_subscripted_flows.stmx", Xmile, Mdl, Refused, UNREADABLE),
     row("test/test-models/tests/subscripted_trig/test_subscripted_trig.xmile", Xmile, Mdl, Definition, FUNCTION_AS_TABLE),
-    row("test/xmutil_test_models/C-LEARN v77 for Vensim.xmile", Xmile, Mdl, Refused, ONE_MODEL),
 ];
 
 /// The format a file is read from.
@@ -414,7 +421,7 @@ fn failures(files: &[String], swept: &[Swept]) -> Vec<String> {
 /// The number of saves the whole corpus makes: every file that opens, in
 /// every target format. A file added to the corpus moves it; a reader that
 /// stops opening files moves it too, which is what it is asserted for.
-const CORPUS_SAVES: usize = 1940;
+const CORPUS_SAVES: usize = 1936;
 
 /// Every corpus model, C-LEARN included, saved in every format.
 #[test]

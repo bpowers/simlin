@@ -103,12 +103,14 @@
   initial: <no fragment>
   flow:
     literals: []
-    temp_sizes: [temp0:3]
-    dim_lists: [[3]]
+    temp_sizes: [temp0:1]
+    dim_lists: [[3], [3], [3]]
     graphical_functions: []
     module_decls: []
     static_views:
-      view[0]: base=off1@0 dims=[3] strides=[1] offset=0 dim_ids=[0] sparse=[]
+      view[0]: base=off1@0 dims=[] strides=[] offset=0 dim_ids=[] sparse=[]
+      view[1]: base=off1@0 dims=[] strides=[] offset=1 dim_ids=[] sparse=[]
+      view[2]: base=off1@0 dims=[] strides=[] offset=2 dim_ids=[] sparse=[]
     code:
       0000  PushVarViewDirect arr@0 dim_list=0
       0001  LoadVar idx@0
@@ -119,11 +121,25 @@
       0006  PopView
       0007  LoadTempConst temp=0 index=0
       0008  AssignCurr mapped@0
-      0009  LoadTempConst temp=0 index=1
-      0010  AssignCurr mapped@1
-      0011  LoadTempConst temp=0 index=2
-      0012  AssignCurr mapped@2
-      0013  Ret
+      0009  PushVarViewDirect arr@0 dim_list=1
+      0010  LoadVar idx@0
+      0011  ViewSubscriptDynamic dim=0
+      0012  PushStaticView view=1
+      0013  VectorElmMap write_temp=0 full_source_len=3
+      0014  PopView
+      0015  PopView
+      0016  LoadTempConst temp=0 index=0
+      0017  AssignCurr mapped@1
+      0018  PushVarViewDirect arr@0 dim_list=2
+      0019  LoadVar idx@0
+      0020  ViewSubscriptDynamic dim=0
+      0021  PushStaticView view=2
+      0022  VectorElmMap write_temp=0 full_source_len=3
+      0023  PopView
+      0024  PopView
+      0025  LoadTempConst temp=0 index=0
+      0026  AssignCurr mapped@2
+      0027  Ret
   stock: <no fragment>
 == main::off1 [explicit] : flow ==
   initial: <no fragment>

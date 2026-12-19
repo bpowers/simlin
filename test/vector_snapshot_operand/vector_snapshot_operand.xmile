@@ -171,7 +171,7 @@
                 <doc>VECTOR ELM MAP whose SOURCE is the previous array: element
                      i is prev_vals[offs[i]] over the source variable's full
                      storage.</doc>
-                <eqn>VECTOR ELM MAP(PREVIOUS(vals[Region]), offs[Region])</eqn>
+                <eqn>VECTOR ELM MAP(PREVIOUS(vals[North]), offs[Region])</eqn>
                 <dimensions>
                     <dim name="Region"/>
                 </dimensions>

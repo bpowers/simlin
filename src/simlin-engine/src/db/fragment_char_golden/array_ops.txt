@@ -103,13 +103,17 @@
   initial: <no fragment>
   flow:
     literals: []
-    temp_sizes: [temp0:3]
+    temp_sizes: [temp0:1]
     dim_lists: []
     graphical_functions: []
     module_decls: []
     static_views:
       view[0]: base=arr@0 dims=[] strides=[] offset=0 dim_ids=[] sparse=[]
-      view[1]: base=order@0 dims=[3] strides=[1] offset=0 dim_ids=[0] sparse=[]
+      view[1]: base=order@0 dims=[] strides=[] offset=0 dim_ids=[] sparse=[]
+      view[2]: base=arr@0 dims=[] strides=[] offset=0 dim_ids=[] sparse=[]
+      view[3]: base=order@0 dims=[] strides=[] offset=1 dim_ids=[] sparse=[]
+      view[4]: base=arr@0 dims=[] strides=[] offset=0 dim_ids=[] sparse=[]
+      view[5]: base=order@0 dims=[] strides=[] offset=2 dim_ids=[] sparse=[]
     code:
       0000  PushStaticView view=0
       0001  PushStaticView view=1
@@ -118,11 +122,21 @@
       0004  PopView
       0005  LoadTempConst temp=0 index=0
       0006  AssignCurr sorted@0
-      0007  LoadTempConst temp=0 index=1
-      0008  AssignCurr sorted@1
-      0009  LoadTempConst temp=0 index=2
-      0010  AssignCurr sorted@2
-      0011  Ret
+      0007  PushStaticView view=2
+      0008  PushStaticView view=3
+      0009  VectorElmMap write_temp=0 full_source_len=3
+      0010  PopView
+      0011  PopView
+      0012  LoadTempConst temp=0 index=0
+      0013  AssignCurr sorted@1
+      0014  PushStaticView view=4
+      0015  PushStaticView view=5
+      0016  VectorElmMap write_temp=0 full_source_len=3
+      0017  PopView
+      0018  PopView
+      0019  LoadTempConst temp=0 index=0
+      0020  AssignCurr sorted@2
+      0021  Ret
   stock: <no fragment>
 == main::total [explicit] : flow ==
   initial: <no fragment>

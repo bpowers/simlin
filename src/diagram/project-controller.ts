@@ -1473,6 +1473,11 @@ export class ProjectController {
     if (engine === undefined || view === undefined || viewport === undefined) {
       return false;
     }
+    if (isStdlibModel(item.modelName)) {
+      // The project holds no library models (rebuildCommitted adds them to what
+      // is shown), so there is nowhere to persist the window; it stays live.
+      return true;
+    }
     if (viewportsEqual(viewportOf(view), viewport)) {
       return true;
     }
@@ -1559,9 +1564,7 @@ export class ProjectController {
       this.projectOffset = offset;
       this.token += 1;
       this.restoreSeq += 1;
-      // The restored project carries its own viewports (they are part of each
-      // snapshot), exactly as the engine will save them.
-      this.viewport.clear();
+      this.keepWindows(project);
       if (this.modelStack.length > 0 && !project.models.has(this.modelName)) {
         this.modelStack = [];
         this.modelName = 'main';
@@ -1571,6 +1574,26 @@ export class ProjectController {
     });
     this.requestMaintenance('save', 'errors', 'connectors', 'sim');
     return true;
+  }
+
+  /**
+   * Undo and redo take back edits, not where the user is looking, so each model
+   * of `restored` keeps the window it had on the screen: jumping to the one its
+   * snapshot recorded would leave the view away from what the undo changed. The
+   * windows that differ are persisted again. Those items run before the save the
+   * undo asks for unless there are many, so each asks for one when it lands.
+   */
+  private keepWindows(restored: Project): void {
+    for (const [modelName, model] of restored.models) {
+      const restoredView = model.views[0];
+      const shownView = this.getRenderedView(modelName);
+      const shown = this.viewport.get(modelName) ?? (shownView && viewportOf(shownView));
+      if (restoredView === undefined || shown === undefined || viewportsEqual(viewportOf(restoredView), shown)) {
+        continue;
+      }
+      this.viewport.set(modelName, shown);
+      this.push({ kind: 'viewport', modelName, settle: () => this.requestMaintenance('save') });
+    }
   }
 
   /**

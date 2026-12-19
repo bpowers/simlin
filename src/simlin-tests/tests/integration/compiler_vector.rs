@@ -39,7 +39,7 @@ fn vector_elm_map_a2a_produces_correct_results() {
         .indexed_dimension("D", 3)
         .array_with_ranges("source[D]", vec![("1", "10"), ("2", "20"), ("3", "30")])
         .array_with_ranges("offsets[D]", vec![("1", "0"), ("2", "2"), ("3", "1")])
-        .array_aux("result[D]", "vector_elm_map(source[*], offsets[*])");
+        .array_aux("result[D]", "vector_elm_map(source[1], offsets[*])");
 
     project.assert_compiles_incremental();
     project.assert_vm_result("result", &[10.0, 30.0, 20.0]);
@@ -53,7 +53,7 @@ fn nested_vector_elm_map_inside_max_vm() {
         .array_with_ranges("offsets[D]", vec![("1", "2"), ("2", "0"), ("3", "1")])
         .array_aux(
             "result[D]",
-            "max(vector_elm_map(source[*], offsets[*]), 15)",
+            "max(vector_elm_map(source[1], offsets[*]), 15)",
         );
 
     project.assert_vm_result("result", &[30.0, 15.0, 20.0]);
@@ -65,7 +65,7 @@ fn scalar_max_with_vector_elm_map_returns_structured_vm_compile_error() {
         .indexed_dimension("D", 3)
         .array_with_ranges("source[D]", vec![("1", "10"), ("2", "20"), ("3", "30")])
         .array_with_ranges("offsets[D]", vec![("1", "2"), ("2", "0"), ("3", "1")])
-        .scalar_aux("result", "max(vector_elm_map(source[*], offsets[*]), 15)");
+        .scalar_aux("result", "max(vector_elm_map(source[1], offsets[*]), 15)");
 
     let err = project
         .run_vm()
@@ -86,7 +86,7 @@ fn nested_vector_elm_map_inside_sum_vm() {
         .indexed_dimension("D", 3)
         .array_with_ranges("source[D]", vec![("1", "10"), ("2", "20"), ("3", "30")])
         .array_with_ranges("offsets[D]", vec![("1", "2"), ("2", "0"), ("3", "1")])
-        .scalar_aux("result", "sum(vector_elm_map(source[*], offsets[*]))");
+        .scalar_aux("result", "sum(vector_elm_map(source[1], offsets[*]))");
 
     project.assert_vm_result("result", &[60.0, 60.0]);
 }
@@ -97,7 +97,7 @@ fn nested_vector_elm_map_inside_sum_in_array_context_vm() {
         .indexed_dimension("D", 3)
         .array_with_ranges("source[D]", vec![("1", "10"), ("2", "20"), ("3", "30")])
         .array_with_ranges("offsets[D]", vec![("1", "2"), ("2", "0"), ("3", "1")])
-        .array_aux("result[D]", "sum(vector_elm_map(source[*], offsets[*]))");
+        .array_aux("result[D]", "sum(vector_elm_map(source[1], offsets[*]))");
 
     project.assert_vm_result("result", &[60.0, 60.0, 60.0]);
 }

@@ -16,6 +16,7 @@
 
 mod create_model_e2e;
 mod edit_model_e2e;
+mod edit_model_options;
 mod read_model_e2e;
 mod server;
 mod tool_dispatch;

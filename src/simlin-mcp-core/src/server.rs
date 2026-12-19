@@ -110,9 +110,13 @@ impl<A: ProjectAccess> SimlinMcpServer<A> {
             Supports upserting stocks, flows, and auxiliaries, removing and renaming \
             variables, and updating simulation specs. Returns a refreshed model snapshot \
             with loop dominance analysis after applying changes. \
-            Upsert replaces the full variable definition; omitted optional fields \
+            Upsert replaces every field of a variable it takes; omitted optional fields \
             default to empty. Use ReadModel first to get current state, then \
             include all fields you want to preserve. \
+            What it has no field for cannot be set here, and an existing variable keeps \
+            it: conveyor, queue, leak and spread-flow options, ACTIVE INITIAL, \
+            non-negative, and module input and public flags. An upsert that cannot keep \
+            one (another kind of variable, say) reports it in the result's warnings. \
             The file is rewritten in place in its own format (XMILE, Vensim .mdl, \
             or Simlin JSON); constructs Vensim cannot express are written in \
             their closest form and reported in the result's warnings."

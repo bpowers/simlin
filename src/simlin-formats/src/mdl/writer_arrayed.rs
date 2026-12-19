@@ -34,14 +34,16 @@ use std::fmt::Write;
 
 use simlin_base::ast::{Expr0, IndexExpr0, UnaryOp};
 use simlin_base::builtins::UntypedBuiltinFn;
+use simlin_base::common::{CanonicalDimensionName, CanonicalElementName};
 use simlin_base::datamodel::{self, GraphicalFunction};
 use simlin_base::lexer::LexerType;
 
 use super::{
-    ExportWarning, WriterContext, equation_to_mdl, format_mdl_element_key, format_mdl_ident,
-    is_external_data_placeholder, is_lookup_only_equation, normalized_stock_initial,
-    wrap_active_initial, wrap_equation_with_continuations, wrap_initial, write_lookup,
-    write_lookup_body, write_units_and_comment,
+    ExportWarning, Lhs, LhsSubscript, StockFlows, WriterContext, equation_to_mdl,
+    format_mdl_element_key, format_mdl_ident, is_external_data_placeholder,
+    is_lookup_only_equation, lhs_element, lhs_range, stock_rhs, wrap_active_initial,
+    wrap_equation_with_continuations, wrap_initial, write_lookup, write_lookup_body,
+    write_units_and_comment, written_subscripts,
 };
 
 /// One element of an `Equation::Arrayed`: its key, equation, initial
@@ -57,7 +59,7 @@ pub(super) enum Rhs<'a> {
     /// A stock: each element's equation is its initial value, written as
     /// `INTEG(net flow, initial)`.
     Stock {
-        net_flow: &'a str,
+        flows: &'a StockFlows,
         compat: &'a datamodel::Compat,
     },
 }
@@ -159,8 +161,7 @@ pub(super) fn write_arrayed(
                 return;
             }
             Err(why) => {
-                let undefined = undefined_elements(&slots, axes.as_deref());
-                warnings.push(except_fallback_warning(var.name, why, &taken, undefined));
+                warnings.push(except_fallback_warning(var.name, why, &taken));
             }
         }
     }
@@ -193,46 +194,9 @@ fn take_the_default_as_input(slots: &mut [Slot], default: &str) -> Vec<String> {
     taken
 }
 
-/// The keys of the elements of `axes` that no slot holds, which only the
-/// `:EXCEPT:` default defines; none when an axis's elements are unknown.
-fn undefined_elements(slots: &[Slot], axes: Option<&[Vec<String>]>) -> (Vec<String>, usize) {
-    let Some(axes) = axes else {
-        return (Vec::new(), 0);
-    };
-    let held: HashSet<Vec<String>> = slots.iter().map(|slot| key_parts(&slot.0)).collect();
-    let total = axes
-        .iter()
-        .try_fold(1usize, |n, axis| n.checked_mul(axis.len()))
-        .unwrap_or(usize::MAX);
-    let in_axes = held
-        .iter()
-        .filter(|key| key.len() == axes.len() && key.iter().zip(axes).all(|(e, a)| a.contains(e)))
-        .count();
-    // The first few, found by walking the product lazily; the rest counted.
-    let mut named = Vec::new();
-    let mut at = vec![0usize; axes.len()];
-    while named.len() < 12 && axes.iter().all(|a| !a.is_empty()) {
-        let key: Vec<String> = at.iter().zip(axes).map(|(&i, a)| a[i].clone()).collect();
-        if !held.contains(&key) {
-            named.push(key.join(","));
-        }
-        let Some(axis) = (0..axes.len()).rev().find(|&i| at[i] + 1 < axes[i].len()) else {
-            break;
-        };
-        at[axis] += 1;
-        at[axis + 1..].iter_mut().for_each(|i| *i = 0);
-    }
-    (named, total.saturating_sub(in_axes))
-}
-
 /// The warning for an `:EXCEPT:` default written as its elements' equations,
 /// saying what happened to each element it touched.
-fn except_fallback_warning(
-    name: &str,
-    why: &str,
-    taken: &[String],
-    (undefined, count): (Vec<String>, usize),
-) -> ExportWarning {
+fn except_fallback_warning(name: &str, why: &str, taken: &[String]) -> ExportWarning {
     let mut message = format!(
         "arrayed variable '{name}' has an :EXCEPT: default that {why}; it is written as \
          the equations of its elements and the default is not kept"
@@ -242,18 +206,6 @@ fn except_fallback_warning(
             "; the elements with a table and no equation of their own ({}) take the \
              default as their table's input",
             taken.join("; ")
-        ));
-    }
-    if count > 0 {
-        let more = count - undefined.len();
-        let more = if more > 0 {
-            format!("; and {more} more")
-        } else {
-            String::new()
-        };
-        message.push_str(&format!(
-            "; the {count} elements only the default defines ({}{more}) are not written",
-            undefined.join("; ")
         ));
     }
     ExportWarning::new(message)
@@ -288,8 +240,9 @@ fn write_elements(
     let groups = lhs_groups(var.dims, slots, axes, ctx);
     // One equation over every element is what the reader reads as an
     // apply-to-all, so it is written as one.
+    let whole = Lhs::over(var.name, var.dims);
     if let [(lhs, (_, eqn, None, None))] = groups.as_slice()
-        && *lhs
+        && written_subscripts(lhs)
             == var
                 .dims
                 .iter()
@@ -297,26 +250,27 @@ fn write_elements(
                 .collect::<Vec<_>>()
                 .join(",")
     {
-        let dims: Vec<&str> = var.dims.iter().map(String::as_str).collect();
         match var.rhs {
             Rhs::Value { compat } => super::write_single_entry(
                 buf,
-                var.name,
+                &whole,
                 &wrap_active_initial(eqn, compat),
-                &dims,
                 var.units,
                 var.doc,
                 None,
                 ctx,
                 warnings,
             ),
-            Rhs::Stock { net_flow, compat } => {
-                let initial =
-                    equation_to_mdl(&wrap_active_initial(eqn, compat), var.name, ctx, warnings);
-                super::write_stock_entry(
-                    buf, var.name, net_flow, &initial, &dims, var.units, var.doc,
-                );
-            }
+            Rhs::Stock { flows, compat } => super::write_stock_entry(
+                buf,
+                &whole,
+                flows,
+                &wrap_active_initial(eqn, compat),
+                var.units,
+                var.doc,
+                ctx,
+                warnings,
+            ),
         }
         return;
     }
@@ -363,9 +317,8 @@ fn dims_read_back(var: &Arrayed<'_>, slots: &[Slot], ctx: &WriterContext) -> Opt
     changed.then_some(read_back)
 }
 
-/// A left-hand side's subscripts as written, and the slot whose equation it
-/// carries.
-type Group<'a> = (String, &'a Slot);
+/// A left-hand side's subscripts, and the slot whose equation it carries.
+type Group<'a> = (Vec<(LhsSubscript, String)>, &'a Slot);
 
 /// Write each group as one equation; the last carries the units and
 /// documentation when `last_is_last`.
@@ -378,11 +331,12 @@ fn write_groups(
     warnings: &mut Vec<ExportWarning>,
 ) {
     for (at, (lhs, (_, eqn, initial, gf))) in groups.iter().enumerate() {
-        let target = format!("{}[{lhs}]", var.name);
+        let lhs = Lhs::with(var.name, var.dims, lhs.clone());
         write_rhs(
             buf,
             var,
-            &target,
+            &lhs,
+            "",
             eqn,
             initial.as_deref(),
             gf.as_ref(),
@@ -397,30 +351,26 @@ fn write_groups(
     }
 }
 
-/// Write `target` (the name and subscripts) and its right-hand side: the
-/// `=` or `:=`, and the equation.
+/// Write `lhs`, `except` (its `:EXCEPT:` clause, or nothing) and the
+/// right-hand side: the `=` or `:=`, and the equation.
 // Every argument is one piece of the entry being written.
 #[allow(clippy::too_many_arguments)]
 fn write_rhs(
     buf: &mut String,
     var: &Arrayed<'_>,
-    target: &str,
+    lhs: &Lhs<'_>,
+    except: &str,
     eqn: &str,
     initial: Option<&str>,
     gf: Option<&GraphicalFunction>,
     ctx: &WriterContext,
     warnings: &mut Vec<ExportWarning>,
 ) {
+    let target = format!("{}{except}", lhs.text());
     match var.rhs {
-        Rhs::Stock { net_flow, compat } => {
-            let initial =
-                equation_to_mdl(&wrap_active_initial(eqn, compat), var.name, ctx, warnings);
-            write!(
-                buf,
-                "{target}=\n\tINTEG({net_flow}, {})",
-                normalized_stock_initial(&initial)
-            )
-            .unwrap();
+        Rhs::Stock { flows, compat } => {
+            let rhs = stock_rhs(lhs, flows, &wrap_active_initial(eqn, compat), ctx, warnings);
+            write!(buf, "{target}=\n\t{rhs}").unwrap();
         }
         Rhs::Value { compat } => {
             // An element's own initial is its ACTIVE INITIAL: the importer
@@ -443,13 +393,13 @@ fn write_rhs(
                     buf.push(')');
                 }
                 Some(gf) => {
-                    let mdl = equation_to_mdl(&eqn, var.name, ctx, warnings);
+                    let mdl = equation_to_mdl(&eqn, lhs, ctx, warnings);
                     write!(buf, "{target}{assign}\n\tWITH LOOKUP({mdl}, ").unwrap();
                     write_lookup(buf, gf);
                     buf.push(')');
                 }
                 None => {
-                    let mdl = equation_to_mdl(&eqn, var.name, ctx, warnings);
+                    let mdl = equation_to_mdl(&eqn, lhs, ctx, warnings);
                     write!(
                         buf,
                         "{target}{assign}\n\t{}",
@@ -489,19 +439,15 @@ fn except_equations(
     ctx: &WriterContext,
     warnings: &mut Vec<ExportWarning>,
 ) -> Result<String, &'static str> {
-    if is_external_data_placeholder(default) {
-        return Err("reads external data");
-    }
-    let Ok(Some(default_ast)) = Expr0::new(default, LexerType::Equation) else {
-        return Err("does not parse");
-    };
+    let default_ast = Expr0::new(default, LexerType::Equation).ok().flatten();
     let dims: Vec<String> = var
         .dims
         .iter()
         .map(|d| simlin_base::common::canonicalize(d).into_owned())
         .collect();
-    let lhs = narrowed_to_subranges(&dims, &ranges_named(&default_ast, ctx), ctx);
-    let plan = except_plan(&default_ast, default, slots, lhs, ctx)?;
+    let named = default_ast.as_ref().map(|ast| ranges_named(ast, ctx));
+    let lhs = narrowed_to_subranges(&dims, &named.unwrap_or_default(), ctx);
+    let plan = except_plan(default_ast.as_ref(), slots, lhs, ctx)?;
     let mut text = String::new();
     write_except(&mut text, var, default, &plan, ctx, warnings);
     Ok(text)
@@ -596,11 +542,12 @@ fn narrowed_to_subranges(dims: &[String], named: &[String], ctx: &WriterContext)
 /// equations of the elements it excepts. Which element is excepted is
 /// arbitrary; it is a function of the covered product alone (its last
 /// element), so every save of the variable excepts the same one. Without a
-/// slot of its own its equation is the default, which can be written for it
-/// only where the default names none of the left-hand side's ranges.
+/// slot of its own its equation is the default at that element. A default
+/// that is no expression (`None`: a reference to external data, text that
+/// does not parse) has no equation at an element, so with no slot to except
+/// it is written with nothing excepted, for every element.
 fn except_plan(
-    default_ast: &Expr0,
-    default: &str,
+    default: Option<&Expr0>,
     slots: &[Slot],
     lhs: Vec<String>,
     ctx: &WriterContext,
@@ -619,29 +566,21 @@ fn except_plan(
         .partition(|slot| covers(&key_parts(&slot.0)));
     let mut excepted: Vec<Slot> = covered
         .iter()
-        .filter(|slot| !defined_by_default(default_ast, slot, &lhs))
+        .filter(|slot| !default.is_some_and(|ast| defined_by_default(ast, slot, &lhs)))
         .cloned()
         .collect();
     let covered_count: usize = axes.iter().map(Vec::len).product();
-    if excepted.is_empty() {
+    if let (true, Some(default)) = (excepted.is_empty(), default) {
         let last: Vec<String> = axes
             .iter()
             .map(|elements| elements.last().cloned())
             .collect::<Option<_>>()
             .ok_or("is over a dimension with no elements")?;
-        match covered.iter().find(|(key, _, _, _)| key_parts(key) == last) {
-            Some(slot) => excepted.push(slot.clone()),
-            None if !names_any_of(default_ast, &lhs) => {
-                let key: Option<Vec<String>> = lhs
-                    .iter()
-                    .zip(&axes)
-                    .map(|(range, elements)| ctx.element_at(range, elements.len()))
-                    .collect();
-                let key = key.ok_or("is over a dimension with no elements")?;
-                excepted.push((key.join(","), default.to_owned(), None, None));
-            }
-            None => return Err("defines every element and names its own dimensions"),
-        }
+        let own = covered.iter().find(|slot| key_parts(&slot.0) == last);
+        excepted.push(own.cloned().unwrap_or_else(|| {
+            let (text, _) = at_element(default, &lhs, &axes, &last, ctx);
+            (last.join(","), text, None, None)
+        }));
     }
     if excepted.len() >= covered_count {
         return Err("defines no element its :EXCEPT: equation names");
@@ -651,28 +590,6 @@ fn except_plan(
         excepted,
         outside,
     })
-}
-
-/// Whether `expr` names any of `dims` (canonical), as a subscript or a
-/// value.
-fn names_any_of(expr: &Expr0, dims: &[String]) -> bool {
-    let named = |name: &str| dims.contains(&simlin_base::common::canonicalize(name).into_owned());
-    match expr {
-        Expr0::Const(..) => false,
-        Expr0::Var(name, _) => named(name.as_str()),
-        Expr0::App(UntypedBuiltinFn(_, args), _) => args.iter().any(|a| names_any_of(a, dims)),
-        Expr0::Subscript(_, indices, _) => indices.iter().any(|index| match index {
-            IndexExpr0::Expr(e) => names_any_of(e, dims),
-            IndexExpr0::Range(l, r, _) => names_any_of(l, dims) || names_any_of(r, dims),
-            IndexExpr0::StarRange(name, _) => named(name.as_str()),
-            IndexExpr0::Wildcard(_) | IndexExpr0::DimPosition(_, _) => false,
-        }),
-        Expr0::Op1(_, e, _) => names_any_of(e, dims),
-        Expr0::Op2(_, l, r, _) => names_any_of(l, dims) || names_any_of(r, dims),
-        Expr0::If(c, t, f, _) => {
-            names_any_of(c, dims) || names_any_of(t, dims) || names_any_of(f, dims)
-        }
-    }
 }
 
 /// Whether `slot` is what the `:EXCEPT:` equation of `default` over `lhs`
@@ -696,31 +613,36 @@ fn write_except(
     ctx: &WriterContext,
     warnings: &mut Vec<ExportWarning>,
 ) {
-    let lhs: Vec<String> = plan
-        .lhs
-        .iter()
-        .map(|range| format_mdl_ident(ctx.dimension(range).map_or(range.as_str(), |d| &d.name)))
-        .collect();
+    let lhs = Lhs::with(
+        var.name,
+        var.dims,
+        plan.lhs
+            .iter()
+            .map(|range| lhs_range(ctx.dimension(range).map_or(range.as_str(), |d| &d.name)))
+            .collect(),
+    );
     let excepted: Vec<String> = plan
         .excepted
         .iter()
         .map(|(key, _, _, _)| format!("[{}]", format_mdl_element_key(key, &plan.lhs, ctx)))
         .collect();
-    let target = format!(
-        "{}[{}] :EXCEPT: {}",
-        var.name,
-        lhs.join(","),
-        excepted.join(", ")
-    );
-    write_rhs(buf, var, &target, default, None, None, ctx, warnings);
-    buf.push_str("\n\t~~|\n");
+    let except = match excepted.as_slice() {
+        [] => String::new(),
+        excepted => format!(" :EXCEPT: {}", excepted.join(", ")),
+    };
+    write_rhs(buf, var, &lhs, &except, default, None, None, ctx, warnings);
     let mut groups: Vec<Group<'_>> = plan
         .excepted
         .iter()
-        .map(|slot| (format_mdl_element_key(&slot.0, var.dims, ctx), slot))
+        .map(|slot| (lhs_element(&slot.0, var.dims, ctx), slot))
         .collect();
     let axes: Option<Vec<Vec<String>>> = var.dims.iter().map(|d| axis_keys(d, ctx)).collect();
     groups.extend(lhs_groups(var.dims, &plan.outside, axes.as_deref(), ctx));
+    if groups.is_empty() {
+        write_units_and_comment(buf, var.units, var.doc);
+        return;
+    }
+    buf.push_str("\n\t~~|\n");
     write_groups(buf, var, &groups, true, ctx, warnings);
 }
 
@@ -905,7 +827,7 @@ fn lhs_groups<'a>(
     let elementwise = || {
         slots
             .iter()
-            .map(|slot| (format_mdl_element_key(&slot.0, dims, ctx), slot))
+            .map(|slot| (lhs_element(&slot.0, dims, ctx), slot))
             .collect()
     };
     let Some(axes) = axes else {
@@ -951,20 +873,13 @@ fn lhs_groups<'a>(
         if !seen.insert(pinned) {
             continue;
         }
-        let written: Vec<String> = slot
-            .0
-            .split(',')
+        let subscripts = lhs_element(&slot.0, dims, ctx)
+            .into_iter()
             .zip(dims)
             .zip(&free)
-            .map(|((part, dim), free)| {
-                if *free {
-                    format_mdl_ident(dim)
-                } else {
-                    format_mdl_element_key(part, std::slice::from_ref(dim), ctx)
-                }
-            })
+            .map(|((element, dim), free)| if *free { lhs_range(dim) } else { element })
             .collect();
-        groups.push((written.join(","), slot));
+        groups.push((subscripts, slot));
     }
     groups
 }
@@ -984,6 +899,11 @@ fn lhs_groups<'a>(
 /// a value (which Vensim reads as the element's number) the element's
 /// position. A `:EXCEPT:` default the elements follow is written into each
 /// element it fills; one that names no dimension so is kept.
+///
+/// So is an equation that reads the number of an element of a dimension that
+/// Vensim numbers otherwise (`WriterContext::vensim_numbers_along`): the name of
+/// a part of a dimension is, to Vensim, the element's place in the whole, where
+/// XMILE counts along the part.
 ///
 /// The file then says what the model computes and not how it was written:
 /// it opens with an equation for each element, and nothing reads the one
@@ -1009,12 +929,15 @@ pub(super) fn per_element_for_vensim(
         .iter()
         .map(|d| simlin_base::common::canonicalize(d).into_owned())
         .collect();
-    let needs = |text: &str| {
-        Expr0::new(text, LexerType::Equation)
-            .ok()
-            .flatten()
-            .is_some_and(|expr| computes_an_index(&expr, &names))
-    };
+    let renumbered: Vec<String> = names
+        .iter()
+        .filter(|name| ctx.vensim_numbers_along(name).is_some())
+        .cloned()
+        .collect();
+    let holds = |text: &str, what: &dyn Fn(&Expr0) -> bool| matches!(Expr0::new(text, LexerType::Equation), Ok(Some(expr)) if what(&expr));
+    let computes = |text: &str| holds(text, &|expr| computes_an_index(expr, &names));
+    let needs =
+        |text: &str| computes(text) || holds(text, &|expr| reads_a_position(expr, &renumbered));
     let default_needs = applies && default.is_some_and(|text| needs(text));
     if !default_needs && !arms.iter().any(|(_, text, ..)| needs(text)) {
         return None;
@@ -1025,24 +948,12 @@ pub(super) fn per_element_for_vensim(
         .collect::<Option<_>>()?;
 
     let reads_nothing = std::cell::RefCell::new(Vec::new());
-    let at_element = |text: &str, key: &[String]| -> String {
+    let written_at = |text: &str, key: &[String]| -> String {
         let Ok(Some(expr)) = Expr0::new(text, LexerType::Equation) else {
             return text.to_owned();
         };
-        let positions: Vec<usize> = key
-            .iter()
-            .zip(&axes)
-            .map(|(part, axis)| axis.iter().position(|e| e == part).unwrap_or(0))
-            .collect();
-        let element = Element {
-            names: &names,
-            keys: key,
-            positions: &positions,
-            ctx,
-            reads_nothing: std::cell::Cell::new(false),
-        };
-        let written = simlin_base::ast::print_eqn(&element.expr(&expr));
-        if element.reads_nothing.get() {
+        let (written, no_element) = at_element(&expr, &names, &axes, key, ctx);
+        if no_element {
             reads_nothing.borrow_mut().push(key.join(","));
         }
         written
@@ -1061,7 +972,7 @@ pub(super) fn per_element_for_vensim(
                 _ => text,
             };
             let text = if needs(text) {
-                at_element(text, &parts)
+                written_at(text, &parts)
             } else {
                 text.clone()
             };
@@ -1087,16 +998,33 @@ pub(super) fn per_element_for_vensim(
         }
         for key in every {
             if !held.contains(&key) {
-                slots.push((key.join(","), at_element(default, &key), None, None));
+                slots.push((key.join(","), written_at(default, &key), None, None));
             }
         }
         kept_default = None;
     }
     let applies = applies && kept_default.is_some();
     let reads_nothing = reads_nothing.into_inner();
+    let texts = arms.iter().map(|(_, text, ..)| text);
+    let why = if texts.chain(default).any(|text| computes(text)) {
+        "computes a subscript, which Vensim does not allow".to_string()
+    } else {
+        let numbers: Vec<String> = renumbered
+            .iter()
+            .filter_map(|dim| {
+                let along = ctx.vensim_numbers_along(dim)?;
+                let shown = display_dims(std::slice::from_ref(dim), ctx);
+                Some(format!("'{shown}', which Vensim counts along '{along}'"))
+            })
+            .collect();
+        format!(
+            "reads the numbers of the elements of {}",
+            numbers.join(", and of ")
+        )
+    };
     let mut message = format!(
-        "'{name}' computes a subscript, which Vensim does not allow, so its equation is \
-         written once per element, and the file opens with an equation for each element"
+        "'{name}' {why}, so its equation is written once per element, and the file opens with \
+         an equation for each element"
     );
     if !reads_nothing.is_empty() {
         message.push_str(&format!(
@@ -1232,6 +1160,32 @@ fn reads_a_position(expr: &Expr0, names: &[String]) -> bool {
     }
 }
 
+/// `expr`, an equation for every element of `axes` over the dimensions `names`
+/// (canonical), written out at the element `key`, and whether a subscript of it
+/// came to no element there.
+fn at_element(
+    expr: &Expr0,
+    names: &[String],
+    axes: &[Vec<String>],
+    key: &[String],
+    ctx: &WriterContext,
+) -> (String, bool) {
+    let positions: Vec<usize> = key
+        .iter()
+        .zip(axes)
+        .map(|(part, axis)| axis.iter().position(|e| e == part).unwrap_or(0))
+        .collect();
+    let element = Element {
+        names,
+        keys: key,
+        positions: &positions,
+        ctx,
+        reads_nothing: std::cell::Cell::new(false),
+    };
+    let written = simlin_base::ast::print_eqn(&element.expr(expr, None));
+    (written, element.reads_nothing.get())
+}
+
 /// One element of a variable, which an equation for every element is
 /// written out at.
 struct Element<'a> {
@@ -1253,22 +1207,40 @@ impl Element<'_> {
         self.names.iter().position(|n| *n == name)
     }
 
-    fn expr(&self, expr: &Expr0) -> Expr0 {
+    /// The number the name of the variable's dimension `k` stands for at this
+    /// element, as the engine reads it: in an index of an axis over `indexing`
+    /// where that is known.
+    fn number_of(&self, k: usize, indexing: Option<&CanonicalDimensionName>) -> f64 {
+        let dims = &self.ctx.dims;
+        let element = CanonicalElementName::from_raw(&self.keys[k]);
+        dims.get(&CanonicalDimensionName::from_raw(&self.names[k]))
+            .and_then(|dim| dims.position_as_a_value(dim, &element, indexing))
+            .unwrap_or(self.positions[k] + 1) as f64
+    }
+
+    /// `expr` at this element; `indexing` is the dimension of the axis it is an
+    /// index of, if it is one.
+    fn expr(&self, expr: &Expr0, indexing: Option<&CanonicalDimensionName>) -> Expr0 {
         let loc = expr.get_loc();
         match expr {
             Expr0::Const(..) => expr.clone(),
             Expr0::Var(name, _) => match self.dimension(name.as_str()) {
-                Some(k) => number(self.positions[k] as f64 + 1.0, loc),
+                Some(k) => number(self.number_of(k, indexing), loc),
                 None => expr.clone(),
             },
             Expr0::App(UntypedBuiltinFn(func, args), _) => Expr0::App(
-                UntypedBuiltinFn(func.clone(), args.iter().map(|a| self.expr(a)).collect()),
+                UntypedBuiltinFn(
+                    func.clone(),
+                    args.iter().map(|a| self.expr(a, indexing)).collect(),
+                ),
                 loc,
             ),
             Expr0::Subscript(ident, indexes, _) => {
                 let source = simlin_base::common::canonicalize(ident.as_str());
                 let mut written = Vec::with_capacity(indexes.len());
                 for (position, index) in indexes.iter().enumerate() {
+                    let axis = self.ctx.dim_at(&source, position);
+                    let axis = axis.map(CanonicalDimensionName::from_raw);
                     let index = match index {
                         IndexExpr0::Expr(Expr0::Var(name, var_loc)) => {
                             match self.dimension(name.as_str()) {
@@ -1289,13 +1261,13 @@ impl Element<'_> {
                                     self.reads_nothing.set(true);
                                     return number(f64::NAN, loc);
                                 }
-                                None => IndexExpr0::Expr(self.expr(e)),
+                                None => IndexExpr0::Expr(self.expr(e, axis.as_ref())),
                             }
                         }
-                        IndexExpr0::Expr(e) => IndexExpr0::Expr(self.expr(e)),
+                        IndexExpr0::Expr(e) => IndexExpr0::Expr(self.expr(e, axis.as_ref())),
                         IndexExpr0::Range(lo, hi, range_loc) => IndexExpr0::Range(
-                            Box::new(self.expr(lo)),
-                            Box::new(self.expr(hi)),
+                            Box::new(self.expr(lo, axis.as_ref())),
+                            Box::new(self.expr(hi, axis.as_ref())),
                             *range_loc,
                         ),
                         IndexExpr0::Wildcard(_)
@@ -1306,14 +1278,17 @@ impl Element<'_> {
                 }
                 Expr0::Subscript(ident.clone(), written.into(), loc)
             }
-            Expr0::Op1(op, inner, _) => Expr0::Op1(*op, Box::new(self.expr(inner)), loc),
-            Expr0::Op2(op, l, r, _) => {
-                Expr0::Op2(*op, Box::new(self.expr(l)), Box::new(self.expr(r)), loc)
-            }
+            Expr0::Op1(op, inner, _) => Expr0::Op1(*op, Box::new(self.expr(inner, indexing)), loc),
+            Expr0::Op2(op, l, r, _) => Expr0::Op2(
+                *op,
+                Box::new(self.expr(l, indexing)),
+                Box::new(self.expr(r, indexing)),
+                loc,
+            ),
             Expr0::If(c, t, f, _) => Expr0::If(
-                Box::new(self.expr(c)),
-                Box::new(self.expr(t)),
-                Box::new(self.expr(f)),
+                Box::new(self.expr(c, indexing)),
+                Box::new(self.expr(t, indexing)),
+                Box::new(self.expr(f, indexing)),
                 loc,
             ),
         }
@@ -1329,27 +1304,22 @@ impl Element<'_> {
     fn read_on(&self, source: &str, position: usize, k: usize) -> String {
         let key = &self.keys[k];
         let dims = &self.ctx.dims;
-        let axis = self.ctx.dim_at(source, position).and_then(|name| {
-            dims.get(&simlin_base::common::CanonicalDimensionName::from_raw(name))
-        });
-        let reader = dims.get(&simlin_base::common::CanonicalDimensionName::from_raw(
-            &self.names[k],
-        ));
+        let axis = self
+            .ctx
+            .dim_at(source, position)
+            .and_then(|name| dims.get(&CanonicalDimensionName::from_raw(name)));
+        let reader = dims.get(&CanonicalDimensionName::from_raw(&self.names[k]));
         match (axis, reader) {
             (Some(axis), Some(reader)) => dims
-                .resolve_mapped_read(
-                    axis,
-                    reader,
-                    &simlin_base::common::CanonicalElementName::from_raw(key),
-                )
+                .resolve_mapped_read(axis, reader, &CanonicalElementName::from_raw(key))
                 .map_or_else(|| key.clone(), |element| element.as_str().to_string()),
             _ => key.clone(),
         }
     }
 
     fn element_at(&self, source: &str, position: usize, index: &Expr0) -> Option<Option<Expr0>> {
-        let value = self.value(index)?;
         let dimension = self.ctx.dim_at(source, position)?;
+        let value = self.value(index, &CanonicalDimensionName::from_raw(dimension))?;
         let keys = axis_keys(dimension, self.ctx)?;
         let place = value.floor();
         if !(place >= 1.0 && place <= keys.len() as f64) {
@@ -1363,19 +1333,17 @@ impl Element<'_> {
         }))
     }
 
-    /// The value of a computed index at this element: numbers, the
-    /// variable's dimensions as positions, and arithmetic on them.
-    fn value(&self, expr: &Expr0) -> Option<f64> {
+    /// The value of a computed index of an axis over `axis` at this element:
+    /// numbers, the variable's dimensions as positions, and arithmetic on them.
+    fn value(&self, expr: &Expr0, axis: &CanonicalDimensionName) -> Option<f64> {
         use simlin_base::ast::BinaryOp;
         match expr {
             Expr0::Const(_, value, _) => Some(value.value()),
-            Expr0::Var(name, _) => {
-                Some(self.positions[self.dimension(name.as_str())?] as f64 + 1.0)
-            }
-            Expr0::Op1(UnaryOp::Positive, inner, _) => self.value(inner),
-            Expr0::Op1(UnaryOp::Negative, inner, _) => self.value(inner).map(|v| -v),
+            Expr0::Var(name, _) => Some(self.number_of(self.dimension(name.as_str())?, Some(axis))),
+            Expr0::Op1(UnaryOp::Positive, inner, _) => self.value(inner, axis),
+            Expr0::Op1(UnaryOp::Negative, inner, _) => self.value(inner, axis).map(|v| -v),
             Expr0::Op2(op, l, r, _) => {
-                let (l, r) = (self.value(l)?, self.value(r)?);
+                let (l, r) = (self.value(l, axis)?, self.value(r, axis)?);
                 match op {
                     BinaryOp::Add => Some(l + r),
                     BinaryOp::Sub => Some(l - r),

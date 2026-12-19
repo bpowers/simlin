@@ -9,7 +9,7 @@ import * as logger from './logger';
 import { validateCreateProjectBody, validateSaveProjectBody, validateUserPatchBody } from './api-validation';
 import { Application } from './application';
 import { Database } from './models/db-interfaces';
-import { AlreadyExistsError } from './models/table';
+import { AlreadyExistsError, TooLargeError } from './models/table';
 import { populateExamples } from './new-user';
 import { createFile, createProject, emptyProject } from './project-creation';
 import { renderToPNG } from './render';
@@ -34,6 +34,14 @@ function getErrorMessage(error: unknown): string {
     }
   }
   return String(error);
+}
+
+// Nothing was stored, and the client keeps what it sent: the editor its edits, the
+// new-project form its model. 413 is also what the body parser answers to a
+// request over its own limit, so the client reads the two alike.
+function refuseTooLarge(res: Response, projectId: string, err: TooLargeError): void {
+  logger.warn(`${projectId} is too large to save: ${err.message}`);
+  res.status(413).json({ error: 'this project is too large to save' });
 }
 
 export async function updatePreview(db: Database, project: ProjectPb): Promise<PreviewPb> {
@@ -137,6 +145,10 @@ export const apiRouter = (app: Application): Router => {
       try {
         await app.db.file.create(filePb.getId(), filePb);
       } catch (err) {
+        if (err instanceof TooLargeError) {
+          refuseTooLarge(res, project.getId(), err);
+          return;
+        }
         if (!(err instanceof AlreadyExistsError)) {
           throw err;
         }
@@ -331,6 +343,10 @@ export const apiRouter = (app: Application): Router => {
     try {
       await app.db.file.create(file.getId(), file);
     } catch (err) {
+      if (err instanceof TooLargeError) {
+        refuseTooLarge(res, projectSlug, err);
+        return;
+      }
       if (!(err instanceof AlreadyExistsError)) {
         throw err;
       }

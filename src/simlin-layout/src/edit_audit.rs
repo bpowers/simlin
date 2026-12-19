@@ -21,7 +21,8 @@
 //!   survives keeps its uid, endpoints and polarity, and its shape too unless
 //!   an endpoint moved, when it keeps at least its kind (straight or curved).
 //!   A link drawing no dependency the model has (an author's connector the
-//!   extraction does not explain) survives unless the patch names its reader.
+//!   extraction does not explain) survives unless the patch edits its reader,
+//!   which a rename, changing no reads, is not.
 //!   A connector the view did not draw is drawn only where the edit is about
 //!   it: into a variable the patch names, or between elements drawn for the
 //!   first time, and a variable the view did not draw is drawn only when the
@@ -96,7 +97,7 @@ pub enum FindingKind {
     UntouchedLinkChanged,
     /// A link whose dependency the edit removed (or one of whose ends it
     /// deleted), or a link drawing no dependency into a variable the patch
-    /// names, is still drawn.
+    /// edits (a rename is no edit of it), is still drawn.
     StaleLinkRemains,
     /// A link the view did not draw was added for a dependency the edit is not
     /// about: the patch names neither its reader, nor was either end drawn for
@@ -709,6 +710,13 @@ fn scope_findings(
     // The variables the patch names, by their idents after it: the readers
     // whose connectors the edit is about.
     let named: HashSet<String> = patch.ops.iter().filter_map(named_by_op).collect();
+    // Those whose reads the edit may have changed, which a rename does not.
+    let edited: HashSet<String> = patch
+        .ops
+        .iter()
+        .filter(|op| !matches!(op, ModelOperation::RenameVariable { .. }))
+        .filter_map(named_by_op)
+        .collect();
     let deleted = |i0: &str| !after.kinds.contains_key(&renames.image(i0));
     let kind_changed = |i0: &str| {
         matches!(
@@ -763,7 +771,7 @@ fn scope_findings(
                 // names.
                 let survives = !deleted(&from)
                     && !deleted(&to)
-                    && (after.edges.contains(&edge) || !named.contains(&edge.1));
+                    && (after.edges.contains(&edge) || !edited.contains(&edge.1));
                 match (survives, e1) {
                     (false, Some(_)) => findings.push(Finding::new(
                         FindingKind::StaleLinkRemains,

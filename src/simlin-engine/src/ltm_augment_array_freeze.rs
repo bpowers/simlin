@@ -494,7 +494,9 @@ enum ViewPos {
     /// values, same iteration), while a frozen no-slice reference still
     /// needs the whole-dep arm (an App is not a view).
     Elementwise,
-    /// `VECTOR ELM MAP`'s SOURCE argument (arg 0): reads are bounded by the
+    /// `VECTOR ELM MAP`'s SOURCE argument (arg 0), and `ALLOCATE AVAILABLE`'s
+    /// priority profile, which are read past the elements the argument names.
+    /// ELM MAP's reads are bounded by the
     /// source VARIABLE's full row-major storage (`codegen::full_source_len`
     /// -- an offset may legally cross the slice's row boundary), so a
     /// row-sized helper would turn in-bounds reads into NaN in the partial
@@ -524,7 +526,14 @@ fn view_pos_for_arg(func: &str, i: usize) -> ViewPos {
             1 => ViewPos::Elementwise,
             _ => ViewPos::No,
         },
-        "vector_select" | "allocate_available" | "allocate_by_priority" => match i {
+        // The profile is written by its first column and read in the three
+        // after it (`Context::expand_pp_view_for_allocate`).
+        "allocate_available" => match i {
+            0 => ViewPos::Elementwise,
+            1 => ViewPos::FullStorageBase,
+            _ => ViewPos::No,
+        },
+        "vector_select" | "allocate_by_priority" => match i {
             0 | 1 => ViewPos::Elementwise,
             _ => ViewPos::No,
         },

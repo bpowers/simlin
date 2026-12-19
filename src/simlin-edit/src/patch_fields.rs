@@ -13,8 +13,10 @@
 //! order). Each operation keeps that form at its smallest: a variable whose
 //! last own cell is cleared becomes apply-to-all again, and one with no
 //! dimensions left becomes a scalar. A stock's equation is its initial value.
+//! A variable read from a file is the file's no longer once an edit changes
+//! its equation or lookup (`patch::release_from_its_file`).
 
-use crate::patch::Site;
+use crate::patch::{Site, release_from_its_file};
 use simlin_base::common::{
     CanonicalElementName, Error, ErrorCode, ErrorKind, Result, canonicalize,
 };
@@ -46,7 +48,8 @@ fn edit_variable(
                 format!("there is no variable named '{ident}'"),
             )
         })?;
-    let edited = edit(&model.variables[index])?;
+    let mut edited = edit(&model.variables[index])?;
+    release_from_its_file(&mut edited, &model.variables[index]);
     if edited != model.variables[index]
         && let Some(slot) = model.variables.get_mut(index)
     {

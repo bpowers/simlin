@@ -471,7 +471,7 @@ fn sketch_link_with_field_hints_preserves_nonsemantic_flags() {
         false,
         Some(&compat),
         SketchTransform::identity(),
-        &SketchUidRemap::dense_for_segment(&[&ViewElement::Link(link.clone())], &HashMap::new()),
+        &SketchUidRemap::of_link(&link),
     );
     assert_eq!(buf, "1,1,1,2,1,0,0,0,0,64,7,-1--1--1,,1|(0,0)|");
 }
@@ -502,7 +502,7 @@ fn sketch_link_with_field_hints_still_uses_link_geometry() {
         false,
         Some(&compat),
         SketchTransform::identity(),
-        &SketchUidRemap::dense_for_segment(&[&ViewElement::Link(link.clone())], &HashMap::new()),
+        &SketchUidRemap::of_link(&link),
     );
     let (ctrl_x, ctrl_y) = compute_control_point((110, 100), (210, 100), 45.0);
     assert_eq!(

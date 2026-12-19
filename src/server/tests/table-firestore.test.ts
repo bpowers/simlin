@@ -7,13 +7,20 @@
 // the comment in models/table-firestore.ts for the source citations) onto
 // AlreadyExistsError so handlers can branch on "already exists" without
 // duck-typing gRPC error shapes. Anything else must pass through untouched.
+//
+// Also pins what a stored row holds and how large a project fits in one.
+
+import { createCipheriv } from 'crypto';
 
 import { describe, it, expect } from '@rstest/core';
 import type { Firestore } from 'firebase-admin/firestore';
 
-import { AlreadyExistsError } from '../models/table';
+import { FirestoreDatabase } from '../models/db-firestore';
+import { AlreadyExistsError, type Table, TooLargeError } from '../models/table';
 import { FirestoreTable } from '../models/table-firestore';
+import { createFile } from '../project-creation';
 import { File } from '../schemas/file_pb';
+import { firestoreStandIn, type Row } from './firestore-stand-in';
 
 interface FakeTx {
   get: (ref: unknown) => Promise<{ get: (key: string) => unknown }>;
@@ -101,5 +108,78 @@ describe('FirestoreTable.update failure semantics', () => {
     } as unknown as Firestore;
     const table = new FirestoreTable(File, { db: fake, name: 'files' });
     await expect(table.update('file-1', { version: 1 }, new File())).rejects.toBe(err);
+  });
+});
+
+// How large a project can be. A row holds the message once, as bytes, beside the
+// plain fields a query can name, and compressed only when the bytes do not fit.
+describe('FirestoreTable rows of large projects', () => {
+  // The most the deploy before compression could store: it kept the contents a
+  // second time, as base64, in the same row.
+  const LargestBefore = 449_000;
+
+  // Bytes gzip cannot shrink, and bytes it can.
+  const noise = (n: number): Buffer =>
+    createCipheriv('aes-128-ctr', Buffer.alloc(16), Buffer.alloc(16)).update(Buffer.alloc(n));
+  const text = (n: number): Buffer =>
+    Buffer.from('population = births - deaths\n'.repeat(Math.ceil(n / 29))).subarray(0, n);
+
+  function fileWith(contents: Uint8Array): File {
+    return createFile('alice/large', 'alice', undefined, contents);
+  }
+
+  // The production wiring of the table, over a client that refuses what
+  // Firestore documents that it refuses.
+  function files(): { table: Table<File>; rows: Map<string, Row> } {
+    const { client, rows } = firestoreStandIn();
+    return { table: new FirestoreDatabase(client).file, rows: rows('files') };
+  }
+
+  const stored: ReadonlyArray<{ what: string; contents: Buffer; compressed: boolean }> = [
+    { what: 'a small project', contents: text(1000), compressed: false },
+    { what: 'a project with nothing in it', contents: Buffer.alloc(0), compressed: false },
+    { what: 'the largest project the deploy before stored', contents: noise(LargestBefore), compressed: false },
+    { what: 'the largest that fits as it is', contents: noise(999_000), compressed: false },
+    { what: 'one that fits only when compressed', contents: text(1_100_000), compressed: true },
+    { what: 'one of the most the server accepts in a request', contents: text(7_500_000), compressed: true },
+  ];
+  for (const { what, contents, compressed } of stored) {
+    it(`stores ${what} and reads it back`, async () => {
+      const { table, rows } = files();
+      const file = fileWith(contents);
+      await table.create(file.getId(), file);
+      const read = await table.findOne(file.getId());
+      expect(Buffer.compare(read!.serializeBinary(), file.serializeBinary())).toBe(0);
+
+      const row = rows.get(file.getId())!;
+      // A query still finds the file by its project; the contents are not repeated.
+      expect(row.projectId).toBe('alice/large');
+      expect(Object.keys(row)).not.toContain('projectContents');
+      // What is not compressed is what every deploy has read: the message itself.
+      expect(Buffer.compare(row.value as Buffer, file.serializeBinary()) === 0).toBe(!compressed);
+    });
+  }
+
+  it('refuses a project too large even when compressed, and writes nothing', async () => {
+    const { table, rows } = files();
+    const file = fileWith(noise(1_100_000));
+    await expect(table.create(file.getId(), file)).rejects.toBeInstanceOf(TooLargeError);
+    expect(rows.size).toBe(0);
+  });
+
+  it('reads the rows of the deploys before it: the contents as bytes and again as base64', async () => {
+    const { table, rows } = files();
+    const file = fileWith(noise(1000));
+    rows.set(file.getId(), { ...file.toObject(), value: Buffer.from(file.serializeBinary()) });
+    const read = await table.findOne(file.getId());
+    expect(Buffer.compare(read!.serializeBinary(), file.serializeBinary())).toBe(0);
+  });
+
+  it('a compressed row is an error to a deploy that cannot read it, never an empty project', async () => {
+    const { table, rows } = files();
+    const file = fileWith(text(1_100_000));
+    await table.create(file.getId(), file);
+    const value = rows.get(file.getId())!.value as Buffer;
+    expect(() => File.deserializeBinary(value)).toThrow();
   });
 });

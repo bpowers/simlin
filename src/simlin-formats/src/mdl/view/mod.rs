@@ -11,6 +11,8 @@ pub mod convert;
 pub mod elements;
 pub mod processing;
 mod routes;
+#[cfg(test)]
+mod sketch_name_tests;
 pub mod types;
 
 pub use convert::{build_views, build_views_reporting};

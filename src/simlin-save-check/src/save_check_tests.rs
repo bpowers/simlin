@@ -67,10 +67,14 @@ fn reasons(changes: &[MeaningChange]) -> Vec<&str> {
 
 /// What the structure alone says of `saved` as a save of `original`.
 fn structure(original: &Project, saved: &Project) -> Vec<String> {
-    super::compare_structure(&super::Meaning::of(original), &super::Meaning::of(saved))
-        .into_iter()
-        .map(|found| found.reason)
-        .collect()
+    super::compare_structure(
+        &super::Meaning::of(original),
+        &super::Meaning::of(saved),
+        &|_, _, _| false,
+    )
+    .into_iter()
+    .map(|found| found.reason)
+    .collect()
 }
 
 /// The change about `variable`, which there must be.
@@ -451,6 +455,91 @@ fn equations_are_compared_in_their_canonical_form() {
     );
 }
 
+/// A variable whose equations are spelled otherwise and compile to the code they
+/// did is no change, as its one equation, its elements' own, a default some
+/// element follows, an initial value, or an argument of a delay; and one that
+/// reads another element, or a default no element follows, is one.
+#[test]
+fn a_spelling_the_engine_compiles_to_the_same_code_is_no_change() {
+    let model = |equation: Equation| {
+        let project = TestProject::new("p")
+            .with_sim_time(0.0, 2.0, 1.0)
+            .named_dimension("d", &["a", "b"])
+            .named_dimension("e", &["p", "q"])
+            .array_aux("price[d]", "d * 2")
+            .array_aux("cost[e, d]", "e + d")
+            .aux("x", "0", None)
+            .build_datamodel();
+        with_variable(&project, "x", |variable| {
+            let Variable::Aux(aux) = variable else {
+                panic!("x is an auxiliary");
+            };
+            aux.equation = equation;
+        })
+    };
+    let every = |text: &str| Equation::ApplyToAll(vec!["d".into()], text.into());
+    let each = |elements: &[(&str, &str, Option<&str>)], default: Option<&str>| {
+        let slot = |&(key, text, initial): &(&str, &str, Option<&str>)| {
+            (key.into(), text.into(), initial.map(str::to_string), None)
+        };
+        Equation::Arrayed(
+            vec!["d".into()],
+            elements.iter().map(slot).collect(),
+            default.map(str::to_string),
+            default.is_some(),
+        )
+    };
+    let compared = |one: &Equation, other: &Equation| -> Vec<String> {
+        let changes = compare(&model(one.clone()), &model(other.clone()));
+        changes.into_iter().map(|change| change.reason).collect()
+    };
+    for (one, other) in [
+        (
+            every("price * 2 + SUM(cost)"),
+            every("price[d] * 2 + SUM(cost[*, d])"),
+        ),
+        (every("DELAY1(price, 2)"), every("DELAY1(price[d], 2)")),
+        (
+            each(&[("a", "price", Some("price")), ("b", "1", None)], None),
+            each(
+                &[("a", "price[a]", Some("price[a]")), ("b", "1", None)],
+                None,
+            ),
+        ),
+        (
+            each(&[("a", "1", None)], Some("-price")),
+            each(&[("a", "1", None)], Some("-price[d]")),
+        ),
+        (
+            Equation::Scalar("SUM(price)".into()),
+            Equation::Scalar("SUM(price[*])".into()),
+        ),
+    ] {
+        assert_eq!(compared(&one, &other), [""; 0], "{one:?}");
+    }
+    let whole = [("a", "1", None), ("b", "2", None)];
+    for (one, other, says) in [
+        (
+            every("price * 2"),
+            every("price[a] * 2"),
+            "'x' is computed as 'price[a] * 2'",
+        ),
+        (
+            every("DELAY1(price, 2)"),
+            every("DELAY1(price[a], 2)"),
+            "'x' is computed as 'delay1(price[a], 2)'",
+        ),
+        (
+            each(&whole, Some("price")),
+            each(&whole, Some("price[d]")),
+            "the :EXCEPT: default of 'x' is 'price[d]'",
+        ),
+    ] {
+        let said = compared(&one, &other);
+        assert!(said.len() == 1 && said[0].starts_with(says), "{said:?}");
+    }
+}
+
 /// An arrayed variable over `d` (a, b) whose elements hold `equations`, each
 /// beside a table when `tables`, with `default` as its `:EXCEPT:` default,
 /// applied or not.
@@ -582,6 +671,52 @@ fn dimension_parents_and_a_models_own_specs_are_compared() {
         structure(&own, &project),
         ["the save simulates from 0 to 1, not from 0 to 2"]
     );
+}
+
+/// Read back from MDL, a part of a dimension numbers its elements as the whole
+/// does, which is a change where an equation reads its name as a number and
+/// nowhere else: `y[Late]` is one element whatever its number.
+#[test]
+fn a_part_of_a_dimension_saved_as_mdl_changes_only_where_its_name_is_a_number() {
+    let project = |equation: &str| {
+        TestProject::new("p")
+            .named_dimension("Age", &["young", "adult", "old"])
+            .named_dimension("Late", &["adult", "old"])
+            .array_aux("y[Age]", "Age * 10")
+            .array_aux("x[Late]", equation)
+            .build_datamodel()
+    };
+    let becomes = "dimension 'Late' becomes a subdimension of 'age'";
+    for (equation, is_a_change) in [("y[Late] * 2", false), ("Late * 2", true)] {
+        let changes = check_save(&project(equation), SaveFormat::Mdl).unwrap();
+        assert_eq!(
+            reasons(&changes).contains(&becomes),
+            is_a_change,
+            "{equation}: {changes:?}"
+        );
+        assert_eq!(changes.is_empty(), !is_a_change, "{equation}: {changes:?}");
+    }
+
+    // Every place an equation can hold the name, over the definition the MDL
+    // reader gives: MDL has no subscript that is worked out.
+    for (equation, is_a_change) in [
+        ("y[Late] * 2", false),
+        ("SUM(y[*:Late])", false),
+        ("-Late", true),
+        ("1 + Late", true),
+        ("MAX(Late, 1)", true),
+        ("IF Late = 1 THEN 1 ELSE 2", true),
+        ("IF TIME > 1 THEN 1 ELSE Late", true),
+        ("y[Late - 1]", true),
+        ("SUM(y[1:Late])", true),
+        ("Late +", true),
+    ] {
+        let project = project(equation);
+        let mut read = project.clone();
+        read.dimensions[1].parent = Some("Age".to_string());
+        let told: &[&str] = if is_a_change { &[becomes] } else { &[] };
+        assert_eq!(structure(&project, &read), told, "{equation}");
+    }
 }
 
 /// A queue serves its outflows, and a conveyor admits its inflows, in their

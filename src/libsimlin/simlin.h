@@ -1906,10 +1906,11 @@ SimlinProject *simlin_project_open_vensim(const uint8_t *data,
 // `"MDL import: <reason>"` or `"XMILE import: <reason>"` and `details` the
 // bare reason, such as `29 comments on view 'View 1' are not kept, such as
 // 'The World3 Model'` or `2 sliders on interface page 1 are not kept:
-// 'Birth Rate' and 'Population'`. The aggregate's own message counts the
-// losses by kind over the whole file, for a host to show where a row per
-// place would be too many: `29 comments, 3 graphs, and 7 sliders in this
-// file are not kept`. The report describes the file as it was read, and no
+// 'Birth Rate' and 'Population'`. The aggregate's own message is for a host
+// to show where a row per place would be too many: each detail that changes
+// how the model runs, whole (an integration method Simlin does not have),
+// then the losses by kind over the whole file: `29 comments, 3 graphs, and 7
+// sliders in this file are not kept`. The report describes the file as it was read, and no
 // project keeps it, so a host that shows it holds it itself.
 //
 // A file that does not read populates `out_error`, as the open of it does,

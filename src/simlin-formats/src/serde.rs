@@ -27,8 +27,12 @@ use simlin_base::datamodel::{
 /// phantom submodule path that fails to resolve (`DoesNotExist` ->
 /// `NotSimulatable`).
 ///
-/// In a stored `project_io` IDENT field a raw `.` can ONLY be a literal-period
-/// artifact: a genuine module separator is already stored as `·` (module
+/// A name stored in quotes is left as it is: `canonicalize` reads a period
+/// inside them as part of the name, and a name rewritten there would no longer
+/// be the one the project's equations are written with.
+///
+/// In a stored `project_io` IDENT field any other raw `.` can ONLY be a
+/// literal-period artifact: a genuine module separator is already stored as `·` (module
 /// separators originate in equation TEXT, which is stored verbatim and
 /// canonicalized at parse time, never in an ident field). So mapping the raw
 /// `.` to the canonical-stable literal-period sentinel U+2024 (the same form a
@@ -44,7 +48,8 @@ use simlin_base::datamodel::{
 /// separator (`hares.area` -> `hares·area`, `self.bar` -> `self·bar`) and so
 /// must keep its `·` mapping.
 fn migrate_stored_ident(s: String) -> String {
-    if s.contains('.') {
+    let quoted = s.len() > 1 && s.starts_with('"') && s.ends_with('"');
+    if s.contains('.') && !quoted {
         s.replace('.', "\u{2024}")
     } else {
         s

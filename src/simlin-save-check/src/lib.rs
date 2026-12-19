@@ -14,8 +14,9 @@
 //! - **Structure** is the definition, and it does not depend on what one
 //!   run reaches or on whether the model runs at all. It compares:
 //!   - the simulation specs, the project's and each model's own
-//!   - each dimension's elements (named or numbered), parent, and the element
-//!     pairs its mappings relate
+//!   - each dimension's elements (named or numbered), parent (a named one's
+//!     only where an equation reads the dimension's name as a number, which is
+//!     all it decides), and the element pairs its mappings relate
 //!   - each variable's kind, dimensions and elements
 //!   - each element's equation, in its canonical form
 //!   - each variable's `:EXCEPT:` default, where the compiler applies it, and
@@ -34,7 +35,10 @@
 //!   ([`simlin_base::ast::CanonicalEqn`] under `Aliases::Engine`): names that
 //!   canonicalize alike, numbers of one value, and the calls the engine
 //!   itself rewrites (`MODULO(a, b)` and `a mod b`, `PI()` and its value, a
-//!   builtin and its alias). Any other difference is a change, even one that
+//!   builtin and its alias). A variable whose equations are spelled otherwise is
+//!   the same when the engine compiles it to the same code
+//!   ([`simlin_engine::db::VariableCode`]), as it does `x` and `x[Dim]` in an
+//!   equation over `Dim`. Any other difference is a change, even one that
 //!   computes the same.
 //! - **Behaviour** is what the definition does today. When the project
 //!   simulates, the save must simulate every variable's series to the same
@@ -66,7 +70,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io::BufReader;
 
-use simlin_base::ast::{Aliases, CanonicalEqn, Expr0, UnaryOp};
+use simlin_base::ast::{Aliases, CanonicalEqn, Expr0, IndexExpr0, UnaryOp};
 use simlin_base::builtins::UntypedBuiltinFn;
 use simlin_base::common::{CanonicalElementName, Result, canonicalize, join_quoted_names};
 use simlin_base::datamodel::{
@@ -75,6 +79,7 @@ use simlin_base::datamodel::{
     MacroSpec, Model, Module, ModuleReference, Project, Queue, SimMethod, SimSpecs, SpreadFlow,
     Stock, Variable,
 };
+use simlin_engine::db::VariableCode;
 use simlin_engine::errors::code_and_reason;
 use simlin_formats::buffa::Message;
 use simlin_formats::data_provider::DataProvider;
@@ -177,7 +182,12 @@ pub fn check_save_with_data(
 /// [`check_save`] makes of a project and the project its save reads back as.
 fn compare(original: &Project, saved: &Project) -> Vec<MeaningChange> {
     let (before, after) = (Meaning::of(original), Meaning::of(saved));
-    let found = compare_structure(&before, &after);
+    let code =
+        [original, saved].map(|project| std::cell::LazyCell::new(|| VariableCode::of(project)));
+    let compiled_alike = |model: &str, others: &str, ident: &str| {
+        code[0].is_the_same(model, &code[1], others, ident)
+    };
+    let found = compare_structure(&before, &after, &compiled_alike);
     let runs = compare_runs(original, saved, &before.main_specs, &after.main_specs);
     settle(original, saved, found, runs)
 }
@@ -1154,6 +1164,54 @@ impl Meaning {
     }
 }
 
+impl Meaning {
+    /// Whether an equation reads the dimension `name` (canonical) as a number.
+    /// The markings' own expressions are not looked at: a format that loses
+    /// them says so.
+    fn reads_as_a_number(&self, name: &str) -> bool {
+        self.models.values().any(|model| {
+            model.variables.values().any(|var| {
+                var.equations
+                    .values()
+                    .chain(&var.default)
+                    .chain(var.initials.values())
+                    .any(|equation| match equation {
+                        EquationMeaning::Parsed(eqn) => names_a_number(eqn.expr(), name),
+                        // What does not parse may read anything.
+                        EquationMeaning::Text(text) => text.contains(name),
+                    })
+            })
+        })
+    }
+}
+
+/// Whether `expr` reads `name` anywhere but as the whole of a subscript, where
+/// a dimension's name is the element being computed and no number.
+fn names_a_number(expr: &Expr0, name: &str) -> bool {
+    match expr {
+        Expr0::Const(..) => false,
+        Expr0::Var(ident, _) => canonicalize(ident.as_str()) == name,
+        Expr0::App(UntypedBuiltinFn(_, args), _) => {
+            args.iter().any(|arg| names_a_number(arg, name))
+        }
+        Expr0::Subscript(_, indices, _) => indices.iter().any(|index| match index {
+            IndexExpr0::Expr(Expr0::Var(..))
+            | IndexExpr0::Wildcard(_)
+            | IndexExpr0::StarRange(..)
+            | IndexExpr0::DimPosition(..) => false,
+            IndexExpr0::Expr(index) => names_a_number(index, name),
+            IndexExpr0::Range(first, last, _) => {
+                names_a_number(first, name) || names_a_number(last, name)
+            }
+        }),
+        Expr0::Op1(_, inner, _) => names_a_number(inner, name),
+        Expr0::Op2(_, l, r, _) => names_a_number(l, name) || names_a_number(r, name),
+        Expr0::If(c, t, f, _) => {
+            names_a_number(c, name) || names_a_number(t, name) || names_a_number(f, name)
+        }
+    }
+}
+
 // ---- Structure: how two definitions differ ----
 
 /// How the runs grade a structural change.
@@ -1243,7 +1301,13 @@ fn control_variable_kept(ident: &str, var: &VariableMeaning, specs: &Specs) -> b
     value.is_some_and(|value| same_value(value, spec))
 }
 
-fn compare_structure(original: &Meaning, saved: &Meaning) -> Vec<Found> {
+/// `compiled_alike(model, others, ident)` says whether a variable of the
+/// original's model `model` compiles to the code it does in the save's `others`.
+fn compare_structure(
+    original: &Meaning,
+    saved: &Meaning,
+    compiled_alike: &dyn Fn(&str, &str, &str) -> bool,
+) -> Vec<Found> {
     let Meaning {
         specs,
         // The specs the run is made with are the project's or the simulated
@@ -1261,7 +1325,10 @@ fn compare_structure(original: &Meaning, saved: &Meaning) -> Vec<Found> {
 
     for (key, dim) in dimensions {
         match saved.dimensions.get(key) {
-            Some(other) => compare_dimension(dim, other, &mut found),
+            Some(other) => {
+                let numbers = |name: &str| original.reads_as_a_number(name);
+                compare_dimension(dim, other, numbers, &mut found)
+            }
             None => found.push(Found::in_project(format!(
                 "dimension '{}' is not in the save",
                 dim.name
@@ -1297,7 +1364,8 @@ fn compare_structure(original: &Meaning, saved: &Meaning) -> Vec<Found> {
             continue;
         };
         paired.insert(other.0);
-        compare_model(model, other.1, original, saved, &mut found);
+        let alike = |ident: &str| compiled_alike(key, other.0, ident);
+        compare_model(model, other.1, original, saved, &alike, &mut found);
     }
     for (key, model) in &saved.models {
         if !paired.contains(key) {
@@ -1310,7 +1378,16 @@ fn compare_structure(original: &Meaning, saved: &Meaning) -> Vec<Found> {
     found
 }
 
-fn compare_dimension(dim: &DimensionMeaning, saved: &DimensionMeaning, found: &mut Vec<Found>) {
+/// `reads_as_a_number` says whether an equation of the original reads a
+/// dimension's name as a number, which is all a named dimension's parent decides
+/// (`DimensionsContext::position_as_a_value`): where none does, one that only one
+/// side has changes nothing.
+fn compare_dimension(
+    dim: &DimensionMeaning,
+    saved: &DimensionMeaning,
+    reads_as_a_number: impl Fn(&str) -> bool,
+    found: &mut Vec<Found>,
+) {
     let DimensionMeaning {
         name,
         numbered,
@@ -1334,7 +1411,10 @@ fn compare_dimension(dim: &DimensionMeaning, saved: &DimensionMeaning, found: &m
             elements.join(", ")
         ));
     }
+    let parent_counts = *parent != saved.parent
+        && (*numbered || saved.numbered || reads_as_a_number(&canonicalize(name)));
     match (parent, &saved.parent) {
+        _ if !parent_counts => {}
         (Some(a), Some(b)) if a != b => say(format!(
             "dimension '{name}' is a subdimension of '{b}' in the save, not of '{a}'"
         )),
@@ -1367,6 +1447,7 @@ fn compare_model(
     saved: &ModelMeaning,
     original_project: &Meaning,
     saved_project: &Meaning,
+    compiled_alike: &dyn Fn(&str) -> bool,
     found: &mut Vec<Found>,
 ) {
     let ModelMeaning {
@@ -1395,9 +1476,12 @@ fn compare_model(
     };
     for (key, var) in variables {
         match saved.variables.get(key) {
-            Some(other) => compare_variable(var, other, &mut |reason, shows| {
-                found.push(about(var, reason, shows))
-            }),
+            Some(other) => {
+                let alike = || compiled_alike(key);
+                compare_variable(var, other, &alike, &mut |reason, shows| {
+                    found.push(about(var, reason, shows))
+                })
+            }
             None if control_variable_kept(key, var, &saved_project.specs) => {}
             None => found.push(about(
                 var,
@@ -1467,7 +1551,12 @@ fn compare_macro(
     }
 }
 
-fn compare_variable(a: &VariableMeaning, b: &VariableMeaning, say: &mut dyn FnMut(String, Shows)) {
+fn compare_variable(
+    a: &VariableMeaning,
+    b: &VariableMeaning,
+    compiled_alike: &dyn Fn() -> bool,
+    say: &mut dyn FnMut(String, Shows),
+) {
     let VariableMeaning {
         name,
         kind,
@@ -1533,7 +1622,7 @@ fn compare_variable(a: &VariableMeaning, b: &VariableMeaning, say: &mut dyn FnMu
         }
     };
     // The elements both define; the others are named above.
-    let differing: Vec<(&String, &EquationMeaning, &EquationMeaning)> = equations
+    let mut differing: Vec<(&String, &EquationMeaning, &EquationMeaning)> = equations
         .iter()
         .filter_map(|(key, was)| {
             b.equations
@@ -1542,6 +1631,21 @@ fn compare_variable(a: &VariableMeaning, b: &VariableMeaning, say: &mut dyn FnMu
                 .map(|is| (key, was, is))
         })
         .collect();
+    let other_initials = initials
+        .iter()
+        .any(|(key, initial)| b.initials.get(key).is_some_and(|is| is != initial));
+    // A default an element follows, in both, is in the element's code.
+    let followed = |default: &EquationMeaning, var: &VariableMeaning| {
+        var.equations.values().any(|equation| equation == default)
+    };
+    let other_default = match (default, &b.default) {
+        (Some(was), Some(is)) => was != is && followed(was, a) && followed(is, b),
+        _ => false,
+    };
+    let alike = (!differing.is_empty() || other_initials || other_default) && compiled_alike();
+    if alike {
+        differing.clear();
+    }
     if let Some((key, was, is)) = differing.first() {
         let more = match differing.len() - 1 {
             0 => String::new(),
@@ -1562,7 +1666,7 @@ fn compare_variable(a: &VariableMeaning, b: &VariableMeaning, say: &mut dyn FnMu
             quoted(was)
         )),
         (None, Some(is)) => tell(format!("'{name}' gains an :EXCEPT: default {}", quoted(is))),
-        (Some(was), Some(is)) if was != is => tell(format!(
+        (Some(was), Some(is)) if was != is && !(alike && other_default) => tell(format!(
             "the :EXCEPT: default of '{name}' is {} in the save, not {}",
             quoted(is),
             quoted(was)
@@ -1572,7 +1676,7 @@ fn compare_variable(a: &VariableMeaning, b: &VariableMeaning, say: &mut dyn FnMu
     for (key, initial) in initials {
         match b.initials.get(key) {
             None => tell(format!("'{name}' loses its initial value{}", element(key))),
-            Some(other) if other != initial => tell(format!(
+            Some(other) if other != initial && !alike => tell(format!(
                 "the initial value of '{name}' changes{}",
                 element(key)
             )),

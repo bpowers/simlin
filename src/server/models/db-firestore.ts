@@ -25,7 +25,7 @@ export class FirestoreDatabase implements Database {
     this.client = client;
     const db = this.client;
 
-    this.file = new FirestoreTable(File, { db, name: 'files' });
+    this.file = new FirestoreTable(File, { db, name: 'files', unqueried: ['projectContents'] });
     this.project = new FirestoreTable(Project, { db, name: 'project', hoistColumns: { version: 7 } });
     this.preview = new FirestoreTable(Preview, { db, name: 'preview' });
     this.user = new FirestoreTable(User, { db, name: 'user', hoistColumns: { email: 2 } });

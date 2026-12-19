@@ -1203,10 +1203,8 @@ fn emit_agg_routed_edges(
     // to every target element (or the single pinned target). Otherwise the agg
     // is arrayed over `iterated_dims`; it fans into `to` by the same
     // same-element-on-shared-dims projection a `Bare` reference would
-    // (`expand_same_element`). An `Iterated` axis can only arise from an A2A
-    // target (a per-element `Ast::Arrayed` slot has no iterated dims, and a
-    // scalar target none either), so when `iterated_dims` is non-empty `to` is
-    // arrayed and `target_element` is `None`.
+    // (`expand_same_element`). A reducer's agg is so only under an A2A target;
+    // a rank's is over what it ranks, whatever asks for it.
     if iterated_dims.is_empty() {
         let to_nodes: Vec<String> = if to_dims.is_empty() {
             vec![to_name.to_string()]
@@ -1223,16 +1221,24 @@ fn emit_agg_routed_edges(
         // Arrayed agg → arrayed `to`: project per the `Bare` arm.
         // `expand_same_element` formats source nodes as `name[elems]`, so
         // passing the agg's real name lands the edges on `agg[<slot>]`.
-        debug_assert!(
-            !to_dims.is_empty() && target_element.is_none(),
-            "an Iterated-axis agg implies an A2A target"
-        );
+        //
+        // A target with no dimensions reads a rank whole, inside a function that
+        // takes an array (`VECTOR SELECT(RANK(v[*], 1), ..)`), so every slot
+        // leads to it.
+        if to_dims.is_empty() {
+            for slot in cartesian_element_names(&agg.name, &iterated_dims) {
+                let targets = element_edges.entry(slot).or_default();
+                targets.insert(to_name.to_string());
+            }
+            return;
+        }
         // The agg's result dims are the target equation's own iterated dims
         // (for a MAPPED iterated axis, GH #534, `result_dims` carries the
         // TARGET dim of the pair -- the slot remap happened on the
         // source→agg side above), so the name-match path applies; `dim_ctx`
         // still backs `expand_same_element`'s own mapped-Bare diagonal for
         // any remaining differently-named axes.
+        let mut edges = HashMap::new();
         expand_same_element(
             &agg.name,
             to_name,
@@ -1240,8 +1246,19 @@ fn emit_agg_routed_edges(
             to_dims,
             dim_ctx,
             BareSpelling::Equation,
-            element_edges,
+            &mut edges,
         );
+        // The equation of one element has the edges into that element alone.
+        let target = target_element.map(|element| format!("{to_name}[{element}]"));
+        for (from, to_nodes) in edges {
+            let to_nodes: BTreeSet<String> = to_nodes
+                .into_iter()
+                .filter(|node| target.as_ref().is_none_or(|target| node == target))
+                .collect();
+            if !to_nodes.is_empty() {
+                element_edges.entry(from).or_default().extend(to_nodes);
+            }
+        }
     }
 }
 

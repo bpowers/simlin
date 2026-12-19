@@ -652,7 +652,7 @@ pub struct Dimension {
     /// Takes precedence over maps_to during deserialization.
     #[serde(skip_serializing_if = "is_empty_vec", default)]
     pub mappings: Vec<JsonDimensionMapping>,
-    /// For indexed subdimensions, the name of the parent dimension.
+    /// The dimension this one is a part of: for a named one, whose elements keep the numbers they have in it.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub parent: Option<String>,
 }
@@ -1201,11 +1201,7 @@ impl From<SimSpecs> for datamodel::SimSpecs {
             Some(datamodel::Dt::Dt(ss.save_step))
         };
 
-        let sim_method = match ss.method.to_lowercase().as_str() {
-            "rk4" => datamodel::SimMethod::RungeKutta4,
-            "rk2" => datamodel::SimMethod::RungeKutta2,
-            _ => datamodel::SimMethod::Euler,
-        };
+        let sim_method = datamodel::SimMethod::named(&ss.method).unwrap_or_default();
 
         datamodel::SimSpecs {
             start: ss.start_time,

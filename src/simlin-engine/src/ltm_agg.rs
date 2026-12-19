@@ -2334,7 +2334,7 @@ fn collect_arrayed_source_slices(
         Expr2::App(builtin, _, _) => {
             // Inside an ARRAY-PRODUCING builtin the compiler promotes an
             // argument's active-dimension reads back to the whole axis
-            // (`Context::promote_active_dim_ref`): `RANK(pop, 1)` under a
+            // (`Context::named_axes`): `RANK(pop, 1)` under a
             // `region` iteration ranks all of `pop`. A bare argument there is
             // the whole array, as it is outside an iteration.
             let inner = if matches!(

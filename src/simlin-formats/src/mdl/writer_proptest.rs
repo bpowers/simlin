@@ -353,9 +353,8 @@ fn idempotence_model() -> impl Strategy<Value = Project> {
 // ---- properties ----
 
 proptest! {
-    // The default case count: each case runs a full project_to_mdl + parse_mdl,
-    // but even 256 completes in a fraction of a second on a debug build.
-    #![proptest_config(ProptestConfig::with_cases(256))]
+    // Each case saves a model, which reads the save back, and reads it again.
+    #![proptest_config(ProptestConfig::with_cases(160))]
 
     /// #849 (the confirmed corruption vector): a variable's *documentation* is
     /// genuine free prose, so however full of structural characters (`|`, `~`,
@@ -390,23 +389,17 @@ proptest! {
     }
 
     /// #849 structural guarantee for the *units* field. Units is not free text
-    /// -- the reader parses it as a unit *expression* -- so adversarial content
-    /// may legitimately fail the unit-expression grammar with a HARD, LOUD error
-    /// (a bare number, or the `/` the sanitizer substitutes for a `|` left
-    /// dangling). What the sanitizer DOES guarantee, and what this asserts, is
-    /// that adversarial units never *silently* corrupt the model: the round trip
-    /// either yields exactly the one real variable, or fails to parse outright --
-    /// it never succeeds with a phantom or dropped variable. See the module
-    /// handoff for the tracked observation that garbage units hard-fail re-import.
+    /// -- the reader parses it as a unit *expression* -- so a save whose units
+    /// are none (a bare number, or the `/` the sanitizer substitutes for a `|`
+    /// left dangling) is refused. A save that is made yields exactly the one
+    /// real variable, never a phantom or a dropped one.
     #[test]
     fn units_free_text_is_structurally_safe(units in free_text()) {
         let var = scalar_aux("x", "1", Some(units.clone()), "");
         let project = project_of(model_of(vec![var]), vec![]);
 
-        let mdl = project_to_mdl(&project).expect("write should never fail");
-        // A hard parse failure is acceptable (unit-expression grammar); a
-        // *successful* parse must recover exactly the real variable set.
-        if let Ok(reparsed) = parse_mdl(&mdl) {
+        if let Ok(mdl) = project_to_mdl(&project) {
+            let reparsed = parse_mdl(&mdl).expect("a save opens");
             prop_assert_eq!(
                 model_idents(&reparsed),
                 vec!["x".to_owned()],
@@ -471,8 +464,8 @@ proptest! {
 }
 
 proptest! {
-    // Each case writes and reads a whole model twice.
-    #![proptest_config(ProptestConfig::with_cases(64))]
+    // Each case writes a whole model twice and reads it four times.
+    #![proptest_config(ProptestConfig::with_cases(36))]
 
     /// A model with a bit of everything an MDL save writes: the first save is
     /// a fixed point, as text and as the datamodel it reads back as.

@@ -25,10 +25,12 @@ For the design and the Vensim format notes, see [docs/design/mdl-parser.md](/doc
 - `control.rs` -- The control variables, folded to the sim specs' numbers where their equations are constants
 - `variables.rs` -- Variable type detection (stock/flow/aux) and building; EXCEPT default_equation handling, GET DIRECT resolution.
   - **Element keys are canonical** (`canonical_element_key`, over `CanonicalElementName::from_subscript`, as every reader of a datamodel stores them); the spelling of an element is its dimension's, which is what the writer writes.
-  - **A variable's dimensions are the dimensions of the elements its equations define** (`settle_dimensions`, the one owner for a variable and its synthetic net flow, over `dimensions::axis_dimension`): per axis, a dimension a left-hand side names that holds exactly the defined elements, else the smallest declared dimension holding them all, the first declared of several that size (GH #1059).
+  - **A variable's dimensions are the dimensions of the elements its equations define** (`agreed_dimensions`, the one owner for a variable and its synthetic net flow, over `dimensions::axis_dimension`): per axis, a dimension a left-hand side names that holds exactly the defined elements, else the smallest declared dimension holding them all, the first declared of several that size (GH #1059).
     That Vensim runs a variable whose equations define only some elements of a dimension over those elements is Vensim's (`test/test-models/tests/except_subranges`, whose `my var2` Vensim saves over X and Z only); which of several dimensions holding them it is over is Simlin's rule, since Vensim keeps no dimension per variable.
     An axis no declared dimension holds leaves the variable unarrayed.
     Rows: `convert/axis_dimension_tests.rs`.
+  - **An equation defines the elements its left-hand side names, less those it excepts** (`dimensions.rs`'s `defined_elements`, the one owner for a variable's equations and for a stock's rate, which the reader takes apart from its initial value; `convert/except_tests.rs`).
+    An element is spelled one way wherever the reader writes it (`element_spellings`), since Vensim's names do not depend on case and equations are matched to elements by those names.
   - **An `:EXCEPT:` default fills no element**: it applies only where every element has a slot, so an excepted element nothing defines stays undefined (the engine's rule, unverified).
   - **A number list defines the elements its left-hand side does, less those it excepts, one number each, in order** (`convert/number_list_tests.rs`).
     A list of another length, or one no element takes numbers from, is refused: which number an element would take is a guess.
@@ -40,7 +42,10 @@ For the design and the Vensim format notes, see [docs/design/mdl-parser.md](/doc
     The INITIAL, graphical-function and coverage clauses are each load-bearing (dropping one reds its own test); the `:EXCEPT:`/default/equation-text clauses are belt-and-braces, since `needs_substitution` is exactly `expanded_eqs.len() > 1 || has_except_eq`.
     Rows: `convert/apply_to_all_tests.rs`; corpus gate `simulate::simulates_vector_mdl_genuine` (`vector.mdl` against real-Vensim `vector.dat`).
   - **An empty right-hand side is no equation** (`""`), the same as a lookup-only table's.
-- `stocks.rs` -- Stock/flow linking via is_all_plus_minus algorithm and the synthetic net flow
+- `stocks.rs` -- Stock/flow linking via is_all_plus_minus algorithm and the synthetic net flow.
+  A flow is the stock's own where the rate writes it with the stock's dimensions or the subscripts the writer writes for its name there (`is_the_stocks_flow`, over `implied_subscripts.rs`): the stock's own on each axis of the flow, in the flow's order, or what a mapping pairs with them.
+  A stock over part of its flow's dimension, or over another of the same elements, takes a net flow that reads the flow element by element (`convert/flow_dimension_tests.rs`).
+  Every name the reader writes outside an equation -- a variable's own, a flow in a stock's list, a group's member -- is an ident (`helpers::variable_ident`), so the engine reads one name for one variable (`convert/flow_name_tests.rs`).
 - `dimensions.rs` -- Dimension/subscript building with range expansion and `DimensionMapping` construction; `axis_dimension` and `smallest_dimension_holding`, the reader's dimension rule, which the writer asks too
 - `external_data.rs` -- GET DIRECT DATA/CONSTANTS/LOOKUPS/SUBSCRIPT resolution via `DataProvider` trait
 - `macros.rs` -- Converts each `:MACRO:` block into a macro-marked `datamodel::Model` (via `datamodel::Model::new_macro`); the conversion pipeline is reused per macro body
@@ -54,6 +59,10 @@ For the design and the Vensim format notes, see [docs/design/mdl-parser.md](/doc
 - `types.rs` -- View types: `VensimView`, `VensimElement`, `ViewError`
 - `convert.rs` -- `VensimView` -> `datamodel::View` conversion
 - `processing.rs` -- Coordinate transforms, angle calculation, flow points
+
+A sketch spells a variable's name as the equations do, quotes and escapes included, and the reader keeps that spelling (`VensimVariable::name`), so one key (`to_lower_space`) matches the two.
+The element drawn is named as its variable is, with the case the sketch gives it (`convert::element_name`), so the engine reads the two as one name; a name with a period is in quotes in both, and the writer puts back what the file said (`unquoted_display`).
+Gate: `sketch_name_tests::every_corpus_sketch_names_its_variables`.
 
 ### The reader resolves a file one way
 
@@ -96,6 +105,11 @@ Tests: `import_loss_tests.rs` (a sketch holding one of each) and [simlin-tests/t
 - **Context-aware expression printer.** `MdlPrintVisitor` walks each `Expr0` threading a `WriterContext` (built per model by `WriterContext::from_model`, `with_written_names`) that carries the model's variable idents and the names their definitions are written under, each arrayed variable's declared dimensions, the project's dimensions, and the extrapolating lookups.
   It resolves what a context-free printer cannot:
   - **wildcard subscripts** (#847): `SUM(a[*])` where `a` is declared `a[DimA]` is `SUM(a[DimA!])`; a star-range `*:Dim` is the same `Dim!`; a position with no declared dimension is a bare `*`.
+  - **Subscripts an equation leaves out** (`WriterContext::subscripted`, over `implied_subscripts.rs`): a stock lists its flows by name, and XMILE prefers `births = population * birth_rate` to the equation that names each dimension (XMILE 1.0 section 3.7.1), where every Vensim file of the corpus subscripts every arrayed name.
+    A name takes subscripts only where they say what the engine reads there: the left-hand side's own, by dimension or element, where the array's dimension has them; the array's dimension where that is mapped straight onto the left's; and `Dim!` for an axis the call around it runs over.
+    Everywhere else (a mapping the other way, an array a call reads whole in one of several equations, an argument of a smooth inside `SUM`, a transposed array, a variable that has a dimension's name) the name stays as the model writes it, which keeps the meaning, and the save warns.
+    Never write a subscript for one of those: each reads another element.
+    Whether Vensim refuses a name without subscripts is untried.
   - **`pi`** (#850): Vensim has no `PI` builtin, so `pi` is written as the literal `3.141592653589793`.
   - **a variable named for a 0-arity builtin** (`dt`, `pi`, `time`, ...): a zero-argument `App` is the builtin, written as Vensim's keyword (`TIME STEP`) or, for `pi`, its value; a reference to the variable is a quoted `Var`, written as the variable's name -- so `dt = TIME STEP` is written as it was (`keyword_ident_tests`).
   - **INITIAL arity** (#852): `init` is `INITIAL` (1-arg) or `ACTIVE INITIAL` (2-arg); a 2-arg `normal` is the 5-arg `RANDOM NORMAL`.
@@ -107,7 +121,7 @@ Tests: `import_loss_tests.rs` (a sketch holding one of each) and [simlin-tests/t
     A function Vensim does not have -- `ROUND`, `INT` (the floor), `MEAN`, `PREVIOUS` -- is written by name with a warning: the reader reads it back as itself, and Vensim will not read it.
     The writer never lowers such a call to Vensim primitives (a composition repeats the argument, wrong for a stochastic one, and rests on unverified edge semantics, GH #610).
     The floored modulus is `MOD(a, b)`, read back as the operator; in a model that names a variable `mod` it is `MODULO` with a warning.
-  - **Recognizers** of the importer's expansions (PULSE, PULSE TRAIN, QUANTUM, LOG 2-arg, SAMPLE IF TRUE, ALLOCATE BY PRIORITY, TIME BASE, RANDOM POISSON, RANDOM 0 1), each the exact inverse of its `xmile_compat` arm, and native lookup-call syntax `table ( input )`.
+  - **Recognizers** of the importer's expansions (PULSE, PULSE TRAIN, QUANTUM, LOG 2-arg, SAMPLE IF TRUE, ALLOCATE BY PRIORITY, TIME BASE, RANDOM POISSON, RANDOM 0 1), each the exact inverse of its `xmile_compat` arm, and native lookup-call syntax `table ( input )`, `table[Dim] ( input )` for an arrayed table.
   - **Grouping**: `written_shape` plus `ast::paren_if_necessary`, the one grouping rule `print_eqn` uses too, keyed on the XMILE/Vensim precedence table (not `mdl::parser`'s, #914); an `IF`, the `MOD` operator and a recognized expansion are written as calls and need no grouping.
 - **Names.** A display newline in a name is written as the `\n` escape inside a quoted name, as Vensim writes one (`format_mdl_ident`; `test_special_variable_names.mdl`), and the reader keeps the escape.
   A reference is written as its variable's definition spells it (`WriterContext::reference`), since the reader matches names as written and the engine's names fold a break into the space around it.
@@ -119,16 +133,20 @@ Tests: `import_loss_tests.rs` (a sketch holding one of each) and [simlin-tests/t
   A variable defining only some elements of its dimensions is read back over the dimensions of exactly those elements (the reader's rule above), and the writer warns.
   Residual, a limit of the format: elements that differ, over a dimension sharing its elements with one declared earlier, read back over the earlier one (`writer_arrayed_tests`).
   An equation that computes a subscript (`aging[Age - 1]`) is written once per element, each computed index the element it comes to (`per_element_for_vensim`): Vensim "does not allow the use of numeric subscripts" (Reference Guide, VECTOR ELM MAP, vensim.com/documentation/22095.html).
+  So is an equation that reads the name of a part of a dimension as a number, where Vensim counts along the whole and the model along the part (`WriterContext::vensim_numbers_along`): each element gets the number the model computes.
   The save then opens with an equation for each element, and the writer warns of each such variable; an index that comes to no element is written `NaN`, which Vensim does not read, and the warning names the element.
+- **A line breaks only between tokens** (`pieces_for_wrapping`, the one place the writer continues an equation on another line), as the reader's own lexer finds them, since a continuation drops the white space after it: inside a quoted name it would write another name.
+  Gate: `a_line_of_a_corpus_equation_breaks_only_between_tokens`.
 - **Free-text sanitization choke point** (`sanitize_free_text`, #849).
   Every modeler-authored free-text sink (variable units/documentation, group name/doc, `22:` unit-equivalence tokens) routes through one function, so a structural character cannot terminate a construct early and re-parse the remainder as phantom variables.
   It maps `|` -> `/` (non-whitespace, so a field-final `|` cannot become a trim-sensitive trailing space), the four section-terminator runs -> space, and per-field separators (`~` in units, `,` in a `22:` token) -> space.
   Line endings normalize to LF; the single LF->CRLF pass runs once at the end of `write_project`.
-  The **units** field is a unit *expression*: sanitization keeps it structurally safe but cannot make arbitrary text a valid unit, so such units fail re-import loudly.
+  The **units** field is a unit *expression*: sanitization keeps it structurally safe but cannot make arbitrary text a valid unit, so such units refuse the save.
 - **Export warnings** (#856).
   `project_to_mdl_with_warnings` returns `(String, Vec<ExportWarning>)`; warnings never change the emitted text.
-  `Err` is reserved for structural impossibilities (>1 non-macro model, an ordinary non-macro `Module` variable, an unreconstructable macro-invocation cluster).
-  The warning arms are listed on `project_to_mdl_with_warnings`: an unparseable equation (written as raw text, #912), the transpose operator (#913), a function Vensim does not have, a floored modulus forced to MODULO, a dropped `non_negative`, conveyor/queue markers (#887), Discrete and unmarkable Extrapolate tables (#854), a one-to-many element mapping no dimension names, an arrayed variable defining only some elements, an `:EXCEPT:` default that cannot be written, an equation that computes a subscript (written once per element), multi-word group names and group docs, and loop metadata.
+  `Err` is reserved for structural impossibilities (>1 non-macro model, an ordinary non-macro `Module` variable, an unreconstructable macro-invocation cluster) and for text that would not open again.
+  A host writes the text over the person's file, so `refuse_what_does_not_open` reads every save back before any host has it and refuses one the reader cannot read, naming the equation (`refused_save_tests.rs`); external data the text refers to is not looked for.
+  The warning arms are listed on `project_to_mdl_with_warnings`: an unparseable equation (written as raw text, #912), the transpose operator (#913), a function Vensim does not have, a floored modulus forced to MODULO, an array left without subscripts, a dropped `non_negative`, conveyor/queue markers (#887), Discrete and unmarkable Extrapolate tables (#854), a one-to-many element mapping no dimension names, an arrayed variable defining only some elements, an `:EXCEPT:` default that cannot be written, an equation that computes a subscript (written once per element), multi-word group names and group docs, and loop metadata.
   The CLI prints them to STDERR.
 - **Values Vensim cannot hold**: a NaN (the reader's form of `A FUNCTION OF`) is written as `NaN`, and an ACTIVE INITIAL anywhere but the top of an equation (Vensim: it "must appear first on the right of the = sign", fn_active_initial.html) as itself; each with a warning.
 - **External data** placeholders (`{GET DIRECT ...}`, `is_external_data_placeholder`) are written verbatim, without a warning: they are opaque by design.
@@ -143,6 +161,7 @@ Tests: `import_loss_tests.rs` (a sketch holding one of each) and [simlin-tests/t
 - `writer_tests.rs` (unit), `writer_lossiness_tests.rs` (what a save loses, and its warnings), `writer_xmile_tests.rs` (functions and names a model read from XMILE holds), `writer_fixpoint_tests.rs` (each rule that makes a save a fixed point), `writer_sketch_tests.rs`, `writer_arrayed_tests.rs`, all mounted `#[cfg(test)] #[path]` to stay under the per-file line cap.
 - `subscript_rule.rs`: Vensim's rule that a subscript range on a right-hand side is on the left-hand side or mapped onto one there (ref_subscripts.html, ref_subscript_mapping.html), as a check over MDL text.
   Every corpus source holds it; the corpus save gate and `first_save_is_a_fixed_point` hold every save to it.
+  Beside it, `arrayed_names_without_subscripts` finds each arrayed variable a text reads without subscripts: no corpus source holds one (`every_vensim_file_names_an_arrayed_variables_subscripts`), and a save may only where it warns of it, of a model read from any format (`every_model_is_saved_with_its_subscripts`; rows in `implied_subscripts_tests.rs`).
 - `writer_proptest.rs`: free text never corrupts the variable set; `equation_write_reparse_is_fixpoint` (`parse(print(e)) == e` on the AST; its generator keeps to arithmetic, the operators where `mdl::parser`'s table agrees with Vensim's -- widen it when #914 lands; the full operator set is `ast::print_eqn_proptest`); and `first_save_is_a_fixed_point` over generated equations and rich models (arrays over dimensions and subranges with applied and unapplied defaults and per-element initials, stocks and flows, lookups and calls, `WITH LOOKUP`, groups, awkward numbers), with and without a generated view: the save reads back as every variable, element, equation, initial and table generated (`reads_back_as_generated`), holds the subscript rule, and is a fixed point.
   A generator makes only what MDL can hold (a two-argument `INIT` only at the top of an equation).
 - `save_roundtrip_tests.rs`: every corpus `.mdl` read, saved and read again is the datamodel it was, up to `normalized` (views, equation spelling as parsed trees, an unapplied `:EXCEPT:` default, variable order) -- `a_save_keeps_the_datamodel_over_the_corpus` (ignored, release; `EXPECTED` lists the files whose save changes the datamodel, and is empty) and `a_save_keeps_the_datamodel` in the default suite.
@@ -153,6 +172,7 @@ Tests: `import_loss_tests.rs` (a sketch holding one of each) and [simlin-tests/t
   - **Pipe ends** snap along their own segment (`resolve_flow_ends`); a side the model gives no stock takes the pipe end its connector's field 4 marks for it (Vensim's sketch format, vensim.com/documentation/24305.html) when the view does not draw the other side's stock.
   - **Flows across views.** A cloud the importer places after the views merge (`routes`) is written with its flow, and a flow end on an element its segment holds no record of is written into a cloud (`CutEnds`): an MDL pipe names an element of its own view, and the importer routes the flow to its stock again.
   - **Sketch uids** are dense per segment (`SketchUidRemap::dense_for_segment`), every record its own.
+    A record names another only by the uid of its record in the same segment, so an arrow with an end in another segment is left out with a warning: the datamodel's uid is some other record's there, never a stand-in.
   - **The save step** is written as it was read: one that follows the time step (`SAVEPER = TIME STEP`, one the importer cannot evaluate, or none) imports as no save step and is written as `TIME STEP`; a number is written as that number.
 - The first save normalizes what the datamodel does not hold: a flow label's own position (written at its label side's default offset) and a control variable the importer cannot evaluate (written as its value).
 - Integration: [simlin-tests/tests/integration/mdl_roundtrip.rs](/src/simlin-tests/tests/integration/mdl_roundtrip.rs) (whole equations, arrayed models included); [simlin-tests/tests/integration/mdl_vensim_truth.rs](/src/simlin-tests/tests/integration/mdl_vensim_truth.rs) (the reader against Vensim's own runs, release; `mdl_vensim_truth_series.tsv` pins each differing file's differing series, rewritten by `UPDATE_VENSIM_TRUTH_SERIES=1`); [simlin-tests/tests/integration/save_meaning.rs](/src/simlin-tests/tests/integration/save_meaning.rs) (saves every corpus model in every format, asks `save_check` what each save changes, and lists every save that does not keep its model with the cause: the format cannot hold it, or a writer or reader defect).

@@ -55,7 +55,7 @@ pub struct Dimension {
     /// Serde rename uses local name without prefix (quick-xml strips namespace prefixes).
     #[serde(rename = "mapping", default)]
     pub mappings: Option<Vec<MappingElement>>,
-    /// Vendor extension for indexed subdimension parent.
+    /// Vendor extension for the dimension this one is a part of.
     /// Serialized as `<simlin:parent>ParentDim</simlin:parent>`.
     #[serde(rename = "parent", default)]
     pub parent: Option<String>,
@@ -101,7 +101,7 @@ impl ToXml<XmlWriter> for Dimension {
             }
         }
 
-        // Write indexed subdimension parent as vendor extension
+        // Write the dimension this one is a part of as vendor extension
         if let Some(ref parent) = self.parent {
             write_tag(writer, "simlin:parent", parent)?;
         }

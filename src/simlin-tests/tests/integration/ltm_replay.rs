@@ -68,20 +68,22 @@ const KNOWN: &[Known] = &[
         "test/systems-format/extended_syntax.txt",
         &[(Why::OtherPathway, 3), (Why::Unexplained, 1)],
     ),
-    // A flow's equation that reads its source through a mapping.
+    // A flow over another dimension of the stock's elements sums over the
+    // whole stock, and only the link from the element of its own name is
+    // scored.
     Known {
-        not_scored: 9,
+        not_scored: 20,
         ..row(
-            "test/test-models/tests/subscript_mapping_simple/test_subscript_mapping_simple.mdl",
-            &[],
+            "test/test-models/tests/subscript_switching/subscript_switching.mdl",
+            &[(Why::Rounding, 3)],
         )
     },
     // Array builtins over snapshots.
     Known {
-        not_scored: 11,
+        not_scored: 10,
         ..row(
             "test/vector_snapshot_operand/vector_snapshot_operand.xmile",
-            &[(Why::LiveLags, 9), (Why::WholeChange, 2)],
+            &[(Why::LiveLags, 10), (Why::WholeChange, 2)],
         )
     },
     // The 44 are the elements of `SUM(RS HFC[COP,HFC type!] * GWP of HFC[HFC

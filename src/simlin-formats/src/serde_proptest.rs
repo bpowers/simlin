@@ -175,11 +175,15 @@ macro_rules! one_of_each {
 
 // -- Leaves
 
-/// A name. It holds no period: the reader rewrites a period in an ident field
-/// to U+2024 (`serde::migrate_stored_ident`, GH #690), which that rule's own
-/// tests pin.
+/// A name, one in four in quotes and so free to hold a period. One outside them
+/// holds none: the reader rewrites such a period to U+2024
+/// (`serde::migrate_stored_ident`, GH #690), which that rule's own tests pin.
 fn ident() -> BoxedStrategy<String> {
-    "[A-Za-z][A-Za-z0-9_ ]{0,6}".boxed()
+    prop_oneof![
+        3 => "[A-Za-z][A-Za-z0-9_ ]{0,6}",
+        1 => "\"[A-Za-z][A-Za-z0-9_ .]{0,6}\"",
+    ]
+    .boxed()
 }
 
 /// Free text: an equation, a documentation string, a units string. Empty
@@ -1042,50 +1046,8 @@ fn every_corpus_import_survives_one_protobuf_trip() {
                 .then(|| format!("{path}: {}", first_difference(&expected, &kept)))
         })
         .collect();
-    // The whole list, so a file that starts surviving fails here too and its
-    // row is deleted.
-    assert!(
-        lost.len() == PERIOD_NAMED.len()
-            && lost
-                .iter()
-                .zip(PERIOD_NAMED)
-                .all(|(lost, file)| lost.contains(file) && lost.contains('\u{2024}')),
-        "not kept through protobuf: {lost:#?}"
-    );
-
-    // What those files lose is a display spelling: every variable keeps its
-    // canonical name, so the stored model resolves the same references.
-    let canonical_names = |project: &Project| -> Vec<Vec<String>> {
-        project
-            .models
-            .iter()
-            .map(|model| {
-                model
-                    .variables
-                    .iter()
-                    .map(|v| canonicalize(v.get_ident()).into_owned())
-                    .collect()
-            })
-            .collect()
-    };
-    for (path, project) in &imports {
-        if PERIOD_NAMED.iter().any(|file| path.ends_with(file)) {
-            assert!(
-                canonical_names(&round_trip(project))
-                    == canonical_names(&normalize(project.clone())),
-                "{path}"
-            );
-        }
-    }
+    assert!(lost.is_empty(), "not kept through protobuf: {lost:#?}");
 }
-
-/// Corpus files with a period in a quoted variable name, which the reader
-/// rewrites to U+2024 in every ident field (`serde::migrate_stored_ident`,
-/// GH #690): `"goal_1.5_for_temperature"` reads back as
-/// `"goal_1․5_for_temperature"`, a different display name with the same
-/// canonical one. The generators above write no period in a name for the
-/// same reason.
-const PERIOD_NAMED: [&str; 1] = ["C-LEARN v77 for Vensim.mdl"];
 
 /// The first line at which two projects' `Debug` forms part, for a failure a
 /// reader can act on.

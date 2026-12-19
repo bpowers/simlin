@@ -183,15 +183,44 @@ pub(crate) fn classify(path: &str, expected: &Results) -> (Class, String, Vec<St
             vec![STEP_COUNT.to_owned()],
         );
     }
+    let within = SOLVED_BY_VENSIM
+        .iter()
+        .find(|(solved, _)| *solved == path)
+        .map_or(0.0, |(_, within)| *within);
     let differ: Vec<String> = series_that_differ(expected, &results, &[])
         .into_iter()
         .map(|(series, _)| series)
+        .filter(|series| within == 0.0 || !series_is_within(series, expected, &results, within))
         .collect();
     if differ.is_empty() {
         (Class::Matches, String::new(), differ)
     } else {
         (Class::Differs, first_difference(expected, &results), differ)
     }
+}
+
+/// The files whose values Vensim approaches rather than works out, and how far
+/// its answers fall from the exact ones. In `allocate_available` it gives
+/// 300.002 of a demand of 300 that the supply covers, and with a normal curve
+/// up to 0.011 more or less than the exact distribution does, of demands of
+/// hundreds.
+const SOLVED_BY_VENSIM: &[(&str, f64)] = &[(
+    "test/test-models/tests/allocate_available/test_allocate_available.mdl",
+    0.02,
+)];
+
+/// Whether `results` holds `series` within `within` of `expected` at every
+/// step.
+fn series_is_within(series: &str, expected: &Results, results: &Results, within: f64) -> bool {
+    let name = simlin_base::common::Ident::from_str_unchecked(series);
+    let (Some(&want), Some(&got)) = (expected.offsets.get(&name), results.offsets.get(&name))
+    else {
+        return false;
+    };
+    expected
+        .iter()
+        .zip(results.iter())
+        .all(|(want_row, got_row)| (want_row[want] - got_row[got]).abs() <= within)
 }
 
 /// The series a run that saves another number of steps than Vensim is
@@ -306,24 +335,9 @@ const EXPECTED: &[(&str, Class, &str)] = &[
         "a chaotic model: the runs part after two thousand steps (unverified that rounding alone is the cause)",
     ),
     (
-        "test/test-models/tests/allocate_available/test_allocate_available.mdl",
-        Class::Differs,
-        "ALLOCATE AVAILABLE gives another allocation from step 1; cause not established",
-    ),
-    (
-        "test/test-models/tests/allocate_by_priority/test_allocate_by_priority.mdl",
-        Class::Differs,
-        "ALLOCATE BY PRIORITY gives another allocation over two dimensions; cause not established",
-    ),
-    (
         "test/test-models/tests/arguments/test_arguments.mdl",
         Class::DoesNotSimulate,
         "SMOOTH N of order 2",
-    ),
-    (
-        "test/test-models/tests/conditional_subscripts/test_conditional_subscripts.mdl",
-        Class::Differs,
-        "a subrange's name as a value is the element's position in the subrange, where Vensim's is its position in the dimension that owns it (dimA = subA holds on the diagonal)",
     ),
     (
         "test/test-models/tests/control_vars/test_control_vars.mdl",
@@ -451,19 +465,9 @@ const EXPECTED: &[(&str, Class, &str)] = &[
         "PROD is read as a function the engine does not have",
     ),
     (
-        "test/test-models/tests/subscript_definition/test_subscript_definition.mdl",
-        Class::Differs,
-        "a subrange's name as a value, as conditional_subscripts",
-    ),
-    (
         "test/test-models/tests/subscript_logicals/test_subscript_logicals.mdl",
         Class::Differs,
-        "a dimension's name as a value is the element's position in it, where Vensim's is its position in the dimension that owns the element (dim1 = dim3 over the same elements in another order)",
-    ),
-    (
-        "test/test-models/tests/subscript_switching/subscript_switching.mdl",
-        Class::DoesNotSimulate,
-        "a reference whose dimensions the engine does not match to its equation's",
+        "the precedence of :NOT: (GH #914)",
     ),
     (
         "test/test-models/tests/subscripted_delays/test_subscripted_delays.mdl",
@@ -489,11 +493,6 @@ const EXPECTED: &[(&str, Class, &str)] = &[
         "test/test-models/tests/vector_order/test_vector_order.mdl",
         Class::DoesNotImport,
         "a named cell range is read as a column",
-    ),
-    (
-        "test/test-models/tests/vector_select/test_vector_select.mdl",
-        Class::Differs,
-        "VECTOR SELECT gives another value; cause not established",
     ),
     (
         "test/test-models/tests/with_lookup/test_with_lookup.mdl",
@@ -559,6 +558,23 @@ fn each_class_is_told_from_the_others() {
         let (found, detail, _) = classify(path, &output);
         assert_eq!(found, class, "{path}: {detail}");
     }
+}
+
+/// An allocation Vensim solves by trying, held to its answers here too, on the
+/// wasm backend as on the VM.
+#[test]
+fn an_allocation_is_vensims_within_what_its_solver_leaves() {
+    let (path, _) = SOLVED_BY_VENSIM[0];
+    let file = PathBuf::from("../..").join(path);
+    let output = vensim_output(&file, true).expect("the model has Vensim output");
+    let (class, detail, _) = classify(path, &output);
+    assert_eq!(class, Class::Matches, "{detail}");
+
+    let text = fs::read_to_string(&file).expect("the model reads");
+    let project = simlin_formats::open_vensim(&text).expect("the model imports");
+    let vm = crate::test_helpers::vm_results_for_special(&project, "main");
+    let outcome = crate::test_helpers::ensure_wasm_matches(&project, "main", &vm, &[]);
+    assert!(matches!(outcome, crate::test_helpers::WasmRunOutcome::Ran));
 }
 
 #[test]

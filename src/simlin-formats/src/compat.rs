@@ -9,6 +9,7 @@ use std::io::BufReader;
 #[cfg(any(test, feature = "file_io"))]
 use simlin_base::common::IdentMap;
 use simlin_base::common::Result;
+use simlin_base::common::{ErrorCode, ErrorKind};
 use simlin_base::datamodel::Project;
 
 #[cfg(any(test, feature = "file_io"))]
@@ -98,6 +99,13 @@ pub fn open_xmile_with_warnings(
 /// `systems::translate::translate` directly.
 pub fn open_systems(contents: &str) -> Result<Project> {
     let model = systems::parse(contents)?;
+    if model.stocks.is_empty() && model.flows.is_empty() {
+        return Err(simlin_base::common::Error::new(
+            ErrorKind::Import,
+            ErrorCode::Generic,
+            Some("the file holds no stocks, so it is not a systems model".to_string()),
+        ));
+    }
     systems::translate::translate(&model, systems::translate::DEFAULT_ROUNDS)
 }
 
@@ -337,6 +345,25 @@ mod tests {
             "valid .dat file should succeed: {:?}",
             result.err()
         );
+    }
+
+    /// A file that holds no model does not open as an empty one (XMILE's row is
+    /// `xmile::unread::tests::a_file_with_no_model_is_refused`).
+    #[test]
+    fn a_file_that_holds_no_model_is_refused() {
+        for (reason, refused) in [
+            ("no equations", open_vensim("").err()),
+            ("no equations", open_vensim("{UTF-8}\r\n").err()),
+            ("no equations", open_vensim_with_warnings("").err()),
+            ("no stocks", open_systems("").err()),
+            ("no stocks", open_systems("# a comment\n").err()),
+        ] {
+            let said = refused.expect("the open fails").to_string();
+            assert!(said.contains(reason), "{said}");
+        }
+        // One Vensim has just made holds its control variables alone.
+        let new = "INITIAL TIME = 0 ~~|\nFINAL TIME = 9 ~~|\nTIME STEP = 1 ~~|\nSAVEPER = TIME STEP ~~|\n";
+        assert_eq!(open_vensim(new).unwrap().sim_specs.stop, 9.0);
     }
 
     /// Write `contents` to a temp `.tab` and load it. Returns the temp dir so the

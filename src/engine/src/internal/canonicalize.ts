@@ -18,6 +18,10 @@ const LITERAL_PERIOD_SENTINEL = '\u{2024}';
 // to U+00B7 (MIDDLE DOT). Mirrors the `·` substitution in `canonicalize`.
 const MODULE_SEPARATOR = '\u{00B7}';
 
+// What Rust's `str::trim` strips: Unicode's White_Space. String.trim also strips
+// a byte order mark, and leaves U+0085.
+const OUTER_WHITESPACE = /^\p{White_Space}+|\p{White_Space}+$/gu;
+
 /**
  * Split a trimmed identifier into its quoted and unquoted parts, quote-aware.
  *
@@ -115,9 +119,12 @@ function replaceWhitespaceWithUnderscore(s: string): string {
 /**
  * Canonicalize a variable/model name into the engine's normalized form.
  *
- * Reproduces Rust `simlin-base/src/common.rs` `canonicalize` exactly so that
- * a raw caller name resolves to the same canonical key the wasm `WasmLayout`
- * (and the VM's `get_var_names`) uses. The steps, per quote-aware part:
+ * Reproduces Rust `simlin-base/src/common.rs` `canonicalize` exactly, so that
+ * a name read out of a project finds the variable the engine knows by it: in
+ * the editor's model (`@simlin/core/canonicalize`), in the engine's results and
+ * errors, and in the wasm `WasmLayout`. It is the only copy of the rule in
+ * TypeScript; `tests/canonicalize.test.ts` holds it to the engine's own answers.
+ * The steps, per quote-aware part:
  *   1. trim the whole input;
  *   2. split into quote-aware parts (a `.` does not split a quoted segment);
  *   3. per part: a quoted part's inner `.` -> U+2024 (literal-period sentinel),
@@ -126,16 +133,11 @@ function replaceWhitespaceWithUnderscore(s: string): string {
  *      escapes) to a single `_`, then lowercase;
  *   5. concatenate the parts (the sentinel/separator substitutions carry the join).
  *
- * This is intentionally a separate, fully-correct copy rather than reusing the
- * incomplete `@simlin/core` `canonicalize` (which has no dot/quote handling and
- * is shared by consumers whose behavior must not shift). The two should later
- * be unified into one Rust-faithful implementation.
- *
  * @param name The raw identifier to canonicalize.
  * @returns The canonical form.
  */
 export function canonicalizeIdent(name: string): string {
-  const trimmed = name.trim();
+  const trimmed = name.replace(OUTER_WHITESPACE, '');
 
   let canonical = '';
   for (const part of splitIdentifierParts(trimmed)) {

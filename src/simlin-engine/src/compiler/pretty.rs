@@ -150,7 +150,6 @@ pub fn pretty(expr: &Expr) -> String {
         Expr::Op1(op, l, _) => {
             let op: &str = match op {
                 UnaryOp::Not => "!",
-                UnaryOp::Transpose => "'",
             };
             format!("{}{}", op, paren_if_necessary(expr, l, pretty(l)))
         }

@@ -11,10 +11,12 @@
 //! objects any other view (an interface page) holds, since no such view is
 //! read, the stories of story mode, and what a model's variables hold that
 //! is not a variable (a standalone graphical function, a group's member
-//! list). Also reported: a graphical function attribute the reader does not
+//! list), and the diagram of a file in the draft of XMILE that STELLA 10 wrote,
+//! whose variables are read and whose drawing is not. Also reported: a graphical function attribute the reader does not
 //! act on (a type it does not know, a draft-format `discrete="true"`),
 //! wherever the reader reads a graphical function, a macro's body included,
-//! with the kind the function is read as. Not reported: a view's
+//! with the kind the function is read as; and an integration `method` that
+//! names none Simlin has, with the one the model runs by. Not reported: a view's
 //! style and simulation delay, an empty page,
 //! page templates, a tool's preferences, window layout and time formats, and
 //! Stella's record of each variable's dependencies (`UNREPORTED`). The files
@@ -41,6 +43,7 @@ use quick_xml::{Reader, XmlVersion};
 
 use crate::import_losses::{ImportWarning, counted, not_kept};
 use crate::xmile::dimensions::GraphicalFunctionKind;
+use crate::xmile::sim_method_from_attribute;
 
 #[cfg(test)]
 #[path = "unread_tests.rs"]
@@ -83,13 +86,29 @@ const LABEL_DEPTH: usize = 3;
 /// The children whose own label describes the element holding them.
 const DESCRIBING_CHILDREN: &[&[u8]] = &[b"graph", b"plot", b"popup", b"text"];
 
-/// Every warning for what `xml` holds that the datamodel does not keep, in
-/// file order: for each model, its variables, then its views, then its
-/// stories.
+/// Every warning for what `xml` holds that the datamodel does not keep: its
+/// integration methods, then in file order for each model, its variables, then
+/// its views, then its stories.
 pub(crate) fn unread_content(xml: &[u8]) -> Vec<ImportWarning> {
-    let models = scan(xml);
+    let Scanned {
+        models,
+        unknown_methods,
+    } = scan(xml);
     let several = models.iter().filter(|model| !model.in_macro).count() > 1;
     let mut warnings = Vec::new();
+    if !unknown_methods.is_empty() {
+        warnings.push(counted(
+            unknown_methods.len(),
+            "integration method",
+            "integration methods",
+            "in the file",
+            (
+                "is not one Simlin has, so the model runs by Euler's method",
+                "are not ones Simlin has, so the models run by Euler's method",
+            ),
+            &unknown_methods,
+        ));
+    }
     for model in &models {
         // A place within a model, and which model when the file has several.
         let of_model = |place: String| {
@@ -108,6 +127,9 @@ pub(crate) fn unread_content(xml: &[u8]) -> Vec<ImportWarning> {
             "in the model".to_string()
         };
         report_by_tag(&place, &model.variables, true, &mut warnings);
+        if model.draft_diagram {
+            warnings.push(not_kept(1, "diagram", "diagrams", &place, &[]));
+        }
         report_unread_gf_attributes(&place, &model.unread_gf_attributes, &mut warnings);
 
         // An unnamed view is called by its number among the views of its
@@ -192,6 +214,9 @@ struct Model {
     in_macro: bool,
     variables: Vec<Unread>,
     unread_gf_attributes: Vec<UnreadGfAttribute>,
+    /// Whether the model holds its diagram as STELLA 10's draft of XMILE does,
+    /// in a `<display>` of its own and one in each variable.
+    draft_diagram: bool,
     views: Vec<View>,
     stories: Vec<Unread>,
 }
@@ -321,14 +346,24 @@ struct Capture {
     frames: Vec<Frame>,
 }
 
-/// The unread elements of every model in `xml`, by place.
-fn scan(xml: &[u8]) -> Vec<Model> {
+/// What the pass finds in a file.
+struct Scanned {
+    models: Vec<Model>,
+    /// Each `method` that names no integration method Simlin has, of the
+    /// file's `<sim_specs>` and its models' own.
+    unknown_methods: Vec<String>,
+}
+
+/// The unread elements of every model in `xml`, by place, and its integration
+/// methods.
+fn scan(xml: &[u8]) -> Scanned {
     let mut reader = Reader::from_reader(xml);
     // Configured as the deserializer configures its own reader, so the pass
     // meets the elements the read meets: every element has an end.
     reader.config_mut().expand_empty_elements = true;
 
     let mut models: Vec<Model> = Vec::new();
+    let mut unknown_methods: Vec<String> = Vec::new();
     let mut scopes: Vec<Scope> = Vec::new();
     let mut capture: Option<Capture> = None;
     // The variable the pass is inside, by name.
@@ -387,14 +422,25 @@ fn scan(xml: &[u8]) -> Vec<Model> {
                             in_macro,
                             variables: Vec::new(),
                             unread_gf_attributes: Vec::new(),
+                            draft_diagram: false,
                             views: Vec::new(),
                             stories: Vec::new(),
                         });
                         if in_macro { Scope::Macro } else { Scope::Model }
                     }
+                    (Some(Scope::File | Scope::Model), b"sim_specs") => {
+                        unknown_methods.extend(unknown_method(&element));
+                        Scope::Elsewhere
+                    }
                     (Some(Scope::Model), b"variables") => Scope::Variables,
                     (Some(Scope::Macro), b"variables") => Scope::MacroVariables,
                     (Some(Scope::Model), b"views") => Scope::Views,
+                    (Some(Scope::Model), b"display") => {
+                        if let Some(model) = models.last_mut() {
+                            model.draft_diagram = true;
+                        }
+                        Scope::Elsewhere
+                    }
                     (Some(Scope::Views), b"view") => {
                         let kind = view_kind(&element);
                         if let Some(model) = models.last_mut() {
@@ -411,7 +457,8 @@ fn scan(xml: &[u8]) -> Vec<Model> {
                         capture = unread_at(Place::Variables);
                         Scope::Elsewhere
                     }
-                    (Some(Scope::Variables | Scope::MacroVariables), tag)
+                    // A draft-format model holds its variables itself.
+                    (Some(Scope::Variables | Scope::MacroVariables | Scope::Model), tag)
                         if OWN_TABLE.contains(&tag) || ELEMENT_TABLES.contains(&tag) =>
                     {
                         table_of = Label::from_attributes(&element).name;
@@ -474,7 +521,21 @@ fn scan(xml: &[u8]) -> Vec<Model> {
             _ => {}
         }
     }
-    models
+    Scanned {
+        models,
+        unknown_methods,
+    }
+}
+
+/// The `method` of a `<sim_specs>`, when it names no integration method Simlin
+/// has.
+fn unknown_method(sim_specs: &BytesStart) -> Option<String> {
+    sim_specs
+        .attributes()
+        .flatten()
+        .filter(|attribute| attribute.key.local_name().as_ref() == b"method")
+        .filter_map(|attribute| value_of(&attribute).map(Cow::into_owned))
+        .find(|method| !method.trim().is_empty() && sim_method_from_attribute(method).is_none())
 }
 
 /// The attributes of a `<gf>` the reader does not act on, each as the file
