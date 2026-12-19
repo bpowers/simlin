@@ -109,7 +109,7 @@ pub fn run_model(spec: &ModelSpec, out: &str) -> Vec<EditReport> {
     };
     let view = match corpus::reference_view(&project) {
         Some(sf) => sf.clone(),
-        None => match generate_best_layout(&project, MAIN_MODEL, None) {
+        None => match generate_best_layout(&project, MAIN_MODEL) {
             Ok(v) => v,
             Err(err) => {
                 eprintln!("WARN: {} edits: no starting diagram: {err}", spec.key);

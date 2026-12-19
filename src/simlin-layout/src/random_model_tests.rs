@@ -168,11 +168,11 @@ fn any_model_is_laid_out_and_edited_soundly() {
     for seed in 0..24 {
         let mut rng = StdRng::seed_from_u64(seed);
         let mut project = random_model(&mut rng, 30);
-        let mut view = generate_layout(&project, MODEL, None).expect("a layout");
+        let mut view = generate_layout(&project, MODEL).expect("a layout");
         assert_sound(&view, &project, &format!("model {seed}"));
         for k in 0..2 {
             let patch = grow(&mut rng, &mut project, k);
-            let next = incremental_layout(&view, &project, MODEL, &patch, None).expect("a sync");
+            let next = incremental_layout(&view, &project, MODEL, &patch).expect("a sync");
             let what = format!("model {seed}, edit {k}");
             assert_sound(&next, &project, &what);
             // Nothing is taken away but the links of what the edit restates and

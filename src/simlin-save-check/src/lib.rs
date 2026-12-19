@@ -1850,7 +1850,7 @@ fn main_model(project: &Project) -> Option<&str> {
 
 fn simulate(project: &Project) -> std::result::Result<simlin_base::Results, String> {
     let main = main_model(project).ok_or_else(|| "it has no model to simulate".to_string())?;
-    let mut run = Simulation::compile_alone(project, main)
+    let mut run = Simulation::compile(project, main)
         .and_then(|simulation| simulation.run())
         .map_err(|e| e.to_string())?;
     run.run_to_end().map_err(|e| e.to_string())?;
@@ -2069,29 +2069,22 @@ fn settle(
 /// A project's errors, each as (model, variable, code and reason), in a
 /// stable order.
 fn errors(project: &Project) -> BTreeSet<(Option<String>, Option<String>, String)> {
-    let mut db = simlin_engine::db::SimlinDb::default();
-    let sync = simlin_engine::db::sync_from_datamodel_incremental(&mut db, project, None);
-    simlin_engine::simulation::diagnostics(
-        &db,
-        sync.project,
-        project,
-        simlin_engine::db::LtmOverlay::Off,
-    )
-    .iter()
-    .filter(|d| d.severity == simlin_engine::db::DiagnosticSeverity::Error)
-    .map(|d| {
-        let formatted = simlin_engine::errors::format_diagnostic(d);
-        let reason = code_and_reason(formatted.code, formatted.details.as_deref());
-        (
-            formatted.model_name.clone(),
-            formatted
-                .variable_name
-                .as_deref()
-                .map(|v| canonicalize(v).into_owned()),
-            reason,
-        )
-    })
-    .collect()
+    simlin_engine::simulation::diagnostics(project)
+        .iter()
+        .filter(|d| d.severity == simlin_engine::db::DiagnosticSeverity::Error)
+        .map(|d| {
+            let formatted = simlin_engine::errors::format_diagnostic(d);
+            let reason = code_and_reason(formatted.code, formatted.details.as_deref());
+            (
+                formatted.model_name.clone(),
+                formatted
+                    .variable_name
+                    .as_deref()
+                    .map(|v| canonicalize(v).into_owned()),
+                reason,
+            )
+        })
+        .collect()
 }
 
 /// A model that does not simulate keeps its meaning when its save reports

@@ -168,7 +168,7 @@ async fn read_model_lists_a_fault_of_the_project() {
     let message = errors[0]["message"].as_str().unwrap();
     assert!(
         message.contains("error in the project: ")
-            && message.contains("two dimensions are named 'region'"),
+            && message.contains("two dimensions have one name: 'Region' and 'region'"),
         "{message}"
     );
 }

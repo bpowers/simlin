@@ -94,8 +94,8 @@ fn sync(
         },
     )
     .expect("patch applies");
-    let view = incremental_layout(old_view, &patched, TEST_MODEL, &patch, None)
-        .expect("incremental layout");
+    let view =
+        incremental_layout(old_view, &patched, TEST_MODEL, &patch).expect("incremental layout");
     (patched, view)
 }
 
@@ -162,7 +162,7 @@ fn syncing_one_edit_twice_produces_one_view() {
         datamodel::Variable::Stock(stock("population", &["births"], &[])),
         datamodel::Variable::Flow(flow("births", "population * 0.03")),
     ]);
-    let base = generate_layout(&project, TEST_MODEL, None).expect("base layout");
+    let base = generate_layout(&project, TEST_MODEL).expect("base layout");
     let ops = vec![
         ModelOperation::UpsertStock(stock(
             "population",
@@ -210,7 +210,7 @@ fn only_the_links_a_sync_creates_are_curved_for_a_loop() {
         datamodel::Variable::Flow(flow("births", "population * birth_rate")),
         datamodel::Variable::Aux(aux("birth_rate", "0.1")),
     ]);
-    let mut base = generate_layout(&project, TEST_MODEL, None).expect("base layout");
+    let mut base = generate_layout(&project, TEST_MODEL).expect("base layout");
     base.elements.rewrite(|elements| {
         for e in elements.iter_mut() {
             if let ViewElement::Link(l) = e {
@@ -275,7 +275,7 @@ fn a_variable_whose_kind_changes_is_redrawn_where_it_was() {
         datamodel::Variable::Flow(flow("births", "population * birth_rate")),
         datamodel::Variable::Aux(aux("birth_rate", "0.1")),
     ]);
-    let base = generate_layout(&project, TEST_MODEL, None).expect("base layout");
+    let base = generate_layout(&project, TEST_MODEL).expect("base layout");
     let (_, view) = sync(
         &project,
         &base,
@@ -310,7 +310,7 @@ fn a_flow_rebuilt_for_a_new_attachment_keeps_its_links() {
         datamodel::Variable::Flow(flow("transfer", "source * rate")),
         datamodel::Variable::Aux(aux("rate", "0.1")),
     ]);
-    let base = generate_layout(&project, TEST_MODEL, None).expect("base layout");
+    let base = generate_layout(&project, TEST_MODEL).expect("base layout");
     let (_, view) = sync(
         &project,
         &base,
@@ -393,7 +393,7 @@ fn a_detached_flow_end_becomes_a_cloud_clear_of_the_stock() {
         datamodel::Variable::Stock(stock("sink", &["transfer"], &[])),
         datamodel::Variable::Flow(flow("transfer", "10")),
     ]);
-    let base = generate_layout(&project, TEST_MODEL, None).expect("base layout");
+    let base = generate_layout(&project, TEST_MODEL).expect("base layout");
     let (_, view) = sync(
         &project,
         &base,
@@ -443,7 +443,7 @@ fn deleting_a_middle_stock_leaves_the_flows_through_it_in_place() {
         datamodel::Variable::Flow(flow("inflow", "10")),
         datamodel::Variable::Flow(flow("outflow", "10")),
     ]);
-    let base = generate_layout(&project, TEST_MODEL, None).expect("base layout");
+    let base = generate_layout(&project, TEST_MODEL).expect("base layout");
     let (_, view) = sync(
         &project,
         &base,
@@ -517,7 +517,7 @@ fn a_flow_created_between_two_stocks_routes_around_the_stocks_between() {
         datamodel::Variable::Flow(flow("inflow", "10")),
         datamodel::Variable::Flow(flow("outflow", "10")),
     ]);
-    let base = generate_layout(&project, TEST_MODEL, None).expect("base layout");
+    let base = generate_layout(&project, TEST_MODEL).expect("base layout");
     let (_, view) = sync(
         &project,
         &base,
@@ -544,7 +544,7 @@ fn a_created_valve_lands_clear_of_a_parameter() {
         datamodel::Variable::Stock(stock("tank", &[], &[])),
         datamodel::Variable::Aux(aux("leak_rate", "0.1")),
     ]);
-    let mut base = generate_layout(&project, TEST_MODEL, None).expect("base layout");
+    let mut base = generate_layout(&project, TEST_MODEL).expect("base layout");
     let (tx, ty) = center_named(&base, "tank").expect("tank drawn");
     base.elements.rewrite(|elements| {
         for e in elements.iter_mut() {
@@ -586,7 +586,7 @@ fn a_sync_draws_a_missing_connector_only_where_the_edit_is_about_it() {
         datamodel::Variable::Aux(aux("doubled", "birth_rate * 2")),
         datamodel::Variable::Aux(aux("quad", "doubled * 2")),
     ]);
-    let mut base = generate_layout(&project, TEST_MODEL, None).expect("base layout");
+    let mut base = generate_layout(&project, TEST_MODEL).expect("base layout");
     let doubled = base
         .elements
         .iter()
@@ -662,7 +662,7 @@ fn a_link_drawing_no_dependency_goes_only_with_an_edit_to_its_reader() {
         datamodel::Variable::Aux(aux("birth_rate", "0.1")),
         datamodel::Variable::Aux(aux("note_rate", "0.5")),
     ]);
-    let mut base = generate_layout(&project, TEST_MODEL, None).expect("base layout");
+    let mut base = generate_layout(&project, TEST_MODEL).expect("base layout");
     let note_rate = base
         .elements
         .iter()
@@ -740,7 +740,7 @@ fn a_stock_added_to_a_drawn_chain_lands_clear_of_side_flows() {
         datamodel::Variable::Stock(stock("tank", &[], &["drain"])),
         datamodel::Variable::Flow(flow("drain", "tank * 0.1")),
     ]);
-    let mut base = generate_layout(&project, TEST_MODEL, None).expect("base layout");
+    let mut base = generate_layout(&project, TEST_MODEL).expect("base layout");
     let drain_cloud = base.elements.iter().find_map(|e| match e {
         ViewElement::Flow(f) if canonicalize(&f.name) == "drain" => {
             f.points.last()?.attached_to_uid
@@ -797,7 +797,7 @@ fn new_parameters_are_set_around_the_fixed_diagram() {
         datamodel::Variable::Stock(stock("population", &[], &["deaths"])),
         datamodel::Variable::Flow(flow("deaths", "population * 0.1")),
     ]);
-    let base = generate_layout(&project, TEST_MODEL, None).expect("base layout");
+    let base = generate_layout(&project, TEST_MODEL).expect("base layout");
     let params: Vec<String> = (1..=6)
         .map(|i| format!("mortality adjustment parameter {i}"))
         .collect();
@@ -851,7 +851,7 @@ fn chains_added_whole_are_laid_out_as_chains_beside_the_diagram() {
         datamodel::Variable::Flow(flow("births", "population * 0.03")),
         datamodel::Variable::Flow(flow("deaths", "population * 0.02")),
     ]);
-    let base = generate_layout(&project, TEST_MODEL, None).expect("base layout");
+    let base = generate_layout(&project, TEST_MODEL).expect("base layout");
     let ops = vec![
         ModelOperation::UpsertStock(stock("capital", &["investment"], &["retirement"])),
         ModelOperation::UpsertStock(stock("retired capital", &["retirement"], &["scrapping"])),
@@ -905,7 +905,7 @@ fn a_stock_added_to_a_drawn_chain_continues_its_row() {
         datamodel::Variable::Stock(stock("infected", &["infection"], &[])),
         datamodel::Variable::Flow(flow("infection", "susceptible * infected / 1000")),
     ]);
-    let base = generate_layout(&project, TEST_MODEL, None).expect("base layout");
+    let base = generate_layout(&project, TEST_MODEL).expect("base layout");
     let ops = vec![
         ModelOperation::UpsertStock(stock("infected", &["infection"], &["recovery"])),
         ModelOperation::UpsertStock(stock("recovered", &["recovery"], &[])),
@@ -952,7 +952,7 @@ fn deleting_a_variable_removes_the_links_of_its_aliases() {
         datamodel::Variable::Flow(flow("births", "population * birth_rate")),
         datamodel::Variable::Aux(aux("birth_rate", "0.1")),
     ]);
-    let mut base = generate_layout(&project, TEST_MODEL, None).expect("base layout");
+    let mut base = generate_layout(&project, TEST_MODEL).expect("base layout");
     let birth_rate = base
         .elements
         .iter()
@@ -1007,7 +1007,7 @@ fn clouds_of_flows_through_a_deleted_stock_land_clear_of_each_other() {
         datamodel::Variable::Flow(flow("departures", "1")),
         datamodel::Variable::Flow(flow("losses", "1")),
     ]);
-    let base = generate_layout(&project, TEST_MODEL, None).expect("base layout");
+    let base = generate_layout(&project, TEST_MODEL).expect("base layout");
     let (_, view) = sync(
         &project,
         &base,
@@ -1038,7 +1038,7 @@ fn a_created_side_flow_cloud_lands_clear_of_a_stock() {
         datamodel::Variable::Stock(stock("tank", &[], &[])),
         datamodel::Variable::Stock(stock("reservoir", &[], &[])),
     ]);
-    let base = generate_layout(&project, TEST_MODEL, None).expect("base layout");
+    let base = generate_layout(&project, TEST_MODEL).expect("base layout");
     let ops = || {
         vec![
             ModelOperation::UpsertFlow(flow("drain", "1")),
@@ -1167,7 +1167,7 @@ fn clouds_of_flows_leaving_a_deleted_stock_at_one_point_separate() {
         datamodel::Variable::Flow(flow("to_a", "1")),
         datamodel::Variable::Flow(flow("to_b", "1")),
     ]);
-    let mut base = generate_layout(&project, TEST_MODEL, None).expect("base layout");
+    let mut base = generate_layout(&project, TEST_MODEL).expect("base layout");
     let uid = |view: &datamodel::StockFlow, name: &str| {
         view.elements
             .iter()
@@ -1243,7 +1243,7 @@ fn reattached_valve_fixture(transfer_equation: &str) -> (datamodel::Project, dat
         datamodel::Variable::Flow(flow("transfer", transfer_equation)),
         datamodel::Variable::Aux(aux("note", "1")),
     ]);
-    let mut base = generate_layout(&project, TEST_MODEL, None).expect("base layout");
+    let mut base = generate_layout(&project, TEST_MODEL).expect("base layout");
     let (source, sink) = (uid_named(&base, "source"), uid_named(&base, "sink"));
     let point = |x: f64, y: f64, attached: Option<i32>| view_element::FlowPoint {
         x,
@@ -1318,7 +1318,7 @@ fn a_variable_redrawn_as_a_larger_shape_moves_off_its_neighbour() {
         datamodel::Variable::Aux(aux("a", "1")),
         datamodel::Variable::Aux(aux("b", "2")),
     ]);
-    let mut base = generate_layout(&project, TEST_MODEL, None).expect("base layout");
+    let mut base = generate_layout(&project, TEST_MODEL).expect("base layout");
     base.elements.rewrite(|elements| {
         for e in elements.iter_mut() {
             match e {
@@ -1362,7 +1362,7 @@ fn a_cloud_left_by_a_deleted_stock_steps_off_a_parameter_drawn_on_its_pipe() {
         datamodel::Variable::Flow(flow("drain", "1")),
         datamodel::Variable::Aux(aux("marker", "1")),
     ]);
-    let mut base = generate_layout(&project, TEST_MODEL, None).expect("base layout");
+    let mut base = generate_layout(&project, TEST_MODEL).expect("base layout");
     let tank = uid_named(&base, "tank");
     let point = |x: f64, y: f64, attached: Option<i32>| view_element::FlowPoint {
         x,
@@ -1447,7 +1447,7 @@ fn a_sync_draws_nothing_that_references_an_undrawn_variable() {
             }
         }
     });
-    let mut base = generate_layout(&project, TEST_MODEL, None).expect("base layout");
+    let mut base = generate_layout(&project, TEST_MODEL).expect("base layout");
     let (doubled, emigration) = (uid_named(&base, "doubled"), uid_named(&base, "emigration"));
     let undrawn = [doubled, emigration];
     base.elements.retain(|e| match e {
@@ -1516,8 +1516,7 @@ fn a_curved_link_turns_with_an_endpoint_the_sync_moved() {
         datamodel::Variable::Aux(aux("b", "2")),
         datamodel::Variable::Aux(aux("c", "a * 2")),
     ]);
-    let mut rebuilt_base =
-        generate_layout(&rebuilt_project, TEST_MODEL, None).expect("base layout");
+    let mut rebuilt_base = generate_layout(&rebuilt_project, TEST_MODEL).expect("base layout");
     rebuilt_base.elements.rewrite(|elements| {
         for e in elements.iter_mut() {
             match e {

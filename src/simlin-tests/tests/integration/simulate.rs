@@ -4292,7 +4292,7 @@ fn element_series(results: &Results, name: &str) -> Vec<f64> {
 /// we assert the *diagnostic code*, not a simulation result.
 fn compile_diags(mdl: &str) -> (bool, Vec<simlin_engine::db::Diagnostic>) {
     let dm = open_vensim(mdl).unwrap_or_else(|e| panic!("failed to parse mdl: {e}"));
-    let is_err = Simulation::compile_alone(&dm, "main").is_err();
+    let is_err = Simulation::compile(&dm, "main").is_err();
     (is_err, collect_project_diagnostics(&dm))
 }
 
@@ -6358,10 +6358,7 @@ TIME STEP = 1 ~~|
 fn collect_project_diagnostics(
     dm: &simlin_base::datamodel::Project,
 ) -> Vec<simlin_engine::db::Diagnostic> {
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, dm, None);
-    let overlay = simlin_engine::db::LtmOverlay::Off;
-    simlin_engine::simulation::diagnostics(&db, sync.project, dm, overlay)
+    simlin_engine::simulation::diagnostics(dm)
 }
 
 /// Pure predicate: is `equation` EXACTLY the `{module_ident}.{output}`

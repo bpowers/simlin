@@ -11,7 +11,7 @@
 //! bookkeeping data.  An upsert replaces what these types can say of a
 //! variable and keeps the rest of it (`keep_unsaid`).
 //!
-//! After patch application a salsa-driven diagnostic pass ensures the
+//! After patch application the project's diagnostics ensure the
 //! edit does not introduce *new* errors (existing errors are tolerated so
 //! models can be repaired incrementally); a gate failure surfaces as
 //! `AccessError::Validation { errors }` with the same `ErrorOutput` shape
@@ -320,23 +320,10 @@ pub async fn edit_model<A: ProjectAccess>(
     // while introducing a different one are still rejected even though
     // the count stayed the same.
     //
-    // EditModel always runs LTM loop analysis (via `analyze_model`), so both
-    // diagnostic passes collect under the LTM overlay (GH #662), as libsimlin
-    // does for a project that simulated with LTM (GH #466). Collecting under
-    // the overlay on the pre- AND post-edit passes keeps the new-error delta
-    // symmetric: the LTM-only diagnostics (advisory Warnings) are computed
-    // the same way on both sides, so they can never spuriously read as a
-    // "new error".
+    // What the analysis of loops has to say is advice, never an error, so it
+    // is no part of the comparison.
     let pre_edit_error_keys: std::collections::HashSet<_> = {
-        let pre_db = simlin_engine::db::SimlinDb::default();
-        let pre_sync = simlin_engine::db::sync_from_datamodel(&pre_db, &project);
-        let pre_source_project = pre_sync.project;
-        let all_diags = simlin_engine::simulation::diagnostics(
-            &pre_db,
-            pre_source_project,
-            &project,
-            simlin_engine::db::LtmOverlay::On,
-        );
+        let all_diags = simlin_engine::simulation::diagnostics(&project);
         simlin_engine::errors::collect_formatted_errors(
             all_diags
                 .iter()
@@ -375,20 +362,12 @@ pub async fn edit_model<A: ProjectAccess>(
         None
     };
 
-    // One SimlinDb shared between the diagnostic gate and analyze_model
-    // so salsa's caches are reused.
+    // The analysis of the loops below shares the database with what it has to
+    // say as advice, which reaches the caller too (GH #662).
     let mut db = simlin_engine::db::SimlinDb::default();
-    let sync = simlin_engine::db::sync_from_datamodel(&db, &project);
-    let source_project = sync.project;
-
-    // Collect post-edit diagnostics under the LTM overlay (GH #662), so LTM
-    // advisory Warnings reach the caller.
-    let all_diagnostics = simlin_engine::simulation::diagnostics(
-        &db,
-        source_project,
-        &project,
-        simlin_engine::db::LtmOverlay::On,
-    );
+    let source_project = db.sync(&project);
+    let mut all_diagnostics = simlin_engine::simulation::diagnostics(&project);
+    all_diagnostics.extend(simlin_engine::simulation::loop_advice(&db, source_project));
     let post_formatted = simlin_engine::errors::collect_formatted_errors(
         all_diagnostics
             .iter()
@@ -525,12 +504,12 @@ fn sync_diagram(
     let synced = if let (Some(old_sf), Some(patch)) = (old_view, model_patch) {
         if !old_sf.elements.is_empty() {
             let old_sf = old_sf.clone();
-            simlin_layout::incremental_layout(&old_sf, project, model_name, patch, None)
+            simlin_layout::incremental_layout(&old_sf, project, model_name, patch)
         } else {
-            simlin_layout::generate_best_layout(project, model_name, None)
+            simlin_layout::generate_best_layout(project, model_name)
         }
     } else {
-        simlin_layout::generate_best_layout(project, model_name, None)
+        simlin_layout::generate_best_layout(project, model_name)
     };
 
     install_synced_view(project, model_name, synced)
@@ -876,7 +855,7 @@ mod tests {
             ),
         )
         .expect("the patch applies");
-        let synced = simlin_layout::generate_best_layout(&project, "main", None).expect("layout");
+        let synced = simlin_layout::generate_best_layout(&project, "main").expect("layout");
         let first = simlin_base::datamodel::StockFlow {
             elements: Vec::new().into(),
             zoom: 2.0,

@@ -647,10 +647,8 @@ fn renders_as_it_is(datamodel: &simlin_base::datamodel::Project, model_name: &st
 /// generated view is never written back to the project. Callers that want
 /// a persisted view use `simlin_project_diagram_sync`.
 ///
-/// Locking: a model with a view takes the datamodel lock only to share the
-/// contents, and is drawn with no lock held. Laying a model out reads the db,
-/// taken with the contents it is synced to (`lock_contents_and_db`), which
-/// are looked at again: an edit may have drawn the model meanwhile.
+/// The datamodel is locked only to share the contents: the model is laid out and
+/// drawn with no lock held.
 fn datamodel_to_render(
     proj: &SimlinProject,
     model_name: &str,
@@ -660,14 +658,7 @@ fn datamodel_to_render(
         return Ok(datamodel);
     }
 
-    let (datamodel, db_locked) = proj.lock_contents_and_db();
-    if renders_as_it_is(&datamodel, model_name) {
-        return Ok(datamodel);
-    }
-    let db_state = db_locked
-        .current_source_project()
-        .map(|sp| (&*db_locked, sp));
-    let layout = simlin_layout::generate_best_layout(&datamodel, model_name, db_state)?;
+    let layout = simlin_layout::generate_best_layout(&datamodel, model_name)?;
 
     let mut with_layout = (*datamodel).clone();
     if let Some(model) = with_layout.get_model_mut(model_name) {

@@ -2747,7 +2747,7 @@ describeWithEngine('convertErrorDetails over the real engine', () => {
       expect(varErrors.has('level')).toBe(false);
       const warnings = varWarnings.get('level') ?? [];
       expect(warnings).toHaveLength(1);
-      expect(warnings[0].details).toContain("repeats 'f'");
+      expect(warnings[0].details).toContain("has 'f' twice among its inflows");
       expect(await project.isSimulatable()).toBe(true);
     } finally {
       await project.dispose();

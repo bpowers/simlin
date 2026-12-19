@@ -269,8 +269,7 @@ pub(crate) fn run_experiment(
             return Err(ToolError::new(format!("set[{i}].equation: {too_deep}")));
         }
     }
-    let resolved = resolve_model(ws.project, ws.db, &session.model_name)?;
-    let model = resolved.model;
+    let model = resolve_model(ws.project, &session.model_name)?;
     let from = input
         .from
         .as_deref()

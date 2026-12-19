@@ -260,10 +260,9 @@ fn test_project_apply_patch_queue_model_accepts_benign_edit() {
 /// F15 regression: `simlin_project_apply_patch` with `allow_errors=false` must
 /// ACCEPT a benign edit to a CONVEYOR model. The minimal_conveyor fixture's
 /// `graduating` outflow carries no `<eqn>` (the conveyor pass drives it), which
-/// the salsa diagnostic path used to report as an Error-severity phantom
-/// `empty_equation`. `first_error_code` scans staged diagnostics BEFORE the sim
-/// error, so that phantom made `apply_patch` reject (and `db.restore` roll back)
-/// every edit to a valid conveyor model -- the conveyor twin of the queue
+/// must not be an Error-severity phantom `empty_equation`: `first_error_code`
+/// scans the diagnostics BEFORE the sim error, so such a phantom makes
+/// `apply_patch` reject every edit to a valid conveyor model -- the conveyor twin of the queue
 /// `test_project_apply_patch_queue_model_accepts_benign_edit` above.
 #[test]
 fn test_project_apply_patch_conveyor_model_accepts_benign_edit() {
@@ -1797,17 +1796,12 @@ fn test_patch_with_preexisting_unit_warnings_succeeds() {
 
     let proj = open_project_from_datamodel(&datamodel);
 
-    // Verify the project has unit warnings via salsa diagnostics: a unit
+    // The premise: the project has unit warnings. A unit
     // mismatch surfaces as the per-variable consistency row and the
     // model-level inference umbrella, both `Unit` warnings.
     {
-        let db = unsafe { (*proj).lock_db() };
-        let source_project = db.current_source_project().unwrap();
-        let diags = simlin_engine::db::collect_all_diagnostics(
-            &db,
-            source_project,
-            simlin_engine::db::LtmOverlay::Off,
-        );
+        let contents = unsafe { (*proj).datamodel.lock().unwrap() };
+        let diags = simlin_engine::simulation::diagnostics(&contents);
         let has_unit_diags = diags.iter().any(|d| {
             d.severity == simlin_engine::db::DiagnosticSeverity::Warning
                 && matches!(d.error, simlin_engine::db::DiagnosticError::Unit(_))
@@ -1874,23 +1868,9 @@ fn test_patch_with_preexisting_unit_warnings_succeeds() {
     }
 }
 
-/// Regression for the salsa accumulator-replay bug (engine
-/// `test_diagnostics_stable_across_*`): a project with PRE-EXISTING unit
-/// warnings, after an unrelated patch (`setLoopName`, which writes only
-/// `SourceModel.pinned_loops` and bumps the salsa revision without touching
-/// any unit-relevant input), must still report those warnings -- and a
-/// subsequent `setSimSpecs` patch must be ACCEPTED rather than rejected with
-/// "patch introduces unit warning ... which previously had none".
-///
-/// Before the fix the unrelated patch made `collect_all_diagnostics` return an
-/// empty set (the diagnostics were validated-but-not-re-executed and salsa
-/// pruned them), so:
-///   1. `get_errors` after the `setLoopName` patch returned 0 warnings, and
-///   2. the `setSimSpecs` patch's pre-patch baseline was empty, so the
-///      pre-existing warnings looked NEW and the patch was wrongly rejected.
-///
-/// This was order-dependent: the same `setSimSpecs` patch applied first (on a
-/// fresh load) was accepted.
+/// A project with unit warnings still has them after a patch that touches no
+/// unit (`setLoopName`), and a later patch (`setSimSpecs`) is not refused for
+/// them as if it had brought them in.
 #[test]
 fn test_unrelated_patch_then_sim_specs_keeps_unit_warnings() {
     let datamodel = TestProject::new("unit_test")
@@ -1905,13 +1885,8 @@ fn test_unrelated_patch_then_sim_specs_keeps_unit_warnings() {
 
     // Count the Warning-severity unit diagnostics the project reports.
     let unit_warning_count = |proj: *mut SimlinProject| -> usize {
-        let db = unsafe { (*proj).lock_db() };
-        let source_project = db.current_source_project().unwrap();
-        let diags = simlin_engine::db::collect_all_diagnostics(
-            &db,
-            source_project,
-            simlin_engine::db::LtmOverlay::Off,
-        );
+        let contents = unsafe { (*proj).datamodel.lock().unwrap() };
+        let diags = simlin_engine::simulation::diagnostics(&contents);
         diags
             .iter()
             .filter(|d| {
@@ -1929,7 +1904,6 @@ fn test_unrelated_patch_then_sim_specs_keeps_unit_warnings() {
 
     unsafe {
         // 1) Apply an unrelated patch: name/pin a loop over existing vars.
-        //    This writes `pinned_loops` only, bumping the salsa revision.
         let loop_patch = r#"{
             "models": [{
                 "name": "main",
@@ -2059,15 +2033,10 @@ fn test_patch_introducing_new_unit_warning_rejected() {
 
     let proj = open_project_from_datamodel(&datamodel);
 
-    // Verify no unit warnings initially via salsa diagnostics
+    // The premise: no unit warnings.
     {
-        let db = unsafe { (*proj).lock_db() };
-        let source_project = db.current_source_project().unwrap();
-        let diags = simlin_engine::db::collect_all_diagnostics(
-            &db,
-            source_project,
-            simlin_engine::db::LtmOverlay::Off,
-        );
+        let contents = unsafe { (*proj).datamodel.lock().unwrap() };
+        let diags = simlin_engine::simulation::diagnostics(&contents);
         let has_unit_diags = diags.iter().any(|d| {
             matches!(d.error, simlin_engine::db::DiagnosticError::Unit(_))
                 && d.severity == simlin_engine::db::DiagnosticSeverity::Warning

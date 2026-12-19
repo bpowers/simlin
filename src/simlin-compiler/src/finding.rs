@@ -18,8 +18,45 @@ pub struct Finding {
     pub variable: Option<String>,
     /// Where in the variable's text it is, if it is somewhere there.
     pub place: Option<Place>,
+    /// The element of the variable it is about, by its names with commas
+    /// between, where it is not about all of them.
+    pub element: Option<String>,
     /// What is wrong, as a sentence without its period.
     pub message: String,
+    /// The read that is wrong, for a host that says so in words of its own.
+    pub misread: Option<Misread>,
+}
+
+impl Finding {
+    /// One about a model of the project, or with no name for a model about the
+    /// project or a run.
+    pub(crate) fn of_model(kind: FindingKind, model: &str, message: String) -> Finding {
+        Finding {
+            kind,
+            model: model.to_string(),
+            variable: None,
+            place: None,
+            element: None,
+            message,
+            misread: None,
+        }
+    }
+}
+
+/// A read that cannot be made as it is written. Names are canonical.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Misread {
+    /// Before the first element of a dimension, or past the last.
+    PastEnd {
+        dimension: String,
+        before_first: bool,
+    },
+    /// Of a variable over dimensions that the equation has no element of, or,
+    /// where there are none, at more subscripts than it has dimensions.
+    Unpaired {
+        variable: String,
+        dimensions: Vec<String>,
+    },
 }
 
 /// A part of the text of a variable.
@@ -65,6 +102,16 @@ pub enum FindingKind {
     /// A connection of a module that gives no port of it a value. The model
     /// runs without.
     NoPort,
+    /// A flow that a stock has more than once among its inflows or its
+    /// outflows. It counts once.
+    RepeatedFlow,
+    /// An equation for an element that there is none of, which is left out.
+    NoElement,
+    /// An element that no equation is for, and that is 0.
+    NoElementEquation,
+    /// An equation that is still to be written: only a number that is none
+    /// stands for it.
+    Unwritten,
     /// A clock no run can be made by.
     Clock,
     /// More than there is room for.
@@ -93,6 +140,23 @@ pub(crate) struct Limits {
     /// time. An eighth of it will do where there are 128 times as many points
     /// and it is memory that matters.
     pub at_a_position: u64,
+}
+
+impl FindingKind {
+    /// Whether it is something to know of a model that runs, and never what
+    /// stops one.
+    pub fn is_warning(self) -> bool {
+        matches!(
+            self,
+            FindingKind::PastEnd
+                | FindingKind::NoPoints
+                | FindingKind::NoPort
+                | FindingKind::RepeatedFlow
+                | FindingKind::NoElement
+                | FindingKind::NoElementEquation
+                | FindingKind::Unwritten
+        )
+    }
 }
 
 impl Default for Limits {

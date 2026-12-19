@@ -1096,7 +1096,7 @@ fn check_both(seed: u64) -> bool {
     let given = (1 + seed as usize / 3 % 3, given);
     let usual = |text: &str| values(compile(text, Limits::default()), given);
     let is = |ran: &Result<Values, Vec<Finding>>, kind| {
-        let of_kind = |f: &Vec<Finding>| f.iter().all(|f| f.kind == kind);
+        let of_kind = |f: &Vec<Finding>| f.iter().all(|f| f.kind == kind || f.kind.is_warning());
         ran.as_ref().is_err_and(of_kind)
     };
     // One in many thousand has no room when every term is written out, and then

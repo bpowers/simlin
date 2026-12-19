@@ -1311,8 +1311,9 @@ void simlin_model_get_var_names(SimlinModel *model,
                                 SimlinError **out_error);
 
 // Gets the incoming links (dependencies) for a variable: the variables of
-// this model it reads, itself or through the private helpers its equation
-// synthesizes. A read of another model's variable through a module instance
+// this model that its equations name, with the tables they look something up
+// in, or that a module is connected to. It answers for an equation in error
+// too, by the names it has. A read of another model's variable through a module instance
 // (`child.output`) is not a variable of this model and is not listed --
 // neither the composite nor the instance; a diagram draws that link to the
 // module box (`layout::rendered_dependency_ident`), this surface lists
@@ -1355,7 +1356,9 @@ SimlinLinks *simlin_model_get_links(SimlinModel *model, SimlinError **out_error)
 // Gets the LaTeX representation of a variable's equation
 //
 // Returns the equation rendered as a LaTeX string, or NULL if the variable
-// doesn't exist or doesn't have an equation (e.g., modules).
+// doesn't exist or has no one equation to render: a module, an array with an
+// equation for each element, or a text that is no equation, such as the list
+// of what a conveyor starts with.
 //
 // # Safety
 // - `model` must be a valid pointer to a SimlinModel
@@ -1785,10 +1788,8 @@ SimlinModel *simlin_project_get_model(SimlinProject *project,
 // `dst` shares `src`'s `datamodel::Project` rather than copying it: the two
 // hold one datamodel until either is edited, and the edit copies it first, so
 // neither ever sees the other's changes. A copy of a project, such as a host
-// keeps for each undo step, therefore costs a reference count, and a project
-// that is only copied, read or written never builds a salsa database. When
-// `dst` has one, it is re-synced incrementally, so unchanged variables keep
-// their cached compile fragments. `src` is only read (its refcount is not
+// keeps for each undo step, therefore costs a reference count. `src` is only
+// read (its refcount is not
 // touched) and may be freed immediately afterwards.
 //
 // This is the in-place reload primitive: a caller that reloads a project
@@ -1825,16 +1826,11 @@ SimlinModel *simlin_project_get_model(SimlinProject *project,
 // # Locking
 //
 // `src`'s datamodel lock is taken alone, just long enough to share its
-// datamodel, and released BEFORE `dst`'s locks are acquired -- so two threads
+// datamodel, and released BEFORE `dst`'s is acquired -- so two threads
 // replacing in opposite directions cannot deadlock, and `dst == src` does not
 // self-deadlock. Replacing `dst`'s contents with the datamodel it already
 // holds -- `dst == src`, or a copy that still shares it -- changes nothing:
-// the revision stays, and the db is not touched. `dst`'s datamodel and db
-// locks are then held together, in the datamodel-then-db order used
-// project-wide, across both the db re-sync and the datamodel swap, so no
-// concurrent reader (`simlin_sim_new`, `simlin_project_get_errors`,
-// `simlin_project_apply_patch`) observes the datamodel and the db
-// disagreeing.
+// the revision stays.
 //
 // # Safety
 // - `dst` must be a valid pointer to a SimlinProject
@@ -2558,36 +2554,29 @@ void simlin_tool_session_unref(SimlinToolSession *session);
 // A tool that reads answers the project as it is when the call starts, at
 // that revision. It holds the session for the call, and the project's
 // datamodel only while it takes the contents it answers from (shared, not
-// copied) and their revision: it then answers under the database lock alone,
-// so a host's hit tests, planners and revision reads, which lock only the
-// datamodel, never wait behind an analysis. Any other entry point that waits
-// for the database meanwhile is the person's work, or an edit: an edit
-// landing (`simlin_project_apply_patch`, an undo's
-// `simlin_project_replace_contents`, a call of a tool that edits), a
-// simulation (`simlin_sim_new`), a read of the diagnostics and the others
-// `SimlinProject::waiting_for_db` lists, which hold the datamodel while they
-// wait and so keep those readers waiting with them, and a query that takes
-// the database alone (an equation's rendering, the model's links). So the
-// call stops for it between units of its work (a slice of a simulation, a
-// stage of an analysis) and answers a refusal with `"interrupted": true`
-// that kept nothing: the entry point waits at most one unit. A host that
-// retries by itself does so once that work is done -- after an edit, at the
-// next revision -- and never in a loop against a project that stays busy.
+// copied) and their revision, so a host's hit tests, planners and revision
+// reads, and its edits, never wait behind an analysis. A tool that analyzes
+// loops takes the loops' database when it comes to that, as the host's own
+// reads of the loops do (`simlin_sim_new` with loop scores,
+// `simlin_model_get_links`, and the others `SimlinProject::waiting_for_db`
+// lists), and one of those is a person's wait. So a call stops for it between
+// units of its work (a slice of a simulation, a stage of an analysis) and
+// answers a refusal with `"interrupted": true` that kept nothing: the entry
+// point waits at most one unit. A host that retries by itself does so once that
+// work is done, and never in a loop against a project that stays busy.
 //
 // A tool that edits (`edit_model`) is a writer, as
-// `simlin_project_apply_patch` is: it holds the session, the datamodel and
-// the database for the whole call, so nothing lands between its gate and its
-// edit, and when the gate passes it makes the edit before it returns
-// (`simlin_tools::ToolOutput::edited`), the database synced to the
-// edited project and the contents replaced by it under both locks, which
-// advances the revision. An edit its gate refuses is a refusal, with
-// `out_is_error` set; it and an edit that changes nothing leave the project
-// and its revision as they were. It stops for no other work (it is the work
-// others wait for), and counts itself among the waiters a
-// reading call stops for from before it waits for the session: a call on the
-// same session holds the session for the whole call, and one on another the
-// database, so either stops at its next checkpoint rather than keep the edit
-// waiting for the rest of it.
+// `simlin_project_apply_patch` is: it holds the session and the datamodel for
+// the whole call, so nothing lands between its gate and its edit, and when the
+// gate passes it makes the edit before it returns
+// (`simlin_tools::ToolOutput::edited`), the contents replaced by the edited
+// project, which advances the revision. An edit its gate refuses is a refusal,
+// with `out_is_error` set; it and an edit that changes nothing leave the
+// project and its revision as they were. It stops for no other work (it is the
+// work others wait for), and counts itself among the waiters a reading call
+// stops for from before it waits for the session: a call on the same session
+// holds the session for the whole call, so it stops at its next checkpoint
+// rather than keep the edit waiting for the rest of it.
 //
 // A call its host cancels (`simlin_tool_session_cancel`) stops at its
 // checkpoints and answers a refusal with `"cancelled": true`, which no host
@@ -2611,7 +2600,7 @@ void simlin_tool_session_call(SimlinToolSession *session,
 // waiting for the session -- as a host does when what they were for is gone,
 // such as the window whose analysis a call runs: each stops at its next
 // checkpoint, between units of its work, or, still waiting for the session,
-// as it gets it, before it waits for the database, and answers a refusal
+// as it gets it, and answers a refusal
 // with `"cancelled": true` that kept nothing, which a host does not retry. A
 // call made after this returns runs as usual. It returns at once, without
 // waiting for the calls to stop, and takes no lock, so any thread may make
@@ -2666,11 +2655,9 @@ void simlin_tool_session_get_changes(SimlinToolSession *session,
 // to `out_revision`, and whether the model has changed since (its diagrams
 // aside) to `out_stale`; either may be NULL. NULL with `DoesNotExist` when
 // the session has no such run, and with the reason when the model does not
-// simulate. A read that must simulate stops, as a tool call does, for an
-// edit or a simulation that waits for the project, and keeps nothing: NULL
-// with `Interrupted`, for a host that reads it again once that work is done.
-// A run the session keeps the results of is read from the contents alone,
-// so it waits for no work on the database, another session's call among it.
+// simulate. A read that must simulate stops, as a tool call does, for work
+// that waits for the loops' database, and keeps nothing: NULL with
+// `Interrupted`, for a host that reads it again once that work is done.
 // The handle holds a copy of the run's series.
 //
 // # Safety

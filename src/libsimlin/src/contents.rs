@@ -3,8 +3,8 @@
 // Version 2.0, that can be found in the LICENSE file.
 
 //! A project's datamodel, with its revision and what the entry points derive
-//! from it: the hit indexes of its diagrams and the compiles of its models,
-//! called its indexes here.
+//! from it: the hit indexes of its diagrams, the compiles of its models and what
+//! their variables read, called its indexes here.
 //!
 //! An index is right only while the datamodel it was built from stands, so the
 //! datamodel is reached only through [`ProjectContents`]: it derefs to the
@@ -38,13 +38,16 @@
 //! (`ProjectContents::replace`), and a patch with no operations, which
 //! `simlin_project_apply_patch` applies without a mutable borrow.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
 use simlin_base::datamodel;
 use simlin_edit::editing;
-use simlin_engine::simulation::Compilation;
+use simlin_engine::simulation::{Compilation, Reads};
+
+/// What each variable of a model reads, by its canonical name.
+pub(crate) type ModelReads = Arc<BTreeMap<String, Reads>>;
 
 /// A project's datamodel, its revision, and the indexes derived from it.
 pub struct ProjectContents {
@@ -57,11 +60,15 @@ pub struct ProjectContents {
     /// Hit indexes by model name, each built from `datamodel` when first asked
     /// for, and all dropped by any mutable borrow of `datamodel`.
     hit_indexes: HashMap<String, editing::HitIndex>,
-    /// What simlin-compiler made of `datamodel`, by the name of the model that
-    /// was asked for, dropped with the hit indexes. A host asks after an edit
-    /// whether the model runs, what is wrong with it, and for a run of it, and
-    /// all are answered by one compile.
+    /// What `datamodel` comes to, by the name of the model that was asked for,
+    /// dropped with the hit indexes. A host asks after an edit whether the model
+    /// runs, what is wrong with it, and for a run of it, and all are answered by
+    /// one compile.
     compilations: HashMap<String, Compilation>,
+    /// What the variables of a model read, by the name of the model that was
+    /// asked for, dropped with the hit indexes: a host asks for one variable at a
+    /// time.
+    reads: HashMap<String, ModelReads>,
 }
 
 impl ProjectContents {
@@ -71,6 +78,7 @@ impl ProjectContents {
             revision: 0,
             hit_indexes: HashMap::new(),
             compilations: HashMap::new(),
+            reads: HashMap::new(),
         }
     }
 
@@ -79,6 +87,7 @@ impl ProjectContents {
     fn changes(&mut self) {
         self.hit_indexes.clear();
         self.compilations.clear();
+        self.reads.clear();
         self.revision += 1;
     }
 
@@ -113,15 +122,14 @@ impl ProjectContents {
         self.datamodel = datamodel;
     }
 
-    /// What simlin-compiler made of `model_name`, if it was asked since the
-    /// datamodel last changed.
+    /// What `model_name` comes to, if it was asked since the datamodel last
+    /// changed.
     pub(crate) fn compilation(&self, model_name: &str) -> Option<&Compilation> {
         self.compilations.get(model_name)
     }
 
-    /// Keeps what simlin-compiler made of `datamodel`'s model `model_name`, if
-    /// these contents hold that datamodel still: it is made with their lock
-    /// released.
+    /// Keeps what `datamodel`'s model `model_name` comes to, if these contents
+    /// hold that datamodel still: it is made with their lock released.
     pub(crate) fn keep_compilation(
         &mut self,
         datamodel: &Arc<datamodel::Project>,
@@ -131,6 +139,25 @@ impl ProjectContents {
         if self.holds(datamodel) {
             self.compilations
                 .insert(model_name.to_string(), compilation);
+        }
+    }
+
+    /// What the variables of `model_name` read, if it was asked since the
+    /// datamodel last changed.
+    pub(crate) fn reads(&self, model_name: &str) -> Option<ModelReads> {
+        self.reads.get(model_name).cloned()
+    }
+
+    /// Keeps what the variables of `datamodel`'s model `model_name` read, if
+    /// these contents hold that datamodel still.
+    pub(crate) fn keep_reads(
+        &mut self,
+        datamodel: &Arc<datamodel::Project>,
+        model_name: &str,
+        reads: &ModelReads,
+    ) {
+        if self.holds(datamodel) {
+            self.reads.insert(model_name.to_string(), reads.clone());
         }
     }
 

@@ -697,6 +697,7 @@ impl Lower<'_> {
                     outer,
                     x,
                     written: false,
+                    text: l.text,
                 }])
             })
         };

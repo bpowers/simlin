@@ -418,7 +418,7 @@ impl<'a> Side<'a> {
         view: &'a StockFlow,
     ) -> Option<Side<'a>> {
         let model = project.get_model(model_name)?;
-        let meta = compute_dependency_metadata(project, model_name, None)?;
+        let meta = compute_dependency_metadata(project, model_name)?;
         let kinds = model
             .variables
             .iter()

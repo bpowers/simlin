@@ -80,8 +80,9 @@ mod table;
 #[cfg(test)]
 mod tests;
 
-pub use compiled::{Compiled, compile};
-pub use finding::{Finding, FindingKind, Place};
+pub use compiled::{Checked, Compiled, check, compile};
+pub use finding::{Finding, FindingKind, Misread, Place};
+pub use lower::{Read, Reads, reads};
 pub use parse::Span;
 pub use project::{
     At, Call, Clause, Connection, Dimension, Elements, Kind, Mapping, Model, Project, Variable,

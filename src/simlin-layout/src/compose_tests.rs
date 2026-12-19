@@ -164,7 +164,7 @@ fn a_thorough_search_finds_better_than_a_quick_one() {
                 (0..3)
                     .map(|seed| {
                         let config = LayoutConfig { seed, search };
-                        let view = generate_layout_with_config(&project, MODEL, &config, None)
+                        let view = generate_layout_with_config(&project, MODEL, &config)
                             .expect("a layout");
                         view_cost(&view, &is_arrayed).total()
                     })

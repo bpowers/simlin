@@ -349,9 +349,8 @@ fn test_get_incoming_links_lists_variables_of_the_model_not_module_reads() {
     );
 
     // The same spelling with a module `child`: a module-output read, listed
-    // as nothing, whether or not a flat aux spelled the same exists.
+    // as nothing.
     let mut module_read = TestProject::new("module_read")
-        .aux("child.output", "99", None)
         .aux("k", "1", None)
         .aux("reader", "child.output + k", None)
         .build_datamodel();

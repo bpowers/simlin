@@ -144,23 +144,6 @@ pub unsafe extern "C" fn simlin_project_diagram_sync(
 
     let existing_zoom = old_view.map(|sf| sf.zoom).filter(|&z| z > 0.0);
 
-    // Layout generation requires the salsa db for dependency extraction
-    // and LTM analysis. The project must have been synced first.
-    let db_locked = proj.lock_db_with(&datamodel_locked);
-    let source_project = match db_locked.current_source_project() {
-        Some(sp) => sp,
-        None => {
-            store_error(
-                out_error,
-                SimlinError::new(SimlinErrorCode::Generic)
-                    .with_message("project must be synced before layout generation"),
-            );
-            return;
-        }
-    };
-
-    let db_state = Some((&*db_locked, source_project));
-
     // Use incremental layout when a patch and existing non-empty view are available.
     // When a patch was provided but has no ops for this model, preserve the existing
     // view unchanged rather than regenerating from scratch.
@@ -169,22 +152,16 @@ pub unsafe extern "C" fn simlin_project_diagram_sync(
             // Clone required: old_sf borrows from datamodel_locked, but
             // incremental_layout also needs &datamodel_locked for the project.
             let old_sf = old_sf.clone();
-            simlin_layout::incremental_layout(
-                &old_sf,
-                &datamodel_locked,
-                model_name_str,
-                mp,
-                db_state,
-            )
+            simlin_layout::incremental_layout(&old_sf, &datamodel_locked, model_name_str, mp)
         } else {
-            simlin_layout::generate_best_layout(&datamodel_locked, model_name_str, db_state)
+            simlin_layout::generate_best_layout(&datamodel_locked, model_name_str)
         }
     } else if patch_was_provided && old_view.is_some_and(|sf| !sf.elements.is_empty()) {
         // Patch was provided but no ops target this model, and the model already has
         // a non-empty view. Preserve the existing layout unchanged.
         return;
     } else {
-        simlin_layout::generate_best_layout(&datamodel_locked, model_name_str, db_state)
+        simlin_layout::generate_best_layout(&datamodel_locked, model_name_str)
     };
 
     let mut layout = match new_view {

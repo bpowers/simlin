@@ -129,16 +129,12 @@ pub fn fresh_layout(
 pub fn generate_layout(
     project: &datamodel::Project,
     model_name: &str,
-    db_state: Option<(
-        &simlin_engine::db::SimlinDb,
-        simlin_engine::db::SourceProject,
-    )>,
 ) -> Result<datamodel::StockFlow, String> {
     let config = LayoutConfig {
         search: LayoutSearch::Quick,
         ..LayoutConfig::default()
     };
-    generate_layout_with_config(project, model_name, &config, db_state)
+    generate_layout_with_config(project, model_name, &config)
 }
 
 /// A complete diagram of a model, the best the layout can make: what a user
@@ -146,12 +142,8 @@ pub fn generate_layout(
 pub fn generate_best_layout(
     project: &datamodel::Project,
     model_name: &str,
-    db_state: Option<(
-        &simlin_engine::db::SimlinDb,
-        simlin_engine::db::SourceProject,
-    )>,
 ) -> Result<datamodel::StockFlow, String> {
-    generate_layout_with_config(project, model_name, &LayoutConfig::default(), db_state)
+    generate_layout_with_config(project, model_name, &LayoutConfig::default())
 }
 
 /// A complete diagram of a model, made as `config` says.
@@ -159,15 +151,10 @@ pub fn generate_layout_with_config(
     project: &datamodel::Project,
     model_name: &str,
     config: &LayoutConfig,
-    db_state: Option<(
-        &simlin_engine::db::SimlinDb,
-        simlin_engine::db::SourceProject,
-    )>,
 ) -> Result<datamodel::StockFlow, String> {
     let not_found = || format!("model '{}' not found in project", model_name);
     let model = project.get_model(model_name).ok_or_else(not_found)?;
-    let metadata =
-        compute_dependency_metadata(project, model_name, db_state).ok_or_else(not_found)?;
+    let metadata = compute_dependency_metadata(project, model_name).ok_or_else(not_found)?;
     fresh_layout(model, &metadata, config)
 }
 

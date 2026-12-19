@@ -122,7 +122,7 @@ fn test_generate_layout_empty() {
         groups: Vec::new(),
         macro_spec: None,
     });
-    let result = generate_layout(&project, TEST_MODEL, None).unwrap();
+    let result = generate_layout(&project, TEST_MODEL).unwrap();
     assert!(result.elements.is_empty());
     assert_eq!(result.zoom, 1.0);
 }
@@ -130,7 +130,7 @@ fn test_generate_layout_empty() {
 #[test]
 fn test_generate_layout_single_chain() {
     let project = test_project(simple_model());
-    let result = generate_layout(&project, TEST_MODEL, None).unwrap();
+    let result = generate_layout(&project, TEST_MODEL).unwrap();
 
     assert!(!result.elements.is_empty());
     assert_eq!(result.zoom, 1.0);
@@ -161,7 +161,7 @@ fn test_generate_layout_single_chain() {
 fn test_generate_layout_completeness() {
     let project = test_project(simple_model());
     let model = project.get_model(TEST_MODEL).unwrap();
-    let result = generate_layout(&project, TEST_MODEL, None).unwrap();
+    let result = generate_layout(&project, TEST_MODEL).unwrap();
 
     // Every model variable should have a view element
     let element_names: HashSet<String> = result
@@ -183,7 +183,7 @@ fn test_generate_layout_completeness() {
 #[test]
 fn test_coordinates_positive() {
     let project = test_project(simple_model());
-    let result = generate_layout(&project, TEST_MODEL, None).unwrap();
+    let result = generate_layout(&project, TEST_MODEL).unwrap();
 
     for elem in &result.elements {
         match elem {
@@ -211,7 +211,7 @@ fn test_coordinates_positive() {
 #[test]
 fn test_no_duplicate_uids() {
     let project = test_project(simple_model());
-    let result = generate_layout(&project, TEST_MODEL, None).unwrap();
+    let result = generate_layout(&project, TEST_MODEL).unwrap();
 
     let mut uids: HashSet<i32> = HashSet::new();
     for elem in &result.elements {
@@ -223,7 +223,7 @@ fn test_no_duplicate_uids() {
 #[test]
 fn test_viewbox_encompasses_elements() {
     let project = test_project(simple_model());
-    let result = generate_layout(&project, TEST_MODEL, None).unwrap();
+    let result = generate_layout(&project, TEST_MODEL).unwrap();
 
     let vb = &result.view_box;
     assert!(vb.width > 0.0);
@@ -261,7 +261,7 @@ fn test_viewbox_encompasses_elements() {
 #[test]
 fn test_flow_points_attached() {
     let project = test_project(simple_model());
-    let result = generate_layout(&project, TEST_MODEL, None).unwrap();
+    let result = generate_layout(&project, TEST_MODEL).unwrap();
 
     for elem in &result.elements {
         if let ViewElement::Flow(flow) = elem {
@@ -330,7 +330,7 @@ fn test_generate_layout_links_builtin_call_inputs_and_tables() {
         groups: Vec::new(),
         macro_spec: None,
     };
-    let view = generate_layout(&test_project(model), TEST_MODEL, None).unwrap();
+    let view = generate_layout(&test_project(model), TEST_MODEL).unwrap();
     let uid_of = |name: &str| {
         view.elements
             .iter()
@@ -357,22 +357,6 @@ fn test_generate_layout_links_builtin_call_inputs_and_tables() {
             "missing link {from} -> {to}"
         );
     }
-}
-
-pub(crate) fn make_aux(ident: &str, equation: &str) -> datamodel::Variable {
-    datamodel::Variable::Aux(datamodel::Aux {
-        ident: ident.to_string(),
-        equation: datamodel::Equation::Scalar(equation.to_string()),
-        documentation: String::new(),
-        units: None,
-        gf: None,
-        compat: datamodel::Compat {
-            visibility: datamodel::Visibility::Public,
-            ..datamodel::Compat::default()
-        },
-        ai_state: None,
-        uid: None,
-    })
 }
 
 #[test]
@@ -415,7 +399,7 @@ fn test_generate_layout_aux_only() {
         macro_spec: None,
     };
     let project = test_project(model);
-    let result = generate_layout(&project, TEST_MODEL, None).unwrap();
+    let result = generate_layout(&project, TEST_MODEL).unwrap();
     assert_eq!(
         result
             .elements
@@ -451,7 +435,7 @@ fn test_generate_layout_single_aux() {
         macro_spec: None,
     };
     let project = test_project(model);
-    let result = generate_layout(&project, TEST_MODEL, None).unwrap();
+    let result = generate_layout(&project, TEST_MODEL).unwrap();
     assert_eq!(result.elements.len(), 1);
 }
 
@@ -497,7 +481,7 @@ fn test_generate_layout_disconnected_stocks() {
         macro_spec: None,
     };
     let project = test_project(model);
-    let result = generate_layout(&project, TEST_MODEL, None).unwrap();
+    let result = generate_layout(&project, TEST_MODEL).unwrap();
     let stocks: Vec<_> = result
         .elements
         .iter()
@@ -576,7 +560,7 @@ fn test_generate_layout_disconnected_chains_do_not_explode_apart() {
         macro_spec: None,
     };
     let project = test_project(model);
-    let result = generate_layout(&project, TEST_MODEL, None).unwrap();
+    let result = generate_layout(&project, TEST_MODEL).unwrap();
 
     let stock_positions: Vec<(f64, f64)> = result
         .elements
@@ -627,7 +611,7 @@ fn test_generate_layout_disconnected_chains_do_not_explode_apart() {
 fn test_connector_direction_dependency_to_dependent() {
     let project = test_project(simple_model());
     let model = project.get_model(TEST_MODEL).unwrap();
-    let result = generate_layout(&project, TEST_MODEL, None).unwrap();
+    let result = generate_layout(&project, TEST_MODEL).unwrap();
 
     let uid_to_ident: HashMap<i32, String> = model
         .variables
@@ -725,7 +709,7 @@ fn test_generate_layout_includes_isolated_flows_when_stocks_exist() {
     };
 
     let project = test_project(model);
-    let result = generate_layout(&project, TEST_MODEL, None).unwrap();
+    let result = generate_layout(&project, TEST_MODEL).unwrap();
     let flow_count = result
         .elements
         .iter()
@@ -788,7 +772,7 @@ fn test_generate_layout_includes_module_elements_and_connectors() {
     };
 
     let project = test_project(model);
-    let result = generate_layout(&project, TEST_MODEL, None).unwrap();
+    let result = generate_layout(&project, TEST_MODEL).unwrap();
     let element_uids: HashSet<i32> = result.elements.iter().map(|e| e.get_uid()).collect();
 
     // All link endpoints should reference rendered elements
@@ -846,7 +830,7 @@ fn test_layout_emits_a_flow_listed_by_two_stocks_once() {
     let project =
         simlin_formats::compat::open_xmile(&mut std::io::BufReader::new(NON_NEGATIVE.as_bytes()))
             .expect("fixture imports");
-    let view = generate_layout(&project, "default", None).expect("layout");
+    let view = generate_layout(&project, "default").expect("layout");
     for name in ["outflow", "if_else"] {
         let count = view
             .elements

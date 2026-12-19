@@ -55,6 +55,9 @@ pub struct Dims {
     /// For each dimension, the largest it is a part of.
     wholes: Vec<DimId>,
     maps: Vec<Vec<u32>>,
+    /// Of the maps that subscripts were worked out to, whether each position is
+    /// before the first element.
+    before: Map<u32, Vec<bool>>,
     /// What `read` has answered.
     reads: Map<(DimId, DimId, DimId), Option<MapId>>,
 }
@@ -361,11 +364,35 @@ impl Dims {
 
     /// The id of a map, one for all that are alike.
     pub fn intern(&mut self, map: Vec<u32>) -> MapId {
-        let at = self.maps.iter().position(|m| *m == map).unwrap_or_else(|| {
+        self.intern_with(map, None)
+    }
+
+    /// The id of what a subscript is worked out to, with whether it is before
+    /// the first element at each position: one that reads none is that or past
+    /// the last.
+    pub fn intern_worked_out(&mut self, map: Vec<u32>, before: Vec<bool>) -> MapId {
+        let before = map.contains(&NONE).then_some(before);
+        self.intern_with(map, before)
+    }
+
+    fn intern_with(&mut self, map: Vec<u32>, before: Option<Vec<bool>>) -> MapId {
+        let alike = |(i, m): (usize, &Vec<u32>)| {
+            *m == map && self.before.get(&(i as u32)) == before.as_ref()
+        };
+        let at = self.maps.iter().enumerate().position(alike);
+        let at = at.unwrap_or_else(|| {
+            let at = self.maps.len();
             self.maps.push(map);
-            self.maps.len() - 1
+            self.before.extend(before.map(|b| (at as u32, b)));
+            at
         });
         MapId(at as u32)
+    }
+
+    /// Whether the element that a map gives at a position, where it gives none,
+    /// would be before the first one or past the last, if it is known.
+    pub fn is_before(&self, m: MapId, at: u32) -> Option<bool> {
+        self.before.get(&m.0).map(|before| before[at as usize])
     }
 
     pub fn map(&self, m: MapId) -> &[u32] {

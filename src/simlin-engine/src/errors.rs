@@ -383,7 +383,7 @@ pub fn collect_formatted_errors<'a>(
 /// The equation text a span of an error at `element` indexes: that
 /// element's own equation when it has one, else the equation every element
 /// follows (an apply-to-all equation, or an arrayed equation's default).
-fn variable_equation_text(var: &Variable, element: Option<&str>) -> Option<String> {
+pub fn variable_equation_text(var: &Variable, element: Option<&str>) -> Option<String> {
     match var.get_equation() {
         Some(Equation::Scalar(eqn)) => Some(eqn.clone()),
         Some(Equation::ApplyToAll(_, eqn)) => Some(eqn.clone()),

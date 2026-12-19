@@ -16,8 +16,6 @@ use std::os::raw::c_char;
 use std::ptr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use simlin_engine::simulation::{Compilation, Simulation};
-
 use crate::ffi;
 use crate::ffi_error::{FfiError, SimlinError};
 use crate::ffi_try;
@@ -588,17 +586,6 @@ pub unsafe extern "C" fn simlin_project_add_model(
         return;
     }
     datamodel_locked.replace(std::sync::Arc::new(staged));
-
-    // Re-sync the persistent salsa DB incrementally, when one has been built
-    // (one built later is built from this datamodel). The db owns its sync
-    // state, so `db.sync` reuses the prior handles automatically; holding the
-    // db lock across the call keeps concurrent readers (simlin_sim_new) from
-    // observing a half-synced db.
-    if let Some(mut db) = proj.built_db() {
-        db.sync(&datamodel_locked);
-    }
-
-    drop(datamodel_locked);
 }
 
 /// Gets a model from a project by name
@@ -682,10 +669,8 @@ pub unsafe extern "C" fn simlin_project_get_model(
 /// `dst` shares `src`'s `datamodel::Project` rather than copying it: the two
 /// hold one datamodel until either is edited, and the edit copies it first, so
 /// neither ever sees the other's changes. A copy of a project, such as a host
-/// keeps for each undo step, therefore costs a reference count, and a project
-/// that is only copied, read or written never builds a salsa database. When
-/// `dst` has one, it is re-synced incrementally, so unchanged variables keep
-/// their cached compile fragments. `src` is only read (its refcount is not
+/// keeps for each undo step, therefore costs a reference count. `src` is only
+/// read (its refcount is not
 /// touched) and may be freed immediately afterwards.
 ///
 /// This is the in-place reload primitive: a caller that reloads a project
@@ -722,16 +707,11 @@ pub unsafe extern "C" fn simlin_project_get_model(
 /// # Locking
 ///
 /// `src`'s datamodel lock is taken alone, just long enough to share its
-/// datamodel, and released BEFORE `dst`'s locks are acquired -- so two threads
+/// datamodel, and released BEFORE `dst`'s is acquired -- so two threads
 /// replacing in opposite directions cannot deadlock, and `dst == src` does not
 /// self-deadlock. Replacing `dst`'s contents with the datamodel it already
 /// holds -- `dst == src`, or a copy that still shares it -- changes nothing:
-/// the revision stays, and the db is not touched. `dst`'s datamodel and db
-/// locks are then held together, in the datamodel-then-db order used
-/// project-wide, across both the db re-sync and the datamodel swap, so no
-/// concurrent reader (`simlin_sim_new`, `simlin_project_get_errors`,
-/// `simlin_project_apply_patch`) observes the datamodel and the db
-/// disagreeing.
+/// the revision stays.
 ///
 /// # Safety
 /// - `dst` must be a valid pointer to a SimlinProject
@@ -759,18 +739,7 @@ pub unsafe extern "C" fn simlin_project_replace_contents(
     // the locking notes above).
     let new_datamodel = src_ref.datamodel.lock().unwrap().shared();
 
-    let mut datamodel_locked = dst_ref.datamodel.lock().unwrap();
-    // The datamodel `dst` holds already (`dst == src`, or a copy that still
-    // shares it) is no change: nothing to sync, and nothing to wait for the
-    // db for.
-    if datamodel_locked.holds(&new_datamodel) {
-        return;
-    }
-    let mut db_locked = dst_ref.built_db();
-    if let Some(db) = &mut db_locked {
-        db.sync(&new_datamodel);
-    }
-    datamodel_locked.replace(new_datamodel);
+    dst_ref.datamodel.lock().unwrap().replace(new_datamodel);
 }
 
 /// Open a project from XMILE/STMX format data
@@ -1213,25 +1182,7 @@ pub unsafe extern "C" fn simlin_project_is_simulatable(
         }
     };
 
-    let (_, compilation) = proj.compilation(model_name);
-    if !compilation.needs_database() {
-        return compilation
-            .simulation()
-            .is_some_and(|simulation| simulation.run().is_ok());
-    }
-    let (contents, mut db_locked) = proj.lock_contents_and_db();
-    let Some(source_project) = db_locked.current_source_project() else {
-        return false;
-    };
-    Simulation::compile(
-        &mut db_locked,
-        source_project,
-        &contents,
-        model_name,
-        simlin_engine::db::LtmOverlay::Off,
-    )
-    .and_then(|simulation| simulation.run())
-    .is_ok()
+    proj.compilation(model_name).1.refusal().is_none()
 }
 
 /// Get all errors in a project including static analysis and compilation errors
@@ -1259,31 +1210,20 @@ pub unsafe extern "C" fn simlin_project_get_errors(
         }
     };
 
-    let (compiled, compilation) = proj.compilation("main");
-    let (contents, mut db_locked) = proj.lock_contents_and_db();
-    let source_project = match db_locked.current_source_project() {
-        Some(sp) => sp,
-        None => return ptr::null_mut(),
-    };
-    // An edit can come between the two.
-    let compilation = if std::sync::Arc::ptr_eq(&compiled, &contents) {
-        compilation
-    } else {
-        Compilation::new(&contents, "main")
-    };
-
     // Whether the model compiles is assessed without loops: they are an
     // analysis of a model, not a part of whether it is a valid one. What the
     // analysis has to say is asked for once any simulation of this project
     // requested it (GH #466), and a project that never did pays nothing for it.
-    let ltm_requested = proj.ltm_requested.load(Ordering::Acquire);
-    let checked = compilation.check(
-        &mut db_locked,
-        source_project,
-        &contents,
-        simlin_engine::db::LtmOverlay::from(ltm_requested),
-    );
-    let all_errors = error_details(&checked, &contents);
+    let (contents, advice) = if proj.ltm_requested.load(Ordering::Acquire) {
+        let (contents, db, source_project) = proj.loops_db();
+        let advice = simlin_engine::simulation::loop_advice(&db, source_project);
+        (contents, advice)
+    } else {
+        (proj.datamodel.lock().unwrap().shared(), Vec::new())
+    };
+    let compilation = proj.compilation_of(&contents, "main");
+    let diagnostics = compilation.diagnostics(&contents).iter().chain(&advice);
+    let all_errors = error_details(diagnostics, compilation.refusal().as_ref(), &contents);
 
     if all_errors.is_empty() {
         return ptr::null_mut();

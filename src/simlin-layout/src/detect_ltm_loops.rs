@@ -12,26 +12,18 @@
 
 use simlin_engine::ltm_dominance::{FeedbackLoop, LoopPolarity};
 
-/// Try to detect feedback loops using LTM analysis via the incremental
-/// salsa compilation path. Compiles the project, detects loops, augments
-/// with synthetic LTM variables, simulates, and extracts importance time
-/// series, with the times of the run's saved rows the series are at. Returns
-/// `None` if any step fails, signaling the caller to fall back to persisted
-/// loop_metadata.
+/// Try to detect feedback loops using LTM analysis. Compiles the project,
+/// detects loops, augments with synthetic LTM variables, simulates, and extracts
+/// importance time series, with the times of the run's saved rows the series are
+/// at. Returns `None` if any step fails, signaling the caller to fall back to
+/// persisted loop_metadata.
 pub(super) fn try_detect_ltm_loops(
-    db: &simlin_engine::db::SimlinDb,
-    source_project: simlin_engine::db::SourceProject,
-    model_name: &str,
-) -> Option<(Vec<FeedbackLoop>, Vec<f64>)> {
-    try_detect_ltm_loops_incremental(db, source_project, model_name)
-}
-
-/// Incremental salsa path for LTM loop detection.
-fn try_detect_ltm_loops_incremental(
-    db: &simlin_engine::db::SimlinDb,
-    source_project: simlin_engine::db::SourceProject,
+    project: &simlin_base::datamodel::Project,
     actual_name: &str,
 ) -> Option<(Vec<FeedbackLoop>, Vec<f64>)> {
+    let mut db = simlin_engine::db::SimlinDb::default();
+    let source_project = db.sync(project);
+    let db = &db;
     let actual_name_owned = actual_name.to_string();
 
     // Phase 1: Model lookup and loop detection.
@@ -227,10 +219,8 @@ mod tests {
             .stock("iso", "50", &[], &["iso_out"], None)
             .flow("iso_out", "iso * 0.1", None)
             .build_datamodel();
-        let mut db = simlin_engine::db::SimlinDb::default();
-        let sync = simlin_engine::db::sync_from_datamodel_incremental(&mut db, &datamodel, None);
 
-        let (loops, _) = try_detect_ltm_loops(&db, sync.project, "main")
+        let (loops, _) = try_detect_ltm_loops(&datamodel, "main")
             .expect("LTM loop detection must succeed on this fixture");
 
         let a2a = loops

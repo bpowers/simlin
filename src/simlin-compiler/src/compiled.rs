@@ -4,11 +4,13 @@
 
 //! A project compiled: what a run is made from.
 
+use std::collections::BTreeSet;
+
 use crate::dims::NONE;
 use crate::emit::emit;
 use crate::finding::{Finding, FindingKind, Limits};
 use crate::ir::VarId;
-use crate::lower::{Class, Flat, Var, in_order, lower, point, too_large};
+use crate::lower::{Class, Flat, Lowering, Models, Var, in_order, point, too_large};
 use crate::machine::held;
 use crate::names::PATH;
 use crate::order::{Plan, Unordered, order};
@@ -28,6 +30,54 @@ pub struct Compiled {
     delays: Vec<(u32, u32, Finding)>,
 }
 
+/// What is made of a project, and what there is to say of it.
+#[derive(Clone, Debug)]
+pub struct Checked {
+    /// The model that runs, or all there is to say of it if it cannot.
+    pub compiled: Result<Compiled, Vec<Finding>>,
+    /// All there is to say of every model: as it is written, and of what it
+    /// means. What the model that runs does not use, as a model or as the
+    /// equation of an input that is given its value, is told of as if its model
+    /// ran by itself.
+    pub findings: Vec<Finding>,
+}
+
+/// Compiles a project, and looks at the models that the one that runs does not
+/// use too.
+pub fn check(project: &Project) -> Checked {
+    let limits = Limits::default();
+    let mut models = Models::new(project, limits);
+    let mut findings = models.notes();
+    let compiled = compile_by(&mut models, project, limits, emit);
+    findings.extend_from_slice(match &compiled {
+        Ok(compiled) => compiled.warnings(),
+        Err(wrong) => wrong,
+    });
+    while let Some((model, given)) = models.next() {
+        let mut found = match put_in_order(project, models.lower(model), &limits) {
+            Ok((flat, _)) => flat.warnings,
+            Err(wrong) => wrong,
+        };
+        // Of a model that is used, only what its inputs would be if nothing gave
+        // them a value: none has to be something then.
+        if let Some(given) = given {
+            let model = &project.models[model];
+            found.retain(|f| {
+                let is_it =
+                    |&i: &u32| f.variable.as_ref() == Some(&model.variables[i as usize].name);
+                f.model == model.name
+                    && f.kind != FindingKind::NoEquation
+                    && given.iter().any(is_it)
+            });
+        }
+        findings.extend(found);
+    }
+    Checked {
+        compiled,
+        findings: in_order(project, findings),
+    }
+}
+
 /// Compiles a project, or says all that is wrong with it.
 pub fn compile(project: &Project) -> Result<Compiled, Vec<Finding>> {
     compile_within(project, Limits::default())
@@ -35,30 +85,66 @@ pub fn compile(project: &Project) -> Result<Compiled, Vec<Finding>> {
 
 /// Compiles a project that may be no larger than some limits.
 pub(crate) fn compile_within(project: &Project, limits: Limits) -> Result<Compiled, Vec<Finding>> {
-    compile_by(project, limits, emit)
+    compile_by(&mut Models::new(project, limits), project, limits, emit)
 }
 
 /// Compiles a project with nothing shared between its equations.
 #[cfg(test)]
 pub(crate) fn compile_alone(project: &Project, limits: Limits) -> Result<Compiled, Vec<Finding>> {
-    compile_by(project, limits, crate::emit::emit_alone)
+    let emit = crate::emit::emit_alone;
+    compile_by(&mut Models::new(project, limits), project, limits, emit)
+}
+
+/// Puts a model's variables in order, or says all there is to say of it if it
+/// cannot run.
+fn put_in_order(
+    project: &Project,
+    lowered: Lowering,
+    limits: &Limits,
+) -> Result<(Flat, Plan), Vec<Finding>> {
+    let Lowering {
+        mut flat,
+        mut findings,
+        is_whole,
+    } = lowered;
+    if is_whole {
+        // Those that something is wrong with have no equations, and leave no
+        // circle where there is none.
+        match order(&mut flat, limits) {
+            Ok(plan) if findings.is_empty() => return Ok((flat, plan)),
+            Ok(_) => {}
+            Err(wrong) => {
+                // A circle that there is at every step is one as the run starts
+                // too, and is told once.
+                let mut steps: Vec<BTreeSet<VarId>> = Vec::new();
+                for w in &wrong {
+                    if let Unordered::Circle(vars, false) = w {
+                        steps.push(vars.iter().copied().collect());
+                    }
+                }
+                let is_told = |w: &Unordered| match w {
+                    Unordered::Circle(vars, true) => {
+                        steps.contains(&vars.iter().copied().collect())
+                    }
+                    _ => false,
+                };
+                let wrong = wrong.into_iter().filter(|w| !is_told(w));
+                findings.extend(wrong.map(|w| unordered(project, &flat, w, limits)));
+            }
+        }
+    }
+    findings.append(&mut flat.warnings);
+    Err(in_order(project, findings))
 }
 
 fn compile_by(
+    models: &mut Models,
     project: &Project,
     limits: Limits,
     emit: fn(&Flat, &Plan, &Limits) -> Program,
 ) -> Result<Compiled, Vec<Finding>> {
-    let mut flat = lower(project, limits)?;
-    let plan = order(&mut flat, &limits).map_err(|wrong| {
-        in_order(
-            project,
-            wrong
-                .into_iter()
-                .map(|w| unordered(project, &flat, w, &limits))
-                .collect(),
-        )
-    })?;
+    let main = models.main()?;
+    let (flat, plan) = put_in_order(project, models.lower(main), &limits)?;
     let program = emit(&flat, &plan, &limits);
     let mut numbers = vec![false; program.image.len()];
     // The equations as they are written: one that was taken apart may come to a
@@ -112,9 +198,9 @@ fn compile_by(
 /// What is said of variables that have no order: whose equations a person has
 /// to look at, and what those are.
 fn unordered(project: &Project, flat: &Flat, wrong: Unordered, limits: &Limits) -> Finding {
-    let (kind, vars) = match wrong {
-        Unordered::Circle(vars) => (FindingKind::Circle, vars),
-        Unordered::TooLarge(vars) => (FindingKind::TooLarge, vars),
+    let (kind, vars, at_start) = match wrong {
+        Unordered::Circle(vars, at_start) => (FindingKind::Circle, vars, at_start),
+        Unordered::TooLarge(vars) => (FindingKind::TooLarge, vars, false),
     };
     let mut told: Vec<VarId> = vars.iter().map(|&v| flat.in_text(project, v)).collect();
     // A circle that leaves a function goes through the equation that calls it,
@@ -130,21 +216,31 @@ fn unordered(project: &Project, flat: &Flat, wrong: Unordered, limits: &Limits) 
             flat.names.str(flat.var(v).name).to_string()
         }
     };
-    let mut named: Vec<(String, VarId)> = told.into_iter().map(|v| (name(v), v)).collect();
-    named.sort();
-    named.dedup();
+    let least = told
+        .iter()
+        .copied()
+        .min_by_key(|&v| (flat.depth(v), name(v)));
+    let Some(first) = least else {
+        unreachable!("what has no order is some variables")
+    };
     let message = if kind == FindingKind::Circle {
-        let names: Vec<&str> = named.iter().map(|n| &n.0[..]).collect();
+        let mut way: Vec<String> = told.into_iter().map(name).collect();
+        way.dedup();
+        if way.len() == 1 {
+            way.extend_from_within(..);
+        }
+        let of = if at_start {
+            "the initial value of "
+        } else {
+            ""
+        };
         format!(
-            "these depend on each other at one time: {}",
-            names.join(", ")
+            "{of}'{}' depends on itself at one time: {}",
+            name(first),
+            way.join(" \u{2192} ")
         )
     } else {
         too_large(limits)
-    };
-    let first = named.iter().map(|n| n.1).min_by_key(|&v| flat.depth(v));
-    let Some(first) = first else {
-        unreachable!("what has no order is some variables")
     };
     flat.finding(project, first, kind, None, message)
 }

@@ -45,7 +45,7 @@ pub fn sweep_model(key: &str, project: &datamodel::Project, seeds: &[u64]) -> Mo
     let mut indexed: Vec<(u64, MetricSample)> = seeds
         .par_iter()
         .filter_map(|&seed| {
-            match generate_layout_with_config(project, MAIN_MODEL, &seed_config(seed), None) {
+            match generate_layout_with_config(project, MAIN_MODEL, &seed_config(seed)) {
                 Ok(view) => {
                     let cost = view_cost(&view, &is_arrayed);
                     let total = cost.total();
@@ -70,7 +70,7 @@ pub fn seed_view(
     project: &datamodel::Project,
     seed: u64,
 ) -> Option<datamodel::StockFlow> {
-    match generate_layout_with_config(project, MAIN_MODEL, &seed_config(seed), None) {
+    match generate_layout_with_config(project, MAIN_MODEL, &seed_config(seed)) {
         Ok(view) => Some(view),
         Err(err) => {
             eprintln!("WARN: {key} seed {seed} failed to lay out: {err}");
@@ -90,7 +90,7 @@ pub struct Production {
 /// the timing is the call's own wall clock, not contended by other models.
 pub fn production(key: &str, project: &datamodel::Project) -> Option<Production> {
     let start = Instant::now();
-    match generate_best_layout(project, MAIN_MODEL, None) {
+    match generate_best_layout(project, MAIN_MODEL) {
         Ok(view) => Some(Production {
             view,
             elapsed_ms: start.elapsed().as_secs_f64() * 1000.0,

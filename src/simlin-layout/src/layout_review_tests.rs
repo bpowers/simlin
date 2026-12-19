@@ -14,7 +14,7 @@ fn test_build_stock_flow_from_state_resets_invalid_zoom() {
     // fall back to 1.0 instead of preserving the invalid value.
     let model = simple_model();
     let project = test_project(model.clone());
-    let layout = generate_best_layout(&project, TEST_MODEL, None).expect("layout should succeed");
+    let layout = generate_best_layout(&project, TEST_MODEL).expect("layout should succeed");
 
     // Seed state from the generated layout, then build with a zero-zoom template
     let state = LayoutState::from_existing_view(&layout, &model);
@@ -163,7 +163,7 @@ fn test_incremental_flow_endpoints_rebuilt_after_topology_change() {
     };
     let initial_project = test_project(initial_model);
     let old_view =
-        generate_layout(&initial_project, TEST_MODEL, None).expect("initial layout should succeed");
+        generate_layout(&initial_project, TEST_MODEL).expect("initial layout should succeed");
 
     // Verify old_view: flow_f has an endpoint attached to stock_a
     let stock_a_uid = old_view
@@ -238,7 +238,7 @@ fn test_incremental_flow_endpoints_rebuilt_after_topology_change() {
         ],
     };
 
-    let new_view = incremental_layout(&old_view, &patched_project, TEST_MODEL, &patch, None)
+    let new_view = incremental_layout(&old_view, &patched_project, TEST_MODEL, &patch)
         .expect("incremental layout after topology change should succeed");
 
     // Find stock_b's UID in the new view
@@ -335,7 +335,7 @@ fn test_incremental_flow_endpoint_stock_to_cloud() {
     };
     let initial_project = test_project(initial_model);
     let old_view =
-        generate_layout(&initial_project, TEST_MODEL, None).expect("initial layout should succeed");
+        generate_layout(&initial_project, TEST_MODEL).expect("initial layout should succeed");
 
     // Verify initial state: flow_f has a source endpoint attached to stock_b
     let stock_b_uid_old = old_view
@@ -391,7 +391,7 @@ fn test_incremental_flow_endpoint_stock_to_cloud() {
         )],
     };
 
-    let new_view = incremental_layout(&old_view, &patched_project, TEST_MODEL, &patch, None)
+    let new_view = incremental_layout(&old_view, &patched_project, TEST_MODEL, &patch)
         .expect("incremental layout should succeed");
 
     // Collect all stock UIDs in the new view
@@ -477,7 +477,7 @@ fn test_incremental_flow_endpoint_cloud_to_stock() {
     };
     let initial_project = test_project(initial_model);
     let old_view =
-        generate_layout(&initial_project, TEST_MODEL, None).expect("initial layout should succeed");
+        generate_layout(&initial_project, TEST_MODEL).expect("initial layout should succeed");
 
     // Verify initial state: flow_f source is a cloud (not attached to any stock)
     let old_stock_uids: HashSet<i32> = old_view
@@ -532,7 +532,7 @@ fn test_incremental_flow_endpoint_cloud_to_stock() {
         )],
     };
 
-    let new_view = incremental_layout(&old_view, &patched_project, TEST_MODEL, &patch, None)
+    let new_view = incremental_layout(&old_view, &patched_project, TEST_MODEL, &patch)
         .expect("incremental layout should succeed");
 
     let stock_b_uid_new = new_view
@@ -612,7 +612,7 @@ fn test_incremental_kind_change_aux_to_stock_no_delete() {
     };
     let initial_project = test_project(initial_model);
     let old_view =
-        generate_layout(&initial_project, TEST_MODEL, None).expect("initial layout should succeed");
+        generate_layout(&initial_project, TEST_MODEL).expect("initial layout should succeed");
 
     // Verify initial state: "foo" is an Aux element
     assert!(
@@ -659,7 +659,7 @@ fn test_incremental_kind_change_aux_to_stock_no_delete() {
         )],
     };
 
-    let new_view = incremental_layout(&old_view, &patched_project, TEST_MODEL, &patch, None)
+    let new_view = incremental_layout(&old_view, &patched_project, TEST_MODEL, &patch)
         .expect("incremental layout after kind change should succeed");
 
     // "foo" must now be a Stock element
@@ -724,7 +724,7 @@ fn test_incremental_kind_change_stock_to_aux_no_delete() {
     };
     let initial_project = test_project(initial_model);
     let old_view =
-        generate_layout(&initial_project, TEST_MODEL, None).expect("initial layout should succeed");
+        generate_layout(&initial_project, TEST_MODEL).expect("initial layout should succeed");
 
     assert!(
         old_view.elements.iter().any(
@@ -766,7 +766,7 @@ fn test_incremental_kind_change_stock_to_aux_no_delete() {
         )],
     };
 
-    let new_view = incremental_layout(&old_view, &patched_project, TEST_MODEL, &patch, None)
+    let new_view = incremental_layout(&old_view, &patched_project, TEST_MODEL, &patch)
         .expect("incremental layout after kind change should succeed");
 
     let tank_is_aux = new_view
@@ -923,7 +923,7 @@ fn test_incremental_kind_change_preserves_display_name() {
     };
     let initial_project = test_project(initial_model);
     let old_view =
-        generate_layout(&initial_project, TEST_MODEL, None).expect("initial layout should succeed");
+        generate_layout(&initial_project, TEST_MODEL).expect("initial layout should succeed");
 
     // Verify initial state: the display name was preserved
     let aux_name = old_view
@@ -977,7 +977,7 @@ fn test_incremental_kind_change_preserves_display_name() {
         )],
     };
 
-    let new_view = incremental_layout(&old_view, &patched_project, TEST_MODEL, &patch, None)
+    let new_view = incremental_layout(&old_view, &patched_project, TEST_MODEL, &patch)
         .expect("incremental layout after kind change should succeed");
 
     // The rebuilt Stock element must use "Growth Rate", not "growth_rate"
@@ -1102,7 +1102,7 @@ fn test_incremental_new_flow_cloud_stands_at_its_end() {
 
     let initial_project = test_project(initial_model);
     let old_view =
-        generate_layout(&initial_project, TEST_MODEL, None).expect("initial layout should succeed");
+        generate_layout(&initial_project, TEST_MODEL).expect("initial layout should succeed");
 
     // Verify that the stock is placed at a reasonable position (not origin).
     let tank_pos = old_view
@@ -1176,7 +1176,7 @@ fn test_incremental_new_flow_cloud_stands_at_its_end() {
         ],
     };
 
-    let new_view = incremental_layout(&old_view, &patched_project, TEST_MODEL, &patch, None)
+    let new_view = incremental_layout(&old_view, &patched_project, TEST_MODEL, &patch)
         .expect("incremental layout should succeed after adding a flow with cloud endpoint");
 
     // Locate the flow and its cloud in the new view.
@@ -1264,7 +1264,7 @@ fn test_incremental_kind_change_stock_to_aux_resets_attached_flows() {
 
     let initial_project = test_project(initial_model);
     let old_view =
-        generate_layout(&initial_project, TEST_MODEL, None).expect("initial layout should succeed");
+        generate_layout(&initial_project, TEST_MODEL).expect("initial layout should succeed");
 
     // Verify the flow's sink endpoint is attached to the stock
     let fill_flow = old_view
@@ -1320,7 +1320,7 @@ fn test_incremental_kind_change_stock_to_aux_resets_attached_flows() {
         )],
     };
 
-    let new_view = incremental_layout(&old_view, &patched_project, TEST_MODEL, &patch, None)
+    let new_view = incremental_layout(&old_view, &patched_project, TEST_MODEL, &patch)
         .expect("incremental layout after kind change should succeed");
 
     // The flow "fill" must NOT be attached to the aux element (old tank UID).
@@ -1363,7 +1363,7 @@ fn test_incremental_kind_change_stock_to_aux_resets_attached_flows() {
 fn test_apply_rename_formats_label() {
     let model = simple_model();
     let project = test_project(model.clone());
-    let layout = generate_best_layout(&project, TEST_MODEL, None).expect("layout should succeed");
+    let layout = generate_best_layout(&project, TEST_MODEL).expect("layout should succeed");
 
     let mut state = LayoutState::from_existing_view(&layout, &model);
     state.apply_rename("birth_rate", "total_birth_rate", "Total Birth Rate");
@@ -1488,8 +1488,7 @@ fn test_diff_connectors_preserves_alias_links() {
 fn test_incremental_layout_view_only_patch_returns_unchanged() {
     let model = simple_model();
     let project = test_project(model.clone());
-    let old_view =
-        generate_layout(&project, TEST_MODEL, None).expect("initial layout should succeed");
+    let old_view = generate_layout(&project, TEST_MODEL).expect("initial layout should succeed");
 
     // Move an element to a distinctive position
     let mut modified_view = old_view.clone();
@@ -1513,7 +1512,7 @@ fn test_incremental_layout_view_only_patch_returns_unchanged() {
         }],
     };
 
-    let result = incremental_layout(&modified_view, &project, TEST_MODEL, &patch, None)
+    let result = incremental_layout(&modified_view, &project, TEST_MODEL, &patch)
         .expect("incremental layout should succeed");
 
     // The view should be returned unchanged (same as modified_view, not rebuilt)
@@ -1544,8 +1543,7 @@ fn test_incremental_layout_view_only_patch_returns_unchanged() {
 fn test_build_stock_flow_from_state_keeps_the_viewport_verbatim() {
     let model = simple_model();
     let project = test_project(model.clone());
-    let mut layout =
-        generate_best_layout(&project, TEST_MODEL, None).expect("layout should succeed");
+    let mut layout = generate_best_layout(&project, TEST_MODEL).expect("layout should succeed");
     // A panned, resized viewport that no bounds computation would produce.
     layout.view_box = datamodel::Rect {
         x: -321.5,
@@ -1574,8 +1572,7 @@ fn test_build_stock_flow_from_state_keeps_the_viewport_verbatim() {
 fn test_incremental_layout_keeps_the_viewport() {
     let model = simple_model();
     let project = test_project(model.clone());
-    let mut old_view =
-        generate_best_layout(&project, TEST_MODEL, None).expect("layout should succeed");
+    let mut old_view = generate_best_layout(&project, TEST_MODEL).expect("layout should succeed");
     old_view.view_box = datamodel::Rect {
         x: -321.5,
         y: 77.25,
@@ -1612,7 +1609,7 @@ fn test_incremental_layout_keeps_the_viewport() {
             },
         )],
     };
-    let result = incremental_layout(&old_view, &new_project, TEST_MODEL, &patch, None)
+    let result = incremental_layout(&old_view, &new_project, TEST_MODEL, &patch)
         .expect("incremental layout should succeed");
     assert!(
         result.elements.iter().any(
@@ -1676,7 +1673,7 @@ fn test_incremental_new_side_flow_valve_on_pipe() {
         macro_spec: None,
     };
     let initial_project = test_project(initial_model);
-    let old_view = generate_layout(&initial_project, TEST_MODEL, None).expect("initial layout");
+    let old_view = generate_layout(&initial_project, TEST_MODEL).expect("initial layout");
 
     // Add waste_flow as a new outflow from stock_a
     let mut patched_project = initial_project.clone();
@@ -1724,7 +1721,7 @@ fn test_incremental_new_side_flow_valve_on_pipe() {
         ],
     };
 
-    let new_view = incremental_layout(&old_view, &patched_project, TEST_MODEL, &patch, None)
+    let new_view = incremental_layout(&old_view, &patched_project, TEST_MODEL, &patch)
         .expect("incremental layout");
 
     let stock_a = new_view
@@ -1819,7 +1816,7 @@ fn test_incremental_add_second_side_flow_takes_its_own_face() {
         macro_spec: None,
     };
     let initial_project = test_project(initial_model);
-    let old_view = generate_layout(&initial_project, TEST_MODEL, None).expect("initial layout");
+    let old_view = generate_layout(&initial_project, TEST_MODEL).expect("initial layout");
 
     let old_stock_a = old_view
         .elements
@@ -1879,7 +1876,7 @@ fn test_incremental_add_second_side_flow_takes_its_own_face() {
         ],
     };
 
-    let new_view = incremental_layout(&old_view, &patched_project, TEST_MODEL, &patch, None)
+    let new_view = incremental_layout(&old_view, &patched_project, TEST_MODEL, &patch)
         .expect("incremental layout");
 
     let flow_named = |view: &datamodel::StockFlow, name: &str| {
@@ -1979,7 +1976,7 @@ fn test_incremental_remove_chain_keeps_cloud_flow_in_place() {
         macro_spec: None,
     };
     let initial_project = test_project(initial_model);
-    let old_view = generate_layout(&initial_project, TEST_MODEL, None).expect("initial layout");
+    let old_view = generate_layout(&initial_project, TEST_MODEL).expect("initial layout");
 
     // Verify waste_flow starts vertical (below stock, as side flow)
     let old_waste = old_view
@@ -2036,7 +2033,7 @@ fn test_incremental_remove_chain_keeps_cloud_flow_in_place() {
         ],
     };
 
-    let new_view = incremental_layout(&old_view, &patched_project, TEST_MODEL, &patch, None)
+    let new_view = incremental_layout(&old_view, &patched_project, TEST_MODEL, &patch)
         .expect("incremental layout");
 
     // waste_flow is a sibling the patch did not touch. With the chain gone a
@@ -2098,7 +2095,7 @@ fn test_incremental_chain_flow_seeded_between_stocks() {
         macro_spec: None,
     };
     let initial_project = test_project(initial_model);
-    let old_view = generate_layout(&initial_project, TEST_MODEL, None).expect("initial layout");
+    let old_view = generate_layout(&initial_project, TEST_MODEL).expect("initial layout");
 
     let stock_a_x = old_view
         .elements
@@ -2172,7 +2169,7 @@ fn test_incremental_chain_flow_seeded_between_stocks() {
         ],
     };
 
-    let new_view = incremental_layout(&old_view, &patched_project, TEST_MODEL, &patch, None)
+    let new_view = incremental_layout(&old_view, &patched_project, TEST_MODEL, &patch)
         .expect("incremental layout");
 
     let chain_flow = new_view
@@ -2264,7 +2261,7 @@ fn test_incremental_delete_flow_without_update_stock_flows() {
         macro_spec: None,
     };
     let initial_project = test_project(initial_model);
-    let old_view = generate_layout(&initial_project, TEST_MODEL, None).expect("initial layout");
+    let old_view = generate_layout(&initial_project, TEST_MODEL).expect("initial layout");
 
     // Build patched model: remove chain_flow and stock_b, update stock_a
     let mut patched_project = initial_project.clone();
@@ -2295,7 +2292,7 @@ fn test_incremental_delete_flow_without_update_stock_flows() {
         ],
     };
 
-    let new_view = incremental_layout(&old_view, &patched_project, TEST_MODEL, &patch, None)
+    let new_view = incremental_layout(&old_view, &patched_project, TEST_MODEL, &patch)
         .expect("incremental layout");
 
     // waste_flow is a sibling the patch did not touch: deleting the chain
@@ -2366,7 +2363,7 @@ fn test_layout_two_horizontal_cloud_outflows_spaced() {
         macro_spec: None,
     };
     let project = test_project(model);
-    let result = generate_layout(&project, TEST_MODEL, None).unwrap();
+    let result = generate_layout(&project, TEST_MODEL).unwrap();
 
     let f1 = find_flow(&result, "f1").expect("f1");
     let f2 = find_flow(&result, "f2").expect("f2");
@@ -2447,7 +2444,7 @@ fn test_incremental_add_second_chain_preserves_first() {
         macro_spec: None,
     };
     let initial_project = test_project(initial_model);
-    let old_view = generate_layout(&initial_project, TEST_MODEL, None).expect("initial layout");
+    let old_view = generate_layout(&initial_project, TEST_MODEL).expect("initial layout");
 
     let old_chain_ab = old_view
         .elements
@@ -2528,7 +2525,7 @@ fn test_incremental_add_second_chain_preserves_first() {
         ],
     };
 
-    let new_view = incremental_layout(&old_view, &patched_project, TEST_MODEL, &patch, None)
+    let new_view = incremental_layout(&old_view, &patched_project, TEST_MODEL, &patch)
         .expect("incremental layout");
 
     let new_chain_ab = new_view

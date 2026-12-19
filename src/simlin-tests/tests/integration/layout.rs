@@ -216,8 +216,7 @@ fn verify_layout(
 fn test_layout_sir() {
     let project = load_project("test/test-models/samples/SIR/SIR.stmx");
     let model = project.get_model(MAIN_MODEL).unwrap();
-    let view =
-        generate_layout(&project, MAIN_MODEL, None).expect("layout generation should succeed");
+    let view = generate_layout(&project, MAIN_MODEL).expect("layout generation should succeed");
     verify_layout(&view, model, "SIR");
 
     // SIR should have 3 stocks, 2 flows, 3 auxes = 8 variables minimum
@@ -239,8 +238,7 @@ fn test_layout_sir() {
 fn test_layout_teacup() {
     let project = load_project("test/test-models/samples/teacup/teacup.stmx");
     let model = project.get_model(MAIN_MODEL).unwrap();
-    let view =
-        generate_layout(&project, MAIN_MODEL, None).expect("layout generation should succeed");
+    let view = generate_layout(&project, MAIN_MODEL).expect("layout generation should succeed");
     verify_layout(&view, model, "teacup");
 
     let stock_count = view
@@ -255,15 +253,14 @@ fn test_layout_teacup() {
 fn test_layout_logistic_growth() {
     let project = load_project("test/logistic_growth_ltm/logistic_growth.stmx");
     let model = project.get_model(MAIN_MODEL).unwrap();
-    let view =
-        generate_layout(&project, MAIN_MODEL, None).expect("layout generation should succeed");
+    let view = generate_layout(&project, MAIN_MODEL).expect("layout generation should succeed");
     verify_layout(&view, model, "logistic_growth");
 }
 
 #[test]
 fn test_layout_modules_hares_and_foxes_has_module_links() {
     let project = load_project("test/modules_hares_and_foxes/modules_hares_and_foxes.stmx");
-    let metadata = compute_layout_metadata(&project, MAIN_MODEL, None)
+    let metadata = compute_layout_metadata(&project, MAIN_MODEL)
         .expect("hares_and_foxes metadata should compute");
 
     let hares_deps = metadata
@@ -284,8 +281,7 @@ fn test_layout_modules_hares_and_foxes_has_module_links() {
         "lynxes should depend on hares and harvest size, got {lynxes_deps:?}",
     );
 
-    let view =
-        generate_layout(&project, MAIN_MODEL, None).expect("layout generation should succeed");
+    let view = generate_layout(&project, MAIN_MODEL).expect("layout generation should succeed");
     let uid_by_ident: std::collections::HashMap<String, i32> = view
         .elements
         .iter()
@@ -333,8 +329,7 @@ fn test_layout_modules_hares_and_foxes_has_module_links() {
 fn test_layout_arms_race() {
     let project = load_project("test/arms_race_3party/arms_race.stmx");
     let model = project.get_model(MAIN_MODEL).unwrap();
-    let view =
-        generate_layout(&project, MAIN_MODEL, None).expect("layout generation should succeed");
+    let view = generate_layout(&project, MAIN_MODEL).expect("layout generation should succeed");
     verify_layout(&view, model, "arms_race");
 
     // Should have 3 stocks and 3 flows
@@ -356,8 +351,7 @@ fn test_layout_arms_race() {
 fn test_layout_decoupled_stocks() {
     let project = load_project("test/decoupled_stocks/decoupled.stmx");
     let model = project.get_model(MAIN_MODEL).unwrap();
-    let view =
-        generate_layout(&project, MAIN_MODEL, None).expect("layout generation should succeed");
+    let view = generate_layout(&project, MAIN_MODEL).expect("layout generation should succeed");
     verify_layout(&view, model, "decoupled");
 
     // Should have 2 stocks in separate chains
@@ -372,8 +366,8 @@ fn test_layout_decoupled_stocks() {
 #[test]
 fn test_layout_structural_consistency() {
     let project = load_project("test/test-models/samples/SIR/SIR.stmx");
-    let view1 = generate_layout(&project, MAIN_MODEL, None).expect("first layout should succeed");
-    let view2 = generate_layout(&project, MAIN_MODEL, None).expect("second layout should succeed");
+    let view1 = generate_layout(&project, MAIN_MODEL).expect("first layout should succeed");
+    let view2 = generate_layout(&project, MAIN_MODEL).expect("second layout should succeed");
 
     assert_eq!(
         view1.elements.len(),
@@ -412,8 +406,7 @@ fn test_layout_structural_consistency() {
 #[test]
 fn test_layout_flow_points_have_cloud_attachment() {
     let project = load_project("test/test-models/samples/teacup/teacup.stmx");
-    let view =
-        generate_layout(&project, MAIN_MODEL, None).expect("layout generation should succeed");
+    let view = generate_layout(&project, MAIN_MODEL).expect("layout generation should succeed");
 
     // Teacup has 1 flow with 1 stock attached. The other end should have a cloud.
     let clouds: Vec<_> = view
@@ -442,8 +435,7 @@ fn test_layout_flow_points_have_cloud_attachment() {
 #[test]
 fn test_layout_connectors_present() {
     let project = load_project("test/test-models/samples/SIR/SIR.stmx");
-    let view =
-        generate_layout(&project, MAIN_MODEL, None).expect("layout generation should succeed");
+    let view = generate_layout(&project, MAIN_MODEL).expect("layout generation should succeed");
 
     let link_count = view
         .elements
@@ -460,16 +452,15 @@ fn test_layout_connectors_present() {
 fn test_best_layout_sir() {
     let project = load_project("test/test-models/samples/SIR/SIR.stmx");
     let model = project.get_model(MAIN_MODEL).unwrap();
-    let view = generate_best_layout(&project, MAIN_MODEL, None)
-        .expect("best layout generation should succeed");
+    let view =
+        generate_best_layout(&project, MAIN_MODEL).expect("best layout generation should succeed");
     verify_layout(&view, model, "SIR_best");
 }
 
 #[test]
 fn test_layout_link_uids_reference_existing_elements() {
     let project = load_project("test/test-models/samples/SIR/SIR.stmx");
-    let view =
-        generate_layout(&project, MAIN_MODEL, None).expect("layout generation should succeed");
+    let view = generate_layout(&project, MAIN_MODEL).expect("layout generation should succeed");
 
     let all_uids: HashSet<i32> = view.elements.iter().map(|e| e.get_uid()).collect();
 
@@ -496,7 +487,7 @@ fn test_ltm_populates_loop_importance() {
     // The logistic growth model has known feedback loops; LTM should
     // populate importance_series for at least one.
     let project = load_project("test/logistic_growth_ltm/logistic_growth.stmx");
-    let metadata = compute_metadata(&project, MAIN_MODEL, None).unwrap();
+    let metadata = compute_metadata(&project, MAIN_MODEL).unwrap();
 
     assert!(
         !metadata.feedback_loops.is_empty(),
@@ -519,7 +510,7 @@ fn test_ltm_detects_polarity() {
     use simlin_layout::compute_metadata;
 
     let project = load_project("test/logistic_growth_ltm/logistic_growth.stmx");
-    let metadata = compute_metadata(&project, MAIN_MODEL, None).unwrap();
+    let metadata = compute_metadata(&project, MAIN_MODEL).unwrap();
 
     // The logistic growth model should have both reinforcing and balancing loops.
     let has_reinforcing = metadata
@@ -541,7 +532,7 @@ fn test_loops_sorted_by_average_importance() {
     use simlin_layout::compute_metadata;
 
     let project = load_project("test/logistic_growth_ltm/logistic_growth.stmx");
-    let metadata = compute_metadata(&project, MAIN_MODEL, None).unwrap();
+    let metadata = compute_metadata(&project, MAIN_MODEL).unwrap();
 
     // Verify descending sort by average importance.
     for pair in metadata.feedback_loops.windows(2) {
@@ -559,7 +550,7 @@ fn test_compute_layout_metadata_has_dominant_periods() {
     use simlin_layout::compute_layout_metadata;
 
     let project = load_project("test/logistic_growth_ltm/logistic_growth.stmx");
-    let metadata = compute_layout_metadata(&project, MAIN_MODEL, None).unwrap();
+    let metadata = compute_layout_metadata(&project, MAIN_MODEL).unwrap();
 
     assert!(
         !metadata.feedback_loops.is_empty(),
@@ -594,7 +585,7 @@ fn test_compute_layout_metadata_chains_sorted() {
     use simlin_layout::compute_layout_metadata;
 
     let project = load_project("test/test-models/samples/SIR/SIR.stmx");
-    let metadata = compute_layout_metadata(&project, MAIN_MODEL, None).unwrap();
+    let metadata = compute_layout_metadata(&project, MAIN_MODEL).unwrap();
 
     assert!(
         !metadata.chains.is_empty(),
@@ -617,7 +608,7 @@ fn test_compute_layout_metadata_dep_graph() {
     use simlin_layout::compute_layout_metadata;
 
     let project = load_project("test/test-models/samples/SIR/SIR.stmx");
-    let metadata = compute_layout_metadata(&project, MAIN_MODEL, None).unwrap();
+    let metadata = compute_layout_metadata(&project, MAIN_MODEL).unwrap();
 
     assert!(
         !metadata.dep_graph.is_empty(),
@@ -663,7 +654,7 @@ fn test_dominant_period_timestamps_respect_effective_save_cadence() {
 
     let mut reader = std::io::BufReader::new(xmile.as_bytes());
     let project = simlin_formats::open_xmile(&mut reader).unwrap();
-    let metadata = compute_metadata(&project, MAIN_MODEL, None).unwrap();
+    let metadata = compute_metadata(&project, MAIN_MODEL).unwrap();
 
     let sim_stop = 10.0_f64;
     for period in &metadata.dominant_periods {
@@ -707,7 +698,7 @@ fn test_dep_graph_excludes_self_references() {
 
     let mut reader = BufReader::new(xmile.as_bytes());
     let project = simlin_formats::open_xmile(&mut reader).unwrap();
-    let metadata = compute_layout_metadata(&project, MAIN_MODEL, None).unwrap();
+    let metadata = compute_layout_metadata(&project, MAIN_MODEL).unwrap();
 
     for (var, deps) in &metadata.dep_graph {
         assert!(
@@ -731,18 +722,12 @@ fn test_dep_graph_excludes_self_references() {
     );
 }
 
-/// Constants must have zero deps in the dep graph when the salsa path is used.
-/// Previously the heuristic fallback would run whenever salsa deps were empty,
-/// potentially adding spurious edges for constant variables.
+/// A constant reads nothing, whatever names it resembles.
 #[test]
-fn test_constant_variable_has_no_deps_with_salsa() {
+fn test_constant_variable_has_no_deps() {
     use simlin_layout::compute_layout_metadata;
     use std::io::BufReader;
 
-    // "capacity" is the constant name, and "cap" appears as a substring
-    // in variable name "capacity_factor". The heuristic fallback might
-    // match tokens from the equation text against variable names, but the
-    // salsa path should correctly return empty deps for a constant.
     let xmile = r#"<?xml version="1.0" encoding="utf-8"?>
 <xmile version="1.0" xmlns="http://docs.oasis-open.org/xmile/ns/XMILE/v1.0">
   <header><vendor>test</vendor><product version="1.0">test</product></header>
@@ -769,12 +754,7 @@ fn test_constant_variable_has_no_deps_with_salsa() {
     let mut reader = BufReader::new(xmile.as_bytes());
     let project = simlin_formats::open_xmile(&mut reader).unwrap();
 
-    let mut db = SimlinDb::default();
-    let state = sync_from_datamodel_incremental(&mut db, &project, None);
-    let source_project = state.to_sync_result().project;
-
-    let metadata =
-        compute_layout_metadata(&project, MAIN_MODEL, Some((&db, source_project))).unwrap();
+    let metadata = compute_layout_metadata(&project, MAIN_MODEL).unwrap();
 
     // Constants should have no equation deps (structural edges may still exist).
     let capacity_deps = metadata
@@ -869,7 +849,7 @@ fn test_compute_metadata_importance_series_length_matches_step_count() {
     vm.run_to_end().unwrap();
     let step_count = vm.into_results().step_count;
 
-    let metadata = compute_metadata(&project, MAIN_MODEL, None)
+    let metadata = compute_metadata(&project, MAIN_MODEL)
         .expect("compute_metadata should succeed for the proxy fixture");
     assert!(
         !metadata.feedback_loops.is_empty(),
@@ -923,7 +903,7 @@ fn test_arrayed_loop_importance_matches_argmax_abs_aggregation() {
 
     let project = load_project("test/arrayed_population_ltm/arrayed_population.stmx");
 
-    let metadata = compute_metadata(&project, MAIN_MODEL, None)
+    let metadata = compute_metadata(&project, MAIN_MODEL)
         .expect("compute_metadata should return Some for a valid project");
     assert!(
         !metadata.feedback_loops.is_empty(),
@@ -1074,7 +1054,7 @@ fn test_systems_format_layout_with_modules() {
     let systems_model = simlin_formats::systems::parse(&contents).unwrap();
     let project = simlin_formats::systems::translate::translate(&systems_model, 5).unwrap();
 
-    let view = generate_layout(&project, MAIN_MODEL, None)
+    let view = generate_layout(&project, MAIN_MODEL)
         .expect("layout generation should succeed for systems format model");
     let model = project.get_model(MAIN_MODEL).unwrap();
 
@@ -1180,8 +1160,7 @@ fn test_incremental_add_aux() {
 
     // Load SIR model and generate initial layout
     let project = load_project("test/test-models/samples/SIR/SIR.stmx");
-    let old_view =
-        generate_layout(&project, MAIN_MODEL, None).expect("initial layout should succeed");
+    let old_view = generate_layout(&project, MAIN_MODEL).expect("initial layout should succeed");
     let original_positions = collect_element_positions(&old_view);
 
     // Build patched project: add vaccination_rate aux that depends on susceptible
@@ -1214,7 +1193,7 @@ fn test_incremental_add_aux() {
         })],
     };
 
-    let new_view = incremental_layout(&old_view, &patched_project, MAIN_MODEL, &patch, None)
+    let new_view = incremental_layout(&old_view, &patched_project, MAIN_MODEL, &patch)
         .expect("incremental layout should succeed");
 
     // AC1.2: All original element positions should be preserved
@@ -1319,8 +1298,7 @@ fn test_incremental_combined_ops() {
     //      new: duration -> immunity_rate -> recovering
 
     let project = load_project("test/test-models/samples/SIR/SIR.stmx");
-    let old_view =
-        generate_layout(&project, MAIN_MODEL, None).expect("initial layout should succeed");
+    let old_view = generate_layout(&project, MAIN_MODEL).expect("initial layout should succeed");
     let original_positions = collect_element_positions(&old_view);
 
     // Snapshot the position of total_population before rename
@@ -1386,7 +1364,7 @@ fn test_incremental_combined_ops() {
     )
     .expect("the patch applies");
 
-    let new_view = incremental_layout(&old_view, &patched_project, MAIN_MODEL, &patch, None)
+    let new_view = incremental_layout(&old_view, &patched_project, MAIN_MODEL, &patch)
         .expect("incremental layout with combined ops should succeed");
     let new_positions = collect_element_positions(&new_view);
 
@@ -1512,12 +1490,11 @@ fn test_incremental_fallback_to_full_layout() {
         ops: Vec::new(),
     };
 
-    let incremental_result =
-        incremental_layout(&empty_view, &project, MAIN_MODEL, &empty_patch, None)
-            .expect("incremental layout with empty view should succeed");
+    let incremental_result = incremental_layout(&empty_view, &project, MAIN_MODEL, &empty_patch)
+        .expect("incremental layout with empty view should succeed");
 
-    let full_result = generate_best_layout(&project, MAIN_MODEL, None)
-        .expect("generate_best_layout should succeed");
+    let full_result =
+        generate_best_layout(&project, MAIN_MODEL).expect("generate_best_layout should succeed");
 
     // Both should produce views covering all model variables
     verify_layout(&incremental_result, model, "incremental fallback");
@@ -1551,8 +1528,7 @@ fn test_layout_hiring_no_flow_overlap() {
     let systems_model = simlin_formats::systems::parse(&contents).unwrap();
     let project = simlin_formats::systems::translate::translate(&systems_model, 10).unwrap();
 
-    let view =
-        generate_layout(&project, MAIN_MODEL, None).expect("layout generation should succeed");
+    let view = generate_layout(&project, MAIN_MODEL).expect("layout generation should succeed");
     let model = project.get_model(MAIN_MODEL).unwrap();
 
     // Standard invariants
@@ -1722,7 +1698,7 @@ fn test_incremental_add_waste_flow_leaves_across_the_chain() {
         ai_information: None,
     };
 
-    let old_view = generate_layout(&initial_project, MAIN_MODEL, None).expect("initial layout");
+    let old_view = generate_layout(&initial_project, MAIN_MODEL).expect("initial layout");
 
     // Now add waste_flow as a new outflow from stock_a (stock-to-cloud)
     let mut patched_project = initial_project.clone();
@@ -1772,7 +1748,7 @@ fn test_incremental_add_waste_flow_leaves_across_the_chain() {
         ],
     };
 
-    let new_view = incremental_layout(&old_view, &patched_project, MAIN_MODEL, &patch, None)
+    let new_view = incremental_layout(&old_view, &patched_project, MAIN_MODEL, &patch)
         .expect("incremental layout should succeed");
 
     let normalize = |s: &str| -> String { canonicalize(&s.replace('\n', "_")).into_owned() };
@@ -1887,7 +1863,7 @@ fn test_incremental_add_chain_keeps_existing_cloud_flow() {
         ai_information: None,
     };
 
-    let old_view = generate_layout(&initial_project, MAIN_MODEL, None).expect("initial layout");
+    let old_view = generate_layout(&initial_project, MAIN_MODEL).expect("initial layout");
 
     // Verify waste_flow starts on the right (horizontal, same y as stock)
     let normalize = |s: &str| -> String { canonicalize(&s.replace('\n', "_")).into_owned() };
@@ -1994,7 +1970,7 @@ fn test_incremental_add_chain_keeps_existing_cloud_flow() {
         ],
     };
 
-    let new_view = incremental_layout(&old_view, &patched_project, MAIN_MODEL, &patch, None)
+    let new_view = incremental_layout(&old_view, &patched_project, MAIN_MODEL, &patch)
         .expect("incremental layout should succeed");
 
     let flow_named = |view: &datamodel::StockFlow, name: &str| {
@@ -2076,9 +2052,9 @@ fn test_layout_deterministic_per_seed() {
         ..Default::default()
     };
 
-    let view1 = generate_layout_with_config(&project, MAIN_MODEL, &config, None)
+    let view1 = generate_layout_with_config(&project, MAIN_MODEL, &config)
         .expect("first layout should succeed");
-    let view2 = generate_layout_with_config(&project, MAIN_MODEL, &config, None)
+    let view2 = generate_layout_with_config(&project, MAIN_MODEL, &config)
         .expect("second layout should succeed");
 
     let (differing, total) = count_layout_differences(&view1, &view2);
@@ -2100,8 +2076,7 @@ fn test_incremental_layout_deterministic() {
     use simlin_layout::incremental_layout;
 
     let project = load_project("test/test-models/samples/SIR/SIR.stmx");
-    let old_view =
-        generate_layout(&project, MAIN_MODEL, None).expect("initial layout should succeed");
+    let old_view = generate_layout(&project, MAIN_MODEL).expect("initial layout should succeed");
 
     let mut patched_project = project.clone();
     let model = patched_project.get_model_mut(MAIN_MODEL).unwrap();
@@ -2132,12 +2107,10 @@ fn test_incremental_layout_deterministic() {
         })],
     };
 
-    let new_view1 =
-        incremental_layout(&old_view, &patched_project, MAIN_MODEL, &make_patch(), None)
-            .expect("first incremental layout should succeed");
-    let new_view2 =
-        incremental_layout(&old_view, &patched_project, MAIN_MODEL, &make_patch(), None)
-            .expect("second incremental layout should succeed");
+    let new_view1 = incremental_layout(&old_view, &patched_project, MAIN_MODEL, &make_patch())
+        .expect("first incremental layout should succeed");
+    let new_view2 = incremental_layout(&old_view, &patched_project, MAIN_MODEL, &make_patch())
+        .expect("second incremental layout should succeed");
 
     let (differing, total) = count_layout_differences(&new_view1, &new_view2);
     assert_eq!(
@@ -2187,7 +2160,7 @@ fn test_flow_endpoints_geometrically_attached_to_stocks() {
 
     for path in model_paths {
         let project = load_project(path);
-        let view = generate_layout(&project, MAIN_MODEL, None)
+        let view = generate_layout(&project, MAIN_MODEL)
             .unwrap_or_else(|e| panic!("layout of {path} should succeed: {e}"));
 
         // Index stock geometry by uid.
@@ -2297,7 +2270,7 @@ fn test_incremental_wrapped_label_round_trips_every_format() {
         name: String::new(),
         ops: vec![ModelOperation::UpsertAux(new_aux)],
     };
-    let new_view = incremental_layout(&old_view, &patched, MAIN_MODEL, &patch, None)
+    let new_view = incremental_layout(&old_view, &patched, MAIN_MODEL, &patch)
         .expect("incremental layout should succeed");
 
     let label_of = |view: &datamodel::StockFlow| -> String {
@@ -2396,7 +2369,7 @@ fn dominant_periods_begin_and_end_at_the_rows_times() {
     let mut db = SimlinDb::default();
     let sp = sync_from_datamodel(&db, &project).project;
     let analysis = analyze_model(&project, &mut db, sp, "main", None).expect("analysis");
-    let layout = compute_layout_metadata(&project, "main", None).expect("layout metadata");
+    let layout = compute_layout_metadata(&project, "main").expect("layout metadata");
     for (surface, periods) in [
         ("the analysis", &analysis.dominant_loops_by_period),
         ("the layout", &layout.dominant_periods),
@@ -2438,6 +2411,6 @@ fn layout_metadata_reads_a_repeated_flow_once() {
         .stock("s", "0", &["f", "f"], &[], None)
         .build_datamodel();
     let name = project.models[0].name.clone();
-    let metadata = simlin_layout::compute_metadata(&project, &name, None).expect("metadata");
+    let metadata = simlin_layout::compute_metadata(&project, &name).expect("metadata");
     assert_eq!(metadata.stock_to_inflows["s"], vec!["f".to_string()]);
 }

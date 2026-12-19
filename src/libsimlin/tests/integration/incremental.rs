@@ -10,12 +10,7 @@ use simlin_engine::test_common::TestProject;
 
 use crate::common::open_project_from_datamodel;
 
-/// pass (not two), because the salsa DB is shared and sim_new's
-/// compilation is a salsa cache hit from the patch application.
-///
-/// We verify this by checking that apply_patch + sim_new succeeds (the
-/// shared DB path works), and that the sim produces correct results
-/// consistent with the post-patch state.
+/// A simulation made after a patch is of the patched model.
 #[test]
 fn test_ac3_1_one_compilation_patch_then_sim() {
     let datamodel = TestProject::new("ac3_1")
@@ -61,7 +56,7 @@ fn test_ac3_1_one_compilation_patch_then_sim() {
             simlin_error_free(collected);
         }
 
-        // Create sim from model -- should use salsa cache from patch
+        // Create sim from model
         let model = simlin_project_get_model(proj, ptr::null(), &mut out_error);
         assert!(!model.is_null());
 
@@ -631,8 +626,7 @@ fn test_incremental_compile_error_preserved_in_sim() {
 
 // ── AC2 verification tests ─────────────────────────────────────────────
 //
-// These tests verify salsa-consolidation.AC2: the patch error checking
-// path uses only incremental compilation (no compile_simulation calls).
+// These tests verify salsa-consolidation.AC2: what a patch is refused for.
 
 /// AC2.1: Patch with a syntax error is rejected with a specific
 /// equation error code, and the model state is unchanged.

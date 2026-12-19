@@ -346,7 +346,7 @@ fn numbers_given_at_every_step_keep_what_changed() {
             assert!(run.set(k, f64::from(step)));
         }
         run.to_end()?;
-        Ok::<_, Finding>((
+        Ok::<_, Box<Finding>>((
             series(&run, "k"),
             series(&run, "once"),
             series(&run, "still[50]"),

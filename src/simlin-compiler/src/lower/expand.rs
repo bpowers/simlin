@@ -5,6 +5,7 @@
 //! A model where it is used, as variables of the flat project: the one that
 //! runs, its modules, and each call of a function that is a model.
 
+use super::expression::{are_given, several};
 use super::models::{VarKind, unknown_variable};
 use super::reference::Read;
 use super::{
@@ -51,7 +52,8 @@ impl Lower<'_> {
             let (name, own) = (var.name, var.dims.clone());
             let is_module = matches!(var.kind, VarKind::Module(..));
             let tables = var.clauses.iter().any(|c| c.table.is_some());
-            let blank = var.clauses.iter().all(|c| self.is_blank(c.equation));
+            let blank =
+                var.garbled.is_empty() && var.clauses.iter().all(|c| self.is_blank(c.equation));
             let mut dims: Vec<Axis> = outer.iter().chain(&own).copied().collect();
             // A variable there is no room for has none, so that whatever reads
             // it can go on to be lowered.
@@ -98,7 +100,7 @@ impl Lower<'_> {
         for (v, f) in wrong {
             let large = f.kind == FindingKind::TooLarge;
             if !(large && told) {
-                self.report(v, None, f);
+                self.report(v, None, &f);
             }
             told |= large;
         }
@@ -115,18 +117,14 @@ impl Lower<'_> {
         // One axis is left to count past: the set of them all has to have a
         // next.
         if dims.len() >= AXES {
-            return Err(Fault {
-                kind: FindingKind::Unsupported,
-                span: None,
-                message: too_many_axes(),
-            });
+            return Err(Fault::of_all(FindingKind::Unsupported, too_many_axes()));
         }
         let len = points(dims, set_of(dims.len()));
         self.room(
             len.saturating_mul(each).saturating_add(VAR),
             Span::default(),
         )
-        .map_err(|f| Fault { span: None, ..f })
+        .map_err(Fault::nowhere)
     }
 
     /// A variable's tables, by the first and how many there are: one for all
@@ -190,15 +188,7 @@ impl Lower<'_> {
             }
         };
         if let Some((kind, message)) = wrong {
-            self.report(
-                v,
-                None,
-                Fault {
-                    kind,
-                    span: None,
-                    message,
-                },
-            );
+            self.report(v, None, &Fault::of_all(kind, message));
         }
     }
 
@@ -237,7 +227,7 @@ impl Lower<'_> {
                 continue;
             };
             if let Err(f) = self.bind(scope, child, source, port) {
-                self.report(v, None, Fault { span: None, ..f });
+                self.report(v, None, &f.nowhere());
             }
         }
     }
@@ -247,6 +237,7 @@ impl Lower<'_> {
     fn bind(&mut self, scope: u32, child: u32, source: Sym, p: u32) -> Lowered<()> {
         let port = VarId(self.flat.scopes[child as usize].first + p);
         self.flat.scopes[child as usize].bound.push(p);
+        self.text = None;
         let dims = self.flat.var(port).dims.clone();
         let cx = self.start(scope, port, &dims, None);
         let v = self.resolve(scope, source, Span::default())?;
@@ -279,10 +270,13 @@ impl Lower<'_> {
             unreachable!("only a function is called")
         };
         if args.len() > parameters.len() {
+            let called = self.names.str(name).trim_start_matches(HIDDEN);
+            let given = args.len();
             let message = format!(
-                "it takes {} arguments, but {} are given",
-                parameters.len(),
-                args.len()
+                "{} takes no more than {}, but {given} {}",
+                called.to_uppercase(),
+                several(parameters.len(), "argument"),
+                are_given(given)
             );
             return fault(FindingKind::Arguments, span, message);
         }
@@ -305,10 +299,10 @@ impl Lower<'_> {
         let prefix = format!("{}{PATH}", self.hidden_name(cx.me, &called));
         // Expanding a model that has modules lowers what they are connected to,
         // which is not a part of this equation.
-        let around = std::mem::take(&mut self.axes);
+        let around = (std::mem::take(&mut self.axes), self.text);
         let owner = self.flat.var(cx.me).owner;
         let scope = self.expand(model, prefix, outer.clone(), path, Some(owner));
-        self.axes = around;
+        (self.axes, self.text) = around;
         let first = self.flat.scopes[scope as usize].first;
         // The parameters are over the axes used, which come first in their
         // equations.
@@ -329,6 +323,7 @@ impl Lower<'_> {
                 outer: outer.len() as u32,
                 x,
                 written: false,
+                text: self.text,
             };
             self.flat.vars[var.0 as usize].equations = self.keep(vec![e]);
         }
@@ -349,6 +344,17 @@ impl Lower<'_> {
             self.flat.scopes[var.scope as usize].prefix,
             self.names.str(var.name)
         )
+    }
+
+    /// A variable's name as an equation in a scope has it, which is the same in
+    /// each use of its model; `this` for one that nobody wrote.
+    pub fn name_in(&self, scope: u32, v: VarId) -> String {
+        let name = self.name_of(v);
+        if name.starts_with(HIDDEN) || self.flat.var(v).made {
+            return "this".to_string();
+        }
+        let prefix = &self.flat.scopes[scope as usize].prefix;
+        format!("'{}'", name.strip_prefix(&prefix[..]).unwrap_or(&name))
     }
 
     /// A name nobody has written, for what is made on the way to a variable's

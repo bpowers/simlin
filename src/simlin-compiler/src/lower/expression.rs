@@ -196,15 +196,13 @@ impl Lower<'_> {
         let (fewest, most) = function.arity();
         if args.len() < fewest || args.len() > most {
             let takes = match (fewest, most) {
-                (a, b) if a == b => format!("{a}"),
-                (a, 255) => format!("{a} or more"),
-                (a, b) => format!("{a} to {b}"),
+                (a, b) if a == b => several(a, "argument"),
+                (a, 255) => format!("{a} or more arguments"),
+                (a, b) => format!("{a} to {b} arguments"),
             };
-            let message = format!(
-                "{} takes {takes} arguments, but {} are given",
-                function.name(),
-                args.len()
-            );
+            let name = function.name().to_uppercase();
+            let given = args.len();
+            let message = format!("{name} takes {takes}, but {given} {}", are_given(given));
             return fault(FindingKind::Arguments, span, message);
         }
         use Function as F;
@@ -284,9 +282,10 @@ impl Lower<'_> {
             );
         }
         let &[at] = args else {
+            let given = args.len();
             let message = format!(
-                "'{name}' is a lookup table and takes 1 argument, but {} are given",
-                args.len()
+                "'{name}' is a lookup table and takes 1 argument, but {given} {}",
+                are_given(given)
             );
             return fault(FindingKind::Arguments, span, message);
         };
@@ -346,9 +345,11 @@ impl Lower<'_> {
             // The third argument is how many stocks there are one after
             // another.
             if !(3..=4).contains(&args.len()) {
+                let given = args.len();
                 let message = format!(
-                    "{name} takes 3 or 4 arguments, but {} are given",
-                    args.len()
+                    "{} takes 3 or 4 arguments, but {given} {}",
+                    name.to_uppercase(),
+                    are_given(given)
                 );
                 return fault(FindingKind::Arguments, span, message);
             }
@@ -358,14 +359,17 @@ impl Lower<'_> {
                 return fault(
                     FindingKind::Unsupported,
                     span,
-                    format!("{name}'s order has to be a number"),
+                    format!("{}'s order has to be a number", name.to_uppercase()),
                 );
             };
             if n.fract() != 0.0 || !(1.0..=most).contains(&n) {
                 return fault(
                     FindingKind::Arguments,
                     span,
-                    format!("{name}'s order has to be a whole number from 1 to {most}"),
+                    format!(
+                        "{}'s order has to be a whole number from 1 to {most}",
+                        name.to_uppercase()
+                    ),
                 );
             }
             target = match name {
@@ -389,7 +393,7 @@ impl Lower<'_> {
             return fault(
                 FindingKind::Arguments,
                 span,
-                format!("{name} is given no arguments"),
+                format!("{} is given no arguments", name.to_uppercase()),
             );
         }
         self.instance(cx, (own, model), &given, read, span)
@@ -482,4 +486,17 @@ impl Lower<'_> {
         };
         exprs.unary(unary, arg(0))
     }
+}
+
+/// So many of a thing: `1 argument`, `2 arguments`.
+pub fn several(n: usize, what: &str) -> String {
+    match n {
+        1 => format!("1 {what}"),
+        n => format!("{n} {what}s"),
+    }
+}
+
+/// That so many are given.
+pub fn are_given(n: usize) -> &'static str {
+    if n == 1 { "is given" } else { "are given" }
 }

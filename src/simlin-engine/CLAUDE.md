@@ -23,23 +23,24 @@ Two compilers make a model run: [simlin-compiler](/src/simlin-compiler/CLAUDE.md
 simlin-compiler runs every model, except that the bytecode VM runs one with a conveyor or a queue and every run that is asked for its loops.
 `simulation::runs_on_bytecode` is the one place that decides it; there is no setting and no second try.
 
-- `simulation/mod.rs` is what a host simulates with: a `Compilation` (what simlin-compiler makes of a model, or what is wrong with it, which a host can keep while the contents stay the same), a `Simulation` (a model ready to run, any number of times), and a `Run` (which stops at any step, is read and given other numbers, and goes on).
+- `simulation/mod.rs` is what a host simulates with: a `Compilation` (what a model comes to and everything there is to say of its project, which a host can keep while the contents stay the same), a `Simulation` (a model ready to run, any number of times), and a `Run` (which stops at any step, is read and given other numbers, and goes on).
   Each answers alike whichever engine is behind it.
-  `build_sim` is a run in one call.
+  All of it is worked out from the contents of the project: a database is for a run with loop scores (`Simulation::with_loops`), for what the analysis of loops has to say (`loop_advice`) and for the bytecode, and the caller has it.
+  A project with a conveyor or a queue has a database made for it and dropped, for as long as the bytecode pipeline is what runs it.
 - `simulation/project.rs` gives simlin-compiler a project, and is all that knows both data models.
-- `simulation/findings.rs` makes the one list of what is wrong with a project.
-  Warnings and everything about units are the pipeline's below, and so are the words of an error that both compilers find; an error that only the bytecode compiler finds is dropped where simlin-compiler runs the model, and one that only simlin-compiler finds is added.
-  A host asks `simulation::diagnostics` or `Compilation::check`, never `collect_all_diagnostics`, which says what the bytecode compiler lacks as if the model lacked it.
+- `simulation/findings.rs` puts what simlin-compiler finds into the product's own words and codes, and adds what is of the project as a document (a save step that is no whole number of steps); `simulation/units.rs` is the one place that says where unit warnings come from.
+  A host asks `simulation::diagnostics` or `Compilation::diagnostics`, never `collect_all_diagnostics`, which says what the bytecode compiler lacks as if the model lacked it.
 - Results have the same columns from both: the clock's time first (`results::TIME_OFF`), then the variables, by name.
   The helper variables that the bytecode pipeline makes (`$⁚...`) are in its results alone.
 - What needs the bytecode itself asks for it by name, `simulation::bytecode`: the WebAssembly that simlin-wasmgen makes of it.
   A model that simlin-compiler refuses is refused there too, and with its loops: the bytecode compiler alone reads some arrays by place.
+- `simulation::reads` is what each variable of a model reads, by the names its texts have, for the diagram's links, the layout and the agent tools.
 - `simulation::key` (`simulation/key.rs`) is a project as a simulation reads it, as a number: hosts compare it through libsimlin's `simlin_project_get_simulation_key` before simulating again, and the agent tools keep runs fresh by it.
   Every type of the datamodel is destructured there without `..`, leaving out what no run reads (diagrams, notes, sectors, units, uids; a pinned loop's description; a table's y scale, and its x scale beside written x points), so a field that is added is a compile error until the key says whether it counts.
   `simulation/key_tests.rs` takes each type's field list from a pattern that must name them all (`fields!`, `variants!`) and fails for a field or variant with no row.
   Text is hashed as written, so a respelled equation or a case-only rename moves the key: it may call one simulation two, never two one.
-- The two are held together by simlin-tests' `two_engines` over the corpus, by every small model that `test_common::TestProject` runs, and by `simulation/tests.rs` for what is a name.
-  Each of the first two lists what the engines differ in, and why.
+- The two engines are held together by simlin-tests' `two_engines` (what they compute) and `what_is_said` (what there is to say) over the corpus, by every small model that `test_common::TestProject` runs, and by `simulation/tests.rs` for what is a name.
+  Each of the first three lists what the engines differ in, and why.
 
 ## Compilation pipeline
 

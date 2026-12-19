@@ -61,20 +61,18 @@ impl Fixture {
     }
 
     fn discovery(&self) -> bool {
-        let db = unsafe { &*self.project }.lock_db();
-        db.current_source_project()
-            .unwrap()
-            .ltm_discovery_mode(&*db)
+        let (_, db, source) = unsafe { &*self.project }.loops_db();
+        source.ltm_discovery_mode(&*db)
     }
 
     fn set_discovery(&self, value: bool) {
-        let mut db = unsafe { &*self.project }.lock_db();
-        let source = db.current_source_project().unwrap();
+        let (_, mut db, source) = unsafe { &*self.project }.loops_db();
         simlin_engine::db::set_project_ltm_discovery_mode(&mut db, source, value);
     }
 
     fn swap_db(&self, probe: &mut ProbedDb) {
-        std::mem::swap(&mut *unsafe { &*self.project }.lock_db(), probe.db_mut());
+        let (_, mut db, _) = unsafe { &*self.project }.loops_db();
+        std::mem::swap(&mut *db, probe.db_mut());
     }
 }
 

@@ -321,8 +321,7 @@ fn outcome(project: &datamodel::Project) -> std::result::Result<HashMap<String, 
         return Err("has no model".to_string());
     };
     let run = || {
-        let mut run =
-            simlin_engine::simulation::Simulation::compile_alone(project, &main.name)?.run()?;
+        let mut run = simlin_engine::simulation::Simulation::compile(project, &main.name)?.run()?;
         run.run_to_end()?;
         Ok(run.into_results())
     };

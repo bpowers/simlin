@@ -305,12 +305,12 @@ pub(crate) fn verify_findings(
             )));
         }
     }
-    let resolved = resolve_model(ws.project, ws.db, &session.model_name)?;
+    let model = resolve_model(ws.project, &session.model_name)?;
     let mut findings = Vec::with_capacity(input.findings.len());
     for finding in &input.findings {
         let mut failures = Vec::new();
         for (i, citation) in finding.citations.iter().enumerate() {
-            let checked = check(session, ws, &resolved, citation);
+            let checked = check(session, ws, model, citation);
             // A citation whose runs or checks stopped for other work failed
             // only for that; the work still waits, so the call stops here.
             ws.yield_point()?;
@@ -370,10 +370,9 @@ const PLACEHOLDER_ID: &str = "F9999";
 fn check(
     session: &mut Session,
     ws: &mut Workspace<'_>,
-    resolved: &super::ResolvedModel<'_>,
+    model: &simlin_base::datamodel::Model,
     citation: &Citation,
 ) -> Result<(), String> {
-    let model = resolved.model;
     match citation {
         Citation::Variable { variable } => variable_of(model, variable).map(|_| ()),
         Citation::Equation { variable, equation } => {
@@ -447,18 +446,15 @@ fn check(
                         .map(|v| simlin_base::canonicalize(v.get_ident()).into_owned())
                 })
                 .collect::<Result<_, String>>()?;
-            let actual: std::collections::BTreeSet<String> = crate::model_reads::model_reads(
-                &*ws.db,
-                resolved.source_model,
-                resolved.source_project,
-            )
-            .into_iter()
-            .filter(|l| l.from == ident)
-            .map(|l| l.to)
-            .collect();
+            let actual: std::collections::BTreeSet<String> =
+                crate::model_reads::model_reads(ws.project, model)
+                    .into_iter()
+                    .filter(|l| l.from == ident)
+                    .map(|l| l.to)
+                    .collect();
             // An equation that does not parse may read the variable, so no
             // set of readers is the whole set while the model has one.
-            let unread = crate::model_reads::model_unread_equations(&*ws.db, resolved.source_model);
+            let unread = crate::model_reads::model_unread_equations(model);
             if !unread.is_empty() {
                 let found = if actual.is_empty() {
                     format!("no reader of {} found", var.get_ident())
@@ -517,11 +513,7 @@ fn check(
                 simlin_base::canonicalize(to.get_ident()).into_owned(),
                 simlin_base::canonicalize(from.get_ident()).into_owned(),
             );
-            let links = crate::model_reads::model_reads(
-                &*ws.db,
-                resolved.source_model,
-                resolved.source_project,
-            );
+            let links = crate::model_reads::model_reads(ws.project, model);
             let Some(link) = links
                 .iter()
                 .find(|l| l.to == to_ident && l.from == from_ident)
@@ -538,19 +530,25 @@ fn check(
                     listing(&inputs)
                 ));
             };
-            let sign = LinkPolarityName::from(link.polarity);
-            match polarity {
-                Some(cited) if *cited != sign => Err(format!(
-                    "the link from {} to {} is {} by its equation",
-                    from.get_ident(),
-                    to.get_ident(),
-                    sign_name(sign)
-                )),
-                _ => Ok(()),
+            let Some(cited) = polarity else { return Ok(()) };
+            let sign = crate::model_reads::polarities(ws, model)
+                .get(&(from_ident, to_ident))
+                .copied()
+                .filter(|_| !link.start_only)
+                .unwrap_or(simlin_engine::ltm::LinkPolarity::Unknown);
+            let sign = LinkPolarityName::from(sign);
+            if *cited == sign {
+                return Ok(());
             }
+            Err(format!(
+                "the link from {} to {} is {} by its equation",
+                from.get_ident(),
+                to.get_ident(),
+                sign_name(sign)
+            ))
         }
         Citation::Diagnostic { id } => {
-            let reports = session.evidence.report_diagnostics(ws, resolved);
+            let reports = session.evidence.report_diagnostics(ws, model);
             if reports.iter().any(|d| d.id == *id) {
                 Ok(())
             } else {
@@ -564,7 +562,7 @@ fn check(
         Citation::NoDiagnostics { category } => {
             let found: Vec<String> = session
                 .evidence
-                .report_diagnostics(ws, resolved)
+                .report_diagnostics(ws, model)
                 .into_iter()
                 .filter(|d| category.is_none_or(|c| d.category == c))
                 .map(|d| format!("{} ({})", d.id, d.code))
@@ -578,8 +576,8 @@ fn check(
         Citation::Loop { id, polarity, run } => {
             let key = loop_key(session, id)?;
             let run = run_of(session, ws, model, run.as_deref())?;
-            let analysis = analysis_of(&mut session.runs, ws, model, resolved.source_model, &run)
-                .map_err(|err| err.error)?;
+            let analysis =
+                analysis_of(&mut session.runs, ws, model, &run).map_err(|err| err.error)?;
             let Some(actual) = polarity_of(&analysis, &key) else {
                 return Err(not_active(&analysis, &key, id, &run.name));
             };
@@ -603,8 +601,8 @@ fn check(
             }
             let key = loop_key(session, loop_id)?;
             let run = run_of(session, ws, model, run.as_deref())?;
-            let analysis = analysis_of(&mut session.runs, ws, model, resolved.source_model, &run)
-                .map_err(|err| err.error)?;
+            let analysis =
+                analysis_of(&mut session.runs, ws, model, &run).map_err(|err| err.error)?;
             let Some(lead) = leadership(&analysis, &key, *from, *to) else {
                 return Err(not_active(&analysis, &key, loop_id, &run.name));
             };
@@ -632,8 +630,8 @@ fn check(
         Citation::NoLoopThrough { variable, run } => {
             let ident = through_of(ws.project, model, variable).map_err(|err| err.error)?;
             let run = run_of(session, ws, model, run.as_deref())?;
-            let analysis = analysis_of(&mut session.runs, ws, model, resolved.source_model, &run)
-                .map_err(|err| err.error)?;
+            let analysis =
+                analysis_of(&mut session.runs, ws, model, &run).map_err(|err| err.error)?;
             let through = loops_through(&analysis, &ident).ok_or_else(|| {
                 format!(
                     "the analysis of run '{}' does not have every loop of the model, so no \
@@ -794,7 +792,7 @@ fn check(
             }
         }
         Citation::Test { id, outcome } => {
-            let actual = recheck(session, ws, resolved, id)?;
+            let actual = recheck(session, ws, model, id)?;
             if actual == *outcome {
                 Ok(())
             } else {

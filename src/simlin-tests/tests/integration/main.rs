@@ -76,5 +76,6 @@ mod vdf_multidim;
 mod vdf_parity;
 mod vdf_sensitivity;
 mod vdf_structural_invariants;
+mod what_is_said;
 mod wrld3_ltm_panic;
 mod wrld3_unit_errors;

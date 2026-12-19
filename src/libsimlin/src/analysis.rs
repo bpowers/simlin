@@ -7,7 +7,6 @@
 //! Functions for extracting feedback loops, causal links with LTM scores,
 //! and relative loop scores from a simulation.
 
-use simlin_base::canonicalize;
 use simlin_base::common::{Canonical, Ident, IdentMap};
 use simlin_engine::db::{SourceModel, SourceProject};
 use std::collections::HashMap;
@@ -315,31 +314,10 @@ pub unsafe extern "C" fn simlin_analyze_get_loops(
             return ptr::null_mut();
         }
     };
-    // Use salsa db for loop detection with polarity and deterministic IDs
-    let db_locked = (*model_ref.project).lock_db();
-    let source_project = match db_locked.current_source_project() {
-        Some(sp) => sp,
-        None => {
-            store_error(
-                out_error,
-                SimlinError::new(SimlinErrorCode::Generic).with_message("project not initialized"),
-            );
-            return ptr::null_mut();
-        }
-    };
-
-    let canonical_model = canonicalize(&model_ref.model_name);
-    let source_model = match source_project
-        .models(&*db_locked)
-        .get(canonical_model.as_ref())
-    {
-        Some(m) => *m,
-        None => {
-            store_error(
-                out_error,
-                SimlinError::new(SimlinErrorCode::BadModelName)
-                    .with_message(format!("model '{}' not found", model_ref.model_name)),
-            );
+    let (db_locked, source_model, source_project) = match model_ref.in_loops_db() {
+        Ok(found) => found,
+        Err(err) => {
+            store_error(out_error, err);
             return ptr::null_mut();
         }
     };
@@ -415,29 +393,10 @@ pub unsafe extern "C" fn simlin_analyze_get_loops_runtime(
 
     // The loop set is enumerated at the current revision, the same query
     // `simlin_analyze_get_loops` answers.
-    let db_locked = (*model_ref.project).lock_db();
-    let source_project = match db_locked.current_source_project() {
-        Some(sp) => sp,
-        None => {
-            store_error(
-                out_error,
-                SimlinError::new(SimlinErrorCode::Generic).with_message("project not initialized"),
-            );
-            return ptr::null_mut();
-        }
-    };
-    let canonical_model = canonicalize(&model_ref.model_name);
-    let source_model = match source_project
-        .models(&*db_locked)
-        .get(canonical_model.as_ref())
-    {
-        Some(m) => *m,
-        None => {
-            store_error(
-                out_error,
-                SimlinError::new(SimlinErrorCode::BadModelName)
-                    .with_message(format!("model '{}' not found", model_ref.model_name)),
-            );
+    let (db_locked, source_model, source_project) = match model_ref.in_loops_db() {
+        Ok(found) => found,
+        Err(err) => {
+            store_error(out_error, err);
             return ptr::null_mut();
         }
     };
@@ -627,17 +586,7 @@ pub unsafe extern "C" fn simlin_analyze_discover_loops(
     // SimlinDb` synced to them and the current `SourceProject`. It sets `ltm_discovery_mode` on the shared
     // `SourceProject` and restores it before returning, under the db lock it
     // is given, so no other entry point sees the mode set.
-    let (contents, mut db_locked) = (*model_ref.project).lock_contents_and_db();
-    let source_project = match db_locked.current_source_project() {
-        Some(sp) => sp,
-        None => {
-            store_error(
-                out_error,
-                SimlinError::new(SimlinErrorCode::Generic).with_message("project not initialized"),
-            );
-            return ptr::null_mut();
-        }
-    };
+    let (contents, mut db_locked, source_project) = (*model_ref.project).loops_db();
 
     let analysis = match simlin_engine::analysis::analyze_model(
         &contents,
@@ -896,30 +845,10 @@ pub unsafe extern "C" fn simlin_analyze_get_links(
     };
     let model_ref = &*sim_ref.model;
 
-    let db_locked = (*model_ref.project).lock_db();
-    let source_project = match db_locked.current_source_project() {
-        Some(sp) => sp,
-        None => {
-            store_error(
-                out_error,
-                SimlinError::new(SimlinErrorCode::Generic).with_message("project not initialized"),
-            );
-            return ptr::null_mut();
-        }
-    };
-
-    let canonical_model = canonicalize(&model_ref.model_name);
-    let source_model = match source_project
-        .models(&*db_locked)
-        .get(canonical_model.as_ref())
-    {
-        Some(m) => *m,
-        None => {
-            store_error(
-                out_error,
-                SimlinError::new(SimlinErrorCode::BadModelName)
-                    .with_message(format!("model '{}' not found", model_ref.model_name)),
-            );
+    let (db_locked, source_model, source_project) = match model_ref.in_loops_db() {
+        Ok(found) => found,
+        Err(err) => {
+            store_error(out_error, err);
             return ptr::null_mut();
         }
     };
@@ -1113,29 +1042,10 @@ pub unsafe extern "C" fn simlin_analyze_links_from_wasm_results(
         }
     };
 
-    let db_locked = (*model_ref.project).lock_db();
-    let source_project = match db_locked.current_source_project() {
-        Some(sp) => sp,
-        None => {
-            store_error(
-                out_error,
-                SimlinError::new(SimlinErrorCode::Generic).with_message("project not initialized"),
-            );
-            return ptr::null_mut();
-        }
-    };
-    let canonical_model = canonicalize(&model_ref.model_name);
-    let source_model = match source_project
-        .models(&*db_locked)
-        .get(canonical_model.as_ref())
-    {
-        Some(m) => *m,
-        None => {
-            store_error(
-                out_error,
-                SimlinError::new(SimlinErrorCode::BadModelName)
-                    .with_message(format!("model '{}' not found", model_ref.model_name)),
-            );
+    let (db_locked, source_model, source_project) = match model_ref.in_loops_db() {
+        Ok(found) => found,
+        Err(err) => {
+            store_error(out_error, err);
             return ptr::null_mut();
         }
     };
@@ -1669,29 +1579,10 @@ pub unsafe extern "C" fn simlin_analyze_rel_loop_score_from_wasm_results(
         }
     };
 
-    let db_locked = (*model_ref.project).lock_db();
-    let source_project = match db_locked.current_source_project() {
-        Some(sp) => sp,
-        None => {
-            store_error(
-                out_error,
-                SimlinError::new(SimlinErrorCode::Generic).with_message("project not initialized"),
-            );
-            return;
-        }
-    };
-    let canonical_model = canonicalize(&model_ref.model_name);
-    let source_model = match source_project
-        .models(&*db_locked)
-        .get(canonical_model.as_ref())
-    {
-        Some(m) => *m,
-        None => {
-            store_error(
-                out_error,
-                SimlinError::new(SimlinErrorCode::BadModelName)
-                    .with_message(format!("model '{}' not found", model_ref.model_name)),
-            );
+    let (db_locked, source_model, source_project) = match model_ref.in_loops_db() {
+        Ok(found) => found,
+        Err(err) => {
+            store_error(out_error, err);
             return;
         }
     };

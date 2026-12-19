@@ -168,18 +168,7 @@ type Parsed<T> = Result<T, ParseError>;
 /// Parses one equation; `None` for one with nothing in it but space and
 /// comments.
 pub fn parse(text: &str, names: &mut Names, ast: &mut Ast) -> Parsed<Option<NodeId>> {
-    let (start, end, last_end) = (0, 0, 0);
-    let mut p = Parser {
-        text,
-        names,
-        ast,
-        pending: Vec::new(),
-        token: Token::End,
-        start,
-        end,
-        last_end,
-        depth: 0,
-    };
+    let mut p = Parser::new(text, names, ast);
     p.next()?;
     if p.token == Token::End {
         return Ok(None);
@@ -192,6 +181,37 @@ pub fn parse(text: &str, names: &mut Names, ast: &mut Ast) -> Parsed<Option<Node
         return p.error("this is too long for one expression");
     }
     Ok(Some(n))
+}
+
+/// The names in a text that is no equation, those of functions aside, each with
+/// whether it is in a subscript: what there is to be had of an equation that is
+/// being typed.
+pub fn names_in(text: &str, names: &mut Names) -> Vec<(Sym, bool)> {
+    let mut ast = Ast::default();
+    let mut p = Parser::new(text, names, &mut ast);
+    let (mut out, mut subscripts) = (Vec::new(), 0u32);
+    loop {
+        match p.next() {
+            Ok(()) => match p.token {
+                Token::End => return out,
+                Token::OpenSubscript => subscripts += 1,
+                Token::CloseSubscript => subscripts = subscripts.saturating_sub(1),
+                Token::Name { sym, quoted } if quoted || Function::from_sym(sym).is_none() => {
+                    out.push((sym, subscripts > 0));
+                }
+                _ => {}
+            },
+            // On after the character that has no meaning. What follows a brace
+            // that is never closed is a comment.
+            Err(e) => {
+                let rest = &text[e.span.start as usize..];
+                let Some(c) = rest.chars().next().filter(|&c| c != '{') else {
+                    return out;
+                };
+                p.end = e.span.start + c.len_utf8() as u32;
+            }
+        }
+    }
 }
 
 /// The length of the number `s` starts with. It may be of what is no number, as
@@ -235,7 +255,22 @@ fn power(op: Binary) -> u8 {
     }
 }
 
-impl Parser<'_> {
+impl<'a> Parser<'a> {
+    /// At the start of a text, before its first token.
+    fn new(text: &'a str, names: &'a mut Names, ast: &'a mut Ast) -> Parser<'a> {
+        Parser {
+            text,
+            names,
+            ast,
+            pending: Vec::new(),
+            token: Token::End,
+            start: 0,
+            end: 0,
+            last_end: 0,
+            depth: 0,
+        }
+    }
+
     /// Fault with the token it is at.
     fn error<T>(&self, message: &'static str) -> Parsed<T> {
         let ends = self.token == Token::End && message.ends_with("belongs here");

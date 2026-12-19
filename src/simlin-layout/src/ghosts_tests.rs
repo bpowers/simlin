@@ -70,7 +70,7 @@ fn uid_of(view: &StockFlow, ident: &str) -> i32 {
 #[test]
 fn a_variable_read_all_over_is_drawn_again() {
     let project = chains(14);
-    let view = generate_layout(&project, MODEL, None).expect("a layout");
+    let view = generate_layout(&project, MODEL).expect("a layout");
     let aliases = aliases(&view);
     let shared = uid_of(&view, "shared_rate");
     assert!(!aliases.is_empty(), "fourteen chains read one parameter");
@@ -98,7 +98,7 @@ fn a_variable_read_all_over_is_drawn_again() {
 /// A small diagram is drawn without ghosts, however its variables are read.
 #[test]
 fn a_small_diagram_has_no_ghosts() {
-    let view = generate_layout(&chains(1), MODEL, None).expect("a layout");
+    let view = generate_layout(&chains(1), MODEL).expect("a layout");
     assert_eq!(aliases(&view), []);
 }
 
@@ -259,7 +259,7 @@ fn an_edit_adds_ghosts_and_takes_unread_ones_away() {
             name: MODEL.to_string(),
             ops,
         };
-        incremental_layout(old, project, MODEL, &patch, None).expect("a sync")
+        incremental_layout(old, project, MODEL, &patch).expect("a sync")
     };
     let with = edit(&mut project, &base, "step_22 * far_parameter");
     let [(ghost, of)] = aliases(&with)[..] else {
