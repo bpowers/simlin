@@ -38,7 +38,7 @@ For build/test/lint commands, see [docs/dev/commands.md](/docs/dev/commands.md).
 - `src/worker-protocol.ts` -- Worker message protocol
 - `src/diagram-document.ts` -- `DiagramDocument`: a project open on the CALLING thread for drawing and editing its diagrams, every call synchronous (scene, hit test, taps, drags, the edits a delete and a rename make, landing an edit).
   A second copy beside the worker's, which checks and runs the model: it lands an edit without compiling anything.
-  It uses the thread's own engine instance, so the engine has to be loaded there first; it is imported by its path and is not in the package's index, which would load the engine on every page's main thread
+  It uses the thread's own engine instance, so the engine has to be loaded there first, by the module's own `loadEngine` (a bundler can give this package and its users two copies of the module that holds the instance); it is imported by its path and is not in the package's index, which would load the engine on every page's main thread
 - `src/scene.ts` -- The types of what it draws (`docs/design/diagram-scene.md`)
 - `src/backend-factory.ts` / `.browser.ts` / `.direct.ts` -- Platform-specific backend factories.
   `.browser.ts` spawns the Web Worker; `.direct.ts` returns a main-thread `DirectBackend` and is platform-neutral (Node, every package's test suite, and single-file browser bundles that cannot load a second worker file, such as the notebook widget)

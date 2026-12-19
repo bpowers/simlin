@@ -20,7 +20,8 @@ import * as path from 'path';
 import { canonicalize } from '@simlin/core/canonicalize';
 import type { StockFlowView } from '@simlin/core/datamodel';
 import { Project, type JsonProjectPatch } from '@simlin/engine';
-import { DiagramDocument, type Press, type Tool } from '@simlin/engine/diagram-document';
+import { DiagramDocument, SimlinError, type Press, type Tool } from '@simlin/engine/diagram-document';
+import { SimlinErrorCode } from '@simlin/engine/internal/types';
 import type { SceneElement } from '@simlin/engine/scene';
 
 import { isStdlibModel } from '../module-navigation';
@@ -37,6 +38,7 @@ interface Desk {
   readonly lost: () => number;
   /** How often what a gesture was planned on was replaced. */
   readonly replaced: () => number;
+  readonly show: (modelName: string) => void;
   /** While set, edits wait in the engine. */
   hold: Promise<void> | undefined;
   /** The next edits that the engine refuses. */
@@ -116,6 +118,7 @@ describe('DiagramSession', () => {
     const errors: string[] = [];
     let lost = 0;
     let replaced = 0;
+    let shown: string | undefined;
     const controller = new ProjectController({
       initialProjectVersion: 1,
       input: { format: 'protobuf', data },
@@ -148,9 +151,12 @@ describe('DiagramSession', () => {
       controller.getSnapshot().committed!,
       'main',
     );
-    controller.subscribe(() => session.offer(controller.getSnapshot().committed!));
-    session.onChange = (gone) => {
-      replaced += gone ? 1 : 0;
+    controller.subscribe(() => {
+      const { committed, modelName } = controller.getSnapshot();
+      session.follow(committed!, shown ?? modelName);
+    });
+    session.onChange = (change) => {
+      replaced += change === 'replaced' ? 1 : 0;
     };
     const desk: Desk = {
       controller,
@@ -158,6 +164,10 @@ describe('DiagramSession', () => {
       errors,
       lost: () => lost,
       replaced: () => replaced,
+      show: (modelName) => {
+        shown = modelName;
+        session.follow(controller.getSnapshot().committed!, modelName);
+      },
       hold: undefined,
       refuse: 0,
       patches: [],
@@ -325,6 +335,30 @@ describe('DiagramSession', () => {
     expect(desk.replaced()).toBe(0);
   });
 
+  it('takes back what its own engine refuses, and says why', async () => {
+    const desk = await open(FISH);
+    const before = drawn(desk);
+    const refuse = (): void => {
+      rs.spyOn(DiagramDocument.prototype, 'apply').mockImplementationOnce(() => {
+        throw new SimlinError('no room for it', SimlinErrorCode.Generic);
+      });
+    };
+    const at = place(named(desk, 'fish_stock'));
+    for (const edit of [
+      () => drag(desk, at, by(at, 40, -30)),
+      () => desk.session.tap(press(desk, 900, 700, { tool: 'aux' })),
+      () => desk.session.delete([named(desk, 'fish_stock').uid]),
+    ]) {
+      refuse();
+      edit();
+      expect(drawn(desk)).toEqual(before);
+      expect(desk.session.waiting).toBeUndefined();
+    }
+    expect(desk.errors).toEqual(['no room for it', 'no room for it', 'no room for it']);
+    await settled(desk);
+    expect(desk.patches).toEqual([]);
+  });
+
   describe('a new element', () => {
     const spot = { x: 900, y: 700 };
 
@@ -469,7 +503,7 @@ describe('DiagramSession', () => {
     const models = [...desk.controller.getProject()!.models.keys()].filter((name) => name !== 'main');
     expect(models.some(isStdlibModel)).toBe(true);
     for (const model of [...models, ...models]) {
-      desk.session.show(model);
+      desk.show(model);
       const shapes = drawn(desk).filter((el) => el.kind === 'stock' || el.kind === 'aux');
       expect(shapes.length).toBeGreaterThan(1);
       expect(drawn(desk)).not.toEqual(own);
@@ -477,7 +511,7 @@ describe('DiagramSession', () => {
       expect(desk.session.hitTest(x, y, 0)?.uid).toBeDefined();
       expect(desk.session.tap(press(desk, x, y))?.selection).toHaveLength(1);
     }
-    desk.session.show('main');
+    desk.show('main');
     expect(drawn(desk)).toEqual(own);
     await settled(desk);
   });

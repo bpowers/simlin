@@ -8,6 +8,7 @@ import { uint8ArraysEqual } from '@simlin/core/common';
 import type { JsonProjectPatch } from '@simlin/engine';
 import {
   DiagramDocument,
+  getPanicMessage,
   SimlinError,
   type Drag,
   type Frame,
@@ -16,7 +17,6 @@ import {
   type Press,
 } from '@simlin/engine/diagram-document';
 import { SimlinErrorCode } from '@simlin/engine/internal/types';
-import { getPanicMessage } from '@simlin/engine/internal/wasm';
 
 import { sanitizeLabelInput, storedName } from '../drawing/common';
 import { Picture } from './picture';
@@ -34,6 +34,19 @@ export interface SessionHost {
   readonly onLost: () => void;
 }
 
+/**
+ * How what is drawn changed: by an edit made here; by the project being
+ * `replaced`, so that a gesture under way was planned on what is gone; or by
+ * another model being shown.
+ */
+export type SessionChange = 'edited' | 'replaced' | 'moved';
+
+/** Why an edit did not land in the copy. A breakdown has no reason, and was told of when it happened. */
+interface Refusal {
+  readonly reason?: string;
+  readonly duplicate?: boolean;
+}
+
 /** A new element that waits for its first name before it is sent. */
 interface Unnamed {
   readonly uid: number;
@@ -49,7 +62,7 @@ interface Unnamed {
  * An edit lands here at once and goes to the controller as the patch it is,
  * which the engine in the worker applies to the project itself. The two copies
  * are the same engine given the same edits, so they agree when nothing is under
- * way; `offer` holds them to it. Whatever they differ by then (an edit that was
+ * way; `follow` holds them to it. Whatever they differ by then (an edit that was
  * refused, an undo, an equation typed in a panel) is settled by taking the
  * controller's.
  *
@@ -58,8 +71,8 @@ interface Unnamed {
  */
 export class DiagramSession {
   readonly picture = new Picture();
-  /** Called when what is drawn has changed; `replaced` when a gesture under way, or a name, was planned on what is gone. */
-  onChange: (replaced: boolean) => void = () => {};
+  /** Called when what is drawn has changed. */
+  onChange: (change: SessionChange) => void = () => {};
 
   private readonly host: SessionHost;
   private document: DiagramDocument;
@@ -84,12 +97,22 @@ export class DiagramSession {
 
   // --- what is shown
 
-  show(modelName: string): void {
-    if (modelName !== this.modelName) {
-      this.modelName = modelName;
+  /** Follows the controller: what its project holds, and which model it shows. */
+  follow(committed: Readonly<Uint8Array>, modelName: string): void {
+    const moved = modelName !== this.modelName;
+    if (moved) {
       this.drop();
+      this.cancelName();
+      this.modelName = modelName;
+    }
+    if (committed !== this.committed) {
+      this.committed = committed;
+      this.inStep = false;
+      this.catchUp();
+    }
+    if (moved) {
       this.attempt(() => this.redraw());
-      this.onChange(true);
+      this.onChange('moved');
     }
   }
 
@@ -123,10 +146,15 @@ export class DiagramSession {
     return this.drag !== undefined;
   }
 
+  /** What the drag is with the pointer at a place, without showing it. */
+  peek(x: number, y: number): Frame | undefined {
+    const { drag } = this;
+    return drag && this.attempt(() => drag.frame(x, y));
+  }
+
   /** Shows the drag with the pointer at a place. */
   move(x: number, y: number): Frame | undefined {
-    const { drag } = this;
-    const frame = drag && this.attempt(() => drag.frame(x, y));
+    const frame = this.peek(x, y);
     if (frame !== undefined) {
       this.picture.show(frame);
     }
@@ -169,7 +197,7 @@ export class DiagramSession {
     }
     const { patch, label, handoff } = outcome;
     const before = handoff === null ? undefined : this.attempt(() => this.document.copy());
-    if (this.land(patch, drawn) !== undefined) {
+    if (!this.landOrSay(patch, drawn)) {
       before?.dispose();
     } else if (handoff !== null && before !== undefined) {
       this.unnamed = { uid: handoff, label, patch, before };
@@ -181,12 +209,24 @@ export class DiagramSession {
   delete(uids: readonly number[]): void {
     if (this.drag !== undefined) {
       this.drop();
-      this.onChange(true);
+      this.onChange('replaced');
     }
     const patch = this.attempt(() => this.document.planDelete(this.modelName, uids));
-    if (patch !== undefined && this.land(patch) === undefined) {
+    if (patch !== undefined && this.landOrSay(patch)) {
       this.submit('delete', patch);
     }
+  }
+
+  /** Lands an edit, or puts the diagram back and tells the person why not. */
+  private landOrSay(patch: JsonProjectPatch, drawn = false): boolean {
+    const refusal = this.land(patch, drawn);
+    if (refusal !== undefined) {
+      this.picture.clear();
+      if (refusal.reason !== undefined) {
+        this.host.onError(refusal.reason);
+      }
+    }
+    return refusal === undefined;
   }
 
   /** The new element that waits for its first name. */
@@ -224,7 +264,9 @@ export class DiagramSession {
       rename = this.attempt(() => this.document.planRename(this.modelName, ident, storedName(name)));
       const refusal = rename && this.land(rename);
       if (refusal !== undefined) {
-        return refusal.duplicate ? `A variable named '${name}' already exists` : refusal.message;
+        return refusal.duplicate
+          ? `A variable named '${name}' already exists`
+          : (refusal.reason ?? 'The name could not be given');
       }
     }
     if (unnamed !== undefined && this.unnamed === unnamed) {
@@ -250,18 +292,15 @@ export class DiagramSession {
       this.redraw();
     });
     this.catchUp();
-    this.onChange(false);
+    this.onChange('edited');
   }
 
   /**
    * Applies an edit to the copy and draws it. An edit the engine refuses
    * changes nothing, and is returned.
    */
-  private land(
-    patch: JsonProjectPatch,
-    drawn = false,
-  ): { readonly message: string; readonly duplicate: boolean } | undefined {
-    let refusal: { message: string; duplicate: boolean } | undefined;
+  private land(patch: JsonProjectPatch, drawn = false): Refusal | undefined {
+    let refusal: Refusal | undefined;
     const landed = this.attempt(() => {
       try {
         this.document.apply(patch);
@@ -269,7 +308,7 @@ export class DiagramSession {
         if (!(e instanceof SimlinError)) {
           throw e;
         }
-        refusal = { message: e.message, duplicate: e.code === SimlinErrorCode.DuplicateVariable };
+        refusal = { reason: e.message, duplicate: e.code === SimlinErrorCode.DuplicateVariable };
         return true;
       }
       this.inStep = false;
@@ -280,8 +319,8 @@ export class DiagramSession {
       }
       return true;
     });
-    this.onChange(false);
-    return refusal ?? (landed ? undefined : { message: 'The edit could not be made', duplicate: false });
+    this.onChange('edited');
+    return refusal ?? (landed ? undefined : {});
   }
 
   private submit(label: string, patch: JsonProjectPatch): void {
@@ -299,15 +338,6 @@ export class DiagramSession {
 
   // --- staying in step
 
-  /** Says what the controller's project holds, each time that changes. */
-  offer(committed: Readonly<Uint8Array>): void {
-    if (committed !== this.committed) {
-      this.committed = committed;
-      this.inStep = false;
-      this.catchUp();
-    }
-  }
-
   /** Takes the controller's project where the copy differs from it, once no edit is under way. */
   private catchUp(): void {
     if (this.inStep || this.disposed || this.underWay > 0 || this.unnamed !== undefined) {
@@ -324,7 +354,7 @@ export class DiagramSession {
         if (scene === undefined || JSON.stringify(scene.elements) !== before) {
           this.drop();
           this.redraw();
-          this.onChange(true);
+          this.onChange('replaced');
         }
       }
       this.inStep = true;
@@ -362,7 +392,7 @@ export class DiagramSession {
       this.inStep = true;
       this.redraw();
       this.host.onError('Something went wrong in the diagram, and your last change may not have been made');
-      this.onChange(true);
+      this.onChange('replaced');
     } catch (e: unknown) {
       console.error('the diagram could not be opened again:', e);
       this.disposed = true;

@@ -24,7 +24,6 @@ import {
   Project,
   Model,
   Rect as ViewRect,
-  rectDefault as viewRectDefault,
   isNamedViewElement,
   variableHasError,
 } from '@simlin/core/datamodel';
@@ -58,6 +57,7 @@ import {
   VELOCITY_THRESHOLD,
   calculateVelocity as computeVelocity,
   centerOffsetForBounds,
+  fittedOffset,
   isDiagramOffscreen,
   isMomentumDone,
   isRenderableZoom,
@@ -421,15 +421,10 @@ export const Canvas = React.memo(function Canvas(props: CanvasProps): React.Reac
   const [nameEdit, setNameEditState] = React.useState<NameEdit | undefined>(undefined);
   const [editingName, setEditingName] = React.useState<Array<Descendant>>([]);
   const [liveViewport, setLiveViewport] = React.useState<LiveViewport | undefined>(undefined);
-  const [initialBounds, setInitialBounds] = React.useState<ViewRect>(viewRectDefault);
   const [svgSize, setSvgSize] = React.useState<Readonly<{ width: number; height: number }> | undefined>(undefined);
   // The host's refusal of the name the inline editor tried to commit; shown in
   // the editor, cleared by typing or by the editor closing.
   const [nameError, setNameError] = React.useState<string | undefined>(undefined);
-
-  // initialBounds is written in the mount effect and only read there; keep the
-  // setter referenced to avoid an unused-var lint while preserving the field.
-  void initialBounds;
 
   // ---- Instance fields as refs ---------------------------------------------
   const refs = React.useRef<CanvasRefs>(undefined as unknown as CanvasRefs);
@@ -1721,16 +1716,7 @@ export const Canvas = React.memo(function Canvas(props: CanvasProps): React.Reac
     // Compute initial diagram bounds via the explicit pure pass.
     const elementBounds = computeElementBounds(derived.displayElements, derived.elementsByUid);
 
-    let computedInitialBounds: ViewRect | undefined;
     const bounds = calcViewBox(elementBounds);
-    if (bounds) {
-      const left = Math.floor(bounds.left) - 10;
-      const top = Math.floor(bounds.top) - 10;
-      const width = Math.ceil(bounds.right - left) + 10;
-      const height = Math.ceil(bounds.bottom - top) + 10;
-      computedInitialBounds = { x: left, y: top, width, height };
-      setInitialBounds(computedInitialBounds);
-    }
 
     const svgElement = exists(svgRef.current);
     r.svgObserver?.disconnect();
@@ -1776,59 +1762,16 @@ export const Canvas = React.memo(function Canvas(props: CanvasProps): React.Reac
     const storedZoom = latest.current.props.view.zoom;
     const zoom = getViewZoom();
 
-    let shouldUpdate = false;
-    const prevBounds = viewBox;
-    if (viewBox.width === 0 || viewBox.height === 0) {
-      shouldUpdate = true;
-    } else if (
+    if (
+      viewBox.width === 0 ||
+      viewBox.height === 0 ||
       viewBox.width !== svgWidth ||
       viewBox.height !== svgHeight ||
       !isFinite(viewBox.x) ||
       !isFinite(viewBox.y) ||
       !isRenderableZoom(storedZoom)
     ) {
-      shouldUpdate = true;
-    }
-
-    if (shouldUpdate) {
-      let x = 0;
-      let y = 0;
-
-      // on a new diagram we won't have an initial bounds, but we should
-      // still set the width/height
-      if (computedInitialBounds) {
-        const currWidth = svgWidth / zoom;
-        const currHeight = svgHeight / zoom;
-
-        // convert diagram bounds to cx,cy
-        computedInitialBounds = defined(computedInitialBounds);
-        const diagramCx = computedInitialBounds.x + computedInitialBounds.width / 2;
-        const diagramCy = computedInitialBounds.y + computedInitialBounds.height / 2;
-
-        if (prevBounds.width && prevBounds.height) {
-          const prevWidth = prevBounds.width / zoom;
-          const prevHeight = prevBounds.height / zoom;
-          const prevX = isFinite(prevBounds.x) ? prevBounds.x : 0;
-          const prevY = isFinite(prevBounds.y) ? prevBounds.y : 0;
-          // find where cx/cy was as % of prev viewport  (e.g. .2,.3)
-          const prevCx = prevX + diagramCx;
-          const prevCy = prevY + diagramCy;
-          // find proportional cx/cy on curr viewport  (.2 * curr.w...)
-          const fractionX = prevCx / prevWidth;
-          const fractionY = prevCy / prevHeight;
-
-          // go from cx/cy on current viewport to zoom-adjusted offset
-          x = fractionX * currWidth - diagramCx;
-          y = fractionY * currHeight - diagramCy;
-        } else {
-          const viewCx = currWidth / 2;
-          const viewCy = currHeight / 2;
-
-          x = viewCx - diagramCx;
-          y = viewCy - diagramCy;
-        }
-      }
-
+      const { x, y } = fittedOffset(bounds, viewBox, zoom, { width: svgWidth, height: svgHeight });
       const newViewBox: ViewRect = { x, y, width: svgWidth, height: svgHeight };
 
       latest.current.props.onViewBoxChange(newViewBox, zoom);

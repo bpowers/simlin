@@ -5,6 +5,7 @@
 The web editor has two canvases behind one contract (`CanvasProps` in `src/diagram/drawing/Canvas.tsx`): the SVG one, whose geometry, hit testing and gestures are TypeScript, and one painted from the engine's scene, whose are `simlin-diagram` and `simlin-edit`.
 This is the list of what a person can see or do on the SVG canvas, so that nothing of it is lost by accident.
 Each entry says what happens, then where the SVG canvas is tested for it.
+The entries from P1 to R1 that `src/diagram/tests/diagram-behaviours.test.tsx` names are done there on both canvases, by the same hands; what only the painted one has is in `scene-canvas-editor.test.tsx`, what it paints in `scene-canvas-paint.test.ts`, and how it looks and feels in a browser in `src/app/e2e/new-diagram-editor.spec.ts`.
 Test files are in `src/diagram/tests/` unless another directory is named; "no test" means that a search found none.
 The last section lists where the engine's rules differ on purpose.
 
@@ -40,6 +41,8 @@ The rules behind the entries are in `2026-09-10-diagram-editing-core.md` (invari
   Tested: `canvas-render-stability.test.tsx`, `src/notebook-widget/e2e/diagram-editing-perf.spec.ts`.
 - **D13. The embedded canvas** (`StaticDiagram`, the `sd-model` embed, SVG export) draws to the diagram's own bounds, in fixed light colours, and answers to nothing.
   Tested: `svg-rendering.test.ts`, `static-diagram.test.tsx`, `canvas-label-theme.test.tsx`, `canvas-gestures-offscreen.test.tsx`.
+- **D14. The pointer** becomes a hand over the source end of a flow.
+  Tested: no test.
 
 ## Pressing
 
@@ -101,6 +104,7 @@ The other files named below drive the real canvas.
 ## Making and naming
 
 - **N1. The stock, variable and module tools** make an element where the canvas is pressed, or where the press is dragged to, and ask for its name.
+  A tool stays in hand after what it made, for the next one.
   Tested: `canvas-gestures-elements.test.tsx`, `gesture-planner.test.ts`.
 - **N2. The flow tool** draws from a stock or from nothing, to a stock or to nothing, and asks for a name.
   Tested: `canvas-gestures-elements.test.tsx`, `gesture-planner.test.ts`, `src/notebook-widget/e2e/diagram-editing.spec.ts`.
@@ -189,4 +193,8 @@ A link's polarity and a link of several points are stored and not drawn; arrow k
 - A new element is in the diagram, under its default name, as soon as it is placed; giving up the first name (N7) takes it out again.
 - A press within 4 pixels of an element, or of a flow's or link's end, is on it.
 - An end that touches what it is attached to can be grabbed there.
+- A click on a name selects its element and opens its details; on the SVG canvas it does nothing.
+- A finger's tap on nothing clears the selection; on the SVG canvas it leaves it.
+- A drag that starts with Shift or Command on something selected moves the selection; on the SVG canvas it takes that out of the selection and starts no drag.
+- Making an element and naming it is one step of undo, also for a flow, and an element whose first name is given up was never sent.
 - A dragged group outline moves without what is in it, as on the SVG canvas; the engine leaves room to change that.

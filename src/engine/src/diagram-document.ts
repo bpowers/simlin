@@ -9,9 +9,10 @@
  * runs the model. The rules are the engine's (`simlin-edit`, `simlin-diagram`);
  * this only passes them along (`src/libsimlin/src/editing.rs`).
  *
- * The engine has to be loaded on this thread first (`ensureInitialized` of
- * `@simlin/engine/internal/wasm`). A document and its drags hold engine memory
- * until they are disposed of.
+ * The engine has to be loaded on this thread first, by `loadEngine` of this
+ * module: a bundler can resolve `@simlin/engine/internal/wasm` to one copy for
+ * this package and another for its users, and only one of them would be loaded.
+ * A document and its drags hold engine memory until they are disposed of.
  */
 
 import { getExports, getMemory } from '@simlin/engine/internal/wasm';
@@ -27,6 +28,7 @@ import { copyFromWasm, copyToWasm, free, malloc, stringToWasm } from './internal
 import type { JsonProjectPatch } from './json-types';
 import type { Scene, SceneElement } from './scene';
 
+export { ensureInitialized as loadEngine, getPanicMessage } from '@simlin/engine/internal/wasm';
 export { SimlinError };
 
 export type HitPart = 'body' | 'arrowhead' | 'source' | 'label';

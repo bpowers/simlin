@@ -301,6 +301,8 @@ function paintWarning(ctx: CanvasRenderingContext2D, theme: DiagramTheme, elemen
 }
 
 function paintLabel(ctx: CanvasRenderingContext2D, theme: DiagramTheme, label: SceneLabel, selected: boolean): void {
+  // Spaces at the ends and in a row show as SVG shows them.
+  const lines = label.lines.map(({ text, x, y }) => ({ text: text.trim().replace(/\s+/g, ' '), x, y }));
   ctx.font = `${label.fontWeight} ${label.fontSize}px ${theme.font}`;
   ctx.textAlign = ALIGN[label.anchor];
   ctx.textBaseline = label.baseline;
@@ -309,14 +311,14 @@ function paintLabel(ctx: CanvasRenderingContext2D, theme: DiagramTheme, label: S
     for (const [width, alpha] of HALO) {
       ctx.lineWidth = width;
       ctx.globalAlpha = alpha;
-      for (const { text, x, y } of label.lines) {
+      for (const { text, x, y } of lines) {
         ctx.strokeText(text, x, y);
       }
     }
     ctx.globalAlpha = 1;
   }
   ctx.fillStyle = theme[selected ? 'selected' : label.paint === 'label' ? 'black' : 'textMuted'];
-  for (const { text, x, y } of label.lines) {
+  for (const { text, x, y } of lines) {
     ctx.fillText(text, x, y);
   }
 }

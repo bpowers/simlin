@@ -24,63 +24,7 @@ import { paint, type Marks } from '../scene-canvas/paint';
 import { Picture } from '../scene-canvas/picture';
 import type { DiagramTheme } from '../scene-canvas/theme';
 import { loadEngine } from './support/engine';
-
-class FakePath {
-  readonly calls: Array<[string, ...number[]]> = [];
-  constructor() {
-    return new Proxy(this, {
-      get: (target, name: string) =>
-        name === 'calls' ? target.calls : (...args: number[]) => void target.calls.push([name, ...args]),
-    });
-  }
-}
-
-interface Mark {
-  readonly op: 'fill' | 'stroke' | 'fillText' | 'strokeText' | 'fillRect' | 'strokeRect';
-  readonly args: readonly unknown[];
-  readonly style: string;
-  readonly width: number;
-  readonly alpha: number;
-  readonly dash: readonly number[];
-}
-
-/** A 2D context that writes down what is put on it and with what. */
-function recorder(): { ctx: CanvasRenderingContext2D; marks: Mark[] } {
-  const marks: Mark[] = [];
-  let dash: readonly number[] = [];
-  let state: Record<string, unknown> = { globalAlpha: 1, lineWidth: 1 };
-  const saved: Array<Record<string, unknown>> = [];
-  const ctx = new Proxy(
-    {},
-    {
-      set: (_target, name: string, value) => {
-        state[name] = value;
-        return true;
-      },
-      get:
-        (_target, name: string) =>
-        (...args: unknown[]) => {
-          if (name === 'setLineDash') {
-            dash = args[0] as number[];
-          } else if (name === 'save') {
-            saved.push({ ...state });
-          } else if (name === 'restore') {
-            state = saved.pop()!;
-          } else if (/^(fill|stroke)/.test(name)) {
-            marks.push({
-              op: name as Mark['op'],
-              args,
-              style: String(state[name.startsWith('fill') ? 'fillStyle' : 'strokeStyle']),
-              width: state.lineWidth as number,
-              alpha: state.globalAlpha as number,
-              dash,
-            });
-          }
-        },
-    },
-  ) as CanvasRenderingContext2D;
-  return { ctx, marks };
-}
+import { recordedContext, RecordedPath, type Mark } from './support/recorded-context';
 
 // Each colour is its own name, so a mark says which it was painted with.
 const theme = Object.fromEntries(
@@ -115,9 +59,9 @@ const view = { x: 1e5, y: 1e5, zoom: 1 };
 function painted(elements: readonly SceneElement[], marks: Partial<Marks> = {}, at = view, size = everything): Mark[] {
   const picture = new Picture();
   picture.replace({ version: 1, modelName: 'main', contentBounds: null, elements });
-  const { ctx, marks: made } = recorder();
+  const { ctx, marks: made } = recordedContext();
   paint(ctx, picture, theme, at, size, 1, { ...plain, ...marks });
-  return made;
+  return [...made()];
 }
 
 describe('paint', () => {
@@ -126,7 +70,7 @@ describe('paint', () => {
   let aliased: Scene;
 
   beforeAll(async () => {
-    rs.stubGlobal('Path2D', FakePath);
+    rs.stubGlobal('Path2D', RecordedPath);
     await loadEngine();
     const scene = async (file: string): Promise<Scene> => {
       const project = await Project.open(fs.readFileSync(path.join(__dirname, '..', '..', '..', file)));

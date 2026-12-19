@@ -1,0 +1,283 @@
+// Copyright 2026 The Simlin Authors. All rights reserved.
+// Use of this source code is governed by the Apache License,
+// Version 2.0, that can be found in the LICENSE file.
+
+/**
+ * What only the new diagram editor has: turning it on and off, going back to
+ * the other when the engine on this thread breaks down, what a screen reader is
+ * told, how a stored window opens, and that it leaves nothing behind. What a
+ * person can do on it is in diagram-behaviours.test.tsx.
+ */
+
+import { describe, it, expect, beforeAll, afterEach, rs } from '@rstest/core';
+
+import { act, fireEvent } from '@testing-library/react';
+
+import type { JsonProject, JsonView } from '@simlin/engine';
+import { DiagramDocument } from '@simlin/engine/diagram-document';
+
+import { DiagramSession } from '../scene-canvas/session';
+import { aux, by, NOTHING, PROJECT, X, Y } from './support/behaviour-project';
+import { loadEngine } from './support/engine';
+import { Person } from './support/person';
+
+describe('the new diagram editor', () => {
+  beforeAll(async () => {
+    await loadEngine();
+  });
+  afterEach(() => Person.leave());
+
+  describe('turned on and off', () => {
+    it('keeps the project, the selection, the window and an edit on its way', async () => {
+      const p = await Person.open('svg', PROJECT);
+      const opened = rs.spyOn(p.controller, 'openInitialProject').mockClear();
+      p.drag(NOTHING, by(NOTHING, 50, 20), { shift: true });
+      const x = { ...X, x: X.x + 50, y: X.y + 20 };
+      const go = p.holdEngine();
+      p.drag(x, by(x, 25, 60));
+      const seen = p.names().get('x')!;
+      expect(p.selectedNames()).toEqual(['x']);
+
+      await p.turn('scene');
+      expect(p.selectedNames()).toEqual(['x']);
+      go();
+      await p.settled();
+      // A line of SVG text is placed by its middle, and one painted by its foot.
+      expect(p.names().get('x')!.x).toBe(seen.x);
+      expect(p.windows[p.windows.length - 1]).toMatchObject({ x: 50, y: 20 });
+
+      const again = p.holdEngine();
+      const y = { ...Y, x: Y.x + 50, y: Y.y + 20 };
+      p.drag(y, by(y, 30, 0));
+      const moved = p.names().get('y')!;
+      await p.turn('svg');
+      expect(p.names().get('y')!.x).toBe(moved.x);
+      expect(p.selectedNames()).toContain('y');
+      again();
+      expect(await p.element('y')).toMatchObject({ x: 480, y: 200 });
+      expect(await p.element('x')).toMatchObject({ x: 225, y: 260 });
+      expect(p.selections).toEqual([['x'], ['y']]);
+      expect(opened).not.toHaveBeenCalled();
+      p.button('Undo');
+      await p.settled();
+      expect(await p.element('y')).toMatchObject({ x: 450, y: 200 });
+    });
+
+    it('takes in what landed while it was opening', async () => {
+      const p = await Person.open('svg', PROJECT);
+      const { openDiagram } = await import('../scene-canvas/open');
+      const open = rs.spyOn(await import('../scene-canvas/open'), 'openDiagram');
+      open.mockImplementation(async (host, project) => {
+        const opened = await openDiagram(host, project);
+        // The controller's own work goes on in the same moments.
+        const view = p.controller.getView()!;
+        const elements = view.elements.map((el) => (el.uid === 9 ? { ...el, x: 480 } : el));
+        await p.controller.enqueueViewEdit({ label: 'move', nextView: { ...view, elements } });
+        return opened;
+      });
+      await p.turn('scene');
+      expect(p.names().get('y')!.x).toBe(493);
+    });
+
+    it('is offered in the menu when the host can remember it, and not otherwise', async () => {
+      const chosen: boolean[] = [];
+      const p = await Person.open('scene', PROJECT, { onNewDiagramEditorChange: (on) => chosen.push(on) });
+      const choice = (): HTMLInputElement | null => document.querySelector('input[type="checkbox"]');
+      p.root.querySelectorAll('button').forEach((b) => b.getAttribute('aria-label') === 'Menu' && fireEvent.click(b));
+      expect(choice()!.closest('label')!.textContent).toBe('Try the new diagram editor');
+      expect(choice()!.checked).toBe(true);
+      fireEvent.click(choice()!);
+      expect(chosen).toEqual([false]);
+      p.set({ onNewDiagramEditorChange: undefined });
+      expect(choice()).toBeNull();
+    });
+
+    it('gives back what it held', async () => {
+      const p = await Person.open('svg', PROJECT);
+      const [opened, closed] = [rs.spyOn(DiagramDocument, 'open'), rs.spyOn(DiagramDocument.prototype, 'dispose')];
+      await p.turn('scene');
+      await p.turn('svg');
+      expect(opened).toHaveBeenCalledTimes(1);
+      expect(closed).toHaveBeenCalledTimes(1);
+    });
+
+    it('is not mounted for an embed', async () => {
+      const p = await Person.open('svg', PROJECT, { embedded: true, newDiagramEditor: true });
+      expect(p.surface()).not.toBeNull();
+    });
+  });
+
+  describe('when the engine on this thread breaks down', () => {
+    it('the diagram is shown the usual way, and says so, with nothing lost', async () => {
+      rs.spyOn(console, 'error').mockImplementation(() => {});
+      const p = await Person.open('scene', PROJECT);
+      const go = p.holdEngine();
+      p.drag(Y, by(Y, 30, 0));
+      p.click(X);
+      rs.spyOn(DiagramDocument.prototype, 'scene').mockImplementation(() => {
+        throw new WebAssembly.RuntimeError('unreachable');
+      });
+      p.key('Delete');
+      p.canvas = 'svg';
+      await p.untilDrawn();
+      expect(document.body.textContent).toContain('so the diagram is shown the usual way');
+      go();
+      expect(await p.element('y')).toMatchObject({ x: 480, y: 200 });
+      p.drag(X, by(X, 0, 60));
+      expect(await p.element('x')).toMatchObject({ x: 200, y: 260 });
+    });
+
+    it('that is also so when it cannot open the project at all', async () => {
+      rs.spyOn(console, 'error').mockImplementation(() => {});
+      const p = await Person.open('svg', PROJECT);
+      rs.spyOn(DiagramDocument, 'open').mockImplementation(() => {
+        throw new WebAssembly.RuntimeError('memory access out of bounds');
+      });
+      p.set({ newDiagramEditor: true });
+      await p.untilDrawn();
+      expect(document.body.textContent).toContain('so the diagram is shown the usual way');
+    });
+  });
+
+  it('tells a screen reader what is in the diagram, as it changes', async () => {
+    const p = await Person.open('scene', PROJECT);
+    const told = (): string[] =>
+      [...p.root.querySelectorAll('ul[aria-label="In this diagram"] li')].map((li) => li.textContent!);
+    await p.settled();
+    expect(told().sort()).toEqual([
+      'A, stock',
+      'B, stock',
+      'C, stock',
+      'f, flow',
+      'h, flow',
+      'm, module',
+      'x, variable',
+      'y, variable',
+      'z, variable',
+    ]);
+    p.click(X);
+    p.key('Delete');
+    await p.settled();
+    expect(told()).not.toContain('x, variable');
+    expect(p.surface()!.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('V1, V2: keeps the page from zooming, with the wheel at the end of its zoom and with Safari`s own pinch', async () => {
+    const p = await Person.open('scene', PROJECT);
+    const surface = p.surface()!;
+    const wheel = (): boolean => {
+      let left = true;
+      act(() => {
+        left = fireEvent.wheel(surface, { deltaY: -1000, ctrlKey: true });
+      });
+      return left;
+    };
+    expect(wheel()).toBe(false);
+    expect(wheel()).toBe(false);
+    for (const name of ['gesturestart', 'gesturechange', 'gestureend']) {
+      const event = new Event(name, { bubbles: true, cancelable: true });
+      surface.dispatchEvent(event);
+      expect(event.defaultPrevented, name).toBe(true);
+    }
+  });
+
+  describe('opening', () => {
+    const at = (view: Partial<JsonView>, elements = [aux(1, 'a', 100, 100), aux(2, 'b', 300, 200)]): JsonProject =>
+      ({
+        name: 'windows',
+        simSpecs: { startTime: 0, endTime: 1 },
+        models: [
+          {
+            name: 'main',
+            stocks: [],
+            flows: [],
+            auxiliaries: ['a', 'b'].map((name) => ({ name, equation: '1' })),
+            views: [{ elements, ...view }],
+          },
+        ],
+      }) as unknown as JsonProject;
+    const size = { width: 1000, height: 1000 };
+    // What each case comes to is what the SVG canvas makes of it.
+    for (const [what, view, over] of [
+      ['V8: with no window stored, in the middle', {}, {}],
+      [
+        'V8: stored for another size, at the same part of this one',
+        { viewBox: { x: 40, y: 90, width: 500, height: 400 } },
+        {},
+      ],
+      ['V8: as it was stored', { viewBox: { x: 40, y: 90, ...size }, zoom: 1.5 }, {}],
+      ['V9: far out of sight, in the middle', { viewBox: { x: -9000, y: 90, ...size } }, {}],
+      [
+        'V9: far out of sight, where the host carried it',
+        { viewBox: { x: 0, y: 0, ...size } },
+        { initialViewport: { viewBox: { x: -9000, y: 90, ...size }, zoom: 1 } },
+      ],
+      ['V5: with a zoom that cannot be, at 1', { viewBox: { x: 40, y: 90, ...size }, zoom: 200 }, {}],
+      ['V9: empty', { elements: [], viewBox: { x: 40, y: 90, ...size } }, {}],
+    ] as const) {
+      it(what, async () => {
+        const opened = async (canvas: 'svg' | 'scene'): Promise<unknown> => {
+          const project = at(view as Partial<JsonView>);
+          const p = await Person.open(canvas, project, over as object);
+          await p.settled();
+          const { viewBox, zoom } = p.controller.getView()!;
+          Person.leave();
+          return { viewBox, zoom };
+        };
+        const painted = await opened('scene');
+        expect(painted).toEqual(await opened('svg'));
+        expect((painted as { viewBox: object }).viewBox).toMatchObject(size);
+      });
+    }
+  });
+
+  it('P7: two clicks far apart in time are not a double click', async () => {
+    const p = await Person.open('scene', PROJECT);
+    const { x, y } = p.names().get('y')!;
+    const label = { x: x + 2, y: y - 2 };
+    p.click(label);
+    p.clock.tick(600);
+    p.click(label);
+    expect(p.naming()).toBeUndefined();
+    p.click(label);
+    expect(p.naming()).toBe('y');
+  });
+
+  it('K3: an undo while a new element waits for its name gives the element up', async () => {
+    const p = await Person.open('scene', PROJECT);
+    p.drag(Y, by(Y, 30, 0));
+    await p.settled();
+    p.tool('Variable');
+    p.click(NOTHING);
+    expect(p.naming()).toBe('New Variable');
+    p.button('Undo');
+    expect(p.naming()).toBeUndefined();
+    expect(await p.element('y')).toMatchObject({ x: 450, y: 200 });
+    expect(await p.elements()).toHaveLength(12);
+    p.button('Redo');
+    expect(await p.element('y')).toMatchObject({ x: 480, y: 200 });
+  });
+
+  it('H2: mounts twice, as React`s strict mode has it, and leaves nothing behind', async () => {
+    const [opened, closed] = [rs.spyOn(DiagramDocument, 'open'), rs.spyOn(DiagramDocument.prototype, 'dispose')];
+    const p = await Person.open('scene', PROJECT, {}, true);
+    p.drag(Y, by(Y, 30, 0));
+    expect(await p.element('y')).toMatchObject({ x: 480, y: 200 });
+    // Left in the middle of a coast, with the host not yet told.
+    p.press(NOTHING, { shift: true });
+    for (let i = 1; i < 4; i++) {
+      p.move(by(NOTHING, 20 * i, 0), { shift: true });
+    }
+    p.release(by(NOTHING, 60, 0), { shift: true });
+    const follow = rs.spyOn(DiagramSession.prototype, 'follow');
+    const live = p.surface()!;
+    p.leaveEditor();
+    const paints = p.paints();
+    expect(opened.mock.results.length).toBe(closed.mock.calls.length);
+    p.clock.flush();
+    fireEvent.wheel(live, { deltaY: 10 });
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(follow).not.toHaveBeenCalled();
+    expect(p.paints()).toBe(paints);
+  });
+});
