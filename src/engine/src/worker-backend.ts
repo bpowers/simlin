@@ -45,7 +45,8 @@ export class WorkerBackend implements EngineBackend {
   private _nextRequestId = 1;
   private _pending = new Map<number, PendingRequest>();
   private _initialized = false;
-  private _initializing = false;
+  /** The load under way, which every caller during it waits for. */
+  private _initializing: Promise<void> | undefined = undefined;
   private _terminated = false;
   private _storedWasmConfig: WasmConfig | null = null;
 
@@ -171,46 +172,47 @@ export class WorkerBackend implements EngineBackend {
     throw new Error(`unsupported wasm source: ${String(exhaustive)}`);
   }
 
-  async init(wasmSource?: WasmSourceProvider): Promise<void> {
-    if (this._initialized || this._initializing) {
-      return;
+  init(wasmSource?: WasmSourceProvider): Promise<void> {
+    if (this._initialized) {
+      return Promise.resolve();
     }
+    this._initializing ??= this.load(wasmSource).finally(() => {
+      this._initializing = undefined;
+    });
+    return this._initializing;
+  }
 
-    this._initializing = true;
-    try {
-      // Send stored wasm config to worker if any
-      if (this._storedWasmConfig) {
-        const resolved = await this.resolveWasmSource(this._storedWasmConfig.source);
-        if (resolved) {
-          const transfer = resolved.buffer ? [resolved.buffer] : undefined;
-          await this.sendRequest<void>(
-            (requestId) => ({
-              type: 'configureWasm',
-              requestId,
-              config: { source: resolved.buffer, url: resolved.url, module: resolved.module },
-            }),
-            transfer,
-          );
-        }
-        this._storedWasmConfig = null;
+  private async load(wasmSource: WasmSourceProvider | undefined): Promise<void> {
+    // Send stored wasm config to worker if any
+    if (this._storedWasmConfig) {
+      const resolved = await this.resolveWasmSource(this._storedWasmConfig.source);
+      if (resolved) {
+        const transfer = resolved.buffer ? [resolved.buffer] : undefined;
+        await this.sendRequest<void>(
+          (requestId) => ({
+            type: 'configureWasm',
+            requestId,
+            config: { source: resolved.buffer, url: resolved.url, module: resolved.module },
+          }),
+          transfer,
+        );
       }
-
-      const resolved = await this.resolveWasmSource(wasmSource);
-      const transfer = resolved?.buffer ? [resolved.buffer] : undefined;
-      await this.sendRequest<void>(
-        (requestId) => ({
-          type: 'init',
-          requestId,
-          wasmSource: resolved?.buffer,
-          wasmUrl: resolved?.url,
-          wasmModule: resolved?.module,
-        }),
-        transfer,
-      );
-      this._initialized = true;
-    } finally {
-      this._initializing = false;
+      this._storedWasmConfig = null;
     }
+
+    const resolved = await this.resolveWasmSource(wasmSource);
+    const transfer = resolved?.buffer ? [resolved.buffer] : undefined;
+    await this.sendRequest<void>(
+      (requestId) => ({
+        type: 'init',
+        requestId,
+        wasmSource: resolved?.buffer,
+        wasmUrl: resolved?.url,
+        wasmModule: resolved?.module,
+      }),
+      transfer,
+    );
+    this._initialized = true;
   }
 
   isInitialized(): boolean {
@@ -235,7 +237,7 @@ export class WorkerBackend implements EngineBackend {
   handleWorkerError(error: Error): void {
     this._terminated = true;
     this._initialized = false;
-    this._initializing = false;
+    this._initializing = undefined;
     this._processing = false;
 
     // Drain the queue before rejecting pending requests. pending.reject()
@@ -263,7 +265,7 @@ export class WorkerBackend implements EngineBackend {
   terminate(): void {
     this._terminated = true;
     this._initialized = false;
-    this._initializing = false;
+    this._initializing = undefined;
     this._processing = false;
 
     const error = new Error('WorkerBackend terminated');
