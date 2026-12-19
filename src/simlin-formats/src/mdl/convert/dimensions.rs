@@ -160,38 +160,11 @@ impl<'input> ConversionContext<'input> {
         let parents: Vec<Option<String>> = self
             .dimensions
             .iter()
-            .map(|dim| self.owning_dimension(dim, &owners))
+            .map(|dim| Some(numbered_along(dim, &self.dimensions, &owners)?.name.clone()))
             .collect();
         self.set_dimension_parents(parents);
 
         Ok(())
-    }
-
-    /// The name of the one dimension that owns every element of `dim`, when it
-    /// is another and numbers any of them otherwise.
-    fn owning_dimension(
-        &self,
-        dim: &Dimension,
-        owners: &HashMap<String, String>,
-    ) -> Option<String> {
-        let DimensionElements::Named(elements) = &dim.elements else {
-            return None;
-        };
-        let owner = owners.get(&canonical_name(elements.first()?))?;
-        let whole = self
-            .dimensions
-            .iter()
-            .find(|other| canonical_name(&other.name) == *owner)?;
-        let DimensionElements::Named(all) = &whole.elements else {
-            return None;
-        };
-        let place = |element: &String| {
-            all.iter()
-                .position(|other| canonical_name(other) == canonical_name(element))
-        };
-        let places: Vec<usize> = elements.iter().map(place).collect::<Option<_>>()?;
-        let renumbered = places.iter().enumerate().any(|(i, place)| i != *place);
-        renumbered.then(|| whole.name.clone())
     }
 
     /// Build a single dimension with recursive element expansion.
@@ -636,6 +609,34 @@ pub(in crate::mdl) fn element_owners(dimensions: &[Dimension]) -> HashMap<String
         }
     }
     owners
+}
+
+/// The dimension of `dimensions` along which Vensim numbers the elements of
+/// `dim`, where that is another and numbers any of them otherwise: the one that
+/// owns them all (`owners`, [`element_owners`]). The writer asks it what a
+/// dimension's name, read as a number, will be read as.
+pub(in crate::mdl) fn numbered_along<'a>(
+    dim: &Dimension,
+    dimensions: &'a [Dimension],
+    owners: &HashMap<String, String>,
+) -> Option<&'a Dimension> {
+    let DimensionElements::Named(elements) = &dim.elements else {
+        return None;
+    };
+    let owner = owners.get(&canonical_name(elements.first()?))?;
+    let whole = dimensions
+        .iter()
+        .find(|other| canonical_name(&other.name) == *owner)?;
+    let DimensionElements::Named(all) = &whole.elements else {
+        return None;
+    };
+    let place = |element: &String| {
+        all.iter()
+            .position(|other| canonical_name(other) == canonical_name(element))
+    };
+    let places: Vec<usize> = elements.iter().map(place).collect::<Option<_>>()?;
+    let renumbered = places.iter().enumerate().any(|(i, place)| i != *place);
+    renumbered.then_some(whole)
 }
 
 #[cfg(test)]

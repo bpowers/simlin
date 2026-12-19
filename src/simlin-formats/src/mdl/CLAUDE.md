@@ -131,6 +131,7 @@ Tests: `import_loss_tests.rs` (a sketch holding one of each) and [simlin-tests/t
   A variable defining only some elements of its dimensions is read back over the dimensions of exactly those elements (the reader's rule above), and the writer warns.
   Residual, a limit of the format: elements that differ, over a dimension sharing its elements with one declared earlier, read back over the earlier one (`writer_arrayed_tests`).
   An equation that computes a subscript (`aging[Age - 1]`) is written once per element, each computed index the element it comes to (`per_element_for_vensim`): Vensim "does not allow the use of numeric subscripts" (Reference Guide, VECTOR ELM MAP, vensim.com/documentation/22095.html).
+  So is an equation that reads the name of a part of a dimension as a number, where Vensim counts along the whole and the model along the part (`WriterContext::vensim_numbers_along`): each element gets the number the model computes.
   The save then opens with an equation for each element, and the writer warns of each such variable; an index that comes to no element is written `NaN`, which Vensim does not read, and the warning names the element.
 - **A line breaks only between tokens** (`pieces_for_wrapping`, the one place the writer continues an equation on another line), as the reader's own lexer finds them, since a continuation drops the white space after it: inside a quoted name it would write another name.
   Gate: `a_line_of_a_corpus_equation_breaks_only_between_tokens`.

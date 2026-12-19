@@ -21,6 +21,8 @@ mod lexer;
 mod normalizer;
 mod parser;
 #[cfg(test)]
+mod part_number_tests;
+#[cfg(test)]
 mod pulse_tests;
 mod reader;
 #[cfg(any(test, feature = "test-support"))]

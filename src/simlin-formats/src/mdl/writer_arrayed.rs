@@ -34,6 +34,7 @@ use std::fmt::Write;
 
 use simlin_base::ast::{Expr0, IndexExpr0, UnaryOp};
 use simlin_base::builtins::UntypedBuiltinFn;
+use simlin_base::common::{CanonicalDimensionName, CanonicalElementName};
 use simlin_base::datamodel::{self, GraphicalFunction};
 use simlin_base::lexer::LexerType;
 
@@ -975,6 +976,11 @@ fn lhs_groups<'a>(
 /// position. A `:EXCEPT:` default the elements follow is written into each
 /// element it fills; one that names no dimension so is kept.
 ///
+/// So is an equation that reads the number of an element of a dimension that
+/// Vensim numbers otherwise (`WriterContext::vensim_numbers_along`): the name of
+/// a part of a dimension is, to Vensim, the element's place in the whole, where
+/// XMILE counts along the part.
+///
 /// The file then says what the model computes and not how it was written:
 /// it opens with an equation for each element, and nothing reads the one
 /// equation back out of them. A warning says so for each variable, and names
@@ -999,12 +1005,15 @@ pub(super) fn per_element_for_vensim(
         .iter()
         .map(|d| simlin_base::common::canonicalize(d).into_owned())
         .collect();
-    let needs = |text: &str| {
-        Expr0::new(text, LexerType::Equation)
-            .ok()
-            .flatten()
-            .is_some_and(|expr| computes_an_index(&expr, &names))
-    };
+    let renumbered: Vec<String> = names
+        .iter()
+        .filter(|name| ctx.vensim_numbers_along(name).is_some())
+        .cloned()
+        .collect();
+    let holds = |text: &str, what: &dyn Fn(&Expr0) -> bool| matches!(Expr0::new(text, LexerType::Equation), Ok(Some(expr)) if what(&expr));
+    let computes = |text: &str| holds(text, &|expr| computes_an_index(expr, &names));
+    let needs =
+        |text: &str| computes(text) || holds(text, &|expr| reads_a_position(expr, &renumbered));
     let default_needs = applies && default.is_some_and(|text| needs(text));
     if !default_needs && !arms.iter().any(|(_, text, ..)| needs(text)) {
         return None;
@@ -1031,7 +1040,7 @@ pub(super) fn per_element_for_vensim(
             ctx,
             reads_nothing: std::cell::Cell::new(false),
         };
-        let written = simlin_base::ast::print_eqn(&element.expr(&expr));
+        let written = simlin_base::ast::print_eqn(&element.expr(&expr, None));
         if element.reads_nothing.get() {
             reads_nothing.borrow_mut().push(key.join(","));
         }
@@ -1084,9 +1093,26 @@ pub(super) fn per_element_for_vensim(
     }
     let applies = applies && kept_default.is_some();
     let reads_nothing = reads_nothing.into_inner();
+    let texts = arms.iter().map(|(_, text, ..)| text);
+    let why = if texts.chain(default).any(|text| computes(text)) {
+        "computes a subscript, which Vensim does not allow".to_string()
+    } else {
+        let numbers: Vec<String> = renumbered
+            .iter()
+            .filter_map(|dim| {
+                let along = ctx.vensim_numbers_along(dim)?;
+                let shown = display_dims(std::slice::from_ref(dim), ctx);
+                Some(format!("'{shown}', which Vensim counts along '{along}'"))
+            })
+            .collect();
+        format!(
+            "reads the numbers of the elements of {}",
+            numbers.join(", and of ")
+        )
+    };
     let mut message = format!(
-        "'{name}' computes a subscript, which Vensim does not allow, so its equation is \
-         written once per element, and the file opens with an equation for each element"
+        "'{name}' {why}, so its equation is written once per element, and the file opens with \
+         an equation for each element"
     );
     if !reads_nothing.is_empty() {
         message.push_str(&format!(
@@ -1243,22 +1269,40 @@ impl Element<'_> {
         self.names.iter().position(|n| *n == name)
     }
 
-    fn expr(&self, expr: &Expr0) -> Expr0 {
+    /// The number the name of the variable's dimension `k` stands for at this
+    /// element, as the engine reads it: in an index of an axis over `indexing`
+    /// where that is known.
+    fn number_of(&self, k: usize, indexing: Option<&CanonicalDimensionName>) -> f64 {
+        let dims = &self.ctx.dims;
+        let element = CanonicalElementName::from_raw(&self.keys[k]);
+        dims.get(&CanonicalDimensionName::from_raw(&self.names[k]))
+            .and_then(|dim| dims.position_as_a_value(dim, &element, indexing))
+            .unwrap_or(self.positions[k] + 1) as f64
+    }
+
+    /// `expr` at this element; `indexing` is the dimension of the axis it is an
+    /// index of, if it is one.
+    fn expr(&self, expr: &Expr0, indexing: Option<&CanonicalDimensionName>) -> Expr0 {
         let loc = expr.get_loc();
         match expr {
             Expr0::Const(..) => expr.clone(),
             Expr0::Var(name, _) => match self.dimension(name.as_str()) {
-                Some(k) => number(self.positions[k] as f64 + 1.0, loc),
+                Some(k) => number(self.number_of(k, indexing), loc),
                 None => expr.clone(),
             },
             Expr0::App(UntypedBuiltinFn(func, args), _) => Expr0::App(
-                UntypedBuiltinFn(func.clone(), args.iter().map(|a| self.expr(a)).collect()),
+                UntypedBuiltinFn(
+                    func.clone(),
+                    args.iter().map(|a| self.expr(a, indexing)).collect(),
+                ),
                 loc,
             ),
             Expr0::Subscript(ident, indexes, _) => {
                 let source = simlin_base::common::canonicalize(ident.as_str());
                 let mut written = Vec::with_capacity(indexes.len());
                 for (position, index) in indexes.iter().enumerate() {
+                    let axis = self.ctx.dim_at(&source, position);
+                    let axis = axis.map(CanonicalDimensionName::from_raw);
                     let index = match index {
                         IndexExpr0::Expr(Expr0::Var(name, var_loc)) => {
                             match self.dimension(name.as_str()) {
@@ -1279,13 +1323,13 @@ impl Element<'_> {
                                     self.reads_nothing.set(true);
                                     return number(f64::NAN, loc);
                                 }
-                                None => IndexExpr0::Expr(self.expr(e)),
+                                None => IndexExpr0::Expr(self.expr(e, axis.as_ref())),
                             }
                         }
-                        IndexExpr0::Expr(e) => IndexExpr0::Expr(self.expr(e)),
+                        IndexExpr0::Expr(e) => IndexExpr0::Expr(self.expr(e, axis.as_ref())),
                         IndexExpr0::Range(lo, hi, range_loc) => IndexExpr0::Range(
-                            Box::new(self.expr(lo)),
-                            Box::new(self.expr(hi)),
+                            Box::new(self.expr(lo, axis.as_ref())),
+                            Box::new(self.expr(hi, axis.as_ref())),
                             *range_loc,
                         ),
                         IndexExpr0::Wildcard(_)
@@ -1296,14 +1340,17 @@ impl Element<'_> {
                 }
                 Expr0::Subscript(ident.clone(), written.into(), loc)
             }
-            Expr0::Op1(op, inner, _) => Expr0::Op1(*op, Box::new(self.expr(inner)), loc),
-            Expr0::Op2(op, l, r, _) => {
-                Expr0::Op2(*op, Box::new(self.expr(l)), Box::new(self.expr(r)), loc)
-            }
+            Expr0::Op1(op, inner, _) => Expr0::Op1(*op, Box::new(self.expr(inner, indexing)), loc),
+            Expr0::Op2(op, l, r, _) => Expr0::Op2(
+                *op,
+                Box::new(self.expr(l, indexing)),
+                Box::new(self.expr(r, indexing)),
+                loc,
+            ),
             Expr0::If(c, t, f, _) => Expr0::If(
-                Box::new(self.expr(c)),
-                Box::new(self.expr(t)),
-                Box::new(self.expr(f)),
+                Box::new(self.expr(c, indexing)),
+                Box::new(self.expr(t, indexing)),
+                Box::new(self.expr(f, indexing)),
                 loc,
             ),
         }
@@ -1319,27 +1366,22 @@ impl Element<'_> {
     fn read_on(&self, source: &str, position: usize, k: usize) -> String {
         let key = &self.keys[k];
         let dims = &self.ctx.dims;
-        let axis = self.ctx.dim_at(source, position).and_then(|name| {
-            dims.get(&simlin_base::common::CanonicalDimensionName::from_raw(name))
-        });
-        let reader = dims.get(&simlin_base::common::CanonicalDimensionName::from_raw(
-            &self.names[k],
-        ));
+        let axis = self
+            .ctx
+            .dim_at(source, position)
+            .and_then(|name| dims.get(&CanonicalDimensionName::from_raw(name)));
+        let reader = dims.get(&CanonicalDimensionName::from_raw(&self.names[k]));
         match (axis, reader) {
             (Some(axis), Some(reader)) => dims
-                .resolve_mapped_read(
-                    axis,
-                    reader,
-                    &simlin_base::common::CanonicalElementName::from_raw(key),
-                )
+                .resolve_mapped_read(axis, reader, &CanonicalElementName::from_raw(key))
                 .map_or_else(|| key.clone(), |element| element.as_str().to_string()),
             _ => key.clone(),
         }
     }
 
     fn element_at(&self, source: &str, position: usize, index: &Expr0) -> Option<Option<Expr0>> {
-        let value = self.value(index)?;
         let dimension = self.ctx.dim_at(source, position)?;
+        let value = self.value(index, &CanonicalDimensionName::from_raw(dimension))?;
         let keys = axis_keys(dimension, self.ctx)?;
         let place = value.floor();
         if !(place >= 1.0 && place <= keys.len() as f64) {
@@ -1353,19 +1395,17 @@ impl Element<'_> {
         }))
     }
 
-    /// The value of a computed index at this element: numbers, the
-    /// variable's dimensions as positions, and arithmetic on them.
-    fn value(&self, expr: &Expr0) -> Option<f64> {
+    /// The value of a computed index of an axis over `axis` at this element:
+    /// numbers, the variable's dimensions as positions, and arithmetic on them.
+    fn value(&self, expr: &Expr0, axis: &CanonicalDimensionName) -> Option<f64> {
         use simlin_base::ast::BinaryOp;
         match expr {
             Expr0::Const(_, value, _) => Some(value.value()),
-            Expr0::Var(name, _) => {
-                Some(self.positions[self.dimension(name.as_str())?] as f64 + 1.0)
-            }
-            Expr0::Op1(UnaryOp::Positive, inner, _) => self.value(inner),
-            Expr0::Op1(UnaryOp::Negative, inner, _) => self.value(inner).map(|v| -v),
+            Expr0::Var(name, _) => Some(self.number_of(self.dimension(name.as_str())?, Some(axis))),
+            Expr0::Op1(UnaryOp::Positive, inner, _) => self.value(inner, axis),
+            Expr0::Op1(UnaryOp::Negative, inner, _) => self.value(inner, axis).map(|v| -v),
             Expr0::Op2(op, l, r, _) => {
-                let (l, r) = (self.value(l)?, self.value(r)?);
+                let (l, r) = (self.value(l, axis)?, self.value(r, axis)?);
                 match op {
                     BinaryOp::Add => Some(l + r),
                     BinaryOp::Sub => Some(l - r),

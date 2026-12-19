@@ -982,6 +982,31 @@ impl WriterContext {
         }
     }
 
+    /// The name of the dimension along which Vensim numbers the elements of
+    /// `dim`, where the model gives any of them another number: its name read as
+    /// a value is then not what Vensim would read.
+    fn vensim_numbers_along(&self, dim: &str) -> Option<&str> {
+        let declared = self.dimension(dim)?;
+        let along =
+            super::convert::numbered_along(declared, &self.dimensions, &self.element_owners)
+                .unwrap_or(declared);
+        let named = |dim: &datamodel::Dimension| {
+            self.dims.get(&CanonicalDimensionName::from_raw(&dim.name))
+        };
+        let (own, along_dim) = (named(declared)?, named(along)?);
+        let DimensionElements::Named(elements) = &declared.elements else {
+            return None;
+        };
+        elements
+            .iter()
+            .map(|element| CanonicalElementName::from_raw(element))
+            .any(|element| {
+                self.dims.position_as_a_value(own, &element, None)
+                    != along_dim.get_offset(&element).map(|offset| offset + 1)
+            })
+            .then_some(along.name.as_str())
+    }
+
     /// How `dim` spells its element `element` (any spelling of it), written;
     /// `None` when `dim` is not a named dimension holding it.
     fn declared_element(&self, dim: &str, element: &str) -> Option<String> {
