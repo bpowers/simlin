@@ -15,6 +15,8 @@ mod control;
 mod dimensions;
 #[cfg(test)]
 mod element_value_tests;
+#[cfg(test)]
+mod except_tests;
 mod external_data;
 mod helpers;
 #[cfg(test)]
@@ -94,7 +96,11 @@ pub(crate) struct ConversionContext<'input> {
     /// Used for ambiguous element resolution and BangElement formatting.
     /// First/largest match wins like xmutil's owner assignment.
     element_owners: HashMap<String, String>,
-    /// Maps dimension names (canonical) to their element lists (expanded).
+    /// Maps element names (canonical) to the one spelling the reader writes
+    /// each by in an equation's subscripts and element keys.
+    element_spellings: HashMap<String, String>,
+    /// Maps dimension names (canonical) to their element lists (expanded),
+    /// spelled by [`Self::element_spellings`].
     dimension_elements: HashMap<String, Vec<String>>,
     /// Lookup variables whose tables extrapolate: those a `TABXL` call names.
     extrapolate_lookups: HashSet<String>,
@@ -207,6 +213,7 @@ impl<'input> ConversionContext<'input> {
             formatter,
             synthetic_flows: Vec::new(),
             element_owners: HashMap::new(),
+            element_spellings: HashMap::new(),
             dimension_elements: HashMap::new(),
             extrapolate_lookups: HashSet::new(),
             raw_subscript_defs: HashMap::new(),

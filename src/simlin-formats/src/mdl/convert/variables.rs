@@ -20,7 +20,7 @@ use crate::mdl::builtins::{eq_lower_space, to_lower_space};
 use crate::mdl::xmile_compat::{quoted_space_to_underbar, space_to_underbar};
 
 use super::ConversionContext;
-use super::helpers::{canonical_name, cartesian_product, extract_metadata, extract_units, get_lhs};
+use super::helpers::{canonical_name, extract_metadata, extract_units, get_lhs};
 use super::multi_output::MultiOutputMaterialization;
 use super::types::{ConvertError, SymbolInfo, VariableType};
 use crate::mdl::xmile_compat::format_number;
@@ -440,7 +440,7 @@ impl<'input> ConversionContext<'input> {
         // Classify equations and determine parent dimensions
         struct ExpandedEquation<'a> {
             eq: &'a FullEquation<'a>,
-            element_keys: Vec<String>, // Cartesian product of expanded subscripts
+            element_keys: Vec<String>, // The elements its left-hand side defines
             lhs_subscripts: Vec<String>, // LHS subscript names (raw, for context building)
             has_except: bool,
         }
@@ -464,23 +464,10 @@ impl<'input> ConversionContext<'input> {
 
                 has_subscripted_eq = true;
 
-                // Expand each subscript (element -> single element, dimension -> all elements)
-                let mut dims: Vec<String> = Vec::new();
-                let mut expanded_elements: Vec<Vec<String>> = Vec::new();
-
-                for s in &lhs.subscripts {
-                    let sub_name = match s {
-                        Subscript::Element(n, _) | Subscript::BangElement(n, _) => n.as_ref(),
-                    };
-
-                    if let Some((dim, elements)) = self.expand_subscript(sub_name) {
-                        dims.push(dim);
-                        expanded_elements.push(elements);
-                    } else {
-                        // Unknown subscript - fall back to normal handling
-                        return Ok(None);
-                    }
-                }
+                let Some(defined) = self.defined_elements(lhs)? else {
+                    // Unknown subscript - fall back to normal handling
+                    return Ok(None);
+                };
 
                 // The equations must agree on how many dimensions the
                 // variable has. On each axis where their left-hand sides
@@ -489,10 +476,12 @@ impl<'input> ConversionContext<'input> {
                 // owners differ; the axis is then decided by the elements
                 // defined on it (`axis_dimension`, below).
                 if let Some(ref mut existing_dims) = parent_dims {
-                    if existing_dims.len() != dims.len() {
+                    if existing_dims.len() != defined.dims.len() {
                         return Ok(None);
                     }
-                    for (axis, (existing, new)) in existing_dims.iter_mut().zip(&dims).enumerate() {
+                    for (axis, (existing, new)) in
+                        existing_dims.iter_mut().zip(&defined.dims).enumerate()
+                    {
                         if existing == new {
                             continue;
                         }
@@ -505,54 +494,18 @@ impl<'input> ConversionContext<'input> {
                         }
                     }
                 } else {
-                    parent_dims = Some(dims);
+                    parent_dims = Some(defined.dims);
                 }
 
-                // Collect raw LHS subscript names for element context building
-                let lhs_subscripts: Vec<String> = lhs
-                    .subscripts
-                    .iter()
-                    .map(|s| match s {
-                        Subscript::Element(n, _) | Subscript::BangElement(n, _) => n.to_string(),
-                    })
-                    .collect();
-
-                // Compute Cartesian product of expanded elements
-                let mut element_keys = cartesian_product(&expanded_elements)?;
-
-                // Filter out excepted element keys when EXCEPT is present
                 let eq_has_except = lhs.except.is_some();
-                if let Some(ref except) = lhs.except {
-                    has_except_eq = true;
-                    let mut excepted_keys = std::collections::HashSet::new();
-                    for bracket_group in &except.subscripts {
-                        let mut except_expanded: Vec<Vec<String>> = Vec::new();
-                        for s in bracket_group {
-                            let sub_name = match s {
-                                Subscript::Element(n, _) | Subscript::BangElement(n, _) => {
-                                    n.as_ref()
-                                }
-                            };
-                            if let Some((_dim, elements)) = self.expand_subscript(sub_name) {
-                                except_expanded.push(elements);
-                            }
-                        }
-                        if !except_expanded.is_empty() {
-                            for key in cartesian_product(&except_expanded)? {
-                                excepted_keys.insert(key);
-                            }
-                        }
-                    }
-                    element_keys.retain(|k| !excepted_keys.contains(k));
-                }
-
-                if !eq_has_except && !element_keys.is_empty() {
+                has_except_eq |= eq_has_except;
+                if !eq_has_except && !defined.keys.is_empty() {
                     has_non_except_eq = true;
                 }
                 expanded_eqs.push(ExpandedEquation {
                     eq,
-                    element_keys,
-                    lhs_subscripts,
+                    element_keys: defined.keys,
+                    lhs_subscripts: defined.subscripts,
                     has_except: eq_has_except,
                 });
             } else {

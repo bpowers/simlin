@@ -29,6 +29,8 @@ For the design and the Vensim format notes, see [docs/design/mdl-parser.md](/doc
     That Vensim runs a variable whose equations define only some elements of a dimension over those elements is Vensim's (`test/test-models/tests/except_subranges`, whose `my var2` Vensim saves over X and Z only); which of several dimensions holding them it is over is Simlin's rule, since Vensim keeps no dimension per variable.
     An axis no declared dimension holds leaves the variable unarrayed.
     Rows: `convert/axis_dimension_tests.rs`.
+  - **An equation defines the elements its left-hand side names, less those it excepts** (`dimensions.rs`'s `defined_elements`, the one owner for a variable's equations and for a stock's rate, which the reader takes apart from its initial value; `convert/except_tests.rs`).
+    An element is spelled one way wherever the reader writes it (`element_spellings`), since Vensim's names do not depend on case and equations are matched to elements by those names.
   - **An `:EXCEPT:` default fills no element**: it applies only where every element has a slot, so an excepted element nothing defines stays undefined (the engine's rule, unverified).
   - **A number list defines the elements its left-hand side does, less those it excepts, one number each, in order** (`convert/number_list_tests.rs`).
     A list of another length, or one no element takes numbers from, is refused: which number an element would take is a guess.

@@ -10,9 +10,7 @@ use simlin_base::datamodel::{Equation, GraphicalFunction};
 
 use super::ConversionContext;
 use super::control::Control;
-use super::helpers::{
-    canonical_name, cartesian_product, equation_is_stock, extract_first_units, get_lhs,
-};
+use super::helpers::{canonical_name, equation_is_stock, extract_first_units, get_lhs};
 use super::types::{SyntheticFlow, VariableType};
 use crate::mdl::ast::{
     BinaryOp, CallKind, Equation as MdlEquation, Expr, FullEquation, Subscript, UnaryOp,
@@ -410,28 +408,10 @@ impl<'input> ConversionContext<'input> {
                 continue;
             }
 
-            // Expand subscripts to get dimension names and element keys.
-            // `lhs_sub_names` keeps the LHS subscript names (parallel to
-            // `expanded_elements`) so `build_element_context` can map each
-            // cartesian element key back to per-dimension elements.
-            let mut dims: Vec<String> = Vec::new();
-            let mut expanded_elements: Vec<Vec<String>> = Vec::new();
-            let mut lhs_sub_names: Vec<String> = Vec::new();
-
-            for s in &lhs.subscripts {
-                let sub_name = match s {
-                    Subscript::Element(n, _) | Subscript::BangElement(n, _) => n.as_ref(),
-                };
-
-                if let Some((dim, elements)) = self.expand_subscript(sub_name) {
-                    dims.push(dim);
-                    expanded_elements.push(elements);
-                    lhs_sub_names.push(sub_name.to_string());
-                } else {
-                    // Unknown subscript - skip this equation
-                    continue;
-                }
-            }
+            // An equation the stock's own reading does not expand either.
+            let Some(defined) = self.defined_elements(lhs).ok()? else {
+                continue;
+            };
 
             // The same agreement the stock's own equations are held to
             // (`build_variable_with_elements`): one number of dimensions,
@@ -439,10 +419,12 @@ impl<'input> ConversionContext<'input> {
             // the left-hand sides otherwise disagree on settled with the
             // stock's by the elements defined on it.
             if let Some(ref mut existing_dims) = all_dims {
-                if existing_dims.len() != dims.len() {
+                if existing_dims.len() != defined.dims.len() {
                     continue;
                 }
-                for (axis, (existing, new)) in existing_dims.iter_mut().zip(&dims).enumerate() {
+                for (axis, (existing, new)) in
+                    existing_dims.iter_mut().zip(&defined.dims).enumerate()
+                {
                     if existing == new {
                         continue;
                     }
@@ -453,9 +435,8 @@ impl<'input> ConversionContext<'input> {
                     }
                 }
             } else {
-                all_dims = Some(dims);
+                all_dims = Some(defined.dims);
             }
-            all_lhs_subscripts.push(lhs_sub_names.clone());
 
             // The rate is resolved PER ELEMENT through the shared per-element
             // context (subrange shift-mapping included), as the regular
@@ -464,13 +445,13 @@ impl<'input> ConversionContext<'input> {
             // lower]`), and one element's equation holds that element's
             // slice of it, else `<stock>_net_flow` is MismatchedDimensions
             // (#559; C-LEARN's `c_in_deep_ocean_net_flow`).
-            let element_keys = cartesian_product(&expanded_elements).ok()?;
-            for key in element_keys {
+            for key in defined.keys {
                 let element_parts: Vec<&str> = key.split(',').collect();
-                let ctx = self.build_element_context(&lhs_sub_names, &element_parts);
+                let ctx = self.build_element_context(&defined.subscripts, &element_parts);
                 let rate = self.formatter.format_expr_with_context(rate_expr, &ctx);
                 element_rates.insert(key, rate);
             }
+            all_lhs_subscripts.push(defined.subscripts);
         }
 
         let mut dims = all_dims?;
