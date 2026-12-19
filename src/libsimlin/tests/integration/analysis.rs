@@ -348,6 +348,26 @@ fn test_get_incoming_links_lists_variables_of_the_model_not_module_reads() {
         vec!["child\u{00B7}output".to_string(), "k".to_string()]
     );
 
+    // A table that something is looked up in is read, as the diagram's sync
+    // draws it, and so is what an equation in error, or none yet, names.
+    let table = datamodel::GraphicalFunction {
+        kind: datamodel::GraphicalFunctionKind::Continuous,
+        x_points: None,
+        y_points: vec![0.0, 1.0],
+        x_scale: datamodel::GraphicalFunctionScale { min: 0.0, max: 1.0 },
+        y_scale: datamodel::GraphicalFunctionScale { min: 0.0, max: 1.0 },
+    };
+    let looked_up = TestProject::new("looked_up")
+        .aux_with_gf("t", "", table)
+        .aux("k", "1", None)
+        .aux("reader", "LOOKUP(t, k)", None)
+        .aux("wrong", "nosuch(k) + t", None)
+        .aux("typing", "k * (", None)
+        .build_datamodel();
+    assert_eq!(incoming(&looked_up, "reader"), ["k", "t"]);
+    assert_eq!(incoming(&looked_up, "wrong"), ["k", "t"]);
+    assert_eq!(incoming(&looked_up, "typing"), ["k"]);
+
     // The same spelling with a module `child`: a module-output read, listed
     // as nothing.
     let mut module_read = TestProject::new("module_read")
