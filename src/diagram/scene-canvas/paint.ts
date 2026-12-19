@@ -13,7 +13,7 @@ import type { SceneElement, SceneLabel, ScenePaint, SceneShape } from '@simlin/e
 import { Dark2 } from '../colors';
 import type { Picture } from './picture';
 import { sparkline, type SparklineGeometry } from './sparkline';
-import type { DiagramTheme } from './theme';
+import { LABEL_FONTS, type DiagramTheme } from './theme';
 
 /** Where the canvas looks: the offset in the model's units, and the zoom. */
 export interface View {
@@ -303,7 +303,7 @@ function paintWarning(ctx: CanvasRenderingContext2D, theme: DiagramTheme, elemen
 function paintLabel(ctx: CanvasRenderingContext2D, theme: DiagramTheme, label: SceneLabel, selected: boolean): void {
   // Spaces at the ends and in a row show as SVG shows them.
   const lines = label.lines.map(({ text, x, y }) => ({ text: text.trim().replace(/\s+/g, ' '), x, y }));
-  ctx.font = `${label.fontWeight} ${label.fontSize}px ${theme.font}`;
+  ctx.font = `${label.fontWeight} ${label.fontSize}px ${LABEL_FONTS}`;
   ctx.textAlign = ALIGN[label.anchor];
   ctx.textBaseline = label.baseline;
   if (label.halo) {

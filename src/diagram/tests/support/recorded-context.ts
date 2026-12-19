@@ -11,6 +11,7 @@ export interface Mark {
   readonly width: number;
   readonly alpha: number;
   readonly dash: readonly number[];
+  readonly font: string;
 }
 
 /** A `Path2D` that is a list of calls. */
@@ -65,6 +66,7 @@ export function recordedContext(): RecordedContext {
               width: state.lineWidth as number,
               alpha: state.globalAlpha as number,
               dash,
+              font: String(state.font ?? ''),
             });
           }
         },

@@ -41,7 +41,6 @@ const theme = Object.fromEntries(
     'targetBad',
     'warning',
     'selectionBox',
-    'font',
   ].map((name) => [name, name]),
 ) as unknown as DiagramTheme;
 
@@ -190,6 +189,13 @@ describe('paint', () => {
     expect(asIs[4].alpha).toBe(1);
     expect(text(painted([stock], { selection: new Set([stock.uid]) }))[4].style).toBe('selected');
     expect(text(painted([stock], { naming: stock.uid }))).toEqual([]);
+  });
+
+  it('writes in the fonts the SVG canvas does, which matter where Roboto is missing', () => {
+    const css = fs.readFileSync(path.join(__dirname, '..', 'drawing', 'Canvas.module.css'), 'utf8');
+    const [, family] = /\.canvas text \{[^}]*font-family: ([^;]+);/.exec(css)!;
+    const { font } = painted([named('fish_stock')]).find(({ op }) => op === 'fillText')!;
+    expect(font.replace(/'/g, '"')).toBe(`300 12px ${family}`);
   });
 
   const time = Float64Array.from({ length: 10 }, (_, i) => i);

@@ -6,6 +6,8 @@ import * as React from 'react';
 
 import type { SceneLabel } from '@simlin/engine/scene';
 
+import { LABEL_FONTS } from './theme';
+
 import styles from './SceneCanvas.module.css';
 
 /** Room around the text, in the diagram's units. */
@@ -66,6 +68,7 @@ export function NameEditor(props: NameEditorProps): React.ReactElement {
         value={text}
         style={{
           height: lines.length * LINE_HEIGHT * zoom,
+          fontFamily: LABEL_FONTS,
           fontSize: label.fontSize * zoom,
           lineHeight: `${LINE_HEIGHT * zoom}px`,
           textAlign: ({ start: 'left', middle: 'center', end: 'right' } as const)[label.anchor],

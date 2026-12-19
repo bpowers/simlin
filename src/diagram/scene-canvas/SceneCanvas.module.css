@@ -46,7 +46,6 @@
   resize: none;
   overflow: hidden;
   white-space: pre;
-  font-family: var(--font-family-base);
   font-weight: 300;
   color: var(--color-black);
   background: var(--color-white);

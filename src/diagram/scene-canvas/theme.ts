@@ -2,6 +2,9 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
+/** What names on a diagram are written in: Roboto, and where the page has none, what `.canvas text` falls back to. */
+export const LABEL_FONTS = "'Roboto', 'Open Sans', 'Arial', sans-serif";
+
 /** The colours of a diagram, by what they are for. */
 export interface DiagramTheme {
   readonly black: string;
@@ -16,7 +19,6 @@ export interface DiagramTheme {
   readonly targetBad: string;
   readonly warning: string;
   readonly selectionBox: string;
-  readonly font: string;
 }
 
 const TOKENS: Readonly<Record<keyof DiagramTheme, string>> = {
@@ -32,7 +34,6 @@ const TOKENS: Readonly<Record<keyof DiagramTheme, string>> = {
   targetBad: '--color-target-bad',
   warning: '--color-indicator-warning',
   selectionBox: '--color-drag-selection',
-  font: '--font-family-base',
 };
 
 /** The theme an element is in: the tokens of `theme.css` as they apply to it. */
