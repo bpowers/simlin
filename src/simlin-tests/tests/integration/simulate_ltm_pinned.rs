@@ -1201,7 +1201,7 @@ fn pinned_scalar_feeder_agg_loop_dedups_in_exhaustive_mode() {
 /// eventually non-zero, and negative (it is a balancing loop).
 ///
 /// `#[ignore]`d for runtime only: C-LEARN's debug-mode parse +
-/// LTM-discovery compile measures ~35s against the 3-minute
+/// LTM-discovery compile measures ~35s against the workspace
 /// `cargo test --workspace` budget (see the design plan's "Additional
 /// Considerations"). Run with:
 ///   scripts/gates.sh clearn_pinned_climate_loop_is_scored

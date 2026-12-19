@@ -729,7 +729,7 @@ fn discovery_arms_race_matches_vm() {
 /// `#[ignore]`d because compiling C-LEARN's 1.4 MB MDL to wasm is slow
 /// (the wasm compile is heavier than the VM compile this test's
 /// VM-side peer `clearn_ltm_discovery_compiles` already runs at
-/// `#[ignore]`); running it counts against the 3-minute
+/// `#[ignore]`); running it counts against the workspace
 /// `cargo test --workspace` cap if left in the default suite. Run
 /// with:
 ///     scripts/gates.sh --nocapture discovery_clearn_matches_vm_wasm

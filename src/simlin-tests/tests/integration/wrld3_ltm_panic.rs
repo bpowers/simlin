@@ -97,7 +97,7 @@ fn wrld3_ltm_compilation_finishes_in_time() {
 ///
 /// Gated with `#[ignore]` because Johnson's algorithm on WRLD3's 166-node
 /// SCC takes ~30s in debug -- over the per-test budget and a meaningful
-/// fraction of the 180s workspace cap.  The sibling
+/// fraction of the workspace's wall-clock cap.  The sibling
 /// `wrld3_ltm_compilation_finishes_in_time` already protects the
 /// every-push compilation path under its own 60s thread budget.  Run this
 /// one on demand when changing enumeration logic:
