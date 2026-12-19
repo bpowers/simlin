@@ -176,19 +176,19 @@ export class Hand {
     const before = this.props;
     this.props = props;
     const given = windowOf(props);
-    if (!sameWindow(given, this.given)) {
-      this.given = given;
-      // What it was told comes back as what is shown; anything else is a window
-      // the host moved, which ends a pan, a pinch or a coast.
-      if (!sameWindow(given, this.view)) {
-        this.stopCoast();
-        clearTimeout(this.settling);
-        this.unsettled = false;
-        this.view = given;
-        if (this.act?.kind === 'pan' || this.act?.kind === 'pinch') {
-          this.act = undefined;
-          this.down.clear();
-        }
+    const moved = !sameWindow(given, this.given);
+    this.given = given;
+    // At rest, what is shown is the window the host has. While it is being moved
+    // here the host has the one from before, and if that changes the host moved
+    // it, which ends a pan, a pinch or a coast.
+    if (!sameWindow(given, this.view) && (moved || !this.unsettled)) {
+      this.stopCoast();
+      clearTimeout(this.settling);
+      this.unsettled = false;
+      this.view = given;
+      if (this.act?.kind === 'pan' || this.act?.kind === 'pinch') {
+        this.act = undefined;
+        this.down.clear();
       }
     }
     if (props.readOnly && !before.readOnly) {

@@ -805,6 +805,32 @@ for (const canvas of ['svg', 'scene'] as readonly CanvasKind[]) {
       expect((440 + y) * zoom).toBeCloseTo(400, 6);
     });
 
+    it('V6: a window the engine will not keep goes back to the one it has', async () => {
+      const p = await open();
+      p.refuseNext();
+      p.wheel(NOTHING, { x: 25, y: 10 });
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      await p.settled();
+      expect(p.window()).toEqual({ x: 0, y: 0, zoom: 1 });
+    });
+
+    it('V6: an edit that lands while the window is being moved does not move it back', async () => {
+      const p = await open();
+      p.wheel(NOTHING, { x: 25, y: 10 });
+      const ops = [{ type: 'setEquation' as const, payload: { ident: 'z', equation: '3' } }];
+      await p.controller.enqueueModelEdit({
+        label: 'equation',
+        buildPatch: () => ({ models: [{ name: 'main', ops }] }),
+      });
+      await p.settled();
+      expect(p.windows).toEqual([]);
+      expect(p.window()).toEqual({ x: -25, y: -10, zoom: 1 });
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      await p.settled();
+      expect(p.windows).toEqual([{ x: -25, y: -10, zoom: 1 }]);
+      expect(p.window()).toEqual({ x: -25, y: -10, zoom: 1 });
+    });
+
     it('V7: a window the host moves is taken at once, and ends a pan', async () => {
       const p = await open();
       p.press(NOTHING, { shift: true });
