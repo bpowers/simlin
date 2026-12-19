@@ -13,6 +13,7 @@ mod models;
 mod runs;
 mod text;
 mod values;
+mod written_out;
 
 use std::sync::Arc;
 

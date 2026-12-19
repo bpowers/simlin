@@ -25,7 +25,8 @@ The root `CLAUDE.md` holds the development rules; this file is a map of where fu
 - **A finding is whose it is.**
   `Flat::finding` names the variable that a person wrote, in the model they wrote it in, once however many uses that model has.
 - **Every element is as if it had been written out.**
-  An array equation means its elements' equations.
+  An array equation means its elements' equations; `tests/written_out.rs` holds random models to that, a few hundred in the suite and many as a gate.
+  When a part of the language that arrays can have is added, add it to the generator there.
 - **What is checked is checked of each.**
   Equations worked out together, the edges of a graph, the elements of a list: a check of the first or of a neighbour does not stand for the rest.
   An order that misses one edge, or one equation too many in a group, gives a wrong number and says nothing.
