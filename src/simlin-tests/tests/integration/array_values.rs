@@ -1063,6 +1063,16 @@ fn a_sum_reads_a_row_only_where_its_condition_does() {
             expected.iter().map(|(name, v)| (*name, &v[..])).collect();
         assert_computes(&over_e_and_d(&aux_t("E", equation)), &expected);
     }
+    // A recurrence whose first row is a number reads no row there.
+    assert_computes(
+        &over_e_and_d(&aux_t("E,D", "SUM(IF E > 1 THEN t[E - 1, *] ELSE 1) + D")),
+        &[
+            ("t[p,a]", &[4.0; 3]),
+            ("t[p,c]", &[6.0; 3]),
+            ("t[q,a]", &[16.0; 3]),
+            ("t[r,a]", &[52.0; 3]),
+        ],
+    );
     // Where the row that is taken is no row, it is still told.
     assert_refused(
         &over_e_and_d(&aux_t("E", "SUM(IF E > 0 THEN m[E - 1, *] * 2 ELSE k[*])")),

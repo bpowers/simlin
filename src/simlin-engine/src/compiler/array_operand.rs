@@ -828,6 +828,18 @@ impl Materializer<'_> {
             ArrayView::contiguous(source_view.dims)
         };
 
+        // A branch the element does not take has said its shape, and is no read.
+        let mut operand = operand;
+        while let Expr::If(cond, taken, other, _) = &mut operand
+            && let Expr::Const(value, _) = **cond
+        {
+            let taken = if crate::vm::is_truthy(value) {
+                taken
+            } else {
+                other
+            };
+            operand = std::mem::replace(taken, Expr::Const(0.0, Default::default()));
+        }
         self.materialize_at(operand, view, None, group)
     }
 }
