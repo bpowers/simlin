@@ -180,10 +180,10 @@ describe('Editor details-panel drafts', () => {
     });
   }
 
-  function openPanel(): RenderResult {
+  function openPanel(over: Partial<EditorProps> = {}): RenderResult {
     let result!: RenderResult;
     act(() => {
-      result = render(React.createElement(Editor, makeProps()));
+      result = render(React.createElement(Editor, { ...makeProps(), ...over } as EditorProps));
     });
     act(() => {
       canvasProps!.onSetSelection(new Set([1]));
@@ -259,6 +259,36 @@ describe('Editor details-panel drafts', () => {
     await appendUnits(container, ' per year');
     press();
     expect(modelEdits).toHaveLength(2);
+  });
+
+  it('a draft is unsaved while it differs, and leaving submits it before the project is closed', async () => {
+    const said: unknown[] = [];
+    rs.spyOn(ProjectController.prototype, 'close').mockImplementation(async () => {
+      said.push(`closed with ${modelEdits.length}`);
+      return true;
+    });
+    const { container, unmount } = openPanel({ onUnsaved: (unsaved) => said.push(unsaved), onClose: () => {} });
+    await appendUnits(container, '!');
+    expect(said).toEqual([true]);
+    const editor = unitsEditor(container);
+    await act(async () => {
+      Transforms.delete(editor, { at: SlateEditor.end(editor, []), distance: 1, unit: 'character', reverse: true });
+      editor.onChange();
+      await Promise.resolve();
+    });
+    expect(said).toEqual([true, false]);
+    await appendUnits(container, ' per year');
+    act(() => unmount());
+    expect(said.slice(0, 4)).toEqual([true, false, true, 'closed with 1']);
+    const patch = modelEdits[0].buildPatch(baseProject());
+    expect(patch.models![0].ops).toEqual([{ type: 'setUnits', payload: { ident: 'x', units: 'people per year' } }]);
+  });
+
+  it('a host that shows another version of the project instead gets no draft on the unmount', async () => {
+    const { container, unmount } = openPanel();
+    await appendUnits(container, ' per year');
+    act(() => unmount());
+    expect(modelEdits).toEqual([]);
   });
 
   it('a press inside the panel does not flush', async () => {

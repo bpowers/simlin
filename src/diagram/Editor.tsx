@@ -399,7 +399,8 @@ interface EditorPropsBase {
   // The initial project has changes that were never saved: they are, at once.
   initialProjectUnsaved?: boolean;
   // Told when there starts and stops being something that `onSave` has not
-  // taken: an edit on its way to the engine, or a save that has not gone well.
+  // taken: text typed in the details panel and not submitted, an edit on its way
+  // to the engine, or a save that has not gone well.
   // It is told after the unmount as well, while `onClose` says it is closing.
   onUnsaved?: (unsaved: boolean) => void;
   // For a host that can go on without the Editor: on unmount what is not saved
@@ -459,6 +460,9 @@ interface EditorRefs {
   // registerDraftFlush). A canvas press calls it before the gesture starts; it
   // returns true when it submitted a changed draft.
   draftFlush: (() => boolean) | undefined;
+  // Whether the panel holds a draft, and what tells the host of what is unsaved.
+  hasDraft: boolean;
+  tellUnsaved: (() => void) | undefined;
   // The latest pending model-only submission per target (model, label,
   // variable), until it settles. A panel's flush on a canvas press and its blur
   // afterwards submit the same draft; a submission identical to the LATEST
@@ -561,6 +565,8 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
       liveSnapshotUrl: undefined,
       gestureLive: false,
       draftFlush: undefined,
+      hasDraft: false,
+      tellUnsaved: undefined,
       pendingModelEdits: new Map<string, { readonly content: string; readonly landed: Promise<boolean> }>(),
       pendingPanelSubmissions: new Map<string, PendingSubmission>(),
       heldPanelKey: undefined,
@@ -648,11 +654,12 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     setState({ controllerSnapshot: controller.getSnapshot() });
     let unsaved = false;
     const tellUnsaved = (): void => {
-      if (controller.getSnapshot().unsaved !== unsaved) {
+      if ((controller.getSnapshot().unsaved || r.hasDraft) !== unsaved) {
         unsaved = !unsaved;
         latest.current.props.onUnsaved?.(unsaved);
       }
     };
+    r.tellUnsaved = tellUnsaved;
     tellUnsaved();
     r.unsubscribe = controller.subscribe(() => {
       const c = r.controller;
@@ -717,6 +724,11 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
       }
 
       const { onClose } = latest.current.props;
+      if (onClose) {
+        // As a click elsewhere submits what is typed in the panel, so does
+        // leaving. The panel is still there: a parent is cleaned up first.
+        r.draftFlush?.();
+      }
       if (r.unsubscribe) {
         // While it is closing the host still hears what is not saved; the
         // controller drops the subscription when it is done.
@@ -2587,6 +2599,8 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
   }, []);
 
   const handleDraftStateChange = React.useCallback((hasDraft: boolean): void => {
+    r.hasDraft = hasDraft;
+    r.tellUnsaved?.();
     setStateRaw((prev) => (prev.panelHasDraft === hasDraft ? prev : { ...prev, panelHasDraft: hasDraft }));
   }, []);
 

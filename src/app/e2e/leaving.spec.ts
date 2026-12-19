@@ -206,6 +206,28 @@ test('one project is never saved over another that is opened straight from it', 
   expect(equations).toEqual(['111', '222']);
 });
 
+for (const [field, y, text] of [
+  ['equation', 178, '77'],
+  ['units', 242, 'widgets'],
+] as const) {
+  test(`text typed in the ${field} is saved by leaving, and asked for before the tab is closed`, async ({ page }) => {
+    await site.keep('text', model());
+    await site.open(page, 'text', false);
+    await exit(page);
+    await go(page, '/me/text');
+    await page.locator('svg.simlin-canvas circle').first().click();
+    await page.mouse.click(1000, y);
+    await page.keyboard.type(text);
+    const shown = await page.evaluate(() => document.activeElement!.textContent!.replace('\uFEFF', ''));
+    expect(shown).toContain(text);
+    expect(await closeTab(page, false)).toBe(true);
+    await page.goBack();
+    await expect(home(page)).toBeVisible();
+    await expect.poll(async () => (await site.saved('text')).auxiliaries[0][field]).toBe(shown);
+    expect(await closeTab(page, true)).toBe(false);
+  });
+}
+
 test('signing out waits for the project that was just left', async ({ page }) => {
   await site.keep('out', model());
   await site.open(page, 'out', false);
