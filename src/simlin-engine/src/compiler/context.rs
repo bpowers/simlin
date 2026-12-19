@@ -2650,9 +2650,10 @@ impl Context<'_> {
     /// (`test/sdeverywhere/models/vector`); of one named by dimensions alone,
     /// `VECTOR ELM MAP(x[D], off[D])`, no run does, and it is unverified.
     ///
-    /// A source that is worked out rather than read is refused by Vensim; here
-    /// it is the array of its values, counted from the first
-    /// (`super::array_operand`).
+    /// A source that is worked out rather than read is refused by Vensim, and
+    /// here in a reduction. In an equation for each element it is the array of
+    /// its values, counted from the first (`super::array_operand`,
+    /// `test/vector_computed_operand`).
     ///
     /// A `*` is the element each term of a reduction is for, as it is in
     /// `SUM(x[*] * w[*])` and as Vensim's `x[D!]` is, so a mapping reduced in
@@ -2673,6 +2674,14 @@ impl Context<'_> {
                 _ => None,
             }
         }
+        let worked_out = || {
+            sim_err!(
+                NotSimulatable,
+                "the first argument of VECTOR ELM MAP has to be a variable, for the offsets to \
+                 go over; give the value that is worked out there a variable of its own"
+                    .to_string()
+            )
+        };
         let at_the_element = self.with_array_operand(NamedAxes::Along(None));
         let ctx = if self.in_array_producer() {
             self
@@ -2684,13 +2693,7 @@ impl Context<'_> {
                 // A helper holds the equation's own values, and the offsets
                 // would go over those and not over a variable of the model.
                 if crate::capture::synthetic_parent(id.as_str()).is_some() {
-                    return sim_err!(
-                        NotSimulatable,
-                        "the first argument of VECTOR ELM MAP has to be a variable, for the \
-                         offsets to go over; give the value that is worked out there a variable \
-                         of its own"
-                            .to_string()
-                    );
+                    return worked_out();
                 }
                 let mut lowered = ctx.lower_from_expr3(source)?;
                 // An index that reads an array names an element for each of it.
@@ -2707,6 +2710,9 @@ impl Context<'_> {
                 }
                 list_the_elements(&mut lowered);
                 lowered
+            }
+            None if self.preserve_wildcards_for_iteration && !self.in_array_producer() => {
+                return worked_out();
             }
             None => self
                 .with_array_operand(NamedAxes::Whole)

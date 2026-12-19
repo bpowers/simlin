@@ -1186,6 +1186,20 @@ fn a_mapping_of_a_value_kept_beside_the_equation_is_refused() {
             "has to be a variable",
         );
     }
+    // Nor is one worked out in place mapped in a reduction, where each term would
+    // be counted from the first value and not from its own.
+    for equation in [
+        "SUM(VECTOR ELM MAP(w[*] * 1, 0 * w[*]))",
+        "MAX(VECTOR ELM MAP(w[*] + v[*], v[*]))",
+        "SUM(1 + VECTOR ELM MAP(VECTOR ELM MAP(w[*], v[*]), 0 * w[*]))",
+        "SUM(VECTOR ELM MAP(-w[*], 0))",
+    ] {
+        assert_refused(
+            &over_e_and_d(&aux_t("", equation)),
+            "t",
+            "has to be a variable",
+        );
+    }
     // A lag of an element that is named is a read of the variable's last step.
     assert_computes(
         &over_e_and_d(&aux_t("E", "VECTOR ELM MAP(PREVIOUS(y[p], 0), v[E])")),
