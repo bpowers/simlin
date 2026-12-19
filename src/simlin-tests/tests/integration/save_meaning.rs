@@ -115,6 +115,15 @@ const TABLE_INPUT: Cause = Format(
 const PULSE_SPELLED: Cause = Format(
     "Vensim's PULSE is another function, so an XMILE PULSE is written as the comparison it makes",
 );
+// The engine refuses each of these models as it stands. An XMILE stock names
+// its flows without subscripts; a save writes the ones Vensim needs, and the
+// reader takes a rate that reads a flow so for a net flow.
+const FLOW_OF_THE_SAME_ELEMENTS: Cause = Format(
+    "a flow over another dimension of its stock's elements is written as Vensim runs it, by element, so the save simulates where the model does not",
+);
+const FLOW_OF_OTHER_ELEMENTS: Cause = Format(
+    "a flow over a dimension unrelated to its stock's is written over its own, and the error is then the net flow's",
+);
 const FUNCTION_AS_TABLE: Cause = Defect(
     "the XMILE reader takes a call of a function the engine lacks (VMAX, COSH) for a table, and the save writes the call",
 );
@@ -141,6 +150,8 @@ const EXPECTED: &[Expected] = &[
     row("test/modules_with_complex_idents/modules_with_complex_idents.stmx", Xmile, Mdl, Refused, ONE_MODEL),
     row("test/queues/minimal_queue.xmile", Xmile, Mdl, ResultsChange, SPECIAL_STOCK),
     row("test/queues/queue_drain.xmile", Xmile, Mdl, ResultsChange, SPECIAL_STOCK),
+    row("test/sdeverywhere/models/arrays_cname/arrays_cname.xmile", Xmile, Mdl, Definition, FLOW_OF_OTHER_ELEMENTS),
+    row("test/sdeverywhere/models/arrays_varname/arrays_varname.xmile", Xmile, Mdl, Definition, FLOW_OF_OTHER_ELEMENTS),
     row("test/sdeverywhere/models/directsubs/directsubs.xmile", Xmile, Mdl, ResultsChange, UNREADABLE),
     row("test/test-models/samples/arrays/non-a2a/non-a2a-gf.stmx", Xmile, Mdl, Definition, TABLE_INPUT),
     row("test/test-models/samples/bpowers-hares_and_lynxes_modules/model.stmx", Xmile, Mdl, Refused, ONE_MODEL),
@@ -172,6 +183,7 @@ const EXPECTED: &[Expected] = &[
     row("test/test-models/tests/subscript_multiples/test_multiple_subscripts.stmx", Xmile, Mdl, ResultsChange, UNREADABLE),
     row("test/test-models/tests/subscript_subranges/test_subscript_subrange.stmx", Xmile, Mdl, ResultsChange, UNREADABLE),
     row("test/test-models/tests/subscript_subranges_equal/test_subscript_subrange_equal.stmx", Xmile, Mdl, ResultsChange, UNREADABLE),
+    row("test/test-models/tests/subscript_switching/subscript_switching.xmile", Xmile, Mdl, ResultsChange, FLOW_OF_THE_SAME_ELEMENTS),
     row("test/test-models/tests/subscript_updimensioning/test_subscript_updimensioning.stmx", Xmile, Mdl, ResultsChange, UNREADABLE),
     row("test/test-models/tests/subscripted_flows/test_subscripted_flows.stmx", Xmile, Mdl, ResultsChange, UNREADABLE),
     row("test/test-models/tests/subscripted_trig/test_subscripted_trig.xmile", Xmile, Mdl, Definition, FUNCTION_AS_TABLE),

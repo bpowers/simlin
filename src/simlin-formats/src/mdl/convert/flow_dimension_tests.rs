@@ -53,7 +53,7 @@ const ROWS: &[Row] = &[
     // The same dimensions in another order, and one mapped to the other's:
     // the engine reads these as one.
     (
-        "A: x, y ~~|\nB: p, q ~~|\nf[A, B] = 1, 2; 3, 4; ~~|\ns[B, A] = INTEG(f[B, A], 0) ~~|\n",
+        "A: x, y ~~|\nB: p, q ~~|\nf[A, B] = 1, 2; 3, 4; ~~|\ns[B, A] = INTEG(f[A, B], 0) ~~|\n",
         &[("p,x", 1.0), ("p,y", 3.0), ("q,x", 2.0), ("q,y", 4.0)],
         "f",
     ),
@@ -66,6 +66,24 @@ const ROWS: &[Row] = &[
         "A: a1, a2 -> B ~~|\nB: b1, b2 ~~|\nf[B] = 1, 2 ~~|\ns[A] = INTEG(f[A], 0) ~~|\n",
         &[("a1", 1.0), ("a2", 2.0)],
         "f",
+    ),
+    (
+        "A: a1, a2 -> B ~~|\nB: b1, b2 ~~|\nf[A] = 1, 2 ~~|\ns[B] = INTEG(f[A], 0) ~~|\n",
+        &[("b1", 1.0), ("b2", 2.0)],
+        "f",
+    ),
+    // Part of the stock's dimensions: the flow runs into every element of the
+    // rest.
+    (
+        "A: x, y ~~|\nB: p, q ~~|\nf[A] = 1, 2 ~~|\ns[A, B] = INTEG(f[A], 0) ~~|\n",
+        &[("x,p", 1.0), ("x,q", 1.0), ("y,p", 2.0), ("y,q", 2.0)],
+        "f",
+    ),
+    // One element's flow into a stock of every element is not its own.
+    (
+        "A: x, y ~~|\nB: p, q ~~|\nf[A] = 1, 2 ~~|\ns[A, B] = INTEG(f[y], 0) ~~|\n",
+        &[("x,p", 2.0), ("x,q", 2.0), ("y,p", 2.0), ("y,q", 2.0)],
+        "s_net_flow",
     ),
     // A flow of no dimension flows into every element.
     (

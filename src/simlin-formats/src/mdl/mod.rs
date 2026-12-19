@@ -12,6 +12,7 @@
 pub mod ast;
 mod builtins;
 mod convert;
+mod implied_subscripts;
 #[cfg(test)]
 mod import_determinism_tests;
 #[cfg(test)]

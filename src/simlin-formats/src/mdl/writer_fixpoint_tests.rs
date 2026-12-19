@@ -1257,8 +1257,10 @@ fn a_line_of_a_corpus_equation_breaks_only_between_tokens() {
         for model in &project.models {
             let ctx = WriterContext::from_model(model, &project.dimensions);
             for var in &model.variables {
+                let dims = declared_dims(var).unwrap_or_default();
+                let lhs = Lhs::over(var.get_ident(), &dims);
                 for (_, text) in var.expression_texts() {
-                    let mdl = equation_to_mdl(text, var.get_ident(), &ctx, &mut Vec::new());
+                    let mdl = equation_to_mdl(text, &lhs, &ctx, &mut Vec::new());
                     breaks_only_between_tokens(&mdl, 1);
                     equations += 1;
                 }

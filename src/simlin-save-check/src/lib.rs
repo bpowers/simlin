@@ -34,8 +34,9 @@
 //!   ([`simlin_base::ast::CanonicalEqn`] under `Aliases::Engine`): names that
 //!   canonicalize alike, numbers of one value, and the calls the engine
 //!   itself rewrites (`MODULO(a, b)` and `a mod b`, `PI()` and its value, a
-//!   builtin and its alias). Any other difference is a change, even one that
-//!   computes the same.
+//!   builtin and its alias). The subscripts XMILE lets an equation leave out
+//!   are read as written (`ElementReader::spelled_out`). Any other difference
+//!   is a change, even one that computes the same.
 //! - **Behaviour** is what the definition does today. When the project
 //!   simulates, the save must simulate every variable's series to the same
 //!   values (NaN matching NaN, and -0 matching 0). That catches a function a
@@ -637,7 +638,7 @@ struct Markings {
 impl Markings {
     /// The markings in `compat`, and the variable's `ACTIVE INITIAL`, which
     /// is an equation and so compared with the equations.
-    fn of(compat: &Compat, macros: &BTreeSet<String>) -> (Markings, Option<EquationMeaning>) {
+    fn of<'a>(compat: &'a Compat, macros: &BTreeSet<String>) -> (Markings, Option<&'a str>) {
         let Compat {
             active_initial,
             non_negative,
@@ -666,10 +667,7 @@ impl Markings {
             queue: matches!(queue, Some(Queue {})),
             overflow: *overflow,
         };
-        let initial = active_initial
-            .as_deref()
-            .map(|text| EquationMeaning::of(text, macros));
-        (markings, initial)
+        (markings, active_initial.as_deref())
     }
 }
 
@@ -900,6 +898,13 @@ impl VariableMeaning {
         let canonical_dims = |dims: &[String]| -> Vec<String> {
             dims.iter().map(|d| canonicalize(d).into_owned()).collect()
         };
+        let equation_dims: &[String] = match equation {
+            Some(Equation::ApplyToAll(dims, _) | Equation::Arrayed(dims, ..)) => dims,
+            Some(Equation::Scalar(_)) | None => &[],
+        };
+        let spelled_out = |text: &str| elements_reader.spelled_out(text, equation_dims);
+        let meaning_of =
+            |text: &str| EquationMeaning::of(spelled_out(text).as_deref().unwrap_or(text), macros);
         let mut defined: Vec<DefinedElement> = Vec::new();
         let whole = DefinedElement::whole;
         match equation {
@@ -933,9 +938,13 @@ impl VariableMeaning {
                     // An element's equation is read with the element as
                     // "this element", so `a[A1] * 2` at `A1` is the
                     // `a[DimA] * 2` every element of a default computes.
-                    let equation = match elements_reader.read(text, dims, written_key) {
-                        Some(read) => std::borrow::Cow::Owned(read),
+                    let text = match spelled_out(text) {
+                        Some(spelled) => std::borrow::Cow::Owned(spelled),
                         None => std::borrow::Cow::Borrowed(text),
+                    };
+                    let equation = match elements_reader.read(&text, dims, written_key) {
+                        Some(read) => std::borrow::Cow::Owned(read),
+                        None => text,
                     };
                     defined.push(DefinedElement {
                         key,
@@ -953,7 +962,7 @@ impl VariableMeaning {
                 // its default is empty (`table_only`).
                 match default.as_deref().filter(|_| *applies_default) {
                     Some(text) => {
-                        meaning.default = Some(EquationMeaning::of(text, macros));
+                        meaning.default = Some(meaning_of(text));
                         match element_product(&meaning.dims, dimensions) {
                             Some(all) => {
                                 let missing: Vec<String> = all.difference(&keys).cloned().collect();
@@ -975,15 +984,13 @@ impl VariableMeaning {
             let equation = if table_only {
                 EquationMeaning::none()
             } else {
-                EquationMeaning::of(&element.equation, macros)
+                meaning_of(&element.equation)
             };
             meaning.equations.insert(element.key.clone(), equation);
-            let initial = element
-                .initial
-                .map(|text| EquationMeaning::of(text, macros))
-                .or_else(|| variable_initial.clone());
-            if let Some(initial) = initial {
-                meaning.initials.insert(element.key.clone(), initial);
+            if let Some(initial) = element.initial.or(variable_initial) {
+                meaning
+                    .initials
+                    .insert(element.key.clone(), meaning_of(initial));
             }
             if let Some(table) = table {
                 meaning.tables.insert(element.key, Table::of(table));
