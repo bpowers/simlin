@@ -77,6 +77,17 @@ fn material_leaves_when_it_has_ridden_its_time() {
                 "x",
                 &[50.0],
             ),
+            // Conditions that never change.
+            (
+                "conveyor s = 0 + in - out | len TIME + 1 | sample 0\nin = TIME + 1",
+                "out",
+                &[0.0, 1.0, 2.0, 3.0, 4.0],
+            ),
+            (
+                "conveyor s = 7 + in - out | len 1 | arrest 1\nin = TIME + 1",
+                "s",
+                &[7.0],
+            ),
             // Nothing flows in backwards.
             (
                 "conveyor s = 0 + in - out | len 1\nin = TIME - 2",
@@ -168,6 +179,38 @@ fn a_linear_leak_takes_a_share_of_what_came_in() {
         "run 0 to 6 by 1\nin = IF TIME < 2 THEN 100 ELSE 0\nconveyor s = 0 + in - out - a! | len IF TIME = 0 THEN 5 ELSE 2\na = 0.5",
         "a",
         &[0.0, 10.0, 35.0, 35.0, 10.0, 10.0, 0.0],
+    )]);
+}
+
+/// Material that comes to one slat by different times.
+#[test]
+fn two_lots_on_one_slat() {
+    let twice = "run 0 to 5 by 1\nin = IF (TIME = 0) OR (TIME = 2) THEN 100 ELSE 0\n";
+    check_with(
+        twice,
+        &[
+            // Of a slat that is emptied nothing goes on: what lands there leaks as
+            // it would have by itself.
+            (
+                "conveyor s = 0 + in - out - a!0..0.5 | len IF TIME = 0 THEN 4 ELSE 2\na = 1",
+                "a",
+                &[0.0, 50.0, 50.0, 100.0, 0.0],
+            ),
+            // Together they leak where the one with the longer ride does.
+            (
+                "conveyor s = 0 + in - out - a!0.5..1 | len IF TIME = 0 THEN 4 ELSE 2\na = 0.5",
+                "a",
+                &[0.0, 0.0, 0.0, 75.0, 75.0, 0.0],
+            ),
+        ],
+    );
+    // What is spread as what is there is, further back than new material enters, has
+    // as long to leak as it rides.
+    let third = 12.5 + 50.0 / 3.0;
+    check(&[(
+        "run 0 to 5 by 1\nin = IF TIME < 2 THEN 100 ELSE 0\nconveyor s = 0 + in@content - out - a! | len IF TIME = 0 THEN 4 ELSE 1\na = 0.5",
+        "a",
+        &[0.0, 12.5, third, third, third, 0.0],
     )]);
 }
 
@@ -308,6 +351,19 @@ fn a_discrete_conveyor_takes_whole_units() {
                 "s",
                 &[0.0, 1.0],
             ),
+            // Units that waited for room do not enter while it stands still.
+            (
+                "conveyor s = 0 + in - out | len 9 | discrete | capacity IF TIME < 1 THEN 1.9 ELSE 10 | arrest TIME = 1\nin = 3.8",
+                "in",
+                &[2.0, 0.0, 0.0, 6.0, 4.0],
+            ),
+            // Nor does one more than there is room for, though neither inflow
+            // brings too much by itself.
+            (
+                "conveyor s = 0 + x + y - out | len 9 | discrete | capacity 1.9\nx = 1.9\ny = 1.9",
+                "y",
+                &[0.0],
+            ),
             // Two inflows share the room there is for whole units.
             (
                 "conveyor s = 0 + x + y - out | len 5 | discrete | capacity 5\nx = 6\ny = 6",
@@ -442,6 +498,12 @@ fn inflows_may_be_spread_along_the_belt() {
         (at("first", 1), at("last", 1)),
         (at("near", 0) / 2.0, at("far", 0) / 2.0)
     );
+    // Where two slats are as near, on the one nearer the exit.
+    check(&[(
+        "run 0 to 3 by 1\nconveyor p = 8 - o - a! | len 1 | exponential\na = 0.5\nconveyor s = 0 + a@source - out | len 2",
+        "out",
+        &[0.0, 4.0, 0.0],
+    )]);
 }
 
 /// The mean ride that is asked for is the one there is, by isee's formula for the
@@ -618,9 +680,25 @@ fn what_is_on_a_conveyor_can_be_read() {
             ("s[1]", 1.0),
             ("s[k + 1] + s[k] * 10", 26.0),
             ("INIT(s[3])", 6.0),
-            // There is none at 0, and none past the last.
-            ("s[0]", NAN),
+            // There is none past the last, nor before the first.
             ("s[4]", NAN),
+            ("s[k - 2]", NAN),
+        ],
+    );
+    // It is as long as what is on it needs, or what enters now.
+    check_with(
+        "run 0 to 4 by 1\nn = SIZE(s)",
+        &[
+            (
+                "conveyor s = 0 - out | len IF TIME = 0 THEN 4 ELSE 2",
+                "n",
+                &[4.0, 4.0, 2.0],
+            ),
+            (
+                "conveyor s = 0 + in - out | len IF TIME = 0 THEN 4 ELSE 2\nin = IF TIME = 0 THEN 1 ELSE 0",
+                "n",
+                &[4.0, 4.0, 3.0, 2.0],
+            ),
         ],
     );
     // Each function is of the elements of an array where it is said to be of
@@ -669,12 +747,40 @@ fn what_is_on_a_conveyor_can_be_read() {
             "which conveyor the slats are of",
         ),
         (
+            "s[a, 0]",
+            FindingKind::Subscript,
+            "counted from 1, at the exit",
+        ),
+        (
+            "s[a, 0/0]",
+            FindingKind::Subscript,
+            "counted from 1, at the exit",
+        ),
+        (
             "s[a, 1, 1]",
             FindingKind::Dimensions,
             "1 dimension, but 3 subscripts",
         ),
     ] {
         refuse(&[(&format!("{of}{equation}"), kind, says)]);
+    }
+    // A slat of a conveyor that there is none of is told of like any other read.
+    for equation in ["s[A - 1, 1]", "MAX(s[A - 1])", "SUM(s[A - 1])", "s[A - 1]"] {
+        let model = format!("dim A = 3\nconveyor s[A] = 4 - out | len 2\nx[A] = {equation}");
+        let checked = crate::check(&text::read(&model).0);
+        let [told] = &checked.findings[..] else {
+            panic!("{equation}: {:?}", checked.findings)
+        };
+        assert_eq!(
+            (told.kind, told.element.as_deref()),
+            (FindingKind::PastEnd, Some("1"))
+        );
+        let says = "the equation for '1' reads 's' before the first element of 'a'";
+        assert!(
+            told.message.starts_with(says),
+            "{equation}: {}",
+            told.message
+        );
     }
 }
 
@@ -744,6 +850,18 @@ fn a_transit_time_that_is_none_stops_the_run() {
     let says = "at time 2 the transit time of 'b' is -1, and it has to be more than 0";
     let run = stops(one, Limits::default(), 3, TransitTime, says);
     assert_eq!(run.stopped().unwrap().element.as_deref(), Some("b"));
+    // The first is told of, and not those that have none because of it.
+    let two = "conveyor s = 5 - x | len 0\nconveyor a = 5 - y | len x\nconveyor z = 5 - w | len x";
+    let says = "at time 0 the transit time is 0, and it has to be more than 0";
+    stops(two, Limits::default(), 0, TransitTime, says);
+    // As many steps as there may be are not too many.
+    let short = Limits {
+        slats: 5.0,
+        ..Limits::default()
+    };
+    let says = "at time 1 the transit time is 6, which is 6 time steps of 1, and the most there can be is 5";
+    let longer = "run 0 to 3 by 1\nconveyor s = 5 - x | len 5 + TIME";
+    stops(longer, short, 2, TransitTime, says);
     // And how much there is room for is shared by all belts, and with the lines of
     // DELAY.
     let small = Limits {

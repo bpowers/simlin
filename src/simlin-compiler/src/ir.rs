@@ -198,6 +198,10 @@ pub enum Op {
     Belt(Part, VarId, Access, Args),
 }
 
+/// There are many of them, so one more number in the longest makes every compile
+/// slower.
+const _: () = assert!(size_of::<Op>() == 24);
+
 /// Every operation of a project's equations.
 #[derive(Clone, Default, Debug)]
 pub struct Exprs {
@@ -604,7 +608,7 @@ impl Exprs {
     /// it reads it. What loads a belt reads nothing of it.
     pub fn reads(&self, x: ExprId, f: &mut dyn FnMut(VarId, Access)) {
         self.each(x, &mut |x| match self.op(x) {
-            Op::Belt(Part::Load(_), ..) => {}
+            Op::Belt(Part::Load | Part::List, ..) => {}
             Op::Load(v, a) | Op::Belt(_, v, a, _) => f(v, a),
             _ => {}
         });

@@ -113,7 +113,7 @@ impl Table {
 
     /// The value at `at`. `hint` is where the last search ended, for the next
     /// one.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn at(&self, mode: Mode, at: f64, hint: &mut u32) -> f64 {
         let (x, y) = (&self.x[..], &self.y[..self.x.len()]);
         let point = |i: usize| (x[i], y[i]);

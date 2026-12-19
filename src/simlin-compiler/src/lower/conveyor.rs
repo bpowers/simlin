@@ -20,9 +20,9 @@ use std::rc::Rc;
 use super::equation::Context;
 use super::models::{Model, ModelVar, VarKind, unknown_variable};
 use super::reference::Read;
-use super::{Class, Failed, Fault, Lower, Lowered, Var};
+use super::{Class, Failed, Fault, Flat, Lower, Lowered, Var};
 use crate::arithmetic::STEP_TOLERANCE;
-use crate::belt::{Leak, Load, Part, Place, Shape};
+use crate::belt::{Leak, Part, Place, Shape};
 use crate::dims::{DimId, Pairing};
 use crate::finding::FindingKind;
 use crate::function::Function;
@@ -207,6 +207,16 @@ fn of_conveyor(message: impl Into<String>) -> Failed {
 fn in_option(option: ConveyorOption, mut fault: Box<Fault>) -> Failed {
     fault.message = format!("in its {}, {}", option.name(), fault.message);
     (None, fault.nowhere())
+}
+
+impl Flat {
+    /// The conveyor that a belt is of, or any other variable itself.
+    pub fn of_belt(&self, v: VarId) -> VarId {
+        match self.var(v) {
+            var if var.class == Class::Belt => self.conveyors[var.tables.0 as usize].var,
+            _ => v,
+        }
+    }
 }
 
 impl Lower<'_> {
@@ -688,7 +698,7 @@ impl Lower<'_> {
         let total = [Argument::Value(Sum::Of(c.var))];
         if lists.iter().all(Option::is_none) {
             given.extend(total);
-            self.write(c.belt, Sum::Belt(Part::Load(Load::Total), c.belt, given))?;
+            self.write(c.belt, Sum::Belt(Part::Load, c.belt, given))?;
             return Ok(self.flat.var(c.belt).equations);
         }
         let mut equations = Vec::with_capacity(start.len());
@@ -702,16 +712,16 @@ impl Lower<'_> {
                 None => {
                     self.text = None;
                     let given = given.iter().cloned().chain(total.clone()).collect();
-                    self.sum(&cx, &Sum::Belt(Part::Load(Load::Total), c.belt, given))?
+                    self.sum(&cx, &Sum::Belt(Part::Load, c.belt, given))?
                 }
                 Some((text, items)) => {
                     self.text = text;
-                    let mut args = self.arguments(&cx, &given)?;
+                    let mut args = vec![self.flat.exprs.number(items.len() as f64)];
+                    args.extend(self.arguments(&cx, &given)?);
                     for &n in &items {
                         args.push(self.expression(&cx, n, Read::Each)?);
                     }
-                    let load = Load::List(items.len() as u32);
-                    self.ask(&cx, Part::Load(load), c.belt, &args)?
+                    self.ask(&cx, Part::List, c.belt, &args)?
                 }
             };
             equations.push(self.equation(c.belt, element, x));
@@ -722,9 +732,11 @@ impl Lower<'_> {
 
     /// What leaves by each outflow, which the belt says.
     fn outflows(&mut self, c: &FlatConveyor) -> Lowered<()> {
-        for (port, &flow) in (0..).zip(&c.outflows) {
+        for (port, &flow) in c.outflows.iter().enumerate() {
             let moved = self.moved(flow)?;
-            let out = Sum::Belt(Part::Out(port), c.belt, values(&c.fractions).collect());
+            let port = Argument::Value(Sum::Number(port as f64));
+            let given = std::iter::once(port).chain(values(&c.fractions));
+            let out = Sum::Belt(Part::Out, c.belt, given.collect());
             self.write(moved, out.unless(c.arrest))?;
             self.write(flow, Sum::Of(moved) / DT)?;
         }
@@ -1147,7 +1159,14 @@ impl Lower<'_> {
         let rest = Some(rest).filter(|rest| !rest.is_empty());
         let access = self.access(cx, belt, rest, read, Pairing::Direct, span)?;
         self.one_belt(access, span)?;
+        let at = self.ast.span(n);
         let n = self.expression(cx, n, read)?;
+        if let Op::Const(number) = self.flat.exprs.op(n)
+            && (number < 1.0 || number.is_nan())
+        {
+            let message = "the slats of a conveyor are counted from 1, at the exit";
+            return super::fault(FindingKind::Subscript, at, message);
+        }
         let args = self.flat.exprs.list(&[n]);
         Ok(Some(self.flat.exprs.push(Op::Belt(
             Part::Slat,

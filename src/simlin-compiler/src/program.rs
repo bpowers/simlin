@@ -73,6 +73,9 @@ pub enum Code {
     Advance,
 }
 
+/// A run reads them all at every step, so one that is longer makes each slower.
+const _: () = assert!(size_of::<Instruction>() == 24);
+
 /// Which operands are arrays, for `Instruction::lanes`.
 pub const A: u8 = 1;
 pub const B: u8 = 2;

@@ -22,16 +22,19 @@ use crate::ir::Reducer;
 use crate::machine::{Memory, Shared, reduced};
 use crate::program::{Instruction, NOWHERE};
 
-/// What is asked of a belt, or done to it.
+/// What is asked of a belt, or done to it. One has no number of its own, which
+/// would make every instruction and every operation longer.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Part {
     /// Loads it as the run starts, from how long material rides, the leaks'
-    /// fractions, and this many numbers: its total, or a list of what leaves in
-    /// each unit of time. Gives the total.
-    Load(Load),
-    /// How much leaves by an outflow, 0 being the one that is no leak, from the
-    /// leaks' fractions.
-    Out(u32),
+    /// fractions and its total, which it gives.
+    Load,
+    /// The same with a list of what leaves in each unit of time. How many of those
+    /// there are comes first, and they come last.
+    List,
+    /// How much leaves by an outflow, from its number, 0 being the one that is no
+    /// leak, and the leaks' fractions.
+    Out,
     /// Makes the next belt and gives its total. From how long what enters now
     /// rides, whether to heed that, whether it stands still, the leaks'
     /// fractions, and for each inflow what it brings, after which come the table
@@ -45,13 +48,6 @@ pub enum Part {
     Each(Reducer),
     /// How many slats it has.
     Size,
-}
-
-/// What a belt is loaded with.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Load {
-    Total,
-    List(u32),
 }
 
 /// What does not change about a conveyor as the model runs.
@@ -474,7 +470,7 @@ impl Slats {
         dt: f64,
         fractions: &[f64],
         n: usize,
-        (load, numbers): (Load, &[f64]),
+        (is_list, numbers): (bool, &[f64]),
         reach: &mut Vec<Reach>,
     ) {
         let w = s.width();
@@ -484,7 +480,7 @@ impl Slats {
         s.reach(n, fractions, reach);
         // The unit of time after the start that a slat leaves in.
         let unit = |i: usize| (i as f64 * dt + dt * STEP_TOLERANCE).floor() as usize;
-        if load == Load::Total {
+        if !is_list {
             // "Conveyors are initialized to hold material the same way they would
             // in steady state" ("Traditional Conveyor Computation"): one unit's
             // ride, from slat to slat.
@@ -569,21 +565,23 @@ fn one(
     belts: &mut Belts,
 ) -> f64 {
     match part {
-        Part::Load(load) => {
-            s.fractions(&mut belts.fractions, given, 1);
-            let count = match load {
-                Load::Total => 1,
-                Load::List(n) => n as usize,
+        Part::Load | Part::List => {
+            let is_list = part == Part::List;
+            let (at_time, count) = if is_list {
+                (1, given.number(0) as usize)
+            } else {
+                (0, 1)
             };
+            s.fractions(&mut belts.fractions, given, at_time + 1);
             belts.weights.clear();
-            let first = 1 + s.leaks.len();
+            let first = at_time + 1 + s.leaks.len();
             let numbers = (first..first + count).map(|q| given.number(q));
             belts.weights.extend(numbers);
-            let time = given.number(0);
+            let time = given.number(at_time);
             let slats = belts.slats(time, dt);
             match slats.and_then(|n| belts.resize(s, 0, n).map(|()| n)) {
                 Ok(n) => {
-                    let (belt, load) = (&mut belts.all[at].now, (load, &belts.weights[..]));
+                    let (belt, load) = (&mut belts.all[at].now, (is_list, &belts.weights[..]));
                     belt.load(s, dt, &belts.fractions, n, load, &mut belts.reach);
                     belt.held(s).sum()
                 }
@@ -593,8 +591,9 @@ fn one(
                 }
             }
         }
-        Part::Out(port) => {
-            s.fractions(&mut belts.fractions, given, 0);
+        Part::Out => {
+            let port = given.number(0) as u32;
+            s.fractions(&mut belts.fractions, given, 1);
             let now = &belts.all[at].now;
             let (mut kept, mut gone) = (0.0, 0.0);
             let n = if port == 0 { 1 } else { now.len(s) };

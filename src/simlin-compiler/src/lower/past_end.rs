@@ -104,7 +104,7 @@ fn said(
     };
     // As the equation has it, which is in the same words in each use of its
     // model.
-    let read = flat.name(miss.read);
+    let read = flat.name(flat.of_belt(miss.read));
     let inside = &flat.scopes[of.scope as usize].prefix;
     let read = read.strip_prefix(&inside[..]).unwrap_or(&read);
     let (kind, message, misread) = match miss.missing {
@@ -185,7 +185,9 @@ fn misses(flat: &Flat, x: ExprId, guards: &mut Vec<Guard>, look: &mut dyn FnMut(
             };
             look(miss, guards);
         }
-        op @ (Op::Load(read, access) | Op::Lookup(_, read, access, _)) => {
+        op @ (Op::Load(read, access)
+        | Op::Lookup(_, read, access, _)
+        | Op::Belt(_, read, access, _)) => {
             for (dimension, index) in exprs.indexes(access).iter().enumerate() {
                 let at = match *index {
                     Index::At(NONE) => None,

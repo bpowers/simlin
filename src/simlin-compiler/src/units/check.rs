@@ -13,7 +13,7 @@ use std::collections::HashSet;
 
 use super::algebra::{ANY, DIMENSIONLESS, Powers, UnitId, Units, include};
 use super::{Said, Units as Project};
-use crate::belt::{Load, Part};
+use crate::belt::Part;
 use crate::ir::{
     Access, ArrayFunction, Axis, Binary, ExprId, Index, Op, Reducer, Ternary, Unary, VarId, points,
 };
@@ -341,14 +341,12 @@ impl<'a> Checker<'a> {
         }
         let loads = flat.var(c.belt).initial;
         for i in loads.0..loads.1 {
-            if let Op::Belt(Part::Load(Load::List(_)), _, _, args) =
-                flat.exprs.op(flat.equations[i as usize].x)
-            {
+            if let Op::Belt(Part::List, _, _, args) = flat.exprs.op(flat.equations[i as usize].x) {
                 self.at = At {
                     var: v,
                     equation: Some(i),
                 };
-                for &x in &flat.exprs.args(args)[1 + c.fractions.len()..] {
+                for &x in &flat.exprs.args(args)[2 + c.fractions.len()..] {
                     self.equation(x);
                 }
             }
