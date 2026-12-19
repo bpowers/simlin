@@ -391,6 +391,10 @@ export function InnerApp(): React.JSX.Element {
 
     return (
       <HostedWebEditor
+        // From one project straight to another (a jump in the browser's
+        // history) is the same route: without a key the one editor would stay
+        // open, and save the first project over the second.
+        key={`${username}/${projectName}`}
         username={username}
         projectName={projectName}
         baseURL={getBaseURL()}
