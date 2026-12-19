@@ -1050,3 +1050,47 @@ fn an_allocation_by_priorities_in_another_order_is_refused() {
         "in the same order",
     );
 }
+
+/// An IF inside a sum that reads a row only where there is one (`IF E > 1 THEN
+/// m[E - 1, *]`) runs: the element with no such row takes the other branch, and
+/// the one it does not take is no read.
+#[test]
+fn a_sum_reads_a_row_only_where_its_condition_does() {
+    // `m[E,D]` sums to 36, 66 and 96 along its rows, and `k[D]` is 3, 2, 1.
+    let cases: &[(&str, &[(&str, f64)])] = &[
+        (
+            "SUM(IF E > 1 THEN m[E - 1, *] ELSE k[*])",
+            &[("t[p]", 6.0), ("t[q]", 36.0), ("t[r]", 66.0)],
+        ),
+        // One number beside a row is that number for each of the row.
+        (
+            "SUM(IF E > 1 THEN m[E - 1, *] ELSE 2)",
+            &[("t[p]", 6.0), ("t[q]", 36.0), ("t[r]", 66.0)],
+        ),
+        (
+            "SUM(IF E > 1 THEN m[E - 1, *] * 2 + k[*] ELSE k[*])",
+            &[("t[p]", 6.0), ("t[q]", 78.0), ("t[r]", 138.0)],
+        ),
+        (
+            "SUM(IF E = 3 THEN k[*] ELSE IF E = 2 THEN m[E + 1, *] ELSE m[E - 0, *])",
+            &[("t[p]", 36.0), ("t[q]", 96.0), ("t[r]", 6.0)],
+        ),
+        (
+            "MAX(IF E < 3 THEN m[E + 1, *] ELSE k[*])",
+            &[("t[p]", 23.0), ("t[q]", 33.0), ("t[r]", 3.0)],
+        ),
+    ];
+    for (equation, expected) in cases {
+        let expected: Vec<(&str, [f64; 3])> =
+            expected.iter().map(|(name, v)| (*name, [*v; 3])).collect();
+        let expected: Vec<(&str, &[f64])> =
+            expected.iter().map(|(name, v)| (*name, &v[..])).collect();
+        assert_computes(&over_e_and_d(&aux_t("E", equation)), &expected);
+    }
+    // Where the row that is taken is no row, it is still told.
+    assert_refused(
+        &over_e_and_d(&aux_t("E", "SUM(IF E > 0 THEN m[E - 1, *] * 2 ELSE k[*])")),
+        "t",
+        "names none of its elements",
+    );
+}

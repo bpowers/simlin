@@ -134,6 +134,10 @@ pub(crate) struct Context<'a> {
     /// a dimension's name counts along there
     /// (`DimensionsContext::position_as_a_value`).
     pub(crate) indexing: Option<CanonicalDimensionName>,
+    /// Whether only the shape of what is lowered counts, because the element
+    /// does not take the branch it is in: an index that names no element is
+    /// then the first one's, which says as well how many there are beside it.
+    pub(crate) untaken: bool,
     /// The fragment's temp allocator. [`Context::new`] creates one per
     /// fragment (one `compiler::Var::new` call) and every context derived from
     /// it -- per-element, wildcard-preserving, transposed -- shares it, so each
@@ -190,6 +194,7 @@ impl Context<'_> {
             preserve_wildcards_for_iteration: false,
             named_axes: NamedAxes::Element,
             indexing: None,
+            untaken: false,
             temps: Rc::new(TempAllocator::default()),
             positional_reads: Rc::default(),
         }
@@ -208,6 +213,7 @@ impl Context<'_> {
             preserve_wildcards_for_iteration: self.preserve_wildcards_for_iteration,
             named_axes: self.named_axes,
             indexing: self.indexing.clone(),
+            untaken: self.untaken,
             temps: Rc::clone(&self.temps),
             positional_reads: Rc::clone(&self.positional_reads),
         }
@@ -1175,6 +1181,7 @@ impl Context<'_> {
             preserve_wildcards_for_iteration: true,
             named_axes: NamedAxes::Element,
             indexing: self.indexing.clone(),
+            untaken: self.untaken,
             temps: Rc::clone(&self.temps),
             positional_reads: Rc::clone(&self.positional_reads),
         }
@@ -1535,8 +1542,27 @@ impl Context<'_> {
 
             Expr3::If(cond, then_expr, else_expr, _bounds, loc) => {
                 let cond = self.lower_from_expr3(cond)?;
-                let t = self.lower_from_expr3(then_expr)?;
-                let f = self.lower_from_expr3(else_expr)?;
+                // In an array operand the branch the element does not take is
+                // no read, and still says which dimensions the operand has.
+                let taken = if self.preserve_wildcards_for_iteration
+                    && let Expr::Const(value, _) = super::fold::fold_constants(cond.clone())
+                {
+                    Some(crate::vm::is_truthy(value))
+                } else {
+                    None
+                };
+                let untaken = taken.map(|_| Context {
+                    untaken: true,
+                    ..self.clone()
+                });
+                let branch = |expr: &Expr3, is_taken: bool| match (&untaken, taken) {
+                    (Some(untaken), Some(taken)) if taken != is_taken => {
+                        untaken.lower_from_expr3(expr)
+                    }
+                    _ => self.lower_from_expr3(expr),
+                };
+                let t = branch(then_expr, true)?;
+                let f = branch(else_expr, false)?;
                 Ok(Expr::If(Box::new(cond), Box::new(t), Box::new(f), *loc))
             }
         }
@@ -1682,7 +1708,11 @@ impl Context<'_> {
             let Expr::Const(value, loc) = super::fold::fold_constants(lowered) else {
                 return None;
             };
-            let position = super::fold::element_at(value, axis.len())? + 1;
+            let position = match super::fold::element_at(value, axis.len()) {
+                Some(element) => element + 1,
+                None if self.untaken => 1,
+                None => return None,
+            };
             Some(IndexExpr3::Expr(Expr3::Const(
                 position.to_string(),
                 ast::Literal::new(position as f64),
