@@ -1,0 +1,346 @@
+// Copyright 2026 The Simlin Authors. All rights reserved.
+// Use of this source code is governed by the Apache License,
+// Version 2.0, that can be found in the LICENSE file.
+
+//! Expressions to instructions.
+
+use super::alike::binary_code;
+use super::{Emit, POOL, Value, strides};
+use crate::dims::NONE;
+use crate::ir::{AXES, ArrayFunction, AxisSet, Binary, Clock, ExprId, Op, Ternary, Unary, bits};
+use crate::lower::set_of;
+use crate::program::{A, B, C, Code};
+use crate::table::Mode;
+
+impl Emit<'_> {
+    /// The axes an operation's value is over: in a loop there is one place at a
+    /// time along its axis.
+    pub(super) fn axes(&self, x: ExprId) -> AxisSet {
+        self.flat.exprs.axes(x) & !self.moving.map_or(0, |(a, _)| 1 << a)
+    }
+
+    /// Works out `x` at every point of `axes`, some of which it depends on, to
+    /// `d`.
+    pub(super) fn into(&mut self, x: ExprId, axes: AxisSet, d: u32) {
+        let own = self.axes(x);
+        let n = self.size(axes);
+        if own != axes && n != 1 {
+            let v = self.value(x, None);
+            return self.widen(v, axes, d);
+        }
+        let v = self.value(x, Some(d));
+        if v.at != d {
+            self.push(Code::Copy, A, n, d, v.at, 0, 0);
+        }
+    }
+
+    /// Puts a value at every point of more axes than it is over.
+    fn widen(&mut self, v: Value, axes: AxisSet, d: u32) {
+        if self.size(v.axes) == 1 {
+            return self.push(Code::Fill, 0, self.size(axes), d, v.at, 0, 0);
+        }
+        let by = strides(v.axes, |a| self.axis_len(a));
+        let mut places = Vec::with_capacity(self.size(axes) as usize);
+        self.each_point(axes, |point| {
+            places.push(
+                v.at + bits(v.axes)
+                    .map(|a| point[a as usize] * by[a as usize])
+                    .sum::<u32>(),
+            );
+        });
+        let at = self.program.places.len() as u32;
+        let n = places.len() as u32;
+        self.program.places.extend(places);
+        self.push(Code::Gather, 0, n, d, 0, at, 0);
+    }
+
+    /// Calls `f` for each point of some axes, the last axis fastest.
+    pub(super) fn each_point(&self, axes: AxisSet, mut f: impl FnMut(&[u32; AXES])) {
+        let over: Vec<(usize, u32)> = bits(axes).map(|a| (a as usize, self.axis_len(a))).collect();
+        let mut point = [0; AXES];
+        for _ in 0..self.size(axes) {
+            f(&point);
+            for &(a, len) in over.iter().rev() {
+                point[a] += 1;
+                if point[a] < len {
+                    break;
+                }
+                point[a] = 0;
+            }
+        }
+    }
+
+    /// A value as an operand over `axes`: its place, and 1 if it is an array
+    /// and 0 if one value.
+    pub(super) fn operand(&mut self, v: Value, axes: AxisSet) -> (u32, u8) {
+        if v.axes == axes {
+            return (v.at, if axes != 0 { 1 } else { 0 });
+        }
+        if self.size(v.axes) == 1 {
+            return (v.at, 0);
+        }
+        (self.spread(v, axes), 1)
+    }
+
+    /// A value at every point of `axes`, in a place of its own if it is not so
+    /// already.
+    pub(super) fn spread(&mut self, v: Value, axes: AxisSet) -> u32 {
+        if v.axes == axes || self.size(axes) == 1 {
+            return v.at;
+        }
+        let d = self.temporary(self.size(axes));
+        self.widen(v, axes, d);
+        d
+    }
+
+    /// Works out `x` over the axes it depends on, to `want` if given and it has
+    /// to go anywhere.
+    pub(super) fn value(&mut self, x: ExprId, want: Option<u32>) -> Value {
+        let axes = self.axes(x);
+        let n = self.size(axes);
+        if let Some(v) = self.found(x) {
+            return if v.axes == axes {
+                v
+            } else {
+                Value {
+                    at: self.window(v, axes),
+                    axes,
+                }
+            };
+        }
+        let exprs = &self.flat.exprs;
+        let own = |e: &mut Self| want.unwrap_or_else(|| e.temporary(n));
+        let at = match exprs.op(x) {
+            Op::Const(v) => self.constant(v),
+            Op::Clock(Clock::Time) => 0,
+            Op::Clock(Clock::Dt) => 1,
+            Op::Clock(Clock::Start) => 2,
+            Op::Clock(Clock::Stop) => 3,
+            Op::Position(_) => {
+                let pool = &mut self.pool;
+                *self.positions.entry(n).or_insert_with(|| {
+                    pool.extend((1..=n).map(f64::from));
+                    (pool.len() as u32 - n) | POOL
+                })
+            }
+            Op::PositionIn(_, m) => {
+                let at = self.pool.len() as u32 | POOL;
+                let number = |&e: &u32| {
+                    if e == NONE {
+                        f64::NAN
+                    } else {
+                        f64::from(e) + 1.0
+                    }
+                };
+                self.pool.extend(self.flat.dims.map(m).iter().map(number));
+                at
+            }
+            Op::Load(v, access) => self.load(v, access, axes, want),
+            Op::Unary(op, a) => {
+                let a = self.value(a, None).at;
+                let d = own(self);
+                self.push(Code::Unary(op), A, n, d, a, 0, 0);
+                d
+            }
+            Op::Binary(op, a, b) => {
+                let (a, b) = (self.value(a, None), self.value(b, None));
+                let ((a, la), (b, lb)) = (self.operand(a, axes), self.operand(b, axes));
+                let d = own(self);
+                self.push(binary_code(op, la, lb), 0, n, d, a, b, 0);
+                d
+            }
+            Op::Ternary(Ternary::If, c, t, f)
+                if self.axes(c) == 0 && self.cost(t) + self.cost(f) > 1 =>
+            {
+                let d = own(self);
+                let exact = self.is_truth(c);
+                let c = self.value(c, None).at;
+                self.branch((c, exact), |e| e.into(t, axes, d), |e| e.into(f, axes, d));
+                d
+            }
+            Op::Ternary(op, a, b, c) => {
+                let op = if op == Ternary::If && self.is_truth(a) {
+                    Ternary::Pick
+                } else {
+                    op
+                };
+                let [a, b, c] = [a, b, c].map(|x| self.value(x, None));
+                let [(a, la), (b, lb), (c, lc)] = [a, b, c].map(|v| self.operand(v, axes));
+                let d = own(self);
+                self.push(
+                    Code::Ternary(op),
+                    (la * A) | (lb * B) | (lc * C),
+                    n,
+                    d,
+                    a,
+                    b,
+                    c,
+                );
+                d
+            }
+            Op::Lookup(mode, v, access, x) => {
+                let x = self.value(x, None);
+                let x = self.operand(x, axes);
+                let tables = self.tables(v, access, axes);
+                let d = own(self);
+                self.look_up(mode, n, d, x, tables);
+                d
+            }
+            Op::Reduce(reducer, along, of) => {
+                match exprs.along(x, &self.equation.axes, self.limits) {
+                    Some(a) => self.reduce_by_place(reducer, along, of, a, axes, want),
+                    None => {
+                        let v = self.value(of, None);
+                        let v = self.over_rows(v, axes, along);
+                        let d = own(self);
+                        self.push(Code::Reduce(reducer), 0, n, d, v, 0, self.size(along));
+                        d
+                    }
+                }
+            }
+            Op::Select(along, args) => {
+                let args = exprs.args(args);
+                let places = [0, 1, 2, 3].map(|i| {
+                    let v = self.value(args[i], None);
+                    if i < 2 {
+                        self.over_rows(v, axes, along)
+                    } else {
+                        self.spread(v, axes)
+                    }
+                });
+                let d = own(self);
+                let at = self.program.places.len() as u32;
+                self.program.places.extend(places);
+                self.push(Code::Select, 0, n, d, 0, at, self.size(along));
+                d
+            }
+            Op::Array(f, result, args) => return self.array(f, result, exprs.args(args), want),
+        };
+        Value { at, axes }
+    }
+
+    /// Where a value is already, over all its axes: kept from another equation,
+    /// or held from before a loop.
+    pub(super) fn found(&self, x: ExprId) -> Option<Value> {
+        let kept = self
+            .kept
+            .get(self.values.of[x as usize] as usize)
+            .copied()
+            .flatten();
+        let kept = kept.map(|at| Value {
+            at,
+            axes: self.flat.exprs.axes(x),
+        });
+        kept.or_else(|| self.held.get(&x).copied())
+    }
+
+    /// A value at every point of `axes` and, for each, of those that something
+    /// goes along. What an equation is over comes before what it goes along, so
+    /// for each point the rest are side by side.
+    pub(super) fn over_rows(&mut self, v: Value, axes: AxisSet, along: AxisSet) -> u32 {
+        debug_assert!(axes == 0 || along == 0 || axes.ilog2() < along.trailing_zeros());
+        self.spread(v, axes | along)
+    }
+
+    /// Looks `n` numbers up, one or each its own, in one table or each in its
+    /// own.
+    pub(super) fn look_up(
+        &mut self,
+        mode: Option<Mode>,
+        n: u32,
+        d: u32,
+        (x, lane): (u32, u8),
+        tables: Vec<u32>,
+    ) {
+        let one = tables.iter().all(|&t| t == tables[0]);
+        let at = self.program.places.len() as u32;
+        self.program
+            .places
+            .extend(if one { &tables[..1] } else { &tables[..] });
+        let hints = self.program.hints;
+        self.program.hints += n;
+        self.push(
+            Code::Lookup(mode),
+            (lane * A) | if one { 0 } else { B },
+            n,
+            d,
+            x,
+            at,
+            hints,
+        );
+    }
+
+    /// An array function, which is all there is to the equation of a variable
+    /// made for it. The last of the variable's axes are the result's, and the
+    /// rest those of the equation it came from.
+    fn array(
+        &mut self,
+        f: ArrayFunction,
+        result: AxisSet,
+        args: &[ExprId],
+        want: Option<u32>,
+    ) -> Value {
+        let axes = set_of(self.equation.outer as usize);
+        let groups = axes & !result;
+        let d = want.unwrap_or_else(|| self.temporary(self.size(axes)));
+        let places = if f == ArrayFunction::ElmMap {
+            let (bases, slot) = self.map_bases(args[0], axes);
+            let offsets = self.value(args[1], None);
+            vec![bases, self.spread(offsets, axes), slot.at, slot.len]
+        } else {
+            // The first arguments are arrays, and the rest have a value for
+            // each group.
+            let arrays = if matches!(f, ArrayFunction::SortOrder | ArrayFunction::Rank) {
+                1
+            } else {
+                2
+            };
+            let mut places = Vec::with_capacity(args.len() + 1);
+            for (i, &x) in args.iter().enumerate() {
+                let v = self.value(x, None);
+                places.push(self.spread(
+                    v,
+                    if i < arrays {
+                        axes | self.flat.exprs.axes(x)
+                    } else {
+                        groups
+                    },
+                ));
+            }
+            // A sort is of each row along the last dimension by itself.
+            if f == ArrayFunction::SortOrder {
+                places.push(bits(result).last().map_or(1, |a| self.axis_len(a)));
+            }
+            places
+        };
+        let at = self.program.places.len() as u32;
+        self.program.places.extend(places);
+        self.push(
+            Code::Array(f),
+            0,
+            self.size(groups),
+            d,
+            0,
+            at,
+            self.size(result),
+        );
+        Value { at: d, axes }
+    }
+
+    /// Roughly how many instructions an expression takes.
+    pub(super) fn cost(&self, x: ExprId) -> u32 {
+        if self.found(x).is_some() {
+            return 0;
+        }
+        match self.flat.exprs.op(x) {
+            Op::Const(_) | Op::Clock(_) | Op::Position(_) | Op::PositionIn(..) | Op::Load(..) => 0,
+            Op::Unary(Unary::Abs | Unary::Not | Unary::Int | Unary::Sqrt, a) => self.cost(a) + 1,
+            Op::Unary(_, a) => self.cost(a) + 8,
+            Op::Binary(op, a, b) => {
+                self.cost(a) + self.cost(b) + if op == Binary::Pow { 8 } else { 1 }
+            }
+            Op::Ternary(_, a, b, c) => 1 + self.cost(a) + self.cost(b) + self.cost(c),
+            Op::Lookup(..) | Op::Reduce(..) | Op::Select(..) | Op::Array(..) => 4,
+        }
+    }
+}

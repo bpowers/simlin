@@ -12,14 +12,18 @@
 mod arithmetic;
 mod arrange;
 mod dims;
+mod emit;
 mod finding;
 mod function;
 mod ir;
 mod lower;
+mod machine;
 mod names;
 mod order;
 mod parse;
+mod program;
 mod project;
+mod share;
 mod table;
 
 pub use finding::{Finding, FindingKind, Place};
