@@ -163,10 +163,8 @@ impl Edges {
             } else {
                 NONE
             };
-            let mix = |h: u64, v: u32| {
-                (h.rotate_left(23) ^ u64::from(v)).wrapping_mul(0xf135_7aea_2e62_a9c5)
-            };
-            let mark = mix(mix(mix(1, from.variable), to.variable), through);
+            let ends = u64::from(from.variable) << 32 | u64::from(to.variable);
+            let mark = mix(mix(ends).wrapping_add(u64::from(through)));
             self.marks[e] = (mark, from.element || to.element);
         }
     }
@@ -248,6 +246,16 @@ impl Edges {
             series.into_iter(),
         )
     }
+}
+
+/// Another number for each, with every bit of it hanging on all of `x`
+/// (SplitMix64's step). Marks are added up around a cycle, and with anything near
+/// to a sum of the two ends of an edge it would not matter which goes to which.
+fn mix(x: u64) -> u64 {
+    let x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    let x = (x ^ x >> 30).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    let x = (x ^ x >> 27).wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^ x >> 31
 }
 
 /// Work done, how much there is to do before a search is stopped to be gone on

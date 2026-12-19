@@ -112,6 +112,7 @@ What holds there:
 - **A loop is measured against its group:** the places that all feed each other, elements each by themselves.
 - **No loop leads where elements of an array meet in a total** (`Ready::meets`), which is one rule in one place because it may change.
 - **A family is known by its `id`,** which is made of what its loops go through, so it is one family in every run of a model and in its structure; a group has one as well.
+  The parts of an id are added up around a loop, so each has to be mixed well (`edges.rs`, `mix`): loops through the same variables in another order are another family.
 - **A family's share is all that its loops did,** with the sign of the larger part of them, so what an array's elements do is not lost where some of them go the other way.
 - **A host can say which loops are always told** (`finish`), by their variables as a set.
 - **Work is counted and not timed,** so an answer is the same on every machine; one that was cut short says so.

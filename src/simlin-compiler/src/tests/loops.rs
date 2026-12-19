@@ -6,6 +6,8 @@
 //! worked out by hand. `loops_written_out` holds random models to the
 //! definition.
 
+use std::collections::HashSet;
+
 use super::*;
 use crate::loops::{Ask, Family, Link, Loop, LoopSearch, Loops, Sign, links, links_within};
 use crate::run::History;
@@ -321,6 +323,33 @@ fn a_family_has_the_sign_that_most_of_it_has() {
     near(&two.share, &one.share);
     near(&two.score, &one.score);
     assert!((one.confidence - two.confidence).abs() < 1e-12);
+}
+
+/// Loops through the same variables in another order are other families, which
+/// their ids tell apart: they are what a loop is known by in every run.
+#[test]
+fn each_family_has_an_id_of_its_own() {
+    let n = 7;
+    let mut text = String::from("run 0 to 5 by 1\n");
+    for i in 0..n {
+        let others = (0..n).filter(|&j| j != i);
+        let sum: Vec<String> = others
+            .map(|j| format!("s{j} * 0.0{}", 2 + (i + 2 * j) % 3))
+            .collect();
+        text += &format!("stock s{i} = 10 + f{i}\nf{i} = {}\n", sum.join(" + "));
+    }
+    let ask = Ask {
+        most: usize::MAX,
+        worth: 0.0,
+        ..Ask::default()
+    };
+    let mut search = LoopSearch::of_run_within(&history(&text), ask).unwrap();
+    assert!(search.advance(u64::MAX));
+    let told = search.finish(&[]);
+    // Every way round two or more of seven.
+    assert_eq!((told.found, told.families.len()), (2365, 2365));
+    let ids: HashSet<u64> = told.families.iter().map(|f| f.id).collect();
+    assert_eq!(ids.len(), 2365);
 }
 
 /// One population that grows to a limit is led by the loop that limits it from
