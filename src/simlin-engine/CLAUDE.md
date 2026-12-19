@@ -51,10 +51,11 @@ simlin-compiler runs every model and finds the loops of its runs, except that th
 Nothing is asked of a run before it is made: its loops are worked out when a host asks (`Run::loops`, or `Simulation::loops_of` with the run's `History`), and a run that nobody asks pays nothing.
 There is no mode, and no list of loops that a host has to choose between because of a model's size.
 
-- **An id means one loop.**
-  The loops of the model's structure are numbered by sign, `r1`, `b1`, `u1`, and a loop of a run has the number it has there (`Family::id` is what is matched), so an id is the same in every run of a model.
-  Where the structure has more loops than can be listed, its own are `s1`, `s2`, ... and a run's are numbered by how much they matter in it, so that no id means one loop here and another there.
-  `r1[north]` is the loop of one element; `LoopAnalysis::find` reads any of these.
+- **A number is one loop, and a letter says what it was.**
+  The loops of the model's structure are numbered, `r1`, `b2`, `u3`, and a loop of a run has the number it has there (`Family::id` is what is matched), so a number is one loop in every run of a model.
+  The letter is of the run: the loop that is `r1` in one can be `b1` in another, and `LoopAnalysis::find` goes by the number alone.
+  This holds only where the structure's loops can all be listed: where there are more, its own are `s1`, `s2`, ... and a run's are numbered by how much they matter in it, which says nothing of another run.
+  `r1[north]` is the loop of one element, with the letter of what that one was.
 - **The loops that an array's elements have alike are one** in `LoopAnalysis::by_family`, which the model's loops, a run's, and the CLI show.
   `by_element` has each element's by itself, for `simlin_analyze_discover_loops`, the MCP servers and the agent tools, but where elements meet in a total: simlin-compiler says where that is (`Group::meets`), no loop leads there, and they stay one.
 - **What the model calls a loop** is known by the loop's variables as a set, a module as one of them (`given_names`), and a loop with a name is always listed if it acted.

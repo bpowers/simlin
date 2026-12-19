@@ -350,8 +350,8 @@ class Sim:
         Each has the polarity it showed, which for a loop of both signs is
         ``MOSTLY_REINFORCING`` or ``MOSTLY_BALANCING`` where at least 0.99 of what
         it did was of one, and ``UNDETERMINED`` otherwise. A loop that never acted
-        has the polarity its equations give it. The ids are those of
-        :attr:`Model.loops`.
+        has the polarity its equations give it. The numbers in the ids are those of
+        :attr:`Model.loops` (see :attr:`Loop.id`).
 
         :attr:`Run.loops` has the same loops, with the share of each at every step.
 

@@ -606,7 +606,11 @@ export interface Link {
  * A feedback loop in the model.
  */
 export interface Loop {
-  /** Loop identifier */
+  /**
+   * Loop identifier, such as `r1` or `b2`. The letter is what the loop is here, or
+   * was in this run; the number is the loop's own in every run of a model whose
+   * loops can all be listed.
+   */
   readonly id: string;
   /**
    * Variables in the loop (in order). The loops that the elements of an array have

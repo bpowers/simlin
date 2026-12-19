@@ -7,13 +7,14 @@
 //! [`simlin_compiler::loops`] finds and scores loops. What is added here is what
 //! a person calls them, and which of them are listed as one:
 //!
-//! - **Names.** A loop has an id by its sign, `r1`, `b1` or `u1`, and with it the
-//!   name that the model gives it. An id is of the model and not of a run: the
-//!   loops of the model's structure are numbered, and a run's loops have the
-//!   numbers they have there. Where a model has more loops than its structure
-//!   can list, a run's are numbered by how much they matter in it and those of
-//!   the structure are `s1`, `s2`, ..., so that no id means one loop here and
-//!   another there.
+//! - **Names.** A loop has an id, `r1`, `b2` or `u3`, and with it the name that the
+//!   model gives it. The number is the loop's own: the loops of the model's
+//!   structure are numbered, and a run's loops have the numbers they have there,
+//!   so a number is one loop in every run. The letter is what the loop was in this
+//!   run: reinforcing, balancing, or neither for long enough to say. Where a model
+//!   has more loops than its structure can list, a run's are numbered by how much
+//!   they matter in it, which says nothing of another run, and those of the
+//!   structure are `s1`, `s2`, ...
 //! - **Lists.** The loops that the elements of an array have alike are one entry
 //!   ([`LoopAnalysis::by_family`]), and `r1[north]` is the one of an element. A
 //!   caller that wants each element's loop on its own has
@@ -130,8 +131,8 @@ pub struct LoopAnalysis {
 #[derive(Debug)]
 pub(super) struct Named {
     loops: Loops,
-    /// By family: its id, and the name the model gives it.
-    ids: Vec<String>,
+    /// By family: its number, and the name the model gives it.
+    numbers: Vec<usize>,
     names: Vec<Option<String>>,
     /// How many loops each family has in the model, of which a run may have
     /// fewer; where the model's are not known, in the run.
@@ -148,34 +149,33 @@ pub(super) type GivenNames = Vec<(BTreeSet<String>, String)>;
 /// ([`LoopSearch::advance`]): some milliseconds.
 const SLICE: u64 = 2_000_000;
 
+/// The first letter of the ids of a structure that has more loops than can be
+/// listed: they are of no run's.
+const STRUCTURE: char = 's';
+
 impl Named {
-    /// Gives loops their names. A family that `known` has keeps the id it has
+    /// Gives loops their names. A family that `known` has keeps the number it has
     /// there.
     pub(super) fn new(loops: Loops, known: Option<&Named>, given: &GivenNames) -> Named {
-        let known: HashMap<u64, (&String, usize)> = known.map_or_else(HashMap::new, |k| {
+        let known: HashMap<u64, (usize, usize)> = known.map_or_else(HashMap::new, |k| {
             let families = k.loops.families.iter().map(|f| f.id);
-            let what = k.ids.iter().zip(k.sizes.iter().copied());
+            let what = k.numbers.iter().copied().zip(k.sizes.iter().copied());
             families.zip(what).collect()
         });
         let whole =
             loops.complete && loops.families.iter().map(|f| f.loops).sum::<usize>() == loops.found;
-        let mut last: HashMap<char, usize> = HashMap::new();
-        let mut id = |f: &Family| {
-            if let Some((id, _)) = known.get(&f.id) {
-                return id.to_string();
-            }
-            let kind = match f.sign {
-                _ if loops.structure && !whole => 's',
-                Sign::Plus | Sign::MostlyPlus => 'r',
-                Sign::Minus | Sign::MostlyMinus => 'b',
-                Sign::Mixed | Sign::None => 'u',
-            };
-            // Past any number that is known.
-            let last = last.entry(kind).or_insert(known.len());
-            *last += 1;
-            format!("{kind}{last}")
+        // Past any number that is known.
+        let mut last = known.len();
+        let mut number = |f: &Family| {
+            known.get(&f.id).map_or_else(
+                || {
+                    last += 1;
+                    last
+                },
+                |k| k.0,
+            )
         };
-        let ids = loops.families.iter().map(&mut id).collect();
+        let numbers = loops.families.iter().map(&mut number).collect();
         let name = |f: &Family| {
             let variables = own_variables(&f.chain);
             let given = given.iter().find(|g| g.0 == variables);
@@ -183,7 +183,7 @@ impl Named {
         };
         let size = |f: &Family| known.get(&f.id).map_or(f.loops, |k| k.1);
         Named {
-            ids,
+            numbers,
             names: loops.families.iter().map(name).collect(),
             sizes: loops.families.iter().map(size).collect(),
             whole,
@@ -209,12 +209,36 @@ impl Named {
         elements.join(" > ")
     }
 
+    /// The id of a family, or of one of its loops as if it were all of it.
+    fn id(&self, family: usize, sign: Sign) -> String {
+        let letter = match sign {
+            _ if self.loops.structure && !self.whole => STRUCTURE,
+            Sign::Plus | Sign::MostlyPlus => 'r',
+            Sign::Minus | Sign::MostlyMinus => 'b',
+            Sign::Mixed | Sign::None => 'u',
+        };
+        format!("{letter}{}", self.numbers[family])
+    }
+
+    /// The family that an id is of, whatever letter it had where it was read: a
+    /// loop can be balancing in one run and reinforcing in another.
+    fn of_id(&self, id: &str) -> Option<usize> {
+        let mut rest = id.chars();
+        let is_ours = match rest.next()? {
+            STRUCTURE => self.loops.structure && !self.whole,
+            'r' | 'b' | 'u' => !self.loops.structure || self.whole,
+            _ => false,
+        };
+        let number: usize = rest.as_str().parse().ok().filter(|_| is_ours)?;
+        self.numbers.iter().position(|&n| n == number)
+    }
+
     /// The id of one of the loops, `r1` or `r1[north]`.
     fn id_of(&self, l: usize) -> String {
-        let family = self.loops.loops[l].family;
-        let id = &self.ids[family];
+        let (family, sign) = (self.loops.loops[l].family, self.loops.loops[l].sign);
+        let id = self.id(family, sign);
         if self.sizes[family] == 1 {
-            return id.clone();
+            return id;
         }
         let short = self.element(l, false);
         let told = &self.loops.families[family].told;
@@ -411,7 +435,7 @@ impl LoopAnalysis {
         let acted = Self::families(&self.acted, true);
         let mut all = acted.chain(Self::families(self.model.as_deref(), false));
         let mut entry = all
-            .find(|e| e.of.ids[e.family] == family)
+            .find(|e| e.of.of_id(family) == Some(e.family))
             .ok_or_else(|| format!("there is no loop '{family}'"))?;
         let Some(element) = element else {
             return Ok(self.summary(&entry, None));
@@ -427,7 +451,7 @@ impl LoopAnalysis {
         if entry.only.is_none()
             && entry.acted
             && of.told.len() == of.loops
-            && let Some(idle) = all.find(|e| e.of.ids[e.family] == family)
+            && let Some(idle) = all.find(|e| e.of.of_id(family) == Some(e.family))
         {
             entry = Entry {
                 only: idle.of.of_element(idle.family, element),
@@ -459,7 +483,7 @@ impl LoopAnalysis {
     ) -> impl Iterator<Item = Entry<'a>> {
         let of = of.into().into_iter();
         of.flat_map(move |of| {
-            (0..of.ids.len()).map(move |family| Entry {
+            (0..of.numbers.len()).map(move |family| Entry {
                 of,
                 family,
                 only: None,
@@ -531,7 +555,7 @@ impl LoopAnalysis {
         LoopSummary {
             id: match entry.only {
                 Some(l) => of.id_of(l),
-                None => of.ids[entry.family].clone(),
+                None => of.id(entry.family, sign),
             },
             name: of.names[entry.family].clone(),
             polarity_confidence: match polarity {
@@ -1015,7 +1039,7 @@ fn of_structure(detected: &crate::db::DetectedLoopsResult) -> LoopAnalysis {
         periods: Vec::new(),
     };
     let named = Named {
-        ids: detected.loops.iter().map(|l| l.id.clone()).collect(),
+        numbers: (1..=detected.loops.len()).collect(),
         names: detected.loops.iter().map(|l| l.name.clone()).collect(),
         sizes: vec![1; detected.loops.len()],
         whole: false,

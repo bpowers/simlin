@@ -313,7 +313,11 @@ class Loop:
 
     id: str
     """Loop identifier (e.g., 'r1', 'b2', 'u3', and 'r1[north]' for the loop of one
-    element of an array), the same for a loop in every run of a model."""
+    element of an array). The letter is what the loop was in this run, and the
+    number is the loop's own in every run of the model, so 'r1' of one run and 'b1'
+    of another are one loop. Only where all of a model's loops can be listed do they
+    have numbers of their own: a model with more has them numbered anew in each run,
+    by how much they mattered in it."""
 
     variables: tuple[str, ...]
     """Variables in this loop, in order. A loop that stands for those of all

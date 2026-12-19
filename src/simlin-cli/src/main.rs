@@ -1218,13 +1218,13 @@ mod diagnostic_reporting_tests {
         assert_eq!(lines[0], "# 2 feedback loops:");
         let growth = lines
             .iter()
-            .find(|l| l.starts_with("r1 := growth -> level (reinforcing, "));
+            .find(|l| l.starts_with("r2 := growth -> level (reinforcing, "));
         let crowding = lines
             .iter()
             .find(|l| l.starts_with("b1 := crowding -> level (balancing, "));
         assert!(growth.is_some() && crowding.is_some(), "{lines:#?}");
         let led = lines.iter().position(|l| l == "# Led in level:").unwrap();
-        assert!(lines[led + 1].starts_with("1 to ") && lines[led + 1].ends_with(": r1"));
+        assert!(lines[led + 1].starts_with("1 to ") && lines[led + 1].ends_with(": r2"));
         assert!(lines[led + 2].ends_with(" to 40: b1"), "{lines:#?}");
     }
 

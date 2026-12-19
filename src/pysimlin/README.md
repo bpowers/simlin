@@ -83,27 +83,27 @@ Output:
 
 ```
 final population: 9359
-b1 (B): average importance 0.34
 r1 (R): average importance 0.66
+b2 (B): average importance 0.34
 t=[0, 67] dominated by ('r1',)
-t=[67, 100] dominated by ('b1',)
+t=[67, 100] dominated by ('b2',)
 ```
 
 The model has two feedback loops: the reinforcing compounding loop `r1`
 (`population -> net_growth -> population`) and the balancing crowding loop
-`b1` through `fractional_growth`. `run()` simulates with loop analysis
+`b2` through `fractional_growth`. `run()` simulates with loop analysis
 enabled, scoring every loop's contribution to behavior at every timestep.
 The reinforcing loop dominates the first two-thirds of the run; as
 population approaches the carrying capacity, the balancing loop takes over
 -- the handoff at t=67 is the inflection point of the S-curve.
 
-Loop ids (`r1`, `b1`) are stable identifiers assigned from the model's
-structure; the polarity in parentheses is classified from the run's actual
-behavior. The two usually agree, but they are independent claims: a loop
-whose sign genuinely depends on parameter values (initialize `population`
-above `carrying_capacity` and the compounding loop acts balancing) keeps
-its structural id while the runtime polarity reports what the run really
-did.
+A loop id is a letter and a number. The number is the loop's own in every
+run of the model, and the letter is what the loop was in this one: `r`
+reinforcing, `b` balancing, `u` undetermined. A loop whose sign depends on
+parameter values keeps its number when it turns: initialize `population`
+above `carrying_capacity` and the compounding loop acts balancing, as `b1`.
+(A model with more loops than can be listed has them numbered anew in each
+run; `model.loops` then has ids like `s1`.)
 
 Every model is also a diagram. `render_svg()` draws the stock-and-flow
 structure, computing a layout automatically for a model that doesn't

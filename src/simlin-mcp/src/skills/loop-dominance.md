@@ -26,7 +26,7 @@ for loop in run.loops:
 
 Each `Loop` has:
 
-- `id` -- Loop identifier string (e.g., `"r1"`, `"b2"`, `"u3"`), the same in every run of a model
+- `id` -- Loop identifier string (e.g., `"r1"`, `"b2"`, `"u3"`). The letter is what the loop was in this run: reinforcing, balancing or undetermined. The number is the loop's own in every run of the model, so `r1` in one run and `b1` in another are one loop, unless the ids in `model.loops` begin with `s`: that is a model with more loops than can be listed, which has them numbered anew in each run, by how much they mattered; compare those by `variables`
 - `variables` -- Tuple of variable names forming the loop. The loops that the elements of an array have alike are one loop, by the names without elements; `model.analyze()` lists each element's by itself (`"r1[north]"`)
 - `polarity` -- One of five `LoopPolarity` variants:
   - `LoopPolarity.REINFORCING` -- every loop-score sample is positive (R)

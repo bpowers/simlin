@@ -107,7 +107,7 @@ class TestLtmMode:
     ) -> None:
         asked = logistic_model.run(analyze_loops=True)
         not_asked = logistic_model.run(analyze_loops=False)
-        assert [loop.id for loop in asked.loops] == ["b1", "r1"]
+        assert [loop.id for loop in asked.loops] == ["b2", "r1"]
         for a, b in zip(asked.loops, not_asked.loops, strict=True):
             assert (a.id, a.polarity) == (b.id, b.polarity)
             assert a.behavior_time_series is not None

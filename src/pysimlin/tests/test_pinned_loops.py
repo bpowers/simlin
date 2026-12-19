@@ -80,7 +80,7 @@ class TestNameViaEditApi:
             patch.set_loop_name("Ocean carbon uptake", ["population", "births"])
 
         named = [loop for loop in model.loops if loop.name is not None]
-        assert [(loop.id, loop.name) for loop in named] == [("r1", "Ocean carbon uptake")]
+        assert [(loop.id, loop.name) for loop in named] == [("r2", "Ocean carbon uptake")]
 
 
 class TestNamedLoop:

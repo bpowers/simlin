@@ -86,7 +86,7 @@ Variables use XMILE equation syntax. Key functions and their behavior:
 ReadModel returns loop analysis data from the Loops That Matter (LTM) algorithm:
 
 - `loopDominance`: Array of the feedback loops that acted in the run, at most 200. In a model whose stocks do not move, it is the loops of the model's equations. Each loop has:
-  - `loopId`: Unique identifier, the same in every run of a model (`r1[north]` is the loop of one element of an array)
+  - `loopId`: Identifier of the loop, such as `r1` or `b2`, or `r1[north]` for the loop of one element of an array. The letter is what the loop was in this run (r reinforcing, b balancing, u undetermined). The number is the loop's own in every run of a model whose loops can all be listed; where `retainedLoops` is more than are listed here the numbers are of this one answer
   - `name`: Human-assigned name (null if unnamed)
   - `polarity`: one of "reinforcing", "balancing", "mostly_reinforcing", "mostly_balancing", or "undetermined". "reinforcing" / "balancing" are emitted when every loop-score sample shares one sign. "mostly_reinforcing" / "mostly_balancing" (Rux / Bux in the LTM literature) are emitted when the loop expresses both polarities during simulation but one side dominates with confidence at or above the 0.99 threshold from Schoenberg & Eberlein (2020). "undetermined" covers genuinely mixed-sign loops below that threshold.
   - `polarityConfidence`: the confidence ratio in [0, 1] behind `polarity` -- how much more of one sign than of the other the loop was in the run: 1.0 for a single-signed loop, at or above 0.99 for a "mostly_*" loop, below that for "undetermined".

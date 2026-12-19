@@ -217,7 +217,8 @@ pub struct SimlinLinks {
 /// A loop of a run, with its share of what went on at every saved step.
 #[repr(C)]
 pub struct SimlinDiscoveredLoop {
-    /// `r1`, `b1`, `u1`, or `r1[north]` for the loop of one element of an array.
+    /// `r1`, `b2`, `u3`, or `r1[north]` for the loop of one element of an array
+    /// (`simlin_analyze_get_loops`).
     pub id: *mut c_char,
     /// The variables around the loop, each once (`var_count` of them), with their
     /// elements.

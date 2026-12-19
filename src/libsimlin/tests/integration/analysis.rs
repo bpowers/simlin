@@ -2980,7 +2980,8 @@ unsafe fn setup_logistic_sign_flip_sim() -> (*mut SimlinProject, *mut SimlinMode
 /// reinforcing while the stock climbs through `K/2`, balancing as it saturates. A
 /// smooth logistic's scores do not favor either by 0.99, so the run says
 /// Undetermined, with a confidence strictly between 0 and 1 that only a series of
-/// both signs has. The loop's id is the same on both.
+/// both signs has. The loop's number is the same on both, and the letter before it
+/// is what the loop is on each.
 #[test]
 fn runtime_loops_reclassify_sign_flipping_loop() {
     unsafe {
@@ -3016,7 +3017,7 @@ fn runtime_loops_reclassify_sign_flipping_loop() {
         );
         assert_eq!(struct_loop.polarity_confidence, 1.0);
 
-        // Runtime surface: same loop id, but reclassified from the loop_score
+        // Runtime surface: the same loop, but reclassified from the loop_score
         // series.  The trajectory spends time on both the reinforcing and the
         // balancing arm, so the label is no longer the bare Undetermined of
         // the structural surface AND the confidence is a genuine ratio.
@@ -3032,10 +3033,7 @@ fn runtime_loops_reclassify_sign_flipping_loop() {
         let rt_slice = std::slice::from_raw_parts((*runtime).loops, (*runtime).count);
         let rt_loop = &rt_slice[0];
         let rt_id = CStr::from_ptr(rt_loop.id).to_str().unwrap().to_string();
-        assert_eq!(
-            rt_id, struct_id,
-            "the loop id is stable across reclassification"
-        );
+        assert_eq!((&struct_id[..], &rt_id[..]), ("r1", "u1"));
 
         // The runtime score genuinely flips sign, so the classification is one
         // of the mixed-sign outcomes (Rux/Bux when one arm dominates >= 0.99,

@@ -42,7 +42,8 @@ fn the_shares_are_stellas() {
     let list = analysis.by_family();
     assert_eq!(list.loops.len(), 2);
     for l in &list.loops {
-        let stella = &theirs[l.id.as_str()];
+        // Stella numbers the loops of each sign by themselves.
+        let stella = &theirs[&format!("{}1", &l.id[..1])[..]];
         assert_eq!(l.share.len(), stella.len());
         // The table has a percentage to three digits or two places, and is off by
         // one in the last at some.

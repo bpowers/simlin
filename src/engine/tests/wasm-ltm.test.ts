@@ -88,7 +88,7 @@ describe('LTM on the wasm engine (public API)', () => {
     // important first: the limit rules longer than the growth.
     const byId = [...analyzed.loops].sort((a, b) => (a.id > b.id ? -1 : 1));
     expect(byId).toEqual(await model.loops());
-    expect(analyzed.loops.map((l) => l.id)).toEqual(engine === 'vm' ? ['b1', 'r1'] : ['r1', 'b1']);
+    expect(analyzed.loops.map((l) => l.id)).toEqual(engine === 'vm' ? ['b2', 'r1'] : ['r1', 'b2']);
     expect(analyzed.links.length).toBeGreaterThan(0);
   });
 

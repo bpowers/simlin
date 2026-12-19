@@ -734,7 +734,8 @@ class Model:
         loops that the elements of an array have alike are one loop, by the names of
         its variables without their elements.
 
-        :attr:`Run.loops` has the same loops by the same ids, with what each did.
+        :attr:`Run.loops` has the same loops by the same numbers (:attr:`Loop.id`), with
+        what each did.
 
         A model with more loops than can be listed (World3 has more than anyone can
         count) has the shortest of them here, by ids that no run uses (``s1``,

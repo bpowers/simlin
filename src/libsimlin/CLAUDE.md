@@ -143,7 +143,7 @@ Do not add a re-export shim for that surface -- a second spelling of the same ty
   - `simlin_analyze_get_loops(model)` - the loops that the model's equations make, with the sign each has where a run starts.
   - `simlin_analyze_get_loops_runtime(sim)` - the loops of what a simulation has run so far, with the sign each showed, who led when (`periods`), and last the model's loops that never acted.
     Both list the loops that an array's elements have alike as one (`LoopAnalysis::by_family`), by ids that mean one loop on both and in every run of a model; `complete` is whether they are all.
-  - `simlin_analyze_get_relative_loop_score`, `simlin_analyze_get_loop_score`, `simlin_analyze_get_loop_element_count` - one loop, by its id: `r1`, or `r1[Boston]` for the one of an element.
+  - `simlin_analyze_get_relative_loop_score`, `simlin_analyze_get_loop_score`, `simlin_analyze_get_loop_element_count` - one loop, by its id: `r1`, or `r1[Boston]` for the one of an element; the number says which, whatever the letter.
     The share says nothing of a loop alone in its partition (it is one whatever the loop does); the score does.
   - `simlin_analyze_discover_loops(model, budget_ms)` - a run of the model as it is and its loops in one call, each element's loop by itself (`LoopAnalysis::by_element`) but where elements meet in a total.
   - `simlin_analyze_get_links(sim)`, and `simlin_model_get_links(model)` without a run - the links between the model's variables; one through a `SMTH1`, a macro or a sum inside an equation is one link.

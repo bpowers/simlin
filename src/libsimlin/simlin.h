@@ -291,7 +291,8 @@ typedef struct {
 
 // A loop of a run, with its share of what went on at every saved step.
 typedef struct {
-  // `r1`, `b1`, `u1`, or `r1[north]` for the loop of one element of an array.
+  // `r1`, `b2`, `u3`, or `r1[north]` for the loop of one element of an array
+  // (`simlin_analyze_get_loops`).
   char *id;
   // The variables around the loop, each once (`var_count` of them), with their
   // elements.
@@ -467,10 +468,12 @@ extern "C" {
 // one, by the names of its variables without their elements. There are no
 // periods.
 //
-// The ids are the ones that a run's loops have: `r1`, `b1` and `u1`. A model with
-// more loops than can be listed has the shortest of them here, `s1`, `s2` and so
-// on, with `complete` unset; the loops of a run of it are numbered by how much
-// they matter there.
+// An id is a letter and a number, `r1` or `b2`. The number is the loop's own, here
+// and in every run of the model, and the letter is what the loop is here, or was
+// in a run: reinforcing, balancing or undetermined. Only where all of a model's
+// loops can be listed do they have numbers of their own: one with more has the
+// shortest of them here, `s1`, `s2` and so on, with `complete` unset, and the
+// loops of each run of it are numbered by how much they mattered in that run.
 //
 // # Safety
 // - `model` must be a valid pointer to a SimlinModel
