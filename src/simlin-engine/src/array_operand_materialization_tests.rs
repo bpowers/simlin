@@ -809,7 +809,7 @@ fn elementwise_builtin_operands_materialize() {
 /// `test/sdeverywhere/models/vector/`,
 /// `f[DimA,DimB] = VECTOR ELM MAP(d[DimA,B1], a[DimA])` prints `1,1,5,5,6,6`,
 /// and `f[A2,B1] = 5 = d[A2,B2]` -- the mapping read past its own `B1` slice
-/// into the next row of `d`'s storage. `vm_vector_elm_map.rs` implements that
+/// into the next row of `d`'s storage. `vm_vector_elm_map.rs` implements
 /// that: a source named by its element, such as `matrix[1,d]`, is counted
 /// from there and CAN read across rows.
 ///

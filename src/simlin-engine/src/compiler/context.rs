@@ -25,7 +25,7 @@ use super::dimensions::{UnaryOp, allocate_implicit_axes};
 use super::expr::{BuiltinFn, Expr, SubscriptIndex, VarRef};
 use super::subscript::{
     IndexOp, Subscript3Config, ViewBuildConfig, ViewBuildResult, build_view_from_ops,
-    normalize_subscripts3,
+    normalize_subscripts3, part_of_axis,
 };
 use simlin_base::builtins::ArgKind;
 
@@ -79,6 +79,25 @@ fn no_such_position(ident: &str, position: usize, len: usize) -> String {
     format!("@{position} is out of range for '{ident}', whose dimension has {len} elements")
 }
 
+/// Write a view of a whole variable as one that lists the elements it has.
+///
+/// It reads the same ones. `VECTOR ELM MAP` counts from the first element of a
+/// view that is all of its variable, and from the element of the offset's own
+/// along the axes of any other (`crate::vm_vector_elm_map`), which is what a
+/// reducer's terms ask for.
+fn list_the_elements(source: &mut Expr) {
+    match source {
+        Expr::StaticSubscript(_, view, _) if !view.dims.is_empty() && view.is_contiguous() => {
+            view.sparse.push(ast::SparseInfo {
+                dim_index: 0,
+                parent_offsets: (0..view.dims[0]).collect(),
+            });
+        }
+        Expr::App(BuiltinFn::Previous(arg, _) | BuiltinFn::Init(arg), _) => list_the_elements(arg),
+        _ => {}
+    }
+}
+
 /// What a subscript that names one of the equation's own dimensions
 /// (`vals[DimA]`, in an equation over `DimA`) leaves of its axis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,7 +105,8 @@ pub(crate) enum NamedAxes {
     /// The element being computed: everywhere but in the operand of a builtin
     /// that produces an array, a reducer's operand included.
     Element,
-    /// All of it: the operand of a builtin that sorts, ranks or maps, whose
+    /// All of the dimension named, which where it is a part of the axis's own is
+    /// that part: the operand of a builtin that sorts, ranks or maps, whose
     /// result is computed once and read element by element.
     Whole,
     /// All of it where it is the equation's dimension at this position, and the
@@ -114,6 +134,10 @@ pub(crate) struct Context<'a> {
     /// a dimension's name counts along there
     /// (`DimensionsContext::position_as_a_value`).
     pub(crate) indexing: Option<CanonicalDimensionName>,
+    /// Whether only the shape of what is lowered counts, because the element
+    /// does not take the branch it is in: an index that names no element is
+    /// then the first one's, which says as well how many there are beside it.
+    pub(crate) untaken: bool,
     /// The fragment's temp allocator. [`Context::new`] creates one per
     /// fragment (one `compiler::Var::new` call) and every context derived from
     /// it -- per-element, wildcard-preserving, transposed -- shares it, so each
@@ -170,6 +194,7 @@ impl Context<'_> {
             preserve_wildcards_for_iteration: false,
             named_axes: NamedAxes::Element,
             indexing: None,
+            untaken: false,
             temps: Rc::new(TempAllocator::default()),
             positional_reads: Rc::default(),
         }
@@ -188,6 +213,7 @@ impl Context<'_> {
             preserve_wildcards_for_iteration: self.preserve_wildcards_for_iteration,
             named_axes: self.named_axes,
             indexing: self.indexing.clone(),
+            untaken: self.untaken,
             temps: Rc::clone(&self.temps),
             positional_reads: Rc::clone(&self.positional_reads),
         }
@@ -1155,6 +1181,7 @@ impl Context<'_> {
             preserve_wildcards_for_iteration: true,
             named_axes: NamedAxes::Element,
             indexing: self.indexing.clone(),
+            untaken: self.untaken,
             temps: Rc::clone(&self.temps),
             positional_reads: Rc::clone(&self.positional_reads),
         }
@@ -1250,16 +1277,18 @@ impl Context<'_> {
                 .and_then(|mut operations| operations.pop())
             }
         };
-        match last? {
-            IndexOp::ActiveDimRef { active, .. } => Some(active),
-            IndexOp::Wildcard => {
-                let ranged = dims.last()?.canonical_name();
-                active_dims
-                    .iter()
-                    .position(|dim| dim.canonical_name() == ranged)
-            }
-            _ => None,
-        }
+        let ranged = match last? {
+            IndexOp::ActiveDimRef { active, .. } => return Some(active),
+            IndexOp::Wildcard => dims.last()?.canonical_name().clone(),
+            IndexOp::SparseRange { axis, .. }
+            | IndexOp::Range {
+                axis: Some(axis), ..
+            } => axis,
+            _ => return None,
+        };
+        active_dims
+            .iter()
+            .position(|dim| *dim.canonical_name() == ranged)
     }
 
     /// Lower an `Expr3` to the compiler's `Expr`, one arm per variant.
@@ -1513,8 +1542,27 @@ impl Context<'_> {
 
             Expr3::If(cond, then_expr, else_expr, _bounds, loc) => {
                 let cond = self.lower_from_expr3(cond)?;
-                let t = self.lower_from_expr3(then_expr)?;
-                let f = self.lower_from_expr3(else_expr)?;
+                // In an array operand the branch the element does not take is
+                // no read, and still says which dimensions the operand has.
+                let taken = if self.preserve_wildcards_for_iteration
+                    && let Expr::Const(value, _) = super::fold::fold_constants(cond.clone())
+                {
+                    Some(crate::vm::is_truthy(value))
+                } else {
+                    None
+                };
+                let untaken = taken.map(|_| Context {
+                    untaken: true,
+                    ..self.clone()
+                });
+                let branch = |expr: &Expr3, is_taken: bool| match (&untaken, taken) {
+                    (Some(untaken), Some(taken)) if taken != is_taken => {
+                        untaken.lower_from_expr3(expr)
+                    }
+                    _ => self.lower_from_expr3(expr),
+                };
+                let t = branch(then_expr, true)?;
+                let f = branch(else_expr, false)?;
                 Ok(Expr::If(Box::new(cond), Box::new(t), Box::new(f), *loc))
             }
         }
@@ -1660,7 +1708,11 @@ impl Context<'_> {
             let Expr::Const(value, loc) = super::fold::fold_constants(lowered) else {
                 return None;
             };
-            let position = super::fold::element_at(value, axis.len())? + 1;
+            let position = match super::fold::element_at(value, axis.len()) {
+                Some(element) => element + 1,
+                None if self.untaken => 1,
+                None => return None,
+            };
             Some(IndexExpr3::Expr(Expr3::Const(
                 position.to_string(),
                 ast::Literal::new(position as f64),
@@ -1741,14 +1793,21 @@ impl Context<'_> {
         }
 
         if self.preserves_axes_for_iteration(operations) {
-            // Only an ARRAY-PRODUCING builtin reads an `ActiveDimRef` as the
-            // whole axis; a reducer keeps the concrete offset
+            // Only an ARRAY-PRODUCING builtin reads an `ActiveDimRef` as an
+            // axis: all of the dimension named, which is a part of the source's
+            // own where it is a subrange. A reducer keeps the concrete offset
             // `build_view_from_ops` resolved.
             let preserved_ops: Vec<IndexOp> = operations
                 .iter()
-                .map(|op| match op {
-                    IndexOp::ActiveDimRef { active, .. } if self.keeps_whole(*active) => {
-                        IndexOp::Wildcard
+                .zip(dims)
+                .map(|(op, dim)| match op {
+                    IndexOp::ActiveDimRef { active, spelled } if self.keeps_whole(*active) => {
+                        Some(spelled)
+                            .filter(|spelled| *spelled != dim.canonical_name())
+                            .and_then(|part| {
+                                part_of_axis(part, dim.canonical_name(), self.dimensions_ctx)
+                            })
+                            .unwrap_or(IndexOp::Wildcard)
                     }
                     other => other.clone(),
                 })
@@ -2479,7 +2538,106 @@ impl Context<'_> {
             self.with_array_operand(named_axes)
                 .expand_pp_view_for_allocate(pp, lowered_pp)?;
         }
+        match &lowered {
+            BuiltinFn::AllocateAvailable(requests, profiles, _) => {
+                self.check_allocation_operands(requests, profiles, true)?
+            }
+            BuiltinFn::AllocateByPriority(requests, priorities, ..) => {
+                self.check_allocation_operands(requests, priorities, false)?
+            }
+            _ => {}
+        }
         Ok(lowered)
+    }
+
+    /// Whether an allocation can tell which priority is whose: the priorities
+    /// (or, with `with_columns`, the profiles, their last dimension the columns)
+    /// are over the dimensions the requests are over, or over the requesters
+    /// alone, the last dimension of the requests, for every row of them to
+    /// share.
+    ///
+    /// The two are read place by place, so a dimension of another name has to
+    /// have each requester's element in the same place. Otherwise the
+    /// allocation would read one requester's priority for another, and it is
+    /// refused.
+    fn check_allocation_operands(
+        &self,
+        requests: &Expr,
+        priorities: &Expr,
+        with_columns: bool,
+    ) -> Result<()> {
+        let axes = |operand: &Expr| {
+            let view = super::find_expr_array_view(operand)?;
+            Some(
+                view.dim_names
+                    .into_iter()
+                    .zip(view.dims)
+                    .collect::<Vec<_>>(),
+            )
+        };
+        // A scalar has no elements to pair, and reads as an array of one.
+        let (Some(requests), Some(mut priorities)) = (axes(requests), axes(priorities)) else {
+            return Ok(());
+        };
+        if with_columns {
+            // Codegen refuses a profile that is not a view of enough columns,
+            // each for its own reason.
+            if priorities.pop().is_none_or(|(_, columns)| columns < 4) {
+                return Ok(());
+            }
+        }
+        let requesters = &requests[requests.len().saturating_sub(1)..];
+        if [&requests[..], requesters]
+            .iter()
+            .any(|requests| self.pair_place_by_place(requests, &priorities))
+        {
+            return Ok(());
+        }
+        let over = |axes: &[(String, usize)]| match axes {
+            [] => "one number".to_string(),
+            axes => {
+                let axes: Vec<String> = axes.iter().map(|(d, n)| format!("{d} ({n})")).collect();
+                format!("over {}", axes.join(", "))
+            }
+        };
+        sim_err!(
+            NotSimulatable,
+            format!(
+                "an allocation needs a priority for each request, in the same order; the \
+                 requests are {} and the priorities are {}",
+                over(&requests),
+                over(&priorities)
+            )
+        )
+    }
+
+    /// Whether the axes `one` and `other`, each a dimension's name and a length,
+    /// have the same element in every place: the same dimensions, or a dimension
+    /// that is only in the one beside one that is only in the other and whose
+    /// elements it holds, or a mapping relates to them, in the same order.
+    fn pair_place_by_place(&self, one: &[(String, usize)], other: &[(String, usize)]) -> bool {
+        let has = |axes: &[(String, usize)], name: &str| axes.iter().any(|(axis, _)| axis == name);
+        let same_places = |a: &str, b: &str, len: usize| {
+            let dim = |name| {
+                self.dimensions_ctx
+                    .get(&CanonicalDimensionName::from_raw(name))
+                    .filter(|dim| dim.len() == len)
+            };
+            let (Some(a), Some(b)) = (dim(a), dim(b)) else {
+                return false;
+            };
+            (0..len).all(|place| {
+                a.element_name(place)
+                    .and_then(|element| self.dimensions_ctx.resolve_mapped_read(b, a, &element))
+                    .and_then(|element| b.get_offset(&element))
+                    == Some(place)
+            })
+        };
+        one.len() == other.len()
+            && one.iter().zip(other).all(|((a, len), (b, other_len))| {
+                len == other_len
+                    && (a == b || !has(other, a) && !has(one, b) && same_places(a, b, *len))
+            })
     }
 
     /// Lower `VECTOR ELM MAP`, whose source is an element and not an array: the
@@ -2495,6 +2653,11 @@ impl Context<'_> {
     /// A source that is worked out rather than read is refused by Vensim; here
     /// it is the array of its values, counted from the first
     /// (`super::array_operand`).
+    ///
+    /// Under a reducer a `*` is the element of each term, as it is in
+    /// `SUM(x[*] * w[*])` and as Vensim's `x[D!]` is, so `SUM(VECTOR ELM MAP(
+    /// x[*], off[*]))` counts each from its own. Anywhere else a source that is
+    /// `*` throughout is counted from its first element.
     ///
     /// Inside another function's array (`VECTOR SORT ORDER(VECTOR ELM MAP(x[a],
     /// off[D]), 1)`) a name is what it is in the rest of that array. A source
@@ -2517,7 +2680,10 @@ impl Context<'_> {
         };
         let source = match read_of(source) {
             Some(id) => {
-                let lowered = at_the_element.lower_from_expr3(source)?;
+                let mut lowered = at_the_element.lower_from_expr3(source)?;
+                if self.preserve_wildcards_for_iteration && !self.in_array_producer() {
+                    list_the_elements(&mut lowered);
+                }
                 if self.in_array_producer() && lowered != ctx.lower_from_expr3(source)? {
                     return sim_err!(
                         NotSimulatable,
