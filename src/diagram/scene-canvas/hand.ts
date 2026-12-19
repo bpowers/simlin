@@ -198,12 +198,13 @@ export class Hand {
     this.invalidate();
   }
 
+  /** Takes the canvas's size. A hidden canvas has none, and the last one stands. */
   resize(size: Size): void {
-    const before = this.size;
-    this.size = size;
     if (size.width === 0 || size.height === 0) {
       return;
     }
+    const before = this.size;
+    this.size = size;
     if (!this.opened) {
       this.opened = true;
       this.open();

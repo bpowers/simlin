@@ -873,6 +873,25 @@ for (const canvas of ['svg', 'scene'] as readonly CanvasKind[]) {
       expect(p.window()).toEqual(window);
     });
 
+    it('V10: a canvas that is hidden, or on its way off the page, leaves the window as it is', async () => {
+      const p = await open();
+      p.wheel(NOTHING, { x: 25, y: 10 });
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      await p.settled();
+      for (const [width, height] of [
+        [0, 0],
+        [1000, 1000],
+        [1000, 0],
+        [0, 1000],
+        [1000, 1000],
+      ]) {
+        p.resize(width, height);
+        await p.settled();
+        expect(p.window()).toEqual({ x: -25, y: -10, zoom: 1 });
+        expect(p.controller.getView()!.viewBox).toEqual({ x: -25, y: -10, width: 1000, height: 1000 });
+      }
+    });
+
     it('V10: a resize moves the diagram by a quarter of the change', async () => {
       const p = await open();
       p.resize(1200, 900);

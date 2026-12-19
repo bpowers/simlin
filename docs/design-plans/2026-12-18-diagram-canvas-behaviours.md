@@ -152,8 +152,8 @@ The arithmetic is `drawing/viewport.ts`, and `viewport.test.ts` tests each funct
   Tested: `canvas-zoom-validity.test.tsx`, `canvas-gestures-offscreen.test.tsx`.
 - **V9. A diagram that would be almost out of sight** when opened is centered, once, and not when the host carried the window over.
   Tested: `canvas-gestures-offscreen.test.tsx`, `editor-viewport.test.ts`.
-- **V10. A resize** moves the diagram by a quarter of the change, or leaves it to the pan under way.
-  Tested: `canvas-gestures-pan-zoom.test.tsx`.
+- **V10. A resize** moves the diagram by a quarter of the change, or leaves it to the pan under way; a canvas that is hidden or taken off the page has not been resized.
+  Tested: `canvas-gestures-pan-zoom.test.tsx`, `diagram-behaviours.test.tsx`.
 - **V11. Undo and redo** leave the window where it is.
   Tested: `project-controller.test.ts`.
 

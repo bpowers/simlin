@@ -941,6 +941,12 @@ export const Canvas = React.memo(function Canvas(props: CanvasProps): React.Reac
   // ---- ResizeObserver handler ---------------------------------------------
 
   const handleSvgResize = (contentRect: { width: number; height: number }): void => {
+    // A canvas that is hidden, or was just taken off the page, is measured as
+    // nothing. That is no size to fit the diagram to, and the next real one is
+    // measured against the last real one.
+    if (contentRect.width === 0 || contentRect.height === 0) {
+      return;
+    }
     const newSvgSize = {
       width: contentRect.width,
       height: contentRect.height,
