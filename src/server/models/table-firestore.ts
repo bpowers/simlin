@@ -2,10 +2,12 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
+import { gunzipSync, gzipSync } from 'zlib';
+
 import { CollectionReference, FieldPath, Firestore } from 'firebase-admin/firestore';
 import { Message } from 'google-protobuf';
 
-import { AlreadyExistsError, PreconditionFailedError, Query, SerializableClass, Table } from './table';
+import { AlreadyExistsError, PreconditionFailedError, Query, SerializableClass, Table, TooLargeError } from './table';
 
 // A duplicate-id create is rejected by the backend with gRPC status
 // ALREADY_EXISTS, surfaced as a NUMERIC `code` of 6 in this dependency
@@ -22,10 +24,44 @@ function isAlreadyExistsRejection(error: unknown): boolean {
   return code === 6 || code === 'already-exists';
 }
 
+// Firestore refuses a document over 1,048,576 bytes, its name, its field names
+// and its other fields included (firebase.google.com/docs/firestore/quotas).
+// What this leaves is for those.
+const MaxValueBytes = 1_000_000;
+
+/**
+ * What a row's `value` holds for a serialized message: the message itself, or
+ * its gzip when, and only when, the message does not fit. So a deploy that knows
+ * nothing of compression reads every row it could itself have written.
+ */
+function encodeValue(message: Uint8Array): Buffer {
+  if (message.length <= MaxValueBytes) {
+    return Buffer.from(message);
+  }
+  const compressed = gzipSync(message);
+  if (compressed.length > MaxValueBytes) {
+    throw new TooLargeError(`${message.length} bytes, ${compressed.length} compressed; a row holds ${MaxValueBytes}`);
+  }
+  return compressed;
+}
+
+/**
+ * The serialized message of a row's `value`. A gzip stream starts with 0x1f
+ * 0x8b, and no message can: its first byte is a tag, and 0x1f would be field 3
+ * with wire type 7, which does not exist.
+ */
+function decodeValue(value: Buffer): Uint8Array {
+  return value[0] === 0x1f && value[1] === 0x8b ? gunzipSync(value) : value;
+}
+
 interface FirestoreTableOptions {
   readonly db: Firestore;
   readonly name: string;
   readonly hoistColumns?: { [col: string]: number };
+  // Fields left out of the plain copy of the message that a row holds beside its
+  // `value`. The copy is there for queries (`findByScan`, `update`'s condition,
+  // the files of a project), so a large field that none names only takes room.
+  readonly unqueried?: readonly string[];
 }
 
 interface Schema {
@@ -59,7 +95,7 @@ export class FirestoreTable<T extends Message> implements Table<T> {
   }
 
   private deserialize(value: Buffer): T {
-    return this.kind.deserializeBinary(value);
+    return this.kind.deserializeBinary(decodeValue(value));
   }
 
   async findOne(id: string): Promise<T | undefined> {
@@ -111,8 +147,10 @@ export class FirestoreTable<T extends Message> implements Table<T> {
   }
 
   private doc(_id: string, pb: T): Schema {
-    const serializedPb = pb.serializeBinary();
     const doc = pb.toObject() as Record<string, unknown>;
+    for (const field of this.opts.unqueried ?? []) {
+      delete doc[field];
+    }
 
     if (doc.hasOwnProperty('value')) {
       throw new Error('we expect document to not have "value" property');
@@ -133,7 +171,7 @@ export class FirestoreTable<T extends Message> implements Table<T> {
       }
     }
 
-    doc['value'] = Buffer.from(serializedPb);
+    doc['value'] = encodeValue(pb.serializeBinary());
 
     // if (this.opts.hoistColumns) {
     //   const cols = this.opts.hoistColumns;

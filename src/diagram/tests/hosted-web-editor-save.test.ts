@@ -91,6 +91,18 @@ describe('saveProject', () => {
     expect(result).toEqual({ kind: 'error', reason: 'unauthorized', message: 'forbidden' });
   });
 
+  test('classifies a 413 as too large, from the server or from the body parser before it (an HTML page)', async () => {
+    installFetch(async () => jsonResponse(413, { error: 'this project is too large to save' }));
+    expect(await saveProject(endpoint, makeProject(), 6)).toEqual({
+      kind: 'error',
+      reason: 'too-large',
+      message: 'this project is too large to save',
+    });
+
+    installFetch(async () => nonJsonResponse(413));
+    expect(await saveProject(endpoint, makeProject(), 6)).toMatchObject({ kind: 'error', reason: 'too-large' });
+  });
+
   test('classifies a 500 with a JSON error body as other, keeping the message', async () => {
     installFetch(async () => jsonResponse(500, { error: 'internal error' }));
 

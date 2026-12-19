@@ -73,9 +73,11 @@ export async function loadProject(endpoint: ProjectEndpoint): Promise<LoadResult
 // Failure classification for saveProject(), so the shell can offer the right
 // recovery: `conflict` (409 -- the server's currVersion check failed because the
 // project changed in another tab/session), `unauthorized` (401/403 -- an
-// expired/cleared session; see src/server/authz.ts), and `other` (everything
-// else: 5xx, malformed bodies, network failures) which the next edit retries.
-export type SaveErrorReason = 'conflict' | 'unauthorized' | 'other';
+// expired/cleared session; see src/server/authz.ts), `too-large` (413 -- the
+// project does not fit where the server keeps it, or in a request), and `other`
+// (everything else: 5xx, malformed bodies, network failures). The next edit
+// retries the last two: it may be the one that makes the project small enough.
+export type SaveErrorReason = 'conflict' | 'unauthorized' | 'too-large' | 'other';
 
 // The result of saveProject(). Like loadProject, saveProject never rejects: the
 // save queue treats a resolved-undefined as "failed, retry with the next edit",
@@ -93,6 +95,9 @@ function classifySaveStatus(status: number): SaveErrorReason {
   }
   if (status === 401 || status === 403) {
     return 'unauthorized';
+  }
+  if (status === 413) {
+    return 'too-large';
   }
   return 'other';
 }

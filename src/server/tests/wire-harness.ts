@@ -105,7 +105,7 @@ export function createHarness(): Harness {
       secure: false,
     }),
   );
-  app.use(express.json());
+  app.use(express.json({ limit: '10mb' }));
   // Every findOne deserializes a fresh instance, mirroring Firestore reads.
   // This is load-bearing where handlers mutate what they fetched (the save
   // handler's Project, the rename handler's User) -- handing out the stored
