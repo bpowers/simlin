@@ -234,6 +234,23 @@ for (const [field, y, text] of [
   });
 }
 
+test('a stop time typed in the menu is saved by leaving, and asked for before the tab is closed', async ({ page }) => {
+  await site.keep('time', model());
+  await site.open(page, 'time', false);
+  await exit(page);
+  await go(page, '/me/time');
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await page.getByLabel('Stop Time').fill('55');
+  expect(await closeTab(page, false)).toBe(true);
+  await page.goBack();
+  await expect(home(page)).toBeVisible();
+  await expect.poll(() => server.asked).toEqual(['save']);
+  await go(page, '/me/time');
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await expect(page.getByLabel('Stop Time')).toHaveValue('55');
+  expect(await closeTab(page, true)).toBe(false);
+});
+
 test('changes that were kept are not saved over another project of that name', async ({ page }) => {
   await site.keep('again', model('111'));
   await site.open(page, 'again', false);
