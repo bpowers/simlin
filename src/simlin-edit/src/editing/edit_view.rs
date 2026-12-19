@@ -95,6 +95,7 @@ pub(crate) fn keep_unsaid(next: &mut StockFlow, stored: &StockFlow) {
         Some(kept)
     });
 
+    super::sheets::put_on_sheets(next, stored);
     keep(&mut next.name, &stored.name);
     keep(&mut next.font, &stored.font);
     if next.sketch_compat.is_none()

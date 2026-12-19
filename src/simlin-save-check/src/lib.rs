@@ -35,9 +35,11 @@
 //!   ([`simlin_base::ast::CanonicalEqn`] under `Aliases::Engine`): names that
 //!   canonicalize alike, numbers of one value, and the calls the engine
 //!   itself rewrites (`MODULO(a, b)` and `a mod b`, `PI()` and its value, a
-//!   builtin and its alias). The subscripts XMILE lets an equation leave out
-//!   are read as written (`ElementReader::spelled_out`). Any other difference
-//!   is a change, even one that computes the same.
+//!   builtin and its alias). A variable whose equations are spelled otherwise is
+//!   the same when the engine compiles it to the same code
+//!   ([`simlin_engine::db::VariableCode`]), as it does `x` and `x[Dim]` in an
+//!   equation over `Dim`. Any other difference is a change, even one that
+//!   computes the same.
 //! - **Behaviour** is what the definition does today. When the project
 //!   simulates, the save must simulate every variable's series to the same
 //!   values (NaN matching NaN, and -0 matching 0). That catches a function a
@@ -77,6 +79,7 @@ use simlin_base::datamodel::{
     MacroSpec, Model, Module, ModuleReference, Project, Queue, SimMethod, SimSpecs, SpreadFlow,
     Stock, Variable,
 };
+use simlin_engine::db::VariableCode;
 use simlin_engine::errors::code_and_reason;
 use simlin_formats::buffa::Message;
 use simlin_formats::data_provider::DataProvider;
@@ -179,7 +182,12 @@ pub fn check_save_with_data(
 /// [`check_save`] makes of a project and the project its save reads back as.
 fn compare(original: &Project, saved: &Project) -> Vec<MeaningChange> {
     let (before, after) = (Meaning::of(original), Meaning::of(saved));
-    let found = compare_structure(&before, &after);
+    let code =
+        [original, saved].map(|project| std::cell::LazyCell::new(|| VariableCode::of(project)));
+    let compiled_alike = |model: &str, others: &str, ident: &str| {
+        code[0].is_the_same(model, &code[1], others, ident)
+    };
+    let found = compare_structure(&before, &after, &compiled_alike);
     let runs = compare_runs(original, saved, &before.main_specs, &after.main_specs);
     settle(original, saved, found, runs)
 }
@@ -639,7 +647,7 @@ struct Markings {
 impl Markings {
     /// The markings in `compat`, and the variable's `ACTIVE INITIAL`, which
     /// is an equation and so compared with the equations.
-    fn of<'a>(compat: &'a Compat, macros: &BTreeSet<String>) -> (Markings, Option<&'a str>) {
+    fn of(compat: &Compat, macros: &BTreeSet<String>) -> (Markings, Option<EquationMeaning>) {
         let Compat {
             active_initial,
             non_negative,
@@ -668,7 +676,10 @@ impl Markings {
             queue: matches!(queue, Some(Queue {})),
             overflow: *overflow,
         };
-        (markings, active_initial.as_deref())
+        let initial = active_initial
+            .as_deref()
+            .map(|text| EquationMeaning::of(text, macros));
+        (markings, initial)
     }
 }
 
@@ -899,13 +910,6 @@ impl VariableMeaning {
         let canonical_dims = |dims: &[String]| -> Vec<String> {
             dims.iter().map(|d| canonicalize(d).into_owned()).collect()
         };
-        let equation_dims: &[String] = match equation {
-            Some(Equation::ApplyToAll(dims, _) | Equation::Arrayed(dims, ..)) => dims,
-            Some(Equation::Scalar(_)) | None => &[],
-        };
-        let spelled_out = |text: &str| elements_reader.spelled_out(text, equation_dims);
-        let meaning_of =
-            |text: &str| EquationMeaning::of(spelled_out(text).as_deref().unwrap_or(text), macros);
         let mut defined: Vec<DefinedElement> = Vec::new();
         let whole = DefinedElement::whole;
         match equation {
@@ -939,13 +943,9 @@ impl VariableMeaning {
                     // An element's equation is read with the element as
                     // "this element", so `a[A1] * 2` at `A1` is the
                     // `a[DimA] * 2` every element of a default computes.
-                    let text = match spelled_out(text) {
-                        Some(spelled) => std::borrow::Cow::Owned(spelled),
-                        None => std::borrow::Cow::Borrowed(text),
-                    };
-                    let equation = match elements_reader.read(&text, dims, written_key) {
+                    let equation = match elements_reader.read(text, dims, written_key) {
                         Some(read) => std::borrow::Cow::Owned(read),
-                        None => text,
+                        None => std::borrow::Cow::Borrowed(text),
                     };
                     defined.push(DefinedElement {
                         key,
@@ -963,7 +963,7 @@ impl VariableMeaning {
                 // its default is empty (`table_only`).
                 match default.as_deref().filter(|_| *applies_default) {
                     Some(text) => {
-                        meaning.default = Some(meaning_of(text));
+                        meaning.default = Some(EquationMeaning::of(text, macros));
                         match element_product(&meaning.dims, dimensions) {
                             Some(all) => {
                                 let missing: Vec<String> = all.difference(&keys).cloned().collect();
@@ -985,13 +985,15 @@ impl VariableMeaning {
             let equation = if table_only {
                 EquationMeaning::none()
             } else {
-                meaning_of(&element.equation)
+                EquationMeaning::of(&element.equation, macros)
             };
             meaning.equations.insert(element.key.clone(), equation);
-            if let Some(initial) = element.initial.or(variable_initial) {
-                meaning
-                    .initials
-                    .insert(element.key.clone(), meaning_of(initial));
+            let initial = element
+                .initial
+                .map(|text| EquationMeaning::of(text, macros))
+                .or_else(|| variable_initial.clone());
+            if let Some(initial) = initial {
+                meaning.initials.insert(element.key.clone(), initial);
             }
             if let Some(table) = table {
                 meaning.tables.insert(element.key, Table::of(table));
@@ -1299,7 +1301,13 @@ fn control_variable_kept(ident: &str, var: &VariableMeaning, specs: &Specs) -> b
     value.is_some_and(|value| same_value(value, spec))
 }
 
-fn compare_structure(original: &Meaning, saved: &Meaning) -> Vec<Found> {
+/// `compiled_alike(model, others, ident)` says whether a variable of the
+/// original's model `model` compiles to the code it does in the save's `others`.
+fn compare_structure(
+    original: &Meaning,
+    saved: &Meaning,
+    compiled_alike: &dyn Fn(&str, &str, &str) -> bool,
+) -> Vec<Found> {
     let Meaning {
         specs,
         // The specs the run is made with are the project's or the simulated
@@ -1356,7 +1364,8 @@ fn compare_structure(original: &Meaning, saved: &Meaning) -> Vec<Found> {
             continue;
         };
         paired.insert(other.0);
-        compare_model(model, other.1, original, saved, &mut found);
+        let alike = |ident: &str| compiled_alike(key, other.0, ident);
+        compare_model(model, other.1, original, saved, &alike, &mut found);
     }
     for (key, model) in &saved.models {
         if !paired.contains(key) {
@@ -1438,6 +1447,7 @@ fn compare_model(
     saved: &ModelMeaning,
     original_project: &Meaning,
     saved_project: &Meaning,
+    compiled_alike: &dyn Fn(&str) -> bool,
     found: &mut Vec<Found>,
 ) {
     let ModelMeaning {
@@ -1466,9 +1476,12 @@ fn compare_model(
     };
     for (key, var) in variables {
         match saved.variables.get(key) {
-            Some(other) => compare_variable(var, other, &mut |reason, shows| {
-                found.push(about(var, reason, shows))
-            }),
+            Some(other) => {
+                let alike = || compiled_alike(key);
+                compare_variable(var, other, &alike, &mut |reason, shows| {
+                    found.push(about(var, reason, shows))
+                })
+            }
             None if control_variable_kept(key, var, &saved_project.specs) => {}
             None => found.push(about(
                 var,
@@ -1538,7 +1551,12 @@ fn compare_macro(
     }
 }
 
-fn compare_variable(a: &VariableMeaning, b: &VariableMeaning, say: &mut dyn FnMut(String, Shows)) {
+fn compare_variable(
+    a: &VariableMeaning,
+    b: &VariableMeaning,
+    compiled_alike: &dyn Fn() -> bool,
+    say: &mut dyn FnMut(String, Shows),
+) {
     let VariableMeaning {
         name,
         kind,
@@ -1604,7 +1622,7 @@ fn compare_variable(a: &VariableMeaning, b: &VariableMeaning, say: &mut dyn FnMu
         }
     };
     // The elements both define; the others are named above.
-    let differing: Vec<(&String, &EquationMeaning, &EquationMeaning)> = equations
+    let mut differing: Vec<(&String, &EquationMeaning, &EquationMeaning)> = equations
         .iter()
         .filter_map(|(key, was)| {
             b.equations
@@ -1613,6 +1631,21 @@ fn compare_variable(a: &VariableMeaning, b: &VariableMeaning, say: &mut dyn FnMu
                 .map(|is| (key, was, is))
         })
         .collect();
+    let other_initials = initials
+        .iter()
+        .any(|(key, initial)| b.initials.get(key).is_some_and(|is| is != initial));
+    // A default an element follows, in both, is in the element's code.
+    let followed = |default: &EquationMeaning, var: &VariableMeaning| {
+        var.equations.values().any(|equation| equation == default)
+    };
+    let other_default = match (default, &b.default) {
+        (Some(was), Some(is)) => was != is && followed(was, a) && followed(is, b),
+        _ => false,
+    };
+    let alike = (!differing.is_empty() || other_initials || other_default) && compiled_alike();
+    if alike {
+        differing.clear();
+    }
     if let Some((key, was, is)) = differing.first() {
         let more = match differing.len() - 1 {
             0 => String::new(),
@@ -1633,7 +1666,7 @@ fn compare_variable(a: &VariableMeaning, b: &VariableMeaning, say: &mut dyn FnMu
             quoted(was)
         )),
         (None, Some(is)) => tell(format!("'{name}' gains an :EXCEPT: default {}", quoted(is))),
-        (Some(was), Some(is)) if was != is => tell(format!(
+        (Some(was), Some(is)) if was != is && !(alike && other_default) => tell(format!(
             "the :EXCEPT: default of '{name}' is {} in the save, not {}",
             quoted(is),
             quoted(was)
@@ -1643,7 +1676,7 @@ fn compare_variable(a: &VariableMeaning, b: &VariableMeaning, say: &mut dyn FnMu
     for (key, initial) in initials {
         match b.initials.get(key) {
             None => tell(format!("'{name}' loses its initial value{}", element(key))),
-            Some(other) if other != initial => tell(format!(
+            Some(other) if other != initial && !alike => tell(format!(
                 "the initial value of '{name}' changes{}",
                 element(key)
             )),

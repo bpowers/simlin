@@ -6,9 +6,10 @@
 
 use std::collections::HashMap;
 
+use simlin_base::builtins::ArgKind;
 use simlin_base::common::{CanonicalDimensionName, CanonicalElementName};
 use simlin_base::datamodel::{Equation, GraphicalFunction};
-use simlin_base::dimensions::Dimension;
+use simlin_base::dimensions::{Dimension, match_axes};
 
 use super::ConversionContext;
 use super::control::Control;
@@ -351,9 +352,8 @@ impl<'input> ConversionContext<'input> {
 
     /// Whether a rate that writes `flow` with the subscripts `written` reads
     /// it as the stock's own flow, the one a stock lists by name alone: over
-    /// the stock's dimensions, with the subscripts the name stands for under
-    /// the equation's left-hand side ([`implied_subscripts`]), which are the
-    /// ones the writer writes.
+    /// the stock's dimensions, with the equation's left-hand side's subscripts
+    /// or the ones the writer writes for the name there ([`implied_subscripts`]).
     ///
     /// A flow over a dimension the stock's is only a part of, or over another
     /// of the same elements, is not: the engine holds a stock and its flows to
@@ -386,19 +386,33 @@ impl<'input> ConversionContext<'input> {
             })
             .collect();
         let element = CanonicalElementName::from_raw;
-        let implied = implied_subscripts(&source, &over, &lhs, dims);
+        // What the engine takes for a stock's flow is one whose every axis pairs
+        // with one of the stock's.
+        if match_axes(&source, &over, dims).is_none() {
+            return false;
+        }
+        // A dimension's name reads the element the flow's name alone does,
+        // whichever way a mapping between the two runs; an element's need not.
+        let of_dimensions = lhs.iter().all(|s| matches!(s, LhsSubscript::Range(_)));
+        if of_dimensions && written == stock.subscripts {
+            return true;
+        }
+        let implied = implied_subscripts(&source, &over, &lhs, ArgKind::Scalar, dims);
+        let Some(implied) = implied else {
+            return false;
+        };
         implied.len() == written.len()
             && implied
                 .iter()
                 .zip(&source)
                 .zip(written)
                 .all(|((implied, source), written)| match implied {
-                    Some(Implied::AsOnTheLeft(at)) => *written == stock.subscripts[*at],
-                    Some(Implied::OwnDimension) => {
+                    Implied::AsOnTheLeft(at) => *written == stock.subscripts[*at],
+                    Implied::OwnDimension => {
                         CanonicalDimensionName::from_raw(written) == *source.canonical_name()
                     }
-                    Some(Implied::Element(read)) => element(written) == *read,
-                    None => false,
+                    Implied::Element(read) => element(written) == *read,
+                    Implied::Whole => false,
                 })
     }
 

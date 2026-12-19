@@ -180,7 +180,7 @@ fn convert_views(
 /// every view ([`SketchConsequences`]), since one row per view would repeat
 /// the same fact across the whole sketch. A cloud is not reported, even one
 /// no kept flow ends in: it holds nothing, and a writer draws a cloud
-/// wherever a flow it writes needs one.
+/// wherever a flow it writes needs one; the pipe it ends is.
 #[derive(Default)]
 struct SketchLosses {
     /// Each comment that is not a flow's cloud: a title, a note, a label, a
@@ -195,6 +195,11 @@ struct SketchLosses {
     io_objects: Vec<String>,
     /// Each image, by the file it shows.
     images: Vec<String>,
+    /// Each variable the sketch draws on a pipe and the view does not: one
+    /// that is no flow of a stock (a stock whose rate is more than a sum of
+    /// flows takes a net flow, `convert::stocks`), or a flow's second drawing,
+    /// which is a ghost of the first.
+    pipes: Vec<String>,
     /// Each variable the sketch draws but the view does not place: Time and
     /// the control variables, which the model keeps as its sim specs, and a
     /// name the equations do not define.
@@ -225,6 +230,7 @@ impl SketchLosses {
                 "input/output objects",
             ),
             (&self.images, "image", "images"),
+            (&self.pipes, "flow's pipe", "flows' pipes"),
         ];
         for (names, one, many) in content {
             if !names.is_empty() {
@@ -480,6 +486,12 @@ fn convert_view(
                     &mut cloud_owners,
                     pending_routes,
                 ) {
+                    if let Some(losses) = losses.as_deref_mut()
+                        && flow_to_valve.contains_key(&local_uid)
+                        && !matches!(view_elem, ViewElement::Flow(_))
+                    {
+                        losses.pipes.push(collapse_space(&var.name));
+                    }
                     elements.push(view_elem);
                 } else if let Some(losses) = losses.as_deref_mut() {
                     losses.unplaced.push(collapse_space(&var.name));
@@ -522,8 +534,9 @@ fn convert_view(
         if let Some(&flow_uid) = cloud_owners.get(&local_uid) {
             elements.push(convert_comment_as_cloud(comment, uid, flow_uid));
         } else if piped.contains(&local_uid) && comment.io_object().is_none() {
-            // A cloud no kept flow ends in (a ghost copy's pipe, or a pipe
-            // end the model's stock lists overrule) is no loss.
+            // A cloud no kept flow ends in (a pipe the view does not draw, or
+            // a pipe end the model's stock lists overrule) is no loss of its
+            // own.
         } else if let Some(losses) = losses.as_deref_mut() {
             dropped.insert(local_uid);
             losses.add_comment(comment);

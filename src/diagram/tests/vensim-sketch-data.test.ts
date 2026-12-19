@@ -14,7 +14,8 @@ import { afterEach, beforeAll, expect, it } from '@rstest/core';
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { type StockFlowView } from '@simlin/core/datamodel';
+import { defined } from '@simlin/core/common';
+import { type AuxViewElement, type LinkViewElement, type StockFlowView } from '@simlin/core/datamodel';
 
 import { buildEditOps } from '../view-model-sync';
 import { describeWithEngine, editorModel, loadEngine, type EngineModule, type EngineProject } from './support/engine';
@@ -50,6 +51,49 @@ describeWithEngine('a Vensim model edited in the web app', () => {
   it('is stored as it was when its diagram is sent back as it is', async () => {
     const { before, after } = await edit((view) => view);
     expect(after.equals(before)).toBe(true);
+  });
+
+  // Each of the file's views is a run of the list that its marker begins, and a
+  // save as Vensim writes an element in the view whose run it is in.
+  it('keeps a new variable and its arrow in the view they are drawn in', async () => {
+    let source: AuxViewElement | undefined;
+    const { after } = await edit((view) => {
+      source = view.elements.find((element) => element.type === 'aux');
+      const { x, y, uid: fromUid } = defined(source);
+      const uid = view.nextUid;
+      const drawn: AuxViewElement = {
+        ...defined(source),
+        uid,
+        name: 'zz_added',
+        ident: 'zz_added',
+        x: x + 30,
+        y: y + 20,
+      };
+      const arrow: LinkViewElement = {
+        type: 'link',
+        uid: uid + 1,
+        fromUid,
+        toUid: uid,
+        arc: 0,
+        isStraight: true,
+        multiPoint: undefined,
+        polarity: undefined,
+      };
+      return { ...view, nextUid: uid + 2, elements: [...view.elements, drawn, arrow] };
+    });
+    await project?.dispose();
+    project = await engine.Project.openProtobuf(after);
+    const { elements } = (await editorModel(project)).views[0];
+    const markers = [...elements.keys()].filter((i) => elements[i].type === 'group');
+    expect(markers.length).toBe(2);
+    const added = elements.findIndex((element) => element.type === 'aux' && element.ident === 'zz_added');
+    const { uid } = elements[added];
+    const arrow = elements.findIndex((element) => element.type === 'link' && element.toUid === uid);
+    expect(elements.findIndex((element) => element.uid === source?.uid)).toBeLessThan(markers[1]);
+    for (const at of [added, arrow]) {
+      expect(at).toBeGreaterThan(markers[0]);
+      expect(at).toBeLessThan(markers[1]);
+    }
   });
 
   it('differs from what it was by one coordinate when one element moves', async () => {

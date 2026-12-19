@@ -241,33 +241,6 @@ impl ElementReader {
         }
     }
 
-    /// `text`, an equation of a variable over `dims`, with the subscripts of
-    /// each array it names without any: XMILE leaves them out where they are
-    /// the equation's own dimensions, "identical" to the equation that writes
-    /// them (XMILE 1.0 section 3.7.1), and an axis the equation is not over is
-    /// one the call around the name runs over, `*`. `None` where no subscript
-    /// is left out, or the text does not parse.
-    pub fn spelled_out(&self, text: &str, dims: &[String]) -> Option<String> {
-        let expr = Expr0::new(text, LexerType::Equation).ok()??;
-        // A span is a pair of `u16`s; past its reach a splice would land
-        // elsewhere in the text.
-        if text.len() > u16::MAX as usize {
-            return None;
-        }
-        let dims: Vec<(String, String)> = dims.iter().map(|d| (canonical(d), spelled(d))).collect();
-        let mut splices = Vec::new();
-        left_out(&expr, &self.model, &dims, &mut splices);
-        if splices.is_empty() {
-            return None;
-        }
-        splices.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-        let mut written = text.to_string();
-        for (at, subscripts) in splices {
-            written.insert_str(at, &subscripts);
-        }
-        Some(written)
-    }
-
     /// `text`, the equation of the element `key` of a variable over `dims`,
     /// with each subscript that reads the element as "this element"
     /// rewritten; `None` where nothing is, or the text cannot be read so.
@@ -276,47 +249,6 @@ impl ElementReader {
         let at = element_at(&axes, key)?;
         let (rewritten, _) = read_at(text, &self.model, &axes, &at)?;
         (rewritten != text).then_some(rewritten)
-    }
-}
-
-/// Where in `expr` an array of `model` is named without subscripts, and the
-/// subscripts it stands for in an equation of a variable over `dims`
-/// (canonical, each as written).
-fn left_out(
-    expr: &Expr0,
-    model: &Model,
-    dims: &[(String, String)],
-    out: &mut Vec<(usize, String)>,
-) {
-    match expr {
-        Expr0::Const(..) => {}
-        Expr0::Var(name, loc) => {
-            if let Some(own) = model.variables.get(&canonical(name.as_str())) {
-                let subscripts: Vec<&str> = own
-                    .iter()
-                    .map(|dim| {
-                        let of_equation = dims.iter().find(|(canonical, _)| canonical == dim);
-                        of_equation.map_or("*", |(_, written)| written.as_str())
-                    })
-                    .collect();
-                out.push((loc.end as usize, format!("[{}]", subscripts.join(", "))));
-            }
-        }
-        Expr0::App(UntypedBuiltinFn(_, args), _) => {
-            args.iter().for_each(|arg| left_out(arg, model, dims, out));
-        }
-        // A name in a subscript is an element's or a dimension's.
-        Expr0::Subscript(..) => {}
-        Expr0::Op1(_, inner, _) => left_out(inner, model, dims, out),
-        Expr0::Op2(_, l, r, _) => {
-            left_out(l, model, dims, out);
-            left_out(r, model, dims, out);
-        }
-        Expr0::If(c, t, f, _) => {
-            left_out(c, model, dims, out);
-            left_out(t, model, dims, out);
-            left_out(f, model, dims, out);
-        }
     }
 }
 

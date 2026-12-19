@@ -712,8 +712,8 @@ fn a_copy_that_does_not_read_as_the_default_keeps_its_equation() {
     assert_eq!(results["d[adult]"], vec![2.0, 2.0, 2.0]);
 
     // So such a default made elsewhere gains that exception when it is saved
-    // as MDL, and the save check, which compares the element as it reads,
-    // calls it a change to how `d` is written. It changes no result.
+    // as MDL. The save check asks what the engine compiles the element to, which
+    // is what the default is there, and calls it no change.
     let built = TestProject::new("fixed")
         .with_sim_time(0.0, 2.0, 1.0)
         .named_dimension("Age", &["young", "adult", "old"])
@@ -724,16 +724,6 @@ fn a_copy_that_does_not_read_as_the_default_keeps_its_equation() {
         .array_with_default_and_overrides("d[Age]", "c[Age] / c[young]", vec![("old", "0")])
         .build_datamodel();
     let changes = check_save(&built, SaveFormat::Mdl).expect("the check runs");
-    let changes: Vec<(ChangeKind, &str)> = changes
-        .iter()
-        .map(|change| (change.kind, change.reason.as_str()))
-        .collect();
-    assert_eq!(
-        changes,
-        [(
-            ChangeKind::Structure,
-            "'d' is computed as 'c[age] / c[age]' for element 'young' in the save, not as \
-             'c[age] / c[young]'"
-        )]
-    );
+    let changes: Vec<&str> = changes.iter().map(|c| c.reason.as_str()).collect();
+    assert_eq!(changes, [""; 0]);
 }

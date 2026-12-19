@@ -79,6 +79,14 @@ const ROWS: &[Row] = &[
         &[("x,p", 1.0), ("x,q", 1.0), ("y,p", 2.0), ("y,q", 2.0)],
         "f",
     ),
+    // The two dimensions share an element, and the mapping pairs it with
+    // another: the flow that runs into `o2` is `f[o1]`, and this one is not it.
+    (
+        "Old: o2, o3 ~~|\nYoung: o1, o2 -> Old ~~|\nf[Young] = 1, 2 ~~|\n\
+         s[o2] = INTEG(f[o2], 0) ~~|\ns[o3] = INTEG(f[o2], 0) ~~|\n",
+        &[("o2", 2.0), ("o3", 2.0)],
+        "s_net_flow",
+    ),
     // One element's flow into a stock of every element is not its own.
     (
         "A: x, y ~~|\nB: p, q ~~|\nf[A] = 1, 2 ~~|\ns[A, B] = INTEG(f[y], 0) ~~|\n",

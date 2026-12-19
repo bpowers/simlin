@@ -59,11 +59,13 @@ fn shortest_loop(scene: &Scene, k: usize) -> Option<usize> {
 /// Draw each link `may` accepts (by uid) from whichever drawing of its source --
 /// the variable itself or one of its ghosts -- it costs least from, where that
 /// is worth a change and the link is on no short loop; returns whether any
-/// changed.
+/// changed. `reaches(origin, reader)` (by uid) says which drawings a link into
+/// a reader may start at.
 pub(crate) fn choose_origins(
     scene: &mut Scene,
     elements: &mut [ViewElement],
     may: impl Fn(i32) -> bool,
+    reaches: impl Fn(i32, i32) -> bool,
 ) -> bool {
     /// How much less a link must cost from another drawing of its source.
     const WORTH: f64 = 0.25;
@@ -78,7 +80,10 @@ pub(crate) fn choose_origins(
         origins.push(source);
         let mut best = (link_cost(scene, k) - WORTH, link.from);
         for origin in origins {
-            if origin == link.from || origin == link.to {
+            if origin == link.from
+                || origin == link.to
+                || !reaches(scene.info[origin].uid, scene.info[link.to].uid)
+            {
                 continue;
             }
             scene.links[k].from = origin;

@@ -5,13 +5,14 @@
 use quick_xml::Writer;
 use serde::{Deserialize, Serialize};
 
+use crate::written_names::path_in_a_file;
 use crate::xmile::variables::{Var, ai_state_from};
 use crate::xmile::views::{View, ViewType};
 use crate::xmile::{
     SimSpecs, ToXml, XmlWriter, write_tag, write_tag_end, write_tag_start,
     write_tag_start_with_attrs, write_tag_with_attrs,
 };
-use simlin_base::common::{Canonical, Ident, Result, canonicalize};
+use simlin_base::common::{Result, canonicalize};
 use simlin_base::datamodel;
 use simlin_base::datamodel::Visibility;
 
@@ -891,8 +892,8 @@ impl From<datamodel::Module> for Module {
             .into_iter()
             .map(|mi| {
                 Reference::Connect(Connect {
-                    src: Ident::<Canonical>::new(&mi.src).to_source_repr(),
-                    dst: Ident::<Canonical>::new(&mi.dst).to_source_repr(),
+                    src: path_in_a_file(&mi.src),
+                    dst: path_in_a_file(&mi.dst),
                 })
             })
             .collect();

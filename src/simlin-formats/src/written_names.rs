@@ -20,7 +20,7 @@ pub(crate) fn named_as_in_equations(project: &Project) -> Project {
     for model in &mut project.models {
         model.map_variable_names(|role, name| match role {
             // Each names a variable through its module, and is spelled where
-            // it is written.
+            // it is written (`path_in_a_file`).
             NameRole::ModuleSource | NameRole::ModuleDestination => None,
             _ => with_its_periods(name),
         });
@@ -40,6 +40,18 @@ fn with_its_periods(name: &str) -> Option<String> {
     } else {
         format!("\"{name}\"")
     })
+}
+
+/// The variable an end of a module's connection names, `path`, as a file
+/// writes it: `module.input`, a name that has a period of its own in quotes, as
+/// the equations write it (`"rate_1.5"`, `module."input_1.5"`).
+pub(crate) fn path_in_a_file(path: &str) -> String {
+    let canonical = simlin_base::common::canonicalize(path);
+    let names = canonical.split('\u{b7}');
+    let written: Vec<String> = names
+        .map(|name| with_its_periods(name).unwrap_or_else(|| name.to_string()))
+        .collect();
+    written.join(".")
 }
 
 #[cfg(test)]
@@ -98,7 +110,8 @@ mod tests {
             .variables
             .iter()
             .map(|var| canonicalize(var.get_ident()).into_owned())
-            .map(|ident| (ident.clone(), *series[&ident].last().unwrap()))
+            // A module has no series of its own.
+            .filter_map(|ident| Some((ident.clone(), *series.get(&ident)?.last()?)))
             .collect();
         ends.sort_by(|a, b| a.0.cmp(&b.0));
         ends
@@ -160,6 +173,68 @@ mod tests {
             assert!(mdl.contains("\"target_1.5\" = 3"), "{mdl}");
             assert!(mdl.contains("\"rate_1.5\" = \"target_1.5\" * 2"), "{mdl}");
             assert_eq!(run(&open_vensim(&mdl).unwrap()), expected());
+        }
+    }
+
+    /// A module set by a variable with a period in its name, through a plain
+    /// input and one with a period: each end of the connection reads back as the
+    /// name it is, and the model computes what it did. (No equation can read a
+    /// module whose own name has a period.)
+    #[test]
+    fn a_connection_names_its_ends_as_the_equations_do() {
+        let project = |input: &str| -> Project {
+            let project: crate::json::Project = serde_json::from_value(serde_json::json!({
+                "name": "m",
+                "simSpecs": { "startTime": 0, "endTime": 1, "dt": "1" },
+                "models": [
+                    {
+                        "name": "main",
+                        "auxiliaries": [
+                            { "name": "\"Rate 1.5\"", "equation": "7" },
+                            { "name": "out", "equation": "sub.result * 2" }
+                        ],
+                        "modules": [{
+                            "name": "sub",
+                            "modelName": "child",
+                            "references": [{
+                                "src": "\"Rate 1.5\"",
+                                "dst": format!("sub.{input}")
+                            }]
+                        }]
+                    },
+                    {
+                        "name": "child",
+                        "auxiliaries": [
+                            {
+                                "name": input,
+                                "equation": "1",
+                                "compat": { "canBeModuleInput": true }
+                            },
+                            { "name": "result", "equation": format!("{input} * 3") }
+                        ]
+                    }
+                ]
+            }))
+            .expect("the project reads");
+            project.into()
+        };
+        for (input, to) in [
+            ("target", "sub.target"),
+            ("\"Target 0.5\"", "sub.&quot;target_0.5&quot;"),
+        ] {
+            let project = project(input);
+            let ends = |project: &Project| -> Vec<(String, f64)> {
+                let mut ends = run(project);
+                ends.retain(|(name, _)| name == "out");
+                ends
+            };
+            assert_eq!(ends(&project), [("out".to_string(), 42.0)], "{input}");
+
+            let xmile = to_xmile(&project).expect("it exports");
+            let written = format!("<connect to=\"{to}\" from=\"&quot;rate_1.5&quot;\">");
+            assert!(xmile.contains(&written), "no {written} in\n{xmile}");
+            let back = open_xmile(&mut xmile.as_bytes()).expect("it opens");
+            assert_eq!(ends(&back), ends(&project), "{xmile}");
         }
     }
 }

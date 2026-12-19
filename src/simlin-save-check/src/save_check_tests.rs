@@ -67,10 +67,14 @@ fn reasons(changes: &[MeaningChange]) -> Vec<&str> {
 
 /// What the structure alone says of `saved` as a save of `original`.
 fn structure(original: &Project, saved: &Project) -> Vec<String> {
-    super::compare_structure(&super::Meaning::of(original), &super::Meaning::of(saved))
-        .into_iter()
-        .map(|found| found.reason)
-        .collect()
+    super::compare_structure(
+        &super::Meaning::of(original),
+        &super::Meaning::of(saved),
+        &|_, _, _| false,
+    )
+    .into_iter()
+    .map(|found| found.reason)
+    .collect()
 }
 
 /// The change about `variable`, which there must be.
@@ -451,66 +455,89 @@ fn equations_are_compared_in_their_canonical_form() {
     );
 }
 
-/// An equation that leaves out the subscripts of an array is the one that
-/// writes them (XMILE 1.0 section 3.7.1), for one equation of every element,
-/// an element's own, a default, an initial value and a scalar's; and one that
-/// writes others is another equation.
+/// A variable whose equations are spelled otherwise and compile to the code they
+/// did is no change, as its one equation, its elements' own, a default some
+/// element follows, an initial value, or an argument of a delay; and one that
+/// reads another element, or a default no element follows, is one.
 #[test]
-fn subscripts_an_equation_leaves_out_are_read_as_written() {
+fn a_spelling_the_engine_compiles_to_the_same_code_is_no_change() {
     let model = |equation: Equation| {
-        let mut project = TestProject::new("p")
+        let project = TestProject::new("p")
+            .with_sim_time(0.0, 2.0, 1.0)
             .named_dimension("d", &["a", "b"])
             .named_dimension("e", &["p", "q"])
             .array_aux("price[d]", "d * 2")
             .array_aux("cost[e, d]", "e + d")
             .aux("x", "0", None)
             .build_datamodel();
-        project = with_variable(&project, "x", |variable| {
+        with_variable(&project, "x", |variable| {
             let Variable::Aux(aux) = variable else {
                 panic!("x is an auxiliary");
             };
             aux.equation = equation;
-        });
-        project
+        })
     };
     let every = |text: &str| Equation::ApplyToAll(vec!["d".into()], text.into());
-    let each = |a: &str, b: &str, default: Option<&str>, initial: Option<&str>| {
+    let each = |elements: &[(&str, &str, Option<&str>)], default: Option<&str>| {
+        let slot = |&(key, text, initial): &(&str, &str, Option<&str>)| {
+            (key.into(), text.into(), initial.map(str::to_string), None)
+        };
         Equation::Arrayed(
             vec!["d".into()],
-            vec![
-                ("a".into(), a.into(), initial.map(str::to_string), None),
-                ("b".into(), b.into(), None, None),
-            ],
+            elements.iter().map(slot).collect(),
             default.map(str::to_string),
             default.is_some(),
         )
     };
-    let scalar = |text: &str| Equation::Scalar(text.into());
-    for (bare, written) in [
+    let compared = |one: &Equation, other: &Equation| -> Vec<String> {
+        let changes = compare(&model(one.clone()), &model(other.clone()));
+        changes.into_iter().map(|change| change.reason).collect()
+    };
+    for (one, other) in [
         (
             every("price * 2 + SUM(cost)"),
             every("price[d] * 2 + SUM(cost[*, d])"),
         ),
+        (every("DELAY1(price, 2)"), every("DELAY1(price[d], 2)")),
         (
-            each("price", "price + 1", None, Some("price")),
-            each("price[a]", "price[b] + 1", None, Some("price[d]")),
+            each(&[("a", "price", Some("price")), ("b", "1", None)], None),
+            each(
+                &[("a", "price[a]", Some("price[a]")), ("b", "1", None)],
+                None,
+            ),
         ),
         (
-            each("1", "2", Some("-price"), None),
-            each("1", "2", Some("-price[d]"), None),
+            each(&[("a", "1", None)], Some("-price")),
+            each(&[("a", "1", None)], Some("-price[d]")),
         ),
-        (scalar("SUM(price)"), scalar("SUM(price[*])")),
+        (
+            Equation::Scalar("SUM(price)".into()),
+            Equation::Scalar("SUM(price[*])".into()),
+        ),
     ] {
-        let changes = structure(&model(bare), &model(written));
-        assert_eq!(changes, Vec::<String>::new());
+        assert_eq!(compared(&one, &other), [""; 0], "{one:?}");
     }
-    assert_eq!(
-        structure(&model(every("price * 2")), &model(every("price[a] * 2"))),
-        [
-            "'x' is computed as 'price[a] * 2' for element 'a' in the save, not as 'price[d] * 2' \
-             (and 1 more element)"
-        ]
-    );
+    let whole = [("a", "1", None), ("b", "2", None)];
+    for (one, other, says) in [
+        (
+            every("price * 2"),
+            every("price[a] * 2"),
+            "'x' is computed as 'price[a] * 2'",
+        ),
+        (
+            every("DELAY1(price, 2)"),
+            every("DELAY1(price[a], 2)"),
+            "'x' is computed as 'delay1(price[a], 2)'",
+        ),
+        (
+            each(&whole, Some("price")),
+            each(&whole, Some("price[d]")),
+            "the :EXCEPT: default of 'x' is 'price[d]'",
+        ),
+    ] {
+        let said = compared(&one, &other);
+        assert!(said.len() == 1 && said[0].starts_with(says), "{said:?}");
+    }
 }
 
 /// An arrayed variable over `d` (a, b) whose elements hold `equations`, each

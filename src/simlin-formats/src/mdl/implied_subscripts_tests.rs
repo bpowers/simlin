@@ -7,8 +7,10 @@
 //! the same stocks and flows and the same numbers, and that saving it again
 //! writes the same bytes.
 
-use crate::mdl::subscript_rule::{arrayed_names_without_subscripts, ranges_not_on_the_left};
-use crate::mdl::{parse_mdl, project_to_mdl};
+use crate::mdl::subscript_rule::{
+    arrayed_names_without_subscripts, is_said, ranges_not_on_the_left,
+};
+use crate::mdl::{parse_mdl, project_to_mdl, project_to_mdl_with_warnings};
 use simlin_base::datamodel::{Project, Variable};
 use simlin_engine::test_common::TestProject;
 
@@ -71,12 +73,15 @@ fn values(project: &Project, name: &str) -> Vec<Vec<f64>> {
     series.into_iter().map(|(_, values)| values).collect()
 }
 
-/// What every row holds: no arrayed name is left without its subscripts,
-/// every range on the right is one the left holds or is mapped onto, the save
-/// computes what the model did, and a second save is the first.
+/// What every row holds: an array is without its subscripts only where the save
+/// says so, every range on the right is one the left holds or is mapped onto, the
+/// save computes what the model did, and a second save is the first.
 fn check(project: &Project, name: &str) -> (String, Project) {
-    let save = saved(project);
-    assert_eq!(arrayed_names_without_subscripts(&save), [""; 0], "{save}");
+    let (save, warnings) = project_to_mdl_with_warnings(project).expect("the model writes");
+    let save = save.replace("\r\n", "\n");
+    for bare in arrayed_names_without_subscripts(&save) {
+        assert!(is_said(&bare, &warnings), "{bare}: {warnings:?}\n{save}");
+    }
     let back = parse_mdl(&save).expect("the save reads");
     assert_eq!(ranges_not_on_the_left(&save, &back), [""; 0], "{save}");
     assert_eq!(values(project, name), values(&back, name), "{save}");
@@ -114,9 +119,6 @@ fn a_stock_is_saved_with_the_subscripts_of_its_flows() {
         // Mapped onto the stock's dimension, whose name the flow's own takes.
         ("a", &["fm"], &[], "s[a] = INTEG(fm[m], 0)"),
         ("n", &["fa"], &[], "s[n] = INTEG(fa[a], 0)"),
-        // The mapping declared only the other way, onto the flow's dimension,
-        // for which Vensim documents no reading: written as the stock's.
-        ("a", &["fn1"], &[], "s[a] = INTEG(fn1[a], 0)"),
     ];
     for (dims, inflows, outflows, written) in rows {
         let project = project()
@@ -192,20 +194,14 @@ fn a_stock_saved_by_element_names_each_elements_flow() {
 
 /// A stock over another dimension of the same elements than its flow, which
 /// the engine refuses and Vensim runs (`subscript_switching`), is saved as
-/// Vensim writes it; a flow over an unrelated dimension names its own, as
-/// nothing on the left says which of its elements to read.
+/// Vensim writes it.
 #[test]
-fn a_flow_the_engine_cannot_pair_is_saved_with_subscripts_too() {
-    for (flow, written) in [
-        ("ft", "s[a] = INTEG(ft[a], 0)"),
-        ("fb", "s[a] = INTEG(fb[b], 0)"),
-    ] {
-        let project = project()
-            .array_stock("s[a]", "0", &[flow], &[], None)
-            .build_datamodel();
-        let save = saved(&project);
-        assert_eq!(equations_of(&save, "s"), [written], "{save}");
-    }
+fn a_flow_over_a_twin_of_the_stocks_dimension_is_saved_as_vensim_writes_it() {
+    let project = project()
+        .array_stock("s[a]", "0", &["ft"], &[], None)
+        .build_datamodel();
+    let save = saved(&project);
+    assert_eq!(equations_of(&save, "s"), ["s[a] = INTEG(ft[a], 0)"]);
 }
 
 #[test]
@@ -232,7 +228,8 @@ fn an_equation_is_saved_with_the_subscripts_its_names_leave_out() {
         (
             "c[a]",
             "VECTOR_SORT_ORDER(fa, 1)",
-            "c[a] = VECTOR SORT ORDER(fa[a!], 1)",
+            // As every such call of the corpus is written.
+            "c[a] = VECTOR SORT ORDER(fa[a], 1)",
         ),
         // A subscript the equation does write is left as written.
         ("c[a]", "fba[b2, a] + fa[a1]", "c[a] = fba[b2, a] + fa[a1]"),
@@ -246,6 +243,84 @@ fn an_equation_is_saved_with_the_subscripts_its_names_leave_out() {
         .build_datamodel();
         let (save, _) = check(&project, "c");
         assert_eq!(equations_of(&save, "c"), [written], "{save}");
+    }
+}
+
+/// Where no subscript says what the engine reads, the name is left as the model
+/// writes it, the save says so, and the model reads back as it was. Each row:
+/// `c`'s dimensions and equation, an equation of its own for its last element,
+/// and the arrays left bare.
+#[test]
+fn a_name_no_subscript_says_is_left_as_it_is_with_a_warning() {
+    type Row = (
+        &'static str,
+        &'static str,
+        Option<&'static str>,
+        &'static [&'static str],
+    );
+    let rows: &[Row] = &[
+        // Mapped onto a dimension the left's is a part of, and the left's own
+        // mapped onto the array's.
+        ("last", "xm", None, &["xm"]),
+        ("a", "fn1", None, &["fn1"]),
+        // The same as an :EXCEPT: default, and between two parts of a dimension
+        // that share an element, which a name would read otherwise.
+        ("a", "fn1", Some("1"), &["fn1"]),
+        ("younger", "xo", Some("1"), &["xo"]),
+        // A call that reads all of an array, where the variable has several
+        // equations and so each is of its element.
+        ("a", "RANK(fa, 1)", Some("RANK(fa, 1) + 1"), &["fa"]),
+        ("a", "VECTOR_ELM_MAP(fa, 0 * fa)", Some("1"), &["fa"]),
+        // A smooth is a model of its own, which `a!` cannot be handed to.
+        ("m", "MEAN(DELAY1(xam, 2))", None, &["xam"]),
+    ];
+    for (dims, equation, own, left) in rows {
+        let target = format!("c[{dims}]");
+        let project = project()
+            .named_dimension("whole", &["w1", "w2", "w3"])
+            .named_dimension("last", &["w2", "w3"])
+            .named_dimension("older", &["adult", "old"])
+            .named_dimension_with_mapping("younger", &["young", "adult"], "older")
+            .named_dimension_with_mapping("w", &["u1", "u2", "u3"], "whole")
+            .array_aux("xm[w]", "w * 11")
+            .array_aux("xo[older]", "older * 7")
+            .array_aux("xam[a, m]", "a * 10 + m");
+        let project = match own {
+            None => project.array_aux(&target, equation),
+            Some(own) => {
+                let last = match *dims {
+                    "younger" => "young",
+                    _ => "a2",
+                };
+                project.array_with_default_and_overrides(&target, equation, vec![(last, own)])
+            }
+        }
+        .build_datamodel();
+        let (save, _) = check(&project, "c");
+        let mut bare = arrayed_names_without_subscripts(&save);
+        bare.sort();
+        bare.dedup();
+        let expected: Vec<String> = left.iter().map(|name| format!("c: {name}")).collect();
+        assert_eq!(bare, expected, "{save}");
+    }
+}
+
+/// An array Vensim has no form of is left as the model writes it, so that the
+/// file still opens; and so is a name that is a variable's and its dimension's,
+/// which the equation reads as the number of an element.
+#[test]
+fn a_transposed_array_and_a_dimensions_name_are_left_as_they_are() {
+    let of_both = project().array_aux("b[b]", "b * 13");
+    for (project, target, equation) in [(project(), "c[a, b]", "fba'"), (of_both, "c[b]", "b * 2")]
+    {
+        let project = project.array_aux(target, equation).build_datamodel();
+        let save = saved(&project);
+        let written = format!("{} = {equation}", target.replace(", ", ","));
+        assert_eq!(equations_of(&save, "c"), [written]);
+        let back = parse_mdl(&save).expect("the save reads");
+        if !equation.contains('\'') {
+            assert_eq!(values(&project, "c"), values(&back, "c"), "{save}");
+        }
     }
 }
 

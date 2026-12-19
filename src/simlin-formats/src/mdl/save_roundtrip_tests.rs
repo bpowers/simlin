@@ -142,19 +142,36 @@ fn every_vensim_file_names_an_arrayed_variables_subscripts() {
     }
 }
 
-/// A model read from any other format, whose equations may leave subscripts
-/// out as XMILE prefers, is saved with them all the same.
+/// A model read from any format, whose equations may leave subscripts out as
+/// XMILE prefers, is saved with them, or says which it leaves out.
 #[test]
 #[ignore = "saves every corpus model as MDL; run under the gates profile"]
 fn every_model_is_saved_with_its_subscripts() {
-    let mut saved = 0;
+    let (mut saved, mut said) = (0, Vec::new());
     crate::test_support::for_each_corpus_project(|path, project| {
-        let Ok(save) = project_to_mdl(project) else {
+        let Ok((save, warnings)) = crate::mdl::project_to_mdl_with_warnings(project) else {
             return;
         };
         saved += 1;
-        let found = crate::mdl::subscript_rule::arrayed_names_without_subscripts(&save);
-        assert_eq!(found, [""; 0], "{path:?}");
+        for bare in crate::mdl::subscript_rule::arrayed_names_without_subscripts(&save) {
+            let is_said = crate::mdl::subscript_rule::is_said(&bare, &warnings);
+            assert!(is_said, "{path:?}: {bare}: {warnings:?}");
+            let file = path.file_name().expect("a file").to_string_lossy();
+            said.push(format!("{file}: {bare}"));
+        }
     });
     assert!(saved > MIN_SAVED, "only {saved} models saved");
+    // A scalar that reads an array, and a stock over a dimension unrelated to
+    // its flow's.
+    said.sort();
+    assert_eq!(
+        said,
+        [
+            "arrays_cname.xmile: g: a",
+            "arrays_varname.xmile: g: a",
+            "covid19_severity.stmx: \"Uninfected\\nat risk\": \"new infections\\nby severity\"",
+            "covid19_severity.stmx: recovered: \"tested\\nrecovering\"",
+            "covid19_severity.stmx: recovered: recovering",
+        ]
+    );
 }

@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use simlin_base::common::canonicalize;
 use simlin_base::datamodel::view_element::{self, FlowPoint, LabelSide, LinkShape};
 use simlin_base::datamodel::{self, ViewElement};
-use simlin_edit::editing::Point;
+use simlin_edit::editing::{Point, Sheets, put_on_sheets};
 
 use super::elements::{
     arrayed_idents, create_element, finish_flow_geometry, linked_dependencies,
@@ -1029,6 +1029,53 @@ fn created_links(state: &LayoutState, old_view: &datamodel::StockFlow) -> HashSe
         .collect()
 }
 
+/// Draws each of `links` whose ends are on two sheets of a Vensim sketch, where
+/// no arrow can run, from a ghost of its source on its reader's sheet: one that
+/// is there, or a new one, which joins `created`. Returns the diagram's sheets.
+fn ghosts_across_sheets(
+    state: &mut LayoutState,
+    old_view: &datamodel::StockFlow,
+    links: &HashSet<i32>,
+    created: &mut HashSet<i32>,
+) -> Sheets {
+    let mut sheets = Sheets::of(state.elements.iter(), old_view);
+    for at in 0..state.elements.len() {
+        let ViewElement::Link(link) = &state.elements[at] else {
+            continue;
+        };
+        let (from, to) = (link.from_uid, link.to_uid);
+        if !links.contains(&link.uid) || sheets.together(from, to) {
+            continue;
+        }
+        let there = state.elements.iter().find_map(|e| match e {
+            ViewElement::Alias(ghost)
+                if ghost.alias_of_uid == from && sheets.together(ghost.uid, to) =>
+            {
+                Some(ghost.uid)
+            }
+            _ => None,
+        });
+        let ghost = there.unwrap_or_else(|| {
+            let uid = state.uid_manager.alloc("");
+            state.elements.push(ViewElement::Alias(view_element::Alias {
+                uid,
+                alias_of_uid: from,
+                x: 0.0,
+                y: 0.0,
+                label_side: LabelSide::Bottom,
+                compat: None,
+            }));
+            created.insert(uid);
+            sheets.put_beside(uid, to);
+            uid
+        });
+        if let ViewElement::Link(link) = &mut state.elements[at] {
+            link.from_uid = ghost;
+        }
+    }
+    sheets
+}
+
 /// Place the nodes in `created` and bow the `links`, with everything else held
 /// as it is, and choose the side of every name `resides` accepts.
 fn place_created(
@@ -1036,6 +1083,7 @@ fn place_created(
     model: &datamodel::Model,
     created: &HashSet<i32>,
     links: &HashSet<i32>,
+    sheets: &Sheets,
     resides: &impl Fn(i32) -> bool,
 ) {
     let renamed: HashSet<i32> = state
@@ -1068,6 +1116,7 @@ fn place_created(
             nodes: created,
             links,
             renamed: &renamed,
+            sheets,
         },
         &names,
         &mut || uid_manager.alloc(""),
@@ -1540,7 +1589,7 @@ pub fn incremental_layout(
         };
         create_element(&mut state, &metadata, var, &|stock| drawn.contains(stock));
     }
-    let created: HashSet<i32> = state.elements[first_created..]
+    let mut created: HashSet<i32> = state.elements[first_created..]
         .iter()
         .map(ViewElement::get_uid)
         .collect();
@@ -1550,7 +1599,15 @@ pub fn incremental_layout(
 
     // Step 6: Place it.
     let links = created_links(&state, old_view);
-    place_created(&mut state, model, &created, &links, &needs_label_placement);
+    let sheets = ghosts_across_sheets(&mut state, old_view, &links, &mut created);
+    place_created(
+        &mut state,
+        model,
+        &created,
+        &links,
+        &sheets,
+        &needs_label_placement,
+    );
     drop_unused_ghosts(&mut state, old_view);
     let created_flows: HashSet<i32> = state
         .elements
@@ -1567,7 +1624,9 @@ pub fn incremental_layout(
     rebow_moved_links(&mut state.elements, old_view);
 
     validate_view_completeness(&state, model, draws_element)?;
-    Ok(build_stock_flow_from_state(state, old_view))
+    let mut view = build_stock_flow_from_state(state, old_view);
+    put_on_sheets(&mut view, old_view);
+    Ok(view)
 }
 
 /// `view` with every number in it one a diagram can hold, or `None` where it has

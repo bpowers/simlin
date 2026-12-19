@@ -116,6 +116,9 @@ pub(crate) use fragment_compile::{
     FragmentExecKind, fragment_executions, note_fragment_execution, reset_fragment_executions,
 };
 
+mod variable_code;
+pub use variable_code::VariableCode;
+
 mod assemble;
 pub use assemble::{
     ModuleInstanceMap, assemble_module, assemble_simulation, enumerate_module_instances,
