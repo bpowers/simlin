@@ -6,17 +6,18 @@
 //! that runs what it makes.
 #![allow(
     dead_code,
-    unused_imports,
     reason = "the compiler is added a part at a time, each used by the next"
 )]
 
 mod arithmetic;
+mod arrange;
 mod dims;
 mod finding;
 mod function;
 mod ir;
 mod lower;
 mod names;
+mod order;
 mod parse;
 mod project;
 mod table;
