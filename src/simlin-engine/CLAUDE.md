@@ -27,9 +27,11 @@ simlin-compiler runs every model, except that the bytecode VM runs one with a co
   Each answers alike whichever engine is behind it.
   All of it is worked out from the contents of the project: a database is for a run with loop scores (`Simulation::with_loops`), for what the analysis of loops has to say (`loop_advice`) and for the bytecode, and the caller has it.
   A project with a conveyor or a queue has a database made for it and dropped, for as long as the bytecode pipeline is what runs it.
-- `simulation/project.rs` gives simlin-compiler a project, and is all that knows both data models.
-- `simulation/findings.rs` puts what simlin-compiler finds into the product's own words and codes, and adds what is of the project as a document (a save step that is no whole number of steps); `simulation/units.rs` is the one place that says where unit warnings come from.
+- `simulation/project.rs` gives simlin-compiler a project, and is all that knows both data models but for the parts of a conveyor, whose units `simulation/units.rs` has checked as variables of their own.
+- `simulation/findings.rs` puts what simlin-compiler finds into the product's own words and codes, and adds what is of the project as a document (a save step that is no whole number of steps).
   A host asks `simulation::diagnostics` or `Compilation::diagnostics`, never `collect_all_diagnostics`, which says what the bytecode compiler lacks as if the model lacked it.
+- `simulation/units.rs` is what a host is told of units, which simlin-compiler checks whichever engine runs the model.
+  They are among `Compilation::diagnostics`, and `units::check` is for a host that compiles nothing; `units::UnitReader` reads texts of units by what a project declares.
 - Results have the same columns from both: the clock's time first (`results::TIME_OFF`), then the variables, by name.
   The helper variables that the bytecode pipeline makes (`$⁚...`) are in its results alone.
 - What needs the bytecode itself asks for it by name, `simulation::bytecode`: the WebAssembly that simlin-wasmgen makes of it.
@@ -170,8 +172,9 @@ Everything else is tracked queries:
   The payload is `crate::diagnostic::Diagnostic` (below), the salsa accumulator itself.
   - A recursive query never accumulates: `model_ltm_variables` and `model_ltm_fragment_diagnostics` return ordered `Vec<Diagnostic>` facts on their memoized values and the dependency graph returns its cycle as `ModelDepGraphResult::cycle_variables`; the owner emits each model's facts once (a parent reaches a child's LTM derivation through module scoring and layout, so a warning accumulated inside it would be reported once per reaching model).
   - The drain collapses identical rows by full equality (one fragment's two phases, one parent's per-element helpers).
-  - Rows come out in the accumulator walk's order -- a memo's own rows, then each input's in first-read order: the owner's own advisories, the fragments, the cycle facts (`model_cycle_diagnostics`), the helpers, the unit pass, the wiring check and the LTM facts (`model_ltm_diagnostics`), each a tracked child read in that order.
+  - Rows come out in the accumulator walk's order -- a memo's own rows, then each input's in first-read order: the owner's own advisories, the fragments, the cycle facts (`model_cycle_diagnostics`), the helpers, the wiring check and the LTM facts (`model_ltm_diagnostics`), each a tracked child read in that order.
     A source that must follow the variables' rows is a child, never a row the owner files itself.
+    This pipeline's own unit pass is not among them: `collect_all_diagnostics` reads its rows after each model's, for tests alone, and `collect_diagnostics_but_units`, which the simulation module calls, does not run it.
   - A cycle is reported once, under its least member with its path read from there (`model_cycle_diagnostics`): the two phases walk different relations and may meet a loop at different members, so a loop both phases close is the same loop when its members are.
     The walks visit variables and their reads in name order, so which of several cycles is the one reported is a fact of the model (`db::diagnostic_determinism_tests::the_cycle_reported_among_several_is_a_function_of_the_model`).
 - `db/units.rs`, `db/macro_registry.rs`, `db/invariance.rs` -- the unit-check pass (`check_model_units`, over a stack-local `UnitModel` view of each scope model's `model_lowered_variables`; `model_scope_models` is the module-reachable closure inference runs over, an iterative name-only worklist), the macro registry query, and run-invariance classification of flow variables: the fragment's compiler-local verdict (`compiler/invariance.rs`, a walk that treats every reference as invariant and refuses the time-dependent builtins, lagged reads, module evaluation and module inputs) joined with the variable's `Dt`/`Current` `DepRef`s and called tables, so a conditional the compiler folds keeps both arms' reads and is under-hoisted, never wrongly hoisted.
@@ -351,6 +354,10 @@ Integration is Euler-only.
   `message`'s summary line joins the code's name to the raising site's reason (`code -- reason`) in every arm, for terminals and language-model clients.
 
 ## Units
+
+What a host is told of units is simlin-compiler's ([its units section](/src/simlin-compiler/CLAUDE.md), by way of `simulation/units.rs`).
+This is the pipeline's own pass, which `db::collect_all_diagnostics` runs: the older of the two, which simlin-tests' `units_side_by_side` holds the other to.
+Its parse of a units string is also a part of every variable's (`variable.rs`).
 
 Opt-in: a model that declares units on no variable gets no unit diagnostics.
 `units.rs` parses unit strings into `UnitMap`s and builds the `Context` (XMILE built-ins plus Vensim synonym groups, dropping a built-in the model redefines; of the sim specs it holds the time units and nothing else, so a parse keyed on it is not re-run by an edit of a run's start, stop, DT, save step or method); `units_infer.rs` is Hindley-Milner-style inference over the free abelian group, partial-result throughout (a conflict is confined to its connected component; macro bodies' parameter-named units lower to per-instantiation metavariables); `units_check.rs` checks each equation against declared-or-inferred units, with literal-polymorphic `MAX`/`MIN`/`PREVIOUS`/`IF` and integer-literal exponent rules.

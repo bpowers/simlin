@@ -23,7 +23,7 @@
 //!
 //! `check_model_units` is the single salsa-tracked entry point that runs unit
 //! inference + consistency checking for one model and accumulates unit
-//! warnings. It is invoked by `db::model_all_diagnostics`. The pass reads a
+//! warnings. It is invoked by `db::collect_model_diagnostics`. The pass reads a
 //! SCOPE, not the project: [`model_scope_models`] is the model plus the models
 //! it can reach through module instantiation, the map inference runs over.
 //!
@@ -35,7 +35,7 @@
 //! This is a submodule of `db` (a child of `db.rs`, like `macro_registry`
 //! and `dep_graph`) kept in its own file purely to keep `db.rs` under the
 //! per-file line cap (`scripts/lint-project.sh` rule 2);
-//! `db::model_all_diagnostics` reaches it via `crate::db::units::...`.
+//! `db::diagnostic` reaches it via `crate::db::units::...`.
 
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -149,17 +149,20 @@ impl Equation {
 /// One use of a model.
 #[derive(Clone, Debug)]
 pub struct Scope {
-    /// The model, an index into the models read.
-    model: usize,
+    /// The model, an index into the models read: the project's own come first.
+    pub model: usize,
     /// Its first variable; the model's are from there on, in order.
-    first: u32,
+    pub first: u32,
     /// What the names of its variables start with.
-    prefix: String,
+    pub prefix: String,
+    /// The module it is of, or the variable whose equation calls it; none for a
+    /// model that is not used in another.
+    pub by: Option<VarId>,
     /// The models being expanded, this one last.
     path: Vec<usize>,
     /// The variables, by index in the model, that take their value from
     /// outside.
-    bound: Vec<u32>,
+    pub bound: Vec<u32>,
     /// The dimensions of the equation it is expanded in.
     outer: Vec<Axis>,
     /// The modules in it, by index in the model, and the scope of each.

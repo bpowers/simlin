@@ -250,7 +250,7 @@ fn a_project_level_problem_is_every_models_and_another_models_is_not() {
 }
 
 #[test]
-fn unit_problems_are_warnings_filed_under_the_variable_or_under_none() {
+fn a_unit_problem_is_one_warning_filed_under_its_variable() {
     let mut project = inventory().build_datamodel();
     set_equation(&mut project, "shipments", "coverage");
     let mut host = Host::new(project);
@@ -258,11 +258,7 @@ fn unit_problems_are_warnings_filed_under_the_variable_or_under_none() {
     let consistency = on(&reported, "shipments");
     assert_eq!(consistency["severity"], "warning");
     assert_eq!(consistency["category"], "unit_consistency");
-    let inference = reported
-        .iter()
-        .find(|d| d["category"] == "unit_inference")
-        .expect("the model-wide contradiction is reported");
-    assert!(inference.get("variable").is_none(), "{inference}");
+    assert_eq!(reported.len(), 1, "{reported:?}");
 }
 
 #[test]

@@ -16,6 +16,7 @@ use crate::names::PATH;
 use crate::order::{Plan, Unordered, order};
 use crate::program::Program;
 use crate::project::Project;
+use crate::units::Units;
 
 /// A project ready to run, any number of times and at any times.
 #[derive(Clone, Debug)]
@@ -40,43 +41,79 @@ pub struct Checked {
     /// equation of an input that is given its value, is told of as if its model
     /// ran by itself.
     pub findings: Vec<Finding>,
+    /// What there is to say of the units of every model, and of those that the
+    /// project declares. None of it stops a model, and it is there for one that
+    /// cannot run too.
+    pub units: Vec<Finding>,
 }
 
-/// Compiles a project, and looks at the models that the one that runs does not
-/// use too.
+/// Compiles a project and checks its units, and looks at the models that the one
+/// that runs does not use too.
 pub fn check(project: &Project) -> Checked {
     let limits = Limits::default();
     let mut models = Models::new(project, limits);
+    let mut units = Units::new(project);
     let mut findings = models.notes();
-    let compiled = compile_by(&mut models, project, limits, emit);
+    let mut of_units = units.of_texts();
+    let compiled = models.main().and_then(|main| {
+        let lowered = models.lower(main);
+        of_units.extend(units.check(&lowered.flat));
+        finish(project, lowered, limits, emit)
+    });
     findings.extend_from_slice(match &compiled {
         Ok(compiled) => compiled.warnings(),
         Err(wrong) => wrong,
     });
     while let Some((model, given)) = models.next() {
+        let lowered = models.lower(model);
+        of_units.extend(told(project, model, &given, units.check(&lowered.flat)));
         let inputs = given.as_deref().unwrap_or_default();
-        let mut found = match put_in_order(project, models.lower(model), &limits, inputs) {
+        let found = match put_in_order(project, lowered, &limits, inputs) {
             Ok((flat, _)) => flat.warnings,
             Err(wrong) => wrong,
         };
-        // Of a model that is used, only what its inputs would be if nothing gave
-        // them a value: none has to be something then.
-        if let Some(given) = given {
-            let model = &project.models[model];
-            found.retain(|f| {
-                let is_it =
-                    |&i: &u32| f.variable.as_ref() == Some(&model.variables[i as usize].name);
-                f.model == model.name
-                    && f.kind != FindingKind::NoEquation
-                    && given.iter().any(is_it)
-            });
-        }
-        findings.extend(found);
+        findings.extend(told(project, model, &given, found));
     }
     Checked {
         compiled,
         findings: in_order(project, findings),
+        units: in_order(project, of_units),
     }
+}
+
+/// What there is to say of the units of a project, for a host that does not want
+/// it compiled.
+pub fn check_units(project: &Project) -> Vec<Finding> {
+    let mut models = Models::new(project, Limits::default());
+    let mut units = Units::new(project);
+    let mut findings = units.of_texts();
+    if let Ok(main) = models.main() {
+        findings.extend(units.check(&models.lower(main).flat));
+    }
+    while let Some((model, given)) = models.next() {
+        let found = units.check(&models.lower(model).flat);
+        findings.extend(told(project, model, &given, found));
+    }
+    in_order(project, findings)
+}
+
+/// What is told of what was found in a model by itself. Of one that is used,
+/// that is only what its inputs that are `given` a value would be if nothing gave
+/// them one: none has to be something then.
+fn told(
+    project: &Project,
+    model: usize,
+    given: &Option<Vec<u32>>,
+    mut found: Vec<Finding>,
+) -> Vec<Finding> {
+    if let Some(given) = given {
+        let model = &project.models[model];
+        found.retain(|f| {
+            let is_it = |&i: &u32| f.variable.as_ref() == Some(&model.variables[i as usize].name);
+            f.model == model.name && f.kind != FindingKind::NoEquation && given.iter().any(is_it)
+        });
+    }
+    found
 }
 
 /// Compiles a project, or says all that is wrong with it.
@@ -146,7 +183,16 @@ fn compile_by(
     emit: fn(&Flat, &Plan, &Limits) -> Program,
 ) -> Result<Compiled, Vec<Finding>> {
     let main = models.main()?;
-    let (flat, plan) = put_in_order(project, models.lower(main), &limits, &[])?;
+    finish(project, models.lower(main), limits, emit)
+}
+
+fn finish(
+    project: &Project,
+    lowered: Lowering,
+    limits: Limits,
+    emit: fn(&Flat, &Plan, &Limits) -> Program,
+) -> Result<Compiled, Vec<Finding>> {
+    let (flat, plan) = put_in_order(project, lowered, &limits, &[])?;
     let program = emit(&flat, &plan, &limits);
     let mut numbers = vec![false; program.image.len()];
     // The equations as they are written: one that was taken apart may come to a

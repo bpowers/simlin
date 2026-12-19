@@ -24,6 +24,8 @@ mod project;
 #[cfg(test)]
 mod tests;
 pub mod units;
+#[cfg(test)]
+mod units_tests;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
@@ -138,6 +140,8 @@ pub struct Compilation {
 #[derive(Debug, Default)]
 struct Said {
     found: Vec<Finding>,
+    /// What there is to say of its units.
+    units: Vec<Finding>,
     all: OnceLock<Vec<Diagnostic>>,
 }
 
@@ -147,14 +151,15 @@ impl Compilation {
         if runs_on_bytecode(project, LtmOverlay::Off) {
             let mut db = SimlinDb::default();
             let source = db.sync(project);
-            let all = crate::db::collect_all_diagnostics(&db, source, LtmOverlay::Off);
+            let rest = crate::db::collect_diagnostics_but_units(&db, source, LtmOverlay::Off);
+            let all = in_order(units::check(project), rest, Vec::new());
             let made =
                 crate::queue_compile::compile_sim(&mut db, source, project, main, LtmOverlay::Off);
             return Compilation {
                 made: made.map(Simulation::of_bytecode),
                 said: Arc::new(Said {
-                    found: Vec::new(),
                     all: OnceLock::from(all),
+                    ..Said::default()
                 }),
             };
         }
@@ -167,6 +172,7 @@ impl Compilation {
             made,
             said: Arc::new(Said {
                 found: checked.findings,
+                units: checked.units,
                 all: OnceLock::new(),
             }),
         }
@@ -189,20 +195,31 @@ impl Compilation {
     /// Everything there is to say of the project it is of, which is `project`.
     pub fn diagnostics(&self, project: &datamodel::Project) -> &[Diagnostic] {
         self.said.all.get_or_init(|| {
-            let mut all = units::check(project);
-            let of_project = |d: &Diagnostic| d.model.is_empty();
-            // What is wrong with the project itself comes first.
-            let models = all.iter().position(|d| !of_project(d));
-            let of_models = all.split_off(models.unwrap_or(all.len()));
-            all.extend(findings::of_specs(project));
-            if !self.said.found.is_empty() {
-                let given = project::project(project, "");
-                all.extend(findings::of_findings(project, &given, &self.said.found));
+            let specs = findings::of_specs(project);
+            let Said { found, units, .. } = &*self.said;
+            if found.is_empty() && units.is_empty() {
+                return specs;
             }
-            all.extend(of_models);
-            all
+            let given = project::project(project, "");
+            let units = units.iter().map(|f| units::diagnostic(&given, f)).collect();
+            let found = findings::of_findings(project, &given, found);
+            in_order(units, specs, found)
         })
     }
+}
+
+/// What there is to say of a project's units, of its specs and of its models, as
+/// one list: the units that it declares come first, and those of its models
+/// last.
+fn in_order(
+    mut units: Vec<Diagnostic>,
+    specs: Vec<Diagnostic>,
+    rest: Vec<Diagnostic>,
+) -> Vec<Diagnostic> {
+    let of_model = units.iter().position(|d| !d.model.is_empty());
+    let of_models = units.split_off(of_model.unwrap_or(units.len()));
+    let all = [units, specs, rest, of_models];
+    all.into_iter().flatten().collect()
 }
 
 /// What each variable of a model reads, by its canonical name: the names of that
@@ -229,7 +246,7 @@ pub fn loop_advice(db: &SimlinDb, source: SourceProject) -> Vec<Diagnostic> {
                     ErrorCode::ConveyorLtmDegraded | ErrorCode::QueueLtmDegraded
                 ))
     };
-    let mut all = crate::db::collect_all_diagnostics(db, source, LtmOverlay::On);
+    let mut all = crate::db::collect_diagnostics_but_units(db, source, LtmOverlay::On);
     all.retain(is_advice);
     all
 }
@@ -681,6 +698,9 @@ fn code(kind: simlin_compiler::FindingKind) -> ErrorCode {
         FindingKind::NoElementEquation => ErrorCode::MissingElementEquation,
         FindingKind::Unwritten => ErrorCode::UnfilledEquation,
         FindingKind::Clock => ErrorCode::BadSimSpecs,
+        FindingKind::UnitText => ErrorCode::UnitDefinitionErrors,
+        FindingKind::DuplicateUnit => ErrorCode::DuplicateUnit,
+        FindingKind::Units => ErrorCode::UnitMismatch,
         FindingKind::TooLarge | FindingKind::Unsupported => ErrorCode::NotSimulatable,
     }
 }

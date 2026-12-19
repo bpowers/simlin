@@ -20,6 +20,30 @@ The root `CLAUDE.md` holds the development rules; this file is a map of where fu
 - `run.rs`: the one run loop, which can stop at any step, be read and given other numbers, and go on.
   Running to the end is that loop with no step to stop at.
 
+## Units
+
+`units/` checks the flat list as it is lowered, before `order.rs` takes equations apart, and whether the project runs or not.
+`check` compiles and checks units in one go, `check_units` is for a host that wants no program, and a `UnitReader` reads texts of units by what a project declares.
+
+- `define.rs` is what names of units mean and how a text of them is read; `algebra.rs` is the arithmetic, each different unit a number.
+- `check.rs` walks each equation once and claims that two units are equal wherever the language wants them to be.
+  This is the one place that has the rules.
+- `solve.rs` finds the units that nobody gave, and the claims that are false.
+  What is blamed for a contradiction is what is looked at last, so the order (`turn`) is a decision: a variable's own equation first, a function or a module by itself before what it is given, stocks and flows, and then uses.
+- `tell.rs` puts what is false into words, of the variable that a person wrote and where in its text it is.
+
+What holds there:
+
+- **Units that a person gives are never worked out.**
+  A mistake is found at the equation that contradicts them.
+- **A number has the units that are wanted of it**, and a variable that says it is dimensionless does not.
+- **A model that gives no units is not checked**, and nor is a function by itself: only as it is called.
+- **One equation that is wrong takes away what is said of its own units, and no more.**
+  A stock keeps its flows whatever is wrong with it (`Checker::flows_of`).
+- **What is right by how it is made is never told of** (`units/made_right.rs`: random models that are put together to have the units they say, any of them left out).
+  When a rule is added, add it to the generator there.
+- **One mistake is told once**, however many elements, calls and uses of a model have it.
+
 ## What holds
 
 - **Nothing runs that is refused, and nothing runs in silence.**

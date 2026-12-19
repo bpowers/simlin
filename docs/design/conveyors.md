@@ -1282,7 +1282,7 @@ LTM-through-conveyor attribution is a separate enhancement.
 | `ConveyorLeakFractionsExceedOne` | Warning | constant linear leak fractions summing above 1 ([§5.1](#51-linear-leakage)) |
 | `ConveyorLtmDegraded` | Warning | LTM analysis requested on a model containing conveyors ([§9.6](#96-ltm)) |
 
-**Unit checking** (`src/simlin-engine/src/units_check.rs`): with the conveyor
+**Unit checking** (`src/simlin-engine/src/simulation/units.rs`): with the conveyor
 stock's units `S` and the model's time unit `t` — `<len>`: `t`; `<capacity>`:
 `S`; `<in_limit>`: `S/t`; a linear leak fraction: dimensionless; an exponential
 leak rate: `1/t`; `<sample>` and `<arrest>`: dimensionless (both are

@@ -1085,9 +1085,9 @@ class TestVarFromDict:
 class TestCheckUnits:
     """check_units() lists every unit problem the engine reports, and nothing else.
 
-    The rows cover the three kinds the engine has (``UnitErrorKind``): a
-    mismatch within an equation, one between variables, and units that are wrong
-    in themselves, whose error codes are the parser's own.
+    The rows cover a mismatch within an equation, one that shows only by the
+    units another variable is found to have, and units that are wrong in
+    themselves. Each is told of the variable it is in.
     """
 
     @staticmethod
@@ -1124,22 +1124,22 @@ class TestCheckUnits:
                     "pears": ("2", "pear"),
                     "fruit": ("apples + pears", "apple"),
                 },
-                [("fruit", "'apple' and 'pear' don't")],
+                [("fruit", "should have the same units, but have 'apple' and 'pear'")],
                 id="an equation adds different units",
             ),
             pytest.param(
                 {"a": ("3", "apple"), "b": ("2", "pear"), "c": ("a", ""), "d": ("b + c", "")},
-                [("", "are inconsistent with each other")],
+                [("d", "should have the same units, but have 'pear' and 'apple'")],
                 id="units worked out across variables disagree",
             ),
             pytest.param(
-                {"a": ("3", "widget (")},
-                [("a", "ends unexpectedly")],
+                {"a": ("3", "widget/")},
+                [("a", "the units end where another belongs")],
                 id="units that do not parse",
             ),
             pytest.param(
                 {"a": ("3", "each(widget)")},
-                [("a", "cannot contain a function call")],
+                [("a", "units cannot contain a function call")],
                 id="units that call a function",
             ),
             pytest.param({"a": ("3", "apple"), "b": ("a", "apple")}, [], id="units that agree"),

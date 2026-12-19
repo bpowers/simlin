@@ -238,7 +238,7 @@ pub fn is_word(text: &str) -> bool {
 
 /// The length of the number `s` starts with. It may be of what is no number, as
 /// `1e` is, which reading it then says.
-fn number_length(s: &[u8]) -> usize {
+pub fn number_length(s: &[u8]) -> usize {
     let digits = |from: usize| {
         from + s[from.min(s.len())..]
             .iter()

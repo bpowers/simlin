@@ -4,10 +4,11 @@
 
 //! A `datamodel` project as [`simlin_compiler`] reads one.
 //!
-//! What simlin-compiler does not read is left out: documentation, diagrams, and
-//! the markings that change nothing (a non-negative one, which no engine here
-//! enforces). A model with a conveyor or a queue does not come here
-//! ([`super::Simulation`] says which engine runs it).
+//! What neither a run nor a check reads is left out: documentation, diagrams,
+//! and the markings that change nothing (a non-negative one, which no engine
+//! here enforces). A model with a conveyor or a queue comes here to have its
+//! units checked, and not to run ([`super::Simulation`] says which engine runs
+//! it).
 
 use simlin_base::datamodel::{self, STDLIB_PREFIX};
 use simlin_compiler::{
@@ -19,7 +20,8 @@ use simlin_compiler::{
 pub fn project(project: &datamodel::Project, main: &str) -> Project {
     let mut models: Vec<Model> = project.models.iter().map(model).collect();
     // A module of a standard library model may be all there is of that model in
-    // the project, which then means the library's.
+    // the project, which then means the library's: a function's, as it is where
+    // an equation calls it.
     let mut at = 0;
     while at < models.len() {
         let missing: Vec<Model> = models[at]
@@ -28,7 +30,14 @@ pub fn project(project: &datamodel::Project, main: &str) -> Project {
             .filter_map(|v| match &v.kind {
                 Kind::Module { model, .. } if models.iter().all(|m| m.name != *model) => {
                     let name = model.strip_prefix(STDLIB_PREFIX)?;
-                    simlin_base::stdlib::get(name).map(|m| self::model(&m))
+                    let call = Call {
+                        parameters: Vec::new(),
+                        output: "output".to_string(),
+                    };
+                    simlin_base::stdlib::get(name).map(|m| Model {
+                        call: Some(call),
+                        ..self::model(&m)
+                    })
                 }
                 _ => None,
             })

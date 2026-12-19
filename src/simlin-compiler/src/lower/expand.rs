@@ -39,6 +39,7 @@ impl Lower<'_> {
             model,
             first,
             prefix,
+            by: None,
             path,
             bound: Vec::new(),
             outer: outer.clone(),
@@ -191,6 +192,7 @@ impl Lower<'_> {
                 let prefix = format!("{}{PATH}", self.name_of(v));
                 let is_of_whole = path.len() == 1;
                 let child = self.expand(m, prefix, outer, path, maker);
+                self.flat.scopes[child as usize].by = Some(v);
                 self.flat.scopes[scope as usize].children.push((i, child));
                 let circle = if is_of_whole {
                     self.circle.take()
@@ -351,6 +353,7 @@ impl Lower<'_> {
         let owner = self.flat.var(cx.me).owner;
         let scope = self.expand(model, prefix, outer.clone(), path, Some(owner));
         (self.axes, self.text) = around;
+        self.flat.scopes[scope as usize].by = Some(cx.me);
         let first = self.flat.scopes[scope as usize].first;
         // The parameters are over the axes used, which come first in their
         // equations.

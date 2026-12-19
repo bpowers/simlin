@@ -96,25 +96,13 @@ fn test_error_kind_unit_consistency_error() {
         let errors = simlin_error_get_details(all_errors);
         let error_slice = std::slice::from_raw_parts(errors, count);
 
-        // A unit mismatch produces both an inference-level diagnostic (from
-        // the constraint solver) and a per-variable consistency diagnostic.
-        // Verify both are present and correctly classified.
-        let has_inference = error_slice.iter().any(|e| {
-            e.kind == SimlinErrorKind::Units && e.unit_error_kind == SimlinUnitErrorKind::Inference
-        });
-        let has_consistency = error_slice.iter().any(|e| {
-            e.kind == SimlinErrorKind::Units
-                && e.unit_error_kind == SimlinUnitErrorKind::Consistency
-        });
-
-        assert!(
-            has_consistency,
-            "unit mismatch should produce a Consistency error"
-        );
-        assert!(
-            has_inference,
-            "unit mismatch should also produce an Inference error from the constraint solver"
-        );
+        // One mistake is one row, of the variable it is in.
+        let units: Vec<_> = error_slice
+            .iter()
+            .filter(|e| e.kind == SimlinErrorKind::Units)
+            .map(|e| e.unit_error_kind)
+            .collect();
+        assert_eq!(units, [SimlinUnitErrorKind::Consistency]);
 
         // The consistency detail must arrive with the wire code UnitMismatch
         // (not an engine-numbered discriminant) and carry the bare reason in
@@ -206,9 +194,8 @@ fn test_error_kind_unit_definition_error() {
 }
 
 #[test]
-fn test_error_kind_unit_inference_error() {
-    // Create a project with conflicting inferred units to trigger an Inference error
-    // Adding Widget + Month (time units) causes inference to fail
+fn units_of_a_variable_that_says_none_are_told_of_it() {
+    // A widget and the time are added, and `bad` says nothing of its units.
     let datamodel = TestProject::new("infer_error_test")
         .with_time_units("Month")
         .unit("Widget", None)
@@ -227,25 +214,19 @@ fn test_error_kind_unit_inference_error() {
 
         let errors = simlin_error_get_details(all_errors);
         let error_slice = std::slice::from_raw_parts(errors, count);
-        let unit_infer_error = error_slice
+        let rows: Vec<_> = error_slice
             .iter()
-            .find(|e| e.unit_error_kind == SimlinUnitErrorKind::Inference);
-
-        assert!(
-            unit_infer_error.is_some(),
-            "should have an Inference unit error kind, got: {:?}",
-            error_slice
-                .iter()
-                .map(|e| (e.code, e.kind, e.unit_error_kind))
-                .collect::<Vec<_>>()
-        );
-
-        let infer_error = unit_infer_error.unwrap();
-        assert_eq!(
-            infer_error.kind,
+            .map(|e| {
+                let variable = CStr::from_ptr(e.variable_name).to_str().unwrap();
+                (variable, e.kind, e.unit_error_kind)
+            })
+            .collect();
+        let row = (
+            "bad",
             SimlinErrorKind::Units,
-            "inference errors should have Units kind"
+            SimlinUnitErrorKind::Consistency,
         );
+        assert_eq!(rows, [row]);
 
         simlin_error_free(all_errors);
         simlin_project_unref(proj);

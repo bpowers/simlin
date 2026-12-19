@@ -13,9 +13,9 @@ mod models;
 mod reader;
 mod reads;
 mod runs;
-mod text;
+pub mod text;
 mod values;
-mod written_out;
+pub mod written_out;
 
 use std::sync::Arc;
 

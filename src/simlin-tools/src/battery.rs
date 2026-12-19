@@ -99,6 +99,8 @@ use simlin_base::common::{Canonical, Ident};
 use simlin_base::datamodel::{self, Equation, UnitMap, Variable};
 use simlin_base::lexer::LexerType;
 use simlin_base::results::Results;
+use simlin_engine::db::DiagnosticCategory;
+use simlin_engine::simulation::units::UnitReader;
 
 use super::behavior::{
     BehaviorMode, Damping, Direction, ModeKind, Shape, magnitude, residue_bound, shape_at,
@@ -955,7 +957,7 @@ fn nothing_read(model: &datamodel::Model) -> String {
 }
 
 /// Whether the model declares units on any variable. Unit checking is opt-in
-/// by declaring them (`db::units::check_model_units`), so a model that
+/// by declaring them (`simulation::units::check`), so a model that
 /// declares none has no unit diagnostics from its equations, whatever they
 /// are; a broken unit definition is the project's and is reported anyway.
 fn declares_units(model: &datamodel::Model) -> bool {
@@ -1568,12 +1570,12 @@ impl Graph {
 /// The units of a model's variables, as the project's unit definitions read
 /// them.
 struct Units {
-    ctx: simlin_engine::units::Context,
+    declared: UnitReader,
     /// Each unit of time a constant's units may be: the model's own time
     /// units, and the units of time the engine knows.
     time: Vec<UnitMap>,
-    /// The model's own unit of time, as the unit pass reads it
-    /// (`units_check::model_time_units`): the one DT is in.
+    /// The model's own unit of time, as the unit check reads it: the one DT is
+    /// in.
     model_time: UnitMap,
     /// The units of time the engine knows, each with its length in seconds.
     seconds: Vec<(UnitMap, f64)>,
@@ -1584,13 +1586,13 @@ struct Units {
 
 impl Units {
     fn of(project: &datamodel::Project, model: &datamodel::Model) -> Units {
-        let ctx = simlin_engine::simulation::units::context(project);
+        let declared = UnitReader::new(project);
         let seconds: Vec<(UnitMap, f64)> = TIME_UNITS
             .iter()
-            .map(|&(unit, seconds)| (ctx.resolve_name(unit), seconds))
+            .map(|&(unit, seconds)| (declared.named(unit), seconds))
             .collect();
         let mut time: Vec<UnitMap> = seconds.iter().map(|(unit, _)| unit.clone()).collect();
-        let model_time = simlin_engine::units_check::model_time_units(&ctx);
+        let model_time = declared.time();
         // A clock declared dimensionless is no unit a constant can be in.
         if !model_time.is_empty() && !time.contains(&model_time) {
             time.push(model_time.clone());
@@ -1598,19 +1600,13 @@ impl Units {
         let model_name = simlin_base::canonicalize(&model.name).into_owned();
         let warned = simlin_engine::simulation::units::check(project)
             .into_iter()
-            .filter(|d| {
-                simlin_base::canonicalize(&d.model) == model_name
-                    && matches!(
-                        d.category(),
-                        simlin_engine::db::DiagnosticCategory::UnitConsistency
-                            | simlin_engine::db::DiagnosticCategory::UnitInference
-                    )
-            })
-            .filter_map(|d| d.owner.or(d.variable))
+            .filter(|d| simlin_base::canonicalize(&d.model) == model_name)
+            .filter(|d| d.category() == DiagnosticCategory::UnitConsistency)
+            .filter_map(|d| d.variable)
             .map(|name| simlin_base::canonicalize(&name).into_owned())
             .collect();
         Units {
-            ctx,
+            declared,
             time,
             model_time,
             seconds,
@@ -1651,13 +1647,7 @@ impl Units {
 
     /// A variable's units, when it declares units that parse.
     fn of_variable(&self, var: &Variable) -> Option<UnitMap> {
-        let units = var.get_units()?;
-        if units.trim().is_empty() {
-            return None;
-        }
-        simlin_engine::units::parse_units(&self.ctx, Some(units))
-            .ok()
-            .flatten()
+        self.declared.read(var.get_units()?)
     }
 
     fn is_time(&self, units: &UnitMap) -> bool {
@@ -1681,11 +1671,11 @@ impl Units {
     /// with a trailing `s` or without.
     fn readings(&self, name: &str) -> Vec<(f64, UnitMap)> {
         let resolve = |text: &str| -> Vec<UnitMap> {
-            let mut maps = vec![self.ctx.resolve_name(text)];
+            let mut maps = vec![self.declared.named(text)];
             if let Some(singular) = text.strip_suffix('s')
                 && !singular.is_empty()
             {
-                maps.push(self.ctx.resolve_name(singular));
+                maps.push(self.declared.named(singular));
             }
             maps
         };
@@ -2381,7 +2371,7 @@ fn is_unit_conversion(canonical: &str, declared: &UnitMap, values: &[f64], units
     let named = |unit: &str| {
         let singular = |text: &str| text.strip_suffix('s').unwrap_or(text).to_string();
         let is_unit = |text: &str| {
-            let map = units.ctx.resolve_name(text);
+            let map = units.declared.named(text);
             map.map.len() == 1 && map.map.get(unit) == Some(&1)
         };
         words.iter().any(|word| {
