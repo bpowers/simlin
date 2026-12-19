@@ -110,6 +110,16 @@ pub struct LoopList {
     pub partitions: Vec<LoopPartition>,
     /// Partition by partition.
     pub periods: Vec<DominantPeriod>,
+    /// How many entries there would be with every loop that says anything, of which
+    /// at most some two hundred are here. None where that is not known.
+    pub total: Option<usize>,
+}
+
+impl LoopList {
+    /// Whether none was left out.
+    pub fn is_whole(&self) -> bool {
+        self.total == Some(self.loops.len())
+    }
 }
 
 /// The loops of a run, or of a model that was not run.
@@ -409,7 +419,15 @@ impl LoopAnalysis {
         let families = Self::families(&self.acted, true);
         let idle = Self::families(self.model.as_deref(), false);
         let is_idle = |e: &Entry| self.acted_family(e.family().id).is_none();
-        self.list(families.chain(idle.filter(is_idle)).collect())
+        let idle: Vec<Entry> = idle.filter(is_idle).collect();
+        let total = match (&self.acted, &self.model) {
+            (Some(acted), _) => acted.loops.lines.map(|lines| lines + idle.len()),
+            (None, Some(model)) => model.loops.lines.filter(|_| model.whole),
+            (None, None) => None,
+        };
+        let mut list = self.list(families.chain(idle).collect());
+        list.total = total;
+        list
     }
 
     /// The loops that acted, each element's by itself. Only where elements meet
@@ -1098,6 +1116,7 @@ fn of_structure(detected: &crate::db::DetectedLoopsResult) -> LoopAnalysis {
             every: 1,
             found: detected.loops.len(),
             worth: detected.loops.len(),
+            lines: None,
             complete: false,
         },
     };

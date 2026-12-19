@@ -514,7 +514,7 @@ impl Search {
         tallies.iter_mut().for_each(Tally::settle);
         let (nodes, edges) = (&self.nodes, &self.edges);
         let paths: Vec<&[u32]> = starts.windows(2).map(|w| &maybe[w[0]..w[1]]).collect();
-        let (worth, mut cycles) = choose(edges, nodes, &paths, &tallies, &self.ask);
+        let (worth, single, mut cycles) = choose(edges, nodes, &paths, &tallies, &self.ask);
         for variables in kept {
             let budget = &mut Budget::new(self.ask.work);
             for path in around(edges, self.first, nodes, variables, budget) {
@@ -527,6 +527,7 @@ impl Search {
         // A loop is told without its family having been added up where the
         // families were too many, and where the search never came to one that is
         // kept: it is then of those told.
+        let is_counted = self.complete && families.is_some();
         let mut families = families.unwrap_or_default();
         let mut of_told: Map<(u32, u64), Kin> = Map::default();
         for c in &cycles {
@@ -538,7 +539,9 @@ impl Search {
             }
         }
         families.extend(of_told);
-        let families = related(edges, families, &cycles, &tallies, &self.ask);
+        let (of_arrays, families) = related(edges, families, &cycles, &tallies, &self.ask);
+        // One that is told by its name need not be worth it.
+        let lines = is_counted.then(|| (single + of_arrays).max(families.len()));
         let mut edges = self.edges;
         let ends = edges.from.iter_mut().chain(&mut edges.to);
         ends.for_each(|p| *p = self.places[*p as usize]);
@@ -549,6 +552,7 @@ impl Search {
             tallies,
             found,
             worth,
+            lines,
             complete: self.complete,
         }
     }

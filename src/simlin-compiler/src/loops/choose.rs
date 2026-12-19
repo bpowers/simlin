@@ -6,6 +6,7 @@
 //! each family of them is a part of.
 
 use std::cmp::Ordering;
+use std::collections::HashSet;
 
 use super::edges::{Budget, Edges, Node};
 use super::links::By;
@@ -62,9 +63,11 @@ pub struct Found {
     pub families: Vec<Family>,
     /// By group.
     pub tallies: Vec<Tally>,
-    /// How many loops ever acted, and how many of them were worth telling.
+    /// How many loops ever acted, and how many of them were worth telling; and
+    /// how many families were, if they could be counted.
     pub found: usize,
     pub worth: usize,
+    pub lines: Option<usize>,
     /// Whether the search saw every loop. If not, shares are of what it saw.
     pub complete: bool,
 }
@@ -93,16 +96,21 @@ impl Rank {
 /// The three largest shares at a row, and whose they are.
 type Top = [Option<(f64, Rank)>; 3];
 
-/// Of the loops found, how many are worth telling, and the ones that say most.
-/// The one that leads its group at any row is always told, then the runners up
-/// while they are at most half; the rest by rank.
+/// Of the loops found, how many are worth telling, how many of those touch no
+/// array, and the ones that say most.
+///
+/// Where there is no room for all, the strongest of each group is told first, so
+/// that a stock is never shown with nothing that drives it; one for each family,
+/// since the groups of an array's elements are the same over again. Then come the
+/// loops that lead their group at any row, with the runners up while they are at
+/// most half, and the rest by rank.
 pub fn choose(
     edges: &Edges,
     nodes: &[Node],
     paths: &[&[u32]],
     tallies: &[Tally],
     ask: &Ask,
-) -> (usize, Vec<Cycle>) {
+) -> (usize, usize, Vec<Cycle>) {
     let most = ask.most;
     let mut products = Products::default();
     let mut ranks: Vec<Rank> = Vec::new();
@@ -148,19 +156,37 @@ pub fn choose(
         }
     }
     let worth = ranks.len();
+    let path = |r: &Rank| paths[r.path as usize];
+    let single = ranks.iter().filter(|r| !edges.mark_of(path(r)).1).count();
     ranks.sort_by(Rank::order);
     if worth > most {
-        keep(&mut ranks, &leaders, paths.len(), most);
+        let (mut groups, mut families) = (HashSet::new(), HashSet::new());
+        let mut first = HashSet::new();
+        for r in &ranks {
+            let group = nodes[edges.from[path(r)[0] as usize] as usize].group;
+            let (mark, is_of_array) = edges.mark_of(path(r));
+            if groups.insert(group) && (!is_of_array || families.insert(mark)) {
+                first.insert(r.path);
+            }
+        }
+        keep(&mut ranks, &first, &leaders, paths.len(), most);
     }
     let told = ranks.iter().map(|r| {
         let path = paths[r.path as usize];
         tell(edges, nodes, path, tallies)
     });
-    (worth, told.collect())
+    (worth, single, told.collect())
 }
 
-/// Leaves the `most` that say most.
-fn keep(ranks: &mut Vec<Rank>, leaders: &[Vec<Top>], paths: usize, most: usize) {
+/// Leaves the `most` that say most: those of `first`, then the leaders, then by
+/// rank.
+fn keep(
+    ranks: &mut Vec<Rank>,
+    first: &HashSet<u32>,
+    leaders: &[Vec<Top>],
+    paths: usize,
+    most: usize,
+) {
     // The best place each loop ever takes, from 1; 0 for none.
     let mut best = vec![0u8; paths];
     for top in leaders.iter().flatten() {
@@ -171,14 +197,24 @@ fn keep(ranks: &mut Vec<Rank>, leaders: &[Vec<Top>], paths: usize, most: usize) 
             }
         }
     }
-    let count = |k: u8| best.iter().filter(|&&b| b > 0 && b <= k).count();
-    let deep = [3, 2].into_iter().find(|&k| count(k) * 2 <= most);
+    // Which of the three it is told for, by how many runners up there is room for.
+    let turn = |r: &Rank, deep: u8| {
+        if first.contains(&r.path) {
+            0
+        } else if (1..=deep).contains(&best[r.path as usize]) {
+            1
+        } else {
+            2
+        }
+    };
+    let count = |deep: u8, turns: usize| ranks.iter().filter(|r| turn(r, deep) <= turns).count();
+    let deep = [3, 2].into_iter().find(|&k| count(k, 1) * 2 <= most);
     let deep = deep.unwrap_or(1);
-    let mut room = most.saturating_sub(count(deep));
-    let mut leading = most;
+    // How many of each there is room for, once those before it have theirs.
+    let before = [0, count(deep, 0), count(deep, 1)];
+    let mut room = before.map(|before| most.saturating_sub(before));
     ranks.retain(|r| {
-        let leads = (1..=deep).contains(&best[r.path as usize]);
-        let left = if leads { &mut leading } else { &mut room };
+        let left = &mut room[turn(r, deep)];
         let stays = *left > 0;
         *left -= usize::from(stays);
         stays
@@ -272,14 +308,14 @@ pub fn sides(series: &[f64]) -> (f64, f64) {
 /// The families worth telling, those of every loop told among them: of loops that
 /// touch an array, by what they add up to, and each other loop told. A thousand
 /// elements that share one loop's work evenly are each less than a thousandth of
-/// it.
+/// it. And how many of those that touch an array were worth it, told or not.
 pub fn related(
     edges: &Edges,
     families: Map<(u32, u64), Kin>,
     cycles: &[Cycle],
     tallies: &[Tally],
     ask: &Ask,
-) -> Vec<Family> {
+) -> (usize, Vec<Family>) {
     let mut told: Map<u64, Vec<usize>> = Map::default();
     let mut out: Vec<Family> = Vec::new();
     for (i, c) in cycles.iter().enumerate() {
@@ -298,6 +334,7 @@ pub fn related(
             }),
         }
     }
+    let single = out.len();
     let mut parts: Vec<((u32, u64), Kin)> = families.into_iter().collect();
     parts.sort_by_key(|p| (p.0.1, p.0.0));
     for family in parts.chunk_by(|a, b| a.0.1 == b.0.1) {
@@ -346,6 +383,7 @@ pub fn related(
             sides,
         });
     }
+    let of_arrays = out.len() - single;
     // Families that have their groups to themselves say nothing by their shares,
     // and go last.
     let alone = |f: &Family| {
@@ -369,5 +407,5 @@ pub fn related(
         room -= usize::from(f.told.is_empty() && stays);
         stays
     });
-    out
+    (of_arrays, out)
 }

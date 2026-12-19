@@ -573,12 +573,13 @@ fn handle_simulation_error(err: &Error, formatted: &FormattedErrors) {
 /// what the loops it competes with did, and then which led and when.
 fn loop_report(analysis: &LoopAnalysis) -> Vec<String> {
     let list = analysis.by_family();
-    let mut lines = vec![match (list.loops.len(), analysis.is_complete()) {
-        (0, true) => "# The model has no feedback loops.".to_string(),
-        (0, false) => "# No feedback loop is known.".to_string(),
-        (1, true) => "# 1 feedback loop:".to_string(),
-        (n, true) => format!("# {n} feedback loops:"),
-        (n, false) => format!("# {n} feedback loops, of more than are known:"),
+    let mut lines = vec![match (list.loops.len(), list.total) {
+        (0, Some(0)) => "# The model has no feedback loops.".to_string(),
+        (0, _) => "# No feedback loop is known.".to_string(),
+        (1, Some(1)) => "# 1 feedback loop:".to_string(),
+        (n, Some(total)) if n == total => format!("# {n} feedback loops:"),
+        (n, Some(total)) => format!("# {n} of {total} feedback loops, those that did the most:"),
+        (n, None) => format!("# {n} feedback loops, of more than are known:"),
     }];
     if analysis.every > 1 {
         lines.push(format!(
@@ -1156,6 +1157,7 @@ mod open_vensim_model_tests {
 #[cfg(test)]
 mod diagnostic_reporting_tests {
     use super::*;
+    use simlin_engine::simulation::Simulation;
 
     /// What `simulate(.., with_loops)` has to say of a model.
     fn cli_diagnostics(project: &DatamodelProject, with_loops: bool) -> FormattedErrors {
@@ -1234,6 +1236,41 @@ mod diagnostic_reporting_tests {
         assert!(lines[led + 1].starts_with("1 to ") && lines[led + 1].ends_with(": r2"));
         assert!(lines[led + 2].ends_with(" to 40: b1"), "{lines:#?}");
         assert!(!lines.iter().any(|l| l.contains("Scored at")));
+
+        // Of more loops than are listed it is said how many there are, and of more
+        // than could be looked at that there are more.
+        let crowd = simlin_engine::test_common::TestProject::new("crowd");
+        let crowd = crowd.with_sim_time(0.0, 9.0, 1.0);
+        let crowd = (0..9).fold(crowd, |project, i| {
+            let flow = format!("f{i}");
+            let of = |j: usize| {
+                let sign = ["", "-"][(i * i + 3 * j) % 5 % 2];
+                format!("s{j} * {sign}0.0{}", 1 + (i + 2 * j) % 5)
+            };
+            let sum: Vec<String> = (0..9).map(of).collect();
+            project
+                .stock(&format!("s{i}"), &format!("{}", 1 + i), &[&flow], &[], None)
+                .flow(&flow, &sum.join(" + "), None)
+        });
+        let crowd = crowd
+            .stock("people", "10", &["births"], &[], None)
+            .flow("births", "people * 0.1", None)
+            .build_datamodel();
+        let (_, loops) = with_loops(&crowd).expect("it runs");
+        let lines = loop_report(&loops.expect("its loops were asked for"));
+        assert!(lines[0].starts_with("# 200 of "), "{}", lines[0]);
+        assert!(lines[0].ends_with(" feedback loops, those that did the most:"));
+        assert!(lines.iter().any(|l| l.contains("births -> people")));
+        let simulation = Simulation::compile(&crowd, "main").expect("it compiles");
+        let mut run = simulation.run().expect("it runs");
+        run.run_to_end().expect("it runs");
+        let history = run.history().expect("it has one");
+        let stopped = simulation.loops_of(&history, &mut || false).expect("loops");
+        let first = &loop_report(&stopped)[0];
+        assert!(
+            first.ends_with(" feedback loops, of more than are known:"),
+            "{first}"
+        );
 
         // Of a run too long to score every row of it is said how many are.
         let (_, loops) = with_loops(&project).expect("it runs");

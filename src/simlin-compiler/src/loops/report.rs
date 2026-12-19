@@ -147,9 +147,13 @@ pub struct Loops {
     pub families: Vec<Family>,
     pub groups: Vec<Group>,
     /// How many loops ever acted, and how many of those were worth telling: at
-    /// some row a thousandth of what went on in their group.
+    /// some row a thousandth of what went on in their group. At most two hundred
+    /// are told.
     pub found: usize,
     pub worth: usize,
+    /// How many families were worth telling, of which at most two hundred are
+    /// told too: nothing where they were not all seen, or too many to add up.
+    pub lines: Option<usize>,
     /// `false` where there were too many loops to see all: these are then of the
     /// strongest at each row, as far as they were found by following the
     /// strongest links there, and shares are of those that were seen.
@@ -496,6 +500,7 @@ impl Ready {
             groups,
             found: found.found,
             worth: found.worth,
+            lines: found.lines.filter(|_| !self.links.cut),
             complete: found.complete && !self.links.cut,
         }
     }

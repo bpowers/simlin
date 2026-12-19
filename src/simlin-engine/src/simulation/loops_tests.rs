@@ -140,6 +140,7 @@ fn an_id_is_the_same_loop_in_every_run() {
     );
     assert_eq!(last.share, vec![0.0; 121]);
     assert_eq!(last.polarity, LoopPolarity::Reinforcing, "by its structure");
+    assert_eq!((list.total, list.is_whole()), (Some(2), true));
     assert_eq!(told(&none.by_element()), ["b1: deaths people"]);
     assert_eq!(told(&none.never_acted()), ["r2: births people"]);
 }
@@ -309,6 +310,7 @@ fn a_model_with_too_many_loops_to_number_numbers_those_of_each_run() {
     let project = all_to_all(6);
     let structure = simulation(&project.build_datamodel()).loops().unwrap();
     assert!(!structure.is_complete() && !structure.has_every_loop_of_the_model());
+    assert_eq!(structure.by_family().total, None, "nobody counted them");
     let shortest = structure.by_family().loops;
     assert!(shortest.iter().all(|l| l.id.starts_with('s')));
     assert_eq!(shortest[0].chain.len(), 4);
@@ -327,6 +329,15 @@ fn a_model_with_too_many_loops_to_number_numbers_those_of_each_run() {
     assert_eq!(structure.find("s2").map(|l| l.id), Ok("s2".to_string()));
     assert!(list.loops.windows(2).all(|w| w[0].mean >= w[1].mean));
     assert!(run.never_acted().loops.is_empty(), "they are not known");
+    let list = run.by_family();
+    assert_eq!(list.total, Some(run.counts().1));
+    assert!(list.is_whole());
+
+    // Where there are more than are listed it is said how many there are.
+    let run = loops_of(&all_to_all(9));
+    let list = run.by_family();
+    assert!(run.is_complete() && !list.is_whole() && list.loops.len() == 200);
+    assert_eq!(list.total, Some(run.counts().1));
 }
 
 /// A search that is stopped tells the loops it saw, and that they are not all.
@@ -344,7 +355,8 @@ fn a_search_that_is_stopped_says_so() {
     let stopped = stopped.unwrap();
     assert_eq!(asked, 1);
     assert!(stopped.has_scores() && !stopped.is_complete());
-    assert!(!stopped.by_family().loops.is_empty());
+    let list = stopped.by_family();
+    assert!(!list.loops.is_empty() && !list.is_whole() && list.total.is_none());
 }
 
 /// A model at rest has the loops of its structure, with a share of nothing at

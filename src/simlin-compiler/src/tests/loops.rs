@@ -7,7 +7,7 @@
 //! definition.
 
 use super::*;
-use crate::loops::{Ask, Family, Link, LoopSearch, Loops, Sign, links, links_within};
+use crate::loops::{Ask, Family, Link, Loop, LoopSearch, Loops, Sign, links, links_within};
 use crate::run::History;
 
 /// The whole run of a model.
@@ -1033,6 +1033,52 @@ fn a_link_whose_elements_go_different_ways_has_no_sign() {
     };
     assert_eq!(turns(-0.004), Sign::MostlyPlus);
     assert_eq!(turns(-4.0), Sign::Mixed);
+}
+
+/// Where there are more loops than are told, the strongest of each group is told all
+/// the same, however little it competes with, and once for the elements of an array;
+/// and it is told how many there are.
+#[test]
+fn a_loop_that_is_all_that_drives_its_stock_is_told_before_others() {
+    let all_to_all = "stock a = 1 + fa\nstock b = 2 + fb\nstock c = 3 + fc\nfa = 0.01 * a + 0.02 * b - 0.03 * c\nfb = 0.01 * b - 0.02 * a + 0.03 * c\nfc = 0.03 * a - 0.02 * b - 0.01 * c";
+    let text = format!(
+        "dim R = 3\nrun 0 to 9 by 1\n{all_to_all}\nstock pop = 10 + births\nbirths = 0.1 * pop\nstock t[R] = R + grow - fall\ngrow[R] = 0.1 * t\nfall[R] = 0.01 * t * t"
+    );
+    let history = history(&text);
+    let told = |most: usize| {
+        let ask = Ask {
+            most,
+            ..Ask::default()
+        };
+        let mut search = LoopSearch::of_run_within(&history, ask).unwrap();
+        assert!(search.advance(u64::MAX));
+        search.finish(&[])
+    };
+    let all = told(200);
+    // Eight of three stocks that all feed each other and themselves, one of the
+    // people, and two for each element.
+    assert_eq!((all.loops.len(), all.worth, all.lines), (15, 15, Some(11)));
+    assert_eq!(all.families.len(), 11);
+    let of_element = |l: &Loop| l.chain.iter().any(|s| s.name.contains('['));
+    for most in [3, 5, 8] {
+        let some = told(most);
+        assert_eq!(
+            (some.loops.len(), some.worth, some.lines),
+            (most, 15, Some(11))
+        );
+        let has = |stock: &str| {
+            let on = |l: &&Loop| l.chain.iter().any(|s| s.name == stock);
+            some.loops.iter().find(on)
+        };
+        let births = has("pop").expect("the people have a loop");
+        assert!(!births.competes && some.families[births.family].loops == 1);
+        // The strongest of the three that all feed each other.
+        let first = all.loops.iter().find(|l| !of_element(l)).unwrap();
+        assert!(some.loops.iter().any(|l| l.chain == first.chain), "{most}");
+        let elements = some.loops.iter().filter(|l| of_element(l)).count();
+        assert!(elements >= 1 && (most > 3 || elements == 1), "{elements}");
+        assert!(some.families.len() <= most.max(3));
+    }
 }
 
 /// Where to score every row would be too much, one in so many is, and every series
