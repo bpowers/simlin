@@ -311,6 +311,17 @@ export class Model {
   }
 
   /**
+   * The dependencies of several variables, by name, asked for together: over a
+   * worker one message, where a call of `getIncomingLinks` for each is as many.
+   * A variable the engine has no answer for (no such name) is left out.
+   */
+  async getIncomingLinksOf(varNames: readonly string[]): Promise<ReadonlyMap<string, readonly string[]>> {
+    this.checkDisposed();
+    const links = await this.backend.modelGetIncomingLinksOf(this._handle, varNames);
+    return new Map(varNames.flatMap((name, i) => (links[i] === null ? [] : [[name, links[i]]])));
+  }
+
+  /**
    * Get all causal links in the model (static analysis).
    * @returns List of Link objects representing causal relationships
    */

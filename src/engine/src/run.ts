@@ -66,7 +66,8 @@ export class Run {
   }
 
   /**
-   * Get the time series for all variables.
+   * Get the time series for all variables. The arrays are parts of one buffer:
+   * to keep one of them without the rest, copy it.
    * @returns Map of variable name to Float64Array
    */
   get results(): ReadonlyMap<string, Float64Array> {

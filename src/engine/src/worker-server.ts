@@ -317,6 +317,11 @@ export class WorkerServer {
         this.sendSuccess(requestId, this.backend.modelGetIncomingLinks(handle, request.varName));
         return;
       }
+      case 'modelGetIncomingLinksOf': {
+        const handle = this.getModelHandle(request.handle);
+        this.sendSuccess(requestId, this.backend.modelGetIncomingLinksOf(handle, request.varNames));
+        return;
+      }
       case 'modelGetLinks': {
         const handle = this.getModelHandle(request.handle);
         this.sendSuccess(requestId, this.backend.modelGetLinks(handle));
@@ -415,6 +420,12 @@ export class WorkerServer {
       case 'simGetVarNames': {
         const handle = this.getSimHandle(request.handle);
         this.sendSuccess(requestId, this.backend.simGetVarNames(handle));
+        return;
+      }
+      case 'simGetResults': {
+        const handle = this.getSimHandle(request.handle);
+        const result = this.backend.simGetResults(handle);
+        this.postMessage({ type: 'success', requestId, result }, [result.values.buffer]);
         return;
       }
       case 'simGetLinks': {

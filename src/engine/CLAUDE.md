@@ -35,7 +35,8 @@ For build/test/lint commands, see [docs/dev/commands.md](/docs/dev/commands.md).
 - `src/json-types.ts` -- JSON serialization types
 - `src/errors.ts` -- Engine-specific error types
 - `src/patch.ts` -- Model patching logic
-- `src/worker-protocol.ts` -- Worker message protocol
+- `src/worker-protocol.ts` -- Worker message protocol.
+  A request is sent when the one before it is answered, so each one waits for the page's event loop: what is wanted of every variable of a model is ONE message (`simGetResults`, whose buffer is transferred, and `modelGetIncomingLinksOf`), in which the worker asks libsimlin once for each.
 - `src/diagram-document.ts` -- `DiagramDocument`: a project open on the CALLING thread for drawing and editing its diagrams, every call synchronous (scene, hit test, taps, drags, the edits a delete and a rename make, landing an edit).
   A second copy beside the worker's, which checks and runs the model: it lands an edit without compiling anything.
   It uses the thread's own engine instance, so the engine has to be loaded there first, by the module's own `loadEngine` (a bundler can give this package and its users two copies of the module that holds the instance); it is imported by its path and is not in the package's index, which would load the engine on every page's main thread
@@ -88,6 +89,7 @@ For build/test/lint commands, see [docs/dev/commands.md](/docs/dev/commands.md).
 - `tests/api.test.ts` -- Public API tests
 - `tests/integration.test.ts` -- Integration tests against the raw wasm exports, including the walk of `simlin_error_str` that holds `SimlinErrorCode` and `ErrorCode` to the codes libsimlin names
 - `tests/worker-backend.test.ts`, `tests/worker-server.test.ts`, `tests/direct-backend.test.ts` -- Backend tests
+- `tests/worker-round-trips.test.ts` -- What a run and the links of many variables cost in messages over a worker
 - `tests/race.test.ts` -- Concurrency tests
 - `tests/cleanup.test.ts` -- Resource cleanup tests
 - `tests/diagram-document.test.ts` -- The synchronous document: every field of a press reaches the engine, a drag lands what it shows, a refusal changes nothing, nothing is kept

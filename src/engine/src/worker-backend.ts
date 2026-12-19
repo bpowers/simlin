@@ -15,7 +15,7 @@
  * are transferred for zero-copy.
  */
 
-import type { EngineBackend, ProjectHandle, ModelHandle, SimHandle, SimEngine } from './backend';
+import type { EngineBackend, ProjectHandle, ModelHandle, SimHandle, SimEngine, SimResults } from './backend';
 import type { ErrorDetail, SimlinJsonFormat } from './internal/types';
 import type { Loop, Link } from './types';
 import type { JsonProjectPatch } from './json-types';
@@ -474,6 +474,15 @@ export class WorkerBackend implements EngineBackend {
     }));
   }
 
+  modelGetIncomingLinksOf(handle: ModelHandle, varNames: readonly string[]): Promise<(string[] | null)[]> {
+    return this.sendRequest<(string[] | null)[]>((requestId) => ({
+      type: 'modelGetIncomingLinksOf',
+      requestId,
+      handle,
+      varNames,
+    }));
+  }
+
   modelGetLinks(handle: ModelHandle): Promise<Link[]> {
     return this.sendRequest<Link[]>((requestId) => ({
       type: 'modelGetLinks',
@@ -618,6 +627,14 @@ export class WorkerBackend implements EngineBackend {
   simGetVarNames(handle: SimHandle): Promise<string[]> {
     return this.sendRequest<string[]>((requestId) => ({
       type: 'simGetVarNames',
+      requestId,
+      handle,
+    }));
+  }
+
+  simGetResults(handle: SimHandle): Promise<SimResults> {
+    return this.sendRequest<SimResults>((requestId) => ({
+      type: 'simGetResults',
       requestId,
       handle,
     }));

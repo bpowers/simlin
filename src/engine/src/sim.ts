@@ -11,7 +11,7 @@
  */
 
 import { EngineBackend, SimHandle, SimEngine } from './backend';
-import { Link, Loop } from './types';
+import { Link } from './types';
 import { Model } from './model';
 import { Run } from './run';
 
@@ -209,27 +209,18 @@ export class Sim {
   async getRun(): Promise<Run> {
     this.checkDisposed();
 
-    const varNames = await this.getVarNames();
-
-    // Fetch all series in parallel to avoid sequential round-trips
-    // through the FIFO queue when using WorkerBackend.
-    const allNames = varNames.includes('time') ? varNames : [...varNames, 'time'];
-    const seriesArrays = await Promise.all(allNames.map((name) => this.getSeries(name)));
+    // In one message from a worker: one for each series would wait on the page's
+    // event loop thousands of times for a large model.
+    const { varNames, stepCount, values } = await this.backend.simGetResults(this._handle);
     const results = new Map<string, Float64Array>();
-    for (let i = 0; i < allNames.length; i++) {
-      results.set(allNames[i], seriesArrays[i]);
-    }
+    varNames.forEach((name, i) => results.set(name, values.subarray(i * stepCount, (i + 1) * stepCount)));
 
     // The loops and the link scores are for a run whose analysis was asked for,
     // on either engine. A run without it has no scores, and to list its loops is
     // a search of the whole model that takes longer than the run on a large one:
     // the editor makes a run after every edit and reads neither.
     const analyzed = this.ltmEnabled;
-    const [loops, links, stepCount] = await Promise.all([
-      analyzed ? this._model.loops() : Promise.resolve<readonly Loop[]>([]),
-      analyzed ? this.getLinks() : Promise.resolve<readonly Link[]>([]),
-      this.getStepCount(),
-    ]);
+    const [loops, links] = analyzed ? await Promise.all([this._model.loops(), this.getLinks()]) : [[], []];
 
     return new Run({
       varNames,
