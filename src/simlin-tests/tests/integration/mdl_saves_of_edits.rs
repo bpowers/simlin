@@ -212,10 +212,15 @@ fn a_deleted_elements_records_go_and_the_others_stay() {
 
 /// The web app draws each view's marker as a group, which a person may
 /// delete. Its elements then belong to the view before it, or to one of their
-/// own where it was the first, and stay where they are drawn.
+/// own where it was the first, and stay where they are drawn. Two of the files
+/// have more than two views: one between others, and several after one.
 #[test]
 fn deleting_a_views_marker_leaves_the_other_views_where_they_were() {
-    for path in FILES {
+    let of_more_views = [
+        "../../test/metasd/scientific-revolution/scirev7.mdl",
+        "../../test/test-models/tests/vector_select/test_vector_select.mdl",
+    ];
+    for path in FILES.iter().chain(&of_more_views) {
         let project = open(path);
         let markers: Vec<i32> = drawn(&project)
             .elements

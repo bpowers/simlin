@@ -805,7 +805,8 @@ fn a_file_runs_by_the_first_integration_method_it_names_that_simlin_has() {
 /// section 2.3), so what they do not say is as the file's settings have it.
 #[test]
 fn a_models_own_settings_leave_the_files_method_where_they_name_none() {
-    let file = growth(Some("method=\"rk4\" time_units=\"Months\""), Some(""))
+    let settings = "method=\"rk4\" time_units=\"Months\" isee:save_interval=\"1\"";
+    let file = growth(Some(settings), Some(""))
         .replace(
             "<dt>1</dt></sim_specs><variables>",
             "</sim_specs><variables>",
@@ -817,6 +818,7 @@ fn a_models_own_settings_leave_the_files_method_where_they_name_none() {
         .as_ref()
         .expect("the model's settings");
     assert!(*own == project.sim_specs, "{own:?}");
+    assert_eq!(own.save_step, Some(simlin_base::datamodel::Dt::Dt(1.0)));
     // Two steps of a half, each multiplying by RK4's reading of e^0.5.
     let step: f64 = 1.0 + 0.5 + 0.125 + 0.125 / 6.0 + 0.0625 / 24.0;
     assert!((after_one_step(&file) - step * step).abs() < 1e-9);

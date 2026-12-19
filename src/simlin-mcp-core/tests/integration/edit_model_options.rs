@@ -276,8 +276,8 @@ async fn an_upsert_of_an_arrayed_variable_keeps_its_elements_initial_equations()
     assert_eq!(output.warnings[0].variable_name.as_deref(), Some("x"));
 }
 
-/// A variable of another kind has none of the old kind's options, and one
-/// given another equation is no longer read from its file. The agent is told.
+/// A variable of another kind has none of the old kind's options. The agent is
+/// told.
 #[tokio::test]
 async fn an_upsert_says_what_does_not_fit_the_new_definition() {
     let dir = tempfile::tempdir().unwrap();
@@ -304,6 +304,81 @@ async fn an_upsert_says_what_does_not_fit_the_new_definition() {
             ..Compat::default()
         }
     );
+}
+
+/// A variable given another equation is no longer read from its data file, or
+/// the file would go on deciding its value, and the agent is told; one given
+/// the equation it has is.
+#[tokio::test]
+async fn an_upsert_with_another_equation_releases_a_variable_from_its_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = serde_json::json!({
+        "kind": "constants", "file": "a.csv", "tabOrDelimiter": ",", "rowOrCol": "B2", "cell": ""
+    });
+    let json = serde_json::json!({
+        "name": "read",
+        "simSpecs": { "startTime": 0.0, "endTime": 4.0, "dt": "1" },
+        "models": [{ "name": "main", "auxiliaries": [
+            { "name": "k", "equation": "3", "compat": { "dataSource": source } }
+        ] }],
+    });
+    let project: simlin_formats::json::Project = serde_json::from_value(json).unwrap();
+    let path = write(dir.path(), &project.into());
+    let stored = variable(&read(&path).await, "k").compat().clone();
+    assert!(stored.data_source.is_some());
+
+    let units = serde_json::json!({
+        "upsertAuxiliary": { "name": "k", "equation": "3", "units": "widgets" }
+    });
+    let output = upsert(&path, units).await;
+    assert_eq!(losses(&output), [""; 0]);
+    let after = read(&path).await;
+    assert_eq!(*variable(&after, "k").compat(), stored);
+    assert_eq!(
+        variable(&after, "k").get_units().map(String::as_str),
+        Some("widgets")
+    );
+
+    let equation = serde_json::json!({ "upsertAuxiliary": { "name": "k", "equation": "5" } });
+    let output = upsert(&path, equation).await;
+    assert_eq!(
+        losses(&output),
+        ["upsert: 'k' lost what does not fit its new definition: dataSource"]
+    );
+    let after = read(&path).await;
+    assert_eq!(*variable(&after, "k").compat(), Compat::default());
+    let equation = variable(&after, "k").get_equation();
+    assert_eq!(equation, Some(&Equation::Scalar("5".to_string())));
+}
+
+/// A variable upserted under a module's name takes its place, and the agent is
+/// told that it was one.
+#[tokio::test]
+async fn an_upsert_that_replaces_a_module_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let json = serde_json::json!({
+        "name": "modular",
+        "simSpecs": { "startTime": 0.0, "endTime": 4.0, "dt": "1" },
+        "models": [
+            { "name": "main", "modules": [
+                { "name": "part", "modelName": "child", "compat": { "isPublic": true } }
+            ] },
+            { "name": "child", "auxiliaries": [{ "name": "x", "equation": "1" }] },
+        ],
+    });
+    let project: simlin_formats::json::Project = serde_json::from_value(json).unwrap();
+    let path = write(dir.path(), &project.into());
+    let replace = serde_json::json!({ "upsertAuxiliary": { "name": "part", "equation": "7" } });
+    let output = upsert(&path, replace).await;
+    assert_eq!(
+        losses(&output),
+        [
+            "upsert: 'part' lost what does not fit its new definition: the model it is an \
+             instance of"
+        ]
+    );
+    let after = read(&path).await;
+    assert!(matches!(variable(&after, "part"), Variable::Aux(_)));
 }
 
 /// `simSpecs` are changes too: what the caller leaves out stays the model's.
