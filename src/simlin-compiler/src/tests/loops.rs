@@ -692,6 +692,19 @@ fn a_sign_is_known_without_a_run_where_the_equations_settle_it() {
         ("two / EXP(s)", down),
         ("SAFEDIV(s, two)", up),
         ("SAFEDIV(two, s)", none),
+        ("SAFEDIV(two, EXP(s))", none),
+        ("SAFEDIV(two, 1 + EXP(s))", down),
+        ("SAFEDIV(two, 0 - 1 - EXP(s))", up),
+        // What it is multiplied by is one over something, or no less than another
+        // stock and less than a number.
+        ("s * (two / (half + EXP(other)))", up),
+        ("s * (two / (0 - EXP(other)))", down),
+        ("s * (two / other)", none),
+        ("s * ABS(other)", up),
+        ("s * ABS(MIN(other, 1))", up),
+        ("s * (ABS(other) - half)", none),
+        ("s * MIN(other, 1)", none),
+        ("s * MAX(other, half)", up),
         // A gap that is closed in a constant time, and in one that changes.
         ("(9 - s) / two", down),
         ("(9 - s) / other", none),
@@ -713,6 +726,23 @@ fn a_sign_is_known_without_a_run_where_the_equations_settle_it() {
         ("IF s THEN 5 ELSE 2", none),
         ("IF NOT(s > 3) THEN 5 ELSE 2", down),
         ("IF s > 30 THEN 0.2 * (10 - s) ELSE 0.3 * (s - 10)", none),
+        ("IF s > 3 AND other > 1 THEN 5 ELSE 2", up),
+        ("IF s > 3 THEN MAX(other, 2) ELSE MIN(other, 2)", up),
+        ("IF s > 3 THEN MIN(other, 2) ELSE MAX(other, 2)", down),
+        // What always holds, or never does, whatever the other stock is.
+        ("IF nothing THEN s ELSE 0 - s", down),
+        ("IF 1 + EXP(other) THEN s ELSE 0 - s", up),
+        ("IF 0 - 1 - EXP(other) THEN s ELSE 0 - s", up),
+        ("IF EXP(other) THEN s ELSE 0 - s", none),
+        ("IF 0 - EXP(other) THEN s ELSE 0 - s", none),
+        ("IF NOT(1 + EXP(other)) THEN s ELSE 0 - s", down),
+        ("IF 0 - EXP(other) < 0 THEN s ELSE 0 - s", none),
+        ("IF 0 - EXP(other) <= 0 THEN s ELSE 0 - s", up),
+        ("IF EXP(other) > 0 THEN s ELSE 0 - s", none),
+        ("IF EXP(other) >= 0 THEN s ELSE 0 - s", up),
+        ("IF two < 1 AND other > 1 THEN s ELSE 0 - s", down),
+        ("IF two > 1 OR other > 1 THEN s ELSE 0 - s", up),
+        ("IF two < 1 OR other > 1 THEN s ELSE 0 - s", none),
         // Powers.
         ("s ^ 2", none),
         ("s ^ 3", up),
@@ -722,6 +752,9 @@ fn a_sign_is_known_without_a_run_where_the_equations_settle_it() {
         ("two ^ s", up),
         ("half ^ s", down),
         ("other ^ s", none),
+        ("(1 + EXP(other)) ^ s", up),
+        ("MIN(EXP(other), 1) ^ s", down),
+        ("(half + MIN(EXP(other), 1)) ^ s", none),
         // Functions of one thing.
         ("ABS(s)", none),
         ("ABS(EXP(s))", up),
@@ -745,6 +778,7 @@ fn a_sign_is_known_without_a_run_where_the_equations_settle_it() {
         ("MEAN(s * many[*]) + MAX(s * many[*])", up),
         ("PROD(EXP(s) * many[*])", up),
         ("PROD(s * many[*])", none),
+        ("s * PROD(EXP(other) * many[*])", up),
         ("STDDEV(s * many[*])", none),
         ("many[INT(s)]", none),
         ("many[INT(other)] * s", up),
@@ -788,10 +822,21 @@ fn a_link_that_never_acts_has_the_sign_of_what_the_run_was() {
         ("IF s >= 1 AND NOT(s < 1) THEN k ELSE 0 - k", up, none),
         ("IF s > 3 OR s > 5 THEN k ELSE 0 - k", none, none),
         ("other * k", none, none),
+        // What a constant is made of is on the side of zero that its value is.
+        ("k * k; half", up, up),
+        ("k * k; minus", down, down),
+        ("k * k; nothing", none, none),
     ] {
         let first = if flow.contains("- 5") { 6 } else { 1 };
+        let (flow, k) = flow.split_once("; ").unwrap_or((flow, "2"));
+        let k = match k {
+            "half" => "0.5",
+            "minus" => "0 - 0.5",
+            "nothing" => "0",
+            k => k,
+        };
         let text = format!(
-            "run 0 to 3 by 1\nk = 2\nstock s = {first} + grow\ngrow = 2\nstock other = 1 + drift\ndrift = -1\nf = {flow}"
+            "run 0 to 3 by 1\nk = {k}\nstock s = {first} + grow\ngrow = 2\nstock other = 1 + drift\ndrift = -1\nf = {flow}"
         );
         let sign_of = |history: &History| {
             let links = links(history).unwrap().links;
@@ -813,16 +858,39 @@ fn a_link_that_never_acts_has_the_sign_of_what_the_run_was() {
 /// A constant that a run was given another value of on the way is all that it was.
 #[test]
 fn a_constant_that_was_changed_settles_a_sign_only_if_its_sign_stayed() {
-    for (later, sign) in [(2.0, Sign::Plus), (-2.0, Sign::Mixed)] {
+    for (later, sign) in [
+        (&[2.0][..], Sign::Plus),
+        (&[-2.0], Sign::Mixed),
+        (&[-0.5], Sign::Mixed),
+        (&[-2.0, 3.0], Sign::Mixed),
+        (&[0.5, 3.0], Sign::Plus),
+    ] {
         let mut run =
             ready("run 0 to 6 by 1\nk = 1\ntwice = 2 * k\nstock s = 5 + f\nf = twice * s");
-        run.to_step(3.0).unwrap();
-        assert!(run.set(place(&run, "k"), later));
+        for (at, &later) in (2..).zip(later) {
+            run.to_step(f64::from(at)).unwrap();
+            assert!(run.set(place(&run, "k"), later));
+        }
         run.to_end().unwrap();
         let mut search = LoopSearch::of_structure(&run.history()).unwrap();
         assert!(search.advance(u64::MAX));
         assert_eq!(search.finish(&[]).loops[0].sign, sign);
     }
+}
+
+/// One element that raises an equation and another that lowers it are two links, by
+/// which each element's loop has a sign of its own.
+#[test]
+fn a_sign_is_of_the_element_that_is_read() {
+    let text = "dim R = a b\nrun 0 to 6 by 1\nstock p[R] = R + f\nf[R.a] = p[R.a] - p[R.b]\nf[R.b] = 0 - p[R.b]";
+    let mut search = LoopSearch::of_structure(&ready(text).history()).unwrap();
+    assert!(search.advance(u64::MAX));
+    let told = search.finish(&[]);
+    let mut signs: Vec<(String, Sign)> = Vec::new();
+    signs.extend(told.loops.iter().map(|l| (l.chain[1].name.clone(), l.sign)));
+    signs.sort_by(|a, b| a.0.cmp(&b.0));
+    let each = [("p[a]", Sign::Plus), ("p[b]", Sign::Minus)];
+    assert_eq!(signs, each.map(|(name, sign)| (name.to_string(), sign)));
 }
 
 /// A loop through a function has the sign that the function shows, by however many
@@ -1186,6 +1254,31 @@ fn a_row_that_was_not_scored_has_the_value_of_the_last_one_that_was() {
     assert_eq!((periods[0].0, periods[1].0 % some.every), (some.every, 0));
     assert_eq!((periods[1].0, periods[1].1), (periods[0].1 + 1, 40));
     assert!(periods[1].0.abs_diff(all[1].0) < some.every);
+}
+
+/// What a source does by several ways that cancel is nothing, though what is left
+/// of them by rounding is all that happens to the target.
+#[test]
+fn ways_that_cancel_but_for_rounding_are_no_effect() {
+    let text = "dim W = a b c\nrun 0 to 6 by 1\nstock s = 10 + f\nf = 0.3 * s\nw[W.a] = 0.1\nw[W.b] = 0.2\nw[W.c] = 0.3\ny = SUM(w[*] * s) - 0.6 * s\nz = SUM(w[*] * s) - 0.1 * s";
+    let mut run = ready(text);
+    run.to_end().unwrap();
+    let y = series(&run, "y");
+    assert!(y.windows(2).any(|w| w[0] != w[1]) && y.iter().all(|y| y.abs() < 1e-14));
+    let found = links(&run.history()).unwrap();
+    let of = |to: &str| {
+        let link = found.links.iter().find(|l| l.from == "s" && l.to == to);
+        link.unwrap()
+    };
+    assert!(
+        of("y")
+            .score
+            .iter()
+            .chain(&of("y").share)
+            .all(|s| *s == 0.0)
+    );
+    assert_eq!(of("y").sign, Sign::Mixed);
+    near(&of("z").share[1..], &[1.0; 6]);
 }
 
 /// The shares of the links into a variable add up to one, whatever they go

@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::reader::{Link, Scored, mark, scores};
 use super::written_out::{given, scored_as_written};
 use super::*;
-use crate::loops::{LoopSearch, Sign, links};
+use crate::loops::{Family, Loop, LoopSearch, Loops, Sign, links};
 use crate::run::History;
 
 fn acts(v: f64) -> bool {
@@ -221,6 +221,88 @@ fn turned(mut names: Vec<String>) -> Vec<String> {
     names
 }
 
+/// Whether what is said of a family is what its loops say, and the most important
+/// come first: with every loop told, and each share a number.
+fn adds_up(told: &Loops) -> Result<(), String> {
+    type Of = fn(&Loop) -> &Vec<f64>;
+    fn share(l: &Loop) -> &Vec<f64> {
+        &l.share
+    }
+    fn score(l: &Loop) -> &Vec<f64> {
+        &l.score
+    }
+    let all = told
+        .loops
+        .iter()
+        .flat_map(|l| l.score.iter().chain(&l.share));
+    if !all.clone().all(|v| v.is_finite()) {
+        return Ok(());
+    }
+    let rows = told.times.len();
+    let of_group = |g: usize| told.loops.iter().filter(move |l| l.group == g);
+    let acts: Vec<Vec<bool>> = (0..told.groups.len())
+        .map(|g| {
+            (0..rows)
+                .map(|t| of_group(g).any(|l| l.share[t] != 0.0))
+                .collect()
+        })
+        .collect();
+    let mean = |of: &dyn Fn(usize) -> Option<f64>| {
+        let some: Vec<f64> = (0..rows).filter_map(of).collect();
+        some.iter().sum::<f64>() / some.len().max(1) as f64
+    };
+    let near = |a: f64, b: f64| (a - b).abs() <= 1e-9 * (1.0 + b.abs());
+    for l in &told.loops {
+        let own = mean(&|t| acts[l.group][t].then(|| l.share[t].abs()));
+        let company = of_group(l.group).count() > 1;
+        if !near(l.mean, own) || l.competes != company {
+            return Err(format!("{own} is the mean of {l:?}"));
+        }
+    }
+    for (i, f) in told.families.iter().enumerate() {
+        let own: Vec<&Loop> = f.told.iter().map(|&l| &told.loops[l]).collect();
+        if own.len() != f.loops || own.iter().any(|l| l.family != i) || !f.told.is_sorted() {
+            return Err(format!("{f:?} has {own:?}"));
+        }
+        // Of those of its groups that act, each measured by itself.
+        let at = |t: usize, of: Of| {
+            let acting = f.groups.iter().filter(|&&g| acts[g][t]).count();
+            let sum: f64 = own.iter().map(|l| of(l)[t].abs()).sum();
+            (acting > 0).then(|| sum / acting as f64)
+        };
+        for t in 0..rows {
+            let up: f64 = own.iter().map(|l| l.share[t]).sum();
+            for (told, of) in [(&f.share, share as Of), (&f.score, score as Of)] {
+                let own = at(t, of).unwrap_or(0.0);
+                let is_side = up.abs() < 1e-9 || told[t] * up >= 0.0;
+                if !near(told[t].abs(), own) || !is_side {
+                    return Err(format!("{own} is at {t} what {f:?} is"));
+                }
+            }
+        }
+        let own = mean(&|t| at(t, share));
+        if !near(f.mean, own) {
+            return Err(format!("{own} is the mean of {f:?}"));
+        }
+    }
+    let competes = |f: &Family| {
+        let all: usize = f.groups.iter().map(|&g| told.groups[g].loops).sum();
+        all > f.loops
+    };
+    let families = told.families.iter().map(|f| (competes(f), f.mean));
+    let loops = told.loops.iter().map(|l| (l.competes, l.mean));
+    let is_ordered = |of: Vec<(bool, f64)>| {
+        let has_company = of.partition_point(|(competes, _)| *competes);
+        let (with, alone) = of.split_at(has_company);
+        let falls = |of: &[(bool, f64)]| of.is_sorted_by(|a, b| a.1 >= b.1);
+        falls(with) && falls(alone) && alone.iter().all(|(competes, _)| !competes)
+    };
+    if !is_ordered(families.collect()) || !is_ordered(loops.collect()) {
+        return Err("they are in another order".to_string());
+    }
+    Ok(())
+}
+
 /// Holds the loops of a model to the definition. Says how many there are, if it
 /// is one that can be held to it.
 fn check(seed: u64) -> Option<usize> {
@@ -257,6 +339,7 @@ fn check(seed: u64) -> Option<usize> {
     let mut left: Vec<usize> = (0..ours.loops.len()).collect();
     left.retain(|&i| some(&ours.loops[i].score));
     let fail = |what: String| -> ! { panic!("seed {seed}: {what}\n{arrays}\n{written_out}") };
+    adds_up(&ours).unwrap_or_else(|what| fail(what));
     // Each loop by the definition with the one here that it is.
     let mut same: Vec<(&Told, usize)> = Vec::new();
     for told in theirs.iter().filter(|t| some(&t.score)) {
