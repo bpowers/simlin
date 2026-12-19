@@ -17,9 +17,9 @@ import type { JsonProject, JsonView } from '@simlin/engine';
 import { DiagramDocument } from '@simlin/engine/diagram-document';
 
 import { DiagramSession } from '../scene-canvas/session';
-import { aux, by, NOTHING, PROJECT, X, Y } from './support/behaviour-project';
+import { A, aux, B, by, NOTHING, PROJECT, X, Y } from './support/behaviour-project';
 import { loadEngine } from './support/engine';
-import { Person } from './support/person';
+import { named, Person } from './support/person';
 
 describe('the new diagram editor', () => {
   beforeAll(async () => {
@@ -38,10 +38,12 @@ describe('the new diagram editor', () => {
       const seen = p.names().get('x')!;
       expect(p.selectedNames()).toEqual(['x']);
 
-      await p.turn('scene');
+      await p.ask();
       expect(p.selectedNames()).toEqual(['x']);
       go();
+      await p.turn('scene');
       await p.settled();
+      expect(p.selectedNames()).toEqual(['x']);
       // A line of SVG text is placed by its middle, and one painted by its foot.
       expect(p.names().get('x')!.x).toBe(seen.x);
       expect(p.windows[p.windows.length - 1]).toMatchObject({ x: 50, y: 20 });
@@ -61,6 +63,69 @@ describe('the new diagram editor', () => {
       p.button('Undo');
       await p.settled();
       expect(await p.element('y')).toMatchObject({ x: 450, y: 200 });
+    });
+
+    // A copy opened from a project that an edit is still on its way to lacks
+    // that edit: what it makes next takes the uid of what the edit made, and a
+    // flow it routes goes to where a stock was.
+    describe('while an edit is on its way', () => {
+      /** Asks for it with the engine held back; the diagram stays, and answers to nothing until the edit is through. */
+      async function asked(p: Person, go: () => void): Promise<void> {
+        const before = p.names();
+        await p.ask();
+        expect(p.root.querySelector('.simlin-canvas canvas')).toBeNull();
+        expect(p.names()).toEqual(before);
+        p.drag(Y, by(Y, 0, 90));
+        p.click({ x: 850, y: 600 });
+        expect(p.naming()).toBeUndefined();
+        expect(p.names()).toEqual(before);
+        go();
+        await p.turn('scene');
+        await p.settled();
+        expect(await p.element('y')).toMatchObject({ x: 450, y: 200 });
+      }
+
+      it('waits for it, and then has it', async () => {
+        const p = await Person.open('svg', PROJECT);
+        const go = p.holdEngine();
+        p.tool('Variable');
+        p.click(NOTHING);
+        await p.name('first');
+        await asked(p, go);
+        expect(p.names().has('first')).toBe(true);
+        p.click({ x: 900, y: 500 });
+        await p.name('second');
+        const elements = await p.elements();
+        const uids = ['first', 'second'].map((name) => elements.find((el) => named(el) === name)?.uid);
+        expect(uids).toEqual([22, 23]);
+      });
+
+      it('routes from where a stock has gone, not from where it was', async () => {
+        const p = await Person.open('svg', PROJECT);
+        const go = p.holdEngine();
+        p.drag(A, by(A, 0, 120));
+        await asked(p, go);
+        p.drag(B, by(B, 40, 0));
+        const { points } = (await p.element('f')) as unknown as { points: Array<{ x: number; y: number }> };
+        expect(points[0].x).toBe(122.5);
+        expect(Math.abs(points[0].y - 220)).toBeLessThan(17.5);
+      });
+
+      it('is so when it was only turned off and on again', async () => {
+        const p = await Person.open('scene', PROJECT);
+        const go = p.holdEngine();
+        p.tool('Variable');
+        p.click(NOTHING);
+        await p.name('first');
+        await p.turn('svg');
+        expect(p.names().has('first')).toBe(true);
+        await asked(p, go);
+        p.click({ x: 900, y: 500 });
+        await p.name('second');
+        await p.settled();
+        expect([...p.names().keys()]).toEqual(expect.arrayContaining(['first', 'second']));
+        expect((await p.elements()).filter((el) => /first|second/.test(named(el) ?? ''))).toHaveLength(2);
+      });
     });
 
     it('is offered in the menu when the host can remember it, and not otherwise', async () => {

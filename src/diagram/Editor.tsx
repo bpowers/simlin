@@ -416,8 +416,6 @@ interface EditorRefs {
   // render in those windows.
   controller: ProjectController | undefined;
   unsubscribe: (() => void) | undefined;
-  // Resolves once the project has been opened, or could not be.
-  opening: Promise<void> | undefined;
   // The new diagram editor, while it is open (see newDiagramEditor).
   diagram: OpenDiagram | undefined;
   // Tracks the navResetSeq we last reacted to so the nav-reset effect clears
@@ -544,7 +542,6 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     refs.current = {
       controller: undefined,
       unsubscribe: undefined,
-      opening: undefined,
       diagram: undefined,
       lastNavResetSeq: 0,
       nextErrorKey: 1,
@@ -674,7 +671,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     // and connector check itself, and the controller guards its own
     // dispose-races (see ProjectController.dispose), so no Editor-side timer or
     // unmounted flag is needed here.
-    r.opening = controller.openInitialProject();
+    void controller.openInitialProject();
 
     return () => {
       // componentWillUnmount: remove the keydown listener, unsubscribe (before
@@ -729,52 +726,70 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
   }, []);
 
   // ---- The new diagram editor ----------------------------------------------
-  // Opened with the project, and closed when it is turned off, when the engine
-  // on this thread cannot go on, and on unmount. Its module is imported here
-  // because importing it loads the engine a second time, beside the worker's.
-  // That is done while the worker opens the project, so the first drawing waits
-  // for the longer of the two, but not before the worker has its own: of two
-  // streams of one wasm file at once, the browser can abort one.
+  // Its module is imported here because importing it loads the engine a second
+  // time, beside the worker's. That is done while the worker opens the project,
+  // so the first drawing waits for the longer of the two, but not before the
+  // worker has its own: of two streams of one wasm file at once, the browser can
+  // abort one. It is closed when it is turned off, when the engine on this
+  // thread cannot go on, and on unmount.
+  const [newEditor, setNewEditor] = React.useState<typeof import('./scene-canvas/open') | undefined>(undefined);
   const [diagram, setDiagram] = React.useState<OpenDiagram | 'lost' | undefined>(undefined);
   const wantsDiagram = !!props.newDiagramEditor && !props.embedded;
+  const loseDiagram = (e?: unknown): void => {
+    console.error('the new diagram editor cannot go on', e ?? '');
+    appendModelError('The new diagram editor ran into a problem, so the diagram is shown the usual way');
+    r.diagram = undefined;
+    setDiagram('lost');
+  };
   React.useEffect(() => {
-    const controller = r.controller;
-    if (!wantsDiagram || controller === undefined) {
+    if (!wantsDiagram) {
       return;
     }
     let closed = false;
-    const lose = (e?: unknown): void => {
-      if (!closed) {
-        console.error('the new diagram editor cannot go on', e ?? '');
-        appendModelError('The new diagram editor ran into a problem, so the diagram is shown the usual way');
-        r.diagram = undefined;
-        setDiagram('lost');
-      }
-    };
-    const open = async (): Promise<void> => {
+    const load = async (): Promise<void> => {
       await engineReady();
-      const { loadEngine, openDiagram } = await import('./scene-canvas/open');
-      await Promise.all([loadEngine(), r.opening]);
-      const { committed, modelName: shown } = controller.getSnapshot();
-      if (closed || committed === undefined) {
-        // Turned off meanwhile, or the project did not open, which was told.
-        return;
+      const loaded = await import('./scene-canvas/open');
+      await loaded.loadEngine();
+      if (!closed) {
+        setNewEditor(loaded);
       }
-      r.diagram = openDiagram(
-        { submit: (edit) => controller.enqueueEnginePatch(edit), onError: appendModelError, onLost: lose },
-        committed,
-        shown,
-      );
-      setDiagram(r.diagram);
     };
-    open().catch(lose);
+    load().catch((e: unknown) => {
+      if (!closed) {
+        loseDiagram(e);
+      }
+    });
     return () => {
       closed = true;
       r.diagram?.session.dispose();
       r.diagram = undefined;
       setDiagram(undefined);
+      setNewEditor(undefined);
     };
   }, [wantsDiagram]);
+
+  // Opened on what the controller has now, which has to be all there is: see
+  // ProjectSnapshot.editsQueued. Runs again with each snapshot until it is.
+  React.useEffect(() => {
+    const controller = r.controller;
+    if (newEditor === undefined || diagram !== undefined || controller === undefined) {
+      return;
+    }
+    const { committed, modelName: shown, editsQueued } = controller.getSnapshot();
+    if (committed === undefined || editsQueued) {
+      return;
+    }
+    try {
+      r.diagram = newEditor.openDiagram(
+        { submit: (edit) => controller.enqueueEnginePatch(edit), onError: appendModelError, onLost: loseDiagram },
+        committed,
+        shown,
+      );
+      setDiagram(r.diagram);
+    } catch (e: unknown) {
+      loseDiagram(e);
+    }
+  }, [newEditor, diagram, state.controllerSnapshot]);
 
   // ---- Post-commit effect: onSelectionChanged (componentDidUpdate part 1) --
   // Fire onSelectionChanged whenever the committed selection actually changed,
@@ -1656,10 +1671,15 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     const onViewBoxChange = !embedded ? handleViewBoxChange : noopViewBoxChange;
     const onDrillIntoModule = !embedded ? handleDrillIntoModule : noopDrillIntoModule;
 
-    if (wantsDiagram && diagram !== 'lost') {
-      // Blank until it is open: showing the other one meanwhile would draw the
-      // diagram twice, and take a press the new one then knows nothing of.
-      return diagram === undefined ? undefined : (
+    // While it is being opened there is nothing to show yet, unless it was
+    // turned on with an edit on its way: then the diagram stays as it is until
+    // that is through, and takes no press the new one would know nothing of.
+    const waits = wantsDiagram && diagram === undefined;
+    if (waits && !latest.current.state.controllerSnapshot.editsQueued) {
+      return undefined;
+    }
+    if (wantsDiagram && diagram !== undefined && diagram !== 'lost') {
+      return (
         <diagram.SceneCanvas
           session={diagram.session}
           model={model}
@@ -1701,7 +1721,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
         onViewBoxChange={onViewBoxChange}
         onDrillIntoModule={onDrillIntoModule}
         newVariableName={handleNewVariableName}
-        pressesDisabled={latest.current.state.controllerSnapshot.undoRedoQueued}
+        pressesDisabled={waits || latest.current.state.controllerSnapshot.undoRedoQueued}
       />
     );
   };

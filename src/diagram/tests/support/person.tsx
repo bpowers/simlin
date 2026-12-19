@@ -566,7 +566,7 @@ export class Person {
     this.frame();
   }
 
-  /** Turns the new diagram editor on or off. */
+  /** Turns the new diagram editor on or off, and waits until it is there. */
   async turn(canvas: CanvasKind): Promise<void> {
     this.rerender({ newDiagramEditor: canvas === 'scene' });
     this.canvas = canvas;
@@ -574,6 +574,13 @@ export class Person {
       this.session = undefined;
     }
     await this.untilDrawn();
+  }
+
+  /** Turns the new diagram editor on while an edit is on its way, and gives it all the time it could want. */
+  async ask(): Promise<void> {
+    this.rerender({ newDiagramEditor: true });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    this.frame();
   }
 
   /** Types into the search box, and takes the first thing it offers. */

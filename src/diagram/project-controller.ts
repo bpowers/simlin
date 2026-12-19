@@ -140,6 +140,11 @@ export interface ProjectSnapshot {
   // The committed project as it is stored: what another copy of the project has
   // to hold to be in step with the engine. Undefined until the project is open.
   readonly committed: Readonly<Uint8Array> | undefined;
+  // True while an edit or an undo/redo is queued, and so on its way to
+  // `committed`. A copy of the project is only ever opened while this is false:
+  // one that lacks an edit under way would give what it makes next the uid of
+  // what that edit makes, and route a flow to where that edit's stock was.
+  readonly editsQueued: boolean;
   // Undo/redo availability: history exists in that direction AND no edit or
   // undo/redo item is queued (an undo landing under a pending edit would drop
   // it as stale).
@@ -904,6 +909,7 @@ export class ProjectController {
       modelName: this.modelName,
       modelStack: this.modelStack,
       committed: this.committedBytes,
+      editsQueued: this.editsQueued(),
       canUndo: this.canUndo(),
       canRedo: this.canRedo(),
       undoRedoQueued: this.undoRedoQueued(),
