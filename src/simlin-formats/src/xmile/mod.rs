@@ -129,8 +129,29 @@ impl ToXml<XmlWriter> for File {
     }
 }
 
+impl SimSpecs {
+    /// A model's own settings over the file's: they "override specific global
+    /// defaults" (XMILE 1.0 section 2.3), so each one the model does not give
+    /// is the file's.
+    fn over(self, file: &SimSpecs) -> SimSpecs {
+        SimSpecs {
+            start: self.start,
+            stop: self.stop,
+            dt: self.dt.or_else(|| file.dt.clone()),
+            save_step: self.save_step.or(file.save_step),
+            method: self.method.or_else(|| file.method.clone()),
+            time_units: self.time_units.or_else(|| file.time_units.clone()),
+        }
+    }
+}
+
 impl From<File> for datamodel::Project {
-    fn from(file: File) -> Self {
+    fn from(mut file: File) -> Self {
+        if let Some(specs) = &file.sim_specs {
+            for model in &mut file.models {
+                model.sim_specs = model.sim_specs.take().map(|own| own.over(specs));
+            }
+        }
         datamodel::Project {
             name: file
                 .header
@@ -1262,25 +1283,29 @@ impl ToXml<XmlWriter> for SimSpecs {
     }
 }
 
+/// The integration method a `method` attribute asks for: the first it names
+/// that Simlin has, whatever its case. The attribute is a list, a method the
+/// product may lack followed by its fallbacks: "'gear, rk4'. This means that
+/// Gear should be used if the product supports it. Otherwise, use rk4" (XMILE
+/// 1.0 section 3.4.1). None when Simlin has none of them.
+fn sim_method_from_attribute(value: &str) -> Option<datamodel::SimMethod> {
+    value.split(',').find_map(datamodel::SimMethod::named)
+}
+
 impl From<SimSpecs> for datamodel::SimSpecs {
     fn from(sim_specs: SimSpecs) -> Self {
-        let sim_method = sim_specs
-            .method
-            .unwrap_or_else(|| "euler".to_string())
-            .to_lowercase();
         datamodel::SimSpecs {
             start: sim_specs.start,
             stop: sim_specs.stop,
             dt: sim_specs.dt.map(datamodel::Dt::from).unwrap_or_default(),
             save_step: sim_specs.save_step.map(datamodel::Dt::Dt),
-            // FIXME: the spec says method is technically a
-            //   comma separated list of fallbacks
-            sim_method: match sim_method.to_lowercase().as_str() {
-                "euler" => datamodel::SimMethod::Euler,
-                "rk2" => datamodel::SimMethod::RungeKutta2,
-                "rk4" => datamodel::SimMethod::RungeKutta4,
-                _ => datamodel::SimMethod::Euler,
-            },
+            // A file that names no method Simlin has runs by the default, and
+            // is reported (`unread`).
+            sim_method: sim_specs
+                .method
+                .as_deref()
+                .and_then(sim_method_from_attribute)
+                .unwrap_or_default(),
             time_units: sim_specs.time_units,
         }
     }
@@ -1465,7 +1490,7 @@ fn test_sim_specs_parsing() {
 }
 
 pub fn project_to_xmile(project: &datamodel::Project) -> Result<String> {
-    let file: File = project.clone().into();
+    let file: File = crate::written_names::named_as_in_equations(project).into();
 
     let mut writer = Writer::new_with_indent(Cursor::new(Vec::new()), b' ', 4);
 
@@ -1517,9 +1542,10 @@ pub fn project_from_reader_with_warnings(
 
 /// Convert a parsed XMILE `File` into a `datamodel::Project`.
 ///
-/// Fallible because a `<macro>` with a non-empty per-macro `<sim_specs>` is
-/// the documented unsupported limitation (a macro running with its own
-/// dt/stop time) and is rejected here with a clear error.
+/// Fallible because a file with no model is refused, and because a `<macro>`
+/// with a non-empty per-macro `<sim_specs>` is the documented unsupported
+/// limitation (a macro running with its own dt/stop time) and is rejected
+/// here with a clear error.
 pub fn convert_file_to_project(mut file: File) -> Result<datamodel::Project> {
     // Move the macros out *before* the `File -> Project` conversion: that
     // `From` impl consumes `file` by value but never reads `file.macros`
@@ -1536,6 +1562,15 @@ pub fn convert_file_to_project(mut file: File) -> Result<datamodel::Project> {
     // *body* reuses the per-`Model` `xmile::Variables` conversion).
     for mac in macros {
         project.models.push(macro_to_datamodel(mac)?);
+    }
+
+    // Every part of a file may be left out, so any XML reads as a file of
+    // nothing: an SVG drawing would open as a project with no model in it.
+    if project.models.is_empty() {
+        return import_err!(
+            XmlDeserialization,
+            "the file holds no <model>, so it is not an XMILE model".to_string()
+        );
     }
 
     Ok(project)

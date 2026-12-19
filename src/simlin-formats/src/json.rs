@@ -1201,11 +1201,7 @@ impl From<SimSpecs> for datamodel::SimSpecs {
             Some(datamodel::Dt::Dt(ss.save_step))
         };
 
-        let sim_method = match ss.method.to_lowercase().as_str() {
-            "rk4" => datamodel::SimMethod::RungeKutta4,
-            "rk2" => datamodel::SimMethod::RungeKutta2,
-            _ => datamodel::SimMethod::Euler,
-        };
+        let sim_method = datamodel::SimMethod::named(&ss.method).unwrap_or_default();
 
         datamodel::SimSpecs {
             start: ss.start_time,

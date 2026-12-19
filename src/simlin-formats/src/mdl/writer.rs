@@ -15,6 +15,7 @@ use std::fmt::Write;
 
 use super::builtins::{SymbolClass, classify_symbol, to_lower_space};
 use super::convert::is_external_data_placeholder;
+use super::lexer::{RawLexer, RawToken};
 use simlin_base::ast::{
     BinaryOp, Expr0, IndexExpr0, NodeShape, UnaryOp, Visitor, paren_if_necessary,
 };
@@ -408,6 +409,17 @@ fn single_spaced(name: &str) -> String {
         .join(" ")
 }
 
+/// What the variable a view element names is called: spaces for underscores,
+/// and without the quotes a name with a period is held in, which are written
+/// back where the name needs them.
+fn unquoted_display(name: &str) -> String {
+    if is_mdl_quoted_ident(name) {
+        underbar_to_space(&name[1..name.len() - 1])
+    } else {
+        underbar_to_space(name)
+    }
+}
+
 /// Build a mapping from canonical variable ident to display name (with
 /// original casing, spaces instead of underscores) by walking view elements.
 ///
@@ -426,7 +438,7 @@ fn build_display_name_map(views: &[View]) -> HashMap<String, String> {
             };
             let canonical = simlin_base::common::canonicalize(name).into_owned();
             map.entry(canonical)
-                .or_insert_with(|| underbar_to_space(name));
+                .or_insert_with(|| unquoted_display(name));
         }
     }
     map
@@ -2554,99 +2566,61 @@ fn wrap_initial(eqn: &str, init: &str) -> String {
     format!("init({eqn}, {init})")
 }
 
-/// Split an MDL equation string into tokens suitable for line wrapping.
+/// Split an MDL equation string into pieces between which a line may break.
 ///
-/// Tokens preserve the original text exactly -- concatenating them yields
-/// the input.  The split points are chosen so that line breaks can be
-/// inserted *between* tokens at natural boundaries: after commas (with
-/// their trailing space), before binary operators, or after open parens.
-fn tokenize_for_wrapping(eqn: &str) -> Vec<String> {
-    let mut tokens: Vec<String> = Vec::new();
-    let mut current = String::new();
-    let mut chars = eqn.chars().peekable();
-
-    while let Some(&c) = chars.peek() {
-        match c {
-            ',' => {
-                current.push(chars.next().unwrap());
-                // Absorb trailing space after comma so it stays with the comma token
-                if chars.peek() == Some(&' ') {
-                    current.push(chars.next().unwrap());
-                }
-                tokens.push(std::mem::take(&mut current));
+/// The pieces are slices of the text, so concatenating them yields the input.
+/// Where one ends is the reader's own to say (`RawLexer`): only between two of
+/// its tokens, since a number's exponent holds a sign and a quoted name holds
+/// anything, a comma or an operator among it, and a continuation drops the
+/// white space after it. Of those places, a line may break after a comma (with
+/// its trailing space), on either side of a binary operator, and on either side
+/// of a bracket. Text the lexer does not read is not broken.
+fn pieces_for_wrapping(eqn: &str) -> Vec<&str> {
+    let mut pieces = Vec::new();
+    let mut from = 0;
+    let mut cut = |at: usize| {
+        if at > from {
+            pieces.push(&eqn[from..at]);
+            from = at;
+        }
+        at
+    };
+    // The last place a line may break, and whether a sign there would be the
+    // sign of what follows it, which it stays with.
+    let (mut last, mut sign_next) = (0, true);
+    for token in RawLexer::new(eqn) {
+        let Ok((start, token, end)) = token else {
+            break;
+        };
+        match token {
+            RawToken::Comma => {
+                let space = eqn[end..].starts_with(' ');
+                last = cut(end + usize::from(space));
+                sign_next = true;
             }
-            '(' | ')' | '[' | ']' => {
-                if !current.is_empty() {
-                    tokens.push(std::mem::take(&mut current));
-                }
-                current.push(chars.next().unwrap());
-                tokens.push(std::mem::take(&mut current));
+            RawToken::LParen | RawToken::RParen | RawToken::LBracket | RawToken::RBracket => {
+                cut(start);
+                last = cut(end);
+                sign_next = matches!(token, RawToken::LParen);
             }
-            '+' | '-' | '*' | '/' | '^' => {
-                // Emit the accumulated text before the operator so a
-                // line break can be inserted before the operator.
-                // But first check if this minus/plus is at the very start
-                // or follows an operator/open-paren (i.e. is unary).
-                let is_unary = current.is_empty()
-                    && tokens.last().is_none_or(|t| {
-                        let trimmed = t.trim();
-                        trimmed.is_empty()
-                            || trimmed.ends_with('(')
-                            || trimmed.ends_with(',')
-                            || trimmed == "+"
-                            || trimmed == "-"
-                            || trimmed == "*"
-                            || trimmed == "/"
-                            || trimmed == "^"
-                    });
-                if is_unary {
-                    current.push(chars.next().unwrap());
-                } else {
-                    if !current.is_empty() {
-                        tokens.push(std::mem::take(&mut current));
-                    }
-                    // Emit the operator as its own token so line breaks can be inserted before it.
-                    current.push(chars.next().unwrap());
-                    tokens.push(std::mem::take(&mut current));
-                }
+            RawToken::Plus | RawToken::Minus | RawToken::Mul | RawToken::Div | RawToken::Exp
+                if !(sign_next && start == last) =>
+            {
+                cut(start);
+                last = cut(end);
+                sign_next = true;
             }
-            '\'' => {
-                // Quoted literal -- consume the whole thing as one piece
-                current.push(chars.next().unwrap());
-                while let Some(&ch) = chars.peek() {
-                    current.push(chars.next().unwrap());
-                    if ch == '\'' {
-                        break;
-                    }
-                }
-            }
-            '"' => {
-                // Quoted identifier -- consume the whole thing
-                current.push(chars.next().unwrap());
-                while let Some(&ch) = chars.peek() {
-                    current.push(chars.next().unwrap());
-                    if ch == '"' {
-                        break;
-                    }
-                }
-            }
-            _ => {
-                current.push(chars.next().unwrap());
-            }
+            _ => {}
         }
     }
-
-    if !current.is_empty() {
-        tokens.push(current);
-    }
-
-    tokens
+    cut(eqn.len());
+    pieces
 }
 
 /// Wrap a long equation with backslash-newline continuations in Vensim style.
 ///
 /// Short equations (fitting within `max_line_len` characters) pass through
-/// unchanged.  Longer ones are split at token boundaries with `\\\n\t\t`
+/// unchanged.  Longer ones are split between pieces with `\\\n\t\t`
 /// continuation sequences (backslash, newline, two tabs for continuation
 /// indent under the single-tab equation indent).
 fn wrap_equation_with_continuations(eqn: &str, max_line_len: usize) -> String {
@@ -2654,22 +2628,21 @@ fn wrap_equation_with_continuations(eqn: &str, max_line_len: usize) -> String {
         return eqn.to_string();
     }
 
-    let tokens = tokenize_for_wrapping(eqn);
     let mut result = String::new();
     let mut current_line_len: usize = 0;
 
-    for token in &tokens {
-        // If adding this token would exceed the limit and we already have
+    for piece in pieces_for_wrapping(eqn) {
+        // If adding this piece would exceed the limit and we already have
         // content on the current line, break before it.
-        if current_line_len + token.len() > max_line_len && current_line_len > 0 {
+        if current_line_len + piece.len() > max_line_len && current_line_len > 0 {
             // Trim trailing whitespace from the current line before the break
             let trimmed_end = result.trim_end_matches(' ').len();
             result.truncate(trimmed_end);
             result.push_str("\\\n\t\t");
             current_line_len = 0;
         }
-        result.push_str(token);
-        current_line_len += token.len();
+        result.push_str(piece);
+        current_line_len += piece.len();
     }
 
     result
@@ -3178,7 +3151,7 @@ fn write_dimension_def_warn(
 /// quotes around a name holding a character that would otherwise break the
 /// comma-delimited record (`$`, `|`, `/`, ...).
 fn format_sketch_name(name: &str) -> String {
-    format_mdl_ident(name)
+    format_mdl_ident(&unquoted_display(name))
 }
 
 /// Number of `type 1` pipe-connector records `write_flow_pipe_connectors`
@@ -4204,66 +4177,54 @@ fn compute_control_point(from: (i32, i32), to: (i32, i32), canvas_angle: f64) ->
     (cx.round() as i32, cy.round() as i32)
 }
 
-/// Splits a StockFlow's elements into view segments at MDL view-marker
-/// Group boundaries.
+/// The views of a Vensim sketch that one view holds, in order: the marker
+/// that begins each, and its elements.
 ///
 /// When the MDL parser merges multiple named views into a single StockFlow,
 /// it inserts a Group element (with `is_mdl_view_marker == true`) at the
-/// start of each original view's elements.  This function reverses that
-/// merge by splitting on those markers.  Organizational groups from XMILE
-/// (where `is_mdl_view_marker == false`) are passed through as regular
-/// elements rather than triggering a view split.
+/// start of each original view's elements. This reverses that merge by
+/// splitting on those markers. Organizational groups from XMILE (where
+/// `is_mdl_view_marker == false`) are regular elements. A view with no
+/// markers is one segment, and so are elements drawn before the first marker;
+/// neither has one. A module has no sketch record and is in no segment.
 ///
-/// Returns a Vec of (view_name, elements, font). If no marker Groups exist,
-/// returns a single segment using the StockFlow's own name (or "View 1").
-fn split_view_on_groups<'a>(
-    sf: &'a datamodel::StockFlow,
-) -> Vec<(String, Vec<&'a ViewElement>, Option<String>)> {
-    let has_mdl_markers = sf.elements.iter().any(|e| {
-        matches!(
-            e,
-            ViewElement::Group(g) if g.is_mdl_view_marker
-        )
-    });
-
-    if !has_mdl_markers {
-        let name = sf.name.clone().unwrap_or_else(|| "View 1".to_string());
-        let elements: Vec<&ViewElement> = sf
-            .elements
-            .iter()
-            .filter(|e| !matches!(e, ViewElement::Module(_)))
-            .collect();
-        return vec![(name, elements, sf.font.clone())];
-    }
-
+/// `StockFlowSketchCompat::segments` holds one entry for each of these.
+pub fn sketch_segments(
+    sf: &datamodel::StockFlow,
+) -> Vec<(Option<&view_element::Group>, Vec<&ViewElement>)> {
     let mut segments = Vec::new();
-    let mut current_name = sf.name.clone().unwrap_or_else(|| "View 1".to_string());
-    let mut current_elements: Vec<&'a ViewElement> = Vec::new();
-
-    let mut seen_marker = false;
+    let mut current = (None, Vec::new());
     for element in &sf.elements {
-        if let ViewElement::Group(group) = element
-            && group.is_mdl_view_marker
-        {
-            // Push the previous segment. Skip the initial pre-Group segment
-            // only if it has no elements (no content before the first Group).
-            if seen_marker || !current_elements.is_empty() {
-                segments.push((current_name, current_elements, sf.font.clone()));
-                current_elements = Vec::new();
+        match element {
+            ViewElement::Group(group) if group.is_mdl_view_marker => {
+                let finished = std::mem::replace(&mut current, (Some(group), Vec::new()));
+                if finished.0.is_some() || !finished.1.is_empty() {
+                    segments.push(finished);
+                }
             }
-            seen_marker = true;
-            current_name = group.name.clone();
-            continue;
-        }
-        if !matches!(element, ViewElement::Module(_)) {
-            current_elements.push(element);
+            ViewElement::Module(_) => {}
+            _ => current.1.push(element),
         }
     }
-    // Push the final segment (may be empty for trailing Groups).
-    if seen_marker || !current_elements.is_empty() {
-        segments.push((current_name, current_elements, sf.font.clone()));
-    }
+    segments.push(current);
     segments
+}
+
+/// Each of [`sketch_segments`] as it is written: its view's name (the
+/// StockFlow's own, or "View 1", where no marker names it), elements and font.
+fn split_view_on_groups(
+    sf: &datamodel::StockFlow,
+) -> Vec<(String, Vec<&ViewElement>, Option<String>)> {
+    sketch_segments(sf)
+        .into_iter()
+        .map(|(marker, elements)| {
+            let name = match marker {
+                Some(marker) => marker.name.clone(),
+                None => sf.name.clone().unwrap_or_else(|| "View 1".to_string()),
+            };
+            (name, elements, sf.font.clone())
+        })
+        .collect()
 }
 
 /// Stateful writer that accumulates the full MDL file text.

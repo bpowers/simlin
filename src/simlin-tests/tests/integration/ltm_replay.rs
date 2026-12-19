@@ -76,6 +76,16 @@ const KNOWN: &[Known] = &[
             &[],
         )
     },
+    // A flow over another dimension of the stock's elements sums over the
+    // whole stock, and only the link from the element of its own name is
+    // scored.
+    Known {
+        not_scored: 20,
+        ..row(
+            "test/test-models/tests/subscript_switching/subscript_switching.mdl",
+            &[(Why::Rounding, 3)],
+        )
+    },
     // Array builtins over snapshots.
     Known {
         not_scored: 11,

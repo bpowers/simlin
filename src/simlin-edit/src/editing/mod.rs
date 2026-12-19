@@ -52,7 +52,7 @@ pub use gesture::{
 pub use hit::{Hit, HitIndex, HitPart, hit_test};
 pub use preview::{Preview, preview};
 
-pub(crate) use edit_view::{derived_operations, edited_view};
+pub(crate) use edit_view::{derived_operations, edited_view, keep_unsaid};
 // The flow geometry incremental layout routes through when an edit re-attaches
 // a drawn flow, so a tool edit's pipes are drawn by the same core as a touch
 // edit's.

@@ -25,10 +25,12 @@ For the design and the Vensim format notes, see [docs/design/mdl-parser.md](/doc
 - `control.rs` -- The control variables, folded to the sim specs' numbers where their equations are constants
 - `variables.rs` -- Variable type detection (stock/flow/aux) and building; EXCEPT default_equation handling, GET DIRECT resolution.
   - **Element keys are canonical** (`canonical_element_key`, over `CanonicalElementName::from_subscript`, as every reader of a datamodel stores them); the spelling of an element is its dimension's, which is what the writer writes.
-  - **A variable's dimensions are the dimensions of the elements its equations define** (`settle_dimensions`, the one owner for a variable and its synthetic net flow, over `dimensions::axis_dimension`): per axis, a dimension a left-hand side names that holds exactly the defined elements, else the smallest declared dimension holding them all, the first declared of several that size (GH #1059).
+  - **A variable's dimensions are the dimensions of the elements its equations define** (`agreed_dimensions`, the one owner for a variable and its synthetic net flow, over `dimensions::axis_dimension`): per axis, a dimension a left-hand side names that holds exactly the defined elements, else the smallest declared dimension holding them all, the first declared of several that size (GH #1059).
     That Vensim runs a variable whose equations define only some elements of a dimension over those elements is Vensim's (`test/test-models/tests/except_subranges`, whose `my var2` Vensim saves over X and Z only); which of several dimensions holding them it is over is Simlin's rule, since Vensim keeps no dimension per variable.
     An axis no declared dimension holds leaves the variable unarrayed.
     Rows: `convert/axis_dimension_tests.rs`.
+  - **An equation defines the elements its left-hand side names, less those it excepts** (`dimensions.rs`'s `defined_elements`, the one owner for a variable's equations and for a stock's rate, which the reader takes apart from its initial value; `convert/except_tests.rs`).
+    An element is spelled one way wherever the reader writes it (`element_spellings`), since Vensim's names do not depend on case and equations are matched to elements by those names.
   - **An `:EXCEPT:` default fills no element**: it applies only where every element has a slot, so an excepted element nothing defines stays undefined (the engine's rule, unverified).
   - **A number list defines the elements its left-hand side does, less those it excepts, one number each, in order** (`convert/number_list_tests.rs`).
     A list of another length, or one no element takes numbers from, is refused: which number an element would take is a guess.
@@ -40,7 +42,9 @@ For the design and the Vensim format notes, see [docs/design/mdl-parser.md](/doc
     The INITIAL, graphical-function and coverage clauses are each load-bearing (dropping one reds its own test); the `:EXCEPT:`/default/equation-text clauses are belt-and-braces, since `needs_substitution` is exactly `expanded_eqs.len() > 1 || has_except_eq`.
     Rows: `convert/apply_to_all_tests.rs`; corpus gate `simulate::simulates_vector_mdl_genuine` (`vector.mdl` against real-Vensim `vector.dat`).
   - **An empty right-hand side is no equation** (`""`), the same as a lookup-only table's.
-- `stocks.rs` -- Stock/flow linking via is_all_plus_minus algorithm and the synthetic net flow
+- `stocks.rs` -- Stock/flow linking via is_all_plus_minus algorithm and the synthetic net flow.
+  A flow is the stock's own only where the engine reads the two over the same elements (`flow_is_over`); a stock over part of its flow's dimension, or over another of the same elements, takes a net flow that reads the flow element by element (`convert/flow_dimension_tests.rs`).
+  Every name the reader writes outside an equation -- a variable's own, a flow in a stock's list, a group's member -- is an ident (`helpers::variable_ident`), so the engine reads one name for one variable (`convert/flow_name_tests.rs`).
 - `dimensions.rs` -- Dimension/subscript building with range expansion and `DimensionMapping` construction; `axis_dimension` and `smallest_dimension_holding`, the reader's dimension rule, which the writer asks too
 - `external_data.rs` -- GET DIRECT DATA/CONSTANTS/LOOKUPS/SUBSCRIPT resolution via `DataProvider` trait
 - `macros.rs` -- Converts each `:MACRO:` block into a macro-marked `datamodel::Model` (via `datamodel::Model::new_macro`); the conversion pipeline is reused per macro body
@@ -54,6 +58,10 @@ For the design and the Vensim format notes, see [docs/design/mdl-parser.md](/doc
 - `types.rs` -- View types: `VensimView`, `VensimElement`, `ViewError`
 - `convert.rs` -- `VensimView` -> `datamodel::View` conversion
 - `processing.rs` -- Coordinate transforms, angle calculation, flow points
+
+A sketch spells a variable's name as the equations do, quotes and escapes included, and the reader keeps that spelling (`VensimVariable::name`), so one key (`to_lower_space`) matches the two.
+The element drawn is named as its variable is, with the case the sketch gives it (`convert::element_name`), so the engine reads the two as one name; a name with a period is in quotes in both, and the writer puts back what the file said (`unquoted_display`).
+Gate: `sketch_name_tests::every_corpus_sketch_names_its_variables`.
 
 ### The reader resolves a file one way
 
@@ -120,6 +128,8 @@ Tests: `import_loss_tests.rs` (a sketch holding one of each) and [simlin-tests/t
   Residual, a limit of the format: elements that differ, over a dimension sharing its elements with one declared earlier, read back over the earlier one (`writer_arrayed_tests`).
   An equation that computes a subscript (`aging[Age - 1]`) is written once per element, each computed index the element it comes to (`per_element_for_vensim`): Vensim "does not allow the use of numeric subscripts" (Reference Guide, VECTOR ELM MAP, vensim.com/documentation/22095.html).
   The save then opens with an equation for each element, and the writer warns of each such variable; an index that comes to no element is written `NaN`, which Vensim does not read, and the warning names the element.
+- **A line breaks only between tokens** (`pieces_for_wrapping`, the one place the writer continues an equation on another line), as the reader's own lexer finds them, since a continuation drops the white space after it: inside a quoted name it would write another name.
+  Gate: `a_line_of_a_corpus_equation_breaks_only_between_tokens`.
 - **Free-text sanitization choke point** (`sanitize_free_text`, #849).
   Every modeler-authored free-text sink (variable units/documentation, group name/doc, `22:` unit-equivalence tokens) routes through one function, so a structural character cannot terminate a construct early and re-parse the remainder as phantom variables.
   It maps `|` -> `/` (non-whitespace, so a field-final `|` cannot become a trim-sensitive trailing space), the four section-terminator runs -> space, and per-field separators (`~` in units, `,` in a `22:` token) -> space.

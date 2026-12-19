@@ -10,6 +10,7 @@
 
 use super::*;
 use crate::mdl::builtins::BUILTINS;
+use crate::mdl::lexer::{LexError, RawLexer, RawToken};
 use crate::mdl::view::processing::{ANGLE_EPSILON_DEGREES, angle_between, connector_shape};
 use crate::mdl::{parse_mdl, project_to_mdl};
 use simlin_base::datamodel::{self, ViewElement};
@@ -1195,4 +1196,99 @@ fn a_quoted_name_holding_a_line_break_is_written_with_the_escape() {
     let save = save.replace("\r\n", "\n");
     assert!(save.contains("\"a\\nb\" = 1"), "{save}");
     parse_mdl(&save).expect("the save reads back");
+}
+
+/// Every token of `eqn`, or why it is not made of tokens.
+fn raw_tokens(eqn: &str) -> std::result::Result<Vec<(usize, RawToken<'_>, usize)>, LexError> {
+    RawLexer::new(eqn).collect()
+}
+
+/// `eqn` wrapped at `width` breaks no line inside a token and reads as the
+/// tokens it did.
+fn breaks_only_between_tokens(eqn: &str, width: usize) {
+    let Ok(whole) = raw_tokens(eqn) else { return };
+    let wrapped = wrap_equation_with_continuations(eqn, width);
+    let lines = raw_tokens(&wrapped).unwrap_or_else(|err| {
+        panic!("at {width}, {eqn} is wrapped so it does not read: {err}\n{wrapped}")
+    });
+    for (start, token, end) in &lines {
+        // A number's span runs on over a break that follows it.
+        let text = wrapped[*start..*end].trim_end_matches(['\\', '\n', '\t', ' ']);
+        assert!(
+            !text.contains("\\\n"),
+            "at {width}, a line breaks inside {token:?}:\n{wrapped}"
+        );
+    }
+    let values = |tokens: Vec<(usize, RawToken<'_>, usize)>| -> Vec<String> {
+        tokens
+            .iter()
+            .map(|(_, token, _)| format!("{token:?}"))
+            .collect()
+    };
+    assert_eq!(values(lines), values(whole), "at {width}:\n{wrapped}");
+}
+
+#[test]
+fn a_line_breaks_only_between_tokens() {
+    for eqn in [
+        // A number's exponent has a sign of its own.
+        "a + -6.490371073168535e+32 * 1e-06 - 2.5E-3",
+        "IF THEN ELSE(some name > 3, -6.49e+32, 1e+06)",
+        // A quoted name holds anything, an escaped quote among it.
+        "\"my \\\"big, bad\\\" name - (old)\" + \"a \\\\\" * \"b, c\"",
+        // An apostrophe is a letter of a name, and opens no literal.
+        "Bob's rate * \"x, y - z\" + Ann's \"p, q\" / Tim's rate",
+        "GET DIRECT CONSTANTS('data/a, b.csv', ',', 'B2')",
+        "SUM(x[DimA!, b1] * y[DimA!]) / (z ^ -2) :AND: :NOT: w <> 3",
+    ] {
+        for width in 1..=eqn.len() {
+            breaks_only_between_tokens(eqn, width);
+        }
+    }
+}
+
+/// The equations of the corpus as the writer writes them, each wrapped as
+/// narrow as it goes, which breaks a line everywhere one may break.
+#[test]
+#[ignore = "wraps every equation of every corpus model; run under the gates profile"]
+fn a_line_of_a_corpus_equation_breaks_only_between_tokens() {
+    let mut equations = 0;
+    crate::test_support::for_each_corpus_project(|_, project| {
+        for model in &project.models {
+            let ctx = WriterContext::from_model(model, &project.dimensions);
+            for var in &model.variables {
+                for (_, text) in var.expression_texts() {
+                    let mdl = equation_to_mdl(text, var.get_ident(), &ctx, &mut Vec::new());
+                    breaks_only_between_tokens(&mdl, 1);
+                    equations += 1;
+                }
+            }
+        }
+    });
+    assert!(equations > 10_000, "only {equations} equations");
+}
+
+/// The symptom, in a file: however long the names before it, a number or a
+/// name near the end of a line reads back as it was.
+#[test]
+fn a_long_equation_reads_back_wherever_its_lines_break() {
+    for pad in 1..80 {
+        let name = format!("q{}", "a".repeat(pad));
+        let source = format!(
+            "{name} = 1 ~~|\nBob's rate = 2 ~~|\n\"Tim's x, y\" = 3 ~~|\n\
+             z = IF THEN ELSE({name} > 3, Bob's rate * \"Tim's x, y\", :NA:) ~~|\n"
+        );
+        let (first, save, second, _) = two_saves(&source);
+        let variables = |project: &datamodel::Project| -> Vec<datamodel::Variable> {
+            project.models[0]
+                .variables
+                .iter()
+                .map(case_folded)
+                .collect()
+        };
+        assert!(
+            variables(&first) == variables(&second),
+            "the save changes the model:\n{save}"
+        );
+    }
 }

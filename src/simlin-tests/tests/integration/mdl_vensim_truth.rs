@@ -470,11 +470,6 @@ const EXPECTED: &[(&str, Class, &str)] = &[
         "the precedence of :NOT: (GH #914)",
     ),
     (
-        "test/test-models/tests/subscript_switching/subscript_switching.mdl",
-        Class::DoesNotSimulate,
-        "a reference whose dimensions the engine does not match to its equation's",
-    ),
-    (
         "test/test-models/tests/subscripted_delays/test_subscripted_delays.mdl",
         Class::DoesNotSimulate,
         "DELAY N of order 6",

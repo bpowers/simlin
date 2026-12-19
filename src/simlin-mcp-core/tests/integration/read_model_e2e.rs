@@ -414,3 +414,48 @@ async fn read_model_surfaces_ltm_auto_flip_warning() {
         "serialized warnings must carry the auto-flip advisory"
     );
 }
+
+/// What the file holds that the model does not keep reaches the agent in the
+/// answer: first what changes the run, whole, then what an edit's rewrite of
+/// the file would leave out. An edit says it as it rewrites the file, and the
+/// file as rewritten has nothing left to say.
+#[tokio::test]
+async fn what_the_model_does_not_keep_of_the_file_is_in_the_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("model.stmx");
+    std::fs::write(
+        &path,
+        r#"<xmile version="1.0" xmlns="http://docs.oasis-open.org/xmile/ns/XMILE/v1.0">
+<header><name>t</name><vendor>v</vendor><product version="1">p</product></header>
+<sim_specs method="gear"><start>0</start><stop>1</stop><dt>1</dt></sim_specs>
+<model><variables><aux name="a"><eqn>1</eqn></aux></variables>
+<views><view><aux x="1" y="1" name="a"/><text_box>note</text_box></view></views></model></xmile>"#,
+    )
+    .unwrap();
+    let told = [
+        "import: 1 integration method in the file is not one Simlin has, so the model runs by \
+         Euler's method: 'gear'. 1 text box in this file is not kept",
+    ];
+    let path = path.to_str().unwrap();
+    let read = || async {
+        let input = serde_json::from_value(serde_json::json!({ "projectPath": path })).unwrap();
+        let answer = read_model(&TestFileSystemAccess, input).await.unwrap();
+        let said: Vec<String> = answer.warnings.into_iter().map(|w| w.message).collect();
+        said
+    };
+    assert_eq!(read().await, told);
+
+    let edit = serde_json::json!({
+        "projectPath": path,
+        "operations": [{ "upsertAuxiliary": { "name": "a", "equation": "2" } }],
+    });
+    let answer = simlin_mcp_core::tools::edit_model::edit_model(
+        &TestFileSystemAccess,
+        serde_json::from_value(edit).unwrap(),
+    )
+    .await
+    .unwrap();
+    let said: Vec<&str> = answer.warnings.iter().map(|w| w.message.as_str()).collect();
+    assert_eq!(said, told);
+    assert_eq!(read().await, Vec::<String>::new());
+}

@@ -15,7 +15,13 @@ mod control;
 mod dimensions;
 #[cfg(test)]
 mod element_value_tests;
+#[cfg(test)]
+mod except_tests;
 mod external_data;
+#[cfg(test)]
+mod flow_dimension_tests;
+#[cfg(test)]
+mod flow_name_tests;
 mod helpers;
 #[cfg(test)]
 mod macro_tests;
@@ -29,6 +35,8 @@ mod variables;
 
 pub(in crate::mdl) use dimensions::{element_owners, smallest_dimension_holding};
 pub(in crate::mdl) use external_data::is_external_data_placeholder;
+#[cfg(test)]
+pub(in crate::mdl) use helpers::variable_ident;
 use helpers::{canonical_name, get_equation_name};
 pub(crate) use types::ConvertError;
 use types::{SimSpecsBuilder, SyntheticFlow};
@@ -94,7 +102,11 @@ pub(crate) struct ConversionContext<'input> {
     /// Used for ambiguous element resolution and BangElement formatting.
     /// First/largest match wins like xmutil's owner assignment.
     element_owners: HashMap<String, String>,
-    /// Maps dimension names (canonical) to their element lists (expanded).
+    /// Maps element names (canonical) to the one spelling the reader writes
+    /// each by in an equation's subscripts and element keys.
+    element_spellings: HashMap<String, String>,
+    /// Maps dimension names (canonical) to their element lists (expanded),
+    /// spelled by [`Self::element_spellings`].
     dimension_elements: HashMap<String, Vec<String>>,
     /// Lookup variables whose tables extrapolate: those a `TABXL` call names.
     extrapolate_lookups: HashSet<String>,
@@ -140,6 +152,11 @@ impl<'input> ConversionContext<'input> {
         let mut reader = EquationReader::new(source);
         let items: Result<Vec<MdlItem<'input>>, _> = reader.by_ref().collect();
         let items = items?;
+        if items.is_empty() {
+            return Err(ConvertError::Other(
+                "the file holds no equations, so it is not a Vensim model".to_string(),
+            ));
+        }
 
         // Parse views and settings from remaining source (after equations)
         let remaining = reader.remaining();
@@ -207,6 +224,7 @@ impl<'input> ConversionContext<'input> {
             formatter,
             synthetic_flows: Vec::new(),
             element_owners: HashMap::new(),
+            element_spellings: HashMap::new(),
             dimension_elements: HashMap::new(),
             extrapolate_lookups: HashSet::new(),
             raw_subscript_defs: HashMap::new(),

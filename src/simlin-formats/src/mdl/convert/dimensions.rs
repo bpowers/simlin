@@ -4,18 +4,29 @@
 
 //! Dimension building methods for MDL to datamodel conversion.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use simlin_base::datamodel::{self, Dimension, DimensionElements};
 
-use crate::mdl::ast::{Equation as MdlEquation, MdlItem, SubscriptElement};
+use crate::mdl::ast::{Equation as MdlEquation, Lhs, MdlItem, Subscript, SubscriptElement};
 use crate::mdl::xmile_compat::space_to_underbar;
 
 use super::ConversionContext;
 use super::external_data;
-use super::helpers::{canonical_name, expand_range};
+use super::helpers::{canonical_name, cartesian_product, expand_range};
 use super::types::ConvertError;
 use crate::mdl::builtins::eq_lower_space;
+
+/// The elements one equation defines, by its left-hand side.
+pub(super) struct DefinedElements {
+    /// The dimension each subscript is of, formatted.
+    pub(super) dims: Vec<String>,
+    /// The subscripts as written, one for each of `dims`.
+    pub(super) subscripts: Vec<String>,
+    /// The elements as comma-joined keys in row-major order, less those the
+    /// left-hand side excepts.
+    pub(super) keys: Vec<String>,
+}
 
 impl<'input> ConversionContext<'input> {
     /// Pass 2: Build dimensions from subscript definitions.
@@ -74,8 +85,23 @@ impl<'input> ConversionContext<'input> {
             }
         }
 
-        // Phase 4: establish element ownership.
+        // Phase 4: establish element ownership, and spell each element one way
+        // in every dimension: as the first that holds it declares it. Vensim's
+        // names do not depend on case, so `x[A1]` may name the `a1` of its
+        // dimension, and equations are matched to elements by these names.
         self.element_owners = element_owners(&self.dimensions);
+        for dim in &self.dimensions {
+            if let DimensionElements::Named(elements) = &dim.elements {
+                for element in elements {
+                    self.element_spellings
+                        .entry(canonical_name(element))
+                        .or_insert_with(|| element.clone());
+                }
+            }
+        }
+        for element in self.dimension_elements.values_mut().flatten() {
+            *element = self.element_spellings[&canonical_name(element)].clone();
+        }
 
         // Phase 5: materialize equivalence dimensions as actual Dimension entries
         // and add them to dimension_elements for expand_subscript to find them
@@ -119,7 +145,7 @@ impl<'input> ConversionContext<'input> {
         }
         for (src, alias) in aliases {
             // Add alias to dimension_elements so expand_subscript can find it
-            if let DimensionElements::Named(elements) = &alias.elements {
+            if let Some(elements) = self.dimension_elements.get(&self.equivalences[&src]) {
                 self.dimension_elements.insert(src, elements.clone());
             }
             self.push_dimension(alias);
@@ -390,7 +416,10 @@ impl<'input> ConversionContext<'input> {
         if let Some(dim_canonical) = self.element_owners.get(&canonical) {
             // Look up the original dimension name for proper casing
             let formatted_dim = self.get_formatted_dimension_name(dim_canonical);
-            return Some((formatted_dim, vec![space_to_underbar(sub_name)]));
+            return Some((
+                formatted_dim,
+                vec![self.element_spellings[&canonical].clone()],
+            ));
         }
 
         // If it's a dimension, return all its elements
@@ -402,6 +431,51 @@ impl<'input> ConversionContext<'input> {
         }
 
         None
+    }
+
+    /// The elements a subscripted left-hand side defines: every combination
+    /// of its subscripts' elements, less those of each group it excepts
+    /// (`:EXCEPT: [A1], [A2]`). None when the file declares no such subscript.
+    ///
+    /// The one owner of the rule, for every part of an equation the reader
+    /// takes apart: a stock's rate and its initial value define one set of
+    /// elements.
+    pub(super) fn defined_elements(
+        &self,
+        lhs: &Lhs<'_>,
+    ) -> Result<Option<DefinedElements>, ConvertError> {
+        let (mut dims, mut subscripts, mut elements) = (Vec::new(), Vec::new(), Vec::new());
+        for subscript in &lhs.subscripts {
+            let (Subscript::Element(name, _) | Subscript::BangElement(name, _)) = subscript;
+            let Some((dim, expanded)) = self.expand_subscript(name) else {
+                return Ok(None);
+            };
+            dims.push(dim);
+            subscripts.push(name.to_string());
+            elements.push(expanded);
+        }
+        let mut keys = cartesian_product(&elements)?;
+
+        let mut excepted = HashSet::new();
+        for group in lhs.except.iter().flat_map(|except| &except.subscripts) {
+            // A group naming a subscript the file does not declare excepts
+            // nothing.
+            let expanded: Option<Vec<Vec<String>>> = group
+                .iter()
+                .map(|subscript| {
+                    let (Subscript::Element(name, _) | Subscript::BangElement(name, _)) = subscript;
+                    Some(self.expand_subscript(name)?.1)
+                })
+                .collect();
+            excepted.extend(cartesian_product(&expanded.unwrap_or_default())?);
+        }
+        keys.retain(|key| !excepted.contains(key));
+
+        Ok(Some(DefinedElements {
+            dims,
+            subscripts,
+            keys,
+        }))
     }
 
     /// Find the 0-based index of an element within a dimension's element list.

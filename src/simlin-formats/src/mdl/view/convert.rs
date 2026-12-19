@@ -20,8 +20,9 @@ use super::types::{IoObject, VensimComment, VensimElement, VensimVariable, Vensi
 
 use crate::import_losses::{ImportWarning, not_kept};
 
-use crate::mdl::builtins::to_lower_space;
+use crate::mdl::builtins::{collapse_space, to_lower_space};
 use crate::mdl::convert::VariableType;
+use crate::mdl::xmile_compat::quoted_space_to_underbar;
 
 #[cfg(test)]
 #[path = "convert_flow_geometry_tests.rs"]
@@ -481,7 +482,7 @@ fn convert_view(
                 ) {
                     elements.push(view_elem);
                 } else if let Some(losses) = losses.as_deref_mut() {
-                    losses.unplaced.push(var.name.clone());
+                    losses.unplaced.push(collapse_space(&var.name));
                     dropped.insert(local_uid);
                 }
             }
@@ -616,6 +617,14 @@ fn make_compat(
     }
 }
 
+/// The name of the element that draws the variable a sketch calls `name`: the
+/// variable's own (`variable_ident`) with the case the sketch gives it, so the
+/// engine reads the two as one name. A name with a period keeps its quotes,
+/// without which the period would part a module from its variable.
+fn element_name(name: &str) -> String {
+    quoted_space_to_underbar(&collapse_space(name))
+}
+
 /// Convert a variable element to the appropriate ViewElement type.
 #[allow(clippy::too_many_arguments)]
 fn convert_variable(
@@ -643,7 +652,7 @@ fn convert_variable(
     // to avoid creating dangling alias references for unknown variables
     let symbol_info = symbols.get(&canonical)?;
 
-    let xmile_name = var.name.replace(' ', "_");
+    let xmile_name = element_name(&var.name);
 
     // Check if this is the primary definition or a ghost
     // Must match both view index AND uid within that view

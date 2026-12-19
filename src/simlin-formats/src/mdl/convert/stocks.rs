@@ -4,20 +4,28 @@
 
 //! Stock and flow linking methods for MDL to datamodel conversion.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 
+use simlin_base::common::CanonicalDimensionName;
 use simlin_base::datamodel::{Equation, GraphicalFunction};
 
 use super::ConversionContext;
 use super::control::Control;
-use super::helpers::{
-    canonical_name, cartesian_product, equation_is_stock, extract_first_units, get_lhs,
-};
+use super::dimensions::DefinedElements;
+use super::helpers::{canonical_name, equation_is_stock, extract_first_units, get_lhs};
 use super::types::{SyntheticFlow, VariableType};
 use crate::mdl::ast::{
     BinaryOp, CallKind, Equation as MdlEquation, Expr, FullEquation, Subscript, UnaryOp,
 };
 use crate::mdl::builtins::eq_lower_space;
+
+/// What a stock's equation is over, as its rate's flows are held to it.
+struct StockShape<'a> {
+    /// The equation's own left-hand subscripts, canonicalized.
+    subscripts: Vec<String>,
+    /// The dimensions of the stock, by all of its equations.
+    dims: &'a [String],
+}
 
 impl<'input> ConversionContext<'input> {
     /// Pass 3: Mark variable types based on equation content.
@@ -199,11 +207,12 @@ impl<'input> ConversionContext<'input> {
             }
 
             // Extract flow lists from each equation
+            let stock_dims = self.dimensions_of(&info.equations).unwrap_or_default();
             let flow_lists: Vec<FlowList> = stock_equations
                 .iter()
                 .map(|eq| {
                     if let Some((inflows, outflows)) =
-                        self.extract_flows_from_equation(&eq.equation)
+                        self.extract_flows_from_equation(&eq.equation, &stock_dims)
                     {
                         FlowList {
                             inflows,
@@ -338,6 +347,32 @@ impl<'input> ConversionContext<'input> {
         }
     }
 
+    /// Whether the engine reads `flow` over the elements of a stock over
+    /// `stock_dims`: each of the flow's dimensions is one of the stock's, or
+    /// mapped to one. A flow over a dimension the stock's is only a part of, or
+    /// over another of the same elements, is not, though Vensim, which matches
+    /// elements by name, runs both (`flow_dimension_tests`).
+    fn flow_is_over(&self, flow: &str, stock_dims: &[String]) -> bool {
+        let equations = self.symbols.get(flow).map(|info| &info.equations);
+        // A flow of no dimensions flows into every element.
+        let Some(flow_dims) = equations.and_then(|equations| self.dimensions_of(equations)) else {
+            return true;
+        };
+        let context = self.dimensions_context();
+        let stock_dims: Vec<_> = stock_dims
+            .iter()
+            .map(|dim| CanonicalDimensionName::from_raw(dim))
+            .collect();
+        flow_dims.iter().all(|dim| {
+            let dim = CanonicalDimensionName::from_raw(dim);
+            stock_dims.iter().any(|of_stock| {
+                *of_stock == dim
+                    || context.has_mapping_to(&dim, of_stock)
+                    || context.has_mapping_to(of_stock, &dim)
+            })
+        })
+    }
+
     /// Generate a unique net flow variable name for a stock.
     /// Returns the canonical name (lowercase with spaces) to match symbol table keys.
     fn generate_net_flow_name(&self, stock_name: &str) -> String {
@@ -385,10 +420,8 @@ impl<'input> ConversionContext<'input> {
         // Collect rate expressions from each equation with their subscripts
 
         // Expand LHS subscripts to get dimensions and element keys
-        let mut all_dims: Option<Vec<String>> = None;
+        let mut all_defined: Vec<DefinedElements> = Vec::new();
         let mut element_rates: HashMap<String, String> = HashMap::new();
-        let mut all_lhs_subscripts: Vec<Vec<String>> = Vec::new();
-        let mut unsettled_axes: BTreeSet<usize> = BTreeSet::new();
 
         for eq in stock_equations {
             let lhs = match get_lhs(&eq.equation) {
@@ -410,52 +443,10 @@ impl<'input> ConversionContext<'input> {
                 continue;
             }
 
-            // Expand subscripts to get dimension names and element keys.
-            // `lhs_sub_names` keeps the LHS subscript names (parallel to
-            // `expanded_elements`) so `build_element_context` can map each
-            // cartesian element key back to per-dimension elements.
-            let mut dims: Vec<String> = Vec::new();
-            let mut expanded_elements: Vec<Vec<String>> = Vec::new();
-            let mut lhs_sub_names: Vec<String> = Vec::new();
-
-            for s in &lhs.subscripts {
-                let sub_name = match s {
-                    Subscript::Element(n, _) | Subscript::BangElement(n, _) => n.as_ref(),
-                };
-
-                if let Some((dim, elements)) = self.expand_subscript(sub_name) {
-                    dims.push(dim);
-                    expanded_elements.push(elements);
-                    lhs_sub_names.push(sub_name.to_string());
-                } else {
-                    // Unknown subscript - skip this equation
-                    continue;
-                }
-            }
-
-            // The same agreement the stock's own equations are held to
-            // (`build_variable_with_elements`): one number of dimensions,
-            // subranges of one parent taking the parent (#908), and an axis
-            // the left-hand sides otherwise disagree on settled with the
-            // stock's by the elements defined on it.
-            if let Some(ref mut existing_dims) = all_dims {
-                if existing_dims.len() != dims.len() {
-                    continue;
-                }
-                for (axis, (existing, new)) in existing_dims.iter_mut().zip(&dims).enumerate() {
-                    if existing == new {
-                        continue;
-                    }
-                    if self.normalize_dimension(existing) == self.normalize_dimension(new) {
-                        *existing = self.resolve_subrange_to_parent(&canonical_name(existing));
-                    } else {
-                        unsettled_axes.insert(axis);
-                    }
-                }
-            } else {
-                all_dims = Some(dims);
-            }
-            all_lhs_subscripts.push(lhs_sub_names.clone());
+            // An equation the stock's own reading does not expand either.
+            let Some(defined) = self.defined_elements(lhs).ok()? else {
+                continue;
+            };
 
             // The rate is resolved PER ELEMENT through the shared per-element
             // context (subrange shift-mapping included), as the regular
@@ -464,32 +455,17 @@ impl<'input> ConversionContext<'input> {
             // lower]`), and one element's equation holds that element's
             // slice of it, else `<stock>_net_flow` is MismatchedDimensions
             // (#559; C-LEARN's `c_in_deep_ocean_net_flow`).
-            let element_keys = cartesian_product(&expanded_elements).ok()?;
-            for key in element_keys {
+            for key in &defined.keys {
                 let element_parts: Vec<&str> = key.split(',').collect();
-                let ctx = self.build_element_context(&lhs_sub_names, &element_parts);
+                let ctx = self.build_element_context(&defined.subscripts, &element_parts);
                 let rate = self.formatter.format_expr_with_context(rate_expr, &ctx);
-                element_rates.insert(key, rate);
+                element_rates.insert(key.clone(), rate);
             }
+            all_defined.push(defined);
         }
 
-        let mut dims = all_dims?;
-        if dims.is_empty() {
-            return None;
-        }
-        let lhs_subscripts: Vec<&[String]> = all_lhs_subscripts.iter().map(Vec::as_slice).collect();
-        if !self.settle_dimensions(
-            &mut dims,
-            element_rates.keys(),
-            &lhs_subscripts,
-            &unsettled_axes,
-        ) {
-            return None;
-        }
-        let formatted_dims: Vec<String> = dims
-            .iter()
-            .map(|d| self.get_formatted_dimension_name(d))
-            .collect();
+        // The dimensions the stock's own equations are held to.
+        let formatted_dims = self.agreed_dimensions(&all_defined.iter().collect::<Vec<_>>())?;
 
         // Convert to elements vector for Arrayed equation
         let mut elements: Vec<(String, String, Option<String>, Option<GraphicalFunction>)> =
@@ -539,11 +515,12 @@ impl<'input> ConversionContext<'input> {
     fn extract_flows_from_equation(
         &self,
         eq: &MdlEquation<'_>,
+        stock_dims: &[String],
     ) -> Option<(Vec<String>, Vec<String>)> {
         // The stock equation's own LHS subscripts (canonicalized). A flow
         // reference pinned/sliced to a DIFFERENT shape than this is not a
         // plain named flow (#559) -- see `collect_flows`.
-        let stock_lhs_subs: Vec<String> = get_lhs(eq)
+        let subscripts: Vec<String> = get_lhs(eq)
             .map(|lhs| {
                 lhs.subscripts
                     .iter()
@@ -555,8 +532,12 @@ impl<'input> ConversionContext<'input> {
                     .collect()
             })
             .unwrap_or_default();
+        let stock = StockShape {
+            subscripts,
+            dims: stock_dims,
+        };
         match eq {
-            MdlEquation::Regular(_, expr) => self.extract_flows_from_integ(expr, &stock_lhs_subs),
+            MdlEquation::Regular(_, expr) => self.extract_flows_from_integ(expr, &stock),
             _ => None,
         }
     }
@@ -565,16 +546,16 @@ impl<'input> ConversionContext<'input> {
     fn extract_flows_from_integ(
         &self,
         expr: &Expr<'_>,
-        stock_lhs_subs: &[String],
+        stock: &StockShape<'_>,
     ) -> Option<(Vec<String>, Vec<String>)> {
         match expr {
             Expr::App(name, _, args, CallKind::Builtin, _, _) if eq_lower_space(name, "integ") => {
                 if !args.is_empty() {
-                    return self.analyze_rate_expression(&args[0], stock_lhs_subs);
+                    return self.analyze_rate_expression(&args[0], stock);
                 }
                 None
             }
-            Expr::Paren(inner, _) => self.extract_flows_from_integ(inner, stock_lhs_subs),
+            Expr::Paren(inner, _) => self.extract_flows_from_integ(inner, stock),
             _ => None,
         }
     }
@@ -584,7 +565,7 @@ impl<'input> ConversionContext<'input> {
     fn analyze_rate_expression(
         &self,
         rate: &Expr<'_>,
-        stock_lhs_subs: &[String],
+        stock: &StockShape<'_>,
     ) -> Option<(Vec<String>, Vec<String>)> {
         let mut inflows = Vec::new();
         let mut outflows = Vec::new();
@@ -595,7 +576,7 @@ impl<'input> ConversionContext<'input> {
             return Some((inflows, outflows));
         }
 
-        if self.collect_flows(rate, true, &mut inflows, &mut outflows, stock_lhs_subs) {
+        if self.collect_flows(rate, true, &mut inflows, &mut outflows, stock) {
             Some((inflows, outflows))
         } else {
             // Complex expression - can't decompose into simple flows
@@ -609,7 +590,7 @@ impl<'input> ConversionContext<'input> {
     ///
     /// A subscripted flow reference is a flow of the stock only when its
     /// subscripts are the stock equation's own left-hand subscripts
-    /// (`stock_lhs_subs`, canonicalized); see the `Var` arm below. A
+    /// (`StockShape::subscripts`); see the `Var` arm below. A
     /// reference with no subscripts is the flow over the stock's subscripts,
     /// and a genuine mismatch is the dimension checker's to report.
     fn collect_flows(
@@ -618,7 +599,7 @@ impl<'input> ConversionContext<'input> {
         positive: bool,
         inflows: &mut Vec<String>,
         outflows: &mut Vec<String>,
-        stock_lhs_subs: &[String],
+        stock: &StockShape<'_>,
     ) -> bool {
         match expr {
             Expr::Var(name, subscripts, _) => {
@@ -633,8 +614,10 @@ impl<'input> ConversionContext<'input> {
                 // it by name would wire the whole higher-rank variable into
                 // the lower-rank stock, `MismatchedDimensions` (#559). The
                 // decomposition fails, and the caller makes the stock a net
-                // flow, which keeps the sliced rate exactly. A reference with
-                // no subscripts is the flow over the stock's subscripts.
+                // flow, which keeps the sliced rate exactly. So does a flow
+                // over other elements than the stock's, named by the stock's
+                // subscripts. A reference with no subscripts is the flow over
+                // the stock's subscripts.
                 if !subscripts.is_empty() {
                     let ref_subs: Vec<String> = subscripts
                         .iter()
@@ -644,7 +627,7 @@ impl<'input> ConversionContext<'input> {
                             }
                         })
                         .collect();
-                    if ref_subs != stock_lhs_subs {
+                    if ref_subs != stock.subscripts || !self.flow_is_over(&canonical, stock.dims) {
                         return false;
                     }
                 }
@@ -687,22 +670,20 @@ impl<'input> ConversionContext<'input> {
                 true
             }
             Expr::Op1(crate::mdl::ast::UnaryOp::Negative, inner, _) => {
-                self.collect_flows(inner, !positive, inflows, outflows, stock_lhs_subs)
+                self.collect_flows(inner, !positive, inflows, outflows, stock)
             }
             Expr::Op1(crate::mdl::ast::UnaryOp::Positive, inner, _) => {
-                self.collect_flows(inner, positive, inflows, outflows, stock_lhs_subs)
+                self.collect_flows(inner, positive, inflows, outflows, stock)
             }
             Expr::Op2(BinaryOp::Add, left, right, _) => {
-                self.collect_flows(left, positive, inflows, outflows, stock_lhs_subs)
-                    && self.collect_flows(right, positive, inflows, outflows, stock_lhs_subs)
+                self.collect_flows(left, positive, inflows, outflows, stock)
+                    && self.collect_flows(right, positive, inflows, outflows, stock)
             }
             Expr::Op2(BinaryOp::Sub, left, right, _) => {
-                self.collect_flows(left, positive, inflows, outflows, stock_lhs_subs)
-                    && self.collect_flows(right, !positive, inflows, outflows, stock_lhs_subs)
+                self.collect_flows(left, positive, inflows, outflows, stock)
+                    && self.collect_flows(right, !positive, inflows, outflows, stock)
             }
-            Expr::Paren(inner, _) => {
-                self.collect_flows(inner, positive, inflows, outflows, stock_lhs_subs)
-            }
+            Expr::Paren(inner, _) => self.collect_flows(inner, positive, inflows, outflows, stock),
             // Anything else (mul, div, functions, constants) means we can't decompose
             _ => false,
         }
@@ -1149,15 +1130,15 @@ shared_flow = 5
             .find(|v| v.get_ident() == "stock1")
             .expect("Should have stock1");
         if let Variable::Stock(s) = stock1 {
-            // Should have a synthetic flow (contains "net flow"), not shared_flow
+            // Should have a synthetic flow (contains "net_flow"), not shared_flow
             assert!(
-                s.inflows.iter().any(|f| f.contains("net flow")),
+                s.inflows.iter().any(|f| f.contains("net_flow")),
                 "stock1 should have synthetic net flow due to shared inflow: {:?}",
                 s.inflows
             );
             // Should NOT have shared_flow directly
             assert!(
-                !s.inflows.contains(&"shared flow".to_string()),
+                !s.inflows.contains(&"shared_flow".to_string()),
                 "stock1 should not have shared_flow directly: {:?}",
                 s.inflows
             );
@@ -1189,7 +1170,7 @@ shared_flow = 5
         if let Variable::Stock(s) = stock1 {
             // Should have a synthetic flow (in inflows since we use net flow approach)
             assert!(
-                s.inflows.iter().any(|f| f.contains("net flow")),
+                s.inflows.iter().any(|f| f.contains("net_flow")),
                 "stock1 should have synthetic net flow due to shared outflow: inflows={:?}, outflows={:?}",
                 s.inflows,
                 s.outflows

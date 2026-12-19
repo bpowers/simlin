@@ -24,7 +24,7 @@ pub(super) fn canonical_name(name: &str) -> String {
 /// key. Composing the two here keeps `MacroSpec.parameters` /
 /// `primary_output` byte-identical to the body variables they name and to the
 /// synthesized port-variable idents.
-pub(super) fn variable_ident(name: &str) -> String {
+pub(in crate::mdl) fn variable_ident(name: &str) -> String {
     quoted_space_to_underbar(&to_lower_space(name))
 }
 

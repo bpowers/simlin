@@ -12,6 +12,11 @@ CRITICAL: this is new software -- `ReadModel` and `CreateModel` are safe, but ON
 
 ### EditModel operations
 
+An upsert replaces every field listed here, an omitted optional one with nothing.
+What it has no field for cannot be set with these tools, and an existing variable keeps it: conveyor, queue, leak and spread-flow options, ACTIVE INITIAL (a separate starting equation), non-negative, and module input and public flags.
+An upsert that cannot keep one, because the variable becomes another kind or has another shape, lists it in the response's `warnings` with an `upsert:` prefix.
+`simSpecs` changes only the settings it gives.
+
 - `upsertStock` -- Create or replace a stock (accumulator). Requires `name` and `initialEquation`. Optional: `units`, `documentation`, `inflows`, `outflows`.
 - `upsertFlow` -- Create or replace a flow (rate). Requires `name` and `equation`. Optional: `units`, `documentation`, `graphicalFunction`.
 - `upsertAuxiliary` -- Create or replace an auxiliary variable. Requires `name` and `equation`. Optional: `units`, `documentation`, `graphicalFunction`.

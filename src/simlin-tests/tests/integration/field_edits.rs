@@ -126,3 +126,69 @@ fn what_the_field_edits_store_round_trips_through_every_format() {
         );
     }
 }
+
+/// A variable Vensim reads from a file (`GET DIRECT CONSTANTS`) is saved as
+/// that reference, in place of the numbers read. Given an equation, whole or
+/// for one element, or a lookup, it is what it was given and no longer what
+/// the file says; an edit of anything else leaves it the file's.
+#[test]
+fn an_equation_given_for_a_variable_read_from_a_file_is_what_a_save_holds() {
+    let dir = "../../test/sdeverywhere/models/directconst";
+    let provider = simlin_formats::FilesystemDataProvider::new(dir);
+    let open = |contents: &str| {
+        simlin_formats::open_vensim_with_data(contents, Some(&provider)).expect("the file opens")
+    };
+    let project = open(&std::fs::read_to_string(format!("{dir}/directconst.mdl")).unwrap());
+    let saved = |op: ModelOperation| -> (String, datamodel::Project) {
+        let edited = edit(&project, op).expect("the edit lands");
+        let text = simlin_formats::to_mdl(&edited).expect("the project saves");
+        let reopened = open(&text);
+        (text, reopened)
+    };
+    let references = |text: &str| text.matches("GET DIRECT").count();
+    let before = references(&simlin_formats::to_mdl(&project).unwrap());
+
+    let set = |ident: &str, equation: &str| ModelOperation::SetEquation {
+        ident: ident.to_string(),
+        equation: equation.to_string(),
+    };
+    let (text, reopened) = saved(set("a", "1234"));
+    assert_eq!(
+        equation(&reopened, "a"),
+        Equation::Scalar("1234".to_string())
+    );
+    assert_eq!(references(&text), before - 1);
+
+    let (_, reopened) = saved(set_element("b", &["B2"], Some("1234")));
+    let Equation::Arrayed(_, elements, _, _) = equation(&reopened, "b") else {
+        panic!("b keeps an equation for each element");
+    };
+    let Equation::Arrayed(_, were, _, _) = equation(&project, "b") else {
+        unreachable!("b reads one number for each element");
+    };
+    let texts = |elements: &[(String, String, _, _)]| -> Vec<String> {
+        elements.iter().map(|element| element.1.clone()).collect()
+    };
+    assert_eq!(
+        texts(&elements),
+        [&texts(&were)[0], "1234", &texts(&were)[2]]
+    );
+
+    let (text, _) = saved(ModelOperation::SetUnits {
+        ident: "a".to_string(),
+        units: Some("widget".to_string()),
+    });
+    assert_eq!(references(&text), before);
+    let (text, _) = saved(set(
+        "a",
+        &match equation(&project, "a") {
+            Equation::Scalar(text) => text,
+            other => panic!("a is a scalar: {other:?}"),
+        },
+    ));
+    assert_eq!(
+        references(&text),
+        before,
+        "the equation it has changes nothing"
+    );
+}

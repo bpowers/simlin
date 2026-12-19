@@ -772,7 +772,7 @@ fn short_equation_variable_entry_no_continuation() {
 #[test]
 fn tokenize_preserves_equation_text() {
     let eqn = "IF THEN ELSE(a > b, c + d, e * f)";
-    let tokens = tokenize_for_wrapping(eqn);
+    let tokens = pieces_for_wrapping(eqn);
     let rejoined: String = tokens.concat();
     assert_eq!(
         rejoined, eqn,
@@ -783,7 +783,7 @@ fn tokenize_preserves_equation_text() {
 #[test]
 fn tokenize_splits_at_operators_and_commas() {
     let eqn = "a + b, c * d";
-    let tokens = tokenize_for_wrapping(eqn);
+    let tokens = pieces_for_wrapping(eqn);
     // Should have splits at +, *, and after comma
     assert!(
         tokens.len() >= 5,

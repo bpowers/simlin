@@ -395,6 +395,18 @@ pub struct Model {
     pub resource: Option<String>, // path or URL to separate resource file
     pub sim_specs: Option<SimSpecs>,
     pub variables: Option<Variables>,
+    /// The variables of a file in the draft of XMILE that STELLA 10 wrote,
+    /// which holds them in the model itself (`<model><stock name="...">`) and
+    /// not in a `<variables>`; `test/test-models/samples/teacup/
+    /// teacup_legacy.stmx` is one. Read, never written.
+    #[serde(rename = "stock", default)]
+    pub draft_stocks: Vec<super::variables::Stock>,
+    #[serde(rename = "flow", default)]
+    pub draft_flows: Vec<super::variables::Flow>,
+    #[serde(rename = "aux", default)]
+    pub draft_auxes: Vec<super::variables::Aux>,
+    #[serde(rename = "module", default)]
+    pub draft_modules: Vec<Module>,
     pub views: Option<Views>,
     /// Vendor extension: named feedback loop metadata.
     /// Serde rename uses local name without prefix (quick-xml strips namespace prefixes).
@@ -555,16 +567,18 @@ impl From<Model> for datamodel::Model {
             })
             .collect();
 
-        let mut variables: Vec<datamodel::Variable> = match model.variables {
-            Some(Variables {
-                variables: vars, ..
-            }) => vars
-                .into_iter()
-                .filter(|v| !matches!(v, Var::Unhandled))
-                .map(datamodel::Variable::from)
-                .collect(),
-            _ => vec![],
-        };
+        let mut variables: Vec<datamodel::Variable> = model
+            .variables
+            .unwrap_or_default()
+            .variables
+            .into_iter()
+            .chain(model.draft_stocks.into_iter().map(Var::Stock))
+            .chain(model.draft_flows.into_iter().map(Var::Flow))
+            .chain(model.draft_auxes.into_iter().map(Var::Aux))
+            .chain(model.draft_modules.into_iter().map(Var::Module))
+            .filter(|v| !matches!(v, Var::Unhandled))
+            .map(datamodel::Variable::from)
+            .collect();
 
         // Reconstruct each multi-output macro-invocation cluster (the
         // input-only `Variable::Module` + the primary-output binding `Aux` +
@@ -664,6 +678,10 @@ impl From<datamodel::Model> for Model {
                 let variables = variables.into_iter().map(Var::from).collect();
                 Some(Variables { variables })
             },
+            draft_stocks: Vec::new(),
+            draft_flows: Vec::new(),
+            draft_auxes: Vec::new(),
+            draft_modules: Vec::new(),
             views: if views.is_empty() && semantic_groups.is_none() {
                 None
             } else {
@@ -805,7 +823,7 @@ impl ToXml<XmlWriter> for Module {
                     write_tag_start_with_attrs(writer, "connect", attrs)?;
                     write_tag_end(writer, "connect")?;
                 }
-                Reference::Connect2(_) => {
+                Reference::Connect2(_) | Reference::Unhandled => {
                     // explicitly ignore these for now
                 }
             }
@@ -824,19 +842,26 @@ impl From<Module> for datamodel::Module {
         let ident = module.name.clone();
         // TODO: we should filter these to only module inputs, and rewrite
         //       the equations of variables that use module outputs
+        // A `to` is "the name of the module input within this submodel" (XMILE
+        // 1.0 section 4.7.1), which Stella writes with the module's name
+        // before it and the engine reads so.
+        let input = |to: &str| -> String {
+            let to = canonicalize(to);
+            if to.is_empty() || to.contains('\u{b7}') {
+                to.into_owned()
+            } else {
+                format!("{}\u{b7}{to}", canonicalize(&module.name))
+            }
+        };
         let references: Vec<datamodel::ModuleReference> = module
             .refs
             .into_iter()
-            .filter(|r| matches!(r, Reference::Connect(_)))
-            .map(|r| {
-                if let Reference::Connect(r) = r {
-                    datamodel::ModuleReference {
-                        src: canonicalize(&r.src).into_owned(),
-                        dst: canonicalize(&r.dst).into_owned(),
-                    }
-                } else {
-                    unreachable!();
-                }
+            .filter_map(|r| match r {
+                Reference::Connect(r) => Some(datamodel::ModuleReference {
+                    src: canonicalize(&r.src).into_owned(),
+                    dst: input(&r.dst),
+                }),
+                Reference::Connect2(_) | Reference::Unhandled => None,
             })
             .collect();
         datamodel::Module {
@@ -893,6 +918,9 @@ pub enum Reference {
     // these only differ in the semantics of their contents
     Connect(Connect),
     Connect2(Connect),
+    // Anything else a module holds, such as where a draft-format file draws it.
+    #[serde(other)]
+    Unhandled,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]

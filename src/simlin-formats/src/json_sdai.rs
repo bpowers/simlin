@@ -302,11 +302,11 @@ impl From<SimSpecs> for datamodel::SimSpecs {
 
         let save_step = specs.save_step.map(datamodel::Dt::Dt);
 
-        let sim_method = match specs.method.as_deref().map(|s| s.to_lowercase()) {
-            Some(ref m) if m == "rk4" => datamodel::SimMethod::RungeKutta4,
-            Some(ref m) if m == "rk2" => datamodel::SimMethod::RungeKutta2,
-            _ => datamodel::SimMethod::Euler,
-        };
+        let sim_method = specs
+            .method
+            .as_deref()
+            .and_then(datamodel::SimMethod::named)
+            .unwrap_or_default();
 
         datamodel::SimSpecs {
             start: specs.start_time,

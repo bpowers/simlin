@@ -38,7 +38,7 @@ use simlin_formats::json as ejson;
 
 use crate::access::{OpenedProject, ProjectAccess, SaveOutcome};
 use crate::errors::AccessError;
-use crate::open::open_project;
+use crate::open::open_project_with_warnings;
 use crate::relationships::generate_relationships;
 use crate::types::{ErrorOutput, SourceFormat, mdl_export_warnings_to_outputs};
 
@@ -67,11 +67,12 @@ impl ProjectAccess for FileSystemAccess {
                 AccessError::IoError(e)
             }
         })?;
-        let (project, source_format) = open_project(abs_path, &contents)?;
+        let (project, source_format, warning) = open_project_with_warnings(abs_path, &contents)?;
         Ok(OpenedProject {
             project,
             source_format,
             version: 0,
+            warnings: warning.into_iter().collect(),
         })
     }
 
