@@ -985,7 +985,7 @@ fn texts_of_units() {
         ("{why}", "nothing"),
         ("m / {why", "4..5: this is not the name of a unit"),
         ("(m*m)^1073741824", "meter^2147483647"),
-        ("kg/", "3..4: the units end where another belongs"),
+        ("kg/", "2..3: the units end where another belongs"),
         (
             "kg*-1",
             "3..4: units cannot be negated: write 1/people, not -people",
@@ -1003,10 +1003,15 @@ fn texts_of_units() {
         ("widgets//", "8..9: this is not the name of a unit"),
         ("m^people", "2..3: an exponent has to be a whole number"),
         ("m^1.5", "2..3: an exponent has to be a whole number"),
-        ("(m", "2..3: a `)` belongs here"),
+        // What ends too soon is wrong where it ends, whatever space and
+        // comments come after: past the end there is nothing to show.
+        ("(m", "1..2: a `)` belongs here"),
+        ("(m {or} \u{a0}{?}", "1..2: a `)` belongs here"),
+        ("m / ", "2..3: the units end where another belongs"),
+        ("\u{20ac}/", "0..3: this is not the name of a unit"),
         ("(m \u{20ac}", "3..6: a `)` belongs here"),
         ("m {or} s", "7..8: a `*` or `/` belongs between two units"),
-        (&many, &format!("394..395: {TOO_MANY}")),
+        (&many, &format!("393..394: {TOO_MANY}")),
     ] {
         assert_eq!(read(&declared, text), wanted, "{text}");
     }

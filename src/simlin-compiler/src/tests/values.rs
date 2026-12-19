@@ -407,6 +407,9 @@ pub fn deepest() -> Vec<(String, [f64; 3])> {
             of,
         ));
     }
+    // Nor is one in a subscript, which is looked at in ways of its own.
+    let sum = "0 * TIME + ".repeat(50_000);
+    all.push((format!("a[{sum}1]"), [1.0; 3]));
     all
 }
 

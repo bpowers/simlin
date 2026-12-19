@@ -335,10 +335,24 @@ impl<'t> Reader<'t> {
         }
     }
 
-    /// What is wrong where the reader is.
+    /// What is wrong where the reader is, or in the last thing that is written if
+    /// that is at the end, whatever space and comments come after.
     fn wrong<T>(&self, message: &'static str) -> Result<T, Wrong> {
         let next = self.text[self.at..].chars().next();
-        let (start, end) = (self.at, self.at + next.map_or(1, char::len_utf8));
+        let (start, end) = next.map_or_else(
+            || {
+                let mut written = self.text.trim_end();
+                while let Some(comment) = written.rfind('{').filter(|_| written.ends_with('}')) {
+                    written = written[..comment].trim_end();
+                }
+                let last = written.chars().next_back();
+                (
+                    written.len() - last.map_or(0, char::len_utf8),
+                    written.len(),
+                )
+            },
+            |next| (self.at, self.at + next.len_utf8()),
+        );
         let (start, end) = (start as u32, end as u32);
         Err((Span { start, end }, message))
     }

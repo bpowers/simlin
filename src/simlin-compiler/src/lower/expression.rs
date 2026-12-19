@@ -274,9 +274,9 @@ impl Lower<'_> {
             Node::Negate(a) | Node::Plus(a) | Node::Not(a) | Node::Transpose(a) => {
                 self.names_beside(a, out);
             }
-            Node::Binary(_, a, b) => {
-                self.names_beside(a, out);
-                self.names_beside(b, out);
+            Node::Binary(..) => {
+                let terms = self.ast.terms(n).into_iter();
+                terms.for_each(|n| self.names_beside(n, out));
             }
             Node::If(a, b, c) => [a, b, c].iter().for_each(|&n| self.names_beside(n, out)),
             Node::Call(_, args) => {

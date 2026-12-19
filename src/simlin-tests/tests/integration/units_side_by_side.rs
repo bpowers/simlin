@@ -379,22 +379,69 @@ fn every_corpus_model_has_the_same_said_of_its_units() {
 /// the others to them.
 const OF_A_FLOW_OF_NOTHING: [&str; 2] = ["expert-hours_worked_per_week", "hiring"];
 
+/// Variables by their model and their name.
+type Variables = BTreeSet<(String, String)>;
+
 /// Why a row of the older pass is not there for a project that is broken in some
-/// way, if there is a reason. `is_wrong` is whether something else is wrong with
-/// the variable's equation.
-fn excused(path: &str, what: &str, row: &Row, is_wrong: bool) -> Option<&'static str> {
+/// way, if there is a reason. `wrong` are the variables whose equations have
+/// something else wrong with them, and `changed` those that the break gave
+/// another equation; `was` is what the older pass says of the whole model.
+fn excused(
+    (path, what): (&str, &str),
+    row: &Row,
+    wrong: &Variables,
+    changed: &Variables,
+    (was, new): (&[Row], &[Row]),
+) -> Option<&'static str> {
     let variable = row.variable.as_deref()?;
+    let of = |r: &Row| (r.model.clone(), r.variable.clone().unwrap_or_default());
     let named = NAMED.iter().find(|n| n.0 == path);
-    if is_wrong {
+    if wrong.contains(&of(row)) {
         return Some("its equation is wrong, and that is told");
     }
     if named.is_some_and(|n| n.1.contains(&variable)) {
         return Some("it is listed");
     }
+    // It reads something that gives no units, which the older pass took from the
+    // equation that was changed. That one is told of, and there was nothing
+    // wrong with this one.
+    let is_as_it_was = !changed.contains(&of(row)) && was.iter().all(|r| of(r) != of(row));
+    if is_as_it_was && new.iter().any(|r| changed.contains(&of(r))) {
+        return Some("it is right, and what is wrong is told");
+    }
     let is_of_nothing = what == "a flow of nothing"
         && path.ends_with("/workforce.mdl")
         && OF_A_FLOW_OF_NOTHING.contains(&variable);
     is_of_nothing.then_some("the units of a flow that there is none of")
+}
+
+/// The variables of a project that have another equation in another version of it.
+fn changed(whole: &Project, broken: &Project) -> Variables {
+    let mut all = Variables::new();
+    for model in &whole.models {
+        let other = broken.get_model(&model.name);
+        for variable in &model.variables {
+            let ident = variable.get_ident();
+            let now = other.and_then(|m| m.get_variable(ident));
+            if now.is_some_and(|v| v.get_equation() != variable.get_equation()) {
+                let names = [&model.name, ident].map(|name| canonicalize(name).into_owned());
+                let [model, variable] = names;
+                all.insert((model, variable));
+            }
+        }
+    }
+    all
+}
+
+/// Whether any of some variables is a parameter of a macro, whose own equation no
+/// call of it reads: the reader made it up.
+fn has_parameter(project: &Project, variables: &Variables) -> bool {
+    project.models.iter().any(|model| {
+        let parameters = model.macro_spec.iter().flat_map(|m| &m.parameters);
+        let name = canonicalize(&model.name).into_owned();
+        let mut of = parameters.map(|p| (name.clone(), canonicalize(p).into_owned()));
+        of.any(|parameter| variables.contains(&parameter))
+    })
 }
 
 /// Holds every way to break some files to [`excused`], and says how many of the
@@ -403,9 +450,11 @@ fn break_all(paths: &[String]) -> usize {
     let (mut told, mut wrong) = (0, Vec::new());
     for (nth, path) in paths.iter().enumerate() {
         let Some(whole) = open(path) else { continue };
+        let (was, _, _) = sides(&whole);
         for (k, way) in BREAKS.iter().enumerate() {
             let what = way.0;
             let project = broken(&whole, way, (nth * 31 + k) as u64);
+            let changed = changed(&whole, &project);
             let (old, new, faults) = sides(&project);
             told += usize::from(!new.is_empty());
             let of = |r: &Row| (r.model.clone(), r.variable.clone().unwrap_or_default());
@@ -414,20 +463,22 @@ fn break_all(paths: &[String]) -> usize {
                 if new.iter().any(|n| of(n) == of(row)) {
                     continue;
                 }
-                match excused(path, what, row, faults.contains(&of(row))) {
+                match excused((path, what), row, &faults, &changed, (&was, &new)) {
                     Some(_) => gone.push(&row.model[..]),
                     None => wrong.push(format!("{path}, {what}: gone: {row:?} in {new:#?}")),
                 }
             }
             // The row of a model as a whole goes with those of its variables.
-            // Where it has no other it is about those that give no units.
+            // Where it has no other it is about those that give no units, or a
+            // macro by its parameters' own equations.
             for model in models(&old).difference(&models(&new)) {
                 let is_alone = old
                     .iter()
                     .all(|r| r.model != *model || r.variable.is_none());
                 let is_excused = gone.contains(model)
                     || what == "a flow of nothing"
-                    || is_alone && faults.iter().any(|f| f.0 == *model);
+                    || is_alone && faults.iter().any(|f| f.0 == *model)
+                    || is_alone && has_parameter(&project, &changed);
                 if !is_excused {
                     wrong.push(format!(
                         "{path}, {what}: nothing is said of {model}: {old:#?}"
