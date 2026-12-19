@@ -117,3 +117,6 @@ __pycache__/
 /notebooks/*.html
 /notebooks/*.png
 
+
+# What the browser journeys leave (src/app/e2e).
+/src/app/e2e/.output/

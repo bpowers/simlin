@@ -1,0 +1,367 @@
+// Copyright 2026 The Simlin Authors. All rights reserved.
+// Use of this source code is governed by the Apache License,
+// Version 2.0, that can be found in the LICENSE file.
+
+/**
+ * The new diagram editor in a real browser, through the built app: what a
+ * person makes with a mouse and a keyboard, and with their fingers, while the
+ * engine's worker is slow, and what they see when it refuses an edit.
+ *
+ * What is on the painted canvas is read from the list it keeps for screen
+ * readers, at once, and from what is saved, in the end; then the same project
+ * is opened on both canvases and the two are compared pixel by pixel. What a
+ * person can do on either, one thing at a time, is in the diagram package's
+ * tests/diagram-behaviours.test.tsx.
+ */
+
+import { expect, test, type CDPSession, type Page } from '@playwright/test';
+
+import type { JsonModel, JsonViewElement } from '@simlin/engine';
+
+import { holdWorker, Site } from './site';
+
+let site: Site;
+test.beforeAll(async () => {
+  site = await Site.start();
+});
+test.afterAll(async () => {
+  await site.stop();
+});
+
+// The size of the canvas in the default viewport, so a point of the diagram is
+// a point of the page.
+const viewBox = { x: 0, y: 0, width: 1280, height: 900 };
+
+const drawn = (page: Page): Promise<string[]> =>
+  page.getByRole('list', { name: 'In this diagram' }).getByRole('listitem').allTextContents();
+/** What is drawn at once: sooner than the slowed worker has answered. */
+const atOnce = (page: Page) => expect.poll(() => drawn(page), { timeout: 500, intervals: [20] });
+const nameField = (page: Page) => page.getByRole('textbox', { name: 'Name', exact: true });
+const canvas = (page: Page) => page.locator('.simlin-canvas canvas');
+const element = (model: JsonModel, name: string): JsonViewElement & { x: number; y: number } =>
+  model.views![0].elements?.find((el) => 'name' in el && el.name === name) as JsonViewElement & {
+    x: number;
+    y: number;
+  };
+
+async function tool(page: Page, name: string): Promise<void> {
+  const button = page.getByRole('button', { name, exact: true });
+  if (!(await button.isVisible())) {
+    await page.getByRole('button', { name: 'hide or show editor tools' }).click();
+  }
+  await button.click();
+}
+
+async function drag(page: Page, from: [number, number], to: [number, number]): Promise<void> {
+  await page.mouse.move(...from);
+  await page.mouse.down();
+  await page.mouse.move((from[0] + to[0]) / 2, (from[1] + to[1]) / 2, { steps: 4 });
+  await page.mouse.move(...to, { steps: 4 });
+  await page.mouse.up();
+}
+
+/** How far the two canvases are apart on a saved project, in 255ths for each pixel. */
+async function apart(page: Page, name: string, settle = 2500): Promise<number> {
+  const shots: string[] = [];
+  for (const on of [true, false]) {
+    const other = await page
+      .context()
+      .browser()!
+      .newPage({ viewport: { width: 1280, height: 900 } });
+    await site.open(other, name, on);
+    // The run that draws the results has to come in.
+    await other.waitForTimeout(settle);
+    await other.addStyleTag({
+      content:
+        '[data-simlin-editor-root] > :not(.simlin-canvas) { visibility: hidden !important }' +
+        '.simlin-canvas, .simlin-canvas * { visibility: visible !important }',
+    });
+    shots.push((await other.locator('.simlin-canvas').first().screenshot()).toString('base64'));
+    await other.close();
+  }
+  return page.evaluate(async (pngs) => {
+    const [a, b] = await Promise.all(
+      pngs.map(async (png) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${png}`;
+        await image.decode();
+        const ctx = new OffscreenCanvas(image.width, image.height).getContext('2d')!;
+        ctx.drawImage(image, 0, 0);
+        return ctx.getImageData(0, 0, image.width, image.height).data;
+      }),
+    );
+    let sum = 0;
+    for (let i = 0; i < a.length; i++) {
+      sum += Math.abs(a[i] - b[i]);
+    }
+    return sum / (a.length * 0.75);
+  }, shots);
+}
+
+test('a model is made with a mouse and a keyboard while the worker is slow, saved and opened again', async ({
+  page,
+}) => {
+  await site.keep('made', { views: [{ elements: [], viewBox }] });
+  await site.open(page, 'made', true);
+  await holdWorker(page, { delay: 1500 });
+  const saves = site.saves;
+
+  // Each is there at once, long before the worker has it.
+  await tool(page, 'Stock');
+  await page.mouse.click(600, 400);
+  await expect(nameField(page)).toHaveValue('New Stock');
+  await expect(nameField(page)).toBeFocused();
+  await page.keyboard.type('Fish');
+  await page.keyboard.press('Enter');
+  await tool(page, 'Variable');
+  await page.mouse.click(500, 550);
+  await page.keyboard.type('birth rate');
+  await page.keyboard.press('Enter');
+  await tool(page, 'Flow');
+  await drag(page, [380, 400], [600, 400]);
+  await expect(nameField(page)).toHaveValue('New Flow');
+  await page.keyboard.type('births');
+  await page.keyboard.press('Enter');
+  await atOnce(page).toEqual(['births, flow', 'Fish, stock', 'birth rate, variable']);
+  await tool(page, 'Link');
+  await drag(page, [500, 550], [480, 400]);
+  await page.keyboard.press('Escape');
+
+  // A name is opened by a double click on it, below the stock.
+  await page.mouse.dblclick(600, 430);
+  await expect(nameField(page)).toHaveValue('Fish');
+  await page.keyboard.type('Birth Rate');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('alert')).toHaveText("A variable named 'Birth Rate' already exists");
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('Cod');
+  await page.keyboard.press('Enter');
+  await atOnce(page).toContain('Cod, stock');
+
+  await drag(page, [600, 400], [700, 440]);
+  // The pipe, pushed across itself.
+  await page.mouse.click(420, 400);
+  expect(site.saves - saves, 'the worker is still at the first edits').toBeLessThan(3);
+
+  await expect.poll(async () => (await site.saved('made')).stocks?.[0]?.name, { timeout: 60_000 }).toBe('Cod');
+  await expect.poll(async () => element(await site.saved('made'), 'Cod').x, { timeout: 60_000 }).toBe(700);
+  const model = await site.saved('made');
+  expect(element(model, 'Cod')).toMatchObject({ type: 'stock', x: 700, y: 440 });
+  expect(element(model, 'birth rate')).toMatchObject({ type: 'aux', x: 500, y: 550 });
+  expect(model.stocks[0].inflows).toEqual(['births']);
+  const flow = element(model, 'births');
+  const link = model.views![0].elements.find((el) => el.type === 'link');
+  expect(link).toMatchObject({ fromUid: element(model, 'birth rate').uid, toUid: flow.uid });
+  expect(model.views![0].elements.filter((el) => el.type === 'cloud')).toHaveLength(1);
+
+  // Deleted, and taken back: the window does not move, and the link is there again.
+  await holdWorker(page, { delay: 0 });
+  await page.mouse.click(500, 550);
+  await page.keyboard.press('Delete');
+  await atOnce(page).toEqual(['births, flow', 'Cod, stock']);
+  await expect.poll(async () => (await site.saved('made')).auxiliaries ?? []).toEqual([]);
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => drawn(page)).toEqual(['births, flow', 'Cod, stock', 'birth rate, variable']);
+  await expect.poll(async () => (await site.saved('made')).views![0].elements.length).toBe(5);
+
+  await site.open(page, 'made', true);
+  await expect.poll(() => drawn(page)).toEqual(['births, flow', 'Cod, stock', 'birth rate, variable']);
+  expect(await apart(page, 'made')).toBeLessThan(1);
+});
+
+test('a flow`s pipe is bent and a link is curved, and both are saved', async ({ page }) => {
+  await site.keep('bent', {
+    stocks: [
+      { name: 'A', initialEquation: '10', inflows: [], outflows: ['f'] },
+      { name: 'B', initialEquation: '0', inflows: ['f'], outflows: [] },
+    ],
+    flows: [{ name: 'f', equation: 'x' }],
+    auxiliaries: [{ name: 'x', equation: '1' }],
+    views: [
+      {
+        viewBox,
+        elements: [
+          { type: 'stock', uid: 1, name: 'A', x: 300, y: 300 },
+          { type: 'stock', uid: 2, name: 'B', x: 600, y: 300 },
+          {
+            type: 'flow',
+            uid: 3,
+            name: 'f',
+            x: 450,
+            y: 300,
+            points: [
+              { x: 322.5, y: 300, attachedToUid: 1 },
+              { x: 577.5, y: 300, attachedToUid: 2 },
+            ],
+          },
+          { type: 'aux', uid: 4, name: 'x', x: 450, y: 500, labelSide: 'bottom' },
+          { type: 'link', uid: 5, fromUid: 4, toUid: 3 },
+        ],
+      },
+    ],
+  } as unknown as JsonModel);
+  await site.open(page, 'bent', true);
+  await page.mouse.click(380, 300);
+  await drag(page, [380, 300], [382, 200]);
+  await page.mouse.click(450, 420);
+  await drag(page, [450, 420], [520, 420]);
+  await expect
+    .poll(async () => (element(await site.saved('bent'), 'f') as unknown as { points: unknown[] }).points.length)
+    .toBeGreaterThan(2);
+  await expect
+    .poll(async () => (await site.saved('bent')).views![0].elements.find((el) => el.uid === 5))
+    .toMatchObject({ type: 'link', arc: expect.any(Number) });
+  expect(await apart(page, 'bent')).toBeLessThan(1);
+});
+
+test('an edit the worker refuses goes back, says so, and leaves what was saved', async ({ page }) => {
+  await site.keep('refused', {
+    auxiliaries: [
+      { name: 'one', equation: '1' },
+      { name: 'two', equation: '2' },
+    ],
+    views: [
+      {
+        viewBox,
+        elements: [
+          { type: 'aux', uid: 1, name: 'one', x: 400, y: 300, labelSide: 'bottom' },
+          { type: 'aux', uid: 2, name: 'two', x: 600, y: 300, labelSide: 'bottom' },
+        ],
+      },
+    ],
+  } as unknown as JsonModel);
+  await site.open(page, 'refused', true);
+  // The two variables and all around them, once their results are drawn.
+  const picture = () => page.screenshot({ clip: { x: 300, y: 200, width: 400, height: 400 } });
+  await page.waitForTimeout(2000);
+  const before = await picture();
+  await holdWorker(page, { delay: 700, refuse: 1 });
+  const saves = site.saves;
+  await drag(page, [400, 300], [420, 500]);
+  // Made on top of it, and gone with it.
+  await page.mouse.click(600, 300);
+  await page.keyboard.press('Delete');
+  await atOnce(page).toEqual(['one, variable']);
+  await expect(page.getByText('The engine would not have it (1 later edit discarded)', { exact: true })).toBeVisible();
+  await expect.poll(() => drawn(page)).toEqual(['one, variable', 'two, variable']);
+  await page.mouse.click(900, 700);
+  await page.mouse.move(900, 100);
+  await expect.poll(async () => Buffer.compare(before, await picture())).toBe(0);
+  expect(site.saves).toBe(saves);
+
+  await holdWorker(page, { delay: 0 });
+  await drag(page, [400, 300], [420, 500]);
+  await expect.poll(async () => element(await site.saved('refused'), 'one')).toMatchObject({ x: 420, y: 500 });
+});
+
+test('the menu turns it on and off in the middle of things, and the browser remembers', async ({ page }) => {
+  await site.keep('switched', {
+    auxiliaries: [{ name: 'one', equation: '1' }],
+    views: [{ viewBox, elements: [{ type: 'aux', uid: 1, name: 'one', x: 400, y: 300, labelSide: 'bottom' }] }],
+  } as unknown as JsonModel);
+  await site.open(page, 'switched', false);
+  await page.mouse.click(400, 300);
+  await expect(page.getByText('Equation', { exact: true })).toBeVisible();
+  const choose = async (): Promise<void> => {
+    await page.getByRole('button', { name: 'Menu' }).click();
+    await page.getByRole('checkbox', { name: 'Try the new diagram editor' }).click();
+    await page.getByRole('button', { name: 'Close' }).first().click();
+  };
+  await choose();
+  await expect(canvas(page)).toBeVisible();
+  await expect(page.locator('svg.simlin-canvas')).toHaveCount(0);
+  // The same variable is still the selected one.
+  await expect(page.getByText('Equation', { exact: true })).toBeVisible();
+  await drag(page, [400, 300], [450, 380]);
+  await expect.poll(async () => element(await site.saved('switched'), 'one')).toMatchObject({ x: 450, y: 380 });
+  await page.reload();
+  await expect(canvas(page)).toBeVisible();
+  await choose();
+  await expect(page.locator('svg.simlin-canvas')).toBeVisible();
+  await page.reload();
+  await expect(page.locator('svg.simlin-canvas')).toBeVisible();
+});
+
+// Letters are smoothed a little differently on a canvas, and that is all there
+// is to see: under one part in 255 for the fullest of these.
+for (const [file, settle] of [
+  ['default_projects/population/model.xmile', 2500],
+  ['default_projects/logistic-growth/model.xmile', 2500],
+  ['default_projects/fishbanks/model.xmile', 2500],
+  ['default_projects/reliability/model.xmile', 2500],
+  ['test/metasd/WRLD3-03/wrld3-03.mdl', 6000],
+  ['test/xmutil_test_models/C-LEARN v77 for Vensim.mdl', 20_000],
+] as const) {
+  test(`${file} looks the same on both canvases`, async ({ page }) => {
+    await site.keepFile('real', file);
+    expect(await apart(page, 'real', settle)).toBeLessThan(1);
+  });
+}
+
+test.describe('with fingers', () => {
+  test.use({ hasTouch: true });
+
+  type Finger = readonly [number, number];
+  /** Puts fingers down and takes them along paths, all at once, and up again. */
+  async function touch(cdp: CDPSession, ...paths: Finger[][]): Promise<void> {
+    const at = (i: number) => paths.map((path, id) => ({ x: path[i][0], y: path[i][1], id }));
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(0) });
+    for (let i = 1; i < paths[0].length; i++) {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(i) });
+    }
+    // Still for a moment, so nothing is flung.
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  }
+  const along = (from: Finger, to: Finger): Finger[] =>
+    [0, 0.2, 0.4, 0.6, 0.8, 1].map((t) => [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t]);
+
+  test('a model is made, moved, looked around in, deleted, undone and saved', async ({ page }) => {
+    await site.keep('touched', { views: [{ elements: [], viewBox }] });
+    await site.open(page, 'touched', true);
+    await holdWorker(page, { delay: 700 });
+    const cdp = await page.context().newCDPSession(page);
+
+    await tool(page, 'Stock');
+    await touch(cdp, [[600, 400]]);
+    await expect(nameField(page)).toHaveValue('New Stock');
+    await page.keyboard.type('Fish');
+    await page.keyboard.press('Enter');
+    await tool(page, 'Flow');
+    await touch(cdp, along([380, 400], [600, 400]));
+    await page.keyboard.type('births');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Escape');
+    await atOnce(page).toEqual(['births, flow', 'Fish, stock']);
+    await touch(cdp, along([600, 400], [700, 440]));
+
+    // One finger on nothing pans; two zoom about what is between them.
+    await touch(cdp, along([900, 700], [860, 670]));
+    await touch(cdp, along([600, 600], [500, 600]), along([800, 600], [900, 600]));
+    await expect.poll(async () => element(await site.saved('touched'), 'Fish')?.x, { timeout: 60_000 }).toBe(700);
+    // The window is saved with the next edit: twice as large, about 740, 630.
+    await holdWorker(page, { delay: 0 });
+    const zoomed: Finger = [(700 - 740) * 2 + 700, (440 - 630) * 2 + 600];
+    await touch(cdp, along(zoomed, [zoomed[0] + 40, zoomed[1]]));
+    await expect.poll(async () => element(await site.saved('touched'), 'Fish').x).toBe(720);
+    const { zoom, viewBox: window } = (await site.saved('touched')).views![0];
+    expect(zoom).toBeCloseTo(2, 2);
+    expect((740 + window!.x) * zoom!).toBeCloseTo(700, 0);
+    expect((630 + window!.y) * zoom!).toBeCloseTo(600, 0);
+
+    // A tap on a name twice opens it.
+    const label: Finger = [(720 - 740) * 2 + 700, (440 + 30 - 630) * 2 + 600];
+    await touch(cdp, [label]);
+    await touch(cdp, [label]);
+    await expect(nameField(page)).toHaveValue('Fish');
+    await page.keyboard.press('Escape');
+
+    await touch(cdp, [[(720 - 740) * 2 + 700, (440 - 630) * 2 + 600]]);
+    await page.keyboard.press('Delete');
+    await atOnce(page).toEqual(['births, flow']);
+    await expect.poll(async () => (await site.saved('touched')).stocks ?? []).toEqual([]);
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect.poll(() => drawn(page)).toEqual(['births, flow', 'Fish, stock']);
+    await expect.poll(async () => (await site.saved('touched')).stocks?.[0]?.inflows).toEqual(['births']);
+  });
+});

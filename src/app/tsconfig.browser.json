@@ -27,6 +27,7 @@
     "lib.browser",
     "../**/tests/**",
     "../**/test/**",
+    "../**/e2e/**",
     "../**/*.test.ts",
     "../**/*.spec.ts",
     "../server/**",

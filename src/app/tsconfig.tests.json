@@ -5,7 +5,8 @@
   },
   "include": [
     "tests/**/*.ts",
-    "tests/**/*.tsx"
+    "tests/**/*.tsx",
+    "e2e/**/*.ts"
   ],
   "exclude": []
 }
