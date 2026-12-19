@@ -1385,3 +1385,40 @@ fn an_index_that_ranks_an_array_picks_an_element_for_each() {
         );
     }
 }
+
+/// An allocation gives out no more than there is: where the price is far past
+/// every priority, and where equal priorities have no width between them.
+#[test]
+fn an_allocation_gives_out_no_more_than_there_is() {
+    let of = |equation: &str| {
+        over_e_and_d(&format!(
+            r#"<aux name="asked"><dimensions><dim name="E"/></dimensions><eqn>100</eqn></aux>
+<aux name="pull"><dimensions><dim name="E"/><dim name="P"/></dimensions><eqn>IF P = 1 THEN 5 ELSE 1</eqn></aux>
+<aux name="same"><dimensions><dim name="E"/></dimensions><eqn>1</eqn></aux>{}"#,
+            aux_t("E", equation)
+        ))
+    };
+    for (equation, each) in [
+        (
+            "ALLOCATE_AVAILABLE(asked[E], pull[E, kind], 10)",
+            10.0 / 3.0,
+        ),
+        (
+            "ALLOCATE_BY_PRIORITY(asked[E], same[E], 3, 0, 10)",
+            10.0 / 3.0,
+        ),
+        (
+            "ALLOCATE_BY_PRIORITY(asked[E], same[E], 3, 1, 10)",
+            10.0 / 3.0,
+        ),
+    ] {
+        assert_computes(
+            &of(equation),
+            &[
+                ("t[p]", &[each; 3]),
+                ("t[q]", &[each; 3]),
+                ("t[r]", &[each; 3]),
+            ],
+        );
+    }
+}

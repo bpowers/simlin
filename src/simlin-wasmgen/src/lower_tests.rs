@@ -4661,6 +4661,39 @@ fn allocate_available_full_grant_matches_vm() {
     assert_eq!(got, vec![3.0, 2.0, 4.0]);
 }
 
+/// Every kind of curve, in fractions and in whole units, where the supply is far
+/// short, where demand steps over it at one price (a width of 0), and where no
+/// price brings demand under it (an elasticity of 0): what is given is the VM's,
+/// and no more than there is.
+#[test]
+fn allocate_available_gives_out_no_more_than_there_is_as_the_vm() {
+    let requests = dense_view(0, &[3]);
+    let profile = dense_view(3, &[3, 4]);
+    for kind in [
+        0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0,
+    ] {
+        for (width, extra) in [(1.0, 1.0), (0.0, 1.0), (2.0, 0.0), (1.0, 0.25)] {
+            for between in [0.0, 1.0] {
+                let mut data = vec![100.0, 40.0, 100.0];
+                for i in 0..3 {
+                    data.extend_from_slice(&[kind, 1.0 + between * f64::from(i), width, extra]);
+                }
+                for avail in [0.001, 1.0, 10.0, 199.0, 239.999] {
+                    assert_allocate_available_matches(&requests, &profile, avail, &data, 3);
+                    let given: f64 =
+                        run_allocate_available(requests.clone(), profile.clone(), avail, &data, 3)
+                            .iter()
+                            .sum();
+                    assert!(
+                        given <= avail * (1.0 + 1e-9),
+                        "kind {kind}, width {width}, extra {extra}: {given} of {avail}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn allocate_available_zeros_when_supply_nonpositive_matches_vm() {
     let requests = dense_view(0, &[3]);

@@ -24,8 +24,9 @@
 //! - [`emit_alloc_curve`] -- `simlin_base::alloc::alloc_curve` (all six `ptype % 10`
 //!   curve branches + the `ptype >= 10` floor flag).
 //! - [`emit_allocate_available`] -- `simlin_base::alloc::allocate_available` (the
-//!   `total_demand` short-circuits, the per-type search-range computation, the
-//!   100-iteration bisection, and the final per-requester `alloc_curve`).
+//!   `total_demand` short-circuits, the per-type search-range computation and its
+//!   widening, the 100-iteration bisection, and each requester's part of what is
+//!   between the two prices it ends at).
 //!
 //! ## Runtime loop vs unrolled
 //!
@@ -58,9 +59,9 @@ use super::lower::{
 use super::math::emit_horner;
 use super::views::ViewDesc;
 
-// ── erfc_approx (alloc.rs:8-21) ──────────────────────────────────────────────
+// ── erfc_approx ──────────────────────────────────────────────────────────────
 
-// Abramowitz & Stegun 26.2.17 constants (alloc.rs:12-17). Low-order-first for
+// Abramowitz & Stegun 26.2.17 constants. Low-order-first for
 // the shared `emit_horner`, whose `acc = acc*t + c` fold reproduces the Rust
 // expression `(((((a5*t + a4)*t) + a3)*t + a2)*t + a1)` op-for-op.
 const A1: f64 = 0.254829592;
@@ -146,7 +147,7 @@ fn emit_erfc_kernel(f: &mut Function, exp_idx: u32) {
     f.instruction(&Ins::F64Mul);
 }
 
-// ── normal_cdf (alloc.rs:25-30) ──────────────────────────────────────────────
+// ── normal_cdf ───────────────────────────────────────────────────────────────
 
 const NCDF_X: u32 = 0;
 
@@ -178,7 +179,7 @@ pub(crate) fn emit_normal_cdf(erfc_idx: u32) -> Function {
     f
 }
 
-// ── alloc_curve (alloc.rs:40-129) ────────────────────────────────────────────
+// ── alloc_curve ──────────────────────────────────────────────────────────────
 
 // `alloc_curve` param layout (mirrors the Rust signature order).
 const CURVE_P: u32 = 0;
@@ -530,7 +531,7 @@ fn emit_hi_minus_p_over_hi_minus_lo(f: &mut Function) {
     f.instruction(&Ins::F64Div);
 }
 
-// ── allocate_available (alloc.rs:136-199) ────────────────────────────────────
+// ── allocate_available ───────────────────────────────────────────────────────
 
 // `allocate_available(requests_ptr: i32, n: i32, profiles_ptr: i32, avail: f64,
 // out_ptr: i32) -> ()` local layout. `requests_ptr`/`profiles_ptr`/`out_ptr` are
@@ -556,7 +557,12 @@ const ALLOC_HI: u32 = 15; // f64 bisection high
 const ALLOC_MID: u32 = 16; // f64 bisection midpoint
 const ALLOC_TOTAL: u32 = 17; // f64 Σ alloc_curve(mid, ...)
 const ALLOC_ITER: u32 = 18; // i32 bisection iteration counter
-const ALLOC_PSTAR: u32 = 19; // f64 the converged price
+const ALLOC_PRICE: u32 = 19; // f64 the price the final allocations are at
+const ALLOC_STEP: u32 = 20; // f64 how far the range is widened next
+const ALLOC_AT_LO: u32 = 21; // f64 Σ alloc_curve(lo, ...)
+const ALLOC_AT_HI: u32 = 22; // f64 Σ alloc_curve(hi, ...)
+const ALLOC_PART: u32 = 23; // f64 the part given of the step between them
+const ALLOC_CUT: u32 = 24; // f64 what demand no price brings down is cut to
 
 // Bytes per profile tuple (4 f64) and per request/out slot (1 f64).
 const PROFILE_BYTES: i32 = 32;
@@ -569,23 +575,24 @@ const SLOT_BYTES: i32 = 8;
 /// The three short-circuits (`n == 0` -> nothing written; `avail >=
 /// total_demand` -> each requester gets `r.max(0)`; `avail <= 0` -> zeros)
 /// mirror the Rust early returns. Otherwise the per-type search range
-/// `[p_min, p_max]` is computed from the profiles' `spread`, then a 100-iteration
-/// bisection finds the market-clearing price (the `total < avail` -> `hi = mid`
-/// step and the `|hi - lo| < 1e-14 * (1 + |hi|)` relative-convergence break),
-/// and `out[i] = alloc_curve(p_star, requests[i], ...)` is written for every
-/// requester. A runtime loop (never unrolled): `n` is a runtime value.
+/// `[p_min, p_max]` is computed from the profiles' `spread` and widened until the
+/// demand at its ends is on either side of the supply, then a 100-iteration
+/// bisection closes in on the market-clearing price (the `total < avail` -> `hi =
+/// mid` step and the `|hi - lo| < 1e-14 * (1 + |hi|)` relative-convergence break),
+/// and what each requester has between the two prices left is written. A runtime loop (never unrolled): `n` is a runtime value.
 /// `alloc_curve_idx` is [`emit_alloc_curve`]'s assigned function index.
 pub(crate) fn emit_allocate_available(alloc_curve_idx: u32) -> Function {
     // Scratch: i32 (I), f64 (TOTAL_DEMAND, R, P_MIN, P_MAX, SPREAD, PPRIORITY,
-    // PWIDTH), i32 (PT_MOD), f64 (LO, HI, MID, TOTAL), i32 (ITER), f64 (PSTAR).
-    // Declaration order fixes the indices ALLOC_I..ALLOC_PSTAR.
+    // PWIDTH), i32 (PT_MOD), f64 (LO, HI, MID, TOTAL), i32 (ITER), f64 (PRICE,
+    // STEP, AT_LO, AT_HI, PART, CUT).
+    // Declaration order fixes the indices ALLOC_I..ALLOC_CUT.
     let mut f = Function::new([
         (1, ValType::I32),
         (7, ValType::F64),
         (1, ValType::I32),
         (4, ValType::F64),
         (1, ValType::I32),
-        (1, ValType::F64),
+        (6, ValType::F64),
     ]);
 
     // if n == 0 { return }  (the Rust `if n == 0 { return vec![] }`).
@@ -616,20 +623,30 @@ pub(crate) fn emit_allocate_available(alloc_curve_idx: u32) -> Function {
     f.instruction(&Ins::Return);
     f.instruction(&Ins::End);
 
-    // Compute the search range [p_min, p_max] from the profiles.
+    // Compute the search range [p_min, p_max] from the profiles, and widen it.
     emit_search_range(&mut f);
+    emit_widen(&mut f, alloc_curve_idx);
 
     // 100-iteration bisection for the market-clearing price.
     emit_bisection(&mut f, alloc_curve_idx);
 
-    // p_star = (lo + hi) / 2.0; out[i] = alloc_curve(p_star, requests[i], ...).
+    // at_lo = Σ alloc_curve(lo, ...); at_hi = Σ alloc_curve(hi, ...)
+    for (price, total) in [(ALLOC_LO, ALLOC_AT_LO), (ALLOC_HI, ALLOC_AT_HI)] {
+        emit_total_at_price(&mut f, price, alloc_curve_idx);
+        f.instruction(&Ins::LocalSet(total));
+    }
+    // if at_lo <= avail { out[i] = alloc_curve(lo, requests[i], ...); return }
+    f.instruction(&Ins::LocalGet(ALLOC_AT_LO));
+    f.instruction(&Ins::LocalGet(ALLOC_AVAIL));
+    f.instruction(&Ins::F64Le);
+    f.instruction(&Ins::If(BlockType::Empty));
     f.instruction(&Ins::LocalGet(ALLOC_LO));
-    f.instruction(&Ins::LocalGet(ALLOC_HI));
-    f.instruction(&Ins::F64Add);
-    f.instruction(&f64_const(2.0));
-    f.instruction(&Ins::F64Div);
-    f.instruction(&Ins::LocalSet(ALLOC_PSTAR));
-    emit_final_allocations(&mut f, alloc_curve_idx);
+    f.instruction(&Ins::LocalSet(ALLOC_PRICE));
+    emit_allocations_at_price(&mut f, alloc_curve_idx);
+    f.instruction(&Ins::Return);
+    f.instruction(&Ins::End);
+    emit_part_and_cut(&mut f);
+    emit_allocations_between_prices(&mut f, alloc_curve_idx);
 
     f.instruction(&Ins::End);
     f
@@ -689,7 +706,7 @@ fn emit_zero_out(f: &mut Function) {
     });
 }
 
-/// Compute `[p_min, p_max]` from the profiles (alloc.rs:154-169): `p_min =
+/// Compute `[p_min, p_max]` from the profiles: `p_min =
 /// INFINITY`, `p_max = NEG_INFINITY`; for each profile `spread = match ptype % 10
 /// { 0 => 1, 1|2 => pwidth, 3 => pwidth*6, 4 => pwidth*10, 5 => ppriority*10,
 /// _ => 1 }`, then `p_min = min(p_min, ppriority - spread)`, `p_max =
@@ -793,7 +810,94 @@ fn emit_spread(f: &mut Function) {
     f.instruction(&Ins::End); // 1|2
 }
 
-/// The 100-iteration bisection (alloc.rs:171-190): `lo = p_min; hi = p_max; for
+/// Widen `[p_min, p_max]` until the demand at `p_max` is not over the supply and
+/// the demand at `p_min` is not under it, by a step that doubles: `step =
+/// max(p_max - p_min, 1)`; `while demand(p_max) > avail && p_max < INFINITY {
+/// p_min = p_max; p_max += step; step *= 2 }`; `while demand(p_min) < avail &&
+/// p_min > NEG_INFINITY { p_min -= step; step *= 2 }`.
+fn emit_widen(f: &mut Function, alloc_curve_idx: u32) {
+    f.instruction(&Ins::LocalGet(ALLOC_P_MAX));
+    f.instruction(&Ins::LocalGet(ALLOC_P_MIN));
+    f.instruction(&Ins::F64Sub);
+    f.instruction(&f64_const(1.0));
+    emit_f64_max(f);
+    f.instruction(&Ins::LocalSet(ALLOC_STEP));
+
+    for (end, wrong_side, limit, inside, moved) in [
+        (
+            ALLOC_P_MAX,
+            Ins::F64Gt,
+            f64::INFINITY,
+            Ins::F64Lt,
+            Ins::F64Add,
+        ),
+        (
+            ALLOC_P_MIN,
+            Ins::F64Lt,
+            f64::NEG_INFINITY,
+            Ins::F64Gt,
+            Ins::F64Sub,
+        ),
+    ] {
+        f.instruction(&Ins::Block(BlockType::Empty)); // $wide_enough
+        f.instruction(&Ins::Loop(BlockType::Empty)); // $widen
+        emit_total_at_price(f, end, alloc_curve_idx);
+        f.instruction(&Ins::LocalGet(ALLOC_AVAIL));
+        f.instruction(&wrong_side);
+        f.instruction(&Ins::I32Eqz);
+        f.instruction(&Ins::BrIf(1));
+        f.instruction(&Ins::LocalGet(end));
+        f.instruction(&f64_const(limit));
+        f.instruction(&inside);
+        f.instruction(&Ins::I32Eqz);
+        f.instruction(&Ins::BrIf(1));
+
+        if end == ALLOC_P_MAX {
+            f.instruction(&Ins::LocalGet(ALLOC_P_MAX));
+            f.instruction(&Ins::LocalSet(ALLOC_P_MIN));
+        }
+        f.instruction(&Ins::LocalGet(end));
+        f.instruction(&Ins::LocalGet(ALLOC_STEP));
+        f.instruction(&moved);
+        f.instruction(&Ins::LocalSet(end));
+        f.instruction(&Ins::LocalGet(ALLOC_STEP));
+        f.instruction(&f64_const(2.0));
+        f.instruction(&Ins::F64Mul);
+        f.instruction(&Ins::LocalSet(ALLOC_STEP));
+        f.instruction(&Ins::Br(0));
+        f.instruction(&Ins::End); // end $widen
+        f.instruction(&Ins::End); // end $wide_enough
+    }
+}
+
+/// `(part, cut) = if at_hi > avail { (0, avail / at_hi) } else { ((avail - at_hi)
+/// / (at_lo - at_hi), 1) }`.
+fn emit_part_and_cut(f: &mut Function) {
+    f.instruction(&Ins::LocalGet(ALLOC_AT_HI));
+    f.instruction(&Ins::LocalGet(ALLOC_AVAIL));
+    f.instruction(&Ins::F64Gt);
+    f.instruction(&Ins::If(BlockType::Empty));
+    f.instruction(&f64_const(0.0));
+    f.instruction(&Ins::LocalSet(ALLOC_PART));
+    f.instruction(&Ins::LocalGet(ALLOC_AVAIL));
+    f.instruction(&Ins::LocalGet(ALLOC_AT_HI));
+    f.instruction(&Ins::F64Div);
+    f.instruction(&Ins::LocalSet(ALLOC_CUT));
+    f.instruction(&Ins::Else);
+    f.instruction(&Ins::LocalGet(ALLOC_AVAIL));
+    f.instruction(&Ins::LocalGet(ALLOC_AT_HI));
+    f.instruction(&Ins::F64Sub);
+    f.instruction(&Ins::LocalGet(ALLOC_AT_LO));
+    f.instruction(&Ins::LocalGet(ALLOC_AT_HI));
+    f.instruction(&Ins::F64Sub);
+    f.instruction(&Ins::F64Div);
+    f.instruction(&Ins::LocalSet(ALLOC_PART));
+    f.instruction(&f64_const(1.0));
+    f.instruction(&Ins::LocalSet(ALLOC_CUT));
+    f.instruction(&Ins::End);
+}
+
+/// The 100-iteration bisection: `lo = p_min; hi = p_max; for
 /// _ in 0..100 { mid = (lo+hi)/2; total = Σ alloc_curve(mid, ...); if total <
 /// avail { hi = mid } else { lo = mid }; if |hi-lo| < 1e-14*(1+|hi|) { break } }`.
 fn emit_bisection(f: &mut Function, alloc_curve_idx: u32) {
@@ -884,12 +988,57 @@ fn emit_total_at_price(f: &mut Function, price_local: u32, alloc_curve_idx: u32)
     f.instruction(&Ins::LocalGet(ALLOC_SPREAD));
 }
 
-/// `out[i] = alloc_curve(p_star, requests[i], profiles[i]...)` for every
-/// requester (alloc.rs:193-198).
-fn emit_final_allocations(f: &mut Function, alloc_curve_idx: u32) {
+/// `out[i] = alloc_curve(price, requests[i], profiles[i]...)` for every
+/// requester.
+fn emit_allocations_at_price(f: &mut Function, alloc_curve_idx: u32) {
     emit_for_n(f, |f| {
         emit_out_addr(f);
-        emit_alloc_curve_call(f, ALLOC_PSTAR, alloc_curve_idx);
+        emit_alloc_curve_call(f, ALLOC_PRICE, alloc_curve_idx);
+        f.instruction(&Ins::F64Store(f64_memarg()));
+    });
+}
+
+/// `out[i] = (at_hi_i + part * (at_lo_i - at_hi_i)) * cut` for every requester,
+/// each its own `alloc_curve` at the two prices: `part` is 0 for a kind that is
+/// none of the five curves, and a kind of whole units (`ptype >= 10`) has the
+/// floor of it.
+fn emit_allocations_between_prices(f: &mut Function, alloc_curve_idx: u32) {
+    emit_for_n(f, |f| {
+        emit_load_profile_field(f, 0);
+        f.instruction(&Ins::I32TruncSatF64S);
+        f.instruction(&Ins::LocalSet(ALLOC_PT_MOD)); // the whole ptype here
+        emit_alloc_curve_call(f, ALLOC_HI, alloc_curve_idx);
+        f.instruction(&Ins::LocalSet(ALLOC_R));
+
+        emit_out_addr(f);
+        f.instruction(&Ins::LocalGet(ALLOC_R));
+        // part if 1 <= ptype % 10 <= 5, else 0
+        f.instruction(&Ins::LocalGet(ALLOC_PART));
+        f.instruction(&f64_const(0.0));
+        for (bound, is_within) in [(1, Ins::I32GeS), (5, Ins::I32LeS)] {
+            f.instruction(&Ins::LocalGet(ALLOC_PT_MOD));
+            f.instruction(&Ins::I32Const(10));
+            f.instruction(&Ins::I32RemS);
+            f.instruction(&Ins::I32Const(bound));
+            f.instruction(&is_within);
+        }
+        f.instruction(&Ins::I32And);
+        f.instruction(&Ins::Select);
+        emit_alloc_curve_call(f, ALLOC_LO, alloc_curve_idx);
+        f.instruction(&Ins::LocalGet(ALLOC_R));
+        f.instruction(&Ins::F64Sub);
+        f.instruction(&Ins::F64Mul);
+        f.instruction(&Ins::F64Add);
+        f.instruction(&Ins::LocalGet(ALLOC_CUT));
+        f.instruction(&Ins::F64Mul);
+        f.instruction(&Ins::LocalSet(ALLOC_R));
+        f.instruction(&Ins::LocalGet(ALLOC_R));
+        f.instruction(&Ins::F64Floor);
+        f.instruction(&Ins::LocalGet(ALLOC_R));
+        f.instruction(&Ins::LocalGet(ALLOC_PT_MOD));
+        f.instruction(&Ins::I32Const(10));
+        f.instruction(&Ins::I32GeS);
+        f.instruction(&Ins::Select);
         f.instruction(&Ins::F64Store(f64_memarg()));
     });
 }
