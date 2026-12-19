@@ -134,19 +134,19 @@ test('a model is made with a mouse and a keyboard while the worker is slow, save
   await page.keyboard.press('Enter');
   await expect(page.getByRole('alert')).toHaveText("A variable named 'Birth Rate' already exists");
   await page.keyboard.press('ControlOrMeta+a');
-  await page.keyboard.type('Cod');
+  await page.keyboard.type('Cod 1.5');
   await page.keyboard.press('Enter');
-  await atOnce(page).toContain('Cod, stock');
+  await atOnce(page).toContain('Cod 1.5, stock');
 
   await drag(page, [600, 400], [700, 440]);
   // The pipe, pushed across itself.
   await page.mouse.click(420, 400);
   expect(site.saves - saves, 'the worker is still at the first edits').toBeLessThan(3);
 
-  await expect.poll(async () => (await site.saved('made')).stocks?.[0]?.name, { timeout: 60_000 }).toBe('Cod');
-  await expect.poll(async () => element(await site.saved('made'), 'Cod').x, { timeout: 60_000 }).toBe(700);
+  await expect.poll(async () => (await site.saved('made')).stocks?.[0]?.name, { timeout: 60_000 }).toBe('"Cod 1.5"');
+  await expect.poll(async () => element(await site.saved('made'), '"Cod 1.5"').x, { timeout: 60_000 }).toBe(700);
   const model = await site.saved('made');
-  expect(element(model, 'Cod')).toMatchObject({ type: 'stock', x: 700, y: 440 });
+  expect(element(model, '"Cod 1.5"')).toMatchObject({ type: 'stock', x: 700, y: 440 });
   expect(element(model, 'birth rate')).toMatchObject({ type: 'aux', x: 500, y: 550 });
   expect(model.stocks[0].inflows).toEqual(['births']);
   const flow = element(model, 'births');
@@ -158,14 +158,14 @@ test('a model is made with a mouse and a keyboard while the worker is slow, save
   await holdWorker(page, { delay: 0 });
   await page.mouse.click(500, 550);
   await page.keyboard.press('Delete');
-  await atOnce(page).toEqual(['births, flow', 'Cod, stock']);
+  await atOnce(page).toEqual(['births, flow', 'Cod 1.5, stock']);
   await expect.poll(async () => (await site.saved('made')).auxiliaries ?? []).toEqual([]);
   await page.keyboard.press('ControlOrMeta+z');
-  await expect.poll(() => drawn(page)).toEqual(['births, flow', 'Cod, stock', 'birth rate, variable']);
+  await expect.poll(() => drawn(page)).toEqual(['births, flow', 'Cod 1.5, stock', 'birth rate, variable']);
   await expect.poll(async () => (await site.saved('made')).views![0].elements.length).toBe(5);
 
   await site.open(page, 'made', true);
-  await expect.poll(() => drawn(page)).toEqual(['births, flow', 'Cod, stock', 'birth rate, variable']);
+  await expect.poll(() => drawn(page)).toEqual(['births, flow', 'Cod 1.5, stock', 'birth rate, variable']);
   expect(await apart(page, 'made')).toBeLessThan(1);
 });
 
