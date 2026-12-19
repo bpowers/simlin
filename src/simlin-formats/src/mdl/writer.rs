@@ -3450,6 +3450,59 @@ fn cut_cloud_point(
     transform.point(x, y)
 }
 
+/// The elements the records of a segment draw, by uid: `elements`, and with
+/// each flow its clouds, wherever in the view they are.
+fn drawn_on_segment(
+    elements: &[&ViewElement],
+    flow_clouds: &HashMap<i32, Vec<&view_element::Cloud>>,
+) -> HashSet<i32> {
+    let mut drawn: HashSet<i32> = HashSet::new();
+    for element in elements {
+        match element {
+            ViewElement::Aux(_)
+            | ViewElement::Stock(_)
+            | ViewElement::Link(_)
+            | ViewElement::Alias(_) => {
+                drawn.insert(element.get_uid());
+            }
+            ViewElement::Flow(flow) => {
+                drawn.insert(flow.uid);
+                for cloud in flow_clouds.get(&flow.uid).into_iter().flatten() {
+                    drawn.insert(cloud.uid);
+                }
+            }
+            ViewElement::Cloud(_) | ViewElement::Module(_) | ViewElement::Group(_) => {}
+        }
+    }
+    drawn
+}
+
+/// The warning for an arrow whose ends no one view of the sketch draws.
+fn arrow_across_views_warning(
+    arrow: &ViewElement,
+    view_elements: &[ViewElement],
+    name_map: &HashMap<i32, &str>,
+    view_name: &str,
+) -> ExportWarning {
+    let named = |uid: i32| -> String {
+        // A ghost is called what it stands for.
+        let stands_for = view_elements.iter().find_map(|element| match element {
+            ViewElement::Alias(alias) if alias.uid == uid => Some(alias.alias_of_uid),
+            _ => None,
+        });
+        match name_map.get(&stands_for.unwrap_or(uid)) {
+            Some(name) => format!("'{}'", underbar_to_space(&collapse_display_newlines(name))),
+            None => "something not drawn".to_owned(),
+        }
+    };
+    let ends = arrow.referenced_uids();
+    let (from, to) = (named(ends[0]), named(ends[1]));
+    ExportWarning::new(format!(
+        "the arrow from {from} to {to} on the view '{view_name}' is not saved: one of its ends \
+         is on another view, and a Vensim arrow joins two things on one view"
+    ))
+}
+
 /// Remap merged/global datamodel UIDs into dense, view-local sketch IDs.
 ///
 /// Vensim sketches use small, contiguous IDs within each `V300` section, and
@@ -3489,25 +3542,7 @@ impl SketchUidRemap {
         elements: &[&ViewElement],
         flow_clouds: &HashMap<i32, Vec<&view_element::Cloud>>,
     ) -> Self {
-        // What the segment's records draw.
-        let mut drawn: HashSet<i32> = HashSet::new();
-        for element in elements {
-            match element {
-                ViewElement::Aux(_)
-                | ViewElement::Stock(_)
-                | ViewElement::Link(_)
-                | ViewElement::Alias(_) => {
-                    drawn.insert(element.get_uid());
-                }
-                ViewElement::Flow(flow) => {
-                    drawn.insert(flow.uid);
-                    for cloud in flow_clouds.get(&flow.uid).into_iter().flatten() {
-                        drawn.insert(cloud.uid);
-                    }
-                }
-                ViewElement::Cloud(_) | ViewElement::Module(_) | ViewElement::Group(_) => {}
-            }
-        }
+        let drawn = drawn_on_segment(elements, flow_clouds);
         let is_cut = |end: Option<&view_element::FlowPoint>| {
             end.and_then(|point| point.attached_to_uid)
                 .is_some_and(|uid| !drawn.contains(&uid))
@@ -3583,14 +3618,39 @@ impl SketchUidRemap {
         }
     }
 
+    /// A segment that draws each of `uids`, a datamodel UID and its record's.
+    #[cfg(test)]
+    fn of_records(uids: &[(i32, i32)]) -> Self {
+        Self {
+            element_uids: uids.iter().copied().collect(),
+            valve_uids: HashMap::new(),
+            pipe_start_uids: HashMap::new(),
+            cut_ends: HashMap::new(),
+        }
+    }
+
+    /// `link` drawn first, and its ends under their own UIDs.
+    #[cfg(test)]
+    fn of_link(link: &view_element::Link) -> Self {
+        let own = |uid| (uid, uid);
+        Self::of_records(&[own(link.from_uid), own(link.to_uid), (link.uid, 1)])
+    }
+
     /// The clouds `flow_uid`'s cut ends are written with; none for a flow the
     /// segment draws whole.
     fn cut_ends(&self, flow_uid: i32) -> CutEnds {
         self.cut_ends.get(&flow_uid).copied().unwrap_or_default()
     }
 
+    /// The UID of the record that draws the element `old_uid`, which must be
+    /// one the segment draws. Another's datamodel UID is not a stand-in for
+    /// it: it is the UID of some other record of the segment. A record that
+    /// names an element the segment does not draw is not written
+    /// (`cut_ends`, `write_view_segment`); 0 is no record's UID.
     fn element_uid(&self, old_uid: i32) -> i32 {
-        self.element_uids.get(&old_uid).copied().unwrap_or(old_uid)
+        let uid = self.element_uids.get(&old_uid).copied();
+        debug_assert!(uid.is_some(), "the segment does not draw element {old_uid}");
+        uid.unwrap_or(0)
     }
 
     fn valve_uid(&self, flow_uid: i32) -> Option<i32> {
@@ -4109,7 +4169,7 @@ fn write_flow_pipe_connectors_with_context(
 /// Write a type 12 line for a Cloud element.
 #[cfg(test)]
 fn write_cloud_element(buf: &mut String, cloud: &view_element::Cloud) {
-    let remap = SketchUidRemap::dense_for_segment(&[], &HashMap::new());
+    let remap = SketchUidRemap::of_records(&[(cloud.uid, cloud.uid)]);
     write_cloud_element_with_context(buf, cloud, SketchTransform::identity(), &remap);
 }
 
@@ -4204,8 +4264,7 @@ fn write_link_element(
     elem_positions: &HashMap<i32, (i32, i32)>,
     use_lettered_polarity: bool,
 ) {
-    let element = ViewElement::Link(link.clone());
-    let remap = SketchUidRemap::dense_for_segment(&[&element], &HashMap::new());
+    let remap = SketchUidRemap::of_link(link);
     write_link_element_with_context(
         buf,
         link,
@@ -4950,7 +5009,26 @@ impl MdlWriter {
             }
         }
 
-        let uid_remap = SketchUidRemap::dense_for_segment(elements, &flow_clouds);
+        // An arrow names its ends by their records in its own segment, so one
+        // with an end drawn in another has no spelling here.
+        let drawn = drawn_on_segment(elements, &flow_clouds);
+        let (elements, cut): (Vec<&ViewElement>, Vec<&ViewElement>) =
+            elements.iter().partition(|element| match element {
+                ViewElement::Link(link) => {
+                    drawn.contains(&link.from_uid) && drawn.contains(&link.to_uid)
+                }
+                _ => true,
+            });
+        for arrow in cut {
+            self.warnings.push(arrow_across_views_warning(
+                arrow,
+                view_elements,
+                name_map,
+                view_name,
+            ));
+        }
+
+        let uid_remap = SketchUidRemap::dense_for_segment(&elements, &flow_clouds);
         let view_title = sanitize_view_title_for_mdl(view_name);
         writeln!(self.buf, "*{}", view_title).unwrap();
 
@@ -4962,7 +5040,7 @@ impl MdlWriter {
             );
         }
 
-        for elem in elements {
+        for elem in &elements {
             match elem {
                 ViewElement::Aux(aux) => {
                     write_aux_element_with_context(&mut self.buf, aux, transform, &uid_remap);

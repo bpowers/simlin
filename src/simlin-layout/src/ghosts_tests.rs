@@ -186,7 +186,7 @@ fn a_link_is_drawn_from_the_nearest_drawing_of_its_source() {
         let mut out = elements(ghost_x);
         let mut scene = Scene::from_elements(&out, &|_| false);
         let before = scene.links.clone();
-        let moved = choose_origins(&mut scene, &mut out, |_| true);
+        let moved = choose_origins(&mut scene, &mut out, |_| true, |_, _| true);
         assert_eq!(moved, from == 3, "a ghost at {ghost_x}");
         let ViewElement::Link(l) = &out[3] else {
             unreachable!()
@@ -194,7 +194,12 @@ fn a_link_is_drawn_from_the_nearest_drawing_of_its_source() {
         assert_eq!(l.from_uid, from, "a ghost at {ghost_x}");
         assert!(scene.links == before, "the scene is as it was");
         let mut out = elements(ghost_x);
-        assert!(!choose_origins(&mut scene, &mut out, |_| false));
+        assert!(!choose_origins(
+            &mut scene,
+            &mut out,
+            |_| false,
+            |_, _| true
+        ));
         assert!(out == elements(ghost_x));
     }
 }

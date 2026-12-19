@@ -34,6 +34,7 @@ mod scene_gen;
 #[cfg(test)]
 #[path = "scene_sweep_tests.rs"]
 mod scene_sweep_tests;
+mod sheets;
 mod terminal;
 #[cfg(test)]
 mod test_support;
@@ -51,6 +52,7 @@ pub use gesture::{
 };
 pub use hit::{Hit, HitIndex, HitPart, hit_test};
 pub use preview::{Preview, preview};
+pub use sheets::{Sheets, put_on_sheets};
 
 pub(crate) use edit_view::{derived_operations, edited_view, keep_unsaid};
 // The flow geometry incremental layout routes through when an edit re-attaches
