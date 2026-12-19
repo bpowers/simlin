@@ -37,10 +37,10 @@ import {
   calcViewBox,
   displayName,
   labelRadii,
-  encodeNameNewlines,
   plainDeserialize,
   plainSerialize,
   sanitizeLabelInput,
+  storedName,
   Point,
   Rect,
   screenToCanvasPoint,
@@ -236,6 +236,7 @@ export interface CanvasProps {
   // Returns an error message when the host refuses the name (it names another
   // variable or a pending create); the inline name editor then stays open and
   // shows it, and nothing is committed.
+  // `oldName` is the element's name as stored, `newName` the text typed.
   onRenameVariable: (oldName: string, newName: string) => string | undefined | void;
   onSetSelection: (selected: ReadonlySet<UID>) => void;
   // A gesture released with an edit to commit (see GestureCommit).
@@ -338,7 +339,7 @@ interface CanvasRefs {
 
   // The props.view offset/zoom VALUE observed while no gesture was live. The
   // external-override effect compares props.view against this to detect a
-  // non-gesture view change (centerVariable, navigation, undo) mid-gesture.
+  // non-gesture view change (centerVariable, navigation) mid-gesture.
   // Compared by value (not identity) so a content-equal republished snapshot does
   // not look like an external change.
   viewBaseline: { x: number; y: number; zoom: number } | undefined;
@@ -1398,14 +1399,14 @@ export const Canvas = React.memo(function Canvas(props: CanvasProps): React.Reac
       return;
     }
 
-    // Names persist line breaks as literal backslash-n (see displayName); the
-    // rename path encodes in rename-ops.ts (relabelVariable), the create path
-    // here. A refused name keeps the editor open with the host's message, so
-    // the user can pick another name without losing the element.
+    // A typed name is stored as storedName spells it; the rename path does that
+    // in rename-ops.ts (relabelVariable), the create path here. A refused name
+    // keeps the editor open with the host's message, so the user can pick
+    // another name without losing the element.
     const refusal =
       edit.draft !== undefined
-        ? latest.current.props.onCreateVariable({ ...element, name: encodeNameNewlines(newName) } as ViewElement)
-        : latest.current.props.onRenameVariable(displayName(element.name), newName);
+        ? latest.current.props.onCreateVariable({ ...element, name: storedName(newName) } as ViewElement)
+        : latest.current.props.onRenameVariable(element.name, newName);
     if (typeof refusal === 'string') {
       setNameError(refusal);
       return;
@@ -1667,11 +1668,10 @@ export const Canvas = React.memo(function Canvas(props: CanvasProps): React.Reac
   // ---- External-view override (issue #707) --------------------------------
   // While a gesture owns the live viewport, props.view is expected to stay put
   // (a gesture does not commit mid-flight). If props.view's offset/zoom VALUE
-  // nonetheless changes, some other source moved the view -- centerVariable,
-  // module navigation, or an undo that restored a different viewport -- and that
-  // external view must win: drop the live viewport and cancel any pending
-  // momentum/wheel commit, with no stray commit of the abandoned gesture. A
-  // self-commit clears the live viewport in the same React commit as its
+  // nonetheless changes, some other source moved the view -- centerVariable or
+  // module navigation -- and that external view must win: drop the live viewport
+  // and cancel any pending momentum/wheel commit, with no stray commit of the
+  // abandoned gesture. A self-commit clears the live viewport in the same React commit as its
   // optimistic props.view update, so it is never observed here as still-live.
   // Comparison is by value against a baseline tracked while idle, so a
   // content-equal republished snapshot (new identity, same viewport) is ignored.

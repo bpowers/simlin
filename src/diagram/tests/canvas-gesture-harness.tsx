@@ -539,7 +539,7 @@ export interface CanvasHarness {
   resize: (width: number, height: number) => void;
   /**
    * Push a new `props.view` with an overridden viewBox offset / zoom, modeling an
-   * EXTERNAL viewport change (centerVariable, module navigation, undo) -- i.e. one
+   * EXTERNAL viewport change (centerVariable, module navigation) -- i.e. one
    * that did not originate from a canvas gesture.
    */
   setViewport: (next: { x?: number; y?: number; zoom?: number }) => void;

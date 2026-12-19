@@ -42,7 +42,7 @@ describe('SVG rendering cross-language comparison', () => {
     'test/arrays1/arrays.stmx',
   ];
 
-  function expectIdenticalSvg(xmileData: Uint8Array): void {
+  function expectIdenticalSvg(xmileData: Uint8Array): string {
     // Rust rendering via WASM
     const projectPtr = simlin_project_open_xmile(xmileData);
 
@@ -69,6 +69,7 @@ describe('SVG rendering cross-language comparison', () => {
     }
 
     expect(rustSvg).toBe(tsSvg);
+    return rustSvg;
   }
 
   for (const modelFile of testModels) {
@@ -127,6 +128,32 @@ describe('SVG rendering cross-language comparison', () => {
   </model>
 </xmile>`;
     expectIdenticalSvg(new TextEncoder().encode(xmile));
+  });
+
+  // A name with a period is stored in quotes, which are not part of the label.
+  it('produces identical SVG, without the quotes, for a quoted name', () => {
+    const xmile = `<?xml version="1.0" encoding="utf-8"?>
+<xmile version="1.0" xmlns="http://docs.oasis-open.org/xmile/ns/XMILE/v1.0">
+  <header><name>quotes</name><vendor>simlin</vendor><product version="1.0">simlin</product></header>
+  <sim_specs><start>0</start><stop>1</stop><dt>1</dt></sim_specs>
+  <model>
+    <variables>
+      <stock name="&quot;Level 1.5&quot;"><eqn>1</eqn></stock>
+      <aux name="&quot;Goal 1.5&quot;"><eqn>1</eqn></aux>
+    </variables>
+    <views>
+      <view>
+        <stock name="&quot;Level 1.5&quot;" x="200" y="100"/>
+        <aux name="&quot;Goal 1.5&quot;" x="100" y="200"/>
+        <alias uid="9" x="300" y="200"><of>&quot;Goal 1.5&quot;</of></alias>
+      </view>
+    </views>
+  </model>
+</xmile>`;
+    const svg = expectIdenticalSvg(new TextEncoder().encode(xmile));
+    expect(svg.match(/Goal 1\.5/g)).toHaveLength(2);
+    expect(svg).toContain('Level 1.5');
+    expect(svg).not.toContain('&quot;');
   });
 
   // The takeoffs whose arc no slope describes: exactly half a circle, whose

@@ -42,6 +42,7 @@ import {
   MaintenanceEditBound,
   MaxUndoSize,
   convertErrorDetails,
+  type EngineApi,
   type ProjectSnapshot,
 } from '../project-controller';
 import {
@@ -1090,7 +1091,7 @@ describe('ProjectController undo/redo gating', () => {
     await controller.dispose();
   });
 
-  it('a queued undo blocks further undo and flags undoRedoQueued; landing restores, bumps the token, and resets viewports', async () => {
+  it('a queued undo blocks further undo and flags undoRedoQueued; landing restores, bumps the token, and keeps the window', async () => {
     const original = validProjectJson({
       auxiliaries: [{ name: 'a', equation: '1' }],
       mainViewElements: [{ type: 'aux', uid: 1, name: 'a', x: 0, y: 0 }],
@@ -1099,7 +1100,8 @@ describe('ProjectController undo/redo gating', () => {
     const engine = makeFakeEngine({ json: project.json, onApplyPatch: project.apply });
     // The reopened engine serializes the pre-edit project, as libsimlin does
     // when it opens the history snapshot.
-    const reopened = makeFakeEngine({ json: () => original });
+    const restored = statefulProject(original);
+    const reopened = makeFakeEngine({ json: restored.json, onApplyPatch: restored.apply });
     const { config, openedWith } = makeControllerConfig({ engines: [engine, reopened], format: 'json' });
     const controller = new ProjectController(config);
     await controller.openInitialProject();
@@ -1121,8 +1123,10 @@ describe('ProjectController undo/redo gating', () => {
     expect(s.undoRedoQueued).toBe(false);
     expect(s.token).toBe(tokenBefore + 1);
     expect(s.canRedo).toBe(true);
-    // The live viewport map was reset: the rendered view is the restored one.
-    expect(view(controller).zoom).toBe(1);
+    // The element went back; the window did not.
+    expect((view(controller).elements[0] as AuxViewElement).x).toBe(0);
+    expect(view(controller).zoom).toBe(3);
+    expect(view(controller).viewBox.x).toBe(77);
     // The reopen installs the new engine and releases the old one.
     expect(engine.disposeCount).toBe(1);
     await controller.dispose();
@@ -2298,6 +2302,146 @@ describe('convertErrorDetails', () => {
     expect(varWarnings.get('advisory')).toEqual([{ code: 32, details: 'reason for advisory' }]);
     // Without a bare reason the message stands in.
     expect(varWarnings.get('bare')).toEqual([{ code: 32, details: 'formatted message for bare' }]);
+  });
+});
+
+// Undo and redo take back edits, not where the user is looking. Each snapshot in
+// the history carries the windows of the moment it was recorded, so without this
+// an undo jumps the view away from what it changed and saves the project so.
+describeWithEngine('the windows of an undone or redone project, on the real engine', () => {
+  type Window = { x: number; y: number; width: number; height: number; zoom: number };
+
+  // One more model than the consecutive items the executor runs before it saves.
+  const CHILDREN = Array.from({ length: MaintenanceEditBound + 1 }, (_, i) => `child${i}`);
+  const at = (x: number, zoom = 1): Window => ({ x, y: x / 2, width: 800, height: 600, zoom });
+  const model = (name: string, extra: Record<string, unknown> = {}) => ({
+    name,
+    auxiliaries: [{ name: 'a', equation: '1' }],
+    views: [
+      { elements: [{ type: 'aux', uid: 1, name: 'a', x: 0, y: 0 }], viewBox: { x: 0, y: 0, width: 800, height: 600 } },
+    ],
+    ...extra,
+  });
+
+  async function open(): Promise<{
+    controller: ProjectController;
+    errors: Error[];
+    // The windows of the last save, by model.
+    saved: () => Record<string, Window>;
+    shown: () => Record<string, Window>;
+    pan: (modelName: string, window: Window) => Promise<void>;
+    move: () => Promise<void>;
+    undoRedo: (direction: 'undo' | 'redo') => Promise<void>;
+    elementX: () => number;
+  }> {
+    const engine = await loadEngine();
+    const errors: Error[] = [];
+    let lastSave = '';
+    const controller = new ProjectController({
+      initialProjectVersion: 1,
+      input: {
+        format: 'json',
+        data: JSON.stringify({
+          name: 'windows',
+          simSpecs: { startTime: 0, endTime: 3, dt: '1' },
+          models: [
+            model('main', { modules: [{ name: 'delayed', modelName: FAKE_STDLIB_MODEL_NAME }] }),
+            ...CHILDREN.map((c) => model(c)),
+          ],
+        }),
+      },
+      openProtobuf: (data) => engine.Project.openProtobuf(data) as unknown as Promise<EngineApi>,
+      openJson: (data) => engine.Project.openJson(data) as unknown as Promise<EngineApi>,
+      save: async (project, version) => {
+        lastSave = project.data as string;
+        return version + 1;
+      },
+      onError: (err) => errors.push(err),
+    });
+    await controller.openInitialProject();
+    await controller.whenIdle();
+    const windows = (models: Iterable<readonly [string, StockFlowView | undefined]>): Record<string, Window> => {
+      const out: Record<string, Window> = {};
+      for (const [name, v] of models) {
+        if (v !== undefined && !isStdlibModel(name)) {
+          out[name] = { ...v.viewBox, zoom: v.zoom };
+        }
+      }
+      return out;
+    };
+    const viewsOf = (project: { models: ReadonlyMap<string, { views: readonly StockFlowView[] }> }) =>
+      windows([...project.models].map(([name, m]) => [name, m.views[0]] as const));
+    return {
+      controller,
+      errors,
+      saved: () => viewsOf(projectFromJson(JSON.parse(lastSave) as JsonProject)),
+      shown: () => viewsOf(controller.getSnapshot().project!),
+      pan: async (modelName, { zoom, ...viewBox }) => {
+        controller.setViewport(modelName, { viewBox, zoom });
+        await controller.whenIdle();
+      },
+      move: async () => {
+        expect(await controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 10) })).toBe(
+          true,
+        );
+        await controller.whenIdle();
+      },
+      undoRedo: async (direction) => {
+        controller.undoRedo(direction);
+        await controller.whenIdle();
+      },
+      elementX: () => (view(controller).elements[0] as AuxViewElement).x,
+    };
+  }
+
+  it('stay where the user panned them, on the screen and in what is saved', async () => {
+    const p = await open();
+    await p.pan('main', at(-500));
+    await p.move();
+    await p.pan('main', at(-900, 2));
+
+    await p.undoRedo('undo');
+    expect(p.elementX()).toBe(0);
+    expect(p.shown().main).toEqual(at(-900, 2));
+    expect(p.saved()).toEqual(p.shown());
+
+    // The window may move between an undo and its redo.
+    await p.pan('main', at(-1300, 0.5));
+    await p.undoRedo('redo');
+    expect(p.elementX()).toBe(10);
+    expect(p.shown().main).toEqual(at(-1300, 0.5));
+    expect(p.saved()).toEqual(p.shown());
+    expect(p.errors).toEqual([]);
+    await p.controller.dispose();
+  });
+
+  it('are kept for every model, and one save carries them all however many moved', async () => {
+    const p = await open();
+    await p.move();
+    for (const [i, child] of CHILDREN.entries()) {
+      await p.pan(child, at(-100 * (i + 1)));
+    }
+    await p.undoRedo('undo');
+    const expected = Object.fromEntries([
+      ['main', at(0)],
+      ...CHILDREN.map((child, i) => [child, at(-100 * (i + 1))] as const),
+    ]);
+    expect(p.shown()).toEqual(expected);
+    expect(p.saved()).toEqual(expected);
+    expect(p.errors).toEqual([]);
+    await p.controller.dispose();
+  });
+
+  it("include a library model's, which is never stored", async () => {
+    const p = await open();
+    const zoom = (): number => view(p.controller, FAKE_STDLIB_MODEL_NAME).zoom;
+    await p.move();
+    await p.pan(FAKE_STDLIB_MODEL_NAME, at(-40, 1.5));
+    expect(zoom()).toBe(1.5);
+    await p.undoRedo('undo');
+    expect(zoom()).toBe(1.5);
+    expect(p.errors).toEqual([]);
+    await p.controller.dispose();
   });
 });
 

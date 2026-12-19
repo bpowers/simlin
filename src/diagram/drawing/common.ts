@@ -72,9 +72,17 @@ export function calcViewBox(elements: readonly (Rect | undefined)[]): Rect | und
   return bounds;
 }
 
-// FIXME: this is copied from sd.js
+// A stored name without the quotes around the whole of it: how the name has to
+// be spelled, and not part of what it is called. A name quoted in parts is left
+// as it is. storedName puts the quotes back when a name needs them.
+const withoutQuotes = (name: string): string => {
+  return /^"((?:\\"|[^"])*)"$/.exec(name)?.[1] ?? name;
+};
+
+// The text of a label for a stored name; `display_name` in
+// src/simlin-diagram/src/common.rs is the same rule.
 export const displayName = (name: string): string => {
-  return name.replace(/\\n/g, '\n').replace(/_/g, ' ');
+  return withoutQuotes(name).replace(/\\n/g, '\n').replace(/_/g, ' ');
 };
 
 // Normalize a user-entered label before committing it as a variable name:
@@ -98,10 +106,19 @@ export const encodeNameNewlines = (name: string): string => {
   return name.replace(/\n/g, '\\n');
 };
 
+// The spelling a name typed into a label is stored under: line breaks encoded,
+// and a name with a period in quotes. The engine reads a period outside quotes
+// as what separates a module from its variable, so a variable stored under such
+// a name cannot be read by any equation and stops the whole model from running.
+export const storedName = (typed: string): string => {
+  const name = encodeNameNewlines(typed);
+  return name.includes('.') && !name.includes('"') ? `"${name}"` : name;
+};
+
 // Convert a display name to a single-line searchable format.
 // Handles both actual newlines (from XMILE parsing) and escaped newlines (from edits).
 export const searchableName = (name: string): string => {
-  return name.replace(/\\n|\n/g, ' ');
+  return withoutQuotes(name).replace(/\\n|\n/g, ' ');
 };
 
 // FIXME: this is sort of gross, but works.  The main use is to check

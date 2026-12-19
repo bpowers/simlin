@@ -221,6 +221,30 @@ describe('HostedWebEditor save-failure surface', () => {
     expect(countPosts(fetchMock)).toBe(2);
   });
 
+  test('a project too large to save says so, keeps the edits, and saves once it is smaller', async () => {
+    let tooLarge = true;
+    const { fetchMock } = await renderLoaded(
+      fetchWithPost(async () =>
+        tooLarge
+          ? jsonResponse(413, { error: 'this project is too large to save' })
+          : jsonResponse(200, { version: 6 }),
+      ),
+    );
+
+    expect(await save(5)).toBeUndefined();
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toMatch(/too large to save/i);
+    // How to keep the work meanwhile, by the name the menu gives it.
+    expect(alert.textContent).toContain('Download model');
+    expect(screen.getByTestId('editor-stub')).not.toBeNull();
+
+    // The next edit may be the one that makes it small enough.
+    tooLarge = false;
+    expect(await save(5)).toBe(6);
+    expect(countPosts(fetchMock)).toBe(2);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   test('a subsequently successful save clears the failure surface', async () => {
     let post: () => Promise<Response> = () => Promise.reject(new Error('connection refused'));
     await renderLoaded(fetchWithPost(() => post()));

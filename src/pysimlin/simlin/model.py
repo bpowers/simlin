@@ -33,7 +33,7 @@ from ._widget_core import user_stacklevel
 from .analysis import Analysis, Link, LinkPolarity, Loop, LoopPolarity, Partition
 from .diagram import Diagram
 from .errors import (
-    ErrorCode,
+    ErrorKind,
     ErrorSeverity,
     SimlinAssetError,
     SimlinDependencyError,
@@ -1165,14 +1165,17 @@ class Model:
     def check_units(self) -> tuple[UnitIssue, ...]:
         """Check dimensional consistency of equations.
 
-        Returns tuple of unit issues found.
+        Lists every problem with units: a mismatch in an equation or between
+        variables, and units that do not parse or are declared twice. The
+        message says what is wrong; ``expected_units`` and ``actual_units``
+        are None, since the engine reports the two only within the message.
 
         Returns:
             Tuple of UnitIssue objects, or empty tuple if no unit issues
 
         Example:
-            >>> issues = model.check_units()
-            >>> errors = [i for i in issues if i.expected_units != i.actual_units]
+            >>> for issue in model.check_units():
+            ...     print(f"{issue.variable}: {issue.message}")
         """
         if self._project is None:
             return ()
@@ -1181,7 +1184,7 @@ class Model:
         unit_issues = []
 
         for detail in error_details:
-            if detail.code == ErrorCode.UNIT_DEFINITION_ERRORS:
+            if detail.kind == ErrorKind.UNITS:
                 issue = UnitIssue(
                     variable=detail.variable_name or "",
                     message=detail.message,

@@ -47,7 +47,8 @@ For build/test/lint commands, see [docs/dev/commands.md](/docs/dev/commands.md).
   The bundler-facing constraints (inline `new Worker(new URL(...))` pattern, classic-worker downgrade under UMD, `publicPath: 'auto'` deriving from `self.location` in classic worker chunks) are documented in the module header; `backend-factory.browser.ts` and `engine-worker.ts` are the two consumers
 - `src/internal/` -- Internal modules (project, model, memory, error, import-export)
 - `src/internal/wasmgen.ts` -- `simlin_model_compile_to_wasm` FFI wrapper + the pure `parseWasmLayout` / `readStridedSeries` / `decodeWasmError` decoders for the per-model wasm blob (re-exported via `@simlin/engine/internal`)
-- `src/internal/canonicalize.ts` -- pure `canonicalizeIdent`, a faithful port of the Rust canonicalizer (used to resolve caller names to wasm-layout slots); not re-exported from the `internal` barrel
+- `src/internal/canonicalize.ts` -- pure `canonicalizeIdent`, a faithful port of the Rust canonicalizer and the only one in TypeScript: `@simlin/core/canonicalize` re-exports it for the editor, and here it resolves caller names to wasm-layout slots.
+  It imports nothing, so that core can load it without the engine; not re-exported from the `internal` barrel
 
 ## Contracts
 
@@ -85,7 +86,8 @@ For build/test/lint commands, see [docs/dev/commands.md](/docs/dev/commands.md).
 - `tests/worker-backend.test.ts`, `tests/worker-server.test.ts`, `tests/direct-backend.test.ts` -- Backend tests
 - `tests/race.test.ts` -- Concurrency tests
 - `tests/cleanup.test.ts` -- Resource cleanup tests
-- `tests/wasmgen.test.ts`, `tests/canonicalize.test.ts` -- Unit tests for the pure layout decoders and `canonicalizeIdent`
+- `tests/wasmgen.test.ts` -- Unit tests for the pure layout decoders
+- `tests/canonicalize.test.ts` -- `canonicalizeIdent` against the engine's own answers, for every variable of every model under `test/` and a list of unusual spellings
 - `tests/wasm-browser.test.ts` -- The browser flavor's source resolution: no source adopts the bundler-instantiated artifact (stubbed via an `rstest.config.mts` alias on the `.wasm` import, `tests/stubs/browser-wasm-stub.ts`), while bytes / module / URL / provider / `configureWasm` instantiate the caller's source and never touch the bundle
 - `tests/wasm-supplied.test.ts` -- The host-supplied flavor and the shared runtime core: every `WasmSource` shape (ArrayBuffer, offset `Uint8Array` view, precompiled module, URL via global `fetch`, provider function, `configureWasm` override), the loud no-source failure, single-flight and retry-after-failure semantics, `adoptInstance` memory selection
 - `tests/worker-trampoline.test.ts` -- Unit tests for the cross-origin worker trampoline (origin decision, trampoline source, spawn interception with fake Worker/URL)

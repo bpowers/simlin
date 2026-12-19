@@ -25,6 +25,7 @@ const NODE_ENV_TESTS = [
   'tests/module-patch.test.ts',
   'tests/module-wiring.test.ts',
   'tests/project-controller-connector-sync.test.ts',
+  'tests/project-controller-memory.test.ts',
   'tests/project-controller.test.ts',
   'tests/svg-rendering.test.ts',
 ];
@@ -42,6 +43,7 @@ const resolve = {
     // Trailing `$` is an exact match, so specific entries precede prefixes.
     '@simlin/engine/internal/wasm$': path.join(engineSrc, 'internal/wasm.node.ts'),
     '@simlin/engine/internal/backend-factory$': path.join(engineSrc, 'backend-factory.direct.ts'),
+    '@simlin/engine/internal': path.join(engineSrc, 'internal'),
     '@simlin/engine$': path.join(engineSrc, 'index.ts'),
     // Bare `@simlin/core` would otherwise resolve the directory through its
     // package.json "main", i.e. back to lib/.

@@ -73,9 +73,21 @@ pub(crate) fn svg_circle(c: &Circle) -> String {
     )
 }
 
-/// Replaces `\\n` with newline and `_` with space, matching the TS displayName
+/// The text of a label for a stored name: `\\n` is a line break, `_` a space, and
+/// quotes around the whole name are how it has to be spelled and not part of
+/// what it is called. `displayName` in `src/diagram/drawing/common.ts` is the
+/// same rule.
 pub fn display_name(name: &str) -> String {
-    name.replace("\\n", "\n").replace('_', " ")
+    without_quotes(name).replace("\\n", "\n").replace('_', " ")
+}
+
+/// `name` without the quotes around the whole of it; a name quoted in parts
+/// (`"a.b"."c.d"`) is left as it is.
+fn without_quotes(name: &str) -> &str {
+    name.strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .filter(|inner| !inner.replace("\\\"", "").contains('"'))
+        .unwrap_or(name)
 }
 
 /// Escape text content for XML (inside elements)
@@ -220,6 +232,24 @@ mod tests {
         assert_eq!(display_name("no_changes\\nhere"), "no changes\nhere");
         assert_eq!(display_name(""), "");
         assert_eq!(display_name("plain"), "plain");
+    }
+
+    /// The rows of `displayName`'s table in `src/diagram/tests/common.test.ts`.
+    #[test]
+    fn display_name_leaves_out_quotes_around_the_whole_name() {
+        for (stored, shown) in [
+            ("\"Goal_1.5_for_Temperature\"", "Goal 1.5 for Temperature"),
+            ("\"two\\nlines 1.5\"", "two\nlines 1.5"),
+            ("\"say \\\"x\\\" 1.5\"", "say \\\"x\\\" 1.5"),
+            ("\"a.b\".\"c.d\"", "\"a.b\".\"c.d\""),
+            ("a.\"b.c\"", "a.\"b.c\""),
+            ("5\" pipe", "5\" pipe"),
+            ("\"open", "\"open"),
+            ("\"\"", ""),
+            ("\"", "\""),
+        ] {
+            assert_eq!(display_name(stored), shown, "{stored}");
+        }
     }
 
     #[test]

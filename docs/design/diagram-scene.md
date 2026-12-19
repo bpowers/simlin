@@ -161,7 +161,7 @@ Theme tokens:
 }
 ```
 
-- `lines` are display text: the stored `\n` escape already split into lines and `_` shown as a space (`display_name`).
+- `lines` are display text: the stored `\n` escape already split into lines, `_` shown as a space, and quotes around the whole name left out (`display_name`).
 - Each line's `x, y` is its text anchor point.
   `anchor` is SVG `text-anchor` (`start`, `middle`, `end`) around `x`.
   With `baseline: "alphabetic"`, `y` is the alphabetic baseline; with `baseline: "hanging"` (group labels), `y` is the top of the line box, so the line's alphabetic baseline is `y` plus the font's ascent at `fontSize`.

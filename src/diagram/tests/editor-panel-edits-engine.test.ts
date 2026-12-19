@@ -67,6 +67,7 @@ import { ELEMENT_TO_NODE } from 'slate-dom';
 
 import * as react from 'react' with { rstest: 'importActual' };
 
+import { canonicalize } from '@simlin/core/canonicalize';
 import type { JsonModelOperation, JsonProject, JsonProjectPatch } from '@simlin/engine';
 
 import { ProjectController } from '../project-controller';
@@ -177,6 +178,10 @@ const auxiliaries: JsonVar[] = [
     },
   },
   { name: 'a2a with lookup', graphicalFunction: table, ...applyToAll('TIME') },
+  // Names the engine reads by the parts of its rule that are easy to get wrong.
+  // The period is the character that saved projects hold.
+  { name: '"target 1\u{2024}5"', equation: '1' },
+  { name: 'gap__in__name', equation: '1' },
   {
     name: 'data',
     equation: '0',
@@ -196,9 +201,13 @@ const modules: JsonVar[] = [
 const all = [...stocks, ...flows, ...auxiliaries, ...modules];
 const uidOf = (name: string): number => 1 + all.findIndex((v) => v.name === name);
 
+// Projects imported from Vensim are stored with element names that lack their
+// variable's quotes.
+const elementNames: Record<string, string> = { '"target 1\u{2024}5"': 'Target_1.5' };
+
 function viewElements(): unknown[] {
   return all.map((v, i) => {
-    const at = { uid: i + 1, name: v.name, x: 100 + 60 * i, y: 100 };
+    const at = { uid: i + 1, name: elementNames[v.name] ?? v.name, x: 100 + 60 * i, y: 100 };
     if (stocks.includes(v)) {
       return { type: 'stock', ...at };
     } else if (flows.includes(v)) {
@@ -413,11 +422,11 @@ const ROWS: ReadonlyArray<{ name: string; shape: EquationShape }> = [
   { name: 'with lookup', shape: 'equation' },
   { name: 'uneven lookup', shape: 'equation' },
   { name: 'a2a with lookup', shape: 'applyToAll' },
+  { name: '"target 1\u{2024}5"', shape: 'equation' },
+  { name: 'gap__in__name', shape: 'equation' },
   { name: 'data', shape: 'equation' },
   { name: 'mod', shape: 'module' },
 ];
-
-const identOf = (name: string): string => name.replace(/ /g, '_');
 
 function withEquation(v: JsonVar, shape: EquationShape, equation: string): Record<string, unknown> {
   if (shape === 'applyToAll') {
@@ -442,7 +451,7 @@ describeWithEngine('details-panel edits on the real engine', () => {
     it(`${name}: an edit changes the one field it names, and undo takes it back`, async () => {
       const m = await mount();
       const original = await m.engineVariables();
-      const ident = identOf(name);
+      const ident = canonicalize(name);
       const states = [original];
 
       const step = async (
@@ -828,7 +837,7 @@ describeWithEngine('details-panel edits on the real engine', () => {
       });
       await m.settle();
       expect(await m.engineVariables()).toEqual(before);
-      expect(lastOps(m)).toEqual([{ type: 'setLookup', payload: { ident: identOf(name), lookup: null } }]);
+      expect(lastOps(m)).toEqual([{ type: 'setLookup', payload: { ident: canonicalize(name), lookup: null } }]);
       expect(alerts()).toEqual([]);
     });
   }
