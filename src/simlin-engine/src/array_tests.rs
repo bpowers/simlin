@@ -3490,7 +3490,7 @@ mod vector_elm_map_tests {
             .indexed_dimension("D", 3)
             .array_with_ranges("source[D]", vec![("1", "10"), ("2", "20"), ("3", "30")])
             .array_with_ranges("offsets[D]", vec![("1", "0"), ("2", "2"), ("3", "5")])
-            .array_aux("result[D]", "vector_elm_map(source[*], offsets[*])")
+            .array_aux("result[D]", "vector_elm_map(source[1], offsets[*])")
     }
 
     #[test]
@@ -3528,7 +3528,7 @@ mod vector_elm_map_tests {
             .indexed_dimension("D", 2)
             .array_with_ranges("source[D]", vec![("1", "100"), ("2", "200")])
             .array_with_ranges("offsets[D]", vec![("1", "-1"), ("2", "0")])
-            .array_aux("result[D]", "vector_elm_map(source[*], offsets[*])");
+            .array_aux("result[D]", "vector_elm_map(source[1], offsets[*])");
         let vals = project.vm_result("result");
         assert_eq!(vals.len(), 2, "expected 2 elements");
         assert!(
@@ -3668,12 +3668,9 @@ mod vector_elm_map_tests {
         assert_strict_slice_oob(&project.vm_result("f"));
     }
 
-    // AC6.4 defense-in-depth: a 1-D source[*] argument has base = 0 for all
-    // result elements (no ActiveDimRef element reference), so genuine Vensim
-    // reduces to result[i] = source[round(offset[i])] over the full source.
-    // This is what the pre-fix VM already did for the 1-D shape, so it must
-    // stay byte-identical after the base+full-source correction (the fold
-    // must not regress the 1-D case).
+    // A source that names the first element has base = 0 for all result
+    // elements, so the mapping is result[i] = source[round(offset[i])] over the
+    // full source.
     #[test]
     fn one_d_source_base_is_zero_vm() {
         let project = TestProject::new("vem_1d_base_zero_vm")
@@ -3686,7 +3683,7 @@ mod vector_elm_map_tests {
                 "offsets[D]",
                 vec![("1", "3"), ("2", "1"), ("3", "0"), ("4", "2")],
             )
-            .array_aux("result[D]", "vector_elm_map(source[*], offsets[*])");
+            .array_aux("result[D]", "vector_elm_map(source[1], offsets[*])");
         // base=0 for every element: result[i] = source[offsets[i]]
         // = [source[3], source[1], source[0], source[2]] = [40,20,10,30].
         project.assert_vm_result("result", &[40.0, 20.0, 10.0, 30.0]);
@@ -3704,11 +3701,11 @@ mod arrayed_except_hoisting_tests {
             .indexed_dimension("D", 3)
             .array_with_ranges("source[D]", vec![("1", "10"), ("2", "20"), ("3", "30")])
             .array_with_ranges("offsets[D]", vec![("1", "2"), ("2", "0"), ("3", "1")])
-            // Default: vector_elm_map(source[*], offsets[*]) -> [30, 10, 20]
+            // Default: vector_elm_map(source[1], offsets[*]) -> [30, 10, 20]
             // Override element 3 = 42
             .array_with_default_and_overrides(
                 "result[D]",
-                "vector_elm_map(source[*], offsets[*])",
+                "vector_elm_map(source[1], offsets[*])",
                 vec![("3", "42")],
             )
     }
@@ -3758,10 +3755,10 @@ mod first_element_override_hoisting_tests {
             .array_with_ranges("source[D]", vec![("1", "10"), ("2", "20"), ("3", "30")])
             .array_with_ranges("offsets[D]", vec![("1", "2"), ("2", "0"), ("3", "1")])
             // Override element 1 = 99
-            // Default: vector_elm_map(source[*], offsets[*]) -> [30, 10, 20]
+            // Default: vector_elm_map(source[1], offsets[*]) -> [30, 10, 20]
             .array_with_default_and_overrides(
                 "result[D]",
-                "vector_elm_map(source[*], offsets[*])",
+                "vector_elm_map(source[1], offsets[*])",
                 vec![("1", "99")],
             )
     }
@@ -3804,8 +3801,8 @@ mod mixed_element_hoisting_tests {
             .array_with_ranges(
                 "result[D]",
                 vec![
-                    ("1", "vector_elm_map(source[*], offsets[*])"),
-                    ("2", "vector_elm_map(source[*], offsets[*])"),
+                    ("1", "vector_elm_map(source[1], offsets[*])"),
+                    ("2", "vector_elm_map(source[1], offsets[*])"),
                     ("3", "42"),
                 ],
             )
@@ -3846,12 +3843,12 @@ mod nested_hoisting_first_override_tests {
             .indexed_dimension("D", 3)
             .array_with_ranges("source[D]", vec![("1", "10"), ("2", "20"), ("3", "30")])
             .array_with_ranges("offsets[D]", vec![("1", "2"), ("2", "0"), ("3", "1")])
-            // Default: 10 + vector_elm_map(source[*], offsets[*])
+            // Default: 10 + vector_elm_map(source[1], offsets[*])
             // VEM = [30, 10, 20], so 10 + VEM = [40, 20, 30]
             // Override element 1 = 99
             .array_with_default_and_overrides(
                 "result[D]",
-                "10 + vector_elm_map(source[*], offsets[*])",
+                "10 + vector_elm_map(source[1], offsets[*])",
                 vec![("1", "99")],
             )
     }
@@ -3890,14 +3887,14 @@ mod nested_override_different_wrapping_tests {
             .indexed_dimension("D", 3)
             .array_with_ranges("source[D]", vec![("1", "10"), ("2", "20"), ("3", "30")])
             .array_with_ranges("offsets[D]", vec![("1", "2"), ("2", "0"), ("3", "1")])
-            // Default: 10 + vector_elm_map(source[*], offsets[*])
+            // Default: 10 + vector_elm_map(source[1], offsets[*])
             // VEM = [30, 10, 20], so default = [40, 20, 30]
-            // Override element 1: 100 + vector_elm_map(source[*], offsets[*])
+            // Override element 1: 100 + vector_elm_map(source[1], offsets[*])
             // Element 1 should be 100 + 30 = 130
             .array_with_default_and_overrides(
                 "result[D]",
-                "10 + vector_elm_map(source[*], offsets[*])",
-                vec![("1", "100 + vector_elm_map(source[*], offsets[*])")],
+                "10 + vector_elm_map(source[1], offsets[*])",
+                vec![("1", "100 + vector_elm_map(source[1], offsets[*])")],
             )
     }
 
@@ -3934,13 +3931,13 @@ mod toplevel_default_nested_override_tests {
             .indexed_dimension("D", 3)
             .array_with_ranges("source[D]", vec![("1", "10"), ("2", "20"), ("3", "30")])
             .array_with_ranges("offsets[D]", vec![("1", "2"), ("2", "0"), ("3", "1")])
-            // Default: vector_elm_map(source[*], offsets[*]) -> [30, 10, 20]
-            // Override element 3: vector_elm_map(source[*], offsets[*]) + 100
+            // Default: vector_elm_map(source[1], offsets[*]) -> [30, 10, 20]
+            // Override element 3: vector_elm_map(source[1], offsets[*]) + 100
             // Element 3 should be 20 + 100 = 120
             .array_with_default_and_overrides(
                 "result[D]",
-                "vector_elm_map(source[*], offsets[*])",
-                vec![("3", "vector_elm_map(source[*], offsets[*]) + 100")],
+                "vector_elm_map(source[1], offsets[*])",
+                vec![("3", "vector_elm_map(source[1], offsets[*]) + 100")],
             )
     }
 
@@ -3978,13 +3975,13 @@ mod different_builtin_override_tests {
             .indexed_dimension("D", 3)
             .array_with_ranges("source[D]", vec![("1", "10"), ("2", "20"), ("3", "30")])
             .array_with_ranges("offsets[D]", vec![("1", "2"), ("2", "0"), ("3", "1")])
-            // Default: vector_elm_map(source[*], offsets[*]) -> [30, 10, 20]
+            // Default: vector_elm_map(source[1], offsets[*]) -> [30, 10, 20]
             // Override element 3: vector_sort_order(source[*], 1) -> genuine
             // 0-based [0, 1, 2] (source already ascending: 10@0, 20@1, 30@2).
             // Element 3 (slot 2) should be VSO[2] = 2
             .array_with_default_and_overrides(
                 "result[D]",
-                "vector_elm_map(source[*], offsets[*])",
+                "vector_elm_map(source[1], offsets[*])",
                 vec![("3", "vector_sort_order(source[*], 1)")],
             )
     }
@@ -5332,13 +5329,14 @@ mod cross_module_array_reference_tests {
         project.assert_vm_result("probe", &[100.0, 100.0]);
     }
 
-    /// ...and the wildcard also works as a whole-array ELM MAP source, where the
-    /// extent lookup and the dimension lookup both run on the same reference.
+    /// ...and the wildcard also works as an ELM MAP source, each term of the sum
+    /// counted from its own element, where the extent lookup and the dimension
+    /// lookup both run on the same reference.
     #[test]
     fn elm_map_over_a_whole_cross_module_array_matches_the_in_model_shape() {
-        let project = xmod_project("VECTOR ELM MAP(sub.avals[*], offs[E])", "0");
+        let project = xmod_project("0", "SUM(VECTOR ELM MAP(sub.avals[*], 0))");
         project.assert_compiles_incremental();
-        project.assert_vm_result("picked", &[10.0, 20.0, 30.0]);
+        project.assert_vm_result("probe", &[100.0, 100.0]);
     }
 
     // ────────────────────────────────────────────────────────────────────
@@ -5385,8 +5383,8 @@ mod cross_module_array_reference_tests {
     /// because it can detect a wrong offset -- the two tests above do that.
     #[test]
     fn a_whole_array_source_two_module_hops_away_still_compiles() {
-        let project = nested_xmod_project("VECTOR ELM MAP(m.inr.avals[*], offs[E])", "0");
+        let project = nested_xmod_project("0", "SUM(VECTOR ELM MAP(m.inr.avals[*], 0))");
         project.assert_compiles_incremental();
-        project.assert_vm_result("picked", &[10.0, 20.0, 30.0]);
+        project.assert_vm_result("probe", &[100.0, 100.0]);
     }
 }

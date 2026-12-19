@@ -809,38 +809,10 @@ total[Row] = SUM(VECTOR ELM MAP(m[Row, a], off[Part!])) ~~|");
             "SUM(VECTOR ELM MAP(y[p], v[E]))",
             &[("t[p]", &[10.0; 3]), ("t[r]", &[30.0; 3])],
         ),
-        // Under a reducer a `*` is the element of each term, as it is in
-        // `SUM(y[*] * w[*])`, of a whole variable and of a row alike.
-        (
-            "",
-            "SUM(VECTOR ELM MAP(y[*], 0 * v[*]))",
-            &[("t", &[60.0; 3])],
-        ),
-        (
-            "",
-            "SUM(VECTOR ELM MAP(m[*, *], 0 * m[*, *]))",
-            &[("t", &[198.0; 3])],
-        ),
-        (
-            "E",
-            "SUM(VECTOR ELM MAP(m[E, *], 0 * k[*]))",
-            &[("t[p]", &[36.0; 3]), ("t[r]", &[96.0; 3])],
-        ),
-        (
-            "",
-            "SUM(VECTOR ELM MAP(y[*], 1 - w[*]))",
-            &[("t", &[30.0; 3])],
-        ),
         (
             "",
             "SUM(VECTOR ELM MAP(PREVIOUS(y[*]), 0 * v[*]))",
             &[("t", &[0.0, 60.0, 60.0])],
-        ),
-        // Of a whole variable anywhere else it is the first.
-        (
-            "E",
-            "VECTOR ELM MAP(y[*], v[*])",
-            &[("t[p]", &[10.0; 3]), ("t[r]", &[30.0; 3])],
         ),
         (
             "",
@@ -852,6 +824,11 @@ total[Row] = SUM(VECTOR ELM MAP(m[Row, a], off[Part!])) ~~|");
         (
             "E",
             "VECTOR SORT ORDER(VECTOR ELM MAP(y[p], v[E]), 0)",
+            &[("t[p]", &[2.0; 3]), ("t[r]", &[0.0; 3])],
+        ),
+        (
+            "E",
+            "VECTOR SORT ORDER(VECTOR ELM MAP(y[E], 0 * v[E]), 0)",
             &[("t[p]", &[2.0; 3]), ("t[r]", &[0.0; 3])],
         ),
     ];
@@ -873,20 +850,19 @@ total[Row] = SUM(VECTOR ELM MAP(m[Row, a], off[Part!])) ~~|");
             "its first argument is all of 'e'",
         ),
         (
-            "E",
-            "VECTOR SORT ORDER(VECTOR ELM MAP(y[E], v[E]), 1)",
-            "a variable of their own",
-        ),
-        (
             "",
             "SUM(VECTOR ELM MAP(y[1 + v[*]], 0))",
             "reads several elements of 'y'",
         ),
-        // Each term has a row and a column to be counted from, and an offset
-        // for the column alone.
+        // Outside a reduction a `*` is no one element.
         (
             "",
-            "SUM(VECTOR ELM MAP(m[*, *], k[*]))",
+            "VECTOR ELM MAP(y[*], i)",
+            "its first argument is all of 'e'",
+        ),
+        (
+            "E",
+            "VECTOR ELM MAP(y[*], v[E])",
             "its first argument is all of 'e'",
         ),
     ] {
@@ -1125,5 +1101,67 @@ fn a_mean_over_one_dimension_twice_is_refused_where_a_sum_is() {
         ("MEAN(five * 2)", 10.0),
     ] {
         assert_computes(&square(equation), &[("t", &[want; 3])]);
+    }
+}
+
+/// `VECTOR ELM MAP` counts from the element its source names, and a `!` (here a
+/// `*`) names the element each term of a reduction is for, so a mapping inside
+/// a reduction is the same mapping written as a variable first and then
+/// reduced. No Vensim run checked in has the form: unverified.
+#[test]
+fn a_mapping_reduced_in_place_is_the_one_written_as_a_variable_first() {
+    // Each map with its dimensions, those it is reduced over marked `!`, and
+    // what the sum of it is.
+    let maps: &[(&str, &str, f64)] = &[
+        ("D!", "x[D!], off[D!]", 60.0),
+        ("D!", "x[D!], zero[D!]", 60.0),
+        ("D!", "x[D!], 0", 60.0),
+        ("D!", "x[D!], one * 0", 60.0),
+        ("R!,D!", "m[R!, D!], zero[D!]", 66.0),
+        ("R!,D!", "m[R!, D!], row off[R!]", 39.0),
+        ("R!,D!", "m[R!, D!], 0", 66.0),
+        ("D!", "m[r2, D!], off back[D!]", 50.0),
+        ("R!", "m[R!, a], one", 22.0),
+        ("Late!,R!", "x[Late!], row off[R!]", 80.0),
+        ("Late!", "x[Late!], off[Late!]", 40.0),
+        ("Late!,D!", "x[Late!], zero[D!]", 150.0),
+        ("D!", "x[a], off up[D!]", 60.0),
+    ];
+    let mut equations = "D: a, b, c ~~|\nLate: b, c ~~|\nR: r1, r2 ~~|
+x[D] = 10, 20, 30 ~~|\noff[D] = 1, 1, -2 ~~|\nzero[D] = 0, 0, 0 ~~|
+off back[D] = 1, 0, -2 ~~|\noff up[D] = 0, 1, 2 ~~|\nrow off[R] = 0, -1 ~~|\none = 1 ~~|
+m[R, D] = 1, 2, 3; 10, 20, 30; ~~|\n"
+        .to_string();
+    let mut names = Vec::new();
+    for (i, (over, args, sum)) in maps.iter().enumerate() {
+        equations += &format!(
+            "map{i}[{}] = VECTOR ELM MAP({}) ~~|\n",
+            over.replace('!', ""),
+            args.replace('!', "")
+        );
+        for function in ["SUM", "VMAX", "VMIN"] {
+            equations += &format!(
+                "{function} by {i} = {function}(map{i}[{over}]) ~~|\n\
+                 {function} in {i} = {function}(VECTOR ELM MAP({args})) ~~|\n\
+                 {function} beside {i} = {function}(1 + VECTOR ELM MAP({args})) - 1 ~~|\n"
+            );
+            names.push((function, i, args, *sum));
+        }
+    }
+    let project = mdl(&equations);
+    let vm = vm_results_for_special(&project, "main");
+    let wasm = wasm_results_for_special(&project, "main").expect("wasm lowers the model");
+    for results in [&vm, &wasm] {
+        for (function, i, args, sum) in &names {
+            let of =
+                |how: &str| series(results, &format!("{}_{how}_{i}", function.to_lowercase()))[0];
+            let (by, inside, beside) = (of("by"), of("in"), of("beside"));
+            assert_eq!(by, inside, "{function} of {args}");
+            if *function == "SUM" {
+                assert_eq!(by, *sum, "{args}");
+            } else {
+                assert_eq!(by, beside, "{function} of 1 + {args}");
+            }
+        }
     }
 }

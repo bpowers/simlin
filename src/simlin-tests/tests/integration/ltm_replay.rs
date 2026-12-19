@@ -80,14 +80,10 @@ const KNOWN: &[Known] = &[
     },
     // Array builtins over snapshots.
     Known {
-        not_scored: 11,
+        not_scored: 10,
         ..row(
             "test/vector_snapshot_operand/vector_snapshot_operand.xmile",
-            &[
-                (Why::LiveLags, 9),
-                (Why::ChangedLast, 1),
-                (Why::WholeChange, 2),
-            ],
+            &[(Why::LiveLags, 10), (Why::WholeChange, 2)],
         )
     },
     // The 44 are the elements of `SUM(RS HFC[COP,HFC type!] * GWP of HFC[HFC

@@ -60,11 +60,13 @@ pub fn vector_elm_map(
         .map(|sd| offset_view.dim_ids.iter().position(|od| od == sd))
         .collect();
 
-    // Where the source is a part of its variable, every axis it still has is
-    // one of the offset's, so an element of the offset says which element to
-    // count from: `compiler::codegen::check_elm_map_source` refuses any other,
-    // which would read the first element for all of them. A whole variable
-    // needs none: `base_i` is 0 there.
+    // Every axis a variable still has is one of the offset's, so an element of
+    // the offset says which element to count from:
+    // `compiler::codegen::check_elm_map_source` refuses any other, which would
+    // read the first element for all of them. An array worked out in place needs
+    // none: `base_i` is 0 there. The compiler has a variable that is read whole
+    // list its elements, so that it is not taken for one
+    // (`compiler::context::list_the_elements`).
     debug_assert!(
         source_is_full_array || src_to_off_axis.iter().all(Option::is_some),
         "VECTOR ELM MAP: an axis of the source is not one of the offset's"
