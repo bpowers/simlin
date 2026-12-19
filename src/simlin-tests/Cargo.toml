@@ -55,7 +55,7 @@ proptest = "1.5"
 resvg = { version = "0.50", default-features = false }
 tempfile = "3"
 base64 = "0.22"
-ed25519-dalek = "2"
+ed25519-dalek = "3"
 
 # The wasm interpreter the wasmgen backend's output is run under, at the commit
 # simlin-wasmgen pins.
