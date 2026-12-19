@@ -243,7 +243,7 @@ fn what_is_written_as_a_number() {
 /// places.
 #[test]
 fn values_have_names() {
-    let text = "dim D = a b\ndim N = 2\nmodule m = sub\nb = SMTH1(1, 2)\ny[N,D] = IF D = 1 THEN N ELSE y[N,D-1] * 10\ntable t = (0,1)\nstock A Stock = 1\nm b = 1\nmodel sub\nk = 1";
+    let text = "dim D = a b\ndim N = 2\ndim One = a\nz[One] = 1\nmodule m = sub\nb = SMTH1(1, 2)\ny[N,D] = IF D = 1 THEN N ELSE y[N,D-1] * 10\ntable t = (0,1)\nstock A Stock = 1\nm b = 1\nmodel sub\nk = 1";
     let mut run = ready(text);
     let names: Vec<String> = run.compiled().values().into_iter().map(|v| v.0).collect();
     assert_eq!(
@@ -261,6 +261,7 @@ fn values_have_names() {
             "y[1,b]",
             "y[2,a]",
             "y[2,b]",
+            "z",
         ]
     );
     run.to_end().unwrap();

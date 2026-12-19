@@ -260,6 +260,26 @@ fn a_refusal_says_what_is_wrong_and_nothing_else() {
     );
 }
 
+/// Every value has one name in both engines, however many elements its variable
+/// has: an array of one is named as one value is.
+#[test]
+fn an_array_of_one_element_is_named_as_a_value() {
+    let project = TestProject::new("p")
+        .named_dimension("One", &["north"])
+        .indexed_dimension("First", 1)
+        .named_dimension("Two", &["r1", "r2"])
+        .array_aux("a[One]", "1")
+        .array_aux("b[One,First]", "2")
+        .array_aux("c[One,Two]", "3")
+        .aux("d", "a[north] + SUM(a[*])", None);
+    let project = project.build_datamodel();
+    let host = crate::test_common::run_as_a_host_does(&project, "main").expect("it runs");
+    let mut names: Vec<&str> = host.offsets.keys().map(|k| k.as_str()).collect();
+    names.retain(|n| n.starts_with(['a', 'b', 'c']));
+    names.sort();
+    assert_eq!(names, ["a", "b", "c[north,r1]", "c[north,r2]"]);
+}
+
 /// The names of the values of a model with a variable of this name.
 ///
 /// What is a name, and which names are one, is decided twice: by simlin-base for

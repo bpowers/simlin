@@ -163,7 +163,8 @@ impl Compiled {
     /// Every value a person can ask for and its place in memory: the clock's,
     /// then the variables' in the order of their names, a module's where the
     /// module's name is. They are named `time`, `x`, `module·x`, `x[a,b]`: the
-    /// names are canonical, and the last subscript goes fastest. A model's own
+    /// names are canonical, and the last subscript goes fastest. An array of one
+    /// element is named as one value is, without a subscript. A model's own
     /// variable has a name of the clock's if there is one. No other number is a
     /// place to ask a run for.
     pub fn values(&self) -> Vec<(String, u32)> {
@@ -177,7 +178,7 @@ impl Compiled {
         for (name, v) in shown {
             let var = &self.flat.vars[v];
             let at = self.program.slots[v].at;
-            if var.dims.is_empty() {
+            if var.len == 1 {
                 out.push((name, at));
                 continue;
             }
