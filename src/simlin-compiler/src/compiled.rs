@@ -135,13 +135,14 @@ fn unordered(project: &Project, flat: &Flat, wrong: Unordered, limits: &Limits) 
 }
 
 impl Compiled {
-    /// Where the time is, which is no variable's.
+    /// Where the time is, whatever a model has by that name.
     pub const TIME: u32 = 0;
 
-    /// Every value a person can ask for and its place in memory, the model's
-    /// own first and then each module's: `x`, `module·x`, `x[a,b]`. The names
-    /// are canonical, and the last subscript goes fastest. No other number but
-    /// the time's is a place to ask a run for.
+    /// Every value a person can ask for and its place in memory: the clock's,
+    /// then the model's own, then each module's. They are named `time`, `x`,
+    /// `module·x`, `x[a,b]`: the names are canonical, and the last subscript
+    /// goes fastest. A model's own variable has a name of the clock's if there
+    /// is one. No other number is a place to ask a run for.
     pub fn values(&self) -> Vec<(String, u32)> {
         let mut out = Vec::new();
         for (v, var) in self.flat.vars.iter().enumerate() {
@@ -175,6 +176,12 @@ impl Compiled {
                 out.push((format!("{name}[{}]", names.join(",")), at + place));
             }
         }
+        let clock = ["time", "dt", "initial_time", "final_time"]
+            .into_iter()
+            .zip(Self::TIME..);
+        let clock = clock.filter(|c| out.iter().all(|v| v.0 != c.0));
+        let clock: Vec<(String, u32)> = clock.map(|(n, at)| (n.to_string(), at)).collect();
+        out.splice(0..0, clock);
         out
     }
 

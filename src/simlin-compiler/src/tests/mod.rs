@@ -48,9 +48,6 @@ fn ready(text: &str) -> Run {
 
 #[track_caller]
 fn place(run: &Run, name: &str) -> u32 {
-    if name == "time" {
-        return Compiled::TIME;
-    }
     let values = run.compiled().values();
     values
         .iter()

@@ -157,8 +157,8 @@ fn what_can_be_given_a_value() {
     );
 }
 
-/// The values there are, by their names: the model's own as they are declared,
-/// then the modules'.
+/// The values there are, by their names: the clock's, the model's own as they
+/// are declared, then the modules'.
 #[test]
 fn values_have_names() {
     let text = "dim D = a b\ndim N = 2\nmodule m = sub\nb = SMTH1(1, 2)\ny[N,D] = IF D = 1 THEN N ELSE y[N,D-1] * 10\ntable t = (0,1)\nstock A Stock = 1\nmodel sub\nk = 1";
@@ -167,7 +167,17 @@ fn values_have_names() {
     assert_eq!(
         names,
         [
-            "b", "y[1,a]", "y[1,b]", "y[2,a]", "y[2,b]", "a_stock", "m\u{b7}k"
+            "time",
+            "dt",
+            "initial_time",
+            "final_time",
+            "b",
+            "y[1,a]",
+            "y[1,b]",
+            "y[2,a]",
+            "y[2,b]",
+            "a_stock",
+            "m\u{b7}k"
         ]
     );
     run.to_end().unwrap();
@@ -175,6 +185,28 @@ fn values_have_names() {
         ["y[1,a]", "y[1,b]", "y[2,a]", "y[2,b]"].map(|n| series(&run, n)[0]),
         [1.0, 10.0, 2.0, 20.0]
     );
+    let clock = "run 1 to 2 by 0.5\nFinal Time = 9\nx = \"final time\" + STOPTIME";
+    let mut run = ready(clock);
+    assert!(run.set(place(&run, "final_time"), 5.0) && !run.set(place(&run, "dt"), 5.0));
+    run.to_end().unwrap();
+    for (name, want) in [
+        ("time", [1.0, 1.5, 2.0]),
+        ("dt", [0.5; 3]),
+        ("initial_time", [1.0; 3]),
+        // A model's own variable has the name if there is one.
+        ("final_time", [5.0; 3]),
+        ("x", [7.0; 3]),
+    ] {
+        assert_eq!(series(&run, name), want, "{name}");
+    }
+    let names = run.compiled().values();
+    assert_eq!(names.iter().filter(|v| v.0 == "final_time").count(), 1);
+    // The time itself is where it is whatever a model has by its name.
+    let mut run = ready("Time = 5\nx = TIME");
+    run.to_end().unwrap();
+    assert_eq!(series(&run, "time"), [5.0; 3]);
+    let time: Vec<f64> = run.series(Compiled::TIME).collect();
+    assert_eq!((&time, &series(&run, "x")), (&vec![0.0, 1.0, 2.0], &time));
 }
 
 /// An element's name may have a comma in it, in quotes.
