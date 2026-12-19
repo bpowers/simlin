@@ -25,7 +25,7 @@ use super::dimensions::{UnaryOp, allocate_implicit_axes};
 use super::expr::{BuiltinFn, Expr, SubscriptIndex, VarRef};
 use super::subscript::{
     IndexOp, Subscript3Config, ViewBuildConfig, ViewBuildResult, build_view_from_ops,
-    normalize_subscripts3,
+    normalize_subscripts3, part_of_axis,
 };
 use simlin_base::builtins::ArgKind;
 
@@ -86,7 +86,8 @@ pub(crate) enum NamedAxes {
     /// The element being computed: everywhere but in the operand of a builtin
     /// that produces an array, a reducer's operand included.
     Element,
-    /// All of it: the operand of a builtin that sorts, ranks or maps, whose
+    /// All of the dimension named, which where it is a part of the axis's own is
+    /// that part: the operand of a builtin that sorts, ranks or maps, whose
     /// result is computed once and read element by element.
     Whole,
     /// All of it where it is the equation's dimension at this position, and the
@@ -1250,16 +1251,18 @@ impl Context<'_> {
                 .and_then(|mut operations| operations.pop())
             }
         };
-        match last? {
-            IndexOp::ActiveDimRef { active, .. } => Some(active),
-            IndexOp::Wildcard => {
-                let ranged = dims.last()?.canonical_name();
-                active_dims
-                    .iter()
-                    .position(|dim| dim.canonical_name() == ranged)
-            }
-            _ => None,
-        }
+        let ranged = match last? {
+            IndexOp::ActiveDimRef { active, .. } => return Some(active),
+            IndexOp::Wildcard => dims.last()?.canonical_name().clone(),
+            IndexOp::SparseRange { axis, .. }
+            | IndexOp::Range {
+                axis: Some(axis), ..
+            } => axis,
+            _ => return None,
+        };
+        active_dims
+            .iter()
+            .position(|dim| *dim.canonical_name() == ranged)
     }
 
     /// Lower an `Expr3` to the compiler's `Expr`, one arm per variant.
@@ -1741,14 +1744,21 @@ impl Context<'_> {
         }
 
         if self.preserves_axes_for_iteration(operations) {
-            // Only an ARRAY-PRODUCING builtin reads an `ActiveDimRef` as the
-            // whole axis; a reducer keeps the concrete offset
+            // Only an ARRAY-PRODUCING builtin reads an `ActiveDimRef` as an
+            // axis: all of the dimension named, which is a part of the source's
+            // own where it is a subrange. A reducer keeps the concrete offset
             // `build_view_from_ops` resolved.
             let preserved_ops: Vec<IndexOp> = operations
                 .iter()
-                .map(|op| match op {
-                    IndexOp::ActiveDimRef { active, .. } if self.keeps_whole(*active) => {
-                        IndexOp::Wildcard
+                .zip(dims)
+                .map(|(op, dim)| match op {
+                    IndexOp::ActiveDimRef { active, spelled } if self.keeps_whole(*active) => {
+                        Some(spelled)
+                            .filter(|spelled| *spelled != dim.canonical_name())
+                            .and_then(|part| {
+                                part_of_axis(part, dim.canonical_name(), self.dimensions_ctx)
+                            })
+                            .unwrap_or(IndexOp::Wildcard)
                     }
                     other => other.clone(),
                 })

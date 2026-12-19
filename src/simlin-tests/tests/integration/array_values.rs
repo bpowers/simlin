@@ -853,3 +853,108 @@ total[Row] = SUM(VECTOR ELM MAP(m[Row, a], off[Part!])) ~~|");
         assert_refused(&over_e_and_d(&aux_t(dims, eqn)), "t", why);
     }
 }
+
+/// An array function given a part of a dimension by name works along the part:
+/// it shares, sorts and ranks among those elements alone, as the same function
+/// over `*` of the part does. For an allocation Vensim's rule says so (it goes
+/// along the last subscript of the requests); that a sort or a rank numbers its
+/// elements along the part is unverified, since no run checked in has one.
+#[test]
+fn an_array_function_over_a_part_of_a_dimension_works_along_the_part() {
+    let farms = |dims: &str, equation: &str| {
+        xmile(
+            r#"<dim name="Farm"><elem name="f1"/><elem name="f2"/><elem name="f3"/><elem name="f4"/></dim>
+<dim name="Late"><elem name="f3"/><elem name="f4"/></dim>
+<dim name="Ends"><elem name="f1"/><elem name="f4"/></dim>
+<dim name="Turned"><elem name="f4"/><elem name="f3"/><elem name="f2"/><elem name="f1"/></dim>
+<dim name="Year"><elem name="y1"/><elem name="y2"/></dim>
+<dim name="Slot" size="4"/><dim name="Early" size="2"/>"#,
+            &format!(
+                r#"<aux name="demand"><dimensions><dim name="Farm"/></dimensions><eqn>10</eqn></aux>
+<aux name="prio"><dimensions><dim name="Farm"/></dimensions><eqn>10 - Farm</eqn></aux>
+<aux name="numbered"><dimensions><dim name="Slot"/></dimensions><eqn>10 - Slot</eqn></aux>
+<aux name="by_year"><dimensions><dim name="Year"/><dim name="Farm"/></dimensions><eqn>IF Year = 1 THEN 10 - Farm ELSE Farm</eqn></aux>
+{}"#,
+                aux_t(dims, equation)
+            ),
+            "",
+        )
+    };
+    type Case<'a> = (&'a str, &'a str, &'a [(&'a str, f64)]);
+    let cases: &[Case] = &[
+        // The priorities are 9, 8, 7, 6: `f3` and `f4` share 15 as 10 and 5.
+        (
+            "Late",
+            "ALLOCATE_BY_PRIORITY(demand[Late], prio[Late], 0, 1, 15)",
+            &[("t[f3]", 10.0), ("t[f4]", 5.0)],
+        ),
+        (
+            "Late",
+            "ALLOCATE_BY_PRIORITY(demand[*:Late], prio[Late], 0, 1, 15)",
+            &[("t[f3]", 10.0), ("t[f4]", 5.0)],
+        ),
+        (
+            "Ends",
+            "ALLOCATE_BY_PRIORITY(demand[Ends], prio[Ends], 0, 1, 15)",
+            &[("t[f1]", 10.0), ("t[f4]", 5.0)],
+        ),
+        (
+            "Year,Late",
+            "ALLOCATE_BY_PRIORITY(demand[Late], by_year[Year, Late], 0, 0.5, 15)",
+            &[
+                ("t[y1,f3]", 10.0),
+                ("t[y1,f4]", 5.0),
+                ("t[y2,f3]", 5.0),
+                ("t[y2,f4]", 10.0),
+            ],
+        ),
+        (
+            "Late",
+            "VECTOR SORT ORDER(prio[Late], -1)",
+            &[("t[f3]", 0.0), ("t[f4]", 1.0)],
+        ),
+        (
+            "Late",
+            "VECTOR SORT ORDER(prio[Late] * 2, 1)",
+            &[("t[f3]", 1.0), ("t[f4]", 0.0)],
+        ),
+        (
+            "Ends",
+            "VECTOR SORT ORDER(prio[Ends], 1)",
+            &[("t[f1]", 1.0), ("t[f4]", 0.0)],
+        ),
+        (
+            "Turned",
+            "VECTOR SORT ORDER(prio[Turned], 1)",
+            &[("t[f4]", 0.0), ("t[f1]", 3.0)],
+        ),
+        (
+            "Late",
+            "RANK(prio[Late], 1)",
+            &[("t[f3]", 2.0), ("t[f4]", 1.0)],
+        ),
+        (
+            "Late",
+            "SUM(VECTOR SORT ORDER(prio[Late], 1) * demand[*:Late])",
+            &[("t[f3]", 10.0), ("t[f4]", 10.0)],
+        ),
+        (
+            "Early",
+            "VECTOR SORT ORDER(numbered[Early], 1)",
+            &[("t[1]", 1.0), ("t[2]", 0.0)],
+        ),
+        // All of the dimension is still all of it.
+        (
+            "Farm",
+            "VECTOR SORT ORDER(prio[Farm], 1)",
+            &[("t[f1]", 3.0), ("t[f4]", 0.0)],
+        ),
+    ];
+    for (dims, equation, expected) in cases {
+        let expected: Vec<(&str, [f64; 3])> =
+            expected.iter().map(|(name, v)| (*name, [*v; 3])).collect();
+        let expected: Vec<(&str, &[f64])> =
+            expected.iter().map(|(name, v)| (*name, &v[..])).collect();
+        assert_computes(&farms(dims, equation), &expected);
+    }
+}
