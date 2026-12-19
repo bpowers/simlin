@@ -6,7 +6,7 @@
 //! in the equation of the first `Age`. Such a read is not a number, and so is
 //! all that comes of it.
 
-use super::{Equation, Flat, Target, point, set_of};
+use super::{Equation, Flat, point};
 use crate::arithmetic::truthy;
 use crate::dims::NONE;
 use crate::finding::{Finding, FindingKind};
@@ -97,10 +97,6 @@ impl Look<'_> {
         if !misses {
             return;
         }
-        // Which elements a part is of is by every one of its places.
-        if matches!(e.target, Target::Part(_)) {
-            places |= set_of(e.outer as usize);
-        }
         let along: Vec<AxisId> = bits(places).collect();
         let axes: Vec<_> = along.iter().map(|&a| e.axes[a as usize]).collect();
         let points = axes.iter().map(|a| a.len).product();
@@ -110,10 +106,10 @@ impl Look<'_> {
             }
             let outer = e.axes[..e.outer as usize].iter().zip(&self.at);
             let place = outer.fold(0, |n, (d, at)| n * d.len + at.unwrap_or(0));
+            // An equation is for one element or for all until they are put in
+            // order, so every point of it is an element's.
             let element = self.flat.element(e, place);
-            if element != NONE {
-                self.walk(e.x, &mut |v, axis| tell(element, v, axis));
-            }
+            self.walk(e.x, &mut |v, axis| tell(element, v, axis));
         }
     }
 

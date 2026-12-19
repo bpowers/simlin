@@ -520,6 +520,10 @@ fn a_read_of_no_element_is_told() {
             "table t[A] = (0,1) (1,2)\nt[young] = (0,1) (1,3)\nd[A] = LOOKUP(t[A - 1], 1)",
             Some("the equation for 'young' reads 't'"),
         ),
+        (
+            "table t[A] = (0,1) (1,2)\nt[young] = (0,1) (1,3)\nd[A] = 1\nd[young] = LOOKUP(t[A - 1], 1)",
+            Some("the equation for 'young' reads 't'"),
+        ),
         // One that the element's own place rules out is not made, whatever else
         // the condition asks.
         ("d[A] = IF A > 1 THEN c[A - 1] ELSE 0", None),
