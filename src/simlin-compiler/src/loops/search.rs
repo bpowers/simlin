@@ -20,8 +20,9 @@ use super::choose::{Found, around, choose, related, tell};
 use super::edges::{Budget, Edges, Node, collapse};
 use super::links::grouped;
 use super::strong::Strong;
-use super::tally::{Seen, Tally};
+use super::tally::{Kin, Seen, Tally};
 use crate::dims::NONE;
+use crate::names::Map;
 
 /// What is asked of a search, and what it may cost. The same limits give the
 /// same answer on every machine.
@@ -38,9 +39,12 @@ pub struct Ask {
     pub work: u64,
     /// Numbers held for the paths of cycles that may be worth telling.
     pub kept: usize,
-    /// Numbers held for what the loops of each family add up to. Past it there
-    /// are no families, only loops.
+    /// Numbers held for what the loops of each family add up to. Past it a
+    /// family is of the loops told, and not of all that were seen.
     pub families: usize,
+    /// How many families are looked for at most: past it the strongest are looked
+    /// for at once, as where the work was too much.
+    pub lines: usize,
     /// How many rows are looked at for the strongest loops, from the first on.
     pub rows: usize,
 }
@@ -53,6 +57,7 @@ impl Default for Ask {
             work: 100_000_000,
             kept: 4_000_000,
             families: 8_000_000,
+            lines: usize::MAX,
             rows: usize::MAX,
         }
     }
@@ -62,11 +67,14 @@ impl Ask {
     /// What is asked of a search of the structure ([`super::score::tried`]):
     /// every loop is as good as any, but a shorter one is stronger, and every
     /// row is like the next. A large model has more loops by its structure than
-    /// anyone can count, and the shortest are soon found.
+    /// anyone can count, which is known as soon as there are more than can be
+    /// told, and the shortest are soon found.
     pub fn of_structure() -> Ask {
+        let most = Ask::default().most;
         Ask {
             worth: 0.0,
             work: 20_000_000,
+            lines: most,
             rows: 2,
             ..Ask::default()
         }
@@ -413,6 +421,15 @@ impl Search {
         }
     }
 
+    /// Whether it saw every loop, as soon as that is known.
+    pub fn sees_all(&self) -> Option<bool> {
+        match self.stage {
+            Stage::All(_) => None,
+            Stage::Strong(_) => Some(false),
+            Stage::Done => Some(self.complete),
+        }
+    }
+
     /// Goes on for about `work` (two million is some milliseconds) and says
     /// whether it is done.
     pub fn advance(&mut self, work: u64) -> bool {
@@ -477,9 +494,9 @@ impl Search {
     }
 
     /// Picks the loops and the families that say most of what was seen, and all
-    /// the loops `named` by their variables, whatever they are worth. Nothing
+    /// the loops `kept` by their variables, whatever they are worth. Nothing
     /// not yet seen is counted.
-    pub fn finish(mut self, named: &[Vec<u32>]) -> Found {
+    pub fn finish(mut self, kept: &[Vec<u32>]) -> Found {
         if let Stage::Strong(strong) = std::mem::replace(&mut self.stage, Stage::Done) {
             self.add(strong.found);
         }
@@ -495,19 +512,30 @@ impl Search {
         let (nodes, edges) = (&self.nodes, &self.edges);
         let paths: Vec<&[u32]> = starts.windows(2).map(|w| &maybe[w[0]..w[1]]).collect();
         let (worth, mut cycles) = choose(edges, nodes, &paths, &tallies, &self.ask);
-        for (name, variables) in named.iter().enumerate() {
+        for variables in kept {
             let budget = &mut Budget::new(self.ask.work);
             for path in around(edges, self.first, nodes, variables, budget) {
-                match cycles
-                    .iter_mut()
-                    .find(|c| edges.turned(&c.path) == edges.turned(&path))
-                {
-                    Some(c) => c.named = Some(name),
-                    None => cycles.push(tell(edges, nodes, &path, &tallies, Some(name))),
+                let turned = edges.turned(&path);
+                if cycles.iter().all(|c| edges.turned(&c.path) != turned) {
+                    cycles.push(tell(edges, nodes, &path, &tallies));
                 }
             }
         }
-        let families = families.map(|f| related(edges, f, &cycles, &tallies, &self.ask));
+        // A loop is told without its family having been added up where the
+        // families were too many, and where the search never came to one that is
+        // kept: it is then of those told.
+        let mut families = families.unwrap_or_default();
+        let mut of_told: Map<(u32, u64), Kin> = Map::default();
+        for c in &cycles {
+            let (mark, is_of_array) = edges.mark_of(&c.path);
+            let family = (c.group, mark);
+            if is_of_array && !families.contains_key(&family) {
+                let kin = of_told.entry(family).or_default();
+                kin.add(edges.rows, &c.path, 0, &c.score);
+            }
+        }
+        families.extend(of_told);
+        let families = related(edges, families, &cycles, &tallies, &self.ask);
         let mut edges = self.edges;
         let ends = edges.from.iter_mut().chain(&mut edges.to);
         ends.for_each(|p| *p = self.places[*p as usize]);

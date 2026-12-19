@@ -6,7 +6,9 @@
 
 use super::choose::{Cycle, Found};
 use super::edges::{Edges, Node, Of};
+use super::report::LoopSearch;
 use super::search::{Ask, Search};
+use crate::tests::ready;
 use crate::tests::written_out::Random;
 
 /// Every simple cycle, by trying every path, as the numbers of its links from
@@ -42,10 +44,10 @@ fn nodes(n: usize) -> Vec<Node> {
     (0..n as u32).map(node).collect()
 }
 
-fn find(edges: Edges, nodes: &[Node], named: &[Vec<u32>], ask: Ask) -> Found {
+fn find(edges: Edges, nodes: &[Node], kept: &[Vec<u32>], ask: Ask) -> Found {
     let mut search = Search::new(edges, nodes, ask);
     assert!(search.advance(u64::MAX));
-    search.finish(named)
+    search.finish(kept)
 }
 
 /// Links among `n` nodes, some of them side by side, each acting at some of
@@ -273,6 +275,31 @@ fn the_loop_that_leads_at_a_row_keeps_its_place() {
     let found = find(edges, &nodes(11), &[vec![2, 0]], ask);
     assert_eq!((found.found, found.worth, found.cycles.len()), (10, 10, 4));
     assert!(found.cycles.iter().any(|c| c.share[5] == 1.0));
-    let named: Vec<&Cycle> = found.cycles.iter().filter(|c| c.named == Some(0)).collect();
-    assert!(named.len() == 1 && named[0].score[1] == 2.0);
+    assert!(found.cycles.iter().any(|c| c.score[1] == 2.0));
+}
+
+/// Past the limit on what is held for them, families are of the loops told,
+/// which here are all there are.
+#[test]
+fn families_that_are_too_many_to_add_up_are_of_the_loops_told() {
+    let mut run = ready(
+        "dim R = a b c\nrun 0 to 5 by 1\nstock pop[R] = 10 + grow - fall\ngrow[R] = 0.1 * pop\nfall[R] = 0.001 * pop * all\nall = SUM(pop[*])\nstock s = 5 + f\nf = 0.2 * s",
+    );
+    run.to_end().unwrap();
+    let of = |families: usize| {
+        let ask = Ask {
+            families,
+            ..Ask::default()
+        };
+        let mut search = LoopSearch::of_run_within(&run.history(), ask).unwrap();
+        assert!(search.advance(u64::MAX));
+        search.finish(&[]).families
+    };
+    let (added, told) = (of(1_000_000), of(0));
+    assert_eq!(added.len(), 4);
+    assert_eq!(added.len(), told.len());
+    for (a, b) in added.iter().zip(&told) {
+        assert_eq!((a.id, a.loops, a.sign), (b.id, b.loops, b.sign));
+        assert!((a.mean - b.mean).abs() < 1e-12);
+    }
 }

@@ -269,8 +269,9 @@ fn sources(links: &[Link]) -> impl Iterator<Item = u32> + '_ {
     froms.filter(move |&f| std::mem::replace(&mut last, f) != f)
 }
 
-/// The rows of [`tried`].
-const TRIES: usize = 65;
+/// The rows of [`tried`]: enough that what has no sign has both by chance too,
+/// for as many loops as are told.
+const TRIES: usize = 33;
 
 /// Each link's sign where a run starts, found by moving its source a little and
 /// then a lot, up and down, as scores by which the loops of the structure can be

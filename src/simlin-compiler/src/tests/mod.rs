@@ -51,7 +51,7 @@ fn compile_alone(text: &str) -> Result<(Arc<Compiled>, Specs), Vec<Finding>> {
 
 /// A model that has nothing wrong with it, before a run of it starts.
 #[track_caller]
-fn ready(text: &str) -> Run {
+pub fn ready(text: &str) -> Run {
     let (compiled, specs) =
         compile(text, Limits::default()).unwrap_or_else(|f| panic!("{text}\n{f:?}"));
     Run::new(compiled, specs).unwrap()

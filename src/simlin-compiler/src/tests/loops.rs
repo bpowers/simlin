@@ -7,7 +7,7 @@
 //! definition.
 
 use super::*;
-use crate::loops::{Family, Link, LoopSearch, Loops, Named, Sign, links};
+use crate::loops::{Family, Link, LoopSearch, Loops, Sign, links};
 use crate::run::History;
 
 /// The whole run of a model.
@@ -19,15 +19,15 @@ fn history(text: &str) -> History {
 }
 
 #[track_caller]
-fn loops_named(history: &History, named: &[Named]) -> Loops {
+fn loops_of(history: &History) -> Loops {
     let mut search = LoopSearch::of_run(history).unwrap();
     assert!(search.advance(u64::MAX));
-    search.finish(named)
+    search.finish(&[])
 }
 
 #[track_caller]
 fn loops(text: &str) -> Loops {
-    loops_named(&history(text), &[])
+    loops_of(&history(text))
 }
 
 #[track_caller]
@@ -251,6 +251,28 @@ fn a_family_of_separate_elements_says_what_one_of_them_says() {
     }
 }
 
+/// A loop that turns from one sign to the other is as much of each in a family
+/// as it is alone.
+#[test]
+fn a_family_has_the_sign_that_most_of_it_has() {
+    let flow = "0.4 * pop * (1 - pop / 1000)";
+    let one = loops(&format!(
+        "run 0 to 30 by 1\nstock pop = 10 + grow\ngrow = {flow}"
+    ));
+    let two = loops(&format!(
+        "dim R = a b\nrun 0 to 30 by 1\nstock pop[R] = 10 + grow\ngrow[R] = {flow}"
+    ));
+    let (one, two) = (&one.families[0], &two.families[0]);
+    assert!(one.share[1] == 1.0 && one.share[30] == -1.0);
+    assert_eq!(
+        (one.sign, two.sign, two.loops),
+        (Sign::Mixed, Sign::Mixed, 2)
+    );
+    near(&two.share, &one.share);
+    near(&two.score, &one.score);
+    assert!((one.confidence - two.confidence).abs() < 1e-12);
+}
+
 /// One population that grows to a limit is led by the loop that limits it from
 /// about row 50 on. Split into parts, which together do exactly the same, the
 /// loops that limit each part carry less and less of it, so nobody is said to
@@ -396,8 +418,8 @@ fn the_terms_of_a_sum_are_not_kept() {
     let (compiled, specs) = compile(text, limits).unwrap();
     let mut run = Run::new(compiled, specs).unwrap();
     run.to_end().unwrap();
-    assert_eq!(loops_named(&run.history(), &[]).found, 200);
-    assert_eq!(loops_named(&history, &[]).found, 200);
+    assert_eq!(loops_of(&run.history()).found, 200);
+    assert_eq!(loops_of(&history).found, 200);
 }
 
 /// A macro is one step, and its own loops are its own.
@@ -456,16 +478,13 @@ fn a_model_at_rest_is_told_by_its_structure() {
             "run 0 to 10 by 1\nstock s = {start} + in - out\nstock t = 7 + wander\nin = 0.1 * s\nout = 0.1 * s * (s / 50) ^ 2\nwander = (7 - t) * odd\nodd = ABS(t - 7)"
         )
     };
-    let named = [Named {
-        name: "mine".into(),
-        variables: vec!["s".into(), "out".into()],
-    }];
-    let rest = loops_named(&history(&text("50")), &named);
-    assert!(rest.structure && rest.complete && rest.times.is_empty());
-    let said = |told: &Loops| -> Vec<(String, Sign, Option<String>)> {
+    let rest = loops_of(&history(&text("50")));
+    assert!(rest.structure && rest.complete && rest.times.len() == 11);
+    assert!(rest.loops.iter().all(|l| l.share.is_empty()));
+    let said = |told: &Loops| -> Vec<(String, Sign)> {
         let of = told.loops.iter().map(|l| {
             let names: Vec<&str> = l.chain.iter().map(|s| &s.name[..]).collect();
-            (names.join(" "), l.sign, l.name.clone())
+            (names.join(" "), l.sign)
         });
         let mut all: Vec<_> = of.collect();
         all.sort_by(|a, b| a.0.cmp(&b.0));
@@ -475,19 +494,16 @@ fn a_model_at_rest_is_told_by_its_structure() {
     assert_eq!(
         said(&rest),
         [
-            ("in s".into(), Sign::Plus, None),
-            ("odd wander t".into(), Sign::Mixed, None),
-            ("out s".into(), Sign::Minus, Some("mine".into())),
-            ("t wander".into(), Sign::Mixed, None),
+            ("in s".into(), Sign::Plus),
+            ("odd wander t".into(), Sign::Mixed),
+            ("out s".into(), Sign::Minus),
+            ("t wander".into(), Sign::Mixed),
         ]
     );
-    let moves = loops_named(&history(&text("40")), &named);
+    let moves = loops_of(&history(&text("40")));
     assert_eq!(
         said(&moves),
-        [
-            ("in s".into(), Sign::Plus, None),
-            ("out s".into(), Sign::Minus, Some("mine".into())),
-        ]
+        [("in s".into(), Sign::Plus), ("out s".into(), Sign::Minus),]
     );
     // The loops of the structure can be asked for of a run that moves, and of
     // one that has not begun.
@@ -495,6 +511,42 @@ fn a_model_at_rest_is_told_by_its_structure() {
         let mut search = LoopSearch::of_structure(&history).unwrap();
         assert!(search.advance(u64::MAX));
         assert_eq!(search.finish(&[]).loops.len(), 4);
+    }
+}
+
+/// A family and a group are told apart by numbers that every run and the
+/// structure of a model agree on.
+#[test]
+fn a_loop_is_known_again_in_another_run() {
+    let text = "dim R = a b\nrun 0 to 9 by 1\nrate = 0.1\nstock pop[R] = 10 + births - deaths\nbirths[R] = rate * pop\ndeaths[R] = 0.02 * pop * SUM(pop[*]) + 0.01 * SMTH1(pop, 2)\nstock s = 5 + f\nf = 0.1 * s - 0.3 * SMTH1(s, 2) + 0.2 * SMTH1(s, 3)";
+    let mut still = ready(text);
+    assert!(still.set(place(&still, "rate"), 0.0));
+    still.to_end().unwrap();
+    let mut search = LoopSearch::of_structure(&history(text)).unwrap();
+    assert!(search.advance(u64::MAX));
+    let all = search.finish(&[]);
+    let known = |told: &Loops| -> Vec<(u64, Vec<String>, Vec<Vec<String>>)> {
+        let of = |f: &Family| {
+            let groups = f.groups.iter().map(|&g| {
+                let g = &told.groups[g];
+                (g.id, g.stocks.clone())
+            });
+            let groups: std::collections::BTreeMap<_, _> = groups.collect();
+            let chain = f.chain.iter().map(|s| format!("{} {:?}", s.name, s.via));
+            (f.id, chain.collect(), groups.into_values().collect())
+        };
+        told.families.iter().map(of).collect()
+    };
+    let structure = known(&all);
+    let ids: std::collections::HashSet<u64> = structure.iter().map(|f| f.0).collect();
+    assert_eq!((structure.len(), ids.len()), (7, 7));
+    for run in [history(text), still.history()] {
+        let told = known(&loops_of(&run));
+        assert!(!told.is_empty());
+        assert!(
+            told.iter().all(|f| structure.contains(f)),
+            "{told:#?}\n{structure:#?}"
+        );
     }
 }
 
@@ -518,10 +570,10 @@ fn a_run_is_made_again_as_it_was() {
     given.set(birth, 0.5);
     given.set(birth, 0.4);
     given.to_step(9.0).unwrap();
-    let half = loops_named(&given.history(), &[]);
+    let half = loops_of(&given.history());
     given.clear();
     given.to_end().unwrap();
-    let whole = loops_named(&given.history(), &[]);
+    let whole = loops_of(&given.history());
     // The same by an equation, which is as it was a step ago when a link is
     // scored.
     let written = loops(&format!(
@@ -541,7 +593,7 @@ fn a_run_is_made_again_as_it_was() {
     given.set(birth, 0.6);
     given.reset();
     given.to_end().unwrap();
-    let again = loops_named(&given.history(), &[]);
+    let again = loops_of(&given.history());
     let written = loops(&format!("{head}\nbirth = 0.6"));
     assert_eq!(again.loops, written.loops);
 }

@@ -92,6 +92,9 @@ Nothing is asked of a run before it is made, and one that nobody asks for its lo
 - `edges.rs` has those links as a search has them, with macros' insides left out; `search.rs` finds every loop whose links act at one time, within a limit of work, and `strong.rs` the strongest at each row where that is too many; `tally.rs` adds up what is seen, and `choose.rs` picks what is worth telling.
 - `report.rs` puts names to loops, families and links; `periods.rs` says which loops led and when.
 
+A `LoopSearch` is of a run, or of what the equations make (`of_structure`): those have no scores, and the sign of each link is what trying it where the run starts gives.
+Where nothing moves in a run it is of the structure too.
+
 What holds there:
 
 - **A score of exactly zero is no effect.**
@@ -102,6 +105,9 @@ What holds there:
   One inside a function is the function's, which is a step on the way and no node (`Flat::is_inside`).
 - **A loop is measured against its group:** the places that all feed each other, elements each by themselves.
 - **No loop leads where elements of an array meet in a total** (`Ready::meets`), which is one rule in one place because it may change.
+- **A family is known by its `id`,** which is made of what its loops go through, so it is one family in every run of a model and in its structure; a group has one as well.
+- **A family's share is all that its loops did,** with the sign of the larger part of them, so what an array's elements do is not lost where some of them go the other way.
+- **A host can say which loops are always told** (`finish`), by their variables as a set.
 - **Work is counted and not timed,** so an answer is the same on every machine; one that was cut short says so.
 
 `tests/loops_written_out.rs` holds the loops of random models to the definition: each score worked out by brute force over the model written out, by `tests/reader.rs`, and each cycle found by trying every path.

@@ -5,6 +5,8 @@
 //! What a search sees of loops: the sum of their scores, against which each is
 //! measured, and the few of them that may be worth telling.
 
+use std::collections::HashSet;
+
 use super::edges::{Budget, Edges, Node};
 use super::search::Ask;
 use crate::dims::NONE;
@@ -129,15 +131,31 @@ impl Tally {
 
 /// Loops of one group through the same variables by the same ways, whatever the
 /// elements.
-#[derive(Clone)]
+#[derive(Default)]
 pub struct Kin {
-    /// The sum of the sizes of their scores at each row.
+    /// The sum of the sizes of their scores at each row, and of those with a plus
+    /// alone.
     pub total: Vec<f64>,
+    pub plus: Vec<f64>,
     pub loops: usize,
-    /// Whether any of them ever acted with a plus and with a minus.
-    pub signs: (bool, bool),
     /// The first of them.
     pub path: Vec<u32>,
+}
+
+impl Kin {
+    /// Adds a loop, given its score from the row `first` on.
+    pub fn add(&mut self, rows: usize, path: &[u32], first: usize, score: &[f64]) {
+        if self.loops == 0 {
+            (self.total, self.plus) = (vec![0.0; rows], vec![0.0; rows]);
+            self.path = path.to_vec();
+        }
+        self.loops += 1;
+        let sums = self.total[first..].iter_mut().zip(&mut self.plus[first..]);
+        for ((total, plus), &s) in sums.zip(score) {
+            *total += if s.is_nan() { 0.0 } else { s.abs() };
+            *plus += if s > 0.0 { s } else { 0.0 };
+        }
+    }
 }
 
 /// What a search saw.
@@ -152,6 +170,10 @@ pub struct Seen {
     /// unless there were too many to hold. Scores of different groups have
     /// nothing to do with each other, so they are not added up.
     pub families: Option<Map<(u32, u64), Kin>>,
+    /// How many there are, with each loop that touches no array as one, and the
+    /// marks of the others.
+    lines: usize,
+    marks: HashSet<u64>,
     products: Products,
 }
 
@@ -192,21 +214,15 @@ impl Seen {
             }
         }
         let (mark, array) = edges.mark_of(path);
+        self.lines += usize::from(!array || self.marks.insert(mark));
+        if self.lines > ask.lines {
+            (budget.until, budget.limit) = (budget.spent, budget.spent);
+        }
         let Some(families) = self.families.as_mut().filter(|_| array) else {
             return;
         };
-        let kin = families.entry((group, mark)).or_insert_with(|| Kin {
-            total: vec![0.0; edges.rows],
-            loops: 0,
-            signs: (false, false),
-            path: path.to_vec(),
-        });
-        kin.loops += 1;
-        for (t, &s) in kin.total[from..].iter_mut().zip(series) {
-            *t += if s.is_nan() { 0.0 } else { s.abs() };
-            kin.signs.0 |= s > 0.0;
-            kin.signs.1 |= s < 0.0;
-        }
+        let kin = families.entry((group, mark)).or_default();
+        kin.add(edges.rows, path, from, series);
         budget.spend(series.len());
         if families.len() * edges.rows > ask.families {
             self.families = None;

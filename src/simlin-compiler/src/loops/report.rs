@@ -34,14 +34,6 @@ pub enum Sign {
     None,
 }
 
-/// A name that a model gives a loop, and the variables it goes through, in
-/// whatever order, by their canonical names.
-#[derive(Clone, PartialEq, Debug)]
-pub struct Named {
-    pub name: String,
-    pub variables: Vec<String>,
-}
-
 /// One variable on a loop.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Step {
@@ -61,7 +53,7 @@ pub struct Loop {
     /// Its group in [`Loops::groups`], which its shares are shares of, and its
     /// family in [`Loops::families`].
     pub group: usize,
-    pub family: Option<usize>,
+    pub family: usize,
     pub sign: Sign,
     /// How much of what it did was of one sign, from 0 to 1.
     pub confidence: f64,
@@ -74,8 +66,6 @@ pub struct Loop {
     /// Whether any other loop is in its group; alone, its share is one whatever
     /// it does.
     pub competes: bool,
-    /// The name the model gives it.
-    pub name: Option<String>,
 }
 
 /// Loops through the same variables by the same ways, whatever the elements:
@@ -83,6 +73,9 @@ pub struct Loop {
 /// same loop. A loop that touches no array is a family by itself.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Family {
+    /// What tells it from every other loop of the model: the same in every run
+    /// and in the structure of one compiled model.
+    pub id: u64,
     /// The variables around it, without their elements. One that it passes at
     /// several elements is there as often.
     pub chain: Vec<Step>,
@@ -99,11 +92,15 @@ pub struct Family {
     /// mean over those that act. And its mean over the run.
     pub share: Vec<f64>,
     pub mean: f64,
+    /// Their scores together, which in several groups is the mean too.
+    pub score: Vec<f64>,
 }
 
 /// Variables that all feed each other, whose loops compete.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Group {
+    /// What tells it from every other group of the model, as a family's does.
+    pub id: u32,
     pub stocks: Vec<String>,
     /// How many loops of it ever acted.
     pub loops: usize,
@@ -117,13 +114,14 @@ pub struct Group {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Loops {
     /// Whether these are the loops of the structure: signs are then from trying
-    /// each link where the run starts, and scores and shares mean nothing.
+    /// each link where the run starts, and there are no scores and no shares.
     pub structure: bool,
-    /// The time of each row that scores and shares are at.
+    /// The time of each row that scores and shares are at, or would be were
+    /// these the loops of the run.
     pub times: Vec<f64>,
     /// The most important first; of the structure, the shortest.
     pub loops: Vec<Loop>,
-    /// The same by family; none if there were too many to add up.
+    /// The same by family.
     pub families: Vec<Family>,
     pub groups: Vec<Group>,
     /// How many loops ever acted, and how many of those were worth telling: at
@@ -164,11 +162,11 @@ impl LoopSearch {
         LoopSearch::of_run_within(history, ask)
     }
 
-    fn of_run_within(history: &History, ask: Ask) -> Result<LoopSearch, Box<Finding>> {
+    pub(super) fn of_run_within(history: &History, ask: Ask) -> Result<LoopSearch, Box<Finding>> {
         let ready = Ready::new(&history.compiled, false)?;
         let (run, scores) = score::scores(&ready, history)?;
         if ready.is_still(&run) {
-            return LoopSearch::by_structure(ready, history);
+            return LoopSearch::by_structure(ready, history, scores.times);
         }
         Ok(LoopSearch {
             search: Search::new(ready.edges(&scores), &ready.nodes(), ask),
@@ -182,18 +180,29 @@ impl LoopSearch {
     /// numbers that a history begins with.
     pub fn of_structure(history: &History) -> Result<LoopSearch, Box<Finding>> {
         let ready = Ready::new(&history.compiled, false)?;
-        LoopSearch::by_structure(ready, history)
+        LoopSearch::by_structure(ready, history, Vec::new())
     }
 
-    fn by_structure(ready: Ready, history: &History) -> Result<LoopSearch, Box<Finding>> {
+    fn by_structure(
+        ready: Ready,
+        history: &History,
+        times: Vec<f64>,
+    ) -> Result<LoopSearch, Box<Finding>> {
         let scores = score::tried(&ready, history)?;
         let ask = Ask::of_structure();
         Ok(LoopSearch {
             search: Search::new(ready.edges(&scores), &ready.nodes(), ask),
             ready,
-            times: scores.times,
+            times,
             structure: true,
         })
+    }
+
+    /// Whether it sees every loop there is, as soon as that is known: where it
+    /// does not it still goes on, to find the strongest.
+    pub fn sees_all(&self) -> Option<bool> {
+        let whole = !self.ready.links.cut;
+        self.search.sees_all().map(|all| all && whole)
     }
 
     /// Goes on for about `work`, two million of which is a few milliseconds, and
@@ -203,35 +212,37 @@ impl LoopSearch {
     }
 
     /// Tells what was found, from all of the loops if the search is done and
-    /// from those it saw if not. The loops that `named` names are always told,
-    /// if they ever acted.
-    pub fn finish(self, named: &[Named]) -> Loops {
+    /// from those it saw if not. The loops through all of the variables of one
+    /// of `kept` and no others are always told, if they ever acted: for those
+    /// that a person has named, which a file has by their variables in whatever
+    /// order.
+    pub fn finish(self, kept: &[Vec<String>]) -> Loops {
         let LoopSearch {
             ready,
             search,
             times,
             structure,
         } = self;
-        let found = search.finish(&ready.variables(named));
-        ready.report(found, named, times, structure)
+        let found = search.finish(&ready.variables(kept));
+        ready.report(found, times, structure)
     }
 }
 
 impl Ready {
-    /// The variables of each named loop. One that is named by a variable the
-    /// model does not have is no loop of it.
-    fn variables(&self, named: &[Named]) -> Vec<Vec<u32>> {
-        if named.is_empty() {
+    /// The variables of each loop to keep. One through a variable that the model
+    /// does not have is no loop of it.
+    fn variables(&self, kept: &[Vec<String>]) -> Vec<Vec<u32>> {
+        if kept.is_empty() {
             return Vec::new();
         }
         let flat = self.compiled.flat();
         let written = (0..flat.vars.len() as u32).filter(|&v| flat.vars[v as usize].written);
         let known: HashMap<String, u32> = written.map(|v| (flat.name(VarId(v)), v)).collect();
-        let of = |n: &Named| {
-            let all = n.variables.iter().map(|v| known.get(v).copied());
+        let of = |names: &Vec<String>| {
+            let all = names.iter().map(|v| known.get(v).copied());
             all.collect::<Option<_>>().unwrap_or_default()
         };
-        named.iter().map(of).collect()
+        kept.iter().map(of).collect()
     }
 
     /// The links that acted, to search for loops.
@@ -370,12 +381,13 @@ impl Ready {
         Some(function.map_or(called, |f| f.name().into()))
     }
 
-    fn report(&self, found: Found, named: &[Named], times: Vec<f64>, structure: bool) -> Loops {
+    fn report(&self, found: Found, times: Vec<f64>, structure: bool) -> Loops {
         let mut groups: Vec<Group> = Vec::new();
         let mut known: Map<u32, usize> = Map::default();
         let mut group_of = |g: u32| {
             *known.entry(g).or_insert_with(|| {
                 groups.push(Group {
+                    id: g,
                     stocks: Vec::new(),
                     loops: found.tallies[g as usize].loops,
                     meets: self.meets(g),
@@ -386,36 +398,30 @@ impl Ready {
         };
         let mut names: Map<u32, String> = Map::default();
         let tell = |c: &choose::Cycle| {
-            let (sign, confidence) = sign(c.share.iter().copied());
+            let (sign, confidence) = sign(choose::sides(&c.share));
             Loop {
                 chain: self.chain(&found.edges, &c.path, &c.share, &mut names),
                 group: group_of(c.group),
-                family: None,
+                family: 0,
                 sign,
                 confidence,
                 score: c.score.clone(),
                 share: c.share.clone(),
                 mean: c.mean,
                 competes: c.competes,
-                name: c.named.map(|n| named[n].name.clone()),
             }
         };
         let mut loops: Vec<Loop> = found.cycles.iter().map(tell).collect();
         let mut families = Vec::new();
-        for (i, f) in found.families.iter().flatten().enumerate() {
-            // The signs of the loops told, for a family that has both.
-            let of_told = || f.told.iter().flat_map(|&i| loops[i].share.iter().copied());
-            let (sign, confidence) = if f.signs == (true, true) {
-                sign(of_told())
-            } else {
-                sign(f.share.iter().copied())
-            };
+        for (i, f) in found.families.iter().enumerate() {
+            let (sign, confidence) = sign(f.sides);
             let mut chain = self.chain(&found.edges, &f.path, &f.share, &mut names);
             let bare = |s: &mut Step| s.name.truncate(s.name.find('[').unwrap_or(s.name.len()));
             chain.iter_mut().for_each(bare);
             turn(&mut chain);
-            f.told.iter().for_each(|&l| loops[l].family = Some(i));
+            f.told.iter().for_each(|&l| loops[l].family = i);
             families.push(Family {
+                id: f.mark,
                 chain,
                 groups: f.groups.iter().map(|&g| group_of(g)).collect(),
                 loops: f.loops,
@@ -424,6 +430,7 @@ impl Ready {
                 confidence,
                 share: f.share.clone(),
                 mean: f.mean,
+                score: f.score.clone(),
             });
         }
         for place in 0..self.owner.len() as u32 {
@@ -431,6 +438,14 @@ impl Ready {
             if let Some(&g) = group.filter(|_| self.is_written(place) && self.is_stock(place)) {
                 groups[g].stocks.push(self.name(place));
             }
+        }
+        if structure {
+            let of_loops = loops.iter_mut().map(|l| (&mut l.score, &mut l.share));
+            let of_families = families.iter_mut().map(|f| (&mut f.score, &mut f.share));
+            let none = |(score, share): (&mut Vec<f64>, &mut Vec<f64>)| {
+                (*score, *share) = (Vec::new(), Vec::new());
+            };
+            of_loops.chain(of_families).for_each(none);
         }
         for (g, group) in groups.iter_mut().enumerate() {
             group.stocks.sort();
@@ -532,16 +547,14 @@ fn hop_sign(edges: &Edges, hop: &[u32], share: &[f64]) -> Sign {
             .product::<f64>()
     };
     let rows = share.iter().enumerate();
-    sign(rows.map(|(t, s)| at(t) * s.abs())).0
+    let weighed: Vec<f64> = rows.map(|(t, s)| at(t) * s.abs()).collect();
+    sign(choose::sides(&weighed)).0
 }
 
-/// The sign of a series and how far it is one sign and not the other (the
-/// reference, section 13.7, with Stella's 0.99).
-fn sign(series: impl Iterator<Item = f64>) -> (Sign, f64) {
-    let (mut plus, mut minus) = (0.0, 0.0);
-    for v in series.filter(|v| v.is_finite()) {
-        *(if v > 0.0 { &mut plus } else { &mut minus }) += v.abs();
-    }
+/// The sign of what had so much of a plus and so much of a minus, and how far it
+/// is one sign and not the other (the reference, section 13.7, with Stella's
+/// 0.99).
+fn sign((plus, minus): (f64, f64)) -> (Sign, f64) {
     let confidence = if plus + minus > 0.0 {
         (plus - minus).abs() / (plus + minus)
     } else {
@@ -601,7 +614,7 @@ pub fn links(history: &History) -> Result<Links, Box<Finding>> {
     let mut links: BTreeMap<(u32, u32), Link> = BTreeMap::new();
     for e in 0..all.len() {
         let (from, to) = owners(&all, e);
-        let (tried, _) = sign(all.series(e as u32).iter().copied());
+        let (tried, _) = sign(choose::sides(all.series(e as u32)));
         let link = links.entry((from, to)).or_insert_with(|| Link {
             from: flat.name(VarId(from)),
             to: flat.name(VarId(to)),
@@ -646,7 +659,7 @@ pub fn links(history: &History) -> Result<Links, Box<Finding>> {
     }
     let mut links: Vec<Link> = links.into_values().collect();
     for link in &mut links {
-        let (shown, _) = sign(link.share.iter().copied());
+        let (shown, _) = sign(choose::sides(&link.share));
         if shown != Sign::None {
             link.sign = shown;
         }

@@ -10,8 +10,8 @@
 //! equations read (`links`), scored on the way by working those same equations
 //! out again with one input moved (`score`), and searched for the loops whose
 //! links act together (`search`, over `edges`, or where those are too many the
-//! `strong` ones; what is seen goes to `tally`, and `choose` picks from that). `report` puts names to them, and `periods` says
-//! when each led.
+//! `strong` ones; what is seen goes to `tally`, and `choose` picks from that).
+//! `report` puts names to them, and `periods` says when each led.
 //!
 //! Nothing of this is asked of a run before it is made, and one that nobody asks
 //! for its loops pays nothing.
@@ -31,8 +31,8 @@ mod tests;
 
 use std::sync::Arc;
 
-pub use periods::Period;
-pub use report::{Family, Group, Link, Links, Loop, LoopSearch, Loops, Named, Sign, Step, links};
+pub use periods::{Period, periods};
+pub use report::{Family, Group, Link, Links, Loop, LoopSearch, Loops, Sign, Step, links};
 
 use crate::compiled::Compiled;
 use crate::dims::NONE;
