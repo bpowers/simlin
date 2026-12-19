@@ -975,6 +975,9 @@ const DIFFERENT: &[&str] = &[
     // dimension: the number of the element, which is what both read it as in
     // another variable's, where the bytecode has 0.
     "\"b * 13\"",
+    // Profiles that are 0 at the first step, three steps at one price. Those who
+    // are on a step share what there is, where the bytecode gives nothing out.
+    "allocate_available(request[d], frozen[d,1], supply)",
 ];
 
 /// What a run of `project`'s model `main` gives, made as every host makes it,

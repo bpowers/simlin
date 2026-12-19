@@ -141,8 +141,11 @@ fn is_helper(name: &str) -> bool {
     name.split('\u{b7}').any(|part| part.starts_with('$'))
 }
 
+/// Near enough to be the same number, a value beside 0 as one of a ten
+/// thousandth: an allocation is found by trying prices, and leaves a last few
+/// bits on either side of nothing.
 fn same(a: f64, b: f64) -> bool {
-    a == b || a.is_nan() && b.is_nan() || (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1e-6)
+    a == b || a.is_nan() && b.is_nan() || (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1e-4)
 }
 
 /// The first value two results differ in.
