@@ -594,7 +594,8 @@ fn a_link_drawing_no_dependency_goes_only_with_an_edit_to_its_reader() {
     // A link drawing no dependency is an author's choice the extraction does
     // not explain. Adding births_multiplier names births, not deaths: a link
     // birth_rate -> deaths must survive, and a link average_lifespan -> births
-    // must go.
+    // must go. Renaming average_lifespan changes nothing it reads, so a link
+    // into it must survive.
     const EXTRA: i32 = 90_000;
     let with_link = |from: &'static str, to: &'static str| {
         move |v: &mut StockFlow| {
@@ -624,6 +625,14 @@ fn a_link_drawing_no_dependency_goes_only_with_an_edit_to_its_reader() {
     let named_reader = with_link("average_lifespan", "births");
     let e = edited_from(POPULATION, ScenarioKind::AddParameter, named_reader);
     e.row(FindingKind::StaleLinkRemains, without_link, named_reader);
+
+    let renamed_reader = with_link("birth_rate", "average_lifespan");
+    let e = edited_from(POPULATION, ScenarioKind::RenameVariable, renamed_reader);
+    e.row(
+        FindingKind::UntouchedLinkChanged,
+        renamed_reader,
+        without_link,
+    );
 }
 
 #[test]

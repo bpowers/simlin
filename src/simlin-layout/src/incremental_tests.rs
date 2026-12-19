@@ -651,6 +651,8 @@ fn a_link_drawing_no_dependency_goes_only_with_an_edit_to_its_reader() {
     // Every arm of whether a sync keeps it:
     // - an unrelated edit (a new note): kept, byte for byte;
     // - an edit to the link's source (restating note_rate): kept;
+    // - a rename of its reader (births), which changes no reads, also beside
+    //   an edit of another variable: kept;
     // - an edit to its reader (restating births): dropped, since the reader's
     //   equation is what says which connectors into it are drawn.
     const EXTRA: i32 = 90_000;
@@ -695,7 +697,27 @@ fn a_link_drawing_no_dependency_goes_only_with_an_edit_to_its_reader() {
         &base,
         vec![ModelOperation::UpsertAux(aux("note_rate", "0.6"))],
     );
-    assert_eq!(kept(&source), Some(link), "an edit to its source keeps it");
+    assert_eq!(
+        kept(&source),
+        Some(link.clone()),
+        "an edit to its source keeps it"
+    );
+
+    let rename = ModelOperation::RenameVariable {
+        from: "births".to_string(),
+        to: "arrivals".to_string(),
+    };
+    for ops in [
+        vec![rename.clone()],
+        vec![rename, ModelOperation::UpsertAux(aux("note", "1"))],
+    ] {
+        let (_, renamed) = sync(&project, &base, ops);
+        assert_eq!(
+            kept(&renamed),
+            Some(link.clone()),
+            "a rename of its reader keeps it"
+        );
+    }
 
     let (_, reader) = sync(
         &project,

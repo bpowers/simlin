@@ -647,7 +647,7 @@ mod tests {
     /// lossless arms return nothing, and the `Mdl` arm forwards the writer's
     /// two channels: warnings for a degraded construct, and a `Validation`
     /// error (same generic/model/`MDL export:` shape) for a project Vensim
-    /// structurally cannot hold.
+    /// structurally cannot hold, or whose file would not open again.
     #[test]
     fn preflight_export_covers_every_format_and_both_mdl_channels() {
         let clean = build_empty_project(default_sim_specs());
@@ -683,15 +683,20 @@ mod tests {
         let mut second = two_models.models[0].clone();
         second.name = "second".to_string();
         two_models.models.push(second);
-        match preflight_export(&two_models, SourceFormat::Mdl) {
-            Err(crate::errors::AccessError::Validation { errors }) => {
-                assert_eq!(errors.len(), 1);
-                assert_eq!(errors[0].code, "generic");
-                assert_eq!(errors[0].kind, "model");
-                assert!(errors[0].message.starts_with("MDL export:"), "{errors:?}");
-                assert!(errors[0].message.contains("single model"), "{errors:?}");
+        let unset = simlin_engine::test_common::TestProject::new("unset")
+            .aux("later", "???", None)
+            .build_datamodel();
+        for (project, why) in [(two_models, "single model"), (unset, "later = ???")] {
+            match preflight_export(&project, SourceFormat::Mdl) {
+                Err(crate::errors::AccessError::Validation { errors }) => {
+                    assert_eq!(errors.len(), 1);
+                    assert_eq!(errors[0].code, "generic");
+                    assert_eq!(errors[0].kind, "model");
+                    assert!(errors[0].message.starts_with("MDL export:"), "{errors:?}");
+                    assert!(errors[0].message.contains(why), "{errors:?}");
+                }
+                other => panic!("expected Validation, got {other:?}"),
             }
-            other => panic!("expected Validation, got {other:?}"),
         }
     }
 

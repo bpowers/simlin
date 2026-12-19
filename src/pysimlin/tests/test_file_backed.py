@@ -1266,6 +1266,31 @@ class TestSaveConflicts:
         assert model.get_variable("local") is not None
         assert simlin.load(path).get_variable("claude_wrote_this") is not None
 
+    def test_a_save_that_would_not_open_again_leaves_the_file(self, tmp_path: Path) -> None:
+        path = tmp_path / "demand.mdl"
+        path.write_text(
+            "{UTF-8}\nRegion: north, south, west ~~|\ndemand[Region] = 1, 2, 3 ~~|\n"
+            "total = SUM(demand[Region!]) ~~|\n"
+            "INITIAL TIME = 0 ~~|\nFINAL TIME = 1 ~~|\nTIME STEP = 1 ~~|\nSAVEPER = TIME STEP ~~|\n"
+        )
+        before = path.read_bytes()
+        model = simlin.open(path, watch=False)
+        with pytest.raises(SimlinRuntimeError, match=r"total = SUM\(demand\[1:2\]\)"):
+            _add_aux(model, "total", "SUM(demand[1:2])")
+        assert path.read_bytes() == before
+        assert model.dirty is True
+
+        # What reads all of a variable that is gone still opens, and still names it.
+        model.project.reload()  # type: ignore[union-attr]
+        with (
+            pytest.warns(RuntimeWarning, match="demand"),
+            model.edit(allow_errors=True) as (_, patch),
+        ):
+            patch.delete_variable("demand")
+        total = simlin.open(path, watch=False).get_variable("total")
+        assert total is not None
+        assert total.equation == "SUM(demand)"
+
     def test_save_recreates_a_deleted_file_without_a_conflict(self, tmp_path: Path) -> None:
         path = _copy(FIXTURES / "teacup.stmx", tmp_path)
         model = simlin.open(path, autosave=False, watch=False)

@@ -116,7 +116,7 @@ Its quality is not one static score: a sync must leave alone what the edit did n
 
 - **Scope.** An untouched element comes back exactly as it was.
   Touched is derived from the two models and the patch: a deleted variable, a renamed one (only its name changes), a ghost the edit leaves no link at (it goes), one whose kind changed (rebuilt, keeping its center unless it became a flow or its new shape there would cover another shape), a flow whose attachment changed.
-  A link whose dependency survives keeps its uid, endpoints, polarity, and shape, and a link drawing no dependency the model has survives unless the patch names its reader.
+  A link whose dependency survives keeps its uid, endpoints, polarity, and shape, and a link drawing no dependency the model has survives unless the patch edits its reader, which a rename is not.
   A connector the view did not draw is drawn only into a variable the patch names or between elements drawn for the first time, and a variable the view did not draw is drawn only when the patch names it: what an author left out elsewhere stays out.
 - **Consistency.** Every variable drawn once with its kind, references resolve, links and drawn dependencies agree, flows attach where the stock lists say, and every flow the sync created or changed holds the strict flow invariants (`editing::invariants`).
   Only findings the edit introduced count, so an imported view's own inconsistencies are not charged to an edit.
