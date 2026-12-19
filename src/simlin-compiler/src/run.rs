@@ -5,6 +5,7 @@
 //! A run of a compiled project, which can stop at any step and go on from
 //! there.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::arithmetic::STEP_TOLERANCE;
@@ -130,9 +131,12 @@ pub struct Run {
     /// from step to step.
     rows: Vec<f64>,
     saved: usize,
-    /// What the rest of memory was before a number was given part of the way,
-    /// and for how many rows.
-    before: Vec<(usize, Vec<f64>)>,
+    /// What the rest of memory was, where a number that was given part of the
+    /// way has changed it: by its place, each value and the row it is no longer
+    /// of.
+    before: HashMap<u32, Vec<(usize, f64)>>,
+    /// How many values those are.
+    past: u64,
     /// For Runge-Kutta, the stocks as a step began and the slopes so far.
     stocks: Vec<f64>,
     slopes: Vec<f64>,
@@ -200,7 +204,8 @@ impl Run {
             step: 0,
             rows,
             saved: 0,
-            before: Vec::new(),
+            before: HashMap::new(),
+            past: 0,
             slopes: stocks.clone(),
             stocks,
             compiled,
@@ -228,33 +233,63 @@ impl Run {
         if !self.compiled.is_number(place) {
             return false;
         }
-        self.remember();
         self.given.retain(|g| g.0 != place);
         self.given.push((place, value));
-        self.memory[place as usize] = value;
+        self.change(place, value);
         true
     }
 
     /// Takes back every number given, from the next step on.
     pub fn clear(&mut self) {
-        self.remember();
-        for (place, _) in self.given.drain(..) {
+        for (place, _) in std::mem::take(&mut self.given) {
             let own = self.compiled.program().image[place as usize];
-            self.memory[place as usize] = if self.started { own } else { 0.0 };
+            self.change(place, if self.started { own } else { 0.0 });
         }
     }
 
-    /// Notes what the rows saved so far had for what does not change from step
-    /// to step, before it changes.
-    fn remember(&mut self) {
+    /// Gives a number another value, which what is worked out once may be by.
+    fn change(&mut self, place: u32, value: f64) {
         self.stale = true;
-        if self.saved > self.before.last().map_or(0, |b| b.0) {
-            let p = self.compiled.program();
-            self.before.push((
-                self.saved,
-                self.memory[p.row as usize..p.next as usize].to_vec(),
-            ));
+        self.remember(place, self.memory[place as usize]);
+        self.memory[place as usize] = value;
+    }
+
+    /// Notes what a place that does not change from step to step had in the
+    /// rows saved so far, before it changes.
+    fn remember(&mut self, place: u32, value: f64) {
+        let known = self.before.get(&place).and_then(|b| b.last());
+        if self.saved > known.map_or(0, |b| b.0) {
+            let before = self.before.entry(place).or_default();
+            before.push((self.saved, value));
+            self.past += 1;
         }
+    }
+
+    /// Works out again what is worked out once, if a number was given since.
+    fn renew(&mut self) -> Result<(), Finding> {
+        if !self.stale {
+            return Ok(());
+        }
+        // A value of the past is two numbers, itself and its row.
+        let numbers = self.rows.capacity() as u64 + self.past * 2;
+        let most = self.compiled.limits().saved;
+        if numbers > most {
+            let message = format!(
+                "with the numbers it was given on its way the run would be saving {numbers} numbers, and the most there can be is {most}"
+            );
+            return Err(finding(FindingKind::TooLarge, message));
+        }
+        let p = self.compiled.program();
+        let still = p.row as usize..p.next as usize;
+        let old = (self.saved > 0).then(|| self.memory[still.clone()].to_vec());
+        self.phase(Phase::Once);
+        for (place, old) in still.zip(old.unwrap_or_default()) {
+            if self.memory[place].to_bits() != old.to_bits() {
+                self.remember(place as u32, old);
+            }
+        }
+        self.stale = false;
+        Ok(())
     }
 
     /// Goes back to before the start. Numbers that were given stay.
@@ -262,6 +297,7 @@ impl Run {
         (self.started, self.step, self.saved) = (false, 0, 0);
         self.rows.clear();
         self.before.clear();
+        self.past = 0;
         self.memory.fill(0.0);
         for &(place, value) in &self.given {
             self.memory[place as usize] = value;
@@ -273,7 +309,7 @@ impl Run {
     pub fn start(&mut self) -> Result<(), Finding> {
         if !self.started {
             self.begin()?;
-            self.look();
+            self.look()?;
         }
         Ok(())
     }
@@ -287,10 +323,9 @@ impl Run {
             return Ok(());
         }
         while self.step <= self.grid.last && (self.step as f64) < limit {
-            self.take_step();
+            self.take_step()?;
         }
-        self.look();
-        Ok(())
+        self.look()
     }
 
     pub fn to_end(&mut self) -> Result<(), Finding> {
@@ -336,16 +371,15 @@ impl Run {
     }
 
     /// Works out the values at the step it stands at.
-    fn look(&mut self) {
-        if std::mem::take(&mut self.stale) {
-            self.phase(Phase::Once);
-        }
+    fn look(&mut self) -> Result<(), Finding> {
+        self.renew()?;
         self.memory[0] = self.specs.start + self.step as f64 * self.specs.dt;
         self.phase(Phase::Step);
+        Ok(())
     }
 
-    fn take_step(&mut self) {
-        self.look();
+    fn take_step(&mut self) -> Result<(), Finding> {
+        self.look()?;
         let p = self.compiled.program();
         let (row, states, stocks, next) = (
             p.row as usize,
@@ -370,6 +404,7 @@ impl Run {
         self.memory
             .copy_within(next..next + states.len as usize, from);
         self.step += 1;
+        Ok(())
     }
 
     /// The stocks' next values by Runge-Kutta: a slope at each of a few stages,
@@ -426,29 +461,20 @@ impl Run {
         self.saved
     }
 
-    /// A saved row, by the places in memory: those that change from step to
-    /// step, and all that come after them.
-    pub fn row(&self, row: usize) -> [&[f64]; 2] {
-        let p = self.compiled.program();
-        let width = p.row as usize;
-        let before = self.before.iter().find(|b| row < b.0).map(|b| &b.1[..]);
-        [
-            &self.rows[row * width..][..width],
-            before.unwrap_or(&self.memory[width..p.next as usize]),
-        ]
+    /// The value at a place in a row that it has saved.
+    pub fn saved(&self, row: usize, place: u32) -> f64 {
+        let width = self.compiled.program().row;
+        if place < width {
+            return self.rows[row * width as usize + place as usize];
+        }
+        let was = self.before.get(&place);
+        let was = was.and_then(|b| b.iter().find(|b| row < b.0));
+        was.map_or(self.memory[place as usize], |b| b.1)
     }
 
     /// The value at a place in each row that it has saved.
     pub fn series(&self, place: u32) -> impl Iterator<Item = f64> + '_ {
-        let width = self.compiled.program().row;
-        let at = move |[moving, rest]: [&[f64]; 2]| {
-            if place < width {
-                moving[place as usize]
-            } else {
-                rest[(place - width) as usize]
-            }
-        };
-        (0..self.saved).map(move |r| at(self.row(r)))
+        (0..self.saved).map(move |row| self.saved(row, place))
     }
 }
 

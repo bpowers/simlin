@@ -90,10 +90,6 @@ fn a_number_given_part_of_the_way() {
     ] {
         assert_eq!(series(&run, name), want, "{name}");
     }
-    assert_eq!(
-        run.row(3)[1][(k - run.row(3)[0].len() as u32) as usize],
-        5.0
-    );
     // Given before the start it holds from there, through any number of runs,
     // until it is taken back.
     run.reset();
@@ -326,6 +322,44 @@ fn an_element_with_a_comma_in_its_name() {
     assert_eq!(
         (series(&run, "x[a,_b,c]")[0], series(&run, "x[c,c]")[0]),
         (3.0, 4.0)
+    );
+}
+
+/// A run that is given a number at every step keeps what that changes, and not
+/// all that stays; and there is a limit to that as there is to the rows.
+#[test]
+fn numbers_given_at_every_step_keep_what_changed() {
+    let text = "run 0 to 9 by 1\ndim D = 50\nstill[D] = 7\nk = 1\nonce = k * 10\nstock s = 0 + k";
+    // Six in each of ten rows, the clock's five and the stock; and of the past, by the last time that is
+    // looked at, nine of `k` and eight of `once`, each with the row it is of.
+    let saved = 10 * 6 + 17 * 2;
+    let steer = |saved: u64| {
+        let limits = Limits {
+            saved,
+            ..Limits::default()
+        };
+        let (compiled, specs) = compile(text, limits).unwrap();
+        let mut run = Run::new(compiled, specs).unwrap();
+        let k = place(&run, "k");
+        for step in 0..10 {
+            run.to_step(f64::from(step))?;
+            assert!(run.set(k, f64::from(step)));
+        }
+        run.to_end()?;
+        Ok::<_, Finding>((
+            series(&run, "k"),
+            series(&run, "once"),
+            series(&run, "still[50]"),
+        ))
+    };
+    let k: Vec<f64> = (0..10).map(f64::from).collect();
+    let once = k.iter().map(|k| k * 10.0).collect();
+    assert_eq!(steer(saved).unwrap(), (k, once, vec![7.0; 10]));
+    let wrong = steer(saved - 1).unwrap_err();
+    assert_eq!(wrong.kind, FindingKind::TooLarge);
+    assert_eq!(
+        wrong.message,
+        "with the numbers it was given on its way the run would be saving 94 numbers, and the most there can be is 93"
     );
 }
 

@@ -580,14 +580,8 @@ impl Run {
         let width = arrays.places.len();
         let mut data = Vec::with_capacity(run.rows() * width);
         for row in 0..run.rows() {
-            let [moving, still] = run.row(row);
-            data.extend(arrays.places.iter().map(|&place| {
-                let place = place as usize;
-                moving
-                    .get(place)
-                    .copied()
-                    .unwrap_or_else(|| still[place - moving.len()])
-            }));
+            let places = arrays.places.iter();
+            data.extend(places.map(|&place| run.saved(row, place)));
         }
         Results {
             offsets: arrays.columns.clone(),
