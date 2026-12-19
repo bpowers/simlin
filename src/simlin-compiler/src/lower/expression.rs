@@ -96,15 +96,15 @@ impl Lower<'_> {
         if cx.lagged && self.names.str(s) == "self" {
             return self.reference(cx, cx.me, None, read, Pairing::Direct, span);
         }
-        if let Some(v) = self.find(cx.scope, s) {
+        // An element by its dimension's name is that before it is a variable of a
+        // module of that name; by its own name alone it is a variable first.
+        let qualified = self.flat.dims.qualified(s, &self.names);
+        if qualified.is_none()
+            && let Some(v) = self.find(cx.scope, s)
+        {
             return self.reference(cx, v, None, read, Pairing::Direct, span);
         }
-        if let Some(at) = self
-            .flat
-            .dims
-            .qualified(s, &self.names)
-            .or_else(|| self.flat.dims.element(s))
-        {
+        if let Some(at) = qualified.or_else(|| self.flat.dims.element(s)) {
             return Ok(self.flat.exprs.number(f64::from(at) + 1.0));
         }
         // What the clock's names mean in quotes, where the model has no
