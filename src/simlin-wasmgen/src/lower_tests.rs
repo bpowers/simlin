@@ -3808,34 +3808,26 @@ fn vm_sort_order_oracle(
     temp_storage
 }
 
-/// A faithful local oracle for `Rank` (mirroring `vm.rs:2540-2584`): over the
-/// whole view, collect `(value, orig_idx)`, stable sort (asc if direction==1
-/// else desc, NaN-as-Equal), write `temp[orig_idx] = rank_0based + 1`.
+/// The VM oracle for `VectorRank`: run the sibling
+/// `simlin_engine::vm_oracle::vector_sort_order` over a `RuntimeView`.
 fn vm_rank_oracle(
     input: &StaticArrayView,
-    direction: i32,
+    direction: f64,
     data: &[f64],
     temp_slots: usize,
 ) -> Vec<f64> {
-    let rv = input.to_runtime_view(0);
-    let size = rv.size();
-    let mut indexed: Vec<(f64, usize)> = Vec::with_capacity(size);
-    let mut idx: SmallVec<[u16; 4]> = smallvec::smallvec![0; rv.dims.len()];
-    for i in 0..size {
-        let flat = rv.flat_offset(&idx);
-        indexed.push((data[rv.base_off as usize + flat], i));
-        simlin_engine::vm_oracle::increment_indices(&mut idx, &rv.dims);
-    }
-    if direction == 1 {
-        indexed.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-    } else {
-        indexed.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-    }
-    let mut temp = vec![0.0f64; temp_slots];
-    for (rank_0based, &(_, orig_idx)) in indexed.iter().enumerate() {
-        temp[orig_idx] = (rank_0based + 1) as f64;
-    }
-    temp
+    let mut context = ByteCodeContext::default();
+    context.set_temp_info(vec![0], temp_slots);
+    let mut temp_storage = vec![0.0f64; temp_slots];
+    simlin_engine::vm_oracle::vector_rank(
+        &input.to_runtime_view(0),
+        direction,
+        0,
+        simlin_engine::vm_oracle::ChunkRegions::curr_only(data),
+        &mut temp_storage,
+        &context,
+    );
+    temp_storage
 }
 
 fn assert_sort_order_matches(input: &StaticArrayView, direction: f64, data: &[f64], slots: usize) {
@@ -3860,7 +3852,7 @@ fn assert_rank_matches(input: &StaticArrayView, direction: f64, data: &[f64], sl
         slots,
         slots,
     );
-    let want = vm_rank_oracle(input, direction.round() as i32, data, slots);
+    let want = vm_rank_oracle(input, direction, data, slots);
     assert_eq!(got, want, "rank direction {direction}");
 }
 
@@ -3992,16 +3984,16 @@ fn rank_whole_view_descending_matches_vm() {
 }
 
 #[test]
-fn rank_multi_dim_ranks_whole_view_not_per_row() {
-    // Unlike VectorSortOrder, Rank ranks the WHOLE view (not per-row). A 2x3
-    // view ranks all 6 cells together. Cross-checked vs the faithful oracle.
+fn rank_multi_dim_ranks_each_row_like_the_vm() {
+    // Of [30, 10, 20] the ranks are 3, 1, 2 and of [5, 9, 7] they are 1, 3, 2,
+    // whatever is in the other row.
     let input = dense_view(0, &[2, 3]);
     let data = [30.0, 10.0, 20.0, 5.0, 9.0, 7.0];
-    assert_rank_matches(&input, 1.0, &data, 6);
-    // Sorted ascending: 5(idx3),9(idx4),7(idx5)... actually [5,7,9,10,20,30]
-    // -> ranks at original positions: 30->6, 10->4, 20->5, 5->1, 9->3, 7->2.
+    for direction in [1.0, 0.0, 2.0, 0.25, -1.0, f64::NAN] {
+        assert_rank_matches(&input, direction, &data, 6);
+    }
     let got = run_sort_op(input, Opcode::Rank { write_temp_id: 0 }, 1.0, &data, 6, 6);
-    assert_eq!(got, vec![6.0, 4.0, 5.0, 1.0, 3.0, 2.0]);
+    assert_eq!(got, vec![3.0, 1.0, 2.0, 1.0, 3.0, 2.0]);
 }
 
 #[test]

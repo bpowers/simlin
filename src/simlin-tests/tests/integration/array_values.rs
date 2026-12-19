@@ -809,38 +809,10 @@ total[Row] = SUM(VECTOR ELM MAP(m[Row, a], off[Part!])) ~~|");
             "SUM(VECTOR ELM MAP(y[p], v[E]))",
             &[("t[p]", &[10.0; 3]), ("t[r]", &[30.0; 3])],
         ),
-        // Under a reducer a `*` is the element of each term, as it is in
-        // `SUM(y[*] * w[*])`, of a whole variable and of a row alike.
-        (
-            "",
-            "SUM(VECTOR ELM MAP(y[*], 0 * v[*]))",
-            &[("t", &[60.0; 3])],
-        ),
-        (
-            "",
-            "SUM(VECTOR ELM MAP(m[*, *], 0 * m[*, *]))",
-            &[("t", &[198.0; 3])],
-        ),
-        (
-            "E",
-            "SUM(VECTOR ELM MAP(m[E, *], 0 * k[*]))",
-            &[("t[p]", &[36.0; 3]), ("t[r]", &[96.0; 3])],
-        ),
-        (
-            "",
-            "SUM(VECTOR ELM MAP(y[*], 1 - w[*]))",
-            &[("t", &[30.0; 3])],
-        ),
         (
             "",
             "SUM(VECTOR ELM MAP(PREVIOUS(y[*]), 0 * v[*]))",
             &[("t", &[0.0, 60.0, 60.0])],
-        ),
-        // Of a whole variable anywhere else it is the first.
-        (
-            "E",
-            "VECTOR ELM MAP(y[*], v[*])",
-            &[("t[p]", &[10.0; 3]), ("t[r]", &[30.0; 3])],
         ),
         (
             "",
@@ -852,6 +824,11 @@ total[Row] = SUM(VECTOR ELM MAP(m[Row, a], off[Part!])) ~~|");
         (
             "E",
             "VECTOR SORT ORDER(VECTOR ELM MAP(y[p], v[E]), 0)",
+            &[("t[p]", &[2.0; 3]), ("t[r]", &[0.0; 3])],
+        ),
+        (
+            "E",
+            "VECTOR SORT ORDER(VECTOR ELM MAP(y[E], 0 * v[E]), 0)",
             &[("t[p]", &[2.0; 3]), ("t[r]", &[0.0; 3])],
         ),
     ];
@@ -873,20 +850,19 @@ total[Row] = SUM(VECTOR ELM MAP(m[Row, a], off[Part!])) ~~|");
             "its first argument is all of 'e'",
         ),
         (
-            "E",
-            "VECTOR SORT ORDER(VECTOR ELM MAP(y[E], v[E]), 1)",
-            "a variable of their own",
-        ),
-        (
             "",
             "SUM(VECTOR ELM MAP(y[1 + v[*]], 0))",
             "reads several elements of 'y'",
         ),
-        // Each term has a row and a column to be counted from, and an offset
-        // for the column alone.
+        // Outside a reduction a `*` is no one element.
         (
             "",
-            "SUM(VECTOR ELM MAP(m[*, *], k[*]))",
+            "VECTOR ELM MAP(y[*], i)",
+            "its first argument is all of 'e'",
+        ),
+        (
+            "E",
+            "VECTOR ELM MAP(y[*], v[E])",
             "its first argument is all of 'e'",
         ),
     ] {
@@ -1087,6 +1063,16 @@ fn a_sum_reads_a_row_only_where_its_condition_does() {
             expected.iter().map(|(name, v)| (*name, &v[..])).collect();
         assert_computes(&over_e_and_d(&aux_t("E", equation)), &expected);
     }
+    // A recurrence whose first row is a number reads no row there.
+    assert_computes(
+        &over_e_and_d(&aux_t("E,D", "SUM(IF E > 1 THEN t[E - 1, *] ELSE 1) + D")),
+        &[
+            ("t[p,a]", &[4.0; 3]),
+            ("t[p,c]", &[6.0; 3]),
+            ("t[q,a]", &[16.0; 3]),
+            ("t[r,a]", &[52.0; 3]),
+        ],
+    );
     // Where the row that is taken is no row, it is still told.
     assert_refused(
         &over_e_and_d(&aux_t("E", "SUM(IF E > 0 THEN m[E - 1, *] * 2 ELSE k[*])")),
@@ -1126,4 +1112,183 @@ fn a_mean_over_one_dimension_twice_is_refused_where_a_sum_is() {
     ] {
         assert_computes(&square(equation), &[("t", &[want; 3])]);
     }
+}
+
+/// `VECTOR ELM MAP` counts from the element its source names, and a `!` (here a
+/// `*`) names the element each term of a reduction is for, so a mapping inside
+/// a reduction is the same mapping written as a variable first and then
+/// reduced. No Vensim run checked in has the form: unverified.
+#[test]
+fn a_mapping_reduced_in_place_is_the_one_written_as_a_variable_first() {
+    // Each map with its dimensions, those it is reduced over marked `!`, and
+    // what the sum of it is.
+    let maps: &[(&str, &str, f64)] = &[
+        ("D!", "x[D!], off[D!]", 60.0),
+        ("D!", "x[D!], zero[D!]", 60.0),
+        ("D!", "x[D!], 0", 60.0),
+        ("D!", "x[D!], one * 0", 60.0),
+        ("R!,D!", "m[R!, D!], zero[D!]", 66.0),
+        ("R!,D!", "m[R!, D!], row off[R!]", 39.0),
+        ("R!,D!", "m[R!, D!], 0", 66.0),
+        ("D!", "m[r2, D!], off back[D!]", 50.0),
+        ("R!", "m[R!, a], one", 22.0),
+        ("Late!,R!", "x[Late!], row off[R!]", 80.0),
+        ("Late!", "x[Late!], off[Late!]", 40.0),
+        ("Late!,D!", "x[Late!], zero[D!]", 150.0),
+        ("D!", "x[a], off up[D!]", 60.0),
+    ];
+    let mut equations = "D: a, b, c ~~|\nLate: b, c ~~|\nR: r1, r2 ~~|
+x[D] = 10, 20, 30 ~~|\noff[D] = 1, 1, -2 ~~|\nzero[D] = 0, 0, 0 ~~|
+off back[D] = 1, 0, -2 ~~|\noff up[D] = 0, 1, 2 ~~|\nrow off[R] = 0, -1 ~~|\none = 1 ~~|
+m[R, D] = 1, 2, 3; 10, 20, 30; ~~|\n"
+        .to_string();
+    let mut names = Vec::new();
+    for (i, (over, args, sum)) in maps.iter().enumerate() {
+        equations += &format!(
+            "map{i}[{}] = VECTOR ELM MAP({}) ~~|\n",
+            over.replace('!', ""),
+            args.replace('!', "")
+        );
+        for function in ["SUM", "VMAX", "VMIN"] {
+            equations += &format!(
+                "{function} by {i} = {function}(map{i}[{over}]) ~~|\n\
+                 {function} in {i} = {function}(VECTOR ELM MAP({args})) ~~|\n\
+                 {function} beside {i} = {function}(1 + VECTOR ELM MAP({args})) - 1 ~~|\n"
+            );
+            names.push((function, i, args, *sum));
+        }
+    }
+    let project = mdl(&equations);
+    let vm = vm_results_for_special(&project, "main");
+    let wasm = wasm_results_for_special(&project, "main").expect("wasm lowers the model");
+    for results in [&vm, &wasm] {
+        for (function, i, args, sum) in &names {
+            let of =
+                |how: &str| series(results, &format!("{}_{how}_{i}", function.to_lowercase()))[0];
+            let (by, inside, beside) = (of("by"), of("in"), of("beside"));
+            assert_eq!(by, inside, "{function} of {args}");
+            if *function == "SUM" {
+                assert_eq!(by, *sum, "{args}");
+            } else {
+                assert_eq!(by, beside, "{function} of 1 + {args}");
+            }
+        }
+    }
+}
+
+/// A mapping's source that is kept in a variable of the compiler's own (a
+/// smooth, a lagged element picked as the model runs) is refused: the offsets
+/// went over that variable, one value for each element of the equation, and
+/// not over the one the person wrote. Vensim refuses any source that is not a
+/// variable.
+#[test]
+fn a_mapping_of_a_value_kept_beside_the_equation_is_refused() {
+    for (dims, equation) in [
+        ("E", "VECTOR ELM MAP(PREVIOUS(y[INT(i)], 0), v[E])"),
+        ("E", "VECTOR ELM MAP(INIT(y[INT(i)]), v[E])"),
+        ("E", "VECTOR ELM MAP(PREVIOUS(y[E] + 0, 0), v[E])"),
+        ("E", "VECTOR ELM MAP(SMTH1(y[E], 3), v[E])"),
+        ("", "VECTOR ELM MAP(SMTH1(y[q], 3), 1)"),
+    ] {
+        assert_refused(
+            &over_e_and_d(&aux_t(dims, equation)),
+            "t",
+            "has to be a variable",
+        );
+    }
+    // Nor is one worked out in place mapped in a reduction, where each term would
+    // be counted from the first value and not from its own.
+    for equation in [
+        "SUM(VECTOR ELM MAP(w[*] * 1, 0 * w[*]))",
+        "MAX(VECTOR ELM MAP(w[*] + v[*], v[*]))",
+        "SUM(1 + VECTOR ELM MAP(VECTOR ELM MAP(w[*], v[*]), 0 * w[*]))",
+        "SUM(VECTOR ELM MAP(-w[*], 0))",
+    ] {
+        assert_refused(
+            &over_e_and_d(&aux_t("", equation)),
+            "t",
+            "has to be a variable",
+        );
+    }
+    // A lag of an element that is named is a read of the variable's last step.
+    assert_computes(
+        &over_e_and_d(&aux_t("E", "VECTOR ELM MAP(PREVIOUS(y[p], 0), v[E])")),
+        &[("t[p]", &[0.0, 10.0, 10.0]), ("t[r]", &[0.0, 30.0, 30.0])],
+    );
+}
+
+/// `RANK`, which is Vensim's `VECTOR RANK`, ranks along the last subscript, once
+/// for each element of the others, and ascending for any direction above 0.
+///
+/// The numbers are Vensim's: the first time step of its run in
+/// `test/test-models/tests/vector_order` (`revenue RANK2B` and its siblings in
+/// `output.tab`), of the revenues in `input.xlsx`. That model reads them from the
+/// spreadsheet, which the MDL reader does not, so they are written out here. Of a
+/// direction that is neither 0 nor 1 no run is checked in; that it is by its sign
+/// is Vensim's documentation of the function (GH #1026).
+#[test]
+fn a_rank_goes_along_the_last_dimension_as_vensims_does() {
+    let project = mdl(
+        "Region: A, B, C ~~|\ncompany: company1, company2, company3, company4, company5 ~~|
+revenue2B[Region, company] = 140, 5788, 5685, 4946, 5890; 8036, 3975, 1449, 9261, 8141; 8050, 6614, 927, 1263, 4399; ~~|
+revenue2A[company, Region] = 140, 8036, 8050; 5788, 3975, 6614; 5685, 1449, 927; 4946, 9261, 1263; 5890, 8141, 4399; ~~|
+RANK2B[Region, company] = VECTOR RANK(revenue2B[Region, company], 1) ~~|
+RANK neg2B[Region, company] = VECTOR RANK(revenue2B[Region, company], 0) ~~|
+RANK2A[company, Region] = VECTOR RANK(revenue2A[company, Region], 1) ~~|
+RANK neg2A[company, Region] = VECTOR RANK(revenue2A[company, Region], 0) ~~|
+RANK by 2[Region, company] = VECTOR RANK(revenue2B[Region, company], 2) ~~|
+RANK by half[Region, company] = VECTOR RANK(revenue2B[Region, company], 0.4) ~~|
+RANK by less[Region, company] = VECTOR RANK(revenue2B[Region, company], -2) ~~|
+RANK of one[company] = VECTOR RANK(revenue2B[B, company], 1) ~~|
+all ranks = SUM(VECTOR RANK(revenue2B[Region!, company!], 1)) ~~|",
+    );
+    let regions = ["a", "b", "c"];
+    let companies: Vec<String> = (1..=5).map(|i| format!("company{i}")).collect();
+    let by_region: Vec<String> = regions
+        .iter()
+        .flat_map(|r| companies.iter().map(move |c| format!("[{r},{c}]")))
+        .collect();
+    let by_company: Vec<String> = companies
+        .iter()
+        .flat_map(|c| regions.iter().map(move |r| format!("[{c},{r}]")))
+        .collect();
+    let ascending: &[f64] = &[
+        1.0, 4.0, 3.0, 2.0, 5.0, 3.0, 2.0, 1.0, 5.0, 4.0, 5.0, 4.0, 1.0, 2.0, 3.0,
+    ];
+    let descending: &[f64] = &[
+        5.0, 2.0, 3.0, 4.0, 1.0, 3.0, 4.0, 5.0, 1.0, 2.0, 1.0, 2.0, 5.0, 4.0, 3.0,
+    ];
+    let turned: &[f64] = &[
+        1.0, 2.0, 3.0, 2.0, 1.0, 3.0, 3.0, 2.0, 1.0, 2.0, 3.0, 1.0, 2.0, 3.0, 1.0,
+    ];
+    let turned_descending: &[f64] = &[
+        3.0, 2.0, 1.0, 2.0, 3.0, 1.0, 1.0, 2.0, 3.0, 2.0, 1.0, 3.0, 2.0, 1.0, 3.0,
+    ];
+    let mut expected: Vec<(String, [f64; 3])> = Vec::new();
+    for (name, elements, ranks) in [
+        ("rank2b", &by_region, ascending),
+        ("rank_neg2b", &by_region, descending),
+        ("rank2a", &by_company, turned),
+        ("rank_neg2a", &by_company, turned_descending),
+        ("rank_by_2", &by_region, ascending),
+        ("rank_by_half", &by_region, ascending),
+        ("rank_by_less", &by_region, descending),
+        (
+            "rank_of_one",
+            &companies.iter().map(|c| format!("[{c}]")).collect(),
+            &ascending[5..10],
+        ),
+    ] {
+        assert_eq!(elements.len(), ranks.len(), "{name}");
+        for (element, rank) in elements.iter().zip(ranks) {
+            expected.push((format!("{name}{element}"), [*rank; 3]));
+        }
+    }
+    // The ranks of three rows of five.
+    expected.push(("all_ranks".to_string(), [45.0; 3]));
+    let expected: Vec<(&str, &[f64])> = expected
+        .iter()
+        .map(|(name, ranks)| (name.as_str(), &ranks[..]))
+        .collect();
+    assert_computes(&project, &expected);
 }

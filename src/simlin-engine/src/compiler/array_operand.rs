@@ -151,11 +151,15 @@ pub(super) struct ElementTarget {
 /// operand) or one element of it (`TempArrayElement`, wherever a number is
 /// wanted). The position propagates unchanged through `Op1`/`Op2`/`If`, whose
 /// operands are consumed however the surrounding expression is, and is reset to
-/// [`Position::Array`] by an `ArgKind::Array` operand and to
-/// [`Position::Scalar`] by every other builtin argument.
+/// [`Position::Array`] by an `ArgKind::Array` operand -- [`Position::Terms`] when
+/// that is a reducer's -- and to [`Position::Scalar`] by every other builtin
+/// argument.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Position {
     Array,
+    /// An array a reducer reads: the terms of a sum, whose order and number of
+    /// axes nothing but the reduction sees.
+    Terms,
     Scalar,
 }
 
@@ -403,7 +407,12 @@ impl Materializer<'_> {
                 // the scalar arguments beside it, and a lookup's table
                 // identity -- one number at a time.
                 let builtin = builtin.map_with_kinds(|arg, kind| match kind {
-                    ArgKind::Array { .. } => self.rewrite(arg, Position::Array, element, group),
+                    ArgKind::Array { whole: true } => {
+                        self.rewrite(arg, Position::Array, element, group)
+                    }
+                    ArgKind::Array { whole: false } => {
+                        self.rewrite(arg, Position::Terms, element, group)
+                    }
                     ArgKind::Scalar | ArgKind::Table => {
                         self.rewrite(arg, Position::Scalar, element, group)
                     }
@@ -411,6 +420,13 @@ impl Materializer<'_> {
                         unreachable!("an identifier payload is not an expression argument")
                     }
                 });
+                let builtin = match builtin {
+                    BuiltinFn::VectorElmMap(source, offset) if pos == Position::Terms => {
+                        let offset = self.offset_for_each(&source, *offset, group);
+                        BuiltinFn::VectorElmMap(source, Box::new(offset))
+                    }
+                    builtin => builtin,
+                };
                 let builtin = self.materialize_view_operands(builtin, group);
                 let app = Expr::App(builtin, loc);
                 match self.array_result_view(&app) {
@@ -543,7 +559,7 @@ impl Materializer<'_> {
         // which leaves the array in a one-value position and the refusal that
         // shape has to get.
         let index = match pos {
-            Position::Array => None,
+            Position::Array | Position::Terms => None,
             Position::Scalar if view == one_value() => Some(0),
             Position::Scalar => element.and_then(|element| self.temp_index_of(element, &view)),
         };
@@ -654,9 +670,9 @@ impl Materializer<'_> {
         // `f[DimA,DimB] = VECTOR ELM MAP(d[DimA,B1], a[DimA])` prints
         // `1,1,5,5,6,6`, and `f[A2,B1] = 5 = d[A2,B2]` -- the mapping read past
         // its own `B1` slice into the next row. `vm_vector_elm_map.rs`
-        // implements exactly that with a `source_is_full_array` test: a strict
-        // slice keeps a per-element base and can read across rows, a full
-        // contiguous source has `base_i == 0`.
+        // implements exactly that: a variable is counted from the element
+        // named, across rows, and only a source that is the whole of its
+        // storage, as a temp is, from its first (`base_i == 0`).
         //
         // A COMPUTED source is a Simlin EXTENSION. Vensim rejects the shape
         // outright -- run in Vensim DSS on 2026-08-04,
@@ -725,6 +741,41 @@ impl Materializer<'_> {
         (lay_out(selection), lay_out(values))
     }
 
+    /// `VECTOR ELM MAP`'s offset, under a reducer, with a value for each element
+    /// its source names: the terms of the reduction range over the dimensions of
+    /// both, so an offset that lacks one of the source's is repeated along it.
+    ///
+    /// Only for a source that is read: an array worked out in place is counted
+    /// from its first element whatever it is over. A shape that cannot be
+    /// joined is left for codegen to refuse.
+    fn offset_for_each(&mut self, source: &Expr, offset: Expr, group: usize) -> Expr {
+        let is_read = matches!(source, Expr::StaticSubscript(..)) || is_snapshot_view(source);
+        let Some(source) = super::find_expr_array_view(source).filter(|view| {
+            is_read && !view.dims.is_empty() && !super::view_repeats_a_dimension(view)
+        }) else {
+            return offset;
+        };
+        let offsets = super::find_expr_array_view(&offset).filter(|view| !view.dims.is_empty());
+        if super::is_a_moving_run(&offset)
+            || offsets.as_ref().is_some_and(|offsets| {
+                source
+                    .dim_names
+                    .iter()
+                    .all(|name| offsets.dim_names.contains(name))
+            })
+        {
+            return offset;
+        }
+        let views = offsets.into_iter().chain([source]).collect();
+        match super::join_array_views(views) {
+            Some(over) if over.dim_names.len() == over.dims.len() => {
+                let view = ArrayView::contiguous_with_names(over.dims, over.dim_names);
+                self.materialize_at(offset, view, None, group)
+            }
+            _ => offset,
+        }
+    }
+
     /// Move `operand` into a temp of its own and return the `TempArray`
     /// reference that replaces it, or return it unchanged when it is already a
     /// view or when no array shape can be derived for it.
@@ -777,6 +828,18 @@ impl Materializer<'_> {
             ArrayView::contiguous(source_view.dims)
         };
 
+        // A branch the element does not take has said its shape, and is no read.
+        let mut operand = operand;
+        while let Expr::If(cond, taken, other, _) = &mut operand
+            && let Expr::Const(value, _) = **cond
+        {
+            let taken = if crate::vm::is_truthy(value) {
+                taken
+            } else {
+                other
+            };
+            operand = std::mem::replace(taken, Expr::Const(0.0, Default::default()));
+        }
         self.materialize_at(operand, view, None, group)
     }
 }

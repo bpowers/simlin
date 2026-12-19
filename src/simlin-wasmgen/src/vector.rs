@@ -859,6 +859,35 @@ fn emit_vector_sort_order_body(
     ctx: &EmitCtx,
     f: &mut Function,
 ) -> Result<(), WasmGenError> {
+    emit_each_sorted_row(
+        input_view,
+        ascending,
+        ctx,
+        f,
+        |f, row, place, element_addr| {
+            // temp[temp_off + row + place] = pair[place].idx.
+            let temp_addr = temp_element_byte_addr(ctx, write_temp_id, (row + place) as u32)?;
+            f.instruction(&Ins::I32Const(0));
+            f.instruction(&Ins::I32Const(0));
+            f.instruction(&Ins::F64Load(memarg(element_addr)));
+            f.instruction(&Ins::F64Store(memarg(temp_addr)));
+            Ok(())
+        },
+    )
+}
+
+/// Sort each row of the view, mirroring the VM's walk
+/// (`vm_vector_sort_order::each_sorted_row`): the `(value, element 0..inner)`
+/// pairs of a row are staged into the vector scratch region and sorted by the
+/// runtime [`emit_stable_sort`] helper, then `scatter` is given the row's first
+/// slot, each place in sorted order, and the address its element is at.
+fn emit_each_sorted_row(
+    input_view: &ViewDesc,
+    ascending: u32,
+    ctx: &EmitCtx,
+    f: &mut Function,
+    mut scatter: impl FnMut(&mut Function, usize, usize, u64) -> Result<(), WasmGenError>,
+) -> Result<(), WasmGenError> {
     let size = input_view.size();
     let n_dims = input_view.dims.len();
     let inner = if n_dims == 0 {
@@ -875,18 +904,17 @@ fn emit_vector_sort_order_body(
     // Iterate rows in row-major logical order; each block of `inner` iterations
     // is one row (mirroring the VM's `increment_indices` walk -- element
     // `iter_idx` of the view, read row-major, is `flat_element_offset(iter_idx)`).
-    let mut i = 0usize;
-    while i < size {
-        // Gather: pair[local_idx] = (value = input[i + local_idx], idx = local_idx).
-        for local_idx in 0..inner {
-            let pair_val_addr = scratch + (local_idx as u64) * (PAIR_BYTES as u64);
+    for row in (0..size).step_by(inner) {
+        // Gather: pair[element] = (value = input[row + element], idx = element).
+        for element in 0..inner {
+            let pair_val_addr = scratch + (element as u64) * (PAIR_BYTES as u64);
             // value slot
             f.instruction(&Ins::I32Const(0));
-            emit_view_element_load(input_view, i + local_idx, ctx, f)?;
+            emit_view_element_load(input_view, row + element, ctx, f)?;
             f.instruction(&Ins::F64Store(memarg(pair_val_addr)));
             // idx slot (+8)
             f.instruction(&Ins::I32Const(0));
-            f.instruction(&f64_const(local_idx as f64));
+            f.instruction(&f64_const(element as f64));
             f.instruction(&Ins::F64Store(memarg(pair_val_addr + 8)));
         }
 
@@ -896,29 +924,22 @@ fn emit_vector_sort_order_body(
         f.instruction(&Ins::LocalGet(ascending));
         f.instruction(&Ins::Call(ctx.helpers.stable_sort));
 
-        // Scatter: temp[temp_off + i + rank] = pair[rank].idx.
-        for rank in 0..inner {
-            let pair_idx_addr = scratch + (rank as u64) * (PAIR_BYTES as u64) + 8;
-            let temp_addr = temp_element_byte_addr(ctx, write_temp_id, (i + rank) as u32)?;
-            f.instruction(&Ins::I32Const(0));
-            f.instruction(&Ins::I32Const(0));
-            f.instruction(&Ins::F64Load(memarg(pair_idx_addr)));
-            f.instruction(&Ins::F64Store(memarg(temp_addr)));
+        for place in 0..inner {
+            let element_addr = scratch + (place as u64) * (PAIR_BYTES as u64) + 8;
+            scatter(f, row, place, element_addr)?;
         }
-
-        i += inner;
     }
     Ok(())
 }
 
-// ── Rank (vm.rs:2540-2584) ───────────────────────────────────────────────────
+// ── Rank (vm_vector_sort_order.rs) ───────────────────────────────────────────
 
-/// Lower `Rank { write_temp_id }`, mirroring `vm.rs:2540-2584`. `input_view =
-/// top`; the `direction` operand is popped. Over the WHOLE view, the `(value,
-/// orig_idx 0..size)` pairs are staged into the vector scratch region and sorted
-/// (ascending if `direction == 1`, else descending) by [`emit_stable_sort`], then
-/// `temp[orig_idx] = rank_0based + 1` (1-based, indexed by original position) is
-/// written. An invalid input view fills the temp with NaN.
+/// Lower `Rank { write_temp_id }`, mirroring
+/// `simlin_engine::vm_oracle::vector_rank`. `input_view = top`; the `direction`
+/// operand is popped, and is ascending when it is above 0. Each row is sorted as
+/// [`emit_vector_sort_order`]'s is, and `temp[row + element] = place + 1` (from 1,
+/// indexed by the element's own position) is written. An invalid input view fills
+/// the temp with NaN.
 pub(crate) fn emit_rank(
     input_view: &ViewDesc,
     write_temp_id: u8,
@@ -926,7 +947,9 @@ pub(crate) fn emit_rank(
     f: &mut Function,
 ) -> Result<(), WasmGenError> {
     let ascending = ctx.vector_i32_locals[0];
-    pop_direction_to_ascending(ascending, ctx, f);
+    f.instruction(&f64_const(0.0));
+    f.instruction(&Ins::F64Gt);
+    f.instruction(&Ins::LocalSet(ascending));
 
     emit_with_validity_gate(&[input_view], write_temp_id, ctx, f, |ctx, f| {
         emit_rank_body(input_view, write_temp_id, ascending, ctx, f)
@@ -941,62 +964,31 @@ fn emit_rank_body(
     ctx: &EmitCtx,
     f: &mut Function,
 ) -> Result<(), WasmGenError> {
-    let size = input_view.size();
-    if size == 0 {
-        return Ok(());
-    }
-    let scratch = u64::from(ctx.vector_scratch_base);
-    let temp_off = *ctx
-        .ctx
-        .temp_offsets
-        .get(write_temp_id as usize)
-        .ok_or_else(|| {
-            WasmGenError::Unsupported(format!("wasmgen: temp id {write_temp_id} out of range"))
-        })?;
-
-    // Gather: pair[orig_idx] = (value = input[orig_idx], idx = orig_idx).
-    for orig_idx in 0..size {
-        let pair_val_addr = scratch + (orig_idx as u64) * (PAIR_BYTES as u64);
-        f.instruction(&Ins::I32Const(0));
-        emit_view_element_load(input_view, orig_idx, ctx, f)?;
-        f.instruction(&Ins::F64Store(memarg(pair_val_addr)));
-        f.instruction(&Ins::I32Const(0));
-        f.instruction(&f64_const(orig_idx as f64));
-        f.instruction(&Ins::F64Store(memarg(pair_val_addr + 8)));
-    }
-
-    // stable_sort(scratch, size, ascending)
-    f.instruction(&Ins::I32Const(ctx.vector_scratch_base as i32));
-    f.instruction(&Ins::I32Const(size as i32));
-    f.instruction(&Ins::LocalGet(ascending));
-    f.instruction(&Ins::Call(ctx.helpers.stable_sort));
-
-    // Scatter by ORIGINAL position: for each rank, orig_idx = pair[rank].idx
-    // (runtime); temp[temp_off + orig_idx] = rank + 1. The destination slot is
-    // runtime-indexed (it depends on the sorted permutation), so the dynamic
-    // address part is `orig_idx * 8` and the constant `temp_storage_base +
-    // temp_off*8` rides in the `memarg.offset`. f64.store wants
-    // [addr_i32, value_f64], so push the address first, then `rank + 1`.
-    let temp_base_byte =
-        u64::from(ctx.temp_storage_base) + (temp_off as u64) * u64::from(SLOT_SIZE);
-    for rank in 0..size {
-        let pair_idx_addr = scratch + (rank as u64) * (PAIR_BYTES as u64) + 8;
-        // dynamic addr = orig_idx * 8, where orig_idx = trunc(pair[rank].idx).
-        f.instruction(&Ins::I32Const(0));
-        f.instruction(&Ins::F64Load(memarg(pair_idx_addr)));
-        f.instruction(&Ins::I32TruncSatF64S);
-        f.instruction(&Ins::I32Const(SLOT_SIZE as i32));
-        f.instruction(&Ins::I32Mul);
-        // value = rank + 1 (1-based)
-        f.instruction(&f64_const((rank + 1) as f64));
-        f.instruction(&Ins::F64Store(memarg(temp_base_byte)));
-    }
-    Ok(())
+    emit_each_sorted_row(
+        input_view,
+        ascending,
+        ctx,
+        f,
+        |f, row, place, element_addr| {
+            // The slot written depends on the sorted order, so `element * 8` is the
+            // dynamic part of the address and the row's first slot rides in the
+            // `memarg.offset`. f64.store wants [addr_i32, value_f64].
+            let row_addr = temp_element_byte_addr(ctx, write_temp_id, row as u32)?;
+            f.instruction(&Ins::I32Const(0));
+            f.instruction(&Ins::F64Load(memarg(element_addr)));
+            f.instruction(&Ins::I32TruncSatF64S);
+            f.instruction(&Ins::I32Const(SLOT_SIZE as i32));
+            f.instruction(&Ins::I32Mul);
+            f.instruction(&f64_const((place + 1) as f64));
+            f.instruction(&Ins::F64Store(memarg(row_addr)));
+            Ok(())
+        },
+    )
 }
 
 /// Pop the `direction` operand off the wasm stack (the VM does `.round() as
 /// i32`), compute `ascending = (round(direction) == 1) as i32`, and store it in
-/// `ascending_local`. Shared by `VectorSortOrder`/`Rank`.
+/// `ascending_local`, for `VectorSortOrder`.
 fn pop_direction_to_ascending(ascending_local: u32, ctx: &EmitCtx, f: &mut Function) {
     // The round's two f64 temps (`scratch_local` + `apply_locals[0]`) are both
     // free here -- nothing survives across this direction pop.

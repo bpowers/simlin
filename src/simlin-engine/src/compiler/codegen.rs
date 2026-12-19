@@ -232,9 +232,10 @@ fn check_profile_columns(profile: &Expr) -> Result<()> {
 }
 
 /// Whether each of `VECTOR ELM MAP`'s offsets has one element to be counted
-/// from: a source of part of a variable (`m[*, a]`) is counted from the
-/// element of the offset's own along each `*`, so the offsets have to range
-/// over it too. A whole variable is counted from its first element.
+/// from: a variable (`m[*, a]`) is counted from the element of the offset's own
+/// along each `*`, so the offsets have to range over it too, and over each
+/// dimension once, which is all the run pairs them by. An array worked out in
+/// place is counted from its first element.
 fn check_elm_map_source(source: &Expr, offset: &Expr, full_source_len: u32) -> Result<()> {
     let Some(view) = super::find_expr_array_view(source) else {
         return Ok(());
@@ -242,10 +243,25 @@ fn check_elm_map_source(source: &Expr, offset: &Expr, full_source_len: u32) -> R
     if view.is_contiguous() && view.size() == full_source_len as usize {
         return Ok(());
     }
-    let offsets = super::find_expr_array_view(offset).map_or(Vec::new(), |view| view.dim_names);
-    match view.dim_names.iter().find(|name| !offsets.contains(name)) {
+    let offsets = super::find_expr_array_view(offset);
+    let ranges_over = |name: &String, len: &usize| {
+        offsets.iter().any(|offsets| {
+            let mut axes = offsets.dim_names.iter().zip(&offsets.dims);
+            axes.any(|(axis, axis_len)| axis == name && axis_len == len)
+        })
+    };
+    if super::view_repeats_a_dimension(&view) {
+        return sim_err!(
+            NotSimulatable,
+            "VECTOR ELM MAP cannot tell which axis of its first argument is which where two are \
+             over one dimension; name an element of one"
+                .to_string()
+        );
+    }
+    let mut axes = view.dim_names.iter().zip(&view.dims);
+    match axes.find(|(name, len)| !ranges_over(name, len)) {
         None => Ok(()),
-        Some(name) => sim_err!(
+        Some((name, _)) => sim_err!(
             NotSimulatable,
             format!(
                 "VECTOR ELM MAP counts from one element, and its first argument is all of \

@@ -81,10 +81,10 @@ fn no_such_position(ident: &str, position: usize, len: usize) -> String {
 
 /// Write a view of a whole variable as one that lists the elements it has.
 ///
-/// It reads the same ones. `VECTOR ELM MAP` counts from the first element of a
-/// view that is all of its variable, and from the element of the offset's own
-/// along the axes of any other (`crate::vm_vector_elm_map`), which is what a
-/// reducer's terms ask for.
+/// It reads the same ones. The run counts from the first element of a view that
+/// is all of its variable, which is how an array worked out in place is mapped,
+/// and from the element of the offset's own along the axes of any other
+/// (`crate::vm_vector_elm_map`), which is how a variable is.
 fn list_the_elements(source: &mut Expr) {
     match source {
         Expr::StaticSubscript(_, view, _) if !view.dims.is_empty() && view.is_contiguous() => {
@@ -2650,19 +2650,21 @@ impl Context<'_> {
     /// (`test/sdeverywhere/models/vector`); of one named by dimensions alone,
     /// `VECTOR ELM MAP(x[D], off[D])`, no run does, and it is unverified.
     ///
-    /// A source that is worked out rather than read is refused by Vensim; here
-    /// it is the array of its values, counted from the first
-    /// (`super::array_operand`).
+    /// A source that is worked out rather than read is refused by Vensim, and
+    /// here in a reduction. In an equation for each element it is the array of
+    /// its values, counted from the first (`super::array_operand`,
+    /// `test/vector_computed_operand`).
     ///
-    /// Under a reducer a `*` is the element of each term, as it is in
-    /// `SUM(x[*] * w[*])` and as Vensim's `x[D!]` is, so `SUM(VECTOR ELM MAP(
-    /// x[*], off[*]))` counts each from its own. Anywhere else a source that is
-    /// `*` throughout is counted from its first element.
+    /// A `*` is the element each term of a reduction is for, as it is in
+    /// `SUM(x[*] * w[*])` and as Vensim's `x[D!]` is, so a mapping reduced in
+    /// place is the one written as a variable first and then reduced. It is
+    /// paired with the offset's axis of the same dimension; the terms of a
+    /// reduction range over an axis the offset lacks as well, and anywhere else
+    /// such a source names no one element and is refused
+    /// (`super::array_operand`, `super::codegen`). `x[a]` counts from the first.
     ///
     /// Inside another function's array (`VECTOR SORT ORDER(VECTOR ELM MAP(x[a],
-    /// off[D]), 1)`) a name is what it is in the rest of that array. A source
-    /// that would be another element for each offset there is refused: the array
-    /// it becomes cannot be told from one counted from its first element.
+    /// off[D]), 1)`) a name is what it is in the rest of that array.
     fn lower_elm_map(&self, source: &Expr3, offset: &Expr3) -> Result<BuiltinFn> {
         use simlin_base::builtins::BuiltinFn as B;
         fn read_of(source: &Expr3) -> Option<&Ident<Canonical>> {
@@ -2672,6 +2674,14 @@ impl Context<'_> {
                 _ => None,
             }
         }
+        let worked_out = || {
+            sim_err!(
+                NotSimulatable,
+                "the first argument of VECTOR ELM MAP has to be a variable, for the offsets to \
+                 go over; give the value that is worked out there a variable of its own"
+                    .to_string()
+            )
+        };
         let at_the_element = self.with_array_operand(NamedAxes::Along(None));
         let ctx = if self.in_array_producer() {
             self
@@ -2680,20 +2690,12 @@ impl Context<'_> {
         };
         let source = match read_of(source) {
             Some(id) => {
-                let mut lowered = at_the_element.lower_from_expr3(source)?;
-                if self.preserve_wildcards_for_iteration && !self.in_array_producer() {
-                    list_the_elements(&mut lowered);
+                // A helper holds the equation's own values, and the offsets
+                // would go over those and not over a variable of the model.
+                if crate::capture::synthetic_parent(id.as_str()).is_some() {
+                    return worked_out();
                 }
-                if self.in_array_producer() && lowered != ctx.lower_from_expr3(source)? {
-                    return sim_err!(
-                        NotSimulatable,
-                        format!(
-                            "VECTOR ELM MAP counts from one element, and here its first argument \
-                             is another element of '{id}' for each value of the array it is part \
-                             of; give the mapped values a variable of their own"
-                        )
-                    );
-                }
+                let mut lowered = ctx.lower_from_expr3(source)?;
                 // An index that reads an array names an element for each of it.
                 if matches!(lowered, Expr::Subscript(..))
                     && super::find_expr_array_view(&lowered).is_some()
@@ -2706,7 +2708,11 @@ impl Context<'_> {
                         )
                     );
                 }
+                list_the_elements(&mut lowered);
                 lowered
+            }
+            None if self.preserve_wildcards_for_iteration && !self.in_array_producer() => {
+                return worked_out();
             }
             None => self
                 .with_array_operand(NamedAxes::Whole)

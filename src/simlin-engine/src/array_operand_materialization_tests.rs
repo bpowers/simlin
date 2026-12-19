@@ -233,7 +233,7 @@ fn vector_elm_map_positions() {
     // Control: `offs = [2, 0, 1]` counted from the first element maps
     // `vals = [30, 10, 20]` to [vals[2], vals[0], vals[1]] = [20, 30, 10].
     assert_close(
-        &out_of("elm_ctl", "VECTOR ELM MAP(vals[*], offs[d])"),
+        &out_of("elm_ctl", "VECTOR ELM MAP(vals[1], offs[d])"),
         &[20.0, 30.0, 10.0],
         "control: VECTOR ELM MAP over direct references",
     );
@@ -256,7 +256,7 @@ fn vector_elm_map_positions() {
     // would give [20, 30, 10]; reading `shift` raw would put element 0 at
     // offset -2, which is out of range and yields NaN.
     assert_close(
-        &out_of("elm_arg1", "VECTOR ELM MAP(vals[*], offs[d] + shift[d])"),
+        &out_of("elm_arg1", "VECTOR ELM MAP(vals[1], offs[d] + shift[d])"),
         &[30.0, 10.0, 10.0],
         "VECTOR ELM MAP arg1 (offsets), computed",
     );
@@ -763,7 +763,7 @@ fn computed_operand_shapes() {
     assert_close(
         &out_of(
             "shape_nested",
-            "VECTOR SORT ORDER(VECTOR ELM MAP(vals[*], offs[d]), 1)",
+            "VECTOR SORT ORDER(VECTOR ELM MAP(vals[1], offs[d]), 1)",
         ),
         &[2.0, 0.0, 1.0],
         "shape App (nested array-producing builtin)",
@@ -1076,8 +1076,8 @@ fn previous_operands_are_views_over_the_prev_snapshot() {
         "RANK arg0",
     );
 
-    // VECTOR ELM MAP arg0 (source). The prev view spans the whole variable, so
-    // it is a full-array source and `result[i] = prev_vals[offs[i]]` with the
+    // VECTOR ELM MAP arg0 (source). The prev view is the first element, and the
+    // mapping is over the whole variable: `result[i] = prev_vals[offs[i]]` with the
     // CURRENT offsets: [0,0,0] mapped by [2,0,1]; [30,10,20] by [1,0,1] ->
     // [10,30,10]; [5,20,20] by [0,0,1] -> [5,5,20]. This row is also the one
     // that pins `full_source_len` looking THROUGH the `PREVIOUS`: bounding the
@@ -1087,7 +1087,7 @@ fn previous_operands_are_views_over_the_prev_snapshot() {
         &moving_series(
             "c3_elm_src",
             "out[d]",
-            "VECTOR ELM MAP(PREVIOUS(vals[*]), offs[d])",
+            "VECTOR ELM MAP(PREVIOUS(vals[1]), offs[d])",
             3,
         ),
         &[[0.0, 10.0, 5.0], [0.0, 30.0, 5.0], [0.0, 10.0, 20.0]],
@@ -1103,7 +1103,7 @@ fn previous_operands_are_views_over_the_prev_snapshot() {
         &moving_series(
             "c3_elm_off",
             "out[d]",
-            "VECTOR ELM MAP(vals[*], PREVIOUS(offs[d]))",
+            "VECTOR ELM MAP(vals[1], PREVIOUS(offs[d]))",
             3,
         ),
         &[[30.0, 20.0, 30.0], [30.0, 5.0, -20.0], [30.0, 20.0, 30.0]],
@@ -1425,7 +1425,7 @@ fn nested_previous_and_init_operands_materialize() {
         &moving_series(
             "c3n_elm_off",
             "out[d]",
-            "VECTOR ELM MAP(vals[*], PREVIOUS(offs[d]) * 1)",
+            "VECTOR ELM MAP(vals[1], PREVIOUS(offs[d]) * 1)",
             3,
         ),
         &[[30.0, 20.0, 30.0], [30.0, 5.0, -20.0], [30.0, 20.0, 30.0]],
@@ -2233,11 +2233,11 @@ fn a_nested_array_producing_builtin_inside_arithmetic_materializes_first() {
     for (name, eqn) in [
         (
             "nested_dim",
-            "VECTOR SORT ORDER(VECTOR ELM MAP(vals[*], offs[d]) + bump[d], 1)",
+            "VECTOR SORT ORDER(VECTOR ELM MAP(vals[1], offs[d]) + bump[d], 1)",
         ),
         (
             "nested_star",
-            "VECTOR SORT ORDER(VECTOR ELM MAP(vals[*], offs[*]) + bump[*], 1)",
+            "VECTOR SORT ORDER(VECTOR ELM MAP(vals[1], offs[*]) + bump[*], 1)",
         ),
     ] {
         let project = fixture(name).array_aux("out[d]", eqn);
@@ -2825,7 +2825,7 @@ fn a_repeated_dimension_read_directly_reads_each_axis() {
     // move them.)
     for (name, eqn, expected) in [
         ("sqred_sum", "SUM(VECTOR SORT ORDER(square[d,d], 1))", 9.0),
-        ("sqred_mean", "MEAN(RANK(square[d,d], 1))", 5.0),
+        ("sqred_mean", "MEAN(RANK(square[d,d], 1))", 2.0),
         ("sqred_max", "MAX(VECTOR SORT ORDER(square[d,d], 1))", 2.0),
         ("sqred_size", "SIZE(VECTOR SORT ORDER(square[d,d], 1))", 9.0),
     ] {
