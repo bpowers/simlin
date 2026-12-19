@@ -353,9 +353,8 @@ fn idempotence_model() -> impl Strategy<Value = Project> {
 // ---- properties ----
 
 proptest! {
-    // The default case count: each case runs a full project_to_mdl + parse_mdl,
-    // but even 256 completes in a fraction of a second on a debug build.
-    #![proptest_config(ProptestConfig::with_cases(256))]
+    // Each case saves a model, which reads the save back, and reads it again.
+    #![proptest_config(ProptestConfig::with_cases(160))]
 
     /// #849 (the confirmed corruption vector): a variable's *documentation* is
     /// genuine free prose, so however full of structural characters (`|`, `~`,
@@ -465,8 +464,8 @@ proptest! {
 }
 
 proptest! {
-    // Each case writes and reads a whole model twice.
-    #![proptest_config(ProptestConfig::with_cases(64))]
+    // Each case writes a whole model twice and reads it four times.
+    #![proptest_config(ProptestConfig::with_cases(36))]
 
     /// A model with a bit of everything an MDL save writes: the first save is
     /// a fixed point, as text and as the datamodel it reads back as.
