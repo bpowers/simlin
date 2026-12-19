@@ -109,7 +109,6 @@ export class DiagramSession {
 
   private open(): void {
     this.document = DiagramDocument.open(this.committed as Uint8Array);
-    this.inStep = true;
     this.redraw(this.document);
   }
 

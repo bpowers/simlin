@@ -300,6 +300,22 @@ describe('DiagramSession', () => {
     expect(drawn(desk)).toEqual(after);
   });
 
+  it('takes back an edit that comes while an undo is on its way, which it was not made for', async () => {
+    const desk = await open(FISH);
+    const before = drawn(desk);
+    const at = place(named(desk, 'fish_stock'));
+    drag(desk, at, by(at, 40, -30));
+    await settled(desk);
+    desk.controller.undoRedo('undo');
+    drag(desk, by(at, 40, -30), by(at, 90, -30));
+    await settled(desk);
+    expect(drawn(desk)).toEqual(before);
+    expect(desk.patches).toHaveLength(1);
+    expect(desk.controller.canRedo()).toBe(true);
+    // The person did nothing wrong, and is told of nothing.
+    expect(desk.errors).toEqual([]);
+  });
+
   it('takes an edit made in a panel, and drops a drag that was planned without it', async () => {
     const desk = await open(FISH);
     const at = place(named(desk, 'fish_stock'));
@@ -480,8 +496,12 @@ describe('DiagramSession', () => {
   it('deletes what is selected, and what cannot be without it', async () => {
     const desk = await open(FISH);
     const stock = named(desk, 'fish_stock');
+    const release = gate(desk);
     desk.session.delete([stock.uid]);
     expect(named(desk, 'fish_stock')).toBeUndefined();
+    // And at once for what reads the controller's view.
+    expect(desk.controller.getView()!.elements.some(({ uid }) => uid === stock.uid)).toBe(false);
+    release();
     await settled(desk);
     expect(desk.controller.getModel()!.variables.has('fish_stock')).toBe(false);
   });
@@ -512,7 +532,12 @@ describe('DiagramSession', () => {
       expect(desk.session.hitTest(x, y, 0)?.uid).toBeDefined();
       expect(desk.session.tap(press(desk, x, y))?.selection).toHaveLength(1);
     }
+    // A drag does not go over to another model.
+    const at = place(drawn(desk).find((el) => el.kind === 'stock' || el.kind === 'aux')!);
+    desk.session.begin(press(desk, at.x, at.y));
+    desk.session.move(at.x + 30, at.y);
     desk.show('main');
+    expect(desk.session.move(at.x + 60, at.y)).toBeUndefined();
     expect(drawn(desk)).toEqual(own);
     await settled(desk);
   });

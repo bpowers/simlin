@@ -189,6 +189,9 @@ describe('the new diagram editor', () => {
       });
       p.hover({ x: 700, y: 700 });
       expect(document.body.textContent).toContain('Something went wrong in the diagram');
+      // Nor when the controller has something else to say meanwhile.
+      p.wheel(NOTHING, { x: 1, y: 0 });
+      await act(() => new Promise((resolve) => setTimeout(resolve, 250)));
       // It stays as it was seen, and takes nothing that would land beside it.
       expect(p.names().has('first')).toBe(true);
       p.click({ x: 900, y: 500 });
@@ -311,6 +314,46 @@ describe('the new diagram editor', () => {
     expect(p.selections).toEqual([]);
   });
 
+  it('D3: is painted again when a font has come, and as fine as the screen is', async () => {
+    const fonts = new EventTarget();
+    Object.defineProperty(document, 'fonts', { configurable: true, value: fonts });
+    const ratio = rs.spyOn(window, 'devicePixelRatio', 'get').mockReturnValue(2);
+    const p = await Person.open('scene', PROJECT);
+    const { width, height } = p.surface() as HTMLCanvasElement;
+    expect([width, height]).toEqual([2000, 2000]);
+    const paints = p.paints();
+    p.frame();
+    expect(p.paints()).toBe(paints);
+    fonts.dispatchEvent(new Event('loadingdone'));
+    p.frame();
+    expect(p.paints()).toBe(paints + 1);
+    ratio.mockRestore();
+    delete (document as unknown as Record<string, unknown>).fonts;
+  });
+
+  for (const [what, held, reach] of [
+    ['a mouse', {}, 4],
+    ['a pen', { pen: true }, 8],
+    ['a finger', { touch: true }, 22],
+  ] as const) {
+    it(`P4: ${what} is on what is within ${reach} pixels of it, at any zoom`, async () => {
+      const p = await Person.open('scene', PROJECT);
+      // There is nothing else above y, whose circle has a radius of 9.
+      for (const zoom of [1, 2]) {
+        p.controller.setViewport('main', { viewBox: { x: 0, y: 0, width: 1000, height: 1000 }, zoom });
+        await p.settled();
+        for (const [off, on] of [
+          [reach - 1, true],
+          [reach + 1, false],
+        ] as const) {
+          p.click({ x: Y.x * zoom, y: (Y.y - 9) * zoom - off }, held);
+          expect(p.names().get('y')!.selected, `${off} off at ${zoom}`).toBe(on);
+          p.click(NOTHING, held);
+        }
+      }
+    });
+  }
+
   it('P7: two clicks far apart in time are not a double click', async () => {
     const p = await Person.open('scene', PROJECT);
     const { x, y } = p.names().get('y')!;
@@ -421,6 +464,47 @@ describe('the new diagram editor', () => {
       expect(p.selections).toEqual([['x']]);
       expect(p.root.querySelector('[data-simlin-details-slot]')!.contains(document.activeElement)).toBe(true);
     });
+
+    it('is not finished by the Enter that takes what an input method offers', async () => {
+      const p = await Person.open('scene', PROJECT);
+      await typed(p, 'a name');
+      const field = document.activeElement!;
+      act(() => {
+        fireEvent.keyDown(field, { key: 'Enter', isComposing: true });
+      });
+      expect(p.naming()).toBe('typed');
+      act(() => {
+        fireEvent.keyDown(field, { key: 'Enter' });
+      });
+      expect(p.naming()).toBeUndefined();
+    });
+
+    // A browser may leave the keyboard where it is on a click (Safari does, on
+    // a button), and so may a screen reader.
+    for (const [what, click] of [
+      ['Back', (p: Person) => [...p.root.querySelectorAll('button')].find((b) => b.ariaLabel === 'Back')],
+      [
+        'the first of the models` names',
+        (p: Person) => p.root.querySelector('[class*="breadcrumb"] button, button[class*="segment"]'),
+      ],
+    ] as const) {
+      it(`is kept in its own model by ${what} when that does not take the keyboard`, async () => {
+        const p = await Person.open('scene', PROJECT);
+        p.doubleClick(M);
+        await p.settled();
+        p.doubleClick(label(p, 'inner'));
+        await p.type('typed');
+        const found = click(p)!;
+        act(() => {
+          fireEvent.click(found);
+        });
+        p.frame();
+        await p.settled();
+        expect(p.names().has('A')).toBe(true);
+        const child = (await p.project()).models.find(({ name }) => name === 'child')!;
+        expect(child.auxiliaries.map(({ name }) => name)).toEqual(['typed']);
+      });
+    }
 
     it('stays open when it is the window that loses the keyboard', async () => {
       const p = await Person.open('scene', PROJECT);

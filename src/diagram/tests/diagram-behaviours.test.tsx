@@ -70,6 +70,25 @@ for (const canvas of ['svg', 'scene'] as readonly CanvasKind[]) {
       expect(p.warnings()).toBe(1);
     });
 
+    it('D6: a dot goes when what was wrong is put right, and an alias has none', async () => {
+      const text = JSON.stringify(PROJECT).replace('"equation":"2"', '"equation":"not there"');
+      const p = await Person.open(canvas, JSON.parse(text) as typeof PROJECT);
+      // y and z are wrong. y has an alias.
+      expect(p.warnings()).toBe(2);
+      for (const [ident, left] of [
+        ['z', 1],
+        ['y', 0],
+      ] as const) {
+        const ops = [{ type: 'setEquation' as const, payload: { ident, equation: '3' } }];
+        await p.controller.enqueueModelEdit({
+          label: 'equation',
+          buildPatch: () => ({ models: [{ name: 'main', ops }] }),
+        });
+        await p.settled();
+        expect(p.warnings()).toBe(left);
+      }
+    });
+
     it('D5: draws the results of a run in what has them, and none where nothing runs', async () => {
       const p = await open();
       expect(p.results()).toBe(0);
@@ -434,6 +453,10 @@ for (const canvas of ['svg', 'scene'] as readonly CanvasKind[]) {
       expect(p.selections).toEqual([['y', 'z']]);
       expect(p.windows).toEqual([]);
       expect(p.hasTool('Link')).toBe(true);
+      // A finger pans, as it does with no tool.
+      p.drag(NOTHING, by(NOTHING, 50, 20), { touch: true });
+      expect(p.windows).toEqual([{ x: 50, y: 20, zoom: 1 }]);
+      expect(p.hasTool('Link')).toBe(true);
     });
 
     it('P12: a group`s outline is drawn, and is nothing to a press', async () => {
@@ -590,6 +613,19 @@ for (const canvas of ['svg', 'scene'] as readonly CanvasKind[]) {
       expect(p.selections[p.selections.length - 1]).toEqual([]);
     });
 
+    it('K1: Delete in the middle of a drag gives the drag up', async () => {
+      const p = await open();
+      p.click(Y);
+      p.press(Y);
+      p.move(by(Y, 40, 40));
+      p.key('Delete');
+      expect(p.names().get('y')).toBeUndefined();
+      p.move(by(Y, 60, 60));
+      expect(p.names().get('y')).toBeUndefined();
+      p.release(by(Y, 60, 60));
+      expect((await p.elements()).map(({ uid }) => uid)).toEqual([1, 2, 3, 4, 5, 21, 7, 8, 10, 11]);
+    });
+
     it('K1: a flow that lost its stock gets a cloud', async () => {
       const p = await open();
       p.click(A);
@@ -683,8 +719,14 @@ for (const canvas of ['svg', 'scene'] as readonly CanvasKind[]) {
       const p = await open();
       p.press(Y, { touch: true });
       p.move(by(Y, 40, 0), { touch: true });
+      const { x } = p.names().get('y')!;
       p.press({ x: 610, y: 200 }, { touch: true, finger: 2 });
+      expect(p.names().get('y')!.x).toBe(x - 40);
       p.move({ x: 730, y: 200 }, { touch: true, finger: 2 });
+      expect(p.names().get('y')!.x).toBe(x - 40);
+      // A third finger is nothing.
+      p.press({ x: 300, y: 700 }, { touch: true, finger: 3 });
+      p.move({ x: 100, y: 400 }, { touch: true, finger: 3 });
       p.release({ x: 730, y: 200 }, { touch: true, finger: 2 });
       p.release(by(Y, 40, 0), { touch: true });
       expect(p.windows).toHaveLength(1);
@@ -783,6 +825,26 @@ for (const canvas of ['svg', 'scene'] as readonly CanvasKind[]) {
       // The panel is 420 wide in a window of 1024.
       expect(p.windows).toEqual([{ x: (1000 - 420) / 2 - 450, y: 500 - 200, zoom: 1 }]);
       expect(p.names().get('y')!.selected).toBe(true);
+    });
+
+    it('V7: the zoom`s buttons zoom, and the window comes back with the model it is of', async () => {
+      const p = await open();
+      p.wheel(NOTHING, { x: 25, y: 10 });
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      await p.settled();
+      p.button('Zoom In');
+      await p.settled();
+      const window = p.window();
+      expect(window.zoom).toBeGreaterThan(1);
+      p.clickOn(p.root.querySelector<HTMLElement>('.simlin-canvas')!);
+      const m = { x: (M.x + window.x) * window.zoom, y: (M.y + window.y) * window.zoom };
+      p.doubleClick({ ...M, ...m });
+      await p.settled();
+      expect([...p.names().keys()]).toEqual(['inner']);
+      expect(p.window()).toEqual({ x: 0, y: 0, zoom: 1 });
+      p.button('Back');
+      await p.settled();
+      expect(p.window()).toEqual(window);
     });
 
     it('V10: a resize moves the diagram by a quarter of the change', async () => {

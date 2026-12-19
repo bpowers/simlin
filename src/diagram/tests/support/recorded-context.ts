@@ -29,6 +29,8 @@ export interface RecordedContext {
   readonly ctx: CanvasRenderingContext2D;
   /** What was put on the canvas since it was last cleared. */
   readonly marks: () => readonly Mark[];
+  /** Where the origin was put, and the scale. */
+  readonly transform: () => { readonly scale: number; readonly x: number; readonly y: number };
   /** How often it was cleared, which is how often it was painted. */
   readonly times: () => number;
 }
@@ -36,6 +38,7 @@ export interface RecordedContext {
 export function recordedContext(): RecordedContext {
   let marks: Mark[] = [];
   let times = 0;
+  let transform = { scale: 1, x: 0, y: 0 };
   let dash: readonly number[] = [];
   let state: Record<string, unknown> = { globalAlpha: 1, lineWidth: 1 };
   const saved: Array<Record<string, unknown>> = [];
@@ -52,6 +55,9 @@ export function recordedContext(): RecordedContext {
           if (name === 'clearRect') {
             marks = [];
             times++;
+          } else if (name === 'setTransform') {
+            const [scale, , , , x, y] = args as number[];
+            transform = { scale, x, y };
           } else if (name === 'setLineDash') {
             dash = args[0] as number[];
           } else if (name === 'save') {
@@ -72,5 +78,5 @@ export function recordedContext(): RecordedContext {
         },
     },
   ) as CanvasRenderingContext2D;
-  return { ctx, marks: () => marks, times: () => times };
+  return { ctx, marks: () => marks, transform: () => transform, times: () => times };
 }

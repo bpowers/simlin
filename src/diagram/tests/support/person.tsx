@@ -44,6 +44,7 @@ export interface Held {
   readonly shift?: boolean;
   readonly command?: boolean;
   readonly touch?: boolean;
+  readonly pen?: boolean;
   readonly finger?: number;
   /** The mouse's button, when it is not the first: 1 is the wheel, 2 the right one. */
   readonly button?: number;
@@ -66,6 +67,7 @@ interface Inside {
 }
 
 const SIZE = 1000;
+const round = (n: number): number => Math.round(n * 1e6) / 1e6 + 0;
 // Each colour is its own name, so what is painted says which it is.
 const TOKENS = ['black', 'white', 'selected', 'target-good', 'target-bad', 'indicator-warning', 'drag-selection'];
 
@@ -82,6 +84,8 @@ export class Person {
   private waiting: Promise<void> | undefined;
   private refusals = 0;
   private session: DiagramSession | undefined;
+  /** Whether the window is a hand's to move, of which the host has not been told yet. */
+  private moving = false;
   /** How many times what is drawn was held to what the engine draws afresh. */
   checks = 0;
   private readonly painted: RecordedContext;
@@ -145,8 +149,12 @@ export class Person {
           return Promise.resolve(version + 1);
         },
         onSelectionChanged: (idents: string[]) => person?.selections.push(idents),
-        onViewportChange: (_model: string, { viewBox, zoom }: { viewBox: Place; zoom: number }) =>
-          person?.windows.push({ x: viewBox.x, y: viewBox.y, zoom }),
+        onViewportChange: (_model: string, { viewBox, zoom }: { viewBox: Place; zoom: number }) => {
+          if (person !== undefined) {
+            person.windows.push({ x: viewBox.x, y: viewBox.y, zoom });
+            person.moving = false;
+          }
+        },
         ...over,
         ...more,
       }) as unknown as EditorProps;
@@ -267,6 +275,25 @@ export class Person {
       await Promise.resolve();
     });
     this.frame();
+    // What is shown is the window the controller has, whoever moved it.
+    if (!this.moving) {
+      const { viewBox, zoom } = this.controller.getView()!;
+      expect(this.window()).toEqual({ x: round(viewBox.x), y: round(viewBox.y), zoom });
+    }
+  }
+
+  /** The window as it is shown. */
+  window(): { x: number; y: number; zoom: number } {
+    if (this.canvas === 'scene') {
+      const { scale, x, y } = this.painted.transform();
+      return { x: round(x / scale), y: round(y / scale), zoom: scale };
+    }
+    const [zoom, , , , x, y] = this.root
+      .querySelector('svg.simlin-canvas > g[transform]')!
+      .getAttribute('transform')!
+      .match(/-?[\d.]+(e-?\d+)?/g)!
+      .map(Number);
+    return { x: round(x / zoom), y: round(y / zoom), zoom };
   }
 
   /** The project as the engine has it. */
@@ -447,10 +474,14 @@ export class Person {
     h: Held,
   ): void {
     const up = what === 'pointerUp' || what === 'pointerCancel';
+    // These can pan, or pinch; and so can any drag while the project waits to be
+    // opened again, when there is nothing to take hold of.
+    const waits = this.session !== undefined && (this.session as unknown as Inside).document === undefined;
+    this.moving ||= h.shift === true || h.touch === true || h.button === 1 || waits;
     act(() => {
       fireEvent[what](target, {
         pointerId: h.finger ?? 1,
-        pointerType: h.touch ? 'touch' : 'mouse',
+        pointerType: h.touch ? 'touch' : h.pen ? 'pen' : 'mouse',
         isPrimary: (h.finger ?? 1) === 1,
         button: h.button ?? 0,
         buttons: up ? 0 : [1, 4, 2][h.button ?? 0],
@@ -512,6 +543,7 @@ export class Person {
   }
 
   wheel(at: Place, by: { x?: number; y?: number; zoom?: boolean }): void {
+    this.moving = true;
     act(() => {
       fireEvent.wheel(this.surface()!, {
         deltaX: by.x ?? 0,

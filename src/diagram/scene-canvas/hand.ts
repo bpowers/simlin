@@ -372,10 +372,10 @@ export class Hand {
     const reach = REACH[pointer] / this.view.zoom;
     const hit = this.session.hitTest(point.x, point.y, reach);
     const { selection, selectedTool, readOnly, pressesDisabled } = this.props;
-    // The Link tool starts nothing from nothing, and stays in hand. The engine
-    // leaves such a drag to the host, for a finger to pan by; a mouse draws a
-    // selection box with it, as with no tool. A right click only selects.
-    const idle = (selectedTool === 'link' && hit === undefined && pointer !== 'touch') || e.button === 2;
+    // The Link tool starts nothing from nothing, and stays in hand: such a press
+    // is as one with no tool, by which a mouse draws a selection box and a finger
+    // pans. A right click only selects.
+    const idle = (selectedTool === 'link' && hit === undefined) || e.button === 2;
     const press: Press = {
       ...point,
       hit,
@@ -566,7 +566,7 @@ export class Hand {
       }
     }
     if (!this.props.pressesDisabled) {
-      this.apply(this.session.tap({ ...press, tool: this.props.readOnly ? undefined : press.tool }));
+      this.apply(this.session.tap(press));
     }
   }
 
