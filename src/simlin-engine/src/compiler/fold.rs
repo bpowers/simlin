@@ -144,6 +144,20 @@ pub(super) fn fold_indices(indices: Vec<SubscriptIndex>) -> Vec<SubscriptIndex> 
         .collect()
 }
 
+/// Whether `kept`, as an array operand, ranges over every dimension `dropped`
+/// does: not where `dropped` ranges over elements only the run can tell.
+fn has_every_axis_of(kept: &Expr, dropped: &Expr) -> bool {
+    let mut views = Vec::new();
+    if !super::collect_expr_array_views(dropped, &mut views) {
+        return false;
+    }
+    let axes = super::find_expr_array_view(kept).map_or(vec![], |view| view.dim_names);
+    views
+        .iter()
+        .flat_map(|view| &view.dim_names)
+        .all(|axis| axes.contains(axis))
+}
+
 /// Recursively fold constant subtrees in a lowered expression.
 ///
 /// Children are always folded first; a node folds itself only when every
@@ -209,8 +223,14 @@ pub(crate) fn fold_constants(expr: Expr) -> Expr {
                 // Mirrors the VM's SetCond/If pair: select on truthiness. Both
                 // branches were just folded, and the discarded branch cannot
                 // affect the selected value (the VM evaluates both eagerly and
-                // discards one), so dropping it is value-preserving.
-                return if is_truthy(cv) { t } else { f };
+                // discards one). What it can decide is how many values there
+                // are: in an array operand the conditional has one for each
+                // element of the dimensions of BOTH branches, so a branch is
+                // dropped only where the other has as many.
+                let (kept, dropped) = if is_truthy(cv) { (&t, &f) } else { (&f, &t) };
+                if has_every_axis_of(kept, dropped) {
+                    return if is_truthy(cv) { t } else { f };
+                }
             }
             Expr::If(Box::new(cond), Box::new(t), Box::new(f), loc)
         }

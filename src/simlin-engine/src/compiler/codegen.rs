@@ -1063,19 +1063,19 @@ impl<'module> Compiler<'module> {
                 // at a time, so a read inside another's would take the indices
                 // already gathered for its own. They come off last axis first.
                 assert!(indices.len() == bounds.len());
-                if super::fold::names_no_element(indices, bounds) {
-                    let id = self.curr_code.intern_literal(f64::NAN);
-                    self.push(SymbolicOpcode::LoadConstant { id });
-                    return Ok(Some(()));
-                }
                 for idx in indices {
                     let SubscriptIndex::Single(expr) = idx else {
+                        let why = if super::fold::names_no_element(indices, bounds) {
+                            "at a subscript that names none of its elements for some element of \
+                             the equation; read it only where it does (IF Age > 1 THEN ...)"
+                        } else {
+                            "over several elements, which ones the model works out as it runs; \
+                             give those elements a variable of their own"
+                        };
                         return sim_err!(
                             NotSimulatable,
                             format!(
-                                "'{}' is read over several elements, which ones the model works \
-                                 out as it runs, inside a larger array expression; give those \
-                                 elements a variable of their own",
+                                "inside a larger array expression '{}' is read {why}",
                                 base.name
                             )
                         );

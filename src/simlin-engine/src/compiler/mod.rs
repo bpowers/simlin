@@ -1415,9 +1415,16 @@ fn named_axes(view: &ArrayView) -> Option<Vec<Axis<'_>>> {
 /// classified in the table rather than silently unshaped here. The one
 /// per-variant arm is `PREVIOUS`/`INIT`: a snapshot read has the shape of its
 /// lagged argument only, never of the fallback.
-fn collect_expr_array_views(expr: &Expr, out: &mut Vec<ArrayView>) {
+///
+/// The answer is whether these are ALL the views: `false` where one of the
+/// subexpressions ranges over elements the model works out as it runs, which
+/// has a shape nothing here can state.
+fn collect_expr_array_views(expr: &Expr, out: &mut Vec<ArrayView>) -> bool {
     match expr {
-        Expr::StaticSubscript(_, view, _) | Expr::TempArray(_, view, _) => out.push(view.clone()),
+        Expr::StaticSubscript(_, view, _) | Expr::TempArray(_, view, _) => {
+            out.push(view.clone());
+            true
+        }
         Expr::App(builtin, _) => match builtin {
             // `PREVIOUS`/`INIT` DO carry a shape (GH #995): codegen reads an
             // array-valued one as its argument's view over a snapshot buffer,
@@ -1438,9 +1445,11 @@ fn collect_expr_array_views(expr: &Expr, out: &mut Vec<ArrayView>) {
                 // `BeginIter` body, so their result has the shape of whichever
                 // argument carries one -- every one of them, for the join.
                 ResultKind::Elementwise => {
+                    let mut all = true;
                     for arg in other.args() {
-                        collect_expr_array_views(arg, out);
+                        all &= collect_expr_array_views(arg, out);
                     }
+                    all
                 }
                 // Scalar-valued: `Mean` (its single-argument form is a
                 // REDUCTION to a scalar and its n-ary form a scalar mean), the
@@ -1451,30 +1460,32 @@ fn collect_expr_array_views(expr: &Expr, out: &mut Vec<ArrayView>) {
                 // it reads to one number, so `vals[d] + SUM(wide[*,*])` is
                 // `[d]`-shaped and a walk that let `wide`'s view through would
                 // widen the temp to a shape the operand does not have.
-                ResultKind::Scalar => {}
+                ResultKind::Scalar => true,
             },
         },
         Expr::Op1(_, inner, _) => collect_expr_array_views(inner, out),
         Expr::Op2(_, lhs, rhs, _) => {
-            collect_expr_array_views(lhs, out);
-            collect_expr_array_views(rhs, out);
+            let left = collect_expr_array_views(lhs, out);
+            collect_expr_array_views(rhs, out) && left
         }
         Expr::If(cond, t, f, _) => {
-            collect_expr_array_views(t, out);
-            collect_expr_array_views(f, out);
-            collect_expr_array_views(cond, out);
+            let first = collect_expr_array_views(t, out);
+            let second = collect_expr_array_views(f, out);
+            collect_expr_array_views(cond, out) && first && second
         }
         // One element for each combination of the elements its indices read:
-        // `y[1 + v[*]]` is as long as `v`. A range among them is a run of
-        // elements whose length only the run knows, which has no shape here.
+        // `y[1 + v[*]]` is as long as `v`.
         Expr::Subscript(_, indices, _, _) => {
+            let mut all = true;
             for idx in indices {
-                if let SubscriptIndex::Single(e) = idx {
-                    collect_expr_array_views(e, out);
-                }
+                all &= match idx {
+                    SubscriptIndex::Single(e) => collect_expr_array_views(e, out),
+                    SubscriptIndex::Range(..) => false,
+                };
             }
+            all
         }
-        _ => {}
+        _ => true,
     }
 }
 

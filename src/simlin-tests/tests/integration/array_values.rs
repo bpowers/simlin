@@ -333,6 +333,13 @@ fn a_star_beside_a_computed_index_is_the_whole_dimension() {
         "IF E > 1 THEN SUM(m[E - 1, *] + 0 * k[*]) ELSE 5",
         &row_before(5.0),
     );
+    // The row before the first is no row, so what it is combined with cannot
+    // say how many terms the sum has.
+    assert_refused(
+        &over_e_and_d(&aux_t("E,D", "SUM(m[E - 1, *] + 0 * k[*])")),
+        "t",
+        "names none of its elements",
+    );
     for d in ["a", "b", "c"] {
         holds(
             "D",
@@ -450,4 +457,30 @@ fn what_is_kept_for_each_element_inside_a_sum_is_refused() {
             ("own[r]", &[0.0, 6.0, 6.0]),
         ],
     );
+}
+
+/// Both arms of a conditional inside a sum say what the sum goes over, also
+/// where the condition is settled before the run and only one is read.
+#[test]
+fn a_conditional_is_summed_over_the_dimensions_of_both_its_arms() {
+    // v sums to 3, and to 9 with each element beside the three of k.
+    for (dims, eqn, want) in [
+        ("", "SUM(IF 1 = 1 THEN v[*] ELSE m[*, *])", vec![("t", 9.0)]),
+        ("", "SUM(IF 1 = 2 THEN k[*] ELSE v[*])", vec![("t", 9.0)]),
+        (
+            "",
+            "SUM((IF 1 = 1 THEN 2 ELSE k[*]) * v[*])",
+            vec![("t", 18.0)],
+        ),
+        ("", "SUM(IF 1 = 1 THEN v[*] ELSE w[*])", vec![("t", 3.0)]),
+        (
+            "D",
+            "SUM(IF D = 2 THEN m[*, *] ELSE v[*])",
+            vec![("t[a]", 9.0), ("t[b]", 198.0), ("t[c]", 9.0)],
+        ),
+    ] {
+        let want: Vec<(&str, [f64; 3])> = want.into_iter().map(|(n, v)| (n, [v; 3])).collect();
+        let want: Vec<(&str, &[f64])> = want.iter().map(|(n, v)| (*n, &v[..])).collect();
+        assert_computes(&over_e_and_d(&aux_t(dims, eqn)), &want);
+    }
 }
