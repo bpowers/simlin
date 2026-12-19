@@ -295,6 +295,10 @@ struct Lower<'a> {
     axes: Vec<Axis>,
     /// The axes the innermost reduction iterates, in the order it met them.
     rows: Vec<AxisId>,
+    /// The ranges along which the innermost reduction goes whose ends change as
+    /// the model runs: the axis of each, which is all of its dimension, and the
+    /// first and the last place, from 1 on.
+    ranges: Vec<(AxisId, [ExprId; 2])>,
     /// The axes in use: the equation's own, and those of what is being lowered.
     taken: AxisSet,
     /// The axes of the requests, while an allocation's priorities are lowered: a
@@ -335,6 +339,7 @@ pub fn lower(project: &Project, limits: Limits) -> Result<Flat, Vec<Finding>> {
         rows: Vec::new(),
         taken: 0,
         partners: 0,
+        ranges: Vec::new(),
         inside: 0,
         todo: Vec::new(),
         hidden: 0,

@@ -98,6 +98,9 @@ enum X {
     /// One or the other as the first is more than the second.
     If(Box<[X; 4]>),
     Reduce(&'static str, Box<X>),
+    /// A reduction of a read, which goes along the dimension at a place of its
+    /// subscripts from one end to another that the model works out.
+    Ranged(&'static str, usize, Vec<Ix>, usize, Box<[X; 2]>),
     /// `VECTOR SELECT` of a value where another is more than 1.
     Select(Box<[X; 2]>),
     /// `VECTOR ELM MAP` from an element of a variable, which in a reduction can
@@ -158,7 +161,12 @@ fn points(dims: &[Dim]) -> Vec<Vec<Element>> {
 /// The dimensions a reduction of `x` goes along, in the order they are met.
 fn along(x: &X, out: &mut Vec<Dim>) {
     match x {
-        X::Text(_) | X::Place(_) | X::Reduce(..) | X::Select(_) | X::Rank(_, None) => {}
+        X::Text(_)
+        | X::Place(_)
+        | X::Reduce(..)
+        | X::Ranged(..)
+        | X::Select(_)
+        | X::Rank(_, None) => {}
         X::Read(_, ix) | X::Offset(_, ix, _) => {
             for i in ix {
                 match i {
@@ -295,10 +303,11 @@ impl Model {
                 let start = X::Text(first_of.to_string());
                 vec![X::If(Box::new([X::Place(0), start, by, first]))]
             }
-            5 => {
+            5 if self.random.one_in(2) => {
                 let by = X::Call("INT", Box::new(self.cell(1, 0)), "");
                 vec![self.offset(v, false, by)]
             }
+            5 => vec![self.ranged(v)],
             6 => match self.vars.iter().position(|w| w.dims == dims) {
                 // Of something that is not the same for every element, and has
                 // the equation's dimensions in their order.
@@ -316,6 +325,32 @@ impl Model {
             },
             _ => vec![self.expression(v, deep, false)],
         }
+    }
+
+    /// A reduction of a read over a range that has the equation's element, or a
+    /// number that changes, at an end.
+    fn ranged(&mut self, me: usize) -> X {
+        let X::Read(v, mut ix) = self.read(me, true) else {
+            unreachable!("a read is one");
+        };
+        let at = self.random.below(ix.len());
+        let d = self.vars[v].dims[at];
+        ix[at] = Ix::Each(d);
+        let own = self.vars[me].dims.iter().position(|own| *own == d);
+        let mut end = |kinds| match (self.random.below(kinds), own) {
+            (0 | 1, Some(axis)) => X::Place(axis),
+            (0..=2, _) => two("+", X::Read(0, vec![]), X::Text("TIME".into())),
+            _ => X::Text(self.random.pick(&["0", "1", "2.5", "9"]).into()),
+        };
+        // One that is written as two numbers does not change.
+        let mut ends = Box::new([end(3), end(5)]);
+        if self.random.one_in(2) {
+            ends.swap(0, 1);
+        }
+        let f = self
+            .random
+            .pick(&["SUM", "MEAN", "MAX", "MIN", "STDDEV", "PROD", "SIZE"]);
+        X::Ranged(f, v, ix, at, ends)
     }
 
     /// `x`, or a function of it that has a value for each element that it has.
@@ -548,6 +583,72 @@ impl Model {
                         let none = if *f == "MAX" { "(-INF)" } else { "INF" };
                         all.iter()
                             .fold(none.to_string(), |so_far, x| format!("{f}({x}, {so_far})"))
+                    }
+                }
+            }
+            X::Ranged(f, v, ix, k, ends) => {
+                // In a subscript the equation's element is counted along what is
+                // subscripted.
+                let d = self.vars[*v].dims[*k];
+                let end = |x: &X| match (x, at) {
+                    (X::Place(axis), Some(at)) => {
+                        format!("({} + {zero})", d.place(at.own[*axis]) + 1)
+                    }
+                    _ => go(x),
+                };
+                let (from, to) = (end(&ends[0]), end(&ends[1]));
+                let Some(at) = at else {
+                    let read = self.reference(*v, ix, over);
+                    let (name, subscripts) = read.split_once('[').expect("it has subscripts");
+                    let mut all: Vec<String> = subscripts
+                        .trim_end_matches(']')
+                        .split(',')
+                        .map(String::from)
+                        .collect();
+                    all[*k] = format!("{from}:{to}");
+                    return format!("{f}({name}[{}])", all.join(","));
+                };
+                // Of nothing where the range has none of it.
+                let read = X::Read(*v, ix.clone());
+                let each = self.each(&read, at);
+                let terms: Vec<(String, String)> = each
+                    .iter()
+                    .map(|p| {
+                        let e = p
+                            .each
+                            .iter()
+                            .find(|e| e.0 == d)
+                            .expect("it goes along it")
+                            .1;
+                        let n = format!("({} + {zero})", d.place(e) + 1);
+                        let taken = format!("(NOT ({n} < INT({from})) AND {n} <= INT({to}))");
+                        (taken, self.text(&read, over, Some(p)))
+                    })
+                    .collect();
+                let all = |none: &str, x: &dyn Fn(&str) -> String| -> Vec<String> {
+                    let one = |(taken, term): &(String, String)| {
+                        format!("(IF {taken} THEN {} ELSE {none})", x(term))
+                    };
+                    terms.iter().map(one).collect()
+                };
+                let sum = |x: &dyn Fn(&str) -> String| format!("({})", all("0", x).join(" + "));
+                let (count, whole) = (sum(&|_| "1".into()), sum(&|x| x.into()));
+                match *f {
+                    "SIZE" => count,
+                    "SUM" => whole,
+                    "PROD" => format!("({})", all("1", &|x| x.into()).join(" * ")),
+                    "MEAN" => format!("({whole} / {count})"),
+                    "STDDEV" => {
+                        let mean = format!("({whole} / {count})");
+                        let squares = sum(&|x| format!("({x} - {mean}) ^ 2"));
+                        format!("SQRT({squares} / {count})")
+                    }
+                    _ => {
+                        let none = if *f == "MAX" { "(-INF)" } else { "INF" };
+                        let most = all(none, &|x| x.into())
+                            .iter()
+                            .fold(none.to_string(), |so_far, x| format!("{f}({x}, {so_far})"));
+                        format!("(IF {count} > {zero} THEN {most} ELSE {})", self.none())
                     }
                 }
             }
@@ -883,14 +984,19 @@ fn check_both(seed: u64) -> bool {
         [&[][..], &[("k", 2.5)], &[("c_b", 4.0), ("k", 1.0)]][seed as usize % 3];
     let given = (1 + seed as usize / 3 % 3, given);
     let usual = |text: &str| values(compile(text, Limits::default()), given);
-    let circle = |text: &str| {
-        let is_circle = |f: &Finding| f.kind == FindingKind::Circle;
-        usual(text).is_err_and(|f| f.iter().all(is_circle))
+    let is = |ran: &Result<Values, Vec<Finding>>, kind| {
+        let of_kind = |f: &Vec<Finding>| f.iter().all(|f| f.kind == kind);
+        ran.as_ref().is_err_and(of_kind)
     };
+    // One in many thousand has no room when every term is written out, and then
+    // nothing is known by it.
+    let no_room = |ran: &Result<Values, Vec<Finding>>| is(ran, FindingKind::TooLarge);
     let Ok(ran) = usual(&arrays) else {
         m.zero = "zero";
+        let written_out = usual(&m.written_out());
         assert!(
-            circle(&arrays) && circle(&m.written_out()),
+            is(&usual(&arrays), FindingKind::Circle)
+                && (is(&written_out, FindingKind::Circle) || no_room(&written_out)),
             "seed {seed} is refused\n{arrays}"
         );
         return false;
@@ -912,7 +1018,10 @@ fn check_both(seed: u64) -> bool {
             );
         }
     };
-    same("written out", usual(&written_out), 1e-9);
+    let written_out = usual(&written_out);
+    if !no_room(&written_out) {
+        same("written out", written_out, 1e-9);
+    }
     // To the last bit: a reduction that goes a place at a time adds in the same
     // order, and what is shared is what each would work out by itself.
     same("by place", values(compile(&arrays, by_place()), given), 0.0);

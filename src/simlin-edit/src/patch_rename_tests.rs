@@ -320,22 +320,13 @@ fn outcome(project: &datamodel::Project) -> std::result::Result<HashMap<String, 
     let Some(main) = project.models.first() else {
         return Err("has no model".to_string());
     };
-    let host = || {
+    let run = || {
         let mut run =
             simlin_engine::simulation::Simulation::compile_alone(project, &main.name)?.run()?;
         run.run_to_end()?;
         Ok(run.into_results())
     };
-    // A range whose ends change is refused by a host and run by the VM, and a
-    // rename keeps what it says all the same.
-    let vm = |_: simlin_base::Error| {
-        let mut vm = simlin_engine::queue_compile::build_vm(project, &main.name)?;
-        vm.run_to_end()?;
-        Ok(vm.into_results())
-    };
-    let results = host()
-        .or_else(vm)
-        .map_err(|err: simlin_base::Error| format!("does not run: {}", err.code))?;
+    let results = run().map_err(|err: simlin_base::Error| format!("does not run: {}", err.code))?;
     Ok(simlin_engine::test_common::collect_results(&results))
 }
 

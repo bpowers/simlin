@@ -943,9 +943,11 @@ impl TestProject {
 }
 
 /// What simlin-compiler says of the equations that it refuses and the bytecode
-/// compiler reads somehow. No model checked in has one, but for the first.
+/// compiler reads somehow. No model checked in has one.
 const REFUSED: &[&str] = &[
-    "a range whose ends change as the model runs is not supported",
+    // `y[D] = x[a:b]`, in no reduction, which the bytecode compiler fills out
+    // with what is no number.
+    "a range whose ends change as the model runs is for SUM and its like",
     // Two dimensions with no element and no mapping between them, which the
     // bytecode compiler pairs by place.
     "has no element for",

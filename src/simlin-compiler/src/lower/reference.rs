@@ -216,7 +216,8 @@ impl Lower<'_> {
         if read == Read::Each {
             return self.pair_stars(cx, v, dims, stars, claimed, indexes, span);
         }
-        let mut used = Vec::new();
+        // A range whose ends move has an axis of its own.
+        let mut used: Vec<AxisId> = self.ranges.iter().map(|r| r.0).collect();
         for (i, star) in stars {
             let (a, map) = match self.partner(star, &mut used) {
                 Some(found) => found,
@@ -355,7 +356,7 @@ impl Lower<'_> {
         match node {
             Node::Star => return Ok(Subscript::Star(Star::all(d))),
             Node::StarOf(part) => return self.star_of(part, d, span),
-            Node::Range(from, to) => return self.range(d, from, to, span),
+            Node::Range(from, to) => return self.range(cx, d, from, to, read, span),
             Node::Position(n) => {
                 // The equation's own nth dimension (XMILE 1.0 section 3.7.1.1),
                 // where that has an element for each of the variable's.
@@ -404,6 +405,7 @@ impl Lower<'_> {
         }
         let inside = Context {
             on: Some(d.dim),
+            alone: false,
             ..cx.clone()
         };
         let x = self.expression(&inside, n, read)?;
@@ -511,13 +513,17 @@ impl Lower<'_> {
         }
     }
 
-    fn range(&mut self, d: Axis, from: NodeId, to: NodeId, span: Span) -> Lowered<Subscript> {
+    fn range(
+        &mut self,
+        cx: &Context,
+        d: Axis,
+        from: NodeId,
+        to: NodeId,
+        read: Read,
+        span: Span,
+    ) -> Lowered<Subscript> {
         let (Some(from), Some(to)) = (self.fixed(d, from), self.fixed(d, to)) else {
-            return fault(
-                FindingKind::Unsupported,
-                span,
-                "a range whose ends change as the model runs is not supported",
-            );
+            return self.moving_range(cx, d, [from, to], read, span);
         };
         if from > to || to >= d.len {
             return fault(
@@ -533,6 +539,51 @@ impl Lower<'_> {
             map: Some(map),
             range: Some((from, to + 1)),
         }))
+    }
+
+    /// A range whose ends are worked out: all of the dimension, of which the
+    /// reduction takes what is between them ([`Lower::reduction`]).
+    fn moving_range(
+        &mut self,
+        cx: &Context,
+        d: Axis,
+        ends: [NodeId; 2],
+        read: Read,
+        span: Span,
+    ) -> Lowered<Subscript> {
+        if !cx.alone {
+            return fault(
+                FindingKind::Unsupported,
+                span,
+                "a range whose ends change as the model runs is for SUM and its like, of one array by itself: give what it is in a variable of its own",
+            );
+        }
+        let inside = Context {
+            on: Some(d.dim),
+            alone: false,
+            ..cx.clone()
+        };
+        let mut places = [0; 2];
+        for (place, n) in places.iter_mut().zip(ends) {
+            *place = match self.ast.node(n) {
+                Node::Name(_) if let Some(at) = self.fixed(d, n) => {
+                    self.flat.exprs.number(f64::from(at) + 1.0)
+                }
+                _ => self.expression(&inside, n, read)?,
+            };
+            let each = self.rows.iter().fold(0, |set, &a| set | 1 << a);
+            if self.flat.exprs.axes(*place) & each != 0 {
+                return fault(
+                    FindingKind::Dimensions,
+                    span,
+                    "an end of a range is one number, and this is one for each of several elements",
+                );
+            }
+        }
+        let a = self.axis(d, span)?;
+        self.rows.push(a);
+        self.ranges.push((a, places));
+        Ok(Subscript::At(Index::Axis(a)))
     }
 
     /// An index that an expression gives: worked out now where only the

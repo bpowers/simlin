@@ -48,8 +48,26 @@ fn set_of_axes(axes: &[AxisId]) -> AxisSet {
 
 impl Lower<'_> {
     pub fn reduction(&mut self, cx: &Context, function: Function, arg: NodeId) -> Lowered<ExprId> {
-        let (x, along) = self.under(|l| l.expression(cx, arg, Read::Rows))?;
+        let inside = Context {
+            alone: matches!(self.ast.node(arg), Node::Index(..)),
+            ..cx.clone()
+        };
+        let around = std::mem::take(&mut self.ranges);
+        let reduced = self.under(|l| {
+            let x = l.expression(&inside, arg, Read::Rows)?;
+            if function != Function::Stddev || l.ranges.is_empty() {
+                return Ok(x);
+            }
+            let mean = l.reduction(cx, Function::Mean, arg)?;
+            let away = l.flat.exprs.binary(Binary::Sub, x, mean);
+            Ok(l.flat.exprs.binary(Binary::Mul, away, away))
+        });
+        let ranges = std::mem::replace(&mut self.ranges, around);
+        let (x, along) = reduced?;
         self.give_back(along);
+        if !ranges.is_empty() {
+            return Ok(self.within(function, x, along, &ranges));
+        }
         let reducer = match function {
             Function::Sum => Reducer::Sum,
             Function::Prod => Reducer::Product,
@@ -65,6 +83,62 @@ impl Lower<'_> {
             }
         };
         Ok(self.flat.exprs.push(Op::Reduce(reducer, along, x)))
+    }
+
+    /// A reduction along ranges whose ends the model works out: of all of each
+    /// dimension, where a place outside its range gives what changes nothing.
+    /// For a deviation `x` is the square of each one's distance from the mean.
+    ///
+    /// An end is cut to a whole number, and one that is no number is before the
+    /// first. Of no place at all a sum is 0 and a product 1, as of any array, and
+    /// there is no mean and no largest. XMILE says none of this (1.0, section
+    /// 3.7.1.2).
+    fn within(
+        &mut self,
+        function: Function,
+        x: ExprId,
+        along: AxisSet,
+        ranges: &[(AxisId, [ExprId; 2])],
+    ) -> ExprId {
+        let ranged = ranges.iter().fold(0, |set, r| set | 1 << r.0);
+        let whole = bits(along & !ranged).map(|a| f64::from(self.axes[a as usize].len));
+        let whole = whole.product();
+        let e = &mut self.flat.exprs;
+        let [zero, one, none, whole] = [0.0, 1.0, f64::NAN, whole].map(|n| e.number(n));
+        let mut taken = one;
+        for &(a, [from, to]) in ranges {
+            let at = e.push(Op::Position(a));
+            let (from, to) = (e.unary(Unary::Int, from), e.unary(Unary::Int, to));
+            let before = e.binary(Binary::Lt, at, from);
+            let after = e.unary(Unary::Not, before);
+            let until = e.binary(Binary::Le, at, to);
+            let both = e.binary(Binary::And, after, until);
+            taken = e.binary(Binary::And, taken, both);
+        }
+        let counted = e.choose(taken, one, zero);
+        let count = e.push(Op::Reduce(Reducer::Sum, ranged, counted));
+        let count = e.binary(Binary::Mul, count, whole);
+        if function == Function::Size {
+            return count;
+        }
+        let (reducer, nothing) = match function {
+            Function::Prod => (Reducer::Product, 1.0),
+            Function::Max => (Reducer::Max, f64::NEG_INFINITY),
+            Function::Min => (Reducer::Min, f64::INFINITY),
+            _ => (Reducer::Sum, 0.0),
+        };
+        let nothing = e.number(nothing);
+        let x = e.choose(taken, x, nothing);
+        let of = e.push(Op::Reduce(reducer, along, x));
+        match function {
+            Function::Sum | Function::Prod => of,
+            Function::Max | Function::Min => e.choose(count, of, none),
+            Function::Mean => e.binary(Binary::Div, of, count),
+            _ => {
+                let mean = e.binary(Binary::Div, of, count);
+                e.unary(Unary::Sqrt, mean)
+            }
+        }
     }
 
     /// `VECTOR SELECT`, whose first two arguments are arrays and the rest

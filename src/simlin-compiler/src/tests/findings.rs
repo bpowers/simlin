@@ -208,10 +208,39 @@ fn what_is_wrong_with_arrays() {
                 Subscript,
                 "this range is outside the dimension",
             ),
+            // A range whose ends move is a reduction's whole argument. Beside
+            // another array it would have to say what goes with what, and in a
+            // lag of when its ends are.
             (
-                "y = SUM(x[1:n])",
+                "y = SUM(x[1:n] * 2)",
                 Unsupported,
-                "a range whose ends change as the model runs is not supported",
+                "a range whose ends change as the model runs is for SUM and its like, of one array by itself",
+            ),
+            (
+                "y = SUM(PREVIOUS(x[1:n], 0))",
+                Unsupported,
+                "a range whose ends change",
+            ),
+            (
+                "y = SUM(RANK(x[1:n], 1))",
+                Unsupported,
+                "a range whose ends change",
+            ),
+            (
+                "y = VECTOR SELECT(x[1:n], x[*], 0, 0, 0)",
+                Unsupported,
+                "a range whose ends change",
+            ),
+            (
+                "y = SUM(x[x[1:n]])",
+                Unsupported,
+                "a range whose ends change",
+            ),
+            ("y[D] = x[1:n]", Unsupported, "a range whose ends change"),
+            (
+                "y = SUM(x[x[*]:2])",
+                Dimensions,
+                "an end of a range is one number, and this is one for each of several elements",
             ),
             (
                 "y = SUM(x[*:E])",

@@ -30,6 +30,9 @@ pub struct Context {
     /// Inside a subscript, the dimension it is for: a position there is a
     /// position on it.
     pub on: Option<DimId>,
+    /// At a reference that is all a reduction is of, which alone can go along a
+    /// range whose ends change as the model runs.
+    pub alone: bool,
 }
 
 /// A dimension the equation is over, and where along it the equation is.
@@ -93,6 +96,7 @@ impl Lower<'_> {
             active,
             lagged: false,
             on: None,
+            alone: false,
         }
     }
 

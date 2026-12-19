@@ -706,6 +706,90 @@ fn a_map_in_a_reduction_is_a_variable_first() {
     );
 }
 
+/// A reduction of one array over a range whose ends the model works out (XMILE
+/// 1.0, section 3.7.1.2, which does not say what an end outside the dimension
+/// or a range of nothing is). It is what the bytecode VM gives: an end is cut to
+/// a whole number and to the dimension, one that is no number is before the
+/// first, and of nothing the sum and the size are 0 and the rest no number.
+#[test]
+fn a_range_whose_ends_move() {
+    let head = "dim D = a b c e\nx[a] = 10\nx[b] = 20\nx[c] = 40\nx[e] = 80";
+    let ranges: &[(&str, &str, &[f64])] = &[
+        ("2", "3", &[20.0, 40.0]),
+        ("3", "2", &[]),
+        ("3", "3", &[40.0]),
+        ("0", "2", &[10.0, 20.0]),
+        ("-5", "2", &[10.0, 20.0]),
+        ("3", "9", &[40.0, 80.0]),
+        ("0", "9", &[10.0, 20.0, 40.0, 80.0]),
+        ("7", "9", &[]),
+        ("1.6", "2.9", &[10.0, 20.0]),
+        ("0/0", "2", &[10.0, 20.0]),
+        ("2", "0/0", &[]),
+        ("2", "INF", &[20.0, 40.0, 80.0]),
+    ];
+    for (from, to, xs) in ranges {
+        let n = xs.len() as f64;
+        let mean = xs.iter().sum::<f64>() / n;
+        let variance = xs.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / n;
+        let of = |f: fn(f64, f64) -> f64| xs.iter().copied().reduce(f).unwrap_or(NAN);
+        for (function, want) in [
+            ("SUM", xs.iter().sum()),
+            ("PROD", xs.iter().product()),
+            ("SIZE", n),
+            ("MEAN", mean),
+            ("STDDEV", variance.sqrt()),
+            ("MAX", of(f64::max)),
+            ("MIN", of(f64::min)),
+        ] {
+            let text = format!(
+                "from = {from} + 0 * TIME\nto = {to} + 0 * TIME\ny = {function}(x[from:to])"
+            );
+            check_with(head, &[(&text, "y", &[want])]);
+        }
+    }
+    let head = format!("{head}\ndim R = p q\nm[R,D] = R * 100 + D\nsq[D,D] = x[D]\nn = 1 + TIME");
+    check_with(
+        &head,
+        &[
+            // The ends as they change.
+            ("y = SUM(x[n:3])", "y", &[70.0, 60.0, 40.0]),
+            ("y = SUM(x[b:n])", "y", &[0.0, 20.0, 60.0]),
+            // The equation's element is an end.
+            ("y[D] = SUM(x[1:D])", "y[c]", &[70.0]),
+            ("y[D] = SUM(x[D-1:D+1])", "y[a]", &[30.0]),
+            ("y[D] = MAX(x[D+1:n])", "y[a]", &[NAN, 20.0, 40.0]),
+            // Beside a dimension that is named, picked, or gone through whole.
+            ("y = SUM(m[q,n:3])", "y", &[606.0, 405.0, 203.0]),
+            ("y = SUM(m[n,2:n])", "y", &[0.0, 202.0, NAN]),
+            ("y = SUM(m[*,1:n])", "y", &[302.0, 606.0, 912.0]),
+            ("y = MEAN(m[*,1:n])", "y", &[151.0, 151.5, 152.0]),
+            ("y = SIZE(m[*,1:n])", "y", &[2.0, 4.0, 6.0]),
+            (
+                "y = STDDEV(m[*,1:n])",
+                "y",
+                &[50.0, 2500.25_f64.sqrt(), (2500.0_f64 + 2.0 / 3.0).sqrt()],
+            ),
+            ("y[R] = SUM(m[R,1:n])", "y[q]", &[201.0, 403.0, 606.0]),
+            ("y = SUM(m[1:n,1:n])", "y", &[101.0, 606.0, 912.0]),
+            // One dimension twice: the range is along the first alone.
+            (
+                "y = SUM(sq[1:n,*]) - IF n < 2 THEN SUM(sq[1:1,*]) ELSE IF n < 3 THEN SUM(sq[1:2,*]) ELSE SUM(sq[1:3,*])",
+                "y",
+                &[0.0],
+            ),
+            // As a part of an equation, and as a part of another reduction.
+            ("y = SUM(x[1:n]) + SUM(x[*])", "y", &[160.0, 180.0, 220.0]),
+            (
+                "y = SUM(SUM(x[1:n]) * x[*])",
+                "y",
+                &[1500.0, 4500.0, 10500.0],
+            ),
+            ("y = SUM(x[SUM(x[1:n]) / 10:4])", "y", &[150.0, 120.0, 0.0]),
+        ],
+    );
+}
+
 /// Every action there is, on the selection 1, 0, 3, -2 and the values 2, 4, 6,
 /// 0.5, whose products are 2, 18 and -1. An action that Vensim's run does not
 /// use, or one that is no number, gives no number.

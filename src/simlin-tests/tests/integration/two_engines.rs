@@ -351,12 +351,10 @@ enum Why {
     /// The bytecode compiler computes it wrongly: the entry goes when that is
     /// repaired.
     OldIsWrong(&'static str),
-    /// simlin-compiler refuses what the model needs, on purpose.
-    Refused(&'static str),
 }
 
-use Part::{Edit, Given, OnlyNew, OnlyOld, Stop};
-use Why::{New, OldIsWrong, Refused};
+use Part::{Edit, Given, OnlyNew, Stop};
+use Why::{New, OldIsWrong};
 
 const DELAY_FIXED: Why = New("DELAY FIXED");
 const ORDER: Why = New("SMOOTH N and DELAY N of an order other than 1 and 3");
@@ -364,7 +362,6 @@ const ORDER: Why = New("SMOOTH N and DELAY N of an order other than 1 and 3");
 /// takes out exactly the rows it repairs.
 #[rustfmt::skip]
 const EXPECTED: &[(&str, &[Part], Why)] = &[
-    ("test/ltm_dynamic_range_unsupported/model.stmx", &[OnlyOld], Refused("a range whose ends change as the model runs")),
     ("test/metasd/FREE/FREE6/FREE6-original/free 6.mdl", &[Stop, Given, Edit], OldIsWrong("the starting values of a loop through a smooth, which are no number")),
     ("test/sdeverywhere/models/delayfixed/delayfixed.mdl", &[OnlyNew], DELAY_FIXED),
     ("test/sdeverywhere/models/delayfixed/delayfixed.xmile", &[OnlyNew], DELAY_FIXED),
@@ -454,7 +451,7 @@ fn a_few_models_are_the_same_on_both_engines() {
     for path in paths {
         assert!(PathBuf::from("../..").join(path).exists(), "{path}");
     }
-    assert_eq!(sweep(&paths.map(String::from)), 8);
+    assert_eq!(sweep(&paths.map(String::from)), 9);
 }
 
 #[test]
@@ -489,18 +486,11 @@ fn is_equation_error(d: &Diagnostic) -> bool {
 
 /// The errors that simlin-compiler alone finds in the corpus: the file, the
 /// variable, and a part of what is said.
-const ONLY_NEW_SAYS: &[(&str, &str, &str)] = &[
-    (
-        "test/ai-information/WithModulesAndArrays.stmx",
-        "z in module",
-        "'module_1' is a module",
-    ),
-    (
-        "test/ltm_dynamic_range_unsupported/model.stmx",
-        "total",
-        "a range whose ends change",
-    ),
-];
+const ONLY_NEW_SAYS: &[(&str, &str, &str)] = &[(
+    "test/ai-information/WithModulesAndArrays.stmx",
+    "z in module",
+    "'module_1' is a module",
+)];
 
 #[test]
 #[ignore = "every corpus model checked by both compilers; run under the gates profile"]

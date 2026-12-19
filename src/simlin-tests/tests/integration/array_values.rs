@@ -83,16 +83,6 @@ fn assert_computes_but_in_wasm(project: &Project, expected: &[(&str, &[f64])]) {
     assert!(wasm_results_for_special(project, "main").is_err());
 }
 
-/// [`assert_computes`] for a range whose ends the model works out, which neither
-/// a host nor the wasm backend takes.
-fn assert_the_vm_alone_computes_a_moving_range(project: &Project, expected: &[(&str, &[f64])]) {
-    let refused = try_simulated(project).err().map(|e| e.to_string());
-    let says = "a range whose ends change as the model runs is not supported";
-    assert!(refused.is_some_and(|why| why.contains(says)));
-    assert_holds("vm", &vm_results_for_special(project, "main"), expected);
-    assert!(wasm_results_for_special(project, "main").is_err());
-}
-
 fn assert_holds(backend: &str, results: &Results, expected: &[(&str, &[f64])]) {
     for (name, want) in expected {
         let got = series(results, name);
@@ -427,7 +417,7 @@ fn a_scalar_sum_of_a_moving_row() {
 
 /// Part of a dimension, or a range whose end moves, is summed as far as it
 /// goes. The wasm backend works out every element's place before the run, and
-/// refuses both; a host refuses the range.
+/// refuses both.
 #[test]
 fn part_of_a_dimension_beside_a_computed_index_is_summed_as_far_as_it_goes() {
     assert_computes_but_in_wasm(
@@ -435,7 +425,7 @@ fn part_of_a_dimension_beside_a_computed_index_is_summed_as_far_as_it_goes() {
         &[("t[b]", &[52.0, 54.0, 56.0])],
     );
     for (dims, t) in [("D", "t[b]"), ("", "t")] {
-        assert_the_vm_alone_computes_a_moving_range(
+        assert_computes_but_in_wasm(
             &over_e_and_d(&aux_t(dims, "SUM(k[1:i])")),
             &[(t, &[3.0, 5.0, 6.0])],
         );
@@ -798,7 +788,7 @@ total = SUM(number[Later!]) ~~|",
     let mut edited = vensim.clone();
     let range = later("summed", "SUM(x[1:Later])");
     edited.models[0].variables.push(range);
-    assert_the_vm_alone_computes_a_moving_range(&edited, &[("summed[old]", &[60.0; 3])]);
+    assert_computes_but_in_wasm(&edited, &[("summed[old]", &[60.0; 3])]);
 
     let xmile = over_e(
         r#"<aux name="number"><dimensions><dim name="Late"/></dimensions><eqn>Late</eqn></aux>
