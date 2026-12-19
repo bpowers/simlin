@@ -221,4 +221,56 @@ describe('cleanup on dispose', () => {
 
     await project.dispose();
   });
+
+  // No caller of run() sees the Sim it makes, so run() has to release it however
+  // it ends.
+  describe('a run releases its simulation', () => {
+    const unsimulatable = JSON.stringify({
+      name: 'broken',
+      simSpecs: { startTime: 0, endTime: 1, dt: '1' },
+      models: [{ name: 'main', auxiliaries: [{ name: 'a', equation: 'not_a_variable' }] }],
+    });
+    const arms: ReadonlyArray<{
+      name: string;
+      open: () => Promise<Project>;
+      run: (model: Model) => Promise<unknown>;
+      fails?: boolean;
+    }> = [
+      { name: 'finished', open: () => Project.open(loadTestXmile()), run: (m) => m.run() },
+      {
+        name: 'finished on wasm',
+        open: () => Project.open(loadTestXmile()),
+        run: (m) => m.run({}, { engine: 'wasm' }),
+      },
+      { name: 'cached as the base case', open: () => Project.open(loadTestXmile()), run: (m) => m.baseCase() },
+      {
+        name: 'refused an override',
+        open: () => Project.open(loadTestXmile()),
+        run: (m) => m.run({ no_such_variable: 1 }),
+        fails: true,
+      },
+      { name: 'failed', open: () => Project.openJson(unsimulatable), run: (m) => m.run(), fails: true },
+    ];
+    for (const { name, open, run, fails } of arms) {
+      it(name, async () => {
+        const project = await open();
+        const made = rs.spyOn(project.backend, 'simNew');
+        const released = rs.spyOn(project.backend, 'simDispose');
+        try {
+          const outcome = run(await project.mainModel());
+          if (fails) {
+            await expect(outcome).rejects.toThrow();
+          } else {
+            await outcome;
+          }
+          expect(made.mock.results).toHaveLength(1);
+          expect(released.mock.calls).toEqual([[made.mock.results[0].value]]);
+        } finally {
+          made.mockRestore();
+          released.mockRestore();
+          await project.dispose();
+        }
+      });
+    }
+  });
 });

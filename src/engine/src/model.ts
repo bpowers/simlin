@@ -457,9 +457,16 @@ export class Model {
     const { analyzeLtm = false, engine = 'vm' } = options;
 
     const sim = await this.simulate(overrides, { enableLtm: analyzeLtm, engine });
-    await sim.runToEnd();
-
-    return await sim.getRun();
+    try {
+      await sim.runToEnd();
+      return await sim.getRun();
+    } finally {
+      // The Run holds copies, and no caller sees the Sim, so nothing else can
+      // release it: kept, it holds its whole result table in wasm memory until
+      // the project is disposed. The synchronous form, so that a backend that
+      // failed mid-run reports that failure and not the release's.
+      sim[Symbol.dispose]();
+    }
   }
 
   /**

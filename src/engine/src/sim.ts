@@ -52,13 +52,19 @@ export class Sim {
     }
     const backend = model.project.backend;
     const handle = await backend.simNew(model.handle, enableLtm, engine);
+    const sim = new Sim(handle, model, overrides, enableLtm);
 
-    // Apply any overrides
-    for (const [name, value] of Object.entries(overrides)) {
-      await backend.simSetValue(handle, name, value);
+    try {
+      for (const [name, value] of Object.entries(overrides)) {
+        await backend.simSetValue(handle, name, value);
+      }
+    } catch (err) {
+      // The caller never gets this Sim, so it is released here.
+      sim[Symbol.dispose]();
+      throw err;
     }
 
-    return new Sim(handle, model, overrides, enableLtm);
+    return sim;
   }
 
   /** @internal */

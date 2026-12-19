@@ -25,6 +25,7 @@ const NODE_ENV_TESTS = [
   'tests/module-patch.test.ts',
   'tests/module-wiring.test.ts',
   'tests/project-controller-connector-sync.test.ts',
+  'tests/project-controller-memory.test.ts',
   'tests/project-controller.test.ts',
   'tests/svg-rendering.test.ts',
 ];
