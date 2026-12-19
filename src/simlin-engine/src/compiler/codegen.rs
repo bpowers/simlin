@@ -1557,7 +1557,9 @@ impl<'module> Compiler<'module> {
                             // The five shapes `walk_expr_as_view` accepts: the
                             // four storage views, plus an array-valued
                             // `PREVIOUS`/`INIT` (a view over a snapshot buffer,
-                            // GH #995). Anything else is a genuine scalar
+                            // GH #995). An array that is none of them is one
+                            // the materializer declined, and is refused as in
+                            // any reducer. Anything else is a genuine scalar
                             // expression and averages as one.
                             let is_view = matches!(
                                 &args[0],
@@ -1566,7 +1568,10 @@ impl<'module> Compiler<'module> {
                                     | Expr::Var(..)
                                     | Expr::Subscript(..)
                             ) || matches!(&args[0], Expr::App(b, _) if super::snapshot_view_arg(b).is_some());
-                            if is_view {
+                            let mut views = Vec::new();
+                            let is_array = !super::collect_expr_array_views(&args[0], &mut views)
+                                || views.iter().any(|view| !view.dims.is_empty());
+                            if is_view || is_array {
                                 return self
                                     .emit_array_reduce(&args[0], SymbolicOpcode::ArrayMean {});
                             }

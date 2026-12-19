@@ -1094,3 +1094,36 @@ fn a_sum_reads_a_row_only_where_its_condition_does() {
         "names none of its elements",
     );
 }
+
+/// A mean of an array worked out over one dimension twice is refused, as a sum
+/// of one is: no array of the run's says which of the two each element is
+/// along, so inside another sum the mean read the diagonal. The square itself,
+/// and a mean over two dimensions, are read.
+#[test]
+fn a_mean_over_one_dimension_twice_is_refused_where_a_sum_is() {
+    let square = |equation: &str| {
+        over_e_and_d(&format!(
+            r#"<aux name="sq"><dimensions><dim name="D"/><dim name="D"/></dimensions><eqn>5</eqn>
+<element subscript="a,b"><eqn>14</eqn></element></aux>
+<aux name="five"><eqn>5</eqn></aux>{}"#,
+            aux_t("", equation)
+        ))
+    };
+    for equation in [
+        "SUM(k[*] * MEAN(MIN(sq[*,*], five)))",
+        "SUM(k[*] * SUM(MIN(sq[*,*], five)))",
+        "SUM(k[*] * MEAN(sq[*,*] * 2))",
+        "SUM(k[*] * MEAN(sq[*,*] + k[*]))",
+    ] {
+        assert_refused(&square(equation), "t", "an array operand here must be");
+    }
+    // `m` is 11 to 33 and `k` sums to 6.
+    for (equation, want) in [
+        ("SUM(k[*] * MEAN(m[*,*] * 2))", 6.0 * 44.0),
+        ("SUM(k[*] * MEAN(MIN(m[*,*], five)))", 6.0 * 5.0),
+        ("SUM(k[*] * MEAN(i * 0 + five))", 6.0 * 5.0),
+        ("MEAN(five * 2)", 10.0),
+    ] {
+        assert_computes(&square(equation), &[("t", &[want; 3])]);
+    }
+}
