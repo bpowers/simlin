@@ -20,8 +20,7 @@
 //!
 //! A run is fresh while the model has what the run simulated: the project as
 //! a simulation reads it, without its diagrams, notes and units
-//! (`db::simulation_key`, taken from the salsa sync's own extraction of what
-//! the compiler reads). The revision alone cannot say, since a layout edit
+//! (`simulation::key`). The revision alone cannot say, since a layout edit
 //! advances it and changes no run. The current run is cached for its key, and
 //! a named run keeps the key and revision it was made at, so a reader can tell
 //! a run of the model as it was from one of the model as it is.
@@ -49,7 +48,7 @@ use serde::{Deserialize, Serialize};
 use simlin_base::common::{Canonical, Ident};
 use simlin_base::datamodel::{self, Equation, Variable};
 use simlin_base::results::{Results, written, written_count, written_rows};
-use simlin_engine::db::{DiagnosticSeverity, LtmOverlay, SimlinDb, SourceProject, simulation_key};
+use simlin_engine::db::{DiagnosticSeverity, LtmOverlay, SimlinDb, SourceProject};
 use simlin_engine::simulation::{self, Simulation, diagnostics};
 
 use super::evidence::{QUOTE_CHARS, window};
@@ -640,7 +639,7 @@ impl RunStore {
         match self.key {
             Some((at, key)) if at == revision => key,
             _ => {
-                let key = simulation_key(project);
+                let key = simulation::key(project);
                 self.key = Some((revision, key));
                 key
             }

@@ -2,8 +2,7 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
-//! The simulation key against what it is taken from: a row per field of each
-//! of the sync's extractions, and of each type their fields hold, edited
+//! The key against the datamodel: a row per field of each of its types, edited
 //! alone, saying whether the key moves.
 //!
 //! The field lists are not kept by hand: [`fields!`] takes a type's fields
@@ -26,9 +25,9 @@ enum Key {
     Stays,
 }
 
-/// One edit of one field of one extraction.
+/// One edit of one field.
 struct Row {
-    /// The extraction's field the edit changes.
+    /// The field the edit changes, under its type.
     field: &'static str,
     what: &'static str,
     key: Key,
@@ -65,64 +64,114 @@ macro_rules! variants {
     }};
 }
 
-/// The names of the extractions' fields, each under its extraction.
+/// The names of the fields of a project, a model and each kind of variable, each
+/// under its type.
 fn fields(project: &Project) -> Vec<String> {
-    let under = |extraction: &str, names: Vec<&'static str>| -> Vec<String> {
-        names
-            .into_iter()
-            .map(|name| format!("{extraction}.{name}"))
-            .collect()
+    let model = &project.models[0];
+    let mut all = vec![
+        (
+            "project",
+            fields!(
+                project,
+                Project {
+                    name,
+                    sim_specs,
+                    dimensions,
+                    units,
+                    models,
+                    source,
+                    ai_information,
+                }
+            ),
+        ),
+        (
+            "model",
+            fields!(
+                model,
+                Model {
+                    name,
+                    sim_specs,
+                    variables,
+                    views,
+                    loop_metadata,
+                    groups,
+                    macro_spec,
+                }
+            ),
+        ),
+    ];
+    let of_variable = |name: &str| match model.get_variable(name).unwrap() {
+        Variable::Stock(v) => (
+            "stock",
+            fields!(
+                v,
+                Stock {
+                    ident,
+                    equation,
+                    documentation,
+                    units,
+                    inflows,
+                    outflows,
+                    ai_state,
+                    uid,
+                    compat,
+                }
+            ),
+        ),
+        Variable::Flow(v) => (
+            "flow",
+            fields!(
+                v,
+                Flow {
+                    ident,
+                    equation,
+                    documentation,
+                    units,
+                    gf,
+                    ai_state,
+                    uid,
+                    compat,
+                }
+            ),
+        ),
+        Variable::Aux(v) => (
+            "aux",
+            fields!(
+                v,
+                Aux {
+                    ident,
+                    equation,
+                    documentation,
+                    units,
+                    gf,
+                    ai_state,
+                    uid,
+                    compat,
+                }
+            ),
+        ),
+        Variable::Module(v) => (
+            "module",
+            fields!(
+                v,
+                Module {
+                    ident,
+                    model_name,
+                    documentation,
+                    units,
+                    references,
+                    ai_state,
+                    uid,
+                    compat,
+                }
+            ),
+        ),
     };
-    let mut all = under(
-        "project",
-        fields!(
-            SourceProjectFields::from_datamodel(project),
-            SourceProjectFields {
-                name,
-                sim_specs,
-                dimensions,
-                units,
-                macro_declarations,
-            }
-        ),
-    );
-    all.extend(under(
-        "model",
-        fields!(
-            SourceModelFields::from_datamodel(&project.models[0]),
-            SourceModelFields {
-                name,
-                declared_variable_idents,
-                sim_specs,
-                macro_spec,
-                pinned_loops,
-            }
-        ),
-    ));
-    all.extend(under(
-        "variable",
-        fields!(
-            SourceVariableFields::from_datamodel(&project.models[0].variables[0], "main"),
-            SourceVariableFields {
-                ident,
-                equation,
-                kind,
-                units,
-                gf,
-                inflows,
-                outflows,
-                repeated_inflows,
-                repeated_outflows,
-                module_refs,
-                referenced_model_name,
-                owner_model,
-                non_negative,
-                can_be_module_input,
-                compat,
-            }
-        ),
-    ));
-    all
+    all.extend(["level", "filling", "rate", "part"].map(of_variable));
+    let under = |(of, names): (&str, Vec<&str>)| -> Vec<String> {
+        names.iter().map(|name| format!("{of}.{name}")).collect()
+    };
+    all.into_iter().flat_map(under).collect()
 }
 
 fn table() -> GraphicalFunction {
@@ -148,7 +197,7 @@ fn aux(ident: &str, equation: &str) -> Aux {
     }
 }
 
-/// A project with one of everything the extractions read: a stock with
+/// A project with one of everything the key reads: a stock with
 /// flows, a flow, a table-backed auxiliary, an arrayed auxiliary, a module of
 /// a second model, dimensions, a unit, and a pinned loop.
 fn base() -> Project {
@@ -368,24 +417,19 @@ fn rows() -> Vec<Row> {
         row("project.units", "a unit definition", Stays, |p| {
             p.units[0].aliases.push("widgets".to_string())
         }),
-        row(
-            "project.macro_declarations",
-            "a model made a macro",
-            Moves,
-            |p| {
-                p.models[1].macro_spec = Some(MacroSpec {
-                    parameters: vec!["input".to_string()],
-                    primary_output: "input".to_string(),
-                    additional_outputs: vec![],
-                })
-            },
-        ),
+        row("project.models", "a model made a macro", Moves, |p| {
+            p.models[1].macro_spec = Some(MacroSpec {
+                parameters: vec!["input".to_string()],
+                primary_output: "input".to_string(),
+                additional_outputs: vec![],
+            })
+        }),
         // ── a model's fields
         row("model.name", "a model's name", Moves, |p| {
             p.models[1].name = "other".to_string()
         }),
         row(
-            "model.declared_variable_idents",
+            "model.variables",
             "the order the variables are declared in",
             Stays,
             |p| {
@@ -412,10 +456,10 @@ fn rows() -> Vec<Row> {
                 additional_outputs: vec![],
             })
         }),
-        row("model.pinned_loops", "a pinned loop's name", Moves, |p| {
+        row("model.loop_metadata", "a pinned loop's name", Moves, |p| {
             p.models[0].loop_metadata[0].name = "leak".to_string()
         }),
-        row("model.pinned_loops", "a loop pinned", Moves, |p| {
+        row("model.loop_metadata", "a loop pinned", Moves, |p| {
             p.models[0].loop_metadata.push(LoopMetadata {
                 uids: vec![1, 2],
                 deleted: false,
@@ -423,37 +467,101 @@ fn rows() -> Vec<Row> {
                 description: String::new(),
             })
         }),
-        // ── a variable's fields
-        row("variable.ident", "a variable's name", Moves, |p| {
+        row("project.source", "the file it was read from", Stays, |p| {
+            p.source = Some(datamodel::Source {
+                extension: datamodel::Extension::Xmile,
+                content: "<xmile/>".to_string(),
+            })
+        }),
+        row("project.ai_information", "who wrote what", Stays, |p| {
+            p.ai_information = Some(datamodel::AiInformation {
+                status: datamodel::AiStatus {
+                    key_url: String::new(),
+                    algorithm: String::new(),
+                    signature: String::new(),
+                    tags: Default::default(),
+                },
+                testing: None,
+                log: None,
+            })
+        }),
+        row("model.groups", "a sector", Stays, |p| {
+            p.models[0].groups.push(datamodel::ModelGroup {
+                name: "sector".to_string(),
+                doc: None,
+                parent: None,
+                members: vec!["rate".to_string()],
+                run_enabled: false,
+            })
+        }),
+        row("stock.equation", "a stock's start", Moves, |p| {
+            var(p, "level").set_scalar_equation("11")
+        }),
+        row("flow.equation", "a flow's equation", Moves, |p| {
+            var(p, "filling").set_scalar_equation("rate * 2")
+        }),
+        row("flow.gf", "a flow given a table", Moves, |p| {
+            if let Variable::Flow(v) = var(p, "filling") {
+                v.gf = Some(table());
+            }
+        }),
+        row("model.views", "a diagram", Stays, |p| {
+            p.models[0]
+                .views
+                .push(datamodel::View::StockFlow(datamodel::StockFlow {
+                    name: None,
+                    elements: vec![].into(),
+                    view_box: datamodel::Rect {
+                        x: 0.0,
+                        y: 0.0,
+                        width: 0.0,
+                        height: 0.0,
+                    },
+                    zoom: 2.0,
+                    use_lettered_polarity: false,
+                    font: None,
+                    sketch_compat: None,
+                }))
+        }),
+        row("model.loop_metadata", "a loop's description", Stays, |p| {
+            p.models[0].loop_metadata[0].description = "where it goes".to_string()
+        }),
+        row("model.loop_metadata", "a uid of no variable", Stays, |p| {
+            p.models[0].loop_metadata[0].uids.push(99)
+        }),
+        row(
+            "model.loop_metadata",
+            "a variable more in a loop",
+            Moves,
+            |p| p.models[0].loop_metadata[0].uids.push(2),
+        ),
+        row(
+            "model.loop_metadata",
+            "a loop no longer pinned",
+            Moves,
+            |p| p.models[0].loop_metadata[0].deleted = true,
+        ),
+        // ── the fields of a variable of each kind
+        row("aux.ident", "a variable's name", Moves, |p| {
             if let Variable::Aux(v) = var(p, "effect") {
                 v.ident = "pressure".to_string();
             }
         }),
         // The same simulation under another spelling: the key is of the text.
-        row(
-            "variable.ident",
-            "a variable's name, in case only",
-            Moves,
-            |p| {
-                if let Variable::Aux(v) = var(p, "effect") {
-                    v.ident = "Effect".to_string();
-                }
-            },
-        ),
-        row("variable.equation", "a scalar equation", Moves, |p| {
+        row("aux.ident", "a variable's name, in case only", Moves, |p| {
+            if let Variable::Aux(v) = var(p, "effect") {
+                v.ident = "Effect".to_string();
+            }
+        }),
+        row("aux.equation", "a scalar equation", Moves, |p| {
             var(p, "rate").set_scalar_equation("4")
         }),
-        row(
-            "variable.equation",
-            "a scalar made apply-to-all",
-            Moves,
-            |p| {
-                if let Variable::Aux(v) = var(p, "rate") {
-                    v.equation = Equation::ApplyToAll(vec!["region".to_string()], "3".to_string());
-                }
-            },
-        ),
-        row("variable.equation", "an element's equation", Moves, |p| {
+        row("aux.equation", "a scalar made apply-to-all", Moves, |p| {
+            if let Variable::Aux(v) = var(p, "rate") {
+                v.equation = Equation::ApplyToAll(vec!["region".to_string()], "3".to_string());
+            }
+        }),
+        row("aux.equation", "an element's equation", Moves, |p| {
             if let Variable::Aux(v) = var(p, "by_region")
                 && let Equation::Arrayed(_, elements, _, _) = &mut v.equation
             {
@@ -461,7 +569,7 @@ fn rows() -> Vec<Row> {
             }
         }),
         row(
-            "variable.equation",
+            "aux.equation",
             "an element's initial equation",
             Moves,
             |p| {
@@ -472,7 +580,7 @@ fn rows() -> Vec<Row> {
                 }
             },
         ),
-        row("variable.equation", "an element's table", Moves, |p| {
+        row("aux.equation", "an element's table", Moves, |p| {
             if let Variable::Aux(v) = var(p, "by_region")
                 && let Equation::Arrayed(_, elements, _, _) = &mut v.equation
                 && let Some(table) = &mut elements[1].3
@@ -480,26 +588,21 @@ fn rows() -> Vec<Row> {
                 table.y_points[1] = 0.75;
             }
         }),
-        row("variable.equation", "an EXCEPT default", Moves, |p| {
+        row("aux.equation", "an EXCEPT default", Moves, |p| {
             if let Variable::Aux(v) = var(p, "by_region")
                 && let Equation::Arrayed(_, _, default, _) = &mut v.equation
             {
                 *default = Some("9".to_string());
             }
         }),
-        row(
-            "variable.equation",
-            "whether the default applies",
-            Moves,
-            |p| {
-                if let Variable::Aux(v) = var(p, "by_region")
-                    && let Equation::Arrayed(_, _, _, applies) = &mut v.equation
-                {
-                    *applies = true;
-                }
-            },
-        ),
-        row("variable.kind", "an auxiliary made a flow", Moves, |p| {
+        row("aux.equation", "whether the default applies", Moves, |p| {
+            if let Variable::Aux(v) = var(p, "by_region")
+                && let Equation::Arrayed(_, _, _, applies) = &mut v.equation
+            {
+                *applies = true;
+            }
+        }),
+        row("model.variables", "an auxiliary made a flow", Moves, |p| {
             let flow = Variable::Flow(Flow {
                 ident: "rate".to_string(),
                 equation: Equation::Scalar("3".to_string()),
@@ -512,36 +615,31 @@ fn rows() -> Vec<Row> {
             });
             *var(p, "rate") = flow;
         }),
-        row("variable.units", "a variable's units", Stays, |p| {
+        row("aux.units", "a variable's units", Stays, |p| {
             var(p, "rate").set_units("widget/month")
         }),
-        row("variable.gf", "a table's point", Moves, |p| {
+        row("aux.gf", "a table's point", Moves, |p| {
             if let Variable::Aux(v) = var(p, "effect")
                 && let Some(table) = &mut v.gf
             {
                 table.y_points[1] = 0.75;
             }
         }),
-        row("variable.gf", "a table's x point", Moves, |p| {
+        row("aux.gf", "a table's x point", Moves, |p| {
             if let Variable::Aux(v) = var(p, "effect")
                 && let Some(table) = &mut v.gf
             {
                 table.x_points = Some(vec![0.0, 1.5, 2.0]);
             }
         }),
-        row(
-            "variable.gf",
-            "a table's x points left implicit",
-            Moves,
-            |p| {
-                if let Variable::Aux(v) = var(p, "effect")
-                    && let Some(table) = &mut v.gf
-                {
-                    table.x_points = None;
-                }
-            },
-        ),
-        row("variable.gf", "a table's kind", Moves, |p| {
+        row("aux.gf", "a table's x points left implicit", Moves, |p| {
+            if let Variable::Aux(v) = var(p, "effect")
+                && let Some(table) = &mut v.gf
+            {
+                table.x_points = None;
+            }
+        }),
+        row("aux.gf", "a table's kind", Moves, |p| {
             if let Variable::Aux(v) = var(p, "effect")
                 && let Some(table) = &mut v.gf
             {
@@ -549,7 +647,7 @@ fn rows() -> Vec<Row> {
             }
         }),
         row(
-            "variable.gf",
+            "aux.gf",
             "a table's x scale beside written x points",
             Stays,
             |p| {
@@ -560,48 +658,38 @@ fn rows() -> Vec<Row> {
                 }
             },
         ),
-        row("variable.gf", "a table removed", Moves, |p| {
+        row("aux.gf", "a table removed", Moves, |p| {
             if let Variable::Aux(v) = var(p, "effect") {
                 v.gf = None;
             }
         }),
-        row("variable.inflows", "a stock's inflows", Moves, |p| {
+        row("stock.inflows", "a stock's inflows", Moves, |p| {
             if let Variable::Stock(v) = var(p, "level") {
                 v.inflows.clear();
             }
         }),
-        row("variable.outflows", "a stock's outflows", Moves, |p| {
+        row("stock.outflows", "a stock's outflows", Moves, |p| {
             if let Variable::Stock(v) = var(p, "level") {
                 v.outflows.clear();
             }
         }),
-        row(
-            "variable.repeated_inflows",
-            "an inflow listed twice",
-            Stays,
-            |p| {
-                if let Variable::Stock(v) = var(p, "level") {
-                    v.inflows.push("filling".to_string());
-                }
-            },
-        ),
-        row(
-            "variable.repeated_outflows",
-            "an outflow listed twice",
-            Stays,
-            |p| {
-                if let Variable::Stock(v) = var(p, "level") {
-                    v.outflows.push("draining".to_string());
-                }
-            },
-        ),
-        row("variable.module_refs", "a module's wiring", Moves, |p| {
+        row("stock.inflows", "an inflow listed twice", Stays, |p| {
+            if let Variable::Stock(v) = var(p, "level") {
+                v.inflows.push("filling".to_string());
+            }
+        }),
+        row("stock.outflows", "an outflow listed twice", Stays, |p| {
+            if let Variable::Stock(v) = var(p, "level") {
+                v.outflows.push("draining".to_string());
+            }
+        }),
+        row("module.references", "a module's wiring", Moves, |p| {
             if let Variable::Module(v) = var(p, "part") {
                 v.references[0].src = "level".to_string();
             }
         }),
         row(
-            "variable.referenced_model_name",
+            "module.model_name",
             "the model a module instantiates",
             Moves,
             |p| {
@@ -610,25 +698,19 @@ fn rows() -> Vec<Row> {
                 }
             },
         ),
-        row(
-            "variable.owner_model",
-            "the owning model's name",
-            Moves,
-            |p| p.models[0].name = "primary".to_string(),
-        ),
-        row("variable.non_negative", "a stock's flag", Moves, |p| {
+        row("model.name", "the owning model's name", Moves, |p| {
+            p.models[0].name = "primary".to_string()
+        }),
+        row("stock.compat", "a stock's flag", Moves, |p| {
             compat_of(var(p, "level")).non_negative = true
         }),
-        row(
-            "variable.can_be_module_input",
-            "a variable made a port",
-            Moves,
-            |p| compat_of(var(p, "rate")).can_be_module_input = true,
-        ),
-        row("variable.compat", "an active initial", Moves, |p| {
+        row("aux.compat", "a variable made a port", Moves, |p| {
+            compat_of(var(p, "rate")).can_be_module_input = true
+        }),
+        row("aux.compat", "an active initial", Moves, |p| {
             compat_of(var(p, "rate")).active_initial = Some("1".to_string())
         }),
-        row("variable.compat", "a conveyor", Moves, |p| {
+        row("stock.compat", "a conveyor", Moves, |p| {
             compat_of(var(p, "level")).conveyor = Some(datamodel::Conveyor {
                 transit_time: "3".to_string(),
                 capacity: None,
@@ -642,10 +724,10 @@ fn rows() -> Vec<Row> {
                 ignore_earlier_zone_losses: false,
             })
         }),
-        row("variable.compat", "a queue", Moves, |p| {
+        row("stock.compat", "a queue", Moves, |p| {
             compat_of(var(p, "level")).queue = Some(datamodel::Queue {})
         }),
-        row("variable.compat", "a leak", Moves, |p| {
+        row("flow.compat", "a leak", Moves, |p| {
             compat_of(var(p, "draining")).leakage = Some(datamodel::Leakage {
                 fraction: Some("0.1".to_string()),
                 integers: false,
@@ -653,13 +735,13 @@ fn rows() -> Vec<Row> {
                 zone_end: None,
             })
         }),
-        row("variable.compat", "an overflow", Moves, |p| {
+        row("flow.compat", "an overflow", Moves, |p| {
             compat_of(var(p, "draining")).overflow = true
         }),
-        row("variable.compat", "a spread", Moves, |p| {
+        row("flow.compat", "a spread", Moves, |p| {
             compat_of(var(p, "filling")).spreadflow = Some(datamodel::SpreadFlow::Even)
         }),
-        row("variable.compat", "a data source", Moves, |p| {
+        row("aux.compat", "a data source", Moves, |p| {
             compat_of(var(p, "rate")).data_source = Some(datamodel::DataSource {
                 kind: datamodel::DataSourceKind::Constants,
                 file: "data.csv".to_string(),
@@ -668,24 +750,85 @@ fn rows() -> Vec<Row> {
                 cell: "B2".to_string(),
             })
         }),
-        row("variable.compat", "visibility", Moves, |p| {
+        row("aux.compat", "visibility", Moves, |p| {
             compat_of(var(p, "rate")).visibility = datamodel::Visibility::Public
         }),
     ]
 }
 
-/// Every field of the three extractions has a row, and each row's edit moves
-/// the key exactly when a simulation reads the field.
+/// The rows of the fields that every kind of variable has.
+fn rows_of_every_kind() -> Vec<Row> {
+    use Key::{Moves, Stays};
+    /// The rows of one kind of variable, of which `$name` is one.
+    macro_rules! of_kind {
+        ($kind:ident, $variant:ident, $name:literal) => {{
+            fn edited(p: &mut Project) -> &mut $variant {
+                let Variable::$variant(v) = var(p, $name) else {
+                    panic!("{} is of another kind", $name)
+                };
+                v
+            }
+            vec![
+                row(
+                    concat!(stringify!($kind), ".documentation"),
+                    concat!("the notes of a ", stringify!($kind)),
+                    Stays,
+                    |p| edited(p).documentation = "a note".to_string(),
+                ),
+                row(
+                    concat!(stringify!($kind), ".units"),
+                    concat!("the units of a ", stringify!($kind)),
+                    Stays,
+                    |p| edited(p).units = Some("widget".to_string()),
+                ),
+                row(
+                    concat!(stringify!($kind), ".ai_state"),
+                    concat!("who wrote a ", stringify!($kind)),
+                    Stays,
+                    |p| edited(p).ai_state = Some(datamodel::AiState::C),
+                ),
+                row(
+                    concat!(stringify!($kind), ".uid"),
+                    concat!("the uid of a ", stringify!($kind), ", in a loop too"),
+                    Stays,
+                    |p| {
+                        let old = edited(p).uid.replace(77);
+                        let through = &mut p.models[0].loop_metadata[0].uids;
+                        let same = through.iter_mut().filter(|uid| Some(**uid) == old);
+                        same.for_each(|uid| *uid = 77);
+                    },
+                ),
+                row(
+                    concat!(stringify!($kind), ".compat"),
+                    concat!("a ", stringify!($kind), " made public"),
+                    Moves,
+                    |p| edited(p).compat.visibility = datamodel::Visibility::Public,
+                ),
+                row(
+                    concat!(stringify!($kind), ".ident"),
+                    concat!("the name of a ", stringify!($kind)),
+                    Moves,
+                    |p| edited(p).ident = "renamed".to_string(),
+                ),
+            ]
+        }};
+    }
+    let mut rows = of_kind!(stock, Stock, "level");
+    rows.extend(of_kind!(flow, Flow, "filling"));
+    rows.extend(of_kind!(aux, Aux, "rate"));
+    rows.extend(of_kind!(module, Module, "part"));
+    rows
+}
+
+/// Every field of a project, a model and a variable has a row, and each row's
+/// edit moves the key exactly when a simulation reads the field.
 #[test]
 fn the_key_moves_with_what_a_simulation_reads_and_nothing_else() {
     let project = base();
-    let key = simulation_key(&project);
-    assert_eq!(
-        key,
-        simulation_key(&project.clone()),
-        "a key is its project's"
-    );
-    let rows = rows();
+    let unedited = key(&project);
+    assert_eq!(unedited, key(&project.clone()), "a key is its project's");
+    let mut rows = rows();
+    rows.extend(rows_of_every_kind());
     for field in fields(&project) {
         assert!(
             rows.iter().any(|row| row.field == field),
@@ -703,55 +846,13 @@ fn the_key_moves_with_what_a_simulation_reads_and_nothing_else() {
         let mut edited = project.clone();
         (row.edit)(&mut edited);
         assert!(edited != project, "{}: the edit changes nothing", row.what);
-        let moved = if simulation_key(&edited) == key {
+        let moved = if key(&edited) == unedited {
             Key::Stays
         } else {
             Key::Moves
         };
         assert_eq!(moved, row.key, "{} ({})", row.what, row.field);
     }
-}
-
-/// What the datamodel holds that is no salsa input is in no key: diagrams,
-/// sectors, notes, provenance and the source file.
-#[test]
-fn the_key_ignores_what_the_compiler_never_reads() {
-    let project = base();
-    let key = simulation_key(&project);
-    let mut edited = project.clone();
-    edited.models[0].groups.push(datamodel::ModelGroup {
-        name: "sector".to_string(),
-        doc: None,
-        parent: None,
-        members: vec!["rate".to_string()],
-        run_enabled: false,
-    });
-    edited.models[0]
-        .views
-        .push(datamodel::View::StockFlow(datamodel::StockFlow {
-            name: None,
-            elements: vec![].into(),
-            view_box: datamodel::Rect {
-                x: 0.0,
-                y: 0.0,
-                width: 0.0,
-                height: 0.0,
-            },
-            zoom: 2.0,
-            use_lettered_polarity: false,
-            font: None,
-            sketch_compat: None,
-        }));
-    var(&mut edited, "rate").set_documentation("units a month");
-    if let Variable::Aux(v) = var(&mut edited, "rate") {
-        v.ai_state = Some(datamodel::AiState::C);
-    }
-    edited.source = Some(datamodel::Source {
-        extension: datamodel::Extension::Xmile,
-        content: "<xmile/>".to_string(),
-    });
-    assert!(edited != project);
-    assert_eq!(simulation_key(&edited), key);
 }
 
 // ── The types the fields hold ─────────────────────────────────────────
@@ -761,7 +862,7 @@ fn the_key_ignores_what_the_compiler_never_reads() {
 // moves), and for an enum a value per variant, no two of which hash alike.
 // The values are written out because the hasher's method for a type is a
 // function of a value of that type and nothing else; that production hands
-// those methods the extractions' own values is what the rows above hold.
+// those methods a project's own values is what the rows above hold.
 
 fn hashed<T: ?Sized>(value: &T, hash: impl Fn(&mut KeyHasher, &T)) -> u64 {
     let mut key = KeyHasher::default();
@@ -1039,51 +1140,6 @@ fn every_field_of_a_macro_spec_and_a_module_reference_is_in_the_key() {
             part("dst", Moves, |r| r.dst = "part.other".to_string()),
         ],
         KeyHasher::module_reference,
-    );
-}
-
-/// A pinned loop is in the key by its name and the variables it resolves
-/// to. What it is otherwise -- the uids as written, the ones that resolve to
-/// nothing, whether any variable carries a uid, its description -- words a
-/// diagnostic or is read by nothing, and stales no run.
-#[test]
-fn a_pinned_loop_is_in_the_key_by_its_name_and_its_variables() {
-    use Key::{Moves, Stays};
-    let pin = PinnedLoopSpec {
-        name: "drain".to_string(),
-        variables: vec!["draining".to_string(), "level".to_string()],
-        uids: vec![1, 3, 99],
-        unresolved_uids: vec![99],
-        model_variables_carry_uids: true,
-        description: "the drain".to_string(),
-    };
-    check_fields(
-        "PinnedLoopSpec",
-        &pin,
-        fields!(
-            &pin,
-            PinnedLoopSpec {
-                name,
-                variables,
-                uids,
-                unresolved_uids,
-                model_variables_carry_uids,
-                description,
-            }
-        ),
-        vec![
-            part("name", Moves, |p| p.name = "leak".to_string()),
-            part("variables", Moves, |p| p.variables.push("rate".to_string())),
-            part("uids", Stays, |p| p.uids.push(100)),
-            part("unresolved_uids", Stays, |p| p.unresolved_uids.push(100)),
-            part("model_variables_carry_uids", Stays, |p| {
-                p.model_variables_carry_uids = false
-            }),
-            part("description", Stays, |p| {
-                p.description = "where the level goes".to_string()
-            }),
-        ],
-        KeyHasher::pinned_loop,
     );
 }
 
@@ -1491,21 +1547,33 @@ fn every_field_of_a_conveyor_a_leak_and_a_data_source_is_in_the_key() {
         ],
         KeyHasher::spread_flow,
     );
+}
 
+/// A variable of another kind is another, whatever else they share.
+#[test]
+fn the_kind_of_a_variable_is_in_the_key() {
     check_variants(
-        "SourceVariableKind",
-        variants!(SourceVariableKind::Aux, {
-            SourceVariableKind::Stock => "stock",
-            SourceVariableKind::Flow => "flow",
-            SourceVariableKind::Aux => "aux",
-            SourceVariableKind::Module => "module",
+        "Variable",
+        variants!(base().models[0].get_variable("rate").unwrap(), {
+            Variable::Stock(_) => "stock",
+            Variable::Flow(_) => "flow",
+            Variable::Aux(_) => "aux",
+            Variable::Module(_) => "module",
         }),
-        vec![
-            ("stock", SourceVariableKind::Stock),
-            ("flow", SourceVariableKind::Flow),
-            ("aux", SourceVariableKind::Aux),
-            ("module", SourceVariableKind::Module),
-        ],
-        KeyHasher::kind,
+        ["level", "filling", "rate", "part"]
+            .map(|name| {
+                let mut project = base();
+                let variable = var(&mut project, name);
+                variable.set_ident("v".to_string());
+                let kind = match variable {
+                    Variable::Stock(_) => "stock",
+                    Variable::Flow(_) => "flow",
+                    Variable::Aux(_) => "aux",
+                    Variable::Module(_) => "module",
+                };
+                (kind, variable.clone())
+            })
+            .to_vec(),
+        KeyHasher::variable,
     );
 }

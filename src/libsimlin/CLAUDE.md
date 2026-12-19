@@ -76,7 +76,7 @@ Do not add a re-export shim for that surface -- a second spelling of the same ty
   - `simlin_project_get_model()` - Get model handle by name (or default)
   - `simlin_project_get_revision()` - The project's revision, `ProjectContents::revision`: advanced by every mutation of the datamodel and by no read, so equal revisions mean equal contents (the converse does not hold: a mutable borrow that changes nothing, or a replacement by an equal datamodel, still advances it; a patch with no operations and a replacement by the datamodel the project already holds do not).
     What a host compares to learn whether anything it derived from the project -- an agent's last read, a chart of the last run -- still describes it
-  - `simlin_project_get_simulation_key()` - The engine's `db::simulation_key` of the contents: equal for two contents whose simulations are the same, read from the contents alone (shared, the lock released before hashing), with nothing compiled or run.
+  - `simlin_project_get_simulation_key()` - The engine's `simulation::key` of the contents: equal for two contents whose simulations are the same, read from the contents alone (shared, the lock released before hashing), with nothing compiled or run.
     What a host compares before it simulates again: an edit of the diagram, a note or a unit leaves it, an edit of anything the compiler reads moves it, and a respelled equation may move it too (it never calls two simulations the same).
     The agent tools keep their runs fresh by the same key, so a session's `"current"` run is of the contents at this key.
     A key compares contents within one build of the library and is never stored across launches

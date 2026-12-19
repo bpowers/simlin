@@ -15,6 +15,7 @@
 //! code generator that makes WebAssembly of it.
 
 mod findings;
+mod key;
 mod project;
 #[cfg(test)]
 mod tests;
@@ -31,6 +32,8 @@ use crate::db::{LtmOverlay, SimlinDb, SourceProject};
 use crate::diagnostic::Diagnostic;
 use crate::queue_compile::SimBuild;
 use crate::vm::Vm;
+
+pub use key::key;
 
 /// Whether the bytecode VM runs a model, and not simlin-compiler: it does where
 /// loops are asked for, and where any model of the project has a conveyor, a

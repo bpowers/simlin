@@ -367,7 +367,7 @@ pub unsafe extern "C" fn simlin_project_get_simulation_key(
 
     let project_ref = ffi_try!(out_error, require_project(project));
     let contents = project_ref.datamodel.lock().unwrap().shared();
-    *out_key = simlin_engine::db::simulation_key(&contents);
+    *out_key = simlin_engine::simulation::key(&contents);
 }
 
 /// Writes the project's dimensions as UTF-8 JSON to a buffer the caller frees
