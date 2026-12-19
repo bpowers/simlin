@@ -6,6 +6,7 @@ import { describe, it, expect } from '@rstest/core';
 
 import {
   calcViewBox,
+  displayName,
   encodeNameNewlines,
   mergeBounds,
   Rect,
@@ -15,6 +16,26 @@ import {
 } from '../drawing/common';
 
 describe('common', () => {
+  // The rows of `display_name`'s table in src/simlin-diagram/src/common.rs.
+  describe('displayName leaves out quotes around the whole name', () => {
+    const cases: ReadonlyArray<[stored: string, shown: string]> = [
+      ['"Goal_1.5_for_Temperature"', 'Goal 1.5 for Temperature'],
+      ['"two\\nlines 1.5"', 'two\nlines 1.5'],
+      ['"say \\"x\\" 1.5"', 'say \\"x\\" 1.5'],
+      ['"a.b"."c.d"', '"a.b"."c.d"'],
+      ['a."b.c"', 'a."b.c"'],
+      ['5" pipe', '5" pipe'],
+      ['"open', '"open'],
+      ['""', ''],
+      ['"', '"'],
+    ];
+    for (const [stored, shown] of cases) {
+      it(`${JSON.stringify(stored)} is shown as ${JSON.stringify(shown)}`, () => {
+        expect(displayName(stored)).toBe(shown);
+      });
+    }
+  });
+
   describe('storedName', () => {
     const cases: ReadonlyArray<[typed: string, stored: string]> = [
       ['New Students', 'New Students'],

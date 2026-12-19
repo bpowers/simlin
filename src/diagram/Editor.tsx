@@ -54,7 +54,7 @@ import { ModuleDetails } from './ModuleDetails';
 import { ErrorDetails } from './ErrorDetails';
 import { ZoomBar } from './ZoomBar';
 import { Canvas, type GestureCommit } from './drawing/Canvas';
-import { displayName, encodeNameNewlines, searchableName, storedName } from './drawing/common';
+import { displayName, encodeNameNewlines, sanitizeLabelInput, searchableName, storedName } from './drawing/common';
 import { sameGeometry } from './gesture-planner';
 import { detectUndoRedo, isEditableElement } from './keyboard-shortcuts';
 import {
@@ -1180,7 +1180,9 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     // no-ops when read-only, but every op-building handler re-checks so a
     // stale-closure commit (e.g. a blur that lands after a flip to read-only)
     // can never mutate the project. Same guard on every mutation handler below.
-    if (isReadOnly() || displayName(oldName) === newName) {
+    // A label closed as it was opened renames nothing, and its text need not be
+    // the stored name: the label leaves out quotes, and closing it trims lines.
+    if (isReadOnly() || sanitizeLabelInput(displayName(oldName)) === newName) {
       return undefined;
     }
     const pausedRefusal = viewEditRefusal();
@@ -1686,19 +1688,9 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     return;
   };
 
-  const getNamedElement = (ident: string): ViewElement | undefined => {
-    const view = getView();
-    if (!view) {
-      return;
-    }
-
-    for (const e of view.elements) {
-      if (isNamedViewElement(e) && e.ident === ident) {
-        return e;
-      }
-    }
-
-    return;
+  // The element the search box offered as `option` (see getSearchBar).
+  const getOfferedElement = (option: string): ViewElement | undefined => {
+    return getView()?.elements.find((e) => isNamedViewElement(e) && searchableName(e.name) === option);
   };
 
   const handleShowDrawer = React.useCallback((): void => {
@@ -1782,7 +1774,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
         handleSelection(new Set());
         return;
       }
-      const element = getNamedElement(canonicalize(newValue));
+      const element = getOfferedElement(newValue);
       handleSelection(element ? new Set([element.uid]) : new Set());
       if (element) {
         // Locked models (stdlib, embedded) never open the details panel; the

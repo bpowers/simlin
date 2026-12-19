@@ -21,11 +21,12 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import * as React from 'react';
-import { act, cleanup, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 import { isNamedViewElement, type NamedViewElement, type Variable } from '@simlin/core/datamodel';
 
 import type { CanvasProps } from '../drawing/Canvas';
+import { displayName, sanitizeLabelInput, searchableName } from '../drawing/common';
 import { ProjectController } from '../project-controller';
 import { describeWithEngine, loadEngine, type EngineModule, type EngineProject } from './support/engine';
 
@@ -187,7 +188,31 @@ describeWithEngine('names at the corners of the rule, in the Editor', () => {
         const before = drawn(known);
         expect(before.variable?.data?.length).toBeGreaterThan(0);
 
+        // Opening the label and closing it as it was changes nothing: no edit, so
+        // nothing to undo.
+        const label = displayName(before.element.name);
+        expect(label).not.toContain('"');
+        const shown = canvasProps!.view;
         let refusal: unknown;
+        act(() => {
+          refusal = canvasProps!.onRenameVariable(before.element.name, sanitizeLabelInput(label));
+        });
+        await settle();
+        expect(refusal).toBeUndefined();
+        expect(canvasProps!.view).toBe(shown);
+        expect(controller.canUndo()).toBe(false);
+
+        // The search box offers the name without its quotes, and finds it by that.
+        const offered = searchableName(before.element.name);
+        expect(offered).not.toContain('"');
+        act(() => {
+          fireEvent.change(screen.getByRole('combobox'), { target: { value: offered } });
+        });
+        act(() => {
+          fireEvent.click(screen.getAllByRole('option').find((option) => option.textContent === offered)!);
+        });
+        expect([...canvasProps!.selection]).toEqual([before.element.uid]);
+
         act(() => {
           refusal = canvasProps!.onRenameVariable(before.element.name, typed);
         });
