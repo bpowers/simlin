@@ -161,12 +161,11 @@ fn functions_that_are_models() {
         (nested, "y[b]", &[34.0]),
         (tables, "y[a]", &[11.0]),
         (tables, "y[b]", &[22.0]),
-        // A parameter that is left out keeps its own equation, and
-        // `ismoduleinput` tells.
+        // A parameter is given its value, as `ismoduleinput` tells.
         (
-            "y = f(1) + f(1, 5) * 100\nmodel f(a, b) = o\na = 0\nb = 7\no = IF ISMODULEINPUT(b) THEN a + b ELSE a - b",
+            "y = f(1, 5) * 100\nmodel f(a, b) = o\na = 0\nb = 7\no = IF ISMODULEINPUT(b) THEN a + b ELSE a - b",
             "y",
-            &[594.0],
+            &[600.0],
         ),
         // In a function with a builtin's name, that name is the builtin's.
         (
@@ -199,7 +198,7 @@ fn functions_that_are_models() {
         (
             "y = f(1, 2)\nmodel f(x) = o\nx = 0\no = x",
             Arguments,
-            "F takes no more than 1 argument, but 2 are given",
+            "F takes 1 argument, but 2 are given",
         ),
         (
             "y = f(1)\nmodel f(x) = q\nx = 0\no = x",

@@ -269,13 +269,20 @@ impl Lower<'_> {
         let Some((parameters, output)) = self.models[model].call.clone() else {
             unreachable!("only a function is called")
         };
-        if args.len() > parameters.len() {
+        // One of the library's starts from its input where it is given nothing to
+        // start from. A person's takes what they said it does. A parameter may be
+        // left out where a file gives it a default (XMILE 1.0 section 4.8), but a
+        // project has no place for one: the value that a parameter has by itself
+        // is one that the reader made up.
+        let is_librarys = self.names.str(name).starts_with(HIDDEN);
+        let (given, takes) = (args.len(), parameters.len());
+        if given > takes || (given < takes && !is_librarys) {
             let called = self.names.str(name).trim_start_matches(HIDDEN);
-            let given = args.len();
             let message = format!(
-                "{} takes no more than {}, but {given} {}",
+                "{} takes {}{}, but {given} {}",
                 called.to_uppercase(),
-                several(parameters.len(), "argument"),
+                if is_librarys { "no more than " } else { "" },
+                several(takes, "argument"),
                 are_given(given)
             );
             return fault(FindingKind::Arguments, span, message);

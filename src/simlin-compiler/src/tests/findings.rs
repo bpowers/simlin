@@ -338,6 +338,42 @@ fn what_is_wrong_with_arrays() {
     );
 }
 
+/// A function that a person wrote takes as many arguments as it has parameters.
+/// One of the library's may have fewer: it starts where its input does.
+#[test]
+fn a_persons_function_takes_all_its_arguments() {
+    let of = |equation: &str| {
+        format!(
+            "{equation}\nmodel mymac(p, q) = o\np = 3\nq = 4\no = p + q\nmodel one(p) = p\np = 0"
+        )
+    };
+    for (equation, want) in [
+        ("x = mymac(1)", "MYMAC takes 2 arguments, but 1 is given"),
+        ("x = mymac()", "MYMAC takes 2 arguments, but 0 are given"),
+        (
+            "x = mymac(1, 2, 3)",
+            "MYMAC takes 2 arguments, but 3 are given",
+        ),
+        ("x = 1 + one()", "ONE takes 1 argument, but 0 are given"),
+    ] {
+        let found = check(&text::read(&of(equation)).0).findings;
+        let of_main: Vec<_> = found.iter().filter(|f| f.model == "main").collect();
+        assert_eq!(of_main.len(), 1, "{equation}: {found:?}");
+        let one = of_main[0];
+        assert_eq!(
+            (one.kind, &one.message[..]),
+            (Arguments, want),
+            "{equation}"
+        );
+        assert!(one.place.is_some(), "{equation}");
+    }
+    super::check(&[
+        (&of("x = mymac(1, 2)"), "x", &[3.0]),
+        (&of("x = SMTH1(5, 2)"), "x", &[5.0]),
+        (&of("x = TREND(5)"), "x", &[0.0]),
+    ]);
+}
+
 /// An element by its name alone is one in a subscript, at any depth, and nowhere
 /// else (XMILE 1.0 sections 2.1 and 3.7.1): what is a slip for a variable's name
 /// is no number.
