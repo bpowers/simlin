@@ -608,6 +608,22 @@ impl Model {
         found
     }
 
+    /// Has equations give the numbers that a run is given at a step, from that
+    /// step on. What tells the step is the same at every stage of one.
+    fn change(&mut self, (at, given): (usize, &[(&str, f64)])) {
+        for (name, value) in given {
+            let (v, e) = if *name == "k" {
+                (0, 0)
+            } else {
+                (1, D.place("b"))
+            };
+            let before = self.text(&self.vars[v].equations[e], &[], None);
+            let text =
+                format!("(IF PREVIOUS(TIME, -9) > ({at} - 1.5) * DT THEN {value} ELSE {before})");
+            self.vars[v].equations[e] = X::Text(text);
+        }
+    }
+
     fn arrays(&self) -> String {
         let mut out = format!(
             "{}\ndim D = a b c\ndim E = p q\ndim P = b c\ndim F = c a b\n",
@@ -759,6 +775,13 @@ fn check_both(seed: u64) -> bool {
     same(
         "with nothing shared",
         values(compile_alone(&arrays), given),
+        0.0,
+    );
+    // A number given part of the way is one that an equation changes then.
+    m.change(given);
+    same(
+        "changed by an equation",
+        values(compile(&m.arrays(), Limits::default()), (0, &[])),
         0.0,
     );
     true
