@@ -111,6 +111,26 @@ fn a_number_given_part_of_the_way() {
     assert_eq!(series(&run, "s"), [1.0, 2.0, 3.0, 4.0, 5.0]);
 }
 
+/// Before a run starts there is nothing to read but what it was given.
+#[test]
+fn a_run_that_has_not_started() {
+    let mut run = ready("k = 5\nj = 6\ny = k + j");
+    let see = |run: &Run| ["k", "j", "y"].map(|n| run.value(place(run, n)));
+    assert_eq!((see(&run), run.is_started()), ([0.0; 3], false));
+    let k = place(&run, "k");
+    run.set(k, 7.0);
+    assert_eq!(see(&run), [7.0, 0.0, 0.0]);
+    run.start().unwrap();
+    assert_eq!((see(&run), run.is_started()), ([7.0, 6.0, 13.0], true));
+    run.to_end().unwrap();
+    run.reset();
+    assert_eq!((see(&run), run.is_started()), ([7.0, 0.0, 0.0], false));
+    run.clear();
+    assert_eq!(see(&run), [0.0; 3]);
+    run.to_end().unwrap();
+    assert_eq!(series(&run, "y"), [11.0; 3]);
+}
+
 /// Only the numbers written in a model can be given another value: by element,
 /// whatever its neighbours are.
 #[test]

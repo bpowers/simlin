@@ -189,7 +189,7 @@ impl Run {
             lines: vec![(Vec::new(), 0); p.lines as usize],
         };
         Ok(Run {
-            memory: p.image.clone(),
+            memory: vec![0.0; p.image.len()],
             specs,
             grid,
             kept,
@@ -238,7 +238,8 @@ impl Run {
     pub fn clear(&mut self) {
         self.remember();
         for (place, _) in self.given.drain(..) {
-            self.memory[place as usize] = self.compiled.program().image[place as usize];
+            let own = self.compiled.program().image[place as usize];
+            self.memory[place as usize] = if self.started { own } else { 0.0 };
         }
     }
 
@@ -260,6 +261,10 @@ impl Run {
         (self.started, self.step, self.saved) = (false, 0, 0);
         self.rows.clear();
         self.before.clear();
+        self.memory.fill(0.0);
+        for &(place, value) in &self.given {
+            self.memory[place as usize] = value;
+        }
     }
 
     /// Works out the initial values, and with them all the values of the first
@@ -404,7 +409,7 @@ impl Run {
     }
 
     /// The value at a place as the run stands. Before it is started there is
-    /// none but the model's own numbers.
+    /// none but the numbers it was given, and every other is 0.
     pub fn value(&self, place: u32) -> f64 {
         self.memory[place as usize]
     }
