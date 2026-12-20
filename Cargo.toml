@@ -94,11 +94,10 @@ strip = false
 # slowdown is 10-30x:
 #   - serde_json: the VDF parity harness decodes a multi-megabyte
 #     --extract-json payload (with float_roundtrip) on every `cargo test`.
-#   - the resvg rasterization stack: simlin-diagram's `render_png` tests rasterize
-#     a diagram through resvg, and unoptimized SVG filter code dominates them
-#     (~80% of the slowest one is `resvg::filter::morphology::apply`, per
-#     `perf`, with the un-inlined `u8::max` inside it alone at ~35%). Pinning
-#     the stack takes the 16 tests that render a PNG from 2.52s to 0.33s.
+#   - the resvg rasterization stack, which the tests that draw a PNG go through
+#     (simlin-diagram's `render_png`, simlin-tests' `diagram`): pinning it takes the
+#     four of the latter from 2.7s to 0.6s. The crates of its filters (`filtra*`)
+#     are left out, since they make no difference to that.
 #   - rand and the ChaCha generator under it: a diagram's search draws several
 #     numbers for every change it tries, and unoptimized vector intrinsics are
 #     nearly half of what it takes (`perf`). Pinning them takes the workspace's tests
@@ -135,9 +134,6 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.read-fonts]
-opt-level = 3
-
-[profile.dev.package.fontdb]
 opt-level = 3
 
 [profile.dev.package.svgtypes]

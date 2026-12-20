@@ -9,8 +9,6 @@
 //! the SVG with resvg. The Roboto Light font is embedded into the binary
 //! so that text renders identically across all platforms and environments.
 
-use std::sync::{Arc, OnceLock};
-
 use resvg::tiny_skia;
 use resvg::usvg;
 
@@ -19,21 +17,27 @@ use simlin_base::datamodel;
 /// Roboto Light font data, embedded at compile time.
 static ROBOTO_LIGHT: &[u8] = include_bytes!("fonts/Roboto-Light.ttf");
 
-/// The font database every render shares.
-///
-/// It holds exactly one face and never changes, but building it parses the
-/// embedded TTF, so doing it per call made font parsing a fixed tax on every
-/// render rather than a startup cost paid once. `usvg::Options::fontdb` is an
-/// `Arc` already, so sharing costs a refcount bump and callers cannot observe
-/// the difference.
-fn roboto_light_db() -> Arc<usvg::fontdb::Database> {
-    static DB: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
-    DB.get_or_init(|| {
-        let mut fontdb = usvg::fontdb::Database::new();
-        fontdb.load_font_data(ROBOTO_LIGHT.to_vec());
-        Arc::new(fontdb)
-    })
-    .clone()
+/// Draws all text in the embedded font, whatever font it asks for. What the font
+/// has no glyph for is drawn as its missing-glyph box.
+struct EmbeddedFont;
+
+impl usvg::FontResolver for EmbeddedFont {
+    fn select_font(&self, _font: &usvg::Font) -> Option<usvg::FontKey> {
+        Some(usvg::FontKey(0))
+    }
+
+    fn select_fallback(
+        &self,
+        _c: char,
+        _font: &usvg::Font,
+        _used: &[usvg::FontKey],
+    ) -> Option<usvg::FontKey> {
+        None
+    }
+
+    fn load(&self, _key: usvg::FontKey) -> Option<usvg::FontData> {
+        Some(usvg::FontData::new(ROBOTO_LIGHT, 0))
+    }
 }
 
 /// Options controlling PNG rendering output.
@@ -67,13 +71,12 @@ pub fn render_png(
 /// Exposed separately so callers that already have an SVG string (e.g.
 /// from a different rendering path) can convert it directly.
 pub fn svg_to_png(svg_str: &str, opts: &PngRenderOpts) -> Result<Vec<u8>, String> {
-    let usvg_opts = usvg::Options {
-        font_family: "Roboto Light".to_string(),
-        fontdb: roboto_light_db(),
-        ..usvg::Options::default()
+    let resolvers = usvg::Resolvers {
+        font: &EmbeddedFont,
+        ..usvg::Resolvers::default()
     };
 
-    let tree = usvg::Tree::from_str(svg_str, &usvg_opts)
+    let tree = usvg::Tree::from_str(svg_str, &usvg::Options::default(), &resolvers)
         .map_err(|e| format!("failed to parse SVG: {e}"))?;
 
     let svg_size = tree.size();
