@@ -36,18 +36,6 @@ export function at<T>(arr: readonly T[], index: number): T {
 }
 
 /**
- * Get value from a map by key.
- * Throws if the key does not exist.
- */
-export function getOrThrow<K, V>(map: ReadonlyMap<K, V>, key: K): V {
-  const value = map.get(key);
-  if (value === undefined) {
-    throw new Error(`Missing key: ${key}`);
-  }
-  return value;
-}
-
-/**
  * Get the single element from a singleton set.
  * Throws if the set does not have exactly one element.
  */

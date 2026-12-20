@@ -19,8 +19,6 @@
 //   targeting it, else its committed view, with the live viewport for that
 //   model overlaid. The snapshot's `project` is committed plus those views plus
 //   the derived annotations (errors, sim series, connector drift).
-// - `token` is bumped by every truncation, undo/redo landing, and reopen. An
-//   edit with a next view planned under an older token is dropped as failed.
 // - One executor runs every engine call. No engine reference is held across an
 //   await outside an item.
 // - Maintenance (save serialization, error refresh, connector dependencies, sim
@@ -33,17 +31,19 @@
 //   back too. The edit has not landed until it is read back: its results are only
 //   shown early, and if it fails after all, the project it leaves is run again.
 // - A failed view edit truncates every later view edit and undo/redo (each was
-//   planned on its optimistic view), bumps the token, renders committed, and
-//   reports one error naming how many later edits were discarded. Model-only
-//   edits survive: they derive their payload from committed state at dequeue.
-//   A failed model-only edit only reports: nothing was planned on it. A patch
-//   that applied but could not be read back resyncs committed from the engine
+//   planned on its optimistic view), renders committed, and reports one error
+//   naming how many later edits were discarded. Model-only edits survive: they
+//   derive their payload from committed state at dequeue. A failed model-only
+//   edit only reports: nothing was planned on it. A patch that applied but
+//   could not be read back resyncs committed from the engine
 //   before the item's fate is decided: a successful re-read means it landed; a
 //   reopen of the last recorded snapshot means it failed; a failed reopen
 //   latches engine-unavailable. The model and the diagram never disagree.
+// - A view edit is a patch the engine planned (`simlin-edit`), on the copy of the
+//   project that the diagram is drawn from; nothing of one is worked out here.
 // - While a pending edit renames a variable, the rendered model names that
 //   variable by its new ident, and while one creates a variable, the rendered
-//   model holds the variable its create op will produce, so every rendered
+//   model holds the variable the engine will make for it, so every rendered
 //   element resolves to the variable it will name.
 //
 // The controller never owns presentation state: transient errors go to the
@@ -66,7 +66,6 @@ import {
   projectFromJson,
   projectAttachSeries,
   groupSeriesByIdent,
-  findNonFiniteViewCoord,
   isNamedViewElement,
   stockFlowViewFromJson,
   stockFlowViewToJson,
@@ -88,8 +87,7 @@ import {
   isMacroModel,
 } from './module-navigation';
 import { computeConnectorErrors } from './connector-sync';
-import { buildEditOps, createdVariable } from './view-model-sync';
-import { allocateVariableName, nameCollisionError } from './variable-names';
+import { createdVariable } from './created-variable';
 
 /**
  * The maximum number of undo snapshots kept. A small buffer is intentional:
@@ -134,12 +132,6 @@ export interface ProjectSnapshot {
   // The RENDERED project: committed content with each model's rendered view
   // (pending next views, live viewports) and the derived annotations.
   readonly project: Project | undefined;
-  // PURELY the render-cache key the Canvas invalidates its element lookup off.
-  // It advances whenever `project` is replaced and carries no server meaning --
-  // the integer version the server holds is `serverVersion`. (Deriving the
-  // save version from a render counter was issue #958: unsaved edits drifted it
-  // past the next integer, corrupting the optimistic-concurrency check.)
-  readonly projectVersion: number;
   // The last server-ACKNOWLEDGED integer version: seeded from the initial load
   // and advanced only by a successful save's returned version. This is the
   // sole source of the `currVersion` a save sends.
@@ -164,12 +156,9 @@ export interface ProjectSnapshot {
   // it as stale).
   readonly canUndo: boolean;
   readonly canRedo: boolean;
-  // True while an undo/redo item is queued: the Canvas ignores presses, since a
-  // gesture planned on the pre-undo view could not commit.
+  // True while an undo/redo item is queued: the diagram ignores presses, since
+  // an edit planned on the project before the undo could not land.
   readonly undoRedoQueued: boolean;
-  // Bumped by every truncation, undo/redo landing and reopen (see the module
-  // header). A gesture captures it at press time and aborts when it moves.
-  readonly token: number;
   // Bumped by every undo/redo landing. Restored content can equal content a
   // panel was seeded from (a draft's edit landed and was undone before the host
   // rendered), so a panel keyed on content alone would keep text that is no
@@ -553,9 +542,7 @@ interface PendingRename {
 /**
  * The renames `pendingView` implies against the committed model, keyed by
  * committed ident: a named element whose uid is on the committed view under a
- * different canonical name, naming a committed variable. The same derivation as
- * buildEditOps' renames, so the rendered model shows exactly the renames the
- * queued edits will send.
+ * different canonical name, naming a committed variable.
  */
 function pendingRenames(
   variables: ReadonlyMap<string, Variable>,
@@ -589,8 +576,8 @@ function pendingRenames(
  * element of a rendered view names the variable it will name once its edit
  * lands, so the canvas and the details panel resolve a renamed element to the
  * committed variable it renames. A rename onto a name another committed variable
- * keeps is not applied: buildEditOps refuses it at dequeue, and that variable
- * keeps rendering.
+ * keeps is not applied: the engine refuses it, and that variable keeps
+ * rendering.
  */
 function withRenamedVariables(
   variables: ReadonlyMap<string, Variable>,
@@ -613,12 +600,8 @@ function withRenamedVariables(
 /**
  * `variables` plus the variable each pending create will produce: a named
  * element on `pendingView` whose uid is not on the committed view, and whose
- * name names no variable, renders with `createdVariable`, the variable its
- * create op makes. So a gesture onto a stock whose create is still queued finds
- * its variable, as it will once the create lands ahead of the gesture's edit,
- * while an element no pending edit creates and no variable names (an orphan an
- * import left) still finds none. A create onto a name a variable keeps is
- * refused at dequeue (buildEditOps), and that variable keeps rendering.
+ * name names no variable, renders with `createdVariable`. An element no pending
+ * edit creates and no variable names (an orphan an import left) still finds none.
  */
 function withCreatedVariables(
   variables: ReadonlyMap<string, Variable>,
@@ -789,19 +772,15 @@ interface ItemBase {
   readonly settle: (landed: boolean) => void;
 }
 
-// An edit with a next view (a diagram edit, rename included) or without one (a
-// model-only edit whose payload is derived from the committed project at
-// dequeue, so an echoed field is never stale).
+// A diagram edit, rename included, is the patch the engine planned and the view
+// it leaves; a model-only edit derives its payload from the committed project at
+// dequeue, so an echoed field is never stale.
 interface EditItem extends ItemBase {
   readonly kind: 'edit';
   readonly label: string;
   readonly modelName: string;
-  readonly token: number;
-  readonly baseView: StockFlowView | undefined;
   readonly nextView: StockFlowView | undefined;
-  readonly buildPatch: ((committed: Project) => JsonProjectPatch) | undefined;
-  // The whole edit, when the engine planned it (enqueueEnginePatch).
-  readonly patch?: JsonProjectPatch;
+  readonly buildPatch: (committed: Project) => JsonProjectPatch;
 }
 
 interface ViewportItem extends ItemBase {
@@ -847,7 +826,6 @@ export class ProjectController {
   private projectHistory: readonly Readonly<Uint8Array>[];
   private projectOffset = 0;
   private serverVersion: number;
-  private token = 0;
 
   // --- derived-state inputs, refreshed by maintenance
   private errorDetails: readonly ErrorDetail[] = [];
@@ -897,7 +875,6 @@ export class ProjectController {
 
   // --- publication
   private snapshot: ProjectSnapshot;
-  private projectVersion: number;
   private readonly listeners = new Set<() => void>();
   private batchDepth = 0;
   private snapshotDirty = false;
@@ -912,7 +889,6 @@ export class ProjectController {
   constructor(config: ProjectControllerConfig) {
     this.config = config;
     this.now = config.now ?? Date.now;
-    this.projectVersion = config.initialProjectVersion;
     this.serverVersion = config.initialProjectVersion;
     this.projectHistory = config.input.format === 'protobuf' ? [config.input.data] : [];
     this.changes = config.initialProjectUnsaved ? 1 : 0;
@@ -936,12 +912,8 @@ export class ProjectController {
 
   private buildSnapshot(): ProjectSnapshot {
     const { project, cachedErrors } = this.render();
-    if (project !== this.snapshot?.project) {
-      this.projectVersion += 1;
-    }
     return {
       project,
-      projectVersion: this.projectVersion,
       serverVersion: this.serverVersion,
       status: this.status(project),
       cachedErrors,
@@ -954,7 +926,6 @@ export class ProjectController {
       canUndo: this.canUndo(),
       canRedo: this.canRedo(),
       undoRedoQueued: this.undoRedoQueued(),
-      token: this.token,
       restoreSeq: this.restoreSeq,
       engineUnavailable: this.engineUnavailable,
       navResetSeq: this.navResetSeq,
@@ -972,7 +943,7 @@ export class ProjectController {
   /**
    * The rendered project and the active model's error cache, memoized on their
    * inputs so an unrelated republish (a save acknowledgment) keeps the project
-   * identity and the Canvas keeps its render caches.
+   * identity and the diagram keeps its render caches.
    */
   private render(): { project: Project | undefined; cachedErrors: CachedErrorDetails } {
     // Only pending NEXT VIEWS feed the rendered project: queuing a viewport,
@@ -1131,65 +1102,15 @@ export class ProjectController {
   }
 
   /**
-   * Enqueue a diagram edit: `nextView` becomes the rendered view of `modelName`
-   * immediately, and the executor later applies the model ops implied by
-   * (`baseView` -> `nextView`) plus the view, atomically. Resolves true when the
-   * edit lands, false when it is refused, dropped, or rolled back.
-   *
-   * `baseView` defaults to the model's rendered view at enqueue time, which is
-   * what a handler reading `getView()` in the same tick planned on. `token`
-   * defaults to the current one; a gesture passes the token it captured at
-   * press so a truncation or undo landing in between drops it.
+   * Enqueue a diagram edit the engine planned (`simlin-edit`), as the patch it
+   * made: sent as it is, with nothing derived here. The rendered view takes the
+   * patch's elements at once, so the panels name what the edit made or renamed.
+   * Resolves true when the edit lands, false when it is refused, dropped, or
+   * rolled back.
    *
    * Refused quietly while an undo/redo is queued: the edit was planned on the
    * view the undo is about to replace, so it could only be dropped later, and
    * reporting that would name a failure the user did not cause.
-   */
-  enqueueViewEdit(edit: {
-    readonly label: string;
-    readonly nextView: StockFlowView;
-    readonly modelName?: string;
-    readonly baseView?: StockFlowView;
-    readonly token?: number;
-  }): Promise<boolean> {
-    const modelName = edit.modelName ?? this.modelName;
-    const baseView = edit.baseView ?? this.getRenderedView(modelName);
-    if (this.disposed || this.engineUnavailable || baseView === undefined || this.undoRedoQueued()) {
-      return Promise.resolve(false);
-    }
-    // Refused here rather than dropped at dequeue, so the stale view never
-    // renders.
-    if (edit.token !== undefined && edit.token !== this.token) {
-      this.reportError(`${edit.label} discarded: the project changed while it was being made`);
-      return Promise.resolve(false);
-    }
-    // A non-finite coordinate serializes to JSON null, which the engine's patch
-    // parser rejects; it always means an upstream geometry bug, so the whole
-    // edit is refused before anything renders (issue #818).
-    const bad = findNonFiniteViewCoord(edit.nextView);
-    if (bad !== undefined) {
-      this.reportError(`internal error: refusing a view update with a non-finite coordinate (${bad})`);
-      return Promise.resolve(false);
-    }
-    return new Promise((resolve) => {
-      this.push({
-        kind: 'edit',
-        label: edit.label,
-        modelName,
-        token: edit.token ?? this.token,
-        baseView,
-        nextView: edit.nextView,
-        buildPatch: undefined,
-        settle: resolve,
-      });
-    });
-  }
-
-  /**
-   * Enqueue a diagram edit the engine planned (`simlin-edit`), as the patch it
-   * made: sent as it is, with nothing derived here. The rendered view takes the
-   * patch's elements at once, so the panels name what the edit made or renamed.
-   * In every other way it is a view edit, refused and rolled back as one.
    */
   enqueueEnginePatch(edit: {
     readonly label: string;
@@ -1210,11 +1131,8 @@ export class ProjectController {
         kind: 'edit',
         label,
         modelName,
-        token: this.token,
-        baseView,
         nextView: patchedView(baseView, model.variables, patch),
-        buildPatch: undefined,
-        patch,
+        buildPatch: () => patch,
         settle: resolve,
       });
     });
@@ -1225,7 +1143,7 @@ export class ProjectController {
    * `buildPatch` runs at dequeue against the committed project, so the payload
    * echoes the committed variable rather than one read before earlier edits
    * landed. A builder that throws (the variable no longer exists) fails the
-   * item like an engine error. Resolves as `enqueueViewEdit` does.
+   * item like an engine error. Resolves as `enqueueEnginePatch` does.
    */
   enqueueModelEdit(edit: {
     readonly label: string;
@@ -1239,8 +1157,6 @@ export class ProjectController {
         kind: 'edit',
         label: edit.label,
         modelName: this.modelName,
-        token: this.token,
-        baseView: undefined,
         nextView: undefined,
         buildPatch: edit.buildPatch,
         settle: resolve,
@@ -1540,17 +1456,9 @@ export class ProjectController {
       this.fail(item, `${item.label} failed: the project is not open`);
       return false;
     }
-    if (item.nextView !== undefined && item.token !== this.token) {
-      // Whatever moved the token already bumped it; bumping again would abort
-      // gestures planned under the current token for no reason.
-      this.failFrom(item, `${item.label} discarded: the project changed while it was being made`, {
-        bumpToken: false,
-      });
-      return false;
-    }
     let patch: JsonProjectPatch;
     try {
-      patch = this.patchFor(item, committed);
+      patch = item.buildPatch(committed);
       await engine.applyPatch(patch, { allowErrors: true });
     } catch (e: unknown) {
       const err = getErrorDetails(e);
@@ -1560,7 +1468,7 @@ export class ProjectController {
     }
     // What a patch the engine planned does to the model shows only once the
     // project is read back, so such an edit never runs before that.
-    const planned = item.patch !== undefined;
+    const planned = item.nextView !== undefined;
     const changesModel = !planned && patchChangesModel(patch);
     if (changesModel) {
       this.requestMaintenance('sim');
@@ -1629,27 +1537,6 @@ export class ProjectController {
       // The engine did not answer. Reading the project back says what is wrong,
       // and if that goes well the run is still pending.
     }
-  }
-
-  private patchFor(item: EditItem, committed: Project): JsonProjectPatch {
-    if (item.patch !== undefined) {
-      return item.patch;
-    }
-    if (item.nextView === undefined || item.baseView === undefined) {
-      return item.buildPatch!(committed);
-    }
-    const model = committed.models.get(item.modelName);
-    if (model === undefined) {
-      throw new Error(`model '${item.modelName}' does not exist`);
-    }
-    // An edit never persists a viewport ahead of the viewport items: the view it
-    // upserts carries the committed viewport.
-    const committedView = model.views[0];
-    const nextView =
-      committedView === undefined
-        ? item.nextView
-        : { ...item.nextView, viewBox: committedView.viewBox, zoom: committedView.zoom };
-    return { models: [{ name: item.modelName, ops: buildEditOps(model, item.baseView, nextView) }] };
   }
 
   private async runViewport(item: ViewportItem): Promise<boolean> {
@@ -1749,7 +1636,6 @@ export class ProjectController {
       this.committed = project;
       this.committedBytes = this.projectHistory[offset];
       this.projectOffset = offset;
-      this.token += 1;
       this.restoreSeq += 1;
       this.keepWindows(project);
       if (this.modelStack.length > 0 && !project.models.has(this.modelName)) {
@@ -1786,7 +1672,7 @@ export class ProjectController {
   /**
    * Fail edit item `item`. A view edit fails from itself (see failFrom). A
    * model-only edit has no next view, so no queued edit was planned on it: its
-   * failure is reported, later edits stay queued and the token does not move.
+   * failure is reported and later edits stay queued.
    * The one thing that can wait behind a model-only edit and depends on it is
    * an undo/redo queued with `afterQueuedEdits` (undo/redo is otherwise refused
    * while an edit is queued): it was meant to apply to the change this edit
@@ -1815,16 +1701,15 @@ export class ProjectController {
 
   /**
    * Fail view edit `item`: every later view edit and undo/redo was planned on
-   * its optimistic view (or would drop as stale), so they are discarded with it.
+   * its optimistic view, so they are discarded with it.
    * Model-only edits stay queued: they build their whole payload from the
    * committed project at dequeue, so an unrelated failure does not invalidate
    * them, and discarding one would silently lose the user's typed text. One
    * that targets a variable a discarded edit would have created fails on its own
    * at dequeue and reports its own error. Viewport and query items are not edits
-   * and stay queued too. Bumps the token (unless the caller is dropping an item
-   * whose token already moved) and reports one error.
+   * and stay queued too. Reports one error.
    */
-  private failFrom(item: EditItem, message: string, options: { readonly bumpToken?: boolean } = {}): void {
+  private failFrom(item: EditItem, message: string): void {
     const index = this.queue.indexOf(item);
     const later = index === -1 ? [] : this.queue.slice(index + 1);
     const discarded = new Set<QueueItem>(
@@ -1833,12 +1718,7 @@ export class ProjectController {
       ),
     );
     this.queue = [...this.queue.slice(0, index + 1), ...later.filter((i) => !discarded.has(i))];
-    this.batch(() => {
-      if (options.bumpToken ?? true) {
-        this.token += 1;
-      }
-      this.notify();
-    });
+    this.notify();
     for (const d of discarded) {
       d.settle(false);
     }
@@ -2278,33 +2158,6 @@ export class ProjectController {
 
   private getRenderedView(modelName: string): StockFlowView | undefined {
     return this.snapshot.project?.models.get(modelName)?.views[0];
-  }
-
-  /**
-   * The idents a new or renamed element may not take in `modelName`: the
-   * rendered model's variables (the committed variables, with each pending
-   * rename applied, so a name a pending rename frees is free) plus every name
-   * on the rendered view, which carries each pending create and rename.
-   */
-  usedIdents(modelName: string = this.modelName): ReadonlySet<string> {
-    const model = this.snapshot.project?.models.get(modelName);
-    const used = new Set<string>(model?.variables.keys() ?? []);
-    for (const el of model?.views[0]?.elements ?? []) {
-      if (isNamedViewElement(el)) {
-        used.add(canonicalize(el.name));
-      }
-    }
-    return used;
-  }
-
-  /** A default name for a new element of `modelName` that no variable or pending create uses. */
-  newVariableName(base: string, modelName: string = this.modelName): string {
-    return allocateVariableName(base, this.usedIdents(modelName));
-  }
-
-  /** The error to show when `newName` cannot name an element (see nameCollisionError). */
-  nameError(newName: string, currentIdent: string | undefined, modelName: string = this.modelName): string | undefined {
-    return nameCollisionError(newName, currentIdent, this.usedIdents(modelName));
   }
 
   // --- error surfacing

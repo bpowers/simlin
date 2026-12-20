@@ -40,9 +40,9 @@ pub fn estimate_text_width(text: &str) -> f64 {
 /// (`test/modules_hares_and_foxes/modules_hares_and_foxes.stmx` has
 /// `name="hares killed\nper lynx"`), the XMILE spec (section 3.2.2.1 makes
 /// `\n` the identifier escape for a newline; section 4.1 requires user text
-/// to use identifier escapes rather than `&#x0A`), the TS editor
-/// (`encodeNameNewlines` in `src/diagram/drawing/common.ts`), and both
-/// renderers (`diagram::common::display_name` / TS `displayName` decode it).
+/// to use identifier escapes rather than `&#x0A`), the web
+/// editor (`storedName` in `src/diagram/names.ts`), and the drawing
+/// (`simlin_diagram::common::display_name` decodes it).
 /// A raw newline character must never be written into a name: an XML parser
 /// normalizes it to a space inside an attribute, silently dropping the break.
 pub const LABEL_LINE_BREAK: &str = "\\n";

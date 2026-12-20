@@ -62,7 +62,6 @@ function makeSnapshot(): ProjectSnapshot {
       },
     },
     modelName: 'main',
-    projectVersion: 1,
     serverVersion: 1,
     status: 'ok',
     cachedErrors: {
@@ -86,7 +85,6 @@ function makeProps(overrides: Partial<EditorProps> = {}): EditorProps {
     initialProjectJson: '{}',
     initialProjectVersion: 1,
     name: 'test-project',
-    embedded: false,
     readOnlyMode: false,
     onSave: async () => 1,
     ...overrides,

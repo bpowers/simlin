@@ -412,6 +412,15 @@ export class WorkerBackend implements EngineBackend {
     }));
   }
 
+  projectRenderScene(handle: ProjectHandle, modelName: string): Promise<Uint8Array> {
+    return this.sendRequest<Uint8Array>((requestId) => ({
+      type: 'projectRenderScene',
+      requestId,
+      handle,
+      modelName,
+    }));
+  }
+
   projectRenderPng(handle: ProjectHandle, modelName: string, width: number, height: number): Promise<Uint8Array> {
     return this.sendRequest<Uint8Array>((requestId) => ({
       type: 'projectRenderPng',

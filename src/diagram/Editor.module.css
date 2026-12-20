@@ -15,37 +15,6 @@
   left: var(--spacing-1-5);
 }
 
-.snapshotCard {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 240px;
-  margin-top: 12px;
-  margin-left: 12px;
-  border-radius: 4px;
-  background: var(--color-surface);
-  box-shadow: var(--shadow-2);
-}
-
-.snapshotCardContent {
-  padding: 16px;
-}
-
-.snapshotCardActions {
-  display: flex;
-  align-items: center;
-  padding: 8px;
-}
-
-.snapshotImg {
-  /* Block (not the inline default) so no baseline gap opens under the image;
-     reset.css does this for every img, but a host may not load it. */
-  display: block;
-  width: 100%;
-  max-width: 100%;
-  object-fit: scale-down;
-}
-
 .searchBox {
   display: flex;
   align-items: center;
@@ -298,8 +267,7 @@
    (sharedModelBanner is 1) but below drawers/dialogs (1200+) and toasts
    (1400). It is deliberately not dismissible: nothing can be saved until the
    user reloads. */
-.engineUnavailableNotice,
-.diagramWaits {
+.persistentNotice {
   position: absolute;
   top: var(--shared-model-banner-top);
   left: 50%;
@@ -316,13 +284,7 @@
   box-shadow: var(--shadow-3);
 }
 
-/* Mostly it is over before anyone could read it: shown only after a second. */
-.diagramWaits {
-  font-size: 0.8125rem;
-  line-height: 1.5;
-  animation: afterASecond 0s 1s backwards;
-}
-
+/* Mostly it is there before anyone could read this: shown only after a second. */
 .diagramLoads {
   position: absolute;
   inset: 0;
@@ -347,20 +309,20 @@
   }
 }
 
-.engineUnavailableTitle {
+.persistentNoticeTitle {
   margin: 0 0 4px;
   font-size: 0.875rem;
   font-weight: 500;
   color: var(--color-error);
 }
 
-.engineUnavailableBody {
+.persistentNoticeBody {
   margin: 0;
   font-size: 0.8125rem;
   line-height: 1.5;
 }
 
-.engineUnavailableActions {
+.persistentNoticeActions {
   display: flex;
   justify-content: flex-end;
   margin-top: var(--spacing-1);

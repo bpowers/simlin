@@ -12,9 +12,7 @@
 //! fixture rows from `FlowArm::ALL`. The checker shares no geometry with the
 //! core (`editing::{terminal, validity, path}`), so a test that routes with the
 //! core and checks with this cannot agree with itself by construction; its
-//! constants are its own literals, pinned against the core's by a test. It
-//! follows the editor's checker (`src/diagram/tests/support/flow-invariants.ts`)
-//! arm for arm.
+//! constants are its own literals, pinned against the core's by a test.
 //!
 //! Modes. `Strict` is what a committed edit must produce for every flow it
 //! routed. `Tolerant` is what an input view must satisfy for the editor to

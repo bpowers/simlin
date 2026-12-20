@@ -62,6 +62,7 @@ export type WorkerRequest =
     }
   | { type: 'projectSerializeXmile'; requestId: number; handle: WorkerProjectHandle }
   | { type: 'projectRenderSvg'; requestId: number; handle: WorkerProjectHandle; modelName: string }
+  | { type: 'projectRenderScene'; requestId: number; handle: WorkerProjectHandle; modelName: string }
   | {
       type: 'projectRenderPng';
       requestId: number;
@@ -187,6 +188,7 @@ export const VALID_REQUEST_TYPES: ReadonlySet<string> = new Set([
   'projectSerializeJson',
   'projectSerializeXmile',
   'projectRenderSvg',
+  'projectRenderScene',
   'projectRenderPng',
   'projectGetErrors',
   'projectApplyPatch',

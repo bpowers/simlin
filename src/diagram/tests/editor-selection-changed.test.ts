@@ -2,28 +2,18 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
-// Verifies the onSelectionChanged prop fires after each *committed* selection
-// change with the canonical-ident array, but NOT on initial mount.
-//
-// The callback used to be deferred via setTimeout(0) inside handleSelection so
-// React could commit the new selection before getSelectionIdents() read it. It
-// now fires from a post-commit effect keyed on the committed selection (React
-// only runs effects after the commit), so the read is already against fresh
-// state and no deferral (or unmount-time timer cancellation) is needed. This
-// also makes the callback fire for selection changes that never went through
-// handleSelection (deletion clearing the selection, module drill-in/back, undo
-// resets) and NOT fire when the committed selection is unchanged (content-equal
-// Sets from undo/navigate-back), nor on the initial mount.
-//
-// The Editor is now a function component, so this drives the real selection
-// flow through the documented Canvas -> Editor contract (the Canvas is mocked
-// to capture the onSetSelection handler) and asserts on the host's
-// onSelectionChanged callback -- never reaching into instance internals.
+// The onSelectionChanged prop fires after each *committed* selection change with
+// the canonical idents, and NOT on the first mount: from an effect keyed on the
+// committed selection, so also for a selection that no click changed (a deletion,
+// module drill-in/back, an undo's reset), and not for a Set with the same
+// contents (undo/navigate-back).
 
 import { describe, it, expect, beforeEach, afterEach, rs } from '@rstest/core';
 
 import * as React from 'react';
 import { act, render } from '@testing-library/react';
+
+import * as standIn from './support/stand-in-diagram' with { rstest: 'importActual' };
 
 import { projectFromJson, type JsonProject } from '@simlin/core/datamodel';
 import { ProjectController, type ProjectSnapshot } from '../project-controller';
@@ -54,20 +44,7 @@ const projectJson = JSON.stringify({
   ],
 });
 
-// Capture the Canvas props so the test can drive the real onSetSelection
-// handler (the documented Canvas -> Editor contract) without WASM/jsdom SVG.
-interface CapturedCanvasProps {
-  onSetSelection: (sel: ReadonlySet<number>) => void;
-}
-let capturedCanvasProps: CapturedCanvasProps | undefined;
-rs.mock('../drawing/Canvas', () => ({
-  __esModule: true,
-  Canvas: (p: CapturedCanvasProps) => {
-    capturedCanvasProps = p;
-    return null;
-  },
-  inCreationUid: -2,
-}));
+rs.mock('../scene-canvas/open', () => standIn.withoutEngine);
 
 import { Editor, type EditorProps } from '../Editor';
 
@@ -75,7 +52,7 @@ function makeSnapshot(navResetSeq = 0): ProjectSnapshot {
   const project = projectFromJson(JSON.parse(projectJson) as JsonProject);
   return {
     project,
-    projectVersion: 1,
+    committed: new Uint8Array(),
     serverVersion: 1,
     status: 'ok',
     cachedErrors: {
@@ -99,7 +76,6 @@ function makeProps(onSelectionChanged?: (idents: string[]) => void): EditorProps
     inputFormat: 'json',
     initialProjectJson: projectJson,
     initialProjectVersion: 1,
-    oldDiagramEditor: true,
     name: 'test',
     onSave: async () => 1,
     onSelectionChanged,
@@ -111,7 +87,7 @@ describe('Editor onSelectionChanged (post-commit effect)', () => {
   let listener: (() => void) | undefined;
 
   beforeEach(() => {
-    capturedCanvasProps = undefined;
+    standIn.diagram.props = undefined;
     listener = undefined;
     snapshot = makeSnapshot();
     rs.spyOn(ProjectController.prototype, 'getSnapshot').mockImplementation(() => snapshot);
@@ -129,15 +105,14 @@ describe('Editor onSelectionChanged (post-commit effect)', () => {
     rs.restoreAllMocks();
   });
 
-  function renderEditor(cb?: (idents: string[]) => void): void {
-    act(() => {
-      render(React.createElement(Editor, makeProps(cb)));
-    });
+  async function renderEditor(cb?: (idents: string[]) => void): Promise<void> {
+    render(React.createElement(Editor, makeProps(cb)));
+    await standIn.drawn();
   }
 
   function setSelection(sel: ReadonlySet<number>): void {
     act(() => {
-      capturedCanvasProps!.onSetSelection(sel);
+      standIn.diagram.props!.onSetSelection(sel);
     });
   }
 
@@ -151,15 +126,15 @@ describe('Editor onSelectionChanged (post-commit effect)', () => {
     });
   }
 
-  it('does not fire on initial mount', () => {
+  it('does not fire on initial mount', async () => {
     const callback = rs.fn();
-    renderEditor(callback);
+    await renderEditor(callback);
     expect(callback).not.toHaveBeenCalled();
   });
 
-  it('invokes onSelectionChanged with the canonical idents after the selection commits', () => {
+  it('invokes onSelectionChanged with the canonical idents after the selection commits', async () => {
     const callback = rs.fn();
-    renderEditor(callback);
+    await renderEditor(callback);
 
     setSelection(new Set([1, 2]));
 
@@ -167,9 +142,9 @@ describe('Editor onSelectionChanged (post-commit effect)', () => {
     expect(callback).toHaveBeenCalledWith(['a', 'b']);
   });
 
-  it('passes an empty array when the selection becomes empty', () => {
+  it('passes an empty array when the selection becomes empty', async () => {
     const callback = rs.fn();
-    renderEditor(callback);
+    await renderEditor(callback);
 
     setSelection(new Set([1]));
     callback.mockClear();
@@ -180,12 +155,12 @@ describe('Editor onSelectionChanged (post-commit effect)', () => {
     expect(callback).toHaveBeenCalledWith([]);
   });
 
-  it('does not fire when the committed selection is unchanged (content-equal Set)', () => {
+  it('does not fire when the committed selection is unchanged (content-equal Set)', async () => {
     // A re-render that commits a content-identical but distinct Set (the
     // undo/navigate-back restoredSelection scenario) must NOT re-notify the
     // host: the guard uses setsEqual, not reference equality.
     const callback = rs.fn();
-    renderEditor(callback);
+    await renderEditor(callback);
 
     setSelection(new Set([1]));
     callback.mockClear();
@@ -196,17 +171,17 @@ describe('Editor onSelectionChanged (post-commit effect)', () => {
     expect(callback).not.toHaveBeenCalled();
   });
 
-  it('does not throw when onSelectionChanged is omitted', () => {
-    renderEditor(undefined);
+  it('does not throw when onSelectionChanged is omitted', async () => {
+    await renderEditor(undefined);
     expect(() => setSelection(new Set([1]))).not.toThrow();
   });
 
-  it('fires (with []) when a navResetSeq bump clears the selection (undo-driven reset)', () => {
+  it('fires (with []) when a navResetSeq bump clears the selection (undo-driven reset)', async () => {
     // The undo-driven navigation reset clears selection/details/tool via the
     // navReset effect, never routing through handleSelection. The post-commit
     // selection effect still observes the committed clear and notifies the host.
     const callback = rs.fn();
-    renderEditor(callback);
+    await renderEditor(callback);
 
     setSelection(new Set([1]));
     callback.mockClear();

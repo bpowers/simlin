@@ -6,7 +6,7 @@
 //
 // The Editor's shortcuts (Delete/Backspace, Escape, undo/redo) are handled by a
 // document-level keydown listener because the canvas is an <svg> that cannot
-// hold focus (the Canvas focuses its container div after a click, but keys can
+// hold focus (the diagram focuses its container div after a click, but keys can
 // still arrive with focus elsewhere). That is fine while one Editor owns the
 // page (src/app) and wrong the moment several share it (a notebook with an
 // Editor per output cell): every instance would act on every key. Each

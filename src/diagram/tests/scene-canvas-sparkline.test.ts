@@ -4,12 +4,8 @@
 
 import { describe, it, expect } from '@rstest/core';
 
-import * as React from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
-
 import type { Series } from '@simlin/core/common';
 
-import { Sparkline } from '../drawing/Sparkline';
 import { sparkline, type Polyline } from '../scene-canvas/sparkline';
 
 const times = (n: number, step = 1): Float64Array => Float64Array.from({ length: n }, (_, i) => 1900 + i * step);
@@ -21,41 +17,36 @@ const series = (time: Float64Array, value: (i: number) => number): Series => ({
 const pairs = (line: Polyline): Array<[number, number]> =>
   Array.from({ length: line.length / 2 }, (_, i) => [line[2 * i], line[2 * i + 1]]);
 
-/** The lines the SVG canvas draws, its axis first. */
-function drawnBySvg(all: readonly Series[], width: number, height: number): Array<Array<[number, number]>> {
-  const markup = renderToStaticMarkup(React.createElement(Sparkline, { series: [...all], width, height }));
-  return [...markup.matchAll(/ d="([^"]*)"/g)].map(([, d]) =>
-    d
-      .split(/[ML]/)
-      .filter((point) => point !== '')
-      .map((point) => point.split(',').map(Number) as [number, number]),
-  );
-}
-
 describe('sparkline', () => {
-  const time = times(40, 0.5);
-  for (const [what, all] of [
-    ['a rising line', [series(time, (i) => i)]],
-    ['a line below 0', [series(time, (i) => -3 - Math.sin(i))]],
-    ['a line far below 0', [series(time, (i) => -240 + i / 40)]],
-    ['a line at 0', [series(time, () => 0)]],
-    ['a line for each element, on one scale', [series(time, (i) => i), series(time, (i) => -2 * i)]],
+  // By hand, from the rules of docs/design/diagram-scene.md.
+  for (const [what, values, height, axis, lines] of [
+    ['a rising line', [[0, 1, 2, 3]], 6, 6, [[6, 4, 2, 0]]],
+    ['a line that never reaches 0, which is in its slot all the same', [[2, 4, 3, 2]], 8, 8, [[4, 0, 2, 4]]],
+    ['a line below 0', [[-3, -1, -2, 0]], 6, 0, [[6, 2, 4, 0]]],
+    ['a line that is below 0 throughout', [[-3, -1, -2, -3]], 6, 0, [[6, 2, 4, 6]]],
+    ['a line at 0', [[0, 0, 0, 0]], 6, 6, [[6, 6, 6, 6]]],
+    [
+      'a line for each element, on one scale',
+      [
+        [0, 1, 2, 2],
+        [0, -2, -4, 0],
+      ],
+      6,
+      2,
+      [
+        [2, 1, 0, 0],
+        [2, 4, 6, 2],
+      ],
+    ],
   ] as const) {
-    it(`draws ${what} where the SVG canvas does`, () => {
-      const drawn = sparkline(all, 43, 33)!;
-      const [axis, ...lines] = drawnBySvg(all, 43, 33);
-      expect(axis[0][1]).toBeCloseTo(drawn.axis, 4);
-      // The scale holds 0, so its line is in the slot, whatever the values are.
-      expect(drawn.axis).toBeGreaterThanOrEqual(0);
-      expect(drawn.axis).toBeLessThanOrEqual(33);
-      expect(drawn.lines).toHaveLength(lines.length);
-      drawn.lines.forEach((line, l) => {
-        expect(line.length / 2).toBe(lines[l].length);
-        pairs(line).forEach(([x, y], i) => {
-          expect(x).toBeCloseTo(lines[l][i][0], 4);
-          expect(y).toBeCloseTo(lines[l][i][1], 4);
-        });
-      });
+    it(`draws ${what}`, () => {
+      const drawn = sparkline(
+        values.map((own) => series(times(4), (i) => own[i])),
+        9,
+        height,
+      )!;
+      expect(drawn.axis).toBe(axis);
+      expect(drawn.lines.map(pairs)).toEqual(lines.map((ys) => ys.map((y, i) => [3 * i, y])));
     });
   }
 
@@ -79,7 +70,11 @@ describe('sparkline', () => {
     const many = series(times(40_000, 0.01), (i) => Math.sin(i / 900) * i + (i === 12_345 ? 90_000 : 0));
     const drawn = pairs(sparkline([many], 43, 33)!.lines[0]);
     expect(drawn.length).toBeLessThan(43 * 4 * 4 + 1);
-    const every = drawnBySvg([many], 43, 33)[1];
+    const [low, high] = [Math.min(...many.values), Math.max(...many.values)];
+    const every = [...many.values].map((v, i): [number, number] => [
+      (43 * i) / (many.values.length - 1),
+      (33 * (high - v)) / (high - low),
+    ]);
     const reach = (points: ReadonlyArray<[number, number]>): Map<number, [number, number]> => {
       const columns = new Map<number, [number, number]>();
       for (const [x, y] of points) {
@@ -89,11 +84,10 @@ describe('sparkline', () => {
       }
       return columns;
     };
-    // The SVG's numbers are rounded, which can put a point in the next column.
     const wanted = reach(every);
     for (const [column, [low, high]] of reach(drawn)) {
-      expect(low).toBeCloseTo(wanted.get(column)![0], 0);
-      expect(high).toBeCloseTo(wanted.get(column)![1], 0);
+      expect(low).toBeCloseTo(wanted.get(column)![0], 6);
+      expect(high).toBeCloseTo(wanted.get(column)![1], 6);
     }
     expect(Math.min(...drawn.map(([, y]) => y))).toBeCloseTo(0, 6);
     expect(drawn[0][0]).toBe(0);

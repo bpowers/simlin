@@ -18,7 +18,7 @@ import {
 } from '@simlin/engine/diagram-document';
 import { SimlinErrorCode } from '@simlin/engine/internal/types';
 
-import { sanitizeLabelInput, storedName } from '../drawing/common';
+import { sanitizeLabelInput, storedName } from '../names';
 import { Picture } from './picture';
 
 export interface SessionHost {
@@ -32,8 +32,8 @@ export interface SessionHost {
   readonly onError: (message: string) => void;
   /** `unsent` may not be what it was. */
   readonly onUnsent: () => void;
-  /** The engine cannot draw the project on this thread, so another canvas has to. */
-  readonly onLost: () => void;
+  /** The engine cannot draw the project on this thread. `undone` when what was last asked of it was not done. */
+  readonly onLost: (undone: boolean) => void;
 }
 
 /**
@@ -64,6 +64,21 @@ interface Unnamed {
   readonly patch: JsonProjectPatch;
   readonly before: DiagramDocument;
 }
+
+/** A name that was being typed when the engine broke down, and the new element it was for, when it was. */
+interface Begun {
+  readonly modelName: string;
+  readonly uid: number;
+  readonly ident: string;
+  /** Empty when there is no name to give. */
+  readonly name: string;
+  readonly made: Pick<Unnamed, 'label' | 'patch'> | undefined;
+}
+
+/** So many breakdowns with nothing done between them are the end of it. */
+const FEW = 3;
+const NOT_DONE =
+  'Something went wrong in the diagram, and the last thing you did there was not done. Everything before it is kept.';
 
 /**
  * The copy of a project that a person's hand edits, and the picture of the
@@ -100,6 +115,11 @@ export class DiagramSession {
   private sent = 0;
   private drag: Drag | undefined;
   private disposed = false;
+  private begun: Begun | undefined;
+  /** How often the engine broke down since something was done. */
+  private breakdowns = 0;
+  /** Whether what was asked for then was not done. */
+  private undone = false;
 
   /** Opens a project that no edit is on its way to. */
   constructor(host: SessionHost, committed: Readonly<Uint8Array>, modelName: string) {
@@ -124,6 +144,7 @@ export class DiagramSession {
     const { typing } = this;
     return (
       this.unnamed !== undefined ||
+      this.begun !== undefined ||
       (typing !== undefined && sanitizeLabelInput(typing.text) !== sanitizeLabelInput(this.nameOf(typing.uid) ?? ''))
     );
   }
@@ -163,6 +184,11 @@ export class DiagramSession {
     return this.attempt((document) => document.svg(this.modelName));
   }
 
+  /** Whether the diagram answers to nothing, until the project can be opened again. */
+  get waits(): boolean {
+    return this.document === undefined;
+  }
+
   // --- gestures
 
   /** What a press at a point is on. */
@@ -175,7 +201,10 @@ export class DiagramSession {
 
   /** A press let go where it was. What it does is done; what it selects is the caller's to pass on. */
   tap(press: Press): Outcome | undefined {
-    const outcome = this.attempt((document) => document.tap(this.modelName, press));
+    const outcome = this.attempt((document) => document.tap(this.modelName, press), true);
+    if (outcome !== undefined) {
+      this.done();
+    }
     this.settle(outcome);
     return outcome;
   }
@@ -183,14 +212,14 @@ export class DiagramSession {
   /** Whether a press starts a drag that `move` and `release` go on with. */
   begin(press: Press): boolean {
     this.drop();
-    this.drag = this.attempt((document) => document.drag(this.modelName, press));
+    this.drag = this.attempt((document) => document.drag(this.modelName, press), true);
     return this.drag !== undefined;
   }
 
   /** What the drag is with the pointer at a place, without showing it. */
   peek(x: number, y: number): Frame | undefined {
     const { drag } = this;
-    return drag && this.attempt(() => drag.frame(x, y));
+    return drag && this.attempt(() => drag.frame(x, y), true);
   }
 
   /** Shows the drag with the pointer at a place. */
@@ -206,7 +235,7 @@ export class DiagramSession {
     const { drag } = this;
     // The frame here is what the picture keeps, so it is drawn even when the
     // last move was somewhere else.
-    const outcome = this.move(x, y) && drag && this.attempt(() => drag.release(x, y));
+    const outcome = this.move(x, y) && drag && this.attempt(() => drag.release(x, y), true);
     if (outcome === undefined || outcome.commit !== 'edit') {
       this.drop();
     } else {
@@ -237,14 +266,23 @@ export class DiagramSession {
       return;
     }
     const { patch, label, handoff } = outcome;
-    const before = handoff === null ? undefined : this.attempt((document) => document.copy());
-    if (!this.landOrSay(patch, drawn)) {
-      before?.dispose();
-    } else if (handoff !== null && before !== undefined) {
+    if (handoff === null) {
+      if (this.landOrSay(patch, drawn)) {
+        this.submit(label, patch);
+      }
+      return;
+    }
+    const { document } = this;
+    const before = this.attempt((it) => it.copy(), true);
+    if (before === undefined) {
+      return;
+    }
+    if (this.landOrSay(patch, drawn)) {
       this.unnamed = { uid: handoff, label, patch, before };
       this.openName(handoff);
-    } else {
-      this.submit(label, patch);
+    } else if (this.document === document) {
+      // Unless it broke down over it, as with all that a broken copy holds.
+      before.dispose();
     }
   }
 
@@ -254,7 +292,7 @@ export class DiagramSession {
       this.drop();
       this.changed('replaced');
     }
-    const patch = this.attempt((document) => document.planDelete(this.modelName, uids));
+    const patch = this.attempt((document) => document.planDelete(this.modelName, uids), true);
     if (patch !== undefined && this.landOrSay(patch)) {
       this.submit('delete', patch);
     }
@@ -335,7 +373,7 @@ export class DiagramSession {
    * and one that is as it was changes nothing.
    */
   name(uid: number, typed: string): string | undefined {
-    const { unnamed } = this;
+    const { document, unnamed } = this;
     const name = sanitizeLabelInput(typed);
     const before = this.nameOf(uid);
     const ident = this.picture.get(uid)?.ident ?? undefined;
@@ -351,6 +389,10 @@ export class DiagramSession {
     if (name !== sanitizeLabelInput(before)) {
       rename = this.attempt((document) => document.planRename(this.modelName, ident, storedName(name)));
       const refusal = rename && this.land(rename);
+      if (this.document !== document) {
+        // The engine broke down over it, and it is made good where that is taken care of.
+        return undefined;
+      }
       if (refusal !== undefined) {
         return refusal.duplicate
           ? `A variable named '${name}' already exists`
@@ -414,15 +456,16 @@ export class DiagramSession {
       } else {
         this.redraw(document);
       }
+      this.done();
       return true;
-    });
+    }, true);
     this.changed('edited');
     return refusal ?? (landed ? undefined : {});
   }
 
-  private submit(label: string, patch: JsonProjectPatch): void {
+  private submit(label: string, patch: JsonProjectPatch, modelName = this.modelName): void {
     this.sent++;
-    void this.host.submit({ label, modelName: this.modelName, patch }).then((landed) => {
+    void this.host.submit({ label, modelName, patch }).then((landed) => {
       if (!landed && this.unnamed !== undefined) {
         // It was made on top of what the project does not have.
         this.unnamed.before.dispose();
@@ -466,9 +509,12 @@ export class DiagramSession {
    * Runs an engine call on the copy. An error is an answer: nothing happened. A
    * call that breaks down (a panic, no more memory) leaves the copy unusable.
    * What was drawn stays, and answers to nothing, until the project can be
-   * opened again. Edits on their way are the controller's, and land.
+   * opened again. Edits on their way are the controller's, and land. What the
+   * person asked for by a call that was to do something (`does`) is not done,
+   * and is told of; a name being typed, and the new element it is for, are made
+   * good. Only a few breakdowns in a row are the end of it.
    */
-  private attempt<T>(call: (document: DiagramDocument) => T): T | undefined {
+  private attempt<T>(call: (document: DiagramDocument) => T, does = false): T | undefined {
     if (this.document === undefined || this.disposed) {
       return undefined;
     }
@@ -482,18 +528,112 @@ export class DiagramSession {
     }
     // What the broken copy holds is not given back: releasing it could break
     // down as well.
+    this.begun ??= this.beginning();
     this.document = undefined;
     this.drag = undefined;
     this.unnamed = undefined;
     this.typing = undefined;
     this.picture.clear();
-    this.host.onError('Something went wrong in the diagram, and your last change may not have been made');
-    if (this.editsQueued) {
+    this.breakdowns++;
+    const untold = does && this.begun === undefined;
+    this.undone ||= untold;
+    if (this.breakdowns >= FEW) {
+      this.lose();
+    } else if (this.editsQueued) {
       this.changed('replaced');
     } else {
       this.reopen();
     }
+    if (untold) {
+      this.tellUndone();
+    }
     return undefined;
+  }
+
+  /** Not when the diagram is lost: whoever hears that is told of this with it. */
+  private tellUndone(): void {
+    if (!this.disposed) {
+      this.host.onError(NOT_DONE);
+    }
+  }
+
+  /** What of a person's is not sent yet. */
+  private beginning(): Begun | undefined {
+    const { unnamed, typing, modelName } = this;
+    const uid = unnamed?.uid ?? typing?.uid;
+    const ident = uid === undefined ? undefined : this.picture.get(uid)?.ident;
+    if (uid === undefined || ident === undefined || ident === null) {
+      return undefined;
+    }
+    const typed = sanitizeLabelInput(typing?.text ?? '');
+    const name = typed === sanitizeLabelInput(this.nameOf(uid) ?? '') ? '' : typed;
+    return unnamed === undefined && name === '' ? undefined : { modelName, uid, ident, name, made: unnamed };
+  }
+
+  /** Makes in the copy that was opened again what was begun in the one before, and sends it. */
+  private makeGood(): void {
+    const { begun } = this;
+    if (begun === undefined) {
+      return;
+    }
+    // Not again when it breaks down over this.
+    this.begun = undefined;
+    const { modelName, uid, ident, name, made } = begun;
+    this.undone ||= name !== '';
+    let patch = made?.patch;
+    const tried = this.attempt((document) => {
+      const takes = (edit: JsonProjectPatch): boolean => {
+        try {
+          document.apply(edit);
+          return true;
+        } catch (e: unknown) {
+          if (e instanceof SimlinError) {
+            return false;
+          }
+          throw e;
+        }
+      };
+      if (patch !== undefined && !takes(patch)) {
+        patch = undefined;
+        return true;
+      }
+      const isThere = document.scene(modelName).elements.some((el) => el.uid === uid && el.ident === ident);
+      const rename = name !== '' && isThere ? document.planRename(modelName, ident, storedName(name)) : undefined;
+      if (rename !== undefined && takes(rename)) {
+        patch = patch === undefined ? rename : followedBy(patch, rename);
+      }
+      this.done();
+      this.inStep = false;
+      this.redraw(document);
+      return true;
+    });
+    if (tried === undefined) {
+      // Not even now. The element is sent as the engine took it when it was made.
+      patch = made?.patch;
+    }
+    if (tried === undefined || patch === undefined) {
+      this.tellUndone();
+    }
+    if (patch !== undefined) {
+      this.submit(made?.label ?? 'rename', patch, modelName);
+    }
+  }
+
+  /** Something was done, so what broke down before it is over. */
+  private done(): void {
+    this.breakdowns = 0;
+    this.undone = false;
+  }
+
+  /** The end of the diagram on this thread. A new element is still sent: the engine that keeps the project takes it. */
+  private lose(): void {
+    const { begun } = this;
+    this.begun = undefined;
+    this.disposed = true;
+    if (begun?.made !== undefined) {
+      this.submit(begun.made.label, begun.made.patch, begun.modelName);
+    }
+    this.host.onLost(this.undone || (begun !== undefined && begun.name !== ''));
   }
 
   /**
@@ -506,11 +646,14 @@ export class DiagramSession {
     }
     try {
       this.open();
-      this.changed('replaced');
     } catch (e: unknown) {
       console.error('the diagram could not be opened again:', e);
-      this.disposed = true;
-      this.host.onLost();
+      this.lose();
+      return;
+    }
+    this.makeGood();
+    if (!this.disposed) {
+      this.changed('replaced');
     }
   }
 
@@ -518,6 +661,9 @@ export class DiagramSession {
   dispose(): void {
     this.leaveName();
     this.drop();
+    if (this.begun?.made !== undefined) {
+      this.submit(this.begun.made.label, this.begun.made.patch, this.begun.modelName);
+    }
     this.attempt((document) => {
       this.unnamed?.before.dispose();
       document.dispose();

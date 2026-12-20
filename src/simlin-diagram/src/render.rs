@@ -10,7 +10,8 @@ use crate::flow::render_flow;
 use crate::resolve::{ResolvedElement, resolve_view};
 use simlin_base::datamodel;
 
-// Keep in sync with the TypeScript source of truth: src/diagram/drawing/render-styles.ts
+/// The light theme of the web editor (`src/diagram/theme.css`), since a file
+/// has no theme to follow; the paints are those of `docs/design/diagram-scene.md`.
 const RENDER_STYLES: &str = r#"
 /* Canvas */
 .simlin-canvas text {
@@ -30,14 +31,6 @@ const RENDER_STYLES: &str = r#"
   fill: #ffffff;
 }
 
-.simlin-stock.simlin-selected text {
-  fill: #4444dd;
-}
-
-.simlin-stock.simlin-selected rect {
-  stroke: #4444dd;
-}
-
 /* Auxiliary */
 .simlin-aux circle {
   stroke-width: 1px;
@@ -45,25 +38,11 @@ const RENDER_STYLES: &str = r#"
   fill: #ffffff;
 }
 
-.simlin-aux.simlin-selected text {
-  fill: #4444dd;
-}
-
-.simlin-aux.simlin-selected circle {
-  stroke: #4444dd;
-}
-
 /* Flow */
 .simlin-flow .simlin-outer {
   fill: none;
   stroke-width: 4px;
   stroke: #000000;
-}
-
-.simlin-flow .simlin-outer-selected {
-  fill: none;
-  stroke-width: 4px;
-  stroke: #4444dd;
 }
 
 .simlin-flow .simlin-inner {
@@ -76,14 +55,6 @@ const RENDER_STYLES: &str = r#"
   stroke-width: 1px;
   fill: #ffffff;
   stroke: #000000;
-}
-
-.simlin-flow.simlin-selected text {
-  fill: #4444dd;
-}
-
-.simlin-flow.simlin-selected circle {
-  stroke: #4444dd;
 }
 
 /* Cloud */
@@ -101,14 +72,6 @@ path.simlin-cloud {
   stroke: #000000;
   fill: #ffffff;
   stroke-dasharray: 2px;
-}
-
-.simlin-alias.simlin-selected text {
-  fill: #4444dd;
-}
-
-.simlin-alias.simlin-selected circle {
-  stroke: #4444dd;
 }
 
 /* Group (sector / Vensim view-boundary box). Without an explicit rule the
@@ -133,14 +96,6 @@ path.simlin-cloud {
   fill: #ffffff;
 }
 
-.simlin-module.simlin-selected text {
-  fill: #4444dd;
-}
-
-.simlin-module.simlin-selected rect {
-  stroke: #4444dd;
-}
-
 /* Connector */
 .simlin-connector {
   stroke-width: 0.5px;
@@ -155,19 +110,6 @@ path.simlin-cloud {
   fill: none;
 }
 
-.simlin-connector-selected {
-  stroke-width: 1px;
-  stroke: #4444dd;
-  fill: none;
-}
-
-.simlin-connector-bg {
-  stroke-width: 7px;
-  stroke: white;
-  opacity: 0;
-  fill: none;
-}
-
 /* Arrowhead */
 path.simlin-arrowhead-flow {
   stroke-width: 1px;
@@ -176,47 +118,11 @@ path.simlin-arrowhead-flow {
   fill: #ffffff;
 }
 
-path.simlin-arrowhead-flow.simlin-selected {
-  stroke: #4444dd;
-  fill: white;
-}
-
 path.simlin-arrowhead-link {
   stroke-width: 1px;
   stroke-linejoin: round;
   stroke: gray;
   fill: gray;
-}
-
-path.simlin-arrowhead-link.simlin-selected {
-  stroke: #4444dd;
-  fill: #4444dd;
-}
-
-path.simlin-arrowhead-bg {
-  fill: white;
-  opacity: 0;
-}
-
-/* Error indicators */
-.simlin-error-indicator {
-  stroke-width: 0px;
-  fill: rgb(255, 152, 0);
-}
-
-/* Sparkline */
-.simlin-sparkline-line {
-  stroke-width: 0.5px;
-  stroke-linecap: round;
-  stroke: #2299dd;
-  fill: none;
-}
-
-.simlin-sparkline-axis {
-  stroke-width: 0.75px;
-  stroke-linecap: round;
-  stroke: #999;
-  fill: none;
 }
 "#;
 
@@ -612,9 +518,9 @@ mod tests {
 
     #[test]
     fn test_render_svg_view_box_holds_every_node_label() {
-        // The viewBox must hold each node's label as well as its shape, as the
-        // TS Canvas bounds do, or a name at the diagram's edge is clipped. One
-        // row per labeled node kind the renderer bounds, each at the same spot
+        // The viewBox must hold each node's label as well as its shape, or a
+        // name at the diagram's edge is clipped. One row per labeled node kind
+        // the renderer bounds, each at the same spot
         // with its label below and the radii its renderer draws the label at
         // (a flow needs two endpoints to be drawn at all, and an alias's
         // target sits far away, so only the alias's own box can hold its
@@ -716,7 +622,7 @@ mod tests {
         // Find the end of the style/defs section, then search within element markup
         let defs_end = svg.find("</defs>").unwrap();
         let body = &svg[defs_end..];
-        let connector_pos = body.find("simlin-connector-bg").unwrap();
+        let connector_pos = body.find("simlin-connector").unwrap();
         let stock_pos = body.find("<g class=\"simlin-stock\">").unwrap();
         let aux_pos = body.find("<g class=\"simlin-aux\">").unwrap();
         assert!(
@@ -797,8 +703,8 @@ mod tests {
         // The group element is rendered...
         assert!(svg.contains("<g class=\"simlin-group\">"));
         // ...and the style block has explicit group rules: a translucent light
-        // fill (matching the web app's Group.module.css) rather than the SVG
-        // default of opaque black, and a left-anchored label.
+        // fill rather than the SVG default of opaque black, and a left-anchored
+        // label.
         assert!(
             svg.contains(".simlin-group rect"),
             "style block must contain a .simlin-group rect rule"

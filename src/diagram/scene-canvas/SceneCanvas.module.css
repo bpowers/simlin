@@ -20,8 +20,6 @@
 
 .canvas canvas {
   display: block;
-  height: 100%;
-  width: 100%;
 }
 
 /* Over all of the canvas, and in nothing's way but for what is in it. */
@@ -65,18 +63,6 @@
   color: var(--color-error);
 }
 
-/* For screen readers alone. */
-.contents {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: 0;
-  padding: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
 /* The diagram as it goes on paper, there only while the page is printed. */
 .paper {
   display: none;
@@ -97,6 +83,8 @@
 
   /* When there is no such picture, what was painted keeps its shape. */
   .canvas canvas {
+    width: 100% !important;
+    height: 100% !important;
     object-fit: contain;
     object-position: top;
   }

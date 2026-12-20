@@ -68,6 +68,7 @@ export interface EngineBackend {
   ): MaybePromise<Uint8Array>;
   projectSerializeXmile(handle: ProjectHandle): MaybePromise<Uint8Array>;
   projectRenderSvg(handle: ProjectHandle, modelName: string): MaybePromise<Uint8Array>;
+  projectRenderScene(handle: ProjectHandle, modelName: string): MaybePromise<Uint8Array>;
   projectRenderPng(handle: ProjectHandle, modelName: string, width: number, height: number): MaybePromise<Uint8Array>;
   projectGetErrors(handle: ProjectHandle): MaybePromise<ErrorDetail[]>;
   projectApplyPatch(

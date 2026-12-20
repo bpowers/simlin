@@ -14,7 +14,7 @@
 
 import type { EquationError, UnitError } from '@simlin/core/datamodel';
 
-import type { FormattedText } from './drawing/SlateEditor';
+import type { FormattedText } from './slate-text';
 
 /**
  * Convert a byte offset into the UTF-8 encoding of `s` to a UTF-16 code-unit

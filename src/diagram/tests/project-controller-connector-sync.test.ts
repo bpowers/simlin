@@ -17,6 +17,7 @@ import { SimlinErrorKind } from '@simlin/engine';
 
 import { ProjectController } from '../project-controller';
 import { makeFakeEngine, makeControllerConfig, makeGate, type FakeEngineOptions } from './fake-engine';
+import { editView } from './support/view-edit';
 
 // A main model referencing child model 'child' via module 'm'; the child has
 // auxes ca (constant) and cb (= ca) WITHOUT a connector, so cb misses one.
@@ -152,10 +153,7 @@ describe('ProjectController connector drift', () => {
       isZeroRadius: false,
       ident: undefined,
     };
-    void controller.enqueueViewEdit({
-      label: 'link',
-      nextView: { ...view, elements: [...view.elements, connector], nextUid: view.nextUid + 1 },
-    });
+    void editView(controller, 'link', { ...view, elements: [...view.elements, connector], nextUid: view.nextUid + 1 });
     expect(variable(controller, 'b')?.connectorErrors).toBeUndefined();
     gate.open();
     await controller.whenIdle();

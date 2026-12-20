@@ -8,8 +8,6 @@ import { baseURL } from '@simlin/core/common';
 
 import { Editor, ProtobufProjectData } from './Editor';
 import Button from './components/Button';
-import CircularProgress from './components/CircularProgress';
-import { useOldDiagramEditor } from './diagram-editor-choice';
 import { ErrorBoundary } from './ErrorBoundary';
 import {
   LoadErrorReason,
@@ -22,6 +20,7 @@ import {
 // `core.*`, which a test can intercept with a spy (jsdom's
 // window.location.assign is itself non-spyable).
 import * as core from './hosted-web-editor-core';
+import { ProjectLoading } from './ProjectLoading';
 import { ProjectSaver } from './project-saver';
 import { discard, projectLeft, setUnsaved, takeBack, whenClosed, type KeptProject } from './unsaved-projects';
 
@@ -30,7 +29,6 @@ import styles from './HostedWebEditor.module.css';
 interface HostedWebEditorProps {
   username: string;
   projectName: string;
-  embedded?: boolean;
   baseURL?: string;
   readOnlyMode?: boolean;
   // Forwarded to Editor: gates the module-creation tool. The app supplies this
@@ -44,8 +42,8 @@ interface HostedWebEditorProps {
   // identity -> POST /session) and 401 even for the owner; when the host later
   // commits the signed-in user this prop changes and the shell retries the load
   // -- at most once per identity change, so a genuinely-forbidden project
-  // settles on the error placeholder instead of looping (issue #933). Embeds
-  // and other anonymous hosts simply leave it undefined.
+  // settles on the error placeholder instead of looping (issue #933). A host
+  // that knows of no user leaves it undefined.
   authenticatedUserId?: string;
 }
 
@@ -67,13 +65,12 @@ interface LoadFailure {
 }
 
 export function HostedWebEditor(props: HostedWebEditorProps): React.ReactElement {
-  const { username, projectName, embedded, readOnlyMode, moduleCreationEnabled, authenticatedUserId } = props;
+  const { username, projectName, readOnlyMode, moduleCreationEnabled, authenticatedUserId } = props;
 
   const [loadFailure, setLoadFailure] = React.useState<LoadFailure | undefined>(undefined);
   const [projectBinary, setProjectBinary] = React.useState<Readonly<Uint8Array> | undefined>(undefined);
   const [projectVersion, setProjectVersion] = React.useState<number>(-1);
   const [saveFailure, setSaveFailure] = React.useState<SaveFailure | undefined>(undefined);
-  const [oldDiagramEditor, setOldDiagramEditor] = useOldDiagramEditor();
   // Set when a save 409s: the server has a newer version than `currVersion`.
   // The editor's controller sends its last server-ACKNOWLEDGED version and
   // only learns a new one from a successful save (render-cache drift can no
@@ -302,31 +299,7 @@ export function HostedWebEditor(props: HostedWebEditorProps): React.ReactElement
   // distinguish "not yet loaded" (the -1 initial state) from 0 -- a falsy
   // check left version-0 projects on the loading spinner forever (issue #960).
   if (!projectBinary || projectVersion < 0) {
-    // A load failure used to render bare, unstyled error text; the in-flight
-    // state used to be a blank <div/>. Both now render a styled, centered
-    // surface. In embedded mode it fills the embed element (no fixed-viewport
-    // overlay) so a slow or failed embedded model never covers the host page --
-    // mirroring the success branch, which also drops the full-viewport `.bg`
-    // when embedded.
-    const placeholderClass = embedded ? styles.centerEmbedded : styles.center;
-    if (loadFailure) {
-      return (
-        <div className={placeholderClass}>
-          <div className={styles.errorBox} role="alert">
-            <p className={styles.errorTitle}>We couldn&apos;t open this model</p>
-            <p className={styles.errorMessage}>{loadFailure.message}</p>
-            <Button variant="contained" color="primary" onClick={() => window.location.reload()}>
-              Reload
-            </Button>
-          </div>
-        </div>
-      );
-    }
-    return (
-      <div className={placeholderClass}>
-        <CircularProgress label="Loading model" />
-      </div>
-    );
+    return <ProjectLoading className={styles.center} failure={loadFailure?.message} />;
   }
 
   // The persistent save-failure banner (issue #928). It floats over the top of
@@ -402,20 +375,14 @@ export function HostedWebEditor(props: HostedWebEditorProps): React.ReactElement
     );
   };
 
-  // Embedded hosts get a positioned (but otherwise layout-neutral) wrapper so
-  // the absolutely-positioned save banner anchors to the embed element instead
-  // of escaping to the page, mirroring the .centerEmbedded rationale.
-  const classNames = embedded ? styles.embedHost : styles.bg;
-
   return (
-    <div className={classNames}>
+    <div className={styles.bg}>
       <ErrorBoundary resetKey={`${username}/${projectName}`} context={{ project: `${username}/${projectName}` }}>
         <Editor
           inputFormat="protobuf"
           initialProjectBinary={projectBinary}
           initialProjectVersion={projectVersion}
           name={projectName}
-          embedded={embedded}
           initialProjectUnsaved={takenBack}
           onSave={handleSave}
           onUnsaved={readOnlyMode ? undefined : handleUnsaved}
@@ -424,8 +391,6 @@ export function HostedWebEditor(props: HostedWebEditorProps): React.ReactElement
           onDeleteProject={readOnlyMode ? undefined : handleDelete}
           readOnlyMode={readOnlyMode}
           moduleCreationEnabled={moduleCreationEnabled}
-          oldDiagramEditor={oldDiagramEditor}
-          onOldDiagramEditorChange={setOldDiagramEditor}
         />
       </ErrorBoundary>
       {getSaveFailureBanner()}

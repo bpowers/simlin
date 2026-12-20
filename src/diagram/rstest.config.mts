@@ -30,7 +30,6 @@ const NODE_ENV_TESTS = [
   'tests/scene-canvas-paint.test.ts',
   'tests/scene-canvas-picture.test.ts',
   'tests/scene-canvas-session.test.ts',
-  'tests/svg-rendering.test.ts',
 ];
 
 const resolve = {

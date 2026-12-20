@@ -4,7 +4,7 @@
 
 import type { JsonProject } from '@simlin/engine';
 
-import type { Place, Spot } from './person';
+import type { Place } from './person';
 
 export const aux = (uid: number, name: string, x: number, y: number, labelSide = 'right'): object => ({
   type: 'aux',
@@ -98,17 +98,17 @@ export const PROJECT = {
   ],
 } as unknown as JsonProject;
 
-export const A: Spot = { on: 'A', x: 100, y: 100 };
-export const B: Spot = { on: 'B', x: 300, y: 100 };
-export const C: Spot = { on: 'C', x: 300, y: 300 };
-export const X: Spot = { on: 'x', x: 200, y: 200 };
-export const Y: Spot = { on: 'y', x: 450, y: 200 };
-export const M: Spot = { on: 'm', x: 600, y: 100 };
-export const ALIAS: Spot = { on: 12, x: 600, y: 300 };
-export const CLOUD: Spot = { on: 21, x: 140, y: 300 };
-export const VALVE: Spot = { on: 'f', x: 200, y: 100 };
-export const PIPE: Spot = { on: 'f', part: 'pipe', x: 240, y: 100 };
-export const F_END: Spot = { on: 'f', part: 'arrowhead', x: 274, y: 100 };
-export const LINK: Spot = { on: 8, part: 'pipe', x: 200, y: 160 };
-export const NOTHING: Spot = { x: 800, y: 700 };
+export const A: Place = { x: 100, y: 100 };
+export const B: Place = { x: 300, y: 100 };
+export const C: Place = { x: 300, y: 300 };
+export const X: Place = { x: 200, y: 200 };
+export const Y: Place = { x: 450, y: 200 };
+export const M: Place = { x: 600, y: 100 };
+export const ALIAS: Place = { x: 600, y: 300 };
+export const CLOUD: Place = { x: 140, y: 300 };
+export const VALVE: Place = { x: 200, y: 100 };
+export const PIPE: Place = { x: 240, y: 100 };
+export const F_END: Place = { x: 274, y: 100 };
+export const LINK: Place = { x: 200, y: 160 };
+export const NOTHING: Place = { x: 800, y: 700 };
 export const by = (p: Place, x: number, y: number): Place => ({ x: p.x + x, y: p.y + y });

@@ -67,7 +67,6 @@ function makeSnapshot(): ProjectSnapshot {
       simSpecs: { start: 0, stop: 100, dt: { isReciprocal: false, value: 1 }, timeUnits: 'years' },
     },
     modelName: 'main',
-    projectVersion: 1,
     serverVersion: 1,
     status: 'ok',
     cachedErrors: { simError: undefined, modelErrors: [], varErrors: new Map(), unitErrors: new Map() },
@@ -85,7 +84,6 @@ function makeProps(): EditorProps {
     initialProjectJson: '{}',
     initialProjectVersion: 1,
     name: 'test-project',
-    embedded: false,
     readOnlyMode: false,
     onSave: async () => 1,
   } as EditorProps;
@@ -208,7 +206,6 @@ describe('Editor mounted without reset.css', () => {
   // them. These rules are cheap to assert on the stylesheet text and, unlike the
   // rules above, do not need the element mounted.
   const rawElementRules: Array<[string, string, string]> = [
-    ['Editor.module.css', '.snapshotImg', 'display: block'],
     ['ModuleDetails.module.css', '.modelRefSelect', 'font-family: inherit'],
     ['ErrorBoundary.module.css', '.box', 'box-sizing: border-box'],
     ['ModelPropertiesDrawer.module.css', '.propsForm h2', 'margin: 0'],

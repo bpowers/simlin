@@ -2,7 +2,7 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
-// Unit tests for the pure viewport math (drawing/viewport.ts). No jsdom: every
+// Unit tests for the pure viewport math (scene-canvas/viewport.ts). No jsdom: every
 // function takes already-resolved canvas-space numbers, so the behavior of
 // pan/zoom/pinch/momentum is exercised here without the DOM.
 
@@ -30,8 +30,8 @@ import {
   wheelPanOffset,
   wheelZoom,
   zoomAroundPoint,
-} from '../drawing/viewport';
-import type { Rect } from '../drawing/common';
+} from '../scene-canvas/viewport';
+import type { SceneRect } from '@simlin/engine/scene';
 
 describe('clampZoom', () => {
   it('clamps to the supported range and passes through in-range values', () => {
@@ -229,7 +229,7 @@ describe('visibleDiagramFraction / isDiagramOffscreen (issue #52)', () => {
   // A 100x100 model-space box at the origin, on a 1000x1000 canvas at zoom 1.
   // With those defaults, offset.x = -N shifts the box's left edge to screen -N,
   // so the visible width is trivially (100 - N) for 0 <= N <= 100.
-  const box: Rect = { left: 0, top: 0, right: 100, bottom: 100 };
+  const box: SceneRect = { left: 0, top: 0, right: 100, bottom: 100 };
   const svg = { width: 1000, height: 1000 };
 
   const cases: ReadonlyArray<{ name: string; offsetX: number; fraction: number; offscreen: boolean }> = [
@@ -254,7 +254,7 @@ describe('visibleDiagramFraction / isDiagramOffscreen (issue #52)', () => {
   });
 
   it('treats an empty (zero-area) box as fully visible and never offscreen', () => {
-    const emptyBox: Rect = { left: 0, top: 0, right: 0, bottom: 0 };
+    const emptyBox: SceneRect = { left: 0, top: 0, right: 0, bottom: 0 };
     // Even with an absurd offset, an empty model must not trigger a re-center.
     expect(visibleDiagramFraction(emptyBox, { x: -9999, y: -9999 }, 1, svg)).toBe(1);
     expect(isDiagramOffscreen(emptyBox, { x: -9999, y: -9999 }, 1, svg)).toBe(false);
@@ -294,7 +294,7 @@ describe('visibleDiagramFraction / isDiagramOffscreen (issue #52)', () => {
   // normalizes by min(boxArea, viewportArea) so "viewport full of diagram" reads
   // 1.0 regardless of bbox size.
   describe('big-box regime (bbox larger than the viewport)', () => {
-    const bigBox: Rect = { left: 0, top: 0, right: 3500, bottom: 3000 };
+    const bigBox: SceneRect = { left: 0, top: 0, right: 3500, bottom: 3000 };
     const smallViewport = { width: 1200, height: 800 };
 
     it('a perfectly-centered big model is NOT offscreen', () => {
@@ -345,7 +345,7 @@ describe('visibleDiagramFraction / isDiagramOffscreen (issue #52)', () => {
 });
 
 describe('centerOffsetForBounds (issue #52)', () => {
-  const box: Rect = { left: 0, top: 0, right: 100, bottom: 100 };
+  const box: SceneRect = { left: 0, top: 0, right: 100, bottom: 100 };
   const svg = { width: 1000, height: 1000 };
 
   it('places the box center at the middle of the viewport at zoom 1', () => {
@@ -363,7 +363,7 @@ describe('centerOffsetForBounds (issue #52)', () => {
   });
 
   it('centers an off-origin box', () => {
-    const shifted: Rect = { left: 200, top: 400, right: 300, bottom: 500 };
+    const shifted: SceneRect = { left: 200, top: 400, right: 300, bottom: 500 };
     const offset = centerOffsetForBounds(shifted, 1, svg);
     // Center (250, 450) must land at the viewport center (500, 500).
     expect((250 + offset.x) * 1).toBeCloseTo(500, 6);

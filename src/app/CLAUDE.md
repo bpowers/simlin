@@ -21,9 +21,10 @@ For product design context (users, brand, design principles, tokens), see [docs/
 - `index.tsx` -- Application entry point
 - `e2e/` -- Browser journeys through the built app (`pnpm test:e2e`, after `pnpm build`; CI runs them, the pre-commit hook does not).
   `site.ts` serves `build/`, answers the few API calls the app makes, keeps the projects, and can have the engine's worker answer edits slowly or refuse them, so nothing else has to run.
-  `diagram-editor.spec.ts` is the diagram editor with a mouse and with fingers, and six real models drawn on it and on the old one and compared by pixel.
+  `diagram-editor.spec.ts` is the diagram editor with a mouse and with fingers, what is seen when a diagram cannot be shown, and six real models painted and compared with the engine's own picture of them.
   `generated.spec.ts` opens C-LEARN, whose run the worker works out by generated code, or without where the browser refuses that.
   All run in Chromium, Firefox and WebKit (`--project=chromium` for one).
   A host without Playwright's own browsers points `PLAYWRIGHT_BROWSERS_PATH` at a matching tree
-- `index-component.tsx` -- The `sd-model` custom element, embedding `HostedWebEditor` in a closed shadow root.
-  Full lifecycle (issue #931): the shadow root attaches exactly once and is reused across reconnects (SPA hosts move nodes, firing disconnected/connected synchronously); disconnect unmounts the React root so the Editor disposes its controller and engine; a username/projectname attribute change while mounted is a project swap and remounts (a React root can't render after unmount, so every mount builds a fresh root); a repeat script evaluation is a no-op -- the first `customElements.define` wins, including its captured script-origin base URL
+- `index-component.tsx` -- The `sd-model` custom element: `HostedDiagram`, a still picture, in a closed shadow root (`e2e/embed.spec.ts`).
+  Other people's pages load what it imports, so the Editor and KaTeX stay out of it; `scripts/verify-deploy-build.sh` checks that on the assembled deploy.
+  Full lifecycle (issue #931): the shadow root attaches exactly once and is reused across reconnects (SPA hosts move nodes, firing disconnected/connected synchronously); disconnect unmounts the React root so that nothing of it goes on; a username/projectname attribute change while mounted is a project swap and remounts (a React root can't render after unmount, so every mount builds a fresh root); a repeat script evaluation is a no-op -- the first `customElements.define` wins, including its captured script-origin base URL

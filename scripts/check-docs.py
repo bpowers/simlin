@@ -16,7 +16,7 @@ crate's CLAUDE.md can name `lower/mod.rs` rather than `src/lower/mod.rs`), then
 repo root.
 
 Does NOT check:
-  - Bare filenames in backticks without `/` (e.g. `Canvas.tsx`)
+  - Bare filenames in backticks without `/` (e.g. `Editor.tsx`)
   - Code identifiers in backticks (e.g. `Result`)
   - URL links
   - Content freshness

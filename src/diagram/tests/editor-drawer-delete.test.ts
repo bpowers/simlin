@@ -5,10 +5,9 @@
 // The Editor's getDrawer() decides whether the model-properties drawer offers a
 // "Delete project" action: it forwards the host's onDeleteProject callback only
 // when the editor is editable (not read-only) and a callback was actually
-// supplied, and it renders no drawer at all when embedded.
+// supplied.
 //
-// The Editor is now a function component, so we assert against OBSERVABLE
-// behavior: render a real <Editor> and capture the props it hands to its
+// Asserted on OBSERVABLE behavior: render a real <Editor> and capture the props it hands to its
 // ModelPropertiesDrawer child (the drawer is mocked to a prop-recording stub).
 // The controller is stubbed so a seeded snapshot supplies the active project
 // without WASM, and the drawer element is rendered unconditionally by
@@ -35,13 +34,6 @@ rs.mock('../ModelPropertiesDrawer', () => ({
   },
 }));
 
-// An embed's picture mounts a ResizeObserver, which jsdom lacks.
-rs.mock('../drawing/Canvas', () => ({
-  __esModule: true,
-  Canvas: () => null,
-  inCreationUid: -2,
-}));
-
 // Import the Editor AFTER rs.mock so it binds to the stub drawer.
 import { Editor, type EditorProps } from '../Editor';
 
@@ -66,7 +58,7 @@ function makeSnapshot(): ProjectSnapshot {
       },
     },
     modelName: 'main',
-    projectVersion: 1,
+    committed: new Uint8Array(),
     serverVersion: 1,
     status: 'ok',
     cachedErrors: {
@@ -90,7 +82,6 @@ function makeProps(overrides: Partial<EditorProps> = {}): EditorProps {
     initialProjectJson: '{}',
     initialProjectVersion: 1,
     name: 'test-project',
-    embedded: false,
     readOnlyMode: false,
     onSave: async () => 1,
     ...overrides,
@@ -146,10 +137,5 @@ describe('Editor.getDrawer() delete wiring', () => {
     capturedDrawerProps = undefined;
     renderEditor(makeProps({ showHomeLink: false }));
     expect(capturedDrawerProps!.showHomeLink).toBe(false);
-  });
-
-  test('renders no drawer at all when embedded', () => {
-    renderEditor(makeProps({ onDeleteProject: rs.fn(async () => {}), embedded: true }));
-    expect(capturedDrawerProps).toBeUndefined();
   });
 });

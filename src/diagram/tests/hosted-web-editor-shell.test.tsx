@@ -20,7 +20,7 @@ import { describe, test, expect, beforeEach, afterEach, rs } from '@rstest/core'
 import type { MockInstance } from '@rstest/core';
 
 import * as React from 'react';
-import { render, act, cleanup } from '@testing-library/react';
+import { render, act } from '@testing-library/react';
 
 import { fromUint8Array } from '@simlin/core/base64';
 import type { ProtobufProjectData } from '../Editor';
@@ -32,8 +32,6 @@ interface CapturedEditorProps {
   onDeleteProject?: () => Promise<void>;
   readOnlyMode?: boolean;
   initialProjectVersion: number;
-  oldDiagramEditor?: boolean;
-  onOldDiagramEditorChange?: (on: boolean) => void;
 }
 
 let captured: CapturedEditorProps | undefined;
@@ -76,7 +74,7 @@ async function renderLoaded(
   captured = undefined;
   (globalThis as unknown as { fetch: typeof fetch }).fetch = rs.fn(fetchImpl) as unknown as typeof fetch;
   await act(async () => {
-    render(<HostedWebEditor username="alice" projectName="climate" baseURL="" readOnlyMode={props.readOnlyMode} />);
+    render(<HostedWebEditor username="alice" projectName="climate" baseURL="" {...props} />);
   });
   await flushDeferredLoad();
 }
@@ -103,40 +101,6 @@ describe('HostedWebEditor shell glue', () => {
 
     expect(captured).toBeDefined();
     expect(captured!.initialProjectVersion).toBe(5);
-  });
-
-  describe('the choice of the old diagram editor', () => {
-    const loaded = async (): Promise<void> => {
-      cleanup();
-      await renderLoaded(async () => loadedResponse(5));
-    };
-    afterEach(() => window.localStorage.clear());
-
-    test('is off to begin with, holds at once, and is remembered in the browser', async () => {
-      // What someone's browser remembers who tried the new one while it was a choice.
-      window.localStorage.setItem('simlin.newDiagramEditor', 'on');
-      await loaded();
-      expect(captured!.oldDiagramEditor).toBe(false);
-      act(() => captured!.onOldDiagramEditorChange!(true));
-      expect(captured!.oldDiagramEditor).toBe(true);
-      await loaded();
-      expect(captured!.oldDiagramEditor).toBe(true);
-      act(() => captured!.onOldDiagramEditorChange!(false));
-      await loaded();
-      expect(captured!.oldDiagramEditor).toBe(false);
-    });
-
-    test('holds for the page when the browser refuses to remember', async () => {
-      for (const method of ['getItem', 'setItem'] as const) {
-        rs.spyOn(Storage.prototype, method).mockImplementation(() => {
-          throw new DOMException('denied', 'SecurityError');
-        });
-      }
-      await loaded();
-      expect(captured!.oldDiagramEditor).toBe(false);
-      act(() => captured!.onOldDiagramEditorChange!(true));
-      expect(captured!.oldDiagramEditor).toBe(true);
-    });
   });
 
   describe('handleSave', () => {

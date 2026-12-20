@@ -39,9 +39,8 @@ pub struct Frame {
 
 /// The offsets at which an element's stacked copies are drawn, back to front.
 ///
-/// An arrayed stock, aux or flow valve draws three copies -- the web canvas's
-/// `x + arrayedOffset`, `x`, `x - arrayedOffset`, in that order -- and a scalar
-/// one draws once, unshifted.
+/// An arrayed stock, aux or flow valve draws three copies, and a scalar one
+/// draws once, unshifted.
 pub(crate) fn arrayed_offsets(is_arrayed: bool) -> &'static [f64] {
     if is_arrayed {
         &[ARRAYED_OFFSET, 0.0, -ARRAYED_OFFSET]
@@ -67,16 +66,15 @@ pub(crate) fn rotate_about(p: Point, center: Point, degrees: f64) -> Point {
 pub(crate) fn svg_circle(c: &Circle) -> String {
     format!(
         "<circle cx=\"{}\" cy=\"{}\" r=\"{}\"></circle>",
-        js_format_number(c.x),
-        js_format_number(c.y),
-        js_format_number(c.r)
+        svg_number(c.x),
+        svg_number(c.y),
+        svg_number(c.r)
     )
 }
 
 /// The text of a label for a stored name: `\\n` is a line break, `_` a space, and
 /// quotes around the whole name are how it has to be spelled and not part of
-/// what it is called. `displayName` in `src/diagram/drawing/common.ts` is the
-/// same rule.
+/// what it is called.
 pub fn display_name(name: &str) -> String {
     without_quotes(name).replace("\\n", "\n").replace('_', " ")
 }
@@ -121,20 +119,12 @@ pub fn escape_xml_attr(s: &str) -> String {
 
 /// Format a floating point number for emission into an SVG attribute.
 ///
-/// Mirrors JavaScript's `Number.toString()` (no trailing `.0` for integers, no
-/// trailing zeros) and additionally **quantizes the value to 6 decimal places**
-/// before formatting. Quantization is what keeps Rust SVG and TypeScript SVG
-/// byte-identical (`src/diagram/tests/svg-rendering.test.ts` and the connector
-/// arc regression guard `diagram::connector::tests::test_render_arc_svg_byte_identical`)
-/// across compiler/hardware variation: 1-ULP f64 differences (e.g.
-/// 273.2050807568877 vs 273.20508075688764) collapse to the same printed
-/// string. Sub-micropixel precision is far above any visible rendering
-/// threshold and well below the 7e-14 ULP at coordinate magnitudes around 300.
-///
-/// The TypeScript helper `jsFormatNumber` in `src/diagram/render-common.tsx`
-/// must mirror this function exactly (same precision, same trimming, same
-/// NaN/Infinity strings, same -0 normalization).
-pub fn js_format_number(n: f64) -> String {
+/// An integer has no decimal point, no number has trailing zeros, and every
+/// number is rounded to 6 decimal places, far below what can be seen: values
+/// that differ by 1 ULP between compilers or hardware (273.2050807568877 and
+/// 273.20508075688764) print the same, so a diagram's SVG is the same bytes
+/// everywhere (`connector::tests::test_render_arc_svg_byte_identical`).
+pub fn svg_number(n: f64) -> String {
     if n.is_nan() {
         return "NaN".to_string();
     }
@@ -153,7 +143,7 @@ pub fn js_format_number(n: f64) -> String {
         r = 0.0;
     }
 
-    // For integers (after quantization), JS outputs no decimal point.
+    // An integer, once rounded, has no decimal point.
     if r == r.trunc() && r.abs() < 1e21 {
         return format!("{}", r as i64);
     }
@@ -234,7 +224,6 @@ mod tests {
         assert_eq!(display_name("plain"), "plain");
     }
 
-    /// The rows of `displayName`'s table in `src/diagram/tests/common.test.ts`.
     #[test]
     fn display_name_leaves_out_quotes_around_the_whole_name() {
         for (stored, shown) in [
@@ -271,57 +260,51 @@ mod tests {
     }
 
     #[test]
-    fn test_js_format_number() {
-        assert_eq!(js_format_number(45.0), "45");
-        assert_eq!(js_format_number(0.0), "0");
-        assert_eq!(js_format_number(-0.0), "0");
-        assert_eq!(js_format_number(0.5), "0.5");
-        assert_eq!(js_format_number(-3.125), "-3.125");
-        assert_eq!(js_format_number(1.0), "1");
-        assert_eq!(js_format_number(-1.0), "-1");
-        assert_eq!(js_format_number(100.0), "100");
-        assert_eq!(js_format_number(f64::NAN), "NaN");
-        assert_eq!(js_format_number(f64::INFINITY), "Infinity");
-        assert_eq!(js_format_number(f64::NEG_INFINITY), "-Infinity");
+    fn test_svg_number() {
+        assert_eq!(svg_number(45.0), "45");
+        assert_eq!(svg_number(0.0), "0");
+        assert_eq!(svg_number(-0.0), "0");
+        assert_eq!(svg_number(0.5), "0.5");
+        assert_eq!(svg_number(-3.125), "-3.125");
+        assert_eq!(svg_number(1.0), "1");
+        assert_eq!(svg_number(-1.0), "-1");
+        assert_eq!(svg_number(100.0), "100");
+        assert_eq!(svg_number(f64::NAN), "NaN");
+        assert_eq!(svg_number(f64::INFINITY), "Infinity");
+        assert_eq!(svg_number(f64::NEG_INFINITY), "-Infinity");
     }
 
-    /// Coordinates emitted into SVG are quantized to 6 decimal places (well
-    /// below any visible threshold) so 1-ULP f64 differences from compiler or
-    /// hardware variation no longer leak into the byte-identical SVG parity
-    /// (`svg-rendering.test.ts` and the connector arc regression guard).
-    /// The TypeScript `jsFormatNumber` helper in `src/diagram/render-common.tsx`
-    /// must mirror these cases exactly.
     #[test]
-    fn test_js_format_number_quantizes_to_six_decimals() {
+    fn test_svg_number_quantizes_to_six_decimals() {
         // A value that rounds to a "clean" integer collapses to that integer.
-        assert_eq!(js_format_number(100.0000004), "100");
+        assert_eq!(svg_number(100.0000004), "100");
         // A value above .5 in the seventh decimal rounds up.
-        assert_eq!(js_format_number(0.1234567), "0.123457");
+        assert_eq!(svg_number(0.1234567), "0.123457");
         // A value below .5 in the seventh decimal rounds down (banker's-style
         // rounding does NOT apply here -- `(x * 1e6).round()` is half-away-
-        // from-zero, matching JS `Math.round` to-half-up for positives).
-        assert_eq!(js_format_number(0.1234564), "0.123456");
+        // from-zero).
+        assert_eq!(svg_number(0.1234564), "0.123456");
         // 1-ULP siblings of a 6-decimal-clean number both collapse to it.
         let clean = 273.205081_f64;
         let ulp_above = f64::from_bits(clean.to_bits() + 1);
         let ulp_below = f64::from_bits(clean.to_bits() - 1);
-        assert_eq!(js_format_number(ulp_above), js_format_number(clean));
-        assert_eq!(js_format_number(ulp_below), js_format_number(clean));
+        assert_eq!(svg_number(ulp_above), svg_number(clean));
+        assert_eq!(svg_number(ulp_below), svg_number(clean));
         // The two ULP-different arc-radius values from the bug repro both
         // collapse to the same printed string.
         assert_eq!(
-            js_format_number(273.2050807568877),
-            js_format_number(273.20508075688764)
+            svg_number(273.2050807568877),
+            svg_number(273.20508075688764)
         );
         // Trailing zeros are trimmed.
-        assert_eq!(js_format_number(1.5), "1.5");
-        assert_eq!(js_format_number(1.500000), "1.5");
+        assert_eq!(svg_number(1.5), "1.5");
+        assert_eq!(svg_number(1.500000), "1.5");
         // A value whose fractional part rounds to .0 prints without a decimal.
-        assert_eq!(js_format_number(2.0000004), "2");
+        assert_eq!(svg_number(2.0000004), "2");
         // -0 normalizes to 0 even after rounding.
-        assert_eq!(js_format_number(-0.0000001), "0");
+        assert_eq!(svg_number(-0.0000001), "0");
         // Negative values round symmetrically to positive ones.
-        assert_eq!(js_format_number(-0.1234567), "-0.123457");
+        assert_eq!(svg_number(-0.1234567), "-0.123457");
     }
 
     #[test]

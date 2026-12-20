@@ -1,9 +1,9 @@
 # Diagram scene contract (version 1)
 
 The scene is a resolution-independent display list of one model's stock-and-flow view.
-The engine produces it; native renderers draw it.
-It exists so that exactly one implementation decides what a diagram looks like: the geometry behind every number here is computed by the same functions `simlin_diagram::render_svg` uses, and that SVG output is byte-identical to the TypeScript editor's static renderer.
-A renderer that draws this scene faithfully therefore matches the web editor without re-deriving any geometry.
+The engine produces it; the web editor and native renderers draw it.
+It exists so that exactly one implementation decides what a diagram looks like: the geometry behind every number here is computed by the same functions `simlin_diagram::render_svg` uses.
+A renderer that draws this scene faithfully therefore matches the web editor (`src/diagram/scene-canvas/paint.ts`) and the engine's SVG and PNG without re-deriving any geometry.
 
 This document is normative for both producers and consumers.
 
@@ -73,9 +73,9 @@ One canvas unit is one point at zoom 1.
 | `alias`  | 5       | canonical name of the aliased variable, `null` when the target is missing | yes when `ident` is non-null | yes |
 
 - `ident` is the canonical identifier (`simlin_base::common::canonicalize`) of the variable whose simulation series the element displays.
-  An alias displays its target's series, exactly as the web canvas does.
+  An alias displays its target's series.
 - `isArrayed` is true when the variable has an apply-to-all or arrayed equation; the shapes already include the stacked copies.
-  An alias is never arrayed and draws one circle whatever its target's equation, as the web canvas's `Alias.tsx` draws it.
+  An alias is never arrayed and draws one circle whatever its target's equation.
 - `bounds` is a conservative visual box (shapes including stroke width, arrowheads, and the label's estimated box from the same `label_bounds` the SVG renderer uses).
   It is for culling and hit testing, not for fitting; use `contentBounds` to fit.
   It does not cover the label halo's spread, so a consumer culling by `bounds` pads its query rect by at least 8 units (the halo's 4-unit dilation plus its blur).
@@ -87,7 +87,7 @@ One canvas unit is one point at zoom 1.
 
 Draw `shapes` in array order, then the sparkline (when a slot exists and series data is available), then the label.
 This reproduces the SVG group structure: a flow's outer pipe, arrowhead, inner pipe and valve precede its sparkline and label; a stock's rectangles precede its sparkline and label.
-Because labels belong to their element, a later element can cover an earlier element's label, as in the web editor.
+Because labels belong to their element, a later element can cover an earlier element's label.
 
 ## Shapes
 
@@ -106,11 +106,9 @@ Every shape carries a `paint`, a semantic style key resolved by the renderer's t
   - `2` cubic Bézier to `c1x, c1y, c2x, c2y, x, y`
   - `3` close subpath (no operands)
 - Every SVG elliptical arc (connector arcs, arrowhead backs) is converted to cubic Béziers of at most 30 degrees each (so every cubic stays within 1e-6 of its circle's radius), and every SVG `transform` (the cloud's matrix, arrowhead rotation) is already applied, so a consumer never implements arcs or transforms.
-- SVG hit-area helpers (`simlin-connector-bg`, `simlin-arrowhead-bg`) are invisible and are not emitted.
 
 ## Paints
 
-The values are `src/diagram/drawing/*.module.css` over the tokens in `src/diagram/theme.css`.
 Stroke widths are canvas units; they scale with zoom.
 
 | paint             | fill                         | stroke                  | width | notes |
@@ -129,7 +127,7 @@ Stroke widths are canvas units; they scale with zoom.
 | `arrowheadLink`   | `connector`                  | `connector`             | 1     | round join |
 | `group`           | `fieldBackground` at 50% alpha | `textLight`           | 1     | |
 
-Theme tokens:
+Theme tokens, whose values the web takes from `src/diagram/theme.css`:
 
 | token             | light                 | dark                        |
 |-------------------|-----------------------|-----------------------------|
@@ -173,15 +171,15 @@ Theme tokens:
 
 ## Sparklines
 
-A `sparkline` slot is the rectangle `{x, y, width, height}` the web canvas's `Sparkline` component draws into.
+A `sparkline` slot is the rectangle `{x, y, width, height}` that results are drawn in.
 Given the saved simulation times `t` and values `v` for the element's `ident`:
 
 - `xMin = t[0]`, `xSpan = t[last] - t[0]`
 - `yMin = min(0, min(v))`, `yMax = max(0, max(v))`, so the zero axis is in the slot, and `ySpan = (yMax - yMin)`, or `1` when that is zero
 - a point is `(x + width * (t[i] - xMin) / xSpan, y + height - height * (v[i] - yMin) / ySpan)`; NaN values are skipped
 - the line strokes `sparkline` at width 0.5 with round caps; the zero axis is a horizontal line at `v = 0` stroking `textLight` at width 0.75 with round caps, drawn before the line
-- an arrayed variable displays one line per element series (`name[element]` in the simulation results, ordered by name), all sharing one value range computed across every series, stroked in order with the ColorBrewer Dark2 palette the web editor uses (`#1b9e77`, `#d95f02`, `#7570b3`, `#e7298a`, `#66a61e`, `#e6ab02`, `#a6761d`, `#666666`, repeating); a single series uses `sparkline`
-- non-finite values are left out of the range and the line; fewer than two saved times, a zero time span, or no finite value at all draws no sparkline (where the web component's arithmetic produces NaN coordinates and so draws nothing)
+- an arrayed variable displays one line per element series (`name[element]` in the simulation results, ordered by name), all sharing one value range computed across every series, stroked in order with the ColorBrewer Dark2 palette (`#1b9e77`, `#d95f02`, `#7570b3`, `#e7298a`, `#66a61e`, `#e6ab02`, `#a6761d`, `#666666`, repeating); a single series uses `sparkline`
+- non-finite values are left out of the range and the line; fewer than two saved times, a zero time span, or no finite value at all draws no sparkline
 
 ## Stability rules for producers
 

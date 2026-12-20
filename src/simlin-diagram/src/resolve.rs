@@ -76,8 +76,7 @@ impl ResolvedElement<'_> {
         }
     }
 
-    /// The box this element folds into the diagram's fit-to-content bounds,
-    /// matching the web canvas (`computeElementBounds`).
+    /// The box this element folds into the diagram's fit-to-content bounds.
     fn content_bounds(&self, is_arrayed: &dyn Fn(&str) -> bool) -> Option<Rect> {
         match self {
             ResolvedElement::Group(group) => Some(group_bounds(group)),
