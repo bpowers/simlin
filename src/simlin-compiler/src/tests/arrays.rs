@@ -851,9 +851,9 @@ fn a_map_in_a_reduction_is_a_variable_first() {
 
 /// A reduction of one array over a range whose ends the model works out (XMILE
 /// 1.0, section 3.7.1.2, which does not say what an end outside the dimension
-/// or a range of nothing is). It is what the bytecode VM gives: an end is cut to
-/// a whole number and to the dimension, one that is no number is before the
-/// first, and of nothing the sum and the size are 0 and the rest no number.
+/// or a range of nothing is). The rules are Simlin's own: an end is cut to a whole
+/// number and to the dimension, one that is no number is before the first, and of
+/// nothing the sum and the size are 0 and the rest no number.
 #[test]
 fn a_range_whose_ends_move() {
     let head = "dim D = a b c e\nx[a] = 10\nx[b] = 20\nx[c] = 40\nx[e] = 80";

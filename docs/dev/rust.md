@@ -44,7 +44,7 @@ Linux distros ship it as `timeout`; on macOS install via `brew install coreutils
 
 **The budget is CPU-seconds, not seconds.** The cap is wall-clock on a CI runner with four cores, and cargo runs the test binaries one after another, so every CPU-second a test spends on any thread is a quarter of a second of that runner's wall clock, or more on a slow one.
 A test that fans out over rayon finishes in a second on a 32-core desktop and still costs what it costs: libtest's per-test time and a desktop's wall clock both hide it.
-The suite has little room left (the capped step takes 74 to 178 s across CI's runs of main, for suites that cost much the same, and the slow end is the one that matters), so:
+Runners differ by more than a factor of two for one suite, and the slow end is the one that matters, so:
 
 - A test in the default suite is small: well under one CPU-second on a debug build.
   Measure CPU, not wall, with the test alone in its process:

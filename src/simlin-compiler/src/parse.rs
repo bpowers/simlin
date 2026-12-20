@@ -186,8 +186,7 @@ struct Parser<'a> {
 /// What there is for it is the stack of a worker in a browser, which nobody here
 /// can set. Chrome's has 500 KB, by how deep JavaScript goes there (version 149);
 /// Safari's could not be measured. In the module that ships the deepest of each
-/// form takes less than 250 KB of it in V8, for all that is done with an equation,
-/// the bytecode compiler's part included
+/// form takes less than 250 KB of it in V8, for all that is done with an equation
 /// (`src/engine/tests/deep-equations.test.ts`).
 pub const DEEPEST: u32 = 200;
 

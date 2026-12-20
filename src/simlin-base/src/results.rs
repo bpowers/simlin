@@ -122,9 +122,9 @@ impl Specs {
     }
 
     /// Why no run can be made under these specs, if none can: a stop time
-    /// before the start time, or a DT that is not a positive number. The one
-    /// statement both engines refuse specs by. Any positive DT is accepted, however
-    /// small: whether its run can be held is the engine's question.
+    /// before the start time, or a DT that is not a positive number. Any positive DT
+    /// is accepted, however small: whether its run can be held is the engine's
+    /// question.
     pub fn refusal(&self) -> Option<&'static str> {
         if self.stop < self.start {
             Some("end time has to be after start time")

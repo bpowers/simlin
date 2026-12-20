@@ -5,8 +5,8 @@
 //! Faults that people met in models, each by its issue (`gh issue view 578`) and in a
 //! few lines, with what is right: by hand, or by what Vensim gives (the runs under
 //! `test/` that the issue names). The issues about loops and conveyors are in
-//! `issues.rs`. A row of no issue has 0: what the older engine's tests held, or what a
-//! fault that was put in showed nobody to hold.
+//! `issues.rs`. A row of no issue has 0, such as what a fault that was put in showed
+//! nobody to hold.
 
 use super::*;
 use FindingKind::{Dimensions, NoElement, NoElementEquation};
