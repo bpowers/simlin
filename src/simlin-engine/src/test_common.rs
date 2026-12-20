@@ -62,18 +62,6 @@ impl TestProject {
         }
     }
 
-    /// Create a new test project builder with custom sim specs
-    pub fn new_with_specs(name: &str, sim_specs: SimSpecs) -> Self {
-        Self {
-            name: name.to_string(),
-            dimensions: Vec::new(),
-            variables: Vec::new(),
-            units: Vec::new(),
-            sim_specs,
-            datamodel_override: None,
-        }
-    }
-
     /// Set time units for the simulation
     pub fn with_time_units(mut self, units: &str) -> Self {
         self.sim_specs.time_units = Some(units.to_string());
@@ -198,39 +186,6 @@ impl TestProject {
                 .map(|(s, t)| (s.to_string(), t.to_string()))
                 .collect(),
         }];
-        self.dimensions.push(dim);
-        self
-    }
-
-    /// Add a named dimension carrying SEVERAL mappings at once, each an
-    /// optional element map (`&[]` means positional correspondence).
-    ///
-    /// A dimension with two mapping targets is the shape the implicit-axis
-    /// allocator's precedence rule is about (GH #996): one target can be
-    /// claimed by an earlier dependency axis while a later axis needs the
-    /// other. `named_dimension_with_mapping` and
-    /// `named_dimension_with_element_mapping` each declare exactly one, so
-    /// neither can express it.
-    pub fn named_dimension_with_mappings(
-        mut self,
-        name: &str,
-        elements: &[&str],
-        mappings: &[(&str, &[(&str, &str)])],
-    ) -> Self {
-        let mut dim = Dimension::named(
-            name.to_string(),
-            elements.iter().map(|s| s.to_string()).collect(),
-        );
-        dim.mappings = mappings
-            .iter()
-            .map(|(target, element_map)| datamodel::DimensionMapping {
-                target: target.to_string(),
-                element_map: element_map
-                    .iter()
-                    .map(|(s, t)| (s.to_string(), t.to_string()))
-                    .collect(),
-            })
-            .collect();
         self.dimensions.push(dim);
         self
     }
@@ -360,12 +315,6 @@ impl TestProject {
     pub fn array_const(self, name_with_dims: &str, value: f64) -> Self {
         let (name, dims) = parse_array_declaration(name_with_dims);
         self.array_aux_direct(&name, dims, &value.to_string(), None)
-    }
-
-    /// Add an array constant with units using "name[dims]" notation
-    pub fn array_const_with_units(self, name_with_dims: &str, value: f64, units: &str) -> Self {
-        let (name, dims) = parse_array_declaration(name_with_dims);
-        self.array_aux_direct(&name, dims, &value.to_string(), Some(units))
     }
 
     /// Add an array auxiliary using "name[dims]" notation

@@ -184,9 +184,4 @@ impl Diagnostic {
     pub fn mismatched_read(&self) -> Option<&simlin_base::common::MismatchedRead> {
         self.error.mismatched_read()
     }
-
-    /// Whether this diagnostic is `code` raised on `category`'s surface.
-    pub fn is(&self, category: DiagnosticCategory, code: ErrorCode) -> bool {
-        self.category() == category && self.code() == code
-    }
 }
