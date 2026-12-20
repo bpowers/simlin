@@ -8,9 +8,11 @@
 //! made between, so a rename is told from what it leaves: one name gone, another
 //! come, and all around them the same. It matters for what only the file knows
 //! of the variable, which should follow it (a graph that plots it, a range for
-//! its slider); what the project knows is written either way.
+//! its slider); what the project knows is written either way. One that is not
+//! told is a variable deleted and another made, so what is said of a deleted one
+//! is said of it, where a wrong one would have a graph show another variable.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 use std::mem::discriminant;
 
@@ -63,8 +65,8 @@ fn of_model(before: &Model, after: &Model) -> Renames {
         come: is.iter().filter(|(n, _)| !was.contains_key(*n)).collect(),
         renamed: BTreeMap::new(),
     };
-    found.by_place(before, after);
     found.by_use(&was, &is);
+    found.by_place(before, after);
     found.by_definition(before, after);
     let spelled = |name: String| is[&name].get_ident().to_string();
     Renames {
@@ -96,7 +98,8 @@ impl Found<'_> {
         }
     }
 
-    /// One that is drawn where the other was.
+    /// One that is drawn where the other was and has its equation. The place alone
+    /// says nothing, since the layout may give a new variable that of a deleted one.
     fn by_place(&mut self, before: &Model, after: &Model) {
         for (View::StockFlow(was), View::StockFlow(is)) in before.views.iter().zip(&after.views) {
             let left = was.elements.iter().filter_map(place);
@@ -104,29 +107,38 @@ impl Found<'_> {
             let new = is.elements.iter().filter_map(place);
             let new = only(new.filter(|(_, name)| self.come.contains_key(name)));
             for (at, from) in left {
-                if let (Some(from), Some(Some(to))) = (from, new.get(&at)) {
+                if let (Some(from), Some(Some(to))) = (from, new.get(&at))
+                    && let (Some(was), Some(is)) = (self.gone.get(&from), self.come.get(to))
+                    && computes_the_same(was, is)
+                {
                     self.pair(&from, to);
                 }
             }
         }
     }
 
-    /// One that an equation reads where it read the other, with nothing else in
-    /// the equation changed.
+    /// One that equations read where they read the other, with nothing else in
+    /// them changed, and that they agree on: a variable that two have taken the
+    /// place of, or one that has taken the place of two, was not renamed.
     fn by_use(&mut self, was: &Variables, is: &Variables) {
+        let mut pairs = BTreeSet::new();
         for (name, was) in was {
-            if self.gone.is_empty() || self.come.is_empty() {
-                return;
-            }
             let Some(is) = is.get(name) else { continue };
             let (was, is) = (was.expression_texts(), is.expression_texts());
             if was.len() != is.len() {
                 continue;
             }
             for ((_, was), (_, is)) in was.iter().zip(&is) {
-                for (from, to) in names_that_differ(was, is).into_iter().flatten() {
-                    self.pair(&from, &to);
-                }
+                pairs.extend(names_that_differ(was, is).into_iter().flatten());
+            }
+        }
+        pairs.retain(|(from, to)| self.gone.contains_key(from) && self.come.contains_key(to));
+        let of_one = only(pairs.iter().map(|(from, to)| (to, from)));
+        for (from, to) in only(pairs.iter().map(|(from, to)| (from, to))) {
+            if let Some(to) = to
+                && of_one[to].is_some()
+            {
+                self.pair(from, to);
             }
         }
     }
@@ -163,6 +175,13 @@ impl Found<'_> {
                 self.pair(&from, to);
             }
         }
+    }
+}
+
+fn computes_the_same(was: &Variable, is: &Variable) -> bool {
+    match (was, is) {
+        (Variable::Module(was), Variable::Module(is)) => was.model_name == is.model_name,
+        _ => was.expression_texts() == is.expression_texts(),
     }
 }
 

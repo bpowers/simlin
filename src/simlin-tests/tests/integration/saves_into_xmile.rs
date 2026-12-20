@@ -507,16 +507,17 @@ fn any_edit_of_any_file_changes_what_it_edits_and_nothing_else() {
     assert!(n == 0, "{n} are not right:\n{}", wrong.join("\n"));
 }
 
-/// A few files of every kind there is: Stella's own with modules, arrays, tables
-/// and interface pages, its draft format, and others' tools'.
+/// A few small files of every kind there is: Stella's own with modules, arrays,
+/// tables and an interface page, its draft format, and others' tools'.
 const FEW: &[&str] = &[
-    "test/conveyors/sir_social_distancing_mixnot.stmx",
-    "test/conveyors/depreciate.stmx",
-    "test/land_model/land_model.stmx",
+    "test/ai-information/WithModulesAndArrays.stmx",
     "test/test-models/samples/arrays/non-a2a/non-a2a-gf.stmx",
-    "test/test-models/samples/bpowers-hares_and_lynxes_modules/model_legacy.stmx",
-    "test/test-models/samples/teacup/teacup_w_diagram.xmile",
+    "test/test-models/samples/teacup/teacup_legacy.stmx",
+    "test/test-models/samples/SIR/SIR.stmx",
+    "test/cross_element_ltm/cross_element.stmx",
     "test/logistic_growth_ltm/logistic_growth.stmx",
+    "test/test-models/tests/lookups_inline/test_lookups_inline.xmile",
+    "test/test-models/tests/non_negative_all/test_non_negative_all1.xmile",
 ];
 
 #[test]
@@ -745,18 +746,74 @@ fn a_renamed_variable_keeps_what_only_the_file_knows_of_it() {
     let unread = text.replace("a + 1", "2");
     assert_eq!(save_edit(&unread, rename("a", "c")).0, renamed(&unread));
 
-    // A variable that takes the place of another is not the other.
-    let mut project = open(&unread);
-    for op in [delete("a"), {
-        let mut new = project.models[0].get_variable("a").unwrap().clone();
-        new.set_ident("c".to_string());
-        new.set_scalar_equation("7");
-        let Variable::Aux(new) = new else { panic!() };
-        ModelOperation::UpsertAux(new)
-    }] {
-        project = landed(&project, vec![], vec![op]).unwrap();
+    // A variable that takes the place of another is not the other, even where it is
+    // drawn.
+    let drawn = r#"		<views>
+			<view>
+				<aux x="9" y="9" name="a"/>
+			</view>
+		</views>
+	</model>
+"#;
+    let text = unread.replace("\t</model>\n", drawn);
+    let named = |x: f64| {
+        ViewElement::Aux(view_element::Aux {
+            name: "c".to_string(),
+            uid: 9,
+            x,
+            y: 9.0,
+            label_side: view_element::LabelSide::Bottom,
+            compat: None,
+        })
+    };
+    for (equation, x, is_it) in [("1", 9.0, true), ("7", 9.0, false), ("1", 50.0, false)] {
+        // The box makes the variable, as a person draws one.
+        let ops = vec![edit_view(vec![named(x)], vec![1]), set("c", equation)];
+        let project = landed(&open(&text), vec![], ops).unwrap();
+        assert!(project.models[0].get_variable("a").is_none());
+        let saved = save(&text, &project);
+        assert_eq!(saved.written_anew, None);
+        assert_eq!(saved.text.contains("isee:range"), is_it, "{equation} {x}");
     }
-    assert!(!save(&unread, &project).text.contains("isee:range"));
+}
+
+/// A variable that equations read where they read another was renamed when they
+/// agree on it. One that two have taken the place of was not, and one that has
+/// taken the place of two is neither.
+#[test]
+fn equations_agree_on_a_rename() {
+    let text = |b: &str, d: &str| {
+        let one = |(name, mark, equation): (&str, &str, &str)| {
+            format!("\t\t\t<aux name=\"{name}\"{mark}><eqn>{equation}</eqn></aux>\n")
+        };
+        let (a, z) = (("a", " isee:x=\"1\"", "1"), ("z", " isee:x=\"2\"", "2"));
+        file("", &[a, z, ("b", "", b), ("d", "", d)].map(one).concat())
+    };
+    let new = |name: &str| {
+        ModelOperation::UpsertAux(Aux {
+            ident: name.to_string(),
+            equation: Equation::Scalar("7".to_string()),
+            documentation: String::new(),
+            units: None,
+            gf: None,
+            ai_state: None,
+            uid: None,
+            compat: Compat::default(),
+        })
+    };
+    let rows = [
+        (("a + 1", "a + 2"), ("c + 1", "c + 2"), true),
+        (("a + 1", "a + 2"), ("c + 1", "e + 2"), false),
+        (("a + z", "z"), ("c + c", "c"), false),
+    ];
+    for (was, is, is_it) in rows {
+        let text = text(was.0, was.1);
+        let ops = vec![delete("a"), delete("z"), new("c"), new("e")];
+        let ops = [ops, vec![set("b", is.0), set("d", is.1)]].concat();
+        let saved = save(&text, &landed(&open(&text), vec![], ops).unwrap());
+        assert_eq!(saved.written_anew, None);
+        assert_eq!(saved.text.contains("isee:x"), is_it, "{was:?} {is:?}");
+    }
 }
 
 /// The names a deleted variable leaves behind are told of. A group's list of its
@@ -959,7 +1016,8 @@ fn a_mark_of_what_an_equation_was_goes_with_it() {
 /// anew.
 #[test]
 fn a_file_edited_all_day_does_not_drift() {
-    let text = with_pages();
+    let path = "../../test/test-models/tests/delays2/delays.xmile";
+    let text = std::fs::read_to_string(path).unwrap();
     let (mut project, mut now) = (open(&text), text.clone());
     for kind in KINDS.iter().chain(KINDS) {
         let Some(next) = edited(&project, kind, 0) else {
@@ -973,13 +1031,9 @@ fn a_file_edited_all_day_does_not_drift() {
         (project, now) = (next, saved.text);
     }
     // All that only Stella reads of its pages is there, under the names of now.
-    let pages = |text: &str| -> Vec<usize> {
-        let views = text.split("<view ");
-        let pages = views.filter(|view| view.contains("type=\"interface\""));
-        pages.map(|page| page.matches('<').count()).collect()
-    };
-    assert!(pages(&text).len() > 3);
-    assert_eq!(pages(&now), pages(&text));
+    let shown = |text: &str| ["<entity ", "<plot ", "<graph "].map(|tag| text.matches(tag).count());
+    assert!(shown(&text).iter().all(|n| *n > 3), "{:?}", shown(&text));
+    assert_eq!(shown(&now), shown(&text));
 }
 
 /// Where the edit cannot be made in the file, the project is written alone, and
