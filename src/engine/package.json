@@ -49,7 +49,7 @@
   ],
   "devDependencies": {
     "@rstest/core": "^0.11.0",
-    "@types/node": "^25.2.0",
+    "@types/node": "^24.19.5",
     "@typescript-eslint/eslint-plugin": "^8.63.0",
     "@typescript-eslint/parser": "^8.63.0",
     "@typescript/native": "npm:typescript@^7.0.2",
