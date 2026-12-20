@@ -13,6 +13,12 @@
   --rp-c-brand-tint: rgba(200, 54, 57, 0.08);
 }
 
+/* Between a phone's width and a desk's, the navbar has a button for the
+   languages, versions and themes to choose from. The site has none of them. */
+.rp-nav-hamburger__md {
+  display: none !important;
+}
+
 /* Shared centered content column (Infima-style container). */
 .simlin-container {
   max-width: 1320px;

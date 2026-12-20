@@ -3,7 +3,7 @@
 // Version 2.0, that can be found in the LICENSE file.
 
 import React from 'react';
-import { Helmet } from 'rspress/runtime';
+import { Head } from '@rspress/core/runtime';
 
 import { PopulationModel } from './PopulationModel';
 
@@ -51,10 +51,10 @@ const features: Feature[] = [
 export function HomePage(): React.ReactElement {
   return (
     <main>
-      <Helmet>
+      <Head>
         <title>Simlin system dynamics software | Simlin</title>
         <meta name="description" content="System dynamics modeling software" />
-      </Helmet>
+      </Head>
       <header className="simlin-hero">
         <div className="simlin-container simlin-hero-container">
           <h1 className="simlin-hero-title">Simlin</h1>

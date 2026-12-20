@@ -3,20 +3,19 @@
 // Version 2.0, that can be found in the LICENSE file.
 
 import React from 'react';
-import Theme from 'rspress/theme';
+import { Layout as DefaultLayout } from '@rspress/core/theme-original';
 
 import { HomePage } from './HomePage';
 import { SiteFooter } from './SiteFooter';
 
 // The default Layout resolves HomeLayout through this module (the `@theme`
-// virtual module), so exporting our HomePage as HomeLayout replaces the stock
+// alias), so exporting our HomePage as HomeLayout replaces the stock
 // hero/features home page; the `bottom` slot renders the footer site-wide.
-const Layout = (): React.ReactElement => <Theme.Layout bottom={<SiteFooter />} />;
+export const Layout = (): React.ReactElement => <DefaultLayout bottom={<SiteFooter />} />;
+export { HomePage as HomeLayout };
 
-export default {
-  ...Theme,
-  Layout,
-  HomeLayout: HomePage,
-};
+// The navbar holds the site's few links and no search box; the default one is
+// drawn even when `search` is off in the config.
+export const Search = (): null => null;
 
-export * from 'rspress/theme';
+export * from '@rspress/core/theme-original';

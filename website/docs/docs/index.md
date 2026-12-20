@@ -1,5 +1,6 @@
 ---
 title: The Simlin App
+outline: false
 ---
 
 # The Simlin App

@@ -17,10 +17,10 @@
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@rspress/core": "^2.2.0",
     "eslint": "^9.39.5",
     "@types/react": "^19.3.4",
     "prettier": "^3.10.3",
-    "rspress": "^1.47.2",
     "typescript": "npm:@typescript/typescript6@^6.0.2"
   },
   "browserslist": {

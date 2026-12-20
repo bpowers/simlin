@@ -1,5 +1,6 @@
 ---
 title: Editor Cheat Sheet
+outline: false
 ---
 
 # Editor Cheat Sheet

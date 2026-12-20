@@ -1,5 +1,7 @@
 ---
 title: Hi Hi
+sidebar: placeholder
+outline: false
 date: 2021-04-19
 ---
 
