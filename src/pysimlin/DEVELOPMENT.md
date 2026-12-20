@@ -75,7 +75,7 @@ uv run mypy simlin
 
 # Linting
 uv run ruff check simlin tests
-uv run black --check simlin tests
+uv run ruff format --check simlin tests
 ```
 
 ### Notebook widget assets
@@ -434,7 +434,7 @@ Then update `_ffi_build.py` to use debug library path.
 
 ## Contributing
 
-1. Follow existing code style (black, ruff)
+1. Follow existing code style (ruff check and ruff format)
 2. Add tests for new features
 3. Update type hints
 4. Run full test suite before submitting

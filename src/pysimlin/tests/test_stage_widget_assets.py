@@ -376,18 +376,17 @@ class TestSetupPyGuard:
     @pytest.fixture
     def setup_module(self, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
         # setup.py belongs to the checkout, not to the wheel, and loading it
-        # runs setup() -- which needs the build environment the dev extra and
-        # `make build` provide: setuptools >= 70.1 (setup.py subclasses
-        # setuptools' own bdist_wheel, which older versions do not carry) and,
-        # since cffi_modules makes cffi import simlin/_ffi_build.py, a built
-        # libsimlin.a. Guard on the one fact that decides all of them rather
-        # than on each build input in turn: which inputs an environment
-        # happens to supply varies per runner image (actions/setup-python
-        # bundles setuptools for 3.11 but not for 3.12+), so enumerating them
-        # makes every future build input a new way for this to fail in a job
-        # that cannot fix it. The pure guard is covered above regardless.
+        # runs setup() -- which needs the build environment the dev extra
+        # provides: setuptools >= 70.1 (setup.py subclasses setuptools' own
+        # bdist_wheel, which older versions do not carry) and cffi. Guard on
+        # the one fact that decides all of them rather than on each build
+        # input in turn: which inputs an environment happens to supply varies
+        # per runner image (actions/setup-python bundles setuptools for 3.11
+        # but not for 3.12+), so enumerating them makes every future build
+        # input a new way for this to fail in a job that cannot fix it. The
+        # pure guard is covered above regardless.
         if _testing_an_installed_wheel():
-            pytest.skip("setup.py is loadable only from a built source checkout")
+            pytest.skip("setup.py is loadable only from a source checkout")
         setup_py = SCRIPT.parent.parent / "setup.py"
         monkeypatch.setattr(sys, "argv", ["setup.py", "--name"])
         monkeypatch.chdir(setup_py.parent)

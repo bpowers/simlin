@@ -91,6 +91,13 @@ def _header_to_cdef(header_text: str) -> str:
 
 
 def _get_library_path() -> str:
+    """Where the static library is or, when it is not built, where it will be.
+
+    A missing one is not an error here: setuptools runs this file to read the
+    project's metadata too, which `uv lock` asks for on machines without Rust
+    (GitHub's security updates of uv.lock). ``setup.py`` refuses to build the
+    extension without it.
+    """
     lib_name = "libsimlin.a"
 
     # An explicit pin wins over the search below: a build driver that just ran
@@ -98,8 +105,6 @@ def _get_library_path() -> str:
     # silently links a stale engine into the extension (GH #682).
     pinned = os.environ.get("SIMLIN_STATIC_LIB")
     if pinned:
-        if not Path(pinned).exists():
-            raise RuntimeError(f"SIMLIN_STATIC_LIB={pinned} does not exist")
         return pinned
 
     # Common locations: native release, cross-target release, then debug
@@ -113,12 +118,7 @@ def _get_library_path() -> str:
         *list((libsimlin_dir / "target").glob("*/release/" + lib_name)),
         libsimlin_dir / "target" / "debug" / lib_name,
     ]
-    for path in candidates:
-        if path.exists():
-            return str(path)
-    raise RuntimeError(
-        f"libsimlin library not found. Build with: cd {libsimlin_dir} && cargo build --release"
-    )
+    return str(next((path for path in candidates if path.exists()), candidates[0]))
 
 
 # The ffibuilder setup below is only needed at build time (when running from
