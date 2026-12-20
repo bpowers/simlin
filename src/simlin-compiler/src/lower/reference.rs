@@ -9,7 +9,7 @@ use super::equation::{Active, Context, Where};
 use super::expand::too_many_axes;
 use super::expression::{are_given, several};
 use super::models::unknown_variable;
-use super::{Class, Fault, Inner, Lower, Lowered, fault, listed};
+use super::{Class, Fault, Here, Inner, Lower, Lowered, fault, listed};
 use crate::dims::{DimId, MapId, NONE, Pairing};
 use crate::finding::{FindingKind, Misread};
 use crate::ir::{AXES, Access, Axis, AxisId, AxisSet, ExprId, Index, Op, VarId, bits};
@@ -212,6 +212,10 @@ impl Lower<'_> {
                 read_at
             }
         };
+        // What an index is worked out from is not what a reduction is of.
+        if read == Read::Through && cx.on.is_none() {
+            self.note_here(own, subscripts, &read_at, span);
+        }
         let mut indexes: Vec<Index> = cx.outer[..outer].to_vec();
         let mut stars: Vec<(usize, Star)> = Vec::new();
         for s in read_at {
@@ -233,6 +237,37 @@ impl Lower<'_> {
                 .set_before(access, outer + dimension, before);
         }
         Ok(access)
+    }
+
+    /// Notes a reference that is to an array where the equation is, for the reduction it
+    /// is in to tell of ([`Lower::warn_of_one`]). An element that is named, or that a
+    /// number is worked out for, is one that somebody chose.
+    fn note_here(
+        &mut self,
+        own: &[Axis],
+        subscripts: Option<&[NodeId]>,
+        read_at: &[Subscript],
+        span: Span,
+    ) {
+        let is_equations = |&(d, &n): &(&Axis, &NodeId)| match self.ast.node(n) {
+            Node::Position(_) => true,
+            Node::Name(s) => self.fixed(*d, n).is_none() && self.flat.dims.named(s).is_some(),
+            _ => false,
+        };
+        let by_name = subscripts.is_none();
+        let subscripts = own.iter().zip(subscripts.unwrap_or_default());
+        let subscripts: Vec<Span> = subscripts
+            .filter(is_equations)
+            .map(|(_, &n)| self.ast.span(n))
+            .collect();
+        let is_here = |s: &Subscript| matches!(s, Subscript::At(_));
+        if !subscripts.is_empty() || by_name && read_at.iter().any(is_here) {
+            self.axes.inner.here.push(Here {
+                span,
+                subscripts,
+                dimensions: own.len(),
+            });
+        }
     }
 
     /// Gives what a reference goes through its part of `indexes`: where

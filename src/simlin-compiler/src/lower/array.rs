@@ -9,10 +9,10 @@ use std::collections::BTreeMap;
 
 use super::equation::{Context, Where};
 use super::reference::{Read, Star};
-use super::{Class, Equation, Lower, Lowered, Target, Var, fault, listed, set_of};
+use super::{Class, Equation, Inner, Lower, Lowered, Target, Var, fault, listed, set_of};
 use crate::belt::Part;
 use crate::dims::{DimId, Pairing};
-use crate::finding::FindingKind;
+use crate::finding::{FindingKind, Place};
 use crate::function::Function;
 use crate::ir::{
     AXES, Access, ArrayFunction, Axis, AxisId, AxisSet, Binary, ExprId, Index, Op, Reducer,
@@ -89,6 +89,10 @@ impl Lower<'_> {
         if !inner.ranges.is_empty() {
             return Ok(self.within(function, x, along, &inner.ranges));
         }
+        // A conveyor by itself has what is on it.
+        if !matches!(self.flat.exprs.op(x), Op::Load(v, _) if self.is_conveyor(v)) {
+            self.warn_of_one(function, &inner, self.ast.span(arg));
+        }
         let reducer = match function {
             // Of what is on a conveyor that is its own value.
             Function::Sum => return Ok(self.flat.exprs.push(Op::Reduce(Reducer::Sum, along, x))),
@@ -112,6 +116,68 @@ impl Lower<'_> {
             }
         };
         Ok(self.flat.exprs.push(Op::Reduce(reducer, along, x)))
+    }
+
+    /// Tells of a reduction that goes along nothing though there are arrays in it: each is
+    /// the value for the equation's element, since subscripts that are the equation's
+    /// dimensions "can be omitted" (XMILE 1.0 section 3.7.1). Whoever wrote `MEAN(A)` may
+    /// well mean "all elements in array A", as the examples there do.
+    fn warn_of_one(&mut self, function: Function, inner: &Inner, span: Span) {
+        let Some(text) = self.text.filter(|_| inner.axes() == 0) else {
+            return;
+        };
+        let scope = &self.flat.scopes[self.flat.var(text.var).scope as usize];
+        // The library's own models are not what a person wrote.
+        let Some(model) = self.project.models.get(scope.model) else {
+            return;
+        };
+        let clause = &model.variables[(text.var.0 - scope.first) as usize].clauses;
+        let clause = &clause[text.clause as usize];
+        let written = if text.initial {
+            &clause.initial
+        } else {
+            &clause.equation
+        };
+        let written = written.as_deref().unwrap_or_default();
+        let part = |from: u32, to: u32| &written[from as usize..to as usize];
+        let (mut are, mut whole) = (Vec::new(), Vec::new());
+        for here in &inner.here {
+            let is = format!("'{}'", part(here.span.start, here.span.end));
+            if are.contains(&is) {
+                continue;
+            }
+            are.push(is);
+            let (mut all, mut from) = (String::new(), here.span.start);
+            for subscript in &here.subscripts {
+                all += &format!("{}*", part(from, subscript.start));
+                from = subscript.end;
+            }
+            all += part(from, here.span.end);
+            if here.subscripts.is_empty() {
+                all += &format!("[{}]", vec!["*"; here.dimensions].join(","));
+            }
+            whole.push(format!("'{all}'"));
+        }
+        if are.is_empty() {
+            return;
+        }
+        let message = format!(
+            "{} {} for this element alone, so {} has one value: write {} for all elements",
+            listed(&are),
+            if are.len() == 1 {
+                "is here the value"
+            } else {
+                "are here the values"
+            },
+            function.name().to_uppercase().replace('_', " "),
+            listed(&whole)
+        );
+        let place = Place {
+            clause: text.clause as usize,
+            initial: text.initial,
+            span,
+        };
+        self.warn(text.var, FindingKind::OneValue, Some(place), message);
     }
 
     /// A reduction along ranges whose ends the model works out: of all of each
@@ -180,6 +246,12 @@ impl Lower<'_> {
             }
             Ok(xs[0])
         })?;
+        let (from, to) = (self.ast.span(args[0]).start, self.ast.span(args[1]).end);
+        let span = Span {
+            start: from,
+            end: to,
+        };
+        self.warn_of_one(Function::VectorSelect, &inner, span);
         let along = inner.axes();
         for &a in &args[2..] {
             xs.push(self.expression(cx, a, read)?);

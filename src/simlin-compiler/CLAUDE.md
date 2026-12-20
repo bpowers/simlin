@@ -75,7 +75,7 @@ What holds there:
 
 - **Nothing runs that is refused, and nothing runs in silence.**
   Where a meaning is not settled the answer is a refusal that says so, never a number.
-  What a model that runs has wrong all the same is a warning (`FindingKind::is_warning`): a read past the end of a dimension at every time or a lookup in an element's table without points (`lower/past_end.rs`), a connection of a module to no port, and what `lower/notes.rs` has.
+  What a model that runs has wrong all the same is a warning (`FindingKind::is_warning`): a read past the end of a dimension at every time or a lookup in an element's table without points (`lower/past_end.rs`), a function of an array that goes along none, as `SUM(pop)` in an equation over what `pop` is over (`Lower::warn_of_one`), a connection of a module to no port, and what `lower/notes.rs` has.
 - **An element's name alone has a meaning only where it can have one.**
   In a subscript it is an element of the dimension there; in what is worked out for one it is its number, and refused where that is not the same on the whole of that dimension or on one named beside it.
   Anywhere else it is written with its dimension, `Region.north`.

@@ -280,6 +280,7 @@ impl From<simlin_base::ErrorCode> for SimlinErrorCode {
             // A declared element with no equation likewise collapses to the
             // wire Generic code; the message names the variable and elements.
             simlin_base::ErrorCode::MissingElementEquation => SimlinErrorCode::Generic,
+            simlin_base::ErrorCode::ArrayFunctionOfOneValue => SimlinErrorCode::Generic,
             // A save step off the step grid likewise collapses to the wire
             // Generic code; the message says what the saved rows are.
             simlin_base::ErrorCode::SaveStepOffTheStepGrid => SimlinErrorCode::Generic,

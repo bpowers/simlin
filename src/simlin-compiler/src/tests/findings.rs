@@ -8,12 +8,13 @@
 use super::*;
 use crate::compiled::check;
 use crate::finding::{Misread, Place};
+use crate::function::Function as F;
 use crate::lower::Models;
 use crate::project::{At, Elements, Kind};
 use FindingKind::{
-    Arguments, Dimensions, Duplicate, NoElement, NoEquation, NoPoints, NoPort, PastEnd, Subscript,
-    Syntax, Table, Unfinished, UnknownDimension, UnknownFunction, UnknownModel, UnknownVariable,
-    Unsupported,
+    Arguments, Dimensions, Duplicate, NoElement, NoEquation, NoPoints, NoPort, OneValue, PastEnd,
+    Subscript, Syntax, Table, Unfinished, UnknownDimension, UnknownFunction, UnknownModel,
+    UnknownVariable, Unsupported,
 };
 
 /// Each finding as `model.variable kind clause[initial] start..end`.
@@ -987,6 +988,162 @@ fn a_read_of_no_element_is_told() {
     warns(
         "dim A = young old\nmodule m = sub\nmodule n = sub\nmodel sub\nc[A] = A\nd[A] = c[A - 1]",
         &[("sub.d", PastEnd, "the equation for 'young' reads 'c'")],
+    );
+}
+
+/// A function that makes one value of an array, where what it is given has arrays and
+/// goes along none of them (#1051): each is the value for the equation's element.
+#[test]
+fn a_function_of_an_array_that_is_given_one_value_is_told() {
+    let head = "dim R = north south east\ndim P = p1 p2\npop[R] = R\n\"w 2\"[R] = 2\nm[R,P] = R\n\
+                n = 1\ntable t[R] = (0,1) (1,2)\nt[north] = (0,1) (1,3)\n";
+    let whole = |x: &str| format!("write '{x}' for all elements");
+    let call = |f: F, given: usize, x: &str| {
+        let reduced = f.reduced(given);
+        let args: Vec<&str> = (0..given)
+            .map(|i| if i < reduced { x } else { "0" })
+            .collect();
+        format!("{}({})", f.name(), args.join(", "))
+    };
+    // Of each function there is, however many arguments it may be given.
+    let mut told = Vec::new();
+    for &f in F::ALL {
+        let (fewest, most) = f.arity();
+        for given in fewest..=most.min(5) {
+            if f.reduced(given) == 0 {
+                continue;
+            }
+            told.push(f);
+            let says = format!(
+                "so {} has one value: ",
+                f.name().to_uppercase().replace('_', " ")
+            );
+            let one = format!("{head}y[R] = {}", call(f, given, "pop * 2"));
+            warns(
+                &one,
+                &[("main.y", OneValue, &format!("{says}{}", whole("pop[*]")))],
+            );
+            warns(
+                &format!("{head}y[R] = {}", call(f, given, "pop[*] * 2")),
+                &[],
+            );
+            warns(&format!("{head}y[R] = {}", call(f, given, "n * 2")), &[]);
+        }
+    }
+    let all = [
+        F::Max,
+        F::Min,
+        F::Mean,
+        F::Sum,
+        F::Prod,
+        F::Size,
+        F::Stddev,
+        F::VectorSelect,
+    ];
+    assert_eq!(told, all);
+
+    for (over, x, want) in [
+        (
+            "R",
+            "pop",
+            Some(
+                "'pop' is here the value for this element alone, so SUM has one value: write 'pop[*]' for all elements",
+            ),
+        ),
+        (
+            "R",
+            "pop[R] + 1",
+            Some(
+                "'pop[R]' is here the value for this element alone, so SUM has one value: write 'pop[*]' for all elements",
+            ),
+        ),
+        (
+            "R",
+            "pop * \"w 2\" / pop",
+            Some(
+                "'pop' and '\"w 2\"' are here the values for this element alone, so SUM has one value: write 'pop[*]' and '\"w 2\"[*]' for all elements",
+            ),
+        ),
+        ("R", "-pop", Some("write 'pop[*]'")),
+        ("R", "IF pop > 1 THEN n ELSE 0", Some("write 'pop[*]'")),
+        ("R", "pop[@1]", Some("write 'pop[*]'")),
+        ("R", "m[R, p1]", Some("write 'm[*, p1]'")),
+        ("R,P", "m", Some("write 'm[*,*]'")),
+        ("R,P", "m[R,P]", Some("write 'm[*,*]'")),
+        ("R", "MAX(pop, 2)", Some("write 'pop[*]'")),
+        ("R", "PREVIOUS(pop, 0)", Some("write 'pop[*]'")),
+        ("R", "SMTH1(pop, 2)", Some("write 'pop[*]'")),
+        ("R", "LOOKUP(t, n)", Some("write 't[*]'")),
+        // What a function in it goes along is that one's.
+        ("R", "pop * SUM(pop[*])", Some("write 'pop[*]'")),
+        // What is said to be written runs, and there is no more to say of it.
+        ("R", "pop[*] * \"w 2\"[*] / pop[*]", None),
+        ("R", "-pop[*]", None),
+        ("R", "IF pop[*] > 1 THEN n ELSE 0", None),
+        ("R", "m[*, p1]", None),
+        ("R,P", "m[*,*]", None),
+        ("R", "MAX(pop[*], 2)", None),
+        ("R", "PREVIOUS(pop[*], 0)", None),
+        ("R", "SMTH1(pop[*], 2)", None),
+        ("R", "LOOKUP(t[*], n)", None),
+        ("R", "pop[*] * SUM(pop[*])", None),
+        // Something goes along an array, and the rest is beside each of its elements.
+        ("R", "pop * \"w 2\"[*]", None),
+        ("R", "m", None),
+        ("R", "m[R,*]", None),
+        ("P", "pop", None),
+        ("R", "pop[1:n]", None),
+        ("R", "SUM(pop[*])", None),
+        ("R", "RANK(pop, 1)", None),
+        // One element that is named, or worked out, is one that somebody chose.
+        ("R", "pop[north]", None),
+        ("R", "pop[2]", None),
+        ("R", "\"w 2\"[pop]", None),
+        ("R", "R", None),
+        ("R", "3", None),
+    ] {
+        let want: Vec<_> = want
+            .iter()
+            .map(|says| ("main.y", OneValue, *says))
+            .collect();
+        warns(&format!("{head}y[{over}] = SUM({x})"), &want);
+    }
+    warns(&format!("{head}y = SUM(pop) + SUM(n)"), &[]);
+    warns(&format!("{head}y[R] = MAX(pop, 2) + MEAN(pop, n)"), &[]);
+    warns(
+        &format!("{head}y[R] = VECTOR SELECT(\"w 2\"[*], pop, 0, 0, 0)"),
+        &[],
+    );
+
+    // Once, for however many elements and wherever the model is used, and at its place.
+    let once = "write 'pop[*]'";
+    for (rest, whose) in [
+        ("y[R] = 1\ny[north] = SUM(pop)", "main.y"),
+        ("y[R] = SUM(pop)\ny[north] = 1", "main.y"),
+        ("y[R] = 1\ninit y = SUM(pop)", "main.y"),
+        ("stock y[R] = SUM(pop) + pop", "main.y"),
+    ] {
+        warns(&format!("{head}{rest}"), &[(whose, OneValue, once)]);
+    }
+    warns(
+        "dim R = a b\nmodule k = sub\nmodule l = sub\nmodel sub\npop[R] = 1\ny[R] = SUM(pop)",
+        &[("sub.y", OneValue, once)],
+    );
+    // What no element has is not a part of the model.
+    warns(
+        &format!("{head}y[R] = SUM(pop)\ny[north] = 1\ny[south] = 1\ny[east] = 1"),
+        &[],
+    );
+    let (compiled, _) =
+        compile(&format!("{head}y[R] = 1 + SUM(pop * 2)"), Limits::default()).unwrap();
+    assert_eq!(shown(compiled.warnings()), ["main.y OneValue 0 8..15"]);
+
+    // A conveyor by itself has what is on it, which is many.
+    let belt = "dim R = a b\nconveyor c[R] = 6 + in - out | len 3\nin[R] = 1\n";
+    warns(&format!("{belt}y[R] = SUM(c) + MAX(c)"), &[]);
+    warns(
+        &format!("{belt}y[R] = SUM(c * 2)"),
+        &[("main.y", OneValue, "write 'c[*]'")],
     );
 }
 

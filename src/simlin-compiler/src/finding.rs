@@ -101,6 +101,9 @@ pub enum FindingKind {
     /// A lookup in an element's own table that has no points. The model runs, and
     /// it is not a number.
     NoPoints,
+    /// A function that makes one value of an array and is given one value of it: `SUM(pop)`
+    /// in an equation over what `pop` is over. The model runs, and it is that value.
+    OneValue,
     /// A connection of a module that gives no port of it a value. The model
     /// runs without.
     NoPort,
@@ -180,6 +183,7 @@ impl FindingKind {
             self,
             FindingKind::PastEnd
                 | FindingKind::NoPoints
+                | FindingKind::OneValue
                 | FindingKind::NoPort
                 | FindingKind::RepeatedFlow
                 | FindingKind::NoElement

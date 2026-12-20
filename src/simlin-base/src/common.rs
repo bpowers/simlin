@@ -171,6 +171,11 @@ pub enum ErrorCode {
     /// subrange its arms cover, so that no fabricated element exists to warn
     /// about (GH #1059).
     MissingElementEquation,
+    /// A function that makes one value of an array is given one value of it, as
+    /// `SUM(pop)` is in an equation over what `pop` is over: the name alone is there
+    /// the value for the equation's element. Warning-level: the model runs, and most
+    /// likely means `SUM(pop[*])` (GH #1051).
+    ArrayFunctionOfOneValue,
     /// The declared save step is not a whole number of time steps, so the
     /// saved rows are not at their save times: each is the first step at or
     /// after its save time (`results::Specs`), or every step when the save
@@ -237,6 +242,7 @@ impl fmt::Display for ErrorCode {
             UnknownElementSubscript => "unknown_element_subscript",
             UnfilledEquation => "unfilled_equation",
             MissingElementEquation => "missing_element_equation",
+            ArrayFunctionOfOneValue => "array_function_of_one_value",
             SaveStepOffTheStepGrid => "save_step_off_the_step_grid",
             NotSimulated => "not_simulated",
             RunStopped => "run_stopped",
@@ -299,6 +305,7 @@ impl ErrorCode {
             }
             UnfilledEquation => "the equation has not been written yet",
             MissingElementEquation => "some of the variable's elements have no equation",
+            ArrayFunctionOfOneValue => "a function of an array is given one value of it",
             SaveStepOffTheStepGrid => "the save step is not a whole number of time steps",
             NotSimulated => "this is opened and saved, but not simulated",
             RunStopped => "the run stopped before its end",
