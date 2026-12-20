@@ -1089,6 +1089,28 @@ fn a_run_that_moves_by_rounding_is_at_rest() {
     assert!(links.iter().any(|l| moves(&l)), "it does not even move");
     assert!(loops_of(&history).structure);
     assert!(!loops("run 0 to 20 by 1\nstock s = 7.7 + in\nin = 1e-9 * s").structure);
+    // It is by the size of what flows, where that is more than what there is: a
+    // billionth is much of 1, and nothing where millions come and go.
+    let through = |by: &str| {
+        format!(
+            "run 0 to 20 by 1\nstock s = 1 + a + b - c\na = 1e7 * s / 3\nb = 1e7 * s / 13{by}\nc = 1e7 * s * 16 / 39"
+        )
+    };
+    assert!(loops(&through("")).structure);
+    assert!(!loops(&through(" + s / 100")).structure);
+}
+
+/// A step on the way round has the sign of what the run showed, and one that turned
+/// has both.
+#[test]
+fn a_step_that_turns_has_no_one_sign() {
+    let told = loops("run 0 to 40 by 1\nstock s = 1 + f\nf = 0.1 * s * (6 - s)");
+    let steps: Vec<(&str, Sign)> = told.loops[0]
+        .chain
+        .iter()
+        .map(|step| (&step.name[..], step.sign))
+        .collect();
+    assert_eq!(steps, [("f", Sign::Plus), ("s", Sign::Mixed)]);
 }
 
 /// Links that there are too many of to lay out are left out, and with them their
