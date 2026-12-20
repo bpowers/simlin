@@ -127,6 +127,32 @@ export class Site {
     await project.dispose();
   }
 
+  /** The engine's own picture of a project's diagram, as it was last saved, and where its middle is. */
+  async picture(name: string): Promise<{ svg: string; middle: { x: number; y: number } }> {
+    const project = await Project.openProtobuf(this.projects.get(name)!.data);
+    const [svg, { contentBounds }] = [await project.renderSvgString('main'), await project.renderScene('main')];
+    await project.dispose();
+    const { left, right, top, bottom } = contentBounds!;
+    return { svg, middle: { x: Math.round((left + right) / 2), y: Math.round((top + bottom) / 2) } };
+  }
+
+  /** Has a project's diagram open with a point of it at the middle of a window of this size. */
+  async lookAt(name: string, at: { x: number; y: number }, width: number, height: number): Promise<void> {
+    const kept = this.projects.get(name)!;
+    const project = await Project.openProtobuf(kept.data);
+    const { models } = JSON.parse(await project.serializeJson()) as JsonProject;
+    const view = {
+      ...models[0].views![0],
+      viewBox: { x: width / 2 - at.x, y: height / 2 - at.y, width, height },
+      zoom: 1,
+    };
+    await project.applyPatch({
+      models: [{ name: 'main', ops: [{ type: 'upsertView', payload: { index: 0, view } }] }],
+    });
+    kept.data = await project.serializeProtobuf();
+    await project.dispose();
+  }
+
   /** A project as it was last saved. */
   async saved(name: string): Promise<JsonModel> {
     const project = await Project.openProtobuf(this.projects.get(name)!.data);
@@ -135,17 +161,14 @@ export class Site {
     return json.models[0];
   }
 
-  /** Opens a project in the app, and lets nothing go out to anywhere else. */
-  async open(page: Page, name: string, { oldDiagramEditor = false } = {}): Promise<void> {
+  /** Opens a project in the app, and lets nothing go out to anywhere else. Without runs, no results are drawn. */
+  async open(page: Page, name: string, { runs = true } = {}): Promise<void> {
     await page.route('**', (route) =>
       /^(data|blob):/.test(route.request().url()) || route.request().url().startsWith(this.url)
         ? route.continue()
         : route.abort(),
     );
-    await page.addInitScript((on) => {
-      if (on) {
-        window.localStorage.setItem('simlin.oldDiagramEditor', 'on');
-      }
+    await page.addInitScript((runs) => {
       const hold = ((window as unknown as HeldWindow).heldWorker = { delay: 0, refuse: 0 });
       const post = Worker.prototype.postMessage;
       Worker.prototype.postMessage = function (
@@ -153,6 +176,9 @@ export class Site {
         message: { type: string; requestId: number },
         transfer?: Transferable[],
       ) {
+        if (message.type === 'simNew' && !runs) {
+          return;
+        }
         if (message.type !== 'projectApplyPatch') {
           post.call(this, message, transfer ?? []);
         } else if (hold.refuse > 0) {
@@ -164,11 +190,9 @@ export class Site {
           setTimeout(() => post.call(this, message, transfer ?? []), hold.delay);
         }
       } as typeof post;
-    }, oldDiagramEditor);
+    }, runs);
     await page.goto(`${this.url}/me/${name}`);
-    await expect(page.locator(oldDiagramEditor ? 'svg.simlin-canvas' : '.simlin-canvas canvas')).toBeVisible({
-      timeout: 60_000,
-    });
+    await expect(page.locator('.simlin-canvas canvas')).toBeVisible({ timeout: 60_000 });
   }
 }
 

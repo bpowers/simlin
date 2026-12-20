@@ -11,7 +11,7 @@
 // itself serializes.
 //
 // For each row the panel edits units, then notes, then the equation, as a user
-// does (type in the field, press the canvas), and after each edit the engine's
+// does (type in the field, press the diagram), and after each edit the engine's
 // serialized project must differ from before in that one field alone, through a
 // patch naming only that field. Undo then takes each edit back.
 //
@@ -19,7 +19,7 @@
 // editor over a table with x points of its own and one without, a table added to
 // and removed from each shape of equation.
 //
-// The Editor mounts with the Canvas mocked and the panels real. What this does
+// The Editor mounts with the diagram's painting stood in for and the panels real. What this does
 // not establish: what the panel shows for each kind
 // (variable-details-arrayed.test.tsx), or edits racing one another
 // (editor-engine-races.test.ts).
@@ -65,24 +65,15 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { Editor as SlateEditor, Transforms } from 'slate';
 import { ELEMENT_TO_NODE } from 'slate-dom';
 
-import * as react from 'react' with { rstest: 'importActual' };
+import * as standIn from './support/stand-in-diagram' with { rstest: 'importActual' };
 
 import { canonicalize } from '@simlin/core/canonicalize';
 import type { JsonModelOperation, JsonProject, JsonProjectPatch } from '@simlin/engine';
 
 import { ProjectController } from '../project-controller';
-import type { CanvasProps } from '../drawing/Canvas';
 import { describeWithEngine, loadEngine } from './support/engine';
 
-let canvasProps: CanvasProps | undefined;
-rs.mock('../drawing/Canvas', () => ({
-  __esModule: true,
-  Canvas: (p: CanvasProps) => {
-    canvasProps = p;
-    return react.createElement('div', { 'data-testid': 'canvas' });
-  },
-  inCreationUid: -2,
-}));
+rs.mock('../scene-canvas/SceneCanvas', () => standIn);
 
 import { Editor, type EditorProps } from '../Editor';
 
@@ -273,7 +264,6 @@ async function mount(): Promise<Mounted> {
         inputFormat: 'json',
         initialProjectJson: projectJson(),
         initialProjectVersion: 1,
-        oldDiagramEditor: true,
         name: 'panel edits',
         onSave: async () => 1,
       } as EditorProps),
@@ -289,6 +279,7 @@ async function mount(): Promise<Mounted> {
     }
   };
   await settle();
+  await standIn.drawn();
   await act(async () => {
     await controller.query(async (engine) => {
       const apply = engine.applyPatch.bind(engine);
@@ -320,10 +311,10 @@ function alerts(): string[] {
 
 function openPanel(name: string): void {
   act(() => {
-    canvasProps!.onSetSelection(new Set([uidOf(name)]));
+    standIn.diagram.props!.onSetSelection(new Set([uidOf(name)]));
   });
   act(() => {
-    canvasProps!.onShowVariableDetails();
+    standIn.diagram.props!.onShowVariableDetails();
   });
   expect(document.querySelector('.unitsEditor')).not.toBeNull();
 }
@@ -453,7 +444,7 @@ describeWithEngine('details-panel edits on the real engine', () => {
   afterEach(async () => {
     cleanup();
     rs.restoreAllMocks();
-    canvasProps = undefined;
+    standIn.diagram.props = undefined;
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
 

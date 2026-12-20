@@ -728,11 +728,6 @@ export interface Module {
 
 export type Variable = Stock | Flow | Aux | Module;
 
-export function variableIsArrayed(v: Variable): boolean {
-  if (v.type === 'module') return false;
-  return v.equation.type === 'applyToAll' || v.equation.type === 'arrayed';
-}
-
 export function variableHasError(v: Variable): boolean {
   // Includes non-fatal warnings (unit errors, sketch-connector drift, engine
   // advisories), matching how the diagram surfaces every variable problem with
@@ -1722,69 +1717,6 @@ export function stockFlowViewToJson(view: StockFlowView): JsonView {
   return result;
 }
 
-/**
- * Returns a human-readable description of the first non-finite coordinate found
- * in the view (an element x/y, a flow point, a link arc/multipoint, a group's
- * size, or the viewBox/zoom), or undefined if every coordinate is finite.
- *
- * A non-finite coordinate (NaN/Infinity) serializes to JSON `null`, which the
- * engine's patch parser rejects with "invalid type: null, expected f64" -- which
- * historically bricked a model (every subsequent edit failed). Callers use this
- * to refuse a corrupt view update before it reaches the engine (issue #818).
- */
-export function findNonFiniteViewCoord(view: StockFlowView): string | undefined {
-  const check = (label: string, ...values: number[]): string | undefined => {
-    for (const v of values) {
-      if (!Number.isFinite(v)) {
-        return `${label}=${v}`;
-      }
-    }
-    return undefined;
-  };
-
-  for (const el of view.elements) {
-    let bad: string | undefined;
-    switch (el.type) {
-      case 'aux':
-      case 'stock':
-      case 'module':
-      case 'alias':
-      case 'cloud':
-        bad = check(`${el.type} uid=${el.uid} x/y`, el.x, el.y);
-        break;
-      case 'flow':
-        bad = check(`flow uid=${el.uid} valve`, el.x, el.y);
-        for (let i = 0; !bad && i < el.points.length; i++) {
-          const p = el.points[i];
-          bad = check(`flow uid=${el.uid} point[${i}]`, p.x, p.y);
-        }
-        break;
-      case 'link':
-        if (el.arc !== undefined) {
-          bad = check(`link uid=${el.uid} arc`, el.arc);
-        }
-        if (!bad && el.multiPoint) {
-          for (let i = 0; !bad && i < el.multiPoint.length; i++) {
-            const p = el.multiPoint[i];
-            bad = check(`link uid=${el.uid} multiPoint[${i}]`, p.x, p.y);
-          }
-        }
-        break;
-      case 'group':
-        bad = check(`group uid=${el.uid} x/y/w/h`, el.x, el.y, el.width, el.height);
-        break;
-    }
-    if (bad) {
-      return bad;
-    }
-  }
-
-  return (
-    check('viewBox', view.viewBox.x, view.viewBox.y, view.viewBox.width, view.viewBox.height) ??
-    check('zoom', view.zoom)
-  );
-}
-
 // LoopMetadata
 
 export interface LoopMetadata {
@@ -2139,10 +2071,6 @@ export function projectToJson(project: Project): JsonProject {
     result.source = sourceToJson(project.source);
   }
   return result;
-}
-
-export function projectAttachData(project: Project, data: ReadonlyMap<string, Series>, modelName: string): Project {
-  return projectAttachSeries(project, groupSeriesByIdent(data), modelName);
 }
 
 /**

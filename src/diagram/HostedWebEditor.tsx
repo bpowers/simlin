@@ -9,7 +9,6 @@ import { baseURL } from '@simlin/core/common';
 import { Editor, ProtobufProjectData } from './Editor';
 import Button from './components/Button';
 import CircularProgress from './components/CircularProgress';
-import { useOldDiagramEditor } from './diagram-editor-choice';
 import { ErrorBoundary } from './ErrorBoundary';
 import {
   LoadErrorReason,
@@ -74,7 +73,6 @@ export function HostedWebEditor(props: HostedWebEditorProps): React.ReactElement
   const [projectBinary, setProjectBinary] = React.useState<Readonly<Uint8Array> | undefined>(undefined);
   const [projectVersion, setProjectVersion] = React.useState<number>(-1);
   const [saveFailure, setSaveFailure] = React.useState<SaveFailure | undefined>(undefined);
-  const [oldDiagramEditor, setOldDiagramEditor] = useOldDiagramEditor();
   // Set when a save 409s: the server has a newer version than `currVersion`.
   // The editor's controller sends its last server-ACKNOWLEDGED version and
   // only learns a new one from a successful save (render-cache drift can no
@@ -428,8 +426,6 @@ export function HostedWebEditor(props: HostedWebEditorProps): React.ReactElement
           onDeleteProject={readOnlyMode ? undefined : handleDelete}
           readOnlyMode={readOnlyMode}
           moduleCreationEnabled={moduleCreationEnabled}
-          oldDiagramEditor={oldDiagramEditor}
-          onOldDiagramEditorChange={setOldDiagramEditor}
         />
       </ErrorBoundary>
       {getSaveFailureBanner()}

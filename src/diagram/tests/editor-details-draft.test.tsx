@@ -3,10 +3,10 @@
 // Version 2.0, that can be found in the LICENSE file.
 
 // Details-panel drafts across the controller's edit queue, with the REAL
-// VariableDetails (Canvas mocked, controller snapshot stubbed):
+// VariableDetails (the diagram stood in for, controller snapshot stubbed):
 //
-//  - a press outside the panel (a canvas press, which does not blur the panel
-//    because the Canvas prevents the default focus change) flushes the draft
+//  - a press outside the panel (a press on the diagram, which does not blur the
+//    panel because it prevents the default focus change) flushes the draft
 //    first: the panel's model edit is enqueued before the press is handled;
 //  - the same draft submitted again while its edit is still pending (the blur
 //    that follows) is not enqueued twice;
@@ -43,24 +43,15 @@ import { act, render, fireEvent, type RenderResult } from '@testing-library/reac
 import { Editor as SlateEditor, Transforms } from 'slate';
 import { ELEMENT_TO_NODE } from 'slate-dom';
 
-import * as react from 'react' with { rstest: 'importActual' };
+import * as standIn from './support/stand-in-diagram' with { rstest: 'importActual' };
 
 import { projectFromJson, type JsonProject, type Project, type Variable } from '@simlin/core/datamodel';
 import { mapSet } from '@simlin/core/common';
 import type { JsonProjectPatch } from '@simlin/engine';
 
 import { ProjectController, type ProjectSnapshot } from '../project-controller';
-import type { CanvasProps } from '../drawing/Canvas';
 
-let canvasProps: CanvasProps | undefined;
-rs.mock('../drawing/Canvas', () => ({
-  __esModule: true,
-  Canvas: (p: CanvasProps) => {
-    canvasProps = p;
-    return react.createElement('div', { 'data-testid': 'canvas' });
-  },
-  inCreationUid: -2,
-}));
+rs.mock('../scene-canvas/open', () => standIn.withoutEngine);
 
 import { Editor, type EditorProps } from '../Editor';
 
@@ -89,10 +80,10 @@ function withX(project: Project, patch: Partial<Variable>): Project {
   return { ...project, models: mapSet(project.models, 'main', { ...model, variables }) };
 }
 
-function makeSnapshot(project: Project, projectVersion: number): ProjectSnapshot {
+function makeSnapshot(project: Project): ProjectSnapshot {
   return {
     project,
-    projectVersion,
+    committed: new Uint8Array(),
     serverVersion: 1,
     status: 'ok',
     cachedErrors: {
@@ -108,7 +99,6 @@ function makeSnapshot(project: Project, projectVersion: number): ProjectSnapshot
     canUndo: false,
     canRedo: false,
     undoRedoQueued: false,
-    token: 0,
     navResetSeq: 0,
   } as unknown as ProjectSnapshot;
 }
@@ -118,7 +108,6 @@ function makeProps(): EditorProps {
     inputFormat: 'json',
     initialProjectJson: projectJson,
     initialProjectVersion: 1,
-    oldDiagramEditor: true,
     name: 'test',
     onSave: async () => 1,
   } as EditorProps;
@@ -149,10 +138,10 @@ describe('Editor details-panel drafts', () => {
   let modelEdits: Array<{ label: string; buildPatch: (committed: Project) => JsonProjectPatch }>;
 
   beforeEach(() => {
-    canvasProps = undefined;
+    standIn.diagram.props = undefined;
     listener = undefined;
     modelEdits = [];
-    snapshot = makeSnapshot(baseProject(), 1);
+    snapshot = makeSnapshot(baseProject());
     rs.spyOn(ProjectController.prototype, 'getSnapshot').mockImplementation(() => snapshot);
     rs.spyOn(ProjectController.prototype, 'subscribe').mockImplementation((l: () => void) => {
       listener = l;
@@ -181,21 +170,19 @@ describe('Editor details-panel drafts', () => {
     });
   }
 
-  function openPanel(over: Partial<EditorProps> = {}): RenderResult {
-    let result!: RenderResult;
+  async function openPanel(over: Partial<EditorProps> = {}): Promise<RenderResult> {
+    const result = render(React.createElement(Editor, { ...makeProps(), ...over } as EditorProps));
+    await standIn.drawn();
     act(() => {
-      result = render(React.createElement(Editor, { ...makeProps(), ...over } as EditorProps));
-    });
-    act(() => {
-      canvasProps!.onSetSelection(new Set([1]));
-      canvasProps!.onShowVariableDetails();
+      standIn.diagram.props!.onSetSelection(new Set([1]));
+      standIn.diagram.props!.onShowVariableDetails();
     });
     expect(result.container.querySelector('.unitsEditor')).not.toBeNull();
     return result;
   }
 
   it('a press outside the panel flushes the draft as one model edit, and a repeat submission is not enqueued twice', async () => {
-    const { container, getByTestId } = openPanel();
+    const { container, getByTestId } = await openPanel();
     await appendUnits(container, ' per year');
     expect(modelEdits).toHaveLength(0);
 
@@ -215,7 +202,7 @@ describe('Editor details-panel drafts', () => {
   });
 
   it('a draft that differs from the latest pending submission is enqueued, even one changed back to an earlier pending draft', async () => {
-    const { container, getByTestId } = openPanel();
+    const { container, getByTestId } = await openPanel();
     const press = () =>
       act(() => {
         fireEvent.pointerDown(getByTestId('canvas'));
@@ -239,7 +226,7 @@ describe('Editor details-panel drafts', () => {
   });
 
   it('the same variable ident in another model is its own submission target, and its own panel', async () => {
-    const { container, getByTestId } = openPanel();
+    const { container, getByTestId } = await openPanel();
     const press = () =>
       act(() => {
         fireEvent.pointerDown(getByTestId('canvas'));
@@ -255,7 +242,7 @@ describe('Editor details-panel drafts', () => {
     const project = baseProject();
     const main = project.models.get('main')!;
     const twoModels = { ...project, models: new Map([...project.models, ['child', { ...main, name: 'child' }]]) };
-    publish({ ...makeSnapshot(twoModels, 2), modelName: 'child' } as ProjectSnapshot);
+    publish({ ...makeSnapshot(twoModels), modelName: 'child' } as ProjectSnapshot);
     expect(unitsText(container)).toBe('people');
     await appendUnits(container, ' per year');
     press();
@@ -268,7 +255,7 @@ describe('Editor details-panel drafts', () => {
       said.push(`closed with ${modelEdits.length}`);
       return true;
     });
-    const { container, unmount } = openPanel({ onUnsaved: (unsaved) => said.push(unsaved), onClose: () => {} });
+    const { container, unmount } = await openPanel({ onUnsaved: (unsaved) => said.push(unsaved), onClose: () => {} });
     await appendUnits(container, '!');
     expect(said).toEqual([true]);
     const editor = unitsEditor(container);
@@ -297,7 +284,7 @@ describe('Editor details-panel drafts', () => {
         said.push(`closed with ${modelEdits.length}`);
         return true;
       });
-      const { getByLabelText, unmount } = openPanel({
+      const { getByLabelText, unmount } = await openPanel({
         onUnsaved: (unsaved) => said.push(unsaved),
         onClose: () => {},
       });
@@ -325,7 +312,7 @@ describe('Editor details-panel drafts', () => {
   }
 
   it('a time that a click elsewhere submitted is not submitted again by leaving', async () => {
-    const { getByLabelText, unmount } = openPanel({ onUnsaved: () => {}, onClose: () => {} });
+    const { getByLabelText, unmount } = await openPanel({ onUnsaved: () => {}, onClose: () => {} });
     rs.spyOn(ProjectController.prototype, 'close').mockResolvedValue(true);
     const [stop, start] = [getByLabelText('Stop Time'), getByLabelText('Start Time')];
     act(() => stop.focus());
@@ -338,14 +325,14 @@ describe('Editor details-panel drafts', () => {
   });
 
   it('a host that shows another version of the project instead gets no draft on the unmount', async () => {
-    const { container, unmount } = openPanel();
+    const { container, unmount } = await openPanel();
     await appendUnits(container, ' per year');
     act(() => unmount());
     expect(modelEdits).toEqual([]);
   });
 
   it('a press inside the panel does not flush', async () => {
-    const { container } = openPanel();
+    const { container } = await openPanel();
     await appendUnits(container, '!');
     act(() => {
       fireEvent.pointerDown(container.querySelector('.unitsEditor')!);
@@ -354,7 +341,7 @@ describe('Editor details-panel drafts', () => {
   });
 
   it("a landed change to the variable's errors keeps the draft; its submitted edit landing re-seeds it", async () => {
-    const { container, getByTestId } = openPanel();
+    const { container, getByTestId } = await openPanel();
     const editorBefore = unitsEditor(container);
     await appendUnits(container, ' per year');
     expect(unitsText(container)).toBe('people per year');
@@ -366,7 +353,6 @@ describe('Editor details-panel drafts', () => {
           errors: [{ start: 0, end: 1, code: 1 }],
           unitErrors: [{ start: 0, end: 6, code: 1, kind: 'definition' }],
         } as Partial<Variable>),
-        2,
       ),
     );
     expect(unitsEditor(container)).toBe(editorBefore);
@@ -374,7 +360,7 @@ describe('Editor details-panel drafts', () => {
 
     // Committed content that merely equals an unsubmitted draft does not release
     // it: the text differs from what the panel last submitted (nothing).
-    publish(makeSnapshot(withX(baseProject(), { units: 'people per year' }), 3));
+    publish(makeSnapshot(withX(baseProject(), { units: 'people per year' })));
     expect(unitsEditor(container)).toBe(editorBefore);
 
     // The draft is submitted and its edit lands: the panel re-seeds.
@@ -383,7 +369,7 @@ describe('Editor details-panel drafts', () => {
       fireEvent.pointerUp(getByTestId('canvas'));
     });
     expect(modelEdits).toHaveLength(1);
-    publish(makeSnapshot(withX(baseProject(), { units: 'people per year' }), 4));
+    publish(makeSnapshot(withX(baseProject(), { units: 'people per year' })));
     expect(unitsEditor(container)).not.toBe(editorBefore);
     expect(unitsText(container)).toBe('people per year');
   });

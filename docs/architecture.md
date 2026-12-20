@@ -63,7 +63,7 @@ Protobuf-based `datamodel.ts`, `canonicalize.ts` for variable name handling.
 ### `src/diagram` (TypeScript)
 React components for model visualization and editing.
 General-purpose SD model editor toolkit without Simlin app dependencies.
-`Editor.tsx` handles user interaction; `drawing/` contains rendering components.
+`Editor.tsx` is the editor around a diagram; `scene-canvas/` paints the diagram from the engine's scene and turns what a hand does on it into the engine's edits.
 
 ### `src/app` (TypeScript)
 Full-featured SD application.

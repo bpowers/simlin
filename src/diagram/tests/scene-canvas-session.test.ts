@@ -28,6 +28,7 @@ import { isStdlibModel } from '../module-navigation';
 import { ProjectController, type EngineApi } from '../project-controller';
 import { DiagramSession } from '../scene-canvas/session';
 import { loadEngine } from './support/engine';
+import { editView } from './support/view-edit';
 
 const repo = path.join(__dirname, '..', '..', '..');
 
@@ -327,7 +328,7 @@ describe('DiagramSession', () => {
     };
     desk.session.begin(press(desk, at.x, at.y));
     desk.session.move(at.x + 30, at.y);
-    await desk.controller.enqueueViewEdit({ label: 'elsewhere', nextView: moved });
+    await editView(desk.controller, 'elsewhere', moved);
     expect(desk.replaced()).toBe(1);
     expect(desk.session.release(at.x + 30, at.y)).toBeUndefined();
     await settled(desk);

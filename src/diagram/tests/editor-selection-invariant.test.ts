@@ -2,26 +2,23 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
-// Issue #529 (rescoped): the Editor handlers that mutate `selection` directly
-// (delete, create, flow/link attach, navigation) must honor the same
-// empty-selection invariant handleSelection always enforced -- when the
-// committed selection empties, the details panel must close (showDetails ->
-// undefined) and the variable-details tab must reset. Previously the delete and
-// create handlers cleared `selection` but left showDetails at 'variable'. That
-// was masked because getDetails() also guards on a named selected element, but
-// the stale state was observable: after such a clear, a *plain single-select*
-// of another (or the same) element pops the details panel open on mere
-// selection -- even though selection alone should never open the panel.
+// Issue #529: when the committed selection empties, by whatever way, the details
+// panel closes (showDetails -> undefined) and the variable-details tab resets.
+// A showDetails left at 'variable' would not be seen at once, since the panel
+// also needs a named selected element, but the next *plain single-select* would
+// then open the panel, which selection alone never does.
 //
 // selectionStatePatch is the pure funnel; every selection-assigning setState
 // composes it. This test pins both the pure logic and the observable render
-// consequence in the real Editor (Canvas + VariableDetails mocked; a real
-// ProjectController whose engine-touching methods are stubbed).
+// consequence in the real Editor (the diagram and VariableDetails stood in for;
+// a real ProjectController whose engine-touching methods are stubbed).
 
 import { describe, it, expect, beforeEach, afterEach, rs } from '@rstest/core';
 
 import * as React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
+
+import * as standIn from './support/stand-in-diagram' with { rstest: 'importActual' };
 
 import { projectFromJson, type JsonProject } from '@simlin/core/datamodel';
 import { ProjectController, type ProjectSnapshot } from '../project-controller';
@@ -65,24 +62,7 @@ rs.mock('../Status', () => ({
     React.createElement('button', { 'data-testid': 'status-toggle', onClick }),
 }));
 
-// Capture the props the Editor hands the Canvas so we can drive the real
-// selection/show-details/delete/create handlers (the documented Canvas ->
-// Editor contract) without WASM, jsdom SVG geometry, or a ResizeObserver.
-interface CapturedCanvasProps {
-  onSetSelection: (sel: ReadonlySet<number>) => void;
-  onShowVariableDetails: () => void;
-  onDeleteSelection: () => Promise<void> | void;
-  onCreateVariable: (element: unknown) => Promise<void> | void;
-}
-let capturedCanvasProps: CapturedCanvasProps | undefined;
-rs.mock('../drawing/Canvas', () => ({
-  __esModule: true,
-  Canvas: (p: CapturedCanvasProps) => {
-    capturedCanvasProps = p;
-    return null;
-  },
-  inCreationUid: -2,
-}));
+rs.mock('../scene-canvas/open', () => standIn.withoutEngine);
 
 import { Editor, selectionStatePatch, type EditorProps } from '../Editor';
 
@@ -90,7 +70,7 @@ function makeSnapshot(): ProjectSnapshot {
   const project = projectFromJson(JSON.parse(projectJson) as JsonProject);
   return {
     project,
-    projectVersion: 1,
+    committed: new Uint8Array(),
     serverVersion: 1,
     status: 'ok',
     cachedErrors: { simError: undefined, modelErrors: [], varErrors: new Map(), unitErrors: new Map() },
@@ -108,7 +88,6 @@ function makeProps(): EditorProps {
     inputFormat: 'json',
     initialProjectJson: projectJson,
     initialProjectVersion: 1,
-    oldDiagramEditor: true,
     name: 'test',
     onSave: async () => 1,
   } as EditorProps;
@@ -155,34 +134,39 @@ describe('Editor empty-selection invariant (issue #529)', () => {
   let snapshot: ProjectSnapshot;
 
   beforeEach(() => {
-    capturedCanvasProps = undefined;
+    standIn.diagram.props = undefined;
     snapshot = makeSnapshot();
     rs.spyOn(ProjectController.prototype, 'getSnapshot').mockImplementation(() => snapshot);
-    // The Editor drives everything here through the captured Canvas handlers,
-    // so the controller subscription is never fired; return a no-op unsubscribe.
+    // Everything here comes by the diagram's callbacks and the keyboard, so the
+    // controller subscription is never fired; return a no-op unsubscribe.
     rs.spyOn(ProjectController.prototype, 'subscribe').mockImplementation(() => () => {});
     rs.spyOn(ProjectController.prototype, 'openInitialProject').mockResolvedValue(undefined);
     rs.spyOn(ProjectController.prototype, 'dispose').mockResolvedValue(undefined);
-    // The delete/create handlers enqueue a view edit; the mocked
-    // openInitialProject never opens an engine, so stub the enqueue.
-    rs.spyOn(ProjectController.prototype, 'enqueueViewEdit').mockResolvedValue(true);
+    // The mocked openInitialProject never opens an engine for a delete.
+    rs.spyOn(ProjectController.prototype, 'enqueueEnginePatch').mockResolvedValue(true);
   });
 
   afterEach(() => {
     rs.restoreAllMocks();
   });
 
+  async function renderEditor(): Promise<void> {
+    const { container } = render(React.createElement(Editor, makeProps()));
+    await standIn.drawn();
+    // The keyboard's shortcuts are for the editor that was last pressed.
+    fireEvent.pointerDown(container.firstElementChild!);
+    fireEvent.pointerUp(container.firstElementChild!);
+  }
+
   function openVariableDetails(): void {
     act(() => {
-      capturedCanvasProps!.onSetSelection(new Set([1]));
-      capturedCanvasProps!.onShowVariableDetails();
+      standIn.diagram.props!.onSetSelection(new Set([1]));
+      standIn.diagram.props!.onShowVariableDetails();
     });
   }
 
   it('deleting the selection closes the panel so a later single-select does not reopen it', async () => {
-    act(() => {
-      render(React.createElement(Editor, makeProps()));
-    });
+    await renderEditor();
     openVariableDetails();
     expect(screen.queryByTestId('var-details')).not.toBeNull();
 
@@ -190,32 +174,27 @@ describe('Editor empty-selection invariant (issue #529)', () => {
     // resets showDetails). The mocked snapshot is fixed, so 'x' remains
     // selectable afterward -- exactly what makes the stale showDetails
     // observable.
-    await act(async () => {
-      await capturedCanvasProps!.onDeleteSelection();
-    });
+    fireEvent.keyDown(document, { key: 'Delete' });
     // With the selection empty the panel is gone regardless (guarded by the
     // named-selected-element check).
     expect(screen.queryByTestId('var-details')).toBeNull();
 
     // A plain single-select must NOT reopen the panel: only the show-details
-    // affordance does. Before the fix, showDetails was still 'variable', so
-    // this selection popped the panel open.
+    // affordance does.
     act(() => {
-      capturedCanvasProps!.onSetSelection(new Set([1]));
+      standIn.diagram.props!.onSetSelection(new Set([1]));
     });
     expect(screen.queryByTestId('var-details')).toBeNull();
   });
 
   it('deleting a variable while the errors panel is open leaves the errors panel open', async () => {
-    act(() => {
-      render(React.createElement(Editor, makeProps()));
-    });
+    await renderEditor();
 
     // Select a variable, then open the model-level errors panel (Status click).
     // The variable panel is NOT shown here (we never invoked show-details), so
     // showDetails is 'errors' with a non-empty selection.
     act(() => {
-      capturedCanvasProps!.onSetSelection(new Set([1]));
+      standIn.diagram.props!.onSetSelection(new Set([1]));
     });
     act(() => {
       fireEvent.click(screen.getByTestId('status-toggle'));
@@ -225,44 +204,32 @@ describe('Editor empty-selection invariant (issue #529)', () => {
 
     // Delete the selected variable mid error-triage. The selection empties, but
     // the errors panel is model-level and must STAY open.
-    await act(async () => {
-      await capturedCanvasProps!.onDeleteSelection();
-    });
+    fireEvent.keyDown(document, { key: 'Delete' });
     expect(screen.queryByTestId('error-details')).not.toBeNull();
     expect(screen.queryByTestId('var-details')).toBeNull();
   });
 
   it('deleting a variable while ITS variable panel is open closes that panel (companion)', async () => {
-    act(() => {
-      render(React.createElement(Editor, makeProps()));
-    });
+    await renderEditor();
     openVariableDetails();
     expect(screen.queryByTestId('var-details')).not.toBeNull();
 
-    await act(async () => {
-      await capturedCanvasProps!.onDeleteSelection();
-    });
+    fireEvent.keyDown(document, { key: 'Delete' });
     // The selection-tied variable panel closes (contrast with the errors panel
     // above, which survives the same gesture).
     expect(screen.queryByTestId('var-details')).toBeNull();
   });
 
-  it('creating a variable clears the selection so a later single-select does not reopen the panel', async () => {
-    act(() => {
-      render(React.createElement(Editor, makeProps()));
-    });
+  it('a selection that the diagram empties closes the panel, and a later single-select does not reopen it', async () => {
+    await renderEditor();
     openVariableDetails();
     expect(screen.queryByTestId('var-details')).not.toBeNull();
 
-    // handleCreateVariable clears the selection to empty; the invariant must
-    // reset showDetails in that same commit.
-    await act(async () => {
-      await capturedCanvasProps!.onCreateVariable({ type: 'aux', uid: 0, name: 'y', x: 10, y: 10 });
-    });
+    act(() => standIn.diagram.props!.onSetSelection(new Set()));
     expect(screen.queryByTestId('var-details')).toBeNull();
 
     act(() => {
-      capturedCanvasProps!.onSetSelection(new Set([1]));
+      standIn.diagram.props!.onSetSelection(new Set([1]));
     });
     expect(screen.queryByTestId('var-details')).toBeNull();
   });

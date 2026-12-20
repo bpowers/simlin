@@ -18,7 +18,7 @@ import {
 } from '@simlin/engine/diagram-document';
 import { SimlinErrorCode } from '@simlin/engine/internal/types';
 
-import { sanitizeLabelInput, storedName } from '../drawing/common';
+import { sanitizeLabelInput, storedName } from '../names';
 import { Picture } from './picture';
 
 export interface SessionHost {

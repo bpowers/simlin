@@ -6,10 +6,9 @@
 
 import * as React from 'react';
 
-import { variableHasError } from '@simlin/core/datamodel';
+import { variableHasError, type Model } from '@simlin/core/datamodel';
 import type { SceneElement } from '@simlin/engine/scene';
 
-import type { CanvasProps } from '../drawing/Canvas';
 import { anyModuleHasModelReference } from '../module-warning';
 import { Contents, contentsOf } from './Contents';
 import { Hand, type HandProps } from './hand';
@@ -22,25 +21,13 @@ import { themeOf } from './theme';
 
 import styles from './SceneCanvas.module.css';
 
-/** The part of `CanvasProps` that this canvas is told and tells through. */
-export type SceneCanvasProps = Pick<
-  CanvasProps,
-  | 'model'
-  | 'view'
-  | 'readOnly'
-  | 'recenterOffscreenOnMount'
-  | 'selectedTool'
-  | 'selection'
-  | 'pressesDisabled'
-  | 'onSetSelection'
-  | 'onClearSelectedTool'
-  | 'onShowVariableDetails'
-  | 'onViewBoxChange'
-  | 'onDrillIntoModule'
-> & {
+export interface SceneCanvasProps extends Omit<HandProps, 'onOpenModule'> {
   /** What is drawn and edited. Another session is another canvas: give it a key. */
   readonly session: DiagramSession;
-};
+  /** The model shown, for its results and what is wrong in it. */
+  readonly model: Model;
+  readonly onDrillIntoModule: (moduleIdent: string, targetModelName: string) => void;
+}
 
 /**
  * A diagram painted from the engine's scene on one HTML canvas, and edited

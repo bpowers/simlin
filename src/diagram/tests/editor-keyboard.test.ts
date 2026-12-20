@@ -15,9 +15,7 @@
 //     panel opens; it degrades to no panel so the element can still be
 //     selected and keyboard-deleted (the repair path).
 //
-// A delete is a controller view edit (the rendered view with the selection
-// removed); which model ops it implies is view-model-sync's, tested there and
-// through the real engine in editor-engine-races.test.ts.
+// What becomes of a delete is in diagram-behaviours.test.tsx.
 
 import { describe, it, expect, beforeEach, afterEach, rs } from '@rstest/core';
 
@@ -29,10 +27,11 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 // the binding resolves to the real module and is hoisted alongside the factory.
 import * as react from 'react' with { rstest: 'importActual' };
 
+import * as standIn from './support/stand-in-diagram' with { rstest: 'importActual' };
+
 import type { StockFlowView, Variable } from '@simlin/core/datamodel';
 
 import { ProjectController, type ProjectSnapshot } from '../project-controller';
-import type { CanvasProps } from '../drawing/Canvas';
 
 // Mock SpeedDial as in editor-tool-deselect.test.ts so tools are queryable.
 rs.mock('../components/SpeedDial', () => {
@@ -60,17 +59,7 @@ rs.mock('../components/SpeedDial', () => {
   };
 });
 
-// Capture the live Canvas props so tests can drive selection callbacks and
-// observe the selection the Editor passes back down.
-let canvasProps: CanvasProps | undefined;
-rs.mock('../drawing/Canvas', () => ({
-  __esModule: true,
-  Canvas: (p: CanvasProps) => {
-    canvasProps = p;
-    return null;
-  },
-  inCreationUid: -2,
-}));
+rs.mock('../scene-canvas/open', () => standIn.withoutEngine);
 
 // The details panel itself is not under test; render a marker so tests can
 // assert presence/absence without pulling in the full VariableDetails tree.
@@ -152,7 +141,7 @@ function makeSnapshot(): ProjectSnapshot {
       simSpecs: { start: 0, stop: 100, dt: { isReciprocal: false, value: 1 }, timeUnits: 'years' },
     },
     modelName: 'main',
-    projectVersion: 1,
+    committed: new Uint8Array(),
     serverVersion: 1,
     status: 'ok',
     cachedErrors: {
@@ -167,7 +156,6 @@ function makeSnapshot(): ProjectSnapshot {
     canUndo: false,
     canRedo: false,
     undoRedoQueued: false,
-    token: 0,
     navResetSeq: 0,
   } as unknown as ProjectSnapshot;
 }
@@ -177,9 +165,7 @@ function makeProps(overrides: Partial<EditorProps> = {}): EditorProps {
     inputFormat: 'json',
     initialProjectJson: '{}',
     initialProjectVersion: 1,
-    oldDiagramEditor: true,
     name: 'test-project',
-    embedded: false,
     readOnlyMode: false,
     onSave: async () => 1,
     ...overrides,
@@ -188,13 +174,11 @@ function makeProps(overrides: Partial<EditorProps> = {}): EditorProps {
 
 // The Editor's document-level shortcut listener only acts for the instance that
 // most recently saw pointer/focus activity inside it (editor-key-scope.ts), so a
-// test that selects through the Canvas contract (bypassing real pointer events)
-// presses inside the root once, as the user's canvas click would have.
-function renderEditor(props: EditorProps = makeProps()): void {
-  let container!: HTMLElement;
-  act(() => {
-    container = render(React.createElement(Editor, props)).container;
-  });
+// test that selects by the diagram's callback presses inside the root once, as
+// the click would have.
+async function renderEditor(props: EditorProps = makeProps()): Promise<void> {
+  const { container } = render(React.createElement(Editor, props));
+  await standIn.drawn();
   fireEvent.pointerDown(container.firstElementChild as HTMLElement);
   fireEvent.pointerUp(container.firstElementChild as HTMLElement);
 }
@@ -202,17 +186,18 @@ function renderEditor(props: EditorProps = makeProps()): void {
 const toolSelected = (title: string): boolean => screen.getByLabelText(title).getAttribute('data-selected') === 'true';
 
 describe('Editor keyboard shortcuts', () => {
-  let viewEdits: Array<{ label: string; nextView: StockFlowView }>;
+  let edits: Array<{ label: string; removed: readonly number[] }>;
 
   beforeEach(() => {
-    canvasProps = undefined;
-    viewEdits = [];
+    standIn.diagram.props = undefined;
+    edits = [];
     rs.spyOn(ProjectController.prototype, 'getSnapshot').mockReturnValue(makeSnapshot());
     rs.spyOn(ProjectController.prototype, 'openInitialProject').mockResolvedValue(undefined);
     rs.spyOn(ProjectController.prototype, 'dispose').mockResolvedValue(undefined);
     rs.spyOn(ProjectController.prototype, 'subscribe').mockReturnValue(() => {});
-    rs.spyOn(ProjectController.prototype, 'enqueueViewEdit').mockImplementation(async (edit) => {
-      viewEdits.push({ label: edit.label, nextView: edit.nextView });
+    rs.spyOn(ProjectController.prototype, 'enqueueEnginePatch').mockImplementation(async ({ label, patch }) => {
+      const [op] = patch.models![0].ops;
+      edits.push({ label, removed: op.type === 'editView' ? op.payload.remove : [] });
       return true;
     });
   });
@@ -223,59 +208,56 @@ describe('Editor keyboard shortcuts', () => {
 
   function selectUid(uid: number): void {
     act(() => {
-      canvasProps?.onSetSelection(new Set([uid]));
+      standIn.diagram.props?.onSetSelection(new Set([uid]));
     });
   }
 
-  it('Delete enqueues a delete edit whose next view lacks the selected element, and clears the selection', async () => {
-    renderEditor();
+  it('Delete deletes what is selected, and clears the selection', async () => {
+    await renderEditor();
     selectUid(9);
 
     await act(async () => {
       fireEvent.keyDown(document, { key: 'Delete' });
     });
 
-    expect(viewEdits).toHaveLength(1);
-    expect(viewEdits[0].label).toBe('delete');
-    expect(viewEdits[0].nextView.elements.some((el) => el.uid === 9)).toBe(false);
-    expect(viewEdits[0].nextView.elements.some((el) => el.uid === 10)).toBe(true);
-    expect(canvasProps?.selection.size).toBe(0);
+    expect(edits).toEqual([{ label: 'delete', removed: [9] }]);
+    expect(standIn.diagram.props?.selection.size).toBe(0);
   });
 
   it('Backspace deletes too', async () => {
-    renderEditor();
+    await renderEditor();
     selectUid(9);
 
     await act(async () => {
       fireEvent.keyDown(document, { key: 'Backspace' });
     });
 
-    expect(viewEdits).toHaveLength(1);
+    expect(edits).toHaveLength(1);
   });
 
   it('Delete with no selection is a no-op', async () => {
-    renderEditor();
+    await renderEditor();
 
     await act(async () => {
       fireEvent.keyDown(document, { key: 'Delete' });
     });
 
-    expect(viewEdits).toHaveLength(0);
+    expect(edits).toHaveLength(0);
   });
 
   it('Delete in readOnlyMode is a no-op', async () => {
-    renderEditor(makeProps({ readOnlyMode: true }));
+    await renderEditor(makeProps({ readOnlyMode: true }));
     selectUid(9);
 
     await act(async () => {
       fireEvent.keyDown(document, { key: 'Delete' });
     });
 
-    expect(viewEdits).toHaveLength(0);
+    expect(edits).toHaveLength(0);
   });
 
   it('Delete typed in an editable field does not delete the selection', async () => {
-    renderEditor();
+    await renderEditor();
     selectUid(9);
 
     const input = document.createElement('input');
@@ -284,12 +266,12 @@ describe('Editor keyboard shortcuts', () => {
       fireEvent.keyDown(input, { key: 'Delete' });
     });
 
-    expect(viewEdits).toHaveLength(0);
+    expect(edits).toHaveLength(0);
     input.remove();
   });
 
-  it('Escape disarms the active tool before touching the selection', () => {
-    renderEditor();
+  it('Escape disarms the active tool before touching the selection', async () => {
+    await renderEditor();
     fireEvent.click(screen.getByLabelText('dial-fab'));
     fireEvent.click(screen.getByLabelText('Flow'));
     expect(toolSelected('Flow')).toBe(true);
@@ -300,12 +282,12 @@ describe('Editor keyboard shortcuts', () => {
     });
     expect(toolSelected('Flow')).toBe(false);
     // Selection untouched on the first Escape.
-    expect(canvasProps?.selection.has(9)).toBe(true);
+    expect(standIn.diagram.props?.selection.has(9)).toBe(true);
 
     act(() => {
       fireEvent.keyDown(document, { key: 'Escape' });
     });
-    expect(canvasProps?.selection.size).toBe(0);
+    expect(standIn.diagram.props?.selection.size).toBe(0);
   });
 
   it('the ghost element (variable missing from the model) can be selected and keyboard-deleted', async () => {
@@ -313,46 +295,45 @@ describe('Editor keyboard shortcuts', () => {
     // editor in render (getOrThrow on the missing variable), which would ALSO
     // make the element undeletable (the panel is the only other delete
     // affordance).
-    renderEditor();
+    await renderEditor();
     selectUid(10);
 
-    // Open the details panel the way Canvas does after a clean click.
+    // Open the details panel the way a clean click does.
     act(() => {
-      canvasProps?.onShowVariableDetails();
+      standIn.diagram.props?.onShowVariableDetails();
     });
 
-    // No crash: the editor is still rendering (the canvas is alive) and no
+    // No crash: the editor is still rendering (the diagram is alive) and no
     // details panel appears for the ghost.
-    expect(canvasProps).toBeDefined();
+    expect(standIn.diagram.props).toBeDefined();
     expect(screen.queryByTestId('variable-details')).toBeNull();
 
-    // The repair path: keyboard-delete the ghost. The view element must go
-    // (the controller derives no deleteVariable, since no variable exists).
+    // The repair path: keyboard-delete the ghost.
     await act(async () => {
       fireEvent.keyDown(document, { key: 'Delete' });
     });
-    expect(viewEdits).toHaveLength(1);
-    expect(viewEdits[0].nextView.elements.some((el) => el.uid === 10)).toBe(false);
+    expect(edits).toEqual([{ label: 'delete', removed: [10] }]);
   });
 
-  it('the details panel still renders for a healthy variable', () => {
-    renderEditor();
+  it('the details panel still renders for a healthy variable', async () => {
+    await renderEditor();
     selectUid(9);
     act(() => {
-      canvasProps?.onShowVariableDetails();
+      standIn.diagram.props?.onShowVariableDetails();
     });
     expect(screen.queryByTestId('variable-details')).not.toBeNull();
   });
 
-  it('tells the Canvas to ignore presses exactly while an undo or redo is queued', () => {
-    renderEditor();
-    expect(canvasProps?.pressesDisabled).toBe(false);
+  it('tells the diagram to ignore presses exactly while an undo or redo is queued', async () => {
+    await renderEditor();
+    expect(standIn.diagram.props?.pressesDisabled).toBe(false);
 
     rs.spyOn(ProjectController.prototype, 'getSnapshot').mockReturnValue({
       ...makeSnapshot(),
       undoRedoQueued: true,
     } as ProjectSnapshot);
-    renderEditor();
-    expect(canvasProps?.pressesDisabled).toBe(true);
+    standIn.diagram.props = undefined;
+    await renderEditor();
+    expect(standIn.diagram.props!.pressesDisabled).toBe(true);
   });
 });

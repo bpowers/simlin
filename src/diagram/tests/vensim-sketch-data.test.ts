@@ -2,9 +2,10 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
-// The editor sends a whole view back for every diagram edit, in a form that has
-// no place for what a Vensim file says besides its diagram: each view's marker,
-// the font, the fields of each sketch record. The engine keeps what the view
+// The editor sends the elements that an edit changes, and the whole view when
+// the window moves, in a form that has no place for what a Vensim file says
+// besides its diagram: each view's marker, the font, the fields of each sketch
+// record. The engine keeps what the view
 // does not say, so the stored project is the one it was wherever the edit did
 // not reach. What the kept data is worth, a save as Vensim, is held in Rust
 // (simlin-tests, mdl_saves_of_edits.rs).
@@ -15,10 +16,16 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import { defined } from '@simlin/core/common';
-import { type AuxViewElement, type LinkViewElement, type StockFlowView } from '@simlin/core/datamodel';
+import {
+  stockFlowViewToJson,
+  type AuxViewElement,
+  type LinkViewElement,
+  type StockFlowView,
+} from '@simlin/core/datamodel';
+import type { JsonProjectPatch } from '@simlin/engine';
 
-import { buildEditOps } from '../view-model-sync';
 import { describeWithEngine, editorModel, loadEngine, type EngineModule, type EngineProject } from './support/engine';
+import { patchTo } from './support/view-edit';
 
 const TEST_DIR = path.join(__dirname, '..', '..', '..', 'test');
 // Several views and a font of the modeler's own; its arrows' arcs are angles of
@@ -38,18 +45,22 @@ describeWithEngine('a Vensim model edited in the web app', () => {
     project = undefined;
   });
 
-  async function edit(change: (view: StockFlowView) => StockFlowView): Promise<{ before: Buffer; after: Buffer }> {
+  async function edit(
+    change: (view: StockFlowView) => StockFlowView,
+    patch: (view: StockFlowView, next: StockFlowView) => JsonProjectPatch = (view, next) => patchTo('main', view, next),
+  ): Promise<{ before: Buffer; after: Buffer }> {
     project = await engine.Project.openVensim(fs.readFileSync(MODEL, 'utf8'));
     const before = Buffer.from(await project.serializeProtobuf());
-    const model = await editorModel(project);
-    const view = model.views[0];
-    const ops = buildEditOps(model, view, change(view));
-    await project.applyPatch({ models: [{ name: model.name, ops }] }, { allowErrors: true });
+    const view = (await editorModel(project)).views[0];
+    await project.applyPatch(patch(view, change(view)), { allowErrors: true });
     return { before, after: Buffer.from(await project.serializeProtobuf()) };
   }
 
   it('is stored as it was when its diagram is sent back as it is', async () => {
-    const { before, after } = await edit((view) => view);
+    const whole = (_: StockFlowView, view: StockFlowView): JsonProjectPatch => ({
+      models: [{ name: 'main', ops: [{ type: 'upsertView', payload: { index: 0, view: stockFlowViewToJson(view) } }] }],
+    });
+    const { before, after } = await edit((view) => view, whole);
     expect(after.equals(before)).toBe(true);
   });
 

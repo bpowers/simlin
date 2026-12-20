@@ -56,7 +56,7 @@ Each entry has a description, component, severity, and measurement command.
 - **Component**: TypeScript packages (diagram, server, app, core)
 - **Severity**: medium
 - **Description**: 42 explicit `: any` type annotations and 24 `as any` type assertions across the TypeScript codebase.
-  Heaviest concentrations: Editor.tsx (14 `: any`), server/authn.ts (7 `: any`), server/models/table-firestore.ts (5 `: any`), Canvas.tsx (5 `as any`), VariableDetails.tsx (4 `as any`).
+  Heaviest concentrations: Editor.tsx (14 `: any`), server/authn.ts (7 `: any`), server/models/table-firestore.ts (5 `: any`), VariableDetails.tsx (4 `as any`).
   These bypass type safety and should be replaced with proper types.
 - **Measure**: `rg ': any\b' --glob '*.{ts,tsx}' src/ -c` and `rg 'as any\b' --glob '*.{ts,tsx}' src/ -c`
 - **Count**: 42 `: any` + 24 `as any` = 66 total (as of 2026-02-15)
@@ -375,10 +375,8 @@ Each entry has a description, component, severity, and measurement command.
 - **Component**: core (`src/core/datamodel.ts:1336-1356`)
 - **Severity**: low
 - **Description**: The TS `Dimension` interface only carries `name` and `subscripts`, while the Rust JSON `Dimension` has `size`, `mapsTo`, `mappings`, and `parent`.
-  Today the deployed save paths bypass the TS `Project` for serialisation so the loss is invisible -- but `projectAttachData()` consults `dim.subscripts` to splay arrayed-variable Series data, and for indexed subdimensions the engine emits empty `elements`.
-  So TS sees an empty `subscripts` array and silently fails to attach data for any variable arrayed over an indexed subdimension; the user would observe missing sparkline series.
-  Pre-existing.
-- **Suspected fix**: Extend the TS `Dimension` type with `parent`/`mappings` (and optionally `size`) and use them in `projectAttachData`; alternatively add a code comment documenting the limitation and the safe paths if a full fix is out of scope.
+  The deployed save paths bypass the TS `Project` for serialisation, and results are attached by the names the run gives them (`groupSeriesByIdent`), so the loss is invisible; a caller that wrote a project from the TS `Project` would lose them.
+- **Suspected fix**: Extend the TS `Dimension` type with `parent`/`mappings` (and optionally `size`); alternatively add a code comment documenting the limitation and the safe paths if a full fix is out of scope.
 - **Owner**: unassigned
 - **Last reviewed**: 2026-05-08
 
@@ -445,37 +443,6 @@ Each entry has a description, component, severity, and measurement command.
   Optionally add a guard in the execute step that refuses to start if the plan directory is untracked.
 - **Owner**: unassigned
 - **Last reviewed**: 2026-05-15
-
-### 65. Canvas boolean CanvasState not yet migrated onto the tagged-union interaction model
-
-- **Component**: diagram (`src/diagram/drawing/Canvas.tsx`, `src/diagram/drawing/canvas-interaction.ts`)
-- **Severity**: medium
-- **Description**: (**Resolved** on the canvas-interaction-migration branch; see `docs/design-plans/2026-06-07-canvas-interaction-migration.md`.) The gating prerequisite was satisfied first: a reconciler-level gesture-sequence suite (`tests/canvas-gesture-harness.tsx` + `canvas-gestures-*.test.tsx`, commit 0852bde0) drives the real `<Canvas>` through PointerEvent down/move/up/cancel sequences asserting only on prop callbacks and rendered DOM.
-  The migration (commit c2a391a5, fixed by 061320f2) then replaced the boolean modes and loose instance fields with a single `interaction: InteractionState` field.
-  One deliberate deviation from the suspected fix below, adjudicated in adversarial review: element/arrowhead/source press resolution (`handleSetSelection`) and pointer-up resolution stay in the shell because they are geometry-dominated; they compose the module's pure helpers and construct union variants directly.
-  The reducer's never-shell-driven `elementPointerDown` branch was deleted rather than kept as a parallel model (it was this entry's dual-source-of-truth complaint).
-  `reduceInteraction` owns the empty-canvas, creation-tool, pinch enter/exit, and label-drag-start mode transitions.
-  Canvas was subsequently converted to a function component (commit fe392c1c) with the same suite as the gate.
-- **Suspected fix**: Complete the migration: replace the boolean `CanvasState` modes with a single `InteractionState` field, drive `handlePointerDown`/`handleSetSelection`/`handlePointerCancel` through `reduceInteraction` (applying its effects), and read the union in render instead of the booleans.
-  This was deliberately deferred because doing it with behavior-preservation confidence needs end-to-end gesture-sequence tests that drive the Canvas through the React reconciler (pointer down -> move -> up), which do not yet exist; those tests should be written first.
-  Continuous pinch/pan/momentum physics stay shell-internal by design.
-- **Measure**: `grep -c 'isMovingArrow\|isMovingSource\|isMovingCanvas\|isDragSelecting\|isPinching\|isMovingLabel' src/diagram/drawing/Canvas.tsx` (drops to ~0 reads of the booleans when migrated).
-- **Owner**: unassigned
-- **Discovered**: Phase 3 Canvas refactor (diagram-react-refactor branch)
-- **Last reviewed**: 2026-06-07
-
-### 66. Dead constrain* movement methods on Canvas
-
-- **Component**: diagram (`src/diagram/drawing/Canvas.tsx`)
-- **Severity**: low
-- **Description**: (**Resolved** in commit dd624051 on the canvas-interaction-migration branch.) The three methods and the `UpdateCloudAndFlow`/`UpdateFlow`/`UpdateStockAndFlows` imports only they used were deleted ahead of the tagged-union migration (#65) so the migration diff stayed small.
-  They predated the unified `applyGroupMovement` (`group-movement.ts`), which owns live-preview movement geometry.
-- **Suspected fix**: Delete the three methods (and any now-unused helper imports they alone pull in).
-  Left in place during Phase 3 to keep that commit scoped to render purity + the interaction model.
-- **Measure**: `grep -rn 'constrainFlowMovement\|constrainCloudMovement\|constrainStockMovement' src/diagram --include='*.ts' --include='*.tsx' | grep -v '/lib'` returns nothing.
-- **Owner**: unassigned
-- **Discovered**: Phase 3 Canvas refactor (diagram-react-refactor branch)
-- **Last reviewed**: 2026-06-07
 
 ### 67. Connector-error recompute fires on viewport-only project rebuilds
 

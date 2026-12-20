@@ -23,7 +23,6 @@ import {
   cloudViewElementFromJson,
   stockFlowViewFromJson,
   stockFlowViewToJson,
-  findNonFiniteViewCoord,
   simSpecsFromJson,
   simSpecsToJson,
   dimensionFromJson,
@@ -38,7 +37,6 @@ import {
   modelToJson,
   projectFromJson,
   projectToJson,
-  projectAttachData,
   projectAttachSeries,
   groupSeriesByIdent,
   variableHasError,
@@ -1818,7 +1816,9 @@ describe('Project', () => {
   });
 });
 
-describe('projectAttachData', () => {
+describe('projectAttachSeries', () => {
+  const attach = (project: Project, data: ReadonlyMap<string, Series>): Project =>
+    projectAttachSeries(project, groupSeriesByIdent(data), 'main');
   const series = (name: string, values: number[]): Series => ({
     name,
     time: new Float64Array([0, 1, 2]),
@@ -1872,9 +1872,9 @@ describe('projectAttachData', () => {
   // Regression test for arrayed-variable sparklines: the simulation keys its
   // per-element series by CANONICALIZED element names (e.g.
   // `temperature[high_2xco2_sensitivity]`), but a dimension preserves the
-  // model's ORIGINAL-case subscript names. projectAttachData must canonicalize
-  // each element when building the lookup key, or every arrayed variable whose
-  // dimension elements aren't already lowercase gets no data.
+  // model's ORIGINAL-case subscript names. The two must still meet, or every
+  // arrayed variable whose dimension elements aren't already lowercase gets no
+  // data.
   it('attaches per-element data for a 1-D arrayed variable with original-case subscripts', () => {
     const project = projectWith(
       [arrayedAux('temperature', ['scenario'])],
@@ -1886,7 +1886,7 @@ describe('projectAttachData', () => {
       ['temperature[high_2xco2_sensitivity]', series('temperature[high_2xco2_sensitivity]', [7, 8, 9])],
     ]);
 
-    const attached = projectAttachData(project, data, 'main');
+    const attached = attach(project, data);
     const v = defined(attached.models.get('main')).variables.get('temperature');
 
     expect(v?.data).toBeDefined();
@@ -1908,7 +1908,7 @@ describe('projectAttachData', () => {
       ['population[nyc]', series('population[nyc]', [20, 21])],
     ]);
 
-    const attached = projectAttachData(project, data, 'main');
+    const attached = attach(project, data);
     const v = defined(attached.models.get('main')).variables.get('population');
 
     expect((v?.data ?? []).length).toBe(2);
@@ -1933,7 +1933,7 @@ describe('projectAttachData', () => {
       ['flux[ch4,high_2xco2_sensitivity]', series('flux[ch4,high_2xco2_sensitivity]', [4, 4])],
     ]);
 
-    const attached = projectAttachData(project, data, 'main');
+    const attached = attach(project, data);
     const v = defined(attached.models.get('main')).variables.get('flux');
 
     expect((v?.data ?? []).length).toBe(4);
@@ -1944,7 +1944,7 @@ describe('projectAttachData', () => {
       [arrayedAux('unused', ['scenario'])],
       [{ name: 'scenario', subscripts: ['Deterministic'] }],
     );
-    const attached = projectAttachData(project, new Map<string, Series>(), 'main');
+    const attached = attach(project, new Map());
     const v = defined(attached.models.get('main')).variables.get('unused');
 
     expect(v?.data).toBeUndefined();
@@ -2218,74 +2218,6 @@ describe('variable compat round-trip (silent data-loss regression)', () => {
   });
 });
 
-describe('findNonFiniteViewCoord (#818)', () => {
-  const view = (elements: readonly ViewElement[], extra?: Partial<StockFlowView>): StockFlowView => ({
-    nextUid: 100,
-    elements,
-    viewBox: { x: 0, y: 0, width: 0, height: 0 },
-    zoom: 1,
-    useLetteredPolarity: false,
-    ...extra,
-  });
-
-  const stock = (uid: number, x: number, y: number): StockViewElement => ({
-    type: 'stock',
-    uid,
-    name: `s${uid}`,
-    ident: `s${uid}`,
-    var: undefined,
-    x,
-    y,
-    labelSide: 'top',
-    isZeroRadius: false,
-    inflows: [],
-    outflows: [],
-  });
-
-  const flow = (uid: number, valve: { x: number; y: number }, points: readonly Point[]): FlowViewElement => ({
-    type: 'flow',
-    uid,
-    name: `f${uid}`,
-    ident: `f${uid}`,
-    var: undefined,
-    x: valve.x,
-    y: valve.y,
-    labelSide: 'bottom',
-    points,
-    isZeroRadius: false,
-  });
-
-  it('returns undefined when every coordinate is finite', () => {
-    const v = view([stock(1, 10, 20), flow(2, { x: 30, y: 20 }, [{ x: 10, y: 20, attachedToUid: 1 }])]);
-    expect(findNonFiniteViewCoord(v)).toBeUndefined();
-  });
-
-  it('detects a NaN element coordinate', () => {
-    const v = view([stock(1, NaN, 20)]);
-    expect(findNonFiniteViewCoord(v)).toContain('stock uid=1');
-  });
-
-  it('detects a NaN flow valve coordinate', () => {
-    const v = view([flow(2, { x: NaN, y: 20 }, [{ x: 10, y: 20, attachedToUid: 1 }])]);
-    expect(findNonFiniteViewCoord(v)).toContain('flow uid=2 valve');
-  });
-
-  it('detects a NaN flow point coordinate', () => {
-    const v = view([flow(2, { x: 30, y: 20 }, [{ x: NaN, y: 20, attachedToUid: 1 }])]);
-    expect(findNonFiniteViewCoord(v)).toContain('flow uid=2 point[0]');
-  });
-
-  it('detects Infinity as non-finite', () => {
-    const v = view([stock(1, 10, Infinity)]);
-    expect(findNonFiniteViewCoord(v)).toContain('stock uid=1');
-  });
-
-  it('detects a NaN viewBox dimension', () => {
-    const v = view([stock(1, 10, 20)], { viewBox: { x: 0, y: 0, width: NaN, height: 10 } });
-    expect(findNonFiniteViewCoord(v)).toContain('viewBox');
-  });
-});
-
 describe('stockFlowViewFromJson coordinate sanitization (#818)', () => {
   it('repairs a null/missing element coordinate to a finite value on load', () => {
     const json = {
@@ -2296,8 +2228,6 @@ describe('stockFlowViewFromJson coordinate sanitization (#818)', () => {
     const stock = view.elements[0];
     expect(Number.isFinite(stock.x)).toBe(true);
     expect(stock.y).toBe(5);
-    // The repaired view passes the serialization guard.
-    expect(findNonFiniteViewCoord(view)).toBeUndefined();
   });
 
   it('repairs a null flow point coordinate on load', () => {
@@ -2321,7 +2251,6 @@ describe('stockFlowViewFromJson coordinate sanitization (#818)', () => {
     const view = stockFlowViewFromJson(json, new Map());
     const flow = view.elements[0] as FlowViewElement;
     expect(flow.points.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y))).toBe(true);
-    expect(findNonFiniteViewCoord(view)).toBeUndefined();
   });
 
   it('repairs a non-finite zoom/viewBox on load', () => {
@@ -2334,7 +2263,6 @@ describe('stockFlowViewFromJson coordinate sanitization (#818)', () => {
     const view = stockFlowViewFromJson(json, new Map());
     expect(Number.isFinite(view.viewBox.width)).toBe(true);
     expect(Number.isFinite(view.zoom)).toBe(true);
-    expect(findNonFiniteViewCoord(view)).toBeUndefined();
   });
 });
 

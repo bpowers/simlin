@@ -22,22 +22,14 @@ import { describe, it, expect, beforeEach, afterEach, rs } from '@rstest/core';
 import * as React from 'react';
 import { act, render } from '@testing-library/react';
 
+import * as standIn from './support/stand-in-diagram' with { rstest: 'importActual' };
+
 import { projectFromJson, type JsonProject, type Project, type StockFlowView } from '@simlin/core/datamodel';
 import { mapSet } from '@simlin/core/common';
 import * as ProjectControllerModule from '../project-controller';
 import { ProjectController, type ProjectSnapshot, type Viewport } from '../project-controller';
 
-// Capture the Canvas props: the offscreen-recenter opt-out is decided here
-// from `initialViewport` and asserted below.
-let capturedCanvasProps: { recenterOffscreenOnMount?: boolean } | undefined;
-rs.mock('../drawing/Canvas', () => ({
-  __esModule: true,
-  Canvas: (p: { recenterOffscreenOnMount?: boolean }) => {
-    capturedCanvasProps = p;
-    return null;
-  },
-  inCreationUid: -2,
-}));
+rs.mock('../scene-canvas/open', () => standIn.withoutEngine);
 
 import { Editor, type EditorProps } from '../Editor';
 
@@ -81,7 +73,7 @@ function withViewport(project: Project, modelName: string, viewport: Viewport): 
 function makeSnapshot(project: Project | undefined, overrides: Partial<ProjectSnapshot> = {}): ProjectSnapshot {
   return {
     project,
-    projectVersion: 1,
+    committed: new Uint8Array(),
     serverVersion: 1,
     status: 'ok',
     cachedErrors: { simError: undefined, modelErrors: [], varErrors: new Map(), unitErrors: new Map() },
@@ -100,7 +92,6 @@ function makeProps(overrides: Partial<EditorProps> = {}): EditorProps {
     inputFormat: 'json',
     initialProjectJson: projectJson,
     initialProjectVersion: 1,
-    oldDiagramEditor: true,
     name: 'test',
     onSave: async () => 1,
     ...overrides,
@@ -163,32 +154,32 @@ describe('Editor onViewportChange (post-commit effect)', () => {
 
     // A content edit / save ack republishes a NEW project object whose view has
     // the same viewport: no notification.
-    publish(makeSnapshot(baseProject(), { projectVersion: 1.01 }));
-    publish(makeSnapshot(baseProject(), { projectVersion: 1.02, serverVersion: 2 }));
+    publish(makeSnapshot(baseProject()));
+    publish(makeSnapshot(baseProject(), { serverVersion: 2 }));
     expect(onViewportChange).not.toHaveBeenCalled();
 
     // A settled pan: the offset moved.
     const panned = { viewBox: { x: -40, y: 25, width: 800, height: 600 }, zoom: 1 };
-    publish(makeSnapshot(withViewport(baseProject(), 'main', panned), { projectVersion: 1.021 }));
+    publish(makeSnapshot(withViewport(baseProject(), 'main', panned)));
     expect(onViewportChange).toHaveBeenCalledTimes(1);
     expect(onViewportChange).toHaveBeenLastCalledWith('main', panned);
 
     // A zoom at the same offset.
     const zoomed = { ...panned, zoom: 1.5 };
-    publish(makeSnapshot(withViewport(baseProject(), 'main', zoomed), { projectVersion: 1.022 }));
+    publish(makeSnapshot(withViewport(baseProject(), 'main', zoomed)));
     expect(onViewportChange).toHaveBeenCalledTimes(2);
     expect(onViewportChange).toHaveBeenLastCalledWith('main', zoomed);
 
     // A resize: only the size changed.
     const resized = { ...zoomed, viewBox: { ...zoomed.viewBox, width: 1000, height: 700 } };
-    publish(makeSnapshot(withViewport(baseProject(), 'main', resized), { projectVersion: 1.023 }));
+    publish(makeSnapshot(withViewport(baseProject(), 'main', resized)));
     expect(onViewportChange).toHaveBeenCalledTimes(3);
     expect(onViewportChange).toHaveBeenLastCalledWith('main', resized);
 
     // The value the host got is a copy: mutating it cannot poison the guard.
     const reported = onViewportChange.mock.calls[2][1];
     (reported.viewBox as { x: number }).x = 999;
-    publish(makeSnapshot(withViewport(baseProject(), 'main', resized), { projectVersion: 1.024 }));
+    publish(makeSnapshot(withViewport(baseProject(), 'main', resized)));
     expect(onViewportChange).toHaveBeenCalledTimes(3);
   });
 
@@ -264,27 +255,20 @@ describe('Editor initialViewport (controller-config wiring)', () => {
     expect(without.initialViewport).toBeUndefined();
   });
 
-  it('a carried viewport turns the Canvas offscreen re-center off; a stored one keeps it (issue #52 safety net)', () => {
+  it('a carried viewport is not brought back into sight, and a stored one is (issue #52 safety net)', async () => {
     rs.spyOn(ProjectController.prototype, 'getSnapshot').mockImplementation(() => makeSnapshot(baseProject()));
     rs.spyOn(ProjectController.prototype, 'openInitialProject').mockResolvedValue(undefined);
     rs.spyOn(ProjectController.prototype, 'dispose').mockResolvedValue(undefined);
     rs.spyOn(ProjectController.prototype, 'subscribe').mockReturnValue(() => {});
-
-    capturedCanvasProps = undefined;
-    act(() => {
-      render(
-        React.createElement(
-          Editor,
-          makeProps({ initialViewport: { viewBox: { x: -5000, y: -5000, width: 800, height: 600 }, zoom: 1 } }),
-        ),
-      );
-    });
-    expect(capturedCanvasProps?.recenterOffscreenOnMount).toBe(false);
-
-    capturedCanvasProps = undefined;
-    act(() => {
-      render(React.createElement(Editor, makeProps()));
-    });
-    expect(capturedCanvasProps?.recenterOffscreenOnMount).toBe(true);
+    const carried = { viewBox: { x: -5000, y: -5000, width: 800, height: 600 }, zoom: 1 };
+    for (const [props, recenters] of [
+      [makeProps({ initialViewport: carried }), false],
+      [makeProps(), true],
+    ] as const) {
+      standIn.diagram.props = undefined;
+      render(React.createElement(Editor, props));
+      await standIn.drawn();
+      expect(standIn.diagram.props!.recenterOffscreenOnMount).toBe(recenters);
+    }
   });
 });

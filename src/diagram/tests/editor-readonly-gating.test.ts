@@ -8,7 +8,9 @@
 // but unsavable" and edits silently evaporate. These tests pin the Editor-level
 // capability gate:
 //
-//  - every Canvas mutation callback is a no-op (no controller mutation calls);
+//  - nothing that was asked for changes the project (no controller mutation
+//    calls), and the diagram is told it is read-only: what a hand on it can do
+//    then is in diagram-behaviours.test.tsx;
 //  - the creation toolbar (SpeedDial) and UndoRedoBar are hidden, and keyboard
 //    undo/redo is inert even when history exists;
 //  - what stays ALIVE: selection, pan/zoom (viewbox updates), and opening the
@@ -31,26 +33,11 @@ import { act, fireEvent, render, screen, type RenderResult } from '@testing-libr
 // the binding resolves to the real module and is hoisted alongside the factory.
 import * as react from 'react' with { rstest: 'importActual' };
 
+import * as standIn from './support/stand-in-diagram' with { rstest: 'importActual' };
+
 import type { GraphicalFunction, StockFlowView, Variable } from '@simlin/core/datamodel';
 
 import { ProjectController, type ProjectSnapshot } from '../project-controller';
-import type { CanvasProps, GestureCommit } from '../drawing/Canvas';
-
-// Every view-editing gesture reaches the Editor as one commit; this one moves
-// the first element of the rendered view, planned on that view, so only the
-// read-only gate can stop it.
-function movedCommit(cp: CanvasProps): GestureCommit {
-  const [first, ...rest] = cp.view.elements;
-  const elements = first === undefined ? [] : [{ ...first, x: first.x + 10, y: first.y + 10 }, ...rest];
-  return {
-    label: 'move',
-    elements,
-    nextUid: cp.view.nextUid,
-    selection: new Set(),
-    token: cp.token,
-    baseView: cp.view,
-  };
-}
 import type { VariableDetails as VariableDetailsType } from '../VariableDetails';
 import type { ModuleDetails as ModuleDetailsType } from '../ModuleDetails';
 
@@ -80,17 +67,7 @@ rs.mock('../components/SpeedDial', () => {
   };
 });
 
-// Capture the live Canvas props so tests can drive the Editor's handlers
-// through the documented Canvas -> Editor contract.
-let canvasProps: CanvasProps | undefined;
-rs.mock('../drawing/Canvas', () => ({
-  __esModule: true,
-  Canvas: (p: CanvasProps) => {
-    canvasProps = p;
-    return null;
-  },
-  inCreationUid: -2,
-}));
+rs.mock('../scene-canvas/open', () => standIn.withoutEngine);
 
 // Record the props the Editor hands VariableDetails plus a mount counter: a
 // readOnly flip must REMOUNT the panel (key change) so its Slate editors
@@ -112,7 +89,7 @@ rs.mock('../VariableDetails', () => ({
 // Same for ModuleDetails, so the module-side handler guards are exercisable:
 // the Editor passes its REAL handlers to the panel even in read-only mode (the
 // panel renders them inert), so invoking these props directly probes the
-// Editor-internal isReadOnly() guards, not the noop swap at the Canvas edge.
+// Editor-internal isReadOnly() guards.
 type ModuleDetailsProps = React.ComponentProps<typeof ModuleDetailsType>;
 let moduleDetailsProps: ModuleDetailsProps | undefined;
 rs.mock('../ModuleDetails', () => ({
@@ -227,7 +204,7 @@ function makeSnapshot(): ProjectSnapshot {
       simSpecs: { start: 0, stop: 100, dt: { isReciprocal: false, value: 1 }, timeUnits: 'years' },
     },
     modelName: 'main',
-    projectVersion: 1,
+    committed: new Uint8Array(),
     serverVersion: 1,
     status: 'ok',
     cachedErrors: {
@@ -251,9 +228,7 @@ function makeProps(overrides: Partial<EditorProps> = {}): EditorProps {
     inputFormat: 'json',
     initialProjectJson: '{}',
     initialProjectVersion: 1,
-    oldDiagramEditor: true,
     name: 'test-project',
-    embedded: false,
     readOnlyMode: false,
     onSave: async () => 1,
     ...overrides,
@@ -266,14 +241,14 @@ describe('Editor readOnlyMode capability gate', () => {
   // Every way the Editor can change project content goes through one of these
   // controller methods: diagram edits, model-only edits, and undo/redo.
   let mutationSpies: {
-    enqueueViewEdit: ReturnType<typeof rs.spyOn>;
+    enqueueEnginePatch: ReturnType<typeof rs.spyOn>;
     enqueueModelEdit: ReturnType<typeof rs.spyOn>;
     undoRedo: ReturnType<typeof rs.spyOn>;
   };
   let setViewportSpy: ReturnType<typeof rs.spyOn>;
 
   beforeEach(() => {
-    canvasProps = undefined;
+    standIn.diagram.props = undefined;
     variableDetailsProps = undefined;
     moduleDetailsProps = undefined;
     variableDetailsMounts = 0;
@@ -283,7 +258,7 @@ describe('Editor readOnlyMode capability gate', () => {
     rs.spyOn(ProjectController.prototype, 'dispose').mockResolvedValue(undefined);
     rs.spyOn(ProjectController.prototype, 'subscribe').mockReturnValue(() => {});
     mutationSpies = {
-      enqueueViewEdit: rs.spyOn(ProjectController.prototype, 'enqueueViewEdit').mockResolvedValue(true),
+      enqueueEnginePatch: rs.spyOn(ProjectController.prototype, 'enqueueEnginePatch').mockResolvedValue(true),
       enqueueModelEdit: rs.spyOn(ProjectController.prototype, 'enqueueModelEdit').mockResolvedValue(true),
       undoRedo: rs.spyOn(ProjectController.prototype, 'undoRedo').mockImplementation(() => {}),
     };
@@ -296,44 +271,24 @@ describe('Editor readOnlyMode capability gate', () => {
 
   // The document-level shortcut listener only acts for the instance that most
   // recently saw pointer/focus activity inside it (editor-key-scope.ts); these
-  // tests select through the Canvas contract rather than real pointer events,
-  // so press inside the root once, as the user's canvas click would have.
-  function renderEditor(props: EditorProps = makeProps()): RenderResult {
-    let result!: RenderResult;
-    act(() => {
-      result = render(React.createElement(Editor, props));
-    });
+  // tests select by the diagram's callback rather than real pointer events, so
+  // press inside the root once, as the user's click would have.
+  async function renderEditor(props: EditorProps = makeProps()): Promise<RenderResult> {
+    const result = render(React.createElement(Editor, props));
+    await standIn.drawn();
     fireEvent.pointerDown(result.container.firstElementChild as HTMLElement);
     fireEvent.pointerUp(result.container.firstElementChild as HTMLElement);
     return result;
   }
 
   function expectNoMutations(): void {
-    expect(mutationSpies.enqueueViewEdit).not.toHaveBeenCalled();
+    expect(mutationSpies.enqueueEnginePatch).not.toHaveBeenCalled();
     expect(mutationSpies.enqueueModelEdit).not.toHaveBeenCalled();
     expect(mutationSpies.undoRedo).not.toHaveBeenCalled();
   }
 
-  // Drive every mutation-capable Canvas callback plus the keyboard paths --
-  // the "barrage". In read-only mode none of them may reach the controller.
-  async function fireMutationBarrage(): Promise<void> {
-    const cp = canvasProps!;
-    await act(async () => {
-      cp.onRenameVariable('some var', 'renamed');
-      cp.onCommitGesture(movedCommit(cp));
-      cp.onCreateVariable({
-        type: 'aux',
-        uid: -2,
-        name: 'new one',
-        ident: 'new_one',
-        var: undefined,
-        x: 5,
-        y: 5,
-        labelSide: 'right',
-        isZeroRadius: false,
-      });
-      void cp.onDeleteSelection();
-    });
+  /** Every key that changes something. */
+  async function pressEveryKey(): Promise<void> {
     await act(async () => {
       fireEvent.keyDown(document, { key: 'Delete' });
       fireEvent.keyDown(document, { key: 'z', ctrlKey: true });
@@ -343,21 +298,10 @@ describe('Editor readOnlyMode capability gate', () => {
   }
 
   it('editable mode reaches the controller (spy sanity check)', async () => {
-    renderEditor();
-    await act(async () => {
-      canvasProps!.onCreateVariable({
-        type: 'aux',
-        uid: -2,
-        name: 'new one',
-        ident: 'new_one',
-        var: undefined,
-        x: 5,
-        y: 5,
-        labelSide: 'right',
-        isZeroRadius: false,
-      });
-    });
-    expect(mutationSpies.enqueueViewEdit).toHaveBeenCalled();
+    await renderEditor();
+    act(() => standIn.diagram.props!.onSetSelection(new Set([9])));
+    fireEvent.keyDown(document, { key: 'Delete' });
+    expect(mutationSpies.enqueueEnginePatch).toHaveBeenCalled();
 
     // Model-only edits, probed through the drawer.
     await act(async () => {
@@ -385,10 +329,10 @@ describe('Editor readOnlyMode capability gate', () => {
             settle = resolve;
           }),
       );
-      renderEditor();
+      await renderEditor();
       act(() => {
-        canvasProps!.onSetSelection(new Set([9]));
-        canvasProps!.onShowVariableDetails();
+        standIn.diagram.props!.onSetSelection(new Set([9]));
+        standIn.diagram.props!.onShowVariableDetails();
       });
       const first = variableDetailsProps!.onEquationChange('some_var', undefined, 'widgets', undefined);
       const second = variableDetailsProps!.onEquationChange('some_var', undefined, 'widgets', undefined);
@@ -402,29 +346,26 @@ describe('Editor readOnlyMode capability gate', () => {
     });
   }
 
-  it('a barrage of attempted mutations never reaches the controller in readOnlyMode', async () => {
-    renderEditor(makeProps({ readOnlyMode: true }));
-    // Give the barrage a selection to chew on: selection itself must stay live.
+  it('no key reaches the controller in readOnlyMode', async () => {
+    await renderEditor(makeProps({ readOnlyMode: true }));
+    // With something selected to delete: selection itself stays live.
     act(() => {
-      canvasProps!.onSetSelection(new Set([9]));
+      standIn.diagram.props!.onSetSelection(new Set([9]));
     });
-    await fireMutationBarrage();
+    await pressEveryKey();
     expectNoMutations();
   });
 
-  // The three tests below probe the DEFENSE-IN-DEPTH guards inside the
-  // Editor's op-building handlers, not the noop swap at the Canvas edge: the
-  // Editor hands its REAL handlers to the details panels and drawer even in
-  // read-only mode (the panels render them inert), and a handler captured
-  // before a flip is a REAL handler too. Removing any internal isReadOnly()/
-  // readOnlyMode guard makes one of these fail; the barrage above cannot see
-  // that (it only exercises the noop'd Canvas wiring).
+  // The two tests below probe the DEFENSE-IN-DEPTH guards inside the Editor's
+  // op-building handlers: the Editor hands its REAL handlers to the details
+  // panels and drawer even in read-only mode (the panels render them inert).
+  // Removing any internal isReadOnly()/readOnlyMode guard makes one of these fail.
 
   it('the variable-panel and sim-spec handlers are themselves inert in readOnlyMode', async () => {
-    renderEditor(makeProps({ readOnlyMode: true }));
+    await renderEditor(makeProps({ readOnlyMode: true }));
     act(() => {
-      canvasProps!.onSetSelection(new Set([9]));
-      canvasProps!.onShowVariableDetails();
+      standIn.diagram.props!.onSetSelection(new Set([9]));
+      standIn.diagram.props!.onShowVariableDetails();
     });
     expect(variableDetailsProps).toBeDefined();
     expect(drawerProps).toBeDefined();
@@ -446,10 +387,10 @@ describe('Editor readOnlyMode capability gate', () => {
   });
 
   it('the module-panel handlers are themselves inert in readOnlyMode', async () => {
-    renderEditor(makeProps({ readOnlyMode: true }));
+    await renderEditor(makeProps({ readOnlyMode: true }));
     act(() => {
-      canvasProps!.onSetSelection(new Set([11]));
-      canvasProps!.onShowVariableDetails();
+      standIn.diagram.props!.onSetSelection(new Set([11]));
+      standIn.diagram.props!.onShowVariableDetails();
     });
     expect(moduleDetailsProps).toBeDefined();
     expect(moduleDetailsProps!.readOnly).toBe(true);
@@ -464,51 +405,21 @@ describe('Editor readOnlyMode capability gate', () => {
     expectNoMutations();
   });
 
-  it('handlers captured before a flip to read-only cannot mutate after it (stale-closure defense)', async () => {
-    const result = renderEditor(makeProps({ readOnlyMode: false }));
-    act(() => {
-      canvasProps!.onSetSelection(new Set([9]));
-    });
-    // These are the REAL bound handlers -- the editable render wired them.
-    const staleHandlers = canvasProps!;
-    act(() => {
-      result.rerender(React.createElement(Editor, makeProps({ readOnlyMode: true })));
-    });
-
-    await act(async () => {
-      staleHandlers.onRenameVariable('some var', 'renamed');
-      staleHandlers.onCommitGesture(movedCommit(staleHandlers));
-      staleHandlers.onCreateVariable({
-        type: 'aux',
-        uid: -2,
-        name: 'new one',
-        ident: 'new_one',
-        var: undefined,
-        x: 5,
-        y: 5,
-        labelSide: 'right',
-        isZeroRadius: false,
-      });
-      void staleHandlers.onDeleteSelection();
-    });
-    expectNoMutations();
-  });
-
-  it('Canvas is told it is read-only and gets no creation tool', () => {
-    renderEditor(makeProps({ readOnlyMode: true }));
-    expect(canvasProps!.readOnly).toBe(true);
-    expect(canvasProps!.selectedTool).toBeUndefined();
+  it('the diagram is told it is read-only and gets no creation tool', async () => {
+    await renderEditor(makeProps({ readOnlyMode: true }));
+    expect(standIn.diagram.props!.readOnly).toBe(true);
+    expect(standIn.diagram.props!.selectedTool).toBeUndefined();
   });
 
   it('selection and pan/zoom stay live in readOnlyMode', async () => {
-    renderEditor(makeProps({ readOnlyMode: true }));
+    await renderEditor(makeProps({ readOnlyMode: true }));
     act(() => {
-      canvasProps!.onSetSelection(new Set([9]));
+      standIn.diagram.props!.onSetSelection(new Set([9]));
     });
-    expect(canvasProps!.selection.has(9)).toBe(true);
+    expect(standIn.diagram.props!.selection.has(9)).toBe(true);
 
     await act(async () => {
-      void canvasProps!.onViewBoxChange({ x: 5, y: 5, width: 800, height: 600 }, 1.5);
+      void standIn.diagram.props!.onViewBoxChange({ x: 5, y: 5, width: 800, height: 600 }, 1.5);
     });
     // Viewport updates are view-only (never recorded in undo history, and the
     // host's save is a no-op), so panning a read-only project is allowed.
@@ -516,38 +427,38 @@ describe('Editor readOnlyMode capability gate', () => {
     expectNoMutations();
   });
 
-  it('hides the SpeedDial toolbar and the UndoRedoBar in readOnlyMode', () => {
-    renderEditor(makeProps({ readOnlyMode: true }));
+  it('hides the SpeedDial toolbar and the UndoRedoBar in readOnlyMode', async () => {
+    await renderEditor(makeProps({ readOnlyMode: true }));
     expect(screen.queryByLabelText('dial-fab')).toBeNull();
     expect(screen.queryByLabelText('Undo')).toBeNull();
     expect(screen.queryByLabelText('Redo')).toBeNull();
   });
 
-  it('shows the SpeedDial toolbar and the UndoRedoBar when editable', () => {
-    renderEditor();
+  it('shows the SpeedDial toolbar and the UndoRedoBar when editable', async () => {
+    await renderEditor();
     expect(screen.queryByLabelText('dial-fab')).not.toBeNull();
     expect(screen.queryByLabelText('Undo')).not.toBeNull();
   });
 
-  it('opening the details panel for inspection still works, rendered read-only', () => {
-    renderEditor(makeProps({ readOnlyMode: true }));
+  it('opening the details panel for inspection still works, rendered read-only', async () => {
+    await renderEditor(makeProps({ readOnlyMode: true }));
     act(() => {
-      canvasProps!.onSetSelection(new Set([9]));
-      canvasProps!.onShowVariableDetails();
+      standIn.diagram.props!.onSetSelection(new Set([9]));
+      standIn.diagram.props!.onShowVariableDetails();
     });
     expect(screen.queryByTestId('variable-details')).not.toBeNull();
     expect(variableDetailsProps!.readOnly).toBe(true);
   });
 
-  it('the drawer receives readOnly (sim-specs) but keeps the download affordance', () => {
-    renderEditor(makeProps({ readOnlyMode: true }));
+  it('the drawer receives readOnly (sim-specs) but keeps the download affordance', async () => {
+    await renderEditor(makeProps({ readOnlyMode: true }));
     expect(drawerProps).toBeDefined();
     expect(drawerProps!.readOnly).toBe(true);
     expect(typeof drawerProps!.onDownloadXmile).toBe('function');
   });
 
-  it('shows the persistent "View only" pill instead of the transient toast', () => {
-    renderEditor(makeProps({ readOnlyMode: true }));
+  it('shows the persistent "View only" pill instead of the transient toast', async () => {
+    await renderEditor(makeProps({ readOnlyMode: true }));
     const pill = screen.queryByText(viewOnlyLabel);
     expect(pill).not.toBeNull();
     // role="status" makes the pill a polite live region, so a mid-session flip
@@ -558,15 +469,15 @@ describe('Editor readOnlyMode capability gate', () => {
     expect(screen.queryByText(/read-only version/i)).toBeNull();
   });
 
-  it('shows no pill when editable', () => {
-    renderEditor();
+  it('shows no pill when editable', async () => {
+    await renderEditor();
     expect(screen.queryByText(viewOnlyLabel)).toBeNull();
   });
 });
 
 describe('Editor readOnlyMode flips (both directions)', () => {
   beforeEach(() => {
-    canvasProps = undefined;
+    standIn.diagram.props = undefined;
     variableDetailsProps = undefined;
     moduleDetailsProps = undefined;
     variableDetailsMounts = 0;
@@ -575,7 +486,7 @@ describe('Editor readOnlyMode flips (both directions)', () => {
     rs.spyOn(ProjectController.prototype, 'openInitialProject').mockResolvedValue(undefined);
     rs.spyOn(ProjectController.prototype, 'dispose').mockResolvedValue(undefined);
     rs.spyOn(ProjectController.prototype, 'subscribe').mockReturnValue(() => {});
-    rs.spyOn(ProjectController.prototype, 'enqueueViewEdit').mockResolvedValue(true);
+    rs.spyOn(ProjectController.prototype, 'enqueueEnginePatch').mockResolvedValue(true);
     rs.spyOn(ProjectController.prototype, 'enqueueModelEdit').mockResolvedValue(true);
     rs.spyOn(ProjectController.prototype, 'undoRedo').mockImplementation(() => {});
     rs.spyOn(ProjectController.prototype, 'setViewport').mockImplementation(() => {});
@@ -587,11 +498,9 @@ describe('Editor readOnlyMode flips (both directions)', () => {
 
   // Presses inside the root once so the document-level shortcut listener
   // treats this as the active instance (see the note on the other renderEditor).
-  function renderEditor(props: EditorProps): RenderResult {
-    let result!: RenderResult;
-    act(() => {
-      result = render(React.createElement(Editor, props));
-    });
+  async function renderEditor(props: EditorProps): Promise<RenderResult> {
+    const result = render(React.createElement(Editor, props));
+    await standIn.drawn();
     fireEvent.pointerDown(result.container.firstElementChild as HTMLElement);
     fireEvent.pointerUp(result.container.firstElementChild as HTMLElement);
     return result;
@@ -606,8 +515,8 @@ describe('Editor readOnlyMode flips (both directions)', () => {
   const toolSelected = (title: string): boolean =>
     screen.getByLabelText(title).getAttribute('data-selected') === 'true';
 
-  it('read-only -> editable: pill disappears, affordances appear, no stale toast', () => {
-    const result = renderEditor(makeProps({ readOnlyMode: true }));
+  it('read-only -> editable: pill disappears, affordances appear, no stale toast', async () => {
+    const result = await renderEditor(makeProps({ readOnlyMode: true }));
     expect(screen.queryByText(viewOnlyLabel)).not.toBeNull();
     expect(screen.queryByLabelText('dial-fab')).toBeNull();
 
@@ -616,55 +525,49 @@ describe('Editor readOnlyMode flips (both directions)', () => {
     expect(screen.queryByText(/read-only version/i)).toBeNull();
     expect(screen.queryByLabelText('dial-fab')).not.toBeNull();
     expect(screen.queryByLabelText('Undo')).not.toBeNull();
-    expect(canvasProps!.readOnly).toBe(false);
+    expect(standIn.diagram.props!.readOnly).toBe(false);
   });
 
-  it('editable -> read-only: pill appears, tools/handlers gate immediately', async () => {
-    const result = renderEditor(makeProps({ readOnlyMode: false }));
+  it('editable -> read-only: pill appears, tools go immediately', async () => {
+    const result = await renderEditor(makeProps({ readOnlyMode: false }));
     expect(screen.queryByText(viewOnlyLabel)).toBeNull();
 
     setReadOnly(result, true);
     expect(screen.queryByText(viewOnlyLabel)).not.toBeNull();
     expect(screen.queryByLabelText('dial-fab')).toBeNull();
-    expect(canvasProps!.readOnly).toBe(true);
-    expect(canvasProps!.selectedTool).toBeUndefined();
-
-    const enqueueViewEdit = ProjectController.prototype.enqueueViewEdit as unknown as ReturnType<typeof rs.fn>;
-    await act(async () => {
-      canvasProps!.onCommitGesture(movedCommit(canvasProps!));
-    });
-    expect(enqueueViewEdit).not.toHaveBeenCalled();
+    expect(standIn.diagram.props!.readOnly).toBe(true);
+    expect(standIn.diagram.props!.selectedTool).toBeUndefined();
   });
 
-  it('an armed creation tool is disarmed by the flip and does not re-arm on flipping back', () => {
-    const result = renderEditor(makeProps({ readOnlyMode: false }));
+  it('an armed creation tool is disarmed by the flip and does not re-arm on flipping back', async () => {
+    const result = await renderEditor(makeProps({ readOnlyMode: false }));
     fireEvent.click(screen.getByLabelText('dial-fab'));
     fireEvent.click(screen.getByLabelText('Flow'));
     expect(toolSelected('Flow')).toBe(true);
-    expect(canvasProps!.selectedTool).toBe('flow');
+    expect(standIn.diagram.props!.selectedTool).toBe('flow');
 
     setReadOnly(result, true);
-    expect(canvasProps!.selectedTool).toBeUndefined();
+    expect(standIn.diagram.props!.selectedTool).toBeUndefined();
 
     setReadOnly(result, false);
     expect(toolSelected('Flow')).toBe(false);
-    expect(canvasProps!.selectedTool).toBeUndefined();
+    expect(standIn.diagram.props!.selectedTool).toBeUndefined();
   });
 
-  it('selection is preserved across a flip to read-only', () => {
-    const result = renderEditor(makeProps({ readOnlyMode: false }));
+  it('selection is preserved across a flip to read-only', async () => {
+    const result = await renderEditor(makeProps({ readOnlyMode: false }));
     act(() => {
-      canvasProps!.onSetSelection(new Set([9]));
+      standIn.diagram.props!.onSetSelection(new Set([9]));
     });
     setReadOnly(result, true);
-    expect(canvasProps!.selection.has(9)).toBe(true);
+    expect(standIn.diagram.props!.selection.has(9)).toBe(true);
   });
 
-  it('an open details panel remounts read-only on the flip (in-flight edits discarded)', () => {
-    const result = renderEditor(makeProps({ readOnlyMode: false }));
+  it('an open details panel remounts read-only on the flip (in-flight edits discarded)', async () => {
+    const result = await renderEditor(makeProps({ readOnlyMode: false }));
     act(() => {
-      canvasProps!.onSetSelection(new Set([9]));
-      canvasProps!.onShowVariableDetails();
+      standIn.diagram.props!.onSetSelection(new Set([9]));
+      standIn.diagram.props!.onShowVariableDetails();
     });
     expect(variableDetailsMounts).toBe(1);
     expect(variableDetailsProps!.readOnly).toBe(false);
@@ -678,20 +581,20 @@ describe('Editor readOnlyMode flips (both directions)', () => {
   });
 
   it('keyboard delete works again after flipping back to editable', async () => {
-    const result = renderEditor(makeProps({ readOnlyMode: true }));
+    const result = await renderEditor(makeProps({ readOnlyMode: true }));
     act(() => {
-      canvasProps!.onSetSelection(new Set([9]));
+      standIn.diagram.props!.onSetSelection(new Set([9]));
     });
-    const enqueueViewEdit = ProjectController.prototype.enqueueViewEdit as unknown as ReturnType<typeof rs.fn>;
+    const enqueueEnginePatch = ProjectController.prototype.enqueueEnginePatch as unknown as ReturnType<typeof rs.fn>;
     await act(async () => {
       fireEvent.keyDown(document, { key: 'Delete' });
     });
-    expect(enqueueViewEdit).not.toHaveBeenCalled();
+    expect(enqueueEnginePatch).not.toHaveBeenCalled();
 
     setReadOnly(result, false);
     await act(async () => {
       fireEvent.keyDown(document, { key: 'Delete' });
     });
-    expect(enqueueViewEdit).toHaveBeenCalled();
+    expect(enqueueEnginePatch).toHaveBeenCalled();
   });
 });

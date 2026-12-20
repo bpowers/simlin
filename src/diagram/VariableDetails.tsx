@@ -24,8 +24,13 @@ import {
 } from '@simlin/core/datamodel';
 
 import { defined, Series } from '@simlin/core/common';
-import { plainDeserialize, plainSerialize } from './drawing/common';
-import { CustomElement, FormattedText, CustomEditor } from './drawing/SlateEditor';
+import {
+  plainDeserialize,
+  plainSerialize,
+  type CustomEditor,
+  type CustomElement,
+  type FormattedText,
+} from './slate-text';
 import {
   caretOffsetForClick,
   caretOffsetWithinSpan,

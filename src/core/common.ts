@@ -66,13 +66,6 @@ export function setDelete<T>(set: ReadonlySet<T>, value: T): ReadonlySet<T> {
   return s;
 }
 
-/** Return a new array with element at index replaced. */
-export function arrayWith<T>(arr: readonly T[], index: number, value: T): readonly T[] {
-  const result = [...arr];
-  result[index] = value;
-  return result;
-}
-
 export function uint8ArraysEqual(a: Readonly<Uint8Array> | undefined, b: Readonly<Uint8Array> | undefined): boolean {
   if (a === undefined || b === undefined) {
     return a === b;

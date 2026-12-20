@@ -7,9 +7,7 @@ import * as React from 'react';
 import { Link } from 'wouter';
 import Button from './components/Button';
 import IconButton from './components/IconButton';
-import Checkbox from './components/Checkbox';
 import Drawer from './components/Drawer';
-import FormControlLabel from './components/FormControlLabel';
 import TextField from './components/TextField';
 import { ArrowBackIcon, ClearIcon, CloudDownloadIcon } from './components/icons';
 
@@ -41,9 +39,6 @@ interface ModelPropertiesDrawerProps {
   // can't (or shouldn't) delete -- read-only viewers, embeds, the notebook
   // widget -- simply leave this undefined.
   onDelete?: () => Promise<void>;
-  // When the callback is provided, the choice of the diagram editor is offered.
-  oldDiagramEditor?: boolean;
-  onOldDiagramEditorChange?: (on: boolean) => void;
   // Read-only viewers (issue #935) still see the sim specs and can download
   // the model, but the fields are disabled: sim specs are project content and
   // a draft that silently never commits would misrepresent editability.
@@ -206,8 +201,6 @@ export function ModelPropertiesDrawer(props: ModelPropertiesDrawerProps): React.
     registerDraft,
     onDownloadXmile,
     onDelete,
-    oldDiagramEditor = false,
-    onOldDiagramEditorChange,
     readOnly,
     showHomeLink = true,
   } = props;
@@ -295,13 +288,6 @@ export function ModelPropertiesDrawer(props: ModelPropertiesDrawerProps): React.
           >
             Download model
           </Button>
-          {onOldDiagramEditorChange ? (
-            <FormControlLabel
-              className={styles.choice}
-              control={<Checkbox checked={oldDiagramEditor} onChange={onOldDiagramEditorChange} />}
-              label="Use the old diagram editor"
-            />
-          ) : null}
           {onDelete ? <DeleteProjectButton projectName={modelName} onDelete={onDelete} /> : null}
         </div>
       </div>

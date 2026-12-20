@@ -3,15 +3,16 @@
 // Version 2.0, that can be found in the LICENSE file.
 
 /**
- * Frame timing of canvas drags on the largest model in the repo: C-LEARN v77
- * (~4000 view elements), converted from its `.mdl` by the engine in Node and
+ * How a drag keeps up with the pointer on the largest model in the repo: C-LEARN
+ * v77 (~4000 view elements), converted from its `.mdl` by the engine in Node and
  * mounted through the static harness (support.ts), real Editor over real wasm.
- * It drags the stock the most flow ends attach to, then a ~50-element
- * rubber-band selection, each for about two seconds of pointer moves sent as
- * fast as the page accepts them, and writes `perf.json` (canvas-probe.ts
- * `outDir`): requestAnimationFrame deltas and long animation frames while the
- * pointer moves, and from each release the time until the widget sends the
- * saved project and the longest frame meanwhile.
+ * It drags the stock the most flow ends attach to, and then everything in a
+ * selection box as large as the cell, each for about two seconds of pointer
+ * moves sent as fast as the page accepts them, and writes `perf.json` to
+ * `SIMLIN_JOURNEY_OUTPUT` or `e2e/.output/diagram-editing`:
+ * requestAnimationFrame deltas and long animation frames while the pointer
+ * moves, and from each release the time until the widget sends the saved
+ * project and the longest frame meanwhile.
  *
  * What it asserts: the edits land (the stock where the pointer left it, a
  * snapshot per release). What it reports but does NOT assert: any frame
@@ -25,21 +26,17 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import { test, expect, type Page } from '@playwright/test';
-import { CloudWidth, StockHeight, StockWidth } from '@simlin/diagram/drawing/default';
 import { Project } from '@simlin/engine';
 
-import {
-  hitAt,
-  installProbe,
-  outDir,
-  settle,
-  shot,
-  toClient,
-  type ProbeWindow,
-  type Rect,
-  type XY,
-} from './canvas-probe';
-import { mountWidget, repoRoot, serveHarness, widgetState } from './support';
+import { canvasOf } from './drawn';
+import { mountWidget, repoRoot, serveHarness, widgetState, type HarnessWindow } from './support';
+
+const outDir = process.env.SIMLIN_JOURNEY_OUTPUT ?? path.join(import.meta.dirname, '.output', 'diagram-editing');
+
+interface XY {
+  x: number;
+  y: number;
+}
 
 // Playwright's trace recording snapshots the page on every action; over a
 // ~4000-element view that slows the very input pipeline this file measures.
@@ -55,7 +52,7 @@ interface ClearnElement {
 
 interface ClearnView {
   elements: ClearnElement[];
-  viewBox?: Rect;
+  viewBox?: XY & { width: number; height: number };
   zoom?: number;
 }
 
@@ -124,7 +121,7 @@ async function measureDrag(
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
   await page.evaluate((index) => {
-    const w = window as unknown as ProbeWindow & { __rec: FrameRecorder };
+    const w = window as unknown as HarnessWindow & { __rec: FrameRecorder };
     const model = w.harness.models[index];
     const send = model.send;
     const rec: FrameRecorder = {
@@ -188,7 +185,8 @@ async function measureDrag(
       timeout: 120_000,
     })
     .toBeGreaterThan(0);
-  await settle(page, 1);
+  // Two frames more, so the one that shows the end is in.
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const recorded = await page.evaluate(() => {
     const rec = (window as unknown as { __rec: FrameRecorder }).__rec;
     rec.running = false;
@@ -229,136 +227,33 @@ async function measureDrag(
   };
 }
 
-/**
- * A rubber band in the visible part of the view holding about `want` (within
- * -20%/+30%) of the elements the planner selects (stocks, clouds, flows by
- * valve, modules and aliases by center; auxes by center or by a corner inside
- * the circle), clear of the editor chrome, starting on empty canvas. Bands
- * keep the safe area's aspect ratio, since a view is wider than it is tall,
- * and grow from an empty start point in any of the four directions: a dense
- * view (links and labels everywhere) leaves few empty points, and the band
- * that holds `want` elements can span most of the visible view.
- * Zoom is 1, so model and client pixels agree up to the canvas offset.
- */
-async function findRubberBand(
-  page: Page,
-  view: ClearnView,
-  size: { width: number; height: number },
-  canvasBox: { x: number; y: number },
-  want: number,
-): Promise<{ from: XY; to: XY; members: number; pressable: XY[] }> {
-  const origin = await toClient(page, { x: 0, y: 0 });
-  const toModel = (c: XY): XY => ({ x: c.x - origin.x, y: c.y - origin.y });
-  // Clear of the search bar and tool FAB along the top and bottom edges.
-  const top = toModel({ x: canvasBox.x + 24, y: canvasBox.y + 96 });
-  const bottom = toModel({ x: canvasBox.x + size.width - 24, y: canvasBox.y + size.height - 96 });
-  // Only elements in (or an aux radius around) the safe area can be members.
-  const selectable = view.elements.filter(
-    (e) =>
-      ['stock', 'cloud', 'flow', 'module', 'alias', 'aux'].includes(e.type) &&
-      e.x! >= top.x - 9 &&
-      e.x! <= bottom.x + 9 &&
-      e.y! >= top.y - 9 &&
-      e.y! <= bottom.y + 9,
-  ) as Array<ClearnElement & XY>;
-  const membersOf = (l: number, t: number, r: number, b: number): Array<ClearnElement & XY> =>
-    selectable.filter((e) => {
-      if (e.x >= l && e.x <= r && e.y >= t && e.y <= b) {
-        return true;
-      }
-      return (
-        e.type === 'aux' &&
-        [
-          { x: l, y: t },
-          { x: r, y: t },
-          { x: l, y: b },
-          { x: r, y: b },
-        ].some((c) => Math.hypot(c.x - e.x, c.y - e.y) <= 9)
-      );
-    });
-  const aspect = (bottom.x - top.x) / (bottom.y - top.y);
-  const starts: XY[] = [];
-  for (let y = top.y; y <= bottom.y; y += 24) {
-    for (let x = top.x; x <= bottom.x; x += 24) {
-      starts.push({ x, y });
-    }
-  }
-  // A press reaches the canvas (and starts a rubber band) on the svg itself or
-  // on a group's box, which has no press handler of its own.
-  const empty = await page.evaluate(
-    ({ points, offset }) =>
-      points.map((p) => {
-        const el = document.elementFromPoint(p.x + offset.x, p.y + offset.y);
-        return el !== null && (el.tagName === 'svg' || el.closest('g.simlin-group') !== null);
+/** The project the widget last sent. */
+const lastSaved = async (page: Page): Promise<ClearnView> =>
+  (
+    JSON.parse(
+      await page.evaluate(() => {
+        const { snapshots } = (window as unknown as HarnessWindow).harness.models[1];
+        return snapshots[snapshots.length - 1].json;
       }),
-    { points: starts, offset: origin },
-  );
-  let best = 0;
-  for (const [i, start] of starts.entries()) {
-    if (!empty[i]) {
-      continue;
-    }
-    for (const [sx, sy] of [
-      [1, 1],
-      [-1, 1],
-      [1, -1],
-      [-1, -1],
-    ]) {
-      for (let span = 60; ; span += 12) {
-        const end = { x: start.x + sx * span, y: start.y + (sy * span) / aspect };
-        if (end.x < top.x || end.x > bottom.x || end.y < top.y || end.y > bottom.y) {
-          break;
-        }
-        const members = membersOf(
-          Math.min(start.x, end.x),
-          Math.min(start.y, end.y),
-          Math.max(start.x, end.x),
-          Math.max(start.y, end.y),
-        );
-        best = Math.max(best, members.length);
-        if (members.length < want * 0.8) {
-          continue;
-        }
-        if (members.length > want * 1.3) {
-          break;
-        }
-        return {
-          from: { x: start.x + origin.x, y: start.y + origin.y },
-          to: { x: end.x + origin.x, y: end.y + origin.y },
-          members: members.length,
-          pressable: members.filter((e) => e.type !== 'flow' && e.type !== 'cloud'),
-        };
-      }
-    }
-  }
-  throw new Error(
-    `no rubber band of ~${want} elements: ${empty.filter(Boolean).length} empty start points, best band held ${best}`,
-  );
-}
+    ) as ClearnProject
+  ).models[0].views[0];
 
-test('performance: a stock drag and a ~50-element selection drag on C-LEARN', async ({ page }) => {
+test('performance: a stock and a cell full of elements dragged on C-LEARN', async ({ page }) => {
   test.setTimeout(300_000);
   const errors: string[] = [];
   fs.mkdirSync(outDir, { recursive: true });
   page.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`));
-  await page.addInitScript(installProbe, CloudWidth);
   await serveHarness(page);
 
   // The canvas a PERF_HEIGHT cell gives, measured on a small mount in the
   // other cell (same width): a view seeded with a viewBox of exactly this size
-  // opens at that viewBox with no fit on mount, and one inside the diagram's
-  // bounds is not re-centered, so the drag target can be framed without a wheel
-  // pan whose deferred viewport commit would land in the middle of a
-  // measurement.
+  // opens at that viewBox.
   const PERF_HEIGHT = 700;
   const small = fs.readFileSync(path.join(repoRoot, 'test', 'logistic-growth.sd.json'), 'utf8');
   await mountWidget(page, 'cell2', widgetState(small, { height: PERF_HEIGHT }));
-  await expect(page.locator('#cell2 svg.simlin-canvas')).toBeVisible({ timeout: 60_000 });
-  const size = await page.evaluate(() => {
-    const el = document.querySelector('#cell2 div.simlin-canvas') as HTMLElement;
-    return { width: el.clientWidth, height: el.clientHeight };
-  });
-  await page.evaluate(() => (window as unknown as ProbeWindow).harness.models[0].cleanup?.());
+  await expect(canvasOf(page.locator('#cell2'))).toBeVisible({ timeout: 60_000 });
+  const { width, height } = (await canvasOf(page.locator('#cell2')).boundingBox())!;
+  await page.evaluate(() => (window as unknown as HarnessWindow).harness.models[0].cleanup?.());
 
   const mdl = fs.readFileSync(path.join(repoRoot, 'test', 'xmutil_test_models', 'C-LEARN v77 for Vensim.mdl'));
   const project = await Project.openVensim(mdl);
@@ -368,91 +263,67 @@ test('performance: a stock drag and a ~50-element selection drag on C-LEARN', as
   const byUid = new Map(view.elements.map((e) => [e.uid, e]));
   // The stock the most flow ends attach to: a drag routes every one of them.
   const ends = new Map<number, number>();
-  for (const el of view.elements) {
-    if (el.type !== 'flow' || el.points === undefined) {
-      continue;
-    }
-    for (const p of [el.points[0], el.points[el.points.length - 1]]) {
-      const t = p.attachedToUid === undefined ? undefined : byUid.get(p.attachedToUid);
-      if (t?.type === 'stock') {
-        ends.set(t.uid, (ends.get(t.uid) ?? 0) + 1);
+  for (const { type, points } of view.elements) {
+    if (type === 'flow' && points !== undefined) {
+      for (const { attachedToUid } of [points[0], points[points.length - 1]]) {
+        const uid =
+          attachedToUid !== undefined && byUid.get(attachedToUid)?.type === 'stock' ? attachedToUid : undefined;
+        if (uid !== undefined) {
+          ends.set(uid, (ends.get(uid) ?? 0) + 1);
+        }
       }
     }
   }
-  const [targetUid, targetEnds] = [...ends.entries()].sort((a, b) => b[1] - a[1])[0];
+  const [targetUid, stockEnds] = [...ends.entries()].sort((a, b) => b[1] - a[1])[0];
   const target = byUid.get(targetUid)!;
-  view.viewBox = {
-    x: size.width / 2 - target.x!,
-    y: size.height / 2 - target.y!,
-    width: size.width,
-    height: size.height,
-  };
+  view.viewBox = { x: width / 2 - target.x!, y: height / 2 - target.y!, width, height };
   view.zoom = 1;
 
   const openStart = Date.now();
   await mountWidget(page, 'cell1', widgetState(JSON.stringify(clearn), { height: PERF_HEIGHT }));
-  await expect(page.locator('#cell1 svg.simlin-canvas')).toBeVisible({ timeout: 120_000 });
-  const targetClient = await toClient(page, { x: target.x!, y: target.y! });
-  const canvasBox = (await page.locator('#cell1 div.simlin-canvas').boundingBox())!;
-  expect(targetClient.x - canvasBox.x, 'the view opened at the seeded viewBox').toBeCloseTo(size.width / 2, 0);
-  expect(targetClient.y - canvasBox.y).toBeCloseTo(size.height / 2, 0);
-  // The first simulation runs on the main thread after open; wait for its
-  // results (the stock sparklines) so it does not land inside a measurement.
-  await expect
-    .poll(async () => page.locator('#cell1 g.simlin-stock > g[transform^="translate"]').count(), { timeout: 120_000 })
-    .toBeGreaterThan(0);
-  await settle(page);
+  const canvas = canvasOf(page.locator('#cell1'));
+  await expect(canvas).toBeVisible({ timeout: 120_000 });
   const openMs = Date.now() - openStart;
-  await shot(page, 'perf-clearn-open');
+  // The first simulation runs on the main thread after open; wait for its
+  // results, which are drawn in blue, so it does not land inside a measurement.
+  await expect
+    .poll(
+      () =>
+        canvas.evaluate((el: HTMLCanvasElement) => {
+          const { data } = el.getContext('2d')!.getImageData(0, 0, el.width, el.height);
+          let blue = 0;
+          for (let i = 0; i < data.length; i += 4) {
+            // Clouds are a darker blue.
+            blue += data[i + 3] > 0 && data[i + 1] - data[i] > 50 ? 1 : 0;
+          }
+          return blue;
+        }),
+      { timeout: 120_000 },
+    )
+    .toBeGreaterThan(20);
 
-  // ---- stock drag -----------------------------------------------------------
-  expect((await hitAt(page, targetClient)).group).toContain('simlin-stock');
-  const stockDrag = await measureDrag(page, targetClient, 2000, 1);
-  // Where the pointer left the stock, within a pixel: the arc's points are
-  // fractional client pixels, which the input pipeline need not preserve.
-  const expectedRect = {
-    x: target.x! - StockWidth / 2 + stockDrag.delta.x,
-    y: target.y! - StockHeight / 2 + stockDrag.delta.y,
-  };
-  const nearestRect = await page.evaluate(
-    ({ x, y }) =>
-      Math.min(
-        ...Array.from(document.querySelectorAll('#cell1 g.simlin-stock rect')).map((r) =>
-          Math.hypot(Number(r.getAttribute('x')) - x, Number(r.getAttribute('y')) - y),
-        ),
-      ),
-    expectedRect,
-  );
-  expect(nearestRect, 'the dragged stock landed where the pointer left it').toBeLessThan(1);
-  await shot(page, 'perf-clearn-stock-drag-after');
+  const box = (await canvas.boundingBox())!;
+  const middle = { x: box.x + width / 2, y: box.y + height / 2 };
+  const stockDrag = await measureDrag(page, middle, 2000, 1);
+  const moved = (await lastSaved(page)).elements.find(({ uid }) => uid === targetUid)!;
+  // Within a pixel: the arc's points are fractional client pixels, which the
+  // input pipeline need not preserve.
+  const off = Math.hypot(moved.x! - target.x! - stockDrag.delta.x, moved.y! - target.y! - stockDrag.delta.y);
+  expect(off, 'the dragged stock landed where the pointer left it').toBeLessThan(1);
 
-  // ---- rubber band ~50 elements, then drag them ------------------------------
-  const committed = JSON.parse(
-    await page.evaluate(() => {
-      const m = (window as unknown as ProbeWindow).harness.models[1];
-      return m.snapshots[m.snapshots.length - 1].json;
-    }),
-  ) as ClearnProject;
-  const band = await findRubberBand(page, committed.models[0].views[0], size, canvasBox, 50);
-  await page.mouse.move(band.from.x, band.from.y);
+  // A selection box over all of the cell that no chrome covers, from a point
+  // where nothing is.
+  const before = await lastSaved(page);
+  await page.mouse.click(box.x + 6, box.y + height - 130);
+  await page.mouse.move(box.x + 6, box.y + height - 130);
   await page.mouse.down();
-  await page.mouse.move(band.to.x, band.to.y, { steps: 20 });
+  await page.mouse.move(box.x + width - 6, box.y + 80, { steps: 20 });
   await page.mouse.up();
-  await settle(page);
-  const selectedCount = await page.locator('#cell1 svg.simlin-canvas .simlin-selected').count();
-  await shot(page, 'perf-clearn-rubber-band');
-  expect(selectedCount, 'the rubber band selected its members').toBeGreaterThan(band.members * 0.5);
-  let grab: XY | undefined;
-  for (const p of band.pressable) {
-    const c = await toClient(page, p);
-    if ((await hitAt(page, c)).group.includes('simlin-selected')) {
-      grab = c;
-      break;
-    }
-  }
-  expect(grab, 'a selected element to grab').toBeDefined();
-  const selectionDrag = await measureDrag(page, grab!, 2000, 1);
-  await shot(page, 'perf-clearn-selection-drag-after');
+  const dragged = { x: middle.x + stockDrag.delta.x, y: middle.y + stockDrag.delta.y };
+  const selectionDrag = await measureDrag(page, dragged, 2000, 1);
+  const after = new Map((await lastSaved(page)).elements.map((e) => [e.uid, e]));
+  const went = before.elements.filter(({ uid, x }) => x !== undefined && Math.abs(after.get(uid)!.x! - x) > 1).length;
+  expect(went, 'what the box held moved').toBeGreaterThan(20);
 
   // What rendered the numbers: headless or not, and which GL backend (a
   // software renderer where no GPU is available).
@@ -469,10 +340,10 @@ test('performance: a stock drag and a ~50-element selection drag on C-LEARN', as
     model: 'C-LEARN v77',
     viewElements: view.elements.length,
     browser,
-    canvas: size,
+    canvas: { width, height },
     openMs,
-    stockDrag: { stockEnds: targetEnds, ...stockDrag },
-    selectionDrag: { rubberBandMembers: band.members, selectedDrawn: selectedCount, ...selectionDrag },
+    stockDrag: { stockEnds, ...stockDrag },
+    selectionDrag: { went, ...selectionDrag },
   };
   fs.writeFileSync(path.join(outDir, 'perf.json'), JSON.stringify(perf, null, 2));
   console.log(JSON.stringify(perf, null, 2));

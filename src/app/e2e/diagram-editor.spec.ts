@@ -8,10 +8,10 @@
  * engine's worker is slow, and what they see when it refuses an edit.
  *
  * What is on the painted canvas is read from the list it keeps for screen
- * readers, at once, and from what is saved, in the end; then the same project
- * is opened on both canvases and the two are compared pixel by pixel. What a
- * person can do on either, one thing at a time, is in the diagram package's
- * tests/diagram-behaviours.test.tsx.
+ * readers, at once, and from what is saved, in the end; then what is painted is
+ * compared, pixel by pixel, with the engine's own picture of the same project,
+ * which is drawn by other code (`src/simlin-diagram`). What a person can do, one
+ * thing at a time, is in the diagram package's tests/diagram-behaviours.test.tsx.
  */
 
 import * as fs from 'node:fs';
@@ -63,42 +63,82 @@ async function drag(page: Page, from: [number, number], to: [number, number]): P
   await page.mouse.up();
 }
 
-/** How far the two canvases are apart on a saved project, in 255ths for each pixel. */
-async function apart(page: Page, name: string, settle = 2500): Promise<number> {
-  const shots: string[] = [];
-  for (const old of [false, true]) {
-    const other = await page
-      .context()
-      .browser()!
-      .newPage({ viewport: { width: 1280, height: 900 } });
-    await site.open(other, name, { oldDiagramEditor: old });
-    // The run that draws the results has to come in.
-    await other.waitForTimeout(settle);
-    await other.addStyleTag({
-      content:
-        '[data-simlin-editor-root] > :not(.simlin-canvas) { visibility: hidden !important }' +
-        '.simlin-canvas, .simlin-canvas * { visibility: visible !important }',
-    });
-    shots.push((await other.locator('.simlin-canvas').first().screenshot()).toString('base64'));
-    await other.close();
-  }
-  return page.evaluate(async (pngs) => {
-    const [a, b] = await Promise.all(
-      pngs.map(async (png) => {
-        const image = new Image();
-        image.src = `data:image/png;base64,${png}`;
-        await image.decode();
-        const ctx = new OffscreenCanvas(image.width, image.height).getContext('2d')!;
-        ctx.drawImage(image, 0, 0);
-        return ctx.getImageData(0, 0, image.width, image.height).data;
-      }),
-    );
-    let sum = 0;
-    for (let i = 0; i < a.length; i++) {
-      sum += Math.abs(a[i] - b[i]);
-    }
-    return sum / (a.length * 0.75);
-  }, shots);
+/** A point or two in the largest of these. */
+const SAME = 0.0002;
+
+/**
+ * How much of what is painted of a saved project, its results left out, is not
+ * in the engine's own picture of it, or the other way round: the share of the
+ * dark points of the one with nothing beside them in the other. Letters and
+ * edges are smoothed differently in the two, and that is not counted.
+ */
+async function apart(page: Page, name: string): Promise<number> {
+  const size = { width: 1280, height: 900 };
+  const { svg, middle } = await site.picture(name);
+  await site.lookAt(name, middle, size.width, size.height);
+  const other = await page.context().browser()!.newPage({ viewport: size });
+  await site.open(other, name, { runs: false });
+  await other.addStyleTag({
+    content:
+      '[data-simlin-editor-root] > :not(.simlin-canvas) { visibility: hidden !important }' +
+      '.simlin-canvas, .simlin-canvas * { visibility: visible !important }',
+  });
+  await other.evaluate(() => document.fonts.ready);
+  const shoot = async (): Promise<string> =>
+    (await other.locator('.simlin-canvas').first().screenshot()).toString('base64');
+  const painted = await shoot();
+  // In the page, where its fonts are, over the canvas and at the same place.
+  await canvas(other).evaluate(
+    (surface, [svg, x, y, width, height]) => {
+      const over = document.createElement('div');
+      over.innerHTML = svg;
+      const picture = over.querySelector('svg')!;
+      picture.setAttribute('viewBox', `${x} ${y} ${width} ${height}`);
+      picture.setAttribute('width', `${width}`);
+      picture.setAttribute('height', `${height}`);
+      picture.style.cssText = 'position: absolute; left: 0; top: 0';
+      (surface as HTMLElement).style.display = 'none';
+      surface.parentElement!.append(over);
+    },
+    [svg, middle.x - size.width / 2, middle.y - size.height / 2, size.width, size.height] as const,
+  );
+  const drawn = await shoot();
+  await other.close();
+  return page.evaluate(
+    async (pngs) => {
+      const [a, b] = await Promise.all(
+        pngs.map(async (png) => {
+          const image = new Image();
+          image.src = `data:image/png;base64,${png}`;
+          await image.decode();
+          const ctx = new OffscreenCanvas(image.width, image.height).getContext('2d')!;
+          ctx.drawImage(image, 0, 0);
+          return ctx.getImageData(0, 0, image.width, image.height);
+        }),
+      );
+      // How much darker than the ground each point is, in 255ths.
+      const { width, height } = a;
+      const [ink, other] = [a, b].map(({ data }) => {
+        const light = (i: number): number => (data[4 * i] + data[4 * i + 1] + data[4 * i + 2]) / 3;
+        return Float32Array.from({ length: width * height }, (_, i) => light(0) - light(i));
+      });
+      const alone = (of: Float32Array, beside: Float32Array): number => {
+        let [marks, lone] = [0, 0];
+        for (let y = 1; y < height - 1; y++) {
+          for (let x = 1; x < width - 1; x++) {
+            if (of[y * width + x] >= 40) {
+              marks++;
+              const around = [-1, 0, 1].flatMap((dy) => [-1, 0, 1].map((dx) => beside[(y + dy) * width + x + dx]));
+              lone += Math.max(...around) < 20 ? 1 : 0;
+            }
+          }
+        }
+        return lone / marks;
+      };
+      return Math.max(alone(ink, other), alone(other, ink));
+    },
+    [painted, drawn],
+  );
 }
 
 test('a model is made with a mouse and a keyboard while the worker is slow, saved and opened again', async ({
@@ -169,7 +209,7 @@ test('a model is made with a mouse and a keyboard while the worker is slow, save
 
   await site.open(page, 'made');
   await expect.poll(() => drawn(page)).toEqual(['births, flow', 'Cod 1.5, stock', 'birth rate, variable']);
-  expect(await apart(page, 'made')).toBeLessThan(1);
+  expect(await apart(page, 'made')).toBeLessThan(SAME);
 });
 
 test('a flow`s pipe is bent and a link is curved, and both are saved', async ({ page }) => {
@@ -214,7 +254,7 @@ test('a flow`s pipe is bent and a link is curved, and both are saved', async ({ 
   await expect
     .poll(async () => (await site.saved('bent')).views![0].elements.find((el) => el.uid === 5))
     .toMatchObject({ type: 'link', arc: expect.any(Number) });
-  expect(await apart(page, 'bent')).toBeLessThan(1);
+  expect(await apart(page, 'bent')).toBeLessThan(SAME);
 });
 
 test('all of a name can be read while it is typed, however wide its letters', async ({ page }) => {
@@ -456,75 +496,99 @@ test('the canvas takes up the page`s theme as it changes', async ({ page }) => {
   await expect.poll(inside).toEqual([255, 255, 255, 255]);
 });
 
-test('the menu goes back to the old editor in the middle of things, and the browser remembers', async ({ page }) => {
-  await site.keep('switched', {
-    auxiliaries: [{ name: 'one', equation: '1' }],
-    views: [{ viewBox, elements: [{ type: 'aux', uid: 1, name: 'one', x: 400, y: 300, labelSide: 'bottom' }] }],
+test('a diagram that cannot be shown says so, keeps what was made, and comes back by an undo or a reload', async ({
+  page,
+}) => {
+  await site.keep('broken', {
+    auxiliaries: [
+      { name: 'one', equation: '1' },
+      { name: 'two', equation: '2' },
+    ],
+    views: [
+      {
+        viewBox,
+        elements: [
+          { type: 'aux', uid: 1, name: 'one', x: 400, y: 300, labelSide: 'bottom' },
+          { type: 'aux', uid: 2, name: 'two', x: 600, y: 300, labelSide: 'bottom' },
+        ],
+      },
+    ],
   } as unknown as JsonModel);
-  const old = page.locator('svg.simlin-canvas');
-  await site.open(page, 'switched');
-  await page.mouse.click(400, 300);
-  await expect(page.getByText('Equation', { exact: true })).toBeVisible();
-  const choose = async (): Promise<void> => {
-    await page.getByRole('button', { name: 'Menu' }).click();
-    await page.getByRole('checkbox', { name: 'Use the old diagram editor' }).click();
-    await page.getByRole('button', { name: 'Close' }).first().click();
-  };
-  await choose();
-  await expect(old).toBeVisible();
+  // The engine on the page's thread, which draws, can be made to break down as wasm does; the worker's cannot.
+  await page.addInitScript(() => {
+    const broken = window as unknown as { breaks: boolean };
+    const breakable = (instance: WebAssembly.Instance): WebAssembly.Instance => {
+      const draw = 'simlin_project_render_scene';
+      const own = instance.exports[draw] as (...args: number[]) => number;
+      const exports = {
+        ...instance.exports,
+        [draw]: (...args: number[]) => {
+          if (broken.breaks) {
+            throw new WebAssembly.RuntimeError('unreachable');
+          }
+          return own(...args);
+        },
+      };
+      return { exports } as WebAssembly.Instance;
+    };
+    const { instantiate, instantiateStreaming } = WebAssembly;
+    WebAssembly.instantiate = (async (source: WebAssembly.Module, imports?: WebAssembly.Imports) => {
+      const made = (await instantiate(source, imports)) as unknown;
+      return made instanceof WebAssembly.Instance
+        ? breakable(made)
+        : {
+            ...(made as object),
+            instance: breakable((made as WebAssembly.WebAssemblyInstantiatedSource).instance),
+          };
+    }) as typeof instantiate;
+    WebAssembly.instantiateStreaming = async (source, imports) => {
+      const { module, instance } = await instantiateStreaming(source, imports);
+      return { module, instance: breakable(instance) };
+    };
+  });
+  const breaks = (on: boolean): Promise<void> =>
+    page.evaluate((on) => void ((window as unknown as { breaks: boolean }).breaks = on), on);
+  await site.open(page, 'broken');
+  await drag(page, [400, 300], [450, 420]);
+  await page.mouse.click(600, 300);
+  await breaks(true);
+  await page.keyboard.press('Delete');
+  const notice = page.getByRole('alert').filter({ hasText: 'The diagram cannot be shown' });
+  await expect(notice).toBeVisible();
   await expect(canvas(page)).toHaveCount(0);
-  // The same variable is still the selected one.
-  await expect(page.getByText('Equation', { exact: true })).toBeVisible();
-  await drag(page, [400, 300], [450, 380]);
-  await expect.poll(async () => element(await site.saved('switched'), 'one')).toMatchObject({ x: 450, y: 380 });
-  await page.reload();
-  await expect(old).toBeVisible();
-  await choose();
-  await expect(canvas(page)).toBeVisible();
-  await expect(old).toHaveCount(0);
-  await page.reload();
-  await expect(canvas(page)).toBeVisible();
+  await expect(notice.getByRole('button', { name: 'Reload' })).toBeVisible();
+  await expect(notice).toContainText('Nothing of your work is lost.');
+  expect(element(await site.saved('broken'), 'one')).toMatchObject({ x: 450, y: 420 });
+  await page.screenshot({ path: test.info().outputPath('notice.png') });
+
+  // What it could not draw is taken back.
+  await breaks(false);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(() => drawn(page)).toEqual(['one, variable', 'two, variable']);
+  await expect(notice).toHaveCount(0);
+
+  await breaks(true);
+  await page.mouse.click(600, 300);
+  await page.keyboard.press('Delete');
+  await notice.getByRole('button', { name: 'Reload' }).click();
+  await expect.poll(() => drawn(page)).toContain('one, variable');
+  await drag(page, [450, 420], [400, 300]);
+  await expect.poll(async () => element(await site.saved('broken'), 'one')).toMatchObject({ x: 400, y: 300 });
 });
 
-test('turned on again with an edit on its way it waits for that, says so, and keeps the window', async ({ page }) => {
-  await site.keep('waits', {
-    auxiliaries: [{ name: 'one', equation: '1' }],
-    views: [{ viewBox, elements: [{ type: 'aux', uid: 1, name: 'one', x: 400, y: 300, labelSide: 'bottom' }] }],
-  } as unknown as JsonModel);
-  await site.open(page, 'waits', { oldDiagramEditor: true });
-  await page.mouse.move(900, 600);
-  await page.mouse.wheel(-60, -30);
-  await expect.poll(async () => page.locator('svg.simlin-canvas > g').getAttribute('transform')).toContain(' 60 30)');
-  await holdWorker(page, { delay: 3000 });
-  await drag(page, [460, 330], [460, 430]);
-  await page.getByRole('button', { name: 'Menu' }).click();
-  await page.getByRole('checkbox', { name: 'Use the old diagram editor' }).click();
-  await page.getByRole('button', { name: 'Close' }).first().click();
-  await expect(page.getByRole('status').filter({ hasText: 'when your last change is done' })).toBeVisible();
-  await expect(canvas(page)).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByRole('status').filter({ hasText: 'when your last change is done' })).toHaveCount(0);
-  await holdWorker(page, { delay: 0 });
-  // Taken hold of where it was seen before.
-  await drag(page, [460, 430], [500, 430]);
-  await expect.poll(async () => element(await site.saved('waits'), 'one')).toMatchObject({ x: 440, y: 400 });
-  expect((await site.saved('waits')).views![0].viewBox).toMatchObject({ x: 60, y: 30 });
-});
-
-// Letters are smoothed a little differently on a canvas, and that is all there
-// is to see: under one part in 255 for the fullest of these. In Firefox, whose
-// SVG draws them paler, it is up to 1.3.
-for (const [file, settle] of [
-  ['default_projects/population/model.xmile', 2500],
-  ['default_projects/logistic-growth/model.xmile', 2500],
-  ['default_projects/fishbanks/model.xmile', 2500],
-  ['default_projects/reliability/model.xmile', 2500],
-  ['test/metasd/WRLD3-03/wrld3-03.mdl', 6000],
-  ['test/xmutil_test_models/C-LEARN v77 for Vensim.mdl', 20_000],
+for (const [file, large] of [
+  ['default_projects/population/model.xmile', false],
+  ['default_projects/logistic-growth/model.xmile', false],
+  ['default_projects/fishbanks/model.xmile', false],
+  ['default_projects/reliability/model.xmile', false],
+  ['test/metasd/WRLD3-03/wrld3-03.mdl', true],
+  ['test/xmutil_test_models/C-LEARN v77 for Vensim.mdl', true],
 ] as const) {
-  test(`${file} looks the same on both canvases`, async ({ page, browserName }) => {
-    test.skip(settle > 2500 && browserName !== 'chromium', 'the small ones show how a browser draws');
+  test(`${file} is painted as the engine draws it`, async ({ page, browserName }) => {
+    // Firefox and WebKit put a group's name 4 points lower in an SVG than on a canvas.
+    test.skip(large && browserName !== 'chromium', 'the small ones show how a browser draws');
     await site.keepFile('real', file);
-    expect(await apart(page, 'real', settle)).toBeLessThan(browserName === 'firefox' ? 1.5 : 1);
+    expect(await apart(page, 'real')).toBeLessThan(SAME);
   });
 }
 

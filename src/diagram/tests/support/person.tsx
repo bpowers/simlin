@@ -3,19 +3,13 @@
 // Version 2.0, that can be found in the LICENSE file.
 
 /**
- * A person at the Editor, on either canvas: what their hands do, what they see
- * on the diagram, and what is saved. The engine is real; only its answers can
- * be held back, or an edit refused.
- *
- * jsdom lays nothing out, so on the SVG canvas a press has to be given the node
- * it lands on (`nodeOf`), where a browser finds it; the painted canvas has one
- * node, and finds what is under a point itself. Both are given the same points.
+ * A person at the Editor: what their hands do, what they see on the diagram,
+ * and what is saved. The engine is real; only its answers can be held back, or
+ * an edit refused.
  */
 
 import * as React from 'react';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
-import { Editor as SlateEditor, Transforms } from 'slate';
-import { ELEMENT_TO_NODE } from 'slate-dom';
 import { expect, rs } from '@rstest/core';
 
 import type { JsonProject, JsonProjectPatch, JsonViewElement } from '@simlin/engine';
@@ -25,21 +19,13 @@ import { Editor, type EditorProps } from '../../Editor';
 import { ProjectController, type EngineApi } from '../../project-controller';
 import type { Picture } from '../../scene-canvas/picture';
 import { DiagramSession } from '../../scene-canvas/session';
-import { installCanvasPolyfills, installFakeClock, triggerResize, type FakeClock } from '../canvas-gesture-harness';
-import { recordedContext, RecordedPath, type RecordedContext } from './recorded-context';
+import { installBrowser, installClock, resizeTo, type Clock } from './browser';
+import type { RecordedContext } from './recorded-context';
 import { installWaits } from './waits';
-
-export type CanvasKind = 'svg' | 'scene';
 
 export interface Place {
   readonly x: number;
   readonly y: number;
-}
-export type Part = 'body' | 'label' | 'arrowhead' | 'source' | 'pipe';
-export interface Spot extends Place {
-  /** What is there: an element's name or uid. */
-  readonly on?: string | number;
-  readonly part?: Part;
 }
 export interface Held {
   readonly shift?: boolean;
@@ -58,7 +44,7 @@ export interface Seen {
   readonly selected: boolean;
 }
 
-/** What the painted canvas's session keeps to itself. */
+/** What the diagram's session keeps to itself. */
 interface Inside {
   readonly picture: Picture;
   readonly drag: Drag | undefined;
@@ -80,7 +66,7 @@ export class Person {
   readonly windows: Array<{ x: number; y: number; zoom: number }> = [];
   readonly controller: ProjectController;
   readonly root: HTMLElement;
-  readonly clock: FakeClock;
+  readonly clock: Clock;
   private readonly waits: ReturnType<typeof installWaits>;
   /** While set, the engine takes no edit. */
   private waiting: Promise<void> | undefined;
@@ -92,10 +78,8 @@ export class Person {
   checks = 0;
   private readonly painted: RecordedContext;
   private readonly rerender: (over: Partial<EditorProps>) => void;
-  private at: { target: Element; x: number; y: number } | undefined;
 
   private constructor(
-    public canvas: CanvasKind,
     parts: Pick<Person, 'controller' | 'root' | 'clock'> & {
       waits: ReturnType<typeof installWaits>;
       painted: RecordedContext;
@@ -110,25 +94,21 @@ export class Person {
     this.rerender = parts.rerender;
   }
 
-  static async open(
-    canvas: CanvasKind,
-    project: JsonProject,
-    over: Partial<EditorProps> = {},
-    strict = false,
-  ): Promise<Person> {
-    installCanvasPolyfills();
-    if (typeof (globalThis as { Path2D?: unknown }).Path2D !== 'function') {
-      (globalThis as { Path2D?: unknown }).Path2D = RecordedPath;
-    }
-    for (const side of ['clientWidth', 'clientHeight'] as const) {
-      rs.spyOn(Element.prototype, side, 'get').mockReturnValue(SIZE);
-    }
-    const painted = recordedContext();
-    rs.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(painted.ctx as never);
+  static async open(project: JsonProject, over: Partial<EditorProps> = {}, strict = false): Promise<Person> {
+    const person = await Person.openUndrawn(project, over, strict);
+    await person.untilDrawn();
+    person.windows.length = 0;
+    return person;
+  }
+
+  /** Opens a project, and does not wait for its diagram. */
+  static async openUndrawn(project: JsonProject, over: Partial<EditorProps> = {}, strict = false): Promise<Person> {
+    const painted = installBrowser();
+    resizeTo(SIZE, SIZE);
     const tokens = document.createElement('style');
     tokens.textContent = `.simlin-canvas { ${TOKENS.map((name) => `--color-${name}: ${name};`).join(' ')} }`;
     document.head.append(tokens);
-    const clock = installFakeClock();
+    const clock = installClock();
     const waits = installWaits();
 
     let controller: ProjectController | undefined;
@@ -148,7 +128,6 @@ export class Person {
         initialProjectVersion: 1,
         name: 'test',
         moduleCreationEnabled: true,
-        oldDiagramEditor: canvas === 'svg',
         onSave: (saved: { data: string }, version: number) => {
           person?.saves.push(JSON.parse(saved.data) as JsonProject);
           return Promise.resolve(version + 1);
@@ -181,7 +160,7 @@ export class Person {
     await act(async () => {
       await controller!.whenIdle();
     });
-    person = new Person(canvas, {
+    person = new Person({
       controller: controller!,
       root: result.container,
       clock,
@@ -190,9 +169,7 @@ export class Person {
       rerender: (more) => act(() => result.rerender(<Editor {...props(more)} />)),
     });
     await person.controller.query((engine) => person.slow(engine));
-    await person.untilDrawn();
     person.session = session;
-    person.windows.length = 0;
     return person;
   }
 
@@ -216,7 +193,7 @@ export class Person {
         throw new Error('refused');
       }
       const windowOnly = patch.models?.every((m) => m.ops.every((op) => op.type === 'upsertView'));
-      if (this.canvas === 'scene' ? !windowOnly : true) {
+      if (!windowOnly) {
         this.patches.push(patch);
       }
       return apply(patch, options);
@@ -224,7 +201,7 @@ export class Person {
     return Promise.resolve();
   }
 
-  /** Waits for the canvas, which the painted one opens after a moment. */
+  /** Waits for the diagram, which opens after a moment. */
   async untilDrawn(): Promise<void> {
     for (let i = 0; i < 200 && this.surface() === null; i++) {
       await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
@@ -233,12 +210,12 @@ export class Person {
       throw new Error('no canvas appeared');
     }
     // A browser reports the size of what it begins to observe.
-    triggerResize(SIZE, SIZE);
+    resizeTo(SIZE, SIZE);
     this.frame();
   }
 
   surface(): Element | null {
-    return this.root.querySelector(this.canvas === 'svg' ? 'svg.simlin-canvas' : '.simlin-canvas canvas');
+    return this.root.querySelector('.simlin-canvas canvas');
   }
 
   /** The pointer moves with no button down: it was let go where the page did not see. */
@@ -290,16 +267,8 @@ export class Person {
 
   /** The window as it is shown. */
   window(): { x: number; y: number; zoom: number } {
-    if (this.canvas === 'scene') {
-      const { scale, x, y } = this.painted.transform();
-      return { x: round(x / scale), y: round(y / scale), zoom: scale };
-    }
-    const [zoom, , , , x, y] = this.root
-      .querySelector('svg.simlin-canvas > g[transform]')!
-      .getAttribute('transform')!
-      .match(/-?[\d.]+(e-?\d+)?/g)!
-      .map(Number);
-    return { x: round(x / zoom), y: round(y / zoom), zoom };
+    const { scale, x, y } = this.painted.transform();
+    return { x: round(x / scale), y: round(y / scale), zoom: scale };
   }
 
   /** The project as the engine has it. */
@@ -320,9 +289,9 @@ export class Person {
   // --- what is seen
 
   /**
-   * One frame of the screen. On the painted canvas, what is drawn when nothing
-   * is dragged is held to what the engine draws afresh of the same project, so
-   * every step of every test is a check of that.
+   * One frame of the screen. What is drawn when nothing is dragged is held to
+   * what the engine draws afresh of the same project, so every step of every
+   * test is a check of that.
    */
   frame(ms = 16): void {
     this.clock.frame(ms);
@@ -335,9 +304,7 @@ export class Person {
 
   /** How many lines of results are drawn. */
   results(): number {
-    return this.canvas === 'svg'
-      ? this.root.querySelectorAll('svg.simlin-canvas .simlin-sparkline-line').length
-      : this.painted.marks().filter(({ op, style }) => op === 'stroke' && style === '#2299dd').length;
+    return this.painted.marks().filter(({ op, style }) => op === 'stroke' && style === '#2299dd').length;
   }
 
   /** Nothing is done for as long as it takes the editor to notice, after which the window is told of. */
@@ -347,7 +314,7 @@ export class Person {
     this.frame();
   }
 
-  /** How often the painted canvas was painted. */
+  /** How often the diagram was painted. */
   paints(): number {
     return this.painted.times();
   }
@@ -360,19 +327,6 @@ export class Person {
         out.set(name, seen);
       }
     };
-    if (this.canvas === 'svg') {
-      for (const text of this.root.querySelectorAll('svg.simlin-canvas g text')) {
-        const lines = [...text.querySelectorAll('tspan')];
-        const name = (lines.length > 0 ? lines : [text]).map((line) => line.textContent).join(' ');
-        const first = lines[0] ?? text;
-        see(name, {
-          x: Number(first.getAttribute('x')),
-          y: Number(text.getAttribute('y') ?? first.getAttribute('y')),
-          selected: text.closest('.simlin-selected') !== null,
-        });
-      }
-      return out;
-    }
     for (const { op, args, style } of this.painted.marks()) {
       if (op === 'fillText') {
         const [name, x, y] = args as [string, number, number];
@@ -388,28 +342,16 @@ export class Person {
 
   /** Whether a drop is offered as allowed, or as refused. */
   offered(): 'allowed' | 'refused' | undefined {
-    if (this.canvas === 'svg') {
-      const html = this.root.querySelector('svg.simlin-canvas')!;
-      return html.querySelector('[class*="targetGood"]')
-        ? 'allowed'
-        : html.querySelector('[class*="targetBad"]')
-          ? 'refused'
-          : undefined;
-    }
     const styles = this.painted.marks().map(({ style }) => style);
     return styles.includes('target-good') ? 'allowed' : styles.includes('target-bad') ? 'refused' : undefined;
   }
 
   selectionBox(): boolean {
-    return this.canvas === 'svg'
-      ? this.root.querySelector('rect.dragRectOverlay') !== null
-      : this.painted.marks().some(({ style }) => style === 'drag-selection');
+    return this.painted.marks().some(({ style }) => style === 'drag-selection');
   }
 
   warnings(): number {
-    return this.canvas === 'svg'
-      ? this.root.querySelectorAll('svg.simlin-canvas .errorIndicator').length
-      : this.painted.marks().filter(({ style }) => style === 'indicator-warning').length;
+    return this.painted.marks().filter(({ style }) => style === 'indicator-warning').length;
   }
 
   /** The variable the details panel is open on. */
@@ -420,79 +362,14 @@ export class Person {
 
   // --- the hands
 
-  private nodeOf(spot: Spot): Element {
-    const surface = this.surface()!;
-    if (this.canvas === 'scene' || spot.on === undefined) {
-      return surface;
-    }
-    const part = spot.part ?? 'body';
-    const groups = [...surface.querySelectorAll('g[class*="simlin-"]')];
-    const { viewBox, zoom } = this.controller.getView()!;
-    const [atX, atY] = [spot.x / zoom - viewBox.x, spot.y / zoom - viewBox.y];
-    const near = (el: Element, x: string, y: string): boolean =>
-      Math.hypot(Number(el.getAttribute(x)) - atX, Number(el.getAttribute(y)) - atY) < 30;
-    if (typeof spot.on === 'number') {
-      // What has no name is found by where it is: a cloud, an alias, a link.
-      const cloud = [...surface.querySelectorAll('.simlin-cloud')];
-      const link = [...surface.querySelectorAll('.simlin-connector')];
-      const found =
-        part === 'arrowhead'
-          ? surface.querySelector('.simlin-arrowhead-link')
-          : part === 'pipe'
-            ? link[0]
-            : (groups.find((g) => [...g.querySelectorAll('circle')].some((c) => near(c, 'cx', 'cy'))) ??
-              cloud.find((c) => {
-                const [x, y] = c
-                  .getAttribute('transform')!
-                  .match(/-?[\d.]+/g)!
-                  .slice(-2)
-                  .map(Number);
-                return Math.hypot(x + 13 - atX, y + 13 - atY) < 40;
-              }));
-      if (found === undefined || found === null) {
-        throw new Error(`nothing at ${JSON.stringify(spot)}`);
-      }
-      return found;
-    }
-    const group = groups.find(
-      (g) =>
-        !g.classList.contains('simlin-alias') &&
-        [...g.querySelectorAll('text')].some(
-          (text) =>
-            ([...text.querySelectorAll('tspan')].map((t) => t.textContent).join(' ') || text.textContent) === spot.on,
-        ),
-    );
-    if (group === undefined) {
-      throw new Error(`no '${spot.on}' on the diagram`);
-    }
-    const node = {
-      // A flow has two circles: the grip at its source, and its valve.
-      body: () => [...group.querySelectorAll('circle')].find((c) => near(c, 'cx', 'cy')) ?? group.querySelector('rect'),
-      label: () => group.querySelector('text'),
-      arrowhead: () => group.querySelector('.simlin-arrowhead-flow'),
-      // The grip is the first path of the flow, before its pipe.
-      source: () => group.querySelector('circle, rect'),
-      pipe: () => group.querySelector('.simlin-outer, .simlin-outer-selected'),
-    }[part]();
-    if (node === null) {
-      throw new Error(`'${spot.on}' has no ${part}`);
-    }
-    return node;
-  }
-
-  private send(
-    what: 'pointerDown' | 'pointerMove' | 'pointerUp' | 'pointerCancel',
-    target: Element,
-    p: Place,
-    h: Held,
-  ): void {
+  private send(what: 'pointerDown' | 'pointerMove' | 'pointerUp' | 'pointerCancel', p: Place, h: Held): void {
     const up = what === 'pointerUp' || what === 'pointerCancel';
     // These can pan, or pinch; and so can any drag while the project waits to be
     // opened again, when there is nothing to take hold of.
     const waits = this.session !== undefined && (this.session as unknown as Inside).document === undefined;
     this.moving ||= h.shift === true || h.touch === true || h.button === 1 || waits;
     act(() => {
-      fireEvent[what](target, {
+      fireEvent[what](this.surface()!, {
         pointerId: h.finger ?? 1,
         pointerType: h.touch ? 'touch' : h.pen ? 'pen' : 'mouse',
         isPrimary: (h.finger ?? 1) === 1,
@@ -507,47 +384,35 @@ export class Person {
     this.frame();
   }
 
-  press(spot: Spot, held: Held = {}): void {
-    const target = this.nodeOf(spot);
-    this.at = { target, x: spot.x, y: spot.y };
-    this.send('pointerDown', target, spot, held);
+  press(at: Place, held: Held = {}): void {
+    this.send('pointerDown', at, held);
   }
 
   move(to: Place, held: Held = {}): void {
     this.clock.tick(20);
-    // A captured pointer's events go to the canvas; a label holds its own.
-    const target = this.at!.target.closest('text') ?? this.surface()!;
-    this.send('pointerMove', this.canvas === 'svg' ? target : this.surface()!, to, held);
+    this.send('pointerMove', to, held);
   }
 
   release(at: Place, held: Held = {}): void {
-    const { target } = this.at!;
-    const own = this.canvas === 'svg' && target.isConnected && (target.closest('text') ?? undefined);
-    this.send('pointerUp', own || this.surface()!, at, held);
+    this.send('pointerUp', at, held);
   }
 
   cancel(at: Place, held: Held = {}): void {
-    this.send('pointerCancel', this.surface()!, at, held);
+    this.send('pointerCancel', at, held);
   }
 
-  click(spot: Spot, held: Held = {}): void {
-    this.press(spot, held);
-    this.release(spot, held);
+  click(at: Place, held: Held = {}): void {
+    this.press(at, held);
+    this.release(at, held);
   }
 
-  doubleClick(spot: Spot): void {
-    this.click(spot);
-    this.click(spot);
-    if (this.canvas === 'svg') {
-      act(() => {
-        fireEvent.doubleClick(this.nodeOf(spot));
-      });
-    }
-    this.frame();
+  doubleClick(at: Place): void {
+    this.click(at);
+    this.click(at);
   }
 
   /** Drags by way of a point on the way, and stands still before letting go. */
-  drag(from: Spot, to: Place, held: Held = {}): void {
+  drag(from: Place, to: Place, held: Held = {}): void {
     this.press(from, held);
     this.move({ x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 }, held);
     this.move(to, held);
@@ -570,9 +435,7 @@ export class Person {
   }
 
   resize(width: number, height: number): void {
-    rs.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(width);
-    rs.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(height);
-    triggerResize(width, height);
+    resizeTo(width, height);
     this.frame();
   }
 
@@ -608,8 +471,12 @@ export class Person {
     this.clickOn(found);
   }
 
+  hasButton(label: string): boolean {
+    return this.root.querySelector(`button[aria-label="${label}"]`) !== null;
+  }
+
   tool(name: 'Stock' | 'Flow' | 'Variable' | 'Link' | 'Module'): void {
-    if (this.root.querySelector(`button[aria-label="${name}"]`) === null) {
+    if (!this.hasButton(name)) {
       this.button('hide or show editor tools');
     }
     this.button(name);
@@ -621,23 +488,6 @@ export class Person {
 
   set(over: Partial<EditorProps>): void {
     this.rerender(over);
-    this.frame();
-  }
-
-  /** Turns the new diagram editor on or off, and waits until it is there. */
-  async turn(canvas: CanvasKind): Promise<void> {
-    this.rerender({ oldDiagramEditor: canvas === 'svg' });
-    this.canvas = canvas;
-    if (canvas === 'svg') {
-      this.session = undefined;
-    }
-    await this.untilDrawn();
-  }
-
-  /** Turns the new diagram editor on while an edit is on its way, and gives it all the time it could want. */
-  async ask(): Promise<void> {
-    this.rerender({ oldDiagramEditor: false });
-    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
     this.frame();
   }
 
@@ -658,20 +508,13 @@ export class Person {
 
   // --- names
 
-  private field(): HTMLElement | null {
-    return this.root.querySelector(
-      this.canvas === 'svg' ? '.editableLabel [contenteditable]' : 'textarea[aria-label="Name"]',
-    );
+  private field(): HTMLTextAreaElement | null {
+    return this.root.querySelector('textarea[aria-label="Name"]');
   }
 
   /** The text of the name editor, when one is open. */
   naming(): string | undefined {
-    const field = this.field();
-    return field === null
-      ? undefined
-      : field instanceof HTMLTextAreaElement
-        ? field.value
-        : [...field.querySelectorAll('[data-slate-node="element"]')].map((line) => line.textContent).join('\n');
+    return this.field()?.value;
   }
 
   refusal(): string | undefined {
@@ -680,32 +523,15 @@ export class Person {
     );
   }
 
-  async type(text: string): Promise<void> {
-    const field = this.field()!;
-    if (field instanceof HTMLTextAreaElement) {
-      act(() => {
-        fireEvent.change(field, { target: { value: text } });
-      });
-      return;
-    }
-    // jsdom has no text input for Slate to hear: typed into its editor, over
-    // what is selected, which is all of the name.
-    const editor = ELEMENT_TO_NODE.get(field) as unknown as SlateEditor;
-    await act(async () => {
-      SlateEditor.deleteFragment(editor);
-      text.split('\n').forEach((line, i) => {
-        if (i > 0) {
-          SlateEditor.insertBreak(editor);
-        }
-        Transforms.insertText(editor, line);
-      });
-      await Promise.resolve();
+  type(text: string): void {
+    act(() => {
+      fireEvent.change(this.field()!, { target: { value: text } });
     });
   }
 
   /** Types a name into the open editor, and Enter. */
-  async name(text: string): Promise<void> {
-    await this.type(text);
+  name(text: string): void {
+    this.type(text);
     this.enter();
   }
 

@@ -15,7 +15,7 @@ import Button from './components/Button';
 import CircularProgress from './components/CircularProgress';
 import { canonicalize } from '@simlin/core/canonicalize';
 
-import { Project as EngineProject, ready as engineReady } from '@simlin/engine';
+import { Project as EngineProject } from '@simlin/engine';
 import type { JsonProjectPatch, JsonModelOperation, JsonSimSpecs } from '@simlin/engine';
 import {
   Project,
@@ -36,7 +36,7 @@ import {
   stockFlowViewToJson,
   type ModuleReference,
 } from '@simlin/core/datamodel';
-import { defined, exists, setsEqual } from '@simlin/core/common';
+import { defined, setsEqual } from '@simlin/core/common';
 import { only } from '@simlin/core/collections';
 
 import { AuxIcon } from './AuxIcon';
@@ -46,7 +46,6 @@ import { LinkIcon } from './LinkIcon';
 import { ModuleIcon } from './ModuleIcon';
 import { ModelPropertiesDrawer } from './ModelPropertiesDrawer';
 import type { SimSpecField } from './sim-spec-draft';
-import { renderSvgToString } from './render-common';
 import { Status } from './Status';
 import { StockIcon } from './StockIcon';
 import { UNDO_REDO_BAR_ATTRIBUTE, UndoRedoBar } from './UndoRedoBar';
@@ -54,9 +53,6 @@ import { VariableDetails, type PendingSubmission } from './VariableDetails';
 import { ModuleDetails } from './ModuleDetails';
 import { ErrorDetails } from './ErrorDetails';
 import { ZoomBar } from './ZoomBar';
-import { Canvas, type GestureCommit } from './drawing/Canvas';
-import { displayName, encodeNameNewlines, sanitizeLabelInput, searchableName, storedName } from './drawing/common';
-import { sameGeometry } from './gesture-planner';
 import { detectUndoRedo, isEditableElement } from './keyboard-shortcuts';
 import {
   EDITOR_ROOT_ATTRIBUTE,
@@ -68,8 +64,7 @@ import {
 import { isStdlibModel } from './module-navigation';
 import { countModelInstances } from './module-details-utils';
 import { buildModuleReferencePayload, isModelNameTaken, unusedCopyName } from './module-wiring';
-import { relabelVariable } from './rename-ops';
-import { planDelete } from './plan-delete';
+import { searchableName } from './names';
 import type { OpenDiagram } from './scene-canvas/open';
 import { BreadcrumbBar } from './BreadcrumbBar';
 import { ProjectController, type ProjectSnapshot, type EngineApi, type Viewport } from './project-controller';
@@ -109,17 +104,7 @@ function panelWidth(): number {
   return SearchbarWidthSm;
 }
 
-// Stable no-op handlers for the read-only/embedded Canvas. Canvas is a
-// React.memo function component: allocating fresh arrow functions per render
-// would defeat its shallow prop comparison and force a full re-render of every
-// layer on every Editor render.
-const noopRename = (_oldName: string, _newName: string): void => {};
-const noopSetSelection = (_selected: ReadonlySet<UID>): void => {};
-const noopCommitGesture = (_commit: GestureCommit): void => {};
-const noopCreateVariable = (_element: ViewElement): void => {};
 const noop = (): void => {};
-const noopViewBoxChange = (_viewBox: Rect, _zoom: number): void => {};
-const noopDrillIntoModule = (_moduleIdent: string, _targetModelName: string): void => {};
 
 // Extends the built-in Error so instances carry a stack trace and satisfy
 // `instanceof Error` (a bare `implements Error` produced a plain object with
@@ -239,13 +224,7 @@ interface EditorState {
   selectedTool: 'stock' | 'flow' | 'aux' | 'link' | 'module' | undefined;
   selection: ReadonlySet<UID>;
   showDetails: 'variable' | 'errors' | undefined;
-  flowStillBeingCreated: boolean;
   drawerOpen: boolean;
-  // Object URL for the diagram snapshot image, created once when the
-  // snapshot blob is produced (see takeSnapshot) rather than on every
-  // render. Held as state so getSnapshot can render it without leaking a
-  // fresh URL per render; revoked when replaced, cleared, or on unmount.
-  snapshotUrl: string | undefined;
   variableDetailsActiveTab: number;
   // Whether the open details panel holds a draft (onDraftStateChange); while it
   // does, the panel's key is held (see getDetails).
@@ -328,15 +307,7 @@ type ProjectInputProps = ProtobufInputProps | JsonInputProps;
 interface EditorPropsBase {
   initialProjectVersion: number;
   name: string; // used when saving
-  embedded?: boolean;
   readOnlyMode?: boolean;
-  // Draws and edits the diagram with `drawing/Canvas` in place of the engine on
-  // this thread (`scene-canvas/`). It can change at any time: the project, the
-  // selection and what is on its way stay as they are.
-  oldDiagramEditor?: boolean;
-  // Given, the menu offers the choice, and the host is told of it. The host
-  // remembers it and passes it back as `oldDiagramEditor`.
-  onOldDiagramEditorChange?: (on: boolean) => void;
   // Gates the SpeedDial's module-CREATION tool (the only entry point to the
   // module-creation flow). Module wiring/details editing and drill-in
   // navigation are unaffected. Defaults to enabled when omitted; hosts disable
@@ -430,7 +401,7 @@ interface EditorRefs {
   // render in those windows.
   controller: ProjectController | undefined;
   unsubscribe: (() => void) | undefined;
-  // The new diagram editor, while it is open (see oldDiagramEditor).
+  // The diagram, while it is open.
   diagram: OpenDiagram | undefined;
   // Tracks the navResetSeq we last reacted to so the nav-reset effect clears
   // selection exactly once per undo-driven navigation reset. Seeded from the
@@ -447,12 +418,6 @@ interface EditorRefs {
   // as a render-scope allocation.
   nextErrorKey: number;
   errorKeys: WeakMap<Error, number>;
-  // Single owner of the live snapshot object URL. State (`snapshotUrl`) only
-  // mirrors this for render. Two snapshots completing before the first commit
-  // would, if we read the previous URL from state, both see the same stale
-  // value and leak one URL; reading and revoking this field synchronously in
-  // setSnapshotUrl is race-free.
-  liveSnapshotUrl: string | undefined;
   // True between a pointer press inside the editor and its release, wherever
   // the release lands (see the mount effect's window listeners). Undo/redo is
   // refused while it is set: a gesture planned on the current view could not
@@ -566,7 +531,6 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
       lastNavResetSeq: 0,
       nextErrorKey: 1,
       errorKeys: new WeakMap<Error, number>(),
-      liveSnapshotUrl: undefined,
       gestureLive: false,
       draftFlush: undefined,
       hasDraft: false,
@@ -592,9 +556,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     selectedTool: undefined,
     selection: new Set<number>(),
     showDetails: undefined,
-    flowStillBeingCreated: false,
     drawerOpen: false,
-    snapshotUrl: undefined,
     variableDetailsActiveTab: 0,
     panelHasDraft: false,
   }));
@@ -714,7 +676,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
       // EngineProject handle -- the Editor mounts/unmounts on every wouter
       // route change in src/app and on kernel-originated remounts in the
       // notebook widget; without this every unmount leaks ~several MB of WASM
-      // linear memory), and revoke the snapshot URL.
+      // linear memory).
       // dispose() is best-effort and latches the controller's `disposed` flag
       // so any in-flight open/undo releases its own engine. Symmetric with the
       // setup above so a StrictMode mount/unmount/mount cycle builds a fresh
@@ -754,15 +716,6 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
         // become an unhandled rejection that crashes the host.
         controllerToDispose.dispose().catch(() => {});
       }
-
-      // Revoke any outstanding snapshot object URL so navigating away from a
-      // project with an open snapshot doesn't strand the blob. Read the live
-      // URL from the owning ref field, not state, in case a snapshot completed
-      // without its setState having committed yet.
-      if (r.liveSnapshotUrl) {
-        URL.revokeObjectURL(r.liveSnapshotUrl);
-        r.liveSnapshotUrl = undefined;
-      }
     };
     // Intentionally empty deps: this effect mirrors componentDidMount/Unmount.
     // Everything it reads goes through `latest`/`r`, and the escaped callbacks
@@ -772,33 +725,31 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     // directive is needed.)
   }, []);
 
-  // ---- The new diagram editor ----------------------------------------------
-  // Its module is imported here because importing it loads the engine a second
-  // time, beside the worker's. That is done while the worker opens the project,
-  // so the first drawing waits for the longer of the two, but not before the
-  // worker has its own: of two streams of one wasm file at once, the browser can
-  // abort one. It is closed when it is turned off, when the engine on this
-  // thread cannot go on, and on unmount.
-  const [newEditor, setNewEditor] = React.useState<typeof import('./scene-canvas/open') | undefined>(undefined);
-  const [diagram, setDiagram] = React.useState<OpenDiagram | 'lost' | undefined>(undefined);
-  const wantsDiagram = !props.oldDiagramEditor && !props.embedded;
+  // ---- The diagram ---------------------------------------------------------
+  // Drawn and edited by the engine on this thread (scene-canvas/), which is
+  // loaded while the worker opens the project, so the first drawing waits for
+  // the longer of the two.
+  const [painter, setPainter] = React.useState<typeof import('./scene-canvas/open') | undefined>(undefined);
+  const [diagram, setDiagram] = React.useState<OpenDiagram | undefined>(undefined);
+  // What it could not be drawn of, and so is not tried again; no project when
+  // the engine itself could not be loaded.
+  const [undrawable, setUndrawable] = React.useState<Pick<ProjectSnapshot, 'committed' | 'modelName'> | undefined>(
+    undefined,
+  );
   const loseDiagram = (e?: unknown): void => {
-    console.error('the diagram editor cannot go on', e ?? '');
-    appendModelError('The diagram editor ran into a problem, so you have the old one until you reload');
+    console.error('the diagram cannot be shown', e ?? '');
+    const { committed, modelName: shown } = currentSnapshot();
     r.diagram = undefined;
-    setDiagram('lost');
+    setDiagram(undefined);
+    setUndrawable({ committed, modelName: shown });
   };
   React.useEffect(() => {
-    if (!wantsDiagram) {
-      return;
-    }
     let closed = false;
     const load = async (): Promise<void> => {
-      await engineReady();
       const loaded = await import('./scene-canvas/open');
       await loaded.loadEngine();
       if (!closed) {
-        setNewEditor(loaded);
+        setPainter(loaded);
       }
     };
     load().catch((e: unknown) => {
@@ -812,23 +763,29 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
       r.diagram?.session.dispose();
       r.diagram = undefined;
       setDiagram(undefined);
-      setNewEditor(undefined);
+      setPainter(undefined);
+      setUndrawable(undefined);
     };
-  }, [wantsDiagram]);
+  }, []);
 
   // Opened on what the controller has now, which has to be all there is: see
-  // ProjectSnapshot.editsQueued. Runs again with each snapshot until it is.
+  // ProjectSnapshot.editsQueued. Runs again with each snapshot until it is, and
+  // after the diagram was lost once there is another project or model to draw:
+  // an undo of what it could not draw brings it back.
   React.useEffect(() => {
     const controller = r.controller;
-    if (newEditor === undefined || diagram !== undefined || controller === undefined) {
+    if (painter === undefined || diagram !== undefined || controller === undefined) {
       return;
     }
     const { committed, modelName: shown, editsQueued } = controller.getSnapshot();
     if (committed === undefined || editsQueued) {
       return;
     }
+    if (undrawable?.committed === committed && undrawable.modelName === shown) {
+      return;
+    }
     try {
-      r.diagram = newEditor.openDiagram(
+      r.diagram = painter.openDiagram(
         {
           submit: (edit) => controller.enqueueEnginePatch(edit),
           onError: appendModelError,
@@ -839,10 +796,11 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
         shown,
       );
       setDiagram(r.diagram);
+      setUndrawable(undefined);
     } catch (e: unknown) {
       loseDiagram(e);
     }
-  }, [newEditor, diagram, state.controllerSnapshot]);
+  }, [painter, diagram, undrawable, state.controllerSnapshot]);
 
   // ---- Post-commit effect: onSelectionChanged (componentDidUpdate part 1) --
   // Fire onSelectionChanged whenever the committed selection actually changed,
@@ -882,7 +840,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
   // gesture's setViewport, the mount-time fit, an idle resize, module
   // navigation's viewport restore -- publishes a new snapshot, and the
   // prev-value ref keeps content-equal republishes (a content edit, a save
-  // acknowledgment) silent. The Canvas holds a gesture's live viewport locally
+  // acknowledgment) silent. The diagram holds a gesture's live viewport locally
   // and commits once on settle, so this never fires per frame.
   // The last reported value, held as a flat record of its own (never the object
   // handed to the host, which the host may keep or mutate).
@@ -965,23 +923,22 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     }
     prevReadOnlyModeRef.current = readOnlyModeNow;
     if (readOnlyModeNow) {
-      setState({ selectedTool: undefined, dialOpen: false, flowStillBeingCreated: false });
+      setState({ selectedTool: undefined, dialOpen: false });
     }
   }, [readOnlyModeNow]);
 
   // ---- Handlers (formerly bound class methods) ----------------------------
   // Each is wrapped in useCallback([]) so its identity is stable across
   // renders -- exactly as the class's bound methods were -- which preserves the
-  // memoization of the React.memo'd children they are passed to (Canvas,
+  // memoization of the React.memo'd children they are passed to (the diagram,
   // Status, UndoRedoBar, ZoomBar). They read CURRENT props/state through
   // `latest`/`r`, never a stale render closure, so empty deps is correct.
 
   const handleKeyDown = React.useCallback((e: KeyboardEvent): void => {
     const { props: p, state } = latest.current;
-    // Don't handle shortcuts in embedded mode or editable fields (text
-    // inputs, the equation editor, and the canvas's inline name editor are
+    // Don't handle shortcuts in editable fields (text inputs, the equation editor, and the canvas's inline name editor are
     // all contenteditable/inputs, so typing there never triggers these).
-    if (p.embedded || isEditableElement(e.target)) {
+    if (isEditableElement(e.target)) {
       return;
     }
     // Several Editors can share one document (a notebook with an Editor per
@@ -1035,7 +992,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
   // Pointer presses and focus entering this instance (including its portaled
   // drawer/dialog/menus, which React routes through this tree) make it the
   // target of the next key event that lands on <body>. Capture-phase handlers
-  // so a child that stops propagation (the Canvas does, on pointerdown) cannot
+  // so a child that stops propagation (the diagram does, on pointerdown) cannot
   // hide the activity.
   const handleActivity = React.useCallback((): void => {
     const root = rootRef.current;
@@ -1047,7 +1004,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
   // A pointer press anywhere inside the editor moves focus INTO it. Capture
   // phase runs before the browser's own mousedown default action, so a press
   // on a focusable target (a text field, a button) still ends with focus on
-  // that target; a press whose default is prevented (the Canvas prevents it
+  // that target; a press whose default is prevented (the diagram prevents it
   // on every pointerdown, so element clicks and drags never focus anything)
   // leaves focus on the root -- inside the editor, never on the host page or
   // <body>. Without this, clicking a variable in a notebook cell left focus on
@@ -1061,9 +1018,9 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     handleActivity();
     r.gestureLive = true;
     // A press outside the details panel does not blur the panel's editors when
-    // its default is prevented (the Canvas prevents every press), so flush the
+    // its default is prevented (the diagram prevents every press), so flush the
     // draft now: its edit is enqueued ahead of whatever the press starts.
-    // Capture phase runs before the Canvas's own handler. The undo/redo controls
+    // Capture phase runs before the diagram's own handler. The undo/redo controls
     // are exempt: a draft flushed on their press would queue an edit, and undo
     // refuses while one is queued, so the click would do nothing. handleUndoRedo
     // flushes the draft itself and queues the undo behind it.
@@ -1158,7 +1115,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
   // panels to READ stays available -- so panel-open affordances gate on THIS
   // predicate while mutation affordances gate on isReadOnly.
   const isModelLocked = (): boolean => {
-    return !!latest.current.props.embedded || isStdlibModel(modelName());
+    return isStdlibModel(modelName());
   };
 
   // THE editor-wide mutation gate (issue #935): readOnlyMode (viewing someone
@@ -1176,37 +1133,6 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
   // a stdlib model in your own project they remain legitimately available.
   const isReadOnly = (): boolean => {
     return !!latest.current.props.readOnlyMode || isModelLocked();
-  };
-
-  // The gate of every handler that enqueues a view edit: the mutation gate, plus
-  // a queued undo/redo. An edit planned now would be planned on the view the
-  // undo replaces, so the controller refuses it; the handler refuses first, so
-  // its UI side effects (a cleared selection, an un-suppressed panel) do not
-  // happen either.
-  const viewEditsRefused = (): boolean => {
-    return isReadOnly() || viewEditRefusal() !== undefined;
-  };
-
-  // Why a view edit cannot be made now, for the handlers whose refusal must be
-  // visible: a create or rename commits a typed name, and returning a message
-  // keeps the Canvas's name editor open, where returning nothing would close it
-  // and drop the name.
-  const viewEditRefusal = (): string | undefined => {
-    const snapshot = currentSnapshot();
-    if (snapshot.engineUnavailable) {
-      return 'The project cannot be edited until it is reloaded';
-    }
-    if (snapshot.undoRedoQueued) {
-      return 'Wait for the undo or redo to finish';
-    }
-    return undefined;
-  };
-
-  // A diagram edit: `nextView` renders at once and the controller later applies
-  // the model ops implied by (rendered view -> nextView) plus the view,
-  // atomically; a failure rolls the diagram back. No-op without a controller.
-  const enqueueViewEdit = (label: string, nextView: StockFlowView): void => {
-    void r.controller?.enqueueViewEdit({ label, nextView });
   };
 
   // The uid of the rendered element naming `ident` in the active model.
@@ -1309,48 +1235,9 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     });
   }, []);
 
-  const handleRename = React.useCallback((oldName: string, newName: string): string | undefined => {
-    // Defense in depth (issue #935): the canvas wiring already substitutes
-    // no-ops when read-only, but every op-building handler re-checks so a
-    // stale-closure commit (e.g. a blur that lands after a flip to read-only)
-    // can never mutate the project. Same guard on every mutation handler below.
-    // A label closed as it was opened renames nothing, and its text need not be
-    // the stored name: the label leaves out quotes, and closing it trims lines.
-    if (isReadOnly() || sanitizeLabelInput(displayName(oldName)) === newName) {
-      return undefined;
-    }
-    const pausedRefusal = viewEditRefusal();
-    if (pausedRefusal !== undefined) {
-      return pausedRefusal;
-    }
-    const controller = r.controller;
-    const view = getView();
-    if (!controller || !view) {
-      return undefined;
-    }
-    // Refuse a name another variable (or a pending create) already has: the
-    // inline editor stays open with the message and nothing is enqueued.
-    const refusal = controller.nameError(storedName(newName), canonicalize(encodeNameNewlines(oldName)));
-    if (refusal !== undefined) {
-      return refusal;
-    }
-    // RenameVariable never renames view elements, so a rename is an edit WITH a
-    // next view: the rendered view with the element relabeled. The controller
-    // derives renameVariable from the relabeled element (the typed name, not
-    // canonicalized, issue #906).
-    enqueueViewEdit('rename', relabelVariable(view, oldName, newName));
-    // The details panel for a just-named flow un-suppresses now, with the
-    // optimistic rename, not once the edit lands.
-    setState({
-      flowStillBeingCreated: false,
-    });
-    return undefined;
-  }, []);
-
   const handleSelection = React.useCallback((selection: ReadonlySet<UID>): void => {
     setState({
       selection,
-      flowStillBeingCreated: false,
       variableDetailsActiveTab: 0,
     });
     // An empty selection here is a deliberate dismiss gesture (clicking empty
@@ -1392,96 +1279,21 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
   }, []);
 
   const handleSelectionDelete = React.useCallback((): void => {
-    if (viewEditsRefused()) {
+    const { undoRedoQueued, engineUnavailable } = currentSnapshot();
+    const { selection } = latest.current.state;
+    // An edit made while an undo is on its way would be made on what that takes away.
+    if (isReadOnly() || undoRedoQueued || engineUnavailable || selection.size === 0) {
       return;
     }
-    const selection = latest.current.state.selection;
-    const view = getView();
-    if (!r.controller || !view || selection.size === 0) {
+    if (r.diagram === undefined) {
+      appendModelError('Nothing can be deleted while the diagram is not shown');
       return;
     }
-    if (r.diagram !== undefined) {
-      setState(selectionStatePatch(new Set<number>(), latest.current.state.showDetails));
-      r.diagram.session.delete([...selection]);
-      return;
-    }
-    // planDelete removes the selection, the links and aliases touching it, and
-    // the clouds of deleted flows, and turns endpoints on deleted stocks into
-    // clouds; the controller derives deleteVariable and the stock list ops from
-    // the view difference.
-    const nextView = planDelete(view, selection);
-    // Clear the selection in the same synchronous block as the optimistic view,
-    // so React batches them into a single render: no consumer should ever
-    // observe a selection that references an element the view no longer
-    // contains. selectionStatePatch also closes the variable panel (but not an
-    // open errors panel) and resets the tab.
+    // Before the edit, so that nothing is ever told of a selection of what is
+    // gone. selectionStatePatch also closes the variable panel (but not an open
+    // errors panel) and resets the tab.
     setState(selectionStatePatch(new Set<number>(), latest.current.state.showDetails));
-    enqueueViewEdit('delete', nextView);
-  }, []);
-
-  // A canvas gesture's commit (docs/design-plans/2026-09-10-diagram-editing-core.md,
-  // E2): the planner's elements are the next view exactly as the preview showed
-  // them, and the controller derives every model op from the view difference at
-  // dequeue. The token is the one the gesture was pressed under, so a truncation
-  // or undo that landed meanwhile drops the edit rather than applying it to a
-  // view it was not planned on.
-  const handleCommitGesture = React.useCallback((commit: GestureCommit): void => {
-    if (viewEditsRefused()) {
-      return;
-    }
-    const view = getView();
-    if (!r.controller || !view || !sameGeometry(commit.baseView, view)) {
-      // A commit planned on a view another edit has since replaced is dropped
-      // quietly, as the Canvas drops a gesture whose view changed under it (E5).
-      return;
-    }
-    void r.controller.enqueueViewEdit({
-      label: commit.label,
-      nextView: { ...view, nextUid: commit.nextUid, elements: [...commit.elements] },
-      token: commit.token,
-    });
-    // A drawn flow hands off to its name editor; flowStillBeingCreated keeps its
-    // details panel closed until it is named (handleRename clears it). If the
-    // edit fails, the rolled-back view no longer holds the selected flow, which
-    // the Canvas tolerates (the name editor resolves nothing and closes).
-    setState({
-      ...selectionStatePatch(commit.selection, latest.current.state.showDetails),
-      flowStillBeingCreated: commit.editName !== undefined,
-    });
-  }, []);
-
-  const handleCreateVariable = React.useCallback((element: ViewElement): string | undefined => {
-    if (isReadOnly()) {
-      return undefined;
-    }
-    const pausedRefusal = viewEditRefusal();
-    if (pausedRefusal !== undefined) {
-      return pausedRefusal;
-    }
-    const controller = r.controller;
-    const view = getView();
-    if (!controller || !view || !isNamedViewElement(element)) {
-      return undefined;
-    }
-    // A typed name that another variable or a pending create already has keeps
-    // the name editor open with the message: the engine's upsert would silently
-    // replace that variable, whatever its kind.
-    const refusal = controller.nameError(element.name, undefined);
-    if (refusal !== undefined) {
-      return refusal;
-    }
-    // The created element names a variable that does not exist yet; the
-    // controller derives its upsert from the view difference. The edit targets
-    // the active model (AC5.2), so modules created while drilled in land there.
-    // The Canvas stages the element under its default name's ident; the element
-    // takes the typed name's, so every rendered element's ident is its name's.
-    enqueueViewEdit('variable creation', {
-      ...view,
-      nextUid: view.nextUid + 1,
-      elements: [...view.elements, { ...element, uid: view.nextUid, ident: canonicalize(element.name) }],
-    });
-    setState(selectionStatePatch(new Set<number>(), latest.current.state.showDetails));
-    return undefined;
+    r.diagram.session.delete([...selection]);
   }, []);
 
   const handleDrawerToggle = React.useCallback((isOpen: boolean): void => {
@@ -1596,12 +1408,8 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
 
   const getDrawer = (): React.ReactElement | undefined => {
     const project = getProject();
-    if (!project || latest.current.props.embedded) {
-      return;
-    }
-
-    const model = project.models.get(modelName());
-    if (!model) {
+    const model = project?.models.get(modelName());
+    if (!project || !model) {
       return;
     }
 
@@ -1625,8 +1433,6 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
         registerDraft={registerMenuDraft}
         onDownloadXmile={handleDownloadXmile}
         onDelete={onDelete}
-        oldDiagramEditor={!!latest.current.props.oldDiagramEditor}
-        onOldDiagramEditorChange={latest.current.props.onOldDiagramEditorChange}
         // Sim specs are project content; the download stays available (it is
         // a read). Project-scoped like undo/redo: readOnlyMode, not isReadOnly.
         readOnly={!!latest.current.props.readOnlyMode}
@@ -1687,95 +1493,36 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     handleViewBoxChange(viewBox, zoom);
   };
 
-  const handleNewVariableName = React.useCallback((base: string): string => {
-    return r.controller?.newVariableName(base) ?? base;
-  }, []);
-
-  const getCanvas = (): React.ReactElement | undefined => {
-    const project = getProject();
-    if (!project) {
-      return;
-    }
-
-    const { embedded } = props;
-
+  const getDiagram = (): React.ReactElement | undefined => {
     const model = getModel();
-    if (!model) {
-      return;
-    }
-
     const view = getView();
-    if (!view) {
+    // While it is being opened there is nothing to show yet.
+    if (model === undefined || view === undefined || diagram === undefined) {
       return;
     }
-
-    // The unified mutation gate (issue #935): read-only viewers, embeds, and
-    // stdlib models all get no-op mutation handlers while keeping selection,
-    // viewbox, and drill-in navigation active. Opening the details panel is
-    // gated on isModelLocked, NOT isReadOnly: a read-only viewer may still
-    // open it for inspection (the panel itself renders read-only).
+    // The unified mutation gate (issue #935): a read-only viewer and a stdlib
+    // model get a diagram that edits nothing, while selection, the window and
+    // drill-in navigation stay. Opening the details panel is gated on
+    // isModelLocked, NOT isReadOnly: a read-only viewer may still open it for
+    // inspection (the panel itself renders read-only).
     const readOnly = isReadOnly();
-    const onRenameVariable = !readOnly ? handleRename : noopRename;
-    const onSetSelection = !embedded ? handleSelection : noopSetSelection;
-    const onCommitGesture = !readOnly ? handleCommitGesture : noopCommitGesture;
-    const onCreateVariable = !readOnly ? handleCreateVariable : noopCreateVariable;
-    const onClearSelectedTool = !readOnly ? handleClearSelectedTool : noop;
-    const onDeleteSelection = !readOnly ? handleSelectionDelete : noop;
-    const onShowVariableDetails = !isModelLocked() ? handleShowVariableDetails : noop;
-    const onViewBoxChange = !embedded ? handleViewBoxChange : noopViewBoxChange;
-    const onDrillIntoModule = !embedded ? handleDrillIntoModule : noopDrillIntoModule;
-
-    // While it is being opened there is nothing to show yet, unless it was
-    // turned on with an edit on its way: then the diagram stays as it is until
-    // that is through, and takes no press the new one would know nothing of.
-    const waits = diagramWaits();
-    if (wantsDiagram && diagram === undefined && !waits) {
-      return undefined;
-    }
-    if (wantsDiagram && diagram !== undefined && diagram !== 'lost') {
-      return (
-        <diagram.SceneCanvas
-          session={diagram.session}
-          model={model}
-          view={view}
-          readOnly={readOnly}
-          recenterOffscreenOnMount={latest.current.props.initialViewport === undefined}
-          selectedTool={readOnly ? undefined : latest.current.state.selectedTool}
-          selection={latest.current.state.selection}
-          pressesDisabled={latest.current.state.controllerSnapshot.undoRedoQueued}
-          onSetSelection={onSetSelection}
-          onClearSelectedTool={onClearSelectedTool}
-          onShowVariableDetails={onShowVariableDetails}
-          onViewBoxChange={onViewBoxChange}
-          onDrillIntoModule={onDrillIntoModule}
-        />
-      );
-    }
-
     return (
-      <Canvas
-        embedded={!!embedded}
+      <diagram.SceneCanvas
+        session={diagram.session}
+        model={model}
+        view={view}
         readOnly={readOnly}
         // A carried viewport (a remounting host handing back the user's live
         // framing) is not the offscreen-recovery case: never yank it back.
         recenterOffscreenOnMount={latest.current.props.initialViewport === undefined}
-        project={project}
-        model={model}
-        view={view}
-        token={latest.current.state.controllerSnapshot.token}
         selectedTool={readOnly ? undefined : latest.current.state.selectedTool}
         selection={latest.current.state.selection}
-        onRenameVariable={onRenameVariable}
-        onSetSelection={onSetSelection}
-        onCommitGesture={onCommitGesture}
-        onCreateVariable={onCreateVariable}
-        onClearSelectedTool={onClearSelectedTool}
-        onDeleteSelection={onDeleteSelection}
-        onShowVariableDetails={onShowVariableDetails}
-        onViewBoxChange={onViewBoxChange}
-        onDrillIntoModule={onDrillIntoModule}
-        newVariableName={handleNewVariableName}
-        pressesDisabled={waits || latest.current.state.controllerSnapshot.undoRedoQueued}
+        pressesDisabled={latest.current.state.controllerSnapshot.undoRedoQueued}
+        onSetSelection={handleSelection}
+        onClearSelectedTool={handleClearSelectedTool}
+        onShowVariableDetails={isModelLocked() ? noop : handleShowVariableDetails}
+        onViewBoxChange={handleViewBoxChange}
+        onDrillIntoModule={handleDrillIntoModule}
       />
     );
   };
@@ -1790,13 +1537,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     }));
   }, []);
 
-  const getSnackbar = (): React.ReactElement | undefined => {
-    const { embedded } = props;
-
-    if (embedded) {
-      return undefined;
-    }
-
+  const getSnackbar = (): React.ReactElement => {
     return (
       <Snackbar
         anchorOrigin={{
@@ -1954,8 +1695,8 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
       const element = getOfferedElement(newValue);
       handleSelection(element ? new Set([element.uid]) : new Set());
       if (element) {
-        // Locked models (stdlib, embedded) never open the details panel; the
-        // Canvas-level guard handles double-click, but search bypasses it.
+        // Locked models (stdlib) never open the details panel; the
+        // diagram is told nothing to open, but search bypasses that.
         // A read-only VIEWER (readOnlyMode) deliberately still opens it: the
         // panel renders read-only, and inspection is a preserved capability.
         //
@@ -1978,13 +1719,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     }));
   }, []);
 
-  const getSearchBar = (): React.ReactElement | undefined => {
-    const { embedded } = props;
-
-    if (embedded) {
-      return undefined;
-    }
-
+  const getSearchBar = (): React.ReactElement => {
     let autocompleteOptions: Array<string> = [];
     const elements = getView()?.elements;
     if (elements) {
@@ -2250,7 +1985,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
         return {
           projectOps: [{ type: 'addModel', payload: { name: newModelName } }],
           models: [
-            // Seed a default empty view so getCanvas() works after drilling in
+            // Seed a default empty view so getDiagram() works after drilling in
             {
               name: newModelName,
               ops: [{ type: 'upsertView', payload: { index: 0, view: { elements: [] } } }],
@@ -2309,7 +2044,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
       }
     }
 
-    // Copy the primary view, or seed an empty one so getCanvas() works
+    // Copy the primary view, or seed an empty one so getDiagram() works
     if (sourceModel.views.length > 0) {
       variableOps.push({
         type: 'upsertView',
@@ -2409,16 +2144,6 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
   // .varDetailsWithBanner modifier) so its content clears the shared-model
   // banner that overlays the top of this same slot.
   const getDetails = (bannerVisible: boolean): React.ReactElement | undefined => {
-    const { embedded } = props;
-
-    if (embedded) {
-      return;
-    }
-
-    if (latest.current.state.flowStillBeingCreated) {
-      return;
-    }
-
     const varDetailsClassName = clsx(styles.varDetails, bannerVisible && styles.varDetailsWithBanner);
 
     if (latest.current.state.showDetails === 'errors') {
@@ -2468,7 +2193,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     const key = latest.current.state.panelHasDraft && held?.base === base ? held.key : freshKey;
     // Idempotent for a given state, so a StrictMode double render is harmless.
     r.heldPanelKey = { base, key };
-    // While an undo/redo is queued the panel renders read-only, as the Canvas
+    // While an undo/redo is queued the panel renders read-only, as the diagram
     // ignores presses then: the undo's landing remounts the panel (restoreSeq),
     // which would discard text typed meanwhile. Not part of the key, so a draft
     // already submitted keeps its panel until then.
@@ -2640,17 +2365,17 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
   // The one persistent notice for a lost engine (ProjectSnapshot.engineUnavailable):
   // every edit is refused quietly from then on, so this is the only report.
   const getEngineUnavailableNotice = (): React.ReactElement | undefined => {
-    if (props.embedded || !latest.current.state.controllerSnapshot.engineUnavailable) {
+    if (!latest.current.state.controllerSnapshot.engineUnavailable) {
       return undefined;
     }
     return (
-      <div className={styles.engineUnavailableNotice} role="alert">
-        <p className={styles.engineUnavailableTitle}>The model engine stopped working</p>
-        <p className={styles.engineUnavailableBody}>
+      <div className={styles.persistentNotice} role="alert">
+        <p className={styles.persistentNoticeTitle}>The model engine stopped working</p>
+        <p className={styles.persistentNoticeBody}>
           Changes can no longer be saved, and changes since the last save may be lost. Reload to continue from the last
           saved version.
         </p>
-        <div className={styles.engineUnavailableActions}>
+        <div className={styles.persistentNoticeActions}>
           <Button size="small" color="primary" onClick={handleReload}>
             Reload
           </Button>
@@ -2659,17 +2384,11 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     );
   };
 
-  // Whether the new diagram editor was turned on with an edit on its way, and so
-  // cannot be opened yet (see the effect that opens it).
-  const diagramWaits = (): boolean =>
-    wantsDiagram && diagram === undefined && latest.current.state.controllerSnapshot.editsQueued;
-
   // While the project is opened, or the engine on this thread loaded: with a slow
   // line there is nothing to see for a while.
   const getDiagramLoads = (): React.ReactElement | undefined => {
     const { opening } = latest.current.state.controllerSnapshot;
-    const loads = opening || (wantsDiagram && newEditor === undefined && diagram === undefined && !diagramWaits());
-    return props.embedded || !loads ? undefined : (
+    return !opening && (painter !== undefined || undrawable !== undefined) ? undefined : (
       <div className={styles.diagramLoads} role="status">
         <CircularProgress label="Loading model" />
         <p aria-hidden>Loading model</p>
@@ -2677,13 +2396,30 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     );
   };
 
-  const getDiagramWaitsNotice = (): React.ReactElement | undefined =>
-    !diagramWaits() ? undefined : (
-      <div className={styles.diagramWaits} role="status">
-        The new diagram editor opens when your last change is done. Until then the diagram cannot be edited; you can go
-        back to the old one in the menu.
+  // In the place of a diagram that cannot be drawn. The project itself is with
+  // the worker, so nothing is lost: undo, the panels and saving go on.
+  const getUndrawableNotice = (): React.ReactElement | undefined => {
+    const { engineUnavailable, unsaved, canUndo } = latest.current.state.controllerSnapshot;
+    if (undrawable === undefined || engineUnavailable) {
+      return undefined;
+    }
+    return (
+      <div className={styles.persistentNotice} role="alert">
+        <p className={styles.persistentNoticeTitle}>The diagram cannot be shown</p>
+        <p className={styles.persistentNoticeBody}>
+          {unsaved ? 'Your last changes are being saved. ' : 'Nothing of your work is lost. '}
+          {canUndo ? 'If your last change brought this about, undo it. Otherwise reload.' : 'Reload to try again.'}
+        </p>
+        {unsaved ? undefined : (
+          <div className={styles.persistentNoticeActions}>
+            <Button size="small" color="primary" onClick={handleReload}>
+              Reload
+            </Button>
+          </div>
+        )}
       </div>
     );
+  };
 
   const handleZoomChange = React.useCallback((newZoom: number): void => {
     const view = getView();
@@ -2711,110 +2447,8 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     handleViewBoxChange(newViewBox, newZoom);
   }, []);
 
-  // True once the unmount cleanup has cleared the controller. The snapshot
-  // image's decode/toBlob callbacks are genuinely async and can fire after a
-  // route change unmounts the Editor; they bail on this so a setState or a
-  // createObjectURL never runs on a dead instance (the unmount-time revoke
-  // already ran). This replaces the old `unmounted` flag for the UI-only
-  // snapshot path -- engine/save/sim lifecycle is the controller's concern.
-  const isUnmounted = (): boolean => {
-    return r.controller === undefined;
-  };
-
-  const takeSnapshot = (): void => {
-    const project = getProject();
-    const mName = modelName();
-    if (!project || !mName) {
-      return;
-    }
-
-    const [svg, viewbox] = renderSvgToString(project, mName);
-    const osCanvas = document.createElement('canvas');
-    osCanvas.width = viewbox.width * 4;
-    osCanvas.height = viewbox.height * 4;
-    const ctx = exists(osCanvas.getContext('2d'));
-    const svgBlob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
-    const svgUrl = URL.createObjectURL(svgBlob);
-
-    const image = new Image();
-    image.onload = () => {
-      // The SVG source URL has served its purpose now that the image is
-      // decoded; revoke it so the intermediate blob isn't retained. This must
-      // run even when unmounted so the svg blob isn't stranded.
-      URL.revokeObjectURL(svgUrl);
-      // Image decode is async, so this callback can fire after the Editor has
-      // unmounted (e.g. a route change during snapshot generation). Bail
-      // before setState/createObjectURL: the unmount cleanup has already run,
-      // so a URL created here would never be revoked, and setState on an
-      // unmounted component is a no-op warning.
-      if (isUnmounted()) {
-        return;
-      }
-      ctx.drawImage(image, 0, 0, viewbox.width * 4, viewbox.height * 4);
-
-      osCanvas.toBlob((snapshotBlob) => {
-        // toBlob is itself async; re-check the unmount flag. Crucially, do not
-        // create the object URL when unmounted -- no URL has been created at
-        // this point, and one created here would leak (the unmount-time
-        // revoke already ran).
-        if (isUnmounted()) {
-          return;
-        }
-        if (snapshotBlob) {
-          // Create the display URL exactly once here (not per render) and
-          // revoke any previous snapshot URL via setSnapshotUrl.
-          setSnapshotUrl(URL.createObjectURL(snapshotBlob));
-        } else {
-          setState((prev) => ({
-            modelErrors: [...prev.modelErrors, new Error('snapshot creation failed (1).')],
-          }));
-        }
-      });
-    };
-    image.onerror = () => {
-      URL.revokeObjectURL(svgUrl);
-      if (isUnmounted()) {
-        return;
-      }
-      setState((prev) => ({
-        modelErrors: [...prev.modelErrors, new Error('snapshot creation failed (2).')],
-      }));
-    };
-
-    image.src = svgUrl;
-  };
-
-  // Replace the current snapshot object URL, revoking the previous one so
-  // the underlying blob can be garbage-collected. Pass undefined to clear.
-  // The live URL is owned by the `liveSnapshotUrl` ref field (read and updated
-  // synchronously here, so back-to-back snapshots never both revoke the same
-  // stale value); state only mirrors it for render.
-  const setSnapshotUrl = (url: string | undefined): void => {
-    const previous = r.liveSnapshotUrl;
-    if (previous && previous !== url) {
-      URL.revokeObjectURL(previous);
-    }
-    r.liveSnapshotUrl = url;
-    setState({ snapshotUrl: url });
-  };
-
-  const handleSnapshot = React.useCallback((kind: 'show' | 'close'): void => {
-    if (kind === 'show') {
-      setTimeout(() => {
-        takeSnapshot();
-      });
-    }
-  }, []);
-  // handleSnapshot is wired into the (currently commented-out) Snapshotter; keep
-  // the reference alive so it isn't flagged as unused while the UI is disabled.
-  void handleSnapshot;
-
-  const getMetaActionsBar = (): React.ReactElement | undefined => {
-    const { embedded, readOnlyMode } = props;
-    if (embedded) {
-      return undefined;
-    }
-
+  const getMetaActionsBar = (): React.ReactElement => {
+    const { readOnlyMode } = props;
     const zoom = getView()?.zoom || 1;
 
     // Undo/redo mutates project content, so the bar is HIDDEN (not merely
@@ -2827,7 +2461,6 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
         {!readOnlyMode && (
           <UndoRedoBar undoEnabled={isUndoEnabled()} redoEnabled={isRedoEnabled()} onUndoRedo={handleUndoRedo} />
         )}
-        {/*<Snapshotter onSnapshot={handleSnapshot} />*/}
         <ZoomBar zoom={zoom} onChangeZoom={handleZoomChange} />
       </div>
     );
@@ -2837,8 +2470,9 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     const { dialOpen, dialVisible, selectedTool } = state;
 
     // The creation toolbar is pure mutation affordance: hidden for read-only
-    // viewers, embeds, and stdlib models alike (the unified gate).
-    if (isReadOnly()) {
+    // viewers and stdlib models alike (the unified gate), and without a diagram
+    // there is nothing to use a tool on.
+    if (isReadOnly() || undrawable !== undefined) {
       return undefined;
     }
 
@@ -2891,37 +2525,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     );
   };
 
-  const getSnapshot = (): React.ReactElement | undefined => {
-    const { embedded } = props;
-    const { snapshotUrl } = state;
-
-    if (embedded || !snapshotUrl) {
-      return undefined;
-    }
-
-    return (
-      <div className={styles.snapshotCard}>
-        <div className={styles.snapshotCardContent}>
-          <img src={snapshotUrl} className={styles.snapshotImg} alt="diagram snapshot" />
-        </div>
-        <div className={styles.snapshotCardActions}>
-          <Button size="small" color="primary" onClick={handleClearSnapshot}>
-            Close
-          </Button>
-        </div>
-      </div>
-    );
-  };
-
-  const handleClearSnapshot = React.useCallback((): void => {
-    setSnapshotUrl(undefined);
-  }, []);
-
   // ---- Render -------------------------------------------------------------
-  const { embedded } = props;
-
-  const classNames = clsx(styles.editor, embedded ? '' : styles.editorBg);
-
   // Compute the shared-model banner decision once so the banner and the detail
   // panel's banner-aware top inset agree. getDetails() is rendered BEFORE
   // getSearchBar() so the opaque search bar paints over the panel's reserved
@@ -2937,7 +2541,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     <PortalContainerContext.Provider value={props.portalContainer ?? null}>
       <div
         ref={rootRef}
-        className={classNames}
+        className={clsx(styles.editor, styles.editorBg)}
         tabIndex={-1}
         {...{ [EDITOR_ROOT_ATTRIBUTE]: '' }}
         onPointerDownCapture={handlePointerDownCapture}
@@ -2948,13 +2552,12 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
         {getSearchBar()}
         {getSharedModelBanner(sharedModelBannerInfo)}
         {getEngineUnavailableNotice()}
-        {getDiagramWaitsNotice()}
+        {getUndrawableNotice()}
         {getDiagramLoads()}
-        {getCanvas()}
+        {getDiagram()}
         {getSnackbar()}
         {getEditorControls()}
         {getMetaActionsBar()}
-        {getSnapshot()}
       </div>
     </PortalContainerContext.Provider>
   );

@@ -38,9 +38,6 @@ export interface EditorMockProps {
   onViewportChange?: (modelName: string, viewport: Viewport) => void;
   // The Reload action of the real Editor's engine-unavailable notice.
   onReload?: () => void;
-  // The way back to the old diagram editor.
-  oldDiagramEditor?: boolean;
-  onOldDiagramEditorChange?: (on: boolean) => void;
 }
 
 interface MountRecord {

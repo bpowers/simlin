@@ -24,7 +24,6 @@ import {
   updateReferenceDst,
   updateReferenceSrc,
 } from './module-wiring';
-import { plainDeserialize, plainSerialize } from './drawing/common';
 import {
   basesAfterFailedSubmission,
   draftText,
@@ -33,7 +32,7 @@ import {
   type DraftFields,
   type PendingSubmission,
 } from './VariableDetails';
-import type { CustomEditor } from './drawing/SlateEditor';
+import { plainDeserialize, plainSerialize, type CustomEditor } from './slate-text';
 
 import type { Module, ModuleReference, Project, Variable, ViewElement } from '@simlin/core/datamodel';
 
