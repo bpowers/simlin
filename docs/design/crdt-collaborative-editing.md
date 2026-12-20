@@ -333,8 +333,8 @@ For Simlin, the natural transport is:
 
 ### Integration with simlin-engine
 
-This is where the incremental compilation design (doc/design/2026-02-21-incremental-compilation.md)
-becomes highly synergistic:
+The engine takes a whole project and compiles it in one batch, C-LEARN in some
+5 ms, so nothing has to tell it what changed:
 
 1. **LoroDoc → datamodel::Project**: A sync function converts the current
    LoroDoc state to a `datamodel::Project`.
@@ -344,48 +344,17 @@ becomes highly synergistic:
 2. **Patches → LoroDoc mutations**: When the UI or an agent makes a change,
    it mutates the `LoroDoc` directly.
    A derived `datamodel::Project` is then
-   extracted and fed to the engine (or, with incremental compilation, the
-   salsa inputs are updated directly from the LoroDoc delta).
+   extracted and fed to the engine.
 
 3. **Event subscriptions**: Loro fires events when the document changes (local
    or remote).
-   The engine subscribes to these events and triggers
-   recompilation of affected portions — which is exactly what the salsa-based
-   incremental compilation is designed to handle efficiently.
-
-```
-LoroDoc mutation (local or remote)
-    │
-    ├── subscribe_root callback fires
-    │
-    ├── Diff applied to salsa SourceVariable/SourceModel inputs
-    │   (only the changed variable's input is updated)
-    │
-    └── salsa incrementally recompiles only affected pipeline stages
-```
-
-This is the ideal pairing: Loro tells us *what* changed (which variable, which
-field), and salsa ensures we only recompile *what's affected*.
+   A host subscribes to these events and runs the model again.
 
 ## Implications and Prerequisites
 
 ### Work That Should Happen Before or Alongside CRDT Integration
 
-#### 1. Incremental Compilation (High Priority, Prerequisite)
-
-The incremental compilation design is nearly a prerequisite for good CRDT
-performance.
-Without it, every remote edit triggers a full recompilation.
-With
-salsa, a remote change to one variable's equation triggers only that variable's
-reparse/recompile.
-This is the difference between sub-millisecond response and
-a noticeable pause on every keystroke from a collaborator.
-
-**Status**: Design complete (doc/design/2026-02-21-incremental-compilation.md),
-implementation not started.
-
-#### 2. Variables-as-Map Refactoring (Medium Priority)
+#### 1. Variables-as-Map Refactoring (Medium Priority)
 
 `Model.variables` is a `SharedVec<Variable>`: a positional list whose
 elements sit behind one `Arc` each, so a copy of the project shares every
@@ -409,7 +378,7 @@ Options:
 The first option (keep the list, map it to a LoroMap) is lower risk and
 probably the right initial approach.
 
-#### 3. View Elements uid-Keyed Map (Medium Priority)
+#### 2. View Elements uid-Keyed Map (Medium Priority)
 
 Same issue as variables: `StockFlow.elements` is a `SharedVec<ViewElement>`, a
 positional list.
@@ -418,7 +387,7 @@ The existing
 `get_variable_name` method already searches by uid, confirming the
 semantic-map nature.
 
-#### 4. Equation Conflict Semantics (Design Decision Needed)
+#### 3. Equation Conflict Semantics (Design Decision Needed)
 
 When two users edit the same equation concurrently, Loro's text CRDT will merge
 character-by-character.
@@ -444,7 +413,7 @@ This is similar to how collaborative code
 editors work — merges can create syntax errors, and the language server flags
 them.
 
-#### 5. UID Generation Strategy (Design Decision Needed)
+#### 4. UID Generation Strategy (Design Decision Needed)
 
 View elements use `i32` UIDs.
 In a CRDT world, UIDs must be globally unique
@@ -456,7 +425,7 @@ Options:
 
 This needs design work before implementation.
 
-#### 6. Server Architecture Changes (Future)
+#### 5. Server Architecture Changes (Future)
 
 The current server stores complete protobuf snapshots in Firestore.
 With CRDTs:
@@ -470,7 +439,7 @@ With CRDTs:
 This is a significant architectural change but doesn't need to happen first —
 CRDT collaboration can work peer-to-peer before server integration.
 
-#### 7. libsimlin FFI Surface (Low Priority Initially)
+#### 6. libsimlin FFI Surface (Low Priority Initially)
 
 The current FFI exposes `apply_patch` which takes a full JSON patch.
 With
@@ -481,12 +450,11 @@ Options:
 - Long term: the LoroDoc lives inside the WASM module (Rust), and the
   TypeScript layer just sends Loro updates through.
 
-The most natural architecture: the `LoroDoc` lives inside `SimlinProject`
-alongside the salsa database.
+The most natural architecture: the `LoroDoc` lives inside `SimlinProject`.
 TypeScript sends Loro update bytes across the
 WASM boundary.
-The Rust side applies them to the LoroDoc, derives
-datamodel changes, and feeds those into salsa.
+The Rust side applies them to the LoroDoc and derives
+datamodel changes.
 
 ### Refactorings Worth Doing Regardless
 
@@ -502,8 +470,8 @@ These improve the codebase independent of CRDT choice:
    Starting from near-zero test
    coverage in app/core makes this harder.
 
-3. **`unwrap()` in libsimlin FFI** (tech-debt item #8): Panicking across FFI is
-   UB.
+3. **`unwrap()` in libsimlin FFI** (tech-debt item #8): Panicking across FFI ends
+   the host's process.
    CRDT integration adds more code paths through the FFI that need proper
    error handling.
 
@@ -537,11 +505,7 @@ These improve the codebase independent of CRDT choice:
 
 ## Suggested Phasing
 
-1. **Phase 0** (now): Incremental compilation.
-   This is the foundation that
-   makes CRDT-driven updates efficient.
-
-2. **Phase 1**: Loro integration in simlin-engine only.
+1. **Phase 1**: Loro integration in simlin-engine only.
    Define the LoroDoc
    schema, implement `LoroDoc → datamodel::Project` and
    `datamodel::Project → LoroDoc` conversion.
@@ -549,21 +513,20 @@ These improve the codebase independent of CRDT choice:
    round-trip fidelity.
    No networking yet — just the data model mapping.
 
-3. **Phase 2**: Wire LoroDoc into libsimlin.
+2. **Phase 2**: Wire LoroDoc into libsimlin.
    Add FFI for applying Loro updates.
-   Connect LoroDoc events to salsa input updates (from Phase 0).
 
-4. **Phase 3**: TypeScript/WASM integration.
+3. **Phase 3**: TypeScript/WASM integration.
    The browser holds a LoroDoc
    (Loro's WASM JS bindings), sends updates to the WASM engine module.
    Local
    editing works through LoroDoc instead of the current JSON patch path.
 
-5. **Phase 4**: Server integration.
+4. **Phase 4**: Server integration.
    WebSocket transport for Loro updates.
    Server holds authoritative LoroDoc per project.
    Persistence to Firestore.
 
-6. **Phase 5**: AI agent integration.
+5. **Phase 5**: AI agent integration.
    Agent holds a LoroDoc, connects to
    the same sync channel, makes edits as a peer.

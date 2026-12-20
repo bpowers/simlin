@@ -272,72 +272,11 @@ After computing one timestep dt, for each non-stock variable `target`:
 This roughly doubles the number of equation evaluations vs. normal simulation (one
 re-evaluation per input per variable).
 
-> **Simlin implementation note: the changed-last fallback.**
-> The partial above is the "changed-first" convention: the isolated input `x` is read at
-> its *current* value while every other input is frozen at its *previous* value. Simlin
-> uses changed-first by convention, falling back to the algebraically dual
-> **"changed-last"** attribution --
-> `Delta_x(z) = z(x_current, w_current) - z(x_previous, w_current)`, only the isolated
-> input frozen, every other reference left live -- whenever the changed-first partial
-> cannot be rendered as a *correct*, compilable equation. Three shapes hit the
-> fallback today:
->
-> - freezing the "everything else" would put an **array slice inside `PREVIOUS()`**
->   (`PREVIOUS(matrix[D1,*])`), which Simlin's equation compiler has no
->   lagged-array-view path for (expressing changed-first there would require
->   synthesizing a per-element frozen helper per arrayed reference -- a cost and
->   complexity tradeoff, not an impossibility). This covers the link score for a
->   **scalar feeder of a hoisted array reducer** (`scale` in `SUM(pop[*] * scale)`,
->   scored as the `scale -> $...agg...` half of the routed edge), the original
->   changed-last case;
-> - the conservative (un-hoisted) per-shape link scores -- the aux-to-aux,
->   stock-to-flow, and per-element-slot generators -- when the target's equation
->   embeds a reducer the aggregate-node machinery declined to hoist and the isolated
->   input sits *inside* it next to a sliced co-source, e.g. the **iterated-dim feeder**
->   `frac` in `growth[D1] = SUM(matrix[D1,*] * frac[D1])` (GH #743): changed-first
->   would freeze `PREVIOUS(matrix[D1,*])`, so Simlin emits
->   `growth - SUM(matrix[D1,*] * PREVIOUS(frac))` instead; and
-> - an A2A partial whose body references a non-isolated array dep subscripted by the
->   target's iterated dimension at a **known position-mismatched axis** (a transposed
->   dep like `arr[d2, d1]` inside a body iterated over `d1`, GH #526): changed-first
->   would have to collapse the dep to a single *wrong* element (the positional
->   correspondence does not hold), so the changed-first leg is rejected as doomed
->   rather than silently freezing the wrong slot, and the changed-last form -- which
->   leaves the dep live and needs no collapse -- is used instead.
->
-> If *both* legs are unrenderable -- the changed-last freeze would itself lag an array
-> slice, or the isolated input has no matching occurrence to freeze (the frozen
-> equation would equal the target's own, silently scoring 0) -- Simlin skips the link
-> score entirely and surfaces a `Warning` naming the variable and equation: a loud
-> degradation, never a silently wrong number.
->
-> Both conventions are first-order-equal discrete attributions of `Delta(z)` to
-> `Delta(x)`; for a bilinear body such as `SUM(pop[*] * scale)` the feeder's
-> changed-last half is exactly complementary to the array rows' changed-first halves
-> (the per-input deltas sum identically to `Delta(z)`), so the loop-score product
-> loses nothing. The two renderings differ only in which step's co-factor weights the
-> isolated input's change.
-
-> **Simlin implementation note: the clock is a frozen input.**
-> "All other inputs" includes the clock. In the changed-first partial `TIME` is
-> read at the previous step, and a call of a time-dependent builtin (`STEP`,
-> `RAMP`, `PULSE`) is evaluated whole at the previous step, so
-> `f(x_current, y_previous)` is the target's equation with the isolated input
-> alone advanced. Without that, a source with no influence on its target scores
-> +/-1 whenever an exogenous forcing moves the target, and the forcing is
-> credited to every link into it; with it, the identity `Delta_x(z) = 0` for an
-> input `x` that `f` does not read holds exactly, and an exogenous forcing on a
-> loop takes its own share of `Delta(z)` rather than the loop's. The run
-> constants `DT`, `INITIAL TIME` and `FINAL TIME` are not clock reads. One
-> residual: a time-dependent call that reads the isolated input itself
-> (`STEP(x, 2)`; a read of another element of an arrayed input is not one)
-> cannot be evaluated at the previous step without lagging `x` too, so that
-> call is left live, clock included, and its whole change is attributed to
-> `x`. The changed-last fallback leaves the clock live by
-> construction: `z(x_current, w_current) - z(x_previous, w_current)` reads
-> every other input at the current step on both sides, so the clock's own
-> motion cancels. What Vensim and Stella do here is unverified; this is the
-> reading of the formula above (GH #1016).
+> **Simlin implementation note.**
+> The partial above is the "changed-first" convention: the isolated input is read at its *current* value while everything else is as it was a step *before*.
+> Simlin scores every link so, by the target's own equation (`src/simlin-compiler/src/loops/score.rs`).
+> "Everything else" includes the clock, so an exogenous forcing (a `STEP`, a `PULSE`) is credited to no link, and an input that has no effect scores 0.
+> What Vensim and Stella do with the clock is unverified.
 
 ### 3.2 Flow-to-Stock Link Score
 
@@ -374,7 +313,7 @@ mathematical effect on the model) produces identical LTM results. This ensures t
 analysis depends only on the model's mathematical behavior, not on the modeler's structural
 presentation choices. Simlin holds this at every time step: a stock with separate flows and
 its twin with one net flow give the same flow-to-stock link scores and the same relative
-loop scores at the same `t` (`src/simlin-tests/tests/integration/ltm_flow_to_stock.rs`).
+loop scores at the same `t`.
 
 This aggregation invariance is the key 2023 correction. Any value-based flow-to-stock
 formulation is deprecated and should not be used.
@@ -408,29 +347,13 @@ instantaneous link score. Implementors can either: (a) use this formula directly
 disaggregated flows, or (b) automatically aggregate all flows into net flows and use link
 score 1 for all net-flow-to-stock links. Both produce identical results.
 
-> **Simlin implementation note.** Simlin takes option (b): every stock with a scored
-> flow-to-stock link gets a synthetic net-flow auxiliary `$⁚ltm⁚net⁚{stock} = inflows -
-> outflows`, and the flow-to-stock link score is the ordinary instantaneous score of that
-> auxiliary with respect to the flow -- `sign * |Delta(flow) / Delta(net)|`, the polarity
-> structural (+1 inflow, -1 outflow). `Delta(net)` is the `Delta(S_t) - Delta(S_{t-dt})`
-> above expressed as a flow difference, so no `dt` appears and the score reads the same
-> `[t - dt, t]` window as every other link score in the model: a loop's link scores all
-> describe one interval, the score is the same whether the stock's flows are written
-> separately or as one net flow, and it is defined from the first step after the start like
-> every other link (0 at `TIME <= INITIAL_TIME`).
+> **Simlin implementation note.** Simlin takes option (b): a stock's net flow is a node of its own, which no loop shows, and the link from a flow to it is an ordinary instantaneous link.
+> `Delta(net)` is the `Delta(S_t) - Delta(S_{t-dt})` above as a difference of flows, so no `dt` is in it, every link score of a model describes the one interval `[t - dt, t]`, and a stock's links have scores from the first step after the start like every other.
 >
-> **Time labeling, for every link score.** Simlin labels the score computed over
-> `[t - dt, t]` with `t` (its reading of `PREVIOUS`). Stella labels the score computed over
-> `[t, t + dt]` with `t`: on the logistic-growth fixture (`test/logistic_growth_ltm`, one
-> flow per stock, so its flow-to-stock scores are 1 in any convention) Stella's relative
-> loop scores match Simlin's relabelled by `+dt` to the file's rounding, and inverting
-> `|b1|/|r1| = (pop/1000)/(1 - pop/1000)` on each Stella column reproduces `pop` at that
-> column's own `t`. A user comparing Simlin output against Stella output for the same model
-> therefore sees the same link and loop scores one DT apart: Simlin's value at `t` is
-> Stella's at `t - dt`. Simlin's LTM integration test applies exactly that shift to the
-> reference timestamps. Whether Stella computes a multi-flow stock's flow-to-stock score
-> over the same window as its other links is not verifiable from the data in this
-> repository; the paper's aggregation-invariance argument requires it.
+> **Time labeling, for every link score.** Simlin labels the score computed over `[t - dt, t]` with `t`, when it is known.
+> Stella labels the score computed over `[t, t + dt]` with `t`: on the logistic-growth fixture (`test/logistic_growth_ltm`, one flow per stock, so its flow-to-stock scores are 1 in any convention) Stella's relative loop scores are Simlin's a `dt` later, to the file's rounding.
+> `the_shares_are_stellas` in `src/simlin-tests/tests/integration/loops.rs` compares them with that shift.
+> Whether Stella computes a multi-flow stock's flow-to-stock score over the same window as its other links is not verifiable from the data in this repository; the paper's aggregation-invariance argument requires it.
 
 ### 3.3 Continuous-Time Form
 
@@ -633,15 +556,6 @@ the members of a partition are the loops of the de-subscripted model: each eleme
 an apply-to-all loop is one member, as is each scalar or cross-element loop, and every
 member divides by the same partition sum (Section 15.4).
 
-> **Simlin implementation note.** `ltm_post::compute_rel_loop_scores` is the single
-> owner of this normalization: every `(loop, slot)` with a `loop_score` column is one
-> member of its slot's partition, and the libsimlin accessors and the layout's importance
-> series read it rather than dividing on their own; discovery's ranking accumulates its
-> partition totals with the same `add_to_total` (through `group_totals` for the
-> discovered set, `retain_circuits` for the enumerated universe) and divides with the
-> same `relative_series`. The group is the partition and nothing finer --
-> a slot index names an element only within one loop's own dimension space.
-
 Properties:
 - Normalized to range [-1, 1]
 - Sign represents structural polarity (positive = reinforcing, negative = balancing)
@@ -660,15 +574,6 @@ Determined from model structure:
 - **Reinforcing (R):** Even number of negative links -> positive loop score
 - **Balancing (B):** Odd number of negative links -> negative loop score
 - **Undetermined (U):** Any link has unknown polarity (a conservative classification)
-
-> **Simlin implementation note: links into a module.** A link that feeds a module
-> instance's input port (a DELAY3's delay time, a user module's input) is signed by
-> composing the sub-model's own link polarities along every internal pathway from
-> that port to the output(s) the parent reads: every pathway agreeing gives that
-> sign; a disagreement, an unsigned link, or a truncated enumeration gives Unknown.
-> The papers say nothing about this; it is the macro-collapse principle of Section 6
-> applied to the sign. The link into a DELAY3's delay-time port is therefore negative
-> (`stock / (delay_time / 3)` on every pathway) and the link into its input port positive.
 
 #### Runtime Polarity
 
@@ -693,19 +598,8 @@ The Ru and Bu designations are assigned when the **polarity confidence value is 
 allows a well-reasoned factual interpretation of diagrams where the polarity-changing
 nature of links is not important over the course of the simulation.
 
-> **Simlin implementation note.** Loop detection (and the deterministic loop-id
-> assignment) happens before simulation, so the structural label is what a pre-simulation
-> surface reports. Whether the *runtime* polarity is surfaced depends on the consumer:
-> discovery (`analyze_model` / MCP) and pysimlin `Run.loops` reclassify from the loop's
-> partition-relative score series (Section 4.4; bounded per step, so the confidence is the
-> dominance-weighted time share of each sign, and for a loop alone in its partition the
-> plain time share) while keeping the loop id stable. libsimlin has both: `get_loops` is
-> structural (it has no simulation results in hand, so it reports only R, B and
-> undetermined), and `simlin_analyze_get_loops_runtime` reclassifies a run's loops and
-> reports Rux/Bux. The TypeScript engine binds only the structural query (the runtime
-> binding is GH #731). See the "Runtime Polarity" section of
-> [the design doc](../design/ltm--loops-that-matter.md) for the per-surface breakdown and
-> the `reclassify_loops_from_results` in-engine primitive.
+> **Simlin implementation note.** A loop's letter says what it was in the run that is asked about, and its number is the same in every run.
+> Without a run a sign is stated only where the equations settle it, and the loop is undetermined where they do not.
 
 ---
 
@@ -945,9 +839,8 @@ ones, as demonstrated by the three-party arms race model (Section 12.2).
 - In principle compatible with Runge-Kutta and other integration methods
 - The flow-to-stock formula requires values from two previous timesteps (Delta(S_t) and
   Delta(S_{t-dt})), so link scores for flow-to-stock links are undefined for the first
-  two timesteps (Simlin: written as the flow difference `Delta(net)` of the stock's
-  net-flow auxiliary, the score needs one previous timestep and is defined from the first
-  step after the start, like every other link)
+  two timesteps (Simlin: written as the difference `Delta(net)` of the stock's net flow, the
+  score needs one previous timestep, like every other link's)
 
 ### 9.2 Equation Re-evaluation Cost
 
@@ -1531,14 +1424,6 @@ average contribution to behavior.
   penalizing loops during initialization)
 - A threshold of 0.01 (1%) means the loop contributes only 1% of total behavior on average
 
-Simlin's discovery ranking uses a different averaging window: all steps with
-positive partition mass and a defined score for the loop, including zero scores
-before that loop first becomes active. This measures sustained contribution
-within the partition. Discovery retention instead uses a peak contribution
-threshold, and its report cap protects per-step leading loops. These are
-implementation policies, distinct from the thesis's delayed averaging and
-average-based CLD inclusion threshold.
-
 #### Simplification Examples (Market Growth Model)
 
 | Thresholds | Variables | Description |
@@ -1933,15 +1818,15 @@ contributes to the sum, and the sum then drives `share`. LTM treats it the way i
 macro (Section 6): the reducer becomes an *aggregate node*, and causality is routed *through*
 it rather than scored as one lumped link from "all of `pop`" to `share`.
 
-Concretely, `SUM(pop[*])` becomes an internal `$⁚ltm⁚agg` node, and the link is the chain
-`pop[r] -> $⁚ltm⁚agg -> share`. The `pop[r] -> $⁚ltm⁚agg` half captures each element's
+Concretely, `SUM(pop[*])` becomes a node of its own, and the link is the chain
+`pop[r] -> sum -> share`. The `pop[r] -> sum` half captures each element's
 fractional contribution to the sum's rate of change (the factor that matters when elements
-have very different magnitudes), and the `$⁚ltm⁚agg -> share` half is the ordinary partial of
+have very different magnitudes), and the `sum -> share` half is the ordinary partial of
 `share`'s equation. **Your model equations are not rewritten** -- the simulation still
 evaluates the inline `SUM(...)`; the aggregate node is an analysis construct.
 
 **Aggregate nodes are trimmed from reported loops.** Like the internal stocks of a DELAY3,
-an `$⁚ltm⁚agg` node is machinery, not a variable you authored, so it is removed from the
+an aggregate node is machinery, not a variable you authored, so it is removed from the
 loop's reported node sequence. A loop that runs through `SUM(pop[*])` shows `... -> pop[r]
 -> share -> ...`; the aggregate node's two half-scores are still factored into the loop
 score.
@@ -2037,43 +1922,12 @@ simulations with varied parameters) is identified as a promising future directio
 Unlike EEA, LTM does not directly identify where structural changes (policy interventions)
 would most affect behavior. It identifies which loops dominate, but not where to intervene.
 
-### 16.8 Array Reducers Indexed by a Computed Index
+### 16.8 Where Elements Meet in a Total
 
-A reducer whose subscript is a *literal* element or a wildcard -- `SUM(pop[*])`,
-`SUM(pop[NYC, *])` -- is routed through an aggregate node (Section 15.2), so each array
-element's contribution is scored individually. A reducer indexed by a *computed* index --
-`SUM(pop[idx, *])` where `idx` is itself a variable, or `arr[i + 1]` -- can't be described
-statically, so it isn't hoisted: its contribution shows up as a coarse conservative link
-(every source element is treated as feeding the target, with no per-element resolution).
-This is rare in practice; the model still simulates correctly, but the loop attribution
-through such a term is approximate.
-
-When both endpoints of such a conservative edge are arrayed and their dimensions do
-*not* correspond (an explicit element-mapped pair, a reverse-declared mapping, or a
-disjoint dimension pair), even the coarse score has no compilable shape: a scalar
-score cannot reference the arrayed endpoints, and a per-element score would be read
-at the wrong slots by the conservative cross-product loop links. Simlin then emits
-*no* link score for the edge and drops the loop scores through it, surfacing a single
-`Warning` naming the edge -- a loud degradation, never a silently wrong number.
-
-### 16.9 RANK Link Scores Are Approximate
-
-RANK is an order statistic -- a discrete jump function with no useful derivative -- and it
-returns an array, so it can never be the entire equation of a scalar or apply-to-all
-variable. Its link scores use a delta-ratio approximation rather than an analytic partial.
-(SUM, MEAN, MIN, MAX, and STDDEV all get exact ceteris-paribus partials.)
-
-### 16.10 Cross-Element Loop Recovery Through Reducers Is Bounded
-
-A feedback loop that runs through an inlined reducer and visits several distinct array
-elements (a "cross-element through-aggregate" loop) is reconstructed from the loop's pieces
-rather than enumerated directly, in **both** exhaustive and discovery mode -- the two share
-the same reconstruction, so discovery no longer silently drops these loops the way it did
-before this was fixed. For a reducer in a feedback loop over a *very large* dimension, the
-number of such reconstructed loops is capped, so the reported cross-element loop list may be
-incomplete. When this happens, exhaustive mode emits a warning naming the affected reducer;
-discovery (which reconstructs after simulation, where there is no diagnostic channel) instead
-sets a "recovery truncated" flag on its result.
+Where the elements of an array meet in one total, a loop through one element and a loop
+through another share it, and which of them "leads" says little. Simlin shows an array's
+loops as one family there and calls none of them the leader
+(`src/simlin-compiler/CLAUDE.md`, "Loops").
 
 ---
 

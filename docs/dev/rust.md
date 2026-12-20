@@ -29,7 +29,7 @@ Beyond the link time and disk cost, macOS imposes a first-exec security scan on 
 Conventions inside a harness:
 
 - Feature-gated modules use `#[cfg(feature = ...)]` on the `mod` declaration in `main.rs` (equivalent to the old per-target `required-features`, without skipping the whole harness).
-- A test that mutates process-global state (e.g. installs a `#[global_allocator]`, like `simlin-tests/tests/vm_alloc.rs`) is the one valid reason for a separate top-level `tests/*.rs` binary; document why in the file.
+- A test that mutates process-global state (e.g. installs a `#[global_allocator]`) is the one valid reason for a separate top-level `tests/*.rs` binary; document why in the file.
 - Tests from different former files now share one process and interleave on libtest threads -- don't add tests that set env vars, change the working directory, or bind fixed ports.
 - Run one module's tests with a name filter: `cargo test -p <crate> --test integration -- <module>::`.
 
@@ -107,7 +107,7 @@ scripts/gates.sh --nocapture clearn           # libtest flags pass through
 The rules:
 
 - **`#[ignore]` means "needs an optimized build", and nothing else.** The reason string says what the test sweeps and ends `; run under the gates profile`.
-  Say what makes it heavy in a way that stays true ("C-LEARN under the wasm interpreter"), not how long it took one day.
+  Say what makes it heavy in a way that stays true ("finds the loops of World3 and C-LEARN"), not how long it took one day.
 - **Every ignored test passes in the gates job.** A test that records a known defect is not ignored: it asserts the defect (or lists it in an allowlist that fails when a listed entry stops reproducing) and runs in the default suite, so it fails when the defect is fixed.
   An ignored test that is expected to fail is a test nobody reads.
 - **A gate fails when its property breaks.** Check that the same way as any other test: make the obvious wrong change and see it fail under `scripts/gates.sh`.
@@ -130,12 +130,12 @@ RUSTC_BOOTSTRAP=1 cargo test -p simlin-tests --test integration -- --ignored \
 #### Testing threshold gates without building giant fixtures
 
 If you have a production gate like `MAX_FOO = 10_000`, do NOT test it by constructing a fixture with 10,001 items -- that ties test runtime to the production constant and makes every test run pay the full gate cost.
-PR #461 was reverted for exactly this: a test built 10,001 disjoint 3-cycles (~30k variables) so that `model_ltm_variables` would trip `MAX_LTM_TOTAL_CIRCUITS`, and the binary took 44 minutes.
+PR #461 was reverted for exactly this: a test built 10,001 disjoint 3-cycles (~30k variables) to trip a limit on loops, and the binary took 44 minutes.
 
 Instead:
 
 - Expose a test-only constant (e.g. a `#[cfg(test)] const` or a field threaded through the API) that the test can set to a tiny value (5, 10) and trip with a correspondingly tiny fixture.
-- Or pick a gate whose shape is cheap to exercise (e.g. the `MAX_LTM_SCC_NODES = 50` structural gate at the checkpoint needed a 51-node SCC to trip -- that's 51 variables, not 30,000).
+- Or pick a gate whose shape is cheap to exercise.
 
 ## Code Quality
 
