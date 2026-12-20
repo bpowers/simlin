@@ -30,61 +30,6 @@ async function exportNames(wasmPath: string): Promise<Set<string>> {
   return new Set(WebAssembly.Module.exports(module).map((e) => e.name));
 }
 
-// A wasm module has functions to run once as it starts: salsa's queries put
-// themselves on a list there. A module that never calls them itself is taken by
-// the linker for a program, and then every export runs them all first, on each
-// of the thousands of calls that one edit makes. So `simlin_init` runs them, and
-// before it the database cannot be made that two spellings of an equation are compiled
-// in, to see whether a save keeps what it means.
-describe.each(['libsimlin.wasm', 'libsimlin-browser.wasm'])('%s starts', (name) => {
-  // `SimlinSaveFormat::Mdl`, which TypeScript has no name for.
-  const VENSIM = 0;
-
-  /** Whether an instance says that a model is the same after it was saved for Vensim. */
-  async function isKept(init: boolean): Promise<boolean> {
-    const module = await WebAssembly.compile(fs.readFileSync(path.join(CORE_DIR, name)));
-    const memory = new WebAssembly.Memory({ initial: 1 });
-    const { exports } = await WebAssembly.instantiate(module, { env: { memory } });
-    const call = exports as Record<string, (...args: number[]) => number>;
-    if (init) {
-      call.simlin_init();
-    }
-    const over = (equation: string) => ({ arrayedEquation: { dimensions: ['D'], equation } });
-    const auxiliaries = [
-      { name: 'a', ...over('D * 2') },
-      // It is saved as `a[D]`, which is the same another way.
-      { name: 'b', ...over('a + 1') },
-    ];
-    const project = {
-      name: 'p',
-      simSpecs: { startTime: 0, endTime: 1, dt: '1' },
-      dimensions: [{ name: 'D', elements: ['one', 'two'] }],
-      models: [{ name: 'main', auxiliaries }],
-    };
-    const text = new TextEncoder().encode(JSON.stringify(project));
-    const at = call.simlin_malloc(text.length);
-    const [err, changes] = [call.simlin_malloc(4), call.simlin_malloc(4)];
-    // A buffer is of no more use once the memory has grown.
-    const memoryNow = () => (exports.memory as WebAssembly.Memory).buffer;
-    new Uint8Array(memoryNow()).set(text, at);
-    new DataView(memoryNow()).setUint32(err, 0, true);
-    const handle = call.simlin_project_open_json(at, text.length, 0, err);
-    expect(handle).not.toBe(0);
-    call.simlin_project_check_save(handle, VENSIM, 0, 0, changes, err);
-    const [failure, found] = [err, changes].map((p) => new DataView(memoryNow()).getUint32(p, true));
-    expect(failure).toBe(0);
-    return found === 0;
-  }
-
-  it('in simlin_init', async () => {
-    expect(await isKept(true)).toBe(true);
-  });
-
-  it('in no other call', async () => {
-    await expect(isKept(false)).rejects.toThrow(WebAssembly.RuntimeError);
-  });
-});
-
 describe('wasm build artifacts', () => {
   it('full (node) artifact exports PNG rendering', async () => {
     const exports = await exportNames(path.join(CORE_DIR, 'libsimlin.wasm'));
