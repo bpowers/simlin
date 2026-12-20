@@ -145,6 +145,24 @@ for (const canvas of ['svg', 'scene'] as readonly CanvasKind[]) {
       expect(p.patches).toEqual([]);
     });
 
+    it('P4: a click on what is selected already opens its details, as after a drag', async () => {
+      const p = await open();
+      p.drag(Y, by(Y, 30, 40));
+      expect(p.selectedNames()).toContain('y');
+      expect(p.details()).toBeUndefined();
+      p.click({ ...Y, ...by(Y, 30, 40) });
+      expect(p.details()).toContain('Equation');
+      expect(p.selections).toEqual([['y']]);
+    });
+
+    it('P2: a click on nothing closes the errors, with nothing selected', async () => {
+      const p = await open();
+      p.clickOn(p.root.querySelector('[class*="status"]')!);
+      expect(p.details()).toContain('error');
+      p.click(NOTHING);
+      expect(p.details()).toBeUndefined();
+    });
+
     it('P11: a click, a drag and a finished name leave the keyboard with the canvas', async () => {
       const p = await open();
       const field = document.body.appendChild(document.createElement('input'));
