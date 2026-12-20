@@ -29,8 +29,7 @@ use std::result::Result as Told;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use simlin_base::common::{Canonical, Error, ErrorCode, ErrorKind, Ident, Result};
-use simlin_base::results::{Results, TIME_OFF};
+use simlin_base::common::{Error, ErrorCode, ErrorKind, Result};
 use simlin_base::{canonicalize, datamodel};
 pub use simlin_compiler::History;
 use simlin_compiler::loops::{self as found, Family, Group, LoopSearch, Loops, Sign, Unscored};
@@ -1200,83 +1199,6 @@ impl Simulation {
         let unrun = self.run()?.history();
         unrun.map_or_else(|| Ok(Vec::new()), |history| signs_of(&history))
     }
-
-    /// A run that saved `results`, to ask for its loops: one that another machine
-    /// made of the same model. It is made again from the numbers in them, and is
-    /// not to be had where it then comes to anything else. Nor is one that was
-    /// given a number between two saved rows a step or more apart, since nothing
-    /// says when.
-    pub fn made_again(&self, results: &Results) -> Result<Run> {
-        // A number that is another in the first row was given before the start, and
-        // the stocks started by it, or after.
-        for is_before in [true, false] {
-            let run = self.replayed(results, is_before)?;
-            if is_run_of(&run, results) {
-                return Ok(run);
-            }
-        }
-        simlin_base::sim_err!(
-            NotSimulatable,
-            "the results are not what a run of the model as it is saves".to_string()
-        )
-    }
-
-    /// A run that is given every number that `results` have as they come to it,
-    /// those of the first row before the start or after it.
-    fn replayed(&self, results: &Results, is_before: bool) -> Result<Run> {
-        let settable = results.offsets.iter().filter_map(|(name, &offset)| {
-            let column = self.column(name).filter(|&c| self.is_settable(c))?;
-            Some((column, offset))
-        });
-        let settable: Vec<(usize, usize)> = settable.collect();
-        let mut own = self.run()?;
-        own.run_initials()?;
-        let mut last: Vec<f64> = settable.iter().map(|&(c, _)| own.value(c)).collect();
-        let mut run = if is_before { self.run()? } else { own };
-        let mut step_before = -1.0;
-        for (row, saved) in results.iter().enumerate() {
-            let step = run.specs().saved_row_step(row as u64);
-            for (&(column, offset), last) in settable.iter().zip(&mut last) {
-                let now = saved[offset];
-                if now.to_bits() == last.to_bits() {
-                    continue;
-                }
-                if row > 0 && step > step_before + 1.0 {
-                    return simlin_base::sim_err!(
-                        BadOverride,
-                        format!(
-                            "a number was changed between the times {} and {}, and the results do \
-                             not say when",
-                            results.data[(row - 1) * results.step_size + TIME_OFF],
-                            saved[TIME_OFF]
-                        )
-                    );
-                }
-                run.set_column(column, now)?;
-                *last = now;
-            }
-            run.run_until_step(step + 1.0)?;
-            step_before = step;
-        }
-        Ok(run)
-    }
-}
-
-/// Whether a run saved the rows of some results, as far as they go: the same
-/// numbers but for a last few bits, in which two machines differ.
-fn is_run_of(run: &Run, results: &Results) -> bool {
-    let is_same = |(name, &offset): (&Ident<Canonical>, &usize)| {
-        let Some(ours) = run.series(name) else {
-            return true;
-        };
-        let theirs = || results.iter().map(|row| row[offset]);
-        let size = theirs().filter(|v| v.is_finite()).map(f64::abs);
-        let near = 1e-6 * size.fold(0.0, f64::max);
-        let is_same =
-            |(a, b): (&f64, f64)| *a == b || a.is_nan() && b.is_nan() || (a - b).abs() <= near;
-        ours.len() >= results.step_count && ours.iter().zip(theirs()).all(is_same)
-    };
-    results.offsets.iter().all(is_same)
 }
 
 impl Run {

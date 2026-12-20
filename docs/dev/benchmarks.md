@@ -45,46 +45,32 @@ Models used:
 C-LEARN currently uses builtins that are not yet implemented in the bytecode compiler, so it is automatically skipped for `bytecode_compile` and `full_pipeline`.
 It still participates in `parse_mdl` and `project_build`, which are the most allocation-heavy stages.
 
-## Node VM-vs-wasm eval benchmark
+## Node benchmark of runs
 
-`@simlin/engine` can run a model on two backends: the libsimlin VM or a compiled WebAssembly blob.
-This benchmark compares their **simulation (eval) time** through the public `Model.simulate({}, { engine })` API, on fishbanks, WORLD3, and C-LEARN.
-
-It is an [rstest](https://rstest.rs/) test gated behind `RUN_BENCH` so it stays out of the default `pnpm test` (a full C-LEARN run on both engines exceeds the per-test time budget):
+`src/engine/bench/runs.mjs` times the runs of a model through `DirectBackend`, interpreted and by generated code ([engine](/src/engine/CLAUDE.md#generated-code)): the first after an edit of an equation or of a number, and two more with other numbers.
 
 ```bash
-# Run all three models on both engines
-RUN_BENCH=1 pnpm -C src/engine exec rstest run backend-bench
+env -u DISABLE_WASM_OPT bash src/engine/build.sh
 
-# Subset the models (comma-separated: fishbanks, wrld3, clearn)
-RUN_BENCH=1 BENCH_MODELS=fishbanks,wrld3 pnpm -C src/engine exec rstest run backend-bench
+# C-LEARN and World3 are the default models
+node src/engine/bench/runs.mjs
 
+# On one processor, which V8 then compiles on too
+taskset -c 0 node src/engine/bench/runs.mjs path/to/model.mdl
 ```
 
-Use the system Node v24 and build shipping artifacts with
-`env -u DISABLE_WASM_OPT bash src/engine/build.sh` before measuring performance.
-Pre-commit stages a faster gate build whose timings do not represent shipping.
-The benchmark runs native Node/V8; it does not establish browser UI latency.
+Pre-commit stages a faster gate build, whose timings do not represent what ships.
+A run by generated code after an edit of an equation has the making of what the edit changed in it.
 
-It prints a markdown table of the warm **median** eval time per engine plus the VM/wasm ratio.
+`src/engine/bench/pays.mjs` is where generated code pays: the first runs of a model of any number of equations, for any number of steps, against interpreting them.
+The rule for when it is made (`pays` in `src/simlin-compiler/src/wasm/mod.rs`) rests on it; run it for sizes on both sides of the rule, with all processors and with one, before changing that.
 
-What it measures, and what it deliberately excludes:
-
-- **Eval only.** The `Sim` for each `(model, engine)` is built once in untimed setup; for wasm that one-time cost is the blob compile and instantiate.
-  Each measured iteration is a `reset()` (also untimed) followed by a timed `runToEnd()`.
-  Result extraction (`getRun`/`getSeries`) is not timed.
-- **Median over an explicit warmup.** A discard-only warmup runs first, then the harness collects timings adaptively (until a max iteration count or a per-model wall-clock budget) and reports the median.
-  The pure stats/harness lives in `src/engine/tests/bench-stats.ts` and is always-on unit-tested.
-- **Cross-checked before trusted.** Before timing, the benchmark runs each model on both engines and compares every public variable series within the engine's tolerance.
-  A generated module that V8 rejects fails the test.
-  This checks public trajectories; link-score analysis has separate tests.
-
-Absolute numbers include the async public-API overhead, so the VM/wasm ratio is the figure to compare across runs.
-
-The Rust counterpart is `src/simlin-tests/examples/backend_bench.rs`, which uses the same eval-vs-eval methodology and median statistic against the lower-level `Vm`/wasm interfaces.
+```bash
+node src/engine/bench/pays.mjs 5000 1000
+taskset -c 0 node src/engine/bench/pays.mjs path/to/model.mdl 400
+```
 
 Results are reported in the PR or chat, not committed: the harness is regenerable, but checked-in numbers go stale and mislead.
-Do not add a results file.
 
 ## Node allocator benchmark for the wasm bundle
 

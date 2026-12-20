@@ -90,6 +90,9 @@ mod analysis;
 mod contents;
 mod editing;
 mod error_api;
+/// cbindgen:ignore
+#[cfg(target_arch = "wasm32")]
+mod generated;
 mod layout;
 pub mod lock_order;
 mod memory;
@@ -112,6 +115,8 @@ pub use analysis::*;
 pub use contents::ProjectContents;
 pub use editing::*;
 pub use error_api::*;
+#[cfg(target_arch = "wasm32")]
+pub use generated::*;
 pub use layout::*;
 pub use memory::*;
 pub use model::*;
@@ -510,6 +515,9 @@ pub struct SimlinProject {
     /// that is of no loop is then told of (`simlin_project_get_errors`): whoever never
     /// asks is not kept waiting for a search.
     pub(crate) loops_requested: AtomicBool,
+    /// The generated code of the last model that some was made for (`generated`).
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) generated: std::sync::Mutex<Option<Arc<simlin_engine::simulation::wasm::Generated>>>,
     pub ref_count: AtomicUsize,
 }
 
@@ -520,6 +528,8 @@ impl SimlinProject {
         SimlinProject {
             datamodel: OrderedMutex::new(Rank::Contents, ProjectContents::new(datamodel)),
             loops_requested: AtomicBool::new(false),
+            #[cfg(target_arch = "wasm32")]
+            generated: Default::default(),
             ref_count: AtomicUsize::new(1),
         }
     }

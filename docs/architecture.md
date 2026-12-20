@@ -17,6 +17,7 @@ What every simlin crate is built on: the data model and the patches to it, ident
 ### `src/simlin-compiler` (Rust)
 A compiler that does its work in one batch, and the machine that runs what it makes: a project as plain data in, a compiled project or every finding out, and a run that can stop at any step and go on.
 It checks the project's units too (`units/`), whether the project runs or not.
+For a host that is WebAssembly it writes modules that do what the machine does at each step (`wasm/`), which libsimlin and `@simlin/engine` have long runs use.
 It depends on no other crate here; simlin-engine gives it models and runs what it makes.
 
 ### `src/simlin-diagram` (Rust)
@@ -34,15 +35,11 @@ Core simulation engine.
 Compiles, type-checks, and simulates SD models, and gives hosts what simlin-compiler says of their units; [src/simlin-engine/CLAUDE.md](/src/simlin-engine/CLAUDE.md) is the map of the crate and its standing invariants.
 - `simulation/` is what every host compiles and runs a model with: simlin-compiler runs every model, and the bytecode VM runs none for a host.
   `simulation/loops.rs` names the feedback loops that simlin-compiler finds in a run, for every host
-- Equation text becomes bytecode, and that a run, in six stages: parse (simlin-base's `parser`, `variable.rs`), module-function expansion (`builtins_visitor.rs`, `capture.rs`), AST lowering (`ast/`, `model.rs`), per-variable fragment compilation (`compiler/fragment.rs`, `compiler/`), assembly (`db/layout.rs`, `db/assemble.rs`, `compiler/symbolic.rs`) and execution (`vm.rs`, simlin-wasmgen).
+- Equation text becomes bytecode, and that a run, in six stages: parse (simlin-base's `parser`, `variable.rs`), module-function expansion (`builtins_visitor.rs`, `capture.rs`), AST lowering (`ast/`, `model.rs`), per-variable fragment compilation (`compiler/fragment.rs`, `compiler/`), assembly (`db/layout.rs`, `db/assemble.rs`, `compiler/symbolic.rs`) and execution (`vm.rs`).
   `queue_compile::compile_sim()` is the way in, over salsa tracked queries (`db.rs`, `db/`) keyed per variable so an edit recompiles the variables it touches
 - Every compiler decision has one owner, and a second implementation of any of them is a defect: `parse_var` (the parse), `MacroRegistry::resolve_call` (routing a stdlib or macro call), `SnapshotArg::access` (what `PREVIOUS`/`INIT` addresses), `capture::synthetic_ident` (helper names), `classify_dependencies` and `DepRef` (dependencies), `ast::LoweringScope` (what the `Expr2` lowering knows), `BuiltinFn::signature()` (per-builtin facts), `dimensions::match_axes` (axis pairing), `lower_fragment` (per-variable lowering), `compiler/array_operand.rs` with `TempAllocator` (array temps), `FragmentMerger` and `segment_member_by_element` (assembly)
 - Bytecode runs on a stack-based VM (`vm.rs`) with `PREVIOUS`/`INIT` intrinsic opcodes; both opcode enums are declared by tables (`symbolic_opcode_table!`, `opcode_table!`) from which the operand accessors derive
 - The bytecode compiler's own Loops That Matter, which only tests run (`db/ltm/`, `db/ltm_ir.rs`, `db/analysis.rs`, `ltm_agg.rs`, `ltm_augment.rs`, `ltm_finding.rs`) compile their synthetic variables through the same fragment pipeline as user variables; see [docs/design/ltm--loops-that-matter.md](/docs/design/ltm--loops-that-matter.md)
-
-### `src/simlin-wasmgen` (Rust)
-An alternative WebAssembly code-generation backend: it lowers a compiled model to one self-contained wasm module (no host imports) for fast repeated re-simulation; the VM stays the correctness oracle (every emitted module is checked against it).
-Surfaced through libsimlin `simlin_model_compile_to_wasm`.
 
 ### `src/simlin-layout` (Rust)
 A model's stock-and-flow diagram laid out: whole, or kept in line with the model after an edit without moving what the edit did not touch.
@@ -122,10 +119,9 @@ The allowed dependency graph is enforced by `scripts/check-deps.py` reading from
 - `simlin-edit` -> `simlin-base`, `simlin-diagram`, `simlin-formats`
 - `simlin-engine` -> `simlin-base`, `simlin-compiler`
 - `simlin-layout` -> `simlin-engine`, `simlin-edit`, `simlin-diagram`, `simlin-base`
-- `simlin-wasmgen` -> `simlin-base`, `simlin-engine`
 - `simlin-save-check` -> `simlin-engine`, `simlin-formats`, `simlin-base`
 - `simlin-tools` -> `simlin-save-check`, `simlin-layout`, `simlin-engine`, `simlin-edit`, `simlin-formats`, `simlin-base`
-- `simlin` (libsimlin) -> `simlin-tools` (optional), `simlin-save-check`, `simlin-layout`, `simlin-wasmgen`, `simlin-engine`, `simlin-edit`, `simlin-formats`, `simlin-diagram`, `simlin-base`
+- `simlin` (libsimlin) -> `simlin-tools` (optional), `simlin-save-check`, `simlin-layout`, `simlin-engine`, `simlin-edit`, `simlin-formats`, `simlin-diagram`, `simlin-base`
 - `simlin-mcp-core` -> `simlin-layout`, `simlin-engine`, `simlin-edit`, `simlin-formats`, `simlin-base`
 - `simlin-mcp` -> `simlin-mcp-core`
 - `simlin-cli` -> `simlin-engine`, `simlin-formats`, `simlin-diagram`, `simlin-base`

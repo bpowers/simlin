@@ -505,6 +505,20 @@ describe('High-Level API', () => {
       await sim.dispose();
     });
 
+    it('keeps the numbers it was given through a reset', async () => {
+      const model = await project.mainModel();
+      const sim = await model.simulate({ room_temperature: 40 });
+      await sim.runToEnd();
+      const first = await sim.getSeries('teacup_temperature');
+      await sim.reset();
+      await sim.runToEnd();
+      expect(sim.overrides).toEqual({ room_temperature: 40 });
+      expect((await sim.getSeries('room_temperature'))[0]).toBe(40);
+      expect(await sim.getSeries('teacup_temperature')).toEqual(first);
+      expect(first).not.toEqual((await model.run()).getSeries('teacup_temperature'));
+      await sim.dispose();
+    });
+
     it('should get the links of a run', async () => {
       const model = await project.mainModel();
       const sim = await model.simulate();

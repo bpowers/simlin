@@ -24,13 +24,6 @@ export type ModelHandle = Handle & { __brand: 'model' };
 export type SimHandle = Handle & { __brand: 'sim' };
 
 /**
- * Which execution backend a `Sim` runs on: the bytecode VM (the default) or the
- * per-model WebAssembly blob. The wasm engine is for fast repeated re-runs
- * (interactive scrubbing).
- */
-export type SimEngine = 'vm' | 'wasm';
-
-/**
  * Every series of a simulation at once: the values of each variable of
  * `varNames` in turn, `stepCount` of them for each. They are in one array so
  * that they cross from a worker as one buffer, which is handed over and not
@@ -98,7 +91,7 @@ export interface EngineBackend {
   modelGetSimSpecsJson(handle: ModelHandle): MaybePromise<Uint8Array>;
 
   // Sim operations
-  simNew(modelHandle: ModelHandle, engine?: SimEngine): MaybePromise<SimHandle>;
+  simNew(modelHandle: ModelHandle): MaybePromise<SimHandle>;
   simDispose(handle: SimHandle): MaybePromise<void>;
   simRunTo(handle: SimHandle, time: number): MaybePromise<void>;
   simRunToEnd(handle: SimHandle): MaybePromise<void>;

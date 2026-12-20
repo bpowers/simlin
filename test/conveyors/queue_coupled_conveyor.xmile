@@ -38,8 +38,8 @@
            volume the downstream conveyor rejected this DT,
            so whatever the belt does not take, balking does -- the queue is empty at
            the end of every DT and never holds more than the current DT's arrivals.
-           There is never a second cohort to choose between. Those rules are covered
-           only by the synthetic models in `wasmgen/belt_tests.rs`.
+           There is never a second cohort to choose between, so this model says
+           nothing of those rules.
 
            `discrete="true"` here is a COUPLING GATE, not an observable: XMILE
            3.7.2 requires a queue-fed belt to be discrete, and the engine enforces

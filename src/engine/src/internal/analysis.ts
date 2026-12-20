@@ -5,7 +5,7 @@
 // Analysis functions (loops, links and their scores)
 
 import { getExports, getMemory } from '@simlin/engine/internal/wasm';
-import { free, wasmToString, allocOutPtr, readOutPtr, readFloat64Array, copyToWasm } from './memory';
+import { free, wasmToString, allocOutPtr, readOutPtr, readFloat64Array } from './memory';
 import {
   SimlinModelPtr,
   SimlinSimPtr,
@@ -69,28 +69,6 @@ export function simlin_analyze_get_loops_runtime(sim: SimlinSimPtr): SimlinLoops
 }
 
 /**
- * Get the feedback loops of a run that a per-model wasm module made, as
- * `simlin_analyze_get_loops_runtime` does of a simulation; the arguments are those
- * of `simlin_analyze_links_from_wasm_results`.
- * @returns Loops pointer (caller frees with `simlin_free_loops`)
- */
-export function simlin_analyze_loops_from_wasm_results(
-  model: SimlinModelPtr,
-  slab: Uint8Array,
-  layoutBytes: Uint8Array,
-): SimlinLoopsPtr {
-  const slabPtr = copyToWasm(slab);
-  const layoutPtr = copyToWasm(layoutBytes);
-  try {
-    const name = 'simlin_analyze_loops_from_wasm_results';
-    return callForPtr(name, model, slabPtr, slab.length, layoutPtr, layoutBytes.length);
-  } finally {
-    free(slabPtr);
-    free(layoutPtr);
-  }
-}
-
-/**
  * Free loops structure.
  * @param loops Loops pointer
  */
@@ -109,40 +87,6 @@ export function simlin_free_loops(loops: SimlinLoopsPtr): void {
  */
 export function simlin_analyze_get_links(sim: SimlinSimPtr): SimlinLinksPtr {
   return callForPtr('simlin_analyze_get_links', sim);
-}
-
-/**
- * Get the links of a run that a per-model wasm module made, with their scores, as
- * `simlin_analyze_get_links` does of a simulation. libsimlin makes the run again
- * from the numbers in the module's result slab, so the module knows nothing of
- * loops and the two have one way of scoring.
- *
- * The caller-owned `slab` and `layoutBytes` are copied into the libsimlin
- * singleton's linear memory for the FFI call (libsimlin reads but does not
- * retain them); the copies are freed on success and on error.
- *
- * @param model Model pointer (caller-retained for the lifetime of the call).
- * @param slab The blob's complete result slab (step-major f64, exactly
- *   `nSlots * nChunks * 8` bytes).
- * @param layoutBytes The serialized WasmLayout returned from
- *   `simlin_model_compile_to_wasm` -- libsimlin deserializes it to recover the
- *   variable-name -> slot-offset map needed to map slab columns to the model.
- * @returns A `SimlinLinks` pointer (caller frees with `simlin_free_links`).
- */
-export function simlin_analyze_links_from_wasm_results(
-  model: SimlinModelPtr,
-  slab: Uint8Array,
-  layoutBytes: Uint8Array,
-): SimlinLinksPtr {
-  const slabPtr = copyToWasm(slab);
-  const layoutPtr = copyToWasm(layoutBytes);
-  try {
-    const name = 'simlin_analyze_links_from_wasm_results';
-    return callForPtr(name, model, slabPtr, slab.length, layoutPtr, layoutBytes.length);
-  } finally {
-    free(slabPtr);
-    free(layoutPtr);
-  }
 }
 
 /**

@@ -238,11 +238,6 @@ describe('cleanup on dispose', () => {
       fails?: boolean;
     }> = [
       { name: 'finished', open: () => Project.open(loadTestXmile()), run: (m) => m.run() },
-      {
-        name: 'finished on wasm',
-        open: () => Project.open(loadTestXmile()),
-        run: (m) => m.run({}, { engine: 'wasm' }),
-      },
       { name: 'cached as the base case', open: () => Project.open(loadTestXmile()), run: (m) => m.baseCase() },
       {
         name: 'refused an override',

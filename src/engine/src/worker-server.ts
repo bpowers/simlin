@@ -358,7 +358,7 @@ export class WorkerServer {
       // Sim operations
       case 'simNew': {
         const modelHandle = this.getModelHandle(request.modelHandle);
-        const backendSimHandle = this.backend.simNew(modelHandle, request.engine);
+        const backendSimHandle = this.backend.simNew(modelHandle);
         const parentProject = this.modelToProject.get(request.modelHandle);
         if (parentProject === undefined) {
           throw new Error(`Model handle ${request.modelHandle} not associated with a project`);

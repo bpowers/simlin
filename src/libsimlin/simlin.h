@@ -529,49 +529,11 @@ void simlin_free_loops(SimlinLoops *loops);
 // - The returned SimlinLinks must be freed with simlin_free_links
 SimlinLinks *simlin_analyze_get_links(SimlinSim *sim, SimlinError **out_error);
 
-// Gets the links between a model's variables with their scores, as
-// `simlin_analyze_get_links` does, of a run that a WebAssembly module made.
-//
-// The run is made again from the numbers in the slab, and refused where it does
-// not come to what the slab has: the model has to be as it was when the module was
-// compiled, and a value that was set while the module ran can only be told where
-// every step is saved.
-//
-// # Safety
-// - `model` must be a valid pointer to a `SimlinModel`.
-// - `slab_ptr` must be a non-NULL pointer to `slab_len` valid bytes, the rows
-//   that were saved so far; the buffer is read but not retained.
-// - `layout_ptr` must be a non-NULL pointer to `layout_len` valid bytes
-//   produced by `WasmLayout::serialize` (i.e. the `out_layout` buffer of
-//   `simlin_model_compile_to_wasm`).
-// - The returned `SimlinLinks` must be freed with `simlin_free_links`.
-SimlinLinks *simlin_analyze_links_from_wasm_results(SimlinModel *model,
-                                                    const uint8_t *slab_ptr,
-                                                    uintptr_t slab_len,
-                                                    const uint8_t *layout_ptr,
-                                                    uintptr_t layout_len,
-                                                    SimlinError **out_error);
-
 // Frees a SimlinLinks structure
 //
 // # Safety
 // - `links` must be valid pointer returned by simlin_analyze_get_links
 void simlin_free_links(SimlinLinks *links);
-
-// Gets the feedback loops of a run that a WebAssembly module made, as
-// `simlin_analyze_get_loops_runtime` does of a simulation; how the run is had from
-// the module is as in `simlin_analyze_links_from_wasm_results`.
-//
-// # Safety
-// - `model`, `slab_ptr` and `layout_ptr` are as for
-//   `simlin_analyze_links_from_wasm_results`.
-// - The returned `SimlinLoops` must be freed with `simlin_free_loops`.
-SimlinLoops *simlin_analyze_loops_from_wasm_results(SimlinModel *model,
-                                                    const uint8_t *slab_ptr,
-                                                    uintptr_t slab_len,
-                                                    const uint8_t *layout_ptr,
-                                                    uintptr_t layout_len,
-                                                    SimlinError **out_error);
 
 // Gets the share of a loop at each step that a simulation has saved so far: its
 // score over the sum of the sizes of the scores of every loop of its partition,
@@ -896,46 +858,6 @@ void simlin_free(uint8_t *ptr);
 // # Safety
 // - `s` must be a valid pointer returned by simlin API functions that return strings
 void simlin_free_string(char *s);
-
-// Compile the model to a self-contained WebAssembly module plus its layout.
-//
-// The emitted module exports its own linear `memory` and a `run` function
-// that executes the whole simulation in one call, writing step-major result
-// snapshots into a results region of its memory. This is an alternative to
-// the bytecode VM intended for fast, repeated re-simulation (e.g. interactive
-// parameter scrubbing): the host instantiates the module once and calls `run`
-// on every change.
-//
-// Two buffers are returned via the malloc-return convention, each freed
-// separately with `simlin_free`:
-// - `out_wasm`/`out_wasm_len`: the wasm blob.
-// - `out_layout`/`out_layout_len`: a self-describing, length-prefixed layout
-//   buffer (all integers little-endian): `n_slots` (u64), `n_chunks` (u64),
-//   `results_offset` (u64), `count` (u32), then per entry `name_len` (u32) +
-//   UTF-8 name + `offset` (u64). A host strides one variable's `n_chunks`-long
-//   series from the results region using `results_offset`, `n_slots`, and the
-//   variable's `offset` from this map.
-//
-// No `SimlinSim` is required. The bytecode compiler makes the program that the
-// wasm is generated from, from the whole model and nothing kept, so a host keeps
-// the module for as long as the model is the same.
-// Any compile or codegen failure stores a `SimlinError` and leaves both
-// output buffers NULL.
-//
-// The loops of a run of the module, and its links, are worked out from what it
-// saved (`simlin_analyze_loops_from_wasm_results`).
-//
-// # Safety
-// - `model` must be a valid pointer to a SimlinModel
-// - `out_wasm`, `out_wasm_len`, `out_layout`, and `out_layout_len` must be
-//   valid, non-null pointers
-// - `out_error` may be null
-void simlin_model_compile_to_wasm(SimlinModel *model,
-                                  uint8_t **out_wasm,
-                                  uintptr_t *out_wasm_len,
-                                  uint8_t **out_layout,
-                                  uintptr_t *out_layout_len,
-                                  SimlinError **out_error);
 
 // Increments the reference count of a model
 //

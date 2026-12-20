@@ -14,8 +14,7 @@
 //!
 //! The artifacts are the import warnings, the protobuf, JSON, XMILE and MDL
 //! saves, the diagnostics as hosts format them, the causal links (collapsed
-//! and raw), the wasm blob and its layout, the results as TSV, and the loop
-//! analysis. One listed in [`artifacts`] is covered; a surface added to the
+//! and raw), the results as TSV, and the loop analysis. One listed in [`artifacts`] is covered; a surface added to the
 //! engine is not until it is listed there.
 
 use std::collections::BTreeMap;
@@ -119,18 +118,13 @@ fn artifacts(path: &str, bytes: &[u8]) -> Option<BTreeMap<&'static str, Vec<u8>>
         }
     }
 
-    if let Ok(compiled) = compile_project_incremental(&db, sync.project, &main, LtmOverlay::Off) {
-        if let Ok(artifact) = simlin_wasmgen::compile_simulation(&compiled) {
-            out.insert("wasm blob", artifact.wasm);
-            out.insert("wasm layout", artifact.layout.serialize());
-        }
-        if let Ok(mut vm) = simlin_engine::Vm::new(compiled)
-            && vm.run_to_end().is_ok()
-        {
-            let mut tsv = Vec::new();
-            if vm.into_results().write_tsv(&mut tsv, None).is_ok() {
-                out.insert("results tsv", tsv);
-            }
+    if let Ok(compiled) = compile_project_incremental(&db, sync.project, &main, LtmOverlay::Off)
+        && let Ok(mut vm) = simlin_engine::Vm::new(compiled)
+        && vm.run_to_end().is_ok()
+    {
+        let mut tsv = Vec::new();
+        if vm.into_results().write_tsv(&mut tsv, None).is_ok() {
+            out.insert("results tsv", tsv);
         }
     }
 

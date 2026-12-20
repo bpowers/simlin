@@ -23,9 +23,4 @@ skip = [
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
-allow-git = [
-    # DLR-FT/wasm-interpreter backs the engine's WebAssembly simulation
-    # backend (#620). Used unreleased and pinned by `rev`; there is no
-    # crates.io release yet, so it is referenced directly from git.
-    "https://github.com/DLR-FT/wasm-interpreter.git",
-]
+allow-git = []

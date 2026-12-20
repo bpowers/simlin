@@ -35,7 +35,6 @@ simlin-formats = { path = "../simlin-formats", features = ["file_io", "test-supp
 simlin-layout = { path = "../simlin-layout" }
 simlin-engine = { path = "../simlin-engine", features = ["test-support"] }
 simlin-save-check = { path = "../simlin-save-check" }
-simlin-wasmgen = { path = "../simlin-wasmgen" }
 buffa = "0.9"
 salsa = "0.28.5"
 rayon = "1"
@@ -56,15 +55,6 @@ resvg = { version = "0.50", default-features = false }
 tempfile = "3"
 base64 = "0.22"
 ed25519-dalek = "3"
-
-# The wasm interpreter the wasmgen backend's output is run under, at the commit
-# simlin-wasmgen pins.
-wasm-interpreter = { git = "https://github.com/DLR-FT/wasm-interpreter.git", rev = "64cedbba603edfd64cbb6b5a19f5fa34530bb03a" }
-checked = { git = "https://github.com/DLR-FT/wasm-interpreter.git", rev = "64cedbba603edfd64cbb6b5a19f5fa34530bb03a", features = ["linker", "interop"] }
-
-[[example]]
-name = "backend_bench"
-required-features = ["instruments"]
 
 [[example]]
 name = "clearn_discover"
@@ -163,9 +153,8 @@ harness = false
 #
 # A dev-dependency does NOT select an allocator -- each harness has to install
 # one -- so every harness that reports a timing or a memory figure does:
-# `examples/clearn_profile.rs`, `examples/backend_bench.rs` and
-# `examples/ltm_mem_bench.rs` back their counting allocators with it, and all
-# four benches declare it directly. Adding a harness here means adding the
+# `examples/clearn_profile.rs` and `examples/ltm_mem_bench.rs` back their
+# counting allocators with it, and all four benches declare it directly. Adding a harness here means adding the
 # `#[global_allocator]` too, or its numbers describe a different allocator than
 # the rest.
 #

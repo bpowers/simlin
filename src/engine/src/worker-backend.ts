@@ -15,7 +15,7 @@
  * are transferred for zero-copy.
  */
 
-import type { EngineBackend, ProjectHandle, ModelHandle, SimHandle, SimEngine, SimResults } from './backend';
+import type { EngineBackend, ProjectHandle, ModelHandle, SimHandle, SimResults } from './backend';
 import type { ErrorDetail, SimlinJsonFormat } from './internal/types';
 import type { Link, LoopList } from './types';
 import type { JsonProjectPatch } from './json-types';
@@ -537,12 +537,11 @@ export class WorkerBackend implements EngineBackend {
 
   // ---- Sim operations ----
 
-  simNew(modelHandle: ModelHandle, engine?: SimEngine): Promise<SimHandle> {
+  simNew(modelHandle: ModelHandle): Promise<SimHandle> {
     return this.sendRequest<SimHandle>((requestId) => ({
       type: 'simNew',
       requestId,
       modelHandle,
-      engine,
     }));
   }
 

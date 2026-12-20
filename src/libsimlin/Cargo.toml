@@ -47,7 +47,6 @@ simlin-layout = { version = "0.1", path = "../simlin-layout" }
 simlin-engine = { version = "0.1", path = "../simlin-engine", default-features = false }
 simlin-save-check = { version = "0.1", path = "../simlin-save-check" }
 simlin-tools = { version = "0.1", path = "../simlin-tools", default-features = false, optional = true }
-simlin-wasmgen = { version = "0.1", path = "../simlin-wasmgen" }
 serde_json = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 anyhow = "1.0"
@@ -73,14 +72,6 @@ simlin = { path = ".", default-features = false, features = ["file_io"] }
 # above, since feature selection is a union over every edge and a defaults edge
 # here would silently re-enable them for test builds.
 simlin-engine = { version = "0.1", path = "../simlin-engine", default-features = false, features = ["test-support"] }
-# Pure-Rust no_std wasm interpreter (the same DLR-FT rev simlin-wasmgen pins),
-# used by the `tests/integration/wasm.rs` integration test to validate and execute the blob
-# `simlin_model_compile_to_wasm` returns and check it against the returned
-# layout. Dev-only: dev-dependencies are never built into the cdylib/staticlib
-# or the wasm32 bundle (which uses --no-default-features), so this cannot leak
-# into the shipped library.
-wasm-interpreter = { git = "https://github.com/DLR-FT/wasm-interpreter.git", rev = "64cedbba603edfd64cbb6b5a19f5fa34530bb03a" }
-checked = { git = "https://github.com/DLR-FT/wasm-interpreter.git", rev = "64cedbba603edfd64cbb6b5a19f5fa34530bb03a", features = ["linker", "interop"] }
 
 [package.metadata.wasm-pack.profile.release]
 wasm-opt = false

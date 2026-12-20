@@ -51,6 +51,32 @@ fn at_or_above(x: &[f64], at: f64, hint: &mut u32) -> usize {
     i
 }
 
+/// Where to read a table at `at`, which is level past its ends: the point there or
+/// before it, and whether that has the value, as one at `at` and one at an end
+/// do. Otherwise it is on the line from there to the next.
+///
+/// It is made a part of what calls it: a model like World3 is mostly lookups, and
+/// takes a tenth longer to run where each is a call.
+#[inline(always)]
+pub fn between(x: &[f64], at: f64, hint: &mut u32) -> (usize, bool) {
+    let last = x.len() - 1;
+    if at < x[0] {
+        return (0, true);
+    }
+    if at > x[last] {
+        return (last, true);
+    }
+    let i = at_or_above(x, at, hint);
+    if i == 0 {
+        // What is not a number is at no point.
+        (0, !at.is_nan())
+    } else if approx_eq(x[i], at) {
+        (i, true)
+    } else {
+        (i - 1, false)
+    }
+}
+
 /// On the line from `inner` through `end`, past `end`. It is level where the
 /// two share an `x`, which makes no line, and where they share a `y`: past the
 /// end by infinity, the slope of 0 would give what is not a number.
@@ -122,6 +148,9 @@ impl Table {
         if x.is_empty() || at.is_nan() {
             return f64::NAN;
         }
+        if mode == Mode::Interpolate {
+            return self.on_line(at, hint);
+        }
         if at < x[0] {
             return if mode == Mode::Extrapolate && last > 0 {
                 past_end(point(0), point(1), at)
@@ -139,15 +168,23 @@ impl Table {
         match mode {
             Mode::Backward => y[x.partition_point(|&v| v <= at) - 1],
             Mode::Forward => y[at_or_above(x, at, hint)],
-            Mode::Interpolate | Mode::Extrapolate => {
-                let i = at_or_above(x, at, hint);
-                if i == 0 || approx_eq(x[i], at) {
-                    return y[i];
-                }
-                let slope = (y[i] - y[i - 1]) / (x[i] - x[i - 1]);
-                (at - x[i - 1]) * slope + y[i - 1]
-            }
+            Mode::Interpolate | Mode::Extrapolate => self.on_line(at, hint),
         }
+    }
+
+    #[inline(always)]
+    fn on_line(&self, at: f64, hint: &mut u32) -> f64 {
+        let (i, is_there) = between(&self.x, at, hint);
+        if is_there {
+            self.y[i]
+        } else {
+            (at - self.x[i]) * self.slope(i) + self.y[i]
+        }
+    }
+
+    /// How fast it rises from a point to the next.
+    pub(crate) fn slope(&self, i: usize) -> f64 {
+        (self.y[i + 1] - self.y[i]) / (self.x[i + 1] - self.x[i])
     }
 }
 

@@ -147,10 +147,9 @@ impl ArrayView {
     /// has to be renumbered through the same permutation. Transposing
     /// `arr[*:Sub, *]` without renumbering left the mapping claiming the other
     /// axis was the sparse one, and `SUM` over the result read all-NaN with
-    /// exit 0 (GH #1027). The runtime transforms that drop an axis
-    /// (`bytecode::RuntimeView::apply_single_subscript`,
-    /// `simlin_wasmgen::ViewDesc::apply_single_subscript_dynamic`) renumber for the
-    /// same reason.
+    /// exit 0 (GH #1027). The runtime transform that drops an axis
+    /// (`bytecode::RuntimeView::apply_single_subscript`) renumbers for the same
+    /// reason.
     ///
     /// # Panics
     /// Panics in debug builds if `order` is not a permutation of this view's

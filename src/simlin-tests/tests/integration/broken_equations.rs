@@ -155,8 +155,8 @@ fn words_of(refusal: &simlin_base::Error) -> Vec<String> {
     words.map(str::to_string).collect()
 }
 
-/// Everything a host does with a model as it is typed: its errors, a run with
-/// loops and without, and the generated wasm. What is refused, by its errors or
+/// Everything a host does with a model as it is typed: its errors, and a run with
+/// loops and without. What is refused, by its errors or
 /// by the build.
 fn use_it(project: &Project) -> BTreeSet<String> {
     let mut db = SimlinDb::default();
@@ -178,7 +178,6 @@ fn use_it(project: &Project) -> BTreeSet<String> {
     let compilation = simlin_engine::simulation::Compilation::new(project, "main");
     let budget = Some(std::time::Duration::from_millis(200));
     simlin_engine::loops::analyze(&compilation, budget);
-    let _ = simlin_wasmgen::compile_datamodel_to_artifact(project, "main", false, false);
     refused
 }
 

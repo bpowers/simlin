@@ -22,6 +22,7 @@ The root `CLAUDE.md` holds the development rules; this file is a map of where fu
   Running to the end is that loop with no step to stop at.
   A `History` is what a run was made from and every number it was given, enough to make it again.
 - `loops/`: the feedback loops of a run, which it is asked for after it is made ("Loops" below).
+- `wasm/`: WebAssembly that does what the machine does at each step, for a host that is itself WebAssembly ("Generated code" below).
 
 ## Conveyors
 
@@ -148,6 +149,36 @@ What holds there:
 `tests/loops_written_out.rs` holds the loops of random models to the definition: each score worked out by brute force over the model written out, by `tests/reader.rs`, and each cycle found by trying every path.
   It does so for models with conveyors too (`many_conveyors::Maker`), a hundred in the suite and 20,000 as a gate.
 
+## Generated code
+
+Where the library is WebAssembly, `wasm/` makes WebAssembly of a program's instructions, and the run loop has that work out the values of a step where it would otherwise interpret.
+Only the equations are generated: starting, the clock, saving, stopping and going on, giving a run numbers, conveyors and loops are in one place, whatever runs a step.
+A native build has the generator and no use for it.
+
+- `mod.rs` is what a host sees: `is_worth_it` says whether code pays for a run (`pays`, a rule that was measured), `Unmade` has the bytes of the modules that the host is to make, and `Generated` is the code of a project, which a `Run` is given (`Run::work_out_by`).
+  It has the list of the functions that a module takes from its host, which are what `Lent` does and a few of arithmetic.
+- `values.rs` reads a stretch of a phase's instructions as values, each of which knows what it is made of, and what becomes of them: what is stored, and what the interpreter is asked to do in between.
+- `write.rs` puts values on the stack of WebAssembly, holding in a local what is wanted again; `asm.rs` is the binary format.
+- `tables.rs` is lookup tables as the code reads them, `known.rs` what is known of memory before a run, and which programs are alike enough to have the same code.
+
+What holds there:
+
+- **It gives the interpreter's numbers to the last bit.**
+  An operation is an instruction of WebAssembly that is defined to give the same, or a call of the function that the interpreter calls (`arithmetic.rs`, `table::between`).
+  When an operation or an instruction is added, add it to `everyOperation` or the random models in `src/engine/tests/random-models.ts`.
+- **What is not known goes to the interpreter,** a stretch of instructions at a time: what is rare, and what works on more than 64 elements, which its loops do as fast.
+  Before one all that is known is in memory and after it nothing is, so a new instruction needs only a line in `values::elements`.
+- **An equation does not read what it writes, and temporaries end with it** (`Program::starts`).
+  A value that is in memory is read when it is wanted, which is right for that reason alone; the reader asserts it in tests (`Reader::write`), over random models of every kind, so an instruction that is added has to be in one.
+- **A module depends on its own equations and where their variables are, and on nothing else.**
+  So an edit makes a few modules anew, and what the host's engine compiled the others to stays as fast as it was.
+  That is why what is kept comes before the constants in memory, why an instruction is counted from its module's first, and why the place of a variable says where a module can end.
+- **A number of the model is read from memory,** so that a run can be given another.
+  The one that is not is a selection's action: a run that has another than the code was made for is interpreted (`Known::assumed`).
+
+Nothing in this crate can run a module.
+`src/engine/tests/generated.test.ts` does, and holds it to the interpreter over random models, and as a gate over every model under `test/` and the random models of this crate, which `tests/json.rs` writes for it.
+
 ## The words
 
 Each has one meaning in the code and its comments.
@@ -158,6 +189,7 @@ Each has one meaning in the code and its comments.
 - A **link** is from a place to a place whose equation reads it, and a **way** is one or more of them between variables that a person wrote.
   A **family** is the loops through the same variables by the same ways, whatever the elements.
 - An **element** is its number in the whole array, the last dimension going fastest.
+- A **phase** is one of a program's lists of instructions, and a **part** a stretch of one that is a module by itself.
 - A **row** is what a run saves at one step.
   A **line** is what a sort, a rank or an allocation works on, along the last dimension of its argument.
 - An **axis** is one of an equation's own numbering, and a dimension is one of the model's: an equation can have two axes over one dimension.

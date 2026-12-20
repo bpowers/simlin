@@ -116,6 +116,14 @@ pub struct Program {
     pub advance: Vec<Instruction>,
     /// The lagged values' next ones, to `next` after the stocks'.
     pub lag: Vec<Instruction>,
+    /// Where in `step`, `advance` and `lag` something is worked out by itself, an
+    /// equation or a value that is kept: no temporary is read there or later that
+    /// was written before.
+    pub starts: [Vec<u32>; 3],
+    /// The temporaries: what is worked out on the way to a value.
+    pub temporaries: Slot,
+    /// Where the constants start, the last of memory: no instruction writes them.
+    pub constants: u32,
     /// Lists of places in memory that instructions name.
     pub places: Vec<u32>,
     pub tables: Vec<Table>,

@@ -130,7 +130,7 @@ function parseBundleArg(arg, tmpDir) {
   return { name, wasmPath, growSites, sizeBytes: fs.statSync(wasmPath).size };
 }
 
-/** Upper-middle element of the sorted samples, matching tests/bench-stats.ts. */
+/** Upper-middle element of the sorted samples. */
 function median(xs) {
   const sorted = [...xs].sort((a, b) => a - b);
   return sorted[sorted.length >> 1];
@@ -171,7 +171,7 @@ async function runOnce(module, modelBytes) {
 
   const project = await stage('open', () => Project.openVensim(modelBytes));
   const model = await project.mainModel();
-  const sim = await stage('compile', () => model.simulate({}, { engine: 'vm' }));
+  const sim = await stage('compile', () => model.simulate());
   await stage('run', () => sim.runToEnd());
   const stepCount = await sim.getStepCount();
   const names = await sim.getVarNames();

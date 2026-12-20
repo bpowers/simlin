@@ -10,12 +10,11 @@
 //! it is.
 
 use anyhow::Result;
-use simlin_base::common::{Canonical, Ident, IdentMap};
 use simlin_engine::loops::{
     LinkPolarity, LoopAnalysis, LoopList, LoopPartition, LoopPolarity, LoopSummary, ModelLink,
     RunLinks,
 };
-use simlin_engine::simulation::{Compilation, Run, Simulation};
+use simlin_engine::simulation::Compilation;
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_double};
 use std::ptr;
@@ -399,77 +398,6 @@ pub unsafe extern "C" fn simlin_analyze_get_links(
     or_store(require_sim(sim).and_then(links), out_error, ptr::null_mut())
 }
 
-/// Reads a run back from the rows that a WebAssembly module saved of it, which
-/// are its results region as far as it was written, and the layout that
-/// `simlin_model_compile_to_wasm` gave with the module; then makes that run again,
-/// to ask for its loops.
-///
-/// `slab_ptr` may be at any address: the numbers are copied out as bytes.
-unsafe fn run_from_wasm(
-    model: &SimlinModel,
-    slab_ptr: *const u8,
-    slab_len: usize,
-    layout_ptr: *const u8,
-    layout_len: usize,
-) -> Result<(Simulation, Run)> {
-    ask_for_loops(model);
-    let generic = SimlinErrorCode::Generic;
-    if layout_ptr.is_null() {
-        return fail(generic, "wasm layout pointer must not be NULL");
-    }
-    let layout = std::slice::from_raw_parts(layout_ptr, layout_len);
-    let Some(layout) = simlin_wasmgen::WasmLayout::deserialize(layout) else {
-        return fail(generic, "failed to deserialize wasm layout buffer");
-    };
-    if slab_ptr.is_null() {
-        return fail(generic, "wasm result slab pointer must not be NULL");
-    }
-    let slab = std::slice::from_raw_parts(slab_ptr, slab_len);
-    let results = results_from_layout_and_slab(&layout, slab)?;
-    let (_, compilation) = compiled(model)?;
-    let simulation = compilation
-        .simulation()
-        .map_err(|e| ffi_error_from_engine(&e))?;
-    let run = simulation.made_again(&results);
-    let run = run.map_err(|e| ffi_error_from_engine(&e))?;
-    Ok((simulation, run))
-}
-
-/// Gets the links between a model's variables with their scores, as
-/// `simlin_analyze_get_links` does, of a run that a WebAssembly module made.
-///
-/// The run is made again from the numbers in the slab, and refused where it does
-/// not come to what the slab has: the model has to be as it was when the module was
-/// compiled, and a value that was set while the module ran can only be told where
-/// every step is saved.
-///
-/// # Safety
-/// - `model` must be a valid pointer to a `SimlinModel`.
-/// - `slab_ptr` must be a non-NULL pointer to `slab_len` valid bytes, the rows
-///   that were saved so far; the buffer is read but not retained.
-/// - `layout_ptr` must be a non-NULL pointer to `layout_len` valid bytes
-///   produced by `WasmLayout::serialize` (i.e. the `out_layout` buffer of
-///   `simlin_model_compile_to_wasm`).
-/// - The returned `SimlinLinks` must be freed with `simlin_free_links`.
-#[no_mangle]
-pub unsafe extern "C" fn simlin_analyze_links_from_wasm_results(
-    model: *mut SimlinModel,
-    slab_ptr: *const u8,
-    slab_len: usize,
-    layout_ptr: *const u8,
-    layout_len: usize,
-    out_error: *mut *mut SimlinError,
-) -> *mut SimlinLinks {
-    let links = require_model(model).and_then(|model| {
-        let (_, run) = run_from_wasm(model, slab_ptr, slab_len, layout_ptr, layout_len)?;
-        let links = run.history().map(|h| simlin_engine::loops::links_of(&h));
-        let links = links.expect("it has one that is made again");
-        let links = links.map_err(|e| ffi_error_from_engine(&e))?;
-        Ok(owned_links_to_ffi(links.links, links.every))
-    });
-    or_store(links, out_error, ptr::null_mut())
-}
-
 /// Frees a SimlinLinks structure
 ///
 /// # Safety
@@ -483,61 +411,6 @@ pub unsafe extern "C" fn simlin_free_links(links: *mut SimlinLinks) {
     for link in take_back(links.links, links.count).iter_mut() {
         drop_link(link);
     }
-}
-
-/// The rows that a WebAssembly module saved: numbers of eight bytes, the smallest
-/// part first, a row of `n_slots` for each saved step and no more rows than it has
-/// room for.
-fn results_from_layout_and_slab(
-    layout: &simlin_wasmgen::WasmLayout,
-    slab: &[u8],
-) -> Result<simlin_base::Results> {
-    let generic = SimlinErrorCode::Generic;
-    if !slab.len().is_multiple_of(8) {
-        let message = format!(
-            "wasm result slab byte length {} is not a multiple of 8 (f64 size)",
-            slab.len()
-        );
-        return fail(generic, message);
-    }
-    if layout.n_slots == 0 {
-        return fail(
-            generic,
-            "wasm layout has zero n_slots (no variables to analyze)",
-        );
-    }
-    let (numbers, _) = slab.as_chunks::<8>();
-    let data: Box<[f64]> = numbers.iter().map(|n| f64::from_le_bytes(*n)).collect();
-    if !data.len().is_multiple_of(layout.n_slots) {
-        let message = format!(
-            "wasm result slab length {} f64 elements is not a multiple of n_slots {}",
-            data.len(),
-            layout.n_slots,
-        );
-        return fail(generic, message);
-    }
-    let step_count = data.len() / layout.n_slots;
-    if step_count > layout.n_chunks {
-        let message = format!(
-            "wasm result slab has {step_count} rows, and the module saves no more than {}",
-            layout.n_chunks
-        );
-        return fail(generic, message);
-    }
-    let offsets: IdentMap<Ident<Canonical>, usize> = layout
-        .var_offsets
-        .iter()
-        .map(|(name, offset)| (Ident::<Canonical>::new(name), *offset))
-        .collect();
-    Ok(simlin_base::Results {
-        offsets,
-        data,
-        step_size: layout.n_slots,
-        step_count,
-        // Nobody who makes the run again reads its specs from here.
-        specs: simlin_base::SimSpecs::from(&simlin_base::datamodel::SimSpecs::default()),
-        is_vensim: false,
-    })
 }
 
 /// What a loop is asked for.
@@ -596,31 +469,6 @@ unsafe fn find(analysis: &LoopAnalysis, loop_id: *const c_char) -> Result<LoopSu
     };
     let found = analysis.find(id);
     found.or_else(|message| fail(SimlinErrorCode::DoesNotExist, message))
-}
-
-/// Gets the feedback loops of a run that a WebAssembly module made, as
-/// `simlin_analyze_get_loops_runtime` does of a simulation; how the run is had from
-/// the module is as in `simlin_analyze_links_from_wasm_results`.
-///
-/// # Safety
-/// - `model`, `slab_ptr` and `layout_ptr` are as for
-///   `simlin_analyze_links_from_wasm_results`.
-/// - The returned `SimlinLoops` must be freed with `simlin_free_loops`.
-#[no_mangle]
-pub unsafe extern "C" fn simlin_analyze_loops_from_wasm_results(
-    model: *mut SimlinModel,
-    slab_ptr: *const u8,
-    slab_len: usize,
-    layout_ptr: *const u8,
-    layout_len: usize,
-    out_error: *mut *mut SimlinError,
-) -> *mut SimlinLoops {
-    let loops = require_model(model).and_then(|model| {
-        let made = run_from_wasm(model, slab_ptr, slab_len, layout_ptr, layout_len)?;
-        let loops = made.1.loops(&made.0);
-        Ok(loops_to_ffi(&loops.map_err(|e| ffi_error_from_engine(&e))?))
-    });
-    or_store(loops, out_error, ptr::null_mut())
 }
 
 /// Gets the share of a loop at each step that a simulation has saved so far: its
@@ -731,7 +579,7 @@ mod tests {
             .stock("level", "10", &["growth"], &[], None)
             .flow("growth", "level * 0.1", None)
             .build_datamodel();
-        let simulation = Simulation::compile(&project, "main").unwrap();
+        let simulation = simlin_engine::simulation::Simulation::compile(&project, "main").unwrap();
         let mut run = simulation.run().unwrap();
         run.run_to_end().unwrap();
         let mut loops = run.loops(&simulation).unwrap();

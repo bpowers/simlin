@@ -16,18 +16,15 @@ use simlin_formats::FilesystemDataProvider;
 use simlin_formats::project_io;
 use simlin_formats::serde::{deserialize, serialize};
 use simlin_formats::{load_csv, load_dat, open_vensim, open_vensim_with_data, xmile};
-use simlin_wasmgen::{WasmGenError, compile_datamodel_to_artifact};
 
 use crate::test_helpers::{
-    WasmRunOutcome, ensure_results, ensure_results_excluding, ensure_wasm_matches, simulated,
-    vm_results_for_special, wasm_results_for, wasm_results_for_segmented, wasm_results_for_special,
+    ensure_results, ensure_results_excluding, simulated, vm_results_for_special,
 };
 
 /// Generate one `#[test] fn` per corpus model so libtest (and nextest) schedule
 /// them across a thread pool in parallel, rather than running a single `#[test]`
 /// that loops the list serially on one thread. Each generated test runs its
-/// model through [`simulate_path`] (VM + protobuf round-trip + XMILE round-trip
-/// + wasm-backend parity).
+/// model through [`simulate_path`] (VM + protobuf round-trip + XMILE round-trip).
 ///
 /// Tests are grouped in a `mod` so names need only be unique within their list
 /// and gain a stable filter prefix (`cargo test corpus::`, `sdeverywhere::`).
@@ -956,9 +953,8 @@ fn run_vacuous_comparison_scenarios() {
 }
 
 /// Run the named model of `datamodel` through the VM and return its
-/// `Results`, used as the `expected` baseline the focused `ensure_wasm_matches`
-/// tests compare wasm output against. Mirrors the corpus VM path
-/// (`compile_vm` -> `Vm::new` -> `run_to_end`).
+/// `Results`, as the corpus VM path does (`compile_vm` -> `Vm::new` ->
+/// `run_to_end`).
 fn vm_results(datamodel: &simlin_base::datamodel::Project) -> Results {
     let compiled = compile_vm(datamodel);
     let mut vm = Vm::new(compiled).unwrap();
@@ -966,37 +962,14 @@ fn vm_results(datamodel: &simlin_base::datamodel::Project) -> Results {
     vm.into_results()
 }
 
-/// AC1.1: a scalar Euler model the wasm backend supports runs through
-/// `ensure_wasm_matches` and clears the same `ensure_results` comparator the VM
-/// clears (the helper panics internally on any divergence), so the outcome is
-/// `Ran`.
-#[test]
-fn ensure_wasm_matches_runs_supported_scalar_model() {
-    let datamodel = simlin_engine::test_common::TestProject::new("simple")
-        .with_sim_time(0.0, 10.0, 1.0)
-        .aux("inflow_rate", "2", None)
-        .stock("level", "0", &["inflow"], &[], None)
-        .flow("inflow", "inflow_rate", None)
-        .build_datamodel();
-
-    let expected = vm_results(&datamodel);
-    let outcome = ensure_wasm_matches(&datamodel, "main", &expected, &[]);
-    assert!(
-        matches!(outcome, WasmRunOutcome::Ran),
-        "a supported scalar model must run through the wasm backend, got {outcome:?}"
-    );
-}
-
 /// `DELAYN`/`SMTHN` with no initial value are the canonical
 /// `DELAY1`/`DELAY3`/`SMTH1`/`SMTH3` with the INPUT as the initial value (the
 /// stdlib model's `isModuleInput(initial_value)` guard, XMILE 1.0 section
 /// 3.5.3), an explicit fourth argument is that twin with the argument as the
-/// initial value -- on the VM, on wasm
-/// (`ensure_wasm_matches` panics on any divergence), and across a reset and
-/// rerun. The input varies in time so the initial value is observable: the
+/// initial value, and across a reset and rerun. The input varies in time so the initial value is observable: the
 /// default twins start at the input's `t0` value, the explicit ones at 7.
 #[test]
-fn delayn_and_smthn_omitted_initial_values_are_the_input_on_both_backends() {
+fn delayn_and_smthn_omitted_initial_values_are_the_input() {
     use simlin_base::common::Ident;
 
     let datamodel = simlin_engine::test_common::TestProject::new("alias_init")
@@ -1063,12 +1036,6 @@ fn delayn_and_smthn_omitted_initial_values_are_the_input_on_both_backends() {
                 .zip(expected.data.iter())
                 .all(|(a, b)| a.to_bits() == b.to_bits()),
         "a reset VM reruns to the same series"
-    );
-
-    let outcome = ensure_wasm_matches(&datamodel, "main", &expected, &[]);
-    assert!(
-        matches!(outcome, WasmRunOutcome::Ran),
-        "the alias spellings must run through the wasm backend, got {outcome:?}"
     );
 }
 
@@ -1163,14 +1130,6 @@ fn transposed_star_range_over_a_noncontiguous_subdimension_reads_its_own_selecti
     ] {
         assert_eq!(at(cell), value, "{cell}");
     }
-
-    // Both backends lower the same `StaticArrayView`, so the fix has to hold
-    // on both; `ensure_wasm_matches` panics on any divergence.
-    let outcome = ensure_wasm_matches(&datamodel, "main", &expected, &[]);
-    assert!(
-        matches!(outcome, WasmRunOutcome::Ran),
-        "the wasm backend must run this model, got {outcome:?}"
-    );
 }
 
 /// The last row of a VM run, keyed by result name (`"out[a1,x2]"` for one
@@ -1267,18 +1226,6 @@ fn a_repeated_active_dimension_pairs_each_occurrence_with_its_own_axis() {
     }
     assert_eq!(cell(&row, "o_mul[d2,d1]"), 210.0, "square[d2,d1] * vec[d2]");
     assert_eq!(cell(&row, "o_mul[d1,d3]"), 13.0, "square[d1,d3] * vec[d1]");
-
-    // The wasm backend lowers the same resolved slots, so a pairing that moved
-    // on one backend and not the other is a divergence `ensure_wasm_matches`
-    // panics on.
-    let expected = vm_results(&datamodel);
-    assert!(
-        matches!(
-            ensure_wasm_matches(&datamodel, "main", &expected, &[]),
-            WasmRunOutcome::Ran
-        ),
-        "the wasm backend must run this model"
-    );
 }
 
 /// Two source axes that could each take one active axis are given different
@@ -1426,15 +1373,6 @@ fn a_common_mapping_target_resolves_through_its_element_maps() {
             "{name} must follow the DimX -> DimC element map"
         );
     }
-
-    let expected = vm_results(&datamodel);
-    assert!(
-        matches!(
-            ensure_wasm_matches(&datamodel, "main", &expected, &[]),
-            WasmRunOutcome::Ran
-        ),
-        "the wasm backend must run this model"
-    );
 }
 
 /// A star range's axis is named for the SUBDIMENSION it ranges over, so an
@@ -1623,8 +1561,7 @@ fn a_source_axis_takes_the_first_target_the_mapping_rung_relates_it_to() {
 /// This is the one caller that admits the subdimension rung
 /// (`SubdimensionRelations`): it chooses an axis to compare positions against
 /// and never resolves an element through the answer, because an out-of-range
-/// position becomes NaN. The wasm backend cannot express a runtime view size,
-/// so this model is VM-only.
+/// position becomes NaN.
 #[test]
 fn a_dynamic_range_pairs_its_axis_by_size_not_by_position() {
     let datamodel = simlin_engine::test_common::TestProject::new("dynrange_bysize")
@@ -1649,47 +1586,6 @@ fn a_dynamic_range_pairs_its_axis_by_size_not_by_position() {
     }
 }
 
-/// AC3.1: a model using a not-yet-supported construct is SKIPPED, not failed --
-/// `compile_simulation` returns `WasmGenError::Unsupported` and the helper
-/// surfaces it as `Skipped(msg)` carrying that message.
-///
-/// The example construct has migrated as the backend's coverage grew: `^`
-/// (`Op2::Exp`) became supported in Phase 2 Task 3, RK4 in Phase 4, and *modules*
-/// (so `SMTH1`/`DELAY3` stdlib expansions) in Phase 7. The stable still-
-/// unsupported construct is now a *true runtime range* `arr[lo:hi]` with
-/// non-literal bounds, which lowers to `Opcode::ViewRangeDynamic` -- a runtime
-/// view *size* the fully-unrolled emitter cannot express (`wasmgen.rs`'s
-/// `ViewRangeDynamic` arm returns `Unsupported`). A literal range is
-/// constant-folded into a static view, so the bounds must be variables.
-#[test]
-fn ensure_wasm_matches_skips_unsupported_model() {
-    let datamodel = simlin_engine::test_common::TestProject::new("unsupported")
-        .with_sim_time(0.0, 5.0, 1.0)
-        .indexed_dimension("A", 5)
-        .array_aux("source[A]", "A")
-        .scalar_aux("lo", "2")
-        .scalar_aux("hi", "4")
-        // SUM over a runtime range (variable bounds) -> ViewRangeDynamic, which
-        // the wasm backend cannot express (a runtime view size in a fully-
-        // unrolled emitter), so the whole model is Skipped.
-        .scalar_aux("total", "SUM(source[lo:hi])")
-        .build_datamodel();
-
-    let expected = vm_results(&datamodel);
-    let outcome = ensure_wasm_matches(&datamodel, "main", &expected, &[]);
-    match outcome {
-        WasmRunOutcome::Skipped(msg) => {
-            assert!(
-                msg.contains("ViewRangeDynamic"),
-                "expected the runtime-range rejection message, got: {msg}"
-            );
-        }
-        WasmRunOutcome::Ran => {
-            panic!("a model using a runtime-range construct must be Skipped, not Ran")
-        }
-    }
-}
-
 /// A 2-arg `RAMP(slope, start)` (no end time) defaults its end time to the
 /// simulation's `final_time`. `final_time` is an implicit global living at the
 /// fixed absolute slot `FINAL_TIME_OFF` (= 3), NOT a layout-relative body
@@ -1706,9 +1602,7 @@ fn ensure_wasm_matches_skips_unsupported_model() {
 /// `2*(final_time-3)` using the root `final_time = 10` (=> 14), never at
 /// `2*(d_const-3)` (=> 8) nor the all-zero series a dropped fragment yields.
 ///
-/// Asserts the correct RAMP semantics in the VM and then runs the model through
-/// the wasm backend for parity (the wasm backend lowers `LoadGlobalVar` to the
-/// same absolute slot the VM reads), so this guards both execution paths.
+/// Asserts the correct RAMP semantics in the VM.
 #[test]
 fn two_arg_ramp_in_submodule_reads_root_final_time() {
     use simlin_base::common::Ident;
@@ -1832,16 +1726,6 @@ fn two_arg_ramp_in_submodule_reads_root_final_time() {
             "sub·ramped at step {i} (time {i}): expected {want}, got {actual}"
         );
     }
-
-    // wasm-backend parity: the same model must lower and produce the same
-    // series under the wasm backend (LoadGlobalVar is read at the same
-    // absolute slot in both backends).
-    let expected = vm_results(&datamodel);
-    let outcome = ensure_wasm_matches(&datamodel, "main", &expected, &[]);
-    assert!(
-        matches!(outcome, WasmRunOutcome::Ran),
-        "submodule RAMP model must run through the wasm backend, got {outcome:?}"
-    );
 }
 
 fn simulate_path(xmile_path: &str) {
@@ -1927,56 +1811,10 @@ fn simulate_path_excluding(xmile_path: &str, excluded: &[&str]) {
     // byte-for-byte identical (we aren't losing any information)
     let serialized_xmile2 = xmile::project_to_xmile(&roundtripped_project).unwrap();
     assert_eq!(&serialized_xmile, &serialized_xmile2);
-
-    // wasm-backend parity: after the VM comparisons pass, run the model through
-    // the wasm backend once and assert it clears the SAME comparator against the
-    // same `expected`. A supported model that diverges panics inside the helper;
-    // an `Unsupported` outcome for this VM-simulated model is now a HARD FAILURE
-    // (the corpus gate, AC3.2). See AC1.1 / AC3.2.
-    wasm_parity_hook(&datamodel_project, &expected, excluded);
-}
-
-/// Run one already-parsed, VM-simulated model through the wasm backend and
-/// assert parity. This is reached only from the `simulate_path`/`simulate_mdl`
-/// helpers, i.e. AFTER the VM has simulated the model, so a `Skipped`
-/// (`WasmGenError::Unsupported`) here means a model the VM handles is NOT
-/// covered by the wasm backend -- a hard failure (AC3.2: every core-simulation
-/// model runs through both backends). A model the VM itself cannot simulate
-/// never reaches this hook: one the engine refuses (DELAY FIXED) is held to its
-/// refusal instead, and one waiting on data (GET DATA) is not simulated at all
-/// (a comment beside `simulates_longeqns_mdl` says why). A supported-but-divergent model panics inside
-/// `ensure_wasm_matches`.
-///
-/// Special-stock fixtures (`test/conveyors/`, `test/queues/`) must NOT be routed
-/// through `simulate_path`/`simulate_mdl_path`, because `compile_vm` calls
-/// `compile_project_incremental` directly and an un-expanded conveyor/queue
-/// marker reaching that pipeline trips the hard `ConveyorNotExpanded` /
-/// `QueueNotExpanded` guard -- the VM would panic before this hook ever runs.
-/// They go through [`simulate_special_path`] instead, which builds the VM side
-/// via the unified dispatch (`queue_compile::build_sim`). Both the queue AND the
-/// conveyor fixtures run through BOTH backends there (GH #924); the two conveyor
-/// fixtures that neither backend can simulate are listed, with the `ErrorCode`
-/// that blocks each, in [`BLOCKED_CONVEYOR_FIXTURES`].
-fn wasm_parity_hook(
-    datamodel: &simlin_base::datamodel::Project,
-    expected: &Results,
-    excluded: &[&str],
-) {
-    if let WasmRunOutcome::Skipped(msg) = ensure_wasm_matches(datamodel, "main", expected, excluded)
-    {
-        panic!(
-            "wasm parity gate: a VM-simulated model returned Unsupported from the \
-             wasm backend -- every core-simulation model must run through both \
-             backends (AC3.2). Close the lowering gap or, if this is a genuinely \
-             VM-unsupported feature, the test should be #[ignore]d so it never \
-             reaches this hook. Reason: {msg}"
-        );
-    }
 }
 
 /// Corpus entry point for a SPECIAL-STOCK (conveyor/queue) XMILE fixture: run it
-/// through the VM and the wasm backend and assert both agree, plus the protobuf
-/// and XMILE round-trips.
+/// through the VM and assert that the protobuf and XMILE round-trips agree.
 ///
 /// Three deliberate differences from [`simulate_path`]:
 ///
@@ -1989,34 +1827,15 @@ fn wasm_parity_hook(
 ///    fixtures (no other SD tool writes the `simlin:`-flavoured queue XMILE we
 ///    parse), so there is no cross-simulator gate to clear. The VM's queue pass
 ///    is unit-tested in `queue_compile.rs`; what this harness adds is that every OTHER path --
-///    protobuf round-trip, XMILE round-trip, wasm lowering -- reproduces it
-///    column-for-column, at the corpus comparator's existing epsilons.
+///    protobuf round-trip, XMILE round-trip -- reproduces it column-for-column,
+///    at the corpus comparator's existing epsilons.
 /// 3. **`ensure_results` iterates the VM baseline's offsets**, which for an
 ///    expanded model include the synthetic container auxes and driven flows. So
 ///    the pass-written slots -- the ones a plain stock-and-flow comparison would
 ///    never see -- are themselves gated.
 ///
-/// A wasm `Unsupported` here is a hard failure, exactly as in [`wasm_parity_hook`]:
-/// a fixture only earns a corpus entry once both backends run it. Since GH #924 that
-/// includes the conveyor fixtures -- the wasm public entry no longer rejects a belt,
-/// so a `test/conveyors/` model that cannot lower fails this gate loudly rather than
-/// sitting outside the corpus. The two fixtures that STILL cannot run are held in
-/// [`BLOCKED_CONVEYOR_FIXTURES`], pinned on the exact `ErrorCode` that blocks them.
-///
-/// The comparator's bite was verified by fault injection. Halving the emitted primary
-/// serve rate, and dropping the plan set on the wasm side, each make both queue entries
-/// fail. Re-adding the conveyor reject makes exactly the conveyor entries fail here, on
-/// the `Unsupported` arm below -- a hard failure, not a skip. And adding a constant to
-/// the inserted cohort volume (`acc` in `belt::emit_phase_b_active`, after `conv_vol` and
-/// every equation-driven inflow are folded into it) makes all six conveyor entries fail in
-/// `ensure_results`.
-///
-/// That last site is chosen deliberately: `acc` is the one point every belt passes
-/// through. Perturbing only the equation-driven apportion loop would leave
-/// `simulates_queue_coupled_conveyor` GREEN, because that belt's sole inflow is
-/// queue-driven and contributes through `conv_vol` instead. It is not a vacuous
-/// zeros-vs-zeros comparison, but a fault injected upstream of the fold does not
-/// reach every fixture.
+/// The two fixtures that cannot run are held in [`BLOCKED_CONVEYOR_FIXTURES`],
+/// pinned on the exact `ErrorCode` that blocks them.
 fn simulate_special_path(xmile_path: &str) {
     eprintln!("model (special stocks): {xmile_path}");
 
@@ -2058,17 +1877,6 @@ fn simulate_special_path(xmile_path: &str) {
     );
     let serialized_xmile2 = xmile::project_to_xmile(&roundtripped_project).unwrap();
     assert_eq!(&serialized_xmile, &serialized_xmile2);
-
-    // wasm-backend parity, against the VM baseline.
-    match wasm_results_for_special(&datamodel_project, "main") {
-        Ok(wasm) => ensure_results(&baseline, &wasm),
-        Err(msg) => panic!(
-            "wasm parity gate: a VM-simulated special-stock fixture returned \
-             Unsupported from the wasm backend. A fixture earns a corpus entry \
-             only once both backends run it -- close the lowering gap or drop the \
-             entry. Reason: {msg}"
-        ),
-    }
 }
 
 /// Declare one `#[test]` per special-stock fixture AND the `&[&str]` list of the
@@ -2111,10 +1919,10 @@ special_stock_tests! {
     simulates_queue_coupled_conveyor => "queue_coupled_conveyor.xmile",
 }
 
-/// The `test/conveyors/` models that the bytecode VM and generated wasm do not
-/// have, each with the `ErrorCode` that says why. All three are real Stella models
-/// (see the directory's README), and simlin-compiler runs them: `conveyors.rs` has
-/// what is known of their numbers.
+/// The `test/conveyors/` models that the bytecode VM does not have, each with the
+/// `ErrorCode` that says why. All three are real Stella models (see the directory's
+/// README), and simlin-compiler runs them: `conveyors.rs` has what is known of their
+/// numbers.
 ///
 /// - `covid19_severity.stmx` sums its belts' leaks in an auxiliary
 ///   (`ConveyorDrivenFlowRead`).
@@ -2182,9 +1990,7 @@ fn queue_fixture_directory_is_fully_accounted_for() {
 
 /// The fixtures that cannot join the corpus of this harness, held to the
 /// `ErrorCode` that keeps each out: a bare `is_err()` would pass for any other
-/// reason too. The VM and the wasm lowering share the dispatch that refuses them
-/// (`queue_compile::compile_sim`), so both are asked and both give that code,
-/// which the wasm entry point has in its message.
+/// reason too.
 #[test]
 fn blocked_conveyor_fixtures_stay_blocked_for_their_stated_reason() {
     for (name, expected_code) in BLOCKED_CONVEYOR_FIXTURES {
@@ -2202,20 +2008,6 @@ fn blocked_conveyor_fixtures_stay_blocked_for_their_stated_reason() {
         assert_eq!(
             err.code, *expected_code,
             "{name} must stay blocked for the reason its issue describes, got {err:?}"
-        );
-
-        let Err(WasmGenError::Unsupported(msg)) =
-            compile_datamodel_to_artifact(&datamodel, &main, false, false)
-        else {
-            panic!(
-                "{name}: the wasm entry routes through the same compile_sim dispatch, \
-                 so it must refuse the fixture too"
-            );
-        };
-        assert!(
-            msg.contains(&format!("{expected_code:?}")),
-            "{name}: the wasm entry must refuse the fixture for the SHARED-dispatch reason \
-             ({expected_code:?}), not because the wasm backend rejects conveyors; got: {msg}"
         );
     }
 }
@@ -2283,8 +2075,6 @@ fn simulate_mdl_path(mdl_path: &str) {
     let expected = load_expected_results_for_mdl(mdl_path)
         .unwrap_or_else(|| panic!("no reference data found for {mdl_path}"));
     ensure_results(&expected, &results);
-
-    wasm_parity_hook(&datamodel_project, &expected, &[]);
 }
 
 /// Simulate a Vensim MDL file that references external data files.
@@ -2309,8 +2099,6 @@ fn simulate_mdl_path_with_data(mdl_path: &str) {
     let expected = load_expected_results_for_mdl(mdl_path)
         .unwrap_or_else(|| panic!("no reference data found for {mdl_path}"));
     ensure_results(&expected, &results);
-
-    wasm_parity_hook(&datamodel_project, &expected, &[]);
 }
 
 #[test]
@@ -2369,8 +2157,7 @@ fn simulates_vector_computed_operand() {
 /// GH #995 phase C3: an array-valued `PREVIOUS()` / `INIT()` operand. Both
 /// compile to a VIEW over one of the VM's snapshot buffers rather than to a
 /// per-element opcode, so this gates the view arithmetic on the snapshot regions
-/// end to end -- VM, protobuf and XMILE round-trips, and wasm-backend parity,
-/// where an `Unsupported` outcome is a hard failure. Every source array moves
+/// end to end -- VM, protobuf and XMILE round-trips. Every source array moves
 /// with time, so reading `curr` where `prev` was meant is a different answer at
 /// every step but the first; `order_ref` is the control, sorting the same freeze
 /// captured PER ELEMENT (the route that always worked).
@@ -2946,8 +2733,7 @@ fn a_vensim_lookup_listed_out_of_x_order_is_imported_in_x_order() {
 /// The example on Vensim's reference pages for its three lookup functions,
 /// read from MDL: `LOOK((0,1),(1,1),(2,2))` at -1, 1.5 and 2.5
 /// (vensim.com/documentation/fn_lookup_extrapolate.html, fn_lookup_forward.html
-/// and fn_lookup_backward.html give the values asserted here), on the VM and
-/// on wasm.
+/// and fn_lookup_backward.html give the values asserted here).
 #[test]
 fn vensims_documented_lookup_examples_simulate_as_documented() {
     let call = |name: &str, function: &str, at: &str| {
@@ -2975,7 +2761,6 @@ fn vensims_documented_lookup_examples_simulate_as_documented() {
     mdl.push_str("\\\\\\---/// Sketch information - do not modify anything except names\n");
 
     let datamodel = open_vensim(&mdl).unwrap();
-    let expected = vm_results(&datamodel);
     let row = vm_last_row(&datamodel);
     for (name, function, at, want) in documented {
         assert_eq!(
@@ -2984,8 +2769,6 @@ fn vensims_documented_lookup_examples_simulate_as_documented() {
             "{function}(LOOK, {at})"
         );
     }
-    let outcome = ensure_wasm_matches(&datamodel, "main", &expected, &[]);
-    assert!(matches!(outcome, WasmRunOutcome::Ran), "{outcome:?}");
 }
 
 /// A graphical function's `type` is read from XMILE and decides how the
@@ -3288,15 +3071,6 @@ fn opens_and_simulates_non_a2a_gf() {
             );
         }
     }
-
-    // wasm-backend parity: the implicit arrayed WITH LOOKUP wrap lowers to the
-    // same scalar Lookup opcode the wasm backend already implements; assert
-    // the blob runs and matches the VM series exactly.
-    let outcome = ensure_wasm_matches(&project, "main", &results, &[]);
-    assert!(
-        matches!(outcome, WasmRunOutcome::Ran),
-        "non-a2a-gf must run through the wasm backend, got {outcome:?}"
-    );
 }
 
 #[test]
@@ -3782,84 +3556,6 @@ fn oracle_wrld3() {
     );
 }
 
-/// Time of the saved chunk nearest the middle of `[start, stop]`, derived from a
-/// model's compiled [`Specs`]. The blob/VM save cadence is
-/// `effective_save_step = max(save_step, dt)` (mirroring `Specs::from`), and
-/// chunk `k` is saved at `start + k * effective_save_step`, so the middle chunk
-/// `n_chunks / 2` lands on a genuine save point strictly inside the horizon
-/// (`n_chunks >= 3` for any real model). Reading the boundary from the specs --
-/// rather than hardcoding -- keeps the two-segment split meaningful for whatever
-/// time axis the model declares.
-fn midpoint_save_time(specs: &Specs) -> f64 {
-    let effective_save_step = if specs.save_step > specs.dt {
-        specs.save_step
-    } else {
-        specs.dt
-    };
-    let mid_chunk = specs.n_chunks / 2;
-    specs.start + (mid_chunk as f64) * effective_save_step
-}
-
-/// WORLD3 wasm parity twin (wasm-backend.AC1.1, heavy-model scale check): WORLD3
-/// is a large model, so its wasm blob exercises the backend well beyond the
-/// small/medium default corpus. The VM test above only smoke-checks the VDF
-/// decoder (no series comparison), so this twin asserts the wasm output matches
-/// the VM output element-for-element via `ensure_results` -- the strongest
-/// available parity check for this model (both backends consume the same
-/// `CompiledSimulation`, so any divergence is a wasm lowering bug). A
-/// `WasmGenError::Unsupported` would be a hard failure: WORLD3 is a
-/// core-simulation model the VM handles.
-///
-/// In addition to the single-`run` vs VM parity check, this twin re-runs the
-/// same blob through a TWO-SEGMENT `run_to` (split at the midpoint save time) and
-/// asserts the segmented final series equals the single-`run` series -- and
-/// therefore the VM (wasm-backend.AC2.3 segmented-run parity on a real model).
-/// Comparing the full final series (both segments run through to `stop`) is exact
-/// regardless of where the cursor paused mid-run.
-///
-/// Runs by default: about a second on a debug build. It was `#[ignore]`d for
-/// runtime class alongside the other heavy models, which the compile speedups
-/// of the `engine-compile-perf` branch retired for this one.
-#[test]
-fn simulates_wrld3_03_wasm() {
-    let mdl_path = "../../test/metasd/WRLD3-03/wrld3-03.mdl";
-
-    eprintln!("model (vensim mdl): {mdl_path}");
-
-    let contents = std::fs::read_to_string(mdl_path)
-        .unwrap_or_else(|e| panic!("failed to read {mdl_path}: {e}"));
-
-    let datamodel_project =
-        open_vensim(&contents).unwrap_or_else(|e| panic!("failed to parse {mdl_path}: {e}"));
-
-    // VM reference run.
-    let compiled = compile_vm(&datamodel_project);
-    let mut vm =
-        Vm::new(compiled).unwrap_or_else(|e| panic!("VM creation failed for {mdl_path}: {e}"));
-    vm.run_to_end()
-        .unwrap_or_else(|e| panic!("VM run failed for {mdl_path}: {e}"));
-    let vm_results = vm.into_results();
-
-    // wasm twin: compile through the backend, run under the interpreter, and
-    // match the VM element-for-element.
-    let wasm_results = wasm_results_for(&datamodel_project, "main").unwrap_or_else(|msg| {
-        panic!("WORLD3 must compile to wasm (a core-simulation model the VM handles): {msg}")
-    });
-
-    ensure_results(&vm_results, &wasm_results);
-
-    // Segmented resumable run: split at the midpoint save time and drive the same
-    // blob through `run_to(mid)` then `run_to(stop)`. The full final series must
-    // equal the single-`run` series (already matched to the VM above), proving the
-    // resumable cursor resumes correctly on a real model at scale.
-    let mid = midpoint_save_time(&wasm_results.specs);
-    let stop = wasm_results.specs.stop;
-    let segmented_results = wasm_results_for_segmented(&datamodel_project, "main", &[mid, stop])
-        .unwrap_or_else(|msg| panic!("WORLD3 segmented wasm run failed: {msg}"));
-
-    ensure_results(&wasm_results, &segmented_results);
-}
-
 /// Known-residual C-LEARN base-variable names excluded from the
 /// `simulates_clearn` VDF gate. C-LEARN compiles via the incremental path,
 /// runs to FINAL TIME, and matches `Ref.vdf` within the 1% cross-simulator
@@ -3900,8 +3596,7 @@ fn simulates_wrld3_03_wasm() {
 /// documented carve-out, not an open-ended skip: a block-decode regression
 /// that turned a genuinely-saved column all-NaN would otherwise be silently
 /// absorbed by the reference-missing skip. Asserted by the C-LEARN gates
-/// (`simulates_clearn`, `simulates_clearn_wasm`) and by
-/// `clearn_residual_exactness`; the pin applies ONLY to the C-LEARN/`Ref.vdf`
+/// (`simulates_clearn`) and by `clearn_residual_exactness`; the pin applies ONLY to the C-LEARN/`Ref.vdf`
 /// path, not to generic comparator uses.
 const CLEARN_REFERENCE_MISSING_COLUMNS: usize = 434;
 
@@ -4008,9 +3703,7 @@ fn simulates_clearn() {
     );
 }
 
-/// Read and parse the C-LEARN `.mdl` into a datamodel project. Shared by the VM
-/// path ([`run_clearn_vs_vdf`]) and the wasm twin ([`simulates_clearn_wasm`]) so
-/// both compile the byte-identical model. Heavy (C-LEARN is ~53k lines / 1.4 MB,
+/// Read and parse the C-LEARN `.mdl` into a datamodel project. Heavy (C-LEARN is ~53k lines / 1.4 MB,
 /// ~5s just to parse on release).
 fn clearn_datamodel() -> simlin_base::datamodel::Project {
     let mdl_path = "../../test/xmutil_test_models/C-LEARN v77 for Vensim.mdl";
@@ -4050,61 +3743,6 @@ fn run_clearn_vs_vdf() -> (Results, Results) {
     let vdf_results = clearn_vdf_results();
 
     (vdf_results, results)
-}
-
-/// C-LEARN wasm parity twin (wasm-backend.AC1.3): compile C-LEARN through the
-/// wasm backend, run it under the DLR-FT interpreter, and assert its output
-/// clears the SAME hard 1% VDF gate + `EXPECTED_VDF_RESIDUAL` carve-out that
-/// `simulates_clearn` applies to the VM. Both backends consume the same
-/// `CompiledSimulation` produced by `compile_project_incremental`, so the wasm
-/// output must clear the gate exactly as the VM does (a divergence is a wasm
-/// lowering bug); the residual carve-out is identical because it is a property
-/// of the model + reference data, not the execution engine. Still `#[ignore]`d
-/// for runtime class, unlike its VM twin `simulates_clearn`: what is slow here
-/// is not compilation but EXECUTING C-LEARN under the non-JIT DLR-FT
-/// interpreter, which no compiler speedup touches (~34s on a debug build).
-///
-/// A `WasmGenError::Unsupported` here would be a hard failure: C-LEARN is a
-/// core-simulation model the VM handles, so the wasm backend must too.
-///
-/// In addition to the single-`run` vs VDF gate, this twin re-runs the same blob
-/// through a TWO-SEGMENT `run_to` (split at the midpoint save time) and asserts
-/// the segmented final series equals the single-`run` series -- which is already
-/// checked against the VDF oracle -- so the resumable cursor is proven on a real
-/// model at C-LEARN scale (wasm-backend.AC2.3 segmented-run parity).
-///
-/// Run with: scripts/gates.sh simulates_clearn_wasm
-#[test]
-#[ignore = "C-LEARN compiled to wasm and run under the interpreter, whole and in two segments; run under the gates profile"]
-fn simulates_clearn_wasm() {
-    let datamodel_project = clearn_datamodel();
-
-    let wasm_results = wasm_results_for(&datamodel_project, "main").unwrap_or_else(|msg| {
-        panic!("C-LEARN must compile to wasm (a core-simulation model the VM handles): {msg}")
-    });
-
-    let vdf_results = clearn_vdf_results();
-
-    let reference_missing =
-        ensure_vdf_results_excluding(&vdf_results, &wasm_results, EXPECTED_VDF_RESIDUAL);
-    // Same pinned carve-out as `simulates_clearn`: the reference data is
-    // identical, so the reference-missing skip must be too.
-    assert_eq!(
-        reference_missing, CLEARN_REFERENCE_MISSING_COLUMNS,
-        "Ref.vdf reference-missing column count drifted from the pinned \
-         carve-out (see CLEARN_REFERENCE_MISSING_COLUMNS)"
-    );
-
-    // Segmented resumable run: split at the midpoint save time and drive the same
-    // blob through `run_to(mid)` then `run_to(stop)`. The full final series must
-    // equal the single-`run` series (already gated against `Ref.vdf` above),
-    // proving the resumable cursor resumes correctly at C-LEARN scale.
-    let mid = midpoint_save_time(&wasm_results.specs);
-    let stop = wasm_results.specs.stop;
-    let segmented_results = wasm_results_for_segmented(&datamodel_project, "main", &[mid, stop])
-        .unwrap_or_else(|msg| panic!("C-LEARN segmented wasm run failed: {msg}"));
-
-    ensure_results(&wasm_results, &segmented_results);
 }
 
 /// Committed regression guard that `EXPECTED_VDF_RESIDUAL` stays EXACT: it is
@@ -7015,7 +6653,7 @@ fn corpus_clearn_macros_import() {
 /// runs by default; that is the fix for the problem this paragraph describes.
 ///
 /// Layout impact (the resource this gate protects -- #654's VM limit of 65,536
-/// u16 result slots, NOT `simlin_wasmgen::lower`'s unrelated `MAX_UNROLL_UNITS`): the
+/// u16 result slots): the
 /// per-step result-row width is **28,725 slots**, 44% of the ceiling, with
 /// 36,811 free. Both numbers come from
 /// `examples/ltm_slot_width.rs`, so re-deriving them is a command rather than a
@@ -7702,14 +7340,6 @@ fn each_occurrence_of_a_repeated_active_dimension_reads_its_own_axis() {
             "o_sort[{i},{j}]: every row of `square` ascends"
         );
     }
-
-    // The reading has to be the same on both backends: `ensure_wasm_matches`
-    // panics on any divergence.
-    let outcome = ensure_wasm_matches(&datamodel, "main", &expected, &[]);
-    assert!(
-        matches!(outcome, WasmRunOutcome::Ran),
-        "the wasm backend must run this model, got {outcome:?}"
-    );
 }
 
 /// A reference subscripted with a SUBRANGE the equation iterates reads the
@@ -7779,7 +7409,7 @@ fn a_subrange_subscript_reads_the_element_it_names() {
 /// (`MismatchedDimensions`, the whole diagnostic vector), and none reads
 /// positionally. Vensim's ground truth for the same read is
 /// `a_subrange_subscript_reads_the_element_it_names`; this is the issue's
-/// fixture through `open_xmile`, on the VM and on wasm.
+/// fixture through `open_xmile`.
 #[test]
 fn a_subrange_dimension_reference_reads_by_name_in_every_spelling() {
     let xmile = |probe: &str| -> simlin_base::datamodel::Project {
@@ -7832,13 +7462,6 @@ fn a_subrange_dimension_reference_reads_by_name_in_every_spelling() {
     ] {
         assert_eq!(at(cell), value, "{cell}: the element it names");
     }
-    assert!(
-        matches!(
-            ensure_wasm_matches(&datamodel, "main", &results, &[]),
-            WasmRunOutcome::Ran
-        ),
-        "the wasm backend reads the same elements"
-    );
 
     for (probe, variable) in [
         (
@@ -7969,14 +7592,6 @@ fn a_shared_materialization_inside_a_recurrence_scc_precedes_every_reader() {
                 assert_eq!(row[off], *want, "{what}: {cell} at step {step}");
             }
         }
-
-        // The wasm backend assembles the same combined fragment, so the
-        // placement has to hold there too.
-        let outcome = ensure_wasm_matches(&datamodel, "main", &results, &[]);
-        assert!(
-            matches!(outcome, WasmRunOutcome::Ran),
-            "{what}: the wasm backend must run this model, got {outcome:?}"
-        );
     }
 }
 
@@ -8038,11 +7653,6 @@ fn two_arms_each_materializing_a_temp_inside_a_recurrence_compile_in_both_orders
                 assert_eq!(row[off], *want, "{what}: {cell} at step {step}");
             }
         }
-        let outcome = ensure_wasm_matches(&datamodel, "main", &results, &[]);
-        assert!(
-            matches!(outcome, WasmRunOutcome::Ran),
-            "{what}: the wasm backend must run this model, got {outcome:?}"
-        );
     }
 }
 
@@ -8103,11 +7713,6 @@ fn a_private_materialization_beside_a_shared_one_stays_in_its_element() {
                 assert_eq!(row[off], *want, "{what}: {cell} at step {step}");
             }
         }
-        let outcome = ensure_wasm_matches(&datamodel, "main", &results, &[]);
-        assert!(
-            matches!(outcome, WasmRunOutcome::Ran),
-            "{what}: the wasm backend must run this model, got {outcome:?}"
-        );
     }
 }
 
@@ -8162,11 +7767,6 @@ fn a_temp_axis_the_target_does_not_name_is_read_through_the_declared_corresponde
                 .unwrap_or_else(|| panic!("{what}: {cell} missing from results"));
             assert_eq!(last[off], want, "{what}: {cell}");
         }
-        let outcome = ensure_wasm_matches(&datamodel, "main", &results, &[]);
-        assert!(
-            matches!(outcome, WasmRunOutcome::Ran),
-            "{what}: the wasm backend must run this model, got {outcome:?}"
-        );
     }
 
     // Two named dimensions with no declared relation: nothing says which

@@ -1003,43 +1003,6 @@ unsafe fn run_latex_equation(call: &Call) -> String {
     format!("{} / {:?}", take_string(latex), take_error(err))
 }
 
-/// The model compiled to wasm: the blob and its layout.
-unsafe fn compiled_to_wasm(
-    model: *mut SimlinModel,
-    err: &mut *mut SimlinError,
-) -> (Vec<u8>, Vec<u8>) {
-    let (mut wasm, mut wasm_len) = (ptr::null_mut(), 0);
-    let (mut layout, mut layout_len) = (ptr::null_mut(), 0);
-    simlin_model_compile_to_wasm(
-        model,
-        &mut wasm,
-        &mut wasm_len,
-        &mut layout,
-        &mut layout_len,
-        err,
-    );
-    (take_bytes(wasm, wasm_len), take_bytes(layout, layout_len))
-}
-
-unsafe fn run_compile_to_wasm(call: &Call) -> String {
-    let mut err = ptr::null_mut();
-    let (wasm, layout) = call.entry(|| compiled_to_wasm(call.model, &mut err));
-    // The layout's name map is compared as a map: its entries come out in
-    // the order of the compiled program's offset map, a `HashMap`, which
-    // differs between two compiles.
-    let layout = simlin_wasmgen::WasmLayout::deserialize(&layout).map(|layout| {
-        let mut names = layout.var_offsets;
-        names.sort();
-        (
-            layout.n_slots,
-            layout.n_chunks,
-            layout.results_offset,
-            names,
-        )
-    });
-    format!("{wasm:?} {layout:?} / {:?}", take_error(err))
-}
-
 unsafe fn run_sim_new(call: &Call) -> String {
     let mut err = ptr::null_mut();
     let sim = call.entry(|| simlin_sim_new(call.model, &mut err));
@@ -1064,54 +1027,6 @@ unsafe fn run_sim_new(call: &Call) -> String {
 unsafe fn run_structural_loops(call: &Call) -> String {
     let mut err = ptr::null_mut();
     let loops = call.entry(|| simlin_analyze_get_loops(call.model, &mut err));
-    format!("{:?} / {:?}", loop_ids(loops), take_error(err))
-}
-
-/// A wasm layout of the fixture compiled under LTM, and a slab of zeros its
-/// size: what the from-wasm analyses read. Compiled on a project of its own,
-/// so the row's project is as it was when its entry point runs.
-unsafe fn wasm_results() -> (Vec<u8>, Vec<u8>) {
-    let other = open(true);
-    let model = main_model(other);
-    let mut err = ptr::null_mut();
-    let (_, layout) = compiled_to_wasm(model, &mut err);
-    expect_no_error(err, "compiling to wasm");
-    simlin_model_unref(model);
-    simlin_project_unref(other);
-    let parsed = simlin_wasmgen::WasmLayout::deserialize(&layout).expect("a wasm layout");
-    let slab = vec![0u8; parsed.n_chunks * parsed.n_slots * 8];
-    (slab, layout)
-}
-
-unsafe fn run_links_from_wasm(call: &Call) -> String {
-    let (slab, layout) = wasm_results();
-    let mut err = ptr::null_mut();
-    let links = call.entry(|| {
-        simlin_analyze_links_from_wasm_results(
-            call.model,
-            slab.as_ptr(),
-            slab.len(),
-            layout.as_ptr(),
-            layout.len(),
-            &mut err,
-        )
-    });
-    format!("{:?} / {:?}", link_pairs(links), take_error(err))
-}
-
-unsafe fn run_loops_from_wasm(call: &Call) -> String {
-    let (slab, layout) = wasm_results();
-    let mut err = ptr::null_mut();
-    let loops = call.entry(|| {
-        simlin_analyze_loops_from_wasm_results(
-            call.model,
-            slab.as_ptr(),
-            slab.len(),
-            layout.as_ptr(),
-            layout.len(),
-            &mut err,
-        )
-    });
     format!("{:?} / {:?}", loop_ids(loops), take_error(err))
 }
 
@@ -1750,13 +1665,6 @@ pub(crate) const ALL: &[EntryPoint] = &[
         Writes::Nothing,
         run_equation,
     ),
-    row(
-        "simlin_model_compile_to_wasm",
-        "",
-        CONTENTS,
-        Writes::Nothing,
-        run_compile_to_wasm,
-    ),
     row("simlin_sim_new", "", CONTENTS, Writes::Nothing, run_sim_new),
     row(
         "simlin_analyze_get_loops",
@@ -1764,20 +1672,6 @@ pub(crate) const ALL: &[EntryPoint] = &[
         CONTENTS,
         Writes::Nothing,
         run_structural_loops,
-    ),
-    row(
-        "simlin_analyze_links_from_wasm_results",
-        "",
-        CONTENTS,
-        Writes::Nothing,
-        run_links_from_wasm,
-    ),
-    row(
-        "simlin_analyze_loops_from_wasm_results",
-        "",
-        CONTENTS,
-        Writes::Nothing,
-        run_loops_from_wasm,
     ),
     row(
         "simlin_analyze_get_loops_runtime",

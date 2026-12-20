@@ -176,11 +176,7 @@ struct DiscoveryInputs {
 /// element-level discovery inputs for an arbitrary datamodel project.
 ///
 /// Thin wrapper over the shared `test_helpers::ltm_discovery_inputs`
-/// builder: the structural-input body lives in exactly one place
-/// (across `simulate_ltm_wasm.rs` and this file's binary), satisfying
-/// the anti-divergence principle at the harness level so the wasm-vs-VM
-/// parity test in Phase 5 truly compares identical inputs to what this
-/// VM-side bundle exercises.
+/// builder, which has the structural-input body.
 ///
 /// Always targets the canonical "main" model; the World3 fixture and
 /// the tractable companion fixture both bind their top-level model to

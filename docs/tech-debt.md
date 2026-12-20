@@ -103,7 +103,7 @@ Each entry has a description, component, severity, and measurement command.
 
 - **Component**: simlin-engine
 - **Severity**: low
-- **Description**: `#[allow(dead_code)]` attributes scattered through simlin-engine: retained-for-discoverability registry fields in `wasmgen/lower.rs` (7), VDF record decoders (`vdf/record_results.rs`), test-only constructors (`test_common.rs`), and assorted AST, bytecode and importer helpers.
+- **Description**: `#[allow(dead_code)]` attributes scattered through simlin-engine: VDF record decoders (`vdf/record_results.rs`), test-only constructors (`test_common.rs`), and assorted AST, bytecode and importer helpers.
   `SymbolicOpcode` and `Opcode` carry none: every variant is one `Compiler` constructs, and the dead-code lint (denied under clippy) is what keeps it that way.
 - **Measure**: `rg '#\[allow\(dead_code\)\]' --type rust src/simlin-engine/src/ -c`
 - **Count**: 40 occurrences across 22 files (as of 2026-09-03)

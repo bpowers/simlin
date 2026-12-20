@@ -34,10 +34,14 @@ async function exportNames(wasmPath: string): Promise<Set<string>> {
 // themselves on a list there. A module that never calls them itself is taken by
 // the linker for a program, and then every export runs them all first, on each
 // of the thousands of calls that one edit makes. So `simlin_init` runs them, and
-// before it the database that wasm is made of a model in cannot be made.
+// before it the database cannot be made that two spellings of an equation are compiled
+// in, to see whether a save keeps what it means.
 describe.each(['libsimlin.wasm', 'libsimlin-browser.wasm'])('%s starts', (name) => {
-  /** How long the wasm is that an instance makes of a model. */
-  async function compiled(init: boolean): Promise<number> {
+  // `SimlinSaveFormat::Mdl`, which TypeScript has no name for.
+  const VENSIM = 0;
+
+  /** Whether an instance says that a model is the same after it was saved for Vensim. */
+  async function isKept(init: boolean): Promise<boolean> {
     const module = await WebAssembly.compile(fs.readFileSync(path.join(CORE_DIR, name)));
     const memory = new WebAssembly.Memory({ initial: 1 });
     const { exports } = await WebAssembly.instantiate(module, { env: { memory } });
@@ -45,33 +49,39 @@ describe.each(['libsimlin.wasm', 'libsimlin-browser.wasm'])('%s starts', (name) 
     if (init) {
       call.simlin_init();
     }
-    const model = {
-      name: 'main',
-      stocks: [{ name: 's', initialEquation: '1', inflows: ['f'], outflows: [] }],
-      flows: [{ name: 'f', equation: 's / 10' }],
+    const over = (equation: string) => ({ arrayedEquation: { dimensions: ['D'], equation } });
+    const auxiliaries = [
+      { name: 'a', ...over('D * 2') },
+      // It is saved as `a[D]`, which is the same another way.
+      { name: 'b', ...over('a + 1') },
+    ];
+    const project = {
+      name: 'p',
+      simSpecs: { startTime: 0, endTime: 1, dt: '1' },
+      dimensions: [{ name: 'D', elements: ['one', 'two'] }],
+      models: [{ name: 'main', auxiliaries }],
     };
-    const project = { name: 'p', simSpecs: { startTime: 0, endTime: 1, dt: '1' }, models: [model] };
     const text = new TextEncoder().encode(JSON.stringify(project));
     const at = call.simlin_malloc(text.length);
-    const err = call.simlin_malloc(4);
-    const [wasm, wasmLen, layout, layoutLen] = [0, 1, 2, 3].map(() => call.simlin_malloc(4));
+    const [err, changes] = [call.simlin_malloc(4), call.simlin_malloc(4)];
     // A buffer is of no more use once the memory has grown.
     const memoryNow = () => (exports.memory as WebAssembly.Memory).buffer;
     new Uint8Array(memoryNow()).set(text, at);
     new DataView(memoryNow()).setUint32(err, 0, true);
     const handle = call.simlin_project_open_json(at, text.length, 0, err);
     expect(handle).not.toBe(0);
-    const main = call.simlin_project_get_model(handle, 0, err);
-    call.simlin_model_compile_to_wasm(main, wasm, wasmLen, layout, layoutLen, err);
-    return new DataView(memoryNow()).getUint32(wasmLen, true);
+    call.simlin_project_check_save(handle, VENSIM, 0, 0, changes, err);
+    const [failure, found] = [err, changes].map((p) => new DataView(memoryNow()).getUint32(p, true));
+    expect(failure).toBe(0);
+    return found === 0;
   }
 
   it('in simlin_init', async () => {
-    expect(await compiled(true)).toBeGreaterThan(0);
+    expect(await isKept(true)).toBe(true);
   });
 
   it('in no other call', async () => {
-    await expect(compiled(false)).rejects.toThrow(WebAssembly.RuntimeError);
+    await expect(isKept(false)).rejects.toThrow(WebAssembly.RuntimeError);
   });
 });
 
@@ -93,7 +103,17 @@ describe('wasm build artifacts', () => {
     expect(exports.has('simlin_project_render_svg')).toBe(true);
     expect(exports.has('simlin_sim_new')).toBe(true);
     expect(exports.has('simlin_project_open_protobuf')).toBe(true);
-    expect(exports.has('simlin_model_compile_to_wasm')).toBe(true);
+  });
+
+  // Generated code for runs is put in the module's own function table (build.sh has the
+  // linker leave it open), and a run would do without and say nothing.
+  it.each(['libsimlin.wasm', 'libsimlin-browser.wasm'])('%s has a function table that can grow', async (name) => {
+    const module = await WebAssembly.compile(fs.readFileSync(path.join(CORE_DIR, name)));
+    const memory = new WebAssembly.Memory({ initial: 1 });
+    const { exports } = await WebAssembly.instantiate(module, { env: { memory } });
+    const table = exports.__indirect_function_table as WebAssembly.Table;
+    const length = table.length;
+    expect(table.grow(1)).toBe(length);
   });
 
   it('browser artifact is meaningfully smaller than the full artifact', () => {

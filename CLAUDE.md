@@ -23,7 +23,6 @@ Exception: protobuf files must follow standard versioning (we have a DB with ser
 | `src/simlin-layout`   | Rust        | Lays out a model's diagram, whole or after an edit                | [CLAUDE.md](/src/simlin-layout/CLAUDE.md)   |
 | `src/simlin-save-check` | Rust      | Whether saving a project in a format keeps what it means          | [CLAUDE.md](/src/simlin-save-check/CLAUDE.md) |
 | `src/simlin-tools`    | Rust        | The agent tool surface: sessions answering tool calls with JSON   | [CLAUDE.md](/src/simlin-tools/CLAUDE.md)    |
-| `src/simlin-wasmgen`  | Rust        | Compiles a model to a self-contained wasm module                  | [CLAUDE.md](/src/simlin-wasmgen/CLAUDE.md)  |
 | `src/libsimlin`       | Rust        | Flat C FFI to simlin-engine (WASM, CGo, C/C++)                    | [CLAUDE.md](/src/libsimlin/CLAUDE.md)       |
 | `src/simlin-mcp-core` | Rust        | Transport-agnostic MCP tool surface (`ProjectAccess` trait, rmcp `ServerHandler`) | [CLAUDE.md](/src/simlin-mcp-core/CLAUDE.md) |
 | `src/simlin-mcp`      | Rust/JS     | Stdio MCP server for AI assistants (`@simlin/mcp` npm)            | [CLAUDE.md](/src/simlin-mcp/CLAUDE.md)      |
