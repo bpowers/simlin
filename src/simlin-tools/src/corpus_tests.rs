@@ -137,7 +137,7 @@ impl Sweep {
             self.failures.push(format!(
                 "{model}: {name}{} at {}: {error}",
                 if output.is_error { "'s refusal" } else { "" },
-                error.instance_path
+                error.instance_path()
             ));
         }
         (!output.is_error).then_some(value)

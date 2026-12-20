@@ -37,4 +37,4 @@ simlin-engine = { path = "../simlin-engine", features = ["test-support"] }
 simlin-formats = { path = "../simlin-formats", features = ["test-support"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 proptest = "1.5"
-jsonschema = { version = "0.26", default-features = false }
+jsonschema = { version = "0.66", default-features = false }

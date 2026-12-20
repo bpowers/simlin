@@ -53,7 +53,7 @@ simlin-engine = { path = "../simlin-engine", features = ["test-support"] }
 # here, so no choice of features compiles a test of it away (GH #925).
 csv = "1"
 proptest = "1.5"
-jsonschema = { version = "0.26", default-features = false }
+jsonschema = { version = "0.66", default-features = false }
 rayon = "1"
 sha2 = "0.11"
 tempfile = "3"

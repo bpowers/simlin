@@ -24,7 +24,7 @@ fn verify(host: &mut Host, session: &mut Session, findings: Value) -> Value {
     let validator = jsonschema::validator_for(&schema).unwrap();
     let errors: Vec<String> = validator
         .iter_errors(&output)
-        .map(|e| format!("{e} at {}", e.instance_path))
+        .map(|e| format!("{e} at {}", e.instance_path()))
         .collect();
     assert!(errors.is_empty(), "{errors:?}\n{output}");
     output
