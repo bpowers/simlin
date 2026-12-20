@@ -338,6 +338,24 @@ test('an edit the worker refuses goes back, says so, and leaves what was saved',
   await expect.poll(async () => element(await site.saved('refused'), 'one')).toMatchObject({ x: 420, y: 500 });
 });
 
+test('the zoom, and undo and redo beside it, are each on one line', async ({ page }) => {
+  await site.keep('aligned', { views: [{ elements: [], viewBox }] });
+  await site.open(page, 'aligned');
+  for (const name of ['Zoom In', 'Undo']) {
+    const off = await page.getByRole('button', { name, exact: true }).evaluate((button) => {
+      const middle = (el: Element): number => {
+        const { top, bottom } = el.getBoundingClientRect();
+        return (top + bottom) / 2;
+      };
+      const card = button.parentElement!;
+      const shown = [...card.children].map((el) => el.querySelector('svg') ?? el);
+      return shown.map((el) => Math.abs(middle(el) - middle(card)));
+    });
+    expect(off.length).toBeGreaterThan(2);
+    expect(Math.max(...off), `${name}: ${off.join(', ')}`).toBeLessThanOrEqual(0.5);
+  }
+});
+
 test('the canvas takes up the page`s theme as it changes', async ({ page }) => {
   await site.keep('themed', {
     stocks: [{ name: 'one', initialEquation: '1', inflows: [], outflows: [] }],
