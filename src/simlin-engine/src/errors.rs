@@ -403,8 +403,8 @@ mod tests {
         assert_eq!(error.code, ErrorCode::UnitMismatch);
         assert_eq!(error.kind, FormattedErrorKind::Units);
         assert_eq!(error.category, Some(DiagnosticCategory::UnitConsistency));
-        // A unit *consistency* mismatch does not block simulation: `db/units.rs`
-        // accumulates it as a Warning, so it must not claim to be an error.
+        // A unit *consistency* mismatch does not block simulation, so it is a
+        // Warning and must not claim to be an error.
         assert_eq!(error.severity, DiagnosticSeverity::Warning);
         let message = error.message.as_ref().expect("message missing");
         let mut lines = message.lines();
@@ -438,9 +438,8 @@ mod tests {
         );
     }
 
-    /// A syntax error in a `<units>` string genuinely blocks nothing at
-    /// simulation time but IS accumulated as `Error` severity
-    /// (`db/var_fragment.rs`), so it keeps the "units error" wording. The two
+    /// A syntax error in a `<units>` string stops no run but has `Error`
+    /// severity, so it keeps the "units error" wording. The two
     /// unit arms therefore prove the word tracks severity, not the arm.
     #[test]
     fn unit_definition_error_keeps_error_word() {
@@ -522,7 +521,7 @@ mod tests {
 
     /// GH #919: every `format_diagnostic` arm words its summary line from the
     /// diagnostic's severity and carries that severity out on the struct. A
-    /// `Warning` (the LTM-degraded conveyor advisory, a unit mismatch) must
+    /// `Warning` (a unit mismatch, an element with no equation) must
     /// never render the word "error", which reads as a compilation failure.
     #[test]
     fn diagnostic_severity_drives_the_summary_word() {

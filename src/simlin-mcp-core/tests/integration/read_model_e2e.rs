@@ -220,9 +220,9 @@ async fn read_model_surfaces_cycle_partitions() {
     );
 }
 
-/// An RK4 model with a stock in a loop is analyzed like any other: LTM runs
-/// under every integration method (its scores dt-step ratios reported at the
-/// saved steps), so `read_model` reports the loop and no `analysisError`.
+/// An RK4 model with a stock in a loop is analyzed like any other: loops have
+/// scores under every integration method (ratios of a DT's steps, reported at the
+/// saved ones), so `read_model` reports the loop and no `analysisError`.
 #[tokio::test]
 async fn read_model_rk4_loop_is_analyzed() {
     let rk4_model = serde_json::json!({
@@ -257,7 +257,7 @@ async fn read_model_rk4_loop_is_analyzed() {
 
     assert!(
         output.loops.analysis_error.is_none(),
-        "RK4 + LTM read_model analyzes the model: {:?}",
+        "read_model analyzes an RK4 the model: {:?}",
         output.loops.analysis_error
     );
     assert!(
@@ -273,7 +273,7 @@ async fn read_model_rk4_loop_is_analyzed() {
     );
 }
 
-/// GH #660: a model that cannot be compiled for LTM analysis -- here a flow
+/// GH #660: a model that does not compile -- here a flow
 /// reading a variable that does not exist -- surfaces the actionable compile
 /// error through `analysisError`, on the struct and on the wire under
 /// camelCase, instead of an empty `loopDominance` that an agent asking "what
@@ -323,7 +323,7 @@ async fn read_model_uncompilable_loop_surfaces_analysis_error() {
     );
     assert!(
         output.loops.loop_dominance.is_empty(),
-        "loop_dominance must be empty when the model can't be compiled for LTM"
+        "loop_dominance must be empty when the model does not compile"
     );
     assert!(
         !output.model.stocks.is_empty() && !output.model.flows.is_empty(),

@@ -49,7 +49,7 @@ Both endpoints are positive, so:
 - `slope    = (x to - x from) / interval = (10 - 2) / 4 = 2`
 - `linear ramp = x from + RAMP(slope, t start, t end) = 2 + RAMP(2, 1, 5)`
 
-The engine's `RAMP(slope, start, end)` (`vm.rs::ramp`) is `0` for
+The engine's `RAMP(slope, start, end)` is `0` for
 `time <= start`, `slope*(time - start)` for `start < time < end`, and
 `slope*(end - start)` for `time >= end`.
 

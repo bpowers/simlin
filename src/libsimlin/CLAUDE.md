@@ -83,7 +83,7 @@ Do not add a re-export shim for that surface -- a second spelling of the same ty
   - `simlin_project_get_errors()` - Collect all diagnostics.
     They are the engine's `Compilation::diagnostics`, from the contents alone, and why the model does not run where none of them says it.
     Once the loops or the links of a run were asked for, a name that the project gives to what is no loop has a warning that says so (`simulation::loop_advice`; `loops_requested`, a set-once `AtomicBool` on `SimlinProject`): whoever never asks is not kept waiting for a search.
-    Each `SimlinErrorDetail` carries a `severity` field (`SimlinErrorSeverity { Error, Warning }`) read off `errors::FormattedError.severity`, which the engine populates from the originating `Diagnostic.severity` (a `format_simulation_error` detail -- a compile/VM-validation failure with no diagnostic behind it -- is `Error` by construction).
+    Each `SimlinErrorDetail` carries a `severity` field (`SimlinErrorSeverity { Error, Warning }`) read off `errors::FormattedError.severity`, which the engine populates from the originating `Diagnostic.severity` (a `format_simulation_error` detail -- why there is no run, with no diagnostic behind it -- is `Error` by construction).
     Threading it on the `FormattedError` rather than alongside it (GH #919) means the severity can neither be forgotten at a call site nor drift from the wording of `message`, which the engine now words from the same field.
 
 ### Simulation lifecycle

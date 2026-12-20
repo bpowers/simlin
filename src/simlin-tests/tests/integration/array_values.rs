@@ -732,7 +732,7 @@ total = SUM(number[Later!]) ~~|",
 /// equation named there is the element being computed: each row of
 /// `rows[Row,Part] = VECTOR ELM MAP(m[Row,a], off[Part])` is read from its own
 /// (Vensim's run of `f` in `test/sdeverywhere/models/vector`, whose offsets are
-/// over the dimension of the source; `compiler::Context::lower_elm_map`).
+/// over the dimension of the source).
 #[test]
 fn a_mapped_element_is_counted_from_the_one_the_source_names() {
     let nan = f64::NAN;

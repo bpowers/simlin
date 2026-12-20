@@ -590,10 +590,10 @@ fn a_reference_names_the_renamed_variable_through_the_instances_that_reach_it() 
         ],
     );
     // An instance of a model nothing holds is the head of no path a read
-    // takes: the spelling is one local name, as `db::DepScope::resolve` reads
-    // it. A module reference's `dst` names a port through the instance it
-    // starts at, whatever the instance instantiates (`db::assemble::port_of`),
-    // so the wiring follows the instance however the model arrives.
+    // takes: the spelling is one local name, as the compiler reads it. A module
+    // reference's `dst` names a port through the instance it starts at, whatever
+    // the instance instantiates, so the wiring follows the instance however the
+    // model arrives.
     check(
         "main",
         "dangling",
@@ -1193,7 +1193,7 @@ fn a_rename_and_a_delete_decide_every_place_a_model_holds_a_name() {
 }
 
 /// A delete unwires the module references that start at the deleted variable
-/// as the compiler reads them (`db::DepScope::resolve`): a spelling's first
+/// as the compiler reads them: a spelling's first
 /// segment is where it starts only when that segment is a module instance,
 /// and otherwise the whole spelling is one local name. So deleting `x.foo`
 /// unwires a read of `x.foo` and leaves a read of `x`, and deleting `x`

@@ -698,20 +698,15 @@ fn classify_vdf_ident_nan_vs_na_skips_without_failing() {
 }
 
 /// The C-LEARN VDF carve-out (`EXPECTED_VDF_RESIDUAL`) is a
-/// documented membership EXCLUSION, never a tolerance loosening. This pins the
-/// five comparator constants to their exact values AND proves the matched-variable
-/// floor still PANICS when too few variables match (so the gate -- which checks
+/// documented membership EXCLUSION, never a tolerance loosening. This holds the
+/// comparator's constants by the floor's formula in both its regimes, and by the
+/// matched-variable floor, which PANICS when too few variables match (so the gate -- which checks
 /// the floor AFTER exclusion -- can never pass vacuously by carving the matched
 /// set below the floor). If a future change loosens any constant or weakens the
 /// floor, this test fails before any C-LEARN gate is even run. Uses synthetic
 /// inputs only (no C-LEARN parse, no C-LEARN name).
 #[test]
 fn vdf_comparator_constants_and_floor_are_pinned() {
-    // The five comparator constants used to be re-asserted here against their
-    // own literals, which restated the declarations rather than constraining
-    // them. What follows constrains them: the floor FORMULA over both regimes,
-    // and the gate actually panicking below the floor.
-
     // 1. The floor formula itself is `max(absolute, fraction * count)`.
     assert_eq!(
         min_matched(16),
@@ -1192,23 +1187,17 @@ fn two_mapped_source_axes_cannot_both_read_one_active_axis() {
     assert_eq!(reads, vec![vec!["dimc".to_string()]]);
 }
 
-/// A star range's axis is named for the SUBDIMENSION it ranges over, so an
-/// apply-to-all whose own axis is the PARENT no longer name-matches it.
+/// What a star range goes along is the SUBDIMENSION it names, so it is not what an
+/// equation over the PARENT is over.
 ///
-/// `out[Parent,Other] = arr[*:Sub,*]` over `arr[Parent,Other]` used to compile:
-/// the range's axis was named `Parent`, matched the target's `Parent` by name,
-/// and then resolved each element through `Parent` -- so `out[b,x]` was 21 and
-/// `out[d,x]` was 41, rows `B` and `D` that `Sub{A,C}` does not select at all.
-/// Naming the axis for `Sub` (the same name `ast::Expr2`'s bounds give it, which
-/// is what GH #1027 needed) leaves the two axes unpaired, and the positional
-/// read then fails its length check: 2 selected rows against a 4-element target.
-/// The refusal is `MismatchedDimensions` on the variable.
+/// In `out[Parent,Other] = arr[*:Sub,*]` over `arr[Parent,Other]`, rows `B` and `D`
+/// are in no element of `Sub{A,C}`, so there is nothing for `out[b,x]` to read: 2
+/// selected rows for 4 elements. The refusal is `MismatchedDimensions` on the
+/// variable.
 ///
-/// Three spellings, because the axis name is what changed and each reaches it
-/// differently: the plain read, the transposed one, and a target axis that
-/// reaches `Parent` through a declared mapping rather than by name. A target
-/// axis mapped onto `Sub` itself is the control: it pairs with the range's
-/// axis through that mapping, and each of its elements reads the `Sub` row
+/// Three spellings: the plain read, the transposed one, and an equation over a
+/// dimension that goes with `Parent` by a declared mapping. One over a dimension
+/// mapped onto `Sub` itself is the control: each of its elements reads the `Sub` row
 /// the mapping gives it (`m1` row `A`, `m2` row `C`).
 #[test]
 fn a_star_range_over_a_subdimension_is_refused_by_a_parent_target() {
@@ -1237,9 +1226,8 @@ fn a_star_range_over_a_subdimension_is_refused_by_a_parent_target() {
             )
     }
 
-    // Each row asserts the WHOLE diagnostic vector rather than "contains": a
-    // pin that only looks for its own code passes when the change under test
-    // also refuses something else.
+    // Each row asserts the WHOLE diagnostic vector rather than "contains", so that
+    // nothing else is refused either.
     let plain = project("star_parent").array_aux("out[Parent,Other]", "arr[*:Sub, *]");
     assert_eq!(
         plain.error_diagnostics(),
@@ -1279,17 +1267,13 @@ fn a_star_range_over_a_subdimension_is_refused_by_a_parent_target() {
     }
 }
 
-/// Two operands' bounds unify through a declared MAPPING, not by name alone.
+/// Two arrays added go together through a declared MAPPING, not by name alone.
 ///
-/// `out[X,DimB] = a[*,*] + b_arr[*]` over `a[X,DimB]` and `b_arr[DimA]` with
-/// `DimB -> DimA`: `Expr2`'s bounds unification asked only for a name match and
-/// a size match, so `b_arr`'s `DimA` axis paired with neither of `a`'s and the
-/// whole equation was `MismatchedDimensions`. Through the one precedence
-/// `DimA` pairs with `DimB` by the declared mapping, the two operands unify at
-/// `[X,DimB]`, and each element adds the mapped one: `out[x_i,b_j]` is
+/// In `out[X,DimB] = a[*,*] + b_arr[*]` over `a[X,DimB]` and `b_arr[DimA]` with
+/// `DimB -> DimA`, each element adds the mapped one: `out[x_i,b_j]` is
 /// `a[x_i,b_j] + b_arr[a_j]`, `10i+j + 100j`.
 #[test]
-fn operand_bounds_unify_through_a_declared_mapping() {
+fn arrays_go_together_through_a_declared_mapping() {
     let datamodel = simlin_engine::test_common::TestProject::new("bounds_mapping")
         .with_sim_time(0.0, 1.0, 1.0)
         .named_dimension("X", &["x1", "x2"])
@@ -3485,8 +3469,7 @@ fn beer_game_import_has_no_unknown_element_subscripts() {
 
 // `test/sdeverywhere/models/directdata/directdata.mdl` is deliberately not
 // covered: it needs Excel data support (the `ext_data` feature), which no test
-// target enables. It used to sit here as a test that was both `#[cfg]`-ed out
-// AND `#[ignore]`d -- one that could never run under any invocation.
+// target enables.
 
 #[test]
 fn simulates_directconst_mdl() {

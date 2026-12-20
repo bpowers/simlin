@@ -1151,7 +1151,7 @@ pub unsafe extern "C" fn simlin_project_open_systems(
 
 /// Check if a project's model can be simulated
 ///
-/// Returns true if the model can be simulated (i.e., can be compiled to a VM
+/// Returns true if the model can be simulated (it compiles
 /// without errors), false otherwise. This is a quick check for the UI to determine
 /// if the "Run Simulation" button should be enabled.
 ///

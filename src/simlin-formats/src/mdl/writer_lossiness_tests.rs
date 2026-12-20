@@ -428,7 +428,7 @@ fn group_multiword_name_and_doc_warn() {
 /// never produces any -- so every entry is dropped on export and must be
 /// reported. Rows cover each arm of the message dispatch: a named loop, an
 /// unnamed loop with a description, a hidden (deleted) marker, and a bare
-/// unnamed entry (an LTM pin: `db/sync.rs` pins every non-deleted entry).
+/// unnamed entry (a pinned loop, as every one that is not deleted is).
 #[test]
 fn loop_metadata_entries_warn_on_export() {
     let mut model = make_model(vec![

@@ -201,8 +201,8 @@ impl ErrorDetailBuilder {
     ///
     /// The severity rides on the `FormattedError` itself (GH #919), so it can
     /// neither be forgotten here nor drift from the wording of `message`. A
-    /// `format_simulation_error` detail (a compile/VM-validation failure, with
-    /// no `Diagnostic` behind it) is `Error` by construction.
+    /// `format_simulation_error` detail (why there is no run, with no
+    /// `Diagnostic` behind it) is `Error` by construction.
     fn from_formatted(error: errors::FormattedError) -> ErrorDetailData {
         let severity = crate::SimlinErrorSeverity::from(error.severity);
         let kind = match error.kind {

@@ -16,19 +16,19 @@ use crate::common::{expect_error_code, expect_no_error, open_project_from_datamo
 
 /// Pins `simlin_sim_set_value` semantics across the sim lifecycle:
 ///
-/// 1. Before any run: overrides a simple constant on the live VM.
-/// 2. Mid-run (after a partial `run_to`): same, plus the live VM's own
+/// 1. Before any run: overrides a simple constant on the live run.
+/// 2. Mid-run (after a partial `run_to`): same, plus the live run's own
 ///    rejection of a non-constant.
-/// 3. After `run_to_end` (the VM has been consumed into results): a constant
+/// 3. After `run_to_end` (the run has been consumed into results): a constant
 ///    override is ACCEPTED and staged -- it does not alter the saved results,
-///    but applies to the VM recreated by the next `simlin_sim_reset` (the
+///    but applies to the run recreated by the next `simlin_sim_reset` (the
 ///    documented contract; see also `test_libsimlin_set_value_when_vm_is_none`).
 ///    Non-constants still reject with BadOverride and unknown names with
-///    DoesNotExist on that no-VM path.
+///    DoesNotExist on that no-run path.
 /// 4. After reset + rerun the staged override is visible in the new results.
 ///
 /// Phases 2 and 3 are the two branches of `simlin_sim_set_value`: with a live
-/// VM it delegates to `vm.set_value`, and without one it re-derives the same
+/// run it delegates to `Run::set_value`, and without one it re-derives the same
 /// verdicts from `CompiledSimulation::is_constant_offset`. Both are covered
 /// here so the pair cannot drift apart.
 ///
@@ -68,7 +68,7 @@ fn test_set_value_phases() {
         let c_stock = CString::new("infectious").unwrap();
 
         // Phase 1: override before any run. get_value requires initials to
-        // have run (the VM's data buffer is unspecified before then), so run
+        // have run (before that a run has no rows), so run
         // just the initials phase before reading the override back.
         err = ptr::null_mut();
         simlin_sim_set_value(
@@ -97,9 +97,9 @@ fn test_set_value_phases() {
         expect_no_error(err, "set_value during run");
         assert_sim_value(sim, "contact_infectivity", 0.15, 1e-9);
 
-        // Still on the live VM: a stock is not a simple constant, and the
-        // rejection is `vm.set_value`'s own -- a different branch from the
-        // no-VM `compiled.is_constant_offset` gate phase 3 exercises.
+        // Still on the live run: a stock is not a simple constant, and the
+        // rejection is `Run::set_value`'s own -- a different branch from the
+        // no-run `Simulation::is_settable` gate phase 3 exercises.
         err = ptr::null_mut();
         simlin_sim_set_value(
             sim,
@@ -110,10 +110,10 @@ fn test_set_value_phases() {
         expect_error_code(
             err,
             SimlinErrorCode::BadOverride,
-            "set_value(stock) on the live VM",
+            "set_value(stock) on the live run",
         );
 
-        // Phase 3: run_to_end consumes the VM into results. A constant
+        // Phase 3: run_to_end consumes the run into results. A constant
         // override is still accepted -- staged for the next reset -- and the
         // already-saved results are untouched by the staging.
         run_to_end(sim);
@@ -127,7 +127,7 @@ fn test_set_value_phases() {
         expect_no_error(err, "set_value after run_to_end");
         assert_sim_value(sim, "contact_infectivity", 0.15, 1e-9);
 
-        // The no-VM path validates like the live-VM path: non-constants
+        // The no-run path validates like the live-run path: non-constants
         // reject with BadOverride, unknown names with DoesNotExist.
         err = ptr::null_mut();
         simlin_sim_set_value(
@@ -155,7 +155,7 @@ fn test_set_value_phases() {
             "set_value(unknown) after run_to_end",
         );
 
-        // Phase 4: reset recreates the VM with the staged override applied.
+        // Phase 4: reset recreates the run with the staged override applied.
         reset_sim(sim);
         run_to_end(sim);
         assert_sim_value(sim, "contact_infectivity", 0.05, 1e-9);
@@ -614,11 +614,11 @@ fn test_libsimlin_set_value_survives_run_to_end() {
         simlin_sim_set_value(sim, c_name.as_ptr(), 0.2, &mut err as *mut *mut SimlinError);
         assert!(err.is_null(), "set_value failed");
 
-        // run_to_end consumes the VM
+        // run_to_end consumes the run
         run_to_end(sim);
         let series_overridden = get_series_vec(sim, "population", 200);
 
-        // Reset — recreates VM from cached compiled, re-applies overrides
+        // Reset — recreates run from cached compiled, re-applies overrides
         reset_sim(sim);
         run_to_end(sim);
         let series_after_reset = get_series_vec(sim, "population", 200);
@@ -645,16 +645,16 @@ fn test_libsimlin_set_value_when_vm_is_none() {
     unsafe {
         let (proj, model, sim) = create_test_sim(&dm);
 
-        // Consume the VM
+        // Consume the run
         run_to_end(sim);
 
-        // Set value while VM is None
+        // Set value while there is no run
         let c_name = CString::new("birth_rate").unwrap();
         let mut err: *mut SimlinError = ptr::null_mut();
         simlin_sim_set_value(sim, c_name.as_ptr(), 0.3, &mut err as *mut *mut SimlinError);
-        assert!(err.is_null(), "set_value with no VM should succeed");
+        assert!(err.is_null(), "set_value with no run should succeed");
 
-        // Reset creates a new VM with the value applied
+        // Reset creates a new run with the value applied
         reset_sim(sim);
         run_to_end(sim);
 
@@ -902,7 +902,7 @@ fn test_libsimlin_clear_values_restores_defaults() {
 
 /// `simlin_sim_set_value_by_offset` edits the LAST SAVED RESULTS ROW, and must
 /// apply the same simple-constant gate as `simlin_sim_set_value`: without it,
-/// any computed column (a flow, a stock, an LTM loop score) could be silently
+/// any computed column (a flow, a stock, a loop score) could be silently
 /// rewritten in the saved results where the by-name path rejects with
 /// BadOverride.
 #[test]
@@ -912,7 +912,7 @@ fn test_set_value_by_offset_gates_on_constant() {
         let (proj, model, sim) = create_test_sim(&dm);
 
         // Before any results exist the call must error (there is no row to
-        // edit; the live-VM constant-override path is simlin_sim_set_value).
+        // edit; the live-run constant-override path is simlin_sim_set_value).
         let mut err: *mut SimlinError = ptr::null_mut();
         simlin_sim_set_value_by_offset(sim, 0, 1.0, &mut err as *mut *mut SimlinError);
         assert!(!err.is_null(), "pre-run set_value_by_offset must error");
@@ -1227,7 +1227,7 @@ fn test_sim_lifecycle() {
 /// the steps that it saved, and asking for them leaves its series as they were.
 #[test]
 fn a_runge_kutta_run_has_loops() {
-    let datamodel = TestProject::new("ltm_rk4")
+    let datamodel = TestProject::new("rk4")
         .with_sim_time(0.0, 10.0, 1.0)
         .with_sim_method(simlin_base::datamodel::SimMethod::RungeKutta4)
         .stock("population", "100", &["births"], &[], None)
@@ -1509,10 +1509,9 @@ fn test_mid_run_get_value_reads_what_a_conveyor_does() {
 }
 
 /// GH #871: `simlin_sim_set_value` on a pass-driven conveyor flow must be
-/// rejected with `BadOverride` on BOTH validation paths -- the live-VM path
-/// (`Vm::set_value`) and the post-`run_to_end` path (which validates against
-/// the cached `CompiledSimulation`) -- instead of being silently accepted and
-/// then overwritten by the conveyor pass every step. Because both paths
+/// rejected with `BadOverride` on BOTH validation paths -- the live-run path
+/// and the post-`run_to_end` path (which asks what was compiled) -- instead of
+/// being silently accepted and then written over in every step. Because both paths
 /// reject, no override is ever recorded in `SimState.overrides`, so a
 /// subsequent reset cannot smuggle a stale one back in.
 #[test]
@@ -1524,7 +1523,7 @@ fn test_set_value_on_conveyor_driven_flow_rejected() {
         let (proj, model, sim) = create_test_sim(&datamodel);
         let c_name = CString::new("graduating").unwrap();
 
-        // Live-VM path.
+        // Live-run path.
         let mut err: *mut SimlinError = ptr::null_mut();
         simlin_sim_set_value(
             sim,
@@ -1550,7 +1549,7 @@ fn test_set_value_on_conveyor_driven_flow_rejected() {
             );
         }
 
-        // No-VM path: run_to_end consumed the VM, so set_value now validates
+        // No-run path: run_to_end consumed the run, so set_value now validates
         // against the cached CompiledSimulation -- it must reject identically.
         err = ptr::null_mut();
         simlin_sim_set_value(
@@ -1566,7 +1565,7 @@ fn test_set_value_on_conveyor_driven_flow_rejected() {
         assert_eq!(simlin_error_get_code(err), SimlinErrorCode::BadOverride);
         simlin_error_free(err);
 
-        // Reset recreates the VM and re-applies recorded overrides; none were
+        // Reset recreates the run and re-applies recorded overrides; none were
         // recorded, so it succeeds and a re-run reproduces the belt-driven run.
         reset_sim(sim);
         run_to_end(sim);

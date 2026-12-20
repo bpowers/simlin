@@ -488,8 +488,8 @@ fn canonicalize_ident(ident: &mut String) {
 // datamodel ident fields hold the human-facing display name (casing, spaces,
 // XMILE `\n` line breaks -- see the module comment in serde.rs and the XMILE
 // reader, which stores `name` attributes verbatim), and every consumer
-// canonicalizes at lookup time (`Model::get_variable`, `db/sync.rs`,
-// `layout/mod.rs`, ...). Canonicalizing in place destroyed the display name
+// canonicalizes at lookup time (`Model::get_variable`, the compiler,
+// the layout, ...). Canonicalizing in place destroyed the display name
 // on every upsert (GH #890). REFERENCE lists (stock inflows/outflows, module
 // `src`/`dst`) ARE canonicalized, mirroring the XMILE reader's convention for
 // those fields.
@@ -637,8 +637,7 @@ fn apply_add_model(project: &mut datamodel::Project, name: String) -> Result<()>
     // A model's name is stored as written, and a patch addresses it so, but
     // the engine knows every model by its canonical name, the empty name
     // being `main`: a project with two models of one such name is one it
-    // refuses to compile (`db::diagnostic::project_duplicate_models`). So a
-    // name is taken when the name it is known by is.
+    // refuses to compile. So a name is taken when the name it is known by is.
     let known_as = datamodel::canonical_model_name(&name);
     if let Some(taken) = project
         .models
@@ -661,9 +660,8 @@ fn apply_add_model(project: &mut datamodel::Project, name: String) -> Result<()>
         ));
     }
     // The stdlib's models are named under a prefix of their own, and a
-    // project model of such a name stands in the stdlib model's place
-    // (`db::sync`): an empty one would answer every call of that builtin. The
-    // one way a project holds a stdlib model is the stdlib's own definition,
+    // project model of such a name stands in the stdlib model's place: an empty
+    // one would be what every module of that model is. The one way a project holds a stdlib model is the stdlib's own definition,
     // which `Project::ensure_referenced_stdlib_models` adds.
     if known_as.starts_with(datamodel::STDLIB_PREFIX) {
         return Err(Error::new(
@@ -846,7 +844,7 @@ fn apply_delete_variable(model: &mut datamodel::Model, ident_str: &str) -> Resul
     // reader stores), `self·name`, and a port of a deleted module instance
     // (`name·output`, `name·input`). A path starts at its first segment only
     // when that segment is a module instance; otherwise the whole spelling is
-    // one local name, as `db::DepScope::resolve` reads it, so `x·foo` beside
+    // one local name, as the compiler reads it, so `x·foo` beside
     // an auxiliary `x` starts at the variable named `x.foo`, never at `x`.
     let starts_at_deleted = |end: &str| {
         let end = canonicalize(end);
@@ -890,7 +888,7 @@ const MODULE_SEPARATOR: char = '\u{00B7}';
 /// The prefix names no variable: `self·` is the model itself (a module's port
 /// is spelled `self·port`), and a bare `·` is XMILE's parent-scope spelling
 /// `.x`, which the reader stores canonicalized and every consumer reads as the
-/// bare name (`db::DepScope::resolve`). The path's first segment is a variable
+/// bare name. The path's first segment is a variable
 /// of the model, and each later one a variable of the model the segment before
 /// it instantiates.
 fn split_scope_prefix(reference: &str) -> (&str, &str) {
@@ -1137,13 +1135,11 @@ enum Target<'r> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ReadAs {
     /// As a variable: a reference in an equation, a module reference's `src`,
-    /// a stock's flow. It is resolved as `db::DepScope::resolve` resolves it,
-    /// so a hop through an instance of a model nothing holds fails, and the
+    /// a stock's flow. It is resolved as the compiler resolves it, so a hop through an instance of a model nothing holds fails, and the
     /// spelling is one local name.
     Variable,
     /// As a module reference's `dst`: a port, through the instance the
-    /// spelling starts at (`db::assemble::port_of`), whatever model that
-    /// instance instantiates, so the wiring follows a renamed instance even
+    /// spelling starts at, whatever model that instance instantiates, so the wiring follows a renamed instance even
     /// before its model is in the project.
     Port,
 }
@@ -1310,8 +1306,7 @@ impl<'a> Rename<'a> {
 
     /// Where `path`, a canonical spelling written in the model at index
     /// `model` with its scope prefix taken off, leads when read as `read_as`
-    /// says. Read as a variable it is `db::DepScope::resolve` on the
-    /// datamodel: each segment but the last must be a module instance of the
+    /// says. Read as a variable it is what the compiler takes it for: each segment but the last must be a module instance of the
     /// model the segment before it instantiates, and the last is a variable
     /// of the model the last instance instantiates. A spelling that fails a
     /// hop is one local name, the whole of it: `x·foo` beside an auxiliary
@@ -1457,8 +1452,8 @@ impl<'a> Rename<'a> {
                 .renamed(model, &Ident::new(name), ReadAs::Port)
                 .map(|renamed| renamed.as_str().to_string()),
             // Names of the model's own variables, which their readers
-            // canonicalize: the distribution's by `conveyor_compile`, a
-            // macro's by the registry, a group's by the patch operations.
+            // canonicalize: the distribution's and a macro's by the
+            // compiler, a group's by the patch operations.
             NameRole::Distribution
             | NameRole::MacroParameter
             | NameRole::MacroOutput
@@ -1477,19 +1472,13 @@ impl<'a> Rename<'a> {
 /// written in them are references to the renamed variable, and where the
 /// rename cannot tell.
 ///
-/// The compiler has no single statement of what an identifier inside a
-/// subscript's brackets names. The dependency walk skips one that is a
-/// dimension or an element of any dimension
-/// (`variable::ClassifyVisitor::is_dimension_or_element`). A static subscript
-/// reads an element of the axis it indexes (`compiler::subscript`, through
-/// `dimensions::resolve_axis_index_name`), and a range reads its ends as
-/// elements only when both are elements of the axis, as variables otherwise.
-/// A dimension's name is the active axis's element where an axis supplies it,
-/// and the like-named variable where none does
-/// (`compiler::Context::lower_from_expr3`). A rename that chose among those
-/// readings would be a resolver of its own replaying a rule that is not one,
-/// so it chooses none: wherever the reading decides what a respelled
-/// reference means, the rename is refused.
+/// What an identifier inside a subscript's brackets names depends on where it
+/// stands. The compiler takes it for an element of the dimension it indexes
+/// where that has one, then for the equation's own place on a dimension of that
+/// name where the equation is over one, and else for the variable; and a range's
+/// ends for elements only where both are. A rename that chose among those
+/// readings would be a second compiler, so it chooses none: wherever the reading
+/// decides what a respelled reference means, the rename is refused.
 ///
 /// - A variable whose name is a dimension's, before or after the rename
 ///   (`apply_rename_variable`, before any text is read). XMILE 1.0 section
@@ -1506,9 +1495,7 @@ impl<'a> Rename<'a> {
 /// What is left has one reading. A name that is no dimension and no element
 /// is the variable wherever it is written, in brackets too (a dynamic index),
 /// and is respelled. A `dimension·element` written as an identifier is that
-/// element's position (`Expr1::constify_dimensions` over
-/// `DimensionsContext::lookup`, which this asks rather than restates), so a
-/// rename leaves it.
+/// element's position (`DimensionsContext::lookup`), so a rename leaves it.
 ///
 /// `patch::rename_tests` holds the rule to the run: every rename there is
 /// refused, or leaves the model computing what it computed.

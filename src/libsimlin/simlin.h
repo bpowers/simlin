@@ -149,10 +149,8 @@ typedef enum {
 
 // Severity of an error detail. Distinguishes hard errors (the model cannot be
 // simulated, or a value is wrong) from advisory warnings (the model is still
-// usable, e.g. the LTM auto-flip-to-discovery advisory). Defaults to `Error`
-// so the common case (compile/parse/unit errors) keeps its meaning; the LTM
-// diagnostic pipeline marks its advisories `Warning` so callers (pysimlin's
-// `check()`, the TS engine) can present them without claiming the model is
+// usable, e.g. an element that has no equation), so that callers (pysimlin's
+// `check()`, the TS engine) can present those without claiming the model is
 // broken.
 typedef enum {
   SIMLIN_ERROR_SEVERITY_ERROR = 0,
@@ -1557,7 +1555,7 @@ SimlinProject *simlin_project_open_systems(const uint8_t *data,
 
 // Check if a project's model can be simulated
 //
-// Returns true if the model can be simulated (i.e., can be compiled to a VM
+// Returns true if the model can be simulated (it compiles
 // without errors), false otherwise. This is a quick check for the UI to determine
 // if the "Run Simulation" button should be enabled.
 //

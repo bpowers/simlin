@@ -62,8 +62,7 @@ pub(crate) fn generate_relationships(
         .iter()
         .filter(|((from, to), _)| !stock_flow_edges.contains(&(from.clone(), to.clone())))
         // Only include edges where both endpoints are variables of the model
-        // itself.  This excludes simulator builtins (TIME, DT), an output of a
-        // module, and what the bytecode compiler makes for a delay.
+        // itself.  This excludes an output of a module.
         .filter_map(|((from, to), polarity)| {
             let authored_from = canonical_to_authored.get(from)?;
             let authored_to = canonical_to_authored.get(to)?;

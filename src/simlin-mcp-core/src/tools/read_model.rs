@@ -96,8 +96,8 @@ pub async fn read_model<A: ProjectAccess>(
 /// Both lists keep only the diagnostics relevant to `model_name` (project-level
 /// diagnostics with no model name still surface), so a client reading one model
 /// of a multi-model project is not confused by sibling-model noise.  Splitting
-/// by severity lets the caller present hard errors and advisory warnings (e.g.
-/// the LTM auto-flip-to-discovery notice, GH #662) in distinct output fields.
+/// by severity lets the caller present hard errors and advisory warnings in
+/// distinct output fields.
 ///
 /// pattern: Functional Core -- pure over its inputs (no I/O).
 fn format_model_diagnostics(

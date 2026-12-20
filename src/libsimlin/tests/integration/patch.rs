@@ -2234,8 +2234,8 @@ fn test_multiple_patches_then_sim() {
 }
 
 #[test]
-fn test_patch_then_ltm_sim_compiles_normally() {
-    let datamodel = TestProject::new("ltm_incr_bypass")
+fn test_patch_then_run() {
+    let datamodel = TestProject::new("patched")
         .with_sim_time(0.0, 10.0, 1.0)
         .stock("population", "100", &["births"], &["deaths"], None)
         .flow("births", "population * birth_rate", None)
@@ -2269,7 +2269,6 @@ fn test_patch_then_ltm_sim_compiles_normally() {
             simlin_error_free(collected);
         }
 
-        // Create LTM simulation -- simlin_sim_new uses the incremental pipeline for both LTM and non-LTM
         let model = simlin_project_get_model(proj, ptr::null(), &mut out_error);
         assert!(!model.is_null());
 

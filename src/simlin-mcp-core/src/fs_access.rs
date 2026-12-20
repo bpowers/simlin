@@ -133,9 +133,8 @@ impl ProjectAccess for FileSystemAccess {
 /// any today; every other arm returns an empty list).
 ///
 /// SdaiJson outputs include a derived `relationships` field computed
-/// from the engine's salsa-backed link-polarity analysis — this matches
-/// the pre-rmcp simlin-mcp behaviour where every save re-derived
-/// relationships rather than trusting whatever was on disk.  Preserving
+/// from the model's causal links and their polarities, and never what was on
+/// disk.  Preserving
 /// stale relationships from the source file would leave the SD-AI
 /// conformance evaluator reading a causal graph that no longer matches
 /// the model's equations.

@@ -24,7 +24,7 @@ Usage:
     #       -p simlin-tests --features instruments --example clearn_profile
     scripts/perf-ab.py --a base-target/release/examples/clearn_profile \
                        --b target/release/examples/clearn_profile \
-                       --rounds 7 --model test/metasd/WRLD3-03/wrld3-03.mdl --ltm
+                       --rounds 7 --model test/metasd/WRLD3-03/wrld3-03.mdl --loops
 
 `--perf` additionally reports retired-instruction counts via `perf stat`, which
 are insensitive to machine load and to binary layout; when a wall-clock delta is
@@ -88,7 +88,7 @@ def main() -> int:
     ap.add_argument("--rounds", type=int, default=7, help="measured rounds per side")
     ap.add_argument("--warmup", type=int, default=2, help="discarded rounds per side")
     ap.add_argument("--model", help="value for CLEARN_MODEL")
-    ap.add_argument("--ltm", action="store_true", help="set CLEARN_LTM=1")
+    ap.add_argument("--loops", action="store_true", help="set CLEARN_LOOPS=1")
     ap.add_argument(
         "--profile",
         choices=["compile", "run", "both"],
@@ -104,8 +104,8 @@ def main() -> int:
     env = dict(os.environ)
     if args.model:
         env["CLEARN_MODEL"] = args.model
-    if args.ltm:
-        env["CLEARN_LTM"] = "1"
+    if args.loops:
+        env["CLEARN_LOOPS"] = "1"
     if args.profile:
         env["CLEARN_PROFILE"] = args.profile
     if args.compile_iters is not None:

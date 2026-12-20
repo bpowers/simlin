@@ -27,8 +27,7 @@ pub enum DiagnosticSeverity {
 /// test's arm predicate all select on this one enumeration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DiagnosticCategory {
-    /// An `EquationError`: a parse, lowering or fragment-compile failure of
-    /// one equation, with a span into its text.
+    /// An `EquationError`: something wrong with one equation, with a span into its text.
     Equation,
     /// An `Error` raised against the model as a whole (a cycle, a duplicate
     /// name, a bad table) or as an advisory about it.

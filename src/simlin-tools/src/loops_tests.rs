@@ -2177,7 +2177,7 @@ fn every_polarity_of_a_loop_has_a_name() {
 ///
 /// Run with: scripts/gates.sh --nocapture the_largest_corpus_models_loops_are_analyzed_within_bounds
 #[test]
-#[ignore = "compiles World3 and C-LEARN under the LTM overlay; run under the gates profile"]
+#[ignore = "finds the loops of World3 and C-LEARN; run under the gates profile"]
 fn the_largest_corpus_models_loops_are_analyzed_within_bounds() {
     for path in [
         "../../test/metasd/WRLD3-03/wrld3-03.mdl",

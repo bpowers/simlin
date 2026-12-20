@@ -901,11 +901,10 @@ impl VariableMeaning {
             ),
         };
         let (mut markings, variable_initial) = Markings::of(compat, macros);
-        // Only a stock and a flow carry a non-negative marking: the compiler
-        // reads it of no other variable (`VariableSource::from`, `db::sync`),
-        // so one an auxiliary holds means nothing, and a save that loses it
-        // (the XMILE and MDL writers write it for no other variable, and the
-        // JSON reader reads it of none) changes nothing.
+        // Only a stock and a flow carry a non-negative marking: XMILE 1.0 has it
+        // for no other variable, the XMILE and MDL writers write it for none and
+        // the JSON reader reads it of none, so to lose the one that an auxiliary
+        // holds changes nothing.
         markings.non_negative &= matches!(kind, Kind::Stock | Kind::Flow);
         // A table alone has no equation, whatever stands where one would be
         // (nothing, or the MDL sentinel): the compiler's verdict, asked of

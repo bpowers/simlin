@@ -4,12 +4,11 @@ A queue is a stock of XMILE's (1.0, sections 3.7.3 and 4.2) that keeps what ente
 Simlin opens, shows, edits and saves one, and does not simulate it.
 
 A model with a queue, or with a flow that is marked as a queue's overflow, is refused when it is run, in the variable that has it: `queues are opened and saved, but not simulated`.
-That is said in one place, `not_run` in `src/simlin-engine/src/simulation/project.rs`, and its code is `ErrorCode::NotSimulated`.
+That is said in one place, `not_run` in `src/simlin-engine/src/project.rs`, and its code is `ErrorCode::NotSimulated`.
 It is not a fault of the model, so no edit is refused for it.
 
 **Why.**
 No model is known that has one.
-What the bytecode VM does for a queue (`src/simlin-engine/src/queue*.rs`, which no host runs a model by) is not what isee says that Stella does, as [below](#what-isee-says-of-them).
 To simulate one takes the answers of someone who has Stella, or a real model with a recorded run.
 
 ## What a file has
@@ -36,15 +35,13 @@ To simulate one takes the answers of someone who has Stella, or a real model wit
 
 ## What isee says of them
 
-For whoever simulates them, and where the bytecode VM does something else.
+For whoever simulates them.
 The pages are ["Queue Computation"](https://www.iseesystems.com/resources/help/v3/Content/08-Reference/05-Computational_Details/Queues.htm), ["Flow prioritization"](https://www.iseesystems.com/resources/help/v3/Content/08-Reference/05-Computational_Details/Flow_prioritization.htm), ["Equation Tab"](https://www.iseesystems.com/resources/help/v3/Content/08-Reference/01-ObjectsAndProperties/01-BuildingBlocks/07-SharedProperties/Equation_tab.htm) and ["Initializing Discrete Stocks"](https://www.iseesystems.com/resources/help/v3/Content/08-Reference/05-Computational_Details/InitializingDiscreteStocks.htm).
 
-| | isee, or XMILE | The bytecode VM |
-|---|---|---|
-| An overflow while a flow before it moves something | "As long as at least one of the prior flows processes material ... an overflow will always be 0" | It takes what the first was refused |
-| An overflow to a stock or a cloud | It drains the whole queue (XMILE 3.7.3) | It takes what the first was refused |
-| Several inflows in one step | "Each nonzero inflow will deliver a batch", the highest priority first | They make one batch |
-| A queue that feeds a queue | One batch in each step | All of it |
-| Several queues that feed one conveyor, with `one_at_a_time` | One batch from one of them in each step | One from each |
-| What a queue starts with | A list gives its batches | A list is refused |
-| What enters and leaves in one step | It may, as here; where an inflow waits for an outflow, a step later | It may, and such a model is refused |
+- An overflow moves nothing while a flow before it moves something: "As long as at least one of the prior flows processes material ... an overflow will always be 0".
+- An overflow to a stock or a cloud drains the whole queue (XMILE 3.7.3).
+- "Each nonzero inflow will deliver a batch", the highest priority first.
+- A queue that feeds a queue gives it one batch in each step.
+- Of several queues that feed one conveyor with `one_at_a_time`, one gives one batch in each step.
+- A list as what a queue starts with gives its batches.
+- What enters may leave in the same step; where an inflow waits for an outflow, a step later.

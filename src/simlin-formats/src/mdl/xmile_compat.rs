@@ -244,9 +244,9 @@ impl XmileFormatter {
         // the literal token `self` (issue #559).
         //
         // xmutil emits `self` for self-references (Variable::OutputComputable
-        // parity), but the engine only ever un-rewrites a *bare* `self` back
-        // to the enclosing variable inside `PREVIOUS()`/`SIZE()` arguments
-        // (`builtins_visitor.rs` `self_allowed` Var arm). A *subscripted*
+        // parity), but the engine only ever reads a *bare* `self` as the
+        // enclosing variable, inside `PREVIOUS()`/`SIZE()` arguments. A
+        // *subscripted*
         // self-reference -- `self[..]`, the C-LEARN
         // `Emissions with cumulative constraints[COP,tNext] = ... [COP,tPrev]`
         // idiom -- is an `Expr0::Subscript`, whose arm never inspects the
@@ -365,9 +365,8 @@ impl XmileFormatter {
     /// The MDL importer writes equation text into `datamodel::Equation`, and
     /// that text is read back by *our* equation lexer -- so the quoting rule
     /// here belongs to the equation language, not to MDL, and it is
-    /// [`simlin_base::ast::needs_quoting`]: the same predicate `ast::print_ident` and
-    /// `ltm_augment::quote_ident` use. This used to be
-    /// [`quoted_space_to_underbar`], which quotes only on `.`, and that missed
+    /// [`simlin_base::ast::needs_quoting`]: the same predicate `ast::print_ident`
+    /// uses. [`quoted_space_to_underbar`] quotes only on `.`, which misses
     /// every other name our lexer cannot read bare (GH #976). Two examples from
     /// the checked-in corpus: `Marg Capital'Energy per Capital` emitted a bare
     /// `'`, which our lexer reads as the TRANSPOSE operator, and
@@ -460,8 +459,7 @@ impl XmileFormatter {
         // the same name, the rewrite silently pre-empts it: the macro body and
         // any selector arguments are discarded and the macro never runs. Vensim
         // semantics are the opposite -- a project macro shadows the like-named
-        // builtin (resolved in `builtins_visitor.rs` before alias/modulo/
-        // builtin handling), so the macro must reach that resolver intact.
+        // builtin -- so the macro must reach the compiler as a call.
         //
         // The `ramp from to` arm carried exactly this hazard and was the one
         // C-LEARN tripped; it has been removed so a `RAMP FROM TO(...)` call
@@ -548,7 +546,7 @@ impl XmileFormatter {
                 }
             }
             "quantum" => {
-                // QUANTUM(x, q) passes through as a VM builtin
+                // QUANTUM(x, q) is the engine's own builtin
                 if args.len() >= 2 {
                     return format!(
                         "QUANTUM({}, {})",
@@ -2389,8 +2387,8 @@ mod tests {
     #[test]
     fn test_ramp_from_to_survives_as_macro_call() {
         // `RAMP FROM TO` is not a native builtin: a model that uses it must
-        // define a same-named `:MACRO:`, which the compile-time macro-shadows-
-        // everything precedence (`builtins_visitor.rs`) resolves. The formatter
+        // define a same-named `:MACRO:`, which the compiler takes before any
+        // builtin. The formatter
         // must therefore leave the call intact as `RAMP_FROM_TO(...)` so that
         // resolution can apply -- it must NOT rewrite it into a hardcoded
         // linear `(xfrom) + RAMP(slope, tstart, tend)` at import time (which

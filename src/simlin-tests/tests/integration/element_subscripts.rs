@@ -79,7 +79,7 @@ fn load(json_text: &str) -> simlin_base::datamodel::Project {
     project.into()
 }
 
-/// Simulate `project` (no LTM) and return every saved series by name.
+/// Simulate `project` and return every saved series by name.
 fn simulate(project: &simlin_base::datamodel::Project) -> (Results, HashMap<String, Vec<f64>>) {
     let results = simulated(project);
     let series: HashMap<String, Vec<f64>> = results

@@ -251,9 +251,8 @@ impl Evidence {
             .collect()
     }
 
-    /// The model's diagnostics as the engine collects them (the model as
-    /// written, without the LTM overlay: an analysis's advisories belong to
-    /// the analysis), each under its id. Project-level diagnostics, which
+    /// The model's diagnostics as the engine collects them (an
+    /// analysis's advisories belong to the analysis), each under its id. Project-level diagnostics, which
     /// belong to no model, are the model's too, since they stop it compiling.
     /// Where none of these is an error and the model does not run all the same,
     /// for its clock or for a model that it uses, that is one.

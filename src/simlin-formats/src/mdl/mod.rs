@@ -100,7 +100,7 @@ pub fn project_to_mdl(project: &Project) -> Result<String> {
 ///   - groups: a multi-word group name (the reader truncates the banner at the
 ///     first whitespace) and a group's documentation (dropped on re-import);
 ///   - `loop_metadata`: every entry (named loop, described unnamed loop,
-///     hidden-loop marker, unnamed LTM pin) -- MDL has no construct for any of
+///     hidden-loop marker, unnamed pinned loop) -- MDL has no construct for any of
 ///     it (`warn_dropped_loop_metadata`).
 ///
 ///   Each names the affected variable, dimension, group, or loop.

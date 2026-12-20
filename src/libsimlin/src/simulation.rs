@@ -24,8 +24,8 @@ use crate::{
     store_ffi_error, SimState, SimlinErrorCode, SimlinModel, SimlinSim,
 };
 
-/// Internal/instrumentation variables (e.g. LTM `$time`, `$dt`) start
-/// with `$` and should not be visible to callers.
+/// A variable whose name begins with `$` is an internal one, which callers do not
+/// see.
 fn is_internal_var(name: &str) -> bool {
     name.starts_with('$')
 }

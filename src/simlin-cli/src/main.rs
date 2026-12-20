@@ -559,15 +559,14 @@ fn report_stop(stopped: Option<Error>) {
     }
 }
 
-/// Whether a VM-build failure is already explained by the diagnostics printed
+/// Whether why there is no run is already explained by the diagnostics printed
 /// before it.
 ///
 /// `NotSimulatable` is the generic "this model has model-level errors" signal,
 /// so it adds nothing once those errors have been printed. It is redundant only
 /// when a real *error* was printed: `has_model_errors` counts `Error`-severity
 /// diagnostics only, so a model whose sole diagnostic is an advisory warning
-/// still reports why its simulation could not be built (GH #919 -- warnings
-/// used to set the flag and swallow this).
+/// still reports why its simulation could not be built (GH #919).
 ///
 /// pattern: Functional Core -- pure, so the suppression rule is directly testable.
 fn simulation_error_is_redundant(err: &Error, formatted: &FormattedErrors) -> bool {

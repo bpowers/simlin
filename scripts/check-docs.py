@@ -12,7 +12,7 @@ Checks:
 
 Paths are resolved relative to the file's directory first, then that
 directory's `src/` (the conventional source root of a crate or package, so a
-crate's CLAUDE.md can name `db/query.rs` rather than `src/db/query.rs`), then
+crate's CLAUDE.md can name `lower/mod.rs` rather than `src/lower/mod.rs`), then
 repo root.
 
 Does NOT check:
@@ -57,7 +57,7 @@ def blank_inline_code_spans(content: str) -> str:
 def relative_bases(file_dir: Path, repo_root: Path) -> tuple[Path, ...]:
     """Directories a relative reference is tried against, in order: the file's
     own directory, its `src/` subdirectory (the conventional source root of a
-    crate or package, so a crate's CLAUDE.md can say `db/query.rs`), then the
+    crate or package, so a crate's CLAUDE.md can say `lower/mod.rs`), then the
     repo root.  `resolve_path` and `is_git_ignored` both read this list so an
     existence check and an ignore check always agree on what a reference names."""
     return (file_dir, file_dir / "src", repo_root)

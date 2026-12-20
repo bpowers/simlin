@@ -28,9 +28,9 @@ SAMPLE UNTIL = INTEG( (1-STEP(1,lastTime))*(input-SAMPLE UNTIL)/TIME STEP$, init
   stock **holds (freezes)** whatever value it last sampled.
 
 The engine's `STEP(height, t)` returns `height` when `time + dt/2 > t`,
-else 0 (`vm.rs::step`); `RAMP(slope, start, end)` returns 0 for
+else 0 ; `RAMP(slope, start, end)` returns 0 for
 `time <= start`, `slope*(time-start)` for `start < time < end`, and
-`slope*(end-start)` for `time >= end` (`vm.rs::ramp`). Vensim `INTEG`'s
+`slope*(end-start)` for `time >= end`. Vensim `INTEG`'s
 value at step `k` (t = k) is `init + integral` evaluated with forward
 Euler (`SU[k+1] = SU[k] + dt*flow[k]`, flow read at time `k` with the
 current stock value -- the same convention the `macro_stock` fixture

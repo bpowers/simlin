@@ -220,7 +220,7 @@ impl SpecsChange {
     }
 
     /// `specs` with these changes: the one statement of what a plan's specs
-    /// do to a model's, for the staged copy and for the VM alike.
+    /// do to a model's, for the staged copy and for the run alike.
     fn applied_to(&self, specs: &datamodel::SimSpecs) -> datamodel::SimSpecs {
         let mut specs = specs.clone();
         if let Some(start) = self.start {

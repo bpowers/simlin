@@ -1819,7 +1819,7 @@ impl MdlPrintVisitor<'_> {
     /// after when one is given (XMILE 1.0 section 3.5.4). Vensim's
     /// `PULSE(start, width)` is 1 from `start` for `width`
     /// (vensim.com/documentation/fn_pulse.html). So the call is written as
-    /// the comparison the engine's own `vm::pulse` makes, `first <= Time <
+    /// the comparison the engine's own PULSE makes, `first <= Time <
     /// first + TIME STEP`, on each interval. An interval that is not a
     /// number in the equation decides which at run time, as the engine does:
     /// one at or below zero is a single pulse.
@@ -1889,9 +1889,9 @@ impl Visitor<String> for MdlPrintVisitor<'_> {
                     .implied_reference(id.as_str(), self.lhs, argument, bare)
             }),
             Expr0::App(UntypedBuiltinFn(func, args), _) => {
-                // The engine reads a MODULO call as its MOD operator
-                // (`builtins_visitor`), unless the project defines a MODULO
-                // macro; a variable of that name is no function.
+                // The engine reads a MODULO call as its MOD operator unless the
+                // project defines a MODULO macro; a variable of that name is no
+                // function.
                 if func == "modulo" && args.len() == 2 && !self.ctx.macros.contains("modulo") {
                     return self.write_modulus(&args[0], &args[1]);
                 }
@@ -2678,8 +2678,8 @@ fn warn_group_lossiness(group: &datamodel::ModelGroup, warnings: &mut Vec<Export
 /// dropped on export. Four arms, each of which a user would miss: a named
 /// loop (its name and description), an unnamed loop with a description, a
 /// hidden-loop marker (`deleted`), and an unnamed non-deleted entry -- which
-/// is not inert: `db/sync.rs` treats every non-deleted entry as an LTM
-/// pinned loop and layout uses it as a fallback, so dropping it changes
+/// is not inert: every non-deleted entry is a pinned loop, whose scores are
+/// always worked out, and layout uses it as a fallback, so dropping it changes
 /// analysis, not just labels.
 fn warn_dropped_loop_metadata(model: &datamodel::Model, warnings: &mut Vec<ExportWarning>) {
     for lm in &model.loop_metadata {
@@ -4770,8 +4770,7 @@ impl MdlWriter {
     fn write_sim_specs(&mut self, sim_specs: &datamodel::SimSpecs) {
         // The time unit is a units field like a variable's, so it goes through
         // the same choke point. A model that names no time unit is written
-        // with the name the engine checks it under
-        // (`units_check::model_time_units`): the reader gives an empty field
+        // with the name the engine checks it under: the reader gives an empty field
         // its own default and reads a bare range as dimensionless, and either
         // would be a different unit on the way back.
         let units = sim_specs

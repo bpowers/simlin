@@ -17,7 +17,7 @@
 //! | `simulation`    | Simulation lifecycle (create, run, set values, reset) |
 //! | `results`       | Standalone results handles (Vensim VDF import)      |
 //! | `serialization` | Serialize to protobuf, JSON, XMILE, MDL, SVG        |
-//! | `analysis`      | Feedback-loop / causal-link analysis, LTM scores    |
+//! | `analysis`      | Feedback loops and causal links, with their scores  |
 //! | `patch`         | JSON patch application and error collection          |
 //! | `tools`         | The agent tool catalog and tool sessions             |
 //! | `lock_order`    | The crate's lock order, checked where a lock is taken |
@@ -52,13 +52,11 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 // `-C lto` only for a target whose every crate type allows it, and this
 // crate's rlib does not).
 //
-// Measured with src/engine/bench/clearn-alloc.mjs on C-LEARN v77 with LTM
-// (node 22 and 24, at `opt-level = "z"` without LTO): the salsa compile, ~34M
-// mostly sub-128-byte allocations, takes 0.72-0.75x the time it takes on
-// dlmalloc, dispose 0.52x, the allocation-free run is unchanged, and the whole
-// open-compile-run pipeline 0.83-0.85x. The costs are +5% peak `memory.size`
-// (wasmalloc keeps at least one 64 KiB page per size class in use) and about
-// 9 KiB of optimized bundle. `allocator` has what is added to it.
+// What it is worth is measured with src/engine/bench/clearn-alloc.mjs: opening a
+// large Vensim file, where most is many small things that are made and dropped, takes a
+// fifth less time than on dlmalloc. It costs some memory (at least one 64 KiB page for
+// each size of thing in use) and some of the module's size. `allocator` has what is
+// added to it.
 #[cfg(target_arch = "wasm32")]
 mod allocator;
 #[cfg(target_arch = "wasm32")]
@@ -322,10 +320,8 @@ pub enum SimlinUnitErrorKind {
 
 /// Severity of an error detail. Distinguishes hard errors (the model cannot be
 /// simulated, or a value is wrong) from advisory warnings (the model is still
-/// usable, e.g. the LTM auto-flip-to-discovery advisory). Defaults to `Error`
-/// so the common case (compile/parse/unit errors) keeps its meaning; the LTM
-/// diagnostic pipeline marks its advisories `Warning` so callers (pysimlin's
-/// `check()`, the TS engine) can present them without claiming the model is
+/// usable, e.g. an element that has no equation), so that callers (pysimlin's
+/// `check()`, the TS engine) can present those without claiming the model is
 /// broken.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
