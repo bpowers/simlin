@@ -108,8 +108,8 @@ else
     size=$(wc -c < public/static/css/sd-component.css)
     if [ "$size" -lt 1024 ]; then
         fail "public/static/css/sd-component.css is suspiciously small ($size bytes)"
-    elif ! LC_ALL=C grep -q 'simlinCanvas' public/static/css/sd-component.css; then
-        fail "public/static/css/sd-component.css does not contain expected diagram canvas styles"
+    elif ! LC_ALL=C grep -q '\.still-' public/static/css/sd-component.css; then
+        fail "public/static/css/sd-component.css does not contain the still picture's styles (src/diagram/StaticDiagram.module.css)"
     elif ! LC_ALL=C grep -q -- '--color-primary' public/static/css/sd-component.css; then
         fail "public/static/css/sd-component.css does not contain expected theme styles"
     elif ! LC_ALL=C grep -q 'KaTeX_Main' public/static/css/sd-component.css; then
