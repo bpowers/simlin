@@ -323,7 +323,7 @@ async function signOut(page: Page): Promise<void> {
 test('signing out waits for the project that was just left', async ({ page }) => {
   await site.keep('out', model());
   await site.open(page, 'out');
-  server.delay = 1000;
+  server.delay = 3000;
   await drag(page, [400, 300], [450, 380]);
   await exit(page);
   await signOut(page);

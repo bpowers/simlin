@@ -37,7 +37,7 @@ const viewBox = { x: 0, y: 0, width: 1280, height: 900 };
 const drawn = (page: Page): Promise<string[]> =>
   page.getByRole('list', { name: 'In this diagram' }).getByRole('listitem').allTextContents();
 /** What is drawn at once: sooner than the slowed worker has answered. */
-const atOnce = (page: Page) => expect.poll(() => drawn(page), { timeout: 500, intervals: [20] });
+const atOnce = (page: Page) => expect.poll(() => drawn(page), { timeout: 1200, intervals: [20] });
 const nameField = (page: Page) => page.getByRole('textbox', { name: 'Name', exact: true });
 const canvas = (page: Page) => page.locator('.simlin-canvas canvas');
 const element = (model: JsonModel, name: string): JsonViewElement & { x: number; y: number } =>
@@ -319,7 +319,7 @@ test('an edit the worker refuses goes back, says so, and leaves what was saved',
   const picture = () => page.screenshot({ clip: { x: 300, y: 200, width: 400, height: 400 } });
   await page.waitForTimeout(2000);
   const before = await picture();
-  await holdWorker(page, { delay: 700, refuse: 1 });
+  await holdWorker(page, { delay: 1500, refuse: 1 });
   const saves = site.saves;
   await drag(page, [400, 300], [420, 500]);
   // Made on top of it, and gone with it.
@@ -487,7 +487,7 @@ test.describe('with fingers', () => {
   test('a model is made, moved, bent, looked around in, deleted, undone, saved and opened again', async ({ page }) => {
     await site.keep('touched', { views: [{ elements: [], viewBox }] });
     await site.open(page, 'touched');
-    await holdWorker(page, { delay: 700 });
+    await holdWorker(page, { delay: 1500 });
 
     await tool(page, 'Stock');
     await touch(page, [[600, 400]]);
