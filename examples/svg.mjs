@@ -2,7 +2,7 @@
 
 import { readFileSync } from 'fs';
 
-import { Project } from '@simlin/engine';
+import { Project } from '../src/engine/lib/index.js';
 
 const [file] = process.argv.slice(2);
 const contents = readFileSync(file);
