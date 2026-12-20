@@ -405,3 +405,78 @@ fn a_line_is_in_the_order_of_the_equation() {
         }
     }
 }
+
+/// An array that goes into a person's own module, comes out of one, or is given to a
+/// function of theirs is lined up with where it goes, as in an equation. One that has
+/// more or fewer elements there is refused.
+#[test]
+fn an_array_goes_into_a_module_and_out_by_what_maps() {
+    let head = "dim D = a b c\ndim P = b c of D\ndim F = c a b\ndim G = i j k\nmap G -> D: i=b j=c k=a\n\
+        dim N = 3\ndim O = 3\nx[D] = D * 10\nw[G] = G * 100\nz[P] = P * 1000\ncount[N] = N";
+    let into = |from: &str, over: &str, out: &str| {
+        format!("module m = sub in<-{from}\nmodel sub\nin[{over}] = 0\nout[{over}] = {out}\n")
+    };
+    let function = "\nmodel f(in) = out\nin = 0\nout = in + 1";
+    for (read, rest, names, want) in [
+        (
+            "y[D] = m.out",
+            into("w", "D", "in * 2"),
+            ["a", "b", "c"],
+            [600.0, 200.0, 400.0],
+        ),
+        (
+            "y[G] = m.out[*]",
+            into("w", "D", "in * 2"),
+            ["i", "j", "k"],
+            [200.0, 400.0, 600.0],
+        ),
+        (
+            "y[G] = m.out[*]",
+            into("x", "G", "in + G"),
+            ["i", "j", "k"],
+            [21.0, 32.0, 13.0],
+        ),
+        (
+            "y[F] = m.out[F]",
+            into("x", "F", "in + 1"),
+            ["a", "b", "c"],
+            [11.0, 21.0, 31.0],
+        ),
+        (
+            "y[O] = m.out[O]",
+            into("count", "O", "in + 1"),
+            ["1", "2", "3"],
+            [2.0, 3.0, 4.0],
+        ),
+        (
+            "y[G] = RANK(m.out[*], 1)",
+            into("x", "D", "0 - in"),
+            ["i", "j", "k"],
+            [2.0, 1.0, 3.0],
+        ),
+        (
+            "y[D] = f(w[*])",
+            function.into(),
+            ["a", "b", "c"],
+            [301.0, 101.0, 201.0],
+        ),
+        (
+            "y[G] = f(x)",
+            function.into(),
+            ["i", "j", "k"],
+            [21.0, 31.0, 11.0],
+        ),
+    ] {
+        let text = format!("{head}\n{read}\n{rest}");
+        for (name, want) in names.iter().zip(want) {
+            check(&[(&text, &format!("y[{name}]"), &[want])]);
+        }
+    }
+    for (from, over, whose) in [("x", "P", "d"), ("z", "D", "p"), ("count", "D", "n")] {
+        let text = format!("{head}\ny = SUM(m.out[*])\n{}", into(from, over, "in"));
+        let says = format!(
+            "in its connection from '{from}' to 'm\u{b7}in', '{from}' is an array over '{whose}' where one value belongs"
+        );
+        refuse(&[(&text, FindingKind::Dimensions, &says)]);
+    }
+}
