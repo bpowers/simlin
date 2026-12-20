@@ -6,11 +6,18 @@
 //!
 //! A save into a file is given the project and the file and no list of the edits
 //! made between, so a rename is told from what it leaves: one name gone, another
-//! come, and all around them the same. It matters for what only the file knows
-//! of the variable, which should follow it (a graph that plots it, a range for
-//! its slider); what the project knows is written either way. One that is not
-//! told is a variable deleted and another made, so what is said of a deleted one
-//! is said of it, where a wrong one would have a graph show another variable.
+//! come, and all around them the same.
+//!
+//! So it is a guess, and it bears on what only the file knows of the variable: a
+//! graph that plots it, a range for its slider. What the project knows is written
+//! either way, and read back, so a wrong guess never changes the model. It costs
+//! this:
+//! - a variable taken for another renamed keeps the other's unread parts, and a
+//!   graph of the other shows it, with nothing said;
+//! - a rename that is not seen is a variable deleted and one made. The unread
+//!   parts go, and the save says what still names the old one.
+//!
+//! The first is the worse, so where the signs disagree it is no rename.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
@@ -66,7 +73,6 @@ fn of_model(before: &Model, after: &Model) -> Renames {
         renamed: BTreeMap::new(),
     };
     found.by_use(&was, &is);
-    found.by_place(before, after);
     found.by_definition(before, after);
     let spelled = |name: String| is[&name].get_ident().to_string();
     Renames {
@@ -98,25 +104,6 @@ impl Found<'_> {
         }
     }
 
-    /// One that is drawn where the other was and has its equation. The place alone
-    /// says nothing, since the layout may give a new variable that of a deleted one.
-    fn by_place(&mut self, before: &Model, after: &Model) {
-        for (View::StockFlow(was), View::StockFlow(is)) in before.views.iter().zip(&after.views) {
-            let left = was.elements.iter().filter_map(place);
-            let left = only(left.filter(|(_, name)| self.gone.contains_key(name)));
-            let new = is.elements.iter().filter_map(place);
-            let new = only(new.filter(|(_, name)| self.come.contains_key(name)));
-            for (at, from) in left {
-                if let (Some(from), Some(Some(to))) = (from, new.get(&at))
-                    && let (Some(was), Some(is)) = (self.gone.get(&from), self.come.get(to))
-                    && computes_the_same(was, is)
-                {
-                    self.pair(&from, to);
-                }
-            }
-        }
-    }
-
     /// One that equations read where they read the other, with nothing else in
     /// them changed, and that they agree on: a variable that two have taken the
     /// place of, or one that has taken the place of two, was not renamed.
@@ -143,45 +130,41 @@ impl Found<'_> {
         }
     }
 
-    /// The only one that is defined as the only other was, unless a view draws
-    /// both, which would then have drawn them in one place.
+    /// The only one that is defined as the only other was: of those in one place, by
+    /// what they compute, then of all, unless a view draws both, in two places. The
+    /// place alone says nothing, since the layout may give a new variable that of a
+    /// deleted one.
     fn by_definition(&mut self, before: &Model, after: &Model) {
-        let drawn = |model: &Model| -> HashSet<String> {
-            let views = model.views.iter();
-            let drawn = views.flat_map(|View::StockFlow(view)| view.elements.iter());
-            let names = drawn.filter_map(ViewElement::get_name);
-            names.map(|name| canonicalize(name).into_owned()).collect()
-        };
-        let (before, after) = (drawn(before), drawn(after));
-        let definition = |variable: &Variable| {
-            let mut variable = variable.clone();
-            variable.set_ident(String::new());
-            format!("{variable:?}")
-        };
-        let gone = only(
-            self.gone
-                .iter()
-                .map(|(n, v)| (definition(v), n.to_string())),
-        );
-        let come = only(
-            self.come
-                .iter()
-                .map(|(n, v)| (definition(v), n.to_string())),
-        );
-        for (definition, from) in gone {
-            if let (Some(from), Some(Some(to))) = (from, come.get(&definition))
-                && !(before.contains(&from) && after.contains(to))
-            {
-                self.pair(&from, to);
+        let (was, is) = (places(before), places(after));
+        for by_place in [true, false] {
+            let known_by = |name: &str, variable: &Variable, places: &Places| {
+                let place = places.get(name).filter(|_| by_place).copied();
+                if place.is_some() {
+                    let computes = match variable {
+                        Variable::Module(module) => module.model_name.clone(),
+                        _ => format!("{:?}", variable.expression_texts()),
+                    };
+                    return (place, computes);
+                }
+                let mut variable = variable.clone();
+                variable.set_ident(String::new());
+                (place, format!("{variable:?}"))
+            };
+            let all = |all: &BTreeMap<&String, &&Variable>, places| {
+                only(
+                    all.iter()
+                        .map(|(n, v)| (known_by(n, v, places), n.to_string())),
+                )
+            };
+            let come = all(&self.come, &is);
+            for (known_by, from) in all(&self.gone, &was) {
+                if let (Some(from), Some(Some(to))) = (from, come.get(&known_by))
+                    && (by_place || !(was.contains_key(&from) && is.contains_key(to)))
+                {
+                    self.pair(&from, to);
+                }
             }
         }
-    }
-}
-
-fn computes_the_same(was: &Variable, is: &Variable) -> bool {
-    match (was, is) {
-        (Variable::Module(was), Variable::Module(is)) => was.model_name == is.model_name,
-        _ => was.expression_texts() == is.expression_texts(),
     }
 }
 
@@ -195,25 +178,32 @@ fn only<K: Hash + Eq, V>(all: impl Iterator<Item = (K, V)>) -> HashMap<K, Option
     only
 }
 
-/// Where a variable is drawn, and its canonical name.
-fn place(element: &ViewElement) -> Option<((u64, u64), String)> {
-    let (x, y) = match element {
-        ViewElement::Aux(e) => (e.x, e.y),
-        ViewElement::Stock(e) => (e.x, e.y),
-        ViewElement::Flow(e) => (e.x, e.y),
-        ViewElement::Module(e) => (e.x, e.y),
-        ViewElement::Link(_)
-        | ViewElement::Alias(_)
-        | ViewElement::Cloud(_)
-        | ViewElement::Group(_) => return None,
-    };
-    let name = canonicalize(element.get_name()?).into_owned();
-    Some(((x.to_bits(), y.to_bits()), name))
+/// Where each variable that a view draws is first drawn, by its canonical name.
+type Places = HashMap<String, (u64, u64)>;
+
+fn places(model: &Model) -> Places {
+    let mut places = Places::new();
+    for View::StockFlow(view) in &model.views {
+        for element in view.elements.iter() {
+            let (name, x, y) = match element {
+                ViewElement::Aux(e) => (&e.name, e.x, e.y),
+                ViewElement::Stock(e) => (&e.name, e.x, e.y),
+                ViewElement::Flow(e) => (&e.name, e.x, e.y),
+                ViewElement::Module(e) => (&e.name, e.x, e.y),
+                ViewElement::Link(_)
+                | ViewElement::Alias(_)
+                | ViewElement::Cloud(_)
+                | ViewElement::Group(_) => continue,
+            };
+            let place = places.entry(canonicalize(name).into_owned());
+            place.or_insert((x.to_bits(), y.to_bits()));
+        }
+    }
+    places
 }
 
 /// The names at each place where two equations have other names, None when they
-/// differ in anything else. A path names an instance of a module first, and a
-/// rename of the instance changes that alone.
+/// differ in anything else.
 pub(crate) fn names_that_differ(was: &str, is: &str) -> Option<Vec<(String, String)>> {
     let read = |text| Lexer::new(text).collect::<Result<Vec<_>, _>>().ok();
     let (was, is) = (read(was)?, read(is)?);
@@ -229,13 +219,7 @@ pub(crate) fn names_that_differ(was: &str, is: &str) -> Option<Vec<(String, Stri
             return None;
         };
         let (was, is) = (canonicalize(was), canonicalize(is));
-        match (was.split_once('\u{b7}'), is.split_once('\u{b7}')) {
-            (None, None) => differ.push((was.into_owned(), is.into_owned())),
-            (Some((was, port)), Some((is, same))) if port == same => {
-                differ.push((was.to_string(), is.to_string()));
-            }
-            _ => return None,
-        }
+        differ.push((was.into_owned(), is.into_owned()));
     }
     Some(differ)
 }

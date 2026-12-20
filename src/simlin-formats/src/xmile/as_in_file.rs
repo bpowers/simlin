@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use simlin_base::canonicalize;
-use simlin_base::datamodel::{DimensionElements, Project, canonical_model_name};
+use simlin_base::datamodel::canonical_model_name;
 
 use super::merge::{Edit, Edited, in_quotes, paired, with_edits};
 use super::source::Source;
@@ -27,7 +27,7 @@ pub(super) fn as_in_file(
     edited: &Edited<'_>,
 ) -> Option<(String, String)> {
     let (was, is) = (Source::read(was)?, Source::read(is)?);
-    let spelled = spelled(file, edited.after);
+    let spelled = spelled(file);
     let mut edits = (respelled(&was, &spelled), respelled(&is, &spelled));
 
     let uid = |source: &Source<'_>, e: usize| source.value(e, "uid").map(|uid| uid.into_owned());
@@ -110,25 +110,16 @@ fn renumber(
     }
 }
 
-/// How the dimensions (true) and their elements (false) are written in a file, or
-/// else in the project, by their canonical names.
-fn spelled(file: &Source<'_>, project: &Project) -> HashMap<(bool, String), String> {
+/// How the dimensions (true) and their elements (false) are written in a file, by
+/// their canonical names.
+fn spelled(file: &Source<'_>) -> HashMap<(bool, String), String> {
     let mut spelled = HashMap::new();
-    let mut add = |is_dimension: bool, name: &str| {
-        let key = (is_dimension, canonicalize(name).into_owned());
-        spelled.entry(key).or_insert_with(|| name.to_string());
-    };
     if let Some(dimensions) = file.child(Source::ROOT, "dimensions") {
         for e in dimensions + 1..file.next(dimensions) {
             if let (tag @ ("dim" | "elem"), Some(name)) = (file.tag(e), file.value(e, "name")) {
-                add(tag == "dim", &name);
+                let key = (tag == "dim", canonicalize(&name).into_owned());
+                spelled.entry(key).or_insert_with(|| name.into_owned());
             }
-        }
-    }
-    for dimension in &project.dimensions {
-        add(true, &dimension.name);
-        if let DimensionElements::Named(elements) = &dimension.elements {
-            elements.iter().for_each(|name| add(false, name));
         }
     }
     spelled
@@ -147,10 +138,6 @@ fn respelled(source: &Source<'_>, spelled: &HashMap<(bool, String), String>) -> 
             continue;
         };
         let names = source.decoded(at.clone());
-        // An element's name may hold a comma, between quotes.
-        if names.contains('"') {
-            continue;
-        }
         let spell = |name: &str| {
             let key = (source.tag(e) == "dim", canonicalize(name).into_owned());
             spelled.get(&key).cloned().unwrap_or(name.to_string())

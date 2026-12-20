@@ -9,6 +9,7 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
+use quick_xml::escape::unescape;
 use quick_xml::events::Event;
 use quick_xml::events::attributes::Attribute;
 use quick_xml::name::QName;
@@ -30,8 +31,7 @@ struct Element {
 }
 
 impl<'a> Source<'a> {
-    /// None for a text that is not one well-formed element with what may
-    /// stand around it. It is taken apart by the parser the XMILE reader reads
+    /// None for a text that holds no well-formed element. It is taken apart by the parser the XMILE reader reads
     /// with, and without recursion.
     pub fn read(text: &'a str) -> Option<Source<'a>> {
         // The parser does not count a byte-order mark.
@@ -45,9 +45,6 @@ impl<'a> Source<'a> {
             let tag = from..mark + reader.buffer_position() as usize;
             match event {
                 Event::Start(_) | Event::Empty(_) => {
-                    if open.is_empty() && !elements.is_empty() {
-                        return None;
-                    }
                     let next = elements.len() + 1;
                     if matches!(event, Event::Start(_)) {
                         open.push(next - 1);
@@ -194,34 +191,11 @@ impl<'a> Source<'a> {
         normal.unwrap_or(Cow::Borrowed(raw))
     }
 
-    /// The text directly in an element, less any comment and what is inside its
-    /// children.
+    /// The text in an element that has nothing else in it; one that does not
+    /// unescape is taken as it is.
     pub fn text_of(&self, e: usize) -> String {
-        let mut reader = Reader::from_str(&self.text[self.inner(e)]);
-        let mut depth = 0;
-        let mut text = String::new();
-        while let Ok(event) = reader.read_event() {
-            match event {
-                Event::Eof => break,
-                Event::Start(_) => depth += 1,
-                Event::End(_) => depth -= 1,
-                _ if depth > 0 => {}
-                Event::Text(piece) => text.push_str(&piece),
-                Event::CData(piece) => text.push_str(&piece),
-                Event::GeneralRef(reference) => match reference.resolve_char_ref() {
-                    Ok(Some(c)) => text.push(c),
-                    _ => {
-                        let name: &str = &reference;
-                        match quick_xml::escape::resolve_predefined_entity(name) {
-                            Some(c) => text.push_str(c),
-                            None => text.push_str(&format!("&{name};")),
-                        }
-                    }
-                },
-                _ => {}
-            }
-        }
-        text
+        let raw = &self.text[self.inner(e)];
+        unescape(raw).unwrap_or(Cow::Borrowed(raw)).into_owned()
     }
 }
 

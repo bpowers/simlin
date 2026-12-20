@@ -46,17 +46,17 @@ pub(super) fn follow(file: &Source<'_>, edited: &Edited<'_>) -> (Vec<Edit>, Vec<
     let mut left: BTreeMap<String, BTreeMap<(String, String), usize>> = BTreeMap::new();
     let instances = instances(before);
     let root = canonical_model_name(before.default_model_name()).into_owned();
-    // The model that the walk is in, what holds things in it (a view, the
+    // The model that the walk is in; what holds things in it (a view, the
     // variables), and the thing that it is in there, or the element itself where
-    // nothing holds it; each with where it ends.
-    let mut model = (root.clone(), 0);
+    // nothing holds it, each with where it ends.
+    let mut model = root;
     let mut place = (0, 0);
     let mut thing = (0, 0);
     for e in file.all() {
         let (tag, end) = (file.tag(e), file.next(e));
         if matches!(tag, "model" | "macro") {
             let name = file.value(e, "name").unwrap_or_default();
-            model = (canonical_model_name(&name).into_owned(), end);
+            model = canonical_model_name(&name).into_owned();
         }
         if e >= thing.1 {
             thing = (e, if e < place.1 { end } else { e });
@@ -68,8 +68,13 @@ pub(super) fn follow(file: &Source<'_>, edited: &Edited<'_>) -> (Vec<Edit>, Vec<
             let Some((_, at)) = file.attribute(e, attribute) else {
                 continue;
             };
-            let model = if e < model.1 { &model.0 } else { &root };
-            match renamed(&file.decoded(at.clone()), model, &instances, renames, &gone) {
+            match renamed(
+                &file.decoded(at.clone()),
+                &model,
+                &instances,
+                renames,
+                &gone,
+            ) {
                 Mention::Same => {}
                 Mention::Renamed(name) => {
                     let quote = file.text[..at.start].chars().next_back();
@@ -160,7 +165,7 @@ fn renamed(
     let mut model = model.to_string();
     let mut changed = false;
     let mut names = Vec::new();
-    for name in parts(path) {
+    for name in path.split('.') {
         let canonical = canonicalize(name).into_owned();
         let renames = renames.get(&model);
         if renames.is_some_and(|r| r.deleted.contains(&canonical)) {
@@ -180,14 +185,4 @@ fn renamed(
         return Mention::Same;
     }
     Mention::Renamed(names.join(".") + elements)
-}
-
-/// The names of a path, which the periods outside quotes part.
-fn parts(path: &str) -> Vec<&str> {
-    let mut quoted = false;
-    let ends = |c: char| {
-        quoted ^= c == '"';
-        c == '.' && !quoted
-    };
-    path.split(ends).collect()
 }

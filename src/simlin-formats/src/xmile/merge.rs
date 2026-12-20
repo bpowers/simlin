@@ -17,7 +17,7 @@
 //! (`save_into`).
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::hash::Hash;
 use std::ops::Range;
 
@@ -59,12 +59,13 @@ pub(super) fn merged(
         renames: edited.renames,
         model: None,
         edits,
-        prefixes: HashMap::new(),
+        prefixes: BTreeSet::new(),
         step: step(&file),
         crlf: file.text.contains("\r\n"),
         refused: false,
     };
     merge.element(Source::ROOT, Some(Source::ROOT), Source::ROOT);
+    merge.declare_prefixes();
     (!merge.refused).then(|| (with_edits(file.text, merge.edits), said))
 }
 
@@ -125,8 +126,6 @@ fn identity(source: &Source, e: usize, follow: &dyn Fn(&str) -> String) -> (Stri
         }
         "alias" if source.attribute(e, "uid").is_some() => value("uid").unwrap_or_default().into(),
         "inflow" | "outflow" | "var" | "parm" | "alias" => name(&source.text_of(e)),
-        // One a tool gave a name has no other fellow for it.
-        "gf" => String::new(),
         // The module's own name before the input's may be left out, and so may
         // the period before a name of the root model.
         "connect" | "connect2" => {
@@ -135,11 +134,7 @@ fn identity(source: &Source, e: usize, follow: &dyn Fn(&str) -> String) -> (Stri
             let input = to.rsplit('\u{b7}').next().unwrap_or_default();
             format!("{input} {}", end("from"))
         }
-        _ => {
-            let called = ["name", "module", "target", "from", "to", "binding"];
-            let called = called.iter().filter_map(|attribute| value(attribute));
-            called.map(|text| name(&text) + " ").collect()
-        }
+        _ => name(&value("name").unwrap_or_default()),
     };
     (tag.to_string(), id)
 }
@@ -147,11 +142,7 @@ fn identity(source: &Source, e: usize, follow: &dyn Fn(&str) -> String) -> (Stri
 /// The elements that take each other's place in a list whose order says
 /// something, so that one which is called otherwise than the one it stands
 /// where is that one, changed.
-const KNOWN_BY_PLACE: &[&str] = &["dim", "elem", "element", "connect"];
-
-/// Lists that `was` and `is` hold in an order of the writer's own, so theirs
-/// says nothing about the file's.
-const IN_NO_ORDER: &[&str] = &["xmile", "model", "variables"];
+const KNOWN_BY_PLACE: &[&str] = &["dim", "element", "connect"];
 
 struct Merge<'a> {
     file: &'a Source<'a>,
@@ -161,8 +152,8 @@ struct Merge<'a> {
     /// The canonical name of the model the walk is in.
     model: Option<String>,
     edits: Vec<Edit>,
-    /// The prefix the file has for each of the writer's own.
-    prefixes: HashMap<String, String>,
+    /// The prefixes of what is new, which the file may not declare.
+    prefixes: BTreeSet<String>,
     /// How much further in the file writes what is in an element.
     step: String,
     /// Whether the file ends its lines as Windows does.
@@ -183,10 +174,7 @@ impl Merge<'_> {
         if self.is.children(is).next().is_none() {
             let text = |source: &Source<'_>, e: Option<usize>| {
                 let e = e.filter(|&e| source.children(e).next().is_none());
-                let text = e.map(|e| source.text_of(e));
-                // What holds nothing has the end of a line between its tags.
-                text.filter(|text| !text.trim().is_empty())
-                    .unwrap_or_default()
+                e.map(|e| source.text_of(e)).unwrap_or_default()
             };
             let (before, now) = (text(self.was, was), text(self.is, Some(is)));
             if now != before {
@@ -272,23 +260,15 @@ impl Merge<'_> {
     /// width and a height (XMILE 1.0 section 5.1.2), and the writer gives a
     /// stock's centre and no size, so a stock the file gives a size keeps it.
     fn corner(&self, to: usize, axis: &str, was: &str, now: &str) -> String {
-        let of_file = |name| self.file.value(to, name)?.trim().parse::<f64>().ok();
+        let number = |text: &str| text.trim().parse::<f64>().ok();
+        let of_file = |name| number(&self.file.value(to, name)?);
         let size = if axis == "x" { "width" } else { "height" };
-        let (Some(at), Some(size)) = (of_file(axis), of_file(size)) else {
-            return now.to_string();
+        let corner = || {
+            let half = of_file(size)? / 2.0;
+            let is_corner = of_file(axis)? + half == number(was)?;
+            is_corner.then_some(number(now)? - half)
         };
-        let (Ok(was), Ok(now)) = (was.parse::<f64>(), now.parse::<f64>()) else {
-            return now.to_string();
-        };
-        let half = size / 2.0;
-        if at + half != was {
-            return now.to_string();
-        }
-        let corner = now - half;
-        let near = [corner, corner.next_up(), corner.next_down()];
-        // The one that is read back as the place it is.
-        let exact = near.into_iter().find(|corner| corner + half == now);
-        exact.unwrap_or(corner).to_string()
+        corner().map_or_else(|| now.to_string(), |corner| corner.to_string())
     }
 
     fn set_attribute(&mut self, to: usize, name: &str, value: &str) {
@@ -410,10 +390,7 @@ impl Merge<'_> {
                     // A pipe's bends are one thing, of which the reader leaves out
                     // those that turn nothing.
                     if !same && self.is.tag(child) == "pts" {
-                        let of_e: Vec<usize> = self.file.children(e).collect();
-                        let is_one_line = self.lead_of_children(e, &of_e).is_empty();
-                        let lead = if is_one_line { "" } else { &lead };
-                        let new = self.rendered(child, lead);
+                        let new = self.rendered(child, &lead);
                         self.edits.push((self.file.outer(e), new));
                     } else if !same {
                         self.element(e, fellow, child);
@@ -467,7 +444,8 @@ impl Merge<'_> {
         }
         // The lists whose order is another than it was, by the tag they are of; a
         // view is one list, drawn in order. Each place such a list has in the
-        // file takes what is in that place of `is`.
+        // file takes what is in that place of `is`. The variables are in an order of
+        // the writer's own, which says nothing about the file's.
         let parent = self.is.tag(is);
         let list = |child: usize| match parent {
             "view" => "",
@@ -479,7 +457,7 @@ impl Merge<'_> {
                 lists.entry(list(child)).or_default().push(*fellow);
             }
         }
-        lists.retain(|_, was| !IN_NO_ORDER.contains(&parent) && !was.is_sorted());
+        lists.retain(|_, was| parent != "variables" && !was.is_sorted());
         let mut moved: BTreeMap<&str, Vec<(Range<usize>, String)>> = BTreeMap::new();
         for (child, e, after) in kept {
             let place = self.file.outer(e);
@@ -504,19 +482,12 @@ impl Merge<'_> {
     /// For each child of `is`, the place in `was` of the one that it was, and for
     /// each of `was` whether it is still there.
     fn fellows(&self, was: &[usize], is: &[usize]) -> (Vec<Option<usize>>, Vec<bool>) {
-        // One that nothing changed is itself, among others that are called the
-        // same; then they are who they are called, in order.
-        let follow = |name: &str| self.follow(name);
-        let keys = |source: &Source<'_>, all: &[usize], follow: &dyn Fn(&str) -> String| {
-            let written = all
-                .iter()
-                .map(|&e| (String::new(), source.written(e).to_string()));
-            let called = all.iter().map(|&e| identity(source, e, follow));
-            [written.collect(), called.collect()]
+        let called = |source: &Source<'_>, all: &[usize], follow: &dyn Fn(&str) -> String| {
+            [all.iter().map(|&e| identity(source, e, follow)).collect()]
         };
         let (mut fellows, mut taken) = paired(
-            keys(self.was, was, &follow),
-            keys(self.is, is, &str::to_string),
+            called(self.was, was, &|name| self.follow(name)),
+            called(self.is, is, &str::to_string),
         );
         for at in 0..is.len() {
             let tag = self.is.tag(is[at]);
@@ -622,57 +593,39 @@ impl Merge<'_> {
         texts
     }
 
-    /// One of the writer's names with the prefix the file has for its namespace,
-    /// which is declared if the file has none.
+    /// One of the writer's names as the file has it, whose own elements may have a
+    /// prefix.
     fn prefixed(&mut self, name: &str, is_tag: bool) -> String {
-        let Some((ours, name)) = name.split_once(':') else {
-            // The file's own elements may have one.
-            let root = self.file.full_tag(Source::ROOT).split_once(':');
-            return match root {
-                Some((prefix, _)) if is_tag => format!("{prefix}:{name}"),
-                _ => name.to_string(),
-            };
-        };
-        if let Some(prefix) = self.prefixes.get(ours) {
-            return format!("{prefix}:{name}");
+        if let Some((prefix, _)) = name.split_once(':') {
+            self.prefixes.insert(prefix.to_string());
+            return name.to_string();
         }
-        let uri = match ours {
-            "isee" => XML_NS_ISEE,
-            _ => XML_NS_SIMLIN,
-        };
-        let file = self.file;
-        let declared: Vec<(&str, String)> = file
-            .attributes(Source::ROOT)
-            .into_iter()
-            .filter_map(|(name, value)| {
-                let prefix = file.text[name].strip_prefix("xmlns:")?;
-                Some((prefix, file.decoded(value).into_owned()))
-            })
-            .collect();
-        let known = declared
-            .iter()
-            .find(|(prefix, _)| *prefix == ours)
-            .or_else(|| declared.iter().find(|(_, of)| of == uri));
-        let prefix = match known {
-            Some((prefix, _)) => prefix.to_string(),
-            None => {
-                let at = self.end_of_attributes(Source::ROOT);
-                self.edits
-                    .push((at..at, format!(" xmlns:{ours}=\"{uri}\"")));
-                ours.to_string()
+        match self.file.full_tag(Source::ROOT).split_once(':') {
+            Some((prefix, _)) if is_tag => format!("{prefix}:{name}"),
+            _ => name.to_string(),
+        }
+    }
+
+    /// Declares each prefix that is new to the file.
+    fn declare_prefixes(&mut self) {
+        let at = self.end_of_attributes(Source::ROOT);
+        for (prefix, uri) in [("isee", XML_NS_ISEE), ("simlin", XML_NS_SIMLIN)] {
+            let declared = self.file.attributes(Source::ROOT).into_iter();
+            let mut declared = declared.map(|(name, _)| &self.file.text[name]);
+            let name = format!("xmlns:{prefix}");
+            if self.prefixes.contains(prefix) && !declared.any(|known| known == name) {
+                self.edits.push((at..at, format!(" {name}=\"{uri}\"")));
             }
-        };
-        self.prefixes.insert(ours.to_string(), prefix.clone());
-        format!("{prefix}:{name}")
+        }
     }
 }
 
 /// For each of `is` the place in `was` of the one with its key, and for each of
-/// `was` whether it is one's: by the first keys, then those left by the second. Of
+/// `was` whether it is one's: by the first keys, then those left by the next. Of
 /// several with one key the first is the first's.
-pub(super) fn paired<K: Hash + Eq>(
-    was: [Vec<K>; 2],
-    is: [Vec<K>; 2],
+pub(super) fn paired<K: Hash + Eq, const N: usize>(
+    was: [Vec<K>; N],
+    is: [Vec<K>; N],
 ) -> (Vec<Option<usize>>, Vec<bool>) {
     let mut fellows = vec![None; is[0].len()];
     let mut taken = vec![false; was[0].len()];

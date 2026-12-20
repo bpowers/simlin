@@ -13,10 +13,10 @@ use std::collections::HashMap;
 use rayon::prelude::*;
 use simlin_base::ast::print_ident;
 use simlin_base::datamodel::{
-    Aux, Compat, Dimension, DimensionElements, Dt, Equation, Project, StockFlow, Variable, View,
-    ViewElement, view_element,
+    Aux, Compat, DataSource, DataSourceKind, Dimension, DimensionElements, Dt, Equation, Module,
+    ModuleReference, Project, StockFlow, Variable, View, ViewElement, view_element,
 };
-use simlin_base::{ModelOperation, ModelPatch, ProjectOperation, ProjectPatch};
+use simlin_base::{ModelOperation, ModelPatch, ProjectOperation, ProjectPatch, canonicalize};
 use simlin_edit::apply_patch;
 use simlin_formats::{Saved, open_xmile, save_into_xmile, to_xmile};
 
@@ -562,6 +562,19 @@ fn set(ident: &str, equation: &str) -> ModelOperation {
     }
 }
 
+fn constant(name: &str, equation: &str) -> Aux {
+    Aux {
+        ident: name.to_string(),
+        equation: Equation::Scalar(equation.to_string()),
+        documentation: String::new(),
+        units: None,
+        gf: None,
+        ai_state: None,
+        uid: None,
+        compat: Compat::default(),
+    }
+}
+
 fn rename(from: &str, to: &str) -> ModelOperation {
     ModelOperation::RenameVariable {
         from: from.to_string(),
@@ -615,6 +628,10 @@ fn a_file_keeps_the_way_it_is_written() {
             "<aux name=\"a\"><eqn>\"b\" &lt; 2</eqn></aux>",
         ),
         (
+            r#"<aux name="a"><isee:range min="1"/></aux>"#,
+            "<aux name=\"a\"><isee:range min=\"1\"/><eqn>\"b\" &lt; 2</eqn></aux>",
+        ),
+        (
             r#"<aux name="a" isee:x="" />"#,
             "<aux name=\"a\" isee:x=\"\">\n\t\t\t\t<eqn>\"b\" &lt; 2</eqn>\n\t\t\t</aux>",
         ),
@@ -622,7 +639,8 @@ fn a_file_keeps_the_way_it_is_written() {
     .map(|(aux, edited)| (of(aux), of(edited)))
     .into();
     let doctype = "<!DOCTYPE xmile [ <!ENTITY e \"<x>\"> ]>\n<?go on?>\n<!-- <xmile> -->\n<xmile ";
-    let ways: [&dyn Fn(String) -> String; 5] = [
+    let ways: [&dyn Fn(String) -> String; 6] = [
+        &|text| text.replace("<model>", "<model name=\"main\">"),
         &|text| format!("\u{feff}{text}"),
         &|text| text.replace('\n', "\r\n"),
         &|text| text.replace(['\n', '\t'], ""),
@@ -638,6 +656,45 @@ fn a_file_keeps_the_way_it_is_written() {
         assert_eq!(saved, expected);
         assert_eq!(said, Vec::<String>::new());
     }
+
+    // An equation that is taken away takes nothing with it.
+    let ranged = |inside: &str| {
+        of(&format!(
+            "<aux name='a'>{inside}<isee:range min='0'/></aux>"
+        ))
+    };
+    let text = ranged("<eqn>1</eqn>");
+    assert_eq!(save_edit(&text, set("a", "")).0, ranged(""));
+    // What a name holds is escaped for the quotes it is between.
+    let (saved, _) = save_edit(&text, rename("a", "it's \"a\""));
+    assert_eq!(saved, text.replace("'a'", "'it&apos;s \"a\"'"));
+
+    // What is new has the prefix that the file's own elements have, and one that
+    // the file does not declare is declared once.
+    let plain = file("", "").replace(" xmlns:isee=\"http://iseesystems.com/XMILE\"", "");
+    let text = ways[5](plain);
+    let from_data = Compat {
+        data_source: Some(DataSource {
+            kind: DataSourceKind::Constants,
+            file: "a.csv".to_string(),
+            tab_or_delimiter: ",".to_string(),
+            row_or_col: "B2".to_string(),
+            cell: String::new(),
+        }),
+        ..Compat::default()
+    };
+    let two = ["c", "d"].map(|name| {
+        let mut new = constant(name, "1");
+        new.compat = from_data.clone();
+        ModelOperation::UpsertAux(new)
+    });
+    let edited = landed(&open(&text), vec![], two.into()).unwrap();
+    let saved = save(&text, &edited);
+    assert_eq!(saved.written_anew, None);
+    assert_eq!(saved.text.matches("<x:aux name=").count(), 2);
+    assert_eq!(saved.text.matches("<x:eqn>").count(), 2);
+    assert_eq!(saved.text.matches(" xmlns:simlin=").count(), 1);
+    assert!(!saved.text.contains("<aux"), "{}", saved.text);
 }
 
 /// What is new is written as the file writes: as far in, in the letters it gives a
@@ -789,18 +846,7 @@ fn equations_agree_on_a_rename() {
         let (a, z) = (("a", " isee:x=\"1\"", "1"), ("z", " isee:x=\"2\"", "2"));
         file("", &[a, z, ("b", "", b), ("d", "", d)].map(one).concat())
     };
-    let new = |name: &str| {
-        ModelOperation::UpsertAux(Aux {
-            ident: name.to_string(),
-            equation: Equation::Scalar("7".to_string()),
-            documentation: String::new(),
-            units: None,
-            gf: None,
-            ai_state: None,
-            uid: None,
-            compat: Compat::default(),
-        })
-    };
+    let new = |name: &str| ModelOperation::UpsertAux(constant(name, "7"));
     let rows = [
         (("a + 1", "a + 2"), ("c + 1", "c + 2"), true),
         (("a + 1", "a + 2"), ("c + 1", "e + 2"), false),
@@ -839,6 +885,118 @@ fn a_table_keeps_what_the_file_has_between_its_points() {
         lookup: Some(lookup),
     };
     assert_eq!(save_edit(&text, edit), (table("3,4.5,5"), vec![]));
+}
+
+/// A page names a variable of a module by its path, whose every part follows.
+#[test]
+fn a_path_on_a_page_follows_a_rename_in_each_model() {
+    let path = "../../test/conveyors/sir_social_distancing_mixnot.stmx";
+    let text = std::fs::read_to_string(path).unwrap();
+    let shows = |text: &str, name: &str| text.contains(&format!("<entity name=\"{name}\"/>"));
+    assert!(shows(&text, "Not_Mixing.Infected"));
+
+    let (saved, said) = save_edit(&text, rename("Not Mixing", "Apart"));
+    assert!(shows(&saved, "Apart.Infected") && !shows(&saved, "Not_Mixing.Infected"));
+    assert_eq!(said, Vec::<String>::new());
+
+    let project = open(&text);
+    // One of another model that is drawn in its place is another.
+    let View::StockFlow(view) = &project.models[0].views[0];
+    let is_it = |e: &&ViewElement| {
+        e.get_name()
+            .is_some_and(|n| canonicalize(n) == "not_mixing")
+    };
+    let Some(ViewElement::Module(old)) = view.elements.iter().find(is_it) else {
+        panic!("it is a module");
+    };
+    let mut new = old.clone();
+    (new.name, new.uid) = ("Other".to_string(), 9_999);
+    let Some(Variable::Module(mut module)) = project.models[0].get_variable("not_mixing").cloned()
+    else {
+        panic!("it is a module");
+    };
+    (module.ident, module.model_name) = ("other".to_string(), "perfect_mixing".to_string());
+    module.references.clear();
+    let ops = vec![
+        edit_view(vec![ViewElement::Module(new)], vec![old.uid]),
+        ModelOperation::UpsertModule(module),
+    ];
+    let saved = save(&text, &landed(&project, vec![], ops).unwrap());
+    assert!(shows(&saved.text, "Not_Mixing.Infected") && !shows(&saved.text, "Other.Infected"));
+
+    let edit = |op: ModelOperation| {
+        let mut edited = project.clone();
+        let model = ModelPatch {
+            name: "Not_Mixing".to_string(),
+            ops: vec![op],
+        };
+        let patch = ProjectPatch {
+            project_ops: vec![],
+            models: vec![model],
+        };
+        apply_patch(&mut edited, patch).unwrap();
+        save(&text, &edited)
+    };
+    let saved = edit(rename("Infected", "Ill (now)"));
+    assert!(
+        shows(&saved.text, "Not_Mixing.&quot;Ill_(now)&quot;"),
+        "{}",
+        saved.text
+    );
+    assert_eq!(saved.warnings, []);
+    let said = edit(delete("Infected")).warnings;
+    let said: Vec<String> = said.into_iter().map(|w| w.message).collect();
+    // One on the module's own page, and one on the root model's.
+    let left = "the model has no 'infected' any more, and 2 graphs and tables in the file still \
+                name it";
+    assert_eq!(said, [left]);
+}
+
+/// A file is Stella's to order: a page before the drawing of the model, and what
+/// is not read inside a variable.
+#[test]
+fn an_edit_finds_its_place_among_what_is_not_read() {
+    let page = "\t\t\t<view type=\"interface\">\n\t\t\t\t<slider x=\"1\"/>\n\t\t\t</view>\n";
+    let views = |x: u32| {
+        let drawn =
+            format!("\t\t\t<view>\n\t\t\t\t<aux x=\"{x}\" y=\"9\" name=\"a\"/>\n\t\t\t</view>\n");
+        let views = format!("\t\t<views>\n{page}{drawn}\t\t</views>\n\t</model>\n");
+        let aux = "\t\t\t<aux name=\"a\"><eqn>1</eqn></aux>\n";
+        file("", aux).replace("\t</model>\n", &views)
+    };
+    let text = views(10);
+    let View::StockFlow(view) = &open(&text).models[0].views[0];
+    let ViewElement::Aux(mut a) = view.elements[0].clone() else {
+        panic!("it is an auxiliary");
+    };
+    a.x = 70.0;
+    let (saved, _) = save_edit(&text, edit_view(vec![ViewElement::Aux(a)], vec![]));
+    assert_eq!(saved, views(70));
+
+    // A name that is renamed inside a variable that goes, goes with it.
+    let own = "\t\t\t<aux name=\"a\"><eqn>1</eqn></aux>\n";
+    let shown = "\t\t\t<aux name=\"b\"><eqn>a</eqn><isee:x><entity name=\"a\"/></isee:x></aux>\n";
+    let text = file("", &format!("{own}{shown}"));
+    let ops = vec![rename("a", "c"), delete("b")];
+    let saved = save(&text, &landed(&open(&text), vec![], ops).unwrap());
+    assert_eq!(saved.text, file("", &own.replace("\"a\"", "\"c\"")));
+}
+
+/// ISEE's AI information is signed for the model, so an edit makes it false, and
+/// the save says so.
+#[test]
+fn a_signature_that_an_edit_makes_false_is_told_of() {
+    let path = "../../test/ai-information/WithModulesAndArrays.stmx";
+    let text = std::fs::read_to_string(path).unwrap();
+    let project = open(&text);
+    assert_eq!(save(&text, &project).warnings, []);
+    let ops = vec![ModelOperation::UpsertAux(constant("one more", "1"))];
+    let said = save(&text, &landed(&project, vec![], ops).unwrap()).warnings;
+    let signed = "the file's AI information is signed for the model as it was before this edit";
+    assert_eq!(
+        said.into_iter().map(|w| w.message).collect::<Vec<_>>(),
+        [signed]
+    );
 }
 
 /// The names a deleted variable leaves behind are told of. A group's list of its
@@ -1017,6 +1175,23 @@ fn an_input_of_a_module_is_edited_where_it_is_said_twice() {
         assert!(saved.contains(line), "{line}");
     }
     assert!(!saved.contains("contact_rate_not"));
+
+    // An input that another variable gives is the same input.
+    let project = open(&text);
+    let read = project.models[0].get_variable("not_mixing").unwrap();
+    let Variable::Module(mut module) = read.clone() else {
+        panic!("it is a module");
+    };
+    let from = |module: &mut Module, from: &str, to: &str| {
+        let mut inputs = module.references.iter_mut();
+        let is_it = |input: &&mut ModuleReference| input.src == from;
+        inputs.find(is_it).expect("an input").src = to.to_string();
+    };
+    from(&mut module, "\u{b7}contact_rate_not", "\u{b7}infectivity");
+    let (saved, _) = save_edit(&text, ModelOperation::UpsertModule(module));
+    let is = was.map(|line| line.replace("contact_rate_not", "infectivity"));
+    let expected = text.replacen(was[0], &is[0], 1).replacen(was[1], &is[1], 1);
+    assert_eq!(saved, expected);
 
     let (saved, _) = save_edit(&text, delete("contact_rate_not"));
     assert!(was.iter().all(|line| !saved.contains(line)));

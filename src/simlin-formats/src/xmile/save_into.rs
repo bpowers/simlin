@@ -24,11 +24,6 @@ const PASSES: usize = 3;
 /// is written alone, and [`Saved::written_anew`] says so.
 pub fn save_into(original: &str, project: &Project) -> Result<Saved> {
     let alone = project_to_xmile(project)?;
-    let as_it_is = |text: String| Saved {
-        text,
-        warnings: Vec::new(),
-        written_anew: None,
-    };
     let anew = |why: &str| {
         let losses = unread::unread_content(original.as_bytes());
         Ok(Saved::anew(alone.clone(), Vec::new(), why, &losses))
@@ -38,9 +33,6 @@ pub fn save_into(original: &str, project: &Project) -> Result<Saved> {
         return anew("what it held is not a model that Simlin reads");
     };
     let was = project_to_xmile(&before)?;
-    if was == alone {
-        return Ok(as_it_is(original.to_string()));
-    }
     // The edited model as a file holds it, which is what the result is read back
     // as: a name as the reader spells it, the variables in its order.
     let Ok(after) = project_from_xml(alone.as_bytes()) else {
@@ -48,7 +40,11 @@ pub fn save_into(original: &str, project: &Project) -> Result<Saved> {
     };
     let is = project_to_xmile(&after)?;
     if was == is {
-        return Ok(as_it_is(original.to_string()));
+        return Ok(Saved {
+            text: original.to_string(),
+            warnings: Vec::new(),
+            written_anew: None,
+        });
     }
     // What an edit leaves as it was may read otherwise next to what it changed: a
     // pipe that ends in a stock's middle ends at its side, until the stock is
