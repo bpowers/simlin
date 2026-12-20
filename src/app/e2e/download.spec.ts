@@ -32,9 +32,6 @@ async function importFile(page: Page, name: string, file: string | { name: strin
   await page.getByRole('button', { name: 'Advanced' }).click();
   const chosen = typeof file === 'string' ? file : { ...file, mimeType: 'application/octet-stream' };
   await page.locator('#xmile-model-file').setInputFiles(chosen);
-  // The form says nothing while it reads the file, and one that is not read yet
-  // is not in what it sends.
-  await page.waitForTimeout(1000);
   await page.getByRole('button', { name: 'Create' }).click();
 }
 

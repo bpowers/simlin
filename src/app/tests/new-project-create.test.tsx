@@ -99,13 +99,11 @@ describe('a model file that is imported', () => {
   }
   const made = { id: 'tester/climate', originalExtension: 'xmile' };
 
-  /** Imports a file, and creates the project once it is read; gives what was sent. */
+  /** Imports a file, and creates the project without waiting for it to be read; gives what was sent. */
   async function create(name: string, contents: Uint8Array<ArrayBuffer>, ...answers: unknown[]) {
     const fetchMock = rs.fn();
     answers.forEach((answer) => fetchMock.mockResolvedValueOnce(answer));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
-    // The form lets go of the project once it has all of it.
-    const letGo = rs.spyOn(EngineProject.prototype, 'dispose');
     const onProjectCreated = rs.fn();
     const user = { id: 'tester' } as unknown as User;
     const { container } = render(<NewProject user={user} onProjectCreated={onProjectCreated} />);
@@ -113,8 +111,6 @@ describe('a model file that is imported', () => {
     fireEvent.change(container.querySelector('#xmile-model-file')!, {
       target: { files: [new File([contents], name)] },
     });
-    await waitFor(() => expect(letGo).toHaveBeenCalled());
-    letGo.mockRestore();
     fireEvent.change(screen.getByLabelText('Project Name'), { target: { value: 'Climate' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(answers.length));
@@ -143,6 +139,43 @@ describe('a model file that is imported', () => {
     expect(await project.getModelNames()).toHaveLength(1);
     await project.dispose();
     await waitFor(() => expect(onProjectCreated).toHaveBeenCalledWith({ ...made, originalExtension: extension }));
+  });
+
+  it('makes no project when Create was pressed before it turned out to be none', async () => {
+    const contents = new Uint8Array(Buffer.from('no model'));
+    const { sent, onProjectCreated } = await create('fish.xmile', contents);
+    await waitFor(() => expect(screen.getByText(/That model couldn't be imported/)).toBeDefined());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(sent).toEqual([]);
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(onProjectCreated).not.toHaveBeenCalled();
+  });
+
+  it('is the last one that was chosen, also when that is read sooner', async () => {
+    const fetchMock = rs.fn().mockResolvedValue(json(200, made));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = { id: 'tester' } as unknown as User;
+    const { container } = render(<NewProject user={user} onProjectCreated={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced' }));
+    const [first, second] = [new File([bytesOf(FISH)], 'first.stmx'), new File([bytesOf(FISH)], 'second.xmile')];
+    let read!: () => void;
+    const { arrayBuffer } = first;
+    first.arrayBuffer = async () => {
+      await new Promise<void>((resolve) => (read = resolve));
+      return arrayBuffer.call(first);
+    };
+    const input = container.querySelector('#xmile-model-file')!;
+    fireEvent.change(input, { target: { files: [first] } });
+    await waitFor(() => expect(read).toBeDefined());
+    fireEvent.change(input, { target: { files: [second] } });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    read();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    fireEvent.change(screen.getByLabelText('Project Name'), { target: { value: 'Climate' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    const sent = JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string) as Sent;
+    expect(sent.original!.extension).toBe('xmile');
   });
 
   it('is sent with the byte order mark it has', async () => {

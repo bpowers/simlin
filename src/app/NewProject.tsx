@@ -59,6 +59,9 @@ interface Imported {
   original: ModelFile | undefined;
 }
 
+// What came of reading a file: a project, or why there is none.
+type Read = { kind: 'read'; imported: Imported } | { kind: 'not read'; problem: string };
+
 // The whole text of a file, a byte order mark included, if it is UTF-8.
 const wholeText = async (file: File): Promise<string | undefined> => {
   try {
@@ -110,7 +113,6 @@ export function NewProject(props: NewProjectProps): React.JSX.Element {
   const [projectNameField, setProjectNameField] = React.useState('');
   const [descriptionField, setDescriptionField] = React.useState('');
   const [errorMsg, setErrorMsg] = React.useState<string | undefined>(undefined);
-  const [imported, setImported] = React.useState<Imported | undefined>(undefined);
   // Created without the file it was imported from, which the person is told
   // before they go on to it.
   const [withoutFile, setWithoutFile] = React.useState<{ project: Project; fileName: string } | undefined>(undefined);
@@ -118,21 +120,22 @@ export function NewProject(props: NewProjectProps): React.JSX.Element {
   // flips from uncontrolled to controlled on first toggle.
   const [isPublic, setIsPublic] = React.useState<boolean>(false);
 
-  // The deferred setProjectName() (scheduled via setTimeout from handleClose)
-  // and the async uploadModel continuation read the freshest form values and
-  // the onProjectCreated callback through this ref, so they observe current
-  // values rather than those captured when they were kicked off.
+  // The file to import, from when it is chosen: a large one takes a while to
+  // read, in which Create can be pressed. One that cannot be is let go of.
+  const chosen = React.useRef<Promise<Read>>(undefined);
+
+  // setProjectName(), which waits for the file and the server, reads the
+  // freshest form values and the onProjectCreated callback through this ref, so
+  // it observes current values rather than those captured when it was kicked off.
   const latest = React.useRef<{
     projectNameField: string;
     descriptionField: string;
-    imported: Imported | undefined;
     isPublic: boolean;
     onProjectCreated: (project: Project) => void;
   }>(
     undefined as unknown as {
       projectNameField: string;
       descriptionField: string;
-      imported: Imported | undefined;
       isPublic: boolean;
       onProjectCreated: (project: Project) => void;
     },
@@ -140,7 +143,6 @@ export function NewProject(props: NewProjectProps): React.JSX.Element {
   latest.current = {
     projectNameField,
     descriptionField,
-    imported,
     isPublic,
     onProjectCreated: props.onProjectCreated,
   };
@@ -154,7 +156,12 @@ export function NewProject(props: NewProjectProps): React.JSX.Element {
   };
 
   const setProjectName = async (): Promise<void> => {
-    const { imported } = latest.current;
+    const read = await chosen.current;
+    if (read?.kind === 'not read') {
+      // Create was pressed before that was known, and now it is said.
+      return;
+    }
+    const imported = read?.imported;
     const bodyContents: {
       projectName: string;
       description: string;
@@ -205,7 +212,7 @@ export function NewProject(props: NewProjectProps): React.JSX.Element {
     if (latest.current.projectNameField === '') {
       setErrorMsg('Please give your project a non-empty name');
     } else {
-      setTimeout(setProjectName);
+      void setProjectName();
     }
   };
 
@@ -220,16 +227,26 @@ export function NewProject(props: NewProjectProps): React.JSX.Element {
     setIsPublic(checked);
   };
 
-  const uploadModel = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    if (!event.target || !event.target.files || event.target.files.length <= 0) {
-      console.log('expected non-empty list of files?');
+  const uploadModel = async (event: React.ChangeEvent<HTMLInputElement>): Promise<void> => {
+    const file = event.target.files?.[0];
+    if (!file) {
       return;
     }
-    const file = event.target.files[0];
-    const contents = await readFile(file);
+    const reading = readModel(file);
+    chosen.current = reading;
+    const read = await reading;
+    // Another may have been chosen since.
+    if (chosen.current === reading) {
+      setErrorMsg(read.kind === 'read' ? undefined : read.problem);
+      chosen.current = read.kind === 'read' ? reading : undefined;
+    }
+  };
+
+  const readModel = async (file: File): Promise<Read> => {
     const extension = modelFileExtension(file.name);
     let engineProject: EngineProject;
     try {
+      const contents = await readFile(file);
       if (extension === 'mdl') {
         engineProject = await EngineProject.openVensim(contents);
       } else {
@@ -237,8 +254,7 @@ export function NewProject(props: NewProjectProps): React.JSX.Element {
       }
     } catch (e) {
       // The engine never produced a handle, so there's nothing to dispose.
-      setErrorMsg(`That model couldn't be imported: ${e}`);
-      return;
+      return { kind: 'not read', problem: `That model couldn't be imported: ${e}` };
     }
 
     // Wrap every code path that uses `engineProject` in try/finally so the
@@ -251,21 +267,17 @@ export function NewProject(props: NewProjectProps): React.JSX.Element {
       const activeProject = projectFromJson(json);
       const views = activeProject.models.get('main')?.views;
       if (!views || views.length === 0) {
-        setErrorMsg(
-          `That model has no diagram to import yet. Open it in its original tool, add a view, and try again.`,
-        );
-        return;
+        return {
+          kind: 'not read',
+          problem: `That model has no diagram to import yet. Open it in its original tool, add a view, and try again.`,
+        };
       }
 
       const text = await wholeText(file);
-      setImported({
-        projectPB,
-        fileName: file.name,
-        original: text === undefined ? undefined : { text, extension },
-      });
-      setErrorMsg(undefined);
+      const original = text === undefined ? undefined : { text, extension };
+      return { kind: 'read', imported: { projectPB, fileName: file.name, original } };
     } catch (e) {
-      setErrorMsg(`That model couldn't be imported: ${e}`);
+      return { kind: 'not read', problem: `That model couldn't be imported: ${e}` };
     } finally {
       await engineProject.dispose();
     }
