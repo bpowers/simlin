@@ -12,8 +12,8 @@
  * The backend owns the pointer-to-handle mapping.
  */
 
-import { ErrorDetail, SimlinJsonFormat } from './internal/types';
-import { Link, LoopList } from './types';
+import { ErrorDetail, SimlinJsonFormat, SimlinSaveFormat } from './internal/types';
+import { Link, LoopList, SavedFile } from './types';
 import { JsonProjectPatch } from './json-types';
 import { WasmConfig, WasmSourceProvider } from '@simlin/engine/internal/wasm';
 
@@ -67,6 +67,7 @@ export interface EngineBackend {
     includeStdlib?: boolean,
   ): MaybePromise<Uint8Array>;
   projectSerializeXmile(handle: ProjectHandle): MaybePromise<Uint8Array>;
+  projectSaveInto(handle: ProjectHandle, format: SimlinSaveFormat, original: Uint8Array): MaybePromise<SavedFile>;
   projectRenderSvg(handle: ProjectHandle, modelName: string): MaybePromise<Uint8Array>;
   projectRenderScene(handle: ProjectHandle, modelName: string): MaybePromise<Uint8Array>;
   projectRenderPng(handle: ProjectHandle, modelName: string, width: number, height: number): MaybePromise<Uint8Array>;

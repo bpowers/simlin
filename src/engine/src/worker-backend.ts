@@ -16,8 +16,8 @@
  */
 
 import type { EngineBackend, ProjectHandle, ModelHandle, SimHandle, SimResults } from './backend';
-import type { ErrorDetail, SimlinJsonFormat } from './internal/types';
-import type { Link, LoopList } from './types';
+import type { ErrorDetail, SimlinJsonFormat, SimlinSaveFormat } from './internal/types';
+import type { Link, LoopList, SavedFile } from './types';
 import type { JsonProjectPatch } from './json-types';
 import type { WasmConfig, WasmSourceProvider } from '@simlin/engine/internal/wasm';
 import type { WorkerRequest, WorkerResponse } from './worker-protocol';
@@ -400,6 +400,16 @@ export class WorkerBackend implements EngineBackend {
       type: 'projectSerializeXmile',
       requestId,
       handle,
+    }));
+  }
+
+  projectSaveInto(handle: ProjectHandle, format: SimlinSaveFormat, original: Uint8Array): Promise<SavedFile> {
+    return this.sendRequest<SavedFile>((requestId) => ({
+      type: 'projectSaveInto',
+      requestId,
+      handle,
+      format,
+      original,
     }));
   }
 

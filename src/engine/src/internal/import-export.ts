@@ -15,7 +15,7 @@ import {
   readOutUsize,
   stringToWasm,
 } from './memory';
-import { SimlinProjectPtr } from './types';
+import { ErrorDetail, SimlinProjectPtr, SimlinSaveFormat } from './types';
 import {
   simlin_error_free,
   simlin_error_get_code,
@@ -123,6 +123,64 @@ export function simlin_project_serialize_xmile(project: SimlinProjectPtr): Uint8
   } finally {
     free(outBufPtr);
     free(outLenPtr);
+    free(outErrPtr);
+  }
+}
+
+/**
+ * Save a project into the file it was opened from.
+ * @param project Project pointer
+ * @param format The file's format
+ * @param original The bytes the file holds
+ * @returns The bytes to put there, and what is to be said of them
+ */
+export function simlin_project_save_into(
+  project: SimlinProjectPtr,
+  format: SimlinSaveFormat,
+  original: Uint8Array,
+): { data: Uint8Array; said: ErrorDetail[] } {
+  const exports = getExports();
+  const fn = exports.simlin_project_save_into as (
+    proj: number,
+    format: number,
+    original: number,
+    originalLen: number,
+    outBuf: number,
+    outLen: number,
+    outCollected: number,
+    outErr: number,
+  ) => void;
+
+  const originalPtr = copyToWasm(original);
+  const outBufPtr = allocOutPtr();
+  const outLenPtr = allocOutUsize();
+  const outCollectedPtr = allocOutPtr();
+  const outErrPtr = allocOutPtr();
+
+  try {
+    fn(project, format, originalPtr, original.length, outBufPtr, outLenPtr, outCollectedPtr, outErrPtr);
+    const errPtr = readOutPtr(outErrPtr);
+
+    if (errPtr !== 0) {
+      const code = simlin_error_get_code(errPtr);
+      const message = simlin_error_get_message(errPtr) ?? 'Unknown error';
+      const details = readAllErrorDetails(errPtr);
+      simlin_error_free(errPtr);
+      throw new SimlinError(message, code, details);
+    }
+
+    const bufPtr = readOutPtr(outBufPtr);
+    const data = copyFromWasm(bufPtr, readOutUsize(outLenPtr));
+    free(bufPtr);
+    const collectedPtr = readOutPtr(outCollectedPtr);
+    const said = readAllErrorDetails(collectedPtr);
+    simlin_error_free(collectedPtr);
+    return { data, said };
+  } finally {
+    free(originalPtr);
+    free(outBufPtr);
+    free(outLenPtr);
+    free(outCollectedPtr);
     free(outErrPtr);
   }
 }

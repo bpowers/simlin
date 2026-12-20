@@ -46,9 +46,9 @@ export { errorCodeDescription, ErrorCode } from './errors';
 export * from './types';
 export * from './json-types';
 
-// Internal types needed for error handling
+// Internal types needed for error handling, and to name a file's format
 export type { ErrorDetail } from './internal/types';
-export { SimlinErrorKind, SimlinErrorSeverity, SimlinUnitErrorKind } from './internal/types';
+export { SimlinErrorKind, SimlinErrorSeverity, SimlinSaveFormat, SimlinUnitErrorKind } from './internal/types';
 
 // Backend interface and handle types
 export type { EngineBackend, ProjectHandle, ModelHandle, SimHandle } from './backend';

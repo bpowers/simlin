@@ -27,6 +27,7 @@ import {
   simlin_project_open_xmile,
   simlin_project_open_vensim,
   simlin_project_serialize_xmile,
+  simlin_project_save_into,
   simlin_project_render_scene,
   simlin_project_render_svg,
   simlin_project_render_png,
@@ -68,12 +69,14 @@ import {
   SimlinProjectPtr,
   SimlinModelPtr,
   SimlinSimPtr,
+  SimlinErrorKind,
   SimlinJsonFormat,
   SimlinLinkPolarity,
+  SimlinSaveFormat,
   ErrorDetail,
   Loop as LowLevelLoop,
 } from './internal/types';
-import { Loop, LoopList, Link, LoopPolarity, LinkPolarity } from './types';
+import { Loop, LoopList, Link, LoopPolarity, LinkPolarity, SavedFile } from './types';
 import { JsonProjectPatch } from './json-types';
 import {
   configureWasm as wasmConfigureWasm,
@@ -287,6 +290,18 @@ export class DirectBackend implements EngineBackend {
 
   projectSerializeXmile(handle: ProjectHandle): Uint8Array {
     return simlin_project_serialize_xmile(this.getProjectPtr(handle));
+  }
+
+  projectSaveInto(handle: ProjectHandle, format: SimlinSaveFormat, original: Uint8Array): SavedFile {
+    const { data, said } = simlin_project_save_into(this.getProjectPtr(handle), format, original);
+    // libsimlin tells the one from the others by its kind.
+    const isAnew = ({ kind }: ErrorDetail): boolean => kind === SimlinErrorKind.Project;
+    const reason = ({ details, message }: ErrorDetail): string => details ?? message ?? '';
+    return {
+      data,
+      writtenAnew: said.filter(isAnew).map(reason)[0],
+      warnings: said.filter((detail) => !isAnew(detail)).map(reason),
+    };
   }
 
   projectRenderSvg(handle: ProjectHandle, modelName: string): Uint8Array {

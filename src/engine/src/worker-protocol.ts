@@ -61,6 +61,13 @@ export type WorkerRequest =
       includeStdlib?: boolean;
     }
   | { type: 'projectSerializeXmile'; requestId: number; handle: WorkerProjectHandle }
+  | {
+      type: 'projectSaveInto';
+      requestId: number;
+      handle: WorkerProjectHandle;
+      format: number;
+      original: Uint8Array;
+    }
   | { type: 'projectRenderSvg'; requestId: number; handle: WorkerProjectHandle; modelName: string }
   | { type: 'projectRenderScene'; requestId: number; handle: WorkerProjectHandle; modelName: string }
   | {
@@ -187,6 +194,7 @@ export const VALID_REQUEST_TYPES: ReadonlySet<string> = new Set([
   'projectSerializeProtobuf',
   'projectSerializeJson',
   'projectSerializeXmile',
+  'projectSaveInto',
   'projectRenderSvg',
   'projectRenderScene',
   'projectRenderPng',

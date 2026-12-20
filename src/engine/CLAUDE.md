@@ -63,6 +63,13 @@ For build/test/lint commands, see [docs/dev/commands.md](/docs/dev/commands.md).
   Type guards `isSetSimSpecs` and `isAddModel` are provided.
 - The engine processes `projectOps` before model-level `ops` in a patch, so `AddModel` can be combined with `upsertModule` in a single patch to atomically create a model and reference it.
 
+### Saving into a file
+
+`Project.saveInto(original, format)` gives the file the project was opened from, changed only where the project was edited, and `Project.toXmile()` a new file that holds what the project does.
+The project keeps nothing of the file, so the caller has it and gives it each time.
+What a person should be told comes back in the `SavedFile`: `writtenAnew`, when the file could not take the edits and so lost what no project keeps, and `warnings`.
+Which formats there are to save into is libsimlin's to say; it refuses the others.
+
 ### Generated code
 
 A long run has the values of its steps worked out by WebAssembly of its own equations, which nobody asks for and nobody sees: it gives the same numbers to the last bit, in a fraction of the time.
@@ -93,6 +100,7 @@ libsimlin decides whether a run is worth it and writes the bytes ([`generated.rs
 - `tests/loops.test.ts` -- The loops and links of a run: worked out once and when asked, of the steps there are, and refused once the simulation went on
 - `tests/race.test.ts` -- Concurrency tests
 - `tests/cleanup.test.ts` -- Resource cleanup tests
+- `tests/save-into.test.ts` -- `Project.saveInto`, on the calling thread and over a worker: the text and everything said of it come back
 - `tests/diagram-document.test.ts` -- The synchronous document: every field of a press reaches the engine, a drag lands what it shows, a refusal changes nothing, nothing is kept
 - `tests/generated.test.ts` -- Runs by generated code held to the interpreter's, number for number (`both-ways.ts`): every operation on odd numbers, random models (`random-models.ts`) and some of `test/`; after edits too, and where a conveyor stops a run; when code is made, kept, made anew and given back; that it is what works a run out; and what happens where it cannot be made.
   `GATES=1` has it run every model under `test/`, 5000 random ones, and the 12,000 that simlin-compiler's test `write_random_models` writes, some of them around conveyors; the lane that tests the shipping build does.

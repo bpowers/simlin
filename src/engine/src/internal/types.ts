@@ -91,6 +91,15 @@ export enum SimlinJsonFormat {
   Sdai = 1,
 }
 
+// The formats a project is saved in - matches SimlinSaveFormat in simlin.h
+export enum SimlinSaveFormat {
+  Mdl = 0,
+  Xmile = 1,
+  Json = 2,
+  JsonSdai = 3,
+  Protobuf = 4,
+}
+
 // Link polarity
 export enum SimlinLinkPolarity {
   Positive = 0,

@@ -10,6 +10,25 @@
  */
 
 // ============================================================================
+// Files
+// ============================================================================
+
+/**
+ * A project saved into the file it was opened from.
+ */
+export interface SavedFile {
+  /** The bytes to put in the file. */
+  readonly data: Uint8Array;
+  /**
+   * Why they are not the file's own with the edits made in them but written from
+   * the project alone, and what that leaves out. Undefined when they are.
+   */
+  readonly writtenAnew?: string;
+  /** What else a person should know of them, each a phrase of its own. */
+  readonly warnings: readonly string[];
+}
+
+// ============================================================================
 // Simulation Specification Types
 // ============================================================================
 

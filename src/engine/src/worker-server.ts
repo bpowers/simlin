@@ -11,7 +11,7 @@
 
 import { DirectBackend } from './direct-backend';
 import type { ProjectHandle, ModelHandle, SimHandle } from './backend';
-import { SimlinJsonFormat } from './internal/types';
+import { SimlinJsonFormat, SimlinSaveFormat } from './internal/types';
 import { getPanicMessage, clearPanicMessage } from '@simlin/engine/internal/wasm';
 import { JsonProjectPatch } from './json-types';
 import {
@@ -274,6 +274,13 @@ export class WorkerServer {
         const handle = this.getProjectHandle(request.handle);
         const result = this.backend.projectSerializeXmile(handle);
         this.sendBytesWithTransfer(requestId, result);
+        return;
+      }
+      case 'projectSaveInto': {
+        const handle = this.getProjectHandle(request.handle);
+        const saved = this.backend.projectSaveInto(handle, request.format as SimlinSaveFormat, request.original);
+        const result = { ...saved, data: this.detachable(saved.data) };
+        this.postMessage({ type: 'success', requestId, result }, [result.data.buffer as ArrayBuffer]);
         return;
       }
       case 'projectRenderSvg': {

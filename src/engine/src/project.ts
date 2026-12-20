@@ -11,11 +11,12 @@
 
 import { EngineBackend, ProjectHandle } from './backend';
 import { getBackend } from '@simlin/engine/internal/backend-factory';
-import { SimlinJsonFormat, ErrorDetail } from './internal/types';
+import { SimlinJsonFormat, SimlinSaveFormat, ErrorDetail } from './internal/types';
 import { WasmSourceProvider } from '@simlin/engine/internal/wasm';
 import { Model } from './model';
 import { JsonProjectPatch } from './json-types';
 import type { Scene } from './scene';
+import type { SavedFile } from './types';
 
 type ProjectOpenOptions = {
   wasm?: WasmSourceProvider;
@@ -255,6 +256,22 @@ export class Project {
    */
   async toXmileString(): Promise<string> {
     return new TextDecoder().decode(await this.toXmile());
+  }
+
+  /**
+   * Save this project into the file it was opened from. What comes back differs
+   * from the file only where the project was edited, so what no project keeps of
+   * a file (interface pages, styles, comments) stays; `toXmile` writes a file
+   * from the project alone. When the edits cannot be made in the file, it is
+   * written alone here too, and `writtenAnew` says so.
+   * @param original What the file holds, as a string or bytes
+   * @param format The file's format, which libsimlin has to know how to save into
+   * @throws SimlinError if projects are not saved into files of that format
+   */
+  async saveInto(original: string | Uint8Array, format: SimlinSaveFormat = SimlinSaveFormat.Xmile): Promise<SavedFile> {
+    this.checkDisposed();
+    const bytes = typeof original === 'string' ? new TextEncoder().encode(original) : original;
+    return await this._backend.projectSaveInto(this._handle, format, bytes);
   }
 
   /**
