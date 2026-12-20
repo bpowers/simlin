@@ -12079,7 +12079,7 @@ final_time 1
 macro_output 5.5
 * macro_parameter 1.1
 == test/test-models/tests/min_max_1arg/test_min_max_1arg.xmile
-does not run: var1: there is more here than one expression; var_max: the equation is not over the dimension 'dim1'; var_min: the equation is not over the dimension 'dim1'
+does not run: var1: there is more here than one expression; var_max: the equation is not over the dimension 'dim1': write '*' for all of its elements; var_min: the equation is not over the dimension 'dim1': write '*' for all of its elements
 == test/test-models/tests/model_doc/model_doc.mdl
 2 rows, 5 values
 given variable 15.25 from 0 on, 0 end elsewhere: 

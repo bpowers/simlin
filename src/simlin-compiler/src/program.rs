@@ -151,8 +151,8 @@ pub struct Program {
 
 /// The place that holds not a number, for reads of no element. The clock is in
 /// the places before it.
-pub const NAN_AT: u32 = 4;
+pub const NAN_AT: u32 = 5;
 /// The first place after the clock's and [`NAN_AT`].
-pub const AFTER_CLOCK: u32 = 5;
+pub const AFTER_CLOCK: u32 = 6;
 /// How far on a moving place is that is at no element.
 pub const NOWHERE: u32 = u32::MAX >> 1;

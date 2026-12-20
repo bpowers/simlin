@@ -443,9 +443,13 @@ impl Run {
             .iter()
             .for_each(|&(place, value)| self.memory[place as usize] = value);
         let Specs {
-            start, stop, dt, ..
+            start,
+            stop,
+            dt,
+            save,
+            ..
         } = self.specs;
-        self.memory[..4].copy_from_slice(&[start, dt, start, stop]);
+        self.memory[..5].copy_from_slice(&[start, dt, start, stop, save]);
         self.kept.hints.fill(0);
         self.kept.delays.fill((Vec::new(), 0));
         let steps = (self.grid.last + 1) as f64;

@@ -1014,8 +1014,8 @@ error unrecognized_token main.second_macro_output at 7..12: there is more here t
 error unrecognized_token main.macro_output at 11..16: there is more here than one expression
 == test/test-models/tests/min_max_1arg/test_min_max_1arg.xmile
 error unrecognized_token main.var1 at 1..2: there is more here than one expression
-error mismatched_dimensions main.var_max at 9..13: the equation is not over the dimension 'dim1'
-error mismatched_dimensions main.var_min at 9..13: the equation is not over the dimension 'dim1'
+error mismatched_dimensions main.var_max at 9..13: the equation is not over the dimension 'dim1': write '*' for all of its elements
+error mismatched_dimensions main.var_min at 9..13: the equation is not over the dimension 'dim1': write '*' for all of its elements
 == test/test-models/tests/partial_range_definitions/test_partial_range_definitions.mdl
 warning missing_element_equation main.data[b]: it has no equation for 'b', and none for the elements that are not listed, so that is 0
 warning missing_element_equation main.data[c]: it has no equation for 'c', and none for the elements that are not listed, so that is 0

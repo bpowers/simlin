@@ -118,6 +118,7 @@ impl Emit<'_> {
             Op::Clock(Clock::Dt) => 1,
             Op::Clock(Clock::Start) => 2,
             Op::Clock(Clock::Stop) => 3,
+            Op::Clock(Clock::Save) => 4,
             Op::Position(_) => {
                 let pool = &mut self.pool;
                 *self.positions.entry(n).or_insert_with(|| {

@@ -70,7 +70,7 @@ pub struct Args {
     len: u32,
 }
 
-/// What the clock says, and where in memory it is: these are the first four
+/// What the clock says, and where in memory it is: these are the first five
 /// places.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Clock {
@@ -78,6 +78,8 @@ pub enum Clock {
     Dt,
     Start,
     Stop,
+    /// How long it is from one saved row to the next.
+    Save,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

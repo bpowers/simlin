@@ -496,6 +496,7 @@ pub(crate) fn code(kind: simlin_compiler::FindingKind) -> ErrorCode {
         FindingKind::Circle => ErrorCode::CircularDependency,
         FindingKind::Table | FindingKind::NoPoints => ErrorCode::BadTable,
         FindingKind::PastEnd => ErrorCode::SubscriptOutOfRange,
+        FindingKind::OneValue => ErrorCode::ArrayFunctionOfOneValue,
         FindingKind::NoPort => ErrorCode::BadModuleInputDst,
         FindingKind::RepeatedFlow => ErrorCode::RepeatedStockFlow,
         FindingKind::NoElement => ErrorCode::UnknownElementSubscript,

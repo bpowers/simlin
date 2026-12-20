@@ -397,10 +397,13 @@ impl Lower<'_> {
         for e in 0..len {
             let flat = &self.flat;
             let made = (flat.vars.len(), flat.scopes.len(), flat.equations.len());
+            let warnings = flat.warnings.len();
             let (todo, hidden, size) = (self.todo.len(), self.hidden, self.size);
             let cx = self.start(scope, v, &dims, Some(e));
             let x = self.expression(&cx, n, Read::Each);
-            // Nothing uses what was made on the way.
+            // Nothing uses what was made on the way, and what is told of a model that
+            // runs is not told of what is no part of it.
+            self.flat.warnings.truncate(warnings);
             self.flat.vars.truncate(made.0);
             self.flat.scopes.truncate(made.1);
             self.flat.equations.truncate(made.2);

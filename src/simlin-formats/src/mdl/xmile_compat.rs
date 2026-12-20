@@ -55,7 +55,8 @@ pub(crate) struct NameScope {
     pub(crate) macros: HashSet<String>,
 }
 
-/// What XMILE calls the run's clock that Vensim calls `name`; `DT` by that name is one
+/// What an equation calls the run's clock that Vensim calls `name`, as XMILE does but for
+/// `SAVEPER`, which it has no name for and the engine reads; `DT` by that name is one
 /// where it is `escaped` as a macro's equations write what is the model's.
 fn clock_name(name: &str, escaped: bool) -> Option<&'static str> {
     let clocks = [
@@ -357,7 +358,14 @@ impl XmileFormatter {
         if self.use_xmile_time_names {
             let is_macro_body = self.scope.as_ref().is_some_and(|scope| scope.is_macro_body);
             let of_model = name.strip_suffix('$').filter(|_| is_macro_body);
-            let is_own = || is_macro_body && of_model.is_none() && self.declares(name);
+            // The engine has one spelling for a variable `saveper` and for the model's,
+            // so in a macro that has one the model's cannot be said, and stays as it is
+            // written, which is nothing's name.
+            let is_own = || {
+                let has_one_spelling = eq_lower_space(name, "saveper$");
+                let own = of_model.filter(|_| has_one_spelling).unwrap_or(name);
+                is_macro_body && self.declares(own)
+            };
             if let Some(clock) = clock_name(of_model.unwrap_or(name), of_model.is_some())
                 && !is_own()
             {

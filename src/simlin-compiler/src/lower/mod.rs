@@ -458,6 +458,18 @@ struct Inner {
     /// for an array function where one value belongs, whose stars are where they
     /// would be in a variable over what the equation is over.
     lined: bool,
+    /// The references in it that are to an array where the equation is, by its name or
+    /// by the name of the equation's dimension.
+    here: Vec<Here>,
+}
+
+/// A reference to an array where the equation is.
+struct Here {
+    span: Span,
+    /// The subscripts that say so, and none where the array's name does, which has so
+    /// many dimensions.
+    subscripts: Vec<Span>,
+    dimensions: usize,
 }
 
 impl Inner {
@@ -790,7 +802,7 @@ impl Lower<'_> {
         for v in (0..self.flat.vars.len() as u32).map(VarId) {
             if self.flat.var(v).class == Class::Table {
                 for (_, fault) in self.faults_of(v).to_vec() {
-                    self.warn(v, fault.kind, fault.message);
+                    self.warn(v, fault.kind, None, fault.message);
                 }
             }
         }
@@ -798,8 +810,8 @@ impl Lower<'_> {
 
     /// Records something to say of a variable, which has its value all the
     /// same.
-    fn warn(&mut self, v: VarId, kind: FindingKind, message: String) {
-        let finding = self.flat.finding(self.project, v, kind, None, message);
+    fn warn(&mut self, v: VarId, kind: FindingKind, place: Option<Place>, message: String) {
+        let finding = self.flat.finding(self.project, v, kind, place, message);
         self.flat.warnings.push(finding);
     }
 

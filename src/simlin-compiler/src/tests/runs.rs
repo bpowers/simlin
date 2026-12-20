@@ -404,9 +404,9 @@ fn a_name_with_a_comma_that_can_be_two_elements_is_refused() {
 #[test]
 fn numbers_given_at_every_step_keep_what_changed() {
     let text = "run 0 to 9 by 1\ndim D = 50\nstill[D] = 7\nk = 1\nonce = k * 10\nstock s = 0 + k";
-    // Six in each of ten rows, the clock's five and the stock; and of the past, by the last time that is
+    // Seven in each of ten rows, the clock's six and the stock; and of the past, by the last time that is
     // looked at, nine of `k` and eight of `once`, each with the row it is of.
-    let saved = 10 * 6 + 17 * 2;
+    let saved = 10 * 7 + 17 * 2;
     let steer = |saved: u64| {
         let limits = Limits {
             saved,
@@ -433,7 +433,7 @@ fn numbers_given_at_every_step_keep_what_changed() {
     assert_eq!(wrong.kind, FindingKind::TooLarge);
     assert_eq!(
         wrong.message,
-        "with the numbers it was given on its way the run would be saving 94 numbers, and the most there can be is 93"
+        "with the numbers it was given on its way the run would be saving 104 numbers, and the most there can be is 103"
     );
 }
 
@@ -441,11 +441,11 @@ fn numbers_given_at_every_step_keep_what_changed() {
 fn a_run_there_is_no_room_for() {
     let limits = Limits {
         numbers: 2000,
-        saved: 50,
+        saved: 60,
         ..Limits::default()
     };
     let small = compile("stock s = 0 + f\nf = 1\nd = f + TIME", limits).unwrap();
-    // Eight numbers in a row: the clock's five, the stock and two values, one
+    // Nine numbers in a row: the clock's six, the stock and two values, one
     // of which never changes.
     let run = |stop: f64| {
         Run::new(
@@ -461,7 +461,7 @@ fn a_run_there_is_no_room_for() {
     assert_eq!((wrong.kind, wrong.variable), (FindingKind::TooLarge, None));
     assert_eq!(
         wrong.message,
-        "the run would be saving 56 numbers, and the most there can be is 50"
+        "the run would be saving 64 numbers, and the most there can be is 60"
     );
     let wrong = run(-1.0).unwrap_err();
     assert_eq!(

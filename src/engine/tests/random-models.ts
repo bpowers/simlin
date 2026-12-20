@@ -103,7 +103,7 @@ class Writer {
       return random.pick(random.pick([NUMBERS, NEAR, PLAIN, PLAIN, PLAIN]));
     }
     if (random.oneIn(6)) {
-      return random.pick(['TIME', 'TIME', 'DT', ...dims]);
+      return random.pick(['TIME', 'TIME', 'DT', 'SAVEPER', ...dims]);
     }
     return this.known.length === 0 ? '1' : this.read(random.pick(this.known), dims);
   }

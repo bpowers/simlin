@@ -277,7 +277,7 @@ impl Lower<'_> {
                     None => format!("{its} has no effect: '{to}' is not in '{module}'"),
                 },
             };
-            self.warn(v, FindingKind::NoPort, nothing);
+            self.warn(v, FindingKind::NoPort, None, nothing);
         }
     }
 

@@ -136,6 +136,15 @@ fn the_clock() {
             "x",
             &[81.0],
         ),
+        // The time between saved rows, but for a variable of that name; before it
+        // goes a dimension's name too.
+        (
+            "run 0 to 4 by 0.5 save 2\nx = SAVEPER + DT * 10",
+            "x",
+            &[7.0],
+        ),
+        ("saveper = 5\nx = SAVEPER * 2", "x", &[10.0]),
+        ("dim saveper = 3\nx[saveper] = saveper * 2", "x[3]", &[6.0]),
         // In quotes they are names, of variables where there are any.
         ("x = \"TIME\" * 2", "x", &[0.0, 2.0, 4.0]),
         ("dt = 7\nx = \"dt\" + dt", "x", &[8.0]),

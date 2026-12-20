@@ -1194,15 +1194,16 @@ impl Lower<'_> {
         Ok(belt)
     }
 
-    /// The belt of a variable, if that is a conveyor.
-    fn belt_of(&mut self, v: VarId) -> Lowered<Option<VarId>> {
+    pub fn is_conveyor(&self, v: VarId) -> bool {
         let var = self.flat.var(v);
         let s = &self.flat.scopes[var.scope as usize];
-        let is_one = !var.made && {
-            let i = v.0 - s.first;
-            self.models[s.model].conveyors.all.contains_key(&i)
-        };
-        is_one.then(|| self.belt(v)).transpose()
+        let all = &self.models[s.model].conveyors.all;
+        !var.made && all.contains_key(&(v.0 - s.first))
+    }
+
+    /// The belt of a variable, if that is a conveyor.
+    fn belt_of(&mut self, v: VarId) -> Lowered<Option<VarId>> {
+        self.is_conveyor(v).then(|| self.belt(v)).transpose()
     }
 
     /// Makes a variable over the dimensions of `of` that nobody wrote. It is in
