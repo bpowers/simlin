@@ -12,8 +12,13 @@ use serde::{Deserialize, Deserializer, Serialize};
 use simlin_base::common::{Result, canonicalize};
 use simlin_base::datamodel;
 
+mod as_in_file;
 pub mod dimensions;
+mod mentions;
+mod merge;
 pub mod model;
+mod save_into;
+mod source;
 mod unread;
 pub mod variables;
 pub mod views;
@@ -24,6 +29,7 @@ pub use self::model::{
     Connect, Model, Module, NonNegative, Reference, SemanticGroup, Variables, Views,
     XmileLoopMetadata,
 };
+pub use self::save_into::save_into;
 pub use self::variables::{Aux, Flow, Stock, Var, VarElement};
 pub use self::views::view_element;
 pub use self::views::{View, ViewObject, ViewType};

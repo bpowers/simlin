@@ -1,0 +1,1070 @@
+// Copyright 2026 The Simlin Authors. All rights reserved.
+// Use of this source code is governed by the Apache License,
+// Version 2.0, that can be found in the LICENSE file.
+
+//! A project saved into the XMILE file it was opened from: the file changes
+//! where the project was edited, and nowhere else.
+//!
+//! Every edit is a patch, as a host lands one, over every XMILE file under
+//! `test/`: the whole of it as a gate, and a few files in the default suite.
+
+use std::collections::HashMap;
+
+use rayon::prelude::*;
+use simlin_base::ast::print_ident;
+use simlin_base::datamodel::{
+    Aux, Compat, Dimension, DimensionElements, Dt, Equation, Project, StockFlow, Variable, View,
+    ViewElement, view_element,
+};
+use simlin_base::{ModelOperation, ModelPatch, ProjectOperation, ProjectPatch};
+use simlin_edit::apply_patch;
+use simlin_formats::{Saved, open_xmile, save_into_xmile, to_xmile};
+
+use crate::corpus::corpus;
+
+fn open(text: &str) -> Project {
+    open_xmile(&mut text.as_bytes()).unwrap_or_else(|err| panic!("{err}\n{text}"))
+}
+
+fn save(text: &str, project: &Project) -> Saved {
+    save_into_xmile(text, project).expect("the project saves")
+}
+
+/// The text of every XMILE file under `test/` that opens, by its path.
+fn files() -> Vec<(String, String)> {
+    let paths = corpus().into_iter();
+    let read = |path: String| {
+        if path.to_lowercase().ends_with(".mdl") {
+            return None;
+        }
+        let text = std::fs::read_to_string(format!("../../{path}")).ok()?;
+        open_xmile(&mut text.as_bytes()).ok()?;
+        Some((path, text))
+    };
+    let files: Vec<_> = paths.filter_map(read).collect();
+    assert!(files.len() > 200, "only {} files open", files.len());
+    files
+}
+
+/// The kinds of edit a host can make.
+const KINDS: &[&str] = &[
+    "an equation",
+    "an element's equation",
+    "units",
+    "notes",
+    "a table",
+    "a new variable",
+    "a variable deleted",
+    "a variable renamed",
+    "a stock's flows in another order",
+    "a new element",
+    "elements in another order",
+    "a new dimension",
+    "an element renamed",
+    "a dimension renamed",
+    "a moved box",
+    "a new arrow",
+    "a drawing removed",
+    "a loop's name",
+    "the run's times",
+    "all of these at once",
+];
+
+/// `project` with one edit of a kind made to it, to the `nth` of what it can be
+/// made to; None where there are not so many.
+fn edited(project: &Project, kind: &str, nth: usize) -> Option<Project> {
+    if kind == "all of these at once" {
+        let others = KINDS.iter().filter(|other| **other != kind);
+        let all = others.fold(project.clone(), |project, kind| {
+            edited(&project, kind, nth).unwrap_or(project)
+        });
+        return (nth == 0).then_some(all);
+    }
+    let model = project.default_model()?;
+    let of = |is: &dyn Fn(&Variable) -> bool| model.variables.iter().filter(|v| is(v)).nth(nth);
+    let scalar =
+        |v: &Variable| matches!(v.get_equation(), Some(Equation::Scalar(text)) if !text.is_empty());
+    let ident = || Some(of(&scalar)?.get_ident().to_string());
+    let named = || {
+        let is_named =
+            |d: &&Dimension| matches!(&d.elements, DimensionElements::Named(e) if e.len() > 1);
+        project.dimensions.iter().filter(is_named).nth(nth)
+    };
+    let drawn = |is: fn(&ViewElement) -> bool| {
+        let view = model.views.first();
+        let all = view.map(|View::StockFlow(view)| view.elements.iter());
+        all.into_iter().flatten().filter(move |e| is(e))
+    };
+    // What a file has one of is edited once.
+    let once = || (nth == 0).then_some(());
+    let op = match kind {
+        "an equation" => {
+            let ident = ident()?;
+            let Some(Equation::Scalar(text)) = model.get_variable(&ident)?.get_equation() else {
+                return None;
+            };
+            let equation = format!("({text}) * 2");
+            ModelOperation::SetEquation { ident, equation }
+        }
+        "an element's equation" => {
+            let of_one = |v: &Variable| {
+                matches!(v.get_equation(), Some(Equation::Arrayed(over, own, ..))
+                    if over.len() == 1 && !own.is_empty())
+            };
+            let variable = of(&of_one)?;
+            let Some(Equation::Arrayed(_, own, ..)) = variable.get_equation() else {
+                return None;
+            };
+            ModelOperation::SetElementEquation {
+                ident: variable.get_ident().to_string(),
+                element: vec![own[own.len() / 2].0.clone()],
+                equation: Some("12 < 13".to_string()),
+            }
+        }
+        "units" => ModelOperation::SetUnits {
+            ident: ident()?,
+            units: Some("widgets/year".to_string()),
+        },
+        "notes" => ModelOperation::SetNotes {
+            ident: ident()?,
+            notes: "a < b & \"c\"\non two lines".to_string(),
+        },
+        "a table" => {
+            let variable = of(&|v| v.graphical_function().is_some())?;
+            let mut lookup = variable.graphical_function()?.clone();
+            *lookup.y_points.last_mut()? += 1.0;
+            ModelOperation::SetLookup {
+                ident: variable.get_ident().to_string(),
+                element: None,
+                lookup: Some(lookup),
+            }
+        }
+        // Where it is drawn takes the layout a while to say.
+        "a new variable" if nth > 2 => return None,
+        "a new variable" => ModelOperation::UpsertAux(Aux {
+            ident: "Brand new\\nthing".to_string(),
+            equation: Equation::Scalar(format!("{} + 1", print_ident(&ident()?))),
+            documentation: String::new(),
+            units: Some("widgets".to_string()),
+            gf: None,
+            ai_state: None,
+            uid: None,
+            compat: Compat::default(),
+        }),
+        "a variable deleted" => ModelOperation::DeleteVariable { ident: ident()? },
+        "a variable renamed" => ModelOperation::RenameVariable {
+            from: ident()?,
+            to: "Another name".to_string(),
+        },
+        "a stock's flows in another order" => {
+            let of_two = |v: &Variable| matches!(v, Variable::Stock(s) if s.inflows.len() > 1 || s.outflows.len() > 1);
+            let Variable::Stock(mut stock) = of(&of_two)?.clone() else {
+                return None;
+            };
+            stock.inflows.reverse();
+            stock.outflows.reverse();
+            ModelOperation::UpsertStock(stock)
+        }
+        "a moved box" => {
+            let mut moved = drawn(|e| matches!(e, ViewElement::Aux(_) | ViewElement::Stock(_)));
+            let mut moved = moved.nth(nth)?.clone();
+            match &mut moved {
+                ViewElement::Aux(e) => e.x += 10.3,
+                ViewElement::Stock(e) => e.y += 10.3,
+                _ => {}
+            }
+            edit_view(vec![moved], vec![])
+        }
+        "a new arrow" => {
+            let ends = drawn(|e| matches!(e, ViewElement::Aux(_) | ViewElement::Alias(_)));
+            let ends: Vec<i32> = ends.map(ViewElement::get_uid).collect();
+            let (from, to) = (*ends.get(nth)?, *ends.last()?);
+            let View::StockFlow(view) = model.views.first()?;
+            edit_view(vec![arrow(view, from, to)], vec![])
+        }
+        "a drawing removed" => {
+            let mut removed = drawn(|e| matches!(e, ViewElement::Alias(_) | ViewElement::Link(_)));
+            let removed = removed.nth(nth)?.get_uid();
+            let joined = drawn(|e| matches!(e, ViewElement::Link(_)));
+            let joined = joined.filter(|e| e.referenced_uids().contains(&removed));
+            let with_it = joined.map(ViewElement::get_uid);
+            edit_view(vec![], with_it.chain([removed]).collect())
+        }
+        "a loop's name" => {
+            once()?;
+            let mut project = project.clone();
+            // As the agent server has every variable of a file it opens.
+            let name = project.default_model_name().to_string();
+            let mut variables = Vec::new();
+            for (n, v) in (1000..)
+                .zip(project.get_model(&name)?.variables.iter())
+                .take(2)
+            {
+                variables.push((n, v.get_ident().to_string()));
+            }
+            for (n, ident) in &variables {
+                match project.get_model_mut(&name)?.get_variable_mut(ident)? {
+                    Variable::Stock(v) => v.uid = Some(*n),
+                    Variable::Flow(v) => v.uid = Some(*n),
+                    Variable::Aux(v) => v.uid = Some(*n),
+                    Variable::Module(v) => v.uid = Some(*n),
+                }
+            }
+            let op = ModelOperation::SetLoopName {
+                variables: variables.into_iter().map(|(_, ident)| ident).collect(),
+                name: "Growth & decay".to_string(),
+                description: Some("two\nlines".to_string()),
+            };
+            return landed(&project, vec![], vec![op]);
+        }
+        _ => {
+            let op = match kind {
+                "a new element" => {
+                    let mut dimension = named()?.clone();
+                    if let DimensionElements::Named(elements) = &mut dimension.elements {
+                        elements.insert(1, "Late".to_string());
+                    }
+                    ProjectOperation::UpsertDimension(dimension)
+                }
+                "elements in another order" => {
+                    let mut dimension = named()?.clone();
+                    if let DimensionElements::Named(elements) = &mut dimension.elements {
+                        elements.reverse();
+                    }
+                    ProjectOperation::UpsertDimension(dimension)
+                }
+                "a new dimension" => {
+                    once()?;
+                    let elements = vec!["One".to_string(), "Two".to_string()];
+                    let fresh = Dimension::named("Fresh Dim".to_string(), elements);
+                    ProjectOperation::UpsertDimension(fresh)
+                }
+                "an element renamed" => {
+                    let dimension = named()?;
+                    let DimensionElements::Named(elements) = &dimension.elements else {
+                        return None;
+                    };
+                    ProjectOperation::RenameElement {
+                        dimension: dimension.name.clone(),
+                        from: elements[0].clone(),
+                        to: "Zeroth".to_string(),
+                    }
+                }
+                "a dimension renamed" => ProjectOperation::RenameDimension {
+                    from: project.dimensions.get(nth)?.name.clone(),
+                    to: "other dim".to_string(),
+                },
+                "the run's times" => {
+                    once()?;
+                    let specs = model.sim_specs.as_ref().unwrap_or(&project.sim_specs);
+                    let mut specs = specs.clone();
+                    specs.stop += 7.0;
+                    specs.save_step = Some(Dt::Dt(1.0));
+                    ProjectOperation::SetSimSpecs(specs)
+                }
+                _ => unreachable!("{kind}"),
+            };
+            return landed(project, vec![op], vec![]);
+        }
+    };
+    landed(project, vec![], vec![op])
+}
+
+fn edit_view(upsert: Vec<ViewElement>, remove: Vec<i32>) -> ModelOperation {
+    ModelOperation::EditView {
+        index: 0,
+        upsert,
+        remove,
+    }
+}
+
+fn arrow(view: &StockFlow, from_uid: i32, to_uid: i32) -> ViewElement {
+    let last = view.elements.iter().map(ViewElement::get_uid).max();
+    ViewElement::Link(view_element::Link {
+        uid: last.unwrap_or(0) + 1,
+        from_uid,
+        to_uid,
+        shape: view_element::LinkShape::Arc(33.0),
+        polarity: None,
+    })
+}
+
+/// `project` with operations landed; None when they are refused. Where they say
+/// which variables there are, the model's diagram, if it has one, is brought in
+/// line as an agent's edit brings it (`edit_model`).
+fn landed(
+    project: &Project,
+    project_ops: Vec<ProjectOperation>,
+    ops: Vec<ModelOperation>,
+) -> Option<Project> {
+    let mut edited = project.clone();
+    let name = project.default_model_name().to_string();
+    let on_model = ModelPatch {
+        name: name.clone(),
+        ops,
+    };
+    let patch = ProjectPatch {
+        project_ops,
+        models: vec![on_model.clone()],
+    };
+    apply_patch(&mut edited, patch).ok()?;
+    let to_draw = on_model.ops.iter().any(|op| {
+        matches!(
+            op,
+            ModelOperation::UpsertAux(_)
+                | ModelOperation::DeleteVariable { .. }
+                | ModelOperation::RenameVariable { .. }
+        )
+    });
+    if let Some(View::StockFlow(view)) = project.default_model()?.views.first()
+        && to_draw
+        && !view.elements.is_empty()
+    {
+        let drawn = simlin_layout::incremental_layout(view, &edited, &name, &on_model).ok()?;
+        edited.default_model_mut()?.views[0] = View::StockFlow(drawn);
+    }
+    Some(edited)
+}
+
+/// The lines of `a` that `b` has not, less how far in they are.
+fn lines_beyond<'a>(a: &'a str, b: &str) -> Vec<&'a str> {
+    let mut left: HashMap<&str, usize> = HashMap::new();
+    for line in b.lines() {
+        *left.entry(line.trim()).or_default() += 1;
+    }
+    let mut beyond = Vec::new();
+    for line in a.lines().map(str::trim) {
+        match left.get_mut(line) {
+            Some(n) if *n > 0 => *n -= 1,
+            _ => beyond.push(line),
+        }
+    }
+    beyond
+}
+
+/// A file without Stella's record of what each variable reads.
+fn without_record(text: &str) -> String {
+    let end = "</isee:dependencies>";
+    match (text.find("<isee:dependencies"), text.find(end)) {
+        (Some(start), Some(last)) => text[..start].to_string() + &text[last + end.len()..],
+        _ => text.replace("<isee:dependencies/>", ""),
+    }
+}
+
+/// What of a text another has not, where they differ in one place.
+fn differing<'a>(a: &'a str, b: &str) -> &'a str {
+    let same = |a: &mut dyn Iterator<Item = char>, b: &mut dyn Iterator<Item = char>| -> usize {
+        let pairs = std::iter::zip(a, b);
+        pairs
+            .take_while(|(a, b)| a == b)
+            .map(|(a, _)| a.len_utf8())
+            .sum()
+    };
+    let start = same(&mut a.chars(), &mut b.chars());
+    let (a, b) = (&a[start..], &b[start..]);
+    let end = same(&mut a.chars().rev(), &mut b.chars().rev());
+    &a[..a.len() - end]
+}
+
+fn check_saved(
+    text: &str,
+    project: &Project,
+    edited: &Project,
+    saved: &Saved,
+    kind: &str,
+) -> Result<(), String> {
+    if let Some(why) = &saved.written_anew {
+        return Err(why.clone());
+    }
+    let written = |project: &Project| to_xmile(project).expect("the project saves");
+    let (was, is) = (written(project), written(&open(&written(edited))));
+    if written(&open(&saved.text)) != is {
+        return Err("it opens as another model".to_string());
+    }
+
+    // Saved again, by the host that made the edit or by one that opens it now, it
+    // stays as it is, so a file edited all day does not drift.
+    for host in [edited, &open(&saved.text)] {
+        if save(&saved.text, host).text != saved.text {
+            return Err("saved again without an edit it is another file".to_string());
+        }
+    }
+
+    if kind == "all of these at once" {
+        return Ok(());
+    }
+    // It changes no more than what is written of the model does.
+    let within = |lines: Vec<&str>, of_model: Vec<&str>, what: &str| {
+        // What else an edit may touch: the prefix of what is new, a list that was
+        // empty, and what Stella says of an equation or a name in places that are not
+        // read.
+        let beside = [
+            "<xmile ",
+            "<dimensions",
+            "<doc></doc>",
+            "<isee:summing/>",
+            "<isee:delay_aux/>",
+            "<connect2 ",
+            "<entity ",
+            "<isee:extra_collection_variable ",
+        ];
+        // A pipe is read by where its stocks are, so it is written anew where one
+        // moves or goes, and what is drawn from it with it.
+        let is_drawn = |line: &str| {
+            let of_drawing = ["<flow ", "<connector ", "<pt "];
+            let moves = ["a moved box", "a variable deleted"].contains(&kind);
+            moves && of_drawing.iter().any(|b| line.starts_with(b))
+        };
+        let is_beside = |line: &&&str| {
+            line.starts_with('<') && !is_drawn(line) && !beside.iter().any(|b| line.starts_with(b))
+        };
+        match lines.iter().filter(is_beside).count() {
+            n if n <= of_model.len() => Ok(()),
+            _ => Err(format!(
+                "{what} {lines:#?}, where the model has {of_model:#?}"
+            )),
+        }
+    };
+    within(
+        lines_beyond(&saved.text, text),
+        lines_beyond(&is, &was),
+        "it gains",
+    )?;
+    if !["a variable deleted", "a drawing removed"].contains(&kind) {
+        let text = without_record(text);
+        within(
+            lines_beyond(&text, &saved.text),
+            lines_beyond(&was, &is),
+            "it loses",
+        )?;
+    }
+
+    // What sets one text changes that text alone.
+    if ["an equation", "units", "notes"].contains(&kind) {
+        let lost = differing(text, &saved.text);
+        if lost.contains('<') && !lost.contains("isee:") {
+            return Err(format!("it loses {lost:?}"));
+        }
+        // A note may hold what the file escapes otherwise than the writer does.
+        let taken_back = kind != "notes" && !lost.contains("isee:");
+        if taken_back && save(&saved.text, project).text != text {
+            return Err("with the edit taken back it is another file".to_string());
+        }
+    }
+    Ok(())
+}
+
+/// Every file that opens, saved without an edit, is the same bytes.
+#[test]
+fn a_file_that_was_not_edited_is_the_same_bytes() {
+    for (path, text) in files() {
+        let saved = save(&text, &open(&text));
+        assert!(saved.text == text, "{path}");
+        assert_eq!(
+            (saved.warnings, saved.written_anew),
+            (vec![], None),
+            "{path}"
+        );
+    }
+}
+
+/// How often each kind of edit is made, to no more than `most` things of a file,
+/// and where the save is not as it should be.
+fn sweep(files: &[(String, String)], most: usize) -> Vec<(&'static str, usize, Vec<String>)> {
+    let of_file = |kind: &str, (path, text): &(String, String)| {
+        let project = open(text);
+        let of_nth = |nth| {
+            let edited = edited(&project, kind, nth)?;
+            let saved = save(text, &edited);
+            let checked = check_saved(text, &project, &edited, &saved, kind);
+            Some(checked.map_err(|why| format!("{path}, {nth}: {why}")))
+        };
+        (0..most).map_while(of_nth).collect::<Vec<_>>()
+    };
+    let of_kind = |kind: &&'static str| {
+        let results = files.par_iter().flat_map(|file| of_file(kind, file));
+        let results: Vec<Result<(), String>> = results.collect();
+        let made = results.len();
+        (
+            *kind,
+            made,
+            results.into_iter().filter_map(Result::err).collect(),
+        )
+    };
+    KINDS.iter().map(of_kind).collect()
+}
+
+#[test]
+#[ignore = "edits and saves every XMILE file of the corpus in every way; run under the gates profile"]
+fn any_edit_of_any_file_changes_what_it_edits_and_nothing_else() {
+    let mut wrong = Vec::new();
+    for (kind, made, of_kind) in sweep(&files(), usize::MAX) {
+        println!("{kind}: made {made} times, {} not right", of_kind.len());
+        assert!(made > 10, "{kind}: made {made} times");
+        wrong.extend(of_kind.into_iter().map(|why| format!("{kind}: {why}")));
+    }
+    let n = wrong.len();
+    assert!(n == 0, "{n} are not right:\n{}", wrong.join("\n"));
+}
+
+/// A few files of every kind there is: Stella's own with modules, arrays, tables
+/// and interface pages, its draft format, and others' tools'.
+const FEW: &[&str] = &[
+    "test/conveyors/sir_social_distancing_mixnot.stmx",
+    "test/conveyors/depreciate.stmx",
+    "test/land_model/land_model.stmx",
+    "test/test-models/samples/arrays/non-a2a/non-a2a-gf.stmx",
+    "test/test-models/samples/bpowers-hares_and_lynxes_modules/model_legacy.stmx",
+    "test/test-models/samples/teacup/teacup_w_diagram.xmile",
+    "test/logistic_growth_ltm/logistic_growth.stmx",
+];
+
+#[test]
+fn an_edit_of_a_file_changes_what_it_edits_and_nothing_else() {
+    let mut files = files();
+    files.retain(|(path, _)| FEW.contains(&&path[..]));
+    assert_eq!(files.len(), FEW.len());
+    for (kind, made, wrong) in sweep(&files, 1) {
+        assert!(made > 0, "{kind} is made to none of the files");
+        assert_eq!(wrong, Vec::<String>::new(), "{kind}");
+    }
+}
+
+/// A file as Stella writes one, with this before its model and among its
+/// variables.
+fn file(before: &str, variables: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<xmile version="1.0" xmlns="http://docs.oasis-open.org/xmile/ns/XMILE/v1.0" xmlns:isee="http://iseesystems.com/XMILE">
+	<header>
+		<vendor>isee systems, inc.</vendor>
+		<product version="1.9.4" lang="en">Stella Professional</product>
+	</header>
+	<sim_specs method="RK4" time_units="Months">
+		<start>1</start>
+		<stop>13</stop>
+		<dt reciprocal="true">4</dt>
+	</sim_specs>
+{before}	<model>
+		<variables>
+{variables}		</variables>
+	</model>
+</xmile>
+"#
+    )
+}
+
+fn set(ident: &str, equation: &str) -> ModelOperation {
+    ModelOperation::SetEquation {
+        ident: ident.to_string(),
+        equation: equation.to_string(),
+    }
+}
+
+fn rename(from: &str, to: &str) -> ModelOperation {
+    ModelOperation::RenameVariable {
+        from: from.to_string(),
+        to: to.to_string(),
+    }
+}
+
+fn delete(ident: &str) -> ModelOperation {
+    ModelOperation::DeleteVariable {
+        ident: ident.to_string(),
+    }
+}
+
+/// Saves an edit into `text`, which must be done in its place, and says what is
+/// said of it.
+fn save_edit(text: &str, op: ModelOperation) -> (String, Vec<String>) {
+    let edited = landed(&open(text), vec![], vec![op]).expect("the edit lands");
+    let saved = save(text, &edited);
+    assert_eq!(saved.written_anew, None, "{text}");
+    let said = saved.warnings.into_iter().map(|w| w.message);
+    (saved.text, said.collect())
+}
+
+/// However a file is written, an equation is put where the other stood and the
+/// rest stays: how `a` is written, and what the edit makes of it.
+#[test]
+fn a_file_keeps_the_way_it_is_written() {
+    const PLAIN: &str = r#"<aux name="a"><eqn>1</eqn></aux>"#;
+    const EDITED: &str = r#"<aux name="a"><eqn>"b" &lt; 2</eqn></aux>"#;
+    let of = |aux: &str| file("", &format!("\t\t\t{aux}\n"));
+    let mut rows: Vec<(String, String)> = [
+        (
+            r#"<aux name='a' ><doc>it&apos;s &#x61;</doc><eqn>1</eqn ></aux >"#,
+            r#"<aux name='a' ><doc>it&apos;s &#x61;</doc><eqn>"b" &lt; 2</eqn ></aux >"#,
+        ),
+        (
+            r#"<aux name="a"><eqn><![CDATA[1 > 2]]></eqn></aux>"#,
+            r#"<aux name="a"><eqn><![CDATA["b" < 2]]></eqn></aux>"#,
+        ),
+        (
+            r#"<!-- a --><aux name="a"><!-- <b> --><eqn>1<!-- > c --></eqn></aux>"#,
+            r#"<!-- a --><aux name="a"><!-- <b> --><eqn>"b" &lt; 2<!-- > c --></eqn></aux>"#,
+        ),
+        (
+            r#"<aux name="a"><eqn/><isee:x y='<>'/></aux>"#,
+            r#"<aux name="a"><eqn>"b" &lt; 2</eqn><isee:x y='<>'/></aux>"#,
+        ),
+        (
+            // The space around an equation is the equation's.
+            "<aux name=\"a\"><eqn>\n  \"b\" &lt; 2\n</eqn></aux>",
+            "<aux name=\"a\"><eqn>\"b\" &lt; 2</eqn></aux>",
+        ),
+        (
+            r#"<aux name="a" isee:x="" />"#,
+            "<aux name=\"a\" isee:x=\"\">\n\t\t\t\t<eqn>\"b\" &lt; 2</eqn>\n\t\t\t</aux>",
+        ),
+    ]
+    .map(|(aux, edited)| (of(aux), of(edited)))
+    .into();
+    let doctype = "<!DOCTYPE xmile [ <!ENTITY e \"<x>\"> ]>\n<?go on?>\n<!-- <xmile> -->\n<xmile ";
+    let ways: [&dyn Fn(String) -> String; 5] = [
+        &|text| format!("\u{feff}{text}"),
+        &|text| text.replace('\n', "\r\n"),
+        &|text| text.replace(['\n', '\t'], ""),
+        &|text| text.replace("<xmile ", doctype),
+        &|text| {
+            let text = text.replace('<', "<x:").replace("<x:/", "</x:");
+            text.replace("<x:?", "<?").replace("xmlns=", "xmlns:x=")
+        },
+    ];
+    rows.extend(ways.iter().map(|way| (way(of(PLAIN)), way(of(EDITED)))));
+    for (text, expected) in rows {
+        let (saved, said) = save_edit(&text, set("a", "\"b\" < 2"));
+        assert_eq!(saved, expected);
+        assert_eq!(said, Vec::<String>::new());
+    }
+}
+
+/// What is new is written as the file writes: as far in, in the letters it gives a
+/// dimension, with the line ends it has.
+#[test]
+fn what_is_new_is_written_as_the_file_writes() {
+    let dimensions = r#"	<dimensions>
+		<dim name="Region">
+			<elem name="North"/>
+			<elem name="South"/>
+		</dim>
+	</dimensions>
+"#;
+    let old = r#"			<aux name="b">
+				<eqn>1</eqn>
+			</aux>
+"#;
+    let new = r#"			<aux name="c\nd">
+				<dimensions>
+					<dim name="Region"/>
+				</dimensions>
+				<element subscript="North">
+					<eqn>b &gt; 1</eqn>
+				</element>
+				<eqn>b</eqn>
+			</aux>
+"#;
+    let op = ModelOperation::UpsertAux(Aux {
+        ident: "c\\nd".to_string(),
+        equation: Equation::Arrayed(
+            vec!["region".to_string()],
+            vec![("north".to_string(), "b > 1".to_string(), None, None)],
+            Some("b".to_string()),
+            true,
+        ),
+        documentation: String::new(),
+        units: None,
+        gf: None,
+        ai_state: None,
+        uid: None,
+        compat: Compat::default(),
+    });
+    let ways: [&dyn Fn(String) -> String; 3] =
+        [&|text| text, &|text| text.replace('\n', "\r\n"), &|text| {
+            text.replace(['\n', '\t'], "")
+        }];
+    for way in ways {
+        let text = way(file(dimensions, old));
+        let expected = way(file(dimensions, &format!("{old}{new}")));
+        assert_eq!(save_edit(&text, op.clone()).0, expected);
+    }
+}
+
+/// A Stella model with pages of controls, on which one sets the baseline contact
+/// rate and a graph shows who is infected.
+fn with_pages() -> String {
+    std::fs::read_to_string("../../test/conveyors/covid19_severity.stmx").expect("the file reads")
+}
+
+/// What a page shows of a variable, and what Stella says of it, follow it to its
+/// new name.
+#[test]
+fn a_renamed_variable_is_renamed_where_only_stella_reads() {
+    let text = with_pages();
+    let slider = r#"<entity name="baseline_contact_rate"/>"#;
+    let sliders = text.matches(slider).count();
+    assert!(sliders > 0);
+    let (saved, said) = save_edit(&text, rename("baseline contact rate", "Contacts\\na day"));
+    let renamed = r#"<entity name="Contacts_a_day"/>"#;
+    assert_eq!(saved.matches(renamed).count(), sliders);
+    assert!(!saved.contains(slider));
+    assert_eq!(said, Vec::<String>::new());
+
+    // One that is an array, by its elements.
+    let (saved, _) = save_edit(&text, rename("active by condition for display", "shown"));
+    assert!(text.contains(r#"<entity name="active_by_condition_for_display[*]"/>"#));
+    assert!(saved.contains(r#"<entity name="shown[*]"/>"#));
+    assert!(!saved.contains("active_by_condition_for_display"));
+
+    // And as the run's length, by the name it is displayed by.
+    let (saved, _) = save_edit(&text, rename("Sim Duration", "Seconds shown"));
+    assert!(text.contains(r#" isee:sim_duration="Sim Duration""#));
+    assert!(saved.contains(r#" isee:sim_duration="Seconds shown""#));
+}
+
+/// The box that an edit renames is the one the file has, with all it says of it.
+#[test]
+fn a_renamed_variable_keeps_what_only_the_file_knows_of_it() {
+    let text = file(
+        "",
+        r#"			<aux name="a" isee:color="red">
+				<eqn>1</eqn>
+				<isee:range min="0" max="9"/>
+			</aux>
+			<aux name="b">
+				<eqn>a + 1</eqn>
+			</aux>
+"#,
+    );
+    // Nothing is drawn, so what reads it says who it was; or else what it is.
+    let renamed = |text: &str| {
+        text.replace("name=\"a\"", "name=\"c\"")
+            .replace("a + 1", "c + 1")
+    };
+    assert_eq!(save_edit(&text, rename("a", "c")).0, renamed(&text));
+    let unread = text.replace("a + 1", "2");
+    assert_eq!(save_edit(&unread, rename("a", "c")).0, renamed(&unread));
+
+    // A variable that takes the place of another is not the other.
+    let mut project = open(&unread);
+    for op in [delete("a"), {
+        let mut new = project.models[0].get_variable("a").unwrap().clone();
+        new.set_ident("c".to_string());
+        new.set_scalar_equation("7");
+        let Variable::Aux(new) = new else { panic!() };
+        ModelOperation::UpsertAux(new)
+    }] {
+        project = landed(&project, vec![], vec![op]).unwrap();
+    }
+    assert!(!save(&unread, &project).text.contains("isee:range"));
+}
+
+/// The names a deleted variable leaves behind are told of. A group's list of its
+/// variables says nothing else, so there it goes.
+#[test]
+fn what_still_names_a_deleted_variable_is_told() {
+    let text = with_pages();
+    let (saved, said) = save_edit(&text, delete("baseline contact rate"));
+    assert!(saved.contains(r#"<entity name="baseline_contact_rate"/>"#));
+    assert_eq!(
+        said,
+        [
+            "the model has no 'baseline_contact_rate' any more, and 2 sliders in the file still \
+             name it"
+        ]
+    );
+
+    // So is an element, which can be one of several dimensions'.
+    let rename = ProjectOperation::RenameElement {
+        dimension: "severity".to_string(),
+        from: "asymptomatic".to_string(),
+        to: "unnoticed".to_string(),
+    };
+    let edited = landed(&open(&text), vec![rename], vec![]).unwrap();
+    let said: Vec<String> = save(&text, &edited)
+        .warnings
+        .into_iter()
+        .map(|w| w.message)
+        .collect();
+    assert_eq!(
+        said,
+        ["the model has no 'asymptomatic' any more, and 1 pie input in the file still names it"]
+    );
+
+    let path = "../../test/land_model/land_model.stmx";
+    let text = std::fs::read_to_string(path).unwrap();
+    let member = r#"<entity name="training_enrollment"/>"#;
+    assert_eq!(text.matches(member).count(), 1);
+    let (saved, said) = save_edit(&text, delete("training_enrollment"));
+    assert!(!saved.contains(member));
+    assert_eq!(said, Vec::<String>::new());
+}
+
+/// Stella gives the corner of a box that it gives a size, and the writer its
+/// middle. The box keeps its size and moves by as much as it was moved.
+#[test]
+fn a_moved_box_keeps_the_size_the_file_gives_it() {
+    let text = with_pages();
+    let was = r#"<stock x="990.38" y="333.5" width="45" height="35" name="recovered"/>"#;
+    assert!(text.contains(was));
+    let project = open(&text);
+    let View::StockFlow(view) = &project.models[0].views[0];
+    let is_it = |e: &&ViewElement| e.get_name() == Some("recovered");
+    let ViewElement::Stock(mut stock) = view.elements.iter().find(is_it).unwrap().clone() else {
+        panic!("it is a stock");
+    };
+    (stock.x, stock.y) = (stock.x + 7.25, stock.y - 100.1);
+    let (saved, _) = save_edit(&text, edit_view(vec![ViewElement::Stock(stock)], vec![]));
+    let is = r#"<stock x="997.63" y="233.4" width="45" height="35" name="recovered"/>"#;
+    assert!(saved.contains(is) && !saved.contains(was));
+    // With it move the ends of the pipes that fill it.
+    let new = lines_beyond(&saved, &text);
+    let is_of_it = |line: &&str| line.starts_with("<stock ") || line.starts_with("<pt ");
+    assert!(new.iter().all(is_of_it), "{new:#?}");
+}
+
+/// Two drawings of one variable, and arrows from each: the file numbers them its
+/// own way, which is the only name an arrow has for one.
+#[test]
+fn a_ghost_keeps_the_files_number() {
+    let view = |inside: &str| {
+        let views = format!("\t\t<views>\n\t\t\t<view>\n{inside}\t\t\t</view>\n\t\t</views>\n");
+        let model = file(
+            "",
+            "\t\t\t<aux name=\"a\"><eqn>1</eqn></aux>\n\t\t\t<aux name=\"b\"><eqn>a</eqn></aux>\n",
+        );
+        model.replace("\t</model>\n", &format!("{views}\t</model>\n"))
+    };
+    let boxes = r#"				<aux x="10" y="10" name="a"/>
+				<aux x="100" y="10" name="b"/>
+"#;
+    let ghost = |uid: u32, x: u32, more: &str| {
+        format!(
+            "\t\t\t\t<alias uid=\"{uid}\" x=\"{x}\" y=\"50\"{more}>\n\t\t\t\t\t<of>a</of>\n\t\t\t\t</alias>\n"
+        )
+    };
+    let arrow_from = |uid: u32, more: &str| {
+        format!(
+            "\t\t\t\t<connector{more} angle=\"12\">\n\t\t\t\t\t<from>\n\t\t\t\t\t\t<alias uid=\"{uid}\"/>\n\
+             \t\t\t\t\t</from>\n\t\t\t\t\t<to>b</to>\n\t\t\t\t</connector>\n"
+        )
+    };
+    let first = ghost(3, 20, " color=\"red\"") + &arrow_from(3, " uid=\"4\"");
+    let second = ghost(7, 60, "") + &arrow_from(7, " uid=\"9\" color=\"blue\"");
+    let text = view(&format!("{boxes}{first}{second}"));
+    let project = open(&text);
+    let View::StockFlow(drawn) = &project.models[0].views[0];
+    let uids: Vec<i32> = drawn.elements.iter().map(ViewElement::get_uid).collect();
+    let [a, b, ghost_1, arrow_1, _, _] = uids[..] else {
+        panic!("{uids:?}");
+    };
+
+    // The first one goes, with its arrow; the other is still the file's.
+    let (saved, _) = save_edit(&text, edit_view(vec![], vec![ghost_1, arrow_1]));
+    assert_eq!(saved, view(&format!("{boxes}{second}")));
+
+    // A third takes a number that nothing in the file has, and so does its arrow.
+    let third = ViewElement::Alias(view_element::Alias {
+        uid: 50,
+        alias_of_uid: a,
+        x: 80.0,
+        y: 50.0,
+        label_side: view_element::LabelSide::Bottom,
+        compat: None,
+    });
+    let from_third = ViewElement::Link(view_element::Link {
+        uid: 51,
+        from_uid: 50,
+        to_uid: b,
+        shape: view_element::LinkShape::Arc(-12.0),
+        polarity: None,
+    });
+    let (saved, _) = save_edit(&text, edit_view(vec![third, from_third], vec![]));
+    let third = r#"				<alias x="80" y="50" uid="1" label_side="bottom">
+					<of>a</of>
+				</alias>
+"#;
+    let from_third = arrow_from(1, "");
+    assert_eq!(
+        saved,
+        view(&format!("{boxes}{first}{second}{third}{from_third}"))
+    );
+}
+
+/// The parser reads either end of a line as one, so a note is written with the
+/// file's.
+#[test]
+fn a_note_has_the_files_line_ends() {
+    let with = |note: &str| {
+        let aux = format!("\t\t\t<aux name=\"a\"><doc>{note}</doc><eqn>1</eqn></aux>\n");
+        file("", &aux).replace('\n', "\r\n")
+    };
+    let notes = ModelOperation::SetNotes {
+        ident: "a".to_string(),
+        notes: "p\nq".to_string(),
+    };
+    assert_eq!(save_edit(&with("x\ny"), notes).0, with("p\nq"));
+}
+
+/// Stella writes each input of a module twice, and both follow an edit.
+#[test]
+fn an_input_of_a_module_is_edited_where_it_is_said_twice() {
+    let path = "../../test/conveyors/sir_social_distancing_mixnot.stmx";
+    let text = std::fs::read_to_string(path).unwrap();
+    let was = [
+        r#"<connect to="Not_Mixing.contact_rate" from=".contact_rate_not"/>"#,
+        r#"<connect2 to="Not_Mixing.contact_rate" from="contact_rate_not"/>"#,
+    ];
+    assert!(was.iter().all(|line| text.contains(line)));
+    let (saved, _) = save_edit(&text, rename("contact_rate_not", "of one"));
+    for line in [
+        r#"<connect to="Not_Mixing.contact_rate" from=".of_one"/>"#,
+        r#"<connect2 to="Not_Mixing.contact_rate" from="of_one"/>"#,
+    ] {
+        assert!(saved.contains(line), "{line}");
+    }
+    assert!(!saved.contains("contact_rate_not"));
+
+    let (saved, _) = save_edit(&text, delete("contact_rate_not"));
+    assert!(was.iter().all(|line| !saved.contains(line)));
+    let inputs = |text: &str, tag: &str| text.matches(tag).count();
+    assert_eq!(inputs(&saved, "<connect "), inputs(&saved, "<connect2 "));
+}
+
+/// Stella marks a variable that is the sum of what is drawn into it, or a delay.
+/// It stays so under other names, and not under another equation.
+#[test]
+fn a_mark_of_what_an_equation_was_goes_with_it() {
+    let sum = |equation: &str, mark: &str| {
+        let sum = format!("<aux name=\"s\"><eqn>{equation}</eqn>{mark}</aux>");
+        file(
+            "",
+            &format!("\t\t\t<aux name=\"a\"><eqn>1</eqn></aux>\n\t\t\t{sum}\n"),
+        )
+    };
+    for mark in ["<isee:summing/>", "<isee:delay_aux/>"] {
+        let text = sum("a + 1", mark);
+        let (saved, _) = save_edit(&text, set("s", "a * 2"));
+        assert_eq!(saved, sum("a * 2", ""));
+        let (saved, _) = save_edit(&text, rename("a", "c"));
+        assert_eq!(
+            saved,
+            sum("c + 1", mark).replace("name=\"a\"", "name=\"c\"")
+        );
+    }
+}
+
+/// A day's work on one file: a host that opened it once makes every kind of edit,
+/// each saved into what the last left. Each lands, and the file is never written
+/// anew.
+#[test]
+fn a_file_edited_all_day_does_not_drift() {
+    let text = with_pages();
+    let (mut project, mut now) = (open(&text), text.clone());
+    for kind in KINDS.iter().chain(KINDS) {
+        let Some(next) = edited(&project, kind, 0) else {
+            continue;
+        };
+        let saved = save(&now, &next);
+        assert_eq!(saved.written_anew, None, "{kind}");
+        let written = |project: &Project| to_xmile(project).unwrap();
+        let alone = open(&written(&next));
+        assert!(written(&open(&saved.text)) == written(&alone), "{kind}");
+        (project, now) = (next, saved.text);
+    }
+    // All that only Stella reads of its pages is there, under the names of now.
+    let pages = |text: &str| -> Vec<usize> {
+        let views = text.split("<view ");
+        let pages = views.filter(|view| view.contains("type=\"interface\""));
+        pages.map(|page| page.matches('<').count()).collect()
+    };
+    assert!(pages(&text).len() > 3);
+    assert_eq!(pages(&now), pages(&text));
+}
+
+/// Where the edit cannot be made in the file, the project is written alone, and
+/// the save says so and what that leaves out.
+#[test]
+fn a_file_that_is_written_anew_is_said_to_be() {
+    let project = open(&with_pages());
+    let alone = to_xmile(&project).unwrap();
+    for (text, why) in [
+        ("", "what it held is not a model that Simlin reads"),
+        ("<svg/>", "what it held is not a model that Simlin reads"),
+        ("not XML <", "what it held is not a model that Simlin reads"),
+    ] {
+        let saved = save(text, &project);
+        assert_eq!(saved.text, alone);
+        let expected = format!("the file was written anew, because {why}");
+        assert_eq!(saved.written_anew, Some(expected));
+    }
+
+    // An arrow can name a ghost by its number alone, and the file gives it none.
+    let view = r#"		<views>
+			<view>
+				<aux x="10" y="10" name="a"/>
+				<alias x="20" y="50"><of>a</of></alias>
+				<text_box x="1" y="1">What a is</text_box>
+			</view>
+		</views>
+"#;
+    let model = file("", "\t\t\t<aux name=\"a\"><eqn>1</eqn></aux>\n");
+    let text = model.replace("\t</model>\n", &format!("{view}\t</model>\n"));
+    let project = open(&text);
+    let View::StockFlow(drawn) = &project.models[0].views[0];
+    let uids: Vec<i32> = drawn.elements.iter().map(ViewElement::get_uid).collect();
+    let op = edit_view(vec![arrow(drawn, uids[1], uids[0])], vec![]);
+    let edited = landed(&project, vec![], vec![op]).unwrap();
+    let saved = save(&text, &edited);
+    assert_eq!(saved.text, to_xmile(&edited).unwrap());
+    assert_eq!(
+        saved.written_anew.as_deref(),
+        Some(
+            "the file was written anew, because the edit could not be made in it as it stood; \
+             1 text box in this file is not kept"
+        )
+    );
+
+    // A macro of one expression is written as a variable, and beside that the old
+    // expression would be another tool's.
+    let macros = "\t<macro name=\"twice\"><parm>x</parm><eqn>x * 2</eqn></macro>\n";
+    let text = file(macros, "\t\t\t<aux name=\"a\"><eqn>twice(4)</eqn></aux>\n");
+    let mut project = open(&text);
+    let patch = ProjectPatch {
+        project_ops: vec![],
+        models: vec![ModelPatch {
+            name: "twice".to_string(),
+            ops: vec![set("twice", "x + x")],
+        }],
+    };
+    apply_patch(&mut project, patch).unwrap();
+    let saved = save(&text, &project);
+    assert!(saved.written_anew.is_some() && saved.text == to_xmile(&project).unwrap());
+    // The rest of such a file is edited as any is.
+    assert_eq!(
+        save_edit(&text, set("a", "twice(5)")).0,
+        text.replace("(4)", "(5)")
+    );
+}
+
+/// Whatever a file holds, a save into it ends, and soon: thousands of
+/// variables, and what is not read nested as deep and repeated as often.
+#[test]
+fn a_save_into_a_large_file_takes_time_that_grows_with_it() {
+    const MANY: usize = 5_000;
+    let several = |one: &dyn Fn(usize) -> String| (0..MANY).map(one).collect::<String>();
+    let variables = several(&|n| format!("<aux name=\"v {n}\"><eqn>{n}</eqn></aux>"));
+    let deep = "<b>".repeat(MANY) + &"</b>".repeat(MANY);
+    let entities = several(&|n| format!("<entity name=\"v_{n}\">")) + &"</entity>".repeat(MANY);
+    let same = "<isee:c x='1'/>".repeat(MANY);
+    let text = file(
+        "",
+        &format!("{variables}<isee:a>{deep}{entities}</isee:a>{same}"),
+    );
+    let project = open(&text);
+    let edited = landed(&project, vec![], vec![rename("v 7", "seven")]).unwrap();
+    let saved = save(&text, &edited);
+    assert_eq!(saved.written_anew, None);
+    let expected = text.replace("<aux name=\"v 7\">", "<aux name=\"seven\">");
+    assert!(saved.text == expected.replace("<entity name=\"v_7\">", "<entity name=\"seven\">"));
+}

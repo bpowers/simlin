@@ -36,6 +36,12 @@ pub fn to_xmile(project: &Project) -> Result<String> {
     xmile::project_to_xmile(project)
 }
 
+/// `project` written into `original`, the text of the XMILE file it was opened
+/// from, which changes only where the project was edited.
+pub fn save_into_xmile(original: &str, project: &Project) -> Result<crate::Saved> {
+    xmile::save_into(original, project)
+}
+
 pub fn to_mdl(project: &Project) -> Result<String> {
     mdl::project_to_mdl(project)
 }

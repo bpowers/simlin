@@ -79,7 +79,7 @@ impl ImportWarning {
 /// Words joined for a sentence, as `join_quoted_names` joins names but
 /// without the quotes and without cutting the list short: `a`, `a and b`,
 /// `a, b, and c`.
-fn join_words(words: &[String]) -> String {
+pub(crate) fn join_words(words: &[String]) -> String {
     match words {
         [] => String::new(),
         [a] => a.clone(),
@@ -95,7 +95,7 @@ const EXAMPLES: usize = 3;
 const LONGEST: usize = 40;
 
 /// How many of a thing there are, in words: `1 image`, `3 images`.
-fn count(n: usize, one: &str, many: &str) -> String {
+pub(crate) fn count(n: usize, one: &str, many: &str) -> String {
     if n == 1 {
         format!("1 {one}")
     } else {

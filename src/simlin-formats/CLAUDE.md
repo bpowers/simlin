@@ -22,6 +22,17 @@ Design references: [MDL parser](/docs/design/mdl-parser.md), [VDF format](/docs/
   A `method` is a list of integration methods, the first of which that Simlin has is the one a file runs by (`sim_method_from_attribute`, XMILE 1.0 section 3.4.1); a list with none runs by Euler's method and is reported.
   A file STELLA 10 wrote is in a draft of XMILE that holds a model's variables in the `<model>` itself, not in a `<variables>` (`Model::draft_stocks` and its siblings); they are read, and where they are drawn is reported as not kept.
   The pass holds no recursion, reads only as deep into an unread element as a label needs (`LABEL_DEPTH`), and leaves out of a label whatever does not unescape, so ill-formed or deeply nested content the read skips is counted without examples.
+- A project is saved into the file it was opened from by `save_into_xmile` (`xmile/save_into.rs`), which changes the file where the project was edited and nowhere else; `to_xmile` writes one from the project alone.
+  Nothing about the file is kept in a project: the caller gives the text, and `Saved` (`saved.rs`) is the text to write, what to tell a person of it, and why it was written anew when it was.
+  `xmile/merge.rs` walks three texts side by side: the file, what the writer makes of the project the file holds, and what it makes of the edited one.
+  Where the last two are alike the file keeps its bytes, where they differ it takes the edit, and what only the file has stays, so no list of what is not read is kept anywhere.
+  The result is read back and must be written as the edited project is, exactly; a save that cannot be made so is the project written alone, and says so.
+  That check sees what the writer writes, so the writer writes all that the reader reads (`roundtrip.rs` in simlin-tests holds it to the corpus); a field that is read and not written would be an edit lost without a word.
+  `xmile/source.rs` says where each part of an XML text is, by the parser the reader reads with.
+  `xmile/as_in_file.rs` gives the writer's texts what the reader does not keep of the file's names, a ghost's number and the letters of a dimension.
+  `renames.rs` tells a rename from a variable deleted and another made, by what is drawn in one place, what an equation reads in the place of another, or one definition.
+  `xmile/mentions.rs` follows a rename to where only the file's own tool reads the name, a graph on an interface page, and warns of a name that no variable has any more.
+  `saves_into_xmile.rs` in simlin-tests edits every thing in every XMILE file of the corpus and holds each save to all of this.
 - `mdl/` is the native Vensim parser and writer (`lexer` -> `normalizer` -> `parser` -> `reader`, `mdl/convert/`, `mdl/view/`, `writer.rs`); `mdl/xmile_compat.rs` formats expressions, and its restructuring arms for builtin-named calls run before macro resolution, so a like-named macro cannot shadow them.
   `vdf.rs` and `vdf/` read Vensim binary data files; the readers are total on arbitrary bytes.
 - `serde.rs` maps the datamodel to and from `project_io.proto`, the form the web app's database stores, so the schema only ever gains fields and an absent field reads as the project read without it.
