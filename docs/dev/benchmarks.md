@@ -62,6 +62,14 @@ taskset -c 0 node src/engine/bench/runs.mjs path/to/model.mdl
 Pre-commit stages a faster gate build, whose timings do not represent what ships.
 A run by generated code after an edit of an equation has the making of what the edit changed in it.
 
+`src/engine/bench/pays.mjs` is where generated code pays: the first runs of a model of any number of equations, for any number of steps, against interpreting them.
+The rule for when it is made (`pays` in `src/simlin-compiler/src/wasm/mod.rs`) rests on it; run it for sizes on both sides of the rule, with all processors and with one, before changing that.
+
+```bash
+node src/engine/bench/pays.mjs 5000 1000
+taskset -c 0 node src/engine/bench/pays.mjs path/to/model.mdl 400
+```
+
 Results are reported in the PR or chat, not committed: the harness is regenerable, but checked-in numbers go stale and mislead.
 
 ## Node allocator benchmark for the wasm bundle

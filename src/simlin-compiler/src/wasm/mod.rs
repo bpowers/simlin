@@ -121,11 +121,23 @@ const MODES: &[Mode] = &[
 /// smaller ones are ready sooner.
 const SIZE: usize = 500;
 
-/// How much there has to be of a run for generated code: instructions, and elements
-/// that they work on, through all of its steps. The interpreter takes about five
-/// milliseconds for that many. To make the code of C-LEARN takes about three, and
-/// some more where V8 has no other processor to compile it on.
-const WORTH_IT: f64 = 4e6;
+/// Whether generated code pays for a run that works its values out so many times, with
+/// `size` instructions and elements that they work on each time.
+///
+/// What interpreting takes is on one side, and what it is to have code on the other, in
+/// the same measure: a million of it is about a millisecond. There is something
+/// to do for any model, and something for each instruction, which has to be compiled.
+/// And the more there are the longer each takes at first: V8 starts with code that is
+/// made quickly and is large, which runs some four times slower than the interpreter
+/// once it does not fit in the processor's cache, and makes better code of a module only
+/// after some 1,600 times. `src/engine/bench/pays.mjs` measures it.
+///
+/// The least run that this has code made for takes up to twice as long the first time,
+/// and three of them take less than by the interpreter. Where V8 has no processor but
+/// the one that runs the model it is five times as long, and some ten.
+fn pays(size: f64, times: f64) -> bool {
+    size * times >= 2e6 + size * (300.0 + size / 60.0)
+}
 
 /// The phases that are generated. The others are run once, and to compile them would
 /// take longer.
@@ -166,14 +178,13 @@ pub struct Generated {
     program: Program,
 }
 
-/// Whether the rest of a run is long enough for generated code to take less time,
-/// with the time to make it.
+/// Whether the rest of a run is long enough for generated code to pay.
 pub fn is_worth_it(run: &Run) -> bool {
     let program = run.compiled().program();
     let code = PHASES.map(|phase| instructions(program, phase));
     let all = code.into_iter().flatten().filter_map(elements);
-    let each: f64 = all.map(|n| 1.0 + f64::from(n)).sum();
-    each * run.evaluations_left() >= WORTH_IT
+    let size: f64 = all.map(|n| 1.0 + f64::from(n)).sum();
+    pays(size, run.evaluations_left())
 }
 
 impl Generated {

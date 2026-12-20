@@ -102,7 +102,7 @@ libsimlin decides whether a run is worth it and writes the bytes ([`generated.rs
 
 ## Benchmarks
 
-`bench/runs.mjs` times runs, interpreted and by generated code, after an edit and with other numbers.
+`bench/runs.mjs` times runs, interpreted and by generated code, after an edit and with other numbers, and `bench/pays.mjs` those of a model that was just opened, for when code pays.
 See [docs/dev/benchmarks.md](/docs/dev/benchmarks.md#node-benchmark-of-runs).
 
 `bench/clearn-alloc.mjs` is a standalone script (not a test) that compares two or more wasm bundles -- builds with different global allocators -- on the whole C-LEARN pipeline through this package's public API, per stage, with peak `memory.size`.

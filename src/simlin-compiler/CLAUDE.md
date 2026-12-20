@@ -155,7 +155,7 @@ Where the library is WebAssembly, `wasm/` makes WebAssembly of a program's instr
 Only the equations are generated: starting, the clock, saving, stopping and going on, giving a run numbers, conveyors and loops are in one place, whatever runs a step.
 A native build has the generator and no use for it.
 
-- `mod.rs` is what a host sees: `is_worth_it` says whether a run is long enough, `Unmade` has the bytes of the modules that the host is to make, and `Generated` is the code of a project, which a `Run` is given (`Run::work_out_by`).
+- `mod.rs` is what a host sees: `is_worth_it` says whether code pays for a run (`pays`, a rule that was measured), `Unmade` has the bytes of the modules that the host is to make, and `Generated` is the code of a project, which a `Run` is given (`Run::work_out_by`).
   It has the list of the functions that a module takes from its host, which are what `Lent` does and a few of arithmetic.
 - `values.rs` reads a stretch of a phase's instructions as values, each of which knows what it is made of, and what becomes of them: what is stored, and what the interpreter is asked to do in between.
 - `write.rs` puts values on the stack of WebAssembly, holding in a local what is wanted again; `asm.rs` is the binary format.

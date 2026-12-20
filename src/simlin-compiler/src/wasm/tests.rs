@@ -141,6 +141,32 @@ fn a_shared_value_is_worked_out_once() {
     assert!(size < 50 * 200, "{size} bytes");
 }
 
+/// What was measured (`src/engine/bench/pays.mjs`), of models that people made and of
+/// equations that are each four instructions with an element.
+#[test]
+fn code_pays_where_it_was_measured_to() {
+    let [world3, clearn, thousand] = [766.0, 13_626.0, 8.0 * 1000.0];
+    for (size, times, does) in [
+        (world3, 401.0, false),
+        (world3, 3200.0, true),
+        (clearn, 400.0, false),
+        (clearn, 1001.0, true),
+        (thousand, 200.0, false),
+        (thousand, 1000.0, true),
+        // What is large needs more steps, and not fewer: at 40 each run took three times
+        // as long as by the interpreter, forty times over.
+        (50.0 * thousand, 40.0, false),
+        (50.0 * thousand, 800.0, false),
+        (50.0 * thousand, 8000.0, true),
+    ] {
+        assert_eq!(
+            pays(size, times),
+            does,
+            "{size} instructions, {times} times"
+        );
+    }
+}
+
 #[test]
 fn code_is_made_for_a_run_that_is_long_enough() {
     let small = compiled("stock s = 1 + f\nf = s * 0.1\ng = f / 3");
