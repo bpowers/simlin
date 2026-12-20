@@ -3628,7 +3628,7 @@ fn a_time_constants_floor_is_dt_in_the_constants_own_unit() {
 
 /// The arguments of `call`, parsed.
 fn arguments(call: &str) -> Vec<Expr0> {
-    match Expr0::new(call, LexerType::Equation) {
+    match Expr0::new(call) {
         Ok(Some(Expr0::App(UntypedBuiltinFn(_, args), _))) => args.into_vec(),
         _ => panic!("{call} is a call"),
     }

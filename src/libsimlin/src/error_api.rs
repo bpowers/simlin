@@ -29,7 +29,6 @@ pub extern "C" fn simlin_error_str(err: u32) -> *const c_char {
         Ok(SimlinErrorCode::XmlDeserialization) => "xml_deserialization\0",
         Ok(SimlinErrorCode::VensimConversion) => "vensim_conversion\0",
         Ok(SimlinErrorCode::ProtobufDecode) => "protobuf_decode\0",
-        Ok(SimlinErrorCode::InvalidToken) => "invalid_token\0",
         Ok(SimlinErrorCode::UnrecognizedEof) => "unrecognized_eof\0",
         Ok(SimlinErrorCode::UnrecognizedToken) => "unrecognized_token\0",
         Ok(SimlinErrorCode::ExtraToken) => "extra_token\0",
@@ -40,22 +39,13 @@ pub extern "C" fn simlin_error_str(err: u32) -> *const c_char {
         Ok(SimlinErrorCode::BadBuiltinArgs) => "bad_builtin_args\0",
         Ok(SimlinErrorCode::EmptyEquation) => "empty_equation\0",
         Ok(SimlinErrorCode::BadModuleInputDst) => "bad_module_input_dst\0",
-        Ok(SimlinErrorCode::BadModuleInputSrc) => "bad_module_input_src\0",
         Ok(SimlinErrorCode::NotSimulatable) => "not_simulatable\0",
         Ok(SimlinErrorCode::BadTable) => "bad_table\0",
         Ok(SimlinErrorCode::BadSimSpecs) => "bad_sim_specs\0",
-        Ok(SimlinErrorCode::NoAbsoluteReferences) => "no_absolute_references\0",
         Ok(SimlinErrorCode::CircularDependency) => "circular_dependency\0",
-        Ok(SimlinErrorCode::ArraysNotImplemented) => "arrays_not_implemented\0",
-        Ok(SimlinErrorCode::MultiDimensionalArraysNotImplemented) => {
-            "multi_dimensional_arrays_not_implemented\0"
-        }
         Ok(SimlinErrorCode::BadDimensionName) => "bad_dimension_name\0",
         Ok(SimlinErrorCode::BadModelName) => "bad_model_name\0",
         Ok(SimlinErrorCode::MismatchedDimensions) => "mismatched_dimensions\0",
-        Ok(SimlinErrorCode::ArrayReferenceNeedsExplicitSubscripts) => {
-            "array_reference_needs_explicit_subscripts\0"
-        }
         Ok(SimlinErrorCode::DuplicateVariable) => "duplicate_variable\0",
         Ok(SimlinErrorCode::UnknownDependency) => "unknown_dependency\0",
         Ok(SimlinErrorCode::VariablesHaveErrors) => "variables_have_errors\0",
@@ -64,16 +54,8 @@ pub extern "C" fn simlin_error_str(err: u32) -> *const c_char {
         Ok(SimlinErrorCode::UnitMismatch) => "unit_mismatch\0",
         Ok(SimlinErrorCode::BadOverride) => "bad_override\0",
         Ok(SimlinErrorCode::NoAppInUnits) => "no_app_in_units\0",
-        Ok(SimlinErrorCode::NoSubscriptInUnits) => "no_subscript_in_units\0",
-        Ok(SimlinErrorCode::NoIfInUnits) => "no_if_in_units\0",
-        Ok(SimlinErrorCode::NoUnaryOpInUnits) => "no_unary_op_in_units\0",
-        Ok(SimlinErrorCode::BadBinaryOpInUnits) => "bad_binary_op_in_units\0",
-        Ok(SimlinErrorCode::NoConstInUnits) => "no_const_in_units\0",
         Ok(SimlinErrorCode::ExpectedInteger) => "expected_integer\0",
-        Ok(SimlinErrorCode::ExpectedIntegerOne) => "expected_integer_one\0",
         Ok(SimlinErrorCode::DuplicateUnit) => "duplicate_unit\0",
-        Ok(SimlinErrorCode::ExpectedModule) => "expected_module\0",
-        Ok(SimlinErrorCode::ExpectedIdent) => "expected_ident\0",
         Ok(SimlinErrorCode::Interrupted) => "interrupted\0",
         Ok(SimlinErrorCode::RunStopped) => "run_stopped\0",
         Err(()) => "unknown_error\0",

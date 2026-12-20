@@ -7,19 +7,13 @@ use std::io::Write;
 use crate::common::{Canonical, Ident, IdentMap};
 use crate::datamodel::{Dt, SimMethod, SimSpecs};
 
-/// The slots every row of a run begins with: the clock's, which a model's own
-/// variables come after. Both backends keep them in these places.
+/// The slot of a run's time, which every row begins with.
 pub const TIME_OFF: usize = 0;
-pub const DT_OFF: usize = 1;
-pub const INITIAL_TIME_OFF: usize = 2;
-pub const FINAL_TIME_OFF: usize = 3;
 pub const IMPLICIT_VAR_COUNT: usize = 4;
 
-/// The names of the run's clock slots, by canonical name: the time, the time
-/// step, and the initial and final time. A bare word of these is the builtin
-/// (`Expr0::new` makes a call of it), and a variable a model declares under
-/// one takes that slot's results key, so a rename does not give a variable
-/// one (`patch::apply_rename_variable`).
+/// The canonical names of the run's clock: the time, the time step, and the initial
+/// and final time. A bare word of these is the builtin (`Expr0::new` makes a call of
+/// it), so a rename does not give a variable one (`patch::apply_rename_variable`).
 pub const IMPLICIT_GLOBALS: [&str; IMPLICIT_VAR_COUNT] =
     ["time", "dt", "initial_time", "final_time"];
 
@@ -52,14 +46,13 @@ pub const STEP_TOLERANCE: f64 = 1e-6;
 
 /// The specs a run is made under, on the step grid.
 ///
-/// A run's clock is counted, never accumulated: step `k` is at
-/// [`Specs::time_at`]`(k)`, `start + k * dt`, so the time of a step is the
+/// A run's clock is counted, never accumulated: step `k` is at `start + k * dt`, so the time of a step is the
 /// nearest number to the time it names, however long the run is. The run
 /// evaluates the steps `0..=`[`Specs::final_step`].
 ///
 /// It saves `n_chunks` rows, one for each save time `start + m * save_step`
 /// up to the stop time: row `m` is the first step at or after its save time
-/// ([`Specs::saved_row_step`]). With a save step that is a whole number of DTs
+/// ([`Specs::saved_row_step_at`]). With a save step that is a whole number of DTs
 /// that step is at the save time; otherwise it is up to one DT after it, and
 /// the rows are not evenly spaced. This is the engine's rule: it keeps the
 /// rows a declared save step asks for (as many, each at the time asked for or
@@ -69,12 +62,6 @@ pub const STEP_TOLERANCE: f64 = 1e-6;
 /// (`isee:save_interval` is a vendor attribute), and Vensim's documentation of
 /// SAVEPER says only that TIME STEP should be equal to or smaller than it, so
 /// what either does with one off the DT grid is unverified.
-///
-/// Its `f64` time specs are compared with the DERIVED (IEEE) `PartialEq`; see
-/// the "Float equality in this crate" section on `crate::ast::Literal` for the
-/// project's position on float equality in cache keys (GH #642). A NaN here is
-/// not reachable from a valid `SimSpecs`, so only the signed-zero direction
-/// applies, and it is inert for a start/stop/dt.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Specs {
     pub start: f64,
@@ -156,11 +143,6 @@ impl Specs {
         self.step_at_or_before(self.stop) as u64
     }
 
-    /// The time of step `step`.
-    pub fn time_at(&self, step: u64) -> f64 {
-        self.start + step as f64 * self.dt
-    }
-
     /// The index of the last step at or before `time`, as a number of steps:
     /// it is compared with a step count, which an `f64` holds exactly, and a
     /// time before the start is before step zero (negative).
@@ -176,7 +158,7 @@ impl Specs {
     /// The save step in DTs: a whole number when it is within the step
     /// tolerance of one, so a save step on the step grid saves exactly every
     /// so many steps; at least one; and always a finite number, whatever the
-    /// specs, so that row zero is step zero ([`Specs::saved_row_step`]
+    /// specs, so that row zero is step zero ([`Specs::saved_row_step_at`]
     /// multiplies a row by it, and zero times an infinite ratio is no step).
     pub fn save_step_in_steps(&self) -> f64 {
         let steps = self.save_step / self.dt;
@@ -195,15 +177,8 @@ impl Specs {
         }
     }
 
-    /// The step saved row `row` is: the first step at or after the row's save
-    /// time, `row` save steps from the start; as a number of steps, for
-    /// comparing with a step count. The VM decides whether a step is saved by
-    /// comparing its index with this for the next row (`Vm::run_steps`).
-    pub fn saved_row_step(&self, row: u64) -> f64 {
-        Self::saved_row_step_at(self.save_step_in_steps(), row)
-    }
-
-    /// [`Specs::saved_row_step`] for a save step of `save_step_in_steps` DTs.
+    /// The step that is saved as a row, by the save step in DTs
+    /// ([`Specs::save_step_in_steps`]): the first at or after the row's save time.
     pub fn saved_row_step_at(save_step_in_steps: f64, row: u64) -> f64 {
         (row as f64 * save_step_in_steps - STEP_TOLERANCE).ceil()
     }
@@ -267,8 +242,7 @@ pub fn written_rows(rows: usize) -> String {
 pub struct Results {
     pub offsets: IdentMap<Ident<Canonical>, usize>,
     /// The rows, step-major, in one allocation. It may be longer than the
-    /// rows saved (a VM's buffer holds its working rows after them); `iter`
-    /// is the saved rows.
+    /// rows saved; `iter` is the saved rows.
     pub data: Box<[f64]>,
     pub step_size: usize,
     /// The rows saved: every one of them a step the run evaluated, in time
@@ -603,6 +577,10 @@ mod tests {
         );
     }
 
+    fn saved_row_step(specs: &Specs, row: u64) -> f64 {
+        Specs::saved_row_step_at(specs.save_step_in_steps(), row)
+    }
+
     fn grid(start: f64, stop: f64, dt: f64, save_step: Option<f64>) -> Specs {
         Specs::from(&SimSpecs {
             start,
@@ -638,24 +616,7 @@ mod tests {
             let specs = grid(start, stop, dt, None);
             assert_eq!(specs.final_step(), last, "{start}..{stop} by {dt}");
             assert_eq!(specs.n_chunks as u64, last + 1, "{start}..{stop} by {dt}");
-            // The quotients these rows exist for are not whole numbers.
-            assert!(
-                specs.time_at(last) <= stop + dt * STEP_TOLERANCE,
-                "{start}..{stop} by {dt}"
-            );
         }
-    }
-
-    /// A step's time is `start + k * dt`, the nearest number to the time it
-    /// names: at a DT of 0.1 the fiftieth step is at 5, which fifty additions
-    /// of 0.1 are not.
-    #[test]
-    fn a_steps_time_is_counted_not_accumulated() {
-        let specs = grid(0.0, 100.0, 0.1, None);
-        assert_eq!(specs.time_at(50), 5.0);
-        assert_eq!(specs.time_at(1000), 100.0);
-        let accumulated = (0..50).fold(0.0, |t, _| t + 0.1);
-        assert_ne!(accumulated, 5.0, "or the row above shows nothing");
     }
 
     /// The step at or before a time, and at or after it: a time between two
@@ -691,7 +652,7 @@ mod tests {
         }
         assert!(!save_step_is_on_the_step_grid(1.0, 2.00001));
         assert!(save_step_is_on_the_step_grid(1.0, 2.000_000_01));
-        assert_eq!(grid(0.0, 10.0, 1.0, Some(2.00001)).saved_row_step(1), 3.0);
+        assert_eq!(saved_row_step(&grid(0.0, 10.0, 1.0, Some(2.00001)), 1), 3.0);
         let thirds = grid(0.0, 10.0, 0.3, None);
         assert_eq!(thirds.step_at_or_before(2.1), 7.0);
         assert_eq!(thirds.step_at_or_after(2.1), 7.0);
@@ -711,7 +672,7 @@ mod tests {
     fn a_row_is_the_first_step_at_or_after_its_save_time() {
         let rows = |specs: &Specs| -> Vec<f64> {
             (0..specs.n_chunks as u64)
-                .map(|row| specs.time_at(specs.saved_row_step(row) as u64))
+                .map(|row| specs.start + saved_row_step(specs, row) * specs.dt)
                 .collect()
         };
         let on_grid = grid(0.0, 10.0, 0.25, Some(1.0));
@@ -742,8 +703,8 @@ mod tests {
         // (`3 * (0.13 / 0.03)` is `13.000000000000002`).
         let thirds = grid(0.0, 10.0, 0.03, Some(0.13));
         assert!(3.0 * thirds.save_step_in_steps() > 13.0);
-        assert_eq!(thirds.saved_row_step(3), 13.0);
-        assert_eq!(thirds.saved_row_step(1), 5.0, "0.13 is between two steps");
+        assert_eq!(saved_row_step(&thirds, 3), 13.0);
+        assert_eq!(saved_row_step(&thirds, 1), 5.0, "0.13 is between two steps");
 
         // On the grid to within rounding: 0.3 is three DTs of 0.1.
         let rounded = grid(0.0, 3.0, 0.1, Some(0.3));
@@ -754,7 +715,7 @@ mod tests {
     }
 
     /// Specs that describe no run are zero steps and one row, never a panic
-    /// or an overflow: `Vm::new` is what refuses them.
+    /// or an overflow: making a run is what refuses them.
     #[test]
     fn specs_that_describe_no_run_count_no_steps() {
         for (start, stop, dt) in [
@@ -780,8 +741,8 @@ mod tests {
             let specs = grid(0.0, 10.0, 0.25, Some(save_step));
             assert!((save_step / 0.25_f64).is_infinite());
             assert_eq!(specs.save_step_in_steps(), f64::MAX);
-            assert_eq!(specs.saved_row_step(0), 0.0);
-            assert!(specs.saved_row_step(1) > specs.final_step() as f64);
+            assert_eq!(saved_row_step(&specs, 0), 0.0);
+            assert!(saved_row_step(&specs, 1) > specs.final_step() as f64);
             assert_eq!(specs.n_chunks, 1);
         }
     }

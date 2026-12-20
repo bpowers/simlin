@@ -5,57 +5,37 @@
 //! The one normal form of an equation: what two spellings of the same
 //! equation share ([`CanonicalEqn`], built by [`Expr0::canonical`]).
 //!
-//! Every question of the form "do these two equations say the same thing?"
-//! is asked here, so the answers cannot drift: whether a save kept an
-//! equation (`save_check`), whether two parse-synthesized helpers are one
-//! helper ([`Expr0::eq_ignoring_loc`]), whether a printed equation read back
-//! as it was (the printer's round-trip property). A caller with a further
-//! notion of sameness (an algebraic reading, a table beside the equation)
-//! layers it over this form rather than restating it.
+//! It is what a save is held to, and a caller with a further notion of sameness
+//! (what an equation comes to, a table beside it) puts that over this form.
+//! [`Expr0::eq_ignoring_loc`] is the narrower question, of what a reader of the
+//! text would call the same: names in any case and quotes, and numbers by value.
 //!
-//! The form is conservative: it identifies two spellings only where the
-//! engine provably computes the same thing from both. `a + b` and `b + a`
-//! are two equations.
+//! The form is conservative: it identifies two spellings only where they are
+//! computed alike. `a + b` and `b + a` are two equations.
 
 use std::fmt;
 
 use crate::ast::{BinaryOp, Expr0, IndexExpr0, Literal, Loc, print_eqn};
 use crate::builtins::{BuiltinSig, UntypedBuiltinFn};
 use crate::common::{EquationError, RawIdent, canonicalize};
-use crate::lexer::LexerType;
 
-/// Which spellings the canonical form identifies.
-#[derive(Clone, Copy)]
-pub enum Aliases<'a> {
-    /// What a reader of the text would call the same equation: where it was
-    /// written, the case and quoting of its names (the engine resolves a name
-    /// by its canonical ident), and how a number is spelled (`6e+05` is
-    /// `600000`).
-    Spelling,
-    /// Also the calls the engine reads as something it has another spelling
-    /// for, each rewritten the way the engine rewrites it:
-    ///
-    /// - a builtin's alias as the builtin (`BuiltinSig::by_name`, the table
-    ///   `Expr1` resolves a call through: `STARTTIME` is `INITIAL_TIME`);
-    /// - `MODULO(a, b)` as `a mod b` ([`operator_for_call`], which the
-    ///   module-function expansion applies);
-    /// - `PI()` and `INF()` as the constants they push
-    ///   ([`constant_for_call`]).
-    ///
-    /// A call is left as written where `is_macro` says the project defines a
-    /// macro of its (canonical) name, which the engine expands instead; an
-    /// alias also where it says so of the builtin's own name, which then
-    /// names the macro while the alias still names the builtin; and
-    /// no call inside a subscript is folded to a constant: the engine reads
-    /// an index literal otherwise than a call there (`x[1e400]` does not
-    /// compile, and `x[INF()]` does).
-    Engine { is_macro: &'a dyn Fn(&str) -> bool },
-}
+/// Whether a project has a macro of a (canonical) name, which a call of that name is
+/// then of, and not of the builtin.
+type IsMacro<'a> = &'a dyn Fn(&str) -> bool;
 
 /// An equation in its canonical form: no source positions, every name its
 /// canonical ident, every function its canonical name, every number the one
-/// spelling of its value, and (under [`Aliases::Engine`]) the engine's own
-/// rewrites applied.
+/// spelling of its value, and one spelling of what has several:
+///
+/// - a builtin by its own name (`STARTTIME` is `INITIAL_TIME`);
+/// - `MODULO(a, b)` as `a mod b` ([`operator_for_call`]);
+/// - `PI()` and `INF()` as the numbers that they are ([`constant_for_call`]).
+///
+/// A call is left as it is written where the project has a macro of its name, and by
+/// another name of a builtin where there is a macro of the builtin's own: the two are
+/// then two functions. No call inside a subscript is made a number or an operator: an
+/// index that is a number is read otherwise than a call there (`x[1e400]` is no
+/// element, and `x[INF()]` is worked out).
 ///
 /// Two equations are the same exactly when their canonical forms are equal.
 /// `Display` prints the form through [`print_eqn`], for a person to read.
@@ -67,9 +47,9 @@ impl CanonicalEqn {
     /// tokens, the parse errors for text that does not parse.
     pub fn parse(
         text: &str,
-        aliases: Aliases<'_>,
+        is_macro: IsMacro,
     ) -> Result<Option<CanonicalEqn>, Vec<EquationError>> {
-        Ok(Expr0::new(text, LexerType::Equation)?.map(|expr| expr.canonical(aliases)))
+        Ok(Expr0::new(text)?.map(|expr| expr.canonical(is_macro)))
     }
 
     /// The canonical tree, for a caller that reads its structure.
@@ -86,19 +66,14 @@ impl fmt::Display for CanonicalEqn {
 
 impl Expr0 {
     /// This equation's canonical form (see [`CanonicalEqn`]).
-    pub fn canonical(&self, aliases: Aliases<'_>) -> CanonicalEqn {
-        CanonicalEqn(canonical_expr(self, aliases, false))
+    pub fn canonical(&self, is_macro: IsMacro) -> CanonicalEqn {
+        CanonicalEqn(canonical_expr(self, is_macro, false))
     }
 }
 
-/// The binary operator a call is the function-call spelling of, as the engine
-/// reads it, with its two operands (`MODULO(a, b)` is `a mod b`), or the
-/// arguments back when the call is no operator's. `func` is the call's
-/// canonical name.
-///
-/// The module-function expansion (`builtins_visitor`) and the canonical form
-/// both ask this, so what the engine rewrites and what compares as the same
-/// equation are one list.
+/// The binary operator a call is the function-call spelling of, with its two
+/// operands (`MODULO(a, b)` is `a mod b`), or the arguments back when the call is no
+/// operator's. `func` is the call's canonical name.
 pub fn operator_for_call<T>(func: &str, args: Vec<T>) -> Result<(BinaryOp, T, T), Vec<T>> {
     if func != "modulo" {
         return Err(args);
@@ -107,10 +82,8 @@ pub fn operator_for_call<T>(func: &str, args: Vec<T>) -> Result<(BinaryOp, T, T)
     Ok((BinaryOp::Mod, lhs, rhs))
 }
 
-/// The constant a zero-argument call pushes: `PI()` and `INF()`
-/// (`compiler::codegen`'s `BuiltinFn::Pi` and `BuiltinFn::Inf` arm, which
-/// `canonical_value_tests` holds this to).
-/// `func` is the builtin's own name, its aliases resolved.
+/// The number that a call without arguments is, `PI()` or `INF()`: simlin-engine's
+/// `canonical_value_tests` holds this to what a run gives.
 pub fn constant_for_call(func: &str, arg_count: usize) -> Option<f64> {
     if arg_count != 0 {
         return None;
@@ -147,9 +120,9 @@ fn canonical_ident(ident: &RawIdent) -> RawIdent {
     RawIdent::new(canonicalize(ident.as_str()).into_owned())
 }
 
-fn canonical_expr(expr: &Expr0, aliases: Aliases<'_>, in_subscript: bool) -> Expr0 {
+fn canonical_expr(expr: &Expr0, is_macro: IsMacro, in_subscript: bool) -> Expr0 {
     let loc = Loc::default();
-    let walk = |e: &Expr0| Box::new(canonical_expr(e, aliases, in_subscript));
+    let walk = |e: &Expr0| Box::new(canonical_expr(e, is_macro, in_subscript));
     match expr {
         Expr0::Const(_, literal, _) => constant(literal.value()),
         Expr0::Var(ident, _) => Expr0::Var(canonical_ident(ident), loc),
@@ -157,11 +130,9 @@ fn canonical_expr(expr: &Expr0, aliases: Aliases<'_>, in_subscript: bool) -> Exp
             let mut func = canonicalize(func).into_owned();
             let mut args: Vec<Expr0> = args
                 .iter()
-                .map(|arg| canonical_expr(arg, aliases, in_subscript))
+                .map(|arg| canonical_expr(arg, is_macro, in_subscript))
                 .collect();
-            if let Aliases::Engine { is_macro } = aliases
-                && !is_macro(&func)
-            {
+            if !is_macro(&func) {
                 // An alias is its builtin only where no macro takes the
                 // builtin's own name: the engine expands that name as the
                 // macro, so the two spellings compute different things.
@@ -185,7 +156,7 @@ fn canonical_expr(expr: &Expr0, aliases: Aliases<'_>, in_subscript: bool) -> Exp
             Expr0::App(UntypedBuiltinFn(func, args.into()), loc)
         }
         Expr0::Subscript(ident, indices, _) => {
-            let index = |e: &Expr0| canonical_expr(e, aliases, true);
+            let index = |e: &Expr0| canonical_expr(e, is_macro, true);
             let indices: Vec<IndexExpr0> = indices
                 .iter()
                 .map(|i| match i {

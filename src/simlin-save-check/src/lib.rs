@@ -32,7 +32,7 @@
 //!   here until it is compared or named as no part of the meaning.
 //!
 //!   Two equations are the same when their canonical forms are
-//!   ([`simlin_base::ast::CanonicalEqn`] under `Aliases::Engine`): names that
+//!   ([`simlin_base::ast::CanonicalEqn`]): names that
 //!   canonicalize alike, numbers of one value, and the calls the engine
 //!   itself rewrites (`MODULO(a, b)` and `a mod b`, `PI()` and its value, a
 //!   builtin and its alias). A variable whose equations are spelled otherwise is
@@ -69,7 +69,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io::BufReader;
 
-use simlin_base::ast::{Aliases, CanonicalEqn, Expr0, IndexExpr0, UnaryOp};
+use simlin_base::ast::{CanonicalEqn, Expr0, IndexExpr0, UnaryOp};
 use simlin_base::builtins::UntypedBuiltinFn;
 use simlin_base::common::{CanonicalElementName, Result, canonicalize, join_quoted_names};
 use simlin_base::datamodel::{
@@ -461,12 +461,7 @@ enum EquationMeaning {
 impl EquationMeaning {
     fn of(text: &str, macros: &BTreeSet<String>) -> EquationMeaning {
         let is_macro = |name: &str| macros.contains(name);
-        match CanonicalEqn::parse(
-            text,
-            Aliases::Engine {
-                is_macro: &is_macro,
-            },
-        ) {
+        match CanonicalEqn::parse(text, &is_macro) {
             Ok(Some(eqn)) => EquationMeaning::Parsed(eqn),
             _ => EquationMeaning::Text(text.trim().to_lowercase()),
         }

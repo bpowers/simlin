@@ -7,10 +7,11 @@ use std::collections::{HashMap, HashSet};
 use simlin_base::ast::{Expr0, IndexExpr0, print_eqn};
 use simlin_base::builtins::{Loc, UntypedBuiltinFn};
 use simlin_base::canonicalize;
-use simlin_base::common::{Canonical, Error, ErrorCode, ErrorKind, Ident, RawIdent, Result};
+use simlin_base::common::{
+    Canonical, CanonicalElementName, Error, ErrorCode, ErrorKind, Ident, RawIdent, Result,
+};
 use simlin_base::datamodel::{self, NameRole, Variable};
 use simlin_base::dimensions::DimensionsContext;
-use simlin_base::lexer::LexerType;
 use simlin_base::project_patch::{ModelOperation, ProjectOperation, ProjectPatch};
 
 /// Whether applying the patch to `project` changes only views: no project-level
@@ -1270,14 +1271,15 @@ impl<'a> Rename<'a> {
 
     /// The first dimension of the project, in declaration order, that has an
     /// element named `name`: the membership test the compiler resolves a
-    /// subscript's index against (`Dimension::canonical_element`).
+    /// subscript's index against (`Dimension::get_offset`).
     fn dimension_with_element(&self, name: &str) -> Option<&str> {
+        let element = CanonicalElementName::from_raw(name);
         self.dimension_names
             .iter()
             .find(|dimension| {
                 self.dimensions
                     .get_by_raw_name(dimension)
-                    .is_some_and(|dimension| dimension.canonical_element(name).is_some())
+                    .is_some_and(|dimension| dimension.get_offset(&element).is_some())
             })
             .map(String::as_str)
     }
@@ -1495,7 +1497,7 @@ impl<'a> Rename<'a> {
 ///   names", and in an equation such a name can be either.
 /// - A reference alone in a subscript's brackets, or at an end of a range
 ///   there, whose name before or after the rename is an element of some
-///   dimension (`Dimension::canonical_element`, the membership test a
+///   dimension (`Dimension::get_offset`, the membership test a
 ///   subscript is resolved by). XMILE 1.0 section 2.1 lets element names be
 ///   the same as variable names.
 /// - A reference whose new spelling is a `dimension·element`, which the
@@ -1607,7 +1609,7 @@ pub(crate) fn respelled_text(
     renamed: &Respelling<'_>,
     spell: &dyn Fn(&Ident<Canonical>) -> String,
 ) -> std::result::Result<Option<String>, Ambiguity> {
-    let Ok(Some(expr)) = Expr0::new(text, LexerType::Equation) else {
+    let Ok(Some(expr)) = Expr0::new(text) else {
         return Ok(None);
     };
     let mut walk = Walk {
@@ -1645,7 +1647,7 @@ pub(crate) fn respelled_text(
 /// to respell nothing. `None` for a text that does not parse, whose
 /// references no reader can know; an empty text writes none.
 pub fn text_references(text: &str) -> Option<Vec<(Site, Ident<Canonical>)>> {
-    let expr = match Expr0::new(text, LexerType::Equation) {
+    let expr = match Expr0::new(text) {
         Ok(Some(expr)) => expr,
         Ok(None) => return Some(Vec::new()),
         Err(_) => return None,

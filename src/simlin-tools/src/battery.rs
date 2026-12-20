@@ -97,7 +97,6 @@ use simlin_base::ast::{BinaryOp, Expr0, IndexExpr0, Literal, UnaryOp};
 use simlin_base::builtins::UntypedBuiltinFn;
 use simlin_base::common::{Canonical, Ident};
 use simlin_base::datamodel::{self, Equation, UnitMap, Variable};
-use simlin_base::lexer::LexerType;
 use simlin_base::results::Results;
 use simlin_engine::DiagnosticCategory;
 use simlin_engine::units::UnitReader;
@@ -192,7 +191,7 @@ pub(crate) const MATERIAL_CHANGE: f64 = 0.05;
 const CONVERSION_TOLERANCE: f64 = 1e-6;
 
 /// The stdlib input port a delay's, a smooth's or a trend's time is wired to
-/// (`module_functions::stdlib_args`).
+/// (`builtins::stdlib_args`).
 const TIME_PORT: &str = "delay_time";
 
 /// The units of time a constant's units may be, besides the model's own,
@@ -1720,7 +1719,7 @@ impl<'m> Parsed<'m> {
             };
             let parsed: Vec<Expr0> = texts
                 .into_iter()
-                .filter_map(|text| Expr0::new(text, LexerType::Equation).ok().flatten())
+                .filter_map(|text| Expr0::new(text).ok().flatten())
                 .map(|expr| normalized(&expr))
                 .collect();
             equations.insert(
@@ -2842,14 +2841,14 @@ fn note_stages(found: &mut HashMap<String, TimeConstant>, name: &str, stages: f6
 /// for any other function.
 ///
 /// The engine's own tables say which: a stdlib module-function's time is the
-/// argument wired to the [`TIME_PORT`] port (`module_functions::stdlib_args`),
+/// argument wired to the [`TIME_PORT`] port (`builtins::stdlib_args`),
 /// and its stages are its model's stocks. The aliases the engine rewrites to
-/// one of those (`builtins::is_stdlib_module_function` without a descriptor:
+/// one of those (`builtins::is_stdlib_module_function` without `stdlib_args`:
 /// `DELAY`, `DELAYN`, `SMTHN`) take `(input, time, order, initial)`, as
 /// `builtins_visitor::rewrite_alias_module_call` reads them; `DELAY` has no
 /// order and is first order there.
 fn time_argument(function: &str, args: &[Expr0]) -> Option<(usize, f64)> {
-    if let Some(ports) = simlin_base::module_functions::stdlib_args(function) {
+    if let Some(ports) = simlin_base::builtins::stdlib_args(function) {
         let index = ports.iter().position(|port| *port == TIME_PORT)?;
         let stages = simlin_base::stdlib::get(function).map_or(1, |model| {
             model

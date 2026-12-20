@@ -1438,9 +1438,7 @@ impl<'a> Builder<'a> {
         let words = canonical.chars().all(|c| c.is_alphanumeric() || c == '_');
         let reads_as_itself = matches!(
             simlin_base::ast::Expr0::new(
-                &simlin_base::ast::print_ident(&canonical),
-                simlin_base::lexer::LexerType::Equation
-            ),
+                &simlin_base::ast::print_ident(&canonical)),
             Ok(Some(simlin_base::ast::Expr0::Var(ref raw, _)))
                 if raw.canonicalize().as_str() == canonical
         );

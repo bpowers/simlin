@@ -434,12 +434,7 @@ fn respell_texts(
         let mut unreadable: Option<String> = None;
         let edited = var.map_expression_texts(|_, text| {
             let new = respelled(text, respell)?;
-            if unreadable.is_none()
-                && !matches!(
-                    simlin_base::ast::Expr0::new(&new, simlin_base::lexer::LexerType::Equation),
-                    Ok(Some(_))
-                )
-            {
+            if unreadable.is_none() && !matches!(simlin_base::ast::Expr0::new(&new), Ok(Some(_))) {
                 unreadable = Some(text.to_string());
             }
             Some(new)

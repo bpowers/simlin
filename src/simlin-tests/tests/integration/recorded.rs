@@ -221,7 +221,7 @@ fn runs(project: &Project) -> Vec<String> {
 
     // Stopped on the way it is the same run, and so it is made again.
     let specs = run.specs().clone();
-    let third = specs.time_at(specs.final_step() / 3);
+    let third = specs.start + (specs.final_step() / 3) as f64 * specs.dt;
     run.run_to(third).expect("it runs");
     assert_same_run(&ended(&run), &results, "stopped and gone on with");
     let settable: Vec<&(&str, usize)> = columns

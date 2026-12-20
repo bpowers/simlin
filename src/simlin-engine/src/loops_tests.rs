@@ -152,8 +152,11 @@ fn periods_begin_and_end_at_the_rows_times() {
     // the start would be at no row's.
     project.sim_specs.save_step = Some(datamodel::Dt::Dt(0.3));
     let specs = simlin_base::results::Specs::from(&project.sim_specs);
+    let every = specs.save_step_in_steps();
     let rows: Vec<f64> = (0..specs.n_chunks as u64)
-        .map(|row| specs.time_at(specs.saved_row_step(row) as u64))
+        .map(|row| {
+            specs.start + simlin_base::results::Specs::saved_row_step_at(every, row) * specs.dt
+        })
         .collect();
     let analysis = analyze(&Compilation::new(&project, "main"), None);
     assert_eq!(analysis.time, rows);

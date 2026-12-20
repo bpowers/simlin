@@ -1073,7 +1073,6 @@ mod tests {
         let cases: Vec<(ErrorCode, &str)> = vec![
             (ErrorCode::NoError, "no_error"),
             (ErrorCode::DoesNotExist, "does_not_exist"),
-            (ErrorCode::InvalidToken, "invalid_token"),
             (ErrorCode::UnrecognizedEof, "unrecognized_eof"),
             (ErrorCode::UnrecognizedToken, "unrecognized_token"),
             (ErrorCode::ExtraToken, "extra_token"),
@@ -1084,7 +1083,6 @@ mod tests {
             (ErrorCode::CircularDependency, "circular_dependency"),
             (ErrorCode::DuplicateVariable, "duplicate_variable"),
             (ErrorCode::UnknownDependency, "unknown_dependency"),
-            (ErrorCode::VariablesHaveErrors, "variables_have_errors"),
             (ErrorCode::UnitMismatch, "unit_mismatch"),
             (ErrorCode::Generic, "generic"),
         ];

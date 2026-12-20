@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use simlin_base::builtins::ArgKind;
 use simlin_base::common::{CanonicalDimensionName, CanonicalElementName};
 use simlin_base::datamodel::{Equation, GraphicalFunction};
-use simlin_base::dimensions::{Dimension, match_axes};
+use simlin_base::dimensions::{Dimension, Pairing};
 
 use super::ConversionContext;
 use super::control::Control;
@@ -388,7 +388,7 @@ impl<'input> ConversionContext<'input> {
         let element = CanonicalElementName::from_raw;
         // What the engine takes for a stock's flow is one whose every axis pairs
         // with one of the stock's.
-        if match_axes(&source, &over, dims).is_none() {
+        if dims.pair(&source, &over, Pairing::Flow).contains(&None) {
             return false;
         }
         // A dimension's name reads the element the flow's name alone does,

@@ -139,7 +139,7 @@ pub fn format_simulation_error(model_name: &str, error: &Error) -> FormattedErro
         severity: DiagnosticSeverity::Error,
         category: None,
         details: Some(error.reason().to_owned()),
-        element: error.element().map(str::to_owned),
+        element: None,
         read_past: None,
         mismatched_read: None,
     }
@@ -508,9 +508,8 @@ mod tests {
             ))),
             arm(DiagnosticError::Model(CommonError {
                 kind: ErrorKind::Model,
-                code: ErrorCode::ConveyorLtmDegraded,
-                details: Some("belt scores are advisory".to_string()),
-                place: None,
+                code: ErrorCode::SaveStepOffTheStepGrid,
+                details: Some("the rows are not evenly spaced".to_string()),
             })),
             arm(DiagnosticError::Unit(UnitError::ConsistencyError(
                 ErrorCode::UnitMismatch,
@@ -628,7 +627,6 @@ mod tests {
                     kind: ErrorKind::Model,
                     code: ErrorCode::CircularDependency,
                     details: Some("a -> b -> a".to_string()),
-                    place: None,
                 }),
                 ErrorCode::CircularDependency,
                 FormattedErrorKind::Model,
@@ -699,7 +697,6 @@ mod tests {
                 kind: ErrorKind::Model,
                 code,
                 details: details.map(str::to_owned),
-                place: None,
             })
         };
         // (label, error, expected details, expected summary tail)

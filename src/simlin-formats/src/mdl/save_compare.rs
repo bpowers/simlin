@@ -8,14 +8,13 @@ use std::collections::BTreeMap;
 
 use simlin_base::ast::{Expr0, print_eqn};
 use simlin_base::datamodel::{Equation, Project, Variable};
-use simlin_base::lexer::LexerType;
 
 /// An equation's text as its parsed tree prints, so two spellings of one
 /// tree compare equal: the reader keeps the parentheses a file writes, and
 /// the writer writes the fewest the tree needs. Text that does not parse is
 /// compared as written, trimmed.
 fn canonical_text(text: &str) -> String {
-    match Expr0::new(text, LexerType::Equation) {
+    match Expr0::new(text) {
         Ok(Some(expr)) => print_eqn(&expr),
         _ => text.trim().to_owned(),
     }

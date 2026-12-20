@@ -10,11 +10,10 @@ use simlin_base::datamodel::{
     Aux, Compat, Equation, Flow, GraphicalFunction, GraphicalFunctionKind, GraphicalFunctionScale,
     Rect, SimMethod, Stock, StockFlow, Unit, Variable, view_element,
 };
-use simlin_base::lexer::LexerType;
 
 /// Parse XMILE equation text to Expr0, then convert to MDL and assert.
 fn assert_mdl(xmile_eqn: &str, expected_mdl: &str) {
-    let ast = Expr0::new(xmile_eqn, LexerType::Equation)
+    let ast = Expr0::new(xmile_eqn)
         .expect("parse should succeed")
         .expect("expression should not be empty");
     let mdl = expr0_to_mdl(&ast);
@@ -35,7 +34,7 @@ fn constants() {
 
 #[test]
 fn nan_constant() {
-    let ast = Expr0::new("NAN", LexerType::Equation).unwrap().unwrap();
+    let ast = Expr0::new("NAN").unwrap().unwrap();
     let mdl = expr0_to_mdl(&ast);
     assert_eq!("NaN", &mdl);
 }
@@ -5079,7 +5078,7 @@ fn lookup_sentinel_constant_used_consistently() {
 fn pi_builtin_emits_numeric_literal() {
     // Vensim has no PI builtin and its parser rejects the zero-arg call `PI()`;
     // a genuine `pi` reference must lower to a numeric literal.
-    let ast = Expr0::new("2 * PI", LexerType::Equation).unwrap().unwrap();
+    let ast = Expr0::new("2 * PI").unwrap().unwrap();
     assert_eq!(expr0_to_mdl(&ast), "2 * 3.141592653589793");
 }
 
@@ -5143,9 +5142,7 @@ fn ctx_with_arrayed_var(ident: &str, dims: &[&str]) -> WriterContext {
 #[test]
 fn wildcard_subscript_recovers_bang_dimension() {
     // SUM(a[*]) where a is declared a[dim_a] -> SUM(a[dim a!]) (#847).
-    let ast = Expr0::new("SUM(a[*])", LexerType::Equation)
-        .unwrap()
-        .unwrap();
+    let ast = Expr0::new("SUM(a[*])").unwrap().unwrap();
     let ctx = ctx_with_arrayed_var("a", &["dim_a"]);
     assert_eq!(expr0_to_mdl_ctx(&ast, &ctx), "SUM(a[dim a!])");
 }
@@ -5153,9 +5150,7 @@ fn wildcard_subscript_recovers_bang_dimension() {
 #[test]
 fn wildcard_subscript_multi_dim_recovers_each_position() {
     // Each wildcard recovers the declared dim at ITS position.
-    let ast = Expr0::new("SUM(m[*, *])", LexerType::Equation)
-        .unwrap()
-        .unwrap();
+    let ast = Expr0::new("SUM(m[*, *])").unwrap().unwrap();
     let ctx = ctx_with_arrayed_var("m", &["dim_a", "dim_b"]);
     assert_eq!(expr0_to_mdl_ctx(&ast, &ctx), "SUM(m[dim a!, dim b!])");
 }
@@ -5164,9 +5159,7 @@ fn wildcard_subscript_multi_dim_recovers_each_position() {
 fn wildcard_subscript_mixed_with_element_index() {
     // A concrete element index at position 0 stays; the wildcard at position 1
     // recovers the second declared dim.
-    let ast = Expr0::new("m[a1, *]", LexerType::Equation)
-        .unwrap()
-        .unwrap();
+    let ast = Expr0::new("m[a1, *]").unwrap().unwrap();
     let ctx = ctx_with_arrayed_var("m", &["dim_a", "dim_b"]);
     assert_eq!(expr0_to_mdl_ctx(&ast, &ctx), "m[a1, dim b!]");
 }
@@ -5194,9 +5187,7 @@ fn star_range_subscript_renders_as_bang() {
 fn all_of_an_unknown_variable_is_its_name() {
     // With no model context (or an unknown/scalar variable) there is no
     // dimension for Vensim's `Dim!` to name.
-    let ast = Expr0::new("SUM(a[*])", LexerType::Equation)
-        .unwrap()
-        .unwrap();
+    let ast = Expr0::new("SUM(a[*])").unwrap().unwrap();
     assert_eq!(expr0_to_mdl(&ast), "SUM(a)");
 }
 
@@ -5354,11 +5345,9 @@ fn pi_variable_shadows_builtin() {
     // in the equation, is that variable; a bare `PI` is the builtin, written
     // as its value (#850 overlap with #853).
     let ctx = ctx_with_scalar_var("pi");
-    let quoted = Expr0::new("2 * \"pi\"", LexerType::Equation)
-        .unwrap()
-        .unwrap();
+    let quoted = Expr0::new("2 * \"pi\"").unwrap().unwrap();
     assert_eq!(expr0_to_mdl_ctx(&quoted, &ctx), "2 * pi");
-    let bare = Expr0::new("2 * PI", LexerType::Equation).unwrap().unwrap();
+    let bare = Expr0::new("2 * PI").unwrap().unwrap();
     assert_eq!(expr0_to_mdl_ctx(&bare, &ctx), format!("2 * {PI_LITERAL}"));
 }
 
@@ -5366,9 +5355,7 @@ fn pi_variable_shadows_builtin() {
 fn reserved_name_not_shadowed_stays_keyword() {
     // With no like-named variable, a `time_step` reference is the builtin
     // keyword TIME STEP (existing behavior, preserved).
-    let ast = Expr0::new("time_step * 2", LexerType::Equation)
-        .unwrap()
-        .unwrap();
+    let ast = Expr0::new("time_step * 2").unwrap().unwrap();
     assert_eq!(expr0_to_mdl(&ast), "TIME STEP * 2");
 }
 
@@ -5378,13 +5365,9 @@ fn reserved_name_shadowed_by_variable_emits_identifier() {
     // stays the identifier, not the simulation dt (#853); a bare one is the
     // builtin whatever the model declares.
     let ctx = ctx_with_scalar_var("time_step");
-    let quoted = Expr0::new("\"time_step\" * 2", LexerType::Equation)
-        .unwrap()
-        .unwrap();
+    let quoted = Expr0::new("\"time_step\" * 2").unwrap().unwrap();
     assert_eq!(expr0_to_mdl_ctx(&quoted, &ctx), "time step * 2");
-    let bare = Expr0::new("time_step * 2", LexerType::Equation)
-        .unwrap()
-        .unwrap();
+    let bare = Expr0::new("time_step * 2").unwrap().unwrap();
     assert_eq!(expr0_to_mdl_ctx(&bare, &ctx), "TIME STEP * 2");
 }
 

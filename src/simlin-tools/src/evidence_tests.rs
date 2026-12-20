@@ -334,7 +334,6 @@ fn a_diagnostic_with_neither_reason_nor_span_says_what_its_code_means() {
             kind: simlin_base::common::ErrorKind::Model,
             code: ErrorCode::CircularDependency,
             details: None,
-            place: None,
         }),
     };
     let formatted = format_diagnostic_with_datamodel(&diagnostic, &inventory().build_datamodel());

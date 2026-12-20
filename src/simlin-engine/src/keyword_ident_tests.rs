@@ -446,8 +446,8 @@ fn renaming_to_an_unspellable_name_is_refused() {
 fn nullary_builtin_names() -> Vec<&'static str> {
     simlin_base::builtins::BuiltinSig::ALL
         .iter()
-        .filter(|sig| sig.max_args == Some(0))
-        .flat_map(|sig| std::iter::once(sig.name).chain(sig.aliases.iter().copied()))
+        .filter(|sig| sig.is_bare())
+        .flat_map(simlin_base::builtins::BuiltinSig::names)
         .collect()
 }
 

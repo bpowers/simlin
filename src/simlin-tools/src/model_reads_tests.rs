@@ -662,9 +662,9 @@ fn reads_written(
             .flat_map(|(_, text)| names_written(text))
             .filter(|(name, written)| match written {
                 Written::Quoted => true,
-                Written::Bare => !simlin_base::builtins::is_0_arity_builtin_fn(name),
+                Written::Bare => !simlin_base::builtins::is_0_arity_builtin_fn_ci(name),
                 Written::Called => {
-                    !simlin_base::builtins::is_0_arity_builtin_fn(name) && tables.contains(name)
+                    !simlin_base::builtins::is_0_arity_builtin_fn_ci(name) && tables.contains(name)
                 }
             })
             .map(|(name, _)| name)

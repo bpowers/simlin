@@ -364,8 +364,7 @@ fn defined_elements(project: &Project) -> BTreeMap<String, (&'static str, Vec<St
         // A two-argument INIT is an ACTIVE INITIAL, which the reader keeps as
         // the equation and its initial.
         let active = |eqn: &str| -> (String, Option<String>) {
-            if let Ok(Some(Expr0::App(UntypedBuiltinFn(f, args), _))) =
-                Expr0::new(eqn, simlin_base::lexer::LexerType::Equation)
+            if let Ok(Some(Expr0::App(UntypedBuiltinFn(f, args), _))) = Expr0::new(eqn)
                 && f == "init"
                 && let [equation, initial] = &args[..]
             {

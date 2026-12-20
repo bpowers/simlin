@@ -6,7 +6,7 @@
 
 use proptest::prelude::*;
 use simlin_base::canonicalize;
-use simlin_base::lexer::{Lexer, LexerType, Token};
+use simlin_base::lexer::{Lexer, Token};
 
 use super::*;
 use crate::diagnostic::DiagnosticSeverity;
@@ -633,7 +633,7 @@ fn a_character_is_part_of_a_name_or_is_not() {
     let some = "a_9.\u{b7}\u{e9}\u{301}\u{94d}\u{93f}\u{e31}\u{4e2d}\u{3042}\u{ff3f}\u{203f}\u{2160}$#@!?~\u{2024}\u{205a}\u{20ac}\u{bd}\u{b2}\u{2460}\u{1f600}";
     for c in some.chars() {
         for text in [format!("a{c}b"), c.to_string()] {
-            let mut lexer = Lexer::new(&text, LexerType::Equation);
+            let mut lexer = Lexer::new(&text);
             let whole =
                 matches!(lexer.next(), Some(Ok((0, Token::Ident(_), end))) if end == text.len());
             let project = TestProject::new("names")

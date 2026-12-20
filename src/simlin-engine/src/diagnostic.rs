@@ -86,17 +86,17 @@ impl DiagnosticError {
     }
 
     /// The element of an arrayed variable the error is about, as its
-    /// canonical key: the raising site's, on [`EquationError::element`],
-    /// [`Error::element`] or a unit consistency error. A units string's error is
-    /// the variable's.
+    /// canonical key ([`EquationError::element`]). A units string's error is the
+    /// variable's.
     pub fn element(&self) -> Option<&str> {
         match self {
             DiagnosticError::Equation(err) => err.element.as_deref(),
-            DiagnosticError::Model(err) => err.element(),
             DiagnosticError::Unit(UnitError::ConsistencyError(_, _, _, element)) => {
                 element.as_deref()
             }
-            DiagnosticError::Unit(UnitError::DefinitionError(_)) => None,
+            DiagnosticError::Model(_) | DiagnosticError::Unit(UnitError::DefinitionError(_)) => {
+                None
+            }
         }
     }
 

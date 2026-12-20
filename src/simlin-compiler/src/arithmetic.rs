@@ -142,6 +142,8 @@ pub fn binary(op: Binary, l: f64, r: f64) -> f64 {
         Binary::Pow => l.powf(r),
         Binary::Mod => modulo(l, r),
         Binary::Quantum => quantum(l, r),
+        // Vensim's MODULO, which has the sign of what is divided: -9.9 and 3 give -0.9
+        // in test/test-models/tests/rounding. XMILE's `mod` has the other.
         Binary::Rem => l - quantum(l, r),
     }
 }
@@ -164,9 +166,13 @@ pub fn unary(op: Unary, a: f64) -> f64 {
         Unary::Cos => a.cos(),
         Unary::Cosh => a.cosh(),
         Unary::Exp => a.exp(),
+        // XMILE 1.0 asks for the floor (note 7). Vensim's INTEGER is `Trunc`: of -9.9
+        // it is -9 in test/test-models/tests/rounding.
         Unary::Int => a.floor(),
         Unary::Ln => a.ln(),
         Unary::Log10 => a.log10(),
+        // A half goes to the even one, as Python has it. Stella has a ROUND too, and
+        // whether that does the same is unverified.
         Unary::Round => a.round_ties_even(),
         Unary::Sign => {
             if a > 0.0 {

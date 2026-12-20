@@ -669,12 +669,11 @@ fn test_ac2_1_patch_syntax_error_rejected() {
         );
         let code = simlin_error_get_code(out_error);
         // Syntax errors produce equation-level error codes (e.g.
-        // UnrecognizedToken, InvalidToken, etc.)
+        // UnrecognizedToken, etc.)
         assert!(
             matches!(
                 code,
                 SimlinErrorCode::UnrecognizedToken
-                    | SimlinErrorCode::InvalidToken
                     | SimlinErrorCode::ExtraToken
                     | SimlinErrorCode::UnrecognizedEof
             ),

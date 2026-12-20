@@ -728,8 +728,8 @@ mod tests {
         // in an expression.
         let (clock, names): (Vec<&str>, Vec<&str>) = simlin_base::builtins::BuiltinSig::ALL
             .iter()
-            .filter(|sig| sig.max_args == Some(0))
-            .flat_map(|sig| std::iter::once(sig.name).chain(sig.aliases.iter().copied()))
+            .filter(|sig| sig.is_bare())
+            .flat_map(simlin_base::builtins::BuiltinSig::names)
             .filter(|name| *name != "inf")
             .partition(|name| simlin_base::results::is_implicit_global(name));
         // Every clock name is a builtin's, so the partition saw each of them.

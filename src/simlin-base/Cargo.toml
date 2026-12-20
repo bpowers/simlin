@@ -16,7 +16,6 @@ test-support = []
 
 [dependencies]
 unicode-xid = "0.2"
-smallvec = { version = "1", features = ["union"] }
 # Fast, deterministic (fixed-seed) hasher for hot internal maps. Wasm-safe (no
 # getrandom). FxHash's fixed seed keeps map iteration deterministic where it is
 # intentionally not order-leaking.

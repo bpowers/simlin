@@ -140,6 +140,8 @@ use lock_order::{OrderedMutex, Rank};
 // ── shared types ───────────────────────────────────────────────────────
 
 /// Error codes for the C API
+///
+/// A number is one code for good: one that is missing was a code that nothing gives.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SimlinErrorCode {
@@ -149,7 +151,6 @@ pub enum SimlinErrorCode {
     XmlDeserialization = 2,
     VensimConversion = 3,
     ProtobufDecode = 4,
-    InvalidToken = 5,
     UnrecognizedEof = 6,
     UnrecognizedToken = 7,
     ExtraToken = 8,
@@ -160,40 +161,25 @@ pub enum SimlinErrorCode {
     BadBuiltinArgs = 13,
     EmptyEquation = 14,
     BadModuleInputDst = 15,
-    BadModuleInputSrc = 16,
     NotSimulatable = 17,
     BadTable = 18,
     BadSimSpecs = 19,
-    NoAbsoluteReferences = 20,
     CircularDependency = 21,
-    ArraysNotImplemented = 22,
-    MultiDimensionalArraysNotImplemented = 23,
     BadDimensionName = 24,
     BadModelName = 25,
     MismatchedDimensions = 26,
-    ArrayReferenceNeedsExplicitSubscripts = 27,
     DuplicateVariable = 28,
     UnknownDependency = 29,
+    /// Nothing gives this one, which the editor names.
     VariablesHaveErrors = 30,
     UnitDefinitionErrors = 31,
     Generic = 32,
     UnitMismatch = 33,
     BadOverride = 34,
-    // Unit-definition parse errors (appended additively; the C ABI requires
-    // existing discriminants stay stable). These carry the same meaning as
-    // the engine `ErrorCode` variants of the same name, so GUI consumers can
-    // show a precise reason for a malformed units string instead of Generic.
+    /// Nothing gives this one, which the editor names.
     NoAppInUnits = 35,
-    NoSubscriptInUnits = 36,
-    NoIfInUnits = 37,
-    NoUnaryOpInUnits = 38,
-    BadBinaryOpInUnits = 39,
-    NoConstInUnits = 40,
     ExpectedInteger = 41,
-    ExpectedIntegerOne = 42,
     DuplicateUnit = 43,
-    ExpectedModule = 44,
-    ExpectedIdent = 45,
     /// The entry point stopped for an edit that was waiting for it and kept
     /// nothing: made again once the edit is made, it answers. A host's read of a
     /// tool session's run (`simlin_tool_session_get_run`) reports it, where no
@@ -215,7 +201,6 @@ impl TryFrom<u32> for SimlinErrorCode {
             2 => Ok(SimlinErrorCode::XmlDeserialization),
             3 => Ok(SimlinErrorCode::VensimConversion),
             4 => Ok(SimlinErrorCode::ProtobufDecode),
-            5 => Ok(SimlinErrorCode::InvalidToken),
             6 => Ok(SimlinErrorCode::UnrecognizedEof),
             7 => Ok(SimlinErrorCode::UnrecognizedToken),
             8 => Ok(SimlinErrorCode::ExtraToken),
@@ -226,18 +211,13 @@ impl TryFrom<u32> for SimlinErrorCode {
             13 => Ok(SimlinErrorCode::BadBuiltinArgs),
             14 => Ok(SimlinErrorCode::EmptyEquation),
             15 => Ok(SimlinErrorCode::BadModuleInputDst),
-            16 => Ok(SimlinErrorCode::BadModuleInputSrc),
             17 => Ok(SimlinErrorCode::NotSimulatable),
             18 => Ok(SimlinErrorCode::BadTable),
             19 => Ok(SimlinErrorCode::BadSimSpecs),
-            20 => Ok(SimlinErrorCode::NoAbsoluteReferences),
             21 => Ok(SimlinErrorCode::CircularDependency),
-            22 => Ok(SimlinErrorCode::ArraysNotImplemented),
-            23 => Ok(SimlinErrorCode::MultiDimensionalArraysNotImplemented),
             24 => Ok(SimlinErrorCode::BadDimensionName),
             25 => Ok(SimlinErrorCode::BadModelName),
             26 => Ok(SimlinErrorCode::MismatchedDimensions),
-            27 => Ok(SimlinErrorCode::ArrayReferenceNeedsExplicitSubscripts),
             28 => Ok(SimlinErrorCode::DuplicateVariable),
             29 => Ok(SimlinErrorCode::UnknownDependency),
             30 => Ok(SimlinErrorCode::VariablesHaveErrors),
@@ -246,16 +226,8 @@ impl TryFrom<u32> for SimlinErrorCode {
             33 => Ok(SimlinErrorCode::UnitMismatch),
             34 => Ok(SimlinErrorCode::BadOverride),
             35 => Ok(SimlinErrorCode::NoAppInUnits),
-            36 => Ok(SimlinErrorCode::NoSubscriptInUnits),
-            37 => Ok(SimlinErrorCode::NoIfInUnits),
-            38 => Ok(SimlinErrorCode::NoUnaryOpInUnits),
-            39 => Ok(SimlinErrorCode::BadBinaryOpInUnits),
-            40 => Ok(SimlinErrorCode::NoConstInUnits),
             41 => Ok(SimlinErrorCode::ExpectedInteger),
-            42 => Ok(SimlinErrorCode::ExpectedIntegerOne),
             43 => Ok(SimlinErrorCode::DuplicateUnit),
-            44 => Ok(SimlinErrorCode::ExpectedModule),
-            45 => Ok(SimlinErrorCode::ExpectedIdent),
             46 => Ok(SimlinErrorCode::Interrupted),
             47 => Ok(SimlinErrorCode::RunStopped),
             _ => Err(()),
@@ -271,7 +243,6 @@ impl From<simlin_base::ErrorCode> for SimlinErrorCode {
             simlin_base::ErrorCode::XmlDeserialization => SimlinErrorCode::XmlDeserialization,
             simlin_base::ErrorCode::VensimConversion => SimlinErrorCode::VensimConversion,
             simlin_base::ErrorCode::ProtobufDecode => SimlinErrorCode::ProtobufDecode,
-            simlin_base::ErrorCode::InvalidToken => SimlinErrorCode::InvalidToken,
             simlin_base::ErrorCode::UnrecognizedEof => SimlinErrorCode::UnrecognizedEof,
             simlin_base::ErrorCode::UnrecognizedToken => SimlinErrorCode::UnrecognizedToken,
             simlin_base::ErrorCode::ExtraToken => SimlinErrorCode::ExtraToken,
@@ -282,94 +253,29 @@ impl From<simlin_base::ErrorCode> for SimlinErrorCode {
             simlin_base::ErrorCode::BadBuiltinArgs => SimlinErrorCode::BadBuiltinArgs,
             simlin_base::ErrorCode::EmptyEquation => SimlinErrorCode::EmptyEquation,
             simlin_base::ErrorCode::BadModuleInputDst => SimlinErrorCode::BadModuleInputDst,
-            simlin_base::ErrorCode::BadModuleInputSrc => SimlinErrorCode::BadModuleInputSrc,
             simlin_base::ErrorCode::NotSimulatable => SimlinErrorCode::NotSimulatable,
             simlin_base::ErrorCode::BadTable => SimlinErrorCode::BadTable,
             simlin_base::ErrorCode::BadSimSpecs => SimlinErrorCode::BadSimSpecs,
-            simlin_base::ErrorCode::NoAbsoluteReferences => SimlinErrorCode::NoAbsoluteReferences,
             simlin_base::ErrorCode::CircularDependency => SimlinErrorCode::CircularDependency,
-            simlin_base::ErrorCode::ArraysNotImplemented => SimlinErrorCode::ArraysNotImplemented,
-            simlin_base::ErrorCode::MultiDimensionalArraysNotImplemented => {
-                SimlinErrorCode::MultiDimensionalArraysNotImplemented
-            }
             simlin_base::ErrorCode::BadDimensionName => SimlinErrorCode::BadDimensionName,
             simlin_base::ErrorCode::BadModelName => SimlinErrorCode::BadModelName,
             simlin_base::ErrorCode::MismatchedDimensions => SimlinErrorCode::MismatchedDimensions,
-            simlin_base::ErrorCode::ArrayReferenceNeedsExplicitSubscripts => {
-                SimlinErrorCode::ArrayReferenceNeedsExplicitSubscripts
-            }
             simlin_base::ErrorCode::DuplicateVariable => SimlinErrorCode::DuplicateVariable,
-            // A duplicate macro name / macro-vs-model name collision is, at
-            // the FFI granularity, the same user-facing failure as a
-            // duplicate variable (a name defined twice). The precise
-            // `duplicate_macro_name` distinction is preserved in the
-            // engine-level `ErrorCode` and the error's `details` message;
-            // collapsing here avoids a gratuitous C-ABI enum addition.
-            simlin_base::ErrorCode::DuplicateMacroName => SimlinErrorCode::DuplicateVariable,
             simlin_base::ErrorCode::UnknownDependency => SimlinErrorCode::UnknownDependency,
-            simlin_base::ErrorCode::VariablesHaveErrors => SimlinErrorCode::VariablesHaveErrors,
             simlin_base::ErrorCode::UnitDefinitionErrors => SimlinErrorCode::UnitDefinitionErrors,
             simlin_base::ErrorCode::Generic => SimlinErrorCode::Generic,
-            simlin_base::ErrorCode::NoAppInUnits => SimlinErrorCode::NoAppInUnits,
-            simlin_base::ErrorCode::NoSubscriptInUnits => SimlinErrorCode::NoSubscriptInUnits,
-            simlin_base::ErrorCode::NoIfInUnits => SimlinErrorCode::NoIfInUnits,
-            simlin_base::ErrorCode::NoUnaryOpInUnits => SimlinErrorCode::NoUnaryOpInUnits,
-            simlin_base::ErrorCode::BadBinaryOpInUnits => SimlinErrorCode::BadBinaryOpInUnits,
-            simlin_base::ErrorCode::NoConstInUnits => SimlinErrorCode::NoConstInUnits,
             simlin_base::ErrorCode::ExpectedInteger => SimlinErrorCode::ExpectedInteger,
-            simlin_base::ErrorCode::ExpectedIntegerOne => SimlinErrorCode::ExpectedIntegerOne,
             simlin_base::ErrorCode::DuplicateUnit => SimlinErrorCode::DuplicateUnit,
-            simlin_base::ErrorCode::ExpectedModule => SimlinErrorCode::ExpectedModule,
-            simlin_base::ErrorCode::ExpectedIdent => SimlinErrorCode::ExpectedIdent,
             simlin_base::ErrorCode::UnitMismatch => SimlinErrorCode::UnitMismatch,
-            simlin_base::ErrorCode::TodoWildcard => SimlinErrorCode::Generic,
-            simlin_base::ErrorCode::TodoStarRange => SimlinErrorCode::Generic,
-            simlin_base::ErrorCode::TodoRange => SimlinErrorCode::Generic,
-            simlin_base::ErrorCode::TodoArrayBuiltin => SimlinErrorCode::Generic,
-            simlin_base::ErrorCode::CantSubscriptScalar => SimlinErrorCode::Generic,
-            simlin_base::ErrorCode::DimensionInScalarContext => SimlinErrorCode::Generic,
             simlin_base::ErrorCode::BadOverride => SimlinErrorCode::BadOverride,
-            simlin_base::ErrorCode::UnsupportedForSerialization => SimlinErrorCode::Generic,
-            // A bare reference to a lookup table (used as a value without an
-            // argument) is, at the FFI granularity, a generic model error; the
-            // precise distinction is preserved in the engine-level `ErrorCode`
-            // and the error's `details` message (issue #606).
-            simlin_base::ErrorCode::LookupReferencedWithoutArgument => SimlinErrorCode::Generic,
-            // Conveyor diagnostics collapse to the wire Generic code (the wire
-            // enum deliberately does not track the engine's growing tail).
-            simlin_base::ErrorCode::ConveyorWithoutOutflow => SimlinErrorCode::Generic,
-            simlin_base::ErrorCode::ConveyorNonEulerMethod => SimlinErrorCode::Generic,
-            simlin_base::ErrorCode::ConveyorQueueUpstreamNotDiscrete => SimlinErrorCode::Generic,
-            simlin_base::ErrorCode::ConveyorTransitNotPositive => SimlinErrorCode::Generic,
-            simlin_base::ErrorCode::ConveyorTransitTooLong => SimlinErrorCode::Generic,
             simlin_base::ErrorCode::ConveyorTransitNotDtMultiple => SimlinErrorCode::Generic,
             simlin_base::ErrorCode::ConveyorLeakFractionsExceedOne => SimlinErrorCode::Generic,
             simlin_base::ErrorCode::ConveyorLeakFractionOutsideRange => SimlinErrorCode::Generic,
-            simlin_base::ErrorCode::ConveyorLtmDegraded => SimlinErrorCode::Generic,
-            simlin_base::ErrorCode::ConveyorDrivenFlowRead => SimlinErrorCode::Generic,
-            simlin_base::ErrorCode::ConveyorNotExpanded => SimlinErrorCode::Generic,
-            simlin_base::ErrorCode::ConveyorSpreadflowUnsupported => SimlinErrorCode::Generic,
-            simlin_base::ErrorCode::ConveyorArrayedDimensionUnresolved => SimlinErrorCode::Generic,
-            simlin_base::ErrorCode::ConveyorContainerAccessUnsupported => SimlinErrorCode::Generic,
-            simlin_base::ErrorCode::QueueNotExpanded => SimlinErrorCode::Generic,
-            simlin_base::ErrorCode::QueueNonEulerMethod => SimlinErrorCode::Generic,
-            simlin_base::ErrorCode::QueueDrivenFlowRead => SimlinErrorCode::Generic,
-            simlin_base::ErrorCode::QueueOverflowNotOnQueue => SimlinErrorCode::Generic,
-            simlin_base::ErrorCode::QueueLtmDegraded => SimlinErrorCode::Generic,
             simlin_base::ErrorCode::RepeatedStockFlow => SimlinErrorCode::Generic,
-            simlin_base::ErrorCode::ConveyorInSubmodelUnsupported => SimlinErrorCode::Generic,
-            simlin_base::ErrorCode::QueueInSubmodelUnsupported => SimlinErrorCode::Generic,
-            simlin_base::ErrorCode::QueueSecondaryOutflowToConveyor => SimlinErrorCode::Generic,
-            simlin_base::ErrorCode::ConveyorMultipleNonLeakOutflows => SimlinErrorCode::Generic,
-            simlin_base::ErrorCode::StockBothConveyorAndQueue => SimlinErrorCode::Generic,
-            simlin_base::ErrorCode::ConveyorInitListUnsupported => SimlinErrorCode::Generic,
             // Unknown-element-subscript advisories likewise collapse to the
             // wire Generic code; the specific engine code and the message
             // carry the detail (GH #905).
             simlin_base::ErrorCode::UnknownElementSubscript => SimlinErrorCode::Generic,
-            // A macro body instantiating a module likewise collapses to the wire
-            // Generic code; the engine code and the message carry the detail.
-            simlin_base::ErrorCode::MacroContainsModule => SimlinErrorCode::Generic,
             // An unfilled equation (a variable whose equation is nothing but the
             // NaN literal) likewise collapses to the wire Generic code; the
             // message names the variable, which is the whole point of it.
@@ -410,7 +316,7 @@ pub enum SimlinUnitErrorKind {
     Definition = 1,
     /// Dimensional analysis mismatch
     Consistency = 2,
-    /// Inference error spanning multiple variables
+    /// Nothing gives this one, which the editor names.
     Inference = 3,
 }
 

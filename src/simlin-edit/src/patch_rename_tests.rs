@@ -2323,12 +2323,12 @@ fn the_walk_reads_each_reference_at_its_site() {
 /// The spliced text is the renamed expression: it parses to the tree the
 /// rename gives.
 fn assert_renamed(text: &str, renamed: &str, new: &'static str) {
-    let original = Expr0::new(text, LexerType::Equation)
+    let original = Expr0::new(text)
         .ok()
         .flatten()
         .unwrap_or_else(|| panic!("the text parses"));
     let tree = renamed_tree(&original, &to(new));
-    let reparsed = Expr0::new(renamed, LexerType::Equation)
+    let reparsed = Expr0::new(renamed)
         .ok()
         .flatten()
         .unwrap_or_else(|| panic!("the renamed text parses"));
@@ -2337,10 +2337,6 @@ fn assert_renamed(text: &str, renamed: &str, new: &'static str) {
         "the renamed text is {:.60}..., not {:.60}",
         print_eqn(&reparsed),
         print_eqn(&tree)
-    );
-    assert!(
-        reparsed.get_var_loc("target").is_none(),
-        "no reference is left"
     );
 }
 
@@ -2414,11 +2410,11 @@ fn check_spliced_renames_parse_to_the_renamed_tree(project: &datamodel::Project,
                     let Ok(Some(spliced)) = renamed_text(text, &renamed) else {
                         continue;
                     };
-                    let Ok(Some(original)) = Expr0::new(text, LexerType::Equation) else {
+                    let Ok(Some(original)) = Expr0::new(text) else {
                         unreachable!("a text the rename changed parses")
                     };
                     let tree = renamed_tree(&original, &renamed);
-                    let reparsed = Expr0::new(&spliced, LexerType::Equation)
+                    let reparsed = Expr0::new(&spliced)
                         .ok()
                         .flatten()
                         .unwrap_or_else(|| panic!("{spliced:?} does not parse"));

@@ -13,9 +13,8 @@ pub use crate::shared_vec::SharedVec;
 /// Equality of the floats a datamodel type holds, bit for bit.
 ///
 /// The datamodel's `==` answers "is this the same model", not "do these
-/// numbers compare equal": it decides whether a salsa input is set again
-/// (`db::sync`), whether an agent's record changed (`tools::changes`), and
-/// whether a view element can share an allocation
+/// numbers compare equal": it decides whether an agent's record changed
+/// (`tools::changes`), and whether a view element can share an allocation
 /// (`SharedVec::share_identical`). By value, a NaN is unequal to itself, so a
 /// model holding one would change on every look, and `0.0 == -0.0` although
 /// the two save differently. So every float-bearing type compares its floats
@@ -579,13 +578,10 @@ pub struct DistinctFlows {
 }
 
 /// The one statement of how the engine reads a stock's inflow or outflow list:
-/// each flow counts once, at its first occurrence. The readers that decide
-/// what the model does -- the salsa sync (`db::sync`), the special-stock
-/// build before expansion (`queue_compile::build_compiled`), the layout's
-/// stock-flow metadata and the MDL writer's `INTEG` -- read the set through
-/// this, and the sync keeps `repeated` so a model whose list repeats a flow is
-/// warned about (`ErrorCode::RepeatedStockFlow`), since taking the set changes
-/// what a naive sum over the list would integrate.
+/// each flow counts once, at its first occurrence, and a list that repeats one is
+/// warned about (`ErrorCode::RepeatedStockFlow`). simlin-compiler reads the lists so
+/// too; the layout's stock-flow metadata and the MDL writer's `INTEG` read the set
+/// through this.
 ///
 /// This is the engine's rule, unverified against Stella or Vensim. XMILE 1.0
 /// section 4.2 (`docs/reference/xmile-v1.0.html`, "Stocks") never addresses a
@@ -1070,7 +1066,7 @@ pub enum NameRole {
     ModuleDestination,
     /// The variable whose graphical function a spread inflow distributes by
     /// (`SpreadFlow::Dist`). The text is that variable's name, or else a
-    /// list of numbers (`conveyor_compile::resolve_dist_profile`).
+    /// list of numbers (simlin-compiler's `lower/conveyor.rs`).
     Distribution,
     /// A member of one of the model's groups.
     GroupMember,
@@ -1798,11 +1794,6 @@ pub struct LoopMetadata {
 /// ordinary model whose `variables` are the macro body; this spec names which
 /// body variables are the formal parameters and which are the outputs.
 /// `Model.macro_spec` is `None` for every non-macro model.
-//
-// `MacroSpec` is carried directly on the `SourceModel` salsa input (mirroring
-// `Compat`), so the per-project macro registry can be a salsa-tracked query
-// keyed on the macro-marked models -- no mirror type and no separate
-// model-level metadata input.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MacroSpec {
     /// Formal parameter names, in positional calling order. Each names a body
@@ -1949,7 +1940,7 @@ impl Model {
     ///   `can_be_module_input == true`. The flag is *required*: it is what
     ///   marks the port as a module-input slot whose own equation is only a
     ///   fallback -- an empty one is not an `EmptyEquation` error, and the
-    ///   unfilled-equation diagnostic does not report it (`db::diagnostic`)
+    ///   unfilled-equation diagnostic does not report it
     ///   -- the same flag an ordinary XMILE submodel sets via
     ///   `access="input"` (a macro model is registered as an ordinary,
     ///   non-`stdlib⁚`-prefixed sub-model).
@@ -2411,9 +2402,8 @@ impl Project {
 
     /// The position in `models` of the model a host runs when it names none:
     /// the model whose name is `main` ([`canonical_model_name`], so `Main`
-    /// and an unnamed model are it too), the last of several as the db files
-    /// the later of two models of one name (a project it refuses to compile,
-    /// `db::diagnostic::project_duplicate_models`); else the first model that
+    /// and an unnamed model are it too), the last of several, which is a project that
+    /// does not compile; else the first model that
     /// is neither a macro nor a stdlib model. `None` only for a project with
     /// no such model.
     pub fn default_model_index(&self) -> Option<usize> {

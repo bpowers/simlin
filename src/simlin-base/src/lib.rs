@@ -9,7 +9,6 @@
 
 #![forbid(unsafe_code)]
 
-pub mod alloc;
 pub mod ast;
 pub mod builtins;
 pub mod common;
@@ -17,7 +16,6 @@ pub mod datamodel;
 pub mod dimensions;
 pub mod float;
 pub mod lexer;
-pub mod module_functions;
 pub mod parser;
 pub mod project_patch;
 pub mod results;

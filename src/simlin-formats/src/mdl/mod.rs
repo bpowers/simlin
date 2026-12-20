@@ -349,7 +349,6 @@ outflow = 5
     #[test]
     fn stacked_unary_minus_imports_reparses_compiles_and_simulates() {
         use simlin_base::datamodel::{Equation, Variable};
-        use simlin_base::lexer::LexerType;
 
         let mdl = "x = - -3
 ~ Dmnl
@@ -372,10 +371,7 @@ outflow = 5
 
         // The invariant every stored datamodel equation must satisfy.
         assert!(
-            matches!(
-                simlin_base::ast::Expr0::new(eqn, LexerType::Equation),
-                Ok(Some(_))
-            ),
+            matches!(simlin_base::ast::Expr0::new(eqn), Ok(Some(_))),
             "the importer's own output must re-parse: {eqn:?}"
         );
 

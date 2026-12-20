@@ -29,7 +29,6 @@ use simlin_base::datamodel::{
     self, DimensionElements, Equation, GraphicalFunction, View, ViewElement,
 };
 use simlin_base::dimensions::Dimension;
-use simlin_base::lexer::LexerType;
 use unicode_xid::UnicodeXID;
 
 /// Replace underscores with spaces -- the reverse of `space_to_underbar()`.
@@ -1171,7 +1170,7 @@ fn collect_extrapolating_lookup_call_sites(
             }
         }
         for text in texts {
-            if let Ok(Some(ast)) = Expr0::new(text, LexerType::Equation) {
+            if let Ok(Some(ast)) = Expr0::new(text) {
                 collect_lookup_refs(&ast, extrapolate_lookups, &mut referenced);
             }
         }
@@ -2128,7 +2127,7 @@ fn equation_to_mdl(
             .unwrap_or(xmile_eqn);
         return stripped.to_string();
     }
-    match Expr0::new(xmile_eqn, LexerType::Equation) {
+    match Expr0::new(xmile_eqn) {
         Ok(Some(ast)) => {
             if expr0_contains_transpose(&ast) {
                 warnings.push(transpose_warning(name, xmile_eqn));

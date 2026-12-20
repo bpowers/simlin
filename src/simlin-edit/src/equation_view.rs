@@ -31,7 +31,6 @@ use simlin_base::ast::{self, Expr0, IndexExpr0, NodeShape};
 use simlin_base::builtins::Loc;
 use simlin_base::common::{CanonicalElementName, canonicalize};
 use simlin_base::datamodel::{self, Equation};
-use simlin_base::lexer::LexerType;
 
 /// One variable's equations.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -391,7 +390,7 @@ impl Scope<'_> {
     }
 
     fn text(&self, text: &str) -> EquationText {
-        match Expr0::new(text, LexerType::Equation) {
+        match Expr0::new(text) {
             Ok(tree) => EquationText {
                 text: text.to_string(),
                 tree: tree.map(|expr| self.node(&expr)),

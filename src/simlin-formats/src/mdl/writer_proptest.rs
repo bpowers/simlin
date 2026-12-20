@@ -428,7 +428,7 @@ proptest! {
     #[test]
     fn equation_write_reparse_is_fixpoint(expr in expr0_strategy()) {
         let xmile_eqn = print_eqn(&expr);
-        let reparsed = Expr0::new(&xmile_eqn, simlin_base::lexer::LexerType::Equation);
+        let reparsed = Expr0::new(&xmile_eqn);
         prop_assert!(
             matches!(reparsed, Ok(Some(_))),
             "print_eqn output is not a valid datamodel equation: {}",

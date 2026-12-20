@@ -36,7 +36,6 @@ use simlin_base::ast::{Expr0, IndexExpr0, UnaryOp};
 use simlin_base::builtins::UntypedBuiltinFn;
 use simlin_base::common::{CanonicalDimensionName, CanonicalElementName};
 use simlin_base::datamodel::{self, GraphicalFunction};
-use simlin_base::lexer::LexerType;
 
 use super::{
     ExportWarning, Lhs, LhsSubscript, StockFlows, WriterContext, element_names, equation_to_mdl,
@@ -448,7 +447,7 @@ fn except_equations(
     ctx: &WriterContext,
     warnings: &mut Vec<ExportWarning>,
 ) -> Result<String, &'static str> {
-    let default_ast = Expr0::new(default, LexerType::Equation).ok().flatten();
+    let default_ast = Expr0::new(default).ok().flatten();
     let dims: Vec<String> = var
         .dims
         .iter()
@@ -610,7 +609,7 @@ fn defined_by_default(default: &Expr0, slot: &Slot, lhs: &[String], ctx: &Writer
     let (key, eqn, initial, gf) = slot;
     initial.is_none()
         && gf.is_none()
-        && matches!(Expr0::new(eqn, LexerType::Equation), Ok(Some(slot))
+        && matches!(Expr0::new(eqn), Ok(Some(slot))
             if same_with_elements(default, &slot, lhs, &key_parts(key, lhs, ctx)))
 }
 
@@ -662,10 +661,7 @@ fn write_except(
 /// does not parse compares as written, trimmed.
 #[cfg(any(test, feature = "test-support"))]
 pub(in crate::mdl) fn same_equation(a: &str, b: &str) -> bool {
-    match (
-        Expr0::new(a, LexerType::Equation),
-        Expr0::new(b, LexerType::Equation),
-    ) {
+    match (Expr0::new(a), Expr0::new(b)) {
         (Ok(Some(a)), Ok(Some(b))) => same_with_elements(&a, &b, &[], &[]),
         _ => a.trim() == b.trim(),
     }
@@ -731,7 +727,7 @@ fn same_with_elements(default: &Expr0, slot: &Expr0, dims: &[String], key: &[Str
 /// negative zero, which the reader stores from a list as zero: written as an
 /// element's own equation, `-0`, it reads back as itself.
 fn number_text(eqn: &str) -> Option<String> {
-    let value = match Expr0::new(eqn, LexerType::Equation) {
+    let value = match Expr0::new(eqn) {
         Ok(Some(Expr0::Const(_, n, _))) => n.value(),
         Ok(Some(Expr0::Op1(UnaryOp::Negative, inner, _))) => match *inner {
             Expr0::Const(_, n, _) => -n.value(),
@@ -951,7 +947,7 @@ pub(super) fn per_element_for_vensim(
         .filter(|name| ctx.vensim_numbers_along(name).is_some())
         .cloned()
         .collect();
-    let holds = |text: &str, what: &dyn Fn(&Expr0) -> bool| matches!(Expr0::new(text, LexerType::Equation), Ok(Some(expr)) if what(&expr));
+    let holds = |text: &str, what: &dyn Fn(&Expr0) -> bool| matches!(Expr0::new(text), Ok(Some(expr)) if what(&expr));
     let computes = |text: &str| holds(text, &|expr| computes_an_index(expr, &names));
     let needs =
         |text: &str| computes(text) || holds(text, &|expr| reads_a_position(expr, &renumbered));
@@ -966,7 +962,7 @@ pub(super) fn per_element_for_vensim(
 
     let reads_nothing = std::cell::RefCell::new(Vec::new());
     let written_at = |text: &str, key: &[String]| -> String {
-        let Ok(Some(expr)) = Expr0::new(text, LexerType::Equation) else {
+        let Ok(Some(expr)) = Expr0::new(text) else {
             return text.to_owned();
         };
         let (written, no_element) = at_element(&expr, &names, &axes, key, ctx);
