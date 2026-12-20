@@ -229,6 +229,7 @@ fn loop_to_ffi(l: &LoopSummary, first_element: usize) -> SimlinLoop {
         loop_count: l.loops,
         first_element,
         element_count: l.elements.len(),
+        not_scored: c_string_or_null(&l.not_scored),
     }
 }
 
@@ -257,7 +258,7 @@ fn loops_to_ffi(analysis: &LoopAnalysis) -> *mut SimlinLoops {
         scored_every: analysis.every,
         elements,
         element_count,
-        note: c_string_or_null(&analysis.note().map(str::to_string)),
+        note: c_string_or_null(&analysis.note()),
     }))
 }
 
@@ -308,7 +309,8 @@ pub unsafe extern "C" fn simlin_analyze_get_loops(
 ///
 /// A loop that goes by a conveyor in a way that the method has no rule for, such as
 /// by what leaks from it or by a transit time that the loop changes, has no score
-/// and no share (NULL), and comes after those that acted. What it did is not known.
+/// and no share (NULL), says so (`not_scored`), and comes after those that acted. What
+/// it did is not known, and the shares are of what the others did, which `note` says.
 ///
 /// `periods` says which loops led and when, partition by partition. There are none
 /// in a partition where elements of an array meet in a total: each element's loop
@@ -571,7 +573,10 @@ impl Series {
         if series.is_empty() {
             return fail(
                 SimlinErrorCode::DoesNotExist,
-                format!("the loop '{}' has no score", found.id),
+                match &found.not_scored {
+                    Some(why) => format!("the loop '{}' has no score: it {why}", found.id),
+                    None => format!("the loop '{}' has no score", found.id),
+                },
             );
         }
         let count = series.len().min(len);

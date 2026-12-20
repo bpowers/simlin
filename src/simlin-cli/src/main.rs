@@ -602,11 +602,6 @@ fn loop_report(analysis: &LoopAnalysis) -> Vec<String> {
             analysis.time.len()
         ));
     }
-    if analysis.leaves_out_unscored() {
-        lines.push(
-            "# Others have no score, and the model has too many loops to list them.".to_string(),
-        );
-    }
     let what_it_did = |l: &LoopSummary| {
         let polarity = match l.polarity {
             LoopPolarity::Reinforcing => "reinforcing",
@@ -615,8 +610,8 @@ fn loop_report(analysis: &LoopAnalysis) -> Vec<String> {
             LoopPolarity::MostlyBalancing => "mostly balancing",
             LoopPolarity::Undetermined => "undetermined",
         };
-        if !l.scored {
-            format!("({polarity}, not scored)")
+        if let Some(why) = &l.not_scored {
+            format!("({polarity}, not scored: {why})")
         } else if analysis.has_scores() {
             format!("({polarity}, {:.1}%)", l.mean * 100.0)
         } else {
@@ -1462,11 +1457,13 @@ mod diagnostic_reporting_tests {
         let lines = loop_report(&ran.loops.expect("its loops were asked for"));
         let listed = [
             "# 3 feedback loops:",
+            "# A loop that passes a leak has no score, since there is no rule for it: what it \
+             did is not known, and the shares are of what the others did.",
             "b3 := belt -> departing (balancing, 100.0%)",
-            "b1 := belt -> spillage (balancing, not scored)",
-            "b2 := belt -> seepage (balancing, not scored)",
+            "b1 := belt -> spillage (balancing, not scored: passes a leak)",
+            "b2 := belt -> seepage (balancing, not scored: passes a leak)",
         ];
-        assert_eq!(lines[..4], listed);
+        assert_eq!(lines[..5], listed);
 
         // Where a model has too many loops to list those, it is said that there are
         // some.
@@ -1476,11 +1473,20 @@ mod diagnostic_reporting_tests {
         let ran = with_loops(&project).expect("the model runs");
         let lines = loop_report(&ran.loops.expect("its loops were asked for"));
         assert!(lines[0].ends_with(" feedback loops, of more than are known:"));
+        let note = &lines[1];
+        assert!(note.starts_with("# A loop that passes a leak"), "{note}");
         assert!(
-            lines[1].starts_with("# Others have no score"),
-            "{}",
-            lines[1]
+            note.ends_with("too many loops to list every such one."),
+            "{note}"
         );
+        // The simplest are there: that testing takes people off, and that some die.
+        for leak in ["testing_symptomatic", "contagious_deaths"] {
+            let is_it = |l: &&String| {
+                l.contains(leak) && l.ends_with("(balancing, not scored: passes a leak)")
+            };
+            let shown = lines.iter().filter(is_it);
+            assert!(shown.count() > 0, "{leak}: {lines:#?}");
+        }
     }
 
     /// The other direction: a genuine equation error still renders as an error

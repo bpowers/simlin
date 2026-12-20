@@ -20,11 +20,39 @@
 //! ([`How::Unscored`](super::links::How)).
 
 use super::split::Role;
-use crate::belt::Part;
+use crate::belt::{Part, Place};
 use crate::ir::{ExprId, Op, Reducer, VarId};
 use crate::lower::{Equation, Flat};
 use crate::names::Map;
 use crate::project::ConveyorOption;
+
+/// What a link that has no score goes by.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Unscored {
+    /// What leaks from a conveyor.
+    Leak,
+    /// What single slats of a conveyor hold.
+    Slats,
+    /// What says how a conveyor carries.
+    Option(ConveyorOption),
+}
+
+impl Unscored {
+    /// As a sentence has it: a loop "passes a leak".
+    pub fn name(self) -> &'static str {
+        match self {
+            Unscored::Leak => "a leak",
+            Unscored::Slats => "the slats of a conveyor",
+            Unscored::Option(option) => match option {
+                ConveyorOption::TransitTime => "a transit time",
+                ConveyorOption::Sample => "a sample condition",
+                ConveyorOption::Arrest => "an arrest condition",
+                ConveyorOption::LeakFraction => "a leak fraction",
+                other => other.name(),
+            },
+        }
+    }
+}
 
 /// What is added to a flat project for the loops of its conveyors.
 #[derive(Default)]
@@ -35,11 +63,14 @@ pub struct Conveyors {
     pub contents: Vec<Equation>,
     /// For each, what would leave at its end if what is on it were mixed.
     mixed: Vec<VarId>,
+    /// The leaks that come onto a conveyor beside what they leaked from, each with what
+    /// leaves that at its end, which some of it does at once.
+    beside: Vec<(VarId, VarId)>,
     /// The variables that are steps of their own though nobody wrote them.
     pub roles: Map<VarId, Role>,
-    /// Those of them that no score is known of what they move, each with the sign
-    /// that what they move has by them if there is one, and else no number.
-    unscored: Map<VarId, f64>,
+    /// Those of them that no score is known of what they move, each with what it is and
+    /// the sign that what it moves has by it if there is one, and else no number.
+    unscored: Map<VarId, (Unscored, f64)>,
 }
 
 impl Conveyors {
@@ -48,6 +79,10 @@ impl Conveyors {
         let mut out = Conveyors::default();
         for c in 0..flat.conveyors.len() {
             let conveyor = flat.conveyors[c].clone();
+            let places = conveyor.inflows.iter().zip(&conveyor.shape.places);
+            let beside = places.filter(|(_, place)| matches!(place, Place::Beside(_)));
+            let end = conveyor.outflows[0];
+            out.beside.extend(beside.map(|(&leak, _)| (leak, end)));
             let (of, [net, mixed]) = (conveyor.var, conveyor.for_loops);
             let mut add = |mut equation: Equation, role| {
                 let v = VarId(flat.vars.len() as u32);
@@ -82,8 +117,8 @@ impl Conveyors {
                 out.roles.insert(v, Role::Option(option));
                 // The longer the ride, the less would leave.
                 let is_time = option == ConveyorOption::TransitTime;
-                out.unscored
-                    .insert(v, if is_time { -1.0 } else { f64::NAN });
+                let sign = if is_time { -1.0 } else { f64::NAN };
+                out.unscored.insert(v, (Unscored::Option(option), sign));
             }
         }
         out
@@ -94,9 +129,14 @@ impl Conveyors {
         self.contents.iter().any(|e| e.var == v)
     }
 
-    /// The sign of what a variable moves if no score is known of that.
-    pub fn unscored(&self, v: VarId) -> Option<f64> {
+    /// What a variable is if no score is known of what it moves, and the sign of that.
+    pub fn unscored(&self, v: VarId) -> Option<(Unscored, f64)> {
         self.unscored.get(&v).copied()
+    }
+
+    /// Whether what a leak brings beside what it leaked from leaves at once by a flow.
+    pub fn is_beside(&self, leak: VarId, end: VarId) -> bool {
+        self.beside.contains(&(leak, end))
     }
 
     /// Calls `f` for each variable that an expression reads, a conveyor for its belt,
@@ -128,7 +168,7 @@ impl Conveyors {
 /// The sign of what a belt gives as there is more on it, if there is one.
 pub fn sign_of(part: Part) -> f64 {
     match part {
-        Part::Out | Part::Last | Part::Slat => 1.0,
+        Part::Out | Part::Slat => 1.0,
         Part::Each(Reducer::Mean | Reducer::Max | Reducer::Min) => 1.0,
         _ => f64::NAN,
     }

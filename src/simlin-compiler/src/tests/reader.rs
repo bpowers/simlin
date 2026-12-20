@@ -1293,8 +1293,8 @@ pub fn scores(text: &str, given: (usize, &[(&str, f64)])) -> Scored {
             reads(fraction.as_ref().unwrap_or_else(own));
         }
         for put in &one.rules.puts {
-            if let Put::Beside(other, _) = put {
-                unscored.push(Source::Variable(model.conveyors[*other].of));
+            if let Put::Beside(other, leak) = put {
+                unscored.push(Source::Variable(model.conveyors[*other].outflows[leak + 1]));
             }
         }
         for (port, &flow) in one.outflows.iter().enumerate() {

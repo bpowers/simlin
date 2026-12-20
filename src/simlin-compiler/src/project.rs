@@ -147,7 +147,7 @@ pub struct Conveyor {
 
 /// A text of a conveyor, or of a leak of one, that is not the equation of its
 /// variable.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum ConveyorOption {
     TransitTime,
     Capacity,

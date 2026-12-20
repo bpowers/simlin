@@ -4,10 +4,12 @@
 
 //! Loops, links and groups as a person reads them.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::hash::Hash;
 
 use super::Ready;
 use super::choose::{self, Found};
+use super::conveyors::Unscored;
 use super::edges::{Budget, Edges, Node, Of, collapse};
 use super::links::{By, How};
 use super::score::{self, Saved, Scores};
@@ -82,10 +84,10 @@ pub struct Loop {
     /// Whether any other loop is in its group; alone, its share is one whatever
     /// it does.
     pub competes: bool,
-    /// Whether there is a rule for its score. A loop that has none
-    /// ([`super::conveyors`]) is never among those of a run, and is one of the
-    /// structure.
-    pub scored: bool,
+    /// What it goes by that there is no rule for ([`super::conveyors`]): nothing for a
+    /// loop that has a score. One that has none is never among those of a run, and is
+    /// one of the structure.
+    pub unscored: Vec<Unscored>,
 }
 
 /// Loops through the same variables by the same ways, whatever the elements:
@@ -114,8 +116,8 @@ pub struct Family {
     pub mean: f64,
     /// Their scores together, which in several groups is the mean too.
     pub score: Vec<f64>,
-    /// Whether there is a rule for their scores ([`Loop::scored`]).
-    pub scored: bool,
+    /// As [`Loop::unscored`].
+    pub unscored: Vec<Unscored>,
 }
 
 /// Variables that all feed each other, whose loops compete.
@@ -129,6 +131,9 @@ pub struct Group {
     /// Whether elements of an array meet in a total here, and then no loop is
     /// said to lead ([`Ready::meeting`]).
     pub meets: bool,
+    /// Whether some loop of it has no score, told or not: shares are then of what the
+    /// others did.
+    pub leaves_out: bool,
 }
 
 /// The loops of a run, or those a model's equations make.
@@ -163,8 +168,27 @@ pub struct Loops {
     /// strongest at each row, as far as they were found by following the
     /// strongest links there, and shares are of those that were seen.
     pub complete: bool,
-    /// Whether there may be loops besides that have no score.
-    pub unscored: bool,
+    /// What the loops that have no score go by, told or not.
+    pub unscored: Vec<Unscored>,
+}
+
+impl Loops {
+    /// The first few families of those that are wanted, with the loops of those alone.
+    pub fn some(mut self, is_wanted: impl Fn(&Family) -> bool, most: usize) -> Loops {
+        self.families.retain(is_wanted);
+        self.families.truncate(most);
+        let mut loops = Vec::new();
+        for (i, family) in self.families.iter_mut().enumerate() {
+            for l in &mut family.told {
+                let mut one = self.loops[*l].clone();
+                one.family = i;
+                *l = loops.len();
+                loops.push(one);
+            }
+        }
+        self.loops = loops;
+        self
+    }
 }
 
 /// A search for loops, to be gone on with until it is done, or to stop at any
@@ -174,13 +198,51 @@ pub struct LoopSearch {
     search: Search,
     saved: Saved,
     structure: bool,
-    /// Every step of the ways that have scores, where some have none.
-    scored: Option<HashSet<Hop>>,
+    /// Which steps of loops have no score, where some have none.
+    unscored: Option<Kinds<Hop>>,
 }
 
 /// A step of a loop: its ends, and the variable that it goes through if nobody sees
 /// that.
 type Hop = (u32, u32, u32);
+
+/// Things that are to be had by links that have a score, and with each kind of those
+/// that have none what is to be had too.
+struct Kinds<T> {
+    scored: HashSet<T>,
+    with: Vec<(Unscored, HashSet<T>)>,
+}
+
+impl<T: Eq + Hash> Kinds<T> {
+    /// None where every link has a score. `of` has what is to be had by the links that
+    /// are scored in some ways.
+    fn new(
+        links: &super::links::Links,
+        of: impl Fn(&dyn Fn(How) -> bool) -> HashSet<T>,
+    ) -> Option<Kinds<T>> {
+        let is_scored = |how| !matches!(how, How::Unscored(_));
+        let kinds = links.unscored().into_iter();
+        let with = |by| (by, of(&|how| is_scored(how) || how == How::Unscored(by)));
+        let with: Vec<_> = kinds.map(with).collect();
+        (!with.is_empty()).then(|| Kinds {
+            scored: of(&is_scored),
+            with,
+        })
+    }
+
+    /// What some things go by that has no score.
+    fn of(&self, all: impl Iterator<Item = T>) -> Vec<Unscored> {
+        let mut by = BTreeSet::new();
+        for one in all.filter(|one| !self.scored.contains(one)) {
+            let own = self.with.iter().filter(|(_, with)| with.contains(&one));
+            let own: Vec<Unscored> = own.map(|(by, _)| *by).collect();
+            // What takes several kinds together may go by any.
+            let every = || self.with.iter().map(|(by, _)| *by).collect();
+            by.extend(if own.is_empty() { every() } else { own });
+        }
+        by.into_iter().collect()
+    }
+}
 
 impl LoopSearch {
     /// Begins to look for the loops of a run. One in which no stock moves has
@@ -217,7 +279,7 @@ impl LoopSearch {
             ready,
             saved: scores.saved,
             structure: false,
-            scored: None,
+            unscored: None,
         })
     }
 
@@ -248,10 +310,9 @@ impl LoopSearch {
         let ask = Ask::of_structure();
         Ok(LoopSearch {
             search: Search::new(ready.edges(&scores), &nodes, ask),
-            scored: ready
-                .links
-                .has_unscored()
-                .then(|| ready.scored(&scores, &nodes)),
+            unscored: Kinds::new(&ready.links, |is_wanted| {
+                ready.hops(&scores, &nodes, is_wanted)
+            }),
             ready,
             saved,
             structure: true,
@@ -282,10 +343,10 @@ impl LoopSearch {
             search,
             saved,
             structure,
-            scored,
+            unscored,
         } = self;
         let found = search.finish(&ready.variables(kept));
-        ready.report(found, saved, structure, scored.as_ref())
+        ready.report(found, saved, structure, unscored.as_ref())
     }
 }
 
@@ -326,11 +387,16 @@ impl Ready {
         edges
     }
 
-    /// The steps that every way with a score is made of, given what sign each link
-    /// has.
-    fn scored(&self, scores: &Scores, nodes: &[Node]) -> HashSet<Hop> {
+    /// The steps that every way is made of by the links that are scored in some ways,
+    /// given what sign each link has.
+    fn hops(
+        &self,
+        scores: &Scores,
+        nodes: &[Node],
+        is_wanted: &dyn Fn(How) -> bool,
+    ) -> HashSet<Hop> {
         let mut budget = Budget::new(Ask::of_structure().work);
-        let edges = self.edges_of(scores, |how| how != How::Unscored);
+        let edges = self.edges_of(scores, is_wanted);
         let (edges, _) = collapse(edges, nodes, &mut budget);
         (0..edges.len() as u32)
             .map(|e| self.hop(&edges, e))
@@ -409,6 +475,17 @@ impl Ready {
         links.map(|l| group(l.to)).collect()
     }
 
+    /// The groups that have a loop without a score.
+    fn leaving_out(&self) -> HashSet<u32> {
+        let moves = self.links.moves.iter();
+        let moves = moves.filter(|m| matches!(m.how, How::Unscored(_)));
+        let links = moves.flat_map(|m| m.links.0..m.links.1);
+        let ends = links.map(|i| self.links.links[i as usize]);
+        let group = |place: u32| self.links.group[place as usize];
+        let within = ends.filter(|l| group(l.from) == group(l.to));
+        within.map(|l| group(l.from)).collect()
+    }
+
     /// Whether no stock on a loop moves by more than the rounding of what flows
     /// through it, and there is one.
     fn is_still(&self, run: &Run) -> bool {
@@ -479,14 +556,13 @@ impl Ready {
         found: Found,
         saved: Saved,
         structure: bool,
-        scored: Option<&HashSet<Hop>>,
+        unscored: Option<&Kinds<Hop>>,
     ) -> Loops {
-        let is_scored = |path: &[u32]| {
-            scored.is_none_or(|scored| {
+        let goes_by = |path: &[u32]| {
+            unscored.map_or_else(Vec::new, |unscored| {
                 let mut single = Vec::new();
                 found.edges.unfold(path, &mut single);
-                let mut hops = single.iter().map(|&e| self.hop(&found.edges, e));
-                hops.all(|hop| scored.contains(&hop))
+                unscored.of(single.iter().map(|&e| self.hop(&found.edges, e)))
             })
         };
         // Of a structure there is nothing to say of any row.
@@ -498,6 +574,7 @@ impl Ready {
             }
         };
         let meeting = self.meeting();
+        let leaving_out = self.leaving_out();
         let mut groups: Vec<Group> = Vec::new();
         let mut known: Map<u32, usize> = Map::default();
         let mut group_of = |g: u32| {
@@ -507,6 +584,7 @@ impl Ready {
                     stocks: Vec::new(),
                     loops: found.tallies[g as usize].loops,
                     meets: meeting.contains(&g),
+                    leaves_out: leaving_out.contains(&g),
                 });
                 groups.len() - 1
             })
@@ -531,7 +609,7 @@ impl Ready {
                 share: whole(&c.share),
                 mean: c.mean,
                 competes: c.competes,
-                scored: is_scored(&c.path),
+                unscored: goes_by(&c.path),
             }
         };
         let mut loops: Vec<Loop> = found.cycles.iter().map(tell).collect();
@@ -554,7 +632,7 @@ impl Ready {
                 share: whole(&f.share),
                 mean: f.mean,
                 score: whole(&f.score),
-                scored: is_scored(&f.path),
+                unscored: goes_by(&f.path),
             });
         }
         for place in 0..self.owner.len() as u32 {
@@ -575,7 +653,7 @@ impl Ready {
             worth: found.worth,
             lines: found.lines.filter(|_| !self.links.cut),
             complete: found.complete && !self.links.cut,
-            unscored: self.links.has_unscored(),
+            unscored: self.links.unscored(),
         }
     }
 
@@ -711,9 +789,10 @@ pub struct Link {
     /// The same over the sum of the sizes of what every variable makes of that
     /// element: the shares of a target add up to one.
     pub share: Vec<f64>,
-    /// Whether there is a rule for its score. One that has none counts for nothing in
-    /// the shares of its target.
-    pub scored: bool,
+    /// What it goes by that there is no rule for, if by nothing else: nothing for a link
+    /// that has a score. One that has none counts for nothing in the shares of its
+    /// target.
+    pub unscored: Vec<Unscored>,
 }
 
 /// Every link between a model's variables.
@@ -739,16 +818,15 @@ pub(crate) fn links_within(history: &History, ask: Ask) -> Result<Links, Box<Fin
     let (run, scores) = score::scores(&ready, history, ask.scores)?;
     let run = (history.step > 0).then_some((&run, None));
     let settled = settled::settled(&ready, &ready.nodes(), history, run)?;
-    let scored = ready.links.has_unscored().then(|| {
-        let edges = ready.edges_of(&settled, |how| how != How::Unscored);
-        let (made, _) = ready.made(edges);
+    let unscored = Kinds::new(&ready.links, |is_wanted| {
+        let (made, _) = ready.made(ready.edges_of(&settled, is_wanted));
         let ends = |(place, made): (u32, Made)| {
             let to = ready.owner[place as usize].0;
             made.into_keys().map(move |from| (from, to))
         };
-        made.into_iter().flat_map(ends).collect::<HashSet<_>>()
+        made.into_iter().flat_map(ends).collect()
     });
-    let is_scored = |ends| scored.as_ref().is_none_or(|all| all.contains(&ends));
+    let goes_by = |ends| unscored.as_ref().map(|all| all.of(std::iter::once(ends)));
     let (settled, followed) = ready.made(ready.edges(&settled));
     let (made, whole) = ready.made(ready.edges(&scores));
     let flat = ready.compiled.flat();
@@ -762,7 +840,7 @@ pub(crate) fn links_within(history: &History, ask: Ask) -> Result<Links, Box<Fin
                 sign: Sign::None,
                 score: vec![0.0; scores.rows],
                 share: vec![0.0; scores.rows],
-                scored: is_scored((from, to)),
+                unscored: goes_by((from, to)).unwrap_or_default(),
             });
             let (sign, _) = settled_sign((up.iter().sum(), down.iter().sum()));
             link.sign = link.sign.with(sign);

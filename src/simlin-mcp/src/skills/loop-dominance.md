@@ -37,7 +37,9 @@ Each `Loop` has:
   - `LoopPolarity.UNDETERMINED` -- mixed signs with neither side dominant enough to clear the threshold (U)
 
   `Run.loops` can return any of the five; `Model.loops` reports the sign that the equations settle whatever a run does, and where they settle none the one that its links have all through a run of the model with its own values, so never the `MOSTLY_*` variants.
-- `behavior_time_series` -- NumPy array of signed relative loop scores in `[-1, 1]` per timestep (`None` for structural loops from `Model.loops`). Each value is the loop's share of its cycle partition's total absolute loop score, sign preserved (a balancing loop reads negative), so `abs(...)` is comparable across loops. It is `None` in a run too for a loop that the method has no rule to score: one that goes by a conveyor's leak, or by something it changes of how the conveyor carries, such as its transit time. What such a loop did is not known, and no other loop's share counts it
+- `behavior_time_series` -- NumPy array of signed relative loop scores in `[-1, 1]` per timestep (`None` for structural loops from `Model.loops`). Each value is the loop's share of its cycle partition's total absolute loop score, sign preserved (a balancing loop reads negative), so `abs(...)` is comparable across loops. It is `None` in a run too for a loop that has no score
+
+- `not_scored` -- Why the loop has no score in any run, such as `"passes a leak"`, or `None` for one that has. The method has no rule for what leaks from a conveyor, nor for what changes how one carries, such as its transit time. What such a loop did is not known, and the shares are of what the others did, which `run.analysis.note` says
 
 ### Importance Methods
 

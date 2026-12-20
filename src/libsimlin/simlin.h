@@ -244,6 +244,9 @@ typedef struct {
   // where those are its own that of all of them is the mean of theirs.
   uintptr_t first_element;
   uintptr_t element_count;
+  // Why the loop has no score in any run, as "passes a leak", or NULL for one that has:
+  // the method has no rule for what it passes. What it did is not known.
+  char *not_scored;
 } SimlinLoop;
 
 // Stocks that feed each other. A loop's share is of what went on in its own
@@ -299,7 +302,7 @@ typedef struct {
   bool complete;
   // How many there would be with all of them, or -1 where nobody counted them:
   // there were too many to look at, whoever asked had no more time, or some have no
-  // score and the model has too many loops to list those. Where it
+  // score and the model has too many loops to list all of those. Where it
   // is more than `count` (at most some 200 are listed) these are the strongest
   // of each partition and of each step, and then the most important others; of a
   // model that was not run they are the shortest.
@@ -312,8 +315,9 @@ typedef struct {
   // those of the last (`SimlinLoop.first_element`).
   SimlinLoop *elements;
   uintptr_t element_count;
-  // Why no loop has a score, of a run in which none was active, as in a model at
-  // rest: a sentence for a person. Null otherwise.
+  // What there is to say of the scores of a run, for a person: why no loop has one,
+  // where none was active, as in a model at rest; and that the shares are of the
+  // loops that have one, where others have none. Null otherwise.
   char *note;
 } SimlinLoops;
 
@@ -489,7 +493,8 @@ SimlinLoops *simlin_analyze_get_loops(SimlinModel *model, SimlinError **out_erro
 //
 // A loop that goes by a conveyor in a way that the method has no rule for, such as
 // by what leaks from it or by a transit time that the loop changes, has no score
-// and no share (NULL), and comes after those that acted. What it did is not known.
+// and no share (NULL), says so (`not_scored`), and comes after those that acted. What
+// it did is not known, and the shares are of what the others did, which `note` says.
 //
 // `periods` says which loops led and when, partition by partition. There are none
 // in a partition where elements of an array meet in a total: each element's loop

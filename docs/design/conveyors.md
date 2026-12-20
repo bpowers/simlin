@@ -189,8 +189,8 @@ A capacity and an inflow limit are parts of the inflows' equations, and the loop
 On a conveyor that is full as much comes on as leaves, so what is on it does not change and no loop acts through it.
 
 The paper has no rule for the rest: for what leaks, for what one slat holds or the least, the most and the mean of them, and for what changes the way that material rides, which is a transit time, `sample`, `arrest` and a leak's fraction.
-A loop that goes by one of these is listed, with its sign where it has one, and said to have no score (`simlin_engine::loops::LoopSummary::scored`).
-What it did in a run is not known, and no other loop's share counts it.
+A loop that passes one of these is listed, with its sign where it has one, and says why it has no score: it "passes a leak" (`simlin_engine::loops::LoopSummary::not_scored`).
+What it did in a run is not known, and the shares of its partition are of what the other loops did, which is said where they are shown (`LoopAnalysis::note`).
 
 ## When a run stops
 

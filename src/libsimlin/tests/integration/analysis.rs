@@ -3468,9 +3468,23 @@ fn a_loop_without_a_score_is_listed_with_none() {
             let l = &*(*loops).loops.add(i);
             assert_eq!(l.score.is_null(), l.relative_score.is_null());
             let through = c_string_array(l.variables, l.var_count)[1].clone();
-            let id = CStr::from_ptr(l.id).to_str().unwrap().to_string();
-            (id, through, l.score_len)
+            let text = |s: *mut c_char| {
+                let text = (!s.is_null()).then(|| CStr::from_ptr(s).to_str().unwrap());
+                text.unwrap_or_default().to_string()
+            };
+            let why = if l.score.is_null() {
+                "passes a leak"
+            } else {
+                ""
+            };
+            assert_eq!(text(l.not_scored), why);
+            (text(l.id), through, l.score_len)
         };
+        let note = CStr::from_ptr((*loops).note).to_str().unwrap();
+        assert!(
+            note.contains("the shares are of what the others did"),
+            "{note}"
+        );
         let told: Vec<_> = (0..(*loops).count).map(of).collect();
         let want = [
             ("b3", "departing", 13),
@@ -3495,7 +3509,7 @@ fn a_loop_without_a_score_is_listed_with_none() {
                 if !err.is_null() {
                     let why = CStr::from_ptr(simlin_error_get_message(err));
                     let why = why.to_str().unwrap();
-                    assert!(why.ends_with("has no score"), "{why}");
+                    assert!(why.ends_with("has no score: it passes a leak"), "{why}");
                     simlin_error_free(err);
                     err = ptr::null_mut();
                 }

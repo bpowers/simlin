@@ -171,14 +171,15 @@ describe('LTM on the wasm engine (public API)', () => {
     const xmile = fs.readFileSync(path.join(__dirname, '../../../test/conveyors/leaky_conveyor.xmile'));
     const leaky = await Project.open(xmile);
     const run = await (await leaky.mainModel()).run();
-    const { loops, complete } = await run.loops();
+    const { loops, complete, note } = await run.loops();
     expect(complete).toBe(true);
-    const told = loops.map((l) => [l.variables[1], l.score?.length, l.relativeScore?.length]);
+    const told = loops.map((l) => [l.variables[1], l.score?.length, l.relativeScore?.length, l.notScored]);
     expect(told).toEqual([
-      ['departing', run.stepCount, run.stepCount],
-      ['spillage', undefined, undefined],
-      ['seepage', undefined, undefined],
+      ['departing', run.stepCount, run.stepCount, null],
+      ['spillage', undefined, undefined, 'passes a leak'],
+      ['seepage', undefined, undefined, 'passes a leak'],
     ]);
+    expect(note).toContain('the shares are of what the others did');
     const without = (await run.links()).filter((l) => l.score === undefined);
     expect(without.map((l) => l.to)).toEqual(['seepage', 'spillage']);
     await leaky.dispose();

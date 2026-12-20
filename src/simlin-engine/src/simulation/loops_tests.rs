@@ -1085,13 +1085,18 @@ fn a_loop_without_a_score_is_listed_and_said_to_have_none() {
     );
     let of = |l: &LoopSummary| {
         let scores = (l.score.len(), l.share.len(), l.mean > 0.0);
-        (l.scored, l.has_acted(), scores)
+        (l.not_scored.clone(), l.has_acted(), scores)
     };
     let of: Vec<_> = list.loops.iter().map(of).collect();
-    let (acts, idle) = ((true, true, (49, 49, true)), (true, false, (49, 49, false)));
-    let unscored = (false, false, (0, 0, false));
-    let all = [[acts; 2].as_slice(), &[unscored; 3], &[idle; 4]].concat();
-    assert_eq!(of, all);
+    let (acts, idle) = ((None, true, (49, 49, true)), (None, false, (49, 49, false)));
+    for (l, of) in of.iter().enumerate().filter(|(l, _)| !(2..5).contains(l)) {
+        assert_eq!(of, if l < 2 { &acts } else { &idle });
+    }
+    for (l, of) in list.loops.iter().zip(&of).skip(2).take(3) {
+        let leaves = around(l) == "leaving students";
+        let why = ["passes a transit time", "passes a leak"][usize::from(leaves)];
+        assert_eq!(*of, (Some(why.to_string()), false, (0, 0, false)));
+    }
     let leaving = list.loops.iter().find(|l| around(l) == "leaving students");
     assert_eq!(leaving.unwrap().polarity, LoopPolarity::Balancing);
     assert_eq!((list.total, list.is_whole()), (Some(9), true));
@@ -1106,17 +1111,53 @@ fn a_loop_without_a_score_is_listed_and_said_to_have_none() {
         assert!((sum - 1.0).abs() < 1e-9 || sum == 0.0, "{t}: {sum}");
     }
     let found = run.find(&list.loops[2].id).unwrap();
-    assert!(!found.scored && found.score.is_empty());
+    assert!(!found.is_scored() && found.score.is_empty());
 
     // From the structure alone it is the same loops, and none has scores.
     let structure = compilation.loops().unwrap();
     assert!(!structure.has_scores() && structure.is_complete());
     let unscored = |of: &LoopAnalysis| {
-        let all = of.list().loops.into_iter().filter(|l| !l.scored);
+        let all = of.list().loops.into_iter().filter(|l| !l.is_scored());
         all.map(|l| l.id).collect::<Vec<_>>()
     };
     assert_eq!(unscored(&structure), unscored(&run));
     assert_eq!(structure.list().loops.len(), 9);
+
+    // One can have a name, and a name of nothing is told of as in any model.
+    let mut project = project;
+    let model = &mut project.models[0];
+    let mut uids = HashMap::new();
+    model.variables.rewrite(|all| {
+        for (v, n) in all.iter_mut().zip(1..) {
+            uids.insert(v.get_ident().to_string(), n);
+            match v {
+                datamodel::Variable::Stock(s) => s.uid = Some(n),
+                datamodel::Variable::Flow(f) => f.uid = Some(n),
+                _ => {}
+            }
+        }
+    });
+    let named = |of: &[&str], name: &str| datamodel::LoopMetadata {
+        uids: of.iter().map(|v| uids[*v]).collect(),
+        deleted: false,
+        name: name.to_string(),
+        description: String::new(),
+    };
+    model.loop_metadata = vec![
+        named(&["students", "leaving"], "Dropping out"),
+        named(&["graduates", "leaving"], "Nothing"),
+    ];
+    let list = analyze(&Compilation::new(&project, "main"), None).list();
+    let one = list.loops.iter().find(|l| around(l) == "leaving students");
+    assert_eq!(one.unwrap().name.as_deref(), Some("Dropping out"));
+    let said = super::super::loop_advice(&project);
+    assert_eq!(said.len(), 1);
+    assert!(
+        said[0]
+            .reason()
+            .unwrap()
+            .starts_with("'Nothing' is the name of no loop")
+    );
 
     // Its links are told with their signs, and those there is no rule for with
     // no scores.
@@ -1136,6 +1177,52 @@ fn a_loop_without_a_score_is_listed_and_said_to_have_none() {
     assert_eq!(of("students", "graduating"), (up, true));
 }
 
+/// Shares are of the loops that have a score, and where they are shown it is said that
+/// others have none: of which partition, if not of all that there are.
+#[test]
+fn what_shares_leave_out_is_said() {
+    let note = |project: &datamodel::Project| {
+        let run = analyze(&Compilation::new(project, "main"), None);
+        let list = run.list();
+        let leaves_out = list.partitions.iter().filter(|p| p.leaves_out);
+        let leaves_out: Vec<String> = leaves_out.map(|p| p.stocks.join(" ")).collect();
+        (run.note(), leaves_out)
+    };
+    let says = "A loop that passes a leak or a transit time has no score, since there is no \
+                rule for it: what it did is not known, and the shares";
+    let mut project = pipeline();
+    let students = vec!["graduates students".to_string()];
+    let all = format!("{says} are of what the others did.");
+    assert_eq!(note(&project), (Some(all), students.clone()));
+
+    // Beside a population that has nothing to do with it.
+    let people = crowded().build_datamodel();
+    project.models[0].variables.rewrite(|all| {
+        all.extend(people.models[0].variables.iter().cloned());
+    });
+    let some = format!("{says} in the partition with graduates are of what the others did.");
+    assert_eq!(note(&project), (Some(some), students));
+    let alone = analyze(&Compilation::new(&people, "main"), None);
+    assert!(alone.note().is_none() && !alone.list().partitions[0].leaves_out);
+
+    // With nobody there no loop is active, and there are no shares to speak of.
+    project = pipeline();
+    project.models[0].variables.rewrite(|all| {
+        for v in all {
+            if let datamodel::Variable::Stock(s) = v {
+                s.equation = datamodel::Equation::Scalar("0".into());
+            }
+        }
+    });
+    let (said, _) = note(&project);
+    let said = said.unwrap();
+    assert!(
+        said.starts_with("No loop that has a score was active in the run")
+            && said.ends_with("what it did is not known."),
+        "{said}"
+    );
+}
+
 /// Where a model has too many loops to list those of its structure, those of a run
 /// are not all where some have no score, and are not said to be.
 #[test]
@@ -1150,6 +1237,11 @@ fn a_run_does_not_say_that_it_has_every_loop_where_some_have_no_score() {
     let list = without.list();
     assert_eq!((list.loops.len(), list.total), (2, None));
     assert!(!list.is_whole() && without.leaves_out_unscored());
+    let note = without.note().unwrap();
+    assert!(
+        note.ends_with("The model has too many loops to list every such one."),
+        "{note}"
+    );
 }
 
 /// A model that does not compile has no loops, and says why.

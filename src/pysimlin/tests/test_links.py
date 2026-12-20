@@ -391,6 +391,8 @@ class TestDiagnosticsOfLoops:
         assert told[0] == ("departing", pytest.approx(1.0))
         assert sorted(told[1:]) == [("seepage", None), ("spillage", None)]
         assert all(loop.score is None for loop in run.loops[1:])
+        assert [loop.not_scored for loop in run.loops] == [None, "passes a leak", "passes a leak"]
+        assert "the shares are of what the others did" in (run.analysis.note or "")
         with model.simulate() as sim:
             sim.run_to_end()
             without = [link.to_var for link in sim.get_links() if link.score is None]

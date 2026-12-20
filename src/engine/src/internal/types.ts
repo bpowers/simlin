@@ -197,12 +197,14 @@ export interface Loop {
   // stable across edits -- key on the partition stock set for durable identity.
   partition: number | null;
   // Its score at each saved step and its share of what went on in its partition;
-  // null for a loop of a model that was not run.
+  // null for a loop of a model that was not run, and for one that has no score.
   score: Float64Array | null;
   relativeScore: Float64Array | null;
   // How many loops it is, and those of an array's elements by themselves.
   loopCount: number;
   elements: Loop[];
+  // Why it has no score in any run ("passes a leak"), or null for one that has.
+  notScored: string | null;
 }
 
 // The loops of a SimlinLoops, and what it says of them.

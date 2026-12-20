@@ -508,7 +508,7 @@ describe('WASM Integration Tests', () => {
       // SimlinLoop: id + variables + var_count + polarity + name + pad +
       // polarity_confidence (f64 @24) + partition (i32 @32) + score and
       // relative_score with their lengths + loop_count + elements with theirs.
-      expect(rustSizes.loopSize).toBe(64);
+      expect(rustSizes.loopSize).toBe(72);
       // SimlinLink: from + to + polarity + score + score_len + relative_score +
       // relative_score_len + scored_input_count (GH #998) = 32 bytes.
       expect(rustSizes.linkSize).toBe(32);

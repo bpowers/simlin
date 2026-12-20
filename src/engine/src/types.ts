@@ -642,10 +642,8 @@ export interface Loop {
    */
   readonly partition: number | null;
   /**
-   * The loop's score at each saved step, if there is a run. A loop of a run without
-   * one is one that the method has no rule for, which goes by what leaks from a
-   * conveyor or by something it changes of how the conveyor carries: what it did is
-   * not known, and no other loop's {@link relativeScore} counts it.
+   * The loop's score at each saved step, if there is a run and it has one
+   * ({@link notScored}).
    */
   readonly score?: Float64Array;
   /**
@@ -654,6 +652,13 @@ export interface Loop {
    * does, and {@link score} says more of it.
    */
   readonly relativeScore?: Float64Array;
+  /**
+   * Why the loop has no score in any run, such as `passes a leak`, or null for one that
+   * has. The method has no rule for what leaks from a conveyor, nor for what changes how
+   * one carries: what such a loop did is not known, and no other loop's
+   * {@link relativeScore} counts it.
+   */
+  readonly notScored: string | null;
   /** How many loops it is: more than one for those of an array's elements. */
   readonly loopCount: number;
   /**
@@ -676,7 +681,7 @@ export interface LoopList {
   /**
    * How many there would be with none left out, of which at most some 200 are
    * listed, or null where nobody counted them: there were too many to look at, or
-   * some have no score and are too many to list.
+   * some have no score and are too many to list all.
    */
   readonly total: number | null;
   /**
@@ -685,8 +690,9 @@ export interface LoopList {
    */
   readonly scoredEvery: number;
   /**
-   * Why no loop has a score, of a run in which none was active, as in a model at
-   * rest: a sentence for a person. Null otherwise.
+   * What there is to say of the scores of a run, for a person: why no loop has one,
+   * where none was active, as in a model at rest; and that each share is of the loops
+   * that have one, where others have none. Null otherwise.
    */
   readonly note: string | null;
 }

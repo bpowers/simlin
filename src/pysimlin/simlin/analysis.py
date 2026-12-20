@@ -289,8 +289,7 @@ class Loop:
     When obtained from Model.loops (structural), behavior_time_series is None.
     When obtained from a run (Run.loops, Model.analyze), it is the loop's share of
     what all the loops of its partition did at each time step, or None for a loop
-    that the method has no rule to score: one that goes by what leaks from a conveyor,
-    or by something it changes of how the conveyor carries, such as its transit time.
+    that has no score (:attr:`not_scored`).
 
     Immutable - modifying attributes will not change the model.
     """
@@ -357,6 +356,12 @@ class Loop:
     little to speak of or were too many. The share of each is of what went on among
     the stocks that it feeds, and where those are its own that of all of them
     together is the mean of theirs."""
+
+    not_scored: str | None = None
+    """Why the loop has no score in any run, such as ``"passes a leak"``, or ``None`` for
+    one that has. The method has no rule for what leaks from a conveyor, nor for what
+    changes how one carries, such as its transit time: what the loop did is not known,
+    and no other loop's share counts it."""
 
     def __str__(self) -> str:
         """Return a human-readable string representation."""
@@ -473,8 +478,10 @@ class Analysis:
     the score of the first, so a lead changes hands no nearer than that."""
 
     note: str | None = None
-    """Why no loop has a score, of a run in which none was active, as in a model at
-    rest: ``loops`` then has those of the model's equations. None otherwise."""
+    """What there is to say of the scores of a run: why no loop has one, where none was
+    active, as in a model at rest, and ``loops`` has those of the model's equations; and
+    that each share is of the loops that have a score, where others have none
+    (:attr:`Loop.not_scored`). None otherwise."""
 
     analysis_error: str | None = None
     """Why there is no analysis, when the model does not compile or run. Every

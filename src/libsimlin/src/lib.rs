@@ -745,6 +745,7 @@ pub(crate) unsafe fn drop_loop(loop_item: SimlinLoop) {
     drop_c_string(loop_item.name);
     drop_f64_array(loop_item.score, loop_item.score_len);
     drop_f64_array(loop_item.relative_score, loop_item.relative_score_len);
+    drop_c_string(loop_item.not_scored);
 }
 
 pub(crate) unsafe fn drop_link(link: &mut SimlinLink) {

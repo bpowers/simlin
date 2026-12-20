@@ -34,7 +34,7 @@ Native async-fn-in-trait (AFIT) avoids the heap allocation `async-trait` would f
   `read_model` and `edit_model` both run the model and find the loops of the run (`LoopsOutput::of`, over `simlin_engine::loops::analyze`), and say what they found in the same fields.
   `analysisError` says why there are none when the model does not compile or run, instead of an empty `loopDominance` (GH #660).
   They add what there is to say of loops (`simulation::loop_advice`, a name that is of none) to `warnings`.
-  A loop that has no score, as one that goes by a conveyor's leak, is in `loopDominance` with `scored` false and an empty `importance`.
+  A loop that has no score, as one that passes a conveyor's leak, is in `loopDominance` with why (`notScored`) and an empty `importance`, and `note` says that the others' are of what they did alone.
   The loops that the elements of an array have alike are one of `loopDominance`, with each by itself in its `elements`.
   `complete` says whether none was left out and `totalLoops` how many there are, left out where nobody counted them; `scoredEvery` is there when only some steps of a long run were scored.
   `complete` is ALWAYS serialized: what matters about it is `false`, and a client that cannot see the field takes a part for the whole.

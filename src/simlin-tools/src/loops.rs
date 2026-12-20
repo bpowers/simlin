@@ -95,6 +95,10 @@ pub(crate) const MAX_LOOPS: usize = 8;
 /// its stocks, and whole when asked for by id.
 pub(crate) const MAX_CHAIN: usize = 12;
 
+/// The loops with no score that a partition lists, before the others that its timeline
+/// does not name: they have no share to be listed by, and are to be seen.
+pub(crate) const MAX_UNSCORED: usize = 3;
+
 /// The most elements a loop of an array names, and one that was asked for by id.
 pub(crate) const MAX_ELEMENTS: usize = 4;
 pub(crate) const MAX_ELEMENTS_BY_ID: usize = 40;
@@ -260,7 +264,8 @@ pub struct PartitionReport {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub dominance: Vec<DominanceSpan>,
     /// Every loop `dominance` names, then the most important others (the
-    /// shortest, from structure); at most 8 besides those it names.
+    /// shortest, from structure); at most 8 besides those it names, and at
+    /// most 3 with no score.
     pub loops: Vec<LoopReport>,
 }
 
@@ -345,13 +350,12 @@ pub struct LoopReport {
     /// that has no score.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub share: Option<f64>,
-    /// False for a loop that has no score, and otherwise absent: Loops That
-    /// Matter has no rule for a loop that goes by a conveyor's leak, or by
-    /// something the loop itself changes of how a conveyor carries, such as its
-    /// transit time. What the loop did in the run is not known, and the shares
-    /// of the others leave it out.
-    #[serde(skip_serializing_if = "is_true")]
-    pub scored: bool,
+    /// Why the loop has no score, as "passes a leak"; absent for one that has.
+    /// Loops That Matter has no rule for a conveyor's leak, nor for what changes
+    /// how a conveyor carries, such as its transit time. What the loop did in
+    /// the run is not known, and the shares of the others leave it out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_scored: Option<String>,
 }
 
 /// The loop that one element of an array has, of those that its elements have
@@ -392,10 +396,6 @@ pub struct ChainLink {
 
 fn is_one(n: &usize) -> bool {
     *n == 1
-}
-
-fn is_true(is: &bool) -> bool {
-    *is
 }
 
 /// Loops the analysis has and the answer does not list.
@@ -483,6 +483,9 @@ struct Partition {
     /// Whether elements of an array meet in a total among them, and then no loop
     /// leads.
     meets: bool,
+    /// Whether some loop among them has no score, and the shares are of what the
+    /// others did.
+    leaves_out: bool,
 }
 
 impl LoopAnalysis {
@@ -596,8 +599,8 @@ pub(crate) struct AnalyzedLoop {
     /// What tells the loops that it competes with ([`engine::LoopSummary::group`]).
     group: Option<u32>,
     name: Option<String>,
-    /// Whether there is a rule for its score ([`LoopReport::scored`]).
-    scored: bool,
+    /// [`LoopReport::not_scored`].
+    not_scored: Option<String>,
 }
 
 impl AnalyzedLoop {
@@ -623,6 +626,10 @@ impl AnalyzedLoop {
         mark.strip_suffix(']')
     }
 
+    fn is_scored(&self) -> bool {
+        self.not_scored.is_none()
+    }
+
     /// Whether it did anything in the run that a score shows.
     fn has_acted(&self) -> bool {
         self.rel.iter().any(|&s| s != 0.0)
@@ -630,7 +637,7 @@ impl AnalyzedLoop {
 
     /// Whether it did nothing in the run, which nobody knows of one with no score.
     fn is_inactive(&self) -> bool {
-        self.scored && !self.has_acted()
+        self.is_scored() && !self.has_acted()
     }
 
     /// Whether the loop goes through `ident` (canonical): a variable, at any
@@ -1038,7 +1045,7 @@ pub(crate) fn polarity_of(analysis: &LoopAnalysis, key: &[String]) -> Option<Loo
 /// or among those the analysis left out, which it cannot tell apart, or it has no
 /// score; `None` for a loop the structure does not list either.
 pub(crate) fn unreported(analysis: &LoopAnalysis, key: &[String], run: &str) -> Option<String> {
-    if analysis.find(key).is_some_and(|l| !l.scored) {
+    if analysis.find(key).is_some_and(|l| !l.is_scored()) {
         return Some(format!(
             "a loop that has no score, so what it did in run '{run}' is not known"
         ));
@@ -1066,6 +1073,8 @@ pub(crate) struct Leadership {
     pub strongest: Option<Vec<String>>,
     /// The span's steps at which the partition was active.
     pub active: usize,
+    /// Whether the shares leave out some loop of the partition that has no score.
+    pub leaves_out: bool,
 }
 
 impl Leadership {
@@ -1098,6 +1107,7 @@ pub(crate) fn leadership(
             largest: 0.0,
             strongest: None,
             active: 0,
+            leaves_out: false,
         });
     }
     let peers = analysis.peers(target);
@@ -1117,6 +1127,9 @@ pub(crate) fn leadership(
         largest: shares.iter().copied().fold(0.0, f64::max),
         strongest: strongest(&shares, ACTIVE_SHARE).map(|i| peers[i].key.clone()),
         active: means.active(start, end),
+        leaves_out: target
+            .partition
+            .is_some_and(|p| analysis.partitions[p].leaves_out),
     })
 }
 
@@ -1185,12 +1198,12 @@ fn kept(found: engine::LoopAnalysis, model: &datamodel::Model) -> LoopAnalysis {
     let (loops, idle): (Vec<_>, Vec<_>) = list
         .loops
         .into_iter()
-        .partition(|l| !is_of_run || l.has_acted() || !l.scored);
+        .partition(|l| !is_of_run || l.has_acted() || !l.is_scored());
     let mut inactive = names.loops_of(&idle, false);
     inactive.sort_by(|a, b| a.chain.len().cmp(&b.chain.len()).then(a.key.cmp(&b.key)));
     // Those told of stand for each of their elements' loops, whatever it did.
     let (acted, worth) = found.counts();
-    let told = loops.iter().filter(|l| l.scored);
+    let told = loops.iter().filter(|l| l.is_scored());
     let told: usize = told.map(|l| l.loops).sum();
     let is_seen = found.is_complete();
     let unscored_left_out = found.leaves_out_unscored();
@@ -1216,6 +1229,7 @@ fn kept(found: engine::LoopAnalysis, model: &datamodel::Model) -> LoopAnalysis {
             .map(|p| Partition {
                 stocks: p.stocks,
                 meets: p.meets,
+                leaves_out: p.leaves_out,
             })
             .collect(),
         times: found.time,
@@ -1389,11 +1403,11 @@ impl<'a> ModelNames<'a> {
                 elements: vec![],
                 polarity: l.polarity.into(),
                 rel: if of_run { l.share.clone() } else { vec![] },
-                share: (of_run && l.scored).then_some(l.mean),
+                share: (of_run && l.is_scored()).then_some(l.mean),
                 partition: l.partition,
                 group: l.group,
                 name: l.name.clone(),
-                scored: l.scored,
+                not_scored: l.not_scored.clone(),
             }
         };
         let of = list.iter().map(|l| {
@@ -1692,10 +1706,17 @@ impl<'a> Selection<'a> {
         let mut others: Vec<(f64, usize, usize, usize)> = Vec::new();
         for (g, group) in groups.iter().enumerate() {
             let named = group.named(true);
-            let unnamed = (0..group.members.len())
+            let is_of_run = analysis.basis == LoopBasis::Run;
+            let (unscored, unnamed): (Vec<usize>, Vec<usize>) = (0..group.members.len())
                 .filter(|i| group.matching[*i] && !named.contains(i))
-                .take(MAX_LOOPS);
-            for (rank, member) in unnamed.enumerate() {
+                .partition(|i| is_of_run && !group.members[*i].is_scored());
+            let unscored = unscored.into_iter().take(MAX_UNSCORED);
+            others.extend(
+                unscored
+                    .enumerate()
+                    .map(|(rank, i)| (f64::INFINITY, rank, g, i)),
+            );
+            for (rank, member) in unnamed.into_iter().take(MAX_LOOPS).enumerate() {
                 others.push((group.members[member].share.unwrap_or(0.0), rank, g, member));
             }
         }
@@ -1932,7 +1953,7 @@ fn loop_report(l: &AnalyzedLoop, id: String, names: &ModelNames<'_>, detail: Det
                 .collect()
         },
         share: share(l),
-        scored: l.scored,
+        not_scored: l.not_scored.clone(),
     }
 }
 
@@ -1952,7 +1973,7 @@ fn note(
         1 => "1 loop".to_string(),
         n => format!("{n} loops"),
     };
-    let unscored = analysis.loops.iter().filter(|l| !l.scored).count();
+    let unscored = analysis.loops.iter().filter(|l| !l.is_scored()).count();
     let inactive = format!(
         "No loop{} was active in this run: every loop's score is zero throughout, or its stocks \
          move only by the rounding of what they are computed from, as in a model at rest",
@@ -2053,22 +2074,21 @@ fn note(
         }
     }
     if unscored > 0 {
-        let (has, it, what) = match unscored {
-            1 => ("has", "it", "it goes"),
-            _ => ("have", "them", "they go"),
+        let (has, it) = match unscored {
+            1 => ("has", "it"),
+            _ => ("have", "them"),
         };
         notes.push(format!(
-            "{} here {has} no score (`scored` is false): Loops That Matter has no rule for {it}, \
-             since {what} by a conveyor's leak or by how the conveyor carries. What came of {it} \
-             is not known, and the shares and the timeline leave {it} out.",
+            "{} {has} no score, since Loops That Matter has no rule for what `notScored` \
+             says of {it}: what came of {it} is not known, and the shares and the timeline of \
+             the partition are of what its other loops did.",
             loops(unscored),
         ));
     }
     if analysis.unscored_left_out {
         notes.push(
-            "The model also has loops that go by a conveyor's leak or by how the conveyor carries. \
-             They have no score, since Loops That Matter has no rule for them, and the model has \
-             too many loops to list them; the shares and the timeline leave them out."
+            "The model has more loops with no score, which pass a conveyor's leak or something \
+             that says how the conveyor carries, and too many loops to list them all."
                 .to_string(),
         );
     }

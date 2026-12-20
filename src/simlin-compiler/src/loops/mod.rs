@@ -33,6 +33,7 @@ mod tests;
 
 use std::sync::Arc;
 
+pub use conveyors::Unscored;
 pub use periods::{Period, periods};
 pub use report::{Family, Group, Link, Links, Loop, LoopSearch, Loops, Sign, Step, links};
 #[cfg(test)]

@@ -381,6 +381,11 @@ async fn read_model_says_which_loops_of_a_conveyor_have_no_score() {
     let output = read_model(&TestFileSystemAccess, input).await.unwrap();
     assert!(output.warnings.is_empty(), "{:?}", output.warnings);
     assert!(output.loops.complete && output.loops.analysis_error.is_none());
+    let note = output.loops.note.as_deref().unwrap_or_default();
+    assert!(
+        note.contains("the shares are of what the others did"),
+        "{note}"
+    );
     let rows = output.loops.time.len();
     let wire = serde_json::to_value(&output).unwrap();
     let loops = wire["loopDominance"].as_array().unwrap().iter();
@@ -389,15 +394,15 @@ async fn read_model_says_which_loops_of_a_conveyor_have_no_score() {
             let importance = l["importance"].as_array().unwrap();
             let variables = l["variables"].as_array().unwrap();
             let through = variables[1].as_str().unwrap();
-            (through, importance.len(), l.get("scored").cloned())
+            (through, importance.len(), l.get("notScored").cloned())
         })
         .collect();
     assert_eq!(
         told,
         [
             ("departing", rows, None),
-            ("spillage", 0, Some(false.into())),
-            ("seepage", 0, Some(false.into())),
+            ("spillage", 0, Some("passes a leak".into())),
+            ("seepage", 0, Some("passes a leak".into())),
         ]
     );
 }

@@ -27,7 +27,7 @@ Each subcommand declares exactly the arguments it accepts.
 | `gen-stdlib` | Generate Rust stdlib code | `--stdlib-dir`, `--output` |
 | `vdf-dump` | Pretty-print VDF file contents | positional `PATH` |
 
-`--ltm` lists the run's loops on STDERR, the most important first, with the sign, the mean share and the variables of each and under it those of an array's elements, says how many there are where not all are listed, and then which led when (`loop_report`), with `not scored` for a loop that has no score.
+`--ltm` lists the run's loops on STDERR, the most important first, with the sign, the mean share and the variables of each and under it those of an array's elements, says how many there are where not all are listed, and then which led when (`loop_report`), with `not scored: passes a leak` for a loop that has no score.
 
 `render` writes what `simlin_project_render_svg` / `simlin_project_render_scene` return, for the view the file holds: a model without a view is refused rather than laid out, so the output always describes the diagram on disk (the FFI entry points lay out a viewless model transiently).
 

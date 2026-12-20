@@ -1005,6 +1005,7 @@ fn a_lead_is_the_largest_share_and_a_polarity_is_its_own_or_mostly_it() {
             largest,
             strongest: None,
             active: 1,
+            leaves_out: false,
         };
         assert_eq!(lead.leads(), holds, "{share} of {largest}");
     }

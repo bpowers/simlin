@@ -9,9 +9,9 @@
 //! are grouped first, and only links between places that feed each other are
 //! laid out, so an array that feeds no loop costs nothing.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use super::conveyors::{self, Conveyors};
+use super::conveyors::{self, Conveyors, Unscored};
 use super::split::{Role, Terms};
 use crate::belt;
 use crate::dims::NONE;
@@ -58,7 +58,7 @@ pub enum How {
     Terms(u32),
     /// There is a link and no rule for its score ([`super::conveyors`]). Its weight is
     /// its sign, or no number where it has none.
-    Unscored,
+    Unscored(Unscored),
 }
 
 /// Links scored together. Where an equation is worked out, no value of it reads
@@ -441,6 +441,10 @@ impl<'a> Finder<'a> {
         let Op::Belt(part, of, access, args) = exprs.op(equation.x) else {
             return;
         };
+        // That is of the leak ([`Conveyors::is_beside`]).
+        if part == belt::Part::Last {
+            return;
+        }
         let read = |of, access, weight| Read {
             of,
             access,
@@ -451,6 +455,7 @@ impl<'a> Finder<'a> {
         let args = exprs.args(args);
         let port = args.first().map(|&x| exprs.op(x));
         let mut unscored = Vec::new();
+        let mut by = Unscored::Slats;
         if part == belt::Part::Out && port == Some(Op::Const(0.0)) {
             let mixed = self.conveyors.mixed(self.flat, of);
             self.equation(
@@ -465,6 +470,9 @@ impl<'a> Finder<'a> {
         } else {
             let conveyor = self.flat.of_belt(of);
             unscored.push(read(conveyor, access, conveyors::sign_of(part)));
+            if part == belt::Part::Out {
+                by = Unscored::Leak;
+            }
         }
         for (k, &x) in args.iter().enumerate() {
             // The more a leak's own fraction is, the more it takes.
@@ -472,7 +480,7 @@ impl<'a> Finder<'a> {
             let weight = if is_own { 1.0 } else { f64::NAN };
             exprs.reads(x, &mut |of, access| unscored.push(read(of, access, weight)));
         }
-        self.equation(equation, How::Unscored, None, unscored, to);
+        self.equation(equation, How::Unscored(by), None, unscored, to);
     }
 
     /// Adds an equation's links, those from one variable together. `to` is the
@@ -553,11 +561,15 @@ impl<'a> Finder<'a> {
                 }
                 same
             });
-            let how = match (how, self.conveyors.unscored(same[0].1.of)) {
-                (How::Unscored, _) | (_, None) => how,
-                (_, Some(sign)) => {
+            let of = same[0].1.of;
+            let is_beside = self.conveyors.is_beside(of, equation.var);
+            let by = is_beside.then_some((Unscored::Leak, 1.0));
+            let how = match (how, self.conveyors.unscored(of).or(by)) {
+                (_, None) => how,
+                (How::Unscored(_), Some((by, _))) => How::Unscored(by),
+                (_, Some((by, sign))) => {
                     found.iter_mut().for_each(|l| l.weight = sign);
-                    How::Unscored
+                    How::Unscored(by)
                 }
             };
             self.families.push((how, found));
@@ -595,10 +607,14 @@ impl Found {
 }
 
 impl Links {
-    /// Whether some links have no score.
-    pub fn has_unscored(&self) -> bool {
-        let mut all = self.moves.iter();
-        all.any(|m| m.how == How::Unscored && m.links.0 < m.links.1)
+    /// What the links that have no score go by, each once.
+    pub fn unscored(&self) -> Vec<Unscored> {
+        let some = self.moves.iter().filter(|m| m.links.0 < m.links.1);
+        let by = some.filter_map(|m| match m.how {
+            How::Unscored(by) => Some(by),
+            _ => None,
+        });
+        by.collect::<BTreeSet<_>>().into_iter().collect()
     }
 
     /// Adds links to be scored together, from pairs in the order of their

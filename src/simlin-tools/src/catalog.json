@@ -3018,7 +3018,7 @@
                 }
               },
               "loops": {
-                "description": "Every loop `dominance` names, then the most important others (the\nshortest, from structure); at most 8 besides those it names.",
+                "description": "Every loop `dominance` names, then the most important others (the\nshortest, from structure); at most 8 besides those it names, and at\nmost 3 with no score.",
                 "type": "array",
                 "items": {
                   "$ref": "#/$defs/LoopReport"
@@ -3148,9 +3148,12 @@
                 ],
                 "format": "double"
               },
-              "scored": {
-                "description": "False for a loop that has no score, and otherwise absent: Loops That\nMatter has no rule for a loop that goes by a conveyor's leak, or by\nsomething the loop itself changes of how a conveyor carries, such as its\ntransit time. What the loop did in the run is not known, and the shares\nof the others leave it out.",
-                "type": "boolean"
+              "notScored": {
+                "description": "Why the loop has no score, as \"passes a leak\"; absent for one that has.\nLoops That Matter has no rule for a conveyor's leak, nor for what changes\nhow a conveyor carries, such as its transit time. What the loop did in\nthe run is not known, and the shares of the others leave it out.",
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [

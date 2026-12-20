@@ -70,8 +70,9 @@ There is no mode, and no list of loops that a host has to choose between because
 - **Where nobody has a run, one is made to see the signs** (`Compilation::loops`, `Compilation::links`): of a link whose equation settles no sign what is told is what a run with the model's own values shows, and a loop has the sign of its links.
   A loop that has a link that did nothing there, or was of both signs, has none.
   A model that does not run, or would for more than about a second, has what the equations settle, and those of a `Simulation` are the equations' alone.
-- **A loop that the method has no rule for has no score, and is listed and said to have none** (`LoopSummary::scored`): one that goes by what leaks from a conveyor, or by what changes how a conveyor carries ([conveyors.md](/docs/design/conveyors.md)).
-  It comes from the model's structure, after the loops that acted; where that has too many loops to list, `LoopAnalysis::leaves_out_unscored` says that there are some.
+- **A loop that the method has no rule for has no score, and is listed and says why** (`LoopSummary::not_scored`, "passes a leak", which every host shows in this one form): one that passes a leak of a conveyor, or what says how a conveyor carries ([conveyors.md](/docs/design/conveyors.md)).
+  It comes from the model's structure, after the loops that acted; where that has too many loops to list, the simplest twenty come with the run (`FEW_UNSCORED`), and `LoopAnalysis::leaves_out_unscored` says that there are more.
+  Shares are then of what the others did, which `LoopAnalysis::note` says wherever shares are shown, with the partition (`LoopPartition::leaves_out`).
 - The links of a model that does not compile are what its variables read, with no signs.
 
 ## Compilation pipeline

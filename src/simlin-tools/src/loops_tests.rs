@@ -210,7 +210,7 @@ fn breaches(
     }
 
     let steps = analysis.times.len();
-    let scored = analysis.loops.iter().filter(|l| l.scored);
+    let scored = analysis.loops.iter().filter(|l| l.is_scored());
     for (partition, members) in by_partition(scored.map(|l| (l.partition, l))) {
         if analysis.complete() {
             let total: f64 = members.iter().filter_map(|l| l.share).sum();
@@ -2385,10 +2385,10 @@ fn a_loop_that_no_rule_scores_is_listed_and_said_to_have_no_score() {
     let loops = partition["loops"].as_array().unwrap();
     let scored = loops
         .iter()
-        .map(|l| (l.get("scored"), l["share"].is_number()));
+        .map(|l| (l.get("notScored"), l["share"].is_number()));
     let scored: Vec<_> = scored.collect();
-    let is_not = json!(false);
-    assert_eq!(scored, [(None, true), (None, true), (Some(&is_not), false)]);
+    let why = json!("passes a leak");
+    assert_eq!(scored, [(None, true), (None, true), (Some(&why), false)]);
     let through: Vec<&Value> = (loops[2]["chain"].as_array().unwrap().iter())
         .map(|step| &step["variable"])
         .collect();
@@ -2396,12 +2396,15 @@ fn a_loop_that_no_rule_scores_is_listed_and_said_to_have_no_score() {
     assert!(!partition["dominance"].as_array().unwrap().is_empty());
     let idle = &output["inactive"]["loops"];
     assert_eq!(
-        (idle.as_array().unwrap().len(), idle[0].get("scored")),
+        (idle.as_array().unwrap().len(), idle[0].get("notScored")),
         (1, None)
     );
     let note = output["note"].as_str().unwrap();
-    assert!(note.starts_with("1 loop here has no score"), "{note}");
-    assert!(!note.contains("leaves out"), "{note}");
+    assert!(note.starts_with("1 loop has no score"), "{note}");
+    assert!(
+        !note.contains("leaves out") && note.ends_with("are of what its other loops did."),
+        "{note}"
+    );
 
     // By its id it comes whole, and what can be said of it is: that it is a loop, of
     // its sign, and not that it led or did not.
@@ -2418,6 +2421,17 @@ fn a_loop_that_no_rule_scores_is_listed_and_said_to_have_no_score() {
     let (holds, why) = cite(json!({"cites": "leads", "loop": id, "from": 0, "to": 12}));
     assert!(
         !holds && why.contains("has no score, so what it did"),
+        "{why}"
+    );
+    // One that did not lead is told of what.
+    let led = &partition["dominance"][0]["leaders"][0]["loop"];
+    let other = loops[..2].iter().find(|l| l["id"] != *led).unwrap();
+    let span = &partition["dominance"][0];
+    let (holds, why) = cite(json!({
+        "cites": "leads", "loop": other["id"], "from": span["from"], "to": span["to"]
+    }));
+    assert!(
+        !holds && why.contains("of what the loops of its partition that have a score did"),
         "{why}"
     );
     let (holds, why) = cite(json!({"cites": "no_loop_through", "variable": "leaving"}));
@@ -2449,10 +2463,15 @@ fn a_loop_that_no_rule_scores_is_listed_and_said_to_have_no_score() {
     );
     let note = output["note"].as_str().unwrap();
     assert!(
-        note.contains("also has loops that go by a conveyor's leak"),
+        note.contains("20 loops have no score")
+            && note.contains("The model has more loops with no score"),
         "{note}"
     );
     assert!(!note.contains("The analysis keeps"), "{note}");
+    let whys = listed(&output)
+        .into_iter()
+        .filter_map(|l| l["notScored"].as_str());
+    assert_eq!(whys.collect::<Vec<_>>(), ["passes a leak"; MAX_UNSCORED]);
 
     // With nobody in it nothing happens that a score would show.
     let mut host = Host::new(open(0));
@@ -2464,7 +2483,7 @@ fn a_loop_that_no_rule_scores_is_listed_and_said_to_have_no_score() {
     let note = output["note"].as_str().unwrap();
     assert!(
         note.starts_with("No loop that has a score was active in this run")
-            && note.contains("1 loop here has no score"),
+            && note.contains("1 loop has no score"),
         "{note}"
     );
 }

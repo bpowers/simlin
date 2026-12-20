@@ -118,7 +118,7 @@ Nothing is asked of a run before it is made, and one that nobody asks for its lo
 - `report.rs` puts names to loops, families and links; `periods.rs` says which of some loops led and when.
 - `conveyors.rs` has a conveyor as a step on the way round: a stock that its net flow changes, whose content moves what leaves at its end as if all on it were mixed (the reference, section 7.2).
   The method has no rule for the other ways through one, a leak or what changes how it carries.
-  A link by those is `How::Unscored`: it has a sign and no score, and a loop with one is known from the structure (`Loop::scored`) and is not among a run's, which says that there are such (`Loops::unscored`).
+  A link by those is `How::Unscored`: it has a sign and no score, and a loop with one is known from the structure, which says what it passes (`Loop::unscored`), and is not among a run's, which says that there are such and in which groups (`Loops::unscored`, `Group::leaves_out`).
 
 A `LoopSearch` is of a run, or of what the equations make (`of_structure`): those have no scores, and `settled.rs` says which links have a sign.
 A function there is one link however many it has inside, and of its ways one that does something goes before one that does nothing.

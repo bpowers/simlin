@@ -1021,7 +1021,7 @@ impl Lower<'_> {
                 let given = std::iter::once(given).chain(fractions).collect();
                 let last = Sum::Belt(Part::Last, belt, given);
                 // Nothing leaks from one that stands still.
-                let leaks = Sum::Of(self.moved(leak)?);
+                let leaks = Sum::Of(leak);
                 out = out + Sum::If(Box::new([leaks, last, Sum::Number(0.0)]));
             }
             self.write(moved, out)?;
