@@ -574,10 +574,9 @@ impl ToXml<XmlWriter> for Macro {
 impl From<datamodel::Model> for Macro {
     /// Convert a macro-marked `datamodel::Model` into an `xmile::Macro`.
     ///
-    /// The synthesized formal-parameter port variables are excluded from
-    /// `<variables>`: they are reconstructed from the `<parm>`s by
-    /// `Model::new_macro` on re-import, so emitting them in `<variables>` too
-    /// would be redundant and would break round-trip stability.
+    /// A formal parameter's port that `Model::new_macro` makes again from its
+    /// `<parm>` is left out of `<variables>`. One that says more is written: the
+    /// equation Stella gives an input is what the macro is tried out with.
     fn from(model: datamodel::Model) -> Self {
         // A macro model always has a MacroSpec (the partition in
         // `From<datamodel::Project> for File` only routes macro-marked models
@@ -594,13 +593,12 @@ impl From<datamodel::Model> for Macro {
             .map(|p| canonicalize(p).into_owned())
             .collect();
 
-        // Body variables minus the synthesized parameter ports.
-        let body: Vec<Var> = model
-            .variables
-            .into_iter()
-            .filter(|v| !parm_set.contains(canonicalize(v.get_ident()).as_ref()))
-            .map(Var::from)
-            .collect();
+        let is_port = |v: &datamodel::Variable| parm_set.contains(&*canonicalize(v.get_ident()));
+        let (ports, body): (Vec<_>, Vec<_>) = model.variables.into_iter().partition(is_port);
+        let made = datamodel::Model::new_macro(&model.name, &spec.parameters, &[], body.clone());
+        let said = |port: &datamodel::Variable| made.get_variable(port.get_ident()) != Some(port);
+        let ports = ports.into_iter().filter(said);
+        let body: Vec<Var> = body.into_iter().chain(ports).map(Var::from).collect();
 
         let parms: Vec<Parm> = spec
             .parameters

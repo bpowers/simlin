@@ -431,6 +431,10 @@ impl ToXml<XmlWriter> for Model {
             write_tag_start_with_attrs(writer, "model", attrs)?;
         }
 
+        if let Some(ref sim_specs) = self.sim_specs {
+            sim_specs.write_xml(writer)?;
+        }
+
         write_tag_start(writer, "variables")?;
 
         if let Some(Variables { ref variables }) = self.variables {
