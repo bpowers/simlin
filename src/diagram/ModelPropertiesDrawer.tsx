@@ -5,13 +5,13 @@
 import * as React from 'react';
 
 import { Link } from 'wouter';
-import Button from './components/Button';
 import IconButton from './components/IconButton';
 import Drawer from './components/Drawer';
 import TextField from './components/TextField';
-import { ArrowBackIcon, ClearIcon, CloudDownloadIcon } from './components/icons';
+import { ArrowBackIcon, ClearIcon } from './components/icons';
 
 import { DeleteProjectButton } from './DeleteProjectButton';
+import { DownloadButtons, type ImportedDownload } from './DownloadButtons';
 import { ModelIcon } from './ModelIcon';
 import { formatSimSpecValue, resolveSimSpecDraft, type SimSpecField } from './sim-spec-draft';
 
@@ -35,6 +35,8 @@ interface ModelPropertiesDrawerProps {
   // calling what it returns takes that back.
   registerDraft?: (commit: () => void) => () => void;
   onDownloadXmile: () => void;
+  // Where the host keeps the file the project was imported from.
+  imported?: ImportedDownload;
   // When provided, a destructive "Delete project" action is shown. Hosts that
   // can't (or shouldn't) delete -- read-only viewers, embeds, the notebook
   // widget -- simply leave this undefined.
@@ -200,6 +202,7 @@ export function ModelPropertiesDrawer(props: ModelPropertiesDrawerProps): React.
     onSimSpecCommit,
     registerDraft,
     onDownloadXmile,
+    imported,
     onDelete,
     readOnly,
     showHomeLink = true,
@@ -278,16 +281,7 @@ export function ModelPropertiesDrawer(props: ModelPropertiesDrawerProps): React.
           />
           <br />
           <br />
-          <Button
-            className={styles.downloadButton}
-            variant="contained"
-            color="primary"
-            size="large"
-            startIcon={<CloudDownloadIcon />}
-            onClick={onDownloadXmile}
-          >
-            Download model
-          </Button>
+          <DownloadButtons onDownloadXmile={onDownloadXmile} imported={imported} />
           {onDelete ? <DeleteProjectButton projectName={modelName} onDelete={onDelete} /> : null}
         </div>
       </div>

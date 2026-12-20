@@ -12,6 +12,7 @@
 // and the window navigation.
 
 import { fromUint8Array, toUint8Array } from '@simlin/core/base64';
+import { isModelFileExtension, type ModelFileExtension } from '@simlin/core/model-file';
 
 import type { ProtobufProjectData } from './Editor';
 
@@ -42,7 +43,13 @@ function classifyLoadStatus(status: number): LoadErrorReason {
 // result so the caller can surface it without an unhandled rejection (which used
 // to leave the editor permanently blank).
 export type LoadResult =
-  | { kind: 'loaded'; projectBinary: Readonly<Uint8Array>; projectVersion: number }
+  | {
+      kind: 'loaded';
+      projectBinary: Readonly<Uint8Array>;
+      projectVersion: number;
+      // The kind of file it was imported from, where the server has that.
+      importedAs: ModelFileExtension | undefined;
+    }
   | { kind: 'error'; reason: LoadErrorReason; message: string };
 
 export function projectApiPath(endpoint: ProjectEndpoint): string {
@@ -57,17 +64,48 @@ export async function loadProject(endpoint: ProjectEndpoint): Promise<LoadResult
       return { kind: 'error', reason: classifyLoadStatus(response.status), message: `unable to load ${apiPath}` };
     }
 
-    const projectResponse = (await response.json()) as { pb?: unknown; version?: unknown };
+    const projectResponse = (await response.json()) as {
+      pb?: unknown;
+      version?: unknown;
+      originalExtension?: unknown;
+    };
     if (typeof projectResponse?.pb !== 'string' || typeof projectResponse?.version !== 'number') {
       return { kind: 'error', reason: 'other', message: `malformed project response from ${apiPath}` };
     }
 
-    const projectBinary = toUint8Array(projectResponse.pb);
-    return { kind: 'loaded', projectBinary, projectVersion: projectResponse.version };
+    const { version, originalExtension } = projectResponse;
+    return {
+      kind: 'loaded',
+      projectBinary: toUint8Array(projectResponse.pb),
+      projectVersion: version,
+      importedAs: isModelFileExtension(originalExtension) ? originalExtension : undefined,
+    };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return { kind: 'error', reason: 'other', message: `unable to load ${apiPath}: ${msg}` };
   }
+}
+
+/**
+ * The file that a project was imported from, byte for byte. The server gives it
+ * to the project's owner alone. Rejects with what to tell the person.
+ */
+export async function loadImportedFile(endpoint: ProjectEndpoint): Promise<Uint8Array> {
+  let status = 0;
+  try {
+    const response = await fetch(`${projectApiPath(endpoint)}/original`);
+    status = response.status;
+    if (response.ok) {
+      return new Uint8Array(await response.arrayBuffer());
+    }
+  } catch {
+    // no connection
+  }
+  throw new Error(
+    classifyLoadStatus(status) === 'unauthorized'
+      ? 'Your session expired. Sign in again in a new tab, and then download.'
+      : "We couldn't get the file you imported. Try again, or download a new XMILE file.",
+  );
 }
 
 // Failure classification for saveProject(), so the shell can offer the right

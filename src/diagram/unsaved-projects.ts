@@ -10,6 +10,8 @@
 // is any, the browser asks before the page is closed, and never otherwise.
 // Projects are told apart by their path in the API (projectApiPath).
 
+import type { ModelFileExtension } from '@simlin/core/model-file';
+
 import type { SaveErrorReason } from './hosted-web-editor-core';
 import type { ServerCopy } from './project-saver';
 
@@ -24,12 +26,14 @@ export interface KeptProject extends ProjectName {
   readonly reason: SaveErrorReason;
   /**
    * What was to be saved, over which version, and what the server is known to
-   * have. Undefined if it never came to a save.
+   * have, the kind of file the project was imported from among it. Undefined if
+   * it never came to a save.
    */
   readonly work?: {
     readonly data: Readonly<Uint8Array>;
     readonly version: number;
     readonly serverCopy: ServerCopy;
+    readonly importedAs?: ModelFileExtension;
   };
 }
 

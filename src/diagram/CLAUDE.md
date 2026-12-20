@@ -79,7 +79,7 @@ A host that needs its own keys never to reach the Editor should ensure focus res
   Details-panel, module and sim-spec handlers call `controller.enqueueModelEdit` with a builder that reads the COMMITTED variable or specs at dequeue (`enqueueVariableEdit` skips a submission identical to the latest pending one for the same variable and field set).
   A panel's text fields are sent as one operation per changed field (`setEquation`, `setUnits`, `setNotes`; `panelFieldOps`) and its lookup as `setLookup`, never as an upsert of the variable: an upsert has to spell everything the edit does not change, and the panel has one equation's text, not an arrayed variable's dimensions and elements.
   Viewport changes (settled pan/zoom, resize, centering, zoom bar) call `controller.setViewport`.
-  LaTeX and XMILE export run through `controller.query`.
+  LaTeX and the downloads run through `controller.query`, so a download has every edit in it that was made before it.
   Handlers read the controller's CURRENT snapshot (`currentSnapshot()`), never the React-state mirror, which lags a render behind an enqueue.
   Navigation handlers call the controller's `drillIntoModule` / `navigateBack` / `navigateToLevel` and apply only the UI consequences (selection/showDetails/selectedTool) from the returned `NavigationOutcome`.
   Handlers passed to memo'd children (`SceneCanvas`, `Status`, `UndoRedoBar`, `ZoomBar`, `BreadcrumbBar`, the detail panels) are `useCallback`-stable reading through `latest`, so those memos hold on the pan path.
@@ -87,6 +87,8 @@ A host that needs its own keys never to reach the Editor should ensure focus res
   A `prevSelection` ref compared with `setsEqual` keeps it from firing on initial mount, and an undo/redo that rebuilds a content-equal (but referentially new) Set fires nothing.
   The effect reads the already-committed `selection`, so no `setTimeout(0)` deferral is needed; it never runs after unmount, so no timer-cancellation is needed.
   This fires for *every* committed selection change -- not just clicks routed through `handleSelection`, but also selections cleared by a delete and resets on module drill-in/back. (A normal undo/redo preserves the selection and fires nothing; the selection only resets when the viewed model disappears from the restored project -- the controller bumps `navResetSeq`, which a second post-commit effect observes to clear selection/details/tool.) Optional `onDeleteProject?: () => Promise<void>` prop: when set and not `readOnlyMode`, `getDrawer()` forwards it to `ModelPropertiesDrawer` as the drawer's destructive "Delete project" action (hosts backed by a non-deletable project -- the notebook widget, embeds -- leave it undefined).
+  Optional `importedFile?: ImportedFile` is the file the project was imported from, for a host that keeps it: the drawer then offers that file with the project's changes in it (`Project.saveInto`), beside the new XMILE file that every host has.
+  It is read before the engine is asked, whose edits would otherwise wait for the network.
   Optional `showHomeLink?: boolean` (default true) is forwarded to the drawer to hide its "Exit" link for hosts with no `/` route (see Hosting Requirements).
   Optional `portalContainer?: HTMLElement` (default `document.body`) is provided through `PortalContainerContext` to every portaled surface (see Portals).
   Optional `initialViewport?: Viewport` (`{ viewBox, zoom }`) opens the root model's first view at that viewport instead of the stored one -- forwarded to the controller config, which splices it into the first published project and round-trips it view-only (no undo entry, no save; see `ProjectController.openInitialProject`) -- (a carried viewport also turns the diagram's mount-time offscreen re-center off, `recenterOffscreenOnMount={initialViewport === undefined}`: the user's own framing is never yanked back, while a viewport that came from data keeps the issue #52 safety net) and optional `onViewportChange?: (modelName, viewport) => void` fires from a post-commit effect keyed on the controller snapshot whenever the viewed model's committed viewBox/zoom changes by value (first render with a view, each settled gesture, an idle resize, module navigation), never per gesture frame and never for a content-equal republish.
@@ -109,7 +111,12 @@ A host that needs its own keys never to reach the Editor should ensure focus res
 - `created-variable.ts` -- `createdVariable`: the variable the engine makes for an element that is new to a model, which the rendered model holds until the engine has made it.
 - `names.ts` -- The spellings of a variable's name: what is typed into a label without its blank lines (`sanitizeLabelInput`), how that is stored (`storedName`: a line break as `\n`, and a name with a period in quotes), and the one line it is searched for by (`searchableName`).
 - `slate-text.ts` -- Slate's types for the panels' plain-text fields, and text to and from their documents.
-- `ModelPropertiesDrawer.tsx` -- Hamburger-menu drawer: model name, sim-spec fields (start/stop/dt/time units), "Download model", the "Exit" link to `/` (omitted when `showHomeLink` is false), and -- when `onDelete` is supplied -- a `DeleteProjectButton`.
+- `imported-file.ts` -- `ImportedFile`, and the kinds of file a project can be saved into with the format of each (`formatToSaveInto`): the one place that says so in TypeScript.
+  A kind that is not listed is not offered, and downloads as XMILE.
+- `DownloadButtons.tsx` -- The drawer's downloads: the imported file where there is one, and a new XMILE file
+- `DownloadNotes.tsx` -- What came of a download, in a dialog: what the engine says of the file (that it had to be written anew, that it still names a variable the model has no more), or why there is none.
+  Not a toast, which lies behind the drawer the download is asked for in
+- `ModelPropertiesDrawer.tsx` -- Hamburger-menu drawer: model name, sim-spec fields (start/stop/dt/time units), the downloads, the "Exit" link to `/` (omitted when `showHomeLink` is false), and -- when `onDelete` is supplied -- a `DeleteProjectButton`.
 - `DeleteProjectButton.tsx` -- Low-emphasis destructive button + modal confirmation (`Dialog`) that calls `onDelete`; a rejected `onDelete` keeps the dialog open with the error message, a resolved one means the host has navigated away.
   Kept separate so the confirmation state lives in one small, reusable place.
 - `VariableDetails.tsx` -- Variable properties/equation panel (stocks, flows, auxes).
@@ -146,7 +153,8 @@ A host that needs its own keys never to reach the Editor should ensure focus res
   Only a later successful save clears the banner and the latch.
   A load that failed `unauthorized` is retried when the host's `authenticatedUserId` prop CHANGES (issue #933: a deep link to a private project can race the host's session restoration and 401 even for the owner) -- at most once per identity change, bounded by stamping each attempt with the identity it was issued under, so a genuinely-forbidden project settles on the error placeholder instead of looping; the prop is never consulted for access decisions (the server owns authorization).
   Also owns `handleDelete` (DELETEs the project route, then full-navigates to the project list via the mockable `core.redirectToHome` seam).
-  Passes `onDeleteProject` to `Editor` only when not `readOnlyMode`.
+  Passes `onDeleteProject` to `Editor` only when not `readOnlyMode`, and `importedFile` too, which the server gives to the project's owner alone.
+  Work that was kept because it could not be saved keeps the kind of that file with it, since the project is not loaded when it is opened again.
   Wraps `<Editor>` in `ErrorBoundary`.
 - `ErrorBoundary.tsx` -- Last-resort React error boundary (`getDerivedStateFromError` + `componentDidCatch`) rendering a minimal styled fallback.
   It only catches synchronous render-phase throws; the Editor's async handlers keep their own try/catch because those produce contextual messages and can dispose orphaned engines, which a boundary cannot.

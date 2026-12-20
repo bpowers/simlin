@@ -5,6 +5,7 @@
 import * as React from 'react';
 
 import { baseURL } from '@simlin/core/common';
+import type { ModelFileExtension } from '@simlin/core/model-file';
 
 import { Editor, ProtobufProjectData } from './Editor';
 import Button from './components/Button';
@@ -13,6 +14,7 @@ import {
   LoadErrorReason,
   ProjectEndpoint,
   SaveErrorReason,
+  loadImportedFile,
   loadProject,
   projectApiPath,
 } from './hosted-web-editor-core';
@@ -70,6 +72,7 @@ export function HostedWebEditor(props: HostedWebEditorProps): React.ReactElement
   const [loadFailure, setLoadFailure] = React.useState<LoadFailure | undefined>(undefined);
   const [projectBinary, setProjectBinary] = React.useState<Readonly<Uint8Array> | undefined>(undefined);
   const [projectVersion, setProjectVersion] = React.useState<number>(-1);
+  const [importedAs, setImportedAs] = React.useState<ModelFileExtension | undefined>(undefined);
   const [saveFailure, setSaveFailure] = React.useState<SaveFailure | undefined>(undefined);
   // Set when a save 409s: the server has a newer version than `currVersion`.
   // The editor's controller sends its last server-ACKNOWLEDGED version and
@@ -145,6 +148,7 @@ export function HostedWebEditor(props: HostedWebEditorProps): React.ReactElement
       loadInFlight.current = false;
       saver.current = new ProjectSaver(makeEndpoint(), { ...work.serverCopy, inDoubt: true });
       setTakenBack(true);
+      setImportedAs(work.importedAs);
       setProjectBinary(work.data);
       setProjectVersion(work.version);
       return;
@@ -156,6 +160,7 @@ export function HostedWebEditor(props: HostedWebEditorProps): React.ReactElement
     }
     if (result.kind === 'loaded') {
       saver.current = new ProjectSaver(makeEndpoint(), { stored: result.projectBinary, inDoubt: false });
+      setImportedAs(result.importedAs);
       setProjectBinary(result.projectBinary);
       setProjectVersion(result.projectVersion);
       setLoadFailure(undefined);
@@ -271,7 +276,7 @@ export function HostedWebEditor(props: HostedWebEditorProps): React.ReactElement
         return { ...project, reason: 'other' };
       }
       const { reason, data, version } = failed.current;
-      return { ...project, reason, work: { data, version, serverCopy: saver.current!.serverCopy } };
+      return { ...project, reason, work: { data, version, serverCopy: saver.current!.serverCopy, importedAs } };
     };
     projectLeft(project, end());
   };
@@ -293,6 +298,12 @@ export function HostedWebEditor(props: HostedWebEditorProps): React.ReactElement
     // just-deleted project. Routed through the core namespace so it is mockable.
     core.redirectToHome(homeUrl);
   };
+
+  // Only its owner is given it, so there is nothing to offer anyone else.
+  const importedFile =
+    readOnlyMode || importedAs === undefined
+      ? undefined
+      : { extension: importedAs, read: () => loadImportedFile(makeEndpoint()) };
 
   // Version 0 is a legitimate project version (legacy rows predate server
   // version stamping and carry the proto3 default), so the loaded-gate must
@@ -389,6 +400,7 @@ export function HostedWebEditor(props: HostedWebEditorProps): React.ReactElement
           onClose={readOnlyMode ? undefined : handleClose}
           onReload={handleReload}
           onDeleteProject={readOnlyMode ? undefined : handleDelete}
+          importedFile={importedFile}
           readOnlyMode={readOnlyMode}
           moduleCreationEnabled={moduleCreationEnabled}
         />

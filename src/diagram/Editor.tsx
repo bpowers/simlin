@@ -16,7 +16,7 @@ import CircularProgress from './components/CircularProgress';
 import { canonicalize } from '@simlin/core/canonicalize';
 
 import { Project as EngineProject } from '@simlin/engine';
-import type { JsonProjectPatch, JsonModelOperation, JsonSimSpecs } from '@simlin/engine';
+import type { JsonProjectPatch, JsonModelOperation, JsonSimSpecs, SavedFile } from '@simlin/engine';
 import {
   Project,
   Model,
@@ -40,8 +40,10 @@ import { defined, setsEqual } from '@simlin/core/common';
 import { only } from '@simlin/core/collections';
 
 import { AuxIcon } from './AuxIcon';
+import { DownloadNotes, type DownloadReport } from './DownloadNotes';
 import { Toast } from './ErrorToast';
 import { FlowIcon } from './FlowIcon';
+import { formatToSaveInto, type ImportedFile } from './imported-file';
 import { LinkIcon } from './LinkIcon';
 import { ModuleIcon } from './ModuleIcon';
 import { ModelPropertiesDrawer } from './ModelPropertiesDrawer';
@@ -225,6 +227,8 @@ interface EditorState {
   selection: ReadonlySet<UID>;
   showDetails: 'variable' | 'errors' | undefined;
   drawerOpen: boolean;
+  // What the person is told of the last download, until they have read it.
+  downloadReport: DownloadReport | undefined;
   variableDetailsActiveTab: number;
   // Whether the open details panel holds a draft (onDraftStateChange); while it
   // does, the panel's key is held (see getDetails).
@@ -324,6 +328,10 @@ interface EditorPropsBase {
   // error in the confirmation dialog. Hosts without a deletable backing
   // project (the notebook widget, embeds) leave this undefined.
   onDeleteProject?: () => Promise<void>;
+  // The file the project was imported from, for a host that keeps it. The
+  // model-properties drawer then offers it as a download, with the project's
+  // changes in it, beside the new XMILE file that every host has.
+  importedFile?: ImportedFile;
   // Whether the model-properties drawer shows its "Exit" link to "/" (the
   // project list in the app). Defaults to true. Hosts that embed the Editor in
   // a page they own (a notebook cell) pass false: there is no route to go to,
@@ -557,6 +565,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     selection: new Set<number>(),
     showDetails: undefined,
     drawerOpen: false,
+    downloadReport: undefined,
     variableDetailsActiveTab: 0,
     panelHasDraft: false,
   }));
@@ -1359,14 +1368,17 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     }
   }, []);
 
-  const handleDownloadXmile = React.useCallback(async (): Promise<void> => {
-    const controller = r.controller;
-    if (!controller) {
-      return;
-    }
-    const result = await controller.query(async (engine): Promise<{ xmile: string } | { error: unknown }> => {
+  const reportNoDownload = (err: unknown): void => {
+    const note = getErrorDetails(err).message ?? 'The model could not be written';
+    setState({ downloadReport: { downloaded: false, notes: [note] } });
+  };
+
+  // Gives the person what the engine writes of the project as a file, once every
+  // edit made so far has landed in it.
+  const download = async (extension: string, write: (engine: EngineProject) => Promise<SavedFile>): Promise<void> => {
+    const result = await r.controller?.query(async (engine): Promise<{ saved: SavedFile } | { error: unknown }> => {
       try {
-        return { xmile: await (engine as unknown as EngineProject).toXmileString() };
+        return { saved: await write(engine as unknown as EngineProject) };
       } catch (error: unknown) {
         return { error };
       }
@@ -1374,37 +1386,50 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     if (result === undefined) {
       return;
     }
-    try {
-      if ('error' in result) {
-        throw result.error;
-      }
-      const xmile = result.xmile;
-      const encoder = new TextEncoder();
-      const xmileBytes = encoder.encode(xmile);
-      const blob = new Blob([xmileBytes], {
-        type: 'application/octet-stream',
-      });
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      document.body.appendChild(a);
-      try {
-        a.style.display = 'none';
-      } catch {
-        // oh well
-      }
-      a.href = url;
-      // Stamp the filename with the server-acknowledged version: the
-      // fractional projectVersion is a render-cache key whose integer part
-      // drifts with unsaved local edits (#958).
-      a.download = `${latest.current.props.name}-${latest.current.state.controllerSnapshot.serverVersion}.stmx`;
-      a.click();
-      window.URL.revokeObjectURL(url);
-    } catch (err: unknown) {
-      const details = getErrorDetails(err);
-      if (details.message) {
-        appendModelError(details.message);
-      }
+    if ('error' in result) {
+      reportNoDownload(result.error);
+      return;
     }
+    const { data, writtenAnew, warnings } = result.saved;
+    const blob = new Blob([data as BlobPart], { type: 'application/octet-stream' });
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.style.display = 'none';
+    a.href = url;
+    // Stamp the filename with the server-acknowledged version, which unsaved
+    // local edits do not move (#958).
+    a.download = `${latest.current.props.name}-${latest.current.state.controllerSnapshot.serverVersion}.${extension}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.URL.revokeObjectURL(url);
+    const notes = writtenAnew === undefined ? warnings : [writtenAnew, ...warnings];
+    setState({ downloadReport: notes.length > 0 ? { downloaded: true, notes } : undefined });
+  };
+
+  const handleDownloadXmile = React.useCallback((): Promise<void> => {
+    return download('stmx', async (engine) => ({ data: await engine.toXmile(), warnings: [] }));
+  }, []);
+
+  const handleDownloadImported = React.useCallback(async (): Promise<void> => {
+    const { importedFile } = latest.current.props;
+    const format = formatToSaveInto(importedFile);
+    if (importedFile === undefined || format === undefined) {
+      return;
+    }
+    let original: Uint8Array;
+    try {
+      // Before the engine is asked, whose edits would all wait for the network.
+      original = await importedFile.read();
+    } catch (err: unknown) {
+      reportNoDownload(err);
+      return;
+    }
+    await download(importedFile.extension, (engine) => engine.saveInto(original, format));
+  }, []);
+
+  const handleCloseDownloadNotes = React.useCallback((): void => {
+    setState({ downloadReport: undefined });
   }, []);
 
   const getDrawer = (): React.ReactElement | undefined => {
@@ -1420,6 +1445,11 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     // A read-only viewer should never see a delete affordance even if a host
     // wired the callback.
     const onDelete = !latest.current.props.readOnlyMode ? latest.current.props.onDeleteProject : undefined;
+    const { importedFile } = latest.current.props;
+    const imported =
+      importedFile !== undefined && formatToSaveInto(importedFile) !== undefined
+        ? { extension: importedFile.extension, download: handleDownloadImported }
+        : undefined;
 
     return (
       <ModelPropertiesDrawer
@@ -1433,6 +1463,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
         onSimSpecCommit={handleSimSpecCommit}
         registerDraft={registerMenuDraft}
         onDownloadXmile={handleDownloadXmile}
+        imported={imported}
         onDelete={onDelete}
         // Sim specs are project content; the download stays available (it is
         // a read). Project-scoped like undo/redo: readOnlyMode, not isReadOnly.
@@ -2084,7 +2115,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
   };
 
   // Renamed from the class method getErrorDetails() to avoid colliding with the
-  // module-level getErrorDetails(error) helper (used by handleDownloadXmile).
+  // module-level getErrorDetails(error) helper (used by reportNoDownload).
   const getErrorDetailsPanel = (varDetailsClassName: string): React.ReactElement => {
     const { cachedErrors } = latest.current.state.controllerSnapshot;
 
@@ -2550,6 +2581,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
         onFocusCapture={handleActivity}
       >
         {getDrawer()}
+        <DownloadNotes report={state.downloadReport} onClose={handleCloseDownloadNotes} />
         {getDetails(sharedModelBannerInfo.visible)}
         {getSearchBar()}
         {getSharedModelBanner(sharedModelBannerInfo)}

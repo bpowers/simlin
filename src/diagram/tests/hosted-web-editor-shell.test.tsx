@@ -10,7 +10,8 @@
 //    cannot mutate must never POST or DELETE),
 //  - handleSave committing the new server version into state (the return value
 //    fed back to the Editor's save queue),
-//  - delete-success triggering a full navigation to the project list.
+//  - delete-success triggering a full navigation to the project list,
+//  - the file the project was imported from, for the owner and nobody else.
 //
 // The heavyweight <Editor> is mocked with a stub that captures the props
 // HostedWebEditor hands it, so the test can invoke onSave / onDeleteProject /
@@ -24,12 +25,14 @@ import { render, act } from '@testing-library/react';
 
 import { fromUint8Array } from '@simlin/core/base64';
 import type { ProtobufProjectData } from '../Editor';
+import type { ImportedFile } from '../imported-file';
 import * as core from '../hosted-web-editor-core';
 
 // Capture the props HostedWebEditor passes into <Editor>.
 interface CapturedEditorProps {
   onSave: (project: ProtobufProjectData, currVersion: number) => Promise<number | undefined>;
   onDeleteProject?: () => Promise<void>;
+  importedFile?: ImportedFile;
   readOnlyMode?: boolean;
   initialProjectVersion: number;
 }
@@ -50,9 +53,9 @@ rs.mock('../Editor', () => ({
 // Editor when it is imported here.
 import { HostedWebEditor } from '../HostedWebEditor';
 
-function loadedResponse(version: number): Response {
+function loadedResponse(version: number, more: Record<string, unknown> = {}): Response {
   const pb = fromUint8Array(new Uint8Array([1, 2, 3]));
-  return { status: 200, json: async () => ({ pb, version }) } as unknown as Response;
+  return { status: 200, json: async () => ({ pb, version, ...more }) } as unknown as Response;
 }
 
 function makeProject(): ProtobufProjectData {
@@ -137,6 +140,50 @@ describe('HostedWebEditor shell glue', () => {
       expect(returned).toBeUndefined();
       const postCall = fetchMock.mock.calls.find((c) => (c[1] as RequestInit | undefined)?.method === 'POST');
       expect(postCall).toBeUndefined();
+    });
+  });
+
+  describe('the file the project was imported from', () => {
+    // As it is, a byte order mark and all.
+    const file = new Uint8Array([0xef, 0xbb, 0xbf, 0x3c, 0x0d, 0x0a]);
+    const loaded = loadedResponse(5, { originalExtension: 'stmx' });
+    const served = (original: () => Promise<Response>) => async (url: string) =>
+      url === '/api/projects/alice/climate/original' ? original() : loaded;
+
+    test("is the Editor's to read, when it is asked for", async () => {
+      const fetchMock = rs.fn(served(async () => new Response(file)));
+      await renderLoaded(fetchMock);
+      expect(captured!.importedFile!.extension).toBe('stmx');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect([...(await captured!.importedFile!.read())]).toEqual([...file]);
+    });
+
+    test.each([
+      { what: 'the session expired', original: async () => new Response('', { status: 401 }), says: /sign in/i },
+      { what: 'the file is gone', original: async () => new Response('{}', { status: 404 }), says: /new XMILE file/ },
+      { what: 'the server failed', original: async () => new Response('', { status: 500 }), says: /new XMILE file/ },
+      {
+        what: 'there is no connection',
+        original: async () => {
+          throw new TypeError('Failed to fetch');
+        },
+        says: /new XMILE file/,
+      },
+    ])('says so when $what', async ({ original, says }) => {
+      await renderLoaded(served(original));
+      await expect(captured!.importedFile!.read()).rejects.toThrow(says);
+    });
+
+    test('is nothing the Editor hears of where there is none, or none it knows the kind of', async () => {
+      for (const more of [{}, { originalExtension: '' }, { originalExtension: 'vpmx' }]) {
+        await renderLoaded(async () => loadedResponse(5, more));
+        expect(captured!.importedFile).toBeUndefined();
+      }
+    });
+
+    test('is not offered to somebody who only looks at the project', async () => {
+      await renderLoaded(async () => loaded, { readOnlyMode: true });
+      expect(captured!.importedFile).toBeUndefined();
     });
   });
 

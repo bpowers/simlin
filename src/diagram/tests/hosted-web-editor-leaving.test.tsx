@@ -28,6 +28,7 @@ interface EditorProps {
   readonly onClose?: (closed: Promise<boolean>) => void;
   readonly onReload?: () => void;
   readonly onDeleteProject?: () => Promise<void>;
+  readonly importedFile?: { readonly extension: string };
 }
 let given: EditorProps | undefined;
 rs.mock('../Editor', () => ({
@@ -87,7 +88,7 @@ describe('leaving a project', () => {
       if (status === 0) {
         throw new TypeError('Failed to fetch');
       }
-      const loaded = { pb: fromUint8Array(new Uint8Array([1])), version: 5 };
+      const loaded = { pb: fromUint8Array(new Uint8Array([1])), version: 5, originalExtension: 'itmx' };
       return init === undefined
         ? { status: 200, json: async () => loaded }
         : { status, json: async () => (status < 400 ? { version: 6 } : { error: 'no' }) };
@@ -140,6 +141,7 @@ describe('leaving a project', () => {
         initialProjectBinary: work.data,
         initialProjectVersion: 5,
         initialProjectUnsaved: true,
+        importedFile: { extension: 'itmx' },
       });
       expect(asked).toEqual([]);
       expect(notSaved().kept).toEqual([]);

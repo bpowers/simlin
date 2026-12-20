@@ -22,6 +22,7 @@ interface ButtonProps {
   type?: 'button' | 'submit' | 'reset';
   component?: 'button' | 'label';
   'aria-label'?: string;
+  'aria-describedby'?: string;
   'aria-owns'?: string;
   'aria-haspopup'?: boolean | 'true' | 'false';
 }
@@ -41,6 +42,7 @@ export default function Button(props: ButtonProps): React.ReactElement {
     type = 'button',
     component = 'button',
     'aria-label': ariaLabel,
+    'aria-describedby': ariaDescribedby,
     'aria-owns': ariaOwns,
     'aria-haspopup': ariaHaspopup,
   } = props;
@@ -99,6 +101,7 @@ export default function Button(props: ButtonProps): React.ReactElement {
       onMouseDown={onMouseDown}
       type={type}
       aria-label={ariaLabel}
+      aria-describedby={ariaDescribedby}
       aria-owns={ariaOwns}
       aria-haspopup={ariaHaspopup}
     >

@@ -52,12 +52,13 @@ describe('Button', () => {
 
   test('passes through aria attributes', () => {
     render(
-      <Button aria-label="test label" aria-haspopup="true">
+      <Button aria-label="test label" aria-describedby="note" aria-haspopup="true">
         Aria
       </Button>,
     );
     const button = screen.getByRole('button');
     expect(button.getAttribute('aria-label')).toBe('test label');
+    expect(button.getAttribute('aria-describedby')).toBe('note');
     expect(button.getAttribute('aria-haspopup')).toBe('true');
   });
 
