@@ -28,7 +28,7 @@ use simlin_engine::db::{
 };
 use simlin_formats::buffa::Message;
 
-use crate::test_helpers::corpus;
+use crate::corpus::corpus;
 
 /// Loop analysis compiles the model under the LTM overlay and searches its
 /// loops, so only files up to this size take it.

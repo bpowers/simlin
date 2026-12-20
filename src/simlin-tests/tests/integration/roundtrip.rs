@@ -5,9 +5,7 @@
 use std::fs::File;
 use std::io::BufReader;
 
-use simlin_engine::db::{
-    DiagnosticSeverity, SimlinDb, collect_all_diagnostics, sync_from_datamodel,
-};
+use simlin_engine::db::DiagnosticSeverity;
 use simlin_formats::xmile;
 
 /// The models this file round-trips through XMILE serialization.
@@ -68,10 +66,7 @@ fn roundtrips_model() {
         let mut f = BufReader::new(f);
 
         let datamodel_project = xmile::project_from_reader(&mut f).unwrap();
-        let db = SimlinDb::default();
-        let sync = sync_from_datamodel(&db, &datamodel_project);
-        let diagnostics =
-            collect_all_diagnostics(&db, sync.project, simlin_engine::db::LtmOverlay::Off);
+        let diagnostics = simlin_engine::simulation::diagnostics(&datamodel_project);
 
         for diag in &diagnostics {
             if diag.severity == DiagnosticSeverity::Error {
@@ -85,7 +80,7 @@ fn roundtrips_model() {
         }
 
         assert!(
-            sync.models.contains_key("main"),
+            datamodel_project.get_model("main").is_some(),
             "model should contain 'main'"
         );
     }

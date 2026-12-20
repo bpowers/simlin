@@ -27,8 +27,7 @@ use simlin_engine::loops::{self, LoopAnalysis, LoopPolarity, LoopSummary};
 use simlin_engine::ltm::LinkPolarity;
 use simlin_engine::simulation::{Compilation, Simulation};
 
-use crate::test_helpers::corpus;
-use crate::two_engines::open;
+use crate::corpus::{corpus, open};
 
 /// What the two are compared in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

@@ -31,10 +31,9 @@ use simlin_engine::simulation::units::{UnitReader, check};
 use simlin_engine::test_common::TestProject;
 use simlin_engine::units::{Context, parse_units};
 
-use crate::test_helpers::corpus;
-use crate::two_engines::open;
+use crate::corpus::{corpus, open};
 use crate::units_of_large_models::with_other_units;
-use crate::what_is_said::{BREAKS, broken};
+use crate::ways_to_break::{BREAKS, broken};
 
 /// The files where the two name other variables: those that only the older pass
 /// names, those that only simlin-compiler does, and why. The equations behind

@@ -19,7 +19,7 @@ use std::io::BufReader;
 use simlin_base::datamodel::Project;
 use simlin_engine::ltm_replay_compare::{Comparison, NotCompared, Why, compare};
 
-use crate::test_helpers::corpus;
+use crate::corpus::corpus;
 
 /// What is known to be off in a model: how many of its links differ for each
 /// reason, and how many only one of the two scores.

@@ -16,8 +16,10 @@ use simlin_base::common::Ident;
 use simlin_base::datamodel::{self, Project};
 use simlin_engine::simulation::Simulation;
 
+use crate::recorded::{hold, in_short};
+
 fn open(path: &str) -> Project {
-    crate::two_engines::open(path).unwrap_or_else(|| panic!("{path} opens"))
+    crate::corpus::open(path).unwrap_or_else(|| panic!("{path} opens"))
 }
 
 fn of_xmile(text: &str) -> Project {
@@ -716,6 +718,26 @@ impl Maker {
             }
         }
     }
+}
+
+/// What a conveyor and its flows do in random models that are written as a file is:
+/// simlin-compiler's own random models have the rules, and this has what a file says
+/// them by.
+#[test]
+fn random_conveyors_give_what_is_recorded() {
+    let section = |seed: u64| {
+        let made = Maker::new(seed);
+        let results = run(&made.project(false, "")).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
+        let of = made.moving().flat_map(|name| elements(&results, name));
+        let of: BTreeSet<String> = of.collect();
+        let line = |name: &String| format!("{name} {}", in_short(&series(&results, name)));
+        (format!("seed {seed}"), of.iter().map(line).collect())
+    };
+    hold(
+        "conveyors.txt",
+        &(1..=60).map(section).collect::<Vec<_>>(),
+        true,
+    );
 }
 
 /// How the engines compared, by the causes that a model has.

@@ -38,7 +38,7 @@ use simlin_engine::simulation::Simulation;
 use simlin_formats::buffa::Message;
 use simlin_save_check::{ChangeKind, SaveFormat, check_save, column_variable};
 
-use crate::test_helpers::corpus;
+use crate::corpus::corpus;
 
 use Cause::{Defect, Format};
 use SaveFormat::{Json, Mdl, Protobuf, Xmile};

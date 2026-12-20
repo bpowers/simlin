@@ -25,9 +25,8 @@ use simlin_engine::Vm;
 use simlin_engine::db::{LtmOverlay, SimlinDb, sync_from_datamodel_incremental};
 use simlin_engine::queue_compile::{SimBuild, compile_sim};
 use simlin_engine::simulation::{Compilation, Run, Simulation};
-use simlin_formats::FilesystemDataProvider;
 
-use crate::test_helpers::corpus;
+use crate::corpus::{corpus, open};
 
 /// What the two are compared in, in the order it is done.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -385,23 +384,6 @@ const EXPECTED: &[(&str, &[Part], Why)] = &[
     ("test/test-models/tests/subscripted_delays/test_subscripted_delays.xmile", &[OnlyNew], ORDER),
     ("test/test-models/tests/subscripted_trig/test_subscripted_trig.mdl", &[OnlyNew], New("COSH")),
 ];
-
-/// A corpus model, with the data files beside it; `None` for a file no reader
-/// reads.
-pub fn open(path: &str) -> Option<Project> {
-    let file = PathBuf::from("../..").join(path);
-    let bytes = std::fs::read(&file).ok()?;
-    let text = String::from_utf8_lossy(&bytes);
-    if path.ends_with(".txt") {
-        let model = simlin_formats::systems::parse(&text).ok()?;
-        simlin_formats::systems::translate::translate(&model, 5).ok()
-    } else if path.to_lowercase().ends_with(".mdl") {
-        let provider = FilesystemDataProvider::new(file.parent()?);
-        simlin_formats::open_vensim_with_data(&text, Some(&provider)).ok()
-    } else {
-        simlin_formats::open_xmile(&mut text.as_bytes()).ok()
-    }
-}
 
 /// Holds models to the list, and says how many ran on both engines.
 fn sweep(paths: &[String]) -> usize {

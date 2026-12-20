@@ -1,0 +1,1040 @@
+== test/test-models/samples/teacup/teacup.xmile, a variable is gone, place 0
+error unknown_dependency main.heat_loss_to_room at 1..19: there is no variable named 'teacup_temperature'
+== test/test-models/samples/teacup/teacup.xmile, a variable is gone, place 1
+error unknown_dependency main.heat_loss_to_room at 20..36: there is no variable named 'room_temperature'
+== test/test-models/samples/teacup/teacup.xmile, a variable is gone, place 2
+error unknown_dependency main.teacup_temperature: there is no variable named 'heat_loss_to_room'
+== test/test-models/samples/teacup/teacup.xmile, two variables of one name, place 0
+error duplicate_variable main.characteristic_time: two variables have one name: 'Characteristic Time' and 'CHARACTERISTIC TIME' differ only in capitals, spaces or underscores
+== test/test-models/samples/teacup/teacup.xmile, two variables of one name, place 1
+error duplicate_variable main.teacup_temperature: two variables have one name: 'Teacup Temperature' and 'TEACUP TEMPERATURE' differ only in capitals, spaces or underscores
+== test/test-models/samples/teacup/teacup.xmile, two variables of one name, place 2
+error duplicate_variable main.room_temperature: two variables have one name: 'Room Temperature' and 'ROOM TEMPERATURE' differ only in capitals, spaces or underscores
+== test/test-models/samples/teacup/teacup.xmile, no equation, place 0
+error empty_equation main.heat_loss_to_room: the variable has no equation
+== test/test-models/samples/teacup/teacup.xmile, no equation, place 1
+error empty_equation main.characteristic_time: the variable has no equation
+== test/test-models/samples/teacup/teacup.xmile, no equation, place 2
+error empty_equation main.teacup_temperature: the variable has no equation
+== test/test-models/samples/teacup/teacup.xmile, a name of nothing, place 0
+error unknown_dependency main.room_temperature at 5..11: there is no variable named 'nosuch'
+== test/test-models/samples/teacup/teacup.xmile, a name of nothing, place 1
+error unknown_dependency main.heat_loss_to_room at 60..66: there is no variable named 'nosuch'
+== test/test-models/samples/teacup/teacup.xmile, a name of nothing, place 2
+error unknown_dependency main.characteristic_time at 5..11: there is no variable named 'nosuch'
+== test/test-models/samples/teacup/teacup.xmile, a subscript of nothing, place 0
+error unknown_dependency main.teacup_temperature at 6..15: there is no variable named 'nosuch'
+== test/test-models/samples/teacup/teacup.xmile, a subscript of nothing, place 1
+error unknown_dependency main.room_temperature at 5..14: there is no variable named 'nosuch'
+== test/test-models/samples/teacup/teacup.xmile, a subscript of nothing, place 2
+error unknown_dependency main.heat_loss_to_room at 60..69: there is no variable named 'nosuch'
+== test/test-models/samples/teacup/teacup.xmile, no end, place 0
+error unrecognized_eof main.characteristic_time at 5..6: the equation ends unexpectedly
+== test/test-models/samples/teacup/teacup.xmile, no end, place 1
+error unrecognized_eof main.teacup_temperature at 6..7: the equation ends unexpectedly
+== test/test-models/samples/teacup/teacup.xmile, no end, place 2
+error unrecognized_eof main.room_temperature at 5..6: the equation ends unexpectedly
+== test/test-models/samples/teacup/teacup.xmile, no equation's letter, place 0
+error unrecognized_token main.heat_loss_to_room at 58..59: this character has no meaning here
+== test/test-models/samples/teacup/teacup.xmile, no equation's letter, place 1
+error unrecognized_token main.characteristic_time at 3..4: this character has no meaning here
+== test/test-models/samples/teacup/teacup.xmile, no equation's letter, place 2
+error unrecognized_token main.teacup_temperature at 4..5: this character has no meaning here
+== test/test-models/samples/teacup/teacup.xmile, no such function, place 0
+error unknown_builtin main.room_temperature at 5..14: there is no function named 'nofunc'
+== test/test-models/samples/teacup/teacup.xmile, no such function, place 1
+error unknown_builtin main.heat_loss_to_room at 60..69: there is no function named 'nofunc'
+== test/test-models/samples/teacup/teacup.xmile, no such function, place 2
+error unknown_builtin main.characteristic_time at 5..14: there is no function named 'nofunc'
+== test/test-models/samples/teacup/teacup.xmile, too few arguments, place 0
+error bad_builtin_args main.teacup_temperature at 6..15: LOOKUP takes 2 arguments, but 1 is given
+== test/test-models/samples/teacup/teacup.xmile, too few arguments, place 1
+error bad_builtin_args main.room_temperature at 5..14: LOOKUP takes 2 arguments, but 1 is given
+== test/test-models/samples/teacup/teacup.xmile, too few arguments, place 2
+error bad_builtin_args main.heat_loss_to_room at 60..69: LOOKUP takes 2 arguments, but 1 is given
+== test/test-models/samples/teacup/teacup.xmile, too many arguments, place 0
+error bad_builtin_args main.characteristic_time at 5..17: ABS takes 1 argument, but 3 are given
+== test/test-models/samples/teacup/teacup.xmile, too many arguments, place 1
+error bad_builtin_args main.teacup_temperature at 6..18: ABS takes 1 argument, but 3 are given
+== test/test-models/samples/teacup/teacup.xmile, too many arguments, place 2
+error bad_builtin_args main.room_temperature at 5..17: ABS takes 1 argument, but 3 are given
+== test/test-models/samples/teacup/teacup.xmile, a circle, place 0
+error circular_dependency main.heat_loss_to_room: 'heat_loss_to_room' depends on itself at one time: heat_loss_to_room → heat_loss_to_room
+== test/test-models/samples/teacup/teacup.xmile, a circle, place 1
+error circular_dependency main.characteristic_time: 'characteristic_time' depends on itself at one time: characteristic_time → characteristic_time
+== test/test-models/samples/teacup/teacup.xmile, a circle, place 2
+error circular_dependency main.teacup_temperature: the initial value of 'teacup_temperature' depends on itself at one time: teacup_temperature → teacup_temperature
+== test/test-models/samples/teacup/teacup.xmile, a flow of nothing, place 0
+error unknown_dependency main.teacup_temperature: there is no variable named 'nosuch'
+== test/test-models/samples/teacup/teacup.xmile, a flow of nothing, place 1
+error unknown_dependency main.teacup_temperature: there is no variable named 'nosuch'
+== test/test-models/samples/teacup/teacup.xmile, a flow of nothing, place 2
+error unknown_dependency main.teacup_temperature: there is no variable named 'nosuch'
+== test/test-models/samples/teacup/teacup.xmile, a module's model is gone, place 0
+error bad_model_name : there is no model named 'main'
+== test/test-models/samples/teacup/teacup.xmile, a module's model is gone, place 1
+error bad_model_name : there is no model named 'main'
+== test/test-models/samples/teacup/teacup.xmile, a module's model is gone, place 2
+error bad_model_name : there is no model named 'main'
+== test/test-models/samples/teacup/teacup.xmile, two models of one name, place 0
+error duplicate_variable : two models have one name: 'main' and 'MAIN' differ only in capitals, spaces or underscores
+== test/test-models/samples/teacup/teacup.xmile, two models of one name, place 1
+error duplicate_variable : two models have one name: 'main' and 'MAIN' differ only in capitals, spaces or underscores
+== test/test-models/samples/teacup/teacup.xmile, two models of one name, place 2
+error duplicate_variable : two models have one name: 'main' and 'MAIN' differ only in capitals, spaces or underscores
+== test/test-models/samples/teacup/teacup.xmile, an equation cut short, place 0
+error unknown_dependency main.heat_loss_to_room at 38..47: there is no variable named 'character'
+== test/test-models/samples/teacup/teacup.xmile, an equation cut short, place 2
+error empty_equation main.teacup_temperature: the variable has no equation
+== test/test-models/samples/teacup/teacup.xmile, a name misspelt, place 1
+error unknown_dependency main.heat_loss_to_room at 38..58: there is no variable named 'characteristic_timeq'
+== test/test-models/samples/teacup/teacup.xmile, a letter less, place 2
+error unknown_dependency main.heat_loss_to_room at 38..56: there is no variable named 'characteistic_time'
+== test/test-models/samples/teacup/teacup.xmile, a variable's name for another, place 0
+error circular_dependency main.heat_loss_to_room: 'heat_loss_to_room' depends on itself at one time: heat_loss_to_room → heat_loss_to_room
+warning unit_mismatch main.heat_loss_to_room at 1..37: the terms of a difference should have the same units, but have 'degrees_fahrenheit/minute' and 'degrees_fahrenheit'
+== test/test-models/samples/teacup/teacup.xmile, something wrong after what is not ASCII, place 0
+error unknown_dependency main.heat_loss_to_room at 71..77: there is no variable named 'nosuch'
+== test/test-models/samples/teacup/teacup.xmile, something wrong after what is not ASCII, place 1
+error unknown_dependency main.characteristic_time at 16..22: there is no variable named 'nosuch'
+== test/test-models/samples/teacup/teacup.xmile, something wrong after what is not ASCII, place 2
+error unknown_dependency main.teacup_temperature at 17..23: there is no variable named 'nosuch'
+== test/test-models/samples/teacup/teacup.xmile, a circle and a name of nothing, place 0
+error unknown_dependency main.room_temperature at 26..32: there is no variable named 'nosuch'
+== test/test-models/samples/teacup/teacup.xmile, a circle and a name of nothing, place 1
+error unknown_dependency main.heat_loss_to_room at 82..88: there is no variable named 'nosuch'
+== test/test-models/samples/teacup/teacup.xmile, a circle and a name of nothing, place 2
+error unknown_dependency main.characteristic_time at 29..35: there is no variable named 'nosuch'
+== test/test-models/samples/teacup/teacup.xmile, four at once, place 0
+warning unit_mismatch main.heat_loss_to_room at 1..41: the terms of a difference should have the same units, but have 'degrees_fahrenheit' and 'minute'
+== test/test-models/samples/teacup/teacup.xmile, four at once, place 1
+error empty_equation main.room_temperature: the variable has no equation
+error empty_equation main.teacup_temperature: the variable has no equation
+== test/test-models/samples/teacup/teacup.xmile, four at once, place 2
+error empty_equation main.characteristic_time: the variable has no equation
+error unrecognized_eof main.heat_loss_to_room at 19..20: the equation ends unexpectedly
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, a variable is gone, place 0
+error unknown_dependency main.hares: in its connection from '·area' to 'hares·area', there is no variable named '·area'
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, a variable is gone, place 1
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+error unknown_dependency main.lynxes: in its connection from '·size_of_one_time_lynx_harvest' to 'lynxes·size_of_one_time_lynx_harvest', there is no variable named '·size_of_one_time_lynx_harvest'
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, a variable is gone, place 2
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+error unknown_dependency hares.deaths at 9..30: there is no variable named 'hares_killed_per_lynx'
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, two variables of one name, place 0
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+error duplicate_variable main.hares: two variables have one name: 'hares' and 'HARES' differ only in capitals, spaces or underscores
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, two variables of one name, place 1
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+error duplicate_variable hares.hare_density: two variables have one name: 'hare density' and 'HARE DENSITY' differ only in capitals, spaces or underscores
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, two variables of one name, place 2
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+error duplicate_variable hares.lynxes: two variables have one name: 'lynxes' and 'LYNXES' differ only in capitals, spaces or underscores
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, no equation, place 1
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+error empty_equation hares.hares: the variable has no equation
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, no equation, place 2
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, a name of nothing, place 0
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+error unknown_dependency main.size_of_one_time_lynx_harvest at 6..12: there is no variable named 'nosuch'
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, a name of nothing, place 2
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+error unknown_dependency hares.birth_fraction at 7..13: there is no variable named 'nosuch'
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, a subscript of nothing, place 0
+error unknown_dependency main.area at 7..16: there is no variable named 'nosuch'
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, a subscript of nothing, place 1
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+error unrecognized_token hares.lynxes at 60..61: a value belongs here
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, a subscript of nothing, place 2
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+error unknown_dependency hares.births at 25..34: there is no variable named 'nosuch'
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, no end, place 1
+error unrecognized_eof main.area at 7..8: the equation ends unexpectedly
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, no end, place 2
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+error unrecognized_eof hares.deaths at 33..34: the equation ends unexpectedly
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, no equation's letter, place 2
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+error unrecognized_token hares.hare_density at 13..14: this character has no meaning here
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, no such function, place 0
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+error unknown_builtin main.size_of_one_time_lynx_harvest at 6..15: there is no function named 'nofunc'
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, no such function, place 1
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+error unknown_builtin hares.births at 25..34: there is no function named 'nofunc'
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, no such function, place 2
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+error unknown_builtin hares.hares at 8..17: there is no function named 'nofunc'
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, too few arguments, place 0
+error bad_builtin_args main.area at 7..16: LOOKUP takes 2 arguments, but 1 is given
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, too few arguments, place 1
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+error bad_builtin_args main.size_of_one_time_lynx_harvest at 6..15: LOOKUP takes 2 arguments, but 1 is given
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, too few arguments, place 2
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+error bad_builtin_args hares.hares_killed_per_lynx at 15..24: LOOKUP takes 2 arguments, but 1 is given
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, too many arguments, place 1
+error bad_builtin_args main.area at 7..19: ABS takes 1 argument, but 3 are given
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, too many arguments, place 2
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+error bad_builtin_args hares.lynxes at 62..74: ABS takes 1 argument, but 3 are given
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, a circle, place 1
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+error circular_dependency hares.hares: the initial value of 'hares·hares' depends on itself at one time: hares·hares → hares·hares
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, a circle, place 2
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+error circular_dependency hares.area: 'area' depends on itself at one time: area → area
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, a flow of nothing, place 2
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+error unknown_dependency hares.hares: there is no variable named 'nosuch'
+error unknown_dependency hares.lynxes: there is no variable named 'nosuch'
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, a table that falls, place 0
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+error bad_table lynxes.death_fraction: the graphical function's x values are not in ascending order: -1 comes after -0
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, a table that falls, place 2
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+error bad_table hares.hares_killed_per_lynx: the graphical function's x values are not in ascending order: -1 comes after -0
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, a module's model is gone, place 0
+error unknown_dependency main.hares: in its connection from 'lynxes·lynxes' to 'hares·lynxes', there is no variable named 'lynxes·lynxes'
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+error bad_model_name main.lynxes: there is no model named 'lynxes'
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, a module's model is gone, place 1
+error unknown_dependency main.hares: in its connection from 'lynxes·lynxes' to 'hares·lynxes', there is no variable named 'lynxes·lynxes'
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+error bad_model_name main.lynxes: there is no model named 'lynxes'
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, a module's model is gone, place 2
+error unknown_dependency main.hares: in its connection from 'lynxes·lynxes' to 'hares·lynxes', there is no variable named 'lynxes·lynxes'
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+error bad_model_name main.lynxes: there is no model named 'lynxes'
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, a module of nothing, place 0
+error unknown_dependency main.hares: in its connection from '·areazq' to 'hares·area', there is no variable named '·areazq'
+error unknown_dependency main.hares: in its connection from 'lynxes·lynxeszq' to 'hares·lynxes', there is no variable named 'lynxes·lynxeszq'
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_densityzq' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+error unknown_dependency main.lynxes: in its connection from 'hares·hare_densityzq' to 'lynxes·hare_density', there is no variable named 'hares·hare_densityzq'
+error unknown_dependency main.lynxes: in its connection from '·size_of_one_time_lynx_harvestzq' to 'lynxes·size_of_one_time_lynx_harvest', there is no variable named '·size_of_one_time_lynx_harvestzq'
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxeszq' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, a module of nothing, place 1
+error unknown_dependency main.hares: in its connection from '·areazq' to 'hares·area', there is no variable named '·areazq'
+error unknown_dependency main.hares: in its connection from 'lynxes·lynxeszq' to 'hares·lynxes', there is no variable named 'lynxes·lynxeszq'
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_densityzq' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+error unknown_dependency main.lynxes: in its connection from 'hares·hare_densityzq' to 'lynxes·hare_density', there is no variable named 'hares·hare_densityzq'
+error unknown_dependency main.lynxes: in its connection from '·size_of_one_time_lynx_harvestzq' to 'lynxes·size_of_one_time_lynx_harvest', there is no variable named '·size_of_one_time_lynx_harvestzq'
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxeszq' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, a module of nothing, place 2
+error unknown_dependency main.hares: in its connection from '·areazq' to 'hares·area', there is no variable named '·areazq'
+error unknown_dependency main.hares: in its connection from 'lynxes·lynxeszq' to 'hares·lynxes', there is no variable named 'lynxes·lynxeszq'
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_densityzq' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+error unknown_dependency main.lynxes: in its connection from 'hares·hare_densityzq' to 'lynxes·hare_density', there is no variable named 'hares·hare_densityzq'
+error unknown_dependency main.lynxes: in its connection from '·size_of_one_time_lynx_harvestzq' to 'lynxes·size_of_one_time_lynx_harvest', there is no variable named '·size_of_one_time_lynx_harvestzq'
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxeszq' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, a port of nothing, place 0
+warning bad_module_input_dst main.hares: its connection from '·area' to 'hares·areazq' has no effect: the model 'hares' has no input 'areazq'
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_densityzq' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.hares: its connection from 'lynxes·lynxes' to 'hares·lynxeszq' has no effect: the model 'hares' has no input 'lynxeszq'
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxeszq' has no effect: what it is from is in 'lynxes' itself
+warning bad_module_input_dst main.lynxes: its connection from 'hares·hare_density' to 'lynxes·hare_densityzq' has no effect: the model 'lynxes' has no input 'hare_densityzq'
+warning bad_module_input_dst main.lynxes: its connection from '·size_of_one_time_lynx_harvest' to 'lynxes·size_of_one_time_lynx_harvestzq' has no effect: the model 'lynxes' has no input 'size_of_one_time_lynx_harvestzq'
+error empty_equation hares.area: the variable has no equation
+error empty_equation hares.lynxes: the variable has no equation
+error empty_equation lynxes.hare_density: the variable has no equation
+error empty_equation lynxes.size_of_one_time_lynx_harvest: the variable has no equation
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, a port of nothing, place 1
+warning bad_module_input_dst main.hares: its connection from '·area' to 'hares·areazq' has no effect: the model 'hares' has no input 'areazq'
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_densityzq' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.hares: its connection from 'lynxes·lynxes' to 'hares·lynxeszq' has no effect: the model 'hares' has no input 'lynxeszq'
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxeszq' has no effect: what it is from is in 'lynxes' itself
+warning bad_module_input_dst main.lynxes: its connection from 'hares·hare_density' to 'lynxes·hare_densityzq' has no effect: the model 'lynxes' has no input 'hare_densityzq'
+warning bad_module_input_dst main.lynxes: its connection from '·size_of_one_time_lynx_harvest' to 'lynxes·size_of_one_time_lynx_harvestzq' has no effect: the model 'lynxes' has no input 'size_of_one_time_lynx_harvestzq'
+error empty_equation hares.area: the variable has no equation
+error empty_equation hares.lynxes: the variable has no equation
+error empty_equation lynxes.hare_density: the variable has no equation
+error empty_equation lynxes.size_of_one_time_lynx_harvest: the variable has no equation
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, a port of nothing, place 2
+warning bad_module_input_dst main.hares: its connection from '·area' to 'hares·areazq' has no effect: the model 'hares' has no input 'areazq'
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_densityzq' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.hares: its connection from 'lynxes·lynxes' to 'hares·lynxeszq' has no effect: the model 'hares' has no input 'lynxeszq'
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxeszq' has no effect: what it is from is in 'lynxes' itself
+warning bad_module_input_dst main.lynxes: its connection from 'hares·hare_density' to 'lynxes·hare_densityzq' has no effect: the model 'lynxes' has no input 'hare_densityzq'
+warning bad_module_input_dst main.lynxes: its connection from '·size_of_one_time_lynx_harvest' to 'lynxes·size_of_one_time_lynx_harvestzq' has no effect: the model 'lynxes' has no input 'size_of_one_time_lynx_harvestzq'
+error empty_equation hares.area: the variable has no equation
+error empty_equation hares.lynxes: the variable has no equation
+error empty_equation lynxes.hare_density: the variable has no equation
+error empty_equation lynxes.size_of_one_time_lynx_harvest: the variable has no equation
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, two models of one name, place 0
+error duplicate_variable : two models have one name: 'main' and 'MAIN' differ only in capitals, spaces or underscores
+warning bad_module_input_dst MAIN.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst MAIN.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, two models of one name, place 1
+error duplicate_variable : two models have one name: 'main' and 'MAIN' differ only in capitals, spaces or underscores
+warning bad_module_input_dst MAIN.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst MAIN.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, two models of one name, place 2
+error duplicate_variable : two models have one name: 'main' and 'MAIN' differ only in capitals, spaces or underscores
+warning bad_module_input_dst MAIN.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst MAIN.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, a clock that stands still, place 0
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, a clock that stands still, place 1
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, a clock that stands still, place 2
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, a clock that goes back, place 0
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, a clock that goes back, place 1
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, a clock that goes back, place 2
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, an equation cut short, place 1
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+error empty_equation hares.birth_fraction: the variable has no equation
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, an equation cut short, place 2
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+error unknown_dependency hares.hare_density at 8..10: there is no variable named 'ar'
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, a letter less, place 0
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, a letter less, place 1
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, an element's name for another, place 2
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, a variable's name for another, place 1
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, two equations swapped, place 0
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+error circular_dependency lynxes.death_fraction: 'lynxes·death_fraction' depends on itself at one time: lynxes·death_fraction → lynxes·death_fraction
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, no tables, place 2
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, something wrong after what is not ASCII, place 1
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+error unknown_dependency hares.birth_fraction at 18..24: there is no variable named 'nosuch'
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, something wrong after what is not ASCII, place 2
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+error unknown_dependency hares.hare_density at 26..32: there is no variable named 'nosuch'
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, a circle and a name of nothing, place 0
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+error unknown_dependency main.size_of_one_time_lynx_harvest at 41..47: there is no variable named 'nosuch'
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, a circle and a name of nothing, place 2
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+error unknown_dependency hares.hares at 18..24: there is no variable named 'nosuch'
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, four at once, place 0
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+error unknown_dependency lynxes.deaths at 0..13: there is no variable named 'death_fration'
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, four at once, place 1
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+error unrecognized_token lynxes.hare_density at 0..42: this comment is never closed
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx, four at once, place 2
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+error unknown_dependency lynxes.death_fraction at 0..6: there is no variable named 'nosuch'
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, a variable is gone, place 1
+error unknown_dependency main.inflow_a at 0..61: there is no variable named 'rate_a'
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, a variable is gone, place 2
+error unknown_dependency main.stock_a at 0..69: there is no variable named 'initial_values'
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, two variables of one name, place 0
+error duplicate_variable main.inflow_a: two variables have one name: 'inflow_a' and 'INFLOW_A' differ only in capitals, spaces or underscores
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, two variables of one name, place 1
+error duplicate_variable main.stock_a: two variables have one name: 'stock_a' and 'STOCK_A' differ only in capitals, spaces or underscores
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, two variables of one name, place 2
+error duplicate_variable main.rate_a: two variables have one name: 'rate_a' and 'RATE_A' differ only in capitals, spaces or underscores
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, no equation, place 0
+warning missing_element_equation main.initial_values[entry_1,column_1]: it has no equation for 'entry_1,column_1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.initial_values[entry_1,column_2]: it has no equation for 'entry_1,column_2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.initial_values[entry_2,column_1]: it has no equation for 'entry_2,column_1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.initial_values[entry_2,column_2]: it has no equation for 'entry_2,column_2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.initial_values[entry_3,column_1]: it has no equation for 'entry_3,column_1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.initial_values[entry_3,column_2]: it has no equation for 'entry_3,column_2', and none for the elements that are not listed, so that is 0
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, no equation, place 1
+error empty_equation main.inflow_a: the variable has no equation
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, no equation, place 2
+error empty_equation main.stock_a: the variable has no equation
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, a name of nothing, place 0
+error unknown_dependency main.rate_a[entry_2,column_2] at 7..13: there is no variable named 'nosuch'
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, a name of nothing, place 1
+error unknown_dependency main.initial_values[entry_2,column_1] at 4..10: there is no variable named 'nosuch'
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, a name of nothing, place 2
+error unknown_dependency main.inflow_a at 64..70: there is no variable named 'nosuch'
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, a subscript of nothing, place 0
+error unknown_dependency main.stock_a at 72..81: there is no variable named 'nosuch'
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, a subscript of nothing, place 1
+error unknown_dependency main.rate_a[entry_1,column_2] at 7..16: there is no variable named 'nosuch'
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, a subscript of nothing, place 2
+error unknown_dependency main.initial_values[entry_1,column_1] at 4..13: there is no variable named 'nosuch'
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, no end, place 0
+error unrecognized_eof main.inflow_a at 64..65: the equation ends unexpectedly
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, no end, place 1
+error unrecognized_eof main.stock_a at 72..73: the equation ends unexpectedly
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, no end, place 2
+error unrecognized_eof main.rate_a[entry_3,column_2] at 7..8: the equation ends unexpectedly
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, no equation's letter, place 0
+error unrecognized_token main.initial_values[entry_1,column_2] at 2..3: this character has no meaning here
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, no equation's letter, place 1
+error unrecognized_token main.inflow_a at 62..63: this character has no meaning here
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, no equation's letter, place 2
+error unrecognized_token main.stock_a at 70..71: this character has no meaning here
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, no such function, place 0
+error unknown_builtin main.rate_a[entry_1,column_2] at 7..16: there is no function named 'nofunc'
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, no such function, place 1
+error unknown_builtin main.initial_values[entry_3,column_2] at 4..13: there is no function named 'nofunc'
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, no such function, place 2
+error unknown_builtin main.inflow_a at 64..73: there is no function named 'nofunc'
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, too few arguments, place 0
+error bad_builtin_args main.stock_a at 72..81: LOOKUP takes 2 arguments, but 1 is given
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, too few arguments, place 1
+error bad_builtin_args main.rate_a[entry_3,column_2] at 7..16: LOOKUP takes 2 arguments, but 1 is given
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, too few arguments, place 2
+error bad_builtin_args main.initial_values[entry_3,column_1] at 4..13: LOOKUP takes 2 arguments, but 1 is given
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, too many arguments, place 0
+error bad_builtin_args main.inflow_a at 64..76: ABS takes 1 argument, but 3 are given
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, too many arguments, place 1
+error bad_builtin_args main.stock_a at 72..84: ABS takes 1 argument, but 3 are given
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, too many arguments, place 2
+error bad_builtin_args main.rate_a[entry_2,column_2] at 7..19: ABS takes 1 argument, but 3 are given
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, a circle, place 0
+error circular_dependency main.initial_values: 'initial_values' depends on itself at one time: initial_values → initial_values
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, a circle, place 1
+error circular_dependency main.inflow_a: 'inflow_a' depends on itself at one time: inflow_a → inflow_a
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, a circle, place 2
+error circular_dependency main.stock_a: the initial value of 'stock_a' depends on itself at one time: stock_a → stock_a
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, a flow of nothing, place 0
+error unknown_dependency main.stock_a: there is no variable named 'nosuch'
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, a flow of nothing, place 1
+error unknown_dependency main.stock_a: there is no variable named 'nosuch'
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, a flow of nothing, place 2
+error unknown_dependency main.stock_a: there is no variable named 'nosuch'
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, no dimension, place 0
+error bad_dimension_name main.inflow_a: there is no dimension named 'Second_Dimension_Subscript'
+error bad_dimension_name main.initial_values: there is no dimension named 'Second_Dimension_Subscript'
+error bad_dimension_name main.rate_a: there is no dimension named 'Second_Dimension_Subscript'
+error bad_dimension_name main.stock_a: there is no dimension named 'Second_Dimension_Subscript'
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, no dimension, place 1
+error bad_dimension_name main.inflow_a: there is no dimension named 'One_Dimensional_Subscript'
+error bad_dimension_name main.initial_values: there is no dimension named 'One_Dimensional_Subscript'
+error bad_dimension_name main.rate_a: there is no dimension named 'One_Dimensional_Subscript'
+error bad_dimension_name main.stock_a: there is no dimension named 'One_Dimensional_Subscript'
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, no dimension, place 2
+error bad_dimension_name main.inflow_a: there is no dimension named 'One_Dimensional_Subscript'
+error bad_dimension_name main.initial_values: there is no dimension named 'One_Dimensional_Subscript'
+error bad_dimension_name main.rate_a: there is no dimension named 'One_Dimensional_Subscript'
+error bad_dimension_name main.stock_a: there is no dimension named 'One_Dimensional_Subscript'
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, two dimensions of one name, place 0
+error duplicate_variable : two dimensions have one name: 'Second_Dimension_Subscript' and 'SECOND_DIMENSION_SUBSCRIPT' differ only in capitals, spaces or underscores
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, two dimensions of one name, place 1
+error duplicate_variable : two dimensions have one name: 'Second_Dimension_Subscript' and 'SECOND_DIMENSION_SUBSCRIPT' differ only in capitals, spaces or underscores
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, two dimensions of one name, place 2
+error duplicate_variable : two dimensions have one name: 'Second_Dimension_Subscript' and 'SECOND_DIMENSION_SUBSCRIPT' differ only in capitals, spaces or underscores
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, an element is gone, place 0
+warning unknown_element_subscript main.initial_values[entry_3,column_1]: it has an equation for 'entry_3,column_1', which is no element of it, so that is left out
+warning unknown_element_subscript main.initial_values[entry_3,column_2]: it has an equation for 'entry_3,column_2', which is no element of it, so that is left out
+warning unknown_element_subscript main.rate_a[entry_3,column_1]: it has an equation for 'entry_3,column_1', which is no element of it, so that is left out
+warning unknown_element_subscript main.rate_a[entry_3,column_2]: it has an equation for 'entry_3,column_2', which is no element of it, so that is left out
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, an element is gone, place 1
+warning unknown_element_subscript main.initial_values[entry_3,column_1]: it has an equation for 'entry_3,column_1', which is no element of it, so that is left out
+warning unknown_element_subscript main.initial_values[entry_3,column_2]: it has an equation for 'entry_3,column_2', which is no element of it, so that is left out
+warning unknown_element_subscript main.rate_a[entry_3,column_1]: it has an equation for 'entry_3,column_1', which is no element of it, so that is left out
+warning unknown_element_subscript main.rate_a[entry_3,column_2]: it has an equation for 'entry_3,column_2', which is no element of it, so that is left out
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, an element is gone, place 2
+warning unknown_element_subscript main.initial_values[entry_1,column_2]: it has an equation for 'entry_1,column_2', which is no element of it, so that is left out
+warning unknown_element_subscript main.initial_values[entry_2,column_2]: it has an equation for 'entry_2,column_2', which is no element of it, so that is left out
+warning unknown_element_subscript main.initial_values[entry_3,column_2]: it has an equation for 'entry_3,column_2', which is no element of it, so that is left out
+warning unknown_element_subscript main.rate_a[entry_1,column_2]: it has an equation for 'entry_1,column_2', which is no element of it, so that is left out
+warning unknown_element_subscript main.rate_a[entry_2,column_2]: it has an equation for 'entry_2,column_2', which is no element of it, so that is left out
+warning unknown_element_subscript main.rate_a[entry_3,column_2]: it has an equation for 'entry_3,column_2', which is no element of it, so that is left out
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, a module's model is gone, place 0
+error bad_model_name : there is no model named 'main'
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, a module's model is gone, place 1
+error bad_model_name : there is no model named 'main'
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, a module's model is gone, place 2
+error bad_model_name : there is no model named 'main'
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, two models of one name, place 0
+error duplicate_variable : two models have one name: 'main' and 'MAIN' differ only in capitals, spaces or underscores
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, two models of one name, place 1
+error duplicate_variable : two models have one name: 'main' and 'MAIN' differ only in capitals, spaces or underscores
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, two models of one name, place 2
+error duplicate_variable : two models have one name: 'main' and 'MAIN' differ only in capitals, spaces or underscores
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, an equation cut short, place 0
+warning missing_element_equation main.initial_values[entry_2,column_2]: it has no equation for 'entry_2,column_2', and none for the elements that are not listed, so that is 0
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, an equation cut short, place 1
+error unrecognized_eof main.inflow_a at 34..51: the equation ends unexpectedly
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, an equation cut short, place 2
+error unknown_dependency main.inflow_a at 0..5: there is no variable named 'rate_'
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, a letter less, place 0
+error unknown_dependency main.stock_a at 15..39: there is no variable named 'one_dimensional_suscript'
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, an element's name for another, place 0
+error unknown_dependency main.stock_a at 0..64: there is no variable named 'entry_3'
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, an element's name for another, place 1
+error unknown_dependency main.inflow_a at 0..64: there is no variable named 'entry_2'
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, one equation for a whole array, place 0
+error mismatched_dimensions main.stock_a at 0..69: 'initial_values' has no dimensions, but 2 subscripts are given
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, one equation for a whole array, place 1
+error mismatched_dimensions main.inflow_a at 0..61: 'rate_a' has no dimensions, but 2 subscripts are given
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, one equation for a whole array, place 2
+error mismatched_dimensions main.stock_a: 'inflow_a' is an array over 'one_dimensional_subscript' and 'second_dimension_subscript' where one value belongs
+error mismatched_dimensions main.stock_a at 15..40: the equation is not over the dimension 'one_dimensional_subscript'
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, something wrong after what is not ASCII, place 0
+error unknown_dependency main.initial_values[entry_3,column_1] at 15..21: there is no variable named 'nosuch'
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, something wrong after what is not ASCII, place 1
+error unknown_dependency main.initial_values[entry_2,column_2] at 15..21: there is no variable named 'nosuch'
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, something wrong after what is not ASCII, place 2
+error unknown_dependency main.inflow_a at 75..81: there is no variable named 'nosuch'
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, a circle and a name of nothing, place 0
+error unknown_dependency main.rate_a[entry_1,column_1] at 18..24: there is no variable named 'nosuch'
+error unknown_dependency main.rate_a[entry_1,column_2] at 18..24: there is no variable named 'nosuch'
+error unknown_dependency main.rate_a[entry_2,column_1] at 18..24: there is no variable named 'nosuch'
+error unknown_dependency main.rate_a[entry_2,column_2] at 18..24: there is no variable named 'nosuch'
+error unknown_dependency main.rate_a[entry_3,column_1] at 18..24: there is no variable named 'nosuch'
+error unknown_dependency main.rate_a[entry_3,column_2] at 18..24: there is no variable named 'nosuch'
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, a circle and a name of nothing, place 1
+error unknown_dependency main.rate_a[entry_1,column_1] at 18..24: there is no variable named 'nosuch'
+error unknown_dependency main.rate_a[entry_1,column_2] at 18..24: there is no variable named 'nosuch'
+error unknown_dependency main.rate_a[entry_2,column_1] at 18..24: there is no variable named 'nosuch'
+error unknown_dependency main.rate_a[entry_2,column_2] at 18..24: there is no variable named 'nosuch'
+error unknown_dependency main.rate_a[entry_3,column_1] at 18..24: there is no variable named 'nosuch'
+error unknown_dependency main.rate_a[entry_3,column_2] at 18..24: there is no variable named 'nosuch'
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, a circle and a name of nothing, place 2
+error unknown_dependency main.initial_values[entry_1,column_1] at 23..29: there is no variable named 'nosuch'
+error unknown_dependency main.initial_values[entry_1,column_2] at 23..29: there is no variable named 'nosuch'
+error unknown_dependency main.initial_values[entry_2,column_1] at 23..29: there is no variable named 'nosuch'
+error unknown_dependency main.initial_values[entry_2,column_2] at 23..29: there is no variable named 'nosuch'
+error unknown_dependency main.initial_values[entry_3,column_1] at 23..29: there is no variable named 'nosuch'
+error unknown_dependency main.initial_values[entry_3,column_2] at 23..29: there is no variable named 'nosuch'
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, four at once, place 0
+error unrecognized_eof main.stock_a at 42..62: the equation ends unexpectedly
+== test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.mdl, four at once, place 1
+error circular_dependency main.rate_a: 'rate_a' depends on itself at one time: rate_a → rate_a
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, two variables of one name, place 0
+error duplicate_variable main.matrix: two variables have one name: 'matrix' and 'MATRIX' differ only in capitals, spaces or underscores
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, two variables of one name, place 1
+error duplicate_variable main.b2b: two variables have one name: 'b2b' and 'B2B' differ only in capitals, spaces or underscores
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, two variables of one name, place 2
+error duplicate_variable main.a2a: two variables have one name: 'a2a' and 'A2A' differ only in capitals, spaces or underscores
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, no equation, place 0
+error empty_equation main.b2b: the variable has no equation
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, no equation, place 1
+error empty_equation main.b2a: the variable has no equation
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, no equation, place 2
+error empty_equation main.a2b: the variable has no equation
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, a name of nothing, place 0
+error unknown_dependency main.matrix[b,a] at 4..10: there is no variable named 'nosuch'
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, a name of nothing, place 1
+error unknown_dependency main.a2b at 15..21: there is no variable named 'nosuch'
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, a name of nothing, place 2
+error unknown_dependency main.a2a at 15..21: there is no variable named 'nosuch'
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, a subscript of nothing, place 0
+error unknown_dependency main.b2b at 15..24: there is no variable named 'nosuch'
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, a subscript of nothing, place 1
+error unknown_dependency main.b2a at 15..24: there is no variable named 'nosuch'
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, a subscript of nothing, place 2
+error unknown_dependency main.a2b at 15..24: there is no variable named 'nosuch'
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, no end, place 0
+error unrecognized_eof main.matrix[a,b] at 5..6: the equation ends unexpectedly
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, no end, place 1
+error unrecognized_eof main.a2b at 15..16: the equation ends unexpectedly
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, no end, place 2
+error unrecognized_eof main.a2a at 15..16: the equation ends unexpectedly
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, no equation's letter, place 0
+error unrecognized_token main.b2b at 13..14: this character has no meaning here
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, no equation's letter, place 1
+error unrecognized_token main.b2a at 13..14: this character has no meaning here
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, no equation's letter, place 2
+error unrecognized_token main.matrix[b,a] at 2..3: this character has no meaning here
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, no such function, place 0
+error unknown_builtin main.b2a at 15..24: there is no function named 'nofunc'
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, no such function, place 1
+error unknown_builtin main.a2b at 15..24: there is no function named 'nofunc'
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, no such function, place 2
+error unknown_builtin main.a2a at 15..24: there is no function named 'nofunc'
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, too few arguments, place 0
+error bad_builtin_args main.b2b at 15..24: LOOKUP takes 2 arguments, but 1 is given
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, too few arguments, place 1
+error bad_builtin_args main.b2a at 15..24: LOOKUP takes 2 arguments, but 1 is given
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, too few arguments, place 2
+error bad_builtin_args main.matrix[a,b] at 5..14: LOOKUP takes 2 arguments, but 1 is given
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, too many arguments, place 0
+error bad_builtin_args main.b2a at 15..27: ABS takes 1 argument, but 3 are given
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, too many arguments, place 1
+error bad_builtin_args main.a2b at 15..27: ABS takes 1 argument, but 3 are given
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, too many arguments, place 2
+error bad_builtin_args main.a2a at 15..27: ABS takes 1 argument, but 3 are given
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, a circle, place 0
+error circular_dependency main.b2b: 'b2b' depends on itself at one time: b2b → b2b
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, a circle, place 1
+error circular_dependency main.a2a: 'a2a' depends on itself at one time: a2a → a2a
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, a circle, place 2
+error circular_dependency main.matrix: 'matrix' depends on itself at one time: matrix → matrix
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, no dimension, place 0
+error mismatched_dimensions main.a2a at 0..12: 'matrix' has no dimensions, but 2 subscripts are given
+error mismatched_dimensions main.a2b at 0..12: 'matrix' has no dimensions, but 2 subscripts are given
+error mismatched_dimensions main.b2a at 0..12: 'matrix' has no dimensions, but 2 subscripts are given
+error mismatched_dimensions main.b2b at 0..12: 'matrix' has no dimensions, but 2 subscripts are given
+error bad_dimension_name main.matrix: there is no dimension named 'dim'
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, two dimensions of one name, place 0
+error duplicate_variable : two dimensions have one name: 'dim' and 'DIM' differ only in capitals, spaces or underscores
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, two dimensions of one name, place 1
+error duplicate_variable : two dimensions have one name: 'dim' and 'DIM' differ only in capitals, spaces or underscores
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, two dimensions of one name, place 2
+error duplicate_variable : two dimensions have one name: 'dim1' and 'DIM1' differ only in capitals, spaces or underscores
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, an element is gone, place 1
+error unknown_dependency main.a2b at 10..11: there is no variable named 'b'
+error unknown_dependency main.b2a at 7..8: there is no variable named 'b'
+error unknown_dependency main.b2b at 7..8: there is no variable named 'b'
+warning unknown_element_subscript main.matrix[a,b]: it has an equation for 'a,b', which is no element of it, so that is left out
+warning unknown_element_subscript main.matrix[b,a]: it has an equation for 'b,a', which is no element of it, so that is left out
+warning unknown_element_subscript main.matrix[b,b]: it has an equation for 'b,b', which is no element of it, so that is left out
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, an element is gone, place 2
+error unknown_dependency main.a2b at 10..11: there is no variable named 'b'
+error unknown_dependency main.b2a at 7..8: there is no variable named 'b'
+error unknown_dependency main.b2b at 7..8: there is no variable named 'b'
+warning unknown_element_subscript main.matrix[a,b]: it has an equation for 'a,b', which is no element of it, so that is left out
+warning unknown_element_subscript main.matrix[b,a]: it has an equation for 'b,a', which is no element of it, so that is left out
+warning unknown_element_subscript main.matrix[b,b]: it has an equation for 'b,b', which is no element of it, so that is left out
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, a module's model is gone, place 0
+error bad_model_name : there is no model named 'main'
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, a module's model is gone, place 1
+error bad_model_name : there is no model named 'main'
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, a module's model is gone, place 2
+error bad_model_name : there is no model named 'main'
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, two models of one name, place 0
+error duplicate_variable : two models have one name: 'main' and 'MAIN' differ only in capitals, spaces or underscores
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, two models of one name, place 1
+error duplicate_variable : two models have one name: 'main' and 'MAIN' differ only in capitals, spaces or underscores
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, two models of one name, place 2
+error duplicate_variable : two models have one name: 'main' and 'MAIN' differ only in capitals, spaces or underscores
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, an equation cut short, place 0
+error unknown_dependency main.a2b at 0..3: there is no variable named 'mat'
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, an equation cut short, place 1
+error unrecognized_eof main.b2b at 8..9: the equation ends unexpectedly
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, an equation cut short, place 2
+error unrecognized_eof main.b2a at 6..7: the equation ends unexpectedly
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, a name misspelt, place 0
+error unknown_dependency main.a2a at 10..12: there is no variable named 'aq'
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, a name misspelt, place 2
+error unknown_dependency main.a2b at 0..13: there is no variable named 'matrixq'
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, a letter less, place 1
+error unknown_dependency main.b2b at 0..11: there is no variable named 'mtrix'
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, a letter less, place 2
+error unrecognized_eof main.b2a at 10..11: the equation ends unexpectedly
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, two equations swapped, place 0
+error mismatched_dimensions main.a2b at 0..12: 'matrix' has no dimensions, but 2 subscripts are given
+error mismatched_dimensions main.b2a at 0..12: 'matrix' has no dimensions, but 2 subscripts are given
+error mismatched_dimensions main.b2b at 0..12: 'matrix' has no dimensions, but 2 subscripts are given
+error mismatched_dimensions main.matrix at 0..12: 'matrix' has no dimensions, but 2 subscripts are given
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, one equation for a whole array, place 0
+error mismatched_dimensions main.a2a at 0..12: 'matrix' has no dimensions, but 2 subscripts are given
+error mismatched_dimensions main.a2b at 0..12: 'matrix' has no dimensions, but 2 subscripts are given
+error mismatched_dimensions main.b2a at 0..12: 'matrix' has no dimensions, but 2 subscripts are given
+error mismatched_dimensions main.b2b at 0..12: 'matrix' has no dimensions, but 2 subscripts are given
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, one equation for a whole array, place 1
+error mismatched_dimensions main.a2a at 0..12: 'matrix' has no dimensions, but 2 subscripts are given
+error mismatched_dimensions main.a2b at 0..12: 'matrix' has no dimensions, but 2 subscripts are given
+error mismatched_dimensions main.b2a at 0..12: 'matrix' has no dimensions, but 2 subscripts are given
+error mismatched_dimensions main.b2b at 0..12: 'matrix' has no dimensions, but 2 subscripts are given
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, one equation for a whole array, place 2
+error mismatched_dimensions main.a2a at 0..12: 'matrix' has no dimensions, but 2 subscripts are given
+error mismatched_dimensions main.a2b at 0..12: 'matrix' has no dimensions, but 2 subscripts are given
+error mismatched_dimensions main.b2a at 0..12: 'matrix' has no dimensions, but 2 subscripts are given
+error mismatched_dimensions main.b2b at 0..12: 'matrix' has no dimensions, but 2 subscripts are given
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, something wrong after what is not ASCII, place 0
+error unknown_dependency main.matrix[a,a] at 15..21: there is no variable named 'nosuch'
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, something wrong after what is not ASCII, place 1
+error unknown_dependency main.b2b at 26..32: there is no variable named 'nosuch'
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, something wrong after what is not ASCII, place 2
+error unknown_dependency main.a2a at 26..32: there is no variable named 'nosuch'
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, a circle and a name of nothing, place 0
+error unknown_dependency main.b2b at 23..29: there is no variable named 'nosuch'
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, a circle and a name of nothing, place 1
+error unknown_dependency main.b2a at 23..29: there is no variable named 'nosuch'
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, a circle and a name of nothing, place 2
+error unknown_dependency main.a2b at 23..29: there is no variable named 'nosuch'
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, four at once, place 0
+error mismatched_dimensions main.a2a at 0..12: 'matrix' has no dimensions, but 2 subscripts are given
+warning missing_element_equation main.b2a[a,a]: it has no equation for 'a,a', and none for the elements that are not listed, so that is 0
+error mismatched_dimensions main.b2b at 0..12: 'matrix' has no dimensions, but 2 subscripts are given
+error mismatched_dimensions main.matrix at 0..12: 'matrix' has no dimensions, but 2 subscripts are given
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, four at once, place 1
+error mismatched_dimensions main.b2a at 0..11: 'b2b' has no dimensions, but 2 subscripts are given
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, four at once, place 2
+error mismatched_dimensions main.a2a at 0..6: 'matrix' is an array over 'dim' and 'dim' where one value belongs
+error unknown_dependency main.a2b at 0..11: there is no variable named 'marix'
+error unknown_dependency main.b2b at 7..9: there is no variable named 'bq'
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, an element of another dimension, place 0
+error subscript_out_of_range main.b2a at 7..10: 'c' is not an element of 'dim'
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, an element of another dimension, place 1
+error subscript_out_of_range main.b2a at 10..13: 'd' is not an element of 'dim'
+== test/test-models/tests/repeated_subscript/test_repeated_subscript.mdl, an element of another dimension, place 2
+error subscript_out_of_range main.b2b at 10..13: 'c' is not an element of 'dim'
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, a variable is gone, place 1
+error unknown_dependency main.merged_upper[layer1] at 0..20: there is no variable named 'upper_values'
+error unknown_dependency main.merged_upper[layer2] at 0..20: there is no variable named 'upper_values'
+error unknown_dependency main.merged_upper[layer3] at 0..20: there is no variable named 'upper_values'
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, two variables of one name, place 0
+error duplicate_variable main.lower_values: two variables have one name: 'lower_values' and 'LOWER_VALUES' differ only in capitals, spaces or underscores
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, two variables of one name, place 1
+error duplicate_variable main.value_per_layer: two variables have one name: 'value_per_layer' and 'VALUE_PER_LAYER' differ only in capitals, spaces or underscores
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, two variables of one name, place 2
+error duplicate_variable main.merged_lower: two variables have one name: 'merged_lower' and 'MERGED_LOWER' differ only in capitals, spaces or underscores
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, no equation, place 0
+warning missing_element_equation main.value_per_layer[layer1]: it has no equation for 'layer1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.value_per_layer[layer2]: it has no equation for 'layer2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.value_per_layer[layer3]: it has no equation for 'layer3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.value_per_layer[layer4]: it has no equation for 'layer4', and none for the elements that are not listed, so that is 0
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, no equation, place 1
+error empty_equation main.upper_values: the variable has no equation
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, no equation, place 2
+warning missing_element_equation main.merged_upper[layer1]: it has no equation for 'layer1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.merged_upper[layer2]: it has no equation for 'layer2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.merged_upper[layer3]: it has no equation for 'layer3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.merged_upper[layer4]: it has no equation for 'layer4', and none for the elements that are not listed, so that is 0
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, a name of nothing, place 0
+error unknown_dependency main.lower_values at 25..31: there is no variable named 'nosuch'
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, a name of nothing, place 1
+error unknown_dependency main.value_per_layer[layer2] at 4..10: there is no variable named 'nosuch'
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, a name of nothing, place 2
+error unknown_dependency main.merged_lower[layer3] at 23..29: there is no variable named 'nosuch'
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, a subscript of nothing, place 0
+error unknown_dependency main.value_per_layer[layer1] at 4..13: there is no variable named 'nosuch'
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, a subscript of nothing, place 1
+error unknown_dependency main.upper_values at 25..34: there is no variable named 'nosuch'
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, a subscript of nothing, place 2
+error unknown_dependency main.merged_upper[layer3] at 23..32: there is no variable named 'nosuch'
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, no end, place 0
+error unrecognized_eof main.lower_values at 25..26: the equation ends unexpectedly
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, no end, place 1
+error unrecognized_eof main.merged_upper[layer1] at 23..24: the equation ends unexpectedly
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, no end, place 2
+error unrecognized_eof main.merged_lower[layer2] at 23..24: the equation ends unexpectedly
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, no equation's letter, place 0
+error unrecognized_token main.value_per_layer[layer4] at 2..3: this character has no meaning here
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, no equation's letter, place 1
+error unrecognized_token main.upper_values at 23..24: this character has no meaning here
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, no equation's letter, place 2
+error unrecognized_token main.merged_upper[layer1] at 21..22: this character has no meaning here
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, no such function, place 0
+error unknown_builtin main.upper_values at 25..34: there is no function named 'nofunc'
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, no such function, place 1
+error unknown_builtin main.merged_upper[layer4] at 5..14: there is no function named 'nofunc'
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, no such function, place 2
+error unknown_builtin main.merged_lower[layer1] at 5..14: there is no function named 'nofunc'
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, too few arguments, place 0
+error bad_builtin_args main.value_per_layer[layer3] at 4..13: LOOKUP takes 2 arguments, but 1 is given
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, too few arguments, place 1
+error bad_builtin_args main.upper_values at 25..34: LOOKUP takes 2 arguments, but 1 is given
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, too few arguments, place 2
+error bad_builtin_args main.lower_values at 25..34: LOOKUP takes 2 arguments, but 1 is given
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, too many arguments, place 0
+error bad_builtin_args main.upper_values at 25..37: ABS takes 1 argument, but 3 are given
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, too many arguments, place 1
+error bad_builtin_args main.merged_upper[layer3] at 23..35: ABS takes 1 argument, but 3 are given
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, too many arguments, place 2
+error bad_builtin_args main.merged_lower[layer4] at 23..35: ABS takes 1 argument, but 3 are given
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, a circle, place 0
+error circular_dependency main.value_per_layer: 'value_per_layer' depends on itself at one time: value_per_layer → value_per_layer
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, a circle, place 1
+error circular_dependency main.merged_lower: 'merged_lower' depends on itself at one time: merged_lower → merged_lower
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, a circle, place 2
+error circular_dependency main.lower_values: 'lower_values' depends on itself at one time: lower_values → lower_values
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, no dimension, place 0
+error bad_dimension_name main.lower_values: the dimension 'lower' is a part of 'Layers', which there is not
+error bad_dimension_name main.merged_lower: there is no dimension named 'Layers'
+error bad_dimension_name main.merged_upper: there is no dimension named 'Layers'
+error mismatched_dimensions main.upper_values at 0..22: 'value_per_layer' has no dimensions, but 1 subscript is given
+error bad_dimension_name main.value_per_layer: there is no dimension named 'Layers'
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, no dimension, place 1
+error bad_dimension_name main.lower_values: the dimension 'lower' is a part of 'Layers', which there is not
+error bad_dimension_name main.merged_lower: there is no dimension named 'Layers'
+error bad_dimension_name main.merged_upper: there is no dimension named 'Layers'
+error mismatched_dimensions main.upper_values at 0..22: 'value_per_layer' has no dimensions, but 1 subscript is given
+error bad_dimension_name main.value_per_layer: there is no dimension named 'Layers'
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, no dimension, place 2
+error bad_dimension_name main.lower_values: there is no dimension named 'lower'
+error mismatched_dimensions main.merged_lower[layer2] at 0..20: 'lower_values' has no dimensions, but 1 subscript is given
+error mismatched_dimensions main.merged_lower[layer3] at 0..20: 'lower_values' has no dimensions, but 1 subscript is given
+error mismatched_dimensions main.merged_lower[layer4] at 0..20: 'lower_values' has no dimensions, but 1 subscript is given
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, two dimensions of one name, place 0
+error duplicate_variable : two dimensions have one name: 'upper' and 'UPPER' differ only in capitals, spaces or underscores
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, two dimensions of one name, place 1
+error duplicate_variable : two dimensions have one name: 'Layers' and 'LAYERS' differ only in capitals, spaces or underscores
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, two dimensions of one name, place 2
+error duplicate_variable : two dimensions have one name: 'Layers' and 'LAYERS' differ only in capitals, spaces or underscores
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, an element is gone, place 0
+error subscript_out_of_range main.merged_upper[layer3] at 13..19: 'layer3' is not an element of 'upper'
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, an element is gone, place 1
+error mismatched_dimensions main.lower_values: the dimension 'lower' is a part of 'Layers', which does not have all of its elements
+warning unknown_element_subscript main.merged_lower[layer4]: it has an equation for 'layer4', which is no element of it, so that is left out
+warning unknown_element_subscript main.merged_upper[layer4]: it has an equation for 'layer4', which is no element of it, so that is left out
+warning unknown_element_subscript main.value_per_layer[layer4]: it has an equation for 'layer4', which is no element of it, so that is left out
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, an element is gone, place 2
+error mismatched_dimensions main.lower_values: the dimension 'lower' is a part of 'Layers', which does not have all of its elements
+warning unknown_element_subscript main.merged_lower[layer4]: it has an equation for 'layer4', which is no element of it, so that is left out
+warning unknown_element_subscript main.merged_upper[layer4]: it has an equation for 'layer4', which is no element of it, so that is left out
+warning unknown_element_subscript main.value_per_layer[layer4]: it has an equation for 'layer4', which is no element of it, so that is left out
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, a module's model is gone, place 0
+error bad_model_name : there is no model named 'main'
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, a module's model is gone, place 1
+error bad_model_name : there is no model named 'main'
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, a module's model is gone, place 2
+error bad_model_name : there is no model named 'main'
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, two models of one name, place 0
+error duplicate_variable : two models have one name: 'main' and 'MAIN' differ only in capitals, spaces or underscores
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, two models of one name, place 1
+error duplicate_variable : two models have one name: 'main' and 'MAIN' differ only in capitals, spaces or underscores
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, two models of one name, place 2
+error duplicate_variable : two models have one name: 'main' and 'MAIN' differ only in capitals, spaces or underscores
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, an equation cut short, place 0
+error unknown_dependency main.merged_upper[layer3] at 0..7: there is no variable named 'upper_v'
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, an equation cut short, place 1
+warning missing_element_equation main.value_per_layer[layer4]: it has no equation for 'layer4', and none for the elements that are not listed, so that is 0
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, an equation cut short, place 2
+error unknown_dependency main.upper_values at 0..13: there is no variable named 'value_per_lay'
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, a name misspelt, place 0
+error unknown_dependency main.merged_lower[layer3] at 0..21: there is no variable named 'lower_valuesq'
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, a name misspelt, place 1
+error unknown_dependency main.lower_values at 0..23: there is no variable named 'value_per_layerq'
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, a name misspelt, place 2
+error unknown_dependency main.merged_upper[layer1] at 0..21: there is no variable named 'upper_valuesq'
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, a letter less, place 0
+error unknown_dependency main.lower_values at 16..20: there is no variable named 'lowe'
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, a letter less, place 1
+warning missing_element_equation main.value_per_layer[layer3]: it has no equation for 'layer3', and none for the elements that are not listed, so that is 0
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, a letter less, place 2
+error unknown_dependency main.upper_values at 0..21: there is no variable named 'valu_per_layer'
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, an element's name for another, place 0
+error unknown_dependency main.lower_values at 0..15: there is no variable named 'layer2'
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, a variable's name for another, place 1
+error mismatched_dimensions main.upper_values at 16..30: 'merged_lower' is an array over 'layers' where one value belongs
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, two equations swapped, place 0
+error circular_dependency main.lower_values: 'lower_values' depends on itself at one time: lower_values → value_per_layer → lower_values
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, two equations swapped, place 1
+error circular_dependency main.upper_values: 'upper_values' depends on itself at one time: upper_values → upper_values
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, two equations swapped, place 2
+error circular_dependency main.upper_values: 'upper_values' depends on itself at one time: upper_values → upper_values
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, one equation for a whole array, place 0
+error mismatched_dimensions main.merged_upper[layer1] at 0..20: 'upper_values' has no dimensions, but 1 subscript is given
+error mismatched_dimensions main.merged_upper[layer2] at 0..20: 'upper_values' has no dimensions, but 1 subscript is given
+error mismatched_dimensions main.merged_upper[layer3] at 0..20: 'upper_values' has no dimensions, but 1 subscript is given
+error mismatched_dimensions main.upper_values at 16..21: the equation is not over the dimension 'upper'
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, one equation for a whole array, place 1
+error mismatched_dimensions main.lower_values at 0..22: 'value_per_layer' has no dimensions, but 1 subscript is given
+error mismatched_dimensions main.upper_values at 0..22: 'value_per_layer' has no dimensions, but 1 subscript is given
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, one equation for a whole array, place 2
+error mismatched_dimensions main.merged_upper[layer1] at 0..20: 'upper_values' has no dimensions, but 1 subscript is given
+error mismatched_dimensions main.merged_upper[layer2] at 0..20: 'upper_values' has no dimensions, but 1 subscript is given
+error mismatched_dimensions main.merged_upper[layer3] at 0..20: 'upper_values' has no dimensions, but 1 subscript is given
+error mismatched_dimensions main.upper_values at 16..21: the equation is not over the dimension 'upper'
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, something wrong after what is not ASCII, place 0
+error unknown_dependency main.lower_values at 36..42: there is no variable named 'nosuch'
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, something wrong after what is not ASCII, place 1
+error unknown_dependency main.value_per_layer[layer4] at 15..21: there is no variable named 'nosuch'
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, something wrong after what is not ASCII, place 2
+error unknown_dependency main.merged_lower[layer1] at 16..22: there is no variable named 'nosuch'
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, a circle and a name of nothing, place 0
+error unknown_dependency main.value_per_layer[layer1] at 24..30: there is no variable named 'nosuch'
+error unknown_dependency main.value_per_layer[layer2] at 24..30: there is no variable named 'nosuch'
+error unknown_dependency main.value_per_layer[layer3] at 24..30: there is no variable named 'nosuch'
+error unknown_dependency main.value_per_layer[layer4] at 24..30: there is no variable named 'nosuch'
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, a circle and a name of nothing, place 1
+error unknown_dependency main.upper_values at 42..48: there is no variable named 'nosuch'
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, a circle and a name of nothing, place 2
+error unknown_dependency main.merged_upper[layer1] at 40..46: there is no variable named 'nosuch'
+error unknown_dependency main.merged_upper[layer2] at 40..46: there is no variable named 'nosuch'
+error unknown_dependency main.merged_upper[layer3] at 40..46: there is no variable named 'nosuch'
+error unknown_dependency main.merged_upper[layer4] at 22..28: there is no variable named 'nosuch'
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, four at once, place 0
+error mismatched_dimensions main.lower_values at 16..33: 'value_per_layer' is an array over 'upper' where one value belongs
+error unknown_dependency main.value_per_layer at 0..15: there is no variable named 'layer4'
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, four at once, place 1
+error unknown_dependency main.upper_values at 0..20: there is no variable named 'vue_per_layer'
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, four at once, place 2
+warning missing_element_equation main.value_per_layer[layer3]: it has no equation for 'layer3', and none for the elements that are not listed, so that is 0
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, an element of two numbers, place 0
+error subscript_out_of_range main.merged_lower[layer4] at 13..19: 'layer4' is number 3 in 'lower' and number 4 in 'Layers': write lower.Layer4 or Layers.Layer4
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, an element of two numbers, place 1
+error subscript_out_of_range main.merged_lower[layer2] at 13..19: 'layer2' is number 1 in 'lower' and number 2 in 'Layers': write lower.Layer2 or Layers.Layer2
+== test/test-models/tests/subrange_merge/test_subrange_merge.mdl, an element of two numbers, place 2
+error subscript_out_of_range main.merged_lower[layer2] at 13..19: 'layer2' is number 1 in 'lower' and number 2 in 'Layers': write lower.Layer2 or Layers.Layer2
+== test/lookup_minimal/lookup_minimal.xmile, a variable is gone, place 0
+error unknown_dependency main.b at 10..11: there is no variable named 'i'
+error unknown_dependency main.d at 0..1: there is no variable named 'i'
+== test/lookup_minimal/lookup_minimal.xmile, two variables of one name, place 0
+error duplicate_variable main.b: two variables have one name: 'b' and 'B' differ only in capitals, spaces or underscores
+== test/lookup_minimal/lookup_minimal.xmile, two variables of one name, place 1
+error duplicate_variable main.i: two variables have one name: 'i' and 'I' differ only in capitals, spaces or underscores
+== test/lookup_minimal/lookup_minimal.xmile, two variables of one name, place 2
+error duplicate_variable main.withlookup_at_1pt0: two variables have one name: 'withlookup at 1pt0' and 'WITHLOOKUP AT 1PT0' differ only in capitals, spaces or underscores
+== test/lookup_minimal/lookup_minimal.xmile, no equation, place 1
+error empty_equation main.b: the variable has no equation
+== test/lookup_minimal/lookup_minimal.xmile, no equation, place 2
+error empty_equation main.i: the variable has no equation
+== test/lookup_minimal/lookup_minimal.xmile, a name of nothing, place 0
+error unknown_dependency main.withlookup_at_minus_1 at 5..11: there is no variable named 'nosuch'
+== test/lookup_minimal/lookup_minimal.xmile, a name of nothing, place 1
+error unknown_dependency main.d at 4..10: there is no variable named 'nosuch'
+== test/lookup_minimal/lookup_minimal.xmile, a name of nothing, place 2
+error unknown_dependency main.b at 15..21: there is no variable named 'nosuch'
+== test/lookup_minimal/lookup_minimal.xmile, a subscript of nothing, place 0
+error unknown_dependency main.withlookup_at_1pt5 at 6..15: there is no variable named 'nosuch'
+== test/lookup_minimal/lookup_minimal.xmile, a subscript of nothing, place 1
+error unknown_dependency main.withlookup_at_minus_1 at 5..14: there is no variable named 'nosuch'
+== test/lookup_minimal/lookup_minimal.xmile, a subscript of nothing, place 2
+error unknown_dependency main.d at 4..13: there is no variable named 'nosuch'
+== test/lookup_minimal/lookup_minimal.xmile, no end, place 0
+error unrecognized_eof main.withlookup_at_2pt0 at 4..5: the equation ends unexpectedly
+== test/lookup_minimal/lookup_minimal.xmile, no end, place 1
+error unrecognized_eof main.a at 6..7: the equation ends unexpectedly
+== test/lookup_minimal/lookup_minimal.xmile, no end, place 2
+error unrecognized_eof main.withlookup_at_minus_1 at 5..6: the equation ends unexpectedly
+== test/lookup_minimal/lookup_minimal.xmile, no equation's letter, place 0
+error unrecognized_token main.withlookup_at_0pt5 at 4..5: this character has no meaning here
+== test/lookup_minimal/lookup_minimal.xmile, no equation's letter, place 1
+error unrecognized_token main.withlookup_at_2pt0 at 2..3: this character has no meaning here
+== test/lookup_minimal/lookup_minimal.xmile, no equation's letter, place 2
+error unrecognized_token main.a at 4..5: this character has no meaning here
+== test/lookup_minimal/lookup_minimal.xmile, no such function, place 0
+error unknown_builtin main.withlookup_at_1pt0 at 4..13: there is no function named 'nofunc'
+== test/lookup_minimal/lookup_minimal.xmile, no such function, place 1
+error unknown_builtin main.withlookup_at_0pt5 at 6..15: there is no function named 'nofunc'
+== test/lookup_minimal/lookup_minimal.xmile, no such function, place 2
+error unknown_builtin main.withlookup_at_2pt0 at 4..13: there is no function named 'nofunc'
+== test/lookup_minimal/lookup_minimal.xmile, too few arguments, place 0
+error bad_builtin_args main.i at 10..19: LOOKUP takes 2 arguments, but 1 is given
+== test/lookup_minimal/lookup_minimal.xmile, too few arguments, place 1
+error bad_builtin_args main.withlookup_at_1pt0 at 4..13: LOOKUP takes 2 arguments, but 1 is given
+== test/lookup_minimal/lookup_minimal.xmile, too few arguments, place 2
+error bad_builtin_args main.withlookup_at_0pt5 at 6..15: LOOKUP takes 2 arguments, but 1 is given
+== test/lookup_minimal/lookup_minimal.xmile, too many arguments, place 0
+error bad_builtin_args main.b at 15..27: ABS takes 1 argument, but 3 are given
+== test/lookup_minimal/lookup_minimal.xmile, too many arguments, place 1
+error bad_builtin_args main.i at 10..22: ABS takes 1 argument, but 3 are given
+== test/lookup_minimal/lookup_minimal.xmile, too many arguments, place 2
+error bad_builtin_args main.withlookup_at_1pt0 at 4..16: ABS takes 1 argument, but 3 are given
+== test/lookup_minimal/lookup_minimal.xmile, a circle, place 0
+error circular_dependency main.d: 'd' depends on itself at one time: d → d
+== test/lookup_minimal/lookup_minimal.xmile, a circle, place 1
+error circular_dependency main.withlookup_at_0: 'withlookup_at_0' depends on itself at one time: withlookup_at_0 → withlookup_at_0
+== test/lookup_minimal/lookup_minimal.xmile, a circle, place 2
+error circular_dependency main.i: 'i' depends on itself at one time: i → i
+== test/lookup_minimal/lookup_minimal.xmile, a table that falls, place 0
+error bad_table main.a: the graphical function's x values are not in ascending order: -1 comes after -0
+error bad_table main.d: the graphical function's x values are not in ascending order: -1 comes after -0
+error bad_table main.g: the graphical function's x values are not in ascending order: -1 comes after -0
+error bad_table main.withlookup_at_0: the graphical function's x values are not in ascending order: -1 comes after -0
+error bad_table main.withlookup_at_0pt5: the graphical function's x values are not in ascending order: -1 comes after -0
+error bad_table main.withlookup_at_1pt0: the graphical function's x values are not in ascending order: -1 comes after -0
+error bad_table main.withlookup_at_1pt5: the graphical function's x values are not in ascending order: -1 comes after -0
+error bad_table main.withlookup_at_2pt0: the graphical function's x values are not in ascending order: -1 comes after -0
+error bad_table main.withlookup_at_2pt5: the graphical function's x values are not in ascending order: -1 comes after -0
+error bad_table main.withlookup_at_minus_1: the graphical function's x values are not in ascending order: -1 comes after -0
+== test/lookup_minimal/lookup_minimal.xmile, a table that falls, place 1
+error bad_table main.a: the graphical function's x values are not in ascending order: -1 comes after -0
+error bad_table main.d: the graphical function's x values are not in ascending order: -1 comes after -0
+error bad_table main.g: the graphical function's x values are not in ascending order: -1 comes after -0
+error bad_table main.withlookup_at_0: the graphical function's x values are not in ascending order: -1 comes after -0
+error bad_table main.withlookup_at_0pt5: the graphical function's x values are not in ascending order: -1 comes after -0
+error bad_table main.withlookup_at_1pt0: the graphical function's x values are not in ascending order: -1 comes after -0
+error bad_table main.withlookup_at_1pt5: the graphical function's x values are not in ascending order: -1 comes after -0
+error bad_table main.withlookup_at_2pt0: the graphical function's x values are not in ascending order: -1 comes after -0
+error bad_table main.withlookup_at_2pt5: the graphical function's x values are not in ascending order: -1 comes after -0
+error bad_table main.withlookup_at_minus_1: the graphical function's x values are not in ascending order: -1 comes after -0
+== test/lookup_minimal/lookup_minimal.xmile, a table that falls, place 2
+error bad_table main.a: the graphical function's x values are not in ascending order: -1 comes after -0
+error bad_table main.d: the graphical function's x values are not in ascending order: -1 comes after -0
+error bad_table main.g: the graphical function's x values are not in ascending order: -1 comes after -0
+error bad_table main.withlookup_at_0: the graphical function's x values are not in ascending order: -1 comes after -0
+error bad_table main.withlookup_at_0pt5: the graphical function's x values are not in ascending order: -1 comes after -0
+error bad_table main.withlookup_at_1pt0: the graphical function's x values are not in ascending order: -1 comes after -0
+error bad_table main.withlookup_at_1pt5: the graphical function's x values are not in ascending order: -1 comes after -0
+error bad_table main.withlookup_at_2pt0: the graphical function's x values are not in ascending order: -1 comes after -0
+error bad_table main.withlookup_at_2pt5: the graphical function's x values are not in ascending order: -1 comes after -0
+error bad_table main.withlookup_at_minus_1: the graphical function's x values are not in ascending order: -1 comes after -0
+== test/lookup_minimal/lookup_minimal.xmile, a module's model is gone, place 0
+error bad_model_name : there is no model named 'main'
+== test/lookup_minimal/lookup_minimal.xmile, a module's model is gone, place 1
+error bad_model_name : there is no model named 'main'
+== test/lookup_minimal/lookup_minimal.xmile, a module's model is gone, place 2
+error bad_model_name : there is no model named 'main'
+== test/lookup_minimal/lookup_minimal.xmile, two models of one name, place 0
+error duplicate_variable : two models have one name: 'main' and 'MAIN' differ only in capitals, spaces or underscores
+== test/lookup_minimal/lookup_minimal.xmile, two models of one name, place 1
+error duplicate_variable : two models have one name: 'main' and 'MAIN' differ only in capitals, spaces or underscores
+== test/lookup_minimal/lookup_minimal.xmile, two models of one name, place 2
+error duplicate_variable : two models have one name: 'main' and 'MAIN' differ only in capitals, spaces or underscores
+== test/lookup_minimal/lookup_minimal.xmile, a name misspelt, place 2
+error unknown_dependency main.b at 10..12: there is no variable named 'iq'
+== test/lookup_minimal/lookup_minimal.xmile, a variable's name for another, place 0
+error circular_dependency main.i: 'i' depends on itself at one time: i → i
+== test/lookup_minimal/lookup_minimal.xmile, no tables, place 0
+error bad_table main.b at 7..8: 'a' has no lookup table
+== test/lookup_minimal/lookup_minimal.xmile, no tables, place 1
+error bad_table main.b at 7..8: 'a' has no lookup table
+== test/lookup_minimal/lookup_minimal.xmile, no tables, place 2
+error bad_table main.b at 7..8: 'a' has no lookup table
+== test/lookup_minimal/lookup_minimal.xmile, something wrong after what is not ASCII, place 0
+error unknown_dependency main.withlookup_at_2pt5 at 17..23: there is no variable named 'nosuch'
+== test/lookup_minimal/lookup_minimal.xmile, something wrong after what is not ASCII, place 1
+error unknown_dependency main.b at 26..32: there is no variable named 'nosuch'
+== test/lookup_minimal/lookup_minimal.xmile, something wrong after what is not ASCII, place 2
+error unknown_dependency main.a at 17..23: there is no variable named 'nosuch'
+== test/lookup_minimal/lookup_minimal.xmile, a circle and a name of nothing, place 0
+error unknown_dependency main.withlookup_at_1pt0 at 27..33: there is no variable named 'nosuch'
+== test/lookup_minimal/lookup_minimal.xmile, a circle and a name of nothing, place 1
+error unknown_dependency main.withlookup_at_2pt5 at 29..35: there is no variable named 'nosuch'
+== test/lookup_minimal/lookup_minimal.xmile, a circle and a name of nothing, place 2
+error unknown_dependency main.b at 21..27: there is no variable named 'nosuch'
+== test/lookup_minimal/lookup_minimal.xmile, four at once, place 0
+error bad_builtin_args main.b at 0..11: LOOKUP takes 2 arguments, but 1 is given
+== test/lookup_minimal/lookup_minimal.xmile, four at once, place 1
+error unknown_dependency main.d at 0..2: there is no variable named 'iq'

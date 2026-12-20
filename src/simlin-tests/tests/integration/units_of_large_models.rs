@@ -15,8 +15,7 @@ use simlin_base::datamodel::Project;
 use simlin_engine::db::Diagnostic;
 use simlin_engine::simulation::units::check;
 
-use crate::test_helpers::corpus;
-use crate::two_engines::open;
+use crate::corpus::{corpus, open};
 
 const C_LEARN: &str = "test/xmutil_test_models/C-LEARN v77 for Vensim.mdl";
 const WORLD3: &str = "test/metasd/WRLD3-03/wrld3-03.mdl";

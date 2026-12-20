@@ -8,7 +8,7 @@
 //! to systems format, re-parses the written output, re-translates, and
 //! simulates -- comparing results against expected CSV output.
 
-use simlin_engine::db::{SimlinDb, compile_project_incremental, sync_from_datamodel_incremental};
+use simlin_engine::simulation::Simulation;
 
 use crate::test_helpers::{ensure_results, try_simulated};
 
@@ -102,16 +102,6 @@ fn compat_open_and_write_systems() {
 
     // Verify written output can be re-parsed and compiled
     let project2 = simlin_formats::compat::open_systems(&written).unwrap();
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, &project2, None);
-    assert!(
-        compile_project_incremental(
-            &db,
-            sync.project,
-            "main",
-            simlin_engine::db::LtmOverlay::Off
-        )
-        .is_ok(),
-        "round-tripped project should compile"
-    );
+    let compiled = Simulation::compile(&project2, "main");
+    assert!(compiled.is_ok(), "round-tripped project should compile");
 }

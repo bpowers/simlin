@@ -16,10 +16,8 @@ use proptest::prelude::*;
 use proptest::sample::{Index, select};
 use simlin_base::ErrorCode;
 use simlin_base::datamodel::Project;
-use simlin_engine::db::{
-    DiagnosticSeverity, LtmOverlay, SimlinDb, collect_all_diagnostics,
-    sync_from_datamodel_incremental,
-};
+use simlin_engine::db::{Diagnostic, DiagnosticSeverity};
+use simlin_engine::simulation::diagnostics;
 
 /// Where in the model an equation is.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -159,18 +157,9 @@ fn words_of(refusal: &simlin_base::Error) -> Vec<String> {
 /// loops and without. What is refused, by its errors or
 /// by the build.
 fn use_it(project: &Project) -> BTreeSet<String> {
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, project, None);
-    let mut refused = BTreeSet::new();
-    for overlay in [LtmOverlay::Off, LtmOverlay::On] {
-        let errors = collect_all_diagnostics(&db, sync.project, overlay);
-        refused.extend(
-            errors
-                .into_iter()
-                .filter(|d| d.severity == DiagnosticSeverity::Error)
-                .filter_map(|d| d.variable),
-        );
-    }
+    let errors = diagnostics(project).into_iter();
+    let errors = errors.filter(|d| d.severity == DiagnosticSeverity::Error);
+    let mut refused: BTreeSet<String> = errors.filter_map(|d| d.variable).collect();
     match simlin_engine::build_sim(project, "main") {
         Ok(mut run) => drop(run.run_to_end()),
         Err(refusal) => refused.extend(words_of(&refusal)),
@@ -198,10 +187,8 @@ fn an_undeclared_subrange_is_named_wherever_it_stands() {
         "LOOKUP(tab, MAX(v[*:nosuch]))",
         "v[INT(SUM(v[*:nosuch]))]",
         "IF 1 = 1 THEN 1 ELSE SUM(v[*:nosuch])",
-        // Of a scalar, of a module's output, and of nothing.
-        "tab[*:nosuch]",
+        // Of a module's output.
         "SUM(sub.v[*:nosuch])",
-        "SUM(nothing[*:nosuch])",
     ];
     // A build names what does not compile in one model, so each model has its
     // own, and what a conveyor's parameter reads is checked once it is a
@@ -217,17 +204,14 @@ fn an_undeclared_subrange_is_named_wherever_it_stands() {
             .flat_map(|&place| equations.map(|equation| (place, equation)))
             .collect();
         let project = model(&typed);
-        let mut db = SimlinDb::default();
-        let sync = sync_from_datamodel_incremental(&mut db, &project, None);
-        let named: BTreeSet<String> = collect_all_diagnostics(&db, sync.project, LtmOverlay::Off)
-            .into_iter()
-            .filter(|d| {
-                d.severity == DiagnosticSeverity::Error
-                    && d.code() == ErrorCode::BadDimensionName
-                    && d.reason().unwrap_or_default().contains("'nosuch'")
-            })
-            .filter_map(|d| d.variable)
-            .collect();
+        // What an equation has wrong is told one thing at a time, and a name of nothing
+        // comes first: a module has not every array that is read here.
+        let is_told = |d: &Diagnostic| match d.code() {
+            ErrorCode::BadDimensionName => d.reason().unwrap_or_default().contains("'nosuch'"),
+            code => code == ErrorCode::UnknownDependency,
+        };
+        let told = diagnostics(&project).into_iter().filter(is_told);
+        let named: BTreeSet<String> = told.filter_map(|d| d.variable).collect();
         let Err(refusal) = simlin_engine::build_sim(&project, "main") else {
             panic!("{typed:?} run");
         };

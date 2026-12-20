@@ -515,7 +515,7 @@ fn a_variable_added_to_any_corpus_file_is_on_its_sheet_with_its_arrow() {
 
 /// Every corpus file of several views, opened.
 fn files_of_several_views() -> Vec<(String, datamodel::Project)> {
-    let files: Vec<_> = crate::test_helpers::corpus()
+    let files: Vec<_> = crate::corpus::corpus()
         .into_iter()
         .map(|path| format!("../../{path}"))
         .filter(|path| path.ends_with(".mdl"))
