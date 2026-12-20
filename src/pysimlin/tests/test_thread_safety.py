@@ -268,7 +268,7 @@ class TestFinalizerRegistryThreadSafety:
 class TestGetRunSnapshotAtomicity:
     """get_run() must take its snapshot atomically.
 
-    The Run surfaces (results DataFrame, loops, ltm_mode) are read from the
+    The Run surfaces (results DataFrame, loops) are read from the
     Sim by several separate accessor calls. If another thread advances or
     resets the Sim between those calls, the snapshot is torn -- e.g. the time
     index is captured at one length and a variable series at another, and

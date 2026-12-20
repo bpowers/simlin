@@ -73,9 +73,8 @@ export interface FakeEngineOptions {
   protobuf?: Uint8Array | (() => Uint8Array);
   errors?: ErrorDetail[] | (() => ErrorDetail[]);
   simulatable?: boolean | (() => boolean);
-  // Scripts the sim run. When it throws, the LTM fallback retries; supply a
-  // function that throws on the first call to exercise that path.
-  run?: (overrides: Record<string, number>, options: { analyzeLtm?: boolean }) => EngineRunApi | Promise<EngineRunApi>;
+  // Scripts the sim run.
+  run?: (overrides: Record<string, number>) => EngineRunApi | Promise<EngineRunApi>;
   // Forces applyPatch to reject: always (true / an Error), or per patch (a
   // function of the patch and its 0-based call index returning the error to
   // throw, or undefined to accept).
@@ -97,7 +96,7 @@ export interface FakeEngineOptions {
 export interface FakeEngine extends EngineApi {
   readonly appliedPatches: ReadonlyArray<JsonProjectPatch>;
   readonly serializeProtobufCalls: number;
-  readonly runCalls: ReadonlyArray<{ overrides: Record<string, number>; analyzeLtm: boolean | undefined }>;
+  readonly runCalls: ReadonlyArray<{ overrides: Record<string, number> }>;
   // Every engine method entry, in order ('applyPatch', 'serializeJson:stdlib',
   // 'serializeJson:save', 'serializeProtobuf', 'getErrors', ...).
   readonly calls: ReadonlyArray<string>;
@@ -112,6 +111,7 @@ function makeRun(varNames: readonly string[], series: ReadonlyMap<string, Float6
     getSeries(name: string): Float64Array {
       return series.get(name) ?? new Float64Array(0);
     },
+    dispose: () => Promise.resolve(),
   };
 }
 
@@ -129,7 +129,7 @@ export function fakeRun(seriesByName: Record<string, number[]>): EngineRunApi {
 
 export function makeFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
   const appliedPatches: JsonProjectPatch[] = [];
-  const runCalls: Array<{ overrides: Record<string, number>; analyzeLtm: boolean | undefined }> = [];
+  const runCalls: Array<{ overrides: Record<string, number> }> = [];
   const calls: string[] = [];
   let serializeProtobufCalls = 0;
   let protobufCounter = 100;
@@ -180,11 +180,11 @@ export function makeFakeEngine(options: FakeEngineOptions = {}): FakeEngine {
   };
 
   const model: EngineModelApi = {
-    run(overrides: Record<string, number> = {}, runOptions: { analyzeLtm?: boolean } = {}): Promise<EngineRunApi> {
+    run(overrides: Record<string, number> = {}): Promise<EngineRunApi> {
       return tracked('run', async () => {
-        runCalls.push({ overrides, analyzeLtm: runOptions.analyzeLtm });
+        runCalls.push({ overrides });
         if (options.run) {
-          return options.run(overrides, runOptions);
+          return options.run(overrides);
         }
         return fakeRun({ time: [0, 1, 2], output: [1, 2, 3] });
       });

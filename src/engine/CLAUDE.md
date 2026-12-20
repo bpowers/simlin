@@ -70,7 +70,7 @@ For build/test/lint commands, see [docs/dev/commands.md](/docs/dev/commands.md).
   `'wasm'` runs the model as a self-contained per-model WebAssembly blob, intended for fast repeated re-runs (interactive scrubbing).
 - The wasm path is currently exercised under Node (`DirectBackend`) and through the Web Worker (`WorkerBackend`).
   A generated blob is made from the engine's bytecode; tests hold it to libsimlin's own run.
-- `EngineBackend.simNew(modelHandle, enableLtm, engine?)` takes the optional engine.
+- `EngineBackend.simNew(modelHandle, engine?)` takes the optional engine.
   `DirectBackend` demuxes every sim op on the entry's engine: a `'wasm'` handle has no native sim pointer (`ptr === 0`); it owns a `WebAssembly.Instance` plus decoded `WasmLayout`, drives the blob's exports directly (`run_to`/`reset`/`set_value`/`memory`), reads series strided from linear memory, and resolves caller names via `canonicalizeIdent`.
   `'vm'` (the default/absent case) calls libsimlin.
 - Worker path: an optional `engine` field on the `simNew` worker message (`worker-protocol.ts` / `-server.ts` / `-backend.ts`) threads selection through; it is purely additive and defaults to vm when absent.
@@ -81,9 +81,14 @@ For build/test/lint commands, see [docs/dev/commands.md](/docs/dev/commands.md).
   Reachable since GH #924 removed the wasm-side conveyor reject: a belt model compiles to wasm, and a non-positive or out-of-bound transit raises.
   A queue-only or ordinary model still cannot raise (its blob elides the guards).
   The decode half is unit-tested by the pure `decodeWasmError` tests.
-- LTM on wasm (enforced authoritatively in the backend, covering the worker path): `Model.simulate({ engine: 'wasm', enableLtm: true })` resolves a `Sim`; the wasm compile threads `enableLtm` through to `simlin_model_compile_to_wasm` so the blob carries the LTM series, and `simGetLinks` on a wasm sim reads that slab and runs the shared analytic core via `simlin_analyze_links_from_wasm_results` -- matching the VM's link set, polarities, and per-step scores within `1e-6`.
+- `Sim.getLinks` and `Run.links` on a wasm sim hand the rows its module saved to `simlin_analyze_links_from_wasm_results`, which makes the run again to ask for its links, so they are those of the same run on the engine.
   The wasm sim retains its model pointer (`simlin_model_ref`/`unref` paired with `simNew`/`dispose`) so the from-wasm analysis FFI has a valid handle.
-  A genuinely-unlowerable LTM model (the wasm backend cannot lower a construct used in the model) surfaces the `WasmGenError` to the caller with **no silent VM fallback**, exactly like a non-LTM unsupported model -- `Model.simulate({ engine: 'wasm' })` rejects; the same model still runs on `engine: 'vm'`.
+  `Sim.getLoops` is the run's loops in the same way (`simlin_analyze_loops_from_wasm_results`).
+  A `LoopList` says of how many loops it is a part (`total`, `complete`) and which steps were scored (`scoredEvery`); the loops of an array's elements are one, with each in its `elements`.
+- A `Run` has its series as it is made, and works its loops and links out when `run.loops()` or `run.links()` is first called, from the simulation that it is of: on a large model they take longer than the run, and the editor makes a run after every edit and reads neither.
+  One of `Model.run()` keeps its simulation for that, whose results are in wasm memory, until `run.dispose()` or, for who forgets it, until it is collected (`internal/dispose.ts`).
+  One of `Sim.getRun()` asks the `Sim`, and refuses once that has gone on, since the loops would be of another run.
+  A model that the wasm backend cannot lower is refused with the `WasmGenError` and never run on another engine instead.
 
 ## Tests
 
@@ -100,8 +105,8 @@ For build/test/lint commands, see [docs/dev/commands.md](/docs/dev/commands.md).
 - `tests/wasm-supplied.test.ts` -- The host-supplied flavor and the shared runtime core: every `WasmSource` shape (ArrayBuffer, offset `Uint8Array` view, precompiled module, URL via global `fetch`, provider function, `configureWasm` override), the loud no-source failure, single-flight and retry-after-failure semantics, `adoptInstance` memory selection
 - `tests/worker-trampoline.test.ts` -- Unit tests for the cross-origin worker trampoline (origin decision, trampoline source, spawn interception with fake Worker/URL)
 - `tests/wasm-backend.test.ts`, `tests/wasm-model.test.ts`, `tests/worker-wasm.test.ts` -- wasm-vs-VM parity through `DirectBackend`, the `Model`/`Sim` facade, and the Web Worker
-- `tests/wasm-ltm.test.ts` -- LTM-on-wasm parity through the TypeScript surface: drives `Model.simulate({ engine: 'wasm', enableLtm: true })` end-to-end and asserts the resulting `Run.links` match the VM (link set, polarities, per-step scores).
-  Includes a `WorkerBackend` twin and an Unsupported-LTM case that surfaces as a rejection without falling back to the VM
+- `tests/wasm-ltm.test.ts` -- `Run.links` and `Run.loops` of a run on wasm against the same on the engine, and in a worker.
+  A model that the wasm backend cannot lower is refused and not run on another engine
 - `tests/ltm-test-helpers.ts` -- shared helpers for the LTM tests (`linksByKey`, `expectScoresClose`); kept separate from the test files so the wasm and worker LTM suites compare links the same way
 
 ## Benchmarks

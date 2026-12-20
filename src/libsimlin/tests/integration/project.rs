@@ -117,7 +117,7 @@ fn test_import_xmile() {
         assert!(!model.is_null());
 
         err = ptr::null_mut();
-        let sim = simlin_sim_new(model, false, &mut err as *mut *mut SimlinError);
+        let sim = simlin_sim_new(model, &mut err as *mut *mut SimlinError);
         assert!(err.is_null());
         assert!(!sim.is_null());
 
@@ -171,7 +171,7 @@ fn test_import_mdl() {
         assert!(!model.is_null());
 
         err = ptr::null_mut();
-        let sim = simlin_sim_new(model, false, &mut err as *mut *mut SimlinError);
+        let sim = simlin_sim_new(model, &mut err as *mut *mut SimlinError);
         assert!(err.is_null());
         assert!(!sim.is_null());
 
@@ -279,7 +279,7 @@ fn test_project_add_model() {
 
         // Verify the new model can be used to create a simulation
         err = ptr::null_mut();
-        let sim = simlin_sim_new(new_model, false, &mut err as *mut *mut SimlinError);
+        let sim = simlin_sim_new(new_model, &mut err as *mut *mut SimlinError);
         assert!(err.is_null());
         assert!(!sim.is_null());
 
@@ -956,7 +956,7 @@ fn test_project_open_roundtrip() {
 
         // Create a simulation
         err = ptr::null_mut();
-        let sim = simlin_sim_new(model, false, &mut err as *mut *mut SimlinError);
+        let sim = simlin_sim_new(model, &mut err as *mut *mut SimlinError);
         assert!(err.is_null());
         assert!(!sim.is_null());
 
@@ -1047,10 +1047,10 @@ fn test_import_export_roundtrip() {
         assert!(!model2.is_null());
 
         err = ptr::null_mut();
-        let sim1 = simlin_sim_new(model1, false, &mut err as *mut *mut SimlinError);
+        let sim1 = simlin_sim_new(model1, &mut err as *mut *mut SimlinError);
         assert!(err.is_null());
         err = ptr::null_mut();
-        let sim2 = simlin_sim_new(model2, false, &mut err as *mut *mut SimlinError);
+        let sim2 = simlin_sim_new(model2, &mut err as *mut *mut SimlinError);
         assert!(err.is_null());
         assert!(!sim1.is_null());
         assert!(!sim2.is_null());
@@ -2083,7 +2083,7 @@ fn test_replace_contents_live_model_handle_observes_new_contents() {
         // ... and a simulation created through it compiles the replacement
         // (20 time units => 21 saved steps, vs 11 for the original).
         err = ptr::null_mut();
-        let sim = simlin_sim_new(model, false, &mut err);
+        let sim = simlin_sim_new(model, &mut err);
         expect_no_error(err, "sim_new after replace");
         err = ptr::null_mut();
         simlin_sim_run_to_end(sim, &mut err);
@@ -2196,7 +2196,7 @@ fn test_replace_contents_missing_model_handle_errors_cleanly() {
         // `simlin_sim_new` defers a compile failure to the first run (its own
         // contract), so the missing model surfaces there, naming the model.
         err = ptr::null_mut();
-        let sim = simlin_sim_new(main_handle, false, &mut err);
+        let sim = simlin_sim_new(main_handle, &mut err);
         expect_no_error(err, "sim_new (deferred compile failure)");
         assert!(!sim.is_null());
         err = ptr::null_mut();
@@ -2258,7 +2258,7 @@ fn test_replace_contents_existing_sim_is_stale_snapshot() {
         expect_no_error(err, "get_model");
 
         err = ptr::null_mut();
-        let old_sim = simlin_sim_new(model, false, &mut err);
+        let old_sim = simlin_sim_new(model, &mut err);
         expect_no_error(err, "sim_new (before)");
         err = ptr::null_mut();
         simlin_sim_run_to_end(old_sim, &mut err);
@@ -2280,7 +2280,7 @@ fn test_replace_contents_existing_sim_is_stale_snapshot() {
 
         // A fresh sim from the same handle picks up the replacement.
         err = ptr::null_mut();
-        let new_sim = simlin_sim_new(model, false, &mut err);
+        let new_sim = simlin_sim_new(model, &mut err);
         expect_no_error(err, "sim_new (after)");
         err = ptr::null_mut();
         simlin_sim_run_to_end(new_sim, &mut err);

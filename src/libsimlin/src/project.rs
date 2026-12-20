@@ -638,7 +638,10 @@ pub unsafe extern "C" fn simlin_project_get_model(
     };
 
     let resolved_name = match requested_name {
-        None => datamodel_locked.models[0].name.clone(),
+        None => {
+            let default = datamodel_locked.default_model();
+            default.unwrap_or(&datamodel_locked.models[0]).name.clone()
+        }
         Some(ref name) => match crate::model::find_model_in_datamodel(&datamodel_locked, name) {
             Some(m) => m.name.clone(),
             None => {
@@ -1154,7 +1157,7 @@ pub unsafe extern "C" fn simlin_project_open_systems(
 ///
 /// # Safety
 /// - `project` must be a valid pointer to a SimlinProject
-/// - `model_name` may be null (defaults to "main") or must be a valid UTF-8 C string
+/// - `model_name` may be null (the default model) or must be a valid UTF-8 C string
 #[no_mangle]
 pub unsafe extern "C" fn simlin_project_is_simulatable(
     project: *mut SimlinProject,
@@ -1170,8 +1173,9 @@ pub unsafe extern "C" fn simlin_project_is_simulatable(
         }
     };
 
+    let contents = proj.datamodel.lock().unwrap().shared();
     let model_name = if model_name.is_null() {
-        "main"
+        contents.default_model_name()
     } else {
         match CStr::from_ptr(model_name).to_str() {
             Ok(s) => s,
@@ -1182,14 +1186,20 @@ pub unsafe extern "C" fn simlin_project_is_simulatable(
         }
     };
 
-    proj.compilation(model_name).1.refusal().is_none()
+    let compilation = proj.compilation_of(&contents, model_name);
+    compilation.refusal().is_none()
 }
 
 /// Get all errors in a project including static analysis and compilation errors
 ///
 /// Returns NULL if no errors exist in the project. This function collects all
 /// static errors (equation parsing, unit checking, etc.) and also attempts to
-/// compile the "main" model to find any compilation-time errors.
+/// compile the default model to find any compilation-time errors.
+///
+/// Once the loops or the links of a run were asked for, a model with a conveyor or a
+/// queue has a warning that they have no scores, which names the stock
+/// (`ConveyorLtmDegraded` or `QueueLtmDegraded`), and a name that the model gives to
+/// what is no loop of it has one that says so (`DoesNotExist`).
 ///
 /// The caller must free the returned error object using `simlin_error_free`.
 ///
@@ -1210,18 +1220,15 @@ pub unsafe extern "C" fn simlin_project_get_errors(
         }
     };
 
-    // Whether the model compiles is assessed without loops: they are an
-    // analysis of a model, not a part of whether it is a valid one. What the
-    // analysis has to say is asked for once any simulation of this project
-    // requested it (GH #466), and a project that never did pays nothing for it.
-    let (contents, advice) = if proj.ltm_requested.load(Ordering::Acquire) {
-        let (contents, db, source_project) = proj.loops_db();
-        let advice = simlin_engine::simulation::loop_advice(&db, source_project);
-        (contents, advice)
+    // That its loops have no scores is no part of whether a model is a valid one,
+    // and is said to who asked for them (GH #466).
+    let contents = proj.datamodel.lock().unwrap().shared();
+    let advice = if proj.scores_requested.load(Ordering::Acquire) {
+        simlin_engine::simulation::loop_advice(&contents)
     } else {
-        (proj.datamodel.lock().unwrap().shared(), Vec::new())
+        Vec::new()
     };
-    let compilation = proj.compilation_of(&contents, "main");
+    let compilation = proj.compilation_of(&contents, contents.default_model_name());
     let diagnostics = compilation.diagnostics(&contents).iter().chain(&advice);
     let all_errors = error_details(diagnostics, compilation.refusal().as_ref(), &contents);
 

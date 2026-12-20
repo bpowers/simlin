@@ -358,7 +358,7 @@ export class WorkerServer {
       // Sim operations
       case 'simNew': {
         const modelHandle = this.getModelHandle(request.modelHandle);
-        const backendSimHandle = this.backend.simNew(modelHandle, request.enableLtm, request.engine);
+        const backendSimHandle = this.backend.simNew(modelHandle, request.engine);
         const parentProject = this.modelToProject.get(request.modelHandle);
         if (parentProject === undefined) {
           throw new Error(`Model handle ${request.modelHandle} not associated with a project`);
@@ -431,6 +431,11 @@ export class WorkerServer {
       case 'simGetLinks': {
         const handle = this.getSimHandle(request.handle);
         this.sendSuccess(requestId, this.backend.simGetLinks(handle));
+        return;
+      }
+      case 'simGetLoops': {
+        const handle = this.getSimHandle(request.handle);
+        this.sendSuccess(requestId, this.backend.simGetLoops(handle));
         return;
       }
 

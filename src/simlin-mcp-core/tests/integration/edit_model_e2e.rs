@@ -112,18 +112,10 @@ async fn upsert_stock_writes_back_to_disk() {
     );
 }
 
-/// AC6.1: `EditModel` reports the same discovery-completeness counters
-/// `ReadModel` does, so a client editing a model in a loop is not left
-/// guessing whether the `loopDominance` it just got back is exhaustive.
-///
-/// The edit builds a reinforcing population loop from nothing, which is small
-/// enough that discovery ENUMERATES its whole universe -- the exact arm. The
-/// sampled arm (`enumerationComplete == false`, `universeLoops` elided) is not
-/// reachable from either MCP tool, neither of which takes a discovery budget;
-/// its wire shape is pinned in `read_model_e2e.rs` and the engine behaviour
-/// behind it in `ltm_finding_tests::the_fallback_reports_no_universe`.
+/// `EditModel` says as `ReadModel` does whether the loops it gives are all of
+/// them, so a client that edits a model in a loop is not left guessing.
 #[tokio::test]
-async fn edit_reports_discovery_completeness_counters() {
+async fn edit_says_whether_its_loops_are_all_of_them() {
     let dir = tempfile::tempdir().unwrap();
     let path = write_model(dir.path(), "model.sd.json", &minimal_project_json());
 
@@ -155,30 +147,17 @@ async fn edit_reports_discovery_completeness_counters() {
 
     let output = edit_model(&TestFileSystemAccess, input).await.unwrap();
     assert!(
-        !output.loop_dominance.is_empty(),
+        !output.loops.loop_dominance.is_empty(),
         "the edited model has a reinforcing loop"
     );
-    assert!(
-        output.enumeration_complete,
-        "a two-variable loop is enumerated exactly"
-    );
-    assert_eq!(output.retained_loops, output.loop_dominance.len());
-    let universe = output
-        .universe_loops
-        .expect("an exact run names its universe");
-    assert!(universe >= output.loop_dominance.len());
+    assert!(output.loops.complete, "a two-variable loop is all there is");
+    assert_eq!(output.loops.total_loops, Some(1));
 
     let value = serde_json::to_value(&output).unwrap();
     assert_eq!(
-        value.get("enumerationComplete"),
-        Some(&serde_json::Value::Bool(true)),
-        "enumerationComplete must always appear on the wire shape"
+        (&value["complete"], &value["totalLoops"]),
+        (&serde_json::json!(true), &serde_json::json!(1))
     );
-    assert_eq!(
-        value["retainedLoops"].as_u64(),
-        Some(output.retained_loops as u64)
-    );
-    assert_eq!(value["universeLoops"].as_u64(), Some(universe as u64));
 }
 
 #[tokio::test]
@@ -953,14 +932,10 @@ async fn upsert_stock_is_full_replacement() {
     );
 }
 
-/// edit_model's post-edit diagnostic-collection pass harvests with the LTM
-/// overlay on (GH #662), since edit_model always runs LTM analysis: the LTM
-/// auto-flip advisory surfaces in the success response's `warnings` field
-/// rather than never reaching MCP callers. A dry-run edit that
-/// adds one unrelated aux keeps the 51-node SCC intact and introduces no new
-/// error, so the edit succeeds and carries the warning.
+/// An edit's answer has the loops of the model as the edit leaves it, a loop
+/// through many variables among them.
 #[tokio::test]
-async fn edit_model_surfaces_ltm_auto_flip_warning() {
+async fn edit_model_reports_a_loop_through_many_variables() {
     let dir = tempfile::tempdir().unwrap();
     let path = write_model(dir.path(), "chain_scc.sd.json", &chain_scc_project_json(51));
 
@@ -979,29 +954,13 @@ async fn edit_model_surfaces_ltm_auto_flip_warning() {
         })]),
     };
 
-    let output = edit_model(&TestFileSystemAccess, input)
-        .await
-        .expect("a clean dry-run edit on an auto-flip model must succeed");
-
-    let has_auto_flip = output
-        .warnings
+    let output = edit_model(&TestFileSystemAccess, input).await.unwrap();
+    assert!(output.warnings.is_empty(), "{:?}", output.warnings);
+    let longest = output
+        .loops
+        .loop_dominance
         .iter()
-        .any(|w| w.message.contains("discovery mode"));
-    assert!(
-        has_auto_flip,
-        "the LTM auto-flip advisory must surface in edit_model warnings; got: {:?}",
-        output.warnings
-    );
-
-    // And it must reach the serialized wire shape.
-    let value = serde_json::to_value(&output).unwrap();
-    let warnings = value["warnings"]
-        .as_array()
-        .expect("warnings must serialize as an array");
-    assert!(
-        warnings.iter().any(|w| w["message"]
-            .as_str()
-            .is_some_and(|m| m.contains("discovery mode"))),
-        "serialized edit_model warnings must carry the auto-flip advisory"
-    );
+        .map(|l| l.variables.len())
+        .max();
+    assert!(longest >= Some(51), "{longest:?}");
 }

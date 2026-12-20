@@ -203,7 +203,7 @@ export interface EngineApi {
 /** The subset of the engine `Model` API the controller depends on (sim runs
  * plus the equation dependencies of a list of variables, for connector-sync). */
 export interface EngineModelApi {
-  run(overrides?: Record<string, number>, options?: { analyzeLtm?: boolean }): Promise<EngineRunApi>;
+  run(overrides?: Record<string, number>): Promise<EngineRunApi>;
   getIncomingLinksOf(varNames: readonly string[]): Promise<ReadonlyMap<string, readonly string[]>>;
 }
 
@@ -211,6 +211,8 @@ export interface EngineModelApi {
 export interface EngineRunApi {
   readonly varNames: readonly string[];
   getSeries(name: string): Float64Array;
+  /** Let go of the simulation that the run would work its loops out from. */
+  dispose(): Promise<void>;
 }
 
 /**
@@ -2082,12 +2084,9 @@ export class ProjectController {
   }
 
   /**
-   * Run the main model and attach the series. Sparklines don't need
-   * Loops-That-Matter analysis, and LTM compilation can blow up WASM memory on
-   * dense causal graphs (World3: ~1.8M elementary circuits -> RuntimeError:
-   * unreachable). A plain run is requested first; on any failure it retries
-   * with LTM explicitly disabled so a future default flip cannot starve the UI
-   * of sparkline data. The first failure is reported.
+   * Run the main model and attach the series. Nothing here asks the run for its
+   * loops, so it is let go of as soon as its series are read: it would keep its
+   * results in the engine's memory.
    */
   private async runSim(engine: EngineApi): Promise<void> {
     if (!(await engine.isSimulatable())) {
@@ -2100,19 +2099,15 @@ export class ProjectController {
       run = await model.run();
     } catch (e) {
       this.reportError(e instanceof Error ? e : new Error(String(e)));
-      try {
-        run = await model.run({}, { analyzeLtm: false });
-      } catch (e2) {
-        this.reportError(e2 instanceof Error ? e2 : new Error(String(e2)));
-        this.requestMaintenance('errors');
-        return;
-      }
+      this.requestMaintenance('errors');
+      return;
     }
     this.lastRunMs = this.now() - started;
     if (this.disposed) {
       return;
     }
     const data = seriesReusingUnchanged(this.data, run);
+    void disposeQuietly(run);
     if (data !== this.data) {
       this.data = data;
       this.seriesByIdent = groupSeriesByIdent(data, this.seriesByIdent);
@@ -2320,10 +2315,10 @@ export class ProjectController {
   }
 }
 
-async function disposeQuietly(engine: EngineApi): Promise<void> {
+async function disposeQuietly(what: { dispose(): Promise<void> }): Promise<void> {
   try {
-    await engine.dispose();
+    await what.dispose();
   } catch {
-    // ignored: the engine is being abandoned regardless
+    // ignored: it is being abandoned regardless
   }
 }

@@ -8,7 +8,10 @@
 mod arrays;
 mod elements;
 mod findings;
+mod issues;
 mod large;
+mod loops;
+mod loops_written_out;
 mod models;
 mod reader;
 mod reads;
@@ -35,6 +38,14 @@ fn in_loops() -> Limits {
     }
 }
 
+/// Limits that take every equation apart at each few operations.
+fn in_parts() -> Limits {
+    Limits {
+        tallest: 3,
+        ..Limits::default()
+    }
+}
+
 fn compile(text: &str, limits: Limits) -> Result<(Arc<Compiled>, Specs), Vec<Finding>> {
     let (project, specs) = text::read(text);
     Ok((Arc::new(compile_within(&project, limits)?), specs))
@@ -49,7 +60,7 @@ fn compile_alone(text: &str) -> Result<(Arc<Compiled>, Specs), Vec<Finding>> {
 
 /// A model that has nothing wrong with it, before a run of it starts.
 #[track_caller]
-fn ready(text: &str) -> Run {
+pub fn ready(text: &str) -> Run {
     let (compiled, specs) =
         compile(text, Limits::default()).unwrap_or_else(|f| panic!("{text}\n{f:?}"));
     Run::new(compiled, specs).unwrap()
@@ -77,9 +88,10 @@ type Row<'a> = (&'a str, &'a str, &'a [f64]);
 #[track_caller]
 fn check(rows: &[Row]) {
     check_within(Limits::default(), rows);
-    // However a reduction is gone through, and with nothing shared, it gives
-    // the same.
+    // However a reduction is gone through, taken apart and with nothing shared, it
+    // gives the same.
     check_within(in_loops(), rows);
+    check_within(in_parts(), rows);
     check_by(compile_alone, rows);
 }
 

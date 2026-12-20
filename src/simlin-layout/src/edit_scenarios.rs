@@ -21,7 +21,7 @@ use simlin_edit::patch::apply_patch;
 
 use super::edit_audit::{Displacement, EditAudit, EditInput, Finding, FindingKind, audit_edit};
 use super::metadata::ComputedMetadata;
-use super::{compute_dependency_metadata, generate_best_layout, incremental_layout};
+use super::{compute_metadata, generate_best_layout, incremental_layout};
 
 /// One kind of edit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize)]
@@ -445,7 +445,7 @@ struct Targets<'a> {
 impl<'a> Targets<'a> {
     fn new(project: &'a datamodel::Project, model_name: &'a str) -> Option<Targets<'a>> {
         let model = project.get_model(model_name)?;
-        let meta = compute_dependency_metadata(project, model_name)?;
+        let meta = compute_metadata(project, model_name)?;
         let drawn = model
             .views
             .iter()

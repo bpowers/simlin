@@ -3093,8 +3093,8 @@ fn extreme_conditions(
                     };
                     ws.yield_point()?;
                     match runs::execute(ws, model, &finer) {
-                        Ok(results) => {
-                            problems = watched.problems(model, &finer, &results);
+                        Ok(ran) => {
+                            problems = watched.problems(model, &finer, &ran.results);
                             if problems.is_empty() {
                                 artifacts += 1;
                             }
@@ -3550,7 +3550,7 @@ fn integration_error(
         };
         ws.yield_point()?;
         match runs::execute(ws, model, &plan) {
-            Ok(results) => Ok(Ok(Run::new(String::new(), 0, 0, plan, results))),
+            Ok(ran) => Ok(Ok(Run::new(String::new(), 0, 0, plan, ran))),
             Err(RunFailure::Stopped) => Err(ToolError::interrupted()),
             Err(RunFailure::Failed(reason)) => Ok(Err(reason)),
         }
@@ -4143,7 +4143,14 @@ fn sensitivity(
     }
     let plans: Vec<RunPlan> = planned.iter().map(|(_, plan)| plan.clone()).collect();
     let responded = runs::execute_values(ws, model, &plans, |plan, results| {
-        let run = Run::new(String::new(), 0, 0, plan.clone(), results);
+        let made = None;
+        let run = Run::new(
+            String::new(),
+            0,
+            0,
+            plan.clone(),
+            runs::Ran { results, made },
+        );
         responses(&run, base, model, record)
     })?;
     for ((mut check, _), responded) in planned.into_iter().zip(responded) {
@@ -4226,14 +4233,14 @@ fn loop_knockout(
                 ..RunPlan::default()
             };
             ws.yield_point()?;
-            let results = match runs::execute(ws, model, &plan) {
-                Ok(results) => results,
+            let ran = match runs::execute(ws, model, &plan) {
+                Ok(ran) => ran,
                 Err(RunFailure::Stopped) => return Err(ToolError::interrupted()),
                 Err(RunFailure::Failed(reason)) => {
                     return Ok(check.not_run(format!("the check's run fails: {reason}")));
                 }
             };
-            let run = std::sync::Arc::new(Run::new(String::new(), ws.revision, key, plan, results));
+            let run = std::sync::Arc::new(Run::new(String::new(), ws.revision, key, plan, ran));
             let mut check = check;
             check.result.value = scalar.then(|| round(held[0].1));
             let found = responses(&run, base, model, record);
@@ -4294,14 +4301,14 @@ fn disturbance(
                 Err(reason) => return Ok(check.not_run(reason)),
             };
             ws.yield_point()?;
-            let results = match runs::execute(ws, model, &plan) {
-                Ok(results) => results,
+            let ran = match runs::execute(ws, model, &plan) {
+                Ok(ran) => ran,
                 Err(RunFailure::Stopped) => return Err(ToolError::interrupted()),
                 Err(RunFailure::Failed(reason)) => {
                     return Ok(check.not_run(format!("the check's run fails: {reason}")));
                 }
             };
-            let run = std::sync::Arc::new(Run::new(String::new(), ws.revision, key, plan, results));
+            let run = std::sync::Arc::new(Run::new(String::new(), ws.revision, key, plan, ran));
             check.result.value = value;
             let found = responses(&run, base, model, record);
             check.result.more_changes = found.more_changes;

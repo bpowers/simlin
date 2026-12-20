@@ -11,9 +11,10 @@
  */
 
 import { EngineBackend, SimHandle, SimEngine } from './backend';
-import { Link } from './types';
+import { Link, LoopList } from './types';
 import { Model } from './model';
 import { Run } from './run';
+import { registerFinalizer, unregisterFinalizer } from './internal/dispose';
 
 /**
  * A simulation context for step-by-step execution.
@@ -27,32 +28,27 @@ export class Sim {
   private _model: Model;
   private _overrides: Record<string, number>;
   private _disposed: boolean = false;
-  private _enableLtm: boolean;
+  /** Moves on with whatever changes what was run, or what is run next. */
+  private _version = 0;
 
   /** @internal Use Sim.create() instead. */
-  private constructor(handle: SimHandle, model: Model, overrides: Record<string, number>, enableLtm: boolean) {
+  private constructor(handle: SimHandle, model: Model, overrides: Record<string, number>) {
     this._handle = handle;
     this._model = model;
     this._overrides = { ...overrides };
-    this._enableLtm = enableLtm;
   }
 
   /**
    * Create a Sim from a Model.
    * This is internal - use Model.simulate() instead.
    */
-  static async create(
-    model: Model,
-    overrides: Record<string, number> = {},
-    enableLtm: boolean = false,
-    engine: SimEngine = 'vm',
-  ): Promise<Sim> {
+  static async create(model: Model, overrides: Record<string, number> = {}, engine: SimEngine = 'vm'): Promise<Sim> {
     if (model.project === null) {
       throw new Error('Model is not attached to a Project');
     }
     const backend = model.project.backend;
-    const handle = await backend.simNew(model.handle, enableLtm, engine);
-    const sim = new Sim(handle, model, overrides, enableLtm);
+    const handle = await backend.simNew(model.handle, engine);
+    const sim = new Sim(handle, model, overrides);
 
     try {
       for (const [name, value] of Object.entries(overrides)) {
@@ -87,13 +83,6 @@ export class Sim {
     return { ...this._overrides };
   }
 
-  /**
-   * Whether LTM (Loops That Matter) analysis is enabled.
-   */
-  get ltmEnabled(): boolean {
-    return this._enableLtm;
-  }
-
   private get backend(): EngineBackend {
     if (this._model.project === null) {
       throw new Error('Model is not attached to a Project');
@@ -121,6 +110,7 @@ export class Sim {
    */
   async runTo(time: number): Promise<void> {
     this.checkDisposed();
+    this._version++;
     await this.backend.simRunTo(this._handle, time);
   }
 
@@ -129,6 +119,7 @@ export class Sim {
    */
   async runToEnd(): Promise<void> {
     this.checkDisposed();
+    this._version++;
     await this.backend.simRunToEnd(this._handle);
   }
 
@@ -137,6 +128,7 @@ export class Sim {
    */
   async reset(): Promise<void> {
     this.checkDisposed();
+    this._version++;
     await this.backend.simReset(this._handle);
 
     // Re-apply overrides after reset
@@ -170,6 +162,7 @@ export class Sim {
    */
   async setValue(name: string, value: number): Promise<void> {
     this.checkDisposed();
+    this._version++;
     await this.backend.simSetValue(this._handle, name, value);
   }
 
@@ -193,7 +186,7 @@ export class Sim {
   }
 
   /**
-   * Get causal links with LTM scores (if enabled).
+   * Get the links between variables, with the score of each at every saved step.
    * @returns Array of Link objects
    */
   async getLinks(): Promise<Link[]> {
@@ -202,11 +195,21 @@ export class Sim {
   }
 
   /**
-   * Convert this simulation to a Run object.
-   * Collects all data from the simulation into a pure data holder.
-   * @returns Run object with results and analysis
+   * Get the feedback loops of what was run so far, the most important first, with
+   * the sign and the scores that each showed.
    */
-  async getRun(): Promise<Run> {
+  async getLoops(): Promise<LoopList> {
+    this.checkDisposed();
+    return await this.backend.simGetLoops(this._handle);
+  }
+
+  /**
+   * What was run so far as a Run, whose series are its own. Its loops and links are
+   * worked out from this simulation when they are asked for, so ask before it goes on
+   * or is disposed.
+   * @param owned Whether nobody else has this simulation, so that the Run disposes it
+   */
+  async getRun(owned: boolean = false): Promise<Run> {
     this.checkDisposed();
 
     // In one message from a worker: one for each series would wait on the page's
@@ -215,21 +218,36 @@ export class Sim {
     const results = new Map<string, Float64Array>();
     varNames.forEach((name, i) => results.set(name, values.subarray(i * stepCount, (i + 1) * stepCount)));
 
-    // The loops and the link scores are for a run whose analysis was asked for,
-    // on either engine. A run without it has no scores, and to list its loops is
-    // a search of the whole model that takes longer than the run on a large one:
-    // the editor makes a run after every edit and reads neither.
-    const analyzed = this.ltmEnabled;
-    const [loops, links] = analyzed ? await Promise.all([this._model.loops(), this.getLinks()]) : [[], []];
-
-    return new Run({
+    const version = this._version;
+    const unlessMoved = async <T>(ask: () => Promise<T>): Promise<T> => {
+      if (this._version !== version) {
+        throw new Error('the simulation went on after this run was taken from it, and its loops are of another');
+      }
+      return await ask();
+    };
+    const run = new Run({
       varNames,
       results,
-      loops,
-      links,
       stepCount,
       overrides: this.overrides,
+      source: {
+        loops: () => unlessMoved(() => this.getLoops()),
+        links: () => unlessMoved(() => this.getLinks()),
+        dispose: async () => {
+          if (owned) {
+            unregisterFinalizer(run);
+            await this.dispose();
+          }
+        },
+      },
     });
+    if (owned) {
+      const { backend } = this;
+      registerFinalizer(run, this._handle, (handle) => {
+        void backend.simDispose(handle);
+      });
+    }
+    return run;
   }
 
   /**

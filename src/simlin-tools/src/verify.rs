@@ -155,8 +155,8 @@ pub enum Citation {
         variable: String,
         readers: Vec<String>,
     },
-    /// `variable` reads `reads`, through a link of `polarity` (its equation's
-    /// sign) when given.
+    /// `variable` reads `reads`, through a link of `polarity` (the sign it has in
+    /// the model's run) when given.
     Reads {
         variable: String,
         reads: String,
@@ -531,7 +531,12 @@ fn check(
                 ));
             };
             let Some(cited) = polarity else { return Ok(()) };
-            let sign = crate::model_reads::polarities(ws, model)
+            let current = match session.runs.current(ws, model) {
+                Ok(run) => Some(run),
+                Err(refusal) if refusal.is_interrupted() => return Err(refusal.error),
+                Err(_) => None,
+            };
+            let sign = crate::model_reads::polarities(ws.project, model, current.as_deref())
                 .get(&(from_ident, to_ident))
                 .copied()
                 .filter(|_| !link.start_only)
@@ -540,11 +545,15 @@ fn check(
             if *cited == sign {
                 return Ok(());
             }
+            let is = match sign {
+                LinkPolarityName::Positive => "is positive in the model's run",
+                LinkPolarityName::Negative => "is negative in the model's run",
+                LinkPolarityName::Unknown => "has no one sign that the engine can tell",
+            };
             Err(format!(
-                "the link from {} to {} is {} by its equation",
+                "the link from {} to {} {is}",
                 from.get_ident(),
-                to.get_ident(),
-                sign_name(sign)
+                to.get_ident()
             ))
         }
         Citation::Diagnostic { id } => {
@@ -1084,23 +1093,11 @@ fn listing(names: &[String]) -> String {
     }
 }
 
-fn sign_name(sign: LinkPolarityName) -> &'static str {
-    match sign {
-        LinkPolarityName::Positive => "positive",
-        LinkPolarityName::Negative => "negative",
-        LinkPolarityName::Unknown => "of no sign the engine can tell",
-    }
-}
-
 /// The cycle of the loop this session calls `id`.
 fn loop_key(session: &Session, id: &str) -> Result<Vec<String>, String> {
-    session
-        .evidence
-        .loop_key(id.trim())
-        .map(<[String]>::to_vec)
-        .ok_or_else(|| {
-            format!("no loop has the id '{id}' in this session: loop ids come from analyze_loops")
-        })
+    session.evidence.loop_key(id.trim()).ok_or_else(|| {
+        format!("no loop has the id '{id}' in this session: loop ids come from analyze_loops")
+    })
 }
 
 /// The run `name` names ("current" when absent), made at the current

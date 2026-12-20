@@ -60,7 +60,7 @@ fn test_set_value_phases() {
         assert!(!model.is_null());
 
         err = ptr::null_mut();
-        let sim = simlin_sim_new(model, false, &mut err as *mut *mut SimlinError);
+        let sim = simlin_sim_new(model, &mut err as *mut *mut SimlinError);
         expect_no_error(err, "sim_new");
         assert!(!sim.is_null());
 
@@ -343,8 +343,7 @@ fn test_concurrent_sim_operations() {
                 let model_ptr = model_addr as *mut SimlinModel;
                 for _ in 0..5 {
                     let mut err_sim: *mut SimlinError = ptr::null_mut();
-                    let sim =
-                        simlin_sim_new(model_ptr, false, &mut err_sim as *mut *mut SimlinError);
+                    let sim = simlin_sim_new(model_ptr, &mut err_sim as *mut *mut SimlinError);
 
                     if !err_sim.is_null() {
                         simlin_error_free(err_sim);
@@ -446,8 +445,7 @@ fn test_stress_ref_counting() {
                     // Create sim on every other iteration
                     if thread_id % 2 == 0 {
                         let mut err_sim: *mut SimlinError = ptr::null_mut();
-                        let sim =
-                            simlin_sim_new(model, false, &mut err_sim as *mut *mut SimlinError);
+                        let sim = simlin_sim_new(model, &mut err_sim as *mut *mut SimlinError);
 
                         if !err_sim.is_null() {
                             simlin_error_free(err_sim);
@@ -486,7 +484,7 @@ unsafe fn create_test_sim(
     assert!(!model.is_null());
 
     err = ptr::null_mut();
-    let sim = simlin_sim_new(model, false, &mut err as *mut *mut SimlinError);
+    let sim = simlin_sim_new(model, &mut err as *mut *mut SimlinError);
     assert!(err.is_null(), "sim_new failed");
     assert!(!sim.is_null());
 
@@ -703,6 +701,47 @@ fn test_libsimlin_run_initials() {
         simlin_sim_unref(sim);
         simlin_model_unref(model);
         simlin_project_unref(proj);
+    }
+}
+
+/// A run has as many steps as it has saved so far: none before it is run, and all
+/// of them at its end.
+#[test]
+fn a_run_that_is_not_at_its_end_says_how_many_steps_it_has() {
+    unsafe {
+        let project = open_project_from_datamodel(&build_population_datamodel());
+        let mut err: *mut SimlinError = ptr::null_mut();
+        let model = simlin_project_get_model(project, ptr::null(), &mut err);
+        expect_no_error(err, "get_model");
+        let sim = simlin_sim_new(model, &mut err);
+        expect_no_error(err, "sim_new");
+        let mut steps = 0;
+        simlin_sim_get_stepcount(sim, &mut steps, &mut err);
+        expect_error_code(err, SimlinErrorCode::Generic, "it has not run");
+        err = ptr::null_mut();
+        let name = CString::new("time").unwrap();
+        let mut time = vec![0.0; 1_000];
+        let mut before = 0;
+        for until in [3.0, 6.0, f64::INFINITY] {
+            if until.is_finite() {
+                simlin_sim_run_to(sim, until, &mut err);
+            } else {
+                simlin_sim_run_to_end(sim, &mut err);
+            }
+            expect_no_error(err, "running it");
+            simlin_sim_get_stepcount(sim, &mut steps, &mut err);
+            expect_no_error(err, "counting its steps");
+            let mut written = 0;
+            let into = time.as_mut_ptr();
+            simlin_sim_get_series(sim, name.as_ptr(), into, 1_000, &mut written, &mut err);
+            expect_no_error(err, "reading its time");
+            assert_eq!(steps, written);
+            assert!(steps > before && time[steps - 1] <= until);
+            before = steps;
+        }
+        simlin_sim_unref(sim);
+        simlin_model_unref(model);
+        simlin_project_unref(project);
     }
 }
 
@@ -1026,7 +1065,7 @@ fn test_sim_get_var_count_and_names() {
         assert!(err.is_null());
         assert!(!model.is_null());
 
-        let sim = simlin_sim_new(model, false, &mut err);
+        let sim = simlin_sim_new(model, &mut err);
         assert!(err.is_null());
         assert!(!sim.is_null());
 
@@ -1161,7 +1200,7 @@ fn test_sim_lifecycle() {
         assert_eq!((*model).ref_count.load(Ordering::SeqCst), 1);
 
         err = ptr::null_mut();
-        let sim = simlin_sim_new(model, false, &mut err as *mut *mut SimlinError);
+        let sim = simlin_sim_new(model, &mut err as *mut *mut SimlinError);
         assert!(err.is_null());
         assert!(!sim.is_null());
         // Model ref count should have increased when sim was created
@@ -1184,73 +1223,10 @@ fn test_sim_lifecycle() {
     }
 }
 
+/// A run by another method than Euler's has loops with scores, its steps' ratios at
+/// the steps that it saved, and asking for them leaves its series as they were.
 #[test]
-fn test_ltm_enabled_sim() {
-    // Create a project with a feedback loop
-    let test_project = TestProject::new("test_ltm")
-        .with_sim_time(0.0, 10.0, 1.0)
-        .stock("population", "100", &["births"], &[], None)
-        .flow("births", "population * 0.02", None);
-
-    let datamodel_project = test_project.build_datamodel();
-    let project = engine_serde::serialize(&datamodel_project).unwrap();
-
-    let buf = project.encode_to_vec();
-
-    unsafe {
-        let mut err: *mut SimlinError = ptr::null_mut();
-        let proj = simlin_project_open_protobuf(
-            buf.as_ptr(),
-            buf.len(),
-            &mut err as *mut *mut SimlinError,
-        );
-        expect_no_error(err, "project open");
-        assert!(!proj.is_null());
-
-        let mut err_get_model: *mut SimlinError = ptr::null_mut();
-        let model = simlin_project_get_model(
-            proj,
-            ptr::null(),
-            &mut err_get_model as *mut *mut SimlinError,
-        );
-        expect_no_error(err_get_model, "get_model");
-        assert!(!model.is_null());
-
-        // Create simulation with LTM enabled
-        err = ptr::null_mut();
-        let sim_ltm = simlin_sim_new(model, true, &mut err as *mut *mut SimlinError);
-        assert!(err.is_null());
-        assert!(!sim_ltm.is_null());
-
-        // Run simulation
-        err = ptr::null_mut();
-        simlin_sim_run_to_end(sim_ltm, &mut err as *mut *mut SimlinError);
-        assert!(err.is_null());
-        // Create another sim without LTM
-        err = ptr::null_mut();
-        let sim_no_ltm = simlin_sim_new(model, false, &mut err as *mut *mut SimlinError);
-        assert!(err.is_null());
-        assert!(!sim_no_ltm.is_null());
-
-        // Run this one too
-        err = ptr::null_mut();
-        simlin_sim_run_to_end(sim_no_ltm, &mut err as *mut *mut SimlinError);
-        assert!(err.is_null());
-        // Clean up
-        simlin_sim_unref(sim_ltm);
-        simlin_sim_unref(sim_no_ltm);
-        simlin_model_unref(model);
-        simlin_project_unref(proj);
-    }
-}
-
-/// Enabling LTM on a model with a non-Euler integration method compiles and
-/// runs: the scores are dt-step ratios reported at the saved steps (the
-/// engine's `ltm_integration_method` tests pin them equal to Euler's for a
-/// flow proportional to its stock, as this one is), the sim reports an LTM
-/// mode, and the overlay leaves the model's own series untouched.
-#[test]
-fn test_ltm_non_euler_sim_runs() {
+fn a_runge_kutta_run_has_loops() {
     let datamodel = TestProject::new("ltm_rk4")
         .with_sim_time(0.0, 10.0, 1.0)
         .with_sim_method(simlin_base::datamodel::SimMethod::RungeKutta4)
@@ -1265,29 +1241,18 @@ fn test_ltm_non_euler_sim_runs() {
         assert!(err.is_null());
         assert!(!model.is_null());
 
-        err = ptr::null_mut();
-        let sim_ltm = simlin_sim_new(model, true, &mut err as *mut *mut SimlinError);
-        assert!(err.is_null(), "an LTM + RK4 sim compiles");
-        assert!(!sim_ltm.is_null());
-        run_to_end(sim_ltm);
-        err = ptr::null_mut();
-        let mode = simlin_sim_get_ltm_mode(sim_ltm, &mut err);
-        assert!(err.is_null());
-        assert_eq!(mode, SimlinLtmMode::Exhaustive, "LTM ran under RK4");
+        let sim = simlin_sim_new(model, &mut err);
+        expect_no_error(err, "sim_new");
+        run_to_end(sim);
+        let before = get_series_vec(sim, "population", 64);
+        let loops = simlin_analyze_get_loops_runtime(sim, 0, &mut err);
+        expect_no_error(err, "its loops");
+        assert_eq!(((*loops).count, (*loops).complete), (1, true));
+        assert_eq!((*(*loops).loops).score_len, 11);
+        simlin_free_loops(loops);
+        assert_eq!(get_series_vec(sim, "population", 64), before);
 
-        err = ptr::null_mut();
-        let sim_plain = simlin_sim_new(model, false, &mut err as *mut *mut SimlinError);
-        assert!(err.is_null(), "RK4 without LTM must compile");
-        assert!(!sim_plain.is_null());
-        run_to_end(sim_plain);
-        assert_eq!(
-            get_series_vec(sim_ltm, "population", 64),
-            get_series_vec(sim_plain, "population", 64),
-            "the overlay leaves the RK4 trajectory untouched"
-        );
-
-        simlin_sim_unref(sim_ltm);
-        simlin_sim_unref(sim_plain);
+        simlin_sim_unref(sim);
         simlin_model_unref(model);
         simlin_project_unref(proj);
     }
@@ -1314,7 +1279,7 @@ fn test_mark2_mdl_simulates_through_ffi() {
         assert!(!model.is_null());
 
         err = ptr::null_mut();
-        let sim = simlin_sim_new(model, false, &mut err as *mut *mut SimlinError);
+        let sim = simlin_sim_new(model, &mut err as *mut *mut SimlinError);
         expect_no_error(err, "sim_new");
         assert!(!sim.is_null());
 
@@ -1354,7 +1319,7 @@ fn test_systems_format_module_var_get_series() {
         assert!(err.is_null());
         assert!(!model.is_null());
 
-        let sim = simlin_sim_new(model, false, &mut err);
+        let sim = simlin_sim_new(model, &mut err);
         assert!(err.is_null(), "sim creation must succeed");
         assert!(!sim.is_null());
 
@@ -1705,7 +1670,7 @@ fn test_stock_with_both_conveyor_and_queue_rejected_via_ffi() {
 
         // sim_new defers the compile error; it returns a non-null sim.
         err = ptr::null_mut();
-        let sim = simlin_sim_new(model, false, &mut err as *mut *mut SimlinError);
+        let sim = simlin_sim_new(model, &mut err as *mut *mut SimlinError);
         assert!(!sim.is_null(), "sim_new returns a sim (error is deferred)");
 
         // The rejection surfaces on the first run, naming the offending stock.

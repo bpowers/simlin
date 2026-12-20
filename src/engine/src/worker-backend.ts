@@ -17,7 +17,7 @@
 
 import type { EngineBackend, ProjectHandle, ModelHandle, SimHandle, SimEngine, SimResults } from './backend';
 import type { ErrorDetail, SimlinJsonFormat } from './internal/types';
-import type { Loop, Link } from './types';
+import type { Link, LoopList } from './types';
 import type { JsonProjectPatch } from './json-types';
 import type { WasmConfig, WasmSourceProvider } from '@simlin/engine/internal/wasm';
 import type { WorkerRequest, WorkerResponse } from './worker-protocol';
@@ -491,8 +491,8 @@ export class WorkerBackend implements EngineBackend {
     }));
   }
 
-  modelGetLoops(handle: ModelHandle): Promise<Loop[]> {
-    return this.sendRequest<Loop[]>((requestId) => ({
+  modelGetLoops(handle: ModelHandle): Promise<LoopList> {
+    return this.sendRequest<LoopList>((requestId) => ({
       type: 'modelGetLoops',
       requestId,
       handle,
@@ -537,12 +537,11 @@ export class WorkerBackend implements EngineBackend {
 
   // ---- Sim operations ----
 
-  simNew(modelHandle: ModelHandle, enableLtm: boolean, engine?: SimEngine): Promise<SimHandle> {
+  simNew(modelHandle: ModelHandle, engine?: SimEngine): Promise<SimHandle> {
     return this.sendRequest<SimHandle>((requestId) => ({
       type: 'simNew',
       requestId,
       modelHandle,
-      enableLtm,
       engine,
     }));
   }
@@ -643,6 +642,14 @@ export class WorkerBackend implements EngineBackend {
   simGetLinks(handle: SimHandle): Promise<Link[]> {
     return this.sendRequest<Link[]>((requestId) => ({
       type: 'simGetLinks',
+      requestId,
+      handle,
+    }));
+  }
+
+  simGetLoops(handle: SimHandle): Promise<LoopList> {
+    return this.sendRequest<LoopList>((requestId) => ({
+      type: 'simGetLoops',
       requestId,
       handle,
     }));

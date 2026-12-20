@@ -1,13 +1,7 @@
-"""Tests for the surfaced LTM loop-enumeration mode and macro/module-internal
-link collapsing.
+"""The links between a model's variables, with what a run says of each; and what a run
+says of its loops where they have no scores.
 
-Task A: ``Run.ltm_mode`` / ``Sim.get_ltm_mode()`` expose whether LTM ran in
-exhaustive (Johnson enumeration) or discovery (post-simulation) mode,
-or was disabled entirely.
-
-Task B: ``Sim.get_links(include_internal=False)`` (the default) collapses
-macro/module-internal synthetic nodes out of the causal graph while preserving
-the contribution that flows *through* them as a composite edge.
+A link through a macro is one link, from what goes in to the variable the macro is of.
 """
 
 from __future__ import annotations
@@ -18,7 +12,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 import simlin
-from simlin import LtmMode
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -57,10 +50,8 @@ def _smooth_feedback_model() -> simlin.Model:
 def _large_scc_model(total_nodes: int) -> simlin.Model:
     """Build a single-SCC chain of `total_nodes` variables.
 
-    Mirrors the engine's `build_chain_scc_project`: a stock closes a chain of
-    auxes through a flow, forming one strongly-connected component whose node
-    count is `total_nodes`. Above MAX_LTM_SCC_NODES (50) the LTM pipeline
-    auto-flips to discovery mode.
+    A stock closes a chain of auxes through a flow: one loop through
+    `total_nodes` variables.
     """
     assert total_nodes >= 3
     aux_count = total_nodes - 2
@@ -79,43 +70,18 @@ def _large_scc_model(total_nodes: int) -> simlin.Model:
     return model
 
 
-class TestLtmMode:
-    """Run.ltm_mode / Sim.get_ltm_mode() surface the resolved enumeration mode."""
+class TestLoops:
+    """A run has its loops when it is asked for them, however it was made."""
 
-    def test_exhaustive_on_logistic_growth(self, logistic_model: simlin.Model) -> None:
-        """A small model enumerates loops exhaustively (the task's named case)."""
-        run = logistic_model.run(analyze_loops=True)
-        assert run.ltm_mode == "exhaustive"
-
-    def test_sim_get_ltm_mode_returns_enum(self, logistic_model: simlin.Model) -> None:
-        with logistic_model.simulate(enable_ltm=True) as sim:
-            assert sim.get_ltm_mode() is LtmMode.EXHAUSTIVE
-
-    def test_disabled_when_loops_not_analyzed(self, logistic_model: simlin.Model) -> None:
-        """Without LTM the mode is `disabled`, distinguishing it from an empty
-        loop set."""
-        run = logistic_model.run(analyze_loops=False)
-        assert run.ltm_mode == "disabled"
-
-    def test_sim_disabled_without_ltm(self, logistic_model: simlin.Model) -> None:
-        with logistic_model.simulate(enable_ltm=False) as sim:
-            assert sim.get_ltm_mode() is LtmMode.DISABLED
-
-    def test_discovery_on_large_scc(self) -> None:
-        """A model whose SCC exceeds MAX_LTM_SCC_NODES (50) auto-flips to
-        discovery mode -- the signal a user otherwise cannot observe."""
-        model = _large_scc_model(51)
-        run = model.run(analyze_loops=True)
-        assert run.ltm_mode == "discovery"
-
-    def test_stays_exhaustive_just_below_threshold(self) -> None:
-        model = _large_scc_model(49)
-        run = model.run(analyze_loops=True)
-        assert run.ltm_mode == "exhaustive"
+    def test_a_long_loop_is_a_loop(self) -> None:
+        """A loop through many variables is found like any other."""
+        run = _large_scc_model(80).run()
+        assert run.loops_complete
+        assert [len(loop) for loop in run.loops] == [80]
 
 
-class TestGetLinksCollapse:
-    """get_links() collapses macro/module-internal synthetic nodes by default."""
+class TestLinksThroughMacros:
+    """A link through a macro is one link, whatever is asked for."""
 
     @staticmethod
     def _is_synthetic(name: str) -> bool:
@@ -125,9 +91,9 @@ class TestGetLinksCollapse:
 
     def test_default_view_hides_synthetic_nodes(self) -> None:
         model = _smooth_feedback_model()
-        with model.simulate(enable_ltm=True) as sim:
+        with model.simulate() as sim:
             sim.run_to_end()
-            links = sim.get_links()  # include_internal defaults to False
+            links = sim.get_links()
 
         for link in links:
             assert not self._is_synthetic(link.from_var), (
@@ -142,7 +108,7 @@ class TestGetLinksCollapse:
         collapses to one composite edge `level -> smoothed_level` -- the macro's
         contribution is preserved, not deleted (LTM ref 6.4)."""
         model = _smooth_feedback_model()
-        with model.simulate(enable_ltm=True) as sim:
+        with model.simulate() as sim:
             sim.run_to_end()
             collapsed = sim.get_links()
 
@@ -151,29 +117,11 @@ class TestGetLinksCollapse:
             f"composite level -> smoothed_level edge missing; got {sorted(edges)}"
         )
 
-    def test_include_internal_exposes_raw_graph(self) -> None:
-        """include_internal=True returns the raw graph with synthetic nodes,
-        and there are strictly more edges than the collapsed view (the
-        synthetic chain is split into halves)."""
-        model = _smooth_feedback_model()
-        with model.simulate(enable_ltm=True) as sim:
-            sim.run_to_end()
-            raw = sim.get_links(include_internal=True)
-            collapsed = sim.get_links(include_internal=False)
-
-        raw_nodes = {lk.from_var for lk in raw} | {lk.to_var for lk in raw}
-        assert any(self._is_synthetic(n) for n in raw_nodes), (
-            "raw view should expose at least one synthetic macro node"
-        )
-        # Collapsing the two-edge `level -> smth1 -> smoothed_level` chain (plus
-        # dropping the dangling synthetic arg-helper edge) yields fewer edges.
-        assert len(collapsed) < len(raw)
-
     def test_collapsed_composite_carries_score(self) -> None:
         """The collapsed edge through the macro carries a composite score
         series (the product of its links' scores), not a dropped/None score."""
         model = _smooth_feedback_model()
-        with model.simulate(enable_ltm=True) as sim:
+        with model.simulate() as sim:
             sim.run_to_end()
             collapsed = sim.get_links()
 
@@ -226,7 +174,7 @@ class TestScoredInputCount:
 
     def test_scored_input_count_matches_group_size(self) -> None:
         model = _predator_prey_model()
-        with model.simulate(enable_ltm=True) as sim:
+        with model.simulate() as sim:
             sim.run_to_end()
             links = sim.get_links()
 
@@ -271,7 +219,7 @@ class TestScoredInputCount:
         from simlin import links_by_target
 
         model = _predator_prey_model()
-        with model.simulate(enable_ltm=True) as sim:
+        with model.simulate() as sim:
             sim.run_to_end()
             links = sim.get_links()
 
@@ -299,7 +247,7 @@ class TestRelativeLinkScore:
 
     def test_relative_score_roundtrips_and_is_bounded(self) -> None:
         model = _predator_prey_model()
-        with model.simulate(enable_ltm=True) as sim:
+        with model.simulate() as sim:
             sim.run_to_end()
             links = sim.get_links()
 
@@ -335,7 +283,7 @@ class TestRelativeLinkScore:
         import numpy as np
 
         model = _predator_prey_model()
-        with model.simulate(enable_ltm=True) as sim:
+        with model.simulate() as sim:
             sim.run_to_end()
             links = sim.get_links()
 
@@ -359,7 +307,7 @@ class TestRelativeLinkScore:
         than ranking by mean |raw|, because raw scores are incomparable across
         targets (some exceed 1)."""
         model = _predator_prey_model()
-        with model.simulate(enable_ltm=True) as sim:
+        with model.simulate() as sim:
             sim.run_to_end()
             links = [lk for lk in sim.get_links() if lk.has_score()]
 
@@ -382,120 +330,33 @@ class TestRelativeLinkScore:
         assert raw_keys != rel_keys, "raw and relative rankings should differ on this model"
 
 
-class TestRunLtmDegradation:
-    """Model.run() degrades gracefully when LTM cannot be enabled, and explains
-    discovery mode instead of silently returning an empty loop list."""
+class TestRun:
+    """Model.run() says what is wrong, and nothing where nothing is."""
 
-    def test_run_falls_back_when_ltm_compile_fails(
+    def test_run_raises_what_simulate_raises(
         self, logistic_model: simlin.Model, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """When the LTM-instrumented compile fails (e.g. a very large model
-        exceeding the engine's bytecode slot limit), run() must warn, retry
-        without LTM, and still return correct results -- not raise."""
-        from simlin.errors import SimlinRuntimeError
-
-        real_simulate = simlin.Model.simulate
-
-        def failing_ltm_simulate(
-            self: simlin.Model,
-            overrides: dict[str, float] | None = None,
-            enable_ltm: bool = False,
-        ) -> simlin.Sim:
-            if enable_ltm:
-                raise SimlinRuntimeError(
-                    "Create simulation failed: model 'main' requires 171498 result "
-                    "slots, which exceeds the bytecode VM's addressable limit"
-                )
-            return real_simulate(self, overrides=overrides, enable_ltm=enable_ltm)
-
-        monkeypatch.setattr(simlin.Model, "simulate", failing_ltm_simulate)
-
-        with pytest.warns(RuntimeWarning, match="loop analysis"):
-            run = logistic_model.run(analyze_loops=True)
-
-        # The fallback run is a real, correct simulation without LTM.
-        assert run.ltm_mode == "disabled"
-        assert not run.results.empty
-
-    def test_run_falls_back_when_ltm_run_to_end_fails(
-        self, logistic_model: simlin.Model, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """The engine defers compile errors from sim creation to run time
-        (sim_new stores them as vm_error; run_to_end reports them) -- this is
-        exactly how the too-many-result-slots error surfaces on C-LEARN. The
-        fallback must cover that path, not just simulate()-time failures."""
-        from simlin.errors import SimlinRuntimeError
-
-        real_run_to_end = simlin.Sim.run_to_end
-        calls = {"n": 0}
-
-        def failing_first_run(self: simlin.Sim) -> None:
-            calls["n"] += 1
-            if calls["n"] == 1:
-                raise SimlinRuntimeError(
-                    "Run simulation to end failed: model 'main' requires 171597 "
-                    "result slots, which exceeds the bytecode VM's addressable limit"
-                )
-            real_run_to_end(self)
-
-        monkeypatch.setattr(simlin.Sim, "run_to_end", failing_first_run)
-
-        with pytest.warns(RuntimeWarning, match="loop analysis"):
-            run = logistic_model.run(analyze_loops=True)
-
-        assert run.ltm_mode == "disabled"
-        assert not run.results.empty
-        assert calls["n"] == 2, "the run must have been retried without LTM"
-
-    def test_run_does_not_swallow_non_ltm_failures(
-        self, logistic_model: simlin.Model, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """A model that cannot compile at all (with or without LTM) must still
-        raise -- the fallback only covers LTM-specific failures."""
+        """There is no second try: a model that cannot run raises."""
         from simlin.errors import SimlinRuntimeError
 
         def always_failing_simulate(
             self: simlin.Model,
             overrides: dict[str, float] | None = None,
-            enable_ltm: bool = False,
         ) -> simlin.Sim:
             raise SimlinRuntimeError("model is broken")
 
         monkeypatch.setattr(simlin.Model, "simulate", always_failing_simulate)
 
         with pytest.raises(SimlinRuntimeError, match="model is broken"):
-            logistic_model.run(analyze_loops=True)
+            logistic_model.run()
 
-    def test_run_warns_on_discovery_mode_with_no_loops(self) -> None:
-        """A model that auto-flips to discovery mode (and has no pinned loops)
-        gets a warning explaining why run.loops is empty and what to do about
-        it; without the warning, an empty loop list is indistinguishable from
-        a loop-free model."""
-        model = _large_scc_model(51)
-        with pytest.warns(RuntimeWarning, match="discovery"):
-            run = model.run(analyze_loops=True)
-        assert run.ltm_mode == "discovery"
-        assert run.loops == ()
-
-    def test_run_does_not_warn_in_exhaustive_mode(self, logistic_model: simlin.Model) -> None:
-        """Small models (exhaustive mode) run without any warning."""
+    def test_run_does_not_warn(self, logistic_model: simlin.Model) -> None:
         import warnings as warnings_module
 
         with warnings_module.catch_warnings():
             warnings_module.simplefilter("error")  # any warning -> test failure
-            run = logistic_model.run(analyze_loops=True)
-        assert run.ltm_mode == "exhaustive"
-
-    def test_run_does_not_warn_when_loops_disabled(self) -> None:
-        """analyze_loops=False on a discovery-scale model is silent: the user
-        explicitly opted out of loop analysis."""
-        import warnings as warnings_module
-
-        model = _large_scc_model(51)
-        with warnings_module.catch_warnings():
-            warnings_module.simplefilter("error")
-            run = model.run(analyze_loops=False)
-        assert run.ltm_mode == "disabled"
+            assert logistic_model.run().loops
+            assert _large_scc_model(51).run().loops
 
     def test_run_rejects_removed_time_range_params(self, logistic_model: simlin.Model) -> None:
         """run() no longer accepts time_range/dt: they were silently ignored
@@ -507,63 +368,31 @@ class TestRunLtmDegradation:
             logistic_model.run(dt=0.5)  # type: ignore[call-arg]
 
 
-class TestLtmDiagnosticsThroughGetErrors:
-    """GH #466: LTM diagnostics (the auto-flip-to-discovery warning et al.) are
-    reachable through project.get_errors() once a simulation has been created
-    with enable_ltm=True, and stay hidden otherwise.
+class TestDiagnosticsOfLoops:
+    """That loops were asked for adds nothing to what is wrong with a model whose
+    loops have scores, and says of a model with a conveyor that its have none."""
 
-    pysimlin's project.get_errors() routes straight through the
-    simlin_project_get_errors FFI, and model.simulate(enable_ltm=True) routes
-    through simlin_sim_new(enable_ltm=true), so the binding inherits the fix
-    end to end without any pysimlin-side plumbing.
-    """
-
-    @staticmethod
-    def _has_discovery_warning(details: list[simlin.ErrorDetail]) -> bool:
-        return any("discovery mode" in (d.message or "") for d in details)
-
-    def test_auto_flip_warning_surfaces_after_ltm_simulate(self) -> None:
+    def test_a_long_loop_is_nothing_to_report(self) -> None:
         model = _large_scc_model(51)
         project = model.project
         assert project is not None
+        assert model.run().loops
+        assert project.get_errors() == []
 
-        # Before any LTM sim, no LTM diagnostic should surface.
-        assert not self._has_discovery_warning(project.get_errors())
-
-        # Creating an LTM-enabled sim records that LTM was requested.
-        with model.simulate(enable_ltm=True):
-            pass
-
-        assert self._has_discovery_warning(project.get_errors()), (
-            "auto-flip 'discovery mode' warning must reach project.get_errors() "
-            "after an enable_ltm=True simulation"
-        )
-
-    def test_no_ltm_diagnostics_without_ltm_request(self) -> None:
-        model = _large_scc_model(51)
+    def test_a_conveyors_loops_have_no_scores(self, logistic_growth_ltm_path: Path) -> None:
+        corpus = logistic_growth_ltm_path.parents[1]
+        model = simlin.load(corpus / "conveyors" / "minimal_conveyor.xmile")
         project = model.project
         assert project is not None
 
-        # A non-LTM sim must not make the LTM warning appear.
-        with model.simulate(enable_ltm=False):
-            pass
+        def degraded() -> list[simlin.ErrorDetail]:
+            return [d for d in project.get_errors() if "is degraded" in (d.message or "")]
 
-        assert not self._has_discovery_warning(project.get_errors()), (
-            "no LTM diagnostics when LTM was never requested"
-        )
-
-    def test_warning_surfaces_via_run_with_loop_analysis(self) -> None:
-        """The high-level Model.run(analyze_loops=True) path also creates an
-        LTM sim, so the auto-flip warning becomes reachable through
-        project.get_errors() afterward."""
-        model = _large_scc_model(51)
-        project = model.project
-        assert project is not None
-
-        with pytest.warns(RuntimeWarning, match="discovery"):
-            model.run(analyze_loops=True)
-
-        assert self._has_discovery_warning(project.get_errors())
+        run = model.run()
+        assert not run.results.empty
+        assert degraded() == [], "nobody asked for its loops"
+        assert (run.loops, run.dominant_periods, run.loops_complete) == ((), (), False)
+        assert [d.severity for d in degraded()] == [simlin.ErrorSeverity.WARNING]
 
 
 def _rk4_feedback_model() -> simlin.Model:
@@ -586,9 +415,8 @@ class TestLtmUnderRk4:
     """LTM runs under RK4 like under Euler: the scores are dt-step ratios
     reported at the saved steps (the engine's `ltm_integration_method` tests
     pin them equal to Euler's for a flow proportional to its stock, as this
-    one is), so `run()` neither warns nor falls back to a run without loop
-    analysis, and the project reports no errors afterwards (GH #466: LTM is an
-    analysis overlay, not part of the project's intrinsic validity).
+    one is), so `run()` does not warn, and the project reports no errors
+    afterwards (GH #466).
     """
 
     def test_rk4_run_analyzes_loops_without_warning(self) -> None:
@@ -597,15 +425,12 @@ class TestLtmUnderRk4:
         assert project is not None
         assert project.get_errors() == []
 
-        # run() defaults to analyze_loops=True -> an LTM sim; no fallback, no warning.
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             run = model.run()
         assert not run.results.empty
-        assert run.ltm_mode == "exhaustive"
         assert [loop.id for loop in run.loops] == ["r1"], "the births loop is scored"
 
-        # The RK4 model still reports no errors after the latched LTM run.
         assert project.get_errors() == []
 
     def test_rk4_run_then_check_reports_no_errors(self) -> None:
@@ -621,36 +446,3 @@ class TestLtmUnderRk4:
             f"check() must report no error-severity issues on a fine RK4 model "
             f"after an LTM run; got {error_issues}"
         )
-
-
-class TestLtmAdvisorySeverity:
-    """GH #466 follow-up (severity): the auto-flip advisory that get_errors now
-    surfaces must carry 'warning' severity through check(), not 'error'.
-    """
-
-    def test_auto_flip_advisory_has_warning_severity(self) -> None:
-        model = _large_scc_model(51)
-        project = model.project
-        assert project is not None
-
-        # The advisory is a warning, not an error, at the ErrorDetail level.
-        with model.simulate(enable_ltm=True):
-            pass
-        details = project.get_errors()
-        advisory = next(d for d in details if "discovery mode" in (d.message or ""))
-        assert advisory.severity == simlin.ErrorSeverity.WARNING
-
-    def test_auto_flip_advisory_check_severity_is_warning(self) -> None:
-        model = _large_scc_model(51)
-
-        # Drive an LTM run so the advisory is latched and reachable.
-        with pytest.warns(RuntimeWarning, match="discovery"):
-            model.run(analyze_loops=True)
-
-        issues = model.check()
-        advisory = next(i for i in issues if "discovery mode" in i.message)
-        assert advisory.severity == "warning", (
-            "the auto-flip advisory must surface as a warning in check(), not an error"
-        )
-        # And it must not be misclassified as an error-severity issue.
-        assert all(i.severity != "error" for i in issues if "discovery mode" in i.message)

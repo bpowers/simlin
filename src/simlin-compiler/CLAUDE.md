@@ -13,12 +13,14 @@ The root `CLAUDE.md` holds the development rules; this file is a map of where fu
     `library.rs` has the functions that are models without a project's having them (`TREND`, `SMTHN`, ...).
   - `notes.rs` has what is to be said of a variable as it is written, whether or not anything uses it: a flow listed twice, an equation for no element, an element without one, an equation still to be written.
   - `reads.rs` is what reads what, as the person wrote it: before modules and functions are expanded, and of an equation that is wrong too.
-  - `equation.rs` is a variable's clauses, `expression.rs` a tree, `reference.rs` which elements a reference reads, `array.rs` what has a variable made for it: `PREVIOUS`, `INIT`, `DELAY`, and the functions that give arrays.
+  - `equation.rs` is a variable's clauses, `expression.rs` a tree, `reference.rs` which elements a reference reads, `array.rs` what has a variable made for it: `PREVIOUS`, `INIT`, `DELAY`, a lookup in a table that is picked as the model runs, and the functions that give arrays.
 - `order.rs`: what is computed when, and in what order, taking apart the equations of variables whose elements wait for each other; `arrange.rs` then keeps such arrays with that dimension first.
 - `share.rs`, `emit/`: the ordered equations to a `program.rs`: values that are wanted twice are worked out once, equations for elements in one form together (`alike.rs`), and large reductions a position at a time (`large.rs`).
 - `machine.rs`: runs a program's instructions over one memory of numbers.
 - `run.rs`: the one run loop, which can stop at any step, be read and given other numbers, and go on.
   Running to the end is that loop with no step to stop at.
+  A `History` is what a run was made from and every number it was given, enough to make it again.
+- `loops/`: the feedback loops of a run, which it is asked for after it is made ("Loops" below).
 
 ## Units
 
@@ -77,8 +79,49 @@ What holds there:
 - **Nothing is deeper than the stack of a browser.**
   Every pass follows an expression on the stack, so the parser refuses one that is nested deeper than `DEEPEST`, which says what that rests on; a stack that overflows breaks the whole wasm module.
   A sum has no depth: whoever goes through a tree goes through the terms of a chain one after another (`Ast::terms`), and an expression that gets tall all the same is held in a variable of its own (`Lower::held`).
+  `Limits::tallest` says how tall, and tests lower it to take every equation apart.
   `the_deepest_there_can_be` runs each form at the limit on a small stack, here and for units, and `src/engine/tests/deep-equations.test.ts` does it with the module as built.
 - **What Vensim, Stella or XMILE does is cited or marked unverified** where the code depends on it.
+
+## Loops
+
+`loops/` works out which feedback loops drive a run, and when ([the method](/docs/reference/ltm--loops-that-matter.md)).
+It makes the run again from its `History`, by a program of its own, and gives a host plain data: `Loops` (loops, families, groups) from a `LoopSearch`, and `Links`.
+Nothing is asked of a run before it is made, and one that nobody asks for its loops pays nothing.
+
+- `split.rs` gives a variable to each thing that a loop counts as a step (a net flow, a reduction inside an equation, what a `PREVIOUS` takes), and finds the terms of sums; `links.rs` finds every link from what the equations read, and which can be scored together; `score.rs` works each target's own equation out again over the step before with one source moved.
+  A part of an equation that has a variable of its own (`Role::Part`: of a tall one, or what each table gives where one is picked as the model runs) is no step: it is worked out with the equation that reads it, so a long equation has the links of a short one.
+- `edges.rs` has those links as a search has them, with macros' insides left out; `search.rs` finds every loop whose links act at one time, within a limit of work, and `strong.rs` the strongest at each row where that is too many; `tally.rs` adds up what is seen, and `choose.rs` picks what is worth telling.
+  What is told is families, some two hundred at most, with their loops as far as there is room for their scores (`Ask::told`).
+- `report.rs` puts names to loops, families and links; `periods.rs` says which of some loops led and when.
+
+A `LoopSearch` is of a run, or of what the equations make (`of_structure`): those have no scores, and `settled.rs` says which links have a sign.
+A function there is one link however many it has inside, and of its ways one that does something goes before one that does nothing.
+Where nothing moves in a run it is of the structure too.
+
+What holds there:
+
+- **A score of exactly zero is no effect.**
+  With nothing moved an equation worked out again gives the run's own value to the last bit, whatever the run's program shares, so what does not act is not taken for something that does.
+- **A sign is stated without a run only where the equation settles it** (`settled.rs`): the target can only go one way as the source goes up, with a constant for its value and whatever else changes for anything that its own equation can give.
+  Never try the equation at a point: that is a sign at the point, and a run can show the other.
+  Of a run, what it did not move is settled in the same way by the values that it had.
+  The structure's loops can be asked for with the signs that links had in a run (`LoopSearch::of_structure_in_run`), where the equations settle none.
+- **Two sources are moved together only where no value reads both,** wanted as links or not (`links.rs`, `apart`).
+- **A loop passes a reduction once.**
+  A reduction in a person's equation is a node wherever it stands: at the top, in an argument, in what a `PREVIOUS` takes.
+  One inside a function is the function's, which is a step on the way and no node (`Flat::is_inside`).
+- **A link is all the ways there are** from one variable to another (`links`), as they are read and in each total of the equation, with all the elements of an array together.
+  Of the ways through a function the strongest is the function's, in a link as in a loop.
+- **A loop is measured against its group:** the places that all feed each other, elements each by themselves.
+- **No loop leads where elements of an array meet in a total** (`Ready::meeting`), which is one rule in one place because it may change.
+- **A family is known by its `id`,** which is made of what its loops go through, so it is one family in every run of a model and in its structure; a group has one as well.
+  The parts of an id are added up around a loop, so each has to be mixed well (`edges.rs`, `mix`): loops through the same variables in another order are another family.
+- **A family's share is all that its loops did,** with the sign of the larger part of them, so what an array's elements do is not lost where some of them go the other way.
+- **A host can say which loops are always told** (`finish`), by their variables as a set.
+- **Work is counted and not timed,** so an answer is the same on every machine; one that was cut short says so.
+
+`tests/loops_written_out.rs` holds the loops of random models to the definition: each score worked out by brute force over the model written out, by `tests/reader.rs`, and each cycle found by trying every path.
 
 ## The words
 
@@ -87,6 +130,8 @@ Each has one meaning in the code and its comments.
 - A **place** is an address in the machine's memory.
   (A finding's `Place` is where in a text it is.)
 - A **position** is where something is along one dimension or one axis: from 0 on in the code, from 1 on in an equation.
+- A **link** is from a place to a place whose equation reads it, and a **way** is one or more of them between variables that a person wrote.
+  A **family** is the loops through the same variables by the same ways, whatever the elements.
 - An **element** is its number in the whole array, the last dimension going fastest.
 - A **row** is what a run saves at one step.
   A **line** is what a sort, a rank or an allocation works on, along the last dimension of its argument.

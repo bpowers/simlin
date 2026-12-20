@@ -5,12 +5,22 @@
 /**
  * Run class for completed simulation results.
  *
- * A Run is a pure data holder containing the results of a completed
- * simulation, including time series data for all variables, overrides
- * used, and loop/link analysis. It has no WASM references.
+ * A Run holds the time series of every variable and the overrides used. Its loops
+ * and links are worked out when they are asked for, from the simulation that it is
+ * of: on a large model they take longer than the run, and the editor makes a run
+ * after every edit and reads neither.
  */
 
-import { Link, Loop } from './types';
+import { Link, LoopList } from './types';
+
+/**
+ * What a Run asks for its loops and links, and what it lets go of with them.
+ */
+export interface RunSource {
+  loops(): Promise<LoopList>;
+  links(): Promise<readonly Link[]>;
+  dispose(): Promise<void>;
+}
 
 /**
  * Data needed to construct a Run.
@@ -18,23 +28,24 @@ import { Link, Loop } from './types';
 export interface RunData {
   varNames: string[];
   results: Map<string, Float64Array>;
-  loops: readonly Loop[];
-  links: readonly Link[];
   stepCount: number;
   overrides: Record<string, number>;
+  source: RunSource;
 }
 
 /**
  * Results of a completed simulation run.
  *
- * Run is a pure data holder with no WASM access. All data is
- * pre-collected during Sim.getRun() or Model.run().
+ * Its series are its own. A run of `Model.run()` keeps the simulation that it is of,
+ * whose results are in wasm memory, until it is disposed or collected: dispose one
+ * whose loops nobody will ask for.
  */
 export class Run {
   private _varNames: string[];
   private _results: Map<string, Float64Array>;
-  private _loops: readonly Loop[];
-  private _links: readonly Link[];
+  private _loops: Promise<LoopList> | undefined;
+  private _links: Promise<readonly Link[]> | undefined;
+  private _source: RunSource;
   private _stepCount: number;
   private _overrides: Record<string, number>;
 
@@ -45,8 +56,7 @@ export class Run {
   constructor(data: RunData) {
     this._varNames = data.varNames;
     this._results = data.results;
-    this._loops = data.loops;
-    this._links = data.links;
+    this._source = data.source;
     this._stepCount = data.stepCount;
     this._overrides = { ...data.overrides };
   }
@@ -95,19 +105,31 @@ export class Run {
   }
 
   /**
-   * Get the model's feedback loops: empty unless the run was made with
-   * `analyzeLtm`. `Model.loops()` has them without a run.
+   * The feedback loops of the run, the most important first. They are worked out when
+   * first asked for. `Model.loops()` has the model's without a run.
    */
-  get loops(): readonly Loop[] {
-    return this._loops;
+  loops(): Promise<LoopList> {
+    return (this._loops ??= this._source.loops());
   }
 
   /**
-   * Get causal links with LTM scores: empty unless the run was made with
-   * `analyzeLtm`.
+   * The links between variables, with their scores, worked out when first asked for.
    */
-  get links(): readonly Link[] {
-    return this._links;
+  links(): Promise<readonly Link[]> {
+    return (this._links ??= this._source.links());
+  }
+
+  /**
+   * Let go of the simulation that the loops and links are worked out from. The
+   * series stay, and so do loops and links that were asked for before.
+   */
+  async dispose(): Promise<void> {
+    await this._source.dispose();
+  }
+
+  /** `dispose` for a using statement: nobody waits for a worker's answer. */
+  [Symbol.dispose](): void {
+    this._source.dispose().catch((e) => console.warn('Run dispose failed:', e));
   }
 
   /**

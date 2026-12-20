@@ -277,6 +277,82 @@ fn reductions() {
     );
 }
 
+/// The table to look up in can be picked as the model runs, by what picks an
+/// element of any array: it gives what the values of all the tables, were they a
+/// variable, would give by that index, before the first and past the last too.
+#[test]
+fn a_table_is_picked_as_an_element_is() {
+    let head = "dim D = a b c\ndim E = p q\nrun 0 to 5 by 0.5 save 0.5\ni = TIME - 1\nj = 1 + INT(TIME) MOD 2\nx[D] = D / 4\nz = TIME / 6\nk[D] = 4 - D\ntable t[a] = (0,1) (1,2)\ntable t[b] = (0,5) (1,9)\ntable t[c] = (0,3) (0.5,30) (1,3)\ntable w[a,p] = (0,1) (1,2)\ntable w[a,q] = (0,10) (1,20)\ntable w[b,p] = (0,3) (1,4)\ntable w[b,q] = (0,30) (1,40)\ntable w[c,p] = (0,5) (1,6)\ntable w[c,q] = (0,50) (1,60)\none[D] = (0,1) (1,3)\nall[D,E] = (0,1) (1,3)";
+    for (picked, named) in [
+        ("y = LOOKUP(t[i], z)", "u[D] = LOOKUP(t[D], z)\ny = u[i]"),
+        ("y = LOOKUP(one[i], z)", "u[D] = LOOKUP(one, z)\ny = u[i]"),
+        (
+            "v[D] = LOOKUP(all[D - 1,j], z)\ny = v[b] + (IF v[a] > 0 THEN 100 ELSE 0)",
+            "u[E] = LOOKUP(one, z)\ny = u[j]",
+        ),
+        // An element's name is the element, whatever else has it.
+        ("b = 3\ny = LOOKUP(t[b], z)", "y = LOOKUP(t[D.b], z)"),
+        // Along one dimension, the other or both.
+        (
+            "y = LOOKUP(w[b,j], z)",
+            "u[E] = LOOKUP(w[b,E], z)\ny = u[j]",
+        ),
+        (
+            "y = LOOKUP(w[i,q], z)",
+            "u[D] = LOOKUP(w[D,q], z)\ny = u[i]",
+        ),
+        (
+            "y = LOOKUP(w[i,j], z)",
+            "u[D,E] = LOOKUP(w[D,E], z)\ny = u[i,j]",
+        ),
+        // For each element of an equation, by what each has.
+        (
+            "v[D] = LOOKUP(w[D,j], x[D])\ny = v[b]",
+            "u[D,E] = LOOKUP(w[D,E], x[D])\nv[D] = u[D,j]\ny = v[b]",
+        ),
+        (
+            "v[D] = LOOKUP(t[k[D]], x[D] + z)\ny = v[a]",
+            "y = LOOKUP(t[c], x[a] + z)",
+        ),
+        // In a reduction, and with one in what is looked up.
+        (
+            "y = SUM(LOOKUP(w[*,j], x[*]))",
+            "u[D,E] = LOOKUP(w[D,E], x[D])\ny = SUM(u[*,j])",
+        ),
+        (
+            "y = SUM(LOOKUP(t[k[*]], x[*]))",
+            "y = LOOKUP(t[c], x[a]) + LOOKUP(t[b], x[b]) + LOOKUP(t[a], x[c])",
+        ),
+        (
+            "y = LOOKUP(t[j], SUM(x[*]) / 2) + PREVIOUS(LOOKUP(t[j], z), 7)",
+            "u[D] = LOOKUP(t[D], SUM(x[*]) / 2)\no[D] = LOOKUP(t[D], z)\ny = u[j] + PREVIOUS(o[j], 7)",
+        ),
+        (
+            "y = LOOKUP_EXTRAPOLATE(t[j], 2 + z) + LOOKUP_FORWARD(t[j], z)",
+            "u[D] = LOOKUP_EXTRAPOLATE(t[D], 2 + z)\no[D] = LOOKUP_FORWARD(t[D], z)\ny = u[j] + o[j]",
+        ),
+    ] {
+        let run = |text: &str, compile: &dyn Fn(&str) -> Result<_, Vec<Finding>>| {
+            let text = format!("{head}\n{text}");
+            let (compiled, specs) = compile(&text).unwrap_or_else(|f| panic!("{text}\n{f:?}"));
+            let mut run = Run::new(compiled, specs).unwrap();
+            run.to_end().unwrap();
+            let bits = series(&run, "y").into_iter();
+            bits.map(|v| if v.is_nan() { 0 } else { v.to_bits() })
+                .collect::<Vec<_>>()
+        };
+        let named = run(named, &|text| compile(text, Limits::default()));
+        for limits in [Limits::default(), in_loops(), in_parts()] {
+            assert_eq!(
+                run(picked, &|text| compile(text, limits)),
+                named,
+                "{picked}"
+            );
+        }
+        assert_eq!(run(picked, &compile_alone), named, "{picked}");
+    }
+}
+
 #[test]
 fn functions_that_give_arrays() {
     let base = format!("{BASE}\nk[a] = 2\nk[b] = 1\nk[c] = 0");

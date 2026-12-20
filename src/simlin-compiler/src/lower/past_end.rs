@@ -8,7 +8,7 @@
 //! element has its own.
 
 use super::notes::element_name;
-use super::{Equation, Flat, point, set_of};
+use super::{Equation, Flat, Var, point, set_of};
 use crate::arithmetic::truthy;
 use crate::dims::{MapId, NONE};
 use crate::finding::{Finding, FindingKind, Misread, Place};
@@ -33,14 +33,21 @@ pub fn reads_of_none(flat: &Flat, project: &Project) -> Vec<Finding> {
         let whose = VarId(v as u32);
         for range in [var.equations, var.initial] {
             for e in flat.equations(range) {
+                let of = flat.var(e.text.map_or(whose, |text| text.var));
+                let more = &var.dims[both(var, of).len()..];
+                let each_is: u32 = more.iter().map(|d| d.len).product();
                 let mut told: Vec<(ExprId, Missing)> = Vec::new();
                 let mut look = |miss: Miss, guards: &[Guard]| {
                     let which = (miss.x, miss.missing);
-                    if told.contains(&which) {
+                    // Of a table that is picked as the model runs nobody knows that
+                    // it will be.
+                    let is_picked = matches!(miss.missing, Missing::Points(_)) && miss.x == e.x;
+                    if told.contains(&which) || is_picked && !more.is_empty() {
                         return;
                     }
                     let mut elements: Map<u32, ()> = Map::default();
                     each(flat, e, &miss, guards, &mut |element, before| {
+                        let element = element / each_is;
                         if elements.insert(element, ()).is_none() {
                             out.push(said(flat, project, (whose, e), element, &miss, before));
                         }
@@ -54,6 +61,13 @@ pub fn reads_of_none(flat: &Flat, project: &Project) -> Vec<Finding> {
         }
     }
     out
+}
+
+/// The dimensions of a variable that are those of the one whose text it is of. What
+/// was made on the way can be over more, which nobody has names for.
+fn both<'a>(var: &Var, of: &'a Var) -> &'a [Axis] {
+    let same = var.dims.iter().zip(&of.dims).take_while(|(a, b)| a == b);
+    &of.dims[..same.count()]
 }
 
 /// What is said of the equation for an element of a variable that reads
@@ -72,12 +86,16 @@ fn said(
     let whose = e.text.map_or(v, |text| text.var);
     let (var, of) = (flat.var(v), flat.var(whose));
     let outer = flat.scopes[var.scope as usize].outer.len();
-    let element = element_name(&flat.dims, &flat.names, element, &var.dims);
+    let dims = both(var, of);
+    let element = element_name(&flat.dims, &flat.names, element, dims);
     let (own, is_own) = if v == whose {
         let own: Vec<&str> = element.split(',').skip(outer).collect();
         (own.join(","), var.dims.len() > outer)
     } else {
-        (element.clone(), !of.dims.is_empty() && var.dims == of.dims)
+        (
+            element.clone(),
+            !of.dims.is_empty() && dims.len() == of.dims.len(),
+        )
     };
     let the_equation = if element.is_empty() {
         "the equation".to_string()

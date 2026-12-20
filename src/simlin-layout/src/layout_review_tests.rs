@@ -841,8 +841,6 @@ fn test_diff_clouds_wires_attached_to_uid_for_unattached_flow_point() {
     // Metadata says "f" has no from_stock (needs source cloud)
     let metadata = ComputedMetadata {
         chains: Vec::new(),
-        feedback_loops: Vec::new(),
-        dominant_periods: Vec::new(),
         dep_graph: BTreeMap::new(),
         reverse_dep_graph: BTreeMap::new(),
         constants: BTreeSet::new(),

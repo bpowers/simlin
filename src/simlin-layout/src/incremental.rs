@@ -22,7 +22,7 @@ use super::metadata::ComputedMetadata;
 use super::scene::{Kind, rect_around};
 use super::state::{LayoutState, NewElements};
 use super::text::default_wrapping;
-use super::{compose, compute_dependency_metadata, generate_best_layout, insert};
+use super::{compose, compute_metadata, generate_best_layout, insert};
 
 /// The seed placements are searched from.
 const SEED: u64 = 42;
@@ -1198,7 +1198,7 @@ pub fn incremental_layout(
 
     let not_found = || format!("model '{}' not found in project", model_name);
     let model = project.get_model(model_name).ok_or_else(not_found)?;
-    let metadata = compute_dependency_metadata(project, model_name).ok_or_else(not_found)?;
+    let metadata = compute_metadata(project, model_name).ok_or_else(not_found)?;
 
     let sane;
     let old_view = match sanitized(old_view) {

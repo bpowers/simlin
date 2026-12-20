@@ -22,7 +22,7 @@ use crate::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticError, Diagnos
 /// its models come to, those of a conveyor's parts too. For a host that does not
 /// want it compiled: a [`super::Compilation`] has the same among its diagnostics.
 pub fn check(project: &datamodel::Project) -> Vec<Diagnostic> {
-    let main = project.default_model().map_or("main", |m| &m.name);
+    let main = project.default_model_name();
     let mut given = super::project::project(project, main);
     let parts = add_parts(project, &mut given);
     let found = simlin_compiler::check_units(&given).into_iter();

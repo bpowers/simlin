@@ -19,8 +19,8 @@ use anyhow::Context as _;
 use crate::errors::AccessError;
 use crate::types::{ErrorOutput, SourceFormat};
 
-/// Resolve the model name to use, falling back to the first model when the
-/// requested name is "main" and no model is literally named "main".
+/// Resolve the model name to use, falling back to the project's default model when
+/// the requested name is "main" and no model is literally named "main".
 ///
 /// This allows tools to use "main" as a default that works for both
 /// projects with a model named "main" and single-model projects imported
@@ -35,10 +35,8 @@ pub(crate) fn resolve_model_name<'a>(
         // exact match.
         return &m.name;
     }
-    if requested == "main"
-        && let Some(first) = project.models.first()
-    {
-        return &first.name;
+    if requested == "main" {
+        return project.default_model_name();
     }
     requested
 }

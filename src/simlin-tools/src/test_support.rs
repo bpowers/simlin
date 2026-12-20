@@ -2,25 +2,20 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
-//! What the tools' tests share: a host's side of a call (a project, the database
-//! it keeps for the analysis of loops, a revision) and the fixtures.
-
-use std::cell::RefCell;
+//! What the tools' tests share: a host's side of a call (a project and its
+//! revision) and the fixtures.
 
 use serde_json::Value;
 
 use simlin_base::datamodel::{self, Project};
-use simlin_engine::db::{SimlinDb, SourceProject};
 use simlin_engine::test_common::TestProject;
 
 use super::{Session, ToolOutput, Workspace};
 
-/// A project as a host holds one for tool calls: the datamodel, the database it
-/// keeps for the calls that analyze loops, and the revision the host would
-/// report.
+/// A project as a host holds one for tool calls: the datamodel, and the revision
+/// the host would report.
 pub(crate) struct Host {
     pub project: Project,
-    pub loops: RefCell<Option<SimlinDb>>,
     pub revision: u64,
 }
 
@@ -28,21 +23,12 @@ impl Host {
     pub fn new(project: Project) -> Host {
         Host {
             project,
-            loops: RefCell::default(),
             revision: 0,
         }
     }
 
     pub fn from_test_project(project: &TestProject) -> Host {
         Host::new(project.build_datamodel())
-    }
-
-    /// The host's database with the project in it, as a call that analyzes
-    /// loops has it.
-    pub fn loops_db(&mut self) -> (&mut SimlinDb, SourceProject) {
-        let db = self.loops.get_mut().get_or_insert_with(SimlinDb::default);
-        let source = db.sync(&self.project);
-        (db, source)
     }
 
     /// Replace the project and advance the revision: what a host does when an
@@ -96,7 +82,6 @@ impl Host {
     ) -> ToolOutput {
         let ws = Workspace {
             project: &self.project,
-            loops: &self.loops,
             revision: self.revision,
             waiting: Some(waiting),
             cancelled: None,
@@ -148,7 +133,6 @@ impl Host {
     pub fn workspace(&mut self) -> Workspace<'_> {
         Workspace {
             project: &self.project,
-            loops: &self.loops,
             revision: self.revision,
             waiting: None,
             cancelled: None,

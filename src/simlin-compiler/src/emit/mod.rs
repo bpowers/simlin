@@ -68,7 +68,47 @@ struct Emit<'a> {
 
 /// Compiles the equations of a plan.
 pub fn emit(flat: &Flat, plan: &Plan, limits: &Limits) -> Program {
-    program(flat, plan, limits, true)
+    program(flat, plan, limits, true, &[], &[]).0
+}
+
+/// Equations to work out once more, each by itself, over the memory of a program
+/// at any step. They share nothing with the program's own. Some have others before
+/// them, whose values then go where they always do.
+#[derive(Clone, Default, Debug)]
+pub struct Again {
+    /// For each equation asked for, its instructions and how many values they
+    /// give.
+    pub equations: Vec<(Vec<Instruction>, u32)>,
+    /// Where each puts its values, side by side in the order of the points of
+    /// its outer axes: a place that no variable has.
+    pub to: u32,
+}
+
+/// The same program, in which each variable that `own` holds has a place of its
+/// own, whatever it is another name for, and what works out the equations of
+/// `again` once more.
+pub fn emit_again(
+    flat: &Flat,
+    plan: &Plan,
+    limits: &Limits,
+    own: &[bool],
+    again: &[Vec<u32>],
+) -> (Program, Again) {
+    program(flat, plan, limits, true, own, again)
+}
+
+/// Where such a program has its variables: one with no instructions yet.
+pub fn places(flat: &Flat, plan: &Plan, own: &[bool]) -> Program {
+    layout(flat, plan, &names_for(flat, own))
+}
+
+/// The variables that are another by a second name, but for those that are to
+/// have a place of their `own`.
+fn names_for(flat: &Flat, own: &[bool]) -> Vec<Option<(VarId, u32)>> {
+    let mut same = aliases(flat);
+    let own = same.iter_mut().zip(own).filter(|(_, own)| **own);
+    own.for_each(|(same, _)| *same = None);
+    same
 }
 
 /// The same with nothing shared: every variable has a place of its own, and
@@ -76,12 +116,19 @@ pub fn emit(flat: &Flat, plan: &Plan, limits: &Limits) -> Program {
 /// the same values bit for bit, so a run of it is a check on what is shared.
 #[cfg(test)]
 pub fn emit_alone(flat: &Flat, plan: &Plan, limits: &Limits) -> Program {
-    program(flat, plan, limits, false)
+    program(flat, plan, limits, false, &[], &[]).0
 }
 
-fn program(flat: &Flat, plan: &Plan, limits: &Limits, shares: bool) -> Program {
+fn program(
+    flat: &Flat,
+    plan: &Plan,
+    limits: &Limits,
+    shares: bool,
+    own: &[bool],
+    again: &[Vec<u32>],
+) -> (Program, Again) {
     let same = if shares {
-        aliases(flat)
+        names_for(flat, own)
     } else {
         vec![None; flat.vars.len()]
     };
@@ -90,7 +137,7 @@ fn program(flat: &Flat, plan: &Plan, limits: &Limits, shares: bool) -> Program {
     program.tables = flat.tables.iter().cloned().chain([Table::none()]).collect();
     let temporaries = program.image.len() as u32;
     let Some(equation) = flat.equations.first() else {
-        return program;
+        return (program, Again::default());
     };
     let mut e = Emit {
         flat,
@@ -185,7 +232,10 @@ fn program(flat: &Flat, plan: &Plan, limits: &Limits, shares: bool) -> Program {
             &mut e.program.advance
         }) = out;
     }
-    e.finish()
+    // What is kept is of the step that worked it out.
+    e.kept.clear();
+    let again = again.iter().map(|all| e.by_themselves(all)).collect();
+    e.finish(again)
 }
 
 /// Gives each variable a place: first what has a state, then what changes from
@@ -341,6 +391,24 @@ impl<'a> Emit<'a> {
         }
     }
 
+    /// Instructions that work out some equations in order and put the values of
+    /// the last side by side in the first temporaries, and how many those are.
+    fn by_themselves(&mut self, all: &[u32]) -> (Vec<Instruction>, u32) {
+        let mut n = 0;
+        for (left, &i) in (0..all.len()).rev().zip(all) {
+            self.begin(i);
+            if left > 0 {
+                self.assign(self.program.slots[self.equation.var.0 as usize].at);
+                continue;
+            }
+            let axes = set_of(self.equation.outer as usize);
+            n = self.size(axes);
+            let to = self.temporary(n);
+            self.into(self.equation.x, axes, to);
+        }
+        (std::mem::take(&mut self.out), n)
+    }
+
     fn begin(&mut self, i: u32) {
         self.equation = &self.flat.equations[i as usize];
         self.top = self.temporaries;
@@ -470,7 +538,7 @@ impl<'a> Emit<'a> {
     }
 
     /// Puts the pool after the temporaries.
-    fn finish(mut self) -> Program {
+    fn finish(mut self, mut again: Vec<(Vec<Instruction>, u32)>) -> (Program, Again) {
         let base = self.high;
         let fix = |p: &mut u32| {
             if *p & POOL != 0 {
@@ -486,6 +554,7 @@ impl<'a> Emit<'a> {
             &mut p.lag,
         ]
         .into_iter()
+        .chain(again.iter_mut().map(|a| &mut a.0))
         .flatten()
         {
             [&mut i.d, &mut i.a, &mut i.b, &mut i.c]
@@ -495,7 +564,8 @@ impl<'a> Emit<'a> {
         p.places.iter_mut().for_each(fix);
         p.image.resize(base as usize, 0.0);
         p.image.extend(&self.pool);
-        self.program
+        let (equations, to) = (again, self.temporaries);
+        (self.program, Again { equations, to })
     }
 }
 

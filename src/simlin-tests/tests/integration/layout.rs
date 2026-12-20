@@ -7,16 +7,14 @@ use std::fs::File;
 use std::io::BufReader;
 
 use simlin_base::common::canonicalize;
-use simlin_base::datamodel::{self, ViewElement};
+use simlin_base::datamodel::ViewElement;
 use simlin_diagram::constants::{STOCK_HEIGHT, STOCK_WIDTH};
-use simlin_engine::analysis::analyze_model;
-use simlin_engine::db::{SimlinDb, sync_from_datamodel, sync_from_datamodel_incremental};
 use simlin_engine::test_common::TestProject;
 use simlin_formats::open_xmile;
 use simlin_layout::config::LayoutConfig;
 use simlin_layout::cost::{Term, view_cost};
 use simlin_layout::{
-    compute_layout_metadata, generate_best_layout, generate_layout, generate_layout_with_config,
+    compute_metadata, generate_best_layout, generate_layout, generate_layout_with_config,
 };
 
 /// The main model name in single-model XMILE files is the empty string;
@@ -260,8 +258,8 @@ fn test_layout_logistic_growth() {
 #[test]
 fn test_layout_modules_hares_and_foxes_has_module_links() {
     let project = load_project("test/modules_hares_and_foxes/modules_hares_and_foxes.stmx");
-    let metadata = compute_layout_metadata(&project, MAIN_MODEL)
-        .expect("hares_and_foxes metadata should compute");
+    let metadata =
+        compute_metadata(&project, MAIN_MODEL).expect("hares_and_foxes metadata should compute");
 
     let hares_deps = metadata
         .dep_graph
@@ -481,111 +479,11 @@ fn test_layout_link_uids_reference_existing_elements() {
 }
 
 #[test]
-fn test_ltm_populates_loop_importance() {
+fn test_compute_metadata_chains_sorted() {
     use simlin_layout::compute_metadata;
-
-    // The logistic growth model has known feedback loops; LTM should
-    // populate importance_series for at least one.
-    let project = load_project("test/logistic_growth_ltm/logistic_growth.stmx");
-    let metadata = compute_metadata(&project, MAIN_MODEL).unwrap();
-
-    assert!(
-        !metadata.feedback_loops.is_empty(),
-        "logistic growth model should have at least one detected feedback loop"
-    );
-
-    let has_importance = metadata
-        .feedback_loops
-        .iter()
-        .any(|fl| !fl.importance_series.is_empty());
-    assert!(
-        has_importance,
-        "at least one feedback loop should have a non-empty importance series"
-    );
-}
-
-#[test]
-fn test_ltm_detects_polarity() {
-    use simlin_engine::ltm_dominance::LoopPolarity;
-    use simlin_layout::compute_metadata;
-
-    let project = load_project("test/logistic_growth_ltm/logistic_growth.stmx");
-    let metadata = compute_metadata(&project, MAIN_MODEL).unwrap();
-
-    // The logistic growth model should have both reinforcing and balancing loops.
-    let has_reinforcing = metadata
-        .feedback_loops
-        .iter()
-        .any(|fl| fl.polarity == LoopPolarity::Reinforcing);
-    let has_balancing = metadata
-        .feedback_loops
-        .iter()
-        .any(|fl| fl.polarity == LoopPolarity::Balancing);
-    assert!(
-        has_reinforcing || has_balancing,
-        "LTM should detect at least one loop with a definite polarity"
-    );
-}
-
-#[test]
-fn test_loops_sorted_by_average_importance() {
-    use simlin_layout::compute_metadata;
-
-    let project = load_project("test/logistic_growth_ltm/logistic_growth.stmx");
-    let metadata = compute_metadata(&project, MAIN_MODEL).unwrap();
-
-    // Verify descending sort by average importance.
-    for pair in metadata.feedback_loops.windows(2) {
-        assert!(
-            pair[0].average_importance() >= pair[1].average_importance(),
-            "feedback loops should be sorted descending by average importance: {} >= {}",
-            pair[0].average_importance(),
-            pair[1].average_importance(),
-        );
-    }
-}
-
-#[test]
-fn test_compute_layout_metadata_has_dominant_periods() {
-    use simlin_layout::compute_layout_metadata;
-
-    let project = load_project("test/logistic_growth_ltm/logistic_growth.stmx");
-    let metadata = compute_layout_metadata(&project, MAIN_MODEL).unwrap();
-
-    assert!(
-        !metadata.feedback_loops.is_empty(),
-        "logistic growth should have feedback loops"
-    );
-    assert!(
-        !metadata.dominant_periods.is_empty(),
-        "logistic growth should have dominant periods computed from LTM"
-    );
-
-    // Each dominant period should have valid time bounds
-    for period in &metadata.dominant_periods {
-        assert!(
-            period.end >= period.start,
-            "dominant period end ({}) should be >= start ({})",
-            period.end,
-            period.start,
-        );
-        assert!(
-            !period.dominant_loops.is_empty(),
-            "dominant period should have at least one dominant loop"
-        );
-        assert!(
-            period.combined_score > 0.0,
-            "dominant period combined_score should be positive"
-        );
-    }
-}
-
-#[test]
-fn test_compute_layout_metadata_chains_sorted() {
-    use simlin_layout::compute_layout_metadata;
 
     let project = load_project("test/test-models/samples/SIR/SIR.stmx");
-    let metadata = compute_layout_metadata(&project, MAIN_MODEL).unwrap();
+    let metadata = compute_metadata(&project, MAIN_MODEL).unwrap();
 
     assert!(
         !metadata.chains.is_empty(),
@@ -604,11 +502,11 @@ fn test_compute_layout_metadata_chains_sorted() {
 }
 
 #[test]
-fn test_compute_layout_metadata_dep_graph() {
-    use simlin_layout::compute_layout_metadata;
+fn test_compute_metadata_dep_graph() {
+    use simlin_layout::compute_metadata;
 
     let project = load_project("test/test-models/samples/SIR/SIR.stmx");
-    let metadata = compute_layout_metadata(&project, MAIN_MODEL).unwrap();
+    let metadata = compute_metadata(&project, MAIN_MODEL).unwrap();
 
     assert!(
         !metadata.dep_graph.is_empty(),
@@ -620,60 +518,12 @@ fn test_compute_layout_metadata_dep_graph() {
     );
 }
 
-/// Regression test: when save_step < dt, dominant period timestamps must still
-/// use the effective save cadence (dt, not save_step). Without this fix, period
-/// timestamps would be compressed (e.g. 0..2.5 instead of 0..10) because the
-/// code used the raw save_step as the series spacing.
-#[test]
-fn test_dominant_period_timestamps_respect_effective_save_cadence() {
-    use simlin_layout::compute_metadata;
-
-    // save_step (0.25) < dt (1), so effective cadence should be dt (1.0).
-    let xmile = r#"<?xml version="1.0" encoding="utf-8"?>
-<xmile version="1.0" xmlns="http://docs.oasis-open.org/xmile/ns/XMILE/v1.0">
-  <header><vendor>test</vendor><product version="1.0">test</product></header>
-  <sim_specs>
-    <start>0</start><stop>10</stop><dt>1</dt>
-    <save_step>0.25</save_step>
-  </sim_specs>
-  <model>
-    <variables>
-      <stock name="population">
-        <eqn>100</eqn>
-        <inflow>births</inflow>
-      </stock>
-      <flow name="births">
-        <eqn>population * growth_rate</eqn>
-      </flow>
-      <aux name="growth_rate">
-        <eqn>0.1</eqn>
-      </aux>
-    </variables>
-  </model>
-</xmile>"#;
-
-    let mut reader = std::io::BufReader::new(xmile.as_bytes());
-    let project = simlin_formats::open_xmile(&mut reader).unwrap();
-    let metadata = compute_metadata(&project, MAIN_MODEL).unwrap();
-
-    let sim_stop = 10.0_f64;
-    for period in &metadata.dominant_periods {
-        assert!(
-            period.end <= sim_stop,
-            "dominant period end ({}) should not exceed simulation stop ({}); \
-             save_step < dt should use dt as effective cadence",
-            period.end,
-            sim_stop,
-        );
-    }
-}
-
 /// Regression test: AST dependency extraction must not produce self-edges.
 /// A stock whose init expression references itself (e.g. `population * 0.5`)
 /// would create a self-loop in the dep graph without the self-reference filter.
 #[test]
 fn test_dep_graph_excludes_self_references() {
-    use simlin_layout::compute_layout_metadata;
+    use simlin_layout::compute_metadata;
     use std::io::BufReader;
 
     let xmile = r#"<?xml version="1.0" encoding="utf-8"?>
@@ -698,7 +548,7 @@ fn test_dep_graph_excludes_self_references() {
 
     let mut reader = BufReader::new(xmile.as_bytes());
     let project = simlin_formats::open_xmile(&mut reader).unwrap();
-    let metadata = compute_layout_metadata(&project, MAIN_MODEL).unwrap();
+    let metadata = compute_metadata(&project, MAIN_MODEL).unwrap();
 
     for (var, deps) in &metadata.dep_graph {
         assert!(
@@ -725,7 +575,7 @@ fn test_dep_graph_excludes_self_references() {
 /// A constant reads nothing, whatever names it resembles.
 #[test]
 fn test_constant_variable_has_no_deps() {
-    use simlin_layout::compute_layout_metadata;
+    use simlin_layout::compute_metadata;
     use std::io::BufReader;
 
     let xmile = r#"<?xml version="1.0" encoding="utf-8"?>
@@ -754,7 +604,7 @@ fn test_constant_variable_has_no_deps() {
     let mut reader = BufReader::new(xmile.as_bytes());
     let project = simlin_formats::open_xmile(&mut reader).unwrap();
 
-    let metadata = compute_layout_metadata(&project, MAIN_MODEL).unwrap();
+    let metadata = compute_metadata(&project, MAIN_MODEL).unwrap();
 
     // Constants should have no equation deps (structural edges may still exist).
     let capacity_deps = metadata
@@ -776,264 +626,6 @@ fn test_constant_variable_has_no_deps() {
         growth_rate_deps.is_empty(),
         "constant 'growth_rate' should have no deps, got: {:?}",
         growth_rate_deps
-    );
-}
-
-/// Codex review regression (PR #472): every detected loop's
-/// `importance_series` must have length exactly `results.step_count`,
-/// whatever slot count `compute_rel_loop_scores` lays the loop out with:
-/// an arrayed loop's per-slot series is `step_count * n_slots` long and
-/// the argmax-abs collapse must reduce it to one value per step, never
-/// pass the per-slot layout through as an importance series.
-///
-/// Note on coverage: at the time of writing, the engine's partition
-/// logic uses *element-level* stock SCCs in `model_element_cycle_partitions`
-/// while A2A loops carry *variable-level* stock names from
-/// `find_stocks_in_loop`, so `partition_for_loop` returns `None` for
-/// every A2A loop and they end up in the unkeyed partition by
-/// themselves.  As a result, no current engine pipeline configuration
-/// produces a mixed-stride partition (one with both `n=1` scalar and
-/// `n>1` arrayed loops); the bug only manifests if/when that engine
-/// quirk is fixed.  The aggregation helper's unit tests in
-/// `ltm_post::tests` cover the algorithm directly with hand-crafted
-/// inputs that DO simulate mixed-stride partitions, which is the
-/// authoritative regression coverage.
-///
-/// This test stands as forward-looking belt-and-suspenders: it
-/// verifies the layout's importance_series length contract end-to-end
-/// against a model whose SCC structure is the closest current-engine
-/// approximation to a mixed partition (arrayed and scalar loops
-/// connected through a scalar buffer stock).  If the engine partition
-/// logic is later unified, this fixture should immediately start
-/// producing mixed-stride partitions and the test will keep the
-/// layout aggregation honest.
-#[test]
-fn test_compute_metadata_importance_series_length_matches_step_count() {
-    use simlin_engine::Vm;
-    use simlin_engine::db::compile_project_incremental;
-    use simlin_engine::test_common::TestProject;
-    use simlin_layout::compute_metadata;
-
-    let project = TestProject::new("mixed_partition_proxy")
-        .with_sim_time(0.0, 5.0, 1.0)
-        .named_dimension("Region", &["NYC", "Boston"])
-        .array_with_ranges(
-            "birth_rate[Region]",
-            vec![("NYC", "0.05"), ("Boston", "0.20")],
-        )
-        .array_stock("population[Region]", "100", &["adjusted_births"], &[], None)
-        .array_aux("region_births[Region]", "population * birth_rate")
-        .scalar_aux("total_pop", "SUM(population[*])")
-        .scalar_aux("buffer_inflow", "total_pop * 0.001")
-        .stock("buffer", "0", &["buffer_inflow"], &["buffer_outflow"], None)
-        .scalar_aux("buffer_outflow", "buffer * 0.005")
-        .array_flow(
-            "adjusted_births[Region]",
-            "region_births - buffer * 0.0001",
-            None,
-        )
-        .build_datamodel();
-
-    // Independently determine step_count so the assertion below stays
-    // honest even if compute_metadata's own bookkeeping drifts.
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, &project, None);
-    let compiled = compile_project_incremental(
-        &db,
-        sync.project,
-        MAIN_MODEL,
-        simlin_engine::db::LtmOverlay::On,
-    )
-    .unwrap();
-    let mut vm = Vm::new(compiled).unwrap();
-    vm.run_to_end().unwrap();
-    let step_count = vm.into_results().step_count;
-
-    let metadata = compute_metadata(&project, MAIN_MODEL)
-        .expect("compute_metadata should succeed for the proxy fixture");
-    assert!(
-        !metadata.feedback_loops.is_empty(),
-        "fixture should produce at least one detected loop"
-    );
-
-    for fl in &metadata.feedback_loops {
-        assert_eq!(
-            fl.importance_series.len(),
-            step_count,
-            "loop {} importance_series.len() = {} but step_count = {}; \
-             pre-fix mixed-stride partitions produced step_count * stride here",
-            fl.name,
-            fl.importance_series.len(),
-            step_count
-        );
-        for (t, v) in fl.importance_series.iter().enumerate() {
-            assert!(
-                v.is_finite(),
-                "loop {} importance_series[{}] = {} is non-finite",
-                fl.name,
-                t,
-                v
-            );
-        }
-    }
-}
-
-/// Issue #463 contract test: for arrayed loops, the layout's
-/// `importance_series` is computed by aggregating per-element relative
-/// loop scores via signed argmax-abs across slots.
-///
-/// Verifies two properties:
-///   1. Contract: importance_series equals the manually-computed
-///      argmax-abs aggregation of the per-element rel scores.
-///   2. Bite: at least one arrayed loop's importance_series differs
-///      from a hypothetical slot-0-only collapse at some step.  This
-///      proves the layout actually picks the dominant element rather
-///      than reading slot 0 -- if the implementation regressed to
-///      slot-0-only, this would fail because slot 0 ≠ argmax-abs for
-///      the heterogeneous-rate fixture.
-#[test]
-fn test_arrayed_loop_importance_matches_argmax_abs_aggregation() {
-    use simlin_engine::Vm;
-    use simlin_engine::db::{
-        compile_project_incremental, model_ltm_variables, project_datamodel_dims,
-    };
-    use simlin_engine::ltm_post;
-    use simlin_layout::compute_metadata;
-    use std::collections::HashMap;
-
-    let project = load_project("test/arrayed_population_ltm/arrayed_population.stmx");
-
-    let metadata = compute_metadata(&project, MAIN_MODEL)
-        .expect("compute_metadata should return Some for a valid project");
-    assert!(
-        !metadata.feedback_loops.is_empty(),
-        "fixture should yield detected feedback loops"
-    );
-
-    // Parallel pipeline: compute the per-element rel scores ourselves and
-    // aggregate via the same argmax-abs rule the layout is contracted to use.
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, &project, None);
-    let compiled = compile_project_incremental(
-        &db,
-        sync.project,
-        MAIN_MODEL,
-        simlin_engine::db::LtmOverlay::On,
-    )
-    .unwrap();
-    let source_model = sync.models[MAIN_MODEL].source_model;
-    let ltm_vars = model_ltm_variables(&db, source_model, sync.project);
-    let loop_partitions = ltm_vars.loop_partitions.clone();
-
-    let dm_dims = project_datamodel_dims(&db, sync.project);
-    let dim_size: HashMap<String, usize> = dm_dims
-        .iter()
-        .map(|d| (d.name().to_string(), d.len()))
-        .collect();
-    let prefix = "$\u{205A}ltm\u{205A}loop_score\u{205A}";
-    let n_slots_by_loop: HashMap<String, usize> = ltm_vars
-        .vars
-        .iter()
-        .filter_map(|v| {
-            let id = v.name.strip_prefix(prefix)?;
-            let n = if v.dimensions.is_empty() {
-                1
-            } else {
-                v.dimensions
-                    .iter()
-                    .map(|d| dim_size.get(d).copied().unwrap_or(1))
-                    .product()
-            };
-            Some((id.to_string(), n))
-        })
-        .collect();
-
-    let mut vm = Vm::new(compiled).unwrap();
-    vm.run_to_end().unwrap();
-    let results = vm.into_results();
-
-    // `compute_rel_loop_scores` lays each loop out with its own slot count
-    // (`loop_partitions[id].len()`); `n_slots_by_loop` recomputes it from
-    // the dimensions independently so the stride the test indexes with is
-    // not the owner's own.
-    let per_elem = ltm_post::compute_rel_loop_scores(&results, &loop_partitions);
-
-    // (1) Contract: for every detected loop, importance_series must equal
-    //     the argmax-abs aggregation of the per-element series.
-    for fl in &metadata.feedback_loops {
-        let n = n_slots_by_loop.get(&fl.name).copied().unwrap_or(1).max(1);
-        let series = per_elem.get(&fl.name).cloned().unwrap_or_default();
-        if series.is_empty() {
-            assert!(
-                fl.importance_series.is_empty(),
-                "loop {} has no per-element series but importance_series is non-empty",
-                fl.name
-            );
-            continue;
-        }
-        let n_steps = series.len() / n;
-        let expected: Vec<f64> = (0..n_steps)
-            .map(|t| {
-                let mut best = 0.0_f64;
-                let mut best_abs = -1.0_f64;
-                for k in 0..n {
-                    let v = series[t * n + k];
-                    if v.abs() > best_abs {
-                        best_abs = v.abs();
-                        best = v;
-                    }
-                }
-                if best.is_finite() { best } else { 0.0 }
-            })
-            .collect();
-
-        assert_eq!(
-            fl.importance_series.len(),
-            expected.len(),
-            "loop {} importance_series length mismatch",
-            fl.name
-        );
-        for (t, (actual, exp)) in fl.importance_series.iter().zip(&expected).enumerate() {
-            assert!(
-                (actual - exp).abs() < 1e-9 || (actual.is_nan() && exp.is_nan()),
-                "loop {} step {}: importance_series {} != argmax-abs {}",
-                fl.name,
-                t,
-                actual,
-                exp
-            );
-        }
-    }
-
-    // (2) Bite: at least one arrayed loop's importance_series must differ
-    //     from a slot-0-only collapse at some step.  If the layout still
-    //     read slot 0, this would fail because slot 0 and argmax-abs would
-    //     be identical for every loop -- which is precisely what the
-    //     pre-tech-debt-#34 engine bug used to make true accidentally.
-    let any_arrayed = metadata
-        .feedback_loops
-        .iter()
-        .any(|fl| n_slots_by_loop.get(&fl.name).copied().unwrap_or(1) > 1);
-    assert!(
-        any_arrayed,
-        "fixture must produce at least one arrayed feedback loop"
-    );
-    let any_diff = metadata.feedback_loops.iter().any(|fl| {
-        if n_slots_by_loop.get(&fl.name).copied().unwrap_or(1) <= 1 {
-            return false;
-        }
-        let n = n_slots_by_loop.get(&fl.name).copied().unwrap_or(1).max(1);
-        let series = per_elem.get(&fl.name).cloned().unwrap_or_default();
-        let slot0 = series.iter().copied().step_by(n);
-        fl.importance_series
-            .iter()
-            .zip(slot0)
-            .any(|(a, s)| (a - s).abs() > 1e-9)
-    });
-    assert!(
-        any_diff,
-        "expected at least one arrayed loop's importance_series to differ from its slot-0 collapse, \
-         which proves the layout uses argmax-abs aggregation rather than reading slot 0"
     );
 }
 
@@ -2345,63 +1937,6 @@ fn test_incremental_wrapped_label_round_trips_every_format() {
         laid_out,
         "XMILE round trip"
     );
-}
-
-/// Dominant periods begin and end at the rows' own times, in the analysis
-/// and in the layout's metadata alike. A population whose births loop
-/// leads until its crowding loop takes over, saved every 0.3 at a DT of
-/// 0.25: the rows are not evenly spaced, so a boundary counted in save
-/// steps from the start would be at no row's time.
-#[test]
-fn dominant_periods_begin_and_end_at_the_rows_times() {
-    let mut project = TestProject::new("crowding")
-        .with_sim_time(0.0, 30.0, 0.25)
-        .stock("population", "10", &["births"], &["deaths"], None)
-        .flow("births", "population * 0.3", None)
-        .flow("deaths", "population * population / 1000", None)
-        .build_datamodel();
-    project.sim_specs.save_step = Some(datamodel::Dt::Dt(0.3));
-    let specs = simlin_base::results::Specs::from(&project.sim_specs);
-    let rows: Vec<f64> = (0..specs.n_chunks as u64)
-        .map(|row| specs.time_at(specs.saved_row_step(row) as u64))
-        .collect();
-
-    let mut db = SimlinDb::default();
-    let sp = sync_from_datamodel(&db, &project).project;
-    let analysis = analyze_model(&project, &mut db, sp, "main", None).expect("analysis");
-    let layout = compute_layout_metadata(&project, "main").expect("layout metadata");
-    for (surface, periods) in [
-        ("the analysis", &analysis.dominant_loops_by_period),
-        ("the layout", &layout.dominant_periods),
-    ] {
-        assert!(
-            periods.len() >= 2,
-            "{surface}: dominance changes hands: {periods:?}"
-        );
-        for period in periods.iter() {
-            for time in [period.start, period.end] {
-                assert!(rows.contains(&time), "{surface}: {time} is no row's time");
-            }
-        }
-        // The handover is at a row a cadence of 0.3 would put elsewhere.
-        let handover = periods[1].start;
-        let row = rows.iter().position(|&t| t == handover).unwrap_or(0);
-        assert_ne!(handover, row as f64 * 0.3, "{surface}");
-    }
-
-    // Saved every 0.5, on the grid, the rows' times are the cadence's
-    // bit for bit, so the periods read from them are what a cadence
-    // gives.
-    project.sim_specs.save_step = Some(datamodel::Dt::Dt(0.5));
-    let mut db = SimlinDb::default();
-    let sp = sync_from_datamodel(&db, &project).project;
-    let analysis = analyze_model(&project, &mut db, sp, "main", None).expect("analysis");
-    let cadence: Vec<u64> = (0..analysis.time.len())
-        .map(|row| (row as f64 * 0.5).to_bits())
-        .collect();
-    let times: Vec<u64> = analysis.time.iter().map(|t| t.to_bits()).collect();
-    assert_eq!(times, cadence);
-    assert!(analysis.dominant_loops_by_period.len() >= 2);
 }
 
 #[test]

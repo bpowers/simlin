@@ -15,7 +15,7 @@ import type { MockInstance } from '@rstest/core';
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { Project, Model, Sim, configureWasm, ready, resetWasm } from '../src';
+import { Project, Model, Run, Sim, configureWasm, ready, resetWasm } from '../src';
 import type { EngineBackend, ProjectHandle, ModelHandle, SimHandle } from '../src/backend';
 
 // Helper to load the WASM module
@@ -79,6 +79,7 @@ function createRejectingBackend(): EngineBackend {
     simGetSeries: () => Promise.reject(new Error('not implemented')),
     simGetVarNames: () => Promise.reject(new Error('not implemented')),
     simGetLinks: () => Promise.reject(new Error('not implemented')),
+    simGetLoops: () => Promise.reject(new Error('not implemented')),
   };
 }
 
@@ -222,8 +223,8 @@ describe('cleanup on dispose', () => {
     await project.dispose();
   });
 
-  // No caller of run() sees the Sim it makes, so run() has to release it however
-  // it ends.
+  // No caller of run() sees the Sim it makes: the Run that comes of it releases it, and
+  // run() where there is none.
   describe('a run releases its simulation', () => {
     const unsimulatable = JSON.stringify({
       name: 'broken',
@@ -233,7 +234,7 @@ describe('cleanup on dispose', () => {
     const arms: ReadonlyArray<{
       name: string;
       open: () => Promise<Project>;
-      run: (model: Model) => Promise<unknown>;
+      run: (model: Model) => Promise<Run>;
       fails?: boolean;
     }> = [
       { name: 'finished', open: () => Project.open(loadTestXmile()), run: (m) => m.run() },
@@ -261,7 +262,10 @@ describe('cleanup on dispose', () => {
           if (fails) {
             await expect(outcome).rejects.toThrow();
           } else {
-            await outcome;
+            const run = await outcome;
+            expect(released.mock.calls).toEqual([]);
+            await run.dispose();
+            await run.dispose();
           }
           expect(made.mock.results).toHaveLength(1);
           expect(released.mock.calls).toEqual([[made.mock.results[0].value]]);

@@ -495,6 +495,9 @@ impl Lower<'_> {
             );
         }
         let table = self.table_access(cx, v, subscripts.as_deref(), read, at)?;
+        if self.flat.exprs.is_computed(table) {
+            return self.pick_table(cx, mode, (v, table), args[1], read, span);
+        }
         let x = self.expression(cx, args[1], read)?;
         self.flat.exprs.here = span;
         Ok(self.flat.exprs.push(Op::Lookup(mode, v, table, x)))

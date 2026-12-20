@@ -180,22 +180,18 @@ fn serialize_project(
         SourceFormat::SdaiJson => {
             let mut sdai_model = simlin_formats::json_sdai::SdaiModel::from(project);
             // Preserve the existing simlin-mcp semantic: relationships are
-            // generated from the post-edit model's equation-dependency
-            // polarities, not preserved from whatever was in the source
-            // file.  Errors here are non-fatal — a missing model just
-            // means relationships stays None, which the SD-AI conformance
-            // evaluator expects to be regenerated independently.
-            if let Some(model_name) = project.models.first().map(|m| m.name.clone()) {
-                let db = simlin_engine::db::SimlinDb::default();
-                let sync = simlin_engine::db::sync_from_datamodel(&db, project);
-                let canonical_name = simlin_base::canonicalize(&model_name).into_owned();
-                if let Some(source_model) = sync.project.models(&db).get(&canonical_name).copied()
-                    && let Some(dm_model) = project.get_model(&model_name)
-                {
-                    let polarities =
-                        simlin_engine::db::compute_link_polarities(&db, source_model, sync.project);
-                    sdai_model.relationships = Some(generate_relationships(&polarities, dm_model));
-                }
+            // generated from the post-edit model's links, each with the sign it
+            // has in a run of it, not preserved from whatever was in the source
+            // file.  A project without a model has
+            // none, which the SD-AI conformance evaluator expects to be
+            // regenerated independently.
+            if let Some(model) = project.models.first() {
+                let links = simlin_engine::simulation::Compilation::new(project, &model.name)
+                    .links(project)
+                    .into_iter()
+                    .map(|link| ((link.from, link.to), link.polarity))
+                    .collect();
+                sdai_model.relationships = Some(generate_relationships(&links, model));
             }
             let bytes = serde_json::to_vec_pretty(&sdai_model).map_err(|e| {
                 AccessError::ParseError(anyhow::anyhow!("failed to serialize SD-AI JSON: {e}"))

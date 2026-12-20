@@ -20,14 +20,16 @@
 //! but a read that advanced the revision would tell every host caching
 //! against it that the project had changed when it had not.
 //!
-//! The rules here are `ProjectContents`'s own, and the one contract between
+//! The rules here are `ProjectContents`'s own, that what is asked after an edit is
+//! of the model it left, what a new project is, and the one contract between
 //! two entry points: a hit test locks the datamodel as the planners do, so a
 //! press issued while an edit holds the project waits for the edit to land.
-//! The contract test holds an edit at its staging point, under both project
-//! locks, and presses from another thread where the edit creates an aux: the
+//! The contract test holds an edit at its staging point, under the project's
+//! lock, and presses from another thread where the edit creates an aux: the
 //! hit test answers nothing while the edit holds the project, then answers
 //! the aux, and the tap planned from that hit selects it.
 
+use std::ffi::{CStr, CString};
 use std::ptr;
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
@@ -35,8 +37,8 @@ use std::thread;
 use serde_json::{json, Value};
 
 use crate::entry_point_tests::{
-    apply_patch, copy_of, datamodel_of, edit_view, expect_no_error, hit_at, main_model, open,
-    revision, Hit, NEGATIVE_WAIT, POSITIVE_WAIT, TOLERANCE,
+    apply_patch, copy_of, datamodel_of, edit_view, expect_no_error, hit_at, link_pairs, main_model,
+    open, revision, take_error, Hit, NEGATIVE_WAIT, POSITIVE_WAIT, TOLERANCE,
 };
 use crate::*;
 
@@ -86,7 +88,7 @@ fn an_edit_and_what_is_asked_after_it_are_one_compile() {
         assert!(simlin_project_get_errors(proj, &mut err).is_null());
         assert!(simlin_project_is_simulatable(proj, ptr::null(), &mut err));
         let model = main_model(proj);
-        let sim = simlin_sim_new(model, false, &mut err);
+        let sim = simlin_sim_new(model, &mut err);
         expect_no_error(err, "a new simulation");
         let state = (*sim).state.lock().unwrap();
         let of_sim = state.simulation.as_ref().expect("the model runs");
@@ -309,5 +311,168 @@ fn a_hit_test_issued_while_an_edit_holds_the_datamodel_waits_and_answers_the_con
         press.join().unwrap();
         simlin_model_unref(model);
         simlin_project_unref(proj);
+    }
+}
+
+/// `patch` applied with every error allowed and nowhere to report them, which
+/// asks nothing of the model. Returns the refusal's message, if it is refused.
+unsafe fn apply_unasked(proj: *mut SimlinProject, patch: serde_json::Value) -> Option<String> {
+    let patch = serde_json::to_vec(&patch).unwrap();
+    let mut err = ptr::null_mut();
+    simlin_project_apply_patch(
+        proj,
+        patch.as_ptr(),
+        patch.len(),
+        false,
+        true,
+        ptr::null_mut(),
+        &mut err,
+    );
+    if err.is_null() {
+        return None;
+    }
+    let message = CStr::from_ptr(simlin_error_get_message(err))
+        .to_str()
+        .unwrap()
+        .to_string();
+    simlin_error_free(err);
+    Some(message)
+}
+
+/// A patch that adds a variable, and one that a check of the model would
+/// report: its equation names nothing.
+fn adds(name: &str, equation: &str) -> serde_json::Value {
+    json!({"models": [{"name": "main", "ops": [
+        {"type": "upsertAux", "payload": {"aux": {"name": name, "equation": equation}}}
+    ]}]})
+}
+
+#[test]
+fn a_patch_that_asks_nothing_of_the_model_changes_it_or_says_why_not() {
+    unsafe {
+        let proj = open(true);
+        assert_eq!(apply_unasked(proj, adds("another", "nonesuch")), None);
+        assert!((*proj)
+            .datamodel
+            .lock()
+            .unwrap()
+            .get_model("main")
+            .unwrap()
+            .get_variable("another")
+            .is_some());
+
+        // A patch that does not apply changes nothing, and says why.
+        let before = (*proj).datamodel.lock().unwrap().revision();
+        let refused = apply_unasked(
+            proj,
+            json!({"models": [{"name": "main", "ops": [
+                {"type": "deleteVariable", "payload": {"ident": "another"}},
+                {"type": "deleteVariable", "payload": {"ident": "nonesuch"}}
+            ]}]}),
+        );
+        assert!(refused.unwrap().contains("nonesuch"));
+        assert_eq!((*proj).datamodel.lock().unwrap().revision(), before);
+        simlin_project_unref(proj);
+    }
+}
+
+#[test]
+fn what_is_asked_after_a_patch_that_asked_nothing_is_of_the_edited_model() {
+    unsafe {
+        let proj = open(true);
+        let mut err = ptr::null_mut();
+        assert!(simlin_project_is_simulatable(proj, ptr::null(), &mut err));
+        expect_no_error(err, "the project as opened");
+        assert_eq!(apply_unasked(proj, adds("another", "nonesuch")), None);
+        assert!(!simlin_project_is_simulatable(proj, ptr::null(), &mut err));
+        expect_no_error(err, "the project with an equation that names nothing");
+        assert_eq!(apply_unasked(proj, adds("another", "1")), None);
+        assert!(simlin_project_is_simulatable(proj, ptr::null(), &mut err));
+        expect_no_error(err, "the project with the equation put right");
+        simlin_project_unref(proj);
+    }
+}
+
+/// A read of the links is of what an edit left: a variable that was added, and a
+/// model.
+#[test]
+fn a_read_of_the_links_is_of_the_contents_as_they_are() {
+    unsafe {
+        let proj = open(true);
+        let model = main_model(proj);
+        let links = |model: *mut SimlinModel| {
+            let mut err = ptr::null_mut();
+            let links = simlin_model_get_links(model, &mut err);
+            (link_pairs(links), take_error(err))
+        };
+        let (before, _) = links(model);
+        let reads = |from: &str, links: &[(String, String)]| links.iter().any(|l| l.0 == from);
+        assert!(!reads("another", &before));
+        assert_eq!(apply_unasked(proj, adds("another", "2")), None);
+        assert_eq!(apply_unasked(proj, adds("rate", "another / 10")), None);
+        assert!(reads("another", &links(model).0));
+
+        let name = CString::new("other").unwrap();
+        let mut err = ptr::null_mut();
+        simlin_project_add_model(proj, name.as_ptr(), &mut err);
+        expect_no_error(err, "adding a model");
+        let other = simlin_project_get_model(proj, name.as_ptr(), &mut err);
+        expect_no_error(err, "getting the added model");
+        assert_eq!(links(other), (vec![], None));
+        simlin_model_unref(other);
+        simlin_model_unref(model);
+        simlin_project_unref(proj);
+    }
+}
+
+#[test]
+fn a_new_project_is_the_empty_project_a_modeler_starts_from() {
+    unsafe {
+        for name in [Some("untitled"), None] {
+            let c_name = name.map(|n| CString::new(n).unwrap());
+            let mut err = ptr::null_mut();
+            let new = simlin_project_new(
+                c_name.as_ref().map_or(ptr::null(), |n| n.as_ptr()),
+                &mut err,
+            );
+            expect_no_error(err, "a new project");
+            // The empty project the server creates for a new model
+            // (src/server/project-creation.ts).
+            let json = serde_json::to_vec(&json!({
+                "name": name.unwrap_or(""),
+                "simSpecs": {"startTime": 0, "endTime": 100, "dt": "1"},
+                "models": [{
+                    "name": "main",
+                    "stocks": [],
+                    "flows": [],
+                    "auxiliaries": [],
+                    "views": [{"kind": "stock_flow", "elements": []}]
+                }]
+            }))
+            .unwrap();
+            let opened = simlin_project_open_json(json.as_ptr(), json.len(), 0, &mut err);
+            expect_no_error(err, "opening the empty project");
+            assert!(
+                *datamodel_of(new) == *datamodel_of(opened),
+                "a new project named {name:?} is not the empty project"
+            );
+            // Its view is one the editing entry points accept.
+            let model = main_model(new);
+            let (mut hit, mut uid, mut part) = (false, 0, SimlinHitPart::Body);
+            simlin_model_hit_test(
+                model, 0.0, 0.0, 6.0, &mut hit, &mut uid, &mut part, &mut err,
+            );
+            expect_no_error(err, "a hit test on a new project");
+            assert!(!hit);
+            simlin_model_unref(model);
+            simlin_project_unref(opened);
+            simlin_project_unref(new);
+        }
+
+        let invalid = [0xffu8, 0xfe, 0];
+        let mut err = ptr::null_mut();
+        let new = simlin_project_new(invalid.as_ptr() as *const std::os::raw::c_char, &mut err);
+        assert!(new.is_null(), "a name that is not UTF-8 makes no project");
+        assert!(take_error(err).is_some(), "and says why");
     }
 }

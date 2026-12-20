@@ -1512,7 +1512,7 @@ impl Vm {
     /// How many rows the run has saved: the chunks before the cursor's. The
     /// cursor's own chunk is the step under way, which is saved only once it
     /// has been evaluated.
-    fn saved_rows(&self) -> usize {
+    pub(crate) fn saved_rows(&self) -> usize {
         self.curr_chunk
     }
 

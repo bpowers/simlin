@@ -409,10 +409,10 @@ fn a_change_report_of_a_model_the_project_no_longer_has_is_refused() {
     }
 }
 
-/// A tool call locks the session, the datamodel and the db in that order, and
-/// a patch the datamodel and the db, so calls and edits from two threads
-/// interleave without deadlock: every call answers at a revision some edit
-/// left, or stops for the edit that waits for it.
+/// A tool call locks the session and then the datamodel, and a patch the
+/// datamodel, so calls and edits from two threads interleave without deadlock:
+/// every call answers at a revision some edit left, or stops for the edit that
+/// waits for it.
 #[test]
 fn calls_and_edits_from_two_threads_interleave_without_deadlock() {
     const ROUNDS: usize = 25;
@@ -511,8 +511,7 @@ unsafe fn edit_rate(session: *mut SimlinToolSession, equation: &str) -> (Value, 
 
 /// A tool that edits makes its edit in the call that passes its gate: the
 /// project's contents are the edited ones when the call returns, at a later
-/// revision, and the database with them. An edit the gate refuses changes
-/// nothing.
+/// revision. An edit the gate refuses changes nothing.
 #[test]
 fn an_edit_is_made_in_the_call_that_passes_its_gate() {
     unsafe {
@@ -529,7 +528,7 @@ fn an_edit_is_made_in_the_call_that_passes_its_gate() {
         assert_eq!(equation_of(proj, "rate"), "0.2");
         let (record, _) = call(session, "read_variables", r#"{"names": ["rate"]}"#);
         assert_eq!(record["variables"][0]["equation"], "0.2");
-        // The database was synced to the edit: the model runs as edited.
+        // The model runs as edited.
         let after = run_series(session, "current", "population");
         assert!(after[10] > before[10], "{after:?} {before:?}");
         assert_eq!(

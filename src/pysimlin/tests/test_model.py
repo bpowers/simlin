@@ -179,7 +179,7 @@ class TestModelEditing:
         from simlin import Flow, Stock
 
         model = simlin.load(teacup_stmx_path)
-        baseline_final = model.run(analyze_loops=False).results["teacup_temperature"].iloc[-1]
+        baseline_final = model.run().results["teacup_temperature"].iloc[-1]
         stock = model.get_variable("teacup_temperature")
         assert isinstance(stock, Stock)
         assert stock.outflows == ("heat_loss_to_room",)
@@ -199,7 +199,7 @@ class TestModelEditing:
         assert after.units == stock.units
         assert after.documentation == stock.documentation
         # And the wiring is real: the new inflow changes behaviour.
-        final = model.run(analyze_loops=False).results["teacup_temperature"].iloc[-1]
+        final = model.run().results["teacup_temperature"].iloc[-1]
         assert final > baseline_final
 
     def test_edit_update_stock_flows_unknown_stock_rejected(self, teacup_stmx_path) -> None:
@@ -621,7 +621,7 @@ class TestModelSimulationMethods:
         """Test simulate() with LTM enabled."""
         from simlin import Sim
 
-        sim = test_model.simulate(enable_ltm=True)
+        sim = test_model.simulate()
         assert isinstance(sim, Sim)
 
     def test_run_with_overrides(self, teacup_stmx_path) -> None:
@@ -632,19 +632,9 @@ class TestModelSimulationMethods:
 
         # room_temperature is a simple constant (equation = "70")
         overrides = {"room_temperature": 123.0}
-        run = model.run(overrides=overrides, analyze_loops=False)
+        run = model.run(overrides=overrides)
         assert isinstance(run, Run)
         assert run.overrides == overrides
-
-    def test_run_with_analyze_loops(self, test_model: Model) -> None:
-        """analyze_loops=True turns LTM on for the run.
-
-        The flag has to reach the engine: with it set the run resolves a real
-        loop-enumeration mode, whereas the default run reports "disabled"
-        (pinned by TestGetRunLifetime in test_sim.py).
-        """
-        run = test_model.run(analyze_loops=True)
-        assert run.ltm_mode in ("exhaustive", "discovery")
 
     def test_base_case_cached(self, test_model: Model) -> None:
         """Test that base_case is cached."""

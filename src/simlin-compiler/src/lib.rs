@@ -71,6 +71,7 @@ mod emit;
 mod finding;
 mod function;
 mod ir;
+pub mod loops;
 mod lower;
 mod machine;
 mod names;
@@ -93,6 +94,6 @@ pub use project::{
     At, Call, Clause, Connection, Dimension, Elements, Kind, Mapping, Model, Project,
     UnitDefinition, Variable,
 };
-pub use run::{Method, Run, Specs};
+pub use run::{History, Method, Run, Specs};
 pub use table::{Mode, Table};
 pub use units::{Unit, UnitReader};

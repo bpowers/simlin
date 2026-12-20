@@ -13,7 +13,7 @@
  */
 
 import { ErrorDetail, SimlinJsonFormat } from './internal/types';
-import { Loop, Link } from './types';
+import { Link, LoopList } from './types';
 import { JsonProjectPatch } from './json-types';
 import { WasmConfig, WasmSourceProvider } from '@simlin/engine/internal/wasm';
 
@@ -26,7 +26,7 @@ export type SimHandle = Handle & { __brand: 'sim' };
 /**
  * Which execution backend a `Sim` runs on: the bytecode VM (the default) or the
  * per-model WebAssembly blob. The wasm engine is for fast repeated re-runs
- * (interactive scrubbing); it does not support LTM or `getLinks`.
+ * (interactive scrubbing).
  */
 export type SimEngine = 'vm' | 'wasm';
 
@@ -91,14 +91,14 @@ export interface EngineBackend {
   /** `modelGetIncomingLinks` of each name, and null for one it has no answer for. */
   modelGetIncomingLinksOf(handle: ModelHandle, varNames: readonly string[]): MaybePromise<(string[] | null)[]>;
   modelGetLinks(handle: ModelHandle): MaybePromise<Link[]>;
-  modelGetLoops(handle: ModelHandle): MaybePromise<Loop[]>;
+  modelGetLoops(handle: ModelHandle): MaybePromise<LoopList>;
   modelGetLatexEquation(handle: ModelHandle, ident: string): MaybePromise<string | null>;
   modelGetVarJson(handle: ModelHandle, varName: string): MaybePromise<Uint8Array>;
   modelGetVarNames(handle: ModelHandle, typeMask?: number, filter?: string | null): MaybePromise<string[]>;
   modelGetSimSpecsJson(handle: ModelHandle): MaybePromise<Uint8Array>;
 
   // Sim operations
-  simNew(modelHandle: ModelHandle, enableLtm: boolean, engine?: SimEngine): MaybePromise<SimHandle>;
+  simNew(modelHandle: ModelHandle, engine?: SimEngine): MaybePromise<SimHandle>;
   simDispose(handle: SimHandle): MaybePromise<void>;
   simRunTo(handle: SimHandle, time: number): MaybePromise<void>;
   simRunToEnd(handle: SimHandle): MaybePromise<void>;
@@ -111,4 +111,6 @@ export interface EngineBackend {
   simGetVarNames(handle: SimHandle): MaybePromise<string[]>;
   simGetResults(handle: SimHandle): MaybePromise<SimResults>;
   simGetLinks(handle: SimHandle): MaybePromise<Link[]>;
+  /** The loops of what was run so far. */
+  simGetLoops(handle: SimHandle): MaybePromise<LoopList>;
 }

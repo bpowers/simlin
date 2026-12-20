@@ -2,17 +2,13 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
-//! What layout reads of a model: what depends on what, its stock-and-flow
-//! chains, and -- for the tools that analyze rather than draw -- its feedback
-//! loops.
+//! What layout reads of a model: what depends on what, and its stock-and-flow
+//! chains.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use simlin_base::common::canonicalize;
 use simlin_base::datamodel;
-use simlin_engine::ltm_dominance::{DominantPeriod, FeedbackLoop, LoopPolarity, PartitionSurface};
-
-use super::detect_ltm_loops::try_detect_ltm_loops;
 
 /// A stock-flow chain: one or more stocks connected by flows.
 #[derive(Clone, serde::Serialize)]
@@ -27,8 +23,6 @@ pub struct StockFlowChain {
 #[derive(Clone, serde::Serialize)]
 pub struct ComputedMetadata {
     pub chains: Vec<StockFlowChain>,
-    pub feedback_loops: Vec<FeedbackLoop>,
-    pub dominant_periods: Vec<DominantPeriod>,
     pub dep_graph: BTreeMap<String, BTreeSet<String>>,
     pub reverse_dep_graph: BTreeMap<String, BTreeSet<String>>,
     pub constants: BTreeSet<String>,
@@ -41,8 +35,6 @@ impl ComputedMetadata {
     pub fn new_empty() -> Self {
         Self {
             chains: Vec::new(),
-            feedback_loops: Vec::new(),
-            dominant_periods: Vec::new(),
             dep_graph: BTreeMap::new(),
             reverse_dep_graph: BTreeMap::new(),
             constants: BTreeSet::new(),
@@ -66,75 +58,11 @@ impl ComputedMetadata {
     }
 }
 
-/// Build feedback loops from the persisted model loop_metadata (UIDs only,
-/// no LTM simulation). Used as a fallback when LTM detection fails.
-fn build_feedback_loops_from_metadata(
-    model: &datamodel::Model,
-    uid_to_ident: &HashMap<i32, String>,
-) -> Vec<FeedbackLoop> {
-    let mut feedback_loops = Vec::new();
-    for (idx, loop_md) in model.loop_metadata.iter().enumerate() {
-        if loop_md.deleted {
-            continue;
-        }
-        let mut variables: Vec<String> = loop_md
-            .uids
-            .iter()
-            .filter_map(|uid| uid_to_ident.get(uid).cloned())
-            .collect();
-        if variables.len() < 2 {
-            continue;
-        }
-        if variables.first() != variables.last()
-            && let Some(first) = variables.first().cloned()
-        {
-            variables.push(first);
-        }
-
-        feedback_loops.push(FeedbackLoop {
-            name: if loop_md.name.is_empty() {
-                format!("loop_{}", idx + 1)
-            } else {
-                loop_md.name.clone()
-            },
-            polarity: LoopPolarity::Undetermined,
-            variables,
-            importance_series: Vec::new(),
-            dominant_period: None,
-            // Persisted loop metadata carries no partition information;
-            // the None loops share one dominance group (GH #998).
-            partition: None,
-        });
-    }
-    feedback_loops
-}
-
-/// Compute metadata for a model from its variable definitions and dependency structure.
-///
-/// Its loops are detected by simulating it with their scores, in a database
-/// made for that.
+/// The dependencies a diagram of a model draws, its stock-flow chains and its
+/// stock lists.
 pub fn compute_metadata(
     project: &datamodel::Project,
     model_name: &str,
-) -> Option<ComputedMetadata> {
-    compute_metadata_parts(project, model_name, true)
-}
-
-/// `compute_metadata` without the feedback loops and dominant periods: the
-/// dependencies a diagram draws, the stock-flow chains and the stock lists.
-/// Loop detection simulates the model, which a reader of the dependency
-/// structure alone (the edit audit, the edit scenarios) does not need.
-pub fn compute_dependency_metadata(
-    project: &datamodel::Project,
-    model_name: &str,
-) -> Option<ComputedMetadata> {
-    compute_metadata_parts(project, model_name, false)
-}
-
-fn compute_metadata_parts(
-    project: &datamodel::Project,
-    model_name: &str,
-    with_loops: bool,
 ) -> Option<ComputedMetadata> {
     let model = project.get_model(model_name)?;
     let mut dep_graph: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -144,17 +72,12 @@ fn compute_metadata_parts(
     let mut stock_to_outflows: HashMap<String, Vec<String>> = HashMap::new();
     let mut flow_to_stocks: HashMap<String, (Option<String>, Option<String>)> = HashMap::new();
     let mut all_flows: BTreeSet<String> = BTreeSet::new();
-    let mut uid_to_ident: HashMap<i32, String> = HashMap::new();
 
     // Collect stock inflows/outflows and known flow identities.
     for var in &model.variables {
         match var {
             datamodel::Variable::Stock(stock) => {
                 let stock_ident = canonicalize(&stock.ident).into_owned();
-                if let Some(uid) = stock.uid {
-                    uid_to_ident.insert(uid, stock_ident.clone());
-                }
-
                 // The sets the model integrates: a repeated entry is one flow
                 // with one pipe (`datamodel::distinct_stock_flows`).
                 let inflows: Vec<String> = datamodel::distinct_stock_flows(&stock.inflows)
@@ -185,23 +108,9 @@ fn compute_metadata_parts(
             datamodel::Variable::Flow(flow) => {
                 let flow_ident = canonicalize(&flow.ident).into_owned();
                 all_flows.insert(flow_ident.clone());
-                flow_to_stocks
-                    .entry(flow_ident.clone())
-                    .or_insert((None, None));
-                if let Some(uid) = flow.uid {
-                    uid_to_ident.insert(uid, flow_ident);
-                }
+                flow_to_stocks.entry(flow_ident).or_insert((None, None));
             }
-            datamodel::Variable::Aux(aux) => {
-                if let Some(uid) = aux.uid {
-                    uid_to_ident.insert(uid, canonicalize(&aux.ident).into_owned());
-                }
-            }
-            datamodel::Variable::Module(module) => {
-                if let Some(uid) = module.uid {
-                    uid_to_ident.insert(uid, canonicalize(&module.ident).into_owned());
-                }
-            }
+            datamodel::Variable::Aux(_) | datamodel::Variable::Module(_) => {}
         }
     }
 
@@ -250,52 +159,8 @@ fn compute_metadata_parts(
         &all_flows,
     );
 
-    if !with_loops {
-        return Some(ComputedMetadata {
-            chains,
-            feedback_loops: Vec::new(),
-            dominant_periods: Vec::new(),
-            dep_graph,
-            reverse_dep_graph,
-            constants,
-            stock_to_inflows,
-            stock_to_outflows,
-            flow_to_stocks,
-        });
-    }
-
-    // Try LTM-based loop detection. Falls back to persisted loop_metadata
-    // if LTM detection or simulation fails. The branch decides the
-    // partition surface: detected loops carry partition metadata (a None
-    // partition is a module-internal loop), the persisted-metadata fallback
-    // carries none at all.
-    // Persisted loop metadata carries no importance series, so it has no
-    // rows and no times for them.
-    let (mut feedback_loops, times, partition_surface) =
-        match try_detect_ltm_loops(project, &model.name) {
-            Some((loops, times)) => (loops, times, PartitionSurface::PartitionBearing),
-            None => (
-                build_feedback_loops_from_metadata(model, &uid_to_ident),
-                Vec::new(),
-                PartitionSurface::NoMetadata,
-            ),
-        };
-    feedback_loops.sort_by(|a, b| {
-        b.average_importance()
-            .partial_cmp(&a.average_importance())
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-
-    let dominant_periods = simlin_engine::ltm_dominance::calculate_dominant_periods(
-        &feedback_loops,
-        &times,
-        partition_surface,
-    );
-
     Some(ComputedMetadata {
         chains,
-        feedback_loops,
-        dominant_periods,
         dep_graph,
         reverse_dep_graph,
         constants,
@@ -434,16 +299,6 @@ fn detect_chains(
     });
 
     chains
-}
-
-/// Compute and return layout metadata (dependency graph, chains, feedback loops,
-/// dominant periods) for a model without generating a diagram layout, for
-/// analysis tools that want those alone.
-pub fn compute_layout_metadata(
-    project: &datamodel::Project,
-    model_name: &str,
-) -> Option<ComputedMetadata> {
-    compute_metadata(project, model_name)
 }
 
 #[cfg(test)]

@@ -12,7 +12,7 @@ Design references:
 - [Compiler unification](/docs/design-plans/2026-08-25-compiler-unification.md) -- the one-owner design of the pipeline below, every pinned semantic divergence, and the measured ledger
 - [Incremental compilation](/docs/design/2026-02-21-incremental-compilation.md) -- the historical design record of the salsa pipeline and symbolic bytecode
 - [Engine performance](/docs/design/engine-performance.md) -- the measured profile and how to measure a change
-- [Loops That Matter](/docs/design/ltm--loops-that-matter.md) -- LTM data structures, synthetic variables, discovery
+- [Loops That Matter](/docs/design/ltm--loops-that-matter.md) -- the bytecode compiler's loop analysis: LTM data structures, synthetic variables, discovery
 - [Conveyors](/docs/design/conveyors.md) and [queues](/docs/design/queues.md) -- special stock specifications
 - [XMILE v1.0](/docs/reference/xmile-v1.0.html) -- the interchange spec; grep it before claiming what it says
 - [Rust standards](/docs/dev/rust.md) -- error handling, test time budgets, the one-integration-harness rule
@@ -20,13 +20,15 @@ Design references:
 ## Which engine runs a model
 
 Two compilers make a model run: [simlin-compiler](/src/simlin-compiler/CLAUDE.md), in one batch from the contents of the project, and the bytecode pipeline below, through the salsa database.
-simlin-compiler runs every model, except that the bytecode VM runs one with a conveyor or a queue and every run that is asked for its loops.
+simlin-compiler runs every model and finds the loops of its runs, except that the bytecode VM runs one with a conveyor or a queue.
 `simulation::runs_on_bytecode` is the one place that decides it; there is no setting and no second try.
 
 - `simulation/mod.rs` is what a host simulates with: a `Compilation` (what a model comes to and everything there is to say of its project, which a host can keep while the contents stay the same), a `Simulation` (a model ready to run, any number of times), and a `Run` (which stops at any step, is read and given other numbers, and goes on).
   Each answers alike whichever engine is behind it.
-  All of it is worked out from the contents of the project: a database is for a run with loop scores (`Simulation::with_loops`), for what the analysis of loops has to say (`loop_advice`) and for the bytecode, and the caller has it.
-  A project with a conveyor or a queue has a database made for it and dropped, for as long as the bytecode pipeline is what runs it.
+  All of it is worked out from the contents of the project, and no host has a database.
+  A project with a conveyor or a queue has one made for it and dropped, for as long as the bytecode pipeline is what runs it.
+  `build_sim` is a run in one call.
+- `simulation/loops.rs` (`simlin_engine::loops`) is the feedback loops of a run and of a model as every host shows them: simlin-compiler finds and scores them, and what is added here is what a person calls them and which are listed as one ("Loops" below).
 - `simulation/project.rs` gives simlin-compiler a project, and is all that knows both data models but for the parts of a conveyor, whose units `simulation/units.rs` has checked as variables of their own.
 - `simulation/findings.rs` puts what simlin-compiler finds into the product's own words and codes, and adds what is of the project as a document (a save step that is no whole number of steps).
   A host asks `simulation::diagnostics` or `Compilation::diagnostics`, never `collect_all_diagnostics`, which says what the bytecode compiler lacks as if the model lacked it.
@@ -35,14 +37,41 @@ simlin-compiler runs every model, except that the bytecode VM runs one with a co
 - Results have the same columns from both: the clock's time first (`results::TIME_OFF`), then the variables, by name.
   The helper variables that the bytecode pipeline makes (`$⁚...`) are in its results alone.
 - What needs the bytecode itself asks for it by name, `simulation::bytecode`: the WebAssembly that simlin-wasmgen makes of it.
-  A model that simlin-compiler refuses is refused there too, and with its loops: the bytecode compiler alone reads some arrays by place.
+  A model that simlin-compiler refuses is refused there too: the bytecode compiler alone reads some arrays by place.
 - `simulation::reads` is what each variable of a model reads, by the names its texts have, for the diagram's links, the layout and the agent tools.
 - `simulation::key` (`simulation/key.rs`) is a project as a simulation reads it, as a number: hosts compare it through libsimlin's `simlin_project_get_simulation_key` before simulating again, and the agent tools keep runs fresh by it.
   Every type of the datamodel is destructured there without `..`, leaving out what no run reads (diagrams, notes, sectors, units, uids; a pinned loop's description; a table's y scale, and its x scale beside written x points), so a field that is added is a compile error until the key says whether it counts.
   `simulation/key_tests.rs` takes each type's field list from a pattern that must name them all (`fields!`, `variants!`) and fails for a field or variant with no row.
   Text is hashed as written, so a respelled equation or a case-only rename moves the key: it may call one simulation two, never two one.
-- The two engines are held together by simlin-tests' `two_engines` (what they compute) and `what_is_said` (what there is to say) over the corpus, by every small model that `test_common::TestProject` runs, and by `simulation/tests.rs` for what is a name.
-  Each of the first three lists what the engines differ in, and why.
+- The two engines are held together by simlin-tests' `two_engines` (what they compute), `two_engines_loops` (the loops of it) and `what_is_said` (what there is to say) over the corpus, by every small model that `test_common::TestProject` runs, and by `simulation/tests.rs` for what is a name.
+  Each of the first four lists what the engines differ in, and why.
+
+## Loops
+
+Nothing is asked of a run before it is made: its loops are worked out when a host asks (`Run::loops`, or `Simulation::loops_of` with the run's `History`), and a run that nobody asks pays nothing.
+There is no mode, and no list of loops that a host has to choose between because of a model's size.
+
+- **A number is one loop, and a letter says what it was.**
+  The loops of the model's structure are numbered, `r1`, `b2`, `u3`, and a loop of a run has the number it has there (`Family::id` is what is matched), so a number is one loop in every run of a model.
+  The letter is of the run: the loop that is `r1` in one can be `b1` in another, and `LoopAnalysis::find` goes by the number alone.
+  This holds only where the structure's loops can all be listed: where there are more, its own are `s1`, `s2`, ... and a run's are numbered by how much they matter in it, which says nothing of another run.
+  `r1[north]` is the loop of one element, with the letter of what that one was.
+- **There is one list** (`LoopAnalysis::list`), which every host shows: the loops that an array's elements have alike are one entry, with each element's in it by itself, scores and all (`LoopSummary::elements`).
+  Partitions and periods are of the entries; `LoopSummary::group` says which elements' loops are measured against each other, and `LoopAnalysis::periods` when each of some such loops led.
+  simlin-compiler says where elements of an array meet in a total (`Group::meets`), and no loop leads there.
+  A line for a whole array is led by its elements' mean, which can be true of none of them, so where no one loop is among those that led in each it says what led in which (`Elements`, the one rule of that, which every host's words come from).
+- **What the model calls a loop** is known by the loop's variables as a set, a module as one of them (`given_names`), and a loop with a name is always listed if it acted.
+  A name of what is no loop is told of with the rest that there is to say of loops (`loop_advice`), once somebody asks for them.
+- **A loop that did not act is not left out**: the model's others come last, where they can all be listed (`LoopSummary::has_acted`), and a run in which nothing moves has the model's loops and `has_scores` is false.
+  `LoopAnalysis::note` says why there, in the words that every host shows.
+- **An answer that is not whole says so**: `LoopList::total` is how many entries there would be with none left out, `LoopList::is_whole` whether that is what is listed, and `LoopAnalysis::every` which saved rows were scored.
+  Every host says each of these where it shows loops.
+- **Where nobody has a run, one is made to see the signs** (`Compilation::loops`, `Compilation::links`): of a link whose equation settles no sign what is told is what a run with the model's own values shows, and a loop has the sign of its links.
+  A loop that has a link that did nothing there, or was of both signs, has none.
+  A model that does not run, or would for more than about a second, has what the equations settle, and those of a `Simulation` are the equations' alone.
+- A model with a conveyor or a queue has no scores.
+  Its loops are those of its structure that pass none, and they and its links are what the bytecode compiler has (`Compilation::loops`, `Compilation::links`).
+  The links of a model that does not compile are what its variables read, with no signs.
 
 ## Compilation pipeline
 
@@ -271,7 +300,10 @@ Everything else is tracked queries:
   - A view's axis therefore has to be named for the dimension it ranges over, and both statements of that name must agree: a star range `arr[*:Sub]` produces a `Sub`-named axis in `compiler::subscript::build_view_from_ops` and in `ast::Expr2`'s bounds, so the temp the reference materializes into matches its source view rather than reading NaN for every element.
   - A dimension-reordering transform on an `ArrayView` goes through one helper (`permute_axes`) because `dims`, `strides`, `dim_names`, and every `SparseInfo::dim_index` -- an index INTO `dims` -- move together; moving three of the four addresses the wrong axis (GH #1027).
 
-## Loops That Matter (LTM)
+## Loops That Matter (LTM) in the bytecode compiler
+
+What this section describes is behind no answer of a product, but for the loops of a model with a conveyor or a queue, which are its structure's: a run's loops are simlin-compiler's ("Loops" above).
+Its scores are what simlin-tests' `two_engines_loops` holds those to.
 
 LTM instruments a model with synthetic variables (link scores, loop scores, aggregate nodes, module pathway and composite scores) that are compiled through the same fragment pipeline as user variables and read back after simulation.
 Exhaustive mode enumerates every elementary circuit; discovery mode scores every causal edge and finds loops from the recorded series after the run.
@@ -312,7 +344,7 @@ Exhaustive mode enumerates every elementary circuit; discovery mode scores every
 
 Rules:
 
-- LTM is an analysis overlay, so an LTM-only failure must never masquerade as a project compile error (the overlay is an argument of every query, `db::LtmOverlay`; libsimlin's `get_errors` assesses compilability with it `Off` and harvests LTM diagnostics with it `On` only for a project that requested LTM).
+- LTM is an analysis overlay, so an LTM-only failure must never masquerade as a project compile error (the overlay is an argument of every query, `db::LtmOverlay`).
   The overlay reaches a FRAGMENT through one shape only, a module instance's (the sub-model's layout, which carries its LTM section under `On`), so a fragment is keyed on it only where it resolves one: every caller of the fragment queries resolves its key through `db::var_fragment::fragment_overlay` over `fragment_reads_module`, and each constructor `debug_assert`s the predicate against the shapes it built, because an under-approximation would let an `On` assembly read module offsets resolved under `Off`.
 - The describers see an element-scoped helper with every read its element pins spelled as the static index the COMPILER resolves it to (`FragmentInput::element_pinned_target`, `Context::pin_element_reads`: the helper's own fragment context running `normalize_subscript_ops` and `build_view_from_ops`), so the element graph and the scores name the slot the helper's fragment reads -- a proper subdimension, a shared-name axis or an element map included.
   Never substitute a spelling for that index: a qualified `dimension·element` of a foreign axis folds to an ordinal the compiler does not read.
@@ -366,9 +398,9 @@ Vensim's unit semantics are cited per rule; an unverified one is marked unverifi
 
 ## Analysis
 
-- `analysis.rs::analyze_model` bundles compilation, LTM discovery, and dominant-period selection into `ModelAnalysis`; a model that cannot compile returns `Ok` with `analysis_error` set so "could not analyze" is distinct from "no loops".
-  Its discovery step is `discover_run_loops`, which a caller with its own run under the LTM overlay in discovery mode (a what-if value, a staged equation) calls on that run's results.
-- `analysis.rs::model_links` is the one owner of a model's causal links: the unique edges of `model_causal_edges` with their static polarity, macro and module internals collapsed into the links between the variables a modeler wrote (`ltm_finding::collapse_synthetic_links`) unless asked for the raw graph, and, given a run's `Results`, each link's LTM score, relative score and the sign the run gave it (`runtime_polarity`). libsimlin's model- and sim-level link queries, its wasm-results twin and the agent tools' loops all read it, so the structural and scored link sets cannot drift apart.
+- `simulation::loops::analyze` is a run of a model as it is and its loops in one call, for as long as a budget lasts; a model that does not compile or run is an answer whose `error` says why, distinct from one with no loops.
+- `analysis.rs::analyze_model` does so by the bytecode compiler, for tests: it bundles compilation, LTM discovery, and dominant-period selection into `ModelAnalysis`; a model that cannot compile returns `Ok` with `analysis_error` set so "could not analyze" is distinct from "no loops".
+- `analysis.rs::model_links` is the causal links as the bytecode compiler's database has them, which hosts read of a model that simlin-compiler does not run: the unique edges of `model_causal_edges` with their static polarity, macro and module internals collapsed into the links between the variables a modeler wrote (`ltm_finding::collapse_synthetic_links`) unless asked for the raw graph, and, given a run's `Results`, each link's LTM score, relative score and the sign the run gave it (`runtime_polarity`).
   The list is in `(from, to)` name order, the order of `CausalEdgesResult::edges`, an ordered map.
 
 ## Tests

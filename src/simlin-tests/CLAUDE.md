@@ -8,7 +8,7 @@ See the root `CLAUDE.md` for the development rules and [Rust standards](/docs/de
 - `tests/integration/` -- the one integration harness: add a `mod` to `tests/integration/main.rs`, never a new `tests/*.rs` file.
   It holds the model corpus (`tests/integration/simulate.rs` and its neighbours run every corpus model as a host does, on the bytecode VM and on the wasm backend), round trips of the file formats, Loops That Matter on whole models, and the VDF parity harness.
   `array_values.rs` holds array equations to values worked out by hand or read off Vensim's output, in a host's run, on the VM and in wasm, and says of each that one of them refuses what the others do.
-  `two_engines.rs` holds simlin-compiler and the bytecode VM to each other over the corpus in everything a run has, with a list of what they differ in.
+  `two_engines.rs` holds simlin-compiler and the bytecode VM to each other over the corpus in everything a run has, with a list of what they differ in, and `two_engines_loops.rs` does so for the loops and links of a run.
   `what_is_said.rs` holds what a host has to say of a project to what the bytecode pipeline says, over the corpus as it is and with every model broken in many ways (its `BREAKS`), each in a few places, with a list of what differs and why that fails when an entry stops differing.
   `units_side_by_side.rs` does the same for what the two say of units, and `units_of_large_models.rs` holds C-LEARN and World3 to having nothing wrong with theirs.
 - `tests/vm_alloc.rs` -- that the VM's step loop allocates nothing; a binary of its own because it installs a counting global allocator.

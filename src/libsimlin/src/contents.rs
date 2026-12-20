@@ -15,8 +15,7 @@
 //! contents. The indexes
 //! and the revision live under the datamodel's own lock
 //! (`SimlinProject::datamodel`), so an entry point reads an index built from
-//! exactly the datamodel it locked, and they add no lock of their own to the
-//! project-wide datamodel-then-db order.
+//! exactly the datamodel it locked, and they add no lock of their own.
 //!
 //! The datamodel is shared: `simlin_project_replace_contents` gives the
 //! destination the source's datamodel itself, not a copy, so a host's copy of a

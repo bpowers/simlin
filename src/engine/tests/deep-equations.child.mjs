@@ -20,10 +20,11 @@ const FORMS = {
   'else ifs': ['IF TIME < 0 THEN 1 ELSE ', ''],
   smooths: ['SMTH1(', ', 2)'],
   subscripts: ['a[INT(1 + 0 * ', ')]'],
-  sums: ['TIME + ', ''],
-  conditions: ['TIME > 1 AND ', ''],
+  sums: ['s + ', ''],
+  conditions: ['s > 1 AND ', ''],
 };
 
+/** A project with an equation that is on a loop. */
 function contents(equation) {
   const variable = (name, equation) => ({ name, equation });
   const model = {
@@ -46,11 +47,14 @@ async function ask(equation) {
       throw error;
     }
   };
-  for (const options of [{}, { enableLtm: true }, { engine: 'wasm' }]) {
-    await model
-      .simulate({}, options)
-      .then((run) => run.runToEnd())
-      .catch(isRefused);
+  for (const options of [{}, { engine: 'wasm' }]) {
+    const all = async () => {
+      const run = await model.run({}, options);
+      await run.loops();
+      await run.links();
+      await run.dispose();
+    };
+    await all().catch(isRefused);
   }
   await model.loops().catch(isRefused);
   await model.getLinks().catch(isRefused);
@@ -65,7 +69,7 @@ for (const name of ['libsimlin.wasm', 'libsimlin-browser.wasm']) {
   configureWasm({ source: new Uint8Array(readFileSync(new URL(`../core/${name}`, import.meta.url))) });
   await ready();
   for (const [form, [open, close]] of Object.entries(FORMS)) {
-    const at = (depth) => ask(`${open.repeat(depth)}TIME${close.repeat(depth)}`);
+    const at = (depth) => ask(`${open.repeat(depth)}s${close.repeat(depth)}`);
     // The deepest that there can be of it, which the parsers decide.
     let deepest = 1000;
     while (!(await at(deepest))) {

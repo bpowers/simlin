@@ -15,8 +15,7 @@ use simlin_formats::json_sdai::Polarity;
 fn test_generate_relationships_basic_equation_deps() {
     use simlin_engine::testutils::{x_aux, x_model};
 
-    // Polarity map uses canonical (lowercase) keys, as returned by
-    // compute_link_polarities(). Model variables use authored names.
+    // Links have canonical (lowercase) names. Model variables use authored ones.
     let polarities: HashMap<(String, String), LinkPolarity> = HashMap::from([
         (("a".into(), "c".into()), LinkPolarity::Positive),
         (("b".into(), "c".into()), LinkPolarity::Positive),
@@ -271,9 +270,9 @@ fn test_generate_relationships_empty_model() {
 
 #[test]
 fn test_generate_relationships_filters_undeclared_variables() {
-    // compute_link_polarities() can return edges involving variables not
-    // present in the model: simulator builtins (TIME, DT) and implicit
-    // compiler nodes from SMOOTH/DELAY expansion ($⁚-prefixed names).
+    // Links can involve variables not present in the model: simulator builtins
+    // (TIME, DT) and what the bytecode compiler makes for a delay ($⁚-prefixed
+    // names).
     // Only relationships where both endpoints are declared model
     // variables should appear in the output.
     use simlin_engine::testutils::{x_aux, x_model};
@@ -353,7 +352,7 @@ fn test_generate_relationships_filters_implicit_compiler_nodes() {
 
 #[test]
 fn test_generate_relationships_uses_authored_variable_names() {
-    // compute_link_polarities() returns canonical (lowercase) keys, but the
+    // a link has canonical (lowercase) names, but the
     // output relationships should use the authored variable names from the
     // model so they match the names in the variables array.
     use simlin_engine::testutils::{x_aux, x_model};
@@ -399,14 +398,14 @@ fn test_generate_relationships_uses_authored_variable_names() {
 
 #[test]
 fn test_generate_relationships_filters_mixed_case_stock_flow_edges() {
-    // compute_link_polarities() returns canonical (lowercase) keys.  The
+    // a link has canonical (lowercase) names.  The
     // datamodel may preserve original casing (e.g. "Population", "Births").
     // Verify that structural edges are filtered regardless of casing in the
     // datamodel, so mixed-case names do not leak into the output.
     use simlin_engine::testutils::{x_flow, x_model, x_stock};
 
     let polarities: HashMap<(String, String), LinkPolarity> = HashMap::from([
-        // structural inflow edge (canonical keys from compute_link_polarities)
+        // structural inflow edge (canonical names)
         (
             ("births".into(), "population".into()),
             LinkPolarity::Positive,

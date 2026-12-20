@@ -115,7 +115,8 @@ impl Lower<'_> {
         )
     }
 
-    /// Which of a variable's tables a reference reads.
+    /// Which of a variable's tables a reference reads: one that is worked out as
+    /// the model runs is for [`Lower::pick_table`].
     pub fn table_access(
         &mut self,
         cx: &Context,
@@ -139,22 +140,23 @@ impl Lower<'_> {
             return Ok(self.flat.exprs.access(&[]));
         }
         let access = self.access(cx, v, subscripts, read, Pairing::Direct, span)?;
-        if self.flat.exprs.is_computed(access) {
-            return fault(
-                FindingKind::Unsupported,
-                span,
-                "which table to look up in cannot change as the model runs",
-            );
-        }
-        let misses = |i: &Index| match *i {
-            Index::At(e) => e == NONE,
-            Index::Map(_, m) => self.flat.dims.map(m).contains(&NONE),
-            Index::Axis(_) | Index::Computed(_) => false,
+        Ok(self.one_for_all(v, access))
+    }
+
+    /// A read of a variable's tables, or where it has one for every element and the
+    /// read is at some element wherever it is, of that.
+    pub fn one_for_all(&mut self, v: VarId, access: Access) -> Access {
+        let finds = |i: &Index| match *i {
+            Index::At(e) => e != NONE,
+            Index::Map(_, m) => !self.flat.dims.map(m).contains(&NONE),
+            Index::Axis(_) => true,
+            Index::Computed(_) => false,
         };
-        if one && !self.flat.exprs.indexes(access).iter().any(misses) {
-            return Ok(self.flat.exprs.access(&[]));
+        let one = self.flat.var(v).tables.1 == 1;
+        if one && self.flat.exprs.indexes(access).iter().all(finds) {
+            return self.flat.exprs.access(&[]);
         }
-        Ok(access)
+        access
     }
 
     /// Where a reference reads its variable, one index for each of the

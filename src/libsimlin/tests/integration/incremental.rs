@@ -60,7 +60,7 @@ fn test_ac3_1_one_compilation_patch_then_sim() {
         let model = simlin_project_get_model(proj, ptr::null(), &mut out_error);
         assert!(!model.is_null());
 
-        let sim = simlin_sim_new(model, false, &mut out_error);
+        let sim = simlin_sim_new(model, &mut out_error);
         assert!(!sim.is_null(), "sim_new should succeed after patch");
         assert!(out_error.is_null());
 
@@ -155,7 +155,7 @@ fn test_ac3_3_sequential_patches() {
         let model = simlin_project_get_model(proj, ptr::null(), &mut out_error);
         assert!(!model.is_null());
 
-        let sim = simlin_sim_new(model, false, &mut out_error);
+        let sim = simlin_sim_new(model, &mut out_error);
         assert!(!sim.is_null(), "sim should succeed after two patches");
         assert!(out_error.is_null());
 
@@ -189,8 +189,7 @@ fn test_ac3_3_sequential_patches() {
     }
 }
 
-/// Dry-run patches must not affect the db state visible to subsequent
-/// simlin_sim_new calls. After a dry_run patch that changes alpha from
+/// Dry-run patches must not affect what subsequent simlin_sim_new calls see. After a dry_run patch that changes alpha from
 /// 100 to 999, a simulation created afterwards must still see 100.
 #[test]
 fn test_dry_run_does_not_leak_staged_state() {
@@ -232,7 +231,7 @@ fn test_dry_run_does_not_leak_staged_state() {
         let model = simlin_project_get_model(proj, ptr::null(), &mut out_error);
         assert!(!model.is_null());
 
-        let sim = simlin_sim_new(model, false, &mut out_error);
+        let sim = simlin_sim_new(model, &mut out_error);
         assert!(!sim.is_null(), "sim_new should succeed after dry_run patch");
         assert!(out_error.is_null());
 
@@ -256,7 +255,7 @@ fn test_dry_run_does_not_leak_staged_state() {
 }
 
 /// Rejected patches (due to errors, when allow_errors=false) must not
-/// leak staged state to the db. After a rejected patch that introduces
+/// leak staged state. After a rejected patch that introduces
 /// an unknown dependency, sim_new must still see the original value.
 #[test]
 fn test_rejected_patch_does_not_leak_staged_state() {
@@ -305,7 +304,7 @@ fn test_rejected_patch_does_not_leak_staged_state() {
         let model = simlin_project_get_model(proj, ptr::null(), &mut out_error);
         assert!(!model.is_null());
 
-        let sim = simlin_sim_new(model, false, &mut out_error);
+        let sim = simlin_sim_new(model, &mut out_error);
         assert!(
             !sim.is_null(),
             "sim_new should succeed after rejected patch"
@@ -366,7 +365,7 @@ fn test_concurrent_dry_run_never_leaks_to_sim_new() {
                     continue;
                 }
 
-                let sim = simlin_sim_new(model, false, &mut err);
+                let sim = simlin_sim_new(model, &mut err);
                 if sim.is_null() || !err.is_null() {
                     if !err.is_null() {
                         simlin_error_free(err);
@@ -475,7 +474,7 @@ fn test_ac3_4_snapshot_isolation() {
         let model = simlin_project_get_model(proj, ptr::null(), &mut out_error);
         assert!(!model.is_null());
 
-        let sim = simlin_sim_new(model, false, &mut out_error);
+        let sim = simlin_sim_new(model, &mut out_error);
         assert!(!sim.is_null(), "pre-patch sim should succeed");
         assert!(out_error.is_null());
 
@@ -519,7 +518,7 @@ fn test_ac3_4_snapshot_isolation() {
         );
 
         // Create a NEW simulation -- this one should see the patched value (999)
-        let sim2 = simlin_sim_new(model, false, &mut out_error);
+        let sim2 = simlin_sim_new(model, &mut out_error);
         assert!(!sim2.is_null(), "post-patch sim should succeed");
         assert!(out_error.is_null());
 
@@ -593,7 +592,7 @@ fn test_incremental_compile_error_preserved_in_sim() {
         assert!(!model.is_null());
 
         err = ptr::null_mut();
-        let sim = simlin_sim_new(model, false, &mut err);
+        let sim = simlin_sim_new(model, &mut err);
         // Sim creation returns a handle even on compile failure
         assert!(!sim.is_null());
 
@@ -626,7 +625,7 @@ fn test_incremental_compile_error_preserved_in_sim() {
 
 // ── AC2 verification tests ─────────────────────────────────────────────
 //
-// These tests verify salsa-consolidation.AC2: what a patch is refused for.
+// What a patch is refused for.
 
 /// AC2.1: Patch with a syntax error is rejected with a specific
 /// equation error code, and the model state is unchanged.
@@ -692,7 +691,7 @@ fn test_ac2_1_patch_syntax_error_rejected() {
         let model = simlin_project_get_model(proj, ptr::null(), &mut out_error);
         assert!(!model.is_null());
 
-        let sim = simlin_sim_new(model, false, &mut out_error);
+        let sim = simlin_sim_new(model, &mut out_error);
         assert!(!sim.is_null(), "sim should succeed with original model");
         assert!(out_error.is_null());
 
@@ -784,7 +783,7 @@ fn test_ac2_1_patch_circular_dependency_rejected() {
         let model = simlin_project_get_model(proj, ptr::null(), &mut out_error);
         assert!(!model.is_null());
 
-        let sim = simlin_sim_new(model, false, &mut out_error);
+        let sim = simlin_sim_new(model, &mut out_error);
         assert!(!sim.is_null(), "sim should succeed with original model");
         assert!(out_error.is_null());
 
@@ -856,7 +855,7 @@ fn test_ac2_1_valid_patch_accepted_and_simulatable() {
         let model = simlin_project_get_model(proj, ptr::null(), &mut out_error);
         assert!(!model.is_null());
 
-        let sim = simlin_sim_new(model, false, &mut out_error);
+        let sim = simlin_sim_new(model, &mut out_error);
         assert!(!sim.is_null());
         assert!(out_error.is_null());
 
@@ -872,58 +871,6 @@ fn test_ac2_1_valid_patch_accepted_and_simulatable() {
         assert!(
             (value - 150.0).abs() < 1e-10,
             "level should be 150 (100 + 10*5) with patched rate=10, got {}",
-            value
-        );
-
-        simlin_sim_unref(sim);
-        simlin_model_unref(model);
-        simlin_project_unref(proj);
-    }
-}
-
-/// Functional regression: simNew with enable_ltm=true on a stock-flow
-/// model must succeed.  This exercises the LTM compilation path
-/// including loop detection and link score generation.
-#[test]
-fn test_sim_new_ltm_with_stock_flow_model() {
-    let datamodel = TestProject::new("ltm_stock_flow")
-        .with_sim_time(0.0, 10.0, 1.0)
-        .stock("population", "100", &["births"], &["deaths"], None)
-        .flow("births", "population * birth_rate", None)
-        .flow("deaths", "population * death_rate", None)
-        .aux("birth_rate", "0.03", None)
-        .aux("death_rate", "0.02", None)
-        .build_datamodel();
-    let proj = open_project_from_datamodel(&datamodel);
-
-    unsafe {
-        let mut out_error: *mut SimlinError = ptr::null_mut();
-
-        let model = simlin_project_get_model(proj, ptr::null(), &mut out_error);
-        assert!(!model.is_null());
-        assert!(out_error.is_null());
-
-        // LTM-enabled simulation -- this is the path that panicked on WASM
-        // before the eager initialization fix.
-        let sim = simlin_sim_new(model, true, &mut out_error);
-        assert!(
-            !sim.is_null(),
-            "simNew with LTM on a stock-flow model should succeed"
-        );
-        assert!(out_error.is_null());
-
-        // Verify simulation runs to completion
-        simlin_sim_run_to_end(sim, &mut out_error);
-        assert!(out_error.is_null(), "LTM simulation should run to end");
-
-        // Verify population grew (birth_rate > death_rate)
-        let name = std::ffi::CString::new("population").unwrap();
-        let mut value: f64 = 0.0;
-        simlin_sim_get_value(sim, name.as_ptr(), &mut value, &mut out_error);
-        assert!(out_error.is_null());
-        assert!(
-            value > 100.0,
-            "population should grow with net positive rate, got {}",
             value
         );
 

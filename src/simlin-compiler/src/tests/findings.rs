@@ -600,16 +600,6 @@ fn what_is_wrong_with_tables() {
                 "'t' is a lookup table and takes 1 argument, but 2 are given",
             ),
             (
-                "y = LOOKUP(u[TIME], 1)",
-                Unsupported,
-                "which table to look up in cannot change as the model runs",
-            ),
-            (
-                "one[D] = (0,0) (1,1)\ny = LOOKUP(one[TIME], 1)",
-                Unsupported,
-                "which table to look up in cannot change as the model runs",
-            ),
-            (
                 "y = (2,0) (1,1) of 1",
                 Table,
                 "not in ascending order: 1 comes after 2",
@@ -751,6 +741,15 @@ fn a_read_of_no_element_is_told() {
             "table t[A] = (0,1) (1,2)\nt[young] = (0,1) (1,3)\nd[A] = 1\nd[young] = LOOKUP(t[A - 1], 1)",
             Some("the equation for 'young' reads 't'"),
         ),
+        // In what is worked out on the way for more than the equation is for.
+        (
+            "table t[A,R] = (0,1) (1,2)\nd[A] = LOOKUP(t[A - 1,n], 1)",
+            Some("the equation for 'young' reads 't'"),
+        ),
+        (
+            "d[A] = SUM(VECTOR SORT ORDER(m[A - 1,*], 1))",
+            Some("the equation for 'young' reads 'm'"),
+        ),
         // One that the element's own place rules out is not made, whatever else
         // the condition asks.
         ("d[A] = IF A > 1 THEN c[A - 1] ELSE 0", None),
@@ -842,6 +841,8 @@ fn a_lookup_in_an_elements_table_with_no_points_is_told() {
         vec![]
     );
     assert_eq!(model("y = SUM(LOOKUP(t[*], 0.5))"), told(""));
+    // Of one that is picked as the model runs nobody knows that it will be.
+    assert_eq!(model("y = LOOKUP(t[TIME], 0.5)"), vec![]);
     assert_eq!(model("y = 1"), vec![]);
 }
 

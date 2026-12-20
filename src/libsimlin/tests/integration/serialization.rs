@@ -366,10 +366,10 @@ fn test_project_serialize() {
         assert!(!model2.is_null());
 
         err = ptr::null_mut();
-        let sim1 = simlin_sim_new(model1, false, &mut err as *mut *mut SimlinError);
+        let sim1 = simlin_sim_new(model1, &mut err as *mut *mut SimlinError);
         assert!(err.is_null());
         err = ptr::null_mut();
-        let sim2 = simlin_sim_new(model2, false, &mut err as *mut *mut SimlinError);
+        let sim2 = simlin_sim_new(model2, &mut err as *mut *mut SimlinError);
         assert!(err.is_null());
         assert!(!sim1.is_null());
         assert!(!sim2.is_null());
@@ -484,10 +484,10 @@ fn test_project_serialize_with_ltm() {
         assert!(!model2.is_null());
 
         err = ptr::null_mut();
-        let sim1 = simlin_sim_new(model1, true, &mut err as *mut *mut SimlinError); // Has LTM
+        let sim1 = simlin_sim_new(model1, &mut err as *mut *mut SimlinError); // Has LTM
         assert!(err.is_null());
         err = ptr::null_mut();
-        let sim2 = simlin_sim_new(model2, false, &mut err as *mut *mut SimlinError); // No LTM
+        let sim2 = simlin_sim_new(model2, &mut err as *mut *mut SimlinError); // No LTM
         assert!(err.is_null());
 
         // Run both

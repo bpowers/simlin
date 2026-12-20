@@ -19,7 +19,7 @@ def test_sim(xmile_model_path) -> Sim:
 def test_sim_with_ltm(xmile_model_path) -> Sim:
     """Create a test simulation with LTM enabled."""
     model = simlin.load(xmile_model_path)
-    return model.simulate(enable_ltm=True)
+    return model.simulate()
 
 
 class TestSimExecution:
@@ -243,7 +243,7 @@ class TestSimAnalysis:
             pytest.skip(f"arrayed fixture missing at {fixture_path}")
 
         model = simlin.load(fixture_path)
-        with model.simulate(enable_ltm=True) as sim:
+        with model.simulate() as sim:
             sim.run_to_end()
             loops = model.get_loops()
             assert loops, "arrayed_population should have detected loops"
@@ -365,7 +365,7 @@ class TestSimContextManager:
     def test_context_manager_with_ltm(self, xmile_model_path) -> None:
         """Test context manager with LTM-enabled simulation."""
         model = simlin.load(xmile_model_path)
-        with model.simulate(enable_ltm=True) as sim:
+        with model.simulate() as sim:
             sim.run_to_end()
             links = sim.get_links()
             assert isinstance(links, list)
@@ -381,9 +381,9 @@ class TestGetRunLifetime:
     Run exposes rather than lazily reading from the (soon closed) Sim.
     """
 
-    def test_run_usable_after_sim_closed(self, xmile_model_path) -> None:
+    def test_run_usable_after_sim_closed(self, logistic_growth_ltm_path) -> None:
         """Every Run surface works after the simulate() context exits."""
-        model = simlin.load(xmile_model_path)
+        model = simlin.load(logistic_growth_ltm_path)
         with model.simulate() as sim:
             sim.run_to_end()
             step_count = sim.get_step_count()
@@ -392,23 +392,10 @@ class TestGetRunLifetime:
         df = run.results
         assert isinstance(df, pd.DataFrame)
         assert len(df) == step_count
-        assert isinstance(run.loops, tuple)
-        assert isinstance(run.dominant_periods, tuple)
-        assert run.ltm_mode == "disabled"
+        assert [loop.id for loop in run.loops] == ["b2", "r1"]
+        assert run.dominant_periods
         assert run.time_spec.stop > run.time_spec.start
         assert run.overrides == {}
-
-    def test_ltm_run_usable_after_sim_closed(self, xmile_model_path) -> None:
-        """LTM surfaces (loops, ltm_mode) also survive Sim closure."""
-        model = simlin.load(xmile_model_path)
-        with model.simulate(enable_ltm=True) as sim:
-            sim.run_to_end()
-            run = sim.get_run()
-
-        assert len(run.results) > 0
-        assert run.ltm_mode in ("exhaustive", "discovery")
-        assert isinstance(run.loops, tuple)
-        assert isinstance(run.dominant_periods, tuple)
 
     def test_overrides_isolated_from_caller_mutation(self) -> None:
         """Mutating the caller's overrides dict must not alter a Run's record.
@@ -430,6 +417,6 @@ class TestGetRunLifetime:
         assert run.overrides == {"maximum_growth_rate": 0.12}
 
         overrides = {"maximum_growth_rate": 0.12}
-        run = model.run(overrides=overrides, analyze_loops=False)
+        run = model.run(overrides=overrides)
         overrides["maximum_growth_rate"] = 999.0
         assert run.overrides == {"maximum_growth_rate": 0.12}

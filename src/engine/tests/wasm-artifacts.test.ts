@@ -34,10 +34,10 @@ async function exportNames(wasmPath: string): Promise<Set<string>> {
 // themselves on a list there. A module that never calls them itself is taken by
 // the linker for a program, and then every export runs them all first, on each
 // of the thousands of calls that one edit makes. So `simlin_init` runs them, and
-// before it there is no database, which the loops of a model are asked of.
+// before it the database that wasm is made of a model in cannot be made.
 describe.each(['libsimlin.wasm', 'libsimlin-browser.wasm'])('%s starts', (name) => {
-  /** How many loops an instance finds in a model of one stock that grows. */
-  async function loops(init: boolean): Promise<number> {
+  /** How long the wasm is that an instance makes of a model. */
+  async function compiled(init: boolean): Promise<number> {
     const module = await WebAssembly.compile(fs.readFileSync(path.join(CORE_DIR, name)));
     const memory = new WebAssembly.Memory({ initial: 1 });
     const { exports } = await WebAssembly.instantiate(module, { env: { memory } });
@@ -54,24 +54,24 @@ describe.each(['libsimlin.wasm', 'libsimlin-browser.wasm'])('%s starts', (name) 
     const text = new TextEncoder().encode(JSON.stringify(project));
     const at = call.simlin_malloc(text.length);
     const err = call.simlin_malloc(4);
+    const [wasm, wasmLen, layout, layoutLen] = [0, 1, 2, 3].map(() => call.simlin_malloc(4));
     // A buffer is of no more use once the memory has grown.
     const memoryNow = () => (exports.memory as WebAssembly.Memory).buffer;
     new Uint8Array(memoryNow()).set(text, at);
     new DataView(memoryNow()).setUint32(err, 0, true);
     const handle = call.simlin_project_open_json(at, text.length, 0, err);
     expect(handle).not.toBe(0);
-    const found = call.simlin_analyze_get_loops(call.simlin_project_get_model(handle, 0, err), err);
-    expect(found).not.toBe(0);
-    // `SimlinLoops`: where they are, and how many.
-    return new DataView(memoryNow()).getUint32(found + 4, true);
+    const main = call.simlin_project_get_model(handle, 0, err);
+    call.simlin_model_compile_to_wasm(main, wasm, wasmLen, layout, layoutLen, err);
+    return new DataView(memoryNow()).getUint32(wasmLen, true);
   }
 
   it('in simlin_init', async () => {
-    expect(await loops(true)).toBe(1);
+    expect(await compiled(true)).toBeGreaterThan(0);
   });
 
   it('in no other call', async () => {
-    await expect(loops(false)).rejects.toThrow(WebAssembly.RuntimeError);
+    await expect(compiled(false)).rejects.toThrow(WebAssembly.RuntimeError);
   });
 });
 

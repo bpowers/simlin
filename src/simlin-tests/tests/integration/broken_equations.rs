@@ -170,13 +170,14 @@ fn use_it(project: &Project) -> BTreeSet<String> {
                 .filter(|d| d.severity == DiagnosticSeverity::Error)
                 .filter_map(|d| d.variable),
         );
-        match simlin_engine::build_sim(&mut db, sync.project, project, "main", overlay) {
-            Ok(mut vm) => drop(vm.run_to_end()),
-            Err(refusal) => refused.extend(words_of(&refusal)),
-        }
     }
+    match simlin_engine::build_sim(project, "main") {
+        Ok(mut run) => drop(run.run_to_end()),
+        Err(refusal) => refused.extend(words_of(&refusal)),
+    }
+    let compilation = simlin_engine::simulation::Compilation::new(project, "main");
     let budget = Some(std::time::Duration::from_millis(200));
-    let _ = simlin_engine::analysis::analyze_model(project, &mut db, sync.project, "main", budget);
+    simlin_engine::loops::analyze(&compilation, budget);
     let _ = simlin_wasmgen::compile_datamodel_to_artifact(project, "main", false, false);
     refused
 }
@@ -228,9 +229,7 @@ fn an_undeclared_subrange_is_named_wherever_it_stands() {
             })
             .filter_map(|d| d.variable)
             .collect();
-        let Err(refusal) =
-            simlin_engine::build_sim(&mut db, sync.project, &project, "main", LtmOverlay::Off)
-        else {
+        let Err(refusal) = simlin_engine::build_sim(&project, "main") else {
             panic!("{typed:?} run");
         };
         let refused = words_of(&refusal);

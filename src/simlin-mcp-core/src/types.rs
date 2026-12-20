@@ -36,7 +36,7 @@ pub(crate) fn model_snapshot(
     project: &datamodel::Project,
     model_name: &str,
 ) -> Result<ejson::Model, AccessError> {
-    let model = simlin_engine::analysis::analyzed_model(project, model_name)
+    let model = simlin_engine::loops::analyzed_model(project, model_name)
         .map_err(|e| AccessError::ParseError(anyhow::anyhow!("analysis failed: {e}")))?;
     let mut snapshot: ejson::Model = model.clone().into();
     snapshot.views.clear();
@@ -314,7 +314,7 @@ fn serialize_importance<S: serde::Serializer>(
     seq.end()
 }
 
-/// Per-loop dominance summary included in tool output.
+/// A loop of a run, or those that the elements of an array have alike as one.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LoopDominanceSummary {
@@ -323,11 +323,18 @@ pub struct LoopDominanceSummary {
     pub polarity: String,
     pub variables: Vec<String>,
     /// Per-timestep SIGNED partition-relative loop score in `[-1, 1]` (the
-    /// engine `LoopSummary.importance`): the loop's share of its cycle
+    /// engine's `LoopSummary::share`): the loop's share of its cycle
     /// partition's total |loop score|, sign preserved.  Comparable across
     /// loops/partitions, so a larger `|importance|` means a more dominant loop.
     #[serde(serialize_with = "serialize_importance")]
     pub importance: Vec<f64>,
+    /// How many loops it is, and those by themselves, the most important first:
+    /// elided for one loop.  `elements` has fewer than `loops` where some did too
+    /// little to speak of or there were too many ([`MAX_ELEMENTS`]).
+    #[serde(skip_serializing_if = "is_one")]
+    pub loops: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub elements: Vec<LoopDominanceSummary>,
     /// Polarity-confidence ratio in `[0.0, 1.0]` (GH #495): `1.0` for a clean
     /// reinforcing/balancing loop, below 1.0 for a mixed-sign
     /// `mostlyReinforcing`/`mostlyBalancing` loop, `0.0` for `undetermined`.
@@ -346,14 +353,59 @@ pub struct LoopDominanceSummary {
     pub partition: Option<usize>,
 }
 
-impl From<simlin_engine::analysis::LoopSummary> for LoopDominanceSummary {
-    fn from(ls: simlin_engine::analysis::LoopSummary) -> Self {
+/// The most loops of single elements that one answer has: each comes with a number
+/// for every step, and an array can have thousands.
+const MAX_ELEMENTS: usize = 200;
+
+/// Keeps the elements' loops that did the most, whichever loops they are of.
+fn keep_strongest_elements(loops: &mut [simlin_engine::loops::LoopSummary], most: usize) {
+    let mut means: Vec<f64> = loops
+        .iter()
+        .flat_map(|l| l.elements.iter().map(|e| e.mean))
+        .collect();
+    if means.len() <= most {
+        return;
+    }
+    means.sort_by(|a, b| b.total_cmp(a));
+    let (least, mut left) = (means[most - 1], most);
+    // Those above the last one's are fewer than there is room for, and of those
+    // that are as strong the first have the rest.
+    let above = means.partition_point(|mean| *mean > least);
+    left -= above;
+    for l in loops {
+        l.elements.retain(|e| {
+            let is_even = e.mean == least && left > 0;
+            left -= usize::from(is_even);
+            e.mean > least || is_even
+        });
+    }
+}
+
+fn is_one(n: &usize) -> bool {
+    *n == 1
+}
+
+impl From<simlin_engine::loops::LoopSummary> for LoopDominanceSummary {
+    fn from(ls: simlin_engine::loops::LoopSummary) -> Self {
+        use simlin_engine::loops::LoopPolarity;
+        // The names of the Loops That Matter literature's R, B, Rux, Bux and U,
+        // spelled out. `simlin-mcp/src/instructions.md` and
+        // `skills/loop-dominance.md` explain them to an agent.
+        let polarity = match ls.polarity {
+            LoopPolarity::Reinforcing => "reinforcing",
+            LoopPolarity::Balancing => "balancing",
+            LoopPolarity::MostlyReinforcing => "mostly_reinforcing",
+            LoopPolarity::MostlyBalancing => "mostly_balancing",
+            LoopPolarity::Undetermined => "undetermined",
+        };
         Self {
-            loop_id: ls.loop_id,
+            variables: ls.variables(),
+            loop_id: ls.id,
             name: ls.name,
-            polarity: ls.polarity,
-            variables: ls.variables,
-            importance: ls.importance,
+            polarity: polarity.to_string(),
+            importance: ls.share,
+            loops: ls.loops,
+            elements: ls.elements.into_iter().map(Into::into).collect(),
             polarity_confidence: ls.polarity_confidence,
             partition: ls.partition,
         }
@@ -362,30 +414,17 @@ impl From<simlin_engine::analysis::LoopSummary> for LoopDominanceSummary {
 
 /// One cycle partition referenced by an analyze result's loops: a group of
 /// stocks connected by feedback, within which relative loop scores are
-/// comparable.  Mirrors the engine `DiscoveredPartition` / pysimlin
-/// `Partition`; lets a client group loops partition-by-partition.
+/// comparable.  Lets a client group loops partition-by-partition.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PartitionOutput {
     /// The partition's stock names (element-level for arrayed models, e.g.
     /// `population[nyc]`), sorted lexicographically.  This SET is the durable
-    /// per-result identity.  Since GH #746 the exhaustive (`Model.loops`)
-    /// surface partitions at the same ELEMENT granularity, so the stock sets
-    /// agree across the two surfaces for scalar AND arrayed models (indices
-    /// remain result-scoped and may differ).
+    /// per-result identity.
     pub stocks: Vec<String>,
     /// Number of loops in the returned `loopDominance` list that belong to
     /// this partition.
     pub loop_count: usize,
-}
-
-impl From<&simlin_engine::ltm_finding::DiscoveredPartition> for PartitionOutput {
-    fn from(p: &simlin_engine::ltm_finding::DiscoveredPartition) -> Self {
-        Self {
-            stocks: p.stocks.clone(),
-            loop_count: p.loop_count,
-        }
-    }
 }
 
 /// A time interval during which specific loops dominate model behavior.
@@ -394,8 +433,9 @@ impl From<&simlin_engine::ltm_finding::DiscoveredPartition> for PartitionOutput 
 /// importance is its share of its own partition's total, so cross-partition
 /// ranking is not well-defined.  `partition` says which partition the period
 /// describes (indexing the result's `partitions` list, the same space as
-/// `LoopDominanceSummary::partition`); the output carries one period
-/// timeline per partition, most-competitive partition first.
+/// `LoopDominanceSummary::partition`).  A partition in which elements of an
+/// array meet in a total has none: each element's loop is then a small part of
+/// what limits them all, and no loop leads.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DominantPeriodOutput {
@@ -404,15 +444,96 @@ pub struct DominantPeriodOutput {
     pub end_time: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub partition: Option<usize>,
+    /// Which loop led in which elements of an array (`r1 in north; b2 in south`),
+    /// where they go their own way and were not led by the same one:
+    /// `dominantLoops` are then what leads on average, which may be true of none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub elements_differ: Option<String>,
 }
 
-impl From<simlin_engine::ltm_dominance::DominantPeriod> for DominantPeriodOutput {
-    fn from(dp: simlin_engine::ltm_dominance::DominantPeriod) -> Self {
+impl From<simlin_engine::loops::DominantPeriod> for DominantPeriodOutput {
+    fn from(dp: simlin_engine::loops::DominantPeriod) -> Self {
         Self {
             dominant_loops: dp.dominant_loops,
             start_time: dp.start,
             end_time: dp.end,
             partition: dp.partition,
+            elements_differ: dp.elements_differ,
+        }
+    }
+}
+
+/// The feedback loops of a run of the model as it is, which both ReadModel and
+/// EditModel answer with.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoopsOutput {
+    pub time: Vec<f64>,
+    /// The loops, the most important first, and last those of the model that never
+    /// acted in the run: at most some 200.  The loops that the elements of an array
+    /// have alike are one, with each in it.
+    pub loop_dominance: Vec<LoopDominanceSummary>,
+    /// The cycle partitions referenced by `loopDominance` (each summary's
+    /// `partition` indexes this list).  Elided when empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub partitions: Vec<PartitionOutput>,
+    pub dominant_loops_by_period: Vec<DominantPeriodOutput>,
+    /// Whether `loopDominance` leaves none out but those that never held a
+    /// thousandth of what went on in their partition.  Always serialized: a reader
+    /// that cannot see it cannot tell a whole answer from one cut short.
+    pub complete: bool,
+    /// How many loops there would be with none left out.  More than `loopDominance`
+    /// has where there are too many to list: it then has the leading loops of each
+    /// partition and step, and fills up with the most important of the others.
+    /// Elided where nobody counted them, since there were too many to look at.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_loops: Option<usize>,
+    /// Loops were scored at the first step in `time` and at every so many after it;
+    /// at the others `importance` is that of the last one scored.  Elided when each
+    /// was.
+    #[serde(skip_serializing_if = "is_one")]
+    pub scored_every: usize,
+    /// Why no loop has a score, of a run in which none was active, as in a model at
+    /// rest: `loopDominance` then has the loops of the model's equations.  Elided
+    /// otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<&'static str>,
+    /// Why there are no loops, when the model does not compile or run (GH #660).
+    /// Elided when it does, and an empty `loopDominance` then means that the model
+    /// has none that acted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub analysis_error: Option<String>,
+}
+
+impl LoopsOutput {
+    /// Runs the model `name` of a project and finds the loops of the run.
+    pub fn of(project: &datamodel::Project, name: &str) -> LoopsOutput {
+        let compilation = simlin_engine::simulation::Compilation::new(project, name);
+        simlin_engine::loops::analyze(&compilation, None).into()
+    }
+}
+
+impl From<simlin_engine::loops::LoopAnalysis> for LoopsOutput {
+    fn from(analysis: simlin_engine::loops::LoopAnalysis) -> LoopsOutput {
+        let mut list = analysis.list();
+        keep_strongest_elements(&mut list.loops, MAX_ELEMENTS);
+        LoopsOutput {
+            complete: list.is_whole(),
+            total_loops: list.total,
+            scored_every: analysis.every,
+            note: analysis.note(),
+            loop_dominance: list.loops.into_iter().map(Into::into).collect(),
+            partitions: list
+                .partitions
+                .into_iter()
+                .map(|p| PartitionOutput {
+                    stocks: p.stocks,
+                    loop_count: p.loop_count,
+                })
+                .collect(),
+            dominant_loops_by_period: list.periods.into_iter().map(Into::into).collect(),
+            time: analysis.time,
+            analysis_error: analysis.error,
         }
     }
 }
@@ -474,6 +595,151 @@ mod tests {
             "model snapshot must have empty views, got {}",
             snapshot.views.len()
         );
+    }
+
+    /// What there is of a run's loops says itself whether it is all there is: of
+    /// too many to list how many there are, of a search that was stopped that nobody
+    /// knows, and which steps were scored.
+    #[test]
+    fn an_answer_says_what_loops_it_leaves_out() {
+        use simlin_engine::simulation::Simulation;
+        use simlin_engine::test_common::TestProject;
+        // Stocks that all feed each other, 125,656 loops of nine and ten times that
+        // of ten.
+        let dense = |n: usize| {
+            let project = TestProject::new("dense").with_sim_time(0.0, 5.0, 1.0);
+            (0..n).fold(project, |project, i| {
+                let others = (0..n).filter(|&j| j != i);
+                let sum: Vec<String> = others
+                    .map(|j| format!("s{j} * {}0.0{}", ["", "-"][j % 2], 2 + (i + 2 * j) % 3))
+                    .collect();
+                let (stock, flow) = (format!("s{i}"), format!("f{i}"));
+                project
+                    .stock(&stock, "10", &[&flow], &[], None)
+                    .flow(&flow, &sum.join(" + "), None)
+            })
+        };
+        let told = |project: &datamodel::Project, goes_on: bool| {
+            let simulation = Simulation::compile(project, "main").expect("it compiles");
+            let mut run = simulation.run().expect("it runs");
+            run.run_to_end().expect("it runs");
+            let history = run.history().expect("it has one");
+            let loops = simulation.loops_of(&history, &mut || goes_on);
+            loops.expect("its loops")
+        };
+        let on_the_wire = |loops: LoopsOutput| {
+            let count = loops.loop_dominance.len();
+            let value = serde_json::to_value(&loops).unwrap();
+            (
+                count,
+                value["complete"].clone(),
+                value.get("totalLoops").cloned(),
+            )
+        };
+        let (listed, complete, total) = on_the_wire(told(&dense(9).build_datamodel(), true).into());
+        assert_eq!((listed, complete), (200, false.into()));
+        assert!(
+            total.as_ref().and_then(|t| t.as_u64()) > Some(200),
+            "{total:?}"
+        );
+        let stopped = on_the_wire(told(&dense(10).build_datamodel(), false).into());
+        assert!(stopped.0 > 0);
+        assert_eq!((stopped.1, stopped.2), (false.into(), None));
+
+        // Of a model at rest it is said that no loop was active.
+        let note = |first: &str| {
+            let seeks = TestProject::new("seeks")
+                .with_sim_time(0.0, 5.0, 1.0)
+                .stock("level", first, &["inflow"], &[], None)
+                .flow("inflow", "(100 - level) / 5", None)
+                .build_datamodel();
+            let value = serde_json::to_value(LoopsOutput::of(&seeks, "main")).unwrap();
+            assert_eq!(value["loopDominance"].as_array().unwrap().len(), 1);
+            value.get("note").cloned()
+        };
+        assert!(note("100").is_some_and(|n| n.as_str().unwrap().contains("No loop was active")));
+        assert_eq!(note("50"), None);
+
+        let regions = TestProject::new("regions")
+            .with_sim_time(0.0, 5.0, 1.0)
+            .named_dimension("region", &["north", "south"])
+            .array_stock("people[region]", "10", &["births"], &[], None)
+            .array_flow("births[region]", "people * 0.1", None)
+            .aux("rate", "0.1", None)
+            .stock("level", "10", &["growth"], &[], None)
+            .flow("growth", "level * rate", None)
+            .build_datamodel();
+        let of_elements = LoopsOutput::of(&regions, "main");
+        let value = serde_json::to_value(&of_elements).unwrap();
+        assert_eq!(
+            (&value["complete"], &value["totalLoops"]),
+            (&true.into(), &2.into())
+        );
+        assert!(value.get("scoredEvery").is_none());
+        let loops = value["loopDominance"].as_array().unwrap();
+        let of = |name: &str| {
+            let is_it = |l: &&serde_json::Value| l["variables"][1] == name;
+            loops.iter().find(is_it).unwrap()
+        };
+        let people = of("people");
+        assert_eq!(people["loops"], 2);
+        let elements = people["elements"].as_array().unwrap();
+        let ids: Vec<&serde_json::Value> = elements.iter().map(|e| &e["loopId"]).collect();
+        let id = people["loopId"].as_str().unwrap();
+        assert_eq!(ids, [&format!("{id}[north]"), &format!("{id}[south]")]);
+        assert_eq!(elements[0]["importance"].as_array().unwrap().len(), 6);
+        assert!(of("level").get("loops").is_none() && of("level").get("elements").is_none());
+
+        // Where the elements have other leaders than each other, it is said which.
+        let periods = |of: &LoopsOutput| {
+            let all = serde_json::to_value(of).unwrap()["dominantLoopsByPeriod"].take();
+            all.as_array().unwrap().clone()
+        };
+        let all = periods(&of_elements);
+        assert!(!all.is_empty() && all.iter().all(|p| p.get("elementsDiffer").is_none()));
+        let apart = TestProject::new("apart")
+            .with_sim_time(0.0, 5.0, 1.0)
+            .named_dimension("region", &["north", "south"])
+            .array_with_ranges("rate[region]", vec![("north", "0.3"), ("south", "0.05")])
+            .array_stock("people[region]", "10", &["births"], &["deaths"], None)
+            .array_flow("births[region]", "people * rate", None)
+            .array_flow("deaths[region]", "people * 0.1", None)
+            .build_datamodel();
+        let all = periods(&LoopsOutput::of(&apart, "main"));
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0]["elementsDiffer"], "r2 in north; b1 in south");
+
+        // Of an array of many elements those that do the most are listed.
+        let names: Vec<String> = (0..260).map(|i| format!("e{i}")).collect();
+        let names: Vec<&str> = names.iter().map(|n| &n[..]).collect();
+        let many = TestProject::new("many")
+            .with_sim_time(0.0, 5.0, 1.0)
+            .named_dimension("place", &names)
+            .array_aux("rate[place]", "0.05 + place / 1000")
+            .array_stock("people[place]", "10", &["births"], &["deaths"], None)
+            .array_flow("births[place]", "people * rate", None)
+            .array_flow("deaths[place]", "people * 0.05", None)
+            .build_datamodel();
+        let listed = LoopsOutput::of(&many, "main").loop_dominance;
+        assert_eq!(
+            listed.iter().map(|l| l.loops).collect::<Vec<_>>(),
+            [260, 260]
+        );
+        let elements = listed.iter().flat_map(|l| &l.elements);
+        let share = |l: &LoopDominanceSummary| l.importance[5].abs();
+        let least = elements.clone().map(share).fold(1.0, f64::min);
+        assert_eq!(elements.clone().count(), 200);
+        assert!(
+            least > 0.6
+                && elements
+                    .clone()
+                    .all(|e| e.loop_id.starts_with(&listed[0].loop_id))
+        );
+
+        let mut long = told(&regions, true);
+        long.every = 3;
+        let value = serde_json::to_value(LoopsOutput::from(long)).unwrap();
+        assert_eq!(value["scoredEvery"], 3);
     }
 
     #[test]
@@ -557,6 +823,8 @@ mod tests {
             polarity: "positive".into(),
             variables: vec![],
             importance: vec![2.449, 0.0, 0.000004781, 25.189],
+            loops: 1,
+            elements: vec![],
             polarity_confidence: 1.0,
             partition: None,
         };
@@ -578,6 +846,8 @@ mod tests {
             polarity: "mostly_reinforcing".into(),
             variables: vec![],
             importance: vec![0.5],
+            loops: 1,
+            elements: vec![],
             polarity_confidence: 0.993871,
             partition: None,
         };

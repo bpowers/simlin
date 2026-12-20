@@ -194,12 +194,10 @@ fn test_project_apply_patch_upsert_flow() {
     }
 }
 
-/// F2 regression: `simlin_project_apply_patch` with `allow_errors=false` must
-/// ACCEPT a benign edit to a queue model. Before the `build_sim` dispatch, the
-/// staged-validation compile hit the `QueueNotExpanded` guard, so `sim_error`
-/// was `Some(QueueNotExpanded)`, the patch was rejected, and `db.restore` rolled
-/// back EVERY edit -- making queue models permanently un-editable. Queue
-/// fixtures emit no other Error-severity diagnostic, so the patch fully commits.
+/// `simlin_project_apply_patch` with `allow_errors=false` accepts a benign edit to
+/// a queue model. A check of the edit that compiled the model without expanding
+/// its queue would refuse every one (`QueueNotExpanded`), and the model could
+/// never be edited.
 #[test]
 fn test_project_apply_patch_queue_model_accepts_benign_edit() {
     let xml = include_str!("../../../../test/queues/queue_drain.xmile");
@@ -1354,80 +1352,6 @@ fn test_apply_patch_xmile_empty_equation_reject() {
     }
 }
 
-/// An LTM simulation must not change how later patch validation compiles:
-/// validation assesses the project with the LTM overlay `Off`, whatever
-/// `enable_ltm` earlier sims on the project passed, so an LTM-only rejection
-/// never blocks a patch.
-#[test]
-fn test_ltm_sim_then_patch_does_not_inherit_ltm_mode() {
-    let datamodel = TestProject::new("ltm_sim_patch_ordering")
-        .with_sim_time(0.0, 10.0, 1.0)
-        .stock("population", "100", &["births"], &["deaths"], None)
-        .flow("births", "population * birth_rate", None)
-        .flow("deaths", "population * 0.01", None)
-        .aux("birth_rate", "0.02", None)
-        .build_datamodel();
-    let proj = open_project_from_datamodel(&datamodel);
-
-    unsafe {
-        let mut out_error: *mut SimlinError = ptr::null_mut();
-
-        // First, create an LTM simulation.
-        let model = simlin_project_get_model(proj, ptr::null(), &mut out_error);
-        assert!(!model.is_null());
-
-        let sim = simlin_sim_new(model, true, &mut out_error);
-        assert!(!sim.is_null(), "LTM simulation creation should succeed");
-        assert!(out_error.is_null());
-        simlin_sim_run_to_end(sim, &mut out_error);
-        assert!(out_error.is_null());
-        simlin_sim_unref(sim);
-        simlin_model_unref(model);
-
-        // Now apply a patch. Validation compiles with the overlay Off, so the
-        // LTM sim above must not change its outcome.
-        let patch_json = r#"{
-            "models": [{ "name": "main", "ops": [
-                { "type": "upsertAux", "payload": { "aux": { "name": "birth_rate", "equation": "0.03" } } }
-            ]}]
-        }"#;
-        let patch_bytes = patch_json.as_bytes();
-        let mut collected: *mut SimlinError = ptr::null_mut();
-        simlin_project_apply_patch(
-            proj,
-            patch_bytes.as_ptr(),
-            patch_bytes.len(),
-            false,
-            true,
-            &mut collected,
-            &mut out_error,
-        );
-        assert!(
-            out_error.is_null(),
-            "patch after LTM sim should not fail due to stale LTM mode"
-        );
-        if !collected.is_null() {
-            simlin_error_free(collected);
-        }
-
-        // Verify normal simulation still works after the patch
-        let model2 = simlin_project_get_model(proj, ptr::null(), &mut out_error);
-        assert!(!model2.is_null());
-        let sim2 = simlin_sim_new(model2, false, &mut out_error);
-        assert!(
-            !sim2.is_null(),
-            "non-LTM simulation should work after patch"
-        );
-        assert!(out_error.is_null());
-        simlin_sim_run_to_end(sim2, &mut out_error);
-        assert!(out_error.is_null());
-        simlin_sim_unref(sim2);
-        simlin_model_unref(model2);
-
-        simlin_project_unref(proj);
-    }
-}
-
 /// Verify that simlin_project_get_errors produces error details with
 /// snippet/squiggle formatting when a variable has an equation error.
 #[test]
@@ -2233,11 +2157,11 @@ fn test_multiple_patches_then_sim() {
             simlin_error_free(collected2);
         }
 
-        // sim_new should compile with the latest DB state (birth_rate=0.05)
+        // sim_new compiles the model as it is (birth_rate=0.05)
         let model = simlin_project_get_model(proj, ptr::null(), &mut out_error);
         assert!(!model.is_null());
 
-        let sim = simlin_sim_new(model, false, &mut out_error);
+        let sim = simlin_sim_new(model, &mut out_error);
         assert!(!sim.is_null());
         assert!(out_error.is_null());
 
@@ -2314,7 +2238,7 @@ fn test_patch_then_ltm_sim_compiles_normally() {
         let model = simlin_project_get_model(proj, ptr::null(), &mut out_error);
         assert!(!model.is_null());
 
-        let sim = simlin_sim_new(model, true, &mut out_error);
+        let sim = simlin_sim_new(model, &mut out_error);
         assert!(!sim.is_null());
         assert!(out_error.is_null());
 
@@ -2356,7 +2280,7 @@ fn test_delete_module_variable_does_not_panic() {
         assert!(err.is_null());
         assert!(!model.is_null());
 
-        let sim = simlin_sim_new(model, false, &mut err);
+        let sim = simlin_sim_new(model, &mut err);
         assert!(!sim.is_null(), "hiring model must simulate before delete");
         assert!(err.is_null());
         simlin_sim_unref(sim);

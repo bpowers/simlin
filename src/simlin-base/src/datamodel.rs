@@ -2369,6 +2369,11 @@ impl Project {
     pub fn default_model(&self) -> Option<&Model> {
         self.default_model_index().map(|i| &self.models[i])
     }
+    /// The name of the model that is meant where none is named, as the project has
+    /// it: a host that says "main" for it misses a root model of another name.
+    pub fn default_model_name(&self) -> &str {
+        self.default_model().map_or("main", |m| &m.name)
+    }
     /// The model at [`Project::default_model_index`], to edit.
     pub fn default_model_mut(&mut self) -> Option<&mut Model> {
         self.default_model_index().map(|i| &mut self.models[i])

@@ -26,6 +26,13 @@ console.log(run.results.get('population'));
 // Run with variable overrides
 const overrideRun = await model.run({ birth_rate: 0.05 });
 
+// Which feedback loops drove it: worked out when asked for, and kept
+const { loops, total } = await run.loops();
+console.log(`${loops.length} of ${total ?? 'more'} loops, the strongest ${loops[0]?.id}`);
+
+// A run keeps its simulation to answer that until you let go of it
+await run.dispose();
+
 // Edit the model
 await model.edit((vars, patch) => {
   patch.upsertAux({ name: 'new_var', equation: '42' });

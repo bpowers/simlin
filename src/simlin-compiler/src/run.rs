@@ -38,13 +38,13 @@ pub struct Specs {
 /// The steps a run takes and those it saves. A step's time is counted from the
 /// start, never added up.
 #[derive(Clone, Copy, Debug)]
-struct Grid {
+pub(crate) struct Grid {
     /// The last step.
     last: u64,
     /// The steps from one saved row to the next, which need not be a whole
     /// number.
     every: f64,
-    rows: usize,
+    pub(crate) rows: usize,
 }
 
 impl Grid {
@@ -102,7 +102,7 @@ impl Grid {
     }
 
     /// The step a row is of: the first at or after the time it is due.
-    fn saved(&self, row: usize) -> f64 {
+    pub(crate) fn saved(&self, row: usize) -> f64 {
         (row as f64 * self.every - STEP_TOLERANCE).ceil()
     }
 }
@@ -121,6 +121,10 @@ pub struct Run {
     kept: Kept,
     /// The numbers given for places of the model's own.
     given: Vec<(u32, f64)>,
+    /// Those that were given as it started, and each number that a place has had
+    /// since with the step that it has it from.
+    first: Vec<(u32, f64)>,
+    later: Vec<(u64, u32, f64)>,
     /// Whether what is worked out once has to be again, for a number that was
     /// given since.
     stale: bool,
@@ -140,6 +144,24 @@ pub struct Run {
     /// For Runge-Kutta, the stocks as a step began and the slopes so far.
     stocks: Vec<f64>,
     slopes: Vec<f64>,
+}
+
+/// What a run was made from and every number it was given on its way, which is
+/// all there is to know to make it again as far as it went.
+#[derive(Clone, Debug)]
+pub struct History {
+    pub(crate) compiled: Arc<Compiled>,
+    pub(crate) specs: Specs,
+    pub(crate) first: Vec<(u32, f64)>,
+    pub(crate) later: Vec<(u64, u32, f64)>,
+    /// The step it stood at.
+    pub(crate) step: u64,
+}
+
+/// A step of a run with every value worked out for it, before it is taken.
+pub(crate) struct Seen<'a> {
+    pub step: u64,
+    pub memory: &'a [f64],
 }
 
 /// A part of a program.
@@ -193,6 +215,8 @@ impl Run {
             grid,
             kept,
             given: Vec::new(),
+            first: Vec::new(),
+            later: Vec::new(),
             stale: false,
             started: false,
             step: 0,
@@ -213,6 +237,29 @@ impl Run {
 
     pub fn specs(&self) -> &Specs {
         &self.specs
+    }
+
+    pub(crate) fn grid(&self) -> &Grid {
+        &self.grid
+    }
+
+    pub(crate) fn memory(&self) -> &[f64] {
+        &self.memory
+    }
+
+    pub fn history(&self) -> History {
+        let first = if self.started {
+            &self.first
+        } else {
+            &self.given
+        };
+        History {
+            compiled: self.compiled.clone(),
+            specs: self.specs.clone(),
+            first: first.clone(),
+            later: self.later.clone(),
+            step: self.step,
+        }
     }
 
     /// The last step the run takes, the first being 0.
@@ -244,6 +291,9 @@ impl Run {
     /// Gives a number another value, which what is worked out once may be by.
     fn change(&mut self, place: u32, value: f64) {
         self.stale = true;
+        if self.started {
+            self.later.push((self.step, place, value));
+        }
         self.remember(place, self.memory[place as usize]);
         self.memory[place as usize] = value;
     }
@@ -289,6 +339,7 @@ impl Run {
     /// Goes back to before the start. Numbers that were given stay.
     pub fn reset(&mut self) {
         (self.started, self.step, self.saved) = (false, 0, 0);
+        self.later.clear();
         self.rows.clear();
         self.before.clear();
         self.past = 0;
@@ -312,12 +363,21 @@ impl Run {
     /// the next one, its values worked out by the numbers as they are given
     /// now. A run that is over takes none and stays as it is.
     pub fn to_step(&mut self, limit: f64) -> Result<(), Box<Finding>> {
+        self.watch(limit, &mut |_| ())
+    }
+
+    /// The same, showing `see` each step as it is taken.
+    pub(crate) fn watch(
+        &mut self,
+        limit: f64,
+        see: &mut dyn FnMut(&Seen),
+    ) -> Result<(), Box<Finding>> {
         self.begin()?;
         if self.step > self.grid.last {
             return Ok(());
         }
         while self.step <= self.grid.last && (self.step as f64) < limit {
-            self.take_step()?;
+            self.take_step(see)?;
         }
         self.look()
     }
@@ -347,6 +407,7 @@ impl Run {
             return Err(Box::new(wrong));
         }
         (self.started, self.stale) = (true, true);
+        self.first.clone_from(&self.given);
         Ok(())
     }
 
@@ -372,7 +433,7 @@ impl Run {
         Ok(())
     }
 
-    fn take_step(&mut self) -> Result<(), Box<Finding>> {
+    fn take_step(&mut self, see: &mut dyn FnMut(&Seen)) -> Result<(), Box<Finding>> {
         self.look()?;
         let p = self.compiled.program();
         let (row, states, stocks, next) = (
@@ -385,6 +446,10 @@ impl Run {
         if self.specs.method != Method::Euler {
             self.integrate(from..from + stocks, next);
         }
+        see(&Seen {
+            step: self.step,
+            memory: &self.memory,
+        });
         if self.step as f64 == self.grid.saved(self.saved) {
             self.rows.extend_from_slice(&self.memory[..row]);
             self.saved += 1;

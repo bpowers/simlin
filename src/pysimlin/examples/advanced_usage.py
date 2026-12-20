@@ -182,8 +182,7 @@ class LoopDominanceAnalyzer:
         if not self.loops:
             return pd.DataFrame()
 
-        # Run simulation with LTM
-        sim = model.simulate(enable_ltm=True)
+        sim = model.simulate()
         sim.run_to_end()
 
         # Collect loop scores

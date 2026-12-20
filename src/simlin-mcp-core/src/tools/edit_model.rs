@@ -29,10 +29,7 @@ use simlin_formats::json as ejson;
 use crate::access::ProjectAccess;
 use crate::errors::AccessError;
 use crate::open::resolve_model_name;
-use crate::types::{
-    DominantPeriodOutput, ErrorOutput, LoopDominanceSummary, PartitionOutput, SimSpecsChange,
-    model_snapshot, preflight_export,
-};
+use crate::types::{ErrorOutput, LoopsOutput, SimSpecsChange, model_snapshot, preflight_export};
 
 // ── Curated input types ───────────────────────────────────────────────
 //
@@ -218,48 +215,9 @@ pub struct EditModelOutput {
     /// path, regardless of source format.
     pub project_path: String,
     pub model: ejson::Model,
-    pub time: Vec<f64>,
-    pub loop_dominance: Vec<LoopDominanceSummary>,
-    /// The cycle partitions referenced by `loopDominance` (each summary's
-    /// `partition` indexes this list).  Elided when empty to preserve the
-    /// stable wire shape.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub partitions: Vec<PartitionOutput>,
-    pub dominant_loops_by_period: Vec<DominantPeriodOutput>,
-    /// True when discovery's cross-element-through-aggregate loop recovery hit
-    /// its budget, so `loopDominance` may be missing some cross-agg reducer
-    /// loops. A result-level structural-completeness signal (not per-loop);
-    /// elided when false to preserve the stable wire shape.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub agg_recovery_truncated: bool,
-    /// True when candidate generation stopped before covering every saved
-    /// step (the fallback's candidate bound tripped); elided when false. See
-    /// `ReadModelOutput::truncated`.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub truncated: bool,
-    /// True when loop discovery ENUMERATED every loop that could ever score
-    /// and `loopDominance` is the exact selection from that set (exact for
-    /// cross-aggregate reducer loops too only while `aggRecoveryTruncated` is
-    /// absent/false); false when a budget cut the enumeration short and a
-    /// shortest-path search SAMPLED the model's loops instead. See
-    /// `ReadModelOutput::enumeration_complete`
-    /// for why this one is always serialized where `aggRecoveryTruncated` is
-    /// elided: here the interesting value is `false`, and a reader that
-    /// cannot see the field cannot tell an exact analysis from a sample.
-    pub enumeration_complete: bool,
-    /// How many loops passed discovery's importance filter before the report
-    /// cap truncated `loopDominance`; above `loopDominance.len()` when the cap
-    /// bound (a coverage-aware subset in importance order, not a strict
-    /// prefix). Always serialized -- see `ReadModelOutput::retained_loops`.
-    pub retained_loops: usize,
-    /// How many DISTINCT loops' mass the discovery denominators sum. Elided
-    /// when `enumerationComplete` is false, since a sample has no universe
-    /// to report -- see `ReadModelOutput::universe_loops`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub universe_loops: Option<usize>,
-    /// Non-fatal diagnostics scoped to the edited model: the LTM auto-flip
-    /// advisory and synthetic-fragment compile-failure warnings (GH #662),
-    /// plus the on-disk writer's lossiness warnings (an MDL project holding
+    #[serde(flatten)]
+    pub loops: LoopsOutput,
+    /// Non-fatal diagnostics scoped to the edited model, plus the on-disk writer's lossiness warnings (an MDL project holding
     /// a construct Vensim cannot express is saved in its closest
     /// representable form; the message carries an `MDL export:` prefix), and a
     /// diagram sync that failed (the edit landed but the diagram still shows
@@ -272,12 +230,6 @@ pub struct EditModelOutput {
     /// JSON) when there are none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<ErrorOutput>,
-    /// `Some(message)` when the just-edited model could not be compiled for
-    /// LTM loop analysis (so `loop_dominance` is empty because of a failure,
-    /// not an absence of loops); see `ReadModelOutput::analysis_error` and
-    /// GH #660.  Elided from the wire shape when `None`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub analysis_error: Option<String>,
     pub dry_run: bool,
 }
 
@@ -319,9 +271,6 @@ pub async fn edit_model<A: ProjectAccess>(
     // variable_name) rather than count means edits that fix one error
     // while introducing a different one are still rejected even though
     // the count stayed the same.
-    //
-    // What the analysis of loops has to say is advice, never an error, so it
-    // is no part of the comparison.
     let pre_edit_error_keys: std::collections::HashSet<_> = {
         let all_diags = simlin_engine::simulation::diagnostics(&project);
         simlin_engine::errors::collect_formatted_errors(
@@ -362,12 +311,10 @@ pub async fn edit_model<A: ProjectAccess>(
         None
     };
 
-    // The analysis of the loops below shares the database with what it has to
-    // say as advice, which reaches the caller too (GH #662).
-    let mut db = simlin_engine::db::SimlinDb::default();
-    let source_project = db.sync(&project);
+    // The loops of a run are a part of the answer, so where they have no scores (a
+    // model with a conveyor or a queue) the warnings say so (GH #662).
     let mut all_diagnostics = simlin_engine::simulation::diagnostics(&project);
-    all_diagnostics.extend(simlin_engine::simulation::loop_advice(&db, source_project));
+    all_diagnostics.extend(simlin_engine::simulation::loop_advice(&project));
     let post_formatted = simlin_engine::errors::collect_formatted_errors(
         all_diagnostics
             .iter()
@@ -380,8 +327,7 @@ pub async fn edit_model<A: ProjectAccess>(
         .filter(|e| e.model_name.as_ref().is_none_or(|name| name == &model_name))
         .collect();
 
-    // Model-scoped non-fatal warnings (e.g. the LTM auto-flip advisory) to
-    // include in the success response (GH #662).
+    // Model-scoped non-fatal warnings to include in the success response.
     // What the edit's rewrite of the file leaves out of it comes first.
     let mut warnings = opened.warnings;
     warnings.extend(
@@ -413,16 +359,6 @@ pub async fn edit_model<A: ProjectAccess>(
         });
     }
 
-    // No discovery budget here (see the rationale in read_model.rs): EditModel
-    // analyses the just-edited model for the MCP response, not a bulk run.
-    let analysis = simlin_engine::analysis::analyze_model(
-        &project,
-        &mut db,
-        source_project,
-        &model_name,
-        None,
-    )
-    .map_err(|e| AccessError::ParseError(anyhow::anyhow!("analysis failed: {e}")))?;
     let model = model_snapshot(&project, &model_name)?;
 
     // Pre-flight the on-disk writer before touching the backing store: a
@@ -445,38 +381,11 @@ pub async fn edit_model<A: ProjectAccess>(
         warnings.extend(saved.warnings);
     }
 
-    let agg_recovery_truncated = analysis.agg_recovery_truncated;
-    let truncated = analysis.truncated;
-    let enumeration_complete = analysis.enumeration_complete;
-    let retained_loops = analysis.retained_loops;
-    let universe_loops = analysis.universe_loops;
-    let partitions: Vec<PartitionOutput> = analysis.partitions.iter().map(Into::into).collect();
-    let loop_dominance: Vec<LoopDominanceSummary> = analysis
-        .loop_dominance
-        .into_iter()
-        .map(Into::into)
-        .collect();
-
-    let dominant_loops_by_period: Vec<DominantPeriodOutput> = analysis
-        .dominant_loops_by_period
-        .into_iter()
-        .map(Into::into)
-        .collect();
-
     Ok(EditModelOutput {
         project_path: path.display().to_string(),
+        loops: LoopsOutput::of(&project, &model_name),
         model,
-        time: analysis.time,
-        loop_dominance,
-        partitions,
-        dominant_loops_by_period,
-        agg_recovery_truncated,
-        truncated,
-        enumeration_complete,
-        retained_loops,
-        universe_loops,
         warnings,
-        analysis_error: analysis.analysis_error,
         dry_run,
     })
 }

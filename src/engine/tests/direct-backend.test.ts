@@ -135,8 +135,8 @@ describe('DirectBackend', () => {
 
     it('should get loops', () => {
       const modelHandle = backend.projectGetModel(projectHandle, null);
-      const loops = backend.modelGetLoops(modelHandle);
-      expect(Array.isArray(loops)).toBe(true);
+      const { loops, total, complete } = backend.modelGetLoops(modelHandle);
+      expect([loops.length, total, complete]).toEqual([1, 1, true]);
       for (const loop of loops) {
         // All five polarity variants are valid (GH #495); the structural
         // surface only ever emits R/B/U, but the read path must accept Rux/Bux.
@@ -147,8 +147,7 @@ describe('DirectBackend', () => {
           LoopPolarity.MostlyReinforcing,
           LoopPolarity.MostlyBalancing,
         ]).toContain(loop.polarity);
-        // polarity_confidence rides at the f64 offset the 40-byte LOOP_SIZE
-        // layout exposes; it must decode to a finite ratio in [0, 1].
+        // polarity_confidence rides at an f64 offset; it must decode to a finite ratio in [0, 1].
         expect(typeof loop.polarityConfidence).toBe('number');
         expect(Number.isFinite(loop.polarityConfidence)).toBe(true);
         expect(loop.polarityConfidence).toBeGreaterThanOrEqual(0);
@@ -259,7 +258,7 @@ describe('DirectBackend', () => {
     beforeEach(() => {
       projectHandle = backend.projectOpenXmile(loadTestXmile());
       modelHandle = backend.projectGetModel(projectHandle, null);
-      simHandle = backend.simNew(modelHandle, false);
+      simHandle = backend.simNew(modelHandle);
     });
 
     afterEach(() => {
@@ -329,7 +328,7 @@ describe('DirectBackend', () => {
     it('should allow double-dispose of sim (idempotent)', () => {
       const projectHandle = backend.projectOpenXmile(loadTestXmile());
       const modelHandle = backend.projectGetModel(projectHandle, null);
-      const simHandle = backend.simNew(modelHandle, false);
+      const simHandle = backend.simNew(modelHandle);
       backend.simDispose(simHandle);
       expect(() => backend.simDispose(simHandle)).not.toThrow();
       backend.modelDispose(modelHandle);
@@ -353,7 +352,7 @@ describe('DirectBackend', () => {
     it('should throw when operating on disposed sim', () => {
       const projectHandle = backend.projectOpenXmile(loadTestXmile());
       const modelHandle = backend.projectGetModel(projectHandle, null);
-      const simHandle = backend.simNew(modelHandle, false);
+      const simHandle = backend.simNew(modelHandle);
       backend.simDispose(simHandle);
       expect(() => backend.simRunToEnd(simHandle)).toThrow(/disposed/);
       backend.modelDispose(modelHandle);
@@ -363,7 +362,7 @@ describe('DirectBackend', () => {
     it('should invalidate child handles when project is disposed', () => {
       const projectHandle = backend.projectOpenXmile(loadTestXmile());
       const modelHandle = backend.projectGetModel(projectHandle, null);
-      const simHandle = backend.simNew(modelHandle, false);
+      const simHandle = backend.simNew(modelHandle);
 
       backend.projectDispose(projectHandle);
 

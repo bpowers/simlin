@@ -1393,8 +1393,6 @@ fn make_connector_diff_state() -> (LayoutState, ComputedMetadata) {
 
     let metadata = ComputedMetadata {
         chains: Vec::new(),
-        feedback_loops: Vec::new(),
-        dominant_periods: Vec::new(),
         dep_graph,
         reverse_dep_graph: BTreeMap::new(),
         constants: BTreeSet::new(),
@@ -1818,8 +1816,6 @@ fn test_diff_clouds_preserves_correct_role_on_reduction() {
     // Metadata: source end is now connected to stock_a, only sink cloud needed
     let metadata = ComputedMetadata {
         chains: Vec::new(),
-        feedback_loops: Vec::new(),
-        dominant_periods: Vec::new(),
         dep_graph: BTreeMap::new(),
         reverse_dep_graph: BTreeMap::new(),
         constants: BTreeSet::new(),

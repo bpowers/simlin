@@ -202,7 +202,7 @@ describe('High-Level API', () => {
       const project = await openTestProject();
 
       const model = await project.mainModel();
-      const loops = await model.loops();
+      const { loops } = await model.loops();
       expect(Array.isArray(loops)).toBe(true);
 
       await project.dispose();
@@ -505,13 +505,12 @@ describe('High-Level API', () => {
       await sim.dispose();
     });
 
-    it('should create simulation with LTM enabled', async () => {
+    it('should get the links of a run', async () => {
       const model = await project.mainModel();
-      const sim = await model.simulate({}, { enableLtm: true });
+      const sim = await model.simulate();
 
       await sim.runToEnd();
 
-      // Should be able to get links with LTM scores
       const links = await sim.getLinks();
       expect(Array.isArray(links)).toBe(true);
 

@@ -41,12 +41,11 @@
 //! - **One owner per decision.** Names resolve through `names`, diagnostics
 //!   are reported through `evidence`, what a variable reads and what reads
 //!   it come from [`crate::model_reads::model_reads`], and a model's causal
-//!   links, which loops are made of, from `simlin_engine::analysis::model_links`.
-//! - **A person's work comes first.** A call that other work on the project
-//!   waits for -- an edit, a run of the model, a read of its diagnostics --
-//!   stops between units
-//!   of its own work ([`Workspace::waiting`]) and answers that it kept
-//!   nothing, so that work waits at most one unit, and the agent calls again.
+//!   links, which loops are made of, from `simlin_engine::loops`.
+//! - **What waits comes first.** A call that other work waits for -- an edit by
+//!   the same session -- stops between units of its own work
+//!   ([`Workspace::waiting`]) and answers that it kept nothing, so that work
+//!   waits at most one unit, and the agent calls again.
 //!   A call its host cancels stops at the same points
 //!   ([`Workspace::cancelled`]), and is not called again.
 
@@ -89,7 +88,7 @@ pub use experiment::{
 };
 pub use loops::{
     AnalyzeLoopsInput, AnalyzeLoopsOutput, ChainLink, CutLink, CutReport, DominanceSpan,
-    InactiveLoops, LoopBasis, LoopPolarityName, LoopReport, LoopShare, OmittedLoops,
+    ElementLoop, InactiveLoops, LoopBasis, LoopPolarityName, LoopReport, LoopShare, OmittedLoops,
     PartitionReport,
 };
 pub use outline::{
@@ -115,32 +114,10 @@ pub use verify::{
     VerifyFindingsOutput,
 };
 
-use std::cell::RefCell;
-use std::ops::DerefMut;
-
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use simlin_base::datamodel;
-use simlin_engine::db::{SimlinDb, SourceModel, SourceProject};
-
-/// Where a host keeps the database that loops are analyzed in, which it uses for
-/// nothing else. Nothing brings it up to date but a call that is to analyze
-/// loops, so what it held before is nobody's to rely on.
-pub trait LoopsDb {
-    /// The database, made if there is none, for as long as this is held: a call
-    /// asks for it when it comes to an analysis, and lets go of it after.
-    fn lock(&self) -> Box<dyn DerefMut<Target = SimlinDb> + '_>;
-}
-
-/// For a host whose calls are all on one thread.
-impl LoopsDb for RefCell<Option<SimlinDb>> {
-    fn lock(&self) -> Box<dyn DerefMut<Target = SimlinDb> + '_> {
-        Box::new(std::cell::RefMut::map(self.borrow_mut(), |db| {
-            db.get_or_insert_with(SimlinDb::default)
-        }))
-    }
-}
 
 /// What a tool call reads: a project, and its revision.
 ///
@@ -150,13 +127,12 @@ impl LoopsDb for RefCell<Option<SimlinDb>> {
 /// of what it read).
 pub struct Workspace<'a> {
     pub project: &'a datamodel::Project,
-    pub loops: &'a dyn LoopsDb,
     pub revision: u64,
-    /// Whether other work on the project waits for the loops' database: a
-    /// person's run with loop scores, a host's read of the loops. A call asks
-    /// between units of its work -- a slice of a simulation, a stage of an
-    /// analysis -- and stops there, keeping nothing, so that work waits at most
-    /// one unit. `None` for a host whose calls never share the project.
+    /// Whether other work waits for this call to end: an edit by the same
+    /// session. A call asks between units of its work -- a slice of a simulation,
+    /// some milliseconds of a search for loops -- and stops there, keeping
+    /// nothing, so that work waits at most one unit. `None` for a host whose
+    /// calls never overlap.
     pub waiting: Option<&'a (dyn Fn() -> bool + Sync)>,
     /// Whether the host has cancelled the call: what it was for is gone, as
     /// when the person closes the window it answers. A call stops for it
@@ -166,19 +142,7 @@ pub struct Workspace<'a> {
     pub cancelled: Option<&'a (dyn Fn() -> bool + Sync)>,
 }
 
-impl<'a> Workspace<'a> {
-    /// The database with `project` in it, which is the workspace's or a copy
-    /// that a call made of it, for the analysis of its loops. It is held for as
-    /// long as what is returned is, so a second one waits for ever.
-    pub(crate) fn loops_db(
-        &self,
-        project: &datamodel::Project,
-    ) -> (Box<dyn DerefMut<Target = SimlinDb> + 'a>, SourceProject) {
-        let mut db = self.loops.lock();
-        let source = db.sync(project);
-        (db, source)
-    }
-
+impl Workspace<'_> {
     /// Whether other work waits for the project ([`Workspace::waiting`]).
     pub(crate) fn is_waited_on(&self) -> bool {
         self.waiting.is_some_and(|waiting| waiting())
@@ -496,7 +460,6 @@ impl Session {
 fn checkpointed<T>(ws: Workspace<'_>, answer: impl FnOnce(&mut Workspace<'_>) -> T) -> (T, bool) {
     let Workspace {
         project,
-        loops,
         revision,
         waiting,
         cancelled,
@@ -511,7 +474,6 @@ fn checkpointed<T>(ws: Workspace<'_>, answer: impl FnOnce(&mut Workspace<'_>) ->
     };
     let mut ws = Workspace {
         project,
-        loops,
         revision,
         waiting: Some(&stop),
         cancelled,
@@ -774,16 +736,6 @@ pub(crate) fn resolve_model<'p>(
     name: &str,
 ) -> Result<&'p datamodel::Model, ToolError> {
     resolve_datamodel_model(project, name).ok_or_else(|| model_not_found(project, name))
-}
-
-/// A model of the project `source`, which `db` holds.
-pub(crate) fn source_model(
-    db: &SimlinDb,
-    source: SourceProject,
-    model: &datamodel::Model,
-) -> Option<SourceModel> {
-    let canonical = simlin_base::canonicalize(&model.name);
-    source.models(db).get(canonical.as_ref()).copied()
 }
 
 #[cfg(test)]

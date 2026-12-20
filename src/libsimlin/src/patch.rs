@@ -279,7 +279,8 @@ pub(crate) fn error_details<'a>(
     let explained =
         |error: &&simlin_base::Error| error.code == ErrorCode::NotSimulatable && has_error;
     if let Some(error) = refusal.filter(|e| !explained(e)) {
-        let formatted = errors::format_simulation_error("main", error);
+        let main = datamodel.default_model_name();
+        let formatted = errors::format_simulation_error(main, error);
         all_errors.push(ErrorDetailBuilder::from_formatted(formatted));
     }
 
@@ -425,7 +426,7 @@ pub(crate) unsafe fn apply_project_patch_internal(
     // validated against the model as written: what the analysis of loops has to
     // say belongs to `simlin_project_get_errors`, and must never veto an edit to
     // a model that simulates fine.
-    let compilation = Compilation::new(&staged_datamodel, "main");
+    let compilation = Compilation::new(&staged_datamodel, staged_datamodel.default_model_name());
     let diagnostics = compilation.diagnostics(&staged_datamodel);
     let refusal = compilation.refusal();
     let all_errors = error_details(diagnostics, refusal.as_ref(), &staged_datamodel);
@@ -447,7 +448,7 @@ pub(crate) unsafe fn apply_project_patch_internal(
         let existing = if models_with_warnings.is_empty() {
             Default::default()
         } else {
-            match datamodel_locked.compilation("main") {
+            match datamodel_locked.compilation(original_datamodel.default_model_name()) {
                 Some(kept) => {
                     collect_models_with_unit_warnings(kept.diagnostics(&original_datamodel))
                 }
@@ -496,7 +497,7 @@ pub(crate) unsafe fn apply_project_patch_internal(
 
     let staged = std::sync::Arc::new(staged_datamodel);
     datamodel_locked.replace(std::sync::Arc::clone(&staged));
-    datamodel_locked.keep_compilation(&staged, "main", compilation);
+    datamodel_locked.keep_compilation(&staged, staged.default_model_name(), compilation);
     Some(report)
 }
 

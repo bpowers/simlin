@@ -1,13 +1,10 @@
-"""Tests for explicit, opt-in loop discovery via Model.analyze().
-
-Discovery (post-simulation "Loops That Matter" analysis) is exposed as
-Model.analyze(timeout=None) -> Analysis.  It is deliberately separate from
-Model.run(): run() never triggers discovery, because discovery can be slow or
-infeasible on large models.
+"""What there is to say of a run's loops: Run.analysis, and Model.analyze(), which
+is that of the base case with a limit on the time to look for them.
 """
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -27,38 +24,21 @@ def logistic_model(logistic_growth_ltm_path: Path) -> simlin.Model:
 
 
 class TestAnalyzeDiscovery:
-    """Model.analyze() runs discovery and returns an Analysis."""
+    """Model.analyze() returns the Analysis of the base case."""
 
-    def test_returns_analysis(self, logistic_model: simlin.Model) -> None:
+    def test_is_the_analysis_of_the_base_case(self, logistic_model: simlin.Model) -> None:
         analysis = logistic_model.analyze()
         assert isinstance(analysis, Analysis)
-        assert not analysis.truncated
+        assert analysis is logistic_model.base_case.analysis
+        run = logistic_model.base_case
+        assert (run.loops, run.dominant_periods) == (analysis.loops, analysis.dominant_periods)
+        assert run.loops_complete is analysis.complete
 
-    def test_agg_recovery_truncated_field(self, logistic_model: simlin.Model) -> None:
-        # The cross-element-through-aggregate reducer-loop recovery budget is a
-        # structural-completeness signal distinct from the wall-clock
-        # `truncated`. It is plumbed additively from the FFI through to
-        # Analysis; a small scalar model has no cross-agg loops to recover, so
-        # it reports False. (Tripping the real 256-loop budget needs a huge
-        # arrayed model, which is out of scope for a plumbing test.)
+    def test_says_that_the_loops_are_all(self, logistic_model: simlin.Model) -> None:
         analysis = logistic_model.analyze()
-        assert isinstance(analysis.agg_recovery_truncated, bool)
-        assert analysis.agg_recovery_truncated is False
-
-    def test_completeness_counters(self, logistic_model: simlin.Model) -> None:
-        # Discovery on a model this small is EXACT: the engine enumerates the
-        # whole candidate universe rather than sampling it, so
-        # `enumeration_complete` is True and `universe_loops` is a real count
-        # rather than None. `retained_loops` equals len(loops) because the
-        # 200-loop report cap cannot bind on a two-loop model -- the counters
-        # only diverge on a model large enough to be capped, which is out of
-        # scope for a plumbing test. The False/None arm is
-        # `test_tiny_timeout_reports_a_sampled_analysis`.
-        analysis = logistic_model.analyze()
-        assert analysis.enumeration_complete is True
-        assert analysis.universe_loops is not None
-        assert analysis.universe_loops >= len(analysis.loops)
-        assert analysis.retained_loops == len(analysis.loops)
+        assert analysis.complete is True
+        assert analysis.total == len(analysis.loops) == 2
+        assert analysis.scored_every == 1
 
     def test_discovers_loops_with_importance(self, logistic_model: simlin.Model) -> None:
         analysis = logistic_model.analyze()
@@ -183,7 +163,7 @@ class TestAnalyzeDiscovery:
     def test_timeout_seconds_completes(self, logistic_model: simlin.Model) -> None:
         # A generous timeout on a tiny model completes without truncation.
         analysis = logistic_model.analyze(timeout=60.0)
-        assert not analysis.truncated
+        assert analysis.complete
         assert len(analysis.loops) > 0
 
     def test_partition_metadata(self, logistic_model: simlin.Model) -> None:
@@ -221,55 +201,89 @@ class TestAnalyzeDiscovery:
         assert exhaustive_sets == discovery_sets
 
 
-class TestAnalyzeOptIn:
-    """analyze() is opt-in: run() does not populate discovery automatically."""
+class TestElements:
+    """The loops that the elements of an array have alike are one, with each in it."""
 
-    def test_run_does_not_trigger_discovery(self, logistic_model: simlin.Model) -> None:
-        # A normal run exposes only structural-loop behavior; it has no
-        # discovery interface, and calling run() must not require/trigger
-        # analyze().  We assert that Run carries no `truncated`/`Analysis`
-        # surface and that analyze() is a distinct call returning Analysis.
-        run = logistic_model.run()
-        assert not hasattr(run, "truncated")
-        assert not isinstance(run, Analysis)
+    def test_each_elements_loop_is_in_that_of_all(self, two_regions: simlin.Model) -> None:
+        run = two_regions.run()
+        births = next(loop for loop in run.loops if "births" in loop.variables)
+        assert births.variables == ("births", "people")
+        assert births.loop_count == 2
+        assert [e.id for e in births.elements] == [f"{births.id}[{r}]" for r in ("north", "south")]
+        for element, region in zip(births.elements, ("north", "south"), strict=True):
+            assert element.variables == (f"births[{region}]", f"people[{region}]")
+            assert (element.loop_count, element.elements) == (1, ())
+            assert element.partition == births.partition
+        # Each region goes its own way, so what they are together is the mean.
+        shares = [e.behavior_time_series for e in births.elements]
+        assert births.behavior_time_series == pytest.approx((shares[0] + shares[1]) / 2)
+        # What is said of one is what is to be had by its name.
+        with two_regions.simulate() as sim:
+            sim.run_to_end()
+            for element, region in zip(births.elements, ("north", "south"), strict=True):
+                share = sim.get_relative_loop_score(births.id, element=region)
+                assert np.array_equal(element.behavior_time_series, share)
+                assert np.array_equal(element.score, sim.get_loop_score(births.id, element=region))
 
-        analysis = logistic_model.analyze()
-        assert isinstance(analysis, Analysis)
+    def test_it_is_said_where_the_regions_have_other_leaders(
+        self, two_regions: simlin.Model
+    ) -> None:
+        run = two_regions.run()
+        assert run.dominant_periods
+        assert all(p.elements_differ is None for p in run.dominant_periods)
+        # One that begins above its limit is led there by what holds it back.
+        run = two_regions.run(overrides={"start[south]": 500})
+        births, deaths = (
+            next(loop.id for loop in run.loops if flow in loop.variables)
+            for flow in ("births", "deaths")
+        )
+        said = run.dominant_periods[0].elements_differ
+        assert said in (
+            f"{births} in north; {deaths} in south",
+            f"{deaths} in south; {births} in north",
+        )
 
-    def test_analyze_is_idempotent_and_independent(self, logistic_model: simlin.Model) -> None:
-        # Repeated analyze() calls must each return a fresh, consistent result
-        # (the FFI restores the LTM flags on the shared project each time).
-        first = logistic_model.analyze()
-        second = logistic_model.analyze()
-        assert len(first.loops) == len(second.loops)
-        assert {lp.id for lp in first.loops} == {lp.id for lp in second.loops}
+    def test_the_models_loops_have_their_elements_too(self, two_regions: simlin.Model) -> None:
+        loops = two_regions.loops
+        assert [(loop.loop_count, len(loop.elements)) for loop in loops] == [(2, 2), (2, 2)]
+        for loop in loops:
+            assert loop.score is None
+            assert loop.behavior_time_series is None
+            assert all(e.id.startswith(f"{loop.id}[") for e in loop.elements)
+
+    def test_a_run_stopped_half_way_has_its_shares(self, two_regions: simlin.Model) -> None:
+        with two_regions.simulate() as sim:
+            sim.run_to(5.0)
+            run = sim.get_run()
+        assert len(run.results) == 6
+        assert run.loops
+        for loop in run.loops:
+            for one in (loop, *loop.elements):
+                assert one.behavior_time_series is not None
+                assert len(one.behavior_time_series) == 6
+                assert np.any(one.behavior_time_series != 0.0)
 
 
 class TestAnalyzeTruncation:
-    """A tiny timeout truncates discovery without hanging."""
+    """A tiny timeout stops the search for loops without hanging."""
 
-    def test_tiny_timeout_truncates(self, large_horizon_model: simlin.Model) -> None:
-        # A 1ms timeout on a model with a very long time horizon exceeds the
-        # budget in candidate generation, so the result is marked truncated.
-        # The engine splits the budget: the exact enumeration is abandoned
-        # part way through copying one edge's 200k-step score series, and the
-        # shortest-path fallback runs on the remainder, stopping at the first
-        # saved step it cannot afford.  The contract here is the flag plus a
-        # prompt return.
-        analysis = large_horizon_model.analyze(timeout=0.001)
-        assert analysis.truncated
+    def test_tiny_timeout_tells_what_was_seen(self) -> None:
+        # Eleven stocks that all feed each other have five million loops. What was
+        # seen in a millisecond is told, and that it is not all: `total` is None,
+        # since nobody counted them, which is not the claim that the model has none.
+        analysis = dense_model(11).analyze(timeout=0.001)
+        assert analysis.complete is False
+        assert analysis.total is None
+        assert analysis.loops
 
-    def test_tiny_timeout_reports_a_sampled_analysis(
-        self, large_horizon_model: simlin.Model
-    ) -> None:
-        # The other arm of the completeness counters: the exact enumeration
-        # never finished, so the shortest-path fallback SAMPLED the loop
-        # universe. `enumeration_complete` says so, and `universe_loops` is
-        # None because a sample has no universe to report -- distinct from a
-        # count of 0, which would claim the model has no loops at all.
-        analysis = large_horizon_model.analyze(timeout=0.001)
-        assert analysis.enumeration_complete is False
-        assert analysis.universe_loops is None
+    def test_more_loops_than_are_listed_are_counted(self) -> None:
+        run = dense_model(9).run()
+        analysis = run.analysis
+        assert len(analysis.loops) == 200
+        assert analysis.total is not None
+        assert analysis.total > 200
+        assert analysis.complete is False
+        assert run.loops_complete is False
 
     def test_negative_timeout_rejected(self, logistic_model: simlin.Model) -> None:
         with pytest.raises(ValueError, match="non-negative"):
@@ -277,10 +291,9 @@ class TestAnalyzeTruncation:
 
 
 class TestAnalyzeAnalysisError:
-    """`analysis_error` distinguishes "analysis never ran" from "sampled,
-    found nothing" -- the two report the SAME `enumeration_complete=False`,
-    `universe_loops=None` shape otherwise, so this is the field to check
-    first."""
+    """`analysis_error` tells a model that does not run from one with more loops than
+    could be looked at: `complete` is False and `total` None for both, so this is the
+    field to check first."""
 
     def test_unanalyzable_model_reports_analysis_error(
         self, unanalyzable_model: simlin.Model
@@ -296,11 +309,8 @@ class TestAnalyzeAnalysisError:
         assert analysis.loops == ()
         assert analysis.dominant_periods == ()
         assert analysis.partitions == ()
-        assert analysis.retained_loops == 0
-        # The never-ran case reports the SAME shape a sampled-but-empty
-        # analysis would -- analysis_error is what tells them apart.
-        assert analysis.enumeration_complete is False
-        assert analysis.universe_loops is None
+        assert analysis.complete is False
+        assert analysis.total is None
 
     def test_healthy_model_has_no_analysis_error(self, logistic_model: simlin.Model) -> None:
         analysis = logistic_model.analyze()
@@ -312,6 +322,22 @@ class TestAnalyzeAnalysisError:
         analysis = rk4_feedback_model.analyze()
         assert analysis.analysis_error is None
         assert [loop.id for loop in analysis.loops] == ["r1"]
+
+    def test_a_model_at_rest_says_why_nothing_led(self) -> None:
+        from simlin.types import Flow, Stock
+
+        model = simlin.Project.new(name="seeks", sim_start=0.0, sim_stop=5.0, dt=1.0).main_model
+        with model.edit() as (_current, patch):
+            patch.upsert(Stock(name="level", initial_equation="100", inflows=["inflow"]))
+            patch.upsert(Flow(name="inflow", equation="(100 - level) / 5"))
+        analysis = model.analyze()
+        assert analysis.analysis_error is None
+        assert analysis.note is not None
+        assert "No loop was active" in analysis.note
+        assert [loop.id for loop in analysis.loops] == ["b1"]
+        with model.edit() as (_current, patch):
+            patch.upsert(Stock(name="level", initial_equation="50", inflows=["inflow"]))
+        assert model.analyze().note is None
 
 
 @pytest.fixture
@@ -334,9 +360,8 @@ def rk4_feedback_model() -> simlin.Model:
 @pytest.fixture
 def unanalyzable_model(tmp_path: Path) -> simlin.Model:
     """A feedback-loop model whose flow reads a variable that does not exist,
-    so nothing compiles and `Model.analyze()` reports `analysis_error`
-    instead of running discovery at all. Loaded from XMILE, because the edit
-    API refuses a patch that introduces a compile error."""
+    so nothing compiles and `Model.analyze()` reports `analysis_error`. Loaded from
+    XMILE, because the edit API refuses a patch that introduces a compile error."""
     xmile = b"""<?xml version='1.0' encoding='utf-8'?>
 <xmile version="1.0" xmlns="http://docs.oasis-open.org/xmile/ns/XMILE/v1.0">
     <header><vendor>test</vendor><product lang="en">test</product></header>
@@ -354,36 +379,41 @@ def unanalyzable_model(tmp_path: Path) -> simlin.Model:
 
 
 @pytest.fixture
-def large_horizon_model() -> simlin.Model:
-    """Build a large-horizon balancing model in memory for truncation tests.
+def two_regions(tmp_path: Path) -> simlin.Model:
+    """Two regions that each grow to a limit of their own."""
+    regions = {"name": "region", "elements": ["north", "south"]}
 
-    A goal-seeking model over 200k saved timesteps keeps values bounded while
-    making candidate generation reliably exceed a 1ms budget, so a tiny
-    timeout truncates deterministically.
-    """
-    from simlin.types import Aux, Flow, Stock
+    def arrayed(name: str, equation: str, **more: object) -> dict[str, object]:
+        over = {"dimensions": ["region"], "equation": equation}
+        return {"name": name, "arrayedEquation": over, **more}
 
-    project = simlin.Project.new(
-        name="large_horizon",
-        sim_start=0.0,
-        sim_stop=200_000.0,
-        dt=1.0,
-    )
+    main = {
+        "name": "main",
+        "stocks": [arrayed("people", "start", inflows=["births"], outflows=["deaths"])],
+        "auxiliaries": [arrayed("start", "10")],
+        "flows": [
+            arrayed("births", "people * 0.4"),
+            arrayed("deaths", "people * people * 0.004"),
+        ],
+    }
+    specs = {"startTime": 0, "endTime": 20, "dt": "1"}
+    project = {"name": "regions", "simSpecs": specs, "dimensions": [regions], "models": [main]}
+    path = tmp_path / "regions.sd.json"
+    path.write_text(json.dumps(project))
+    return simlin.load(path)
+
+
+def dense_model(n: int) -> simlin.Model:
+    """``n`` stocks that all feed each other or hold each other back."""
+    from simlin.types import Flow, Stock
+
+    project = simlin.Project.new(name="dense", sim_start=0.0, sim_stop=5.0, dt=1.0)
     model = project.main_model
     with model.edit() as (_current, patch):
-        patch.upsert(
-            Stock(
-                name="population",
-                initial_equation="10",
-                inflows=["adjustment"],
-                outflows=[],
+        for i in range(n):
+            others = " + ".join(
+                f"s{j} * {'-' if j % 2 else ''}0.0{2 + (i + 2 * j) % 3}" for j in range(n) if j != i
             )
-        )
-        patch.upsert(
-            Flow(
-                name="adjustment",
-                equation="(goal - population) * 0.1",
-            )
-        )
-        patch.upsert(Aux(name="goal", equation="1000"))
+            patch.upsert(Flow(name=f"f{i}", equation=others))
+            patch.upsert(Stock(name=f"s{i}", initial_equation="10", inflows=[f"f{i}"], outflows=[]))
     return model

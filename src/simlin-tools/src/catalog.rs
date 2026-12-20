@@ -132,7 +132,8 @@ impl ToolName {
                  feedback connects, which loops led over the run and with what share, and the \
                  loops themselves, each with an id (L1, L2, ...) that later calls and claims can \
                  cite, its polarity (reinforcing or balancing) and its chain of links with their \
-                 signs. Loops, their polarity and their dominance come from here. A run that \
+                 signs. The loops that the elements of an array have alike are one, with the \
+                 strongest elements' shares in it, and L1[north] is the one of an element. Loops, their polarity and their dominance come from here. A run that \
                  holds still, as a model at equilibrium does, has no active loop: its loops come \
                  from structure, and an experiment that disturbs it shows which dominates. For \
                  an experiment that replaced equations, names the loops it cut."

@@ -405,7 +405,7 @@ describe('WorkerBackend', () => {
     });
 
     test('create sim and run to end', async () => {
-      const simHandle = await backend.simNew(modelHandle, false);
+      const simHandle = await backend.simNew(modelHandle);
       expect(simHandle).toBeDefined();
       await backend.simRunToEnd(simHandle);
       const stepCount = await backend.simGetStepCount(simHandle);
@@ -413,7 +413,7 @@ describe('WorkerBackend', () => {
     });
 
     test('get and set value', async () => {
-      const simHandle = await backend.simNew(modelHandle, false);
+      const simHandle = await backend.simNew(modelHandle);
       const time = await backend.simGetTime(simHandle);
       expect(typeof time).toBe('number');
 
@@ -424,7 +424,7 @@ describe('WorkerBackend', () => {
     });
 
     test('get series after run', async () => {
-      const simHandle = await backend.simNew(modelHandle, false);
+      const simHandle = await backend.simNew(modelHandle);
       await backend.simRunToEnd(simHandle);
       const series = await backend.simGetSeries(simHandle, 'teacup_temperature');
       expect(series).toBeInstanceOf(Float64Array);
@@ -432,14 +432,14 @@ describe('WorkerBackend', () => {
     });
 
     test('getVarNames returns array', async () => {
-      const simHandle = await backend.simNew(modelHandle, false);
+      const simHandle = await backend.simNew(modelHandle);
       const names = await backend.simGetVarNames(simHandle);
       expect(names).toBeInstanceOf(Array);
       expect(names.length).toBeGreaterThan(0);
     });
 
     test('sim reset restores initial state', async () => {
-      const simHandle = await backend.simNew(modelHandle, false);
+      const simHandle = await backend.simNew(modelHandle);
       await backend.simRunToEnd(simHandle);
       const timeAfterRun = await backend.simGetTime(simHandle);
       expect(timeAfterRun).toBeGreaterThan(0);
@@ -450,7 +450,7 @@ describe('WorkerBackend', () => {
     });
 
     test('dispose sim is idempotent', async () => {
-      const simHandle = await backend.simNew(modelHandle, false);
+      const simHandle = await backend.simNew(modelHandle);
       await backend.simDispose(simHandle);
       await backend.simDispose(simHandle);
     });

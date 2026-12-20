@@ -31,11 +31,12 @@ Native async-fn-in-trait (AFIT) avoids the heap allocation `async-trait` would f
   Every `SourceFormat` is written back in place in its own format; `Mdl` goes through `simlin_formats::to_mdl_with_warnings`, whose hard errors (more than one non-macro model, an ordinary Module variable) fail the save and whose lossiness warnings ride `SaveOutcome::warnings`.
 - `src/tools/` -- The three tools (`read_model.rs`, `edit_model.rs`, `create_model.rs`) as async free functions taking `&impl ProjectAccess`.
   Exposed types use `#[serde(rename_all = "camelCase")]`; the curated *input* types deliberately exclude engine-internal fields (`uid`, `compat`, `aiState`), while both tool outputs embed the full engine `json::Model`, which serializes `uid`/`compat` when populated.
-  `read_model`/`edit_model` both unconditionally run LTM loop analysis (`analysis::analyze_model`), so they (1) carry an `analysisError` field that surfaces the actionable compile error (naming the variable that failed to compile) when a model can't be compiled for LTM instead of returning a silent empty `loopDominance` (GH #660), and (2) add what the analysis of loops has to say (`simulation::loop_advice`, as libsimlin's `simlin_project_get_errors` does for a project that requested LTM, GH #466) to what there is to say of the project (`simulation::diagnostics`), surfacing the LTM auto-flip-to-discovery advisory and synthetic-fragment compile-failure warnings in a model-scoped `warnings` field (GH #662).
-  That advice is Warnings alone, so `edit_model`'s new-error gate, which compares errors before and after the edit, asks for none of it.
-  Both outputs also carry the discovery-completeness triple `enumerationComplete` / `retainedLoops` / `universeLoops` from `analysis::ModelAnalysis`, plus `truncated` (elided when false, like `aggRecoveryTruncated`: candidate generation stopped early, which the fallback's candidate bound can cause even without a wall-clock budget).
-  `enumerationComplete` is the one result-level flag that is ALWAYS serialized: `aggRecoveryTruncated` elides its `false` because the interesting value there is `true`, whereas here the interesting value IS `false` (a sampled analysis), and a client that cannot see the field reads a sample as exhaustive -- the exact mistake the flag exists to prevent.
-  `retainedLoops` is likewise unconditional (`0` is a real statement, so no absence would mean anything a `0` does not); `universeLoops` is the only optional one, elided when `enumerationComplete` is false because a sample has no universe to report, which is a different claim from a universe of zero.
+  `read_model` and `edit_model` both run the model and find the loops of the run (`LoopsOutput::of`, over `simlin_engine::loops::analyze`), and say what they found in the same fields.
+  `analysisError` says why there are none when the model does not compile or run, instead of an empty `loopDominance` (GH #660).
+  They add the advice on loops (`simulation::loop_advice`) to what there is to say of the project, so `warnings` says of a model with a conveyor or a queue that its loops have no scores (GH #662).
+  The loops that the elements of an array have alike are one of `loopDominance`, with each by itself in its `elements`.
+  `complete` says whether none was left out and `totalLoops` how many there are, left out where nobody counted them; `scoredEvery` is there when only some steps of a long run were scored.
+  `complete` is ALWAYS serialized: what matters about it is `false`, and a client that cannot see the field takes a part for the whole.
   An upsert replaces every field the tool has, omitted ones included, and keeps what it has none for (`keep_unsaid`: the variable's options, its elements' ACTIVE INITIALs, who made it), so an agent cannot destroy what it had no way to say.
   What an upsert cannot keep, because the variable becomes another kind or has another shape, is a warning prefixed `upsert:`.
   `simSpecs` changes the settings it gives and any may be left out (`SimSpecsChange`); settings no run can be made by, of an edit or a new model, are refused for the engine's own reason (`check_a_run`, over `Specs::refusal`).
@@ -45,7 +46,7 @@ Native async-fn-in-trait (AFIT) avoids the heap allocation `async-trait` would f
 - `src/server.rs` -- `SimlinMcpServer<A: ProjectAccess>` rmcp `ServerHandler` impl with the three `#[tool]` macros plus `list_resources` and `read_resource`.
   `version` is plumbed in by the binary so `serverInfo.version` reflects the binary's `CARGO_PKG_VERSION`, not the library's.
 - `src/test_support.rs` -- `#[doc(hidden)]` integration-test fixtures, gated behind the `test-support` feature so they are not compiled into shipped binaries (the crate takes a self dev-dependency enabling the feature so `tests/` still resolves them).
-  `TestFileSystemAccess` is a type alias for the production `fs_access::FileSystemAccess`, never a second implementation (see its rustdoc for why); `chain_scc_project_json` builds the oversized-SCC model the LTM auto-flip warning tests need.
+  `TestFileSystemAccess` is a type alias for the production `fs_access::FileSystemAccess`, never a second implementation (see its rustdoc for why); `chain_scc_project_json` builds a model whose one loop goes through as many variables as asked.
 
 ## Tool Design
 
@@ -58,7 +59,7 @@ Concretely:
   The outputs currently embed the full engine `json::Model` (which serializes `uid`/`compat` when populated), so a new output payload does not inherit that curation for free -- apply it deliberately.
 - **Errors name the violated invariant and the repair.** "edit introduces compilation errors" plus the structured `ErrorOutput` list tells the agent what rule was broken and where to fix it; a bare failure would leave the agent guessing at hidden state.
   New error paths should meet that bar (`analysisError` is the model to follow: it converts a silent empty result into an actionable explanation naming the variable that could not be compiled).
-- **Advisory context rides the result.** Warnings and analysis errors surface conditions the agent cannot otherwise observe (LTM auto-flip, synthetic-fragment failures).
+- **Advisory context rides the result.** Warnings and analysis errors surface conditions the agent cannot otherwise observe (a model that does not run, loops that have no scores).
   When adding a tool, ask what the agent would need to relay through a human today and put that in the result instead.
 - **Tool descriptions advertise what and why.** The schema-visible name and description are how an agent selects the tool at the moment of need; detail belongs in the result, not the catalog.
 

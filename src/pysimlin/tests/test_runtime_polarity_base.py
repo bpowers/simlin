@@ -47,8 +47,7 @@ class TestRuntimePolarityOnTheRelativeBase:
         self, flipping: str, expected: LoopPolarity, minority_sign: int
     ) -> None:
         model = _competing_sign_flip_model(flipping)
-        run = model.run(analyze_loops=True)
-        assert run.ltm_mode == "exhaustive"
+        run = model.run()
         flow = "f_in" if flipping == "inflow" else "f_out"
         loop = next(lp for lp in run.loops if flow in lp.variables)
         assert loop.polarity == expected
@@ -78,7 +77,7 @@ class TestRuntimePolarityOnTheRelativeBase:
             patch.upsert(Aux(name="d", equation="IF TIME < 100 THEN 0 ELSE 50 * (TIME - 100)"))
             patch.upsert(Stock(name="s", initial_equation="100", inflows=["f"], outflows=[]))
             patch.upsert(Flow(name="f", equation="s * g + d"))
-        run = model.run(analyze_loops=True)
+        run = model.run()
         (loop,) = run.loops
         series = loop.behavior_time_series
         assert series is not None

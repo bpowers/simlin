@@ -2,13 +2,13 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
-use std::ffi::CStr;
+use std::ffi::{CStr, CString};
 use std::ptr;
 
 use simlin::*;
 use simlin_engine::test_common::TestProject;
 
-use crate::common::open_project_from_datamodel;
+use crate::common::{expect_error_code, expect_no_error, open_project_from_datamodel};
 
 #[test]
 fn test_error_kind_equation_error() {
@@ -249,37 +249,6 @@ fn test_error_str() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// GH #466: LTM diagnostics reachable through simlin_project_get_errors after
-// a sim was created with enable_ltm=true.
-// ---------------------------------------------------------------------------
-
-/// Build a scalar project whose element-level causal graph is a single cycle
-/// of `total_nodes` nodes (1 stock + 1 flow + (total_nodes - 2) auxiliaries).
-/// Mirrors the engine's `build_chain_scc_project` auto-flip fixture: at 51
-/// nodes the largest SCC exceeds `MAX_LTM_SCC_NODES` (50), so an LTM compile
-/// auto-flips from exhaustive enumeration to discovery mode and accumulates a
-/// "discovery mode" Warning diagnostic.
-///
-/// Chain: `cap_stock -> aux_{N-3} -> ... -> aux_0 -> cap_flow -> cap_stock`.
-fn build_chain_scc_datamodel(name: &str, total_nodes: usize) -> simlin_base::datamodel::Project {
-    assert!(total_nodes >= 3, "chain SCC needs >= 3 nodes");
-    let aux_count = total_nodes - 2;
-    let mut builder = TestProject::new(name);
-    for i in 0..aux_count {
-        let var = format!("aux_{i}");
-        let eq = if i + 1 == aux_count {
-            "cap_stock".to_string()
-        } else {
-            format!("aux_{}", i + 1)
-        };
-        builder = builder.scalar_aux(&var, &eq);
-    }
-    builder = builder.flow("cap_flow", "aux_0", None);
-    builder = builder.stock("cap_stock", "0", &["cap_flow"], &[], None);
-    builder.build_datamodel()
-}
-
 /// Returns true if any error detail's message contains `needle`.
 ///
 /// # Safety
@@ -437,7 +406,7 @@ fn test_submodel_conveyor_surfaces_clear_error() {
         let model = simlin_project_get_model(proj, ptr::null(), &mut merr as *mut *mut SimlinError);
         assert!(merr.is_null(), "get_model must succeed");
         let mut serr: *mut SimlinError = ptr::null_mut();
-        let sim = simlin_sim_new(model, false, &mut serr as *mut *mut SimlinError);
+        let sim = simlin_sim_new(model, &mut serr as *mut *mut SimlinError);
         assert!(!sim.is_null(), "sim handle is created");
 
         let mut rerr: *mut SimlinError = ptr::null_mut();
@@ -462,222 +431,6 @@ fn test_submodel_conveyor_surfaces_clear_error() {
     }
 }
 
-/// After creating an LTM-enabled simulation on a model that auto-flips to
-/// discovery mode, `simlin_project_get_errors` must surface the auto-flip
-/// Warning: `get_errors` harvests with the LTM overlay on once any sim on
-/// the project has requested LTM (GH #466), rather than with LTM synthesis
-/// gated off.
-#[test]
-fn test_get_errors_surfaces_ltm_auto_flip_warning_after_ltm_sim() {
-    let datamodel = build_chain_scc_datamodel("get_errors_auto_flip", 51);
-    let proj = open_project_from_datamodel(&datamodel);
-
-    unsafe {
-        // Sanity: before any LTM sim, get_errors must NOT surface the LTM
-        // warning -- the project hasn't requested LTM, so it pays no LTM cost.
-        let mut err: *mut SimlinError = ptr::null_mut();
-        let pre = simlin_project_get_errors(proj, &mut err as *mut *mut SimlinError);
-        assert!(err.is_null());
-        if !pre.is_null() {
-            assert!(
-                !any_detail_message_contains(pre, "discovery mode"),
-                "LTM warning must be absent before any LTM sim is created"
-            );
-            simlin_error_free(pre);
-        }
-
-        let mut model_err: *mut SimlinError = ptr::null_mut();
-        let model =
-            simlin_project_get_model(proj, ptr::null(), &mut model_err as *mut *mut SimlinError);
-        assert!(model_err.is_null());
-        assert!(!model.is_null());
-
-        // Create an LTM-enabled sim; this is the point at which the project
-        // records that LTM was requested.
-        let mut sim_err: *mut SimlinError = ptr::null_mut();
-        let sim = simlin_sim_new(model, true, &mut sim_err as *mut *mut SimlinError);
-        assert!(sim_err.is_null(), "LTM sim creation should succeed");
-        assert!(!sim.is_null());
-
-        // Now the auto-flip warning must be reachable through get_errors.
-        let mut err2: *mut SimlinError = ptr::null_mut();
-        let all_errors = simlin_project_get_errors(proj, &mut err2 as *mut *mut SimlinError);
-        assert!(err2.is_null());
-        assert!(
-            !all_errors.is_null(),
-            "get_errors must return the auto-flip warning"
-        );
-        assert!(
-            any_detail_message_contains(all_errors, "discovery mode"),
-            "auto-flip warning ('discovery mode') must be reachable via get_errors after an LTM sim"
-        );
-
-        simlin_error_free(all_errors);
-        simlin_sim_unref(sim);
-        simlin_model_unref(model);
-        simlin_project_unref(proj);
-    }
-}
-
-/// A project that never created an LTM-enabled simulation must not surface
-/// any LTM diagnostics through `get_errors` -- and must not pay the LTM
-/// synthesis cost. Preserves the original intent of
-/// `test_ltm_disabled_gate_suppresses_auto_flip_warning` at the FFI level.
-#[test]
-fn test_get_errors_no_ltm_diagnostics_when_ltm_never_requested() {
-    let datamodel = build_chain_scc_datamodel("get_errors_no_ltm", 51);
-    let proj = open_project_from_datamodel(&datamodel);
-
-    unsafe {
-        // Create a NON-LTM sim, then a plain get_errors.
-        let mut model_err: *mut SimlinError = ptr::null_mut();
-        let model =
-            simlin_project_get_model(proj, ptr::null(), &mut model_err as *mut *mut SimlinError);
-        assert!(model_err.is_null());
-        assert!(!model.is_null());
-        let mut sim_err: *mut SimlinError = ptr::null_mut();
-        let sim = simlin_sim_new(model, false, &mut sim_err as *mut *mut SimlinError);
-        assert!(sim_err.is_null());
-        assert!(!sim.is_null());
-
-        let mut err: *mut SimlinError = ptr::null_mut();
-        let all_errors = simlin_project_get_errors(proj, &mut err as *mut *mut SimlinError);
-        assert!(err.is_null());
-        // A well-formed model with no errors should return NULL; if anything
-        // is returned it must not be an LTM diagnostic.
-        if !all_errors.is_null() {
-            assert!(
-                !any_detail_message_contains(all_errors, "discovery mode"),
-                "no LTM diagnostics when LTM was never requested"
-            );
-            simlin_error_free(all_errors);
-        }
-
-        simlin_sim_unref(sim);
-        simlin_model_unref(model);
-        simlin_project_unref(proj);
-    }
-}
-
-/// GH #741: an LTM *fragment-compile-failure* warning must flow through the
-/// same overlay-on harvest as the auto-flip warning above -- it rides
-/// the identical `model_all_diagnostics` -> `model_ltm_fragment_diagnostics`
-/// accumulator, so `simlin_project_get_errors` surfaces it after an
-/// LTM-enabled sim was created.
-///
-/// The fixture is a NON-PROJECTION-feeder co-source closure
-/// (`growth[D1] = SUM(matrix[D1,*] * w[D1, c1])` with the feedback loop
-/// closed through the wildcard-read co-source `matrix`): the Pinned-axis
-/// no-`Reduced` source `w[D1, c1]` falls outside the GH #767 / T5
-/// projection-feeder acceptance, so the reducer is not hoisted, the element
-/// graph keeps the conservative cross-product, and the cross-row circuits'
-/// loop scores reference per-`(row, slot)` link-score names the cartesian
-/// emitters never produce. The engine catches that before fragment
-/// compilation now, warning that the loop score was not emitted rather than
-/// letting the fragment compiler create a zero stub (pinned engine-side by
-/// `non_projection_feeder_co_source_closure_stays_loud`). The previous
-/// fixtures here were organic fragment-failure shapes that have since been
-/// fixed; this one keeps covering the FFI diagnostic harvest channel for the
-/// current loud-safe degradation.
-#[test]
-fn test_get_errors_surfaces_ltm_fragment_failure_after_ltm_sim() {
-    let datamodel = TestProject::new("get_errors_fragment_fail")
-        .with_sim_time(0.0, 8.0, 1.0)
-        .named_dimension("D1", &["r1", "r2"])
-        .named_dimension("D2", &["c1", "c2"])
-        .array_stock("pop[D1]", "100", &["growth"], &[], None)
-        .array_aux_direct(
-            "matrix",
-            vec!["D1".into(), "D2".into()],
-            "pop[D1] * 0.05",
-            None,
-        )
-        .array_aux_direct("w", vec!["D1".into(), "D2".into()], "0.5", None)
-        .array_flow("growth[D1]", "SUM(matrix[D1, *] * w[D1, c1])", None)
-        .build_datamodel();
-    let proj = open_project_from_datamodel(&datamodel);
-
-    unsafe {
-        let mut model_err: *mut SimlinError = ptr::null_mut();
-        let model =
-            simlin_project_get_model(proj, ptr::null(), &mut model_err as *mut *mut SimlinError);
-        assert!(model_err.is_null());
-        assert!(!model.is_null());
-
-        // Create an LTM-enabled sim so the project records the LTM request.
-        let mut sim_err: *mut SimlinError = ptr::null_mut();
-        let sim = simlin_sim_new(model, true, &mut sim_err as *mut *mut SimlinError);
-        assert!(sim_err.is_null(), "LTM sim creation should succeed");
-        assert!(!sim.is_null());
-
-        let mut err: *mut SimlinError = ptr::null_mut();
-        let all_errors = simlin_project_get_errors(proj, &mut err as *mut *mut SimlinError);
-        assert!(err.is_null());
-        assert!(
-            !all_errors.is_null(),
-            "get_errors must return the fragment-failure warning"
-        );
-        assert!(
-            any_detail_message_contains(all_errors, "was not emitted"),
-            "the LTM missing-name loop-score warning must reach get_errors after an LTM sim"
-        );
-
-        simlin_error_free(all_errors);
-        simlin_sim_unref(sim);
-        simlin_model_unref(model);
-        simlin_project_unref(proj);
-    }
-}
-
-/// The LTM-requested flag must survive subsequent non-LTM operations on the
-/// project: after an LTM sim and then a plain non-LTM sim, the auto-flip
-/// warning must still be reachable through `get_errors`.
-#[test]
-fn test_get_errors_ltm_warning_survives_subsequent_non_ltm_sim() {
-    let datamodel = build_chain_scc_datamodel("get_errors_survives", 51);
-    let proj = open_project_from_datamodel(&datamodel);
-
-    unsafe {
-        let mut model_err: *mut SimlinError = ptr::null_mut();
-        let model =
-            simlin_project_get_model(proj, ptr::null(), &mut model_err as *mut *mut SimlinError);
-        assert!(model_err.is_null());
-        assert!(!model.is_null());
-
-        // LTM sim first, sets the flag.
-        let mut e1: *mut SimlinError = ptr::null_mut();
-        let ltm_sim = simlin_sim_new(model, true, &mut e1 as *mut *mut SimlinError);
-        assert!(e1.is_null());
-        assert!(!ltm_sim.is_null());
-
-        // Then a non-LTM sim.
-        let mut e2: *mut SimlinError = ptr::null_mut();
-        let plain_sim = simlin_sim_new(model, false, &mut e2 as *mut *mut SimlinError);
-        assert!(e2.is_null());
-        assert!(!plain_sim.is_null());
-
-        // The warning must still be reachable: the project remembers that LTM
-        // was requested at least once.
-        let mut err: *mut SimlinError = ptr::null_mut();
-        let all_errors = simlin_project_get_errors(proj, &mut err as *mut *mut SimlinError);
-        assert!(err.is_null());
-        assert!(
-            !all_errors.is_null(),
-            "get_errors must still surface the LTM warning"
-        );
-        assert!(
-            any_detail_message_contains(all_errors, "discovery mode"),
-            "LTM warning must survive a subsequent non-LTM sim"
-        );
-
-        simlin_error_free(all_errors);
-        simlin_sim_unref(plain_sim);
-        simlin_sim_unref(ltm_sim);
-        simlin_model_unref(model);
-        simlin_project_unref(proj);
-    }
-}
-
 /// Build a single-stock feedback-loop project (population/births/birth_rate)
 /// with the requested integration method.
 fn build_feedback_loop_datamodel(
@@ -692,259 +445,162 @@ fn build_feedback_loop_datamodel(
         .build_datamodel()
 }
 
-/// GH #466 follow-up regression: a project that uses RK4 is intrinsically
-/// valid, and creating an LTM sim on it must NOT make `get_errors` report
-/// anything. LTM is an analysis overlay, not part of the project's intrinsic
-/// compilability: `get_errors` assesses the compile/vm_error channel with LTM
-/// OFF, and uses the latched re-enable only to harvest the additional LTM
-/// diagnostics (which here are none, since the model does not auto-flip and
-/// has no failing fragments).
+/// That loops were asked for adds nothing to what is wrong with a model whose loops
+/// have scores, whatever its integration method (GH #466).
 #[test]
-fn test_get_errors_after_an_rk4_ltm_sim_stays_clean() {
-    let datamodel = build_feedback_loop_datamodel(
-        "rk4_ltm_overlay",
-        simlin_base::datamodel::SimMethod::RungeKutta4,
+fn asking_for_loops_that_have_scores_adds_no_error() {
+    let method = simlin_base::datamodel::SimMethod::RungeKutta4;
+    let project = open_project_from_datamodel(&build_feedback_loop_datamodel("rk4", method));
+    unsafe {
+        let mut err = ptr::null_mut();
+        let model = simlin_project_get_model(project, ptr::null(), &mut err);
+        expect_no_error(err, "get_model");
+        let sim = simlin_sim_new(model, &mut err);
+        expect_no_error(err, "sim_new");
+        simlin_sim_run_to_end(sim, &mut err);
+        expect_no_error(err, "running it");
+        for _ in 0..2 {
+            let errors = simlin_project_get_errors(project, &mut err);
+            expect_no_error(err, "get_errors");
+            assert!(errors.is_null());
+            simlin_free_loops(simlin_analyze_get_loops_runtime(sim, 0, &mut err));
+            expect_no_error(err, "its loops");
+        }
+        simlin_sim_unref(sim);
+        simlin_model_unref(model);
+        simlin_project_unref(project);
+    }
+}
+
+/// A wasm module of a model, run to its end: the rows that it saved and its layout.
+unsafe fn wasm_run(model: *mut SimlinModel) -> (Vec<u8>, Vec<u8>) {
+    let (mut wasm, mut wasm_len) = (ptr::null_mut(), 0);
+    let (mut layout, mut layout_len) = (ptr::null_mut(), 0);
+    let mut err = ptr::null_mut();
+    simlin_model_compile_to_wasm(
+        model,
+        &mut wasm,
+        &mut wasm_len,
+        &mut layout,
+        &mut layout_len,
+        &mut err,
     );
-    let proj = open_project_from_datamodel(&datamodel);
-
-    unsafe {
-        // Baseline: a fresh RK4 model has no errors.
-        let mut e0: *mut SimlinError = ptr::null_mut();
-        let pre = simlin_project_get_errors(proj, &mut e0 as *mut *mut SimlinError);
-        assert!(e0.is_null());
-        assert!(
-            pre.is_null(),
-            "RK4 model must have no errors before any sim"
-        );
-
-        let mut me: *mut SimlinError = ptr::null_mut();
-        let model = simlin_project_get_model(proj, ptr::null(), &mut me as *mut *mut SimlinError);
-        assert!(me.is_null());
-        assert!(!model.is_null());
-
-        // Create an LTM-enabled sim; the project's ltm_requested latch is now
-        // set.
-        let mut se: *mut SimlinError = ptr::null_mut();
-        let sim = simlin_sim_new(model, true, &mut se as *mut *mut SimlinError);
-        if !se.is_null() {
-            simlin_error_free(se);
-        }
-
-        // The regression: get_errors must still report the RK4 model as clean.
-        let mut e1: *mut SimlinError = ptr::null_mut();
-        let post = simlin_project_get_errors(proj, &mut e1 as *mut *mut SimlinError);
-        assert!(e1.is_null());
-        assert!(
-            post.is_null(),
-            "an RK4 model must not report errors after a latched LTM sim"
-        );
-
-        if !sim.is_null() {
-            simlin_sim_unref(sim);
-        }
-        simlin_model_unref(model);
-        simlin_project_unref(proj);
-    }
+    expect_no_error(err, "compiling to wasm");
+    let bytes = std::slice::from_raw_parts(layout, layout_len).to_vec();
+    simlin_free(wasm);
+    simlin_free(layout);
+    // Loops that have no scores are the model's, whatever was saved.
+    let number = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()) as usize;
+    (vec![0; number(0) * number(8) * 8], bytes)
 }
 
-/// GH #466 follow-up (severity): the auto-flip advisory reaches `get_errors`
-/// (the GH #466 fix), and it must carry `Warning` severity through the FFI, not
-/// `Error`. A latched auto-flip project surfaces exactly one LTM diagnostic and
-/// it must be a warning.
+/// The loops and the links of a model with a conveyor or a queue have no scores, and
+/// that is said to who asks for those of a run, whichever call asks, and to nobody
+/// before. A run on a wasm module has the same of them as a simulation.
 #[test]
-fn test_get_errors_auto_flip_warning_has_warning_severity() {
-    let datamodel = build_chain_scc_datamodel("get_errors_severity", 51);
-    let proj = open_project_from_datamodel(&datamodel);
-
-    unsafe {
-        let mut me: *mut SimlinError = ptr::null_mut();
-        let model = simlin_project_get_model(proj, ptr::null(), &mut me as *mut *mut SimlinError);
-        assert!(me.is_null());
-        assert!(!model.is_null());
-
-        let mut se: *mut SimlinError = ptr::null_mut();
-        let sim = simlin_sim_new(model, true, &mut se as *mut *mut SimlinError);
-        assert!(se.is_null());
-        assert!(!sim.is_null());
-
-        let mut err: *mut SimlinError = ptr::null_mut();
-        let all_errors = simlin_project_get_errors(proj, &mut err as *mut *mut SimlinError);
-        assert!(err.is_null());
-        assert!(!all_errors.is_null());
-
-        let count = simlin_error_get_detail_count(all_errors);
-        let details = simlin_error_get_details(all_errors);
-        let slice = std::slice::from_raw_parts(details, count);
-        let auto_flip = slice
-            .iter()
-            .find(|d| {
-                !d.message.is_null()
-                    && CStr::from_ptr(d.message)
-                        .to_str()
-                        .map(|m| m.contains("discovery mode"))
-                        .unwrap_or(false)
-            })
-            .expect("auto-flip advisory must be present");
-        assert_eq!(
-            auto_flip.severity,
-            SimlinErrorSeverity::Warning,
-            "the auto-flip advisory must carry Warning severity through the FFI"
-        );
-
-        simlin_error_free(all_errors);
-        simlin_sim_unref(sim);
-        simlin_model_unref(model);
-        simlin_project_unref(proj);
+fn a_special_stocks_loops_have_no_scores_and_who_asks_for_them_is_told() {
+    type Ask = unsafe fn(*mut SimlinModel, *mut SimlinSim) -> usize;
+    unsafe fn loops(_: *mut SimlinModel, sim: *mut SimlinSim) -> usize {
+        let mut err = ptr::null_mut();
+        let loops = simlin_analyze_get_loops_runtime(sim, 0, &mut err);
+        expect_no_error(err, "the loops of a run");
+        let count = (*loops).count;
+        assert!((0..count).all(|i| (*(*loops).loops.add(i)).score.is_null()));
+        assert!(!(*loops).complete, "those through it are not among them");
+        simlin_free_loops(loops);
+        count
     }
-}
-
-// ---------------------------------------------------------------------------
-// F13: enable_ltm on a conveyor/queue model must latch ltm_requested so the
-// ConveyorLtmDegraded / QueueLtmDegraded warnings (docs/design/conveyors.md
-// §9.6, queues.md §10.5) become reachable through simlin_project_get_errors.
-//
-// A conveyor/queue model compiles through the dedicated special-stock build
-// path, which supplies the VM without LTM instrumentation -- LTM over a
-// non-INTEG stock is a documented degradation. Before the fix that branch
-// short-circuited the incremental-compile block that holds the sole
-// ltm_requested latch, so enable_ltm=true was silently honored-as-disabled:
-// the caller asked for analysis, got a sim with no LTM data, AND the degraded
-// warning that exists precisely for these models never reached get_errors
-// (ltm_requested stayed false, so the overlay-on harvest never ran).
-// ---------------------------------------------------------------------------
-
-/// After an LTM-enabled sim is created on a conveyor model, `get_errors` must
-/// surface the `ConveyorLtmDegraded` warning naming the conveyor stock. RED
-/// before the latch fix: no diagnostic is reachable at all.
-#[test]
-fn test_get_errors_surfaces_conveyor_ltm_degraded_warning_after_ltm_sim() {
-    let xml = include_str!("../../../../test/conveyors/minimal_conveyor.xmile");
-    let datamodel = simlin_formats::open_xmile(&mut std::io::BufReader::new(xml.as_bytes()))
-        .expect("parse minimal_conveyor.xmile");
-    let proj = open_project_from_datamodel(&datamodel);
-
-    unsafe {
-        // Sanity: before any LTM sim, the degraded warning must be absent (the
-        // project has not requested LTM, so it pays no LTM cost).
-        let mut e0: *mut SimlinError = ptr::null_mut();
-        let pre = simlin_project_get_errors(proj, &mut e0 as *mut *mut SimlinError);
-        assert!(e0.is_null());
-        if !pre.is_null() {
-            assert!(
-                !any_detail_message_contains(pre, "is degraded"),
-                "the degraded warning must be absent before any LTM sim is created"
-            );
-            simlin_error_free(pre);
+    unsafe fn links(_: *mut SimlinModel, sim: *mut SimlinSim) -> usize {
+        let mut err = ptr::null_mut();
+        let links = simlin_analyze_get_links(sim, &mut err);
+        expect_no_error(err, "the links of a run");
+        let count = (*links).count;
+        assert!((0..count).all(|i| (*(*links).links.add(i)).score.is_null()));
+        simlin_free_links(links);
+        count
+    }
+    unsafe fn score(_: *mut SimlinModel, sim: *mut SimlinSim) -> usize {
+        let (mut err, mut written) = (ptr::null_mut(), 0);
+        let (mut into, id) = ([0.0; 4], CString::new("r1").unwrap());
+        let ask = simlin_analyze_get_relative_loop_score;
+        ask(
+            sim,
+            id.as_ptr(),
+            into.as_mut_ptr(),
+            4,
+            &mut written,
+            &mut err,
+        );
+        expect_error_code(err, SimlinErrorCode::DoesNotExist, "there is none");
+        written
+    }
+    unsafe fn loops_from_wasm(model: *mut SimlinModel, sim: *mut SimlinSim) -> usize {
+        let (slab, layout) = wasm_run(model);
+        let mut err = ptr::null_mut();
+        let ask = simlin_analyze_loops_from_wasm_results;
+        let (at, len) = (layout.as_ptr(), layout.len());
+        let loops_of = ask(model, slab.as_ptr(), slab.len(), at, len, &mut err);
+        expect_no_error(err, "the loops of a module's run");
+        let count = (*loops_of).count;
+        simlin_free_loops(loops_of);
+        assert_eq!(count, loops(model, sim));
+        count
+    }
+    unsafe fn links_from_wasm(model: *mut SimlinModel, sim: *mut SimlinSim) -> usize {
+        let (slab, layout) = wasm_run(model);
+        let mut err = ptr::null_mut();
+        let ask = simlin_analyze_links_from_wasm_results;
+        let (at, len) = (layout.as_ptr(), layout.len());
+        let links_of = ask(model, slab.as_ptr(), slab.len(), at, len, &mut err);
+        expect_no_error(err, "the links of a module's run");
+        let count = (*links_of).count;
+        simlin_free_links(links_of);
+        assert_eq!(count, links(model, sim));
+        count
+    }
+    let asks: [Ask; 5] = [loops, links, score, loops_from_wasm, links_from_wasm];
+    for (xml, stock) in [
+        (
+            include_str!("../../../../test/conveyors/minimal_conveyor.xmile"),
+            "conveyor stock",
+        ),
+        (
+            include_str!("../../../../test/queues/queue_drain.xmile"),
+            "queue stock",
+        ),
+    ] {
+        let datamodel =
+            simlin_formats::open_xmile(&mut std::io::BufReader::new(xml.as_bytes())).unwrap();
+        for (i, ask) in asks.into_iter().enumerate() {
+            let project = open_project_from_datamodel(&datamodel);
+            unsafe {
+                let mut err = ptr::null_mut();
+                let is_told = || {
+                    let mut err = ptr::null_mut();
+                    let errors = simlin_project_get_errors(project, &mut err);
+                    expect_no_error(err, "get_errors");
+                    let said = !errors.is_null()
+                        && any_detail_message_contains(errors, stock)
+                        && any_detail_message_contains(errors, "is degraded");
+                    simlin_error_free(errors);
+                    said
+                };
+                let model = simlin_project_get_model(project, ptr::null(), &mut err);
+                expect_no_error(err, "get_model");
+                let sim = simlin_sim_new(model, &mut err);
+                expect_no_error(err, "sim_new");
+                simlin_sim_run_to_end(sim, &mut err);
+                expect_no_error(err, "running it");
+                simlin_free_loops(simlin_analyze_get_loops(model, &mut err));
+                expect_no_error(err, "the model's loops");
+                assert!(!is_told(), "nobody asked for a score: {stock}, {i}");
+                ask(model, sim);
+                assert!(is_told(), "{stock}, {i}");
+                simlin_sim_unref(sim);
+                simlin_model_unref(model);
+                simlin_project_unref(project);
+            }
         }
-
-        let mut me: *mut SimlinError = ptr::null_mut();
-        let model = simlin_project_get_model(proj, ptr::null(), &mut me as *mut *mut SimlinError);
-        assert!(me.is_null());
-        assert!(!model.is_null());
-
-        // Create an LTM-enabled sim; this must latch the LTM request even
-        // though the special build supplies a non-LTM VM.
-        let mut se: *mut SimlinError = ptr::null_mut();
-        let sim = simlin_sim_new(model, true, &mut se as *mut *mut SimlinError);
-        assert!(se.is_null(), "LTM conveyor sim creation should succeed");
-        assert!(!sim.is_null());
-
-        let mut err: *mut SimlinError = ptr::null_mut();
-        let all_errors = simlin_project_get_errors(proj, &mut err as *mut *mut SimlinError);
-        assert!(err.is_null());
-        assert!(
-            !all_errors.is_null(),
-            "get_errors must return the conveyor LTM-degraded warning"
-        );
-        assert!(
-            any_detail_message_contains(all_errors, "conveyor stock")
-                && any_detail_message_contains(all_errors, "is degraded"),
-            "the ConveyorLtmDegraded warning must be reachable via get_errors after an LTM sim"
-        );
-
-        simlin_error_free(all_errors);
-        simlin_sim_unref(sim);
-        simlin_model_unref(model);
-        simlin_project_unref(proj);
-    }
-}
-
-/// The queue twin of the conveyor test above: after an LTM-enabled sim on a
-/// queue model, `get_errors` must surface the `QueueLtmDegraded` warning.
-#[test]
-fn test_get_errors_surfaces_queue_ltm_degraded_warning_after_ltm_sim() {
-    let xml = include_str!("../../../../test/queues/queue_drain.xmile");
-    let datamodel = simlin_formats::open_xmile(&mut std::io::BufReader::new(xml.as_bytes()))
-        .expect("parse queue_drain.xmile");
-    let proj = open_project_from_datamodel(&datamodel);
-
-    unsafe {
-        let mut me: *mut SimlinError = ptr::null_mut();
-        let model = simlin_project_get_model(proj, ptr::null(), &mut me as *mut *mut SimlinError);
-        assert!(me.is_null());
-        assert!(!model.is_null());
-
-        let mut se: *mut SimlinError = ptr::null_mut();
-        let sim = simlin_sim_new(model, true, &mut se as *mut *mut SimlinError);
-        assert!(se.is_null(), "LTM queue sim creation should succeed");
-        assert!(!sim.is_null());
-
-        let mut err: *mut SimlinError = ptr::null_mut();
-        let all_errors = simlin_project_get_errors(proj, &mut err as *mut *mut SimlinError);
-        assert!(err.is_null());
-        assert!(
-            !all_errors.is_null(),
-            "get_errors must return the queue LTM-degraded warning"
-        );
-        assert!(
-            any_detail_message_contains(all_errors, "queue stock")
-                && any_detail_message_contains(all_errors, "is degraded"),
-            "the QueueLtmDegraded warning must be reachable via get_errors after an LTM sim"
-        );
-
-        simlin_error_free(all_errors);
-        simlin_sim_unref(sim);
-        simlin_model_unref(model);
-        simlin_project_unref(proj);
-    }
-}
-
-/// The latch must not fire spuriously: a conveyor sim created with
-/// `enable_ltm = false` must NOT surface the degraded warning through
-/// `get_errors` (the project never requested LTM, so it pays no LTM cost).
-#[test]
-fn test_get_errors_no_conveyor_ltm_degraded_when_ltm_not_requested() {
-    let xml = include_str!("../../../../test/conveyors/minimal_conveyor.xmile");
-    let datamodel = simlin_formats::open_xmile(&mut std::io::BufReader::new(xml.as_bytes()))
-        .expect("parse minimal_conveyor.xmile");
-    let proj = open_project_from_datamodel(&datamodel);
-
-    unsafe {
-        let mut me: *mut SimlinError = ptr::null_mut();
-        let model = simlin_project_get_model(proj, ptr::null(), &mut me as *mut *mut SimlinError);
-        assert!(me.is_null());
-        assert!(!model.is_null());
-
-        // A NON-LTM sim must leave ltm_requested false.
-        let mut se: *mut SimlinError = ptr::null_mut();
-        let sim = simlin_sim_new(model, false, &mut se as *mut *mut SimlinError);
-        assert!(se.is_null());
-        assert!(!sim.is_null());
-
-        let mut err: *mut SimlinError = ptr::null_mut();
-        let all_errors = simlin_project_get_errors(proj, &mut err as *mut *mut SimlinError);
-        assert!(err.is_null());
-        if !all_errors.is_null() {
-            assert!(
-                !any_detail_message_contains(all_errors, "is degraded"),
-                "the degraded warning must not surface when LTM was never requested"
-            );
-            simlin_error_free(all_errors);
-        }
-
-        simlin_sim_unref(sim);
-        simlin_model_unref(model);
-        simlin_project_unref(proj);
     }
 }
 
@@ -1058,60 +714,6 @@ fn test_get_errors_surfaces_conveyor_spec_warnings() {
 
         simlin_error_free(all_errors);
         simlin_project_unref(proj);
-    }
-}
-
-/// The honest LTM contract for conveyor/queue models: even with
-/// `enable_ltm = true`, the sim is created WITHOUT LTM instrumentation (the
-/// documented degradation), so `simlin_sim_get_ltm_mode` reports `Disabled`.
-/// The latch fix makes the degraded *warning* reachable via get_errors, but it
-/// must not fabricate an LTM mode. Pins the mode contract for both enable_ltm
-/// values and both special-stock types; this holds before and after the fix.
-#[test]
-fn test_conveyor_and_queue_ltm_sim_report_disabled_ltm_mode() {
-    for (xml, label) in [
-        (
-            include_str!("../../../../test/conveyors/minimal_conveyor.xmile") as &str,
-            "conveyor",
-        ),
-        (
-            include_str!("../../../../test/queues/queue_drain.xmile") as &str,
-            "queue",
-        ),
-    ] {
-        let datamodel = simlin_formats::open_xmile(&mut std::io::BufReader::new(xml.as_bytes()))
-            .unwrap_or_else(|_| panic!("parse {label} fixture"));
-        let proj = open_project_from_datamodel(&datamodel);
-
-        unsafe {
-            let mut me: *mut SimlinError = ptr::null_mut();
-            let model =
-                simlin_project_get_model(proj, ptr::null(), &mut me as *mut *mut SimlinError);
-            assert!(me.is_null());
-            assert!(!model.is_null());
-
-            for enable_ltm in [false, true] {
-                let mut se: *mut SimlinError = ptr::null_mut();
-                let sim = simlin_sim_new(model, enable_ltm, &mut se as *mut *mut SimlinError);
-                assert!(se.is_null(), "{label} sim creation should succeed");
-                assert!(!sim.is_null());
-
-                let mut mode_err: *mut SimlinError = ptr::null_mut();
-                let mode = simlin_sim_get_ltm_mode(sim, &mut mode_err as *mut *mut SimlinError);
-                assert!(mode_err.is_null());
-                assert_eq!(
-                    mode,
-                    SimlinLtmMode::Disabled,
-                    "{label} model must report Disabled LTM mode (enable_ltm={enable_ltm}): LTM \
-                     over a non-INTEG stock is a documented degradation, not an active mode"
-                );
-
-                simlin_sim_unref(sim);
-            }
-
-            simlin_model_unref(model);
-            simlin_project_unref(proj);
-        }
     }
 }
 
@@ -1268,6 +870,41 @@ fn every_diagnostic_carries_a_bare_reason() {
     }
 }
 
+/// A project's model is the one it is of, whatever its name is: it has no error for
+/// not being called main, and can be edited.
+#[test]
+fn a_model_of_any_name_is_the_projects() {
+    let mut datamodel = TestProject::new("growth")
+        .stock("s", "10", &["f"], &[], None)
+        .flow("f", "s * 0.1", None)
+        .build_datamodel();
+    datamodel.models[0].name = "growth".to_string();
+    let proj = open_project_from_datamodel(&datamodel);
+    unsafe {
+        let mut err: *mut SimlinError = ptr::null_mut();
+        assert!(simlin_project_get_errors(proj, &mut err).is_null());
+        expect_no_error(err, "asking for its errors");
+        assert!(simlin_project_is_simulatable(proj, ptr::null(), &mut err));
+        let patch = r#"{"models":[{"name":"growth","ops":[{"type":"upsertAux","payload":{"aux":{"name":"k","equation":"3"}}}]}]}"#;
+        let mut collected: *mut SimlinError = ptr::null_mut();
+        simlin_project_apply_patch(
+            proj,
+            patch.as_ptr(),
+            patch.len(),
+            false,
+            false,
+            &mut collected,
+            &mut err,
+        );
+        assert!(collected.is_null());
+        expect_no_error(err, "editing it");
+        let model = simlin_project_get_model(proj, ptr::null(), &mut err);
+        assert_eq!((*model).model_name.as_str(), "growth");
+        simlin_model_unref(model);
+        simlin_project_unref(proj);
+    }
+}
+
 /// A failure a host is told about through `out_error` reads as a sentence
 /// naming what went wrong: the model or variable an edit named, why a
 /// simulation cannot run.
@@ -1338,7 +975,7 @@ fn refused_edits_and_runs_say_why() {
         let mut err: *mut SimlinError = ptr::null_mut();
         let model = simlin_project_get_model(proj, ptr::null(), &mut err);
         assert!(err.is_null());
-        let sim = simlin_sim_new(model, false, &mut err);
+        let sim = simlin_sim_new(model, &mut err);
         assert!(err.is_null());
         simlin_sim_run_to_end(sim, &mut err);
         let message = take_message(err).expect("the run is refused");

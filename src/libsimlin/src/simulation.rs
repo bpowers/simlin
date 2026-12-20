@@ -30,80 +30,11 @@ fn is_internal_var(name: &str) -> bool {
     name.starts_with('$')
 }
 
-/// What the queries on loop scores need of the model as it was compiled: an edit
-/// of the project after that changes none of it, so they answer for the results
-/// they are asked about.
-#[derive(Default)]
-struct LoopData {
-    /// By loop id, in the order the loops were emitted: the denominators of
-    /// the relative scores are summed in it.
-    partitions: simlin_engine::indexmap::IndexMap<String, Vec<Option<usize>>>,
-    /// Lets a query name one element of a loop over an array (`r1[Boston]`).
-    element_index: HashMap<String, simlin_engine::ltm_post::LoopElementIndex>,
-    mode: Option<simlin_engine::db::LtmMode>,
-}
-
-/// Compiles a model for a run that is asked for its loops.
-///
-/// The contents and the database are taken as one: a build on the markers of
-/// one revision and the inputs of another is wrong. They stay a pair for as long
-/// as the database is held, with the contents' lock released, so their readers
-/// do not wait for the compile.
-fn compile_with_loops(
-    project: &crate::SimlinProject,
-    model_name: &str,
-) -> (
-    std::result::Result<Simulation, simlin_base::Error>,
-    LoopData,
-) {
-    let overlay = simlin_engine::db::LtmOverlay::On;
-    // From here on what is said of the project has the advice of the analysis of
-    // loops (GH #466).
-    project
-        .ltm_requested
-        .store(true, std::sync::atomic::Ordering::Release);
-    let (contents, mut db, source_project) = project.loops_db();
-    let simulation = Simulation::with_loops(&mut db, source_project, &contents, model_name);
-    // A model with a conveyor or a queue has no loop scores
-    // (docs/design/conveyors.md §9.6, queues.md §10.5), and
-    // `simlin_sim_get_ltm_mode` says Disabled. The request is latched above all
-    // the same, so `simlin_project_get_errors` says why there are none.
-    let has_scores = simulation
-        .as_ref()
-        .is_ok_and(|simulation| simulation.has_loop_scores(overlay));
-    let canonical = simlin_base::canonicalize(model_name);
-    let model = source_project.models(&*db).get(canonical.as_ref()).copied();
-    let loops = match model.filter(|_| has_scores) {
-        Some(model) => {
-            let crate::analysis::LtmSnapshots {
-                loop_partitions,
-                loop_element_index,
-                mode,
-            } = crate::analysis::ltm_snapshots(&db, source_project, model, model_name);
-            LoopData {
-                partitions: loop_partitions,
-                element_index: loop_element_index,
-                mode: Some(mode),
-            }
-        }
-        None => LoopData::default(),
-    };
-    (simulation, loops)
-}
-
 /// Creates a new simulation context
 ///
-/// `enable_ltm` requests Loops That Matter instrumentation. For an ordinary
-/// model this produces a sim whose results carry the LTM link/loop-score
-/// series. For a model containing a conveyor or queue stock, LTM is a
-/// documented degradation: the flow-to-stock link score treats a stock's net
-/// flow as its rate of change (plain INTEG), which neither special stock is,
-/// so the sim is created WITHOUT LTM instrumentation and
-/// `simlin_sim_get_ltm_mode` reports `Disabled`. `enable_ltm = true` is still
-/// honored as a request in that case:
-/// `simlin_project_get_errors` will surface a `ConveyorLtmDegraded` /
-/// `QueueLtmDegraded` `Warning` naming the offending stock, so the caller learns
-/// why scores are absent instead of the request being silently dropped.
+/// The loops of any simulation can be asked for once it has run
+/// (`simlin_analyze_get_loops_runtime`), and one that nobody asks for its loops pays
+/// nothing for them.
 ///
 /// A model that does not compile still gets a simulation: the failure is
 /// kept and reported by the first call that runs it (`simlin_sim_run_to`,
@@ -115,7 +46,6 @@ fn compile_with_loops(
 #[no_mangle]
 pub unsafe extern "C" fn simlin_sim_new(
     model: *mut SimlinModel,
-    enable_ltm: bool,
     out_error: *mut *mut SimlinError,
 ) -> *mut SimlinSim {
     clear_out_error(out_error);
@@ -127,15 +57,8 @@ pub unsafe extern "C" fn simlin_sim_new(
         }
     };
     let project_ref = &*model_ref.project;
-
-    // Without loops asked for the contents are all there is to read, so the
-    // compile waits for no one who has the database, and no one waits for it.
-    let (simulation, loops) = if enable_ltm {
-        compile_with_loops(project_ref, &model_ref.model_name)
-    } else {
-        let (_, compilation) = project_ref.compilation(&model_ref.model_name);
-        (compilation.simulation(), LoopData::default())
-    };
+    let (_, compilation) = project_ref.compilation(&model_ref.model_name);
+    let simulation = compilation.simulation();
     let (run, run_error) = match simulation.as_ref().map(Simulation::run) {
         Ok(Ok(run)) => (Some(run), None),
         Ok(Err(err)) => (None, Some(err)),
@@ -146,7 +69,6 @@ pub unsafe extern "C" fn simlin_sim_new(
     crate::model_ref(model);
     let sim = Box::new(SimlinSim {
         model: model_ref as *const _,
-        enable_ltm,
         state: OrderedMutex::new(
             Rank::SimState,
             SimState {
@@ -155,10 +77,8 @@ pub unsafe extern "C" fn simlin_sim_new(
                 run_error,
                 results: None,
                 overrides: HashMap::new(),
-                loop_partitions: loops.partitions,
-                loop_element_index: loops.element_index,
-                ltm_mode: loops.mode,
-                cached_rel_loop_scores: None,
+                history: None,
+                loops: None,
             },
         ),
         ref_count: AtomicUsize::new(1),
@@ -203,6 +123,7 @@ pub unsafe extern "C" fn simlin_sim_run_to(
     clear_out_error(out_error);
     let sim_ref = ffi_try!(out_error, require_sim(sim));
     let mut state = sim_ref.state.lock().unwrap();
+    state.loops = None;
     if let Some(ref mut run) = state.run {
         if let Err(err) = run.run_to(time) {
             store_ffi_error(out_error, ffi_error_from_engine(&err));
@@ -233,8 +154,9 @@ pub unsafe extern "C" fn simlin_sim_run_to_end(
     if let Some(mut run) = state.run.take() {
         match run.run_to_end() {
             Ok(_) => {
+                state.history = run.history();
                 state.results = Some(run.into_results());
-                state.cached_rel_loop_scores = None;
+                state.loops = None;
             }
             Err(err) => {
                 state.run = Some(run);
@@ -254,7 +176,8 @@ pub unsafe extern "C" fn simlin_sim_run_to_end(
     }
 }
 
-/// Gets the number of time steps in the results
+/// Gets the number of time steps in the results, or of a run that is not at its end
+/// that it has saved so far. It is an error to ask before it has run at all.
 ///
 /// # Safety
 /// - `sim` must be a valid pointer to a SimlinSim
@@ -276,8 +199,11 @@ pub unsafe extern "C" fn simlin_sim_get_stepcount(
 
     let sim_ref = ffi_try!(out_error, require_sim(sim));
     let state = sim_ref.state.lock().unwrap();
+    let so_far = state.run.as_ref().map_or(0, |run| run.rows());
     if let Some(ref results) = state.results {
         *out_count = results.step_count;
+    } else if so_far > 0 {
+        *out_count = so_far;
     } else {
         store_error(
             out_error,
@@ -297,8 +223,7 @@ pub unsafe extern "C" fn simlin_sim_reset(sim: *mut SimlinSim, out_error: *mut *
     let sim_ref = ffi_try!(out_error, require_sim(sim));
 
     let mut state = sim_ref.state.lock().unwrap();
-    state.results = None;
-    state.cached_rel_loop_scores = None;
+    (state.results, state.history, state.loops) = (None, None, None);
 
     if let Some(ref mut run) = state.run {
         run.reset();
@@ -589,7 +514,7 @@ pub unsafe extern "C" fn simlin_sim_set_value_by_offset(
             return;
         }
         if !is_settable {
-            // Same gate as simlin_sim_set_value: computed columns (flows, stocks, LTM scores, conveyor/queue
+            // Same gate as simlin_sim_set_value: computed columns (flows, stocks, conveyor/queue
             // pass-driven flows) are simulation output, not inputs, and must
             // not be silently rewritable in the saved results.
             let err = simlin_base::Error {
@@ -607,12 +532,6 @@ pub unsafe extern "C" fn simlin_sim_set_value_by_offset(
         let idx = (results.step_count - 1) * results.step_size + offset;
         if let Some(slot) = results.data.get_mut(idx) {
             *slot = val;
-            // Defensive invalidation: only constant slots are writable now,
-            // and a constant is never a `loop_score` input to the cached
-            // relative loop scores -- but dropping the cache is cheap (the
-            // next FFI call recomputes lazily) and keeps this write path
-            // trivially safe against future loosening of the gate.
-            state.cached_rel_loop_scores = None;
             return;
         }
     }

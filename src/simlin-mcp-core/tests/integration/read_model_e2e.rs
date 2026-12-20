@@ -28,79 +28,21 @@ async fn read_model_returns_clean_xmile_snapshot() {
         output.errors
     );
     assert!(
-        !output.loop_dominance.is_empty(),
+        !output.loops.loop_dominance.is_empty(),
         "logistic growth fixture must have at least one loop"
     );
     // GH #495: every loop carries a polarity_confidence ratio in [0, 1].
-    for loop_summary in &output.loop_dominance {
+    for loop_summary in &output.loops.loop_dominance {
         assert!(
             (0.0..=1.0).contains(&loop_summary.polarity_confidence),
             "polarity_confidence must be in [0, 1], got {}",
             loop_summary.polarity_confidence
         );
     }
-    // The cross-agg reducer-loop recovery budget is a structural-completeness
-    // signal; a small scalar fixture has no cross-agg loops to recover, so it
-    // is false and (by the skip_serializing_if) elided from the wire shape,
-    // keeping the JSON byte-identical for the common case.
-    assert!(
-        !output.agg_recovery_truncated,
-        "logistic growth fixture must not report agg-recovery truncation"
-    );
     let value = serde_json::to_value(&output).unwrap();
-    assert!(
-        value.get("aggRecoveryTruncated").is_none(),
-        "a false agg_recovery_truncated must be elided from the wire shape"
-    );
-    // `truncated` follows the same rule: an unbudgeted read of a tiny model
-    // completes candidate generation, so the flag is false and off the wire.
-    assert!(!output.truncated, "tiny fixture must not report truncation");
-    assert!(
-        value.get("truncated").is_none(),
-        "a false truncated must be elided from the wire shape"
-    );
-    // The completeness counters. `enumerationComplete` is ALWAYS on the wire
-    // (unlike `aggRecoveryTruncated` above): its interesting value is `false`,
-    // so a client that cannot see the field cannot tell an exact analysis from
-    // a sampled one. On a fixture this small discovery is exact, so the
-    // universe count is present too and nothing is capped away.
-    assert!(output.enumeration_complete);
     assert_eq!(
-        value.get("enumerationComplete"),
-        Some(&serde_json::Value::Bool(true)),
-        "enumerationComplete must always appear on the wire shape"
-    );
-    assert_eq!(output.retained_loops, output.loop_dominance.len());
-    assert_eq!(
-        value["retainedLoops"].as_u64(),
-        Some(output.loop_dominance.len() as u64),
-        "retainedLoops must always appear on the wire shape"
-    );
-    let universe = output
-        .universe_loops
-        .expect("an exact run names a universe");
-    assert!(universe >= output.loop_dominance.len());
-    assert_eq!(value["universeLoops"].as_u64(), Some(universe as u64));
-
-    // The other arm of `universeLoops`: elided when discovery SAMPLED. Neither
-    // MCP tool takes a discovery budget (both analyse user-opened models with
-    // no time limit), so no fixture reachable from here can trip the fallback
-    // -- the `None` is set on the output this call produced rather than
-    // hand-built around it, and that it is the value production supplies on
-    // the fallback path is pinned in the engine by
-    // `ltm_finding_tests::the_fallback_reports_no_universe`.
-    let mut sampled = output;
-    sampled.universe_loops = None;
-    sampled.enumeration_complete = false;
-    let sampled_value = serde_json::to_value(&sampled).unwrap();
-    assert!(
-        sampled_value.get("universeLoops").is_none(),
-        "a sampled analysis must not put a universe count on the wire"
-    );
-    assert_eq!(
-        sampled_value.get("enumerationComplete"),
-        Some(&serde_json::Value::Bool(false)),
-        "a false enumerationComplete stays on the wire -- it is the whole signal"
+        (&value["complete"], &value["totalLoops"]),
+        (&serde_json::json!(true), &serde_json::json!(2))
     );
     // The polarityConfidence field is present on each loopDominance entry.
     let first_loop = &value["loopDominance"][0];
@@ -238,17 +180,18 @@ async fn read_model_surfaces_cycle_partitions() {
     };
     let output = read_model(&TestFileSystemAccess, input).await.unwrap();
     assert_eq!(
-        output.partitions.len(),
+        output.loops.partitions.len(),
         2,
         "two disjoint stock loops must produce two partitions"
     );
     // Every loop summary carries a partition index into `partitions`.
-    for ls in &output.loop_dominance {
+    for ls in &output.loops.loop_dominance {
         let idx = ls.partition.expect("loop must carry a partition");
-        assert!(idx < output.partitions.len());
+        assert!(idx < output.loops.partitions.len());
     }
     // The two partitions' stock sets are pop_a and pop_b.
     let stock_sets: Vec<std::collections::BTreeSet<&str>> = output
+        .loops
         .partitions
         .iter()
         .map(|p| p.stocks.iter().map(|s| s.as_str()).collect())
@@ -313,12 +256,12 @@ async fn read_model_rk4_loop_is_analyzed() {
     let output = read_model(&TestFileSystemAccess, input).await.unwrap();
 
     assert!(
-        output.analysis_error.is_none(),
+        output.loops.analysis_error.is_none(),
         "RK4 + LTM read_model analyzes the model: {:?}",
-        output.analysis_error
+        output.loops.analysis_error
     );
     assert!(
-        !output.loop_dominance.is_empty(),
+        !output.loops.loop_dominance.is_empty(),
         "the reinforcing loop through births is reported under RK4"
     );
 
@@ -368,6 +311,7 @@ async fn read_model_uncompilable_loop_surfaces_analysis_error() {
     let output = read_model(&TestFileSystemAccess, input).await.unwrap();
 
     let msg = output
+        .loops
         .analysis_error
         .as_deref()
         .expect("an uncompilable model must surface an analysisError");
@@ -378,7 +322,7 @@ async fn read_model_uncompilable_loop_surfaces_analysis_error() {
         "analysisError must name the failing variable (births), got: {msg}"
     );
     assert!(
-        output.loop_dominance.is_empty(),
+        output.loops.loop_dominance.is_empty(),
         "loop_dominance must be empty when the model can't be compiled for LTM"
     );
     assert!(
@@ -397,53 +341,53 @@ async fn read_model_uncompilable_loop_surfaces_analysis_error() {
     );
 }
 
-/// read_model's diagnostic-collection pass harvests with the LTM overlay on
-/// (GH #662), since read_model always runs LTM loop analysis via
-/// `analyze_model`: the LTM auto-flip-to-discovery advisory (a Warning that
-/// only accumulates under the overlay) surfaces in the output's `warnings`
-/// field rather than never reaching MCP callers.
+/// A loop through many variables is a loop like any other: it is in the answer,
+/// and nothing is said of it but that.
 #[tokio::test]
-async fn read_model_surfaces_ltm_auto_flip_warning() {
-    // A 51-node SCC trips the engine's MAX_LTM_SCC_NODES = 50 auto-flip gate.
-    let project = chain_scc_project_json(51);
-
+async fn read_model_reports_a_loop_through_many_variables() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("chain_scc.sd.json");
-    std::fs::write(&path, project.to_string()).unwrap();
+    std::fs::write(&path, chain_scc_project_json(51).to_string()).unwrap();
 
     let input = ReadModelInput {
         project_path: path.to_str().unwrap().to_string(),
         model_name: None,
     };
     let output = read_model(&TestFileSystemAccess, input).await.unwrap();
-
-    // The model compiles cleanly without LTM, so there must be no errors.
-    assert!(
-        output.errors.is_empty(),
-        "auto-flip model compiles without LTM, so it must have no errors: {:?}",
-        output.errors
-    );
-
-    let has_auto_flip = output
-        .warnings
+    assert!(output.errors.is_empty(), "{:?}", output.errors);
+    assert!(output.warnings.is_empty(), "{:?}", output.warnings);
+    assert!(output.loops.complete);
+    let longest = output
+        .loops
+        .loop_dominance
         .iter()
-        .any(|w| w.message.contains("discovery mode"));
-    assert!(
-        has_auto_flip,
-        "the LTM auto-flip advisory must surface as a warning; got: {:?}",
-        output.warnings
-    );
+        .map(|l| l.variables.len())
+        .max();
+    assert!(longest >= Some(51), "{longest:?}");
+}
 
-    // It must also reach the serialized wire shape.
-    let value = serde_json::to_value(&output).unwrap();
-    let warnings = value["warnings"]
-        .as_array()
-        .expect("warnings must serialize as an array");
+/// The loops of a model with a conveyor have no scores, and a warning in the
+/// answer says so.
+#[tokio::test]
+async fn read_model_says_that_a_conveyors_loops_have_no_scores() {
+    let input = ReadModelInput {
+        project_path: concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../test/conveyors/minimal_conveyor.xmile"
+        )
+        .to_string(),
+        model_name: None,
+    };
+    let output = read_model(&TestFileSystemAccess, input).await.unwrap();
+    assert!(output.loops.loop_dominance.is_empty());
+    assert!(!output.loops.complete);
+    assert!(output.loops.analysis_error.is_none());
+    assert!(!output.loops.time.is_empty(), "it is run all the same");
+    let codes: Vec<&str> = output.warnings.iter().map(|w| w.code.as_str()).collect();
     assert!(
-        warnings.iter().any(|w| w["message"]
-            .as_str()
-            .is_some_and(|m| m.contains("discovery mode"))),
-        "serialized warnings must carry the auto-flip advisory"
+        codes.contains(&"conveyor_ltm_degraded"),
+        "{:?}",
+        output.warnings
     );
 }
 

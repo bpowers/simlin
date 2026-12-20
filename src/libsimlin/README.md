@@ -59,7 +59,7 @@ Some major components are:
 - `simlin_project_ref/unref`: Reference counting
 
 ### Simulation Operations
-- `simlin_sim_new`: Create a simulation from a model (`enable_ltm` turns on Loops That Matter analysis)
+- `simlin_sim_new`: Create a simulation from a model
 - `simlin_sim_run_to`: Run simulation to a specific time
 - `simlin_sim_run_to_end`: Complete the simulation
 - `simlin_sim_reset`: Reset to initial conditions
@@ -71,8 +71,9 @@ Some major components are:
 - `simlin_sim_get_varnames`: List all variables
 
 ### Analysis Operations
-- `simlin_analyze_get_loops`: Detect feedback loops
-- `simlin_analyze_get_rel_loop_score`: Calculate loop importance
+- `simlin_analyze_get_loops`: The feedback loops that a model's equations make
+- `simlin_analyze_get_loops_runtime`: The loops of a run, with the scores of each and when each led
+- `simlin_analyze_get_links`: The links between variables, with the scores that a run gives them
 
 ### Memory Management
 - `simlin_malloc/free`: WebAssembly memory allocation

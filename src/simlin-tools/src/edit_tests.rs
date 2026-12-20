@@ -2186,8 +2186,8 @@ fn two_loops() -> TestProject {
 }
 
 /// A loop is named only when its variables are one feedback loop of the
-/// model as the edit leaves it. The engine reads a named loop's variables as
-/// a set (`db::model_pinned_loops`), so any order names it; what is no loop
+/// model as the edit leaves it. A named loop's variables are read as a set, so
+/// any order names it; what is no loop
 /// is refused naming the link it lacks, before the gate, as an operation that
 /// cannot apply is.
 #[test]
@@ -2212,7 +2212,7 @@ fn a_named_loop_is_one_feedback_loop_of_the_model() {
         (json!(["spare"]), Refused("at least two variables")),
         (
             json!(["Level", "filling", "gap", "B", "fb"]),
-            Refused("are no feedback loop the engine scores"),
+            Refused("are no one feedback loop through them all"),
         ),
     ];
     for (variables, comes) in rows {

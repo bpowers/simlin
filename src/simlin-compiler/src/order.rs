@@ -57,8 +57,27 @@ enum Phase {
 }
 
 /// Puts the equations in order, taking apart those of variables whose elements
-/// wait for each other.
+/// wait for each other, and keeps such arrays in an order that suits them.
 pub fn order(flat: &mut Flat, limits: &Limits) -> Result<Plan, Vec<Unordered>> {
+    let (mut plan, first) = in_place(flat, limits)?;
+    arrange(flat, first);
+    plan.leave_numbers_out(flat);
+    Ok(plan)
+}
+
+/// The same for a project that was in order and has had its equations taken
+/// apart since: every array stays as it is kept, so that an element has the
+/// number that it had.
+pub fn order_again(flat: &mut Flat, limits: &Limits) -> Result<Plan, Vec<Unordered>> {
+    let (mut plan, _) = in_place(flat, limits)?;
+    plan.leave_numbers_out(flat);
+    Ok(plan)
+}
+
+/// Variables, and the dimensions their equations were put in order along.
+type Along = Vec<(VarId, Vec<usize>)>;
+
+fn in_place(flat: &mut Flat, limits: &Limits) -> Result<(Plan, Along), Vec<Unordered>> {
     let mut o = Order {
         flat,
         limits,
@@ -103,17 +122,21 @@ pub fn order(flat: &mut Flat, limits: &Limits) -> Result<Plan, Vec<Unordered>> {
     if !o.wrong.is_empty() {
         return Err(o.wrong);
     }
-    let first = std::mem::take(&mut o.first);
-    arrange(flat, first);
-    for list in [&mut start, &mut once, &mut step] {
-        list.retain(|&e| !flat.is_number(&flat.equations[e as usize]));
-    }
-    Ok(Plan {
+    let plan = Plan {
         start,
         once,
         step,
         often,
-    })
+    };
+    Ok((plan, o.first))
+}
+
+impl Plan {
+    fn leave_numbers_out(&mut self, flat: &Flat) {
+        for list in [&mut self.start, &mut self.once, &mut self.step] {
+            list.retain(|&e| !flat.is_number(&flat.equations[e as usize]));
+        }
+    }
 }
 
 /// How often the variables of a group have to be computed, what they read being
@@ -150,7 +173,7 @@ struct Order<'a> {
     limits: &'a Limits,
     /// Variables whose equations were put in order along some of their
     /// dimensions, and which.
-    first: Vec<(VarId, Vec<usize>)>,
+    first: Along,
     wrong: Vec<Unordered>,
 }
 
@@ -498,7 +521,7 @@ fn way_back(from: u32, edges: impl Fn(u32) -> std::ops::Range<usize>, to: &[u32]
 /// Groups that depend on each other, each group after those it depends on
 /// (Tarjan's algorithm, without recursion). `edges(v)` is where in `to` what
 /// `v` depends on is.
-fn groups(
+pub fn groups(
     n: usize,
     roots: impl Iterator<Item = u32>,
     edges: impl Fn(u32) -> std::ops::Range<usize>,

@@ -33,8 +33,8 @@ function loadTeacupXmile(): Uint8Array {
 
 // Scalar LTM fixture (one stock + one flow + three auxes) committed in-tree at
 // test/logistic_growth_ltm/. The wasm backend supports every equation in this
-// model, so the wasm compile with enableLtm must succeed; the LTM analysis
-// surfaces nontrivial per-link scores against a known feedback structure. Same
+// model, so the wasm compile must succeed; its loops
+// surface nontrivial per-link scores against a known feedback structure. Same
 // fixture wasm-ltm.test.ts uses, so the worker leg here exercises the identical
 // model the DirectBackend parity test pins.
 function loadLogisticGrowthLtmXmile(): Uint8Array {
@@ -162,13 +162,13 @@ describe('WorkerBackend wasm engine parity (Phase 3)', () => {
       await backend.init(loadWasmSource());
       const projHandle = await backend.projectOpenXmile(loadTeacupXmile());
       const modelHandle = await backend.projectGetModel(projHandle, null);
-      const simHandle = await backend.simNew(modelHandle, false, 'wasm');
+      const simHandle = await backend.simNew(modelHandle, 'wasm');
       await backend.simRunToEnd(simHandle);
 
       const oracleProject = oracle.projectOpenXmile(loadTeacupXmile());
       const oracleModel = oracle.projectGetModel(oracleProject, null);
-      const wasmSim = oracle.simNew(oracleModel, false, 'wasm');
-      const vmSim = oracle.simNew(oracleModel, false, 'vm');
+      const wasmSim = oracle.simNew(oracleModel, 'wasm');
+      const vmSim = oracle.simNew(oracleModel, 'vm');
       oracle.simRunToEnd(wasmSim);
       oracle.simRunToEnd(vmSim);
 
@@ -195,7 +195,7 @@ describe('WorkerBackend wasm engine parity (Phase 3)', () => {
       await backend.init(loadWasmSource());
       const projHandle = await backend.projectOpenXmile(loadTeacupXmile());
       const modelHandle = await backend.projectGetModel(projHandle, null);
-      const simHandle = await backend.simNew(modelHandle, false, 'wasm');
+      const simHandle = await backend.simNew(modelHandle, 'wasm');
       await backend.simRunToEnd(simHandle);
 
       // Measure the transfer delta around the single getSeries call: the
@@ -221,13 +221,12 @@ describe('WorkerBackend wasm engine parity (Phase 3)', () => {
       await backend.init(loadWasmSource());
       const projHandle = await backend.projectOpenXmile(loadTeacupXmile());
       const modelHandle = await backend.projectGetModel(projHandle, null);
-      await backend.simNew(modelHandle, false, 'wasm');
+      await backend.simNew(modelHandle, 'wasm');
 
       const simNewRequests = requests.filter((r) => r.type === 'simNew');
       expect(simNewRequests.length).toBe(1);
       const simNew = simNewRequests[0] as Extract<WorkerRequest, { type: 'simNew' }>;
       expect(simNew.engine).toBe('wasm');
-      expect(simNew.enableLtm).toBe(false);
 
       // The protocol delta is purely additive: every request on the wire is a
       // type the protocol already validates (no new discriminant was
@@ -245,7 +244,7 @@ describe('WorkerBackend wasm engine parity (Phase 3)', () => {
       const modelHandle = await backend.projectGetModel(projHandle, null);
       // No engine argument: the message must serialize engine as undefined,
       // i.e. structurally identical to the pre-Phase-3 simNew message.
-      await backend.simNew(modelHandle, false);
+      await backend.simNew(modelHandle);
 
       const simNew = requests.find((r) => r.type === 'simNew') as Extract<WorkerRequest, { type: 'simNew' }>;
       expect(simNew.engine).toBeUndefined();
@@ -261,12 +260,12 @@ describe('WorkerBackend wasm engine parity (Phase 3)', () => {
 
       // wasm codegen reports the dynamic view range as Unsupported; that error
       // must surface across the worker boundary, NOT be swallowed by a VM run.
-      await expect(backend.simNew(modelHandle, false, 'wasm')).rejects.toThrow();
+      await expect(backend.simNew(modelHandle, 'wasm')).rejects.toThrow();
 
       // Prove no silent fallback happened: the same model runs fine on the VM
       // engine through the same worker, so the wasm rejection was specific to
       // the wasm path (not a malformed model that would also break the VM).
-      const vmSim = await backend.simNew(modelHandle, false, 'vm');
+      const vmSim = await backend.simNew(modelHandle, 'vm');
       await backend.simRunToEnd(vmSim);
       const series = await backend.simGetSeries(vmSim, 'summed');
       expect(series).toBeInstanceOf(Float64Array);
@@ -280,12 +279,8 @@ describe('WorkerBackend wasm engine parity (Phase 3)', () => {
   });
 });
 
-// AC1.4: LTM on the wasm engine survives the worker boundary. The Phase 3
-// DirectBackend change (cc0abdd) enabled enableLtm + engine:'wasm' end-to-end;
-// because WorkerServer wraps a DirectBackend and simGetLinks is already in the
-// worker protocol (the VM path used it), no protocol change is needed -- this
-// test pins that promise by exercising the full WorkerBackend round-trip and
-// comparing against the same model on node DirectBackend (exact) and on the VM
+// AC1.4: the loops and link scores of a run survive the worker boundary, on either
+// engine: the full WorkerBackend round-trip, compared against the same model on node DirectBackend (exact) and on the VM
 // (within the engine's parity tolerance). The shared helpers (expectScoresClose,
 // linkKey, linksByKey) are imported from ltm-test-helpers.ts, which also
 // documents the 1e-6 tolerance rationale.
@@ -303,6 +298,22 @@ describe('WorkerBackend LTM on the wasm engine (Phase 6)', () => {
     oracle.reset();
   });
 
+  it('worker getLoops matches node', async () => {
+    const { backend } = createWorkerWasmPair();
+    await backend.init(loadWasmSource());
+    const model = await backend.projectGetModel(await backend.projectOpenXmile(loadLogisticGrowthLtmXmile()), null);
+    const nodeModel = oracle.projectGetModel(oracle.projectOpenXmile(loadLogisticGrowthLtmXmile()), null);
+    for (const engine of ['vm', 'wasm'] as const) {
+      const sim = await backend.simNew(model, engine);
+      await backend.simRunToEnd(sim);
+      const nodeSim = oracle.simNew(nodeModel, engine);
+      oracle.simRunToEnd(nodeSim);
+      const list = await backend.simGetLoops(sim);
+      expect(list.loops.map((l) => l.id)).toEqual(['b2', 'r1']);
+      expect(list).toEqual(oracle.simGetLoops(nodeSim));
+    }
+  });
+
   // AC1.4: identical link set, identical polarities, identical per-step scores
   // against the node DirectBackend (the same compiled blob and the same
   // analytic core, so exact); also within 1e-6 of the VM run (the parity
@@ -312,14 +323,14 @@ describe('WorkerBackend LTM on the wasm engine (Phase 6)', () => {
     await backend.init(loadWasmSource());
     const projHandle = await backend.projectOpenXmile(loadLogisticGrowthLtmXmile());
     const modelHandle = await backend.projectGetModel(projHandle, null);
-    const simHandle = await backend.simNew(modelHandle, true, 'wasm');
+    const simHandle = await backend.simNew(modelHandle, 'wasm');
     await backend.simRunToEnd(simHandle);
     const workerLinks = await backend.simGetLinks(simHandle);
 
     const oracleProject = oracle.projectOpenXmile(loadLogisticGrowthLtmXmile());
     const oracleModel = oracle.projectGetModel(oracleProject, null);
-    const nodeWasmSim = oracle.simNew(oracleModel, true, 'wasm');
-    const vmSim = oracle.simNew(oracleModel, true, 'vm');
+    const nodeWasmSim = oracle.simNew(oracleModel, 'wasm');
+    const vmSim = oracle.simNew(oracleModel, 'vm');
     oracle.simRunToEnd(nodeWasmSim);
     oracle.simRunToEnd(vmSim);
     const nodeLinks = oracle.simGetLinks(nodeWasmSim);

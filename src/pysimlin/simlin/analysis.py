@@ -38,31 +38,6 @@ class LinkPolarity(IntEnum):
             return "?"
 
 
-class LtmMode(IntEnum):
-    """The loop-enumeration mode a simulation resolved to under LTM.
-
-    Integer values mirror the C ``SimlinLtmMode`` enum:
-
-    - ``DISABLED`` (0): the simulation was created without LTM
-      (``enable_ltm=False``), so no loop enumeration ran.
-    - ``EXHAUSTIVE`` (1): every elementary feedback circuit was enumerated
-      (Johnson). Used for small models.
-    - ``DISCOVERY`` (2): the model's causal graph exceeded the SCC-size gate
-      (or discovery was requested directly), so loops are found
-      post-simulation from the recorded link scores instead of enumerated.
-
-    ``str(mode)`` yields the lowercase name (``"disabled"`` / ``"exhaustive"``
-    / ``"discovery"``), which is what :attr:`Run.ltm_mode` returns.
-    """
-
-    DISABLED = 0
-    EXHAUSTIVE = 1
-    DISCOVERY = 2
-
-    def __str__(self) -> str:
-        return self.name.lower()
-
-
 class LoopPolarity(IntEnum):
     """Polarity of a feedback loop.
 
@@ -132,12 +107,8 @@ class Link:
     """
 
     scored_input_count: int = 0
-    """The size of :attr:`relative_score`'s normalization group (GH #998):
-    how many CONTRIBUTING links share this link's :attr:`to_var` target,
-    itself included; ``0`` when this link never contributes -- no score
-    series, or an all-NaN one (an all-NaN series adds no summand to any
-    step's denominator, so it is no competition; such series are common on
-    large exhaustive-mode models).
+    """How many of the links to this link's :attr:`to_var` target ever acted
+    (GH #998); ``0`` where there is no run.
 
     A group of ONE reads exactly ``±1`` at every step **by construction**
     (there is nothing else to normalize against), so ranking links globally
@@ -147,6 +118,11 @@ class Link:
     within a group; use this field to detect the trivial groups.  Per-step
     residual: a link that is NaN at only SOME steps counts here yet leaves
     its siblings momentarily unopposed at those steps."""
+
+    scored_every: int = 1
+    """Which steps :attr:`score` is of: the first and every so many after it, where to
+    score each step of a long run would be too much. A step between two of them has
+    the score of the first."""
 
     def __str__(self) -> str:
         """Return a human-readable string representation."""
@@ -286,7 +262,7 @@ def links_by_target(links: Iterable[Link]) -> dict[str, tuple[Link, ...]]:
 
 @dataclass(frozen=True)
 class Partition:
-    """One cycle partition referenced by a discovery result's loops.
+    """One cycle partition referenced by the loops of an :class:`Analysis`.
 
     A cycle partition is a group of stocks connected by feedback (a strongly
     connected component of the stock-to-stock reachability graph). Relative
@@ -308,39 +284,39 @@ class Partition:
 @dataclass(frozen=True)
 class Loop:
     """
-    Represents a feedback loop.
+    Represents a feedback loop, or those that the elements of an array have alike.
 
     When obtained from Model.loops (structural), behavior_time_series is None.
-    When obtained from Run.loops (behavioral), includes time series data showing
-    the loop's contribution to model behavior at each time step.
+    When obtained from a run (Run.loops, Model.analyze), it is the loop's share of
+    what all the loops of its partition did at each time step.
 
     Immutable - modifying attributes will not change the model.
     """
 
     id: str
-    """Loop identifier (e.g., 'R1', 'B2', 'U3')"""
+    """Loop identifier (e.g., 'r1', 'b2', 'u3', and 'r1[north]' for the loop of one
+    element of an array). The letter is what the loop was in this run, and the
+    number is the loop's own in every run of the model, so 'r1' of one run and 'b1'
+    of another are one loop. Only where all of a model's loops can be listed do they
+    have numbers of their own: a model with more has them numbered anew in each run,
+    by how much they mattered in it."""
 
     variables: tuple[str, ...]
-    """Variables in this loop"""
+    """Variables in this loop, in order. A loop that stands for those of all
+    elements of an array has their names without elements."""
 
     polarity: LoopPolarity
     """Loop polarity: REINFORCING (R), BALANCING (B), MOSTLY_REINFORCING (Rux),
-    MOSTLY_BALANCING (Bux), or UNDETERMINED (U). All five arrive through the C
-    FFI verbatim (GH #495) -- the MOSTLY_* ("Rux"/"Bux") variants are not
-    coalesced onto REINFORCING/BALANCING. They occur on the runtime surfaces
-    (``Run.loops``, ``Sim.get_loops_runtime``, and discovery), where the
-    polarity is classified from the loop's partition-relative runtime score
-    series (its per-step share of its cycle partition, the series
-    :attr:`behavior_time_series` carries); see :attr:`polarity_confidence`."""
+    MOSTLY_BALANCING (Bux), or UNDETERMINED (U). The MOSTLY_* ones are of a run
+    alone: the loop showed both signs, and one of them for at least 0.99 of what it
+    did. See :attr:`polarity_confidence`."""
 
     polarity_confidence: float = 1.0
     """Polarity-confidence ratio in ``[0.0, 1.0]`` behind :attr:`polarity`
-    (GH #495): ``1.0`` for a clean reinforcing/balancing loop, a value below
-    ``1.0`` for a mixed-sign MOSTLY_REINFORCING/MOSTLY_BALANCING loop, and
-    ``0.0`` for an UNDETERMINED one. On the structural ``Model.loops`` surface
-    this is ``1.0``/``0.0`` by design (links are either all signed or some are
-    unknown). The default ``1.0`` matches the structural "fully determined"
-    convention for the rare construction path that omits it."""
+    (GH #495): how much more of one sign than of the other the loop was in the run,
+    ``1.0`` for a loop of one sign. Of a loop that did not act, and on
+    ``Model.loops``, it is ``1.0`` where its equations give it a sign and ``0.0``
+    where they do not."""
 
     behavior_time_series: NDArray[np.float64] | None = None
     """
@@ -353,20 +329,31 @@ class Loop:
     """
 
     name: str | None = None
-    """Human-meaningful loop name the modeler assigned via ``set_loop_name``,
-    or ``None`` when the loop has no assigned name (every enumerated loop).
-    A pinned loop's ``id`` is just ``pin1``/``pin2``/...; this carries the
-    label the modeler chose so it can be displayed instead of the bare id."""
+    """The name the modeler gave the loop via ``set_loop_name``, or ``None``."""
 
     partition: int | None = None
-    """RESULT-SCOPED index into :attr:`Analysis.partitions` naming this loop's
-    cycle partition, or ``None`` -- both for loops with no parent-level
-    partition (pure module-internal loops) and for loop surfaces that don't
-    carry partition metadata (structural ``Model.loops``).
-    Indices are dense, assigned in first-appearance order over the ranked
-    loop list; they identify partitions within ONE analysis result only and
-    are not stable across runs or model edits -- key on
-    :attr:`Partition.stocks` for a durable identity."""
+    """RESULT-SCOPED index naming this loop's cycle partition
+    (:attr:`Model.loop_partitions`, :attr:`Analysis.partitions`), or ``None`` for a
+    loop that is in none. Indices are dense, assigned in first-appearance order
+    over the loop list; they identify partitions within ONE result only and are not
+    stable across runs or model edits -- key on :attr:`Partition.stocks` for a
+    durable identity."""
+
+    score: NDArray[np.float64] | None = None
+    """The loop's score at each step, the product of the scores of its links, before
+    it is made a share of its partition: what says something of a loop that is alone
+    in its partition, whose share is 1 whatever it does. None for structural loops."""
+
+    loop_count: int = 1
+    """How many loops it is: more than one for those that the elements of an array
+    have alike."""
+
+    elements: tuple[Loop, ...] = ()
+    """Those by themselves, the most important first and last those that never acted:
+    empty for one loop. There are fewer than :attr:`loop_count` where some did too
+    little to speak of or were too many. The share of each is of what went on among
+    the stocks that it feeds, and where those are its own that of all of them
+    together is the mean of theirs."""
 
     def __str__(self) -> str:
         """Return a human-readable string representation."""
@@ -436,117 +423,54 @@ class Loop:
 
 @dataclass(frozen=True)
 class Analysis:
-    """Result of post-simulation loop *discovery* (`Model.analyze`).
-
-    Discovery is the "Loops That Matter" analysis (Eberlein & Schoenberg,
-    2020) run over the recorded link scores: instead of exhaustively
-    enumerating every structural feedback loop -- which is empty for large
-    models that auto-flip to discovery mode -- it finds the loops that drive
-    behavior. Each discovered `Loop` carries its `behavior_time_series` (the
-    per-step importance series), and `dominant_periods` records which loops
-    dominate during each interval.
-
-    `truncated` is True when discovery stopped before covering every saved
-    step (its `timeout` elapsed, or the fallback's candidate cap tripped), so
-    `loops`/`dominant_periods` may be partial. Discovery on very large models
-    can be infeasibly slow, so `Model.analyze` is an explicit, opt-in,
-    timeout-guarded call -- it is never run automatically by `Model.run`.
-    """
+    """The feedback loops of a run (:attr:`Run.analysis`, :meth:`Model.analyze`) or of
+    a model that was not run, with what each did and when each led."""
 
     loops: tuple[Loop, ...]
-    """Discovered loops, ranked competitive-first: loops that share their
-    cycle partition with at least one other discovered loop come first,
-    ordered by mean ``abs`` relative importance (descending); loops trivially
-    ALONE in their partition -- whose relative score is exactly ``±1`` at
-    every active step *by construction* (e.g. an isolated stock-decay loop)
-    -- come after all competing loops. Each loop carries its signed
-    relative-loop-score ``behavior_time_series`` and its ``partition``
-    index."""
+    """The loops, at most some 200: those that acted, first those that share their
+    cycle partition with another, by mean ``abs`` share (descending), and then those
+    ALONE in their partition, whose share is exactly ``±1`` at every step at which they
+    act *by construction*; and last those of the model that never acted in the run,
+    with a share of zero. The loops that the elements of an array have alike are one,
+    with each by itself in its :attr:`Loop.elements`."""
 
-    dominant_periods: tuple[DominantPeriod, ...]
+    dominant_periods: tuple[DominantPeriod, ...] = ()
     """Intervals where a specific set of loops dominates behavior, computed
-    PER CYCLE PARTITION.
-
-    A loop's ``behavior_time_series`` is its share *within its own cycle
-    partition* (see :class:`Partition`) and is not comparable between
-    partitions -- a loop ALONE in its partition reads exactly ``±1`` at every
-    active step by construction -- so the engine selects dominance within
-    each partition independently and tags every period with
-    :attr:`~simlin.DominantPeriod.partition` (indexing :attr:`partitions`,
-    the same space as :attr:`Loop.partition`). The tuple carries one period
-    timeline per partition, most-competitive partition first, consistent
-    with the competitive-first ranking of :attr:`loops`. A lone loop's
-    (trivially always-dominant) periods are still reported, confined to its
-    own partition's timeline -- filter on partitions whose
-    :attr:`Partition.loop_count` is above 1 to drop them."""
-
-    truncated: bool = False
-    """True when candidate generation stopped before covering every saved
-    step, so `loops`/`dominant_periods` may be partial: the `timeout` elapsed,
-    or the shortest-path fallback hit its candidate cap (a byte budget over
-    materialized score series, reachable on a long run even with no timeout
-    -- a longer timeout then cannot change the result). Distinct from
-    `agg_recovery_truncated`."""
-
-    agg_recovery_truncated: bool = False
-    """True when discovery's cross-element-through-aggregate loop recovery hit
-    its reducer-loop-count budget, so some cross-agg reducer loops are absent
-    from `loops`. This is the *structural*-completeness signal (mirroring
-    exhaustive mode's analogous warning), distinct from `truncated` (the
-    wall-clock time budget)."""
+    PER CYCLE PARTITION: the tuple carries one timeline per partition, in the order
+    of :attr:`partitions`. The periods of a loop alone in its partition are reported
+    too -- filter on partitions whose :attr:`Partition.loop_count` is above 1 to
+    drop them. A partition where elements of an array meet in a total has none,
+    since no loop is said to lead there."""
 
     partitions: tuple[Partition, ...] = ()
     """The cycle partitions referenced by ``loops`` (each loop's
     ``partition`` indexes this tuple). Dense, in first-appearance order over
-    the ranked loop list; result-scoped. Group loops by partition to present
-    each feedback subsystem separately -- importance is only comparable
-    within a partition."""
+    the ranked loop list; result-scoped."""
 
-    enumeration_complete: bool = False
-    """True when discovery ENUMERATED the whole candidate universe rather than
-    sampling it, so `loops` is the exact selection from every loop that can
-    ever score -- exact for cross-aggregate reducer loops too only while
-    `agg_recovery_truncated` is also False, since those are stitched under
-    their own budget. False means a shortest-path fallback generated the candidates
-    -- because the enumeration's budgets or the `timeout` did not allow it to
-    finish -- and `loops` is a SAMPLE. Check this before reading an absent
-    loop as evidence the model has none.
+    complete: bool = False
+    """True when no loop was left out but those that never held a thousandth of what
+    went on in their partition. Check this before reading an absent loop as evidence
+    the model has none.
 
-    Also False -- by construction, not as a genuine sample verdict -- when
-    `analysis_error` is set: analysis never reached candidate generation at
-    all. Check `analysis_error` FIRST; a False here alone cannot distinguish
-    "sampled, found nothing" from "never ran"."""
+    Also False when :attr:`analysis_error` is set, so check that first."""
 
-    retained_loops: int = 0
-    """How many loops passed discovery's importance filter, before the report
-    cap truncated `loops`. Equal to ``len(loops)`` when the cap did not bind;
-    larger when it did, which is the signal that `loops` is a coverage-aware
-    SUBSET of the retained set: each step's dominant loop per competing
-    partition is guaranteed a slot while those dominant loops fit the cap
-    (when more than the cap's worth of distinct loops are step-dominant, the
-    strongest of them by mean importance are kept and the guarantee cannot
-    hold for the rest), and the remaining slots are filled by mean importance,
-    so `loops` is presented in importance order but is not a strict
-    most-important-first prefix."""
+    total: int | None = None
+    """How many loops there would be with none left out. More than ``loops`` has where
+    there are too many to list: ``loops`` then has the leading loops of each partition
+    and each step, and the most important of the others. None where nobody counted
+    them, since there were too many to look at or the ``timeout`` elapsed: ``loops``
+    then has the strongest that were found, and shares are of the loops that were
+    seen. None and 0 are different claims: 0 means that the model has no loop."""
 
-    universe_loops: int | None = None
-    """How many DISTINCT loops' mass the discovery denominators sum -- the
-    ever-simultaneously-active feedback loops the candidate universe holds,
-    minus any non-representative duplicate retention merges into a single
-    reported loop, plus any cross-aggregate loop stitched together from
-    disjoint elementary pieces -- the population each loop's importance is a
-    share of. None when `enumeration_complete` is False, since a sampled
-    analysis has no universe to report. None and 0 are different claims: 0
-    means the model genuinely has no scorable loop."""
+    scored_every: int = 1
+    """Which steps the scores are of: the first and every so many after it, where to
+    score each step of a long run would be too much. A step between two of them has
+    the score of the first, so a lead changes hands no nearer than that."""
+
+    note: str | None = None
+    """Why no loop has a score, of a run in which none was active, as in a model at
+    rest: ``loops`` then has those of the model's equations. None otherwise."""
 
     analysis_error: str | None = None
-    """Set when the model could not be compiled or analyzed for LTM AT ALL --
-    a malformed equation, an unresolved reference, or a hard compile failure.
-    When set, every other field describes an analysis that never STARTED: `loops`,
-    `dominant_periods`, and `partitions` are empty, `retained_loops` is 0,
-    `enumeration_complete` is False, and `universe_loops` is None -- the SAME
-    shape a genuinely SAMPLED analysis that happened to find zero loops would
-    report. This is why `analysis_error` is the field to check first: "never
-    ran" and "sampled, found nothing" are different claims that otherwise
-    look identical. `None` means analysis ran (exactly or as a sample;
-    consult `enumeration_complete` next)."""
+    """Why there is no analysis, when the model does not compile or run. Every
+    other field is then empty."""

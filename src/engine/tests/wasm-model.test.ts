@@ -200,14 +200,4 @@ describe('Model/Sim engine selection (public API)', () => {
       await vmSim.dispose();
     });
   });
-
-  // LTM analysis is opt-in; omitting analyzeLtm must still produce a valid Run
-  // on the wasm engine, with empty links (the LTM-on path is wasm-ltm.test.ts).
-  it('run({engine:wasm}) without analyzeLtm yields a Run with empty links', async () => {
-    const model = await project.mainModel();
-    const run = await model.run({}, { engine: 'wasm' });
-
-    expect(run).toBeInstanceOf(Run);
-    expect(run.links).toEqual([]);
-  });
 });
