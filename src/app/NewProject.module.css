@@ -26,6 +26,15 @@
   justify-content: flex-end;
 }
 
+/* Focused to be read out, not to be used. */
+.created:focus {
+  outline: none;
+}
+
+.createdActions {
+  margin-top: var(--spacing-3);
+}
+
 .advancedGrid {
   display: grid;
   grid-template-columns: repeat(12, 1fr);

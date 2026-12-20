@@ -6,6 +6,7 @@ import * as React from 'react';
 import clsx from 'clsx';
 
 import { fromUint8Array } from '@simlin/core/base64';
+import { modelFileExtension, type ModelFile } from '@simlin/core/model-file';
 
 import {
   Accordion,
@@ -49,6 +50,24 @@ const readFile = (file: Blob): Promise<string> => {
   });
 };
 
+// What was chosen to be imported.
+interface Imported {
+  projectPB: Uint8Array;
+  fileName: string;
+  // The file as it is, to be kept beside the project. Undefined when it is not
+  // UTF-8: its text would not be all of it, and could not be given back.
+  original: ModelFile | undefined;
+}
+
+// The whole text of a file, a byte order mark included, if it is UTF-8.
+const wholeText = async (file: File): Promise<string | undefined> => {
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await file.arrayBuffer());
+  } catch {
+    return undefined;
+  }
+};
+
 // Why the server did not create the project. The body is best-effort: a proxy, the
 // body parser, or a server that failed answers with a page and not JSON.
 const createFailure = async (response: Response): Promise<string> => {
@@ -65,11 +84,36 @@ const createFailure = async (response: Response): Promise<string> => {
     : `We couldn't create your project (HTTP ${response.status}). Please try again.`;
 };
 
+// In the place of the form, whose Create button had the keyboard's focus.
+function CreatedWithoutFile({ fileName, onOpen }: { fileName: string; onOpen: () => void }): React.JSX.Element {
+  const heading = React.useRef<HTMLHeadingElement>(null);
+  React.useEffect(() => heading.current?.focus(), []);
+  return (
+    <div>
+      <h2 ref={heading} tabIndex={-1} className={clsx(typography.heading2, styles.created)}>
+        Your project is ready
+      </h2>
+      <p className={clsx(typography.subtitle1, styles.subtitle)}>
+        Simlin couldn&apos;t keep a copy of {fileName}, so downloading this project gives you a new XMILE file and not
+        your own.
+      </p>
+      <div className={clsx(styles.actions, styles.createdActions)}>
+        <Button onClick={onOpen} color="primary" variant="contained">
+          Open project
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export function NewProject(props: NewProjectProps): React.JSX.Element {
   const [projectNameField, setProjectNameField] = React.useState('');
   const [descriptionField, setDescriptionField] = React.useState('');
   const [errorMsg, setErrorMsg] = React.useState<string | undefined>(undefined);
-  const [projectPB, setProjectPB] = React.useState<Uint8Array | undefined>(undefined);
+  const [imported, setImported] = React.useState<Imported | undefined>(undefined);
+  // Created without the file it was imported from, which the person is told
+  // before they go on to it.
+  const [withoutFile, setWithoutFile] = React.useState<{ project: Project; fileName: string } | undefined>(undefined);
   // Controlled from the start (false, not undefined) so the Radix checkbox never
   // flips from uncontrolled to controlled on first toggle.
   const [isPublic, setIsPublic] = React.useState<boolean>(false);
@@ -81,14 +125,14 @@ export function NewProject(props: NewProjectProps): React.JSX.Element {
   const latest = React.useRef<{
     projectNameField: string;
     descriptionField: string;
-    projectPB: Uint8Array | undefined;
+    imported: Imported | undefined;
     isPublic: boolean;
     onProjectCreated: (project: Project) => void;
   }>(
     undefined as unknown as {
       projectNameField: string;
       descriptionField: string;
-      projectPB: Uint8Array | undefined;
+      imported: Imported | undefined;
       isPublic: boolean;
       onProjectCreated: (project: Project) => void;
     },
@@ -96,7 +140,7 @@ export function NewProject(props: NewProjectProps): React.JSX.Element {
   latest.current = {
     projectNameField,
     descriptionField,
-    projectPB,
+    imported,
     isPublic,
     onProjectCreated: props.onProjectCreated,
   };
@@ -110,6 +154,7 @@ export function NewProject(props: NewProjectProps): React.JSX.Element {
   };
 
   const setProjectName = async (): Promise<void> => {
+    const { imported } = latest.current;
     const bodyContents: {
       projectName: string;
       description: string;
@@ -119,21 +164,28 @@ export function NewProject(props: NewProjectProps): React.JSX.Element {
       projectName: latest.current.projectNameField,
       description: latest.current.descriptionField,
     };
-    if (latest.current.projectPB) {
-      bodyContents.projectPB = fromUint8Array(latest.current.projectPB);
+    if (imported) {
+      bodyContents.projectPB = fromUint8Array(imported.projectPB);
     }
     if (latest.current.isPublic) {
       bodyContents.isPublic = true;
     }
-    const response = await fetch('/api/projects', {
-      credentials: 'same-origin',
-      method: 'POST',
-      cache: 'no-cache',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(bodyContents),
-    });
+    const create = (original?: ModelFile): Promise<Response> =>
+      fetch('/api/projects', {
+        credentials: 'same-origin',
+        method: 'POST',
+        cache: 'no-cache',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ ...bodyContents, original }),
+      });
+    let response = await create(imported?.original);
+    if (response.status === 413 && imported?.original) {
+      // Nothing was created. The project may be small enough by itself, and it
+      // can do without the file.
+      response = await create();
+    }
 
     const status = response.status;
     if (!(status >= 200 && status < 400)) {
@@ -142,7 +194,11 @@ export function NewProject(props: NewProjectProps): React.JSX.Element {
     }
 
     const project = (await response.json()) as Project;
-    latest.current.onProjectCreated(project);
+    if (imported && !project.originalExtension) {
+      setWithoutFile({ project, fileName: imported.fileName });
+    } else {
+      latest.current.onProjectCreated(project);
+    }
   };
 
   const handleClose = (): void => {
@@ -171,9 +227,10 @@ export function NewProject(props: NewProjectProps): React.JSX.Element {
     }
     const file = event.target.files[0];
     const contents = await readFile(file);
+    const extension = modelFileExtension(file.name);
     let engineProject: EngineProject;
     try {
-      if (file.name.endsWith('.mdl')) {
+      if (extension === 'mdl') {
         engineProject = await EngineProject.openVensim(contents);
       } else {
         engineProject = await EngineProject.open(contents);
@@ -200,7 +257,12 @@ export function NewProject(props: NewProjectProps): React.JSX.Element {
         return;
       }
 
-      setProjectPB(projectPB);
+      const text = await wholeText(file);
+      setImported({
+        projectPB,
+        fileName: file.name,
+        original: text === undefined ? undefined : { text, extension },
+      });
       setErrorMsg(undefined);
     } catch (e) {
       setErrorMsg(`That model couldn't be imported: ${e}`);
@@ -208,6 +270,12 @@ export function NewProject(props: NewProjectProps): React.JSX.Element {
       await engineProject.dispose();
     }
   };
+
+  if (withoutFile) {
+    return (
+      <CreatedWithoutFile fileName={withoutFile.fileName} onOpen={() => props.onProjectCreated(withoutFile.project)} />
+    );
+  }
 
   const warningText = errorMsg || '';
   return (

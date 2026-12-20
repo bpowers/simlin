@@ -8,4 +8,6 @@ export interface Project {
   description: string;
   tags: string[];
   file: string;
+  /** The kind of file it was imported from, where the server keeps that. */
+  originalExtension?: string;
 }

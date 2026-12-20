@@ -14,6 +14,7 @@ import * as path from 'node:path';
 
 import { expect, type Page } from '@playwright/test';
 
+import type { ModelFile } from '@simlin/core/model-file';
 import { Project, ready, type JsonModel, type JsonProject } from '@simlin/engine';
 
 const TYPES: Readonly<Record<string, string>> = {
@@ -33,8 +34,15 @@ interface WorkerHold {
 }
 type HeldWindow = Window & { heldWorker: WorkerHold };
 
+interface Kept {
+  data: Uint8Array;
+  version: number;
+  /** The file it was imported from. */
+  original?: ModelFile;
+}
+
 export class Site {
-  private readonly projects = new Map<string, { data: Uint8Array; version: number }>();
+  private readonly projects = new Map<string, Kept>();
   saves = 0;
   /** A script that the engine's worker runs before its own. */
   beforeWorker = '';
@@ -75,16 +83,44 @@ export class Site {
       json(USER);
       return;
     }
-    const project = this.projects.get(/^\/api\/projects\/me\/(.+)$/.exec(url)?.[1] ?? '');
-    if (project !== undefined) {
-      if (request.method === 'GET') {
-        json({ pb: Buffer.from(project.data).toString('base64'), version: project.version });
-        return;
-      }
+    const body = (then: (sent: unknown) => void): void => {
       const parts: Buffer[] = [];
       request.on('data', (part: Buffer) => parts.push(part));
-      request.on('end', () => {
-        const saved = JSON.parse(Buffer.concat(parts).toString()) as { currVersion: number; projectPB: string };
+      request.on('end', () => then(JSON.parse(Buffer.concat(parts).toString())));
+    };
+    // What the server answers here, and that it gives the file as it got it, is
+    // held to it in src/server/tests/api-original.test.ts.
+    if (url === '/api/projects' && request.method === 'POST') {
+      body((sent) => {
+        const { projectName, projectPB, original } = sent as {
+          projectName: string;
+          projectPB: string;
+          original?: ModelFile;
+        };
+        const name = projectName.replace(/\s/g, '-').toLowerCase();
+        this.projects.set(name, { data: new Uint8Array(Buffer.from(projectPB, 'base64')), version: 1, original });
+        json({ id: `me/${name}`, originalExtension: original?.extension ?? '' });
+      });
+      return;
+    }
+    const [, name, file] = /^\/api\/projects\/me\/([^/]+)(\/original)?$/.exec(url) ?? [];
+    const project = this.projects.get(name ?? '');
+    if (project !== undefined && file !== undefined) {
+      response.writeHead(project.original ? 200 : 404, { 'content-type': 'text/plain; charset=utf-8' });
+      response.end(project.original?.text);
+      return;
+    }
+    if (project !== undefined) {
+      if (request.method === 'GET') {
+        json({
+          pb: Buffer.from(project.data).toString('base64'),
+          version: project.version,
+          originalExtension: project.original?.extension ?? '',
+        });
+        return;
+      }
+      body((sent) => {
+        const saved = sent as { currVersion: number; projectPB: string };
         // As the server does (src/server/api.ts): only over the version it has.
         if (saved.currVersion !== project.version) {
           json({ error: 'error saving model: changes based on old version. refresh page to reload' }, 409);
@@ -97,16 +133,16 @@ export class Site {
       });
       return;
     }
-    const file = path.join(this.build, path.extname(url) === '' ? 'index.html' : url);
-    if (!file.startsWith(this.build) || !fs.existsSync(file)) {
+    const asset = path.join(this.build, path.extname(url) === '' ? 'index.html' : url);
+    if (!asset.startsWith(this.build) || !fs.existsSync(asset)) {
       response.writeHead(404).end();
       return;
     }
-    response.writeHead(200, { 'content-type': TYPES[path.extname(file)] ?? 'application/octet-stream' });
+    response.writeHead(200, { 'content-type': TYPES[path.extname(asset)] ?? 'application/octet-stream' });
     if (request.headers['sec-fetch-dest'] === 'worker') {
       response.write(`{${this.beforeWorker}}\n`);
     }
-    setTimeout(() => fs.createReadStream(file).pipe(response), path.extname(url) === '.wasm' ? this.line : 0);
+    setTimeout(() => fs.createReadStream(asset).pipe(response), path.extname(url) === '.wasm' ? this.line : 0);
   }
 
   /** Keeps a project of one model under a name. */
@@ -161,8 +197,14 @@ export class Site {
     return json.models[0];
   }
 
-  /** Opens a project in the app, and lets nothing go out to anywhere else. Without runs, no results are drawn. */
+  /** Opens a project in the app. Without runs, no results are drawn. */
   async open(page: Page, name: string, { runs = true } = {}): Promise<void> {
+    await this.visit(page, `/me/${name}`, { runs });
+    await expect(page.locator('.simlin-canvas canvas')).toBeVisible({ timeout: 60_000 });
+  }
+
+  /** Has the app show the page at a path, and lets nothing go out to anywhere else. */
+  async visit(page: Page, path: string, { runs = true } = {}): Promise<void> {
     await page.route('**', (route) =>
       /^(data|blob):/.test(route.request().url()) || route.request().url().startsWith(this.url)
         ? route.continue()
@@ -191,8 +233,7 @@ export class Site {
         }
       } as typeof post;
     }, runs);
-    await page.goto(`${this.url}/me/${name}`);
-    await expect(page.locator('.simlin-canvas canvas')).toBeVisible({ timeout: 60_000 });
+    await page.goto(`${this.url}${path}`);
   }
 }
 
