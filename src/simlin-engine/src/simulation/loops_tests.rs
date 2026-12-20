@@ -957,21 +957,36 @@ fn a_model_that_does_not_compile_says_why_it_has_no_loops() {
     assert_eq!(compilation.links(&project), links);
 }
 
+/// "main" is the model that a project is of, whatever its name is and whatever
+/// else the project has, and its loops are found by any name of it.
 #[test]
-fn main_is_the_first_model_where_none_has_that_name() {
+fn main_is_the_default_model_where_none_has_that_name() {
+    let named = |project: &datamodel::Project, name: &str| {
+        let model = analyzed_model(project, name);
+        model.map(|m| m.name.clone()).ok()
+    };
     let mut project = crowded().build_datamodel();
-    assert_eq!(
-        analyzed_model(&project, "main").map(|m| &m.name[..]),
-        Ok("main")
-    );
-    assert!(analyzed_model(&project, "other").is_err());
+    assert_eq!(named(&project, "main"), Some("main".into()));
+    assert_eq!(named(&project, "other"), None);
     project.models[0].name = "Growth".into();
-    assert_eq!(
-        analyzed_model(&project, "main").map(|m| &m.name[..]),
-        Ok("Growth")
-    );
-    assert_eq!(
-        analyzed_model(&project, "Growth").map(|m| &m.name[..]),
-        Ok("Growth")
-    );
+    let mut half = TestProject::new("half")
+        .aux("half", "x / 2", None)
+        .aux("x", "0", None)
+        .build_datamodel()
+        .models
+        .remove(0);
+    half.name = "half".into();
+    half.macro_spec = Some(datamodel::MacroSpec {
+        parameters: vec!["x".into()],
+        primary_output: "half".into(),
+        additional_outputs: vec![],
+    });
+    project.models.insert(0, half);
+    for name in ["main", "Growth"] {
+        assert_eq!(named(&project, name), Some("Growth".into()), "{name}");
+    }
+    let loops = analyze(&Compilation::new(&project, "growth"), None);
+    assert!(loops.error.is_none() && loops.has_scores());
+    let both = ["b1: deaths people", "r2: births people"];
+    assert_eq!(told(&loops.list().loops), both);
 }

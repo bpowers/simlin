@@ -1633,7 +1633,7 @@ SimlinProject *simlin_project_open_systems(const uint8_t *data,
 //
 // # Safety
 // - `project` must be a valid pointer to a SimlinProject
-// - `model_name` may be null (defaults to "main") or must be a valid UTF-8 C string
+// - `model_name` may be null (the default model) or must be a valid UTF-8 C string
 bool simlin_project_is_simulatable(SimlinProject *project,
                                    const char *model_name,
                                    SimlinError **out_error);
@@ -1642,7 +1642,7 @@ bool simlin_project_is_simulatable(SimlinProject *project,
 //
 // Returns NULL if no errors exist in the project. This function collects all
 // static errors (equation parsing, unit checking, etc.) and also attempts to
-// compile the "main" model to find any compilation-time errors.
+// compile the default model to find any compilation-time errors.
 //
 // Once the loops or the links of a run were asked for, a model with a conveyor or a
 // queue has a warning that they have no scores, which names the stock

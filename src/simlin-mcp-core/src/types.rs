@@ -36,7 +36,7 @@ pub(crate) fn model_snapshot(
     project: &datamodel::Project,
     model_name: &str,
 ) -> Result<ejson::Model, AccessError> {
-    let model = simlin_engine::analysis::analyzed_model(project, model_name)
+    let model = simlin_engine::loops::analyzed_model(project, model_name)
         .map_err(|e| AccessError::ParseError(anyhow::anyhow!("analysis failed: {e}")))?;
     let mut snapshot: ejson::Model = model.clone().into();
     snapshot.views.clear();

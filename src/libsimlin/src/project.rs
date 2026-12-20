@@ -638,7 +638,10 @@ pub unsafe extern "C" fn simlin_project_get_model(
     };
 
     let resolved_name = match requested_name {
-        None => datamodel_locked.models[0].name.clone(),
+        None => {
+            let default = datamodel_locked.default_model();
+            default.unwrap_or(&datamodel_locked.models[0]).name.clone()
+        }
         Some(ref name) => match crate::model::find_model_in_datamodel(&datamodel_locked, name) {
             Some(m) => m.name.clone(),
             None => {
@@ -1154,7 +1157,7 @@ pub unsafe extern "C" fn simlin_project_open_systems(
 ///
 /// # Safety
 /// - `project` must be a valid pointer to a SimlinProject
-/// - `model_name` may be null (defaults to "main") or must be a valid UTF-8 C string
+/// - `model_name` may be null (the default model) or must be a valid UTF-8 C string
 #[no_mangle]
 pub unsafe extern "C" fn simlin_project_is_simulatable(
     project: *mut SimlinProject,
@@ -1170,8 +1173,9 @@ pub unsafe extern "C" fn simlin_project_is_simulatable(
         }
     };
 
+    let contents = proj.datamodel.lock().unwrap().shared();
     let model_name = if model_name.is_null() {
-        "main"
+        contents.default_model_name()
     } else {
         match CStr::from_ptr(model_name).to_str() {
             Ok(s) => s,
@@ -1182,14 +1186,15 @@ pub unsafe extern "C" fn simlin_project_is_simulatable(
         }
     };
 
-    proj.compilation(model_name).1.refusal().is_none()
+    let compilation = proj.compilation_of(&contents, model_name);
+    compilation.refusal().is_none()
 }
 
 /// Get all errors in a project including static analysis and compilation errors
 ///
 /// Returns NULL if no errors exist in the project. This function collects all
 /// static errors (equation parsing, unit checking, etc.) and also attempts to
-/// compile the "main" model to find any compilation-time errors.
+/// compile the default model to find any compilation-time errors.
 ///
 /// Once the loops or the links of a run were asked for, a model with a conveyor or a
 /// queue has a warning that they have no scores, which names the stock
@@ -1222,7 +1227,7 @@ pub unsafe extern "C" fn simlin_project_get_errors(
     } else {
         Vec::new()
     };
-    let compilation = proj.compilation_of(&contents, "main");
+    let compilation = proj.compilation_of(&contents, contents.default_model_name());
     let diagnostics = compilation.diagnostics(&contents).iter().chain(&advice);
     let all_errors = error_details(diagnostics, compilation.refusal().as_ref(), &contents);
 

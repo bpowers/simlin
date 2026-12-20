@@ -259,7 +259,7 @@ pub fn loop_advice(project: &datamodel::Project) -> Vec<Diagnostic> {
 /// Everything there is to say of a project, for a host that runs its default
 /// model.
 pub fn diagnostics(project: &datamodel::Project) -> Vec<Diagnostic> {
-    let main = project.default_model().map_or("main", |m| &m.name);
+    let main = project.default_model_name();
     Compilation::new(project, main)
         .diagnostics(project)
         .to_vec()

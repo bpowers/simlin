@@ -1173,13 +1173,13 @@ fn signs_of(history: &History) -> Result<Vec<ModelLink>> {
 }
 
 /// The model of a project that is analyzed for `name`, or the reason that there is
-/// none. "main" is the first one where no model has that name.
+/// none. "main" is the project's default model where no model has that name.
 pub fn analyzed_model<'a>(
     project: &'a datamodel::Project,
     name: &str,
 ) -> Told<&'a datamodel::Model, String> {
-    let first = || project.models.first().filter(|_| name == "main");
-    let model = project.get_model(name).or_else(first);
+    let default = || project.default_model().filter(|_| name == "main");
+    let model = project.get_model(name).or_else(default);
     model.ok_or_else(|| format!("model '{name}' not found in project"))
 }
 

@@ -870,6 +870,41 @@ fn every_diagnostic_carries_a_bare_reason() {
     }
 }
 
+/// A project's model is the one it is of, whatever its name is: it has no error for
+/// not being called main, and can be edited.
+#[test]
+fn a_model_of_any_name_is_the_projects() {
+    let mut datamodel = TestProject::new("growth")
+        .stock("s", "10", &["f"], &[], None)
+        .flow("f", "s * 0.1", None)
+        .build_datamodel();
+    datamodel.models[0].name = "growth".to_string();
+    let proj = open_project_from_datamodel(&datamodel);
+    unsafe {
+        let mut err: *mut SimlinError = ptr::null_mut();
+        assert!(simlin_project_get_errors(proj, &mut err).is_null());
+        expect_no_error(err, "asking for its errors");
+        assert!(simlin_project_is_simulatable(proj, ptr::null(), &mut err));
+        let patch = r#"{"models":[{"name":"growth","ops":[{"type":"upsertAux","payload":{"aux":{"name":"k","equation":"3"}}}]}]}"#;
+        let mut collected: *mut SimlinError = ptr::null_mut();
+        simlin_project_apply_patch(
+            proj,
+            patch.as_ptr(),
+            patch.len(),
+            false,
+            false,
+            &mut collected,
+            &mut err,
+        );
+        assert!(collected.is_null());
+        expect_no_error(err, "editing it");
+        let model = simlin_project_get_model(proj, ptr::null(), &mut err);
+        assert_eq!((*model).model_name.as_str(), "growth");
+        simlin_model_unref(model);
+        simlin_project_unref(proj);
+    }
+}
+
 /// A failure a host is told about through `out_error` reads as a sentence
 /// naming what went wrong: the model or variable an edit named, why a
 /// simulation cannot run.
