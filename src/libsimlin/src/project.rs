@@ -365,7 +365,7 @@ pub unsafe extern "C" fn simlin_project_get_simulation_key(
 
     let project_ref = ffi_try!(out_error, require_project(project));
     let contents = project_ref.datamodel.lock().unwrap().shared();
-    *out_key = simlin_engine::simulation::key(&contents);
+    *out_key = simlin_engine::key(&contents);
 }
 
 /// Writes the project's dimensions as UTF-8 JSON to a buffer the caller frees
@@ -1220,7 +1220,7 @@ pub unsafe extern "C" fn simlin_project_get_errors(
 
     let contents = proj.datamodel.lock().unwrap().shared();
     let advice = if proj.loops_requested.load(Ordering::Acquire) {
-        simlin_engine::simulation::loop_advice(&contents)
+        simlin_engine::loop_advice(&contents)
     } else {
         Vec::new()
     };

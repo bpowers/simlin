@@ -56,7 +56,7 @@ fn equations_of(save: &str, name: &str) -> Vec<String> {
 
 fn run(project: &Project, name: &str) -> Vec<(String, Vec<f64>)> {
     let mut series: Vec<(String, Vec<f64>)> = TestProject::from_datamodel(project.clone())
-        .run_vm()
+        .simulate()
         .unwrap_or_else(|why| panic!("{why}, for\n{}", saved(project)))
         .into_iter()
         .filter(|(key, _)| key == name || key.starts_with(&format!("{name}[")))

@@ -22,8 +22,8 @@ use std::collections::HashMap;
 
 use simlin_base::Results;
 use simlin_base::common::ErrorCode;
-use simlin_engine::db::{Diagnostic, DiagnosticSeverity};
-use simlin_engine::simulation::diagnostics;
+use simlin_engine::diagnostics;
+use simlin_engine::{Diagnostic, DiagnosticSeverity};
 use simlin_formats::json;
 
 use crate::test_helpers::simulated;

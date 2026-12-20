@@ -186,7 +186,7 @@ fn serialize_project(
             // none, which the SD-AI conformance evaluator expects to be
             // regenerated independently.
             if let Some(model) = project.models.first() {
-                let links = simlin_engine::simulation::Compilation::new(project, &model.name)
+                let links = simlin_engine::Compilation::new(project, &model.name)
                     .links(project)
                     .into_iter()
                     .map(|link| ((link.from, link.to), link.polarity))

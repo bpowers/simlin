@@ -27,11 +27,9 @@
 //! still compiles and computes something else. The last tests pin it over the
 //! builtin table.
 
-use crate::db::{
-    SimlinDb, collect_all_diagnostics, compile_project_incremental, sync_from_datamodel_incremental,
-};
-use crate::test_common::TestProject;
-use simlin_base::common::{ErrorCode, Ident};
+use crate::simulation::diagnostics;
+use crate::test_common::{TestProject, simulate};
+use simlin_base::common::Ident;
 use simlin_base::datamodel;
 use simlin_base::project_patch::{ModelOperation, ModelPatch, ProjectPatch};
 use simlin_edit::patch::apply_patch;
@@ -66,24 +64,12 @@ fn read_xmile(vars: &str) -> datamodel::Project {
     simlin_formats::compat::open_xmile(&mut xmile_doc(vars).as_bytes()).expect("XMILE must parse")
 }
 
-/// Diagnostics production would report for `project`, via the incremental path.
-fn diagnostics(project: &datamodel::Project) -> Vec<crate::db::Diagnostic> {
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, project, None);
-    collect_all_diagnostics(&db, sync.project, crate::db::LtmOverlay::Off)
-}
-
 fn assert_compiles_clean(project: &datamodel::Project, what: &str) {
-    let diags = diagnostics(project);
+    let told = diagnostics(project);
     assert!(
-        diags.is_empty(),
-        "{what} must compile with no diagnostics, got: {diags:?}"
+        told.is_empty(),
+        "{what} has nothing wrong with it: {told:?}"
     );
-
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, project, None);
-    compile_project_incremental(&db, sync.project, "main", crate::db::LtmOverlay::Off)
-        .unwrap_or_else(|e| panic!("{what} must compile: {e:?}"));
 }
 
 /// Reachability, XMILE side: the reader admits every keyword as a variable name
@@ -107,8 +93,7 @@ fn xmile_reader_admits_every_keyword_as_a_variable_name() {
 
 /// Run `project` and return the final value of `var`.
 fn final_value(project: &datamodel::Project, var: &str) -> f64 {
-    let results =
-        crate::test_common::run_as_a_host_does(project, "main").expect("simulation must run");
+    let results = simulate(project, "main").expect("simulation must run");
     let offset = *results
         .offsets
         .get(var)
@@ -304,15 +289,7 @@ fn a_keyword_named_variable_compiles_clean() {
     let project = read_xmile(KEYWORD_MODEL_VARS);
     assert_compiles_clean(&project, "the keyword-named model");
 
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, &project, None);
-    let compiled =
-        compile_project_incremental(&db, sync.project, "main", crate::db::LtmOverlay::Off)
-            .expect("model must compile");
-    assert!(
-        compiled.offsets.contains_key(&Ident::new("if")),
-        "the keyword-named variable must reach the compiled model"
-    );
+    assert_eq!(3.0, final_value(&project, "if"));
 
     // `if = 3`, `b = "if" * 2`, `c = b + 1`: the numbers are what separate
     // "compiles" from "means what the modeler wrote".
@@ -596,27 +573,6 @@ fn an_mdl_flow_list_name_and_a_net_flow_expression_read_the_same_variable() {
     assert_eq!(final_value(&project, "t"), 0.25 * 2.0, "over 2 months");
 }
 
-/// A quoted builtin name the model declares no variable of is a name the
-/// model does not declare, refused as any other is: the implicit globals'
-/// names (`time`, `dt`, ...), whose values live in slots of their own, are no
-/// exception, since only the bare word reads those slots.
-#[test]
-fn an_undeclared_quoted_builtin_name_is_an_unknown_dependency() {
-    let refusal = |reference: &str| {
-        TestProject::new("p")
-            .aux("x", &format!("{reference} * 2"), None)
-            .error_diagnostics()
-    };
-    let unknown = refusal("\"nowhere\"");
-    assert_eq!(
-        unknown,
-        vec![("main.x".to_string(), ErrorCode::UnknownDependency)]
-    );
-    for name in nullary_builtin_names() {
-        assert_eq!(refusal(&format!("\"{name}\"")), unknown, "\"{name}\"");
-    }
-}
-
 /// A module-function call's helpers read a variable named like a builtin
 /// through its quoted name, as the equation itself does: the argument as the
 /// instance's input (`SMTH1("dt", 2)`) and as a hoisted expression
@@ -634,7 +590,7 @@ fn a_helper_reads_a_variable_named_like_a_builtin() {
                 None,
             );
             assert_eq!(project.error_diagnostics(), vec![], "{argument}");
-            let series = project.vm_result("smoothed");
+            let series = project.series("smoothed");
             assert!(series.iter().all(|v| *v == value), "{argument}: {series:?}");
         }
     }
@@ -680,9 +636,8 @@ fn a_quoted_builtin_name_has_the_units_of_the_variable() {
     }
 }
 
-/// A variable declared under a builtin's name is a variable to the LTM
-/// overlay too: the scores of a loop through a flow that reads it compile,
-/// where a name the overlay left unresolved would be a fragment warning.
+/// A variable declared under a builtin's name is a variable to the loops too: a
+/// loop through a flow that reads it is the one there is.
 #[test]
 fn a_variable_named_like_a_builtin_is_scored_under_ltm() {
     for name in nullary_builtin_names() {
@@ -692,21 +647,17 @@ fn a_variable_named_like_a_builtin_is_scored_under_ltm() {
         <stock name="s"><eqn>1</eqn><inflow>f</inflow></stock>
         <flow name="f"><eqn>s * &quot;{name}&quot;</eqn></flow>"#
         ));
-        let mut db = SimlinDb::default();
-        let sync = sync_from_datamodel_incremental(&mut db, &project, None);
-        let diags = collect_all_diagnostics(&db, sync.project, crate::db::LtmOverlay::On);
-        assert!(diags.is_empty(), "{name}: {diags:?}");
-        compile_project_incremental(&db, sync.project, "main", crate::db::LtmOverlay::On)
-            .unwrap_or_else(|e| panic!("{name}: the model must compile under LTM: {e:?}"));
+        assert_compiles_clean(&project, name);
+        let found = crate::loops::analyze(&crate::Compilation::new(&project, "main"), None);
+        let loops: Vec<Vec<String>> = found.list().loops.iter().map(|l| l.variables()).collect();
+        assert_eq!(loops, [["f", "s"]], "{name}");
         assert_eq!(final_value(&project, "s"), 1.5, "{name}");
     }
 }
 
-/// A variable named for one of the slots the VM keeps for the clock and the
-/// run's specs (`results::TIME_OFF`, `DT_OFF`, `INITIAL_TIME_OFF`,
-/// `FINAL_TIME_OFF`) takes that slot's key in the results: the column of
-/// the name is the variable's series, and the clock is read from its slot.
-/// Both engines' results say so.
+/// A variable named for one of the clock's columns (`results::TIME_OFF`) takes that
+/// column's key in the results: the column of the name is the variable's series, and
+/// the clock is read from its place.
 #[test]
 fn a_variable_named_for_a_clock_slot_takes_its_results_key() {
     for name in ["time", "dt", "initial_time", "final_time"] {
@@ -714,19 +665,13 @@ fn a_variable_named_for_a_clock_slot_takes_its_results_key() {
             .with_sim_time(1.0, 3.0, 1.0)
             .aux(name, "42", None)
             .build_datamodel();
-        let mut vm = crate::queue_compile::build_vm(&project, "main").expect("model must build");
-        vm.run_to_end().expect("simulation must run");
-        let run =
-            crate::test_common::run_as_a_host_does(&project, "main").expect("simulation must run");
-        for results in [vm.into_results(), run] {
-            let at = results.offsets[&Ident::new(name)];
-            let column: Vec<f64> = results.iter().map(|row| row[at]).collect();
-            assert_eq!(column, [42.0, 42.0, 42.0], "{name}");
-            let clock: Vec<f64> = results
-                .iter()
-                .map(|row| row[simlin_base::results::TIME_OFF])
-                .collect();
-            assert_eq!(clock, [1.0, 2.0, 3.0], "{name}");
-        }
+        let results = simulate(&project, "main").expect("simulation must run");
+        let at = results.offsets[&Ident::new(name)];
+        let column: Vec<f64> = results.iter().map(|row| row[at]).collect();
+        assert_eq!(column, [42.0, 42.0, 42.0], "{name}");
+        let clock = results
+            .iter()
+            .map(|row| row[simlin_base::results::TIME_OFF]);
+        assert_eq!(clock.collect::<Vec<_>>(), [1.0, 2.0, 3.0], "{name}");
     }
 }

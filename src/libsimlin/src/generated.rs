@@ -3,7 +3,7 @@
 // Version 2.0, that can be found in the LICENSE file.
 
 //! Generated code for the runs of the library as WebAssembly
-//! (`simlin_engine::simulation::wasm`).
+//! (`simlin_engine::wasm`).
 //!
 //! The library makes the bytes of a module and cannot make a module of them: its
 //! host can, puts the function that it gives in the library's function table, and
@@ -20,7 +20,7 @@ use std::ffi::c_void;
 use std::ptr;
 use std::sync::{Arc, Mutex};
 
-use simlin_engine::simulation::wasm::{self, Call, Lent, Unmade};
+use simlin_engine::wasm::{self, Call, Lent, Unmade};
 
 use crate::{require_sim, SimlinSim};
 
@@ -65,7 +65,7 @@ pub unsafe extern "C" fn simlin_generated_begin(sim: *mut SimlinSim, always: boo
         return false;
     };
     let mut state = sim.state.lock().unwrap();
-    let Some(run) = state.run.as_mut().and_then(|run| run.of_arrays()) else {
+    let Some(run) = state.run.as_mut().map(|run| run.inner()) else {
         return false;
     };
     if run.is_generated() {
@@ -103,8 +103,8 @@ pub unsafe extern "C" fn simlin_generated_next(
     if let (Ok(sim), Some(generated)) = (require_sim(sim), unmade.take().and_then(Unmade::finish)) {
         let generated = Arc::new(generated);
         let mut state = sim.state.lock().unwrap();
-        if let Some(run) = state.run.as_mut().and_then(|run| run.of_arrays()) {
-            run.work_out_by(generated.clone());
+        if let Some(run) = &mut state.run {
+            run.inner().work_out_by(generated.clone());
         }
         *(*(*sim.model).project).generated.lock().unwrap() = Some(generated);
     }

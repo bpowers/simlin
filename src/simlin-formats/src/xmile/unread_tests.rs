@@ -774,9 +774,9 @@ fn an_unknown_graphical_function_type_is_reported_wherever_the_reader_reads_one(
 /// Where `x' = x`, from 1, is after one step of 1: what tells the methods
 /// apart in what a person sees.
 fn after_one_step(file: &str) -> f64 {
-    use simlin_engine::test_common::{collect_results, run_as_a_host_does};
+    use simlin_engine::test_common::{collect_results, simulate};
     let project = project_from_reader(&mut file.as_bytes()).expect("the file opens");
-    let run = run_as_a_host_does(&project, "main").expect("the model runs");
+    let run = simulate(&project, "main").expect("the model runs");
     let series = collect_results(&run);
     *series["x"].last().expect("the run saves its end")
 }

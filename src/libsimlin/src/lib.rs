@@ -73,7 +73,7 @@ use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::sync::Arc;
 
-use simlin_engine::simulation::Compilation;
+use simlin_engine::Compilation;
 
 #[cfg(test)]
 use simlin_formats::buffa::Message;
@@ -443,11 +443,11 @@ pub enum SimlinReadPast {
     AfterLast = 2,
 }
 
-impl From<simlin_engine::db::DiagnosticSeverity> for SimlinErrorSeverity {
-    fn from(severity: simlin_engine::db::DiagnosticSeverity) -> Self {
+impl From<simlin_engine::DiagnosticSeverity> for SimlinErrorSeverity {
+    fn from(severity: simlin_engine::DiagnosticSeverity) -> Self {
         match severity {
-            simlin_engine::db::DiagnosticSeverity::Error => SimlinErrorSeverity::Error,
-            simlin_engine::db::DiagnosticSeverity::Warning => SimlinErrorSeverity::Warning,
+            simlin_engine::DiagnosticSeverity::Error => SimlinErrorSeverity::Error,
+            simlin_engine::DiagnosticSeverity::Warning => SimlinErrorSeverity::Warning,
         }
     }
 }
@@ -517,7 +517,7 @@ pub struct SimlinProject {
     pub(crate) loops_requested: AtomicBool,
     /// The generated code of the last model that some was made for (`generated`).
     #[cfg(target_arch = "wasm32")]
-    pub(crate) generated: std::sync::Mutex<Option<Arc<simlin_engine::simulation::wasm::Generated>>>,
+    pub(crate) generated: std::sync::Mutex<Option<Arc<simlin_engine::wasm::Generated>>>,
     pub ref_count: AtomicUsize,
 }
 
@@ -576,7 +576,7 @@ impl SimlinProject {
         }
         let contents = locked.shared();
         drop(locked);
-        let reads = Arc::new(simlin_engine::simulation::reads(&contents, model_name)?);
+        let reads = Arc::new(simlin_engine::reads(&contents, model_name)?);
         let mut locked = self.datamodel.lock().unwrap();
         locked.keep_reads(&contents, model_name, &reads);
         Some(reads)
@@ -595,9 +595,9 @@ pub(crate) struct SimState {
     /// The model compiled to run, which outlives any one run of it: `reset`
     /// makes a run of this same one, and it says what may be set while there is
     /// no run. `None` where the model does not compile.
-    pub(crate) simulation: Option<simlin_engine::simulation::Simulation>,
+    pub(crate) simulation: Option<simlin_engine::Simulation>,
     /// The run under way. `run_to_end` turns it into `results`.
-    pub(crate) run: Option<simlin_engine::simulation::Run>,
+    pub(crate) run: Option<simlin_engine::Run>,
     /// Why there is no run to be had, for the calls that need one: they say
     /// this rather than that there is none.
     pub(crate) run_error: Option<simlin_base::Error>,
@@ -630,7 +630,7 @@ impl SimState {
     /// What the run so far was made from, to ask for its loops.
     pub(crate) fn history(&self) -> Option<simlin_engine::loops::History> {
         match &self.run {
-            Some(run) => run.history(),
+            Some(run) => Some(run.history()),
             None => self.history.clone(),
         }
     }

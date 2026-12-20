@@ -540,7 +540,7 @@ fn check(
                 .get(&(from_ident, to_ident))
                 .copied()
                 .filter(|_| !link.start_only)
-                .unwrap_or(simlin_engine::ltm::LinkPolarity::Unknown);
+                .unwrap_or(simlin_engine::loops::LinkPolarity::Unknown);
             let sign = LinkPolarityName::from(sign);
             if *cited == sign {
                 return Ok(());

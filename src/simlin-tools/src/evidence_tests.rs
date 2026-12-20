@@ -270,13 +270,11 @@ fn every_engine_category_has_a_name_of_its_own() {
         DiagnosticCategory::Model,
         DiagnosticCategory::UnitDefinition,
         DiagnosticCategory::UnitConsistency,
-        DiagnosticCategory::UnitInference,
-        DiagnosticCategory::Assembly,
     ]
     .into_iter()
     .map(|c| serde_json::to_string(&DiagnosticCategoryName::from(c)).unwrap())
     .collect();
-    assert_eq!(names.len(), 6);
+    assert_eq!(names.len(), 4);
 }
 
 #[test]
@@ -328,12 +326,11 @@ fn a_window_is_the_text_when_it_fits_and_marks_both_cuts_otherwise() {
 #[test]
 fn a_diagnostic_with_neither_reason_nor_span_says_what_its_code_means() {
     let model = inventory().build_datamodel().models[0].clone();
-    let diagnostic = simlin_engine::db::Diagnostic {
+    let diagnostic = simlin_engine::Diagnostic {
         model: "main".to_string(),
         variable: None,
-        owner: None,
-        severity: simlin_engine::db::DiagnosticSeverity::Error,
-        error: simlin_engine::db::DiagnosticError::Model(simlin_base::common::Error {
+        severity: simlin_engine::DiagnosticSeverity::Error,
+        error: simlin_engine::DiagnosticError::Model(simlin_base::common::Error {
             kind: simlin_base::common::ErrorKind::Model,
             code: ErrorCode::CircularDependency,
             details: None,
@@ -344,31 +341,5 @@ fn a_diagnostic_with_neither_reason_nor_span_says_what_its_code_means() {
     assert_eq!(
         reason_given(&diagnostic, &formatted, &model).as_deref(),
         Some(ErrorCode::CircularDependency.description())
-    );
-}
-
-/// An engine message that names the special-stock build's hidden variables
-/// is said with what each stands for, and every other word is kept.
-#[test]
-fn a_message_naming_a_helper_says_what_it_stands_for() {
-    assert_eq!(
-        explain_helpers("failed to compile fragments for variables: $conv$belt$len, x, $y."),
-        "failed to compile fragments for variables: the transit time of the conveyor \
-         'belt', x, $y."
-    );
-    assert_eq!(explain_helpers("no helper here"), "no helper here");
-    assert_eq!(
-        explain_helpers(
-            "implicit variable '$⁚new_var_1⁚0⁚smth1' failed; \
-             $⁚macro_output⁚0⁚expression_macro·expression_macro is not a number, $⁚x⁚2⁚arg0."
-        ),
-        "implicit variable 'the SMTH1 in 'new_var_1'' failed; the EXPRESSION_MACRO in \
-         'macro_output' is not a number, a part of the equation of 'x'."
-    );
-    // A dollar in units, and the loop scores the LTM build names, are no
-    // helper of a variable.
-    assert_eq!(
-        explain_helpers("units $/week and $⁚ltm⁚loop_score⁚r1"),
-        "units $/week and $⁚ltm⁚loop_score⁚r1"
     );
 }

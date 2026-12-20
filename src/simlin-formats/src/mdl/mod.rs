@@ -380,7 +380,7 @@ outflow = 5
         );
 
         let main = project.models[0].name.clone();
-        let run = simlin_engine::test_common::run_as_a_host_does(&project, &main)
+        let run = simlin_engine::test_common::simulate(&project, &main)
             .expect("the imported project must run");
         let series = simlin_engine::test_common::collect_results(&run);
         let x_series = series.get("x").expect("x should have a saved series");
@@ -417,7 +417,7 @@ z = 0 :OR: 1 :AND: 0
         let project = parse_mdl(mdl).expect("MDL with :OR:/:AND: must import");
 
         let main = project.models[0].name.clone();
-        let run = simlin_engine::test_common::run_as_a_host_does(&project, &main)
+        let run = simlin_engine::test_common::simulate(&project, &main)
             .expect("the imported project must run");
         let series = simlin_engine::test_common::collect_results(&run);
 

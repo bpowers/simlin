@@ -114,7 +114,7 @@ pub fn compute_metadata(
         }
     }
 
-    let reads = simlin_engine::simulation::reads(project, model_name)?;
+    let reads = simlin_engine::reads(project, model_name)?;
 
     for var in &model.variables {
         let var_ident = canonicalize(var.get_ident()).into_owned();

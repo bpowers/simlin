@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use simlin_base::datamodel;
 use simlin_engine::loops::{LinkPolarity, ModelLink, links_of};
-use simlin_engine::simulation::{Compilation, ConveyorOption};
+use simlin_engine::{Compilation, ConveyorOption};
 
 use super::runs::Run;
 
@@ -55,7 +55,7 @@ pub(crate) fn model_reads(
     project: &datamodel::Project,
     model: &datamodel::Model,
 ) -> Vec<ModelRead> {
-    let reads = simlin_engine::simulation::reads(project, &model.name).unwrap_or_default();
+    let reads = simlin_engine::reads(project, &model.name).unwrap_or_default();
     let mut pairs: BTreeMap<(String, String), ModelRead> = BTreeMap::new();
     let mut note = |read: ModelRead| {
         let is_there = reads.contains_key(&read.from);

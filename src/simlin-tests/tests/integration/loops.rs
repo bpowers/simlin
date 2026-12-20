@@ -12,8 +12,8 @@ use simlin_base::datamodel::{LoopMetadata, Project, Variable};
 use simlin_engine::loops::{
     LinkPolarity, LoopAnalysis, LoopPolarity, LoopSummary, analyze, links_of,
 };
-use simlin_engine::simulation::{Compilation, Simulation};
 use simlin_engine::test_common::TestProject;
+use simlin_engine::{Compilation, Simulation};
 
 use crate::corpus::{corpus, open};
 
@@ -282,7 +282,7 @@ fn a_long_run_is_scored_at_some_of_its_rows_and_at_the_right_times() {
     let simulation = Simulation::compile(&project, "main").expect("it compiles");
     let mut run = simulation.run().expect("it runs");
     run.run_to_end().expect("it runs");
-    let links = links_of(&run.history().expect("it has one")).expect("links");
+    let links = links_of(&run.history()).expect("links");
     assert!(links.every > 1);
     for link in &links.links {
         assert_eq!(link.score.as_ref().map(Vec::len), Some(20_001));
@@ -371,7 +371,7 @@ fn every_loop_that_a_file_names_is_there() {
     let mut named: Vec<&String> = named.iter().map(|l| &l.name).collect();
     named.sort();
     assert_eq!(named.len(), 14);
-    assert!(simlin_engine::simulation::loop_advice(&project).is_empty());
+    assert!(simlin_engine::loop_advice(&project).is_empty());
     let analysis = analyze(&Compilation::new(&project, "main"), None);
     let list = analysis.list();
     let mut told: Vec<&String> = list.loops.iter().filter_map(|l| l.name.as_ref()).collect();
@@ -423,7 +423,7 @@ fn signs_of(path: &str) -> Option<Signs> {
         LinkPolarity::Negative => Some(false),
         LinkPolarity::Unknown => None,
     };
-    let shown = links_of(&run.history()?).ok()?.links;
+    let shown = links_of(&run.history()).ok()?.links;
     for (stated, shown) in simulation.links().ok()?.iter().zip(&shown) {
         assert_eq!((&stated.from, &stated.to), (&shown.from, &shown.to));
         let acts = shown.score.iter().flatten().any(|s| *s != 0.0);

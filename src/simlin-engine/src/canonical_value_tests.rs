@@ -32,7 +32,7 @@ fn value_of(equation: &str) -> f64 {
         .aux("b", "-3", None)
         .aux("x", equation, None)
         .build_datamodel();
-    let results = crate::test_common::run_as_a_host_does(&project, "main").expect("the model runs");
+    let results = crate::test_common::simulate(&project, "main").expect("the model runs");
     let at = results.offsets[&Ident::new("x")];
     results.iter().next().expect("a first step")[at]
 }
@@ -45,7 +45,7 @@ fn same_number(a: f64, b: f64) -> bool {
 /// Every rewrite `Aliases::Engine` makes computes what the spelling it
 /// rewrites computes: the constants `PI()` and `INF()` fold to, the operator
 /// `MODULO` folds to (over divisors of either sign and zero), and every alias
-/// in the builtin table as its builtin. Each side runs through the VM, the
+/// in the builtin table as its builtin. Each side is run, the
 /// rewritten side as the canonical form prints.
 #[test]
 fn the_engines_rewrites_are_what_the_engine_computes() {

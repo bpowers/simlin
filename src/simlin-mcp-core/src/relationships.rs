@@ -10,7 +10,7 @@
 use std::collections::{HashMap, HashSet};
 
 use simlin_base::datamodel;
-use simlin_engine::ltm::LinkPolarity;
+use simlin_engine::loops::LinkPolarity;
 use simlin_formats::json_sdai::{Polarity, Relationship};
 
 /// The SD-AI relationships of a model, from the polarity of each of its links

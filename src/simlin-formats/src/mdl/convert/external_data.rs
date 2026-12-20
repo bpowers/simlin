@@ -811,10 +811,6 @@ mod tests {
                     tables += 1;
                     assert_eq!(gf.x_points, Some(vec![0.0, 1.0, 2.0, 3.0]), "{expr}");
                     assert_eq!(gf.y_points, vec![10.0, 20.0, 30.0, 40.0], "{expr}");
-                    let table = simlin_engine::parse_table(Some(&gf))
-                        .expect("the compiler accepts the table")
-                        .expect("a table");
-                    assert_eq!(table.x, vec![0.0, 1.0, 2.0, 3.0], "{expr}");
                 }
                 _ => assert!(!builds_a_table, "{expr}"),
             }

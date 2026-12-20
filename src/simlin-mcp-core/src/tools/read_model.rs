@@ -75,8 +75,8 @@ pub async fn read_model<A: ProjectAccess>(
     let model_name = resolve_model_name(&project, requested_name);
 
     // The loops of a run are a part of the answer, so a name that is of none is told of.
-    let mut diagnostics = simlin_engine::simulation::diagnostics(&project);
-    diagnostics.extend(simlin_engine::simulation::loop_advice(&project));
+    let mut diagnostics = simlin_engine::diagnostics(&project);
+    diagnostics.extend(simlin_engine::loop_advice(&project));
 
     let (errors, model_warnings) = format_model_diagnostics(&diagnostics, &project, model_name);
     let mut warnings = opened.warnings;
@@ -101,13 +101,13 @@ pub async fn read_model<A: ProjectAccess>(
 ///
 /// pattern: Functional Core -- pure over its inputs (no I/O).
 fn format_model_diagnostics(
-    diagnostics: &[simlin_engine::db::Diagnostic],
+    diagnostics: &[simlin_engine::Diagnostic],
     project: &simlin_base::datamodel::Project,
     model_name: &str,
 ) -> (Vec<ErrorOutput>, Vec<ErrorOutput>) {
-    use simlin_engine::db::DiagnosticSeverity;
+    use simlin_engine::DiagnosticSeverity;
     let collect = |severity: DiagnosticSeverity| -> Vec<ErrorOutput> {
-        let matching: Vec<&simlin_engine::db::Diagnostic> = diagnostics
+        let matching: Vec<&simlin_engine::Diagnostic> = diagnostics
             .iter()
             .filter(|d| d.severity == severity)
             .collect();

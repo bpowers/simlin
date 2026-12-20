@@ -9,7 +9,7 @@
 //! and time series from simulation results.
 
 use simlin_base::common::Ident;
-use simlin_engine::simulation::Simulation;
+use simlin_engine::Simulation;
 use std::collections::HashMap;
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_double};
@@ -155,7 +155,7 @@ pub unsafe extern "C" fn simlin_sim_run_to_end(
     if let Some(mut run) = state.run.take() {
         match run.run_to_end() {
             Ok(_) => {
-                state.history = run.history();
+                state.history = Some(run.history());
                 state.results = Some(run.into_results());
             }
             Err(err) => {

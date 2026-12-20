@@ -26,9 +26,9 @@ use simlin_base::canonicalize;
 use simlin_base::common::{CanonicalElementName, ErrorCode, Ident};
 use simlin_base::datamodel::{Equation, Project};
 use simlin_base::results::Results;
-use simlin_engine::db::{Diagnostic, DiagnosticCategory, DiagnosticSeverity};
 use simlin_engine::loops::{self, LoopSummary};
-use simlin_engine::simulation::{Compilation, Run, Simulation, loop_advice, units};
+use simlin_engine::{Compilation, Run, Simulation, loop_advice, units};
+use simlin_engine::{Diagnostic, DiagnosticCategory, DiagnosticSeverity};
 
 use crate::corpus::{corpus, open};
 use crate::ways_to_break::{BREAKS, broken};
@@ -410,7 +410,7 @@ fn links(project: &Project) -> Vec<String> {
         return Vec::new();
     };
     run.run_to_end().expect("it runs");
-    let history = run.history().expect("it was run");
+    let history = run.history();
     let links = loops::links_of(&history).expect("it has links").links;
     let line = |l: &loops::ModelLink| {
         let sign = match l.polarity {

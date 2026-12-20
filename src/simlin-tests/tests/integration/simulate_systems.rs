@@ -155,7 +155,7 @@ fn assert_systems_model_compiles(txt_path: &str, rounds: u64) {
     let datamodel_project = simlin_formats::systems::translate::translate(&systems_model, rounds)
         .unwrap_or_else(|e| panic!("failed to translate {txt_path}: {e}"));
 
-    let diagnostics = simlin_engine::simulation::diagnostics(&datamodel_project);
+    let diagnostics = simlin_engine::diagnostics(&datamodel_project);
     if !diagnostics.is_empty() {
         for diag in &diagnostics {
             eprintln!("  diagnostic: {:?}", diag);
@@ -261,10 +261,10 @@ fn open_systems_entry_point_works() {
         let project = simlin_formats::open_systems(&contents)
             .unwrap_or_else(|e| panic!("open_systems failed for {path}: {e}"));
 
-        let diagnostics = simlin_engine::simulation::diagnostics(&project);
+        let diagnostics = simlin_engine::diagnostics(&project);
         let errors: Vec<_> = diagnostics
             .iter()
-            .filter(|d| matches!(d.severity, simlin_engine::db::DiagnosticSeverity::Error))
+            .filter(|d| matches!(d.severity, simlin_engine::DiagnosticSeverity::Error))
             .collect();
         if !errors.is_empty() {
             for e in &errors {
@@ -285,7 +285,7 @@ fn a_flow_is_on_a_loop_with_its_source() {
     // share of it.
     let project = simlin_formats::open_systems("A(1000) > B @ Leak(0.1)\nA > C @ Leak(0.2)")
         .expect("the model opens");
-    let compilation = simlin_engine::simulation::Compilation::new(&project, "main");
+    let compilation = simlin_engine::Compilation::new(&project, "main");
     let loops = simlin_engine::loops::analyze(&compilation, None)
         .list()
         .loops;

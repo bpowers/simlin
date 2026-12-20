@@ -8,7 +8,7 @@
 //! is asked of an auxiliary, a stock's initial value and a stock's rate.
 
 use crate::mdl::parse_mdl;
-use simlin_engine::test_common::{collect_results, run_as_a_host_does};
+use simlin_engine::test_common::{collect_results, simulate};
 
 pub(super) const CONTROL: &str =
     "INITIAL TIME = 0 ~~|\nFINAL TIME = 1 ~~|\nTIME STEP = 1 ~~|\nSAVEPER = TIME STEP ~~|\n";
@@ -16,8 +16,8 @@ pub(super) const CONTROL: &str =
 /// `name`'s elements and their values at `step`, in name order.
 pub(super) fn values(source: &str, name: &str, step: usize) -> Vec<(String, f64)> {
     let project = parse_mdl(source).expect("the source reads");
-    let run = run_as_a_host_does(&project, "main")
-        .unwrap_or_else(|err| panic!("{source}\ndoes not run: {err}"));
+    let run =
+        simulate(&project, "main").unwrap_or_else(|err| panic!("{source}\ndoes not run: {err}"));
     let series = collect_results(&run);
     let mut values: Vec<(String, f64)> = series
         .iter()

@@ -2,17 +2,12 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
-//! Benchmarks for array operations in the simulation engine.
-//!
-//! These benchmarks measure the performance of various array operations,
-//! particularly focusing on view management overhead in iteration contexts.
+//! What a run of array equations costs: a sum, an addition element by element, one
+//! array read several times, and two arrays that fill a matrix.
 
 use criterion::{BenchmarkId, Criterion, black_box, criterion_group, criterion_main};
-use simlin_base::datamodel::Project;
-use simlin_base::datamodel::{Aux, Compat, Dimension, Dt, Equation, SimMethod, SimSpecs, Variable};
-use simlin_engine::CompiledSimulation;
-use simlin_engine::Vm;
-use simlin_engine::db::{SimlinDb, compile_project_incremental, sync_from_datamodel_incremental};
+use simlin_engine::Simulation;
+use simlin_engine::test_common::TestProject;
 
 // Back this harness with mimalloc, the allocator every native binary that
 // embeds the engine installs. The compile path is allocation-bound, so timing
@@ -21,365 +16,58 @@ use simlin_engine::db::{SimlinDb, compile_project_incremental, sync_from_datamod
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-/// Create a project with a single large 1D array and a sum reduction
-fn create_sum_project(array_size: u32) -> Project {
-    let dim_name = "Idx";
-    Project {
-        name: format!("sum_benchmark_{array_size}"),
-        sim_specs: SimSpecs {
-            start: 0.0,
-            stop: 1.0,
-            dt: Dt::Dt(1.0),
-            save_step: Some(Dt::Dt(1.0)),
-            sim_method: SimMethod::Euler,
-            time_units: Some("Month".to_string()),
-        },
-        dimensions: vec![Dimension::indexed(dim_name.to_string(), array_size)],
-        units: vec![],
-        models: vec![simlin_base::datamodel::Model {
-            name: "main".to_string(),
-            sim_specs: None,
-            variables: vec![
-                Variable::Aux(Aux {
-                    ident: "arr".to_string(),
-                    equation: Equation::ApplyToAll(vec![dim_name.to_string()], "1.0".to_string()),
-                    documentation: String::new(),
-                    units: None,
-                    gf: None,
-                    ai_state: None,
-                    uid: None,
-                    compat: Compat::default(),
-                }),
-                Variable::Aux(Aux {
-                    ident: "total".to_string(),
-                    equation: Equation::Scalar("SUM(arr[*])".to_string()),
-                    documentation: String::new(),
-                    units: None,
-                    gf: None,
-                    ai_state: None,
-                    uid: None,
-                    compat: Compat::default(),
-                }),
-            ]
-            .into(),
-            views: vec![],
-            loop_metadata: vec![],
-            groups: vec![],
-            macro_spec: None,
-        }],
-        source: Default::default(),
-        ai_information: None,
+/// Times a run of each of some projects.
+fn bench(c: &mut Criterion, name: &str, projects: Vec<(String, TestProject)>) {
+    let mut group = c.benchmark_group(name);
+    for (id, project) in projects {
+        let compiled = Simulation::compile(&project.build_datamodel(), "main").unwrap();
+        group.bench_function(BenchmarkId::from_parameter(id), |b| {
+            b.iter(|| {
+                let mut run = compiled.run().unwrap();
+                run.run_to_end().unwrap();
+                black_box(run.into_results())
+            });
+        });
     }
-}
-
-/// Create a project with two arrays and element-wise addition: a[*] + b[*]
-fn create_elementwise_add_project(array_size: u32) -> Project {
-    let dim_name = "Idx";
-    Project {
-        name: format!("elementwise_add_{array_size}"),
-        sim_specs: SimSpecs {
-            start: 0.0,
-            stop: 1.0,
-            dt: Dt::Dt(1.0),
-            save_step: Some(Dt::Dt(1.0)),
-            sim_method: SimMethod::Euler,
-            time_units: Some("Month".to_string()),
-        },
-        dimensions: vec![Dimension::indexed(dim_name.to_string(), array_size)],
-        units: vec![],
-        models: vec![simlin_base::datamodel::Model {
-            name: "main".to_string(),
-            sim_specs: None,
-            variables: vec![
-                Variable::Aux(Aux {
-                    ident: "a".to_string(),
-                    equation: Equation::ApplyToAll(vec![dim_name.to_string()], "1.0".to_string()),
-                    documentation: String::new(),
-                    units: None,
-                    gf: None,
-                    ai_state: None,
-                    uid: None,
-                    compat: Compat::default(),
-                }),
-                Variable::Aux(Aux {
-                    ident: "b".to_string(),
-                    equation: Equation::ApplyToAll(vec![dim_name.to_string()], "2.0".to_string()),
-                    documentation: String::new(),
-                    units: None,
-                    gf: None,
-                    ai_state: None,
-                    uid: None,
-                    compat: Compat::default(),
-                }),
-                Variable::Aux(Aux {
-                    ident: "result".to_string(),
-                    equation: Equation::ApplyToAll(
-                        vec![dim_name.to_string()],
-                        "a[*] + b[*]".to_string(),
-                    ),
-                    documentation: String::new(),
-                    units: None,
-                    gf: None,
-                    ai_state: None,
-                    uid: None,
-                    compat: Compat::default(),
-                }),
-            ]
-            .into(),
-            views: vec![],
-            loop_metadata: vec![],
-            groups: vec![],
-            macro_spec: None,
-        }],
-        source: Default::default(),
-        ai_information: None,
-    }
-}
-
-/// Create a project with multiple references to the same array: a[*] + a[*] + a[*]
-fn create_same_array_multi_ref_project(array_size: u32, num_refs: usize) -> Project {
-    let dim_name = "Idx";
-
-    // Build equation like "a[*] + a[*] + a[*]"
-    let equation = (0..num_refs)
-        .map(|_| "a[*]")
-        .collect::<Vec<_>>()
-        .join(" + ");
-
-    Project {
-        name: format!("same_array_multi_ref_{array_size}_{num_refs}"),
-        sim_specs: SimSpecs {
-            start: 0.0,
-            stop: 1.0,
-            dt: Dt::Dt(1.0),
-            save_step: Some(Dt::Dt(1.0)),
-            sim_method: SimMethod::Euler,
-            time_units: Some("Month".to_string()),
-        },
-        dimensions: vec![Dimension::indexed(dim_name.to_string(), array_size)],
-        units: vec![],
-        models: vec![simlin_base::datamodel::Model {
-            name: "main".to_string(),
-            sim_specs: None,
-            variables: vec![
-                Variable::Aux(Aux {
-                    ident: "a".to_string(),
-                    equation: Equation::ApplyToAll(vec![dim_name.to_string()], "1.0".to_string()),
-                    documentation: String::new(),
-                    units: None,
-                    gf: None,
-                    ai_state: None,
-                    uid: None,
-                    compat: Compat::default(),
-                }),
-                Variable::Aux(Aux {
-                    ident: "result".to_string(),
-                    equation: Equation::ApplyToAll(vec![dim_name.to_string()], equation),
-                    documentation: String::new(),
-                    units: None,
-                    gf: None,
-                    ai_state: None,
-                    uid: None,
-                    compat: Compat::default(),
-                }),
-            ]
-            .into(),
-            views: vec![],
-            loop_metadata: vec![],
-            groups: vec![],
-            macro_spec: None,
-        }],
-        source: Default::default(),
-        ai_information: None,
-    }
-}
-
-/// Create a project with 2D arrays for broadcasting tests
-fn create_broadcast_project(dim1_size: u32, dim2_size: u32) -> Project {
-    Project {
-        name: format!("broadcast_{}x{}", dim1_size, dim2_size),
-        sim_specs: SimSpecs {
-            start: 0.0,
-            stop: 1.0,
-            dt: Dt::Dt(1.0),
-            save_step: Some(Dt::Dt(1.0)),
-            sim_method: SimMethod::Euler,
-            time_units: Some("Month".to_string()),
-        },
-        dimensions: vec![
-            Dimension::indexed("DimA".to_string(), dim1_size),
-            Dimension::indexed("DimB".to_string(), dim2_size),
-        ],
-        units: vec![],
-        models: vec![simlin_base::datamodel::Model {
-            name: "main".to_string(),
-            sim_specs: None,
-            variables: vec![
-                // 1D array on DimA
-                Variable::Aux(Aux {
-                    ident: "vec_a".to_string(),
-                    equation: Equation::ApplyToAll(vec!["DimA".to_string()], "1.0".to_string()),
-                    documentation: String::new(),
-                    units: None,
-                    gf: None,
-                    ai_state: None,
-                    uid: None,
-                    compat: Compat::default(),
-                }),
-                // 1D array on DimB
-                Variable::Aux(Aux {
-                    ident: "vec_b".to_string(),
-                    equation: Equation::ApplyToAll(vec!["DimB".to_string()], "2.0".to_string()),
-                    documentation: String::new(),
-                    units: None,
-                    gf: None,
-                    ai_state: None,
-                    uid: None,
-                    compat: Compat::default(),
-                }),
-                // 2D result from broadcasting
-                Variable::Aux(Aux {
-                    ident: "matrix".to_string(),
-                    equation: Equation::ApplyToAll(
-                        vec!["DimA".to_string(), "DimB".to_string()],
-                        "vec_a[*] + vec_b[*]".to_string(),
-                    ),
-                    documentation: String::new(),
-                    units: None,
-                    gf: None,
-                    ai_state: None,
-                    uid: None,
-                    compat: Compat::default(),
-                }),
-            ]
-            .into(),
-            views: vec![],
-            loop_metadata: vec![],
-            groups: vec![],
-            macro_spec: None,
-        }],
-        source: Default::default(),
-        ai_information: None,
-    }
-}
-
-/// Compile a datamodel project to bytecode via the incremental path.
-fn compile_project(datamodel: &Project) -> Result<std::sync::Arc<CompiledSimulation>, String> {
-    let mut db = SimlinDb::default();
-    let state = sync_from_datamodel_incremental(&mut db, datamodel, None);
-    compile_project_incremental(
-        &db,
-        state.project,
-        "main",
-        simlin_engine::db::LtmOverlay::Off,
-    )
-    .map_err(|e| e.to_string())
-}
-
-/// Benchmark array sum reduction
-fn bench_array_sum(c: &mut Criterion) {
-    let mut group = c.benchmark_group("array_sum");
-
-    for size in [100, 500, 1000, 5000] {
-        let project = create_sum_project(size);
-        let compiled_bytecode = compile_project(&project).expect("Should compile");
-
-        group.bench_with_input(
-            BenchmarkId::from_parameter(size),
-            &compiled_bytecode,
-            |b, bytecode| {
-                b.iter(|| {
-                    let mut vm = Vm::new(bytecode.clone()).expect("VM creation");
-                    vm.run_to_end().expect("VM run");
-                    black_box(vm.into_results())
-                });
-            },
-        );
-    }
-
     group.finish();
 }
 
-/// Benchmark element-wise addition: a[*] + b[*]
-fn bench_elementwise_add(c: &mut Criterion) {
-    let mut group = c.benchmark_group("elementwise_add");
-
-    for size in [100, 500, 1000, 5000] {
-        let project = create_elementwise_add_project(size);
-        let compiled_bytecode = compile_project(&project).expect("Should compile");
-
-        group.bench_with_input(
-            BenchmarkId::from_parameter(size),
-            &compiled_bytecode,
-            |b, bytecode| {
-                b.iter(|| {
-                    let mut vm = Vm::new(bytecode.clone()).expect("VM creation");
-                    vm.run_to_end().expect("VM run");
-                    black_box(vm.into_results())
-                });
-            },
-        );
-    }
-
-    group.finish();
+fn of_size(size: u32) -> TestProject {
+    TestProject::new("array_ops")
+        .indexed_dimension("Idx", size)
+        .array_const("a[Idx]", 1.0)
+        .array_const("b[Idx]", 2.0)
 }
 
-/// Benchmark multiple references to the same array: a[*] + a[*] + a[*]
-fn bench_same_array_refs(c: &mut Criterion) {
-    let mut group = c.benchmark_group("same_array_refs");
-
-    // Test with 1000 elements and varying number of references
-    let size = 1000;
-    for num_refs in [2, 3, 4, 5] {
-        let project = create_same_array_multi_ref_project(size, num_refs);
-        let compiled_bytecode = compile_project(&project).expect("Should compile");
-
-        group.bench_with_input(
-            BenchmarkId::new("refs", num_refs),
-            &compiled_bytecode,
-            |b, bytecode| {
-                b.iter(|| {
-                    let mut vm = Vm::new(bytecode.clone()).expect("VM creation");
-                    vm.run_to_end().expect("VM run");
-                    black_box(vm.into_results())
-                });
-            },
-        );
-    }
-
-    group.finish();
+fn bench_array_ops(c: &mut Criterion) {
+    let sizes = [100, 500, 1000, 5000];
+    let of = |equation: fn(TestProject) -> TestProject| {
+        let project = |size: &u32| (size.to_string(), equation(of_size(*size)));
+        sizes.iter().map(project).collect()
+    };
+    bench(c, "array_sum", of(|p| p.scalar_aux("total", "SUM(a[*])")));
+    bench(
+        c,
+        "elementwise_add",
+        of(|p| p.array_aux("result[Idx]", "a[*] + b[*]")),
+    );
+    let refs = |n: usize| {
+        let sum = vec!["a[*]"; n].join(" + ");
+        (n.to_string(), of_size(1000).array_aux("result[Idx]", &sum))
+    };
+    bench(c, "same_array_refs", (2..=5).map(refs).collect());
+    let broadcast = |(rows, columns): (u32, u32)| {
+        let project = TestProject::new("broadcast")
+            .indexed_dimension("DimA", rows)
+            .indexed_dimension("DimB", columns)
+            .array_const("vec_a[DimA]", 1.0)
+            .array_const("vec_b[DimB]", 2.0)
+            .array_aux("matrix[DimA,DimB]", "vec_a[DimA] + vec_b[DimB]");
+        (format!("{rows}x{columns}"), project)
+    };
+    let sizes = [(10, 100), (50, 50), (100, 100)];
+    bench(c, "broadcast", sizes.map(broadcast).into());
 }
 
-/// Benchmark broadcasting: vec_a[DimA] + vec_b[DimB] -> matrix[DimA, DimB]
-fn bench_broadcast(c: &mut Criterion) {
-    let mut group = c.benchmark_group("broadcast");
-
-    for (dim1, dim2) in [(10, 100), (50, 50), (100, 100)] {
-        let project = create_broadcast_project(dim1, dim2);
-        let compiled_bytecode = compile_project(&project).expect("Should compile");
-
-        group.bench_with_input(
-            BenchmarkId::new("dims", format!("{}x{}", dim1, dim2)),
-            &compiled_bytecode,
-            |b, bytecode| {
-                b.iter(|| {
-                    let mut vm = Vm::new(bytecode.clone()).expect("VM creation");
-                    vm.run_to_end().expect("VM run");
-                    black_box(vm.into_results())
-                });
-            },
-        );
-    }
-
-    group.finish();
-}
-
-criterion_group!(
-    benches,
-    bench_array_sum,
-    bench_elementwise_add,
-    bench_same_array_refs,
-    bench_broadcast,
-);
-
+criterion_group!(benches, bench_array_ops);
 criterion_main!(benches);

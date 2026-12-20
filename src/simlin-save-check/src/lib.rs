@@ -37,7 +37,7 @@
 //!   itself rewrites (`MODULO(a, b)` and `a mod b`, `PI()` and its value, a
 //!   builtin and its alias). A variable whose equations are spelled otherwise is
 //!   the same when they come to the same for the engine
-//!   ([`simlin_engine::simulation::meanings`]), as `x` and `x[Dim]` do in an
+//!   ([`simlin_engine::meanings`]), as `x` and `x[Dim]` do in an
 //!   equation over `Dim`. Any other difference is a change, even one that
 //!   computes the same.
 //! - **Behaviour** is what the definition does today. When the project
@@ -79,7 +79,7 @@ use simlin_base::datamodel::{
     Stock, Variable, is_lookup_only,
 };
 use simlin_engine::errors::code_and_reason;
-use simlin_engine::simulation::{Meanings, Simulation};
+use simlin_engine::{Meanings, Simulation};
 use simlin_formats::buffa::Message;
 use simlin_formats::data_provider::DataProvider;
 
@@ -210,7 +210,7 @@ impl<'a> Read<'a> {
     /// that is wrong.
     fn of(&self, model: &str, ident: &str) -> Option<String> {
         let mut models = self.models.borrow_mut();
-        let read = || simlin_engine::simulation::meanings(self.project, model);
+        let read = || simlin_engine::meanings(self.project, model);
         let model = models.entry(model.to_string()).or_insert_with(read);
         model.as_ref()?.of(ident)
     }
@@ -2086,9 +2086,9 @@ fn settle(
 /// A project's errors, each as (model, variable, code and reason), in a
 /// stable order.
 fn errors(project: &Project) -> BTreeSet<(Option<String>, Option<String>, String)> {
-    simlin_engine::simulation::diagnostics(project)
+    simlin_engine::diagnostics(project)
         .iter()
-        .filter(|d| d.severity == simlin_engine::db::DiagnosticSeverity::Error)
+        .filter(|d| d.severity == simlin_engine::DiagnosticSeverity::Error)
         .map(|d| {
             let formatted = simlin_engine::errors::format_diagnostic(d);
             let reason = code_and_reason(formatted.code, formatted.details.as_deref());

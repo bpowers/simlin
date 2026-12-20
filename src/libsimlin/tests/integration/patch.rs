@@ -1760,10 +1760,10 @@ fn test_patch_with_preexisting_unit_warnings_succeeds() {
     // model-level inference umbrella, both `Unit` warnings.
     {
         let contents = unsafe { (*proj).datamodel.lock().unwrap() };
-        let diags = simlin_engine::simulation::diagnostics(&contents);
+        let diags = simlin_engine::diagnostics(&contents);
         let has_unit_diags = diags.iter().any(|d| {
-            d.severity == simlin_engine::db::DiagnosticSeverity::Warning
-                && matches!(d.error, simlin_engine::db::DiagnosticError::Unit(_))
+            d.severity == simlin_engine::DiagnosticSeverity::Warning
+                && matches!(d.error, simlin_engine::DiagnosticError::Unit(_))
         });
         assert!(has_unit_diags, "expected unit warnings in the model");
     }
@@ -1845,12 +1845,12 @@ fn test_unrelated_patch_then_sim_specs_keeps_unit_warnings() {
     // Count the Warning-severity unit diagnostics the project reports.
     let unit_warning_count = |proj: *mut SimlinProject| -> usize {
         let contents = unsafe { (*proj).datamodel.lock().unwrap() };
-        let diags = simlin_engine::simulation::diagnostics(&contents);
+        let diags = simlin_engine::diagnostics(&contents);
         diags
             .iter()
             .filter(|d| {
-                d.severity == simlin_engine::db::DiagnosticSeverity::Warning
-                    && matches!(d.error, simlin_engine::db::DiagnosticError::Unit(_))
+                d.severity == simlin_engine::DiagnosticSeverity::Warning
+                    && matches!(d.error, simlin_engine::DiagnosticError::Unit(_))
             })
             .count()
     };
@@ -1995,10 +1995,10 @@ fn test_patch_introducing_new_unit_warning_rejected() {
     // The premise: no unit warnings.
     {
         let contents = unsafe { (*proj).datamodel.lock().unwrap() };
-        let diags = simlin_engine::simulation::diagnostics(&contents);
+        let diags = simlin_engine::diagnostics(&contents);
         let has_unit_diags = diags.iter().any(|d| {
-            matches!(d.error, simlin_engine::db::DiagnosticError::Unit(_))
-                && d.severity == simlin_engine::db::DiagnosticSeverity::Warning
+            matches!(d.error, simlin_engine::DiagnosticError::Unit(_))
+                && d.severity == simlin_engine::DiagnosticSeverity::Warning
         });
         assert!(!has_unit_diags, "should not have unit warnings initially");
     }

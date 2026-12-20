@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use super::generate_relationships;
-use simlin_engine::ltm::LinkPolarity;
+use simlin_engine::loops::LinkPolarity;
 use simlin_formats::json_sdai::Polarity;
 
 #[test]

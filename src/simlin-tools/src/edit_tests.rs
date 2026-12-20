@@ -2894,14 +2894,9 @@ fn a_first_warning_about_units_refuses_the_edit() {
     let refuses = |category: DiagnosticCategoryName| match category {
         DiagnosticCategoryName::UnitConsistency => true,
         DiagnosticCategoryName::Equation | DiagnosticCategoryName::Model => false,
-        // No warning of these categories exists without loops: an assembly
-        // diagnostic is an error, and so is a text that is no units; what is
-        // wrong between variables is a consistency warning of one of them; and a
-        // value that is not a number is the gate's own, an error.
-        DiagnosticCategoryName::UnitDefinition
-        | DiagnosticCategoryName::UnitInference
-        | DiagnosticCategoryName::Assembly
-        | DiagnosticCategoryName::Value => false,
+        // No warning of these categories exists: a text that is no units is an
+        // error, and a value that is not a number is the gate's own, an error.
+        DiagnosticCategoryName::UnitDefinition | DiagnosticCategoryName::Value => false,
     };
     // (the category, an edit that gives the unit-clean model a warning of it):
     // of an equation, of a flow, and of a flow into a stock that says no units.

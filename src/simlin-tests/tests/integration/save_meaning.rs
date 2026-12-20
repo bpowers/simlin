@@ -34,7 +34,7 @@ use std::io::BufReader;
 
 use simlin_base::Results;
 use simlin_base::datamodel::Project;
-use simlin_engine::simulation::Simulation;
+use simlin_engine::Simulation;
 use simlin_formats::buffa::Message;
 use simlin_save_check::{ChangeKind, SaveFormat, check_save, column_variable};
 

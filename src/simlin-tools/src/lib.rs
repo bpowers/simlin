@@ -53,6 +53,7 @@ mod battery;
 mod behavior;
 mod catalog;
 mod changes;
+mod dominance;
 mod edit;
 mod evidence;
 mod experiment;

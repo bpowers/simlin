@@ -8,8 +8,8 @@
 
 use crate::mdl::{parse_mdl, project_to_mdl};
 use simlin_base::datamodel::Project;
-use simlin_engine::simulation::Simulation;
-use simlin_engine::test_common::{collect_results, run_as_a_host_does};
+use simlin_engine::Simulation;
+use simlin_engine::test_common::{collect_results, simulate};
 
 const CONTROL: &str =
     "INITIAL TIME = 0 ~~|\nFINAL TIME = 1 ~~|\nTIME STEP = 1 ~~|\nSAVEPER = TIME STEP ~~|\n";
@@ -18,7 +18,7 @@ const DIMENSIONS: &str =
 
 /// Each value of a run at its end, by name, the clock's aside.
 fn values(project: &Project, what: &str) -> Vec<(String, f64)> {
-    let run = run_as_a_host_does(project, "main").unwrap_or_else(|e| panic!("{what}: {e}"));
+    let run = simulate(project, "main").unwrap_or_else(|e| panic!("{what}: {e}"));
     let mut all: Vec<(String, f64)> = collect_results(&run)
         .into_iter()
         .filter(|(name, _)| name.contains('[') || ["one", "all"].contains(&&name[..]))

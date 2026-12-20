@@ -32,7 +32,7 @@ use serde::{Deserialize, Serialize};
 use schemars::JsonSchema;
 
 use simlin_base::datamodel::{self, Equation, Variable};
-use simlin_engine::ltm::LinkPolarity;
+use simlin_engine::loops::LinkPolarity;
 
 use super::evidence::{DiagnosticReport, display_name, window};
 use super::outline::{AuxKind, aux_kind, dimensions};

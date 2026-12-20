@@ -2012,45 +2012,6 @@ mod tests {
         assert_eq!(project.sim_specs.time_units, Some("days".to_string()));
     }
 
-    /// A lowered expression turned back into a parsed one names each variable
-    /// as itself, a name with a literal period in it included: the link scores
-    /// LTM generates from one are the scores of the same model under a plain
-    /// name, with nothing declined.
-    #[test]
-    fn a_lowered_expression_names_a_variable_with_a_period_as_itself() {
-        use simlin_engine::db::{LtmOverlay, SimlinDb, collect_all_diagnostics};
-
-        let link_score = |rate: &str| {
-            let project = TestProject::new("period")
-                .aux(rate, "0.1", None)
-                .aux("cap", "100", None)
-                .flow(
-                    "inflow",
-                    &format!("level * {rate} * (1 - level / cap)"),
-                    None,
-                )
-                .stock("level", "10", &["inflow"], &[], None)
-                .build_datamodel();
-            let mut db = SimlinDb::default();
-            let source = db.sync(&project);
-            let rows: Vec<String> = collect_all_diagnostics(&db, source, LtmOverlay::On)
-                .iter()
-                .map(|d| format!("{:?}: {:?}", d.variable, d.reason()))
-                .collect();
-            assert!(rows.is_empty(), "{rate}: {rows:#?}");
-            let compiled =
-                simlin_engine::db::compile_project_incremental(&db, source, "main", LtmOverlay::On)
-                    .expect("the model compiles under LTM");
-            let mut vm = simlin_engine::Vm::new((*compiled).clone()).expect("a vm");
-            vm.run_to_end().expect("it runs");
-            let results = simlin_engine::test_common::collect_results(&vm.into_results());
-            results["$\u{205A}ltm\u{205A}link_score\u{205A}level\u{2192}inflow"].clone()
-        };
-        let plain = link_score("rate_x");
-        assert!(plain.iter().any(|score| *score != 0.0), "{plain:?}");
-        assert_eq!(link_score("\"rate.x\""), plain);
-    }
-
     /// The specs an edit sets are the specs the root model runs under, whether
     /// or not the model carried specs of its own, which override the
     /// project's, and whatever the root is called. Another model's own specs
@@ -2066,8 +2027,7 @@ mod tests {
             time_units: None,
         };
         let last_time = |project: &datamodel::Project, model: &str| {
-            let run =
-                simlin_engine::test_common::run_as_a_host_does(project, model).expect("it runs");
+            let run = simlin_engine::test_common::simulate(project, model).expect("it runs");
             let results = simlin_engine::test_common::collect_results(&run);
             results["time"].last().copied()
         };
@@ -3526,7 +3486,7 @@ mod tests {
     }
 
     fn reader_value(project: &datamodel::Project) -> f64 {
-        let series = TestProject::from_datamodel(project.clone()).vm_result("reader");
+        let series = TestProject::from_datamodel(project.clone()).series("reader");
         *series.last().expect("reader produced no samples")
     }
 
@@ -3570,7 +3530,10 @@ mod tests {
 
         // The project must still compile and simulate (the module is now
         // unwired, so its input falls back to the port default of 0).
-        TestProject::from_datamodel(project.clone()).assert_compiles_incremental();
+        assert_eq!(
+            TestProject::from_datamodel(project.clone()).error_diagnostics(),
+            []
+        );
         assert!((reader_value(&project) - 0.0).abs() < 1e-6);
     }
 
@@ -3711,7 +3674,7 @@ mod tests {
 
         // The input must still resolve (the engine strips the new prefix and
         // wires local_input into the child port), so the project still compiles.
-        TestProject::from_datamodel(project).assert_compiles_incremental();
+        assert_eq!(TestProject::from_datamodel(project).error_diagnostics(), []);
     }
 
     /// `canonicalize_module` canonicalized only the module ident, leaving the

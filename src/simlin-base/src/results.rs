@@ -462,6 +462,45 @@ mod tests {
         assert_eq!(specs.method, Method::RungeKutta4);
     }
 
+    /// A table's columns are the series that have a name, each in its place, and one
+    /// that has none is left out. With a reference there is a `series` column, and a
+    /// row of each for every step, blank where the reference has no such series.
+    #[test]
+    fn a_table_has_the_columns_with_a_name() {
+        let table = |names: &[(&str, usize)], data: [f64; 6]| {
+            let offsets = names.iter().map(|&(n, at)| (Ident::new(n), at)).collect();
+            let specs = Specs {
+                start: 0.0,
+                stop: 1.0,
+                dt: 1.0,
+                save_step: 1.0,
+                method: Method::Euler,
+                n_chunks: 2,
+            };
+            let data = Box::new(data);
+            let (step_size, step_count, is_vensim) = (3, 2, false);
+            Results {
+                offsets,
+                data,
+                step_size,
+                step_count,
+                specs,
+                is_vensim,
+            }
+        };
+        let written = |results: &Results, reference| {
+            let mut out = Vec::new();
+            results.write_tsv(&mut out, reference).unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        let run = table(&[("y", 2), ("time", 0)], [0.0, 9.0, 5.0, 1.0, 9.0, 5.5]);
+        assert_eq!(written(&run, None), "time\ty\n0\t5\n1\t5.5\n");
+        let other = table(&[("time", 0)], [0.0, 9.0, 9.0, 1.0, 9.0, 9.0]);
+        let both =
+            "series\ttime\ty\nreference\t0\t\nsimlin\t0\t5\nreference\t1\t\nsimlin\t1\t5.5\n";
+        assert_eq!(written(&run, Some(&other)), both);
+    }
+
     #[test]
     fn results_iter_yields_correct_steps() {
         let specs = Specs {

@@ -132,7 +132,7 @@ mod tests {
     use buffa::Message;
     use simlin_base::canonicalize;
     use simlin_base::datamodel::Variable;
-    use simlin_engine::test_common::{collect_results, run_as_a_host_does};
+    use simlin_engine::test_common::{collect_results, simulate};
 
     /// A model whose stock, its flow and what sets the flow have a period in
     /// their names, spelled by `spell` where a project holds a name and as
@@ -166,7 +166,7 @@ mod tests {
 
     /// Each variable's last value, by canonical name.
     fn run(project: &Project) -> Vec<(String, f64)> {
-        let run = run_as_a_host_does(project, "main")
+        let run = simulate(project, "main")
             .unwrap_or_else(|err| panic!("does not run: {err}\n{project:#?}"));
         let series = collect_results(&run);
         let mut ends: Vec<(String, f64)> = project.models[0]

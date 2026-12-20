@@ -11,36 +11,18 @@ crate-type = ["rlib"]
 [features]
 default = ["ai_info"]
 ai_info = ["dep:ed25519", "dep:base64"]
-# Compiles in the `generate_loop_score_variables` loop-score tracing
-# instrumentation (per-loop cumulative equation bytes + RSS sampling), a
-# benchmarking/diagnostic aid only. Off by default so production builds carry
-# no /proc/self/status read, env lookup, or eprintln! dead code. Enable with
-# `--features ltm_bench` when running the `ltm_full_bench` example.
-ltm_bench = []
 # Compiles in what OTHER crates' tests use: `test_common` (the `TestProject`
-# model builder), `testutils`, and the builders and limit overrides they drive
-# the compiler with. Those tests build against this crate as an external
-# dependency, where `cfg(test)` items do not exist. Un-gated, they would ship in
-# every release build (GH #925). Consumers add it through a `[dev-dependencies]`
-# edge, so a normal `cargo build` never sees it.
+# model builder) and `testutils`. Those tests build against this crate as an
+# external dependency, where `cfg(test)` items do not exist. Un-gated, they would
+# ship in every release build (GH #925). Consumers add it through a
+# dev-dependency, so a normal `cargo build` never sees it.
 test-support = []
 
 [dependencies]
 simlin-base = { version = "0.1", path = "../simlin-base" }
 simlin-compiler = { version = "0.1", path = "../simlin-compiler" }
-smallvec = { version = "1", features = [ "union" ] }
 ed25519 = { version = "3", optional = true }
 base64 = { version = "0.22", optional = true }
-serde = { version = "1", features = ["derive"] }
-
-# 0.28.5 is the floor: earlier 0.28 releases can free an interned value's
-# storage while it is in use (RUSTSEC-2026-0308).
-salsa = "0.28.5"
-# Insertion-order-preserving map. Used for `LtmVariablesResult.loop_partitions`
-# so the post-sim rel-loop-score denominator sums in the loops' emission order
-# (bit-for-bit parity with the pre-#461 compile-time emitter; GH #468). Already
-# in the dependency tree via salsa, which also provides its `salsa::Update` impl.
-indexmap = "2"
 
 [dev-dependencies]
 simlin-base = { path = "../simlin-base", features = ["test-support"] }

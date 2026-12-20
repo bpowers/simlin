@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 
 use super::*;
 use simlin_base::datamodel::{self, Variable};
-use simlin_engine::simulation::Simulation;
+use simlin_engine::Simulation;
 use simlin_engine::test_common::TestProject;
 
 /// The reads of `project`'s first model.

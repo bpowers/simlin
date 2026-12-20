@@ -697,8 +697,8 @@ mod tests {
     /// The final value of every column of `source`'s run, by name.
     fn final_values(source: &str) -> std::collections::BTreeMap<String, f64> {
         let project = crate::compat::open_systems(source).expect("the model reads");
-        let results = simlin_engine::test_common::run_as_a_host_does(&project, "main")
-            .expect("the model runs");
+        let results =
+            simlin_engine::test_common::simulate(&project, "main").expect("the model runs");
         let last = results.iter().next_back().expect("a last step").to_vec();
         results
             .offsets
@@ -1272,7 +1272,7 @@ mod tests {
         let model = parse(&contents).unwrap_or_else(|e| panic!("{name}: parse failed: {e:?}"));
         let project =
             translate(&model, 5).unwrap_or_else(|e| panic!("{name}: translate failed: {e:?}"));
-        simlin_engine::simulation::Simulation::compile(&project, "main")
+        simlin_engine::Simulation::compile(&project, "main")
             .unwrap_or_else(|e| panic!("{name}: compilation failed: {e:?}"));
         project
     }
@@ -1664,7 +1664,7 @@ mod tests {
         };
         let project = translate(&model, 3).unwrap();
 
-        let results = simlin_engine::test_common::run_as_a_host_does(&project, "main").unwrap();
+        let results = simlin_engine::test_common::simulate(&project, "main").unwrap();
 
         // After 1 step: A should lose 3 (1+2), B should gain 3
         let a_offset = results.offsets[&simlin_base::common::Ident::new("a")];
@@ -1804,7 +1804,7 @@ mod tests {
         };
         let project = translate(&model, 3).unwrap();
 
-        let results = simlin_engine::test_common::run_as_a_host_does(&project, "main").unwrap();
+        let results = simlin_engine::test_common::simulate(&project, "main").unwrap();
 
         let b_off = results.offsets[&simlin_base::common::Ident::new("b")];
         let rows: Vec<&[f64]> = results.iter().collect();

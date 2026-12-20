@@ -3719,21 +3719,14 @@ mod identifier_part_iterator_tests {
 pub enum UnitError {
     /// A syntax error in a `<units>` string. The reason rides on the
     /// `EquationError` itself, like every other error this crate raises --
-    /// `ConsistencyError` and `InferenceError` carry their own only because
-    /// neither has an `EquationError` to put it on.
+    /// `ConsistencyError` carries its own only because it has no `EquationError`
+    /// to put it on.
     DefinitionError(EquationError),
     /// A dimensional inconsistency: its code, the span it was found at, the
     /// reason, and the element of an arrayed variable whose own equation the
     /// span indexes (its canonical key), `None` for an equation every element
     /// follows.
     ConsistencyError(ErrorCode, Loc, Option<String>, Option<String>),
-    /// For inference errors that may span multiple variables.
-    /// Each source is (variable_identifier, optional_location_in_that_equation).
-    InferenceError {
-        code: ErrorCode,
-        sources: Vec<(String, Option<Loc>)>,
-        details: Option<String>,
-    },
 }
 
 impl fmt::Display for UnitError {
@@ -3745,33 +3738,6 @@ impl fmt::Display for UnitError {
                     write!(f, "unit consistency:{loc}:{err} -- {details}")
                 } else {
                     write!(f, "unit consistency:{loc}:{err}")
-                }
-            }
-            UnitError::InferenceError {
-                code,
-                sources,
-                details,
-            } => {
-                // Format sources as "var@loc" or just "var" if no location
-                let sources_str = if sources.is_empty() {
-                    "unknown".to_string()
-                } else {
-                    sources
-                        .iter()
-                        .map(|(var, loc)| {
-                            if let Some(loc) = loc {
-                                format!("'{var}'@{loc}")
-                            } else {
-                                format!("'{var}'")
-                            }
-                        })
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                };
-                if let Some(details) = details {
-                    write!(f, "unit inference [{sources_str}]: {code} -- {details}")
-                } else {
-                    write!(f, "unit inference [{sources_str}]: {code}")
                 }
             }
         }
@@ -3863,74 +3829,4 @@ fn an_error_displays_as_its_reason() {
     );
     // The code's name is `ErrorCode`'s `Display`, kept for summaries.
     assert_eq!(bare.code.to_string(), "circular_dependency");
-}
-
-#[test]
-fn test_unit_error_inference_display() {
-    use crate::ast::Loc;
-
-    // Test InferenceError with no sources (edge case)
-    let err = UnitError::InferenceError {
-        code: ErrorCode::UnitMismatch,
-        sources: vec![],
-        details: None,
-    };
-    let display = format!("{err}");
-    assert!(
-        display.contains("unknown"),
-        "Empty sources should show 'unknown'"
-    );
-    assert!(display.contains("unit_mismatch"));
-
-    // Test InferenceError with single source, no location
-    let err = UnitError::InferenceError {
-        code: ErrorCode::UnitMismatch,
-        sources: vec![("my_var".to_string(), None)],
-        details: None,
-    };
-    let display = format!("{err}");
-    assert!(display.contains("'my_var'"), "Should contain variable name");
-    assert!(!display.contains("@"), "Should not have @ when no location");
-
-    // Test InferenceError with single source, with location
-    let err = UnitError::InferenceError {
-        code: ErrorCode::UnitMismatch,
-        sources: vec![("my_var".to_string(), Some(Loc::new(5, 10)))],
-        details: None,
-    };
-    let display = format!("{err}");
-    assert!(
-        display.contains("'my_var'@"),
-        "Should contain variable with @ for location"
-    );
-    assert!(
-        display.contains("5:10"),
-        "Should contain location 5:10, got: {}",
-        display
-    );
-
-    // Test InferenceError with multiple sources
-    let err = UnitError::InferenceError {
-        code: ErrorCode::UnitMismatch,
-        sources: vec![
-            ("var_a".to_string(), Some(Loc::new(0, 5))),
-            ("var_b".to_string(), None),
-        ],
-        details: Some("conflicting units".to_string()),
-    };
-    let display = format!("{err}");
-    assert!(display.contains("'var_a'@"));
-    assert!(display.contains("'var_b'"));
-    assert!(
-        display.contains(", "),
-        "Should have comma-separated sources"
-    );
-    assert!(
-        display.contains("conflicting units"),
-        "Should contain details"
-    );
-    assert!(
-        display.contains("--"),
-        "Should have -- separator for details"
-    );
 }

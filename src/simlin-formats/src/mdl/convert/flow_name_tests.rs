@@ -8,7 +8,7 @@
 
 use crate::mdl::parse_mdl;
 use simlin_base::datamodel::{Project, Variable};
-use simlin_engine::test_common::{collect_results, run_as_a_host_does};
+use simlin_engine::test_common::{collect_results, simulate};
 
 const CONTROL: &str =
     "INITIAL TIME = 0 ~~|\nFINAL TIME = 1 ~~|\nTIME STEP = 1 ~~|\nSAVEPER = TIME STEP ~~|\n";
@@ -26,8 +26,8 @@ const NAMES: &[&str] = &[
 
 /// Where the project's one stock is after a step of one.
 fn stock_after_a_step(project: &Project, source: &str) -> f64 {
-    let run = run_as_a_host_does(project, "main")
-        .unwrap_or_else(|err| panic!("{source}\ndoes not run: {err}"));
+    let run =
+        simulate(project, "main").unwrap_or_else(|err| panic!("{source}\ndoes not run: {err}"));
     let series = collect_results(&run);
     let mut stocks = project.models[0]
         .variables

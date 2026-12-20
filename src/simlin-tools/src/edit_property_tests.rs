@@ -18,8 +18,8 @@ use serde_json::{Value, json};
 use crate::test_support::Host;
 use crate::{Session, ToolOutput};
 use simlin_base::datamodel::{self, Variable};
-use simlin_engine::db::DiagnosticSeverity;
-use simlin_engine::simulation::Compilation;
+use simlin_engine::Compilation;
+use simlin_engine::DiagnosticSeverity;
 use simlin_engine::test_common::TestProject;
 
 struct Rng(u64);

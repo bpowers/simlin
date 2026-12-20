@@ -6,6 +6,7 @@
 
 use simlin_base::datamodel::{Equation, Project};
 use simlin_engine::test_common::TestProject;
+use simlin_engine::{Compilation, loops};
 
 const CONTROL: &str =
     "INITIAL TIME = 0 ~~|\nFINAL TIME = 2 ~~|\nTIME STEP = 1 ~~|\nSAVEPER = 1 ~~|\n";
@@ -24,7 +25,7 @@ fn equation(project: &Project, ident: &str) -> Equation {
 
 fn run(project: &Project) -> std::collections::HashMap<String, Vec<f64>> {
     TestProject::from_datamodel(project.clone())
-        .run_vm()
+        .simulate()
         .expect("the model runs")
 }
 
@@ -140,14 +141,12 @@ fn an_element_equation_is_compared_at_its_element() {
     }
 }
 
-/// Every MDL file of the corpus scores the same loops, with the same loop
-/// scores, the same loops found by the model's analysis and the same LTM
-/// diagnostics, opened with the compaction as opened with each variable left
-/// as the reader writes it out: a variable kept as one equation is the same
-/// model to loop analysis as it is to the run. Every file that runs under
-/// loop analysis is compared, those the compaction leaves as they were
-/// included, and the floors keep the comparison from passing on a corpus
-/// that has lost its loops.
+/// Every MDL file of the corpus has the same loops, with the same scores, opened
+/// with the compaction as opened with each variable left as the reader writes it
+/// out: a variable kept as one equation is the same model to loop analysis as it is
+/// to the run. Every file that runs is compared, those the compaction leaves as they
+/// were included, and the floors keep the comparison from passing on a corpus that
+/// has lost its loops.
 #[test]
 #[ignore = "runs loop analysis on every MDL file of the corpus twice; run under the gates profile"]
 fn the_corpus_scores_the_same_loops_compacted_or_not() {
@@ -185,29 +184,36 @@ fn the_corpus_scores_the_same_loops_compacted_or_not() {
             continue;
         };
         let changed = per_element != opened;
-        let (before, after) = (
-            simlin_engine::ltm_loop_scores_test_support::loop_scores(&per_element),
-            simlin_engine::ltm_loop_scores_test_support::loop_scores(&opened),
-        );
+        // Each loop as a text, in which what is no number is the same as itself.
+        let loops_of = |project: &Project| -> Result<Vec<String>, String> {
+            let main = project.default_model_name();
+            let found = loops::analyze(&Compilation::new(project, main), None);
+            match &found.error {
+                Some(error) => Err(error.clone()),
+                None => Ok(found
+                    .list()
+                    .loops
+                    .iter()
+                    .map(|l| format!("{l:?}"))
+                    .collect()),
+            }
+        };
+        let (before, after) = (loops_of(&per_element), loops_of(&opened));
         match (&before, &after) {
             (Ok(b), Ok(a)) => {
                 compared += 1;
-                let found = b.loops.len().max(b.discovered.len());
-                loops += found;
+                loops += b.len();
                 if changed {
                     compacted += 1;
-                    compacted_loops += found;
+                    compacted_loops += b.len();
                 }
                 if a != b {
+                    let differs = b.iter().zip(a).find(|(b, a)| b != a);
                     differ.push(format!(
-                        "{}: {} loops scored, {} compacted; {} loops found, {}; diagnostics {} then {}",
+                        "{}: {} loops, then {}; {differs:?}",
                         path.display(),
-                        b.loops.len(),
-                        a.loops.len(),
-                        b.discovered.len(),
-                        a.discovered.len(),
-                        b.diagnostics.len(),
-                        a.diagnostics.len()
+                        b.len(),
+                        a.len()
                     ));
                 }
             }

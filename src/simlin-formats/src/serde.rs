@@ -3213,9 +3213,11 @@ fn test_quoted_period_ident_simulates_after_deserialize_690() {
     // DoesNotExist/NotSimulatable error, and the period-named variable must
     // produce its expected value (1.5), with the referrer reading it (3.0).
     let project = TestProject::from_datamodel(reloaded);
-    project.assert_compiles_incremental();
-    project.assert_vm_scalar_result("goal_1\u{2024}5_for_temperature", 1.5);
-    project.assert_vm_scalar_result("referrer", 3.0);
+    assert_eq!(
+        project.series("goal_1\u{2024}5_for_temperature").last(),
+        Some(&1.5)
+    );
+    assert_eq!(project.series("referrer").last(), Some(&3.0));
 }
 
 /// The migration is idempotent and round-trip stable (#690 step 5): once a
@@ -3252,7 +3254,10 @@ fn test_quoted_period_ident_deserialize_is_idempotent_690() {
 
     // Still simulates after the second round-trip.
     let project = TestProject::from_datamodel(twice);
-    project.assert_vm_scalar_result("goal_1\u{2024}5_for_temperature", 1.5);
+    assert_eq!(
+        project.series("goal_1\u{2024}5_for_temperature").last(),
+        Some(&1.5)
+    );
 }
 
 /// Guardrail for the `ModuleReference` carve-out (#690): a raw `.` in a stored
@@ -3321,10 +3326,9 @@ fn test_period_dimension_name_simulates_after_deserialize_690() {
     }
 
     let project = TestProject::from_datamodel(reloaded);
-    project.assert_compiles_incremental();
     // Each element of the A2A is 7 (no BadDimensionName).
-    project.assert_vm_scalar_result("arr[a1]", 7.0);
-    project.assert_vm_scalar_result("arr[a2]", 7.0);
+    assert_eq!(project.series("arr[a1]").last(), Some(&7.0));
+    assert_eq!(project.series("arr[a2]").last(), Some(&7.0));
 }
 
 /// End-to-end regression for issue #690 (element-subscript symmetry): a 2022
@@ -3371,12 +3375,11 @@ fn test_period_element_subscript_resolves_after_deserialize_690() {
     let reloaded = deserialize(serialize(&datamodel).unwrap()).unwrap();
 
     let project = TestProject::from_datamodel(reloaded);
-    project.assert_compiles_incremental();
     // The period-named element resolves to its per-element value (42), NOT the
     // 0.0 default -- proving the subscript reference migrated to match the
     // migrated element declaration.
-    project.assert_vm_scalar_result("arr[fig\u{2024}_3]", 42.0);
-    project.assert_vm_scalar_result("arr[a1]", 10.0);
+    assert_eq!(project.series("arr[fig\u{2024}_3]").last(), Some(&42.0));
+    assert_eq!(project.series("arr[a1]").last(), Some(&10.0));
 }
 
 #[test]

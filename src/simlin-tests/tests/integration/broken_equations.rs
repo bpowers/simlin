@@ -16,8 +16,8 @@ use proptest::prelude::*;
 use proptest::sample::{Index, select};
 use simlin_base::ErrorCode;
 use simlin_base::datamodel::Project;
-use simlin_engine::db::{Diagnostic, DiagnosticSeverity};
-use simlin_engine::simulation::diagnostics;
+use simlin_engine::diagnostics;
+use simlin_engine::{Diagnostic, DiagnosticSeverity};
 
 /// Where in the model an equation is.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -164,7 +164,7 @@ fn use_it(project: &Project) -> BTreeSet<String> {
         Ok(mut run) => drop(run.run_to_end()),
         Err(refusal) => refused.extend(words_of(&refusal)),
     }
-    let compilation = simlin_engine::simulation::Compilation::new(project, "main");
+    let compilation = simlin_engine::Compilation::new(project, "main");
     let budget = Some(std::time::Duration::from_millis(200));
     simlin_engine::loops::analyze(&compilation, budget);
     refused

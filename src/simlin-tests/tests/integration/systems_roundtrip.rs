@@ -8,7 +8,7 @@
 //! to systems format, re-parses the written output, re-translates, and
 //! simulates -- comparing results against expected CSV output.
 
-use simlin_engine::simulation::Simulation;
+use simlin_engine::Simulation;
 
 use crate::test_helpers::{ensure_results, try_simulated};
 

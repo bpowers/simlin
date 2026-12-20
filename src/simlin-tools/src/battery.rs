@@ -99,8 +99,8 @@ use simlin_base::common::{Canonical, Ident};
 use simlin_base::datamodel::{self, Equation, UnitMap, Variable};
 use simlin_base::lexer::LexerType;
 use simlin_base::results::Results;
-use simlin_engine::db::DiagnosticCategory;
-use simlin_engine::simulation::units::UnitReader;
+use simlin_engine::DiagnosticCategory;
+use simlin_engine::units::UnitReader;
 
 use super::behavior::{
     BehaviorMode, Damping, Direction, ModeKind, Shape, magnitude, residue_bound, shape_at,
@@ -1598,7 +1598,7 @@ impl Units {
             time.push(model_time.clone());
         }
         let model_name = simlin_base::canonicalize(&model.name).into_owned();
-        let warned = simlin_engine::simulation::units::check(project)
+        let warned = simlin_engine::units::check(project)
             .into_iter()
             .filter(|d| simlin_base::canonicalize(&d.model) == model_name)
             .filter(|d| d.category() == DiagnosticCategory::UnitConsistency)
@@ -2933,9 +2933,7 @@ fn units_check(evidence: &mut Evidence, ws: &Workspace<'_>, model: &datamodel::M
         .filter(|d| {
             matches!(
                 d.category,
-                DiagnosticCategoryName::UnitDefinition
-                    | DiagnosticCategoryName::UnitConsistency
-                    | DiagnosticCategoryName::UnitInference
+                DiagnosticCategoryName::UnitDefinition | DiagnosticCategoryName::UnitConsistency
             )
         })
         .map(|d| d.id)

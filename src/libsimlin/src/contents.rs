@@ -43,7 +43,7 @@ use std::sync::Arc;
 
 use simlin_base::datamodel;
 use simlin_edit::editing;
-use simlin_engine::simulation::{Compilation, Reads};
+use simlin_engine::{Compilation, Reads};
 
 /// What each variable of a model reads, by its canonical name.
 pub(crate) type ModelReads = Arc<BTreeMap<String, Reads>>;

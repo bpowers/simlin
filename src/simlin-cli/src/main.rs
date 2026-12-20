@@ -29,7 +29,7 @@ use simlin_engine::errors::{
     format_simulation_error,
 };
 use simlin_engine::loops::{LoopAnalysis, LoopPolarity, LoopSummary};
-use simlin_engine::simulation::{Compilation, loop_advice};
+use simlin_engine::{Compilation, loop_advice};
 use simlin_formats::buffa::Message;
 use simlin_formats::data_provider::FilesystemDataProvider;
 #[cfg(test)]
@@ -1213,7 +1213,7 @@ mod open_vensim_model_tests {
 #[cfg(test)]
 mod diagnostic_reporting_tests {
     use super::*;
-    use simlin_engine::simulation::Simulation;
+    use simlin_engine::Simulation;
 
     /// What `simulate` has to say of a model that it is asked for the loops of.
     fn cli_diagnostics(project: &DatamodelProject) -> FormattedErrors {
@@ -1352,8 +1352,9 @@ mod diagnostic_reporting_tests {
         let simulation = Simulation::compile(&crowd, "main").expect("it compiles");
         let mut run = simulation.run().expect("it runs");
         run.run_to_end().expect("it runs");
-        let history = run.history().expect("it has one");
-        let stopped = simulation.loops_of(&history, &mut || false).expect("loops");
+        let stopped = simulation
+            .loops_of(&run.history(), &mut || false)
+            .expect("loops");
         let first = &loop_report(&stopped)[0];
         assert!(
             first.ends_with(" feedback loops, of more than are known:"),

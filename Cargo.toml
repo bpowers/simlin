@@ -109,13 +109,6 @@ strip = false
 #     (~80% of the slowest one is `resvg::filter::morphology::apply`, per
 #     `perf`, with the un-inlined `u8::max` inside it alone at ~35%). Pinning
 #     the stack takes the 16 tests that render a PNG from 2.52s to 0.33s.
-#   - salsa/hashbrown/indexmap: the incremental compilation substrate. Every
-#     model any test compiles goes through salsa's query engine and its
-#     indexmap-backed dependency edges, so this is the one pin that is spread
-#     across the whole suite rather than concentrated in a few tests: it cuts
-#     ~17% of BOTH engine test binaries' CPU. Note this `hashbrown` is the
-#     standalone crate behind indexmap and salsa, not the copy vendored into
-#     std, so `std::collections::HashMap` is unaffected.
 #   - rand and the ChaCha generator under it: a diagram's search draws several
 #     numbers for every change it tries, and unoptimized vector intrinsics are
 #     nearly half of what it takes (`perf`). Pinning them takes the workspace's tests
@@ -158,15 +151,6 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.svgtypes]
-opt-level = 3
-
-[profile.dev.package.salsa]
-opt-level = 3
-
-[profile.dev.package.hashbrown]
-opt-level = 3
-
-[profile.dev.package.indexmap]
 opt-level = 3
 
 [profile.dev.package.rand]

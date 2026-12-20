@@ -12,8 +12,8 @@
 
 use simlin_base::canonicalize;
 use simlin_base::datamodel::Project;
-use simlin_engine::db::Diagnostic;
-use simlin_engine::simulation::units::check;
+use simlin_engine::Diagnostic;
+use simlin_engine::units::check;
 
 use crate::corpus::{corpus, open};
 

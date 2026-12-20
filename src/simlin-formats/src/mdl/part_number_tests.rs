@@ -41,7 +41,7 @@ fn printed(project: &Project) -> Vec<String> {
 
 fn run(project: &Project) -> Vec<(String, Vec<f64>)> {
     let mut series: Vec<(String, Vec<f64>)> = TestProject::from_datamodel(project.clone())
-        .run_vm()
+        .simulate()
         .expect("the model runs")
         .into_iter()
         .filter(|(name, _)| name.contains('['))
