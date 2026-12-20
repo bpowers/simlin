@@ -28,6 +28,7 @@ import { requestLogger } from './request-logger';
 import { createProjectRouteHandler } from './route-handlers';
 import { initializeServerDependencies } from './server-init';
 import { getStaticDirectory, validateStaticDirectory } from './static-config';
+import { forgetUnparsedBody } from './unparsed-body';
 
 // redefinition from Helmet, as they don't export it
 interface ContentSecurityPolicyDirectiveValueFunction {
@@ -224,6 +225,7 @@ class App {
         extended: false,
       }),
     );
+    this.app.use(forgetUnparsedBody);
 
     this.app.use(favicon(path.join(staticDir, 'favicon.ico')));
 

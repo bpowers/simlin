@@ -32,6 +32,7 @@ const baseConfig = {
       setTimeout: 'readonly',
       clearTimeout: 'readonly',
       setImmediate: 'readonly',
+      queueMicrotask: 'readonly',
       requestAnimationFrame: 'readonly',
       JSX: 'readonly',
       customElements: 'readonly',

@@ -43,7 +43,19 @@ export function Tabs(props: TabsProps): React.ReactElement {
   const { className, value, onChange, children, ...rest } = props;
   const ariaLabel = rest['aria-label'];
 
+  // Radix asks twice for one press: it focuses the pressed tab, which selects
+  // it, and then selects it for the press. Both come before React renders the
+  // first, and a parent that saves an edit on a change of tab would save two.
+  const asked = React.useRef<string | undefined>(undefined);
+
   const handleValueChange = (newValue: string): void => {
+    if (asked.current === newValue) {
+      return;
+    }
+    asked.current = newValue;
+    queueMicrotask(() => {
+      asked.current = undefined;
+    });
     const syntheticEvent = {} as React.SyntheticEvent;
     onChange(syntheticEvent, Number(newValue));
   };

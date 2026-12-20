@@ -45,11 +45,14 @@ describe('Dialog', () => {
   // A primary-button press outside the layer does not dismiss on pointerdown:
   // Radix waits for the matching `click` so a press that drags back inside (a
   // text selection started on the backdrop) does not close the dialog. Fire the
-  // full sequence a real pointer produces, not just the pointer half of it.
-  const clickOutside = () => {
+  // full sequence a real pointer produces, not just the pointer half of it. It
+  // answers a click that a script made a moment after it, so nothing can be said
+  // of the dialog before then.
+  const clickOutside = async () => {
     fireEvent.pointerDown(document.body);
     fireEvent.pointerUp(document.body);
     fireEvent.click(document.body);
+    await nextTick();
   };
 
   test('a pointer-down outside dismisses the dialog by default', async () => {
@@ -61,7 +64,7 @@ describe('Dialog', () => {
     );
     await nextTick();
 
-    clickOutside();
+    await clickOutside();
 
     expect(onClose).toHaveBeenCalled();
   });
@@ -78,7 +81,7 @@ describe('Dialog', () => {
     );
     await nextTick();
 
-    clickOutside();
+    await clickOutside();
 
     expect(onClose).not.toHaveBeenCalled();
   });

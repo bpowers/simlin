@@ -13,14 +13,14 @@
   },
   "dependencies": {
     "@simlin/diagram": "workspace:*",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "eslint": "^9.0.0",
-    "@types/react": "^19.0.0",
-    "prettier": "^3.8.1",
-    "rspress": "^1.44.0",
+    "eslint": "^9.39.5",
+    "@types/react": "^19.3.4",
+    "prettier": "^3.10.3",
+    "rspress": "^1.47.2",
     "typescript": "npm:@typescript/typescript6@^6.0.2"
   },
   "browserslist": {

@@ -11,13 +11,13 @@
   "main": "src/server/lib",
   "packageManager": "pnpm@10.6.0",
   "devDependencies": {
-    "@playwright/test": "^1.58.1",
+    "@playwright/test": "^1.66.0",
     "@types/node": "^24.19.5",
     "@typescript/native": "npm:typescript@^7.0.2",
-    "prettier": "^3.8.1",
+    "prettier": "^3.10.3",
     "ts-protoc-gen": "^0.15.0",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "yaml": "^2.4.2"
+    "yaml": "^2.9.1"
   },
   "scripts": {
     "js-needs-format": "find src -name '*.ts' -o -name '*.tsx' | grep -E -v '/(lib(\\.(browser|module))?)/' | xargs prettier -l --cache --cache-strategy content",
