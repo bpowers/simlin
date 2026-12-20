@@ -678,7 +678,7 @@ for (const canvas of ['svg', 'scene'] as readonly CanvasKind[]) {
       p.drag(Y, by(Y, 30, 40));
       await p.settled();
       p.wheel(NOTHING, { x: 25, y: 10 });
-      await new Promise((resolve) => setTimeout(resolve, 250));
+      p.rest();
       await p.settled();
       const window = p.windows[p.windows.length - 1];
       expect(window).toMatchObject({ x: -25, y: -10 });
@@ -779,7 +779,6 @@ for (const canvas of ['svg', 'scene'] as readonly CanvasKind[]) {
 
     it('V4, V6: a press takes over from a pan that runs on, and a pan from the wheel, and the host is told once', async () => {
       const p = await open();
-      const rest = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 250));
       p.press(NOTHING, { shift: true });
       for (let i = 1; i <= 5; i++) {
         p.move(by(NOTHING, 10 * i, 0), { shift: true });
@@ -789,7 +788,7 @@ for (const canvas of ['svg', 'scene'] as readonly CanvasKind[]) {
       p.frame();
       p.click(NOTHING, { shift: true });
       p.clock.flush();
-      await rest();
+      p.rest();
       expect(p.windows).toHaveLength(1);
       const { x } = p.windows[0];
       expect(x).toBeGreaterThan(50);
@@ -798,7 +797,7 @@ for (const canvas of ['svg', 'scene'] as readonly CanvasKind[]) {
       p.wheel(NOTHING, { x: 10, y: 0 });
       p.press(NOTHING, { shift: true });
       p.move(by(NOTHING, 100, 0), { shift: true });
-      await rest();
+      p.rest();
       expect(p.windows).toHaveLength(1);
       p.clock.tick(100);
       p.release(by(NOTHING, 100, 0), { shift: true });
@@ -823,7 +822,7 @@ for (const canvas of ['svg', 'scene'] as readonly CanvasKind[]) {
       p.wheel(NOTHING, { x: 10, y: 20 });
       p.wheel({ x: 400, y: 400 }, { y: -100, zoom: true });
       expect(p.windows).toEqual([]);
-      await new Promise((resolve) => setTimeout(resolve, 250));
+      p.rest();
       p.frame();
       expect(p.windows).toHaveLength(1);
       const { x, y, zoom } = p.windows[0];
@@ -837,7 +836,7 @@ for (const canvas of ['svg', 'scene'] as readonly CanvasKind[]) {
       const p = await open();
       p.refuseNext();
       p.wheel(NOTHING, { x: 25, y: 10 });
-      await new Promise((resolve) => setTimeout(resolve, 250));
+      p.rest();
       await p.settled();
       expect(p.window()).toEqual({ x: 0, y: 0, zoom: 1 });
     });
@@ -853,7 +852,7 @@ for (const canvas of ['svg', 'scene'] as readonly CanvasKind[]) {
       await p.settled();
       expect(p.windows).toEqual([]);
       expect(p.window()).toEqual({ x: -25, y: -10, zoom: 1 });
-      await new Promise((resolve) => setTimeout(resolve, 250));
+      p.rest();
       await p.settled();
       expect(p.windows).toEqual([{ x: -25, y: -10, zoom: 1 }]);
       expect(p.window()).toEqual({ x: -25, y: -10, zoom: 1 });
@@ -884,7 +883,7 @@ for (const canvas of ['svg', 'scene'] as readonly CanvasKind[]) {
     it('V7: the zoom`s buttons zoom, and the window comes back with the model it is of', async () => {
       const p = await open();
       p.wheel(NOTHING, { x: 25, y: 10 });
-      await new Promise((resolve) => setTimeout(resolve, 250));
+      p.rest();
       await p.settled();
       p.button('Zoom In');
       await p.settled();
@@ -904,7 +903,7 @@ for (const canvas of ['svg', 'scene'] as readonly CanvasKind[]) {
     it('V10: a canvas that is hidden, or on its way off the page, leaves the window as it is', async () => {
       const p = await open();
       p.wheel(NOTHING, { x: 25, y: 10 });
-      await new Promise((resolve) => setTimeout(resolve, 250));
+      p.rest();
       await p.settled();
       for (const [width, height] of [
         [0, 0],

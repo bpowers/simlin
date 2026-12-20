@@ -215,7 +215,7 @@ describe('the new diagram editor', () => {
       expect(document.body.textContent).toContain('Something went wrong in the diagram');
       // Nor when the controller has something else to say meanwhile.
       p.wheel(NOTHING, { x: 1, y: 0 });
-      await act(() => new Promise((resolve) => setTimeout(resolve, 250)));
+      p.rest();
       // It stays as it was seen, and takes nothing that would land beside it.
       expect(p.names().has('first')).toBe(true);
       p.click({ x: 900, y: 500 });
@@ -239,7 +239,6 @@ describe('the new diagram editor', () => {
       const p = await Person.open('svg', PROJECT);
       rs.spyOn(newDiagramEditor, 'loadEngine').mockRejectedValue(new TypeError('Failed to fetch'));
       p.set({ oldDiagramEditor: false });
-      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
       await p.untilDrawn();
       expect(document.body.textContent).toContain('so you have the old one until you reload');
       p.drag(X, by(X, 0, 60));
@@ -826,7 +825,7 @@ describe('the new diagram editor', () => {
     expect(opened.mock.results.length).toBe(closed.mock.calls.length);
     p.clock.flush();
     fireEvent.wheel(live, { deltaY: 10 });
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    p.rest();
     expect(follow).not.toHaveBeenCalled();
     expect(p.paints()).toBe(paints);
   });
