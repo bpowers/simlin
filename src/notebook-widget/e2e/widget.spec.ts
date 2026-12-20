@@ -21,8 +21,9 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 
+import { canvasOf, drawnIn, settledStock } from './drawn';
 import {
   harnessFiles as files,
   mountWidget,
@@ -86,9 +87,10 @@ test.describe('notebook widget bundle', () => {
     await expect(wrapper).toBeVisible();
     await expect(wrapper).toHaveAttribute('data-theme', 'light');
     await expect(wrapper).toHaveCSS('height', '520px');
-    await expect(cell.locator('svg.simlin-canvas')).toBeVisible({ timeout: 60_000 });
+    await expect(canvasOf(cell)).toBeVisible({ timeout: 60_000 });
     // The stock from the fixture is drawn.
-    await expect(cell.getByText('Population', { exact: true }).first()).toBeVisible();
+    await expect(drawnIn(cell).filter({ hasText: 'Population, stock' })).toHaveCount(1);
+    await settledStock(canvasOf(cell));
 
     // Exactly one wasm request went to the kernel.
     const wasmRequests = await page.evaluate(() => (window as unknown as HarnessWindow).harness.models[0].wasmRequests);
@@ -108,8 +110,7 @@ test.describe('notebook widget bundle', () => {
     // click on empty canvas, accept the default name with Enter.
     await cell.getByRole('button', { name: 'hide or show editor tools' }).click();
     await cell.getByRole('button', { name: 'Variable', exact: true }).click();
-    const svg = cell.locator('svg.simlin-canvas');
-    const box = await svg.boundingBox();
+    const box = await canvasOf(cell).boundingBox();
     if (box === null) {
       throw new Error('canvas has no bounding box');
     }
@@ -180,7 +181,7 @@ test.describe('notebook widget bundle', () => {
     const secondIdx = await mountWidget(page, 'cell2', initialState({ height: 300 }));
     expect(secondIdx).toBe(1);
     const cell2 = page.locator('#cell2');
-    await expect(cell2.locator('svg.simlin-canvas')).toBeVisible({ timeout: 60_000 });
+    await expect(canvasOf(cell2)).toBeVisible({ timeout: 60_000 });
     await expect(cell2.locator('[data-lm-suppress-shortcuts]')).toHaveCSS('height', '300px');
     const secondWasmRequests = await page.evaluate(
       () => (window as unknown as HarnessWindow).harness.models[1].wasmRequests,
@@ -197,7 +198,7 @@ test.describe('notebook widget bundle', () => {
     await page.evaluate((json) => {
       (window as unknown as HarnessWindow).harness.models[1].kernelChange(json, 'Updated on disk');
     }, renamed);
-    await expect(cell2.getByText('People', { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+    await expect(drawnIn(cell2).filter({ hasText: 'People, stock' })).toHaveCount(1, { timeout: 30_000 });
     await expect(cell2.getByRole('status')).toHaveText('Updated on disk');
 
     // The widget's global stylesheets are confined to the widget root: the
@@ -244,15 +245,11 @@ test.describe('notebook widget bundle', () => {
     await serveHarness(page);
     await mountWidget(page, 'cell1', initialState({ height: 400 }));
     const cell = page.locator('#cell1');
-    await expect(cell.locator('svg.simlin-canvas')).toBeVisible({ timeout: 60_000 });
+    await expect(canvasOf(cell)).toBeVisible({ timeout: 60_000 });
 
     // A click (press + release, no drag) on the stock opens its details panel.
-    const stock = cell.locator('g.simlin-stock rect').first();
-    const stockBox = await stock.boundingBox();
-    if (stockBox === null) {
-      throw new Error('stock has no bounding box');
-    }
-    await page.mouse.click(stockBox.x + stockBox.width / 2, stockBox.y + stockBox.height / 2);
+    const { x, y } = await settledStock(canvasOf(cell));
+    await canvasOf(cell).click({ position: { x, y } });
     const deleteButton = cell.getByRole('button', { name: 'Delete', exact: true });
     await expect(deleteButton).toBeAttached();
 
@@ -324,7 +321,7 @@ test.describe('notebook widget bundle', () => {
     await serveHarness(page);
     await mountWidget(page, 'cell1', initialState({ height: 400 }));
     const cell = page.locator('#cell1');
-    await expect(cell.locator('svg.simlin-canvas')).toBeVisible({ timeout: 60_000 });
+    await expect(canvasOf(cell)).toBeVisible({ timeout: 60_000 });
 
     await cell.getByRole('button', { name: /^menu$/i }).click();
     const drawer = cell.locator('.simlin-notebook-widget [role="dialog"]');
@@ -392,7 +389,7 @@ test.describe('notebook widget bundle', () => {
     });
     await mountWidget(page, 'cell2', initialState({ height: 400 }));
     const cell2 = page.locator('#cell2');
-    await expect(cell2.locator('svg.simlin-canvas')).toBeVisible({ timeout: 60_000 });
+    await expect(canvasOf(cell2)).toBeVisible({ timeout: 60_000 });
     await cell2.getByRole('button', { name: /^menu$/i }).click();
     const drawer2 = cell2.locator('.simlin-notebook-widget [role="dialog"]');
     await expect(drawer2).toBeVisible();
@@ -417,81 +414,45 @@ test.describe('notebook widget bundle', () => {
     await page.screenshot({ path: path.join(here, '.output', 'drawer-contained.png'), fullPage: true });
   });
 
-  // Theming needs a real style engine: the label fill is a stylesheet token
-  // (no inline value), the halo is an SVG filter whose flood colour is a token
-  // set as a CSS property on the filter primitive, and the wrapper paints the
-  // page-background token -- jsdom resolves none of those. In a forced dark
-  // theme every one must resolve to its dark value; in light, to the exact
-  // black/white the app has always drawn (visually identical there).
-  test('theme=dark: labels are light with a dark halo on a dark ground; theme=light keeps black on white', async ({
-    page,
-  }) => {
+  // What a diagram is painted with are the theme's tokens as they apply to its
+  // own cell, which jsdom does not resolve; so two widgets with different themes
+  // are looked at on one page.
+  test('theme=dark: the diagram is light on a dark ground; theme=light keeps it black on white', async ({ page }) => {
     await serveHarness(page);
     await mountWidget(page, 'cell1', initialState({ height: 400, theme: 'dark' }));
     await mountWidget(page, 'cell2', initialState({ height: 400, theme: 'light' }));
-    for (const cell of ['#cell1', '#cell2']) {
-      await expect(page.locator(`${cell} svg.simlin-canvas`)).toBeVisible({ timeout: 60_000 });
-      await expect(page.locator(cell).getByText('Population', { exact: true }).first()).toBeVisible();
+    const [dark, light] = [page.locator('#cell1'), page.locator('#cell2')];
+    for (const cell of [dark, light]) {
+      await expect(drawnIn(cell).filter({ hasText: 'Population, stock' })).toHaveCount(1, { timeout: 60_000 });
     }
+    // The cells are the same size, and so is where the stock is in them.
+    const stock = await settledStock(canvasOf(light));
 
-    const read = (cell: string) =>
-      page.evaluate((sel) => {
-        const wrapper = document.querySelector(`${sel} .simlin-notebook-widget`) as HTMLElement;
-        const canvas = document.querySelector(`${sel} svg.simlin-canvas`) as HTMLElement;
-        const label = Array.from(canvas.querySelectorAll('g.simlin-stock text')).find(
-          (t) => t.textContent?.trim() === 'Population',
-        ) as HTMLElement | undefined;
-        if (!label) {
-          throw new Error('no Population label');
-        }
-        const filterRef = /url\("?#([^")]+)"?\)/.exec(getComputedStyle(label).filter);
-        // Resolve the reference the way the renderer does: document-wide by
-        // id. It must land on THIS canvas's filter, and be the only element
-        // with that id on the page.
-        const matches = filterRef ? document.querySelectorAll(`[id="${filterRef[1]}"]`) : [];
-        const filter = matches.length === 1 ? matches[0] : null;
-        const flood = filter?.querySelector('feFlood') ?? null;
+    // Its outline, a point inside it clear of its results, and the ground beneath the canvas.
+    const colours = (cell: Locator) =>
+      canvasOf(cell).evaluate((el: HTMLCanvasElement, { x, y }) => {
+        const ctx = el.getContext('2d')!;
+        const at = (dx: number, dy: number): number[] =>
+          [...ctx.getImageData(Math.floor(x + dx), Math.floor(y + dy), 1, 1).data].slice(0, 3);
+        const outline = [at(0, -18), at(0, -17), at(0, -19)];
+        const inside = at(-19, 14);
+        const unlike = (a: number[]): number => Math.abs(a[0] - inside[0]);
+        const wrapper = el.closest('.simlin-notebook-widget')!;
         return {
           theme: wrapper.getAttribute('data-theme'),
-          wrapperBackground: getComputedStyle(wrapper).backgroundColor,
-          labelFill: getComputedStyle(label).fill,
-          labelInlineFill: label.style.fill,
-          filterId: filterRef ? filterRef[1] : null,
-          filterIdMatches: matches.length,
-          filterInOwnCanvas: filter !== null && canvas.contains(filter),
-          floodColor: flood ? getComputedStyle(flood).floodColor : null,
-          floodOpacity: flood ? getComputedStyle(flood).floodOpacity : null,
+          ground: getComputedStyle(wrapper).backgroundColor,
+          outline: outline.sort((a, b) => unlike(b) - unlike(a))[0],
+          inside,
         };
-      }, cell);
+      }, stock);
 
-    const dark = await read('#cell1');
-    expect(dark.theme).toBe('dark');
-    expect(dark.filterIdMatches).toBe(1);
-    expect(dark.filterInOwnCanvas).toBe(true);
-    // theme.css dark values: --color-background #121212, --color-black #bbbbbb,
-    // --color-white #222222.
-    expect(dark.wrapperBackground).toBe('rgb(18, 18, 18)');
-    expect(dark.labelInlineFill).toBe('');
-    expect(dark.labelFill).toBe('rgb(187, 187, 187)');
-    expect(dark.floodColor).toBe('rgb(34, 34, 34)');
-    expect(dark.floodOpacity).toBe('0.85');
-
-    const light = await read('#cell2');
-    expect(light.theme).toBe('light');
-    expect(light.filterIdMatches).toBe(1);
-    expect(light.filterInOwnCanvas).toBe(true);
-    expect(light.wrapperBackground).toBe('rgb(242, 242, 242)');
-    expect(light.labelFill).toBe('rgb(0, 0, 0)');
-    expect(light.floodColor).toBe('rgb(255, 255, 255)');
-    expect(light.floodOpacity).toBe('0.85');
-
-    // Two Editors on one page under different themes -- each its own React
-    // root from its own copy of React: each label references its own canvas's
-    // filter, so the dark halo cannot come from the light widget's filter (or
-    // the reverse; a per-root id such as React.useId collides here).
-    expect(dark.filterId).not.toBeNull();
-    expect(light.filterId).not.toBeNull();
-    expect(dark.filterId).not.toBe(light.filterId);
+    // theme.css: --color-background, --color-black, --color-white.
+    const dimmed = await colours(dark);
+    expect(dimmed).toMatchObject({ theme: 'dark', ground: 'rgb(18, 18, 18)', inside: [34, 34, 34] });
+    expect(dimmed.outline[0]).toBeGreaterThan(90);
+    const plain = await colours(light);
+    expect(plain).toMatchObject({ theme: 'light', ground: 'rgb(242, 242, 242)', inside: [255, 255, 255] });
+    expect(plain.outline[0]).toBeLessThan(170);
     // Kept as a visual artifact of the run (gitignored), not an assertion.
     await page.screenshot({ path: path.join(here, '.output', 'dark-and-light.png'), fullPage: true });
   });
@@ -511,8 +472,8 @@ test.describe('notebook widget bundle', () => {
     );
     expect(idx).toBe(0);
     const cell = page.locator('#cell1');
-    await expect(cell.locator('svg.simlin-canvas')).toBeVisible({ timeout: 60_000 });
-    await expect(cell.getByText('Population', { exact: true }).first()).toBeVisible();
+    await expect(canvasOf(cell)).toBeVisible({ timeout: 60_000 });
+    await expect(drawnIn(cell).filter({ hasText: 'Population, stock' })).toHaveCount(1);
     const after = await page.evaluate(() => {
       const m = (window as unknown as HarnessWindow).harness.models[0];
       return {
@@ -566,7 +527,7 @@ test.describe('notebook widget bundle', () => {
     // dropped, so this one requests the wasm itself and renders.
     const second = await mountWidget(page, 'cell2', initialState({ height: 320 }));
     expect(second).toBe(1);
-    await expect(page.locator('#cell2').locator('svg.simlin-canvas')).toBeVisible({ timeout: 60_000 });
+    await expect(canvasOf(page.locator('#cell2'))).toBeVisible({ timeout: 60_000 });
     const requests = await page.evaluate(() => (window as unknown as HarnessWindow).harness.models[1].wasmRequests);
     expect(requests).toBe(1);
   });

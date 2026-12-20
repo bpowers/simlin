@@ -162,6 +162,19 @@ describe('WidgetApp <-> model protocol', () => {
 
   const SEED = '{"name":"p"}';
 
+  it('offers the old diagram editor, and the browser remembers who took it', async () => {
+    try {
+      await mount(new FakeModel(defaultState()));
+      expect(mounts[0].props.oldDiagramEditor).toBe(false);
+      act(() => mounts[0].props.onOldDiagramEditorChange!(true));
+      expect(mounts[0].props.oldDiagramEditor).toBe(true);
+      await mount(new FakeModel(defaultState()));
+      expect(mounts[1].props.oldDiagramEditor).toBe(true);
+    } finally {
+      window.localStorage.clear();
+    }
+  });
+
   it('an edit sends ONE snapshot custom message with the acknowledged base and never sets project_json', async () => {
     const model = new FakeModel(defaultState({ revision: 3 }));
     const { el } = await mount(model);

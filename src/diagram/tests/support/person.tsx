@@ -143,7 +143,7 @@ export class Person {
         initialProjectVersion: 1,
         name: 'test',
         moduleCreationEnabled: true,
-        newDiagramEditor: canvas === 'scene',
+        oldDiagramEditor: canvas === 'svg',
         onSave: (saved: { data: string }, version: number) => {
           person?.saves.push(JSON.parse(saved.data) as JsonProject);
           return Promise.resolve(version + 1);
@@ -613,7 +613,7 @@ export class Person {
 
   /** Turns the new diagram editor on or off, and waits until it is there. */
   async turn(canvas: CanvasKind): Promise<void> {
-    this.rerender({ newDiagramEditor: canvas === 'scene' });
+    this.rerender({ oldDiagramEditor: canvas === 'svg' });
     this.canvas = canvas;
     if (canvas === 'svg') {
       this.session = undefined;
@@ -623,7 +623,7 @@ export class Person {
 
   /** Turns the new diagram editor on while an edit is on its way, and gives it all the time it could want. */
   async ask(): Promise<void> {
-    this.rerender({ newDiagramEditor: true });
+    this.rerender({ oldDiagramEditor: false });
     await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
     this.frame();
   }

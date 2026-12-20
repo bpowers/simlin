@@ -118,6 +118,7 @@ function makeProps(): EditorProps {
     inputFormat: 'json',
     initialProjectJson: projectJson,
     initialProjectVersion: 1,
+    oldDiagramEditor: true,
     name: 'test',
     onSave: async () => 1,
   } as EditorProps;

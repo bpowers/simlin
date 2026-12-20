@@ -157,6 +157,7 @@ describeWithEngine('names at the corners of the rule, in the Editor', () => {
               inputFormat: 'protobuf',
               initialProjectBinary: data,
               initialProjectVersion: 1,
+              oldDiagramEditor: true,
               name: 'names',
               onSave: async () => 1,
             } as EditorProps),

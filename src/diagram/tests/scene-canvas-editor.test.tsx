@@ -109,7 +109,7 @@ describe('the new diagram editor', () => {
         const go = p.holdEngine();
         p.drag(Y, by(Y, 30, 0));
         await p.ask();
-        expect(waits(p)).toContain('turn it off in the menu');
+        expect(waits(p)).toContain('go back to the old one in the menu');
         await p.turn('svg');
         expect(waits(p)).toBeUndefined();
         p.drag(X, by(X, 0, 40));
@@ -148,14 +148,14 @@ describe('the new diagram editor', () => {
 
     it('is offered in the menu when the host can remember it, and not otherwise', async () => {
       const chosen: boolean[] = [];
-      const p = await Person.open('scene', PROJECT, { onNewDiagramEditorChange: (on) => chosen.push(on) });
+      const p = await Person.open('scene', PROJECT, { onOldDiagramEditorChange: (on) => chosen.push(on) });
       const choice = (): HTMLInputElement | null => document.querySelector('input[type="checkbox"]');
       p.root.querySelectorAll('button').forEach((b) => b.getAttribute('aria-label') === 'Menu' && fireEvent.click(b));
-      expect(choice()!.closest('label')!.textContent).toBe('Try the new diagram editor');
-      expect(choice()!.checked).toBe(true);
+      expect(choice()!.closest('label')!.textContent).toBe('Use the old diagram editor');
+      expect(choice()!.checked).toBe(false);
       fireEvent.click(choice()!);
-      expect(chosen).toEqual([false]);
-      p.set({ onNewDiagramEditorChange: undefined });
+      expect(chosen).toEqual([true]);
+      p.set({ onOldDiagramEditorChange: undefined });
       expect(choice()).toBeNull();
     });
 
@@ -169,13 +169,13 @@ describe('the new diagram editor', () => {
     });
 
     it('is not mounted for an embed', async () => {
-      const p = await Person.open('svg', PROJECT, { embedded: true, newDiagramEditor: true });
+      const p = await Person.open('svg', PROJECT, { embedded: true, oldDiagramEditor: false });
       expect(p.surface()).not.toBeNull();
     });
   });
 
   describe('when the engine on this thread breaks down', () => {
-    it('the diagram is shown the usual way, and says so, with nothing lost', async () => {
+    it('the old editor is shown, and says so, with nothing lost', async () => {
       rs.spyOn(console, 'error').mockImplementation(() => {});
       const p = await Person.open('scene', PROJECT);
       const go = p.holdEngine();
@@ -189,7 +189,7 @@ describe('the new diagram editor', () => {
       go();
       p.canvas = 'svg';
       await p.untilDrawn();
-      expect(document.body.textContent).toContain('so the diagram is shown the usual way');
+      expect(document.body.textContent).toContain('so you have the old one until you reload');
       expect(await p.element('y')).toMatchObject({ x: 480, y: 200 });
       p.drag(X, by(X, 0, 60));
       expect(await p.element('x')).toMatchObject({ x: 200, y: 260 });
@@ -234,9 +234,9 @@ describe('the new diagram editor', () => {
       rs.spyOn(DiagramDocument, 'open').mockImplementation(() => {
         throw new WebAssembly.RuntimeError('memory access out of bounds');
       });
-      p.set({ newDiagramEditor: true });
+      p.set({ oldDiagramEditor: false });
       await p.untilDrawn();
-      expect(document.body.textContent).toContain('so the diagram is shown the usual way');
+      expect(document.body.textContent).toContain('so you have the old one until you reload');
     });
   });
 

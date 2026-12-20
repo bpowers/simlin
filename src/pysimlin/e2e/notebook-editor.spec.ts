@@ -30,6 +30,7 @@ import * as path from 'node:path';
 
 import { test, expect, type Locator, type Page } from '@playwright/test';
 
+import { canvasOf, drawnIn, settledStock } from '../../notebook-widget/e2e/drawn';
 import {
   ENV,
   canRunCells,
@@ -340,38 +341,6 @@ async function waitForFile(file: string, predicate: (text: string) => boolean): 
 }
 
 /**
- * The position of a diagram element RELATIVE TO ITS CANVAS, once it has
- * stopped moving (a pan may still be coasting). Relative, because bounding
- * boxes are viewport coordinates and running a cell scrolls the notebook.
- */
-async function settledOffset(target: Locator, canvas: Locator): Promise<{ x: number; y: number }> {
-  const read = async (): Promise<{ x: number; y: number } | null> => {
-    const [box, frame] = await Promise.all([target.boundingBox(), canvas.boundingBox()]);
-    return box === null || frame === null ? null : { x: box.x - frame.x, y: box.y - frame.y };
-  };
-  let previous = await read();
-  await expect
-    .poll(
-      async () => {
-        const next = await read();
-        const settled =
-          previous !== null &&
-          next !== null &&
-          Math.abs(next.x - previous.x) < 0.01 &&
-          Math.abs(next.y - previous.y) < 0.01;
-        previous = next;
-        return settled;
-      },
-      { timeout: 10_000, intervals: [250], message: 'waiting for the element to stop moving' },
-    )
-    .toBe(true);
-  if (previous === null) {
-    throw new Error('the element has no bounding box');
-  }
-  return previous;
-}
-
-/**
  * Shift-drag on empty canvas pans the diagram (Canvas: `e.shiftKey` selects
  * pan over rubber-band selection). Two legs so the gesture is a clear drag,
  * and no flick at the end so it settles without a momentum coast.
@@ -421,11 +390,10 @@ test('pysimlin-widget.AC4.2: JupyterLab notebook edits a model file through the 
   const displayCell = await runCell(page, 0);
   const widget = displayCell.locator('.simlin-notebook-widget');
   await expect(widget).toBeVisible({ timeout: 90_000 });
-  // The diagram canvas (not the first <svg>: the search bar's icons come
-  // before it in the DOM).
-  const canvas = widget.locator('svg.simlin-canvas');
+  const canvas = canvasOf(widget);
   await expect(canvas).toBeVisible({ timeout: 60_000 });
-  await expect(widget.getByText('Teacup Temperature', { exact: true }).first()).toBeVisible();
+  const drawn = drawnIn(widget);
+  await expect(drawn.filter({ hasText: 'Teacup Temperature, stock' })).toHaveCount(1);
 
   // --- edit in the Editor: add a variable, give it an equation ----------
   await widget.getByRole('button', { name: 'hide or show editor tools' }).click();
@@ -439,22 +407,20 @@ test('pysimlin-widget.AC4.2: JupyterLab notebook edits a model file through the 
   await page.mouse.click(box.x + 120, box.y + 120);
   // The inline name editor opens with the default name selected; accept it.
   await page.keyboard.press('Enter');
-  const label = canvas.locator('text', { hasText: 'New Variable' }).first();
-  await expect(label).toBeVisible();
+  await expect(drawn.filter({ hasText: 'New Variable, variable' })).toHaveCount(1);
   // The creation was written straight through: an aux with an empty
   // equation is a valid (if not yet simulatable) model, so the file changed
   // before we touch the equation.
   await waitForFile(modelPath, (text) => text !== original && /New[ _]Variable/.test(text));
 
-  // Put the creation tool away, then a click (no drag) on the variable's
-  // circle opens its details (a click on the label would start renaming
-  // it). The new aux's empty equation is an equation error, and a variable
+  // Put the creation tool away, then a click (no drag) on the variable, which
+  // is where it was put, opens its details. The new aux's empty equation is an equation error, and a variable
   // with an equation error opens its details on the raw equation editor rather
   // than the rendered preview (VariableDetails' showPreview), so the editor is
   // already there to type into. The details panel's classes are CSS-module
   // names, `<local>-<hash>`.
   await widget.getByRole('button', { name: 'Variable', exact: true }).click();
-  await canvas.locator('g.simlin-aux', { hasText: 'New Variable' }).locator('circle').first().click();
+  await canvas.click({ position: { x: 120, y: 120 } });
   await expect(widget.getByText('error: the variable has no equation')).toBeVisible();
   const equationEditor = widget.locator('[data-slate-editor="true"][class*="eqnEditor"]');
   await expect(equationEditor).toBeVisible();
@@ -487,10 +453,9 @@ test('pysimlin-widget.AC4.2: JupyterLab notebook edits a model file through the 
   // corner: clear of the search bar top-right, the tool dial bottom-left, the
   // teacup's centred elements and the variable added at 120,120), then verify
   // the stock actually moved on screen and record where it settled.
-  const stock = canvas.locator('g.simlin-stock', { hasText: /teacup\s*temperature/i }).first();
-  const beforePan = await settledOffset(stock, canvas);
+  const beforePan = await settledStock(canvas);
   await shiftPan(page, canvas, { x: 40, y: 40 }, { dx: 90, dy: 60 });
-  const afterPan = await settledOffset(stock, canvas);
+  const afterPan = await settledStock(canvas);
   expect(Math.hypot(afterPan.x - beforePan.x, afterPan.y - beforePan.y)).toBeGreaterThan(40);
   // The pan by itself wrote nothing (the file still has exactly the two
   // Editor edits) -- which is precisely why it would be lost without the carry.
@@ -501,16 +466,11 @@ test('pysimlin-widget.AC4.2: JupyterLab notebook edits a model file through the 
   const afterPython = await cellOutput(await runCell(page, 3), 'REV');
   expect(revisionIn(afterPython)).toBe(revisionAfterEditor + 1);
   await expect(notice).toHaveText('Updated from Python');
-  // Kernel-added variables get a diagram element from the incremental
-  // layout, whose label breaks long names across lines (so the label's
-  // text content may run the words together).
-  await expect(canvas.locator('g.simlin-aux', { hasText: /from\s*python/ })).toBeVisible();
+  // Kernel-added variables get a diagram element from the incremental layout.
+  await expect(drawn.filter({ hasText: 'from python, variable' })).toHaveCount(1);
   // The remounted Editor opened on the carried viewport: the stock is where
   // the pan left it, to the pixel.
-  const afterPythonPos = await settledOffset(
-    canvas.locator('g.simlin-stock', { hasText: /teacup\s*temperature/i }).first(),
-    canvas,
-  );
+  const afterPythonPos = await settledStock(canvas);
   expect(Math.abs(afterPythonPos.x - afterPan.x)).toBeLessThanOrEqual(1);
   expect(Math.abs(afterPythonPos.y - afterPan.y)).toBeLessThanOrEqual(1);
 
@@ -523,7 +483,7 @@ test('pysimlin-widget.AC4.2: JupyterLab notebook edits a model file through the 
   ].join('\n');
   child_process.execFileSync(pythonExecutable(), ['-c', script], { stdio: 'pipe' });
   await expect(notice).toHaveText('Updated on disk');
-  await expect(canvas.locator('g.simlin-aux', { hasText: /external\s*writer/ })).toBeVisible();
+  await expect(drawn.filter({ hasText: 'external writer, variable' })).toHaveCount(1);
   const afterExternal = await cellOutput(await runCell(page, 4), 'REV');
   expect(revisionIn(afterExternal)).toBe(revisionAfterEditor + 2);
   expect(afterExternal).toContain("'external_writer'");
@@ -569,17 +529,17 @@ test('a model built from scratch in memory displays with a laid-out diagram and 
   expect(revisionIn(before)).toBe(1);
   const widget = displayCell.locator('.simlin-notebook-widget');
   await expect(widget).toBeVisible({ timeout: 90_000 });
-  const canvas = widget.locator('svg.simlin-canvas');
+  const canvas = canvasOf(widget);
   await expect(canvas).toBeVisible({ timeout: 60_000 });
-  await expect(canvas.locator('g.simlin-stock', { hasText: /population/i })).toBeVisible();
-  await expect(canvas.locator('g.simlin-aux', { hasText: /birth\s*rate/i })).toBeVisible();
+  const drawn = drawnIn(widget);
+  await expect(drawn.filter({ hasText: /^population, stock$/i })).toHaveCount(1);
+  await expect(drawn.filter({ hasText: /^birth rate, variable$/i })).toHaveCount(1);
 
   // A laid-out-on-display model has no stored viewport yet (0/0/0/0 until a
   // browser edit saves one), so the canvas fits it on mount; that fitted
   // framing is what the user is looking at, and a remount must not re-centre
   // on the grown diagram under them. Record where the stock is.
-  const stock = canvas.locator('g.simlin-stock', { hasText: /population/i }).first();
-  const beforePython = await settledOffset(stock, canvas);
+  const beforePython = await settledStock(canvas);
 
   // An in-memory model that has a diagram keeps it in step: the Python
   // edit's variable gets an element and the notice names the source.
@@ -587,13 +547,10 @@ test('a model built from scratch in memory displays with a laid-out diagram and 
   const afterPython = await cellOutput(await runCell(page, 1), 'REV');
   expect(revisionIn(afterPython)).toBe(3);
   await expect(notice).toHaveText('Updated from Python');
-  await expect(canvas.locator('g.simlin-aux', { hasText: /from\s*python/ })).toBeVisible();
+  await expect(drawn.filter({ hasText: 'from python, variable' })).toHaveCount(1);
   // ...and the diagram did not shift: the widget carried the fitted viewport
   // across the remount instead of letting the mount fit re-centre it.
-  const afterPythonPos = await settledOffset(
-    canvas.locator('g.simlin-stock', { hasText: /population/i }).first(),
-    canvas,
-  );
+  const afterPythonPos = await settledStock(canvas);
   expect(Math.abs(afterPythonPos.x - beforePython.x)).toBeLessThanOrEqual(1);
   expect(Math.abs(afterPythonPos.y - beforePython.y)).toBeLessThanOrEqual(1);
 
@@ -626,7 +583,7 @@ test('pysimlin-widget.AC2.6: keys with the Editor focused act on the Editor, not
   const cells = activeCells(page);
   const displayCell = await runCell(page, 0);
   const widget = displayCell.locator('.simlin-notebook-widget');
-  const canvas = widget.locator('svg.simlin-canvas');
+  const canvas = canvasOf(widget);
   await expect(canvas).toBeVisible({ timeout: 90_000 });
 
   const focusInWidget = (): Promise<{ inWidget: boolean; suppressed: boolean; tag: string }> =>
@@ -639,15 +596,17 @@ test('pysimlin-widget.AC2.6: keys with the Editor focused act on the Editor, not
       };
     });
 
-  // A click on a variable's circle (a preventDefault()ed canvas press)
-  // selects it and moves focus into the widget, onto an element Lumino will
-  // not match its notebook shortcuts against.
-  const auxes = canvas.locator('g.simlin-aux');
-  const auxCount = await auxes.count();
-  expect(auxCount).toBeGreaterThan(0);
-  const target = auxes.filter({ hasText: /room/i }).first();
-  await target.locator('circle').first().click();
-  await expect(target).toHaveClass(/simlin-selected/);
+  // A click on a variable (a preventDefault()ed canvas press) selects it and
+  // moves focus into the widget, onto an element Lumino will not match its
+  // notebook shortcuts against. The variable is where the file has it beside
+  // the stock.
+  const drawn = drawnIn(widget);
+  const target = drawn.filter({ hasText: 'Room Temperature, variable' });
+  await expect(target).toHaveCount(1);
+  const drawnBefore = await drawn.count();
+  const stock = await settledStock(canvas);
+  await canvas.click({ position: { x: stock.x + (369 - 207), y: stock.y + (250 - 181) } });
+  await expect(widget.getByRole('combobox')).toHaveValue('Room_Temperature');
   expect(await focusInWidget()).toMatchObject({ inWidget: true, suppressed: true });
 
   // Lab command-mode keys do nothing to the notebook: `d d` would delete the
@@ -664,8 +623,8 @@ test('pysimlin-widget.AC2.6: keys with the Editor focused act on the Editor, not
   // The Editor's own key acts: Delete removes the selected variable and the
   // file follows.
   await page.keyboard.press('Delete');
-  await expect(auxes).toHaveCount(auxCount - 1);
   await expect(target).toHaveCount(0);
+  await expect(drawn).toHaveCount(drawnBefore - 1);
   await waitForFile(modelPath, (text) => !/name="Room Temperature"/.test(text));
 
   // Focus is still inside the widget after the edit; a Lab key still does

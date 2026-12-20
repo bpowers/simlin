@@ -251,6 +251,7 @@ function makeProps(overrides: Partial<EditorProps> = {}): EditorProps {
     inputFormat: 'json',
     initialProjectJson: '{}',
     initialProjectVersion: 1,
+    oldDiagramEditor: true,
     name: 'test-project',
     embedded: false,
     readOnlyMode: false,

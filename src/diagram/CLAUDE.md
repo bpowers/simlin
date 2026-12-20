@@ -95,7 +95,9 @@ A host that needs its own keys never to reach the Editor should ensure focus res
   The root `<div>` carries `data-simlin-editor-root`, `tabIndex={-1}` and capture-phase pointerdown/focus handlers that mark this instance active for the keyboard-scoping contract (Hosting Requirements; `editor-key-scope.ts`); the document keydown handler consults `editorOwnsKeyEvent` before acting and the unmount cleanup releases the root.
   The same capture-phase pointerdown sets `refs.gestureLive` (cleared by window-level capture `pointerup`/`pointercancel`/`contextmenu` listeners and a window `blur` listener, added in the mount effect and removed in its cleanup) and flushes an open details panel's draft when the press lands outside the details slot (`data-simlin-details-slot`) and the undo/redo bar (`data-simlin-undo-redo`).
   The Canvas gets `newVariableName` (the controller's allocator) and `pressesDisabled` (`snapshot.undoRedoQueued`); `handleCreateVariable`/`handleRename` return a refusal message instead of enqueueing -- for a taken name, while an undo/redo is queued, and once the engine is unavailable -- which keeps the Canvas's name editor open.
-  Optional `newDiagramEditor?: boolean` mounts `scene-canvas/` in place of the Canvas, at any time and without touching the project, the selection, the window or an edit on its way, which it waits for and says so; `onNewDiagramEditorChange?` has the menu offer the choice.
+  The diagram is drawn and edited by `scene-canvas/`, but for an embed.
+  Optional `oldDiagramEditor?: boolean` mounts the Canvas in its place, at any time and without touching the project, the selection, the window or an edit on its way; going back to the new one waits for that edit and says so.
+  `onOldDiagramEditorChange?` has the menu offer the choice, and a host gives both from `useOldDiagramEditor` (`diagram-editor-choice.ts`), which the browser remembers.
   While it is open `handleSelectionDelete` goes through its session, the controller's snapshots are passed to it before they render, and an engine that breaks down on the main thread puts the Canvas back and says so.
   Optional `onReload?: () => void` is the Reload action of the one persistent notice shown while `snapshot.engineUnavailable` (default: reload the page).
   Unmounting drops what is on its way, which is right for a host that remounts on another version of the project (the notebook widget).
@@ -163,7 +165,6 @@ A host that needs its own keys never to reach the Editor should ensure focus res
   A load that failed `unauthorized` is retried when the host's `authenticatedUserId` prop CHANGES (issue #933: a deep link to a private project can race the host's session restoration and 401 even for the owner) -- at most once per identity change, bounded by stamping each attempt with the identity it was issued under, so a genuinely-forbidden project settles on the error placeholder instead of looping; the prop is never consulted for access decisions (the server owns authorization).
   Also owns `handleDelete` (DELETEs the project route, then full-navigates to the project list via the mockable `core.redirectToHome` seam).
   Passes `onDeleteProject` to `Editor` only when not `readOnlyMode`.
-  Keeps the choice of the new diagram editor in the browser's storage (`choseNewDiagramEditor`, `rememberNewDiagramEditor`), which the menu offers because it passes `onNewDiagramEditorChange`.
   Wraps `<Editor>` in `ErrorBoundary`.
 - `ErrorBoundary.tsx` -- Last-resort React error boundary (`getDerivedStateFromError` + `componentDidCatch`) rendering a minimal styled fallback.
   It only catches synchronous render-phase throws; the Editor's async handlers keep their own try/catch because those produce contextual messages and can dispose orphaned engines, which a boundary cannot.
@@ -197,10 +198,10 @@ A host that needs its own keys never to reach the Editor should ensure focus res
 
 ### Painting the engine's scene (`scene-canvas/`)
 
-A second way to draw and edit a diagram: the engine says what to draw (`docs/design/diagram-scene.md`) and what a gesture does, and this directory paints it on one HTML canvas.
+How the Editor draws and edits a diagram: the engine says what to draw (`docs/design/diagram-scene.md`) and what a gesture does, and this directory paints it on one HTML canvas.
 Nothing here works out geometry, hit testing or an edit; where it seems to need to, the engine's `simlin-diagram` or `simlin-edit` is the place.
 
-It is mounted in place of `drawing/Canvas.tsx` while the Editor's `newDiagramEditor` is set (never for an embed), and `docs/design-plans/2026-12-18-diagram-canvas-behaviours.md` lists what a person can do on either and where their rules differ.
+`drawing/Canvas.tsx` is mounted in its place for an embed, and for whoever went back to the old editor (`oldDiagramEditor`); `docs/design-plans/2026-12-18-diagram-canvas-behaviours.md` lists what a person can do on either and where their rules differ.
 `tests/diagram-behaviours.test.tsx` does each of those things on both, through the Editor and the real engine, and after every step holds what is drawn to what the engine draws afresh; `src/app/e2e` has the browser journeys.
 
 - `open.ts` -- `openDiagram`: loads the engine on the main thread and opens a session.
@@ -228,7 +229,7 @@ It is mounted in place of `drawing/Canvas.tsx` while the Editor's `newDiagramEdi
 
 ### Drawing (`drawing/`)
 
-- `Canvas.tsx` -- Main canvas and rendering engine: the imperative shell over `gesture-planner/`, a `React.memo` function component.
+- `Canvas.tsx` -- The old editor's canvas, and what draws an embed and `StaticDiagram`: the imperative shell over `gesture-planner/`, a `React.memo` function component.
   Supports module creation tool (`selectedTool: 'module'`), double-click drill-in on modules (`onDrillIntoModule`), and module warning suppression.
   It owns the DOM/continuous concerns -- pointer capture, screen->canvas coordinate conversion, the raw multi-touch `activePointers` map and pinch, the momentum rAF loop and velocity tracking, the native wheel / Safari-gesture listeners, the Slate name editor, and all rendering -- and exactly ONE live gesture (`refs.gesture`, mirrored into state): the classified `Gesture`, its pointer id and type, the press and current points in model coordinates, and the base view, state token, selection and click selection captured at press.
   Every press goes through `classifyPress`, and presses are ignored while `pressesDisabled`.

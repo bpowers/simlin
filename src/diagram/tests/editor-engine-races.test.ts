@@ -216,6 +216,7 @@ async function mount(json: string, extraProps: Partial<EditorProps> = {}): Promi
     inputFormat: 'json',
     initialProjectJson: json,
     initialProjectVersion: 1,
+    oldDiagramEditor: true,
     name: 'races',
     onSave: async () => 1,
     ...extraProps,
