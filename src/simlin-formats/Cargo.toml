@@ -37,7 +37,7 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 # last, and the tool catalog's property order lists it first.
 schemars = { version = "1.2.3", features = ["preserve_order"], optional = true }
 # compat dependencies
-quick-xml = { version = "0.41", features = [ "serialize", "overlapped-lists" ] }
+quick-xml = { version = "0.42", features = [ "serialize", "overlapped-lists" ] }
 csv = { version = "1", optional = true }
 calamine = { version = "0.40", optional = true }
 proptest = { version = "1.5", optional = true }

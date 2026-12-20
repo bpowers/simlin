@@ -713,11 +713,12 @@ pub(crate) fn write_tag_start(writer: &mut Writer<XmlWriter>, tag_name: &str) ->
 /// Without this an XML parser's attribute-value normalization turns a raw
 /// newline into a space on read, silently losing the break.
 ///
-/// Only the newline is escaped. A raw tab is left to that same
-/// normalization (it reads back as a space, which canonicalizes to `_`
+/// Only the newline is escaped. A raw tab or carriage return is written as
+/// the space that normalization makes of it (which canonicalizes to `_`
 /// exactly as the JSON reader folds it), because neither the Rust nor the
 /// TS canonicalizer decodes a `\t` escape -- writing one would change the
-/// identifier on read.
+/// identifier on read. Left in the value, `quick_xml` would write either as a
+/// character reference.
 ///
 /// The two FREE-TEXT attributes (`simlin:macro-invocation primary-doc`,
 /// `simlin:loop-metadata description`) keep raw text in the datamodel; their
@@ -729,8 +730,8 @@ pub(crate) fn write_tag_start(writer: &mut Writer<XmlWriter>, tag_name: &str) ->
 /// Every attribute the writer emits goes through here so the rule cannot be
 /// bypassed by a new call site that pushes onto `BytesStart` directly.
 pub(crate) fn push_attribute(elem: &mut BytesStart<'_>, key: &str, value: &str) {
-    if value.contains('\n') {
-        let escaped = value.replace('\n', "\\n");
+    if value.contains(['\n', '\r', '\t']) {
+        let escaped = value.replace('\n', "\\n").replace(['\r', '\t'], " ");
         elem.push_attribute((key, escaped.as_str()));
     } else {
         elem.push_attribute((key, value));
@@ -3275,19 +3276,23 @@ mod attribute_escape_tests {
     /// Enumerates the arms of `push_attribute`: a raw newline becomes the
     /// identifier escape; the stored (already-escaped) form is written
     /// verbatim -- doubling its backslash would turn a line break into a
-    /// literal backslash-n on read; a raw tab and a plain value pass through
-    /// untouched.
+    /// literal backslash-n on read; a raw tab or carriage return becomes a
+    /// space; a plain value passes through untouched.
     #[test]
     fn raw_control_characters_become_xmile_escapes() {
         assert_eq!(
             write_empty_tag(&[("name", "from\npython")]),
             r#"<aux name="from\npython"/>"#
         );
-        // A raw tab is left to XML attribute normalization (it becomes a
-        // space, which canonicalizes to `_` exactly as the JSON reader would
-        // fold it): neither the Rust nor the TS canonicalizer knows a `\t`
-        // escape, so writing one would change the identifier on read.
-        assert_eq!(write_empty_tag(&[("name", "a\tb")]), "<aux name=\"a\tb\"/>");
+        // A space canonicalizes to `_` exactly as the JSON reader would fold a
+        // tab: neither the Rust nor the TS canonicalizer knows a `\t` escape, so
+        // writing one would change the identifier on read, and XMILE 1.0
+        // section 4.1 rules out a character reference (`&#9;`).
+        assert_eq!(write_empty_tag(&[("name", "a\tb")]), r#"<aux name="a b"/>"#);
+        assert_eq!(
+            write_empty_tag(&[("name", "a\r\nb")]),
+            r#"<aux name="a \nb"/>"#
+        );
         assert_eq!(
             write_empty_tag(&[("name", "hares killed\\nper lynx")]),
             r#"<aux name="hares killed\nper lynx"/>"#

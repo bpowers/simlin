@@ -734,8 +734,7 @@ fn tables_read_on_v(project: &simlin_base::datamodel::Project) -> usize {
 fn an_unknown_graphical_function_type_is_reported_wherever_the_reader_reads_one() {
     let mut reported = 0;
     for owner in [Owner::Model, Owner::Macro] {
-        for tag in super::VARIABLES {
-            let tag = std::str::from_utf8(tag).expect("the tags are ASCII");
+        for &tag in super::VARIABLES {
             for place in [TablePlace::Own, TablePlace::Element] {
                 let row = format!("{owner:?}, <{tag}>, {place:?}");
                 let file = file_with_a_table_at(owner, tag, place);

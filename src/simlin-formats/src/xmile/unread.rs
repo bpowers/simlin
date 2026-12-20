@@ -54,36 +54,36 @@ use crate::xmile::sim_method_from_attribute;
 mod tests;
 
 /// The tags the reader reads among a model's variables.
-const VARIABLES: &[&[u8]] = &[b"stock", b"flow", b"aux", b"module"];
+const VARIABLES: &[&str] = &["stock", "flow", "aux", "module"];
 
 /// The variables whose own `<gf>` the reader reads (`xmile::Flow::gf`,
 /// `xmile::Aux::gf`).
-const OWN_TABLE: &[&[u8]] = &[b"flow", b"aux"];
+const OWN_TABLE: &[&str] = &["flow", "aux"];
 
 /// The variables whose `<element>`s the reader reads, each of which can hold
 /// a `<gf>` (`xmile::VarElement::gf`).
-const ELEMENT_TABLES: &[&[u8]] = &[b"stock", b"flow", b"aux"];
+const ELEMENT_TABLES: &[&str] = &["stock", "flow", "aux"];
 
 /// The tags the reader reads in a stock's `<conveyor>`.
-const CONVEYOR_OPTIONS: &[&[u8]] = &[b"len", b"capacity", b"in_limit", b"sample", b"arrest"];
+const CONVEYOR_OPTIONS: &[&str] = &["len", "capacity", "in_limit", "sample", "arrest"];
 
 /// The tags the reader reads on a stock-and-flow view.
-const VIEW_OBJECTS: &[&[u8]] = &[
-    b"aux",
-    b"stock",
-    b"flow",
-    b"connector",
-    b"module",
-    b"cloud",
-    b"alias",
-    b"group",
+const VIEW_OBJECTS: &[&str] = &[
+    "aux",
+    "stock",
+    "flow",
+    "connector",
+    "module",
+    "cloud",
+    "alias",
+    "group",
 ];
 
 /// The unread elements the report leaves out, since the files a tool writes
 /// carry them whatever the model is: a view's settings (its style, Stella's
 /// simulation delay) and a tool's own bookkeeping, which it rebuilds
 /// (Stella's record of each variable's dependencies).
-const UNREPORTED: &[&[u8]] = &[b"style", b"simulation_delay", b"dependencies"];
+const UNREPORTED: &[&str] = &["style", "simulation_delay", "dependencies"];
 
 /// How many levels below an unread element its label may come from. A
 /// Stella graph is known by the variable it plots, three levels down: the
@@ -91,7 +91,7 @@ const UNREPORTED: &[&[u8]] = &[b"style", b"simulation_delay", b"dependencies"];
 const LABEL_DEPTH: usize = 3;
 
 /// The children whose own label describes the element holding them.
-const DESCRIBING_CHILDREN: &[&[u8]] = &[b"graph", b"plot", b"popup", b"text"];
+const DESCRIBING_CHILDREN: &[&str] = &["graph", "plot", "popup", "text"];
 
 /// Every warning for what `xml` holds that the datamodel does not keep: its
 /// integration methods, then in file order for each model, its variables, then
@@ -322,8 +322,8 @@ impl Label {
                 continue;
             };
             match attribute.key.local_name().as_ref() {
-                b"name" => keep_first(&mut label.name, &value),
-                b"title" | b"page_title" | b"label" => keep_first(&mut label.title, &value),
+                "name" => keep_first(&mut label.name, &value),
+                "title" | "page_title" | "label" => keep_first(&mut label.title, &value),
                 _ => {}
             }
         }
@@ -444,7 +444,7 @@ fn scan(xml: &[u8]) -> Scanned {
                 let parent = scopes.last().copied();
                 let unread_at = |place: Place| {
                     (!UNREPORTED.contains(&tag)).then(|| Capture {
-                        tag: String::from_utf8_lossy(tag).into_owned(),
+                        tag: tag.to_owned(),
                         place,
                         frames: vec![Frame::Root(Label::from_attributes(&element))],
                     })
@@ -452,8 +452,8 @@ fn scan(xml: &[u8]) -> Scanned {
                 let scope = match (parent, tag) {
                     // The read does not look at the root's name either.
                     (None, _) => Scope::File,
-                    (Some(Scope::File), tag @ (b"model" | b"macro")) => {
-                        let in_macro = tag == b"macro";
+                    (Some(Scope::File), tag @ ("model" | "macro")) => {
+                        let in_macro = tag == "macro";
                         let name = Label::from_attributes(&element).name;
                         models.push(Model {
                             name: name.unwrap_or_else(|| "main".to_string()),
@@ -468,20 +468,20 @@ fn scan(xml: &[u8]) -> Scanned {
                         });
                         if in_macro { Scope::Macro } else { Scope::Model }
                     }
-                    (Some(Scope::File | Scope::Model), b"sim_specs") => {
+                    (Some(Scope::File | Scope::Model), "sim_specs") => {
                         unknown_methods.extend(unknown_method(&element));
                         Scope::Elsewhere
                     }
-                    (Some(Scope::Model), b"variables") => Scope::Variables,
-                    (Some(Scope::Macro), b"variables") => Scope::MacroVariables,
-                    (Some(Scope::Model), b"views") => Scope::Views,
-                    (Some(Scope::Model), b"display") => {
+                    (Some(Scope::Model), "variables") => Scope::Variables,
+                    (Some(Scope::Macro), "variables") => Scope::MacroVariables,
+                    (Some(Scope::Model), "views") => Scope::Views,
+                    (Some(Scope::Model), "display") => {
                         if let Some(model) = models.last_mut() {
                             model.draft_diagram = true;
                         }
                         Scope::Elsewhere
                     }
-                    (Some(Scope::Views), b"view") => {
+                    (Some(Scope::Views), "view") => {
                         let kind = view_kind(&element);
                         if let Some(model) = models.last_mut() {
                             model.views.push(View {
@@ -492,7 +492,7 @@ fn scan(xml: &[u8]) -> Scanned {
                         }
                         Scope::View(kind)
                     }
-                    (Some(Scope::Views), b"stories") => Scope::Stories,
+                    (Some(Scope::Views), "stories") => Scope::Stories,
                     (Some(Scope::Variables), tag) if !VARIABLES.contains(&tag) => {
                         capture = unread_at(Place::Variables);
                         Scope::Elsewhere
@@ -512,9 +512,9 @@ fn scan(xml: &[u8]) -> Scanned {
                             element_tables: true,
                             ..
                         }),
-                        b"element",
+                        "element",
                     ) => {
-                        element_of = attribute(&element, b"subscript").unwrap_or_default();
+                        element_of = attribute(&element, "subscript").unwrap_or_default();
                         Scope::Element
                     }
                     // Of the variables a stock alone has elements and no table.
@@ -522,22 +522,21 @@ fn scan(xml: &[u8]) -> Scanned {
                         Some(Scope::Variable {
                             own_table: false, ..
                         }),
-                        b"conveyor",
+                        "conveyor",
                     ) => Scope::Conveyor,
                     (Some(Scope::Conveyor), tag) if !CONVEYOR_OPTIONS.contains(&tag) => {
                         if let Some(model) = models.last_mut() {
-                            let (tag, of) = (String::from_utf8_lossy(tag), table_of.as_deref());
-                            let option = format!("{tag} on {}", of.unwrap_or_default());
+                            let of = table_of.as_deref().unwrap_or_default();
+                            let option = format!("{tag} on {of}");
                             model.unread_conveyor_options.push(option);
                         }
                         Scope::Elsewhere
                     }
                     (Some(Scope::Element), tag)
-                        if tag == b"conveyor" || CONVEYOR_OPTIONS.contains(&tag) =>
+                        if tag == "conveyor" || CONVEYOR_OPTIONS.contains(&tag) =>
                     {
                         if let Some(model) = models.last_mut() {
-                            let (tag, of) = (String::from_utf8_lossy(tag), table_of.as_deref());
-                            let of = of.unwrap_or_default();
+                            let of = table_of.as_deref().unwrap_or_default();
                             let option = format!("{tag} on {of}[{element_of}]");
                             model.unread_element_options.push(option);
                         }
@@ -550,7 +549,7 @@ fn scan(xml: &[u8]) -> Scanned {
                             }
                             | Scope::Element,
                         ),
-                        b"gf",
+                        "gf",
                     ) => {
                         if let Some(model) = models.last_mut() {
                             let variable = table_of.as_deref().unwrap_or_default();
@@ -597,7 +596,7 @@ fn scan(xml: &[u8]) -> Scanned {
 }
 
 /// What an element has for an attribute.
-fn attribute(element: &BytesStart, name: &[u8]) -> Option<String> {
+fn attribute(element: &BytesStart, name: &str) -> Option<String> {
     let mut all = element.attributes().flatten();
     let found = all.find(|attribute| attribute.key.local_name().as_ref() == name)?;
     value_of(&found).map(Cow::into_owned)
@@ -609,7 +608,7 @@ fn unknown_method(sim_specs: &BytesStart) -> Option<String> {
     sim_specs
         .attributes()
         .flatten()
-        .filter(|attribute| attribute.key.local_name().as_ref() == b"method")
+        .filter(|attribute| attribute.key.local_name().as_ref() == "method")
         .filter_map(|attribute| value_of(&attribute).map(Cow::into_owned))
         .find(|method| !method.trim().is_empty() && sim_method_from_attribute(method).is_none())
 }
@@ -634,11 +633,11 @@ fn unread_gf_attributes(gf: &BytesStart) -> (Vec<String>, Option<GraphicalFuncti
             continue;
         };
         match attribute.key.local_name().as_ref() {
-            b"type" => match GraphicalFunctionKind::from_type_attribute(&value) {
+            "type" => match GraphicalFunctionKind::from_type_attribute(&value) {
                 Some(kind) => read_by_type = Some(kind),
                 None => unread.push(format!("type=\"{value}\"")),
             },
-            b"discrete" if value.trim().eq_ignore_ascii_case("true") => {
+            "discrete" if value.trim().eq_ignore_ascii_case("true") => {
                 unread.push(format!("discrete=\"{value}\""));
             }
             _ => {}
@@ -709,7 +708,7 @@ fn view_kind(view: &BytesStart) -> ViewKind {
     let kind = view
         .attributes()
         .flatten()
-        .find(|attribute| attribute.key.local_name().as_ref() == b"type")
+        .find(|attribute| attribute.key.local_name().as_ref() == "type")
         .and_then(|attribute| value_of(&attribute).map(Cow::into_owned));
     match kind.as_deref() {
         None | Some("stock_flow") => ViewKind::StockFlow,
@@ -734,7 +733,7 @@ impl Capture {
                     );
                 let frame = if !labeled {
                     Frame::Skipped
-                } else if tag == b"entity" {
+                } else if tag == "entity" {
                     Frame::Entity(Label::from_attributes(&element))
                 } else if DESCRIBING_CHILDREN.contains(&tag) {
                     Frame::Describing(Label::from_attributes(&element))
@@ -767,11 +766,11 @@ impl Capture {
                 false
             }
             Event::Text(text) => {
-                self.push_text(text.decode().ok().as_deref());
+                self.push_text(Some(&text));
                 false
             }
             Event::CData(data) => {
-                self.push_text(data.decode().ok().as_deref());
+                self.push_text(Some(&data));
                 false
             }
             Event::GeneralRef(reference) => {
@@ -779,9 +778,9 @@ impl Capture {
                 // any other reference says nothing a label can show.
                 let resolved = match reference.resolve_char_ref() {
                     Ok(Some(c)) => Some(c.to_string()),
-                    Ok(None) => reference.decode().ok().and_then(|name| {
-                        quick_xml::escape::resolve_predefined_entity(&name).map(str::to_owned)
-                    }),
+                    Ok(None) => {
+                        quick_xml::escape::resolve_predefined_entity(&reference).map(str::to_owned)
+                    }
                     Err(_) => None,
                 };
                 self.push_text(resolved.as_deref());
