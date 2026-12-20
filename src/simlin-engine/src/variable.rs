@@ -311,42 +311,33 @@ pub fn parse_table(gf: Option<&datamodel::GraphicalFunction>) -> EquationResult<
         return Ok(None);
     };
 
-    let x: Vec<f64> = match &gf.x_points {
-        Some(x_points) => x_points.clone(),
-        None if gf.y_points.len() == 1 => vec![gf.x_scale.min],
-        None => {
-            let x_min = gf.x_scale.min;
-            let x_max = gf.x_scale.max;
-            if !x_min.is_finite() || !x_max.is_finite() {
-                return eqn_err!(
-                    BadTable,
-                    0,
-                    0,
-                    format!(
-                        "the graphical function's x scale has a bound that is not a finite \
+    if gf.x_points.is_none() && gf.y_points.len() != 1 {
+        let x_min = gf.x_scale.min;
+        let x_max = gf.x_scale.max;
+        if !x_min.is_finite() || !x_max.is_finite() {
+            return eqn_err!(
+                BadTable,
+                0,
+                0,
+                format!(
+                    "the graphical function's x scale has a bound that is not a finite \
                          number: {x_min} to {x_max}"
-                    )
-                );
-            }
-            if x_min > x_max {
-                return eqn_err!(
-                    BadTable,
-                    0,
-                    0,
-                    format!(
-                        "the graphical function's x scale bounds are reversed: its minimum \
-                         {x_min} is above its maximum {x_max}"
-                    )
-                );
-            }
-            let size = gf.y_points.len() as f64;
-            gf.y_points
-                .iter()
-                .enumerate()
-                .map(|(i, _)| ((i as f64) / (size - 1.0)) * (x_max - x_min) + x_min)
-                .collect()
+                )
+            );
         }
-    };
+        if x_min > x_max {
+            return eqn_err!(
+                BadTable,
+                0,
+                0,
+                format!(
+                    "the graphical function's x scale bounds are reversed: its minimum \
+                         {x_min} is above its maximum {x_max}"
+                )
+            );
+        }
+    }
+    let x = gf.x_values();
     if x.iter().any(|x| x.is_nan()) {
         return eqn_err!(
             BadTable,
@@ -518,52 +509,6 @@ fn build_tables(
     }
 
     (tables, errors)
-}
-
-/// Whether a variable is a standalone "lookup-only" table: it carries a
-/// graphical function and has no functional input expression to feed it. Such
-/// a variable is a *table indexed by an explicit input* (`y = table(input)`),
-/// not a runtime value-bearing variable: it produces no simulation series and
-/// is excluded from every runlist (see [`VarKind::Aux::is_table_only`] and
-/// `db::source_var_is_table_only`, which is this predicate over the salsa
-/// inputs).
-///
-/// The rule per equation shape:
-///
-/// * **Scalar / apply-to-all** -- lookup-only iff the one equation is
-///   empty-or-sentinel and a variable-level `gf` is present.
-/// * **Arrayed (per-element)** -- lookup-only iff the variable holds a table
-///   *somewhere* (a variable-level `gf` or any per-element one) and EVERY
-///   element equation, plus the EXCEPT default when there is one that applies,
-///   is empty-or-sentinel: a pure per-element table holder.
-///
-/// The empty-or-sentinel rule mirrors `mdl::writer::is_lookup_only_equation`,
-/// so BOTH the canonical empty-equation form (what both the XMILE and MDL
-/// importers emit today) and a legacy MDL-sourced one (the `LOOKUP_SENTINEL`
-/// `"0+0"` equation alongside a `gf`) are detected.
-///
-/// Returns `false` for WITH LOOKUP (`var = WITH LOOKUP(input, table)`: tables
-/// present but a *real* input equation), for an ordinary aux (a real equation,
-/// no tables), and for an empty-RHS aux with no `gf` at all.
-pub fn is_lookup_only(
-    eqn: &datamodel::Equation,
-    gf: Option<&datamodel::GraphicalFunction>,
-) -> bool {
-    use simlin_base::datamodel::{Equation, is_empty_or_sentinel};
-    match eqn {
-        Equation::Scalar(s) | Equation::ApplyToAll(_, s) => gf.is_some() && is_empty_or_sentinel(s),
-        // The per-element gf is the 4th tuple field
-        // `(subscript, equation, gf_equation, gf)`.
-        Equation::Arrayed(_, elements, default, applies) => {
-            let has_tables = gf.is_some() || elements.iter().any(|(_, _, _, gf)| gf.is_some());
-            has_tables
-                && !elements.is_empty()
-                && elements.iter().all(|(_, e, _, _)| is_empty_or_sentinel(e))
-                && default
-                    .as_deref()
-                    .is_none_or(|d| !applies || is_empty_or_sentinel(d))
-        }
-    }
 }
 
 /// Does `equation` consist of nothing but the NaN literal?
@@ -1172,173 +1117,6 @@ mod parse_table_tests {
     }
 }
 
-#[cfg(test)]
-mod is_lookup_only_tests {
-    use super::*;
-
-    /// A minimal graphical function -- the only thing the predicate asks of a
-    /// `gf` is whether one is there.
-    fn gf() -> datamodel::GraphicalFunction {
-        datamodel::GraphicalFunction {
-            kind: datamodel::GraphicalFunctionKind::Continuous,
-            x_points: None,
-            x_scale: datamodel::GraphicalFunctionScale { min: 0.0, max: 1.0 },
-            y_scale: datamodel::GraphicalFunctionScale { min: 0.0, max: 1.0 },
-            y_points: vec![0.0, 1.0],
-        }
-    }
-
-    fn arrayed(elements: &[(&str, &str, bool)], default: Option<&str>) -> datamodel::Equation {
-        datamodel::Equation::Arrayed(
-            vec!["d".to_owned()],
-            elements
-                .iter()
-                .map(|(sub, eqn, has_gf)| {
-                    ((*sub).to_owned(), (*eqn).to_owned(), None, has_gf.then(gf))
-                })
-                .collect(),
-            default.map(str::to_owned),
-            default.is_some(),
-        )
-    }
-
-    /// Every combination of (equation shape) x (equation content) x (where the
-    /// table lives), derived from `datamodel::Equation`'s three variants and
-    /// the two places a graphical function can sit (the variable, an element).
-    /// One row per cell; the expectation is the documented rule, not a
-    /// restatement of the code.
-    #[test]
-    fn is_lookup_only_covers_every_equation_shape() {
-        use datamodel::Equation::{ApplyToAll, Scalar};
-        let sentinel = simlin_base::datamodel::LOOKUP_SENTINEL;
-        let cases: Vec<(&str, datamodel::Equation, bool, bool)> = vec![
-            // -- scalar --
-            ("scalar empty + gf", Scalar(String::new()), true, true),
-            (
-                "scalar whitespace + gf",
-                Scalar("   ".to_owned()),
-                true,
-                true,
-            ),
-            (
-                "scalar sentinel + gf (legacy MDL)",
-                Scalar(sentinel.to_owned()),
-                true,
-                true,
-            ),
-            // WITH LOOKUP: a real input expression beside the table.
-            (
-                "scalar real equation + gf",
-                Scalar("some_input".to_owned()),
-                true,
-                false,
-            ),
-            // An ordinary aux, and an empty-RHS aux: no table, so never this.
-            (
-                "scalar real equation, no gf",
-                Scalar("3 * x + 1".to_owned()),
-                false,
-                false,
-            ),
-            ("scalar empty, no gf", Scalar(String::new()), false, false),
-            (
-                "scalar sentinel, no gf",
-                Scalar(sentinel.to_owned()),
-                false,
-                false,
-            ),
-            // -- apply-to-all: one equation, same rule as scalar --
-            (
-                "a2a empty + gf",
-                ApplyToAll(vec!["d".to_owned()], String::new()),
-                true,
-                true,
-            ),
-            (
-                "a2a real equation + gf",
-                ApplyToAll(vec!["d".to_owned()], "x".to_owned()),
-                true,
-                false,
-            ),
-            (
-                "a2a empty, no gf",
-                ApplyToAll(vec!["d".to_owned()], String::new()),
-                false,
-                false,
-            ),
-            // -- arrayed: every arm must be empty, and a table must exist --
-            (
-                "arrayed all empty, per-element gfs",
-                arrayed(&[("a", "", true), ("b", "", true)], None),
-                false,
-                true,
-            ),
-            (
-                "arrayed all empty, variable-level gf",
-                arrayed(&[("a", "", false), ("b", "", false)], None),
-                true,
-                true,
-            ),
-            (
-                "arrayed all sentinel, per-element gfs",
-                arrayed(&[("a", sentinel, true)], None),
-                false,
-                true,
-            ),
-            (
-                "arrayed one arm has an equation",
-                arrayed(&[("a", "", true), ("b", "x", true)], None),
-                false,
-                false,
-            ),
-            (
-                "arrayed all empty, no table anywhere",
-                arrayed(&[("a", "", false)], None),
-                false,
-                false,
-            ),
-            (
-                "arrayed all empty, EXCEPT default empty",
-                arrayed(&[("a", "", true)], Some("")),
-                false,
-                true,
-            ),
-            (
-                "arrayed all empty, EXCEPT default has an equation",
-                arrayed(&[("a", "", true)], Some("x")),
-                false,
-                false,
-            ),
-            (
-                "arrayed all empty, EXCEPT default that does not apply",
-                match arrayed(&[("a", "", true)], Some("x")) {
-                    datamodel::Equation::Arrayed(dims, elements, default, _) => {
-                        datamodel::Equation::Arrayed(dims, elements, default, false)
-                    }
-                    other => other,
-                },
-                false,
-                true,
-            ),
-            (
-                "arrayed with no elements at all",
-                arrayed(&[], None),
-                true,
-                false,
-            ),
-        ];
-        for (label, eqn, has_var_gf, expected) in cases {
-            let table = gf();
-            let var_gf = has_var_gf.then_some(&table);
-            assert_eq!(
-                expected,
-                is_lookup_only(&eqn, var_gf),
-                "is_lookup_only disagreed on '{label}'"
-            );
-        }
-    }
-}
-
 pub(crate) fn get_dimensions(
     dimensions: &DimensionsContext,
     names: &[DimensionName],
@@ -1520,10 +1298,10 @@ pub struct VariableSource<'a> {
 }
 
 impl VariableSource<'_> {
-    /// Whether this is a standalone lookup-only table -- see [`is_lookup_only`],
+    /// Whether this is a standalone lookup-only table -- see [`datamodel::is_lookup_only`],
     /// the one owner of the rule.
     pub fn is_lookup_only(&self) -> bool {
-        is_lookup_only(&self.equation, self.gf)
+        datamodel::is_lookup_only(&self.equation, self.gf)
     }
 }
 

@@ -239,7 +239,7 @@ pub struct SourceVariable {
     pub compat: datamodel::Compat,
 }
 
-/// [`crate::variable::is_lookup_only`] over the salsa inputs -- the one owner
+/// [`simlin_base::datamodel::is_lookup_only`] over the salsa inputs -- the one owner
 /// of the rule, asked here about a `SourceVariable` (issue #606).
 ///
 /// It reads exactly the two fields the predicate needs, not the whole
@@ -252,7 +252,7 @@ pub struct SourceVariable {
 /// would invalidate the dependency graph on every unrelated equation edit.
 #[salsa::tracked(returns(clone))]
 pub(crate) fn source_var_is_table_only(db: &dyn Db, var: SourceVariable) -> bool {
-    crate::variable::is_lookup_only(var.equation(db), var.gf(db).as_ref())
+    simlin_base::datamodel::is_lookup_only(var.equation(db), var.gf(db).as_ref())
 }
 
 /// Is `canonical_model_name` one of the stdlib models `db::sync` splices into

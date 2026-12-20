@@ -23,6 +23,7 @@ The root `CLAUDE.md` holds the development rules; this file is a map of where fu
   A `History` is what a run was made from and every number it was given, enough to make it again.
 - `loops/`: the feedback loops of a run, which it is asked for after it is made ("Loops" below).
 - `wasm/`: WebAssembly that does what the machine does at each step, for a host that is itself WebAssembly ("Generated code" below).
+- `meaning.rs`: what the equations of a variable come to once they are lowered, as a text that two spellings of one equation share, for a host that compares two projects.
 
 ## Conveyors
 

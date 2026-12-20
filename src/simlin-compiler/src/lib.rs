@@ -76,6 +76,7 @@ mod ir;
 pub mod loops;
 mod lower;
 mod machine;
+mod meaning;
 mod names;
 mod order;
 mod parse;
@@ -92,6 +93,7 @@ pub mod wasm;
 pub use compiled::{Checked, Compiled, check, check_units, compile};
 pub use finding::{Finding, FindingKind, Misread, Place};
 pub use lower::{Read, Reads, reads};
+pub use meaning::Meanings;
 pub use parse::Span;
 pub use project::{
     At, Call, Clause, Connection, Conveyor, ConveyorOption, Dimension, Elements, Inflow, Kind,

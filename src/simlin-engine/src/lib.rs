@@ -112,8 +112,7 @@ mod vm_vector_sort_order;
 
 pub use self::simulation::{build_sim, loops};
 pub use self::variable::{
-    DepClassification, DepLag, DepOccurrence, SourceVariableKind, Variable, is_lookup_only,
-    parse_table,
+    DepClassification, DepLag, DepOccurrence, SourceVariableKind, Variable, parse_table,
 };
 pub use self::vm::{CompiledSimulation, ModuleKey, StepPart, Vm, make_module_key};
 pub use self::vm_profile::BytecodeProfile;

@@ -254,6 +254,23 @@ bitwise_eq!(GraphicalFunction {
     y_scale,
 });
 
+impl GraphicalFunction {
+    /// The x of each of its points: those it lists, or where it lists none its x
+    /// scale spread evenly over them. A lone point is at the scale's start.
+    pub fn x_values(&self) -> Vec<f64> {
+        if let Some(listed) = &self.x_points {
+            return listed.clone();
+        }
+        let GraphicalFunctionScale { min, max } = self.x_scale;
+        let last = self.y_points.len() as f64 - 1.0;
+        let spread = |i: usize| match last {
+            0.0 => min,
+            last => (i as f64 / last) * (max - min) + min,
+        };
+        (0..self.y_points.len()).map(spread).collect()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Equation {
     Scalar(String),
@@ -336,6 +353,44 @@ pub const LOOKUP_SENTINEL: &str = "0+0";
 pub fn is_empty_or_sentinel(equation: &str) -> bool {
     let trimmed = equation.trim();
     trimmed.is_empty() || trimmed == LOOKUP_SENTINEL
+}
+
+/// Whether a variable is its table alone: it carries a graphical function and has
+/// no equation to look up in it. Such a variable is read with an input of the
+/// reader's (`table(input)`) and has no series of its own.
+///
+/// The rule per equation shape:
+///
+/// * **Scalar / apply-to-all** -- its table alone iff the one equation is
+///   empty-or-sentinel and a variable-level `gf` is present.
+/// * **Arrayed (per-element)** -- its table alone iff the variable holds a table
+///   *somewhere* (a variable-level `gf` or any per-element one) and EVERY
+///   element equation, plus the EXCEPT default when there is one that applies,
+///   is empty-or-sentinel: a pure per-element table holder.
+///
+/// The empty-or-sentinel rule mirrors `mdl::writer::is_lookup_only_equation`,
+/// so BOTH the canonical empty-equation form (what both the XMILE and MDL
+/// importers emit today) and a legacy MDL-sourced one (the `LOOKUP_SENTINEL`
+/// `"0+0"` equation alongside a `gf`) are detected.
+///
+/// Returns `false` for WITH LOOKUP (`var = WITH LOOKUP(input, table)`: tables
+/// present but a *real* input equation), for an ordinary aux (a real equation,
+/// no tables), and for an empty-RHS aux with no `gf` at all.
+pub fn is_lookup_only(eqn: &Equation, gf: Option<&GraphicalFunction>) -> bool {
+    match eqn {
+        Equation::Scalar(s) | Equation::ApplyToAll(_, s) => gf.is_some() && is_empty_or_sentinel(s),
+        // The per-element gf is the 4th tuple field
+        // `(subscript, equation, gf_equation, gf)`.
+        Equation::Arrayed(_, elements, default, applies) => {
+            let has_tables = gf.is_some() || elements.iter().any(|(_, _, _, gf)| gf.is_some());
+            has_tables
+                && !elements.is_empty()
+                && elements.iter().all(|(_, e, _, _)| is_empty_or_sentinel(e))
+                && default
+                    .as_deref()
+                    .is_none_or(|d| !applies || is_empty_or_sentinel(d))
+        }
+    }
 }
 
 /// The kind of external data function from Vensim's GET DIRECT family.
@@ -2769,3 +2824,194 @@ mod tests {
 #[cfg(test)]
 #[path = "datamodel_equality_tests.rs"]
 mod equality_tests;
+
+#[cfg(test)]
+mod is_lookup_only_tests {
+    use super::*;
+
+    /// A minimal graphical function -- the only thing the predicate asks of a
+    /// `gf` is whether one is there.
+    fn gf() -> GraphicalFunction {
+        GraphicalFunction {
+            kind: GraphicalFunctionKind::Continuous,
+            x_points: None,
+            x_scale: GraphicalFunctionScale { min: 0.0, max: 1.0 },
+            y_scale: GraphicalFunctionScale { min: 0.0, max: 1.0 },
+            y_points: vec![0.0, 1.0],
+        }
+    }
+
+    fn arrayed(elements: &[(&str, &str, bool)], default: Option<&str>) -> Equation {
+        Equation::Arrayed(
+            vec!["d".to_owned()],
+            elements
+                .iter()
+                .map(|(sub, eqn, has_gf)| {
+                    ((*sub).to_owned(), (*eqn).to_owned(), None, has_gf.then(gf))
+                })
+                .collect(),
+            default.map(str::to_owned),
+            default.is_some(),
+        )
+    }
+
+    /// Every combination of (equation shape) x (equation content) x (where the
+    /// table lives), derived from `Equation`'s three variants and
+    /// the two places a graphical function can sit (the variable, an element).
+    /// One row per cell; the expectation is the documented rule, not a
+    /// restatement of the code.
+    #[test]
+    fn is_lookup_only_covers_every_equation_shape() {
+        use Equation::{ApplyToAll, Scalar};
+        let sentinel = LOOKUP_SENTINEL;
+        let cases: Vec<(&str, Equation, bool, bool)> = vec![
+            // -- scalar --
+            ("scalar empty + gf", Scalar(String::new()), true, true),
+            (
+                "scalar whitespace + gf",
+                Scalar("   ".to_owned()),
+                true,
+                true,
+            ),
+            (
+                "scalar sentinel + gf (legacy MDL)",
+                Scalar(sentinel.to_owned()),
+                true,
+                true,
+            ),
+            // WITH LOOKUP: a real input expression beside the table.
+            (
+                "scalar real equation + gf",
+                Scalar("some_input".to_owned()),
+                true,
+                false,
+            ),
+            // An ordinary aux, and an empty-RHS aux: no table, so never this.
+            (
+                "scalar real equation, no gf",
+                Scalar("3 * x + 1".to_owned()),
+                false,
+                false,
+            ),
+            ("scalar empty, no gf", Scalar(String::new()), false, false),
+            (
+                "scalar sentinel, no gf",
+                Scalar(sentinel.to_owned()),
+                false,
+                false,
+            ),
+            // -- apply-to-all: one equation, same rule as scalar --
+            (
+                "a2a empty + gf",
+                ApplyToAll(vec!["d".to_owned()], String::new()),
+                true,
+                true,
+            ),
+            (
+                "a2a real equation + gf",
+                ApplyToAll(vec!["d".to_owned()], "x".to_owned()),
+                true,
+                false,
+            ),
+            (
+                "a2a empty, no gf",
+                ApplyToAll(vec!["d".to_owned()], String::new()),
+                false,
+                false,
+            ),
+            // -- arrayed: every arm must be empty, and a table must exist --
+            (
+                "arrayed all empty, per-element gfs",
+                arrayed(&[("a", "", true), ("b", "", true)], None),
+                false,
+                true,
+            ),
+            (
+                "arrayed all empty, variable-level gf",
+                arrayed(&[("a", "", false), ("b", "", false)], None),
+                true,
+                true,
+            ),
+            (
+                "arrayed all sentinel, per-element gfs",
+                arrayed(&[("a", sentinel, true)], None),
+                false,
+                true,
+            ),
+            (
+                "arrayed one arm has an equation",
+                arrayed(&[("a", "", true), ("b", "x", true)], None),
+                false,
+                false,
+            ),
+            (
+                "arrayed all empty, no table anywhere",
+                arrayed(&[("a", "", false)], None),
+                false,
+                false,
+            ),
+            (
+                "arrayed all empty, EXCEPT default empty",
+                arrayed(&[("a", "", true)], Some("")),
+                false,
+                true,
+            ),
+            (
+                "arrayed all empty, EXCEPT default has an equation",
+                arrayed(&[("a", "", true)], Some("x")),
+                false,
+                false,
+            ),
+            (
+                "arrayed all empty, EXCEPT default that does not apply",
+                match arrayed(&[("a", "", true)], Some("x")) {
+                    Equation::Arrayed(dims, elements, default, _) => {
+                        Equation::Arrayed(dims, elements, default, false)
+                    }
+                    other => other,
+                },
+                false,
+                true,
+            ),
+            (
+                "arrayed with no elements at all",
+                arrayed(&[], None),
+                true,
+                false,
+            ),
+        ];
+        for (label, eqn, has_var_gf, expected) in cases {
+            let table = gf();
+            let var_gf = has_var_gf.then_some(&table);
+            assert_eq!(
+                expected,
+                is_lookup_only(&eqn, var_gf),
+                "is_lookup_only disagreed on '{label}'"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod x_values_tests {
+    use super::*;
+
+    #[test]
+    fn points_without_an_x_are_spread_over_the_scale() {
+        let of = |x_points: Option<Vec<f64>>, points: usize| {
+            let scale = GraphicalFunctionScale { min: 1.0, max: 5.0 };
+            let gf = GraphicalFunction {
+                kind: GraphicalFunctionKind::Continuous,
+                x_points,
+                y_points: vec![7.0; points],
+                x_scale: scale.clone(),
+                y_scale: scale,
+            };
+            gf.x_values()
+        };
+        assert_eq!(of(None, 3), [1.0, 3.0, 5.0]);
+        assert_eq!(of(None, 1), [1.0]);
+        assert_eq!(of(None, 0), [0.0; 0]);
+        assert_eq!(of(Some(vec![2.0, 0.5]), 2), [2.0, 0.5]);
+    }
+}

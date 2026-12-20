@@ -36,8 +36,8 @@
 //!   canonicalize alike, numbers of one value, and the calls the engine
 //!   itself rewrites (`MODULO(a, b)` and `a mod b`, `PI()` and its value, a
 //!   builtin and its alias). A variable whose equations are spelled otherwise is
-//!   the same when the engine compiles it to the same code
-//!   ([`simlin_engine::db::VariableCode`]), as it does `x` and `x[Dim]` in an
+//!   the same when they come to the same for the engine
+//!   ([`simlin_engine::simulation::meanings`]), as `x` and `x[Dim]` do in an
 //!   equation over `Dim`. Any other difference is a change, even one that
 //!   computes the same.
 //! - **Behaviour** is what the definition does today. When the project
@@ -46,9 +46,7 @@
 //!   writer respells with the same text but other semantics, which no
 //!   structure shows. It sees only the run the specs ask for: a pulse after
 //!   FINAL TIME, or a branch the run never takes, looks the same either way.
-//!   The compiler's own helper columns are not compared on their own: what
-//!   they hold shows in the variables they feed. When the project does not
-//!   simulate, the save must report the same errors.
+//!   When the project does not simulate, the save must report the same errors.
 //!
 //! Each change says which it is ([`ChangeKind`]): whether the save's results
 //! differ, or only its definition does.
@@ -66,6 +64,7 @@
 
 #![forbid(unsafe_code)]
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io::BufReader;
@@ -77,11 +76,10 @@ use simlin_base::datamodel::{
     Aux, Compat, Conveyor, DataSource, Dimension, DimensionElements, DimensionMapping, Dt,
     Equation, Flow, GraphicalFunction, GraphicalFunctionKind, GraphicalFunctionScale, Leakage,
     MacroSpec, Model, Module, ModuleReference, Project, Queue, SimMethod, SimSpecs, SpreadFlow,
-    Stock, Variable,
+    Stock, Variable, is_lookup_only,
 };
-use simlin_engine::db::VariableCode;
 use simlin_engine::errors::code_and_reason;
-use simlin_engine::simulation::Simulation;
+use simlin_engine::simulation::{Meanings, Simulation};
 use simlin_formats::buffa::Message;
 use simlin_formats::data_provider::DataProvider;
 
@@ -183,14 +181,39 @@ pub fn check_save_with_data(
 /// [`check_save`] makes of a project and the project its save reads back as.
 fn compare(original: &Project, saved: &Project) -> Vec<MeaningChange> {
     let (before, after) = (Meaning::of(original), Meaning::of(saved));
-    let code =
-        [original, saved].map(|project| std::cell::LazyCell::new(|| VariableCode::of(project)));
-    let compiled_alike = |model: &str, others: &str, ident: &str| {
-        code[0].is_the_same(model, &code[1], others, ident)
+    let [ours, theirs] = [original, saved].map(Read::new);
+    let means_the_same = |model: &str, others: &str, ident: &str| {
+        let own = ours.of(model, ident);
+        own.is_some() && own == theirs.of(others, ident)
     };
-    let found = compare_structure(&before, &after, &compiled_alike);
+    let found = compare_structure(&before, &after, &means_the_same);
     let runs = compare_runs(original, saved, &before.main_specs, &after.main_specs);
     settle(original, saved, found, runs)
+}
+
+/// What the equations of a project's variables come to, each model read once, when
+/// a variable of it is asked for.
+struct Read<'a> {
+    project: &'a Project,
+    models: RefCell<BTreeMap<String, Option<Meanings>>>,
+}
+
+impl<'a> Read<'a> {
+    fn new(project: &'a Project) -> Read<'a> {
+        Read {
+            project,
+            models: RefCell::default(),
+        }
+    }
+
+    /// What a variable of a model comes to; None for one that has no equation, or one
+    /// that is wrong.
+    fn of(&self, model: &str, ident: &str) -> Option<String> {
+        let mut models = self.models.borrow_mut();
+        let read = || simlin_engine::simulation::meanings(self.project, model);
+        let model = models.entry(model.to_string()).or_insert_with(read);
+        model.as_ref()?.of(ident)
+    }
 }
 
 /// The project a save of `project` in `format` reads back as: Err when the
@@ -487,7 +510,7 @@ impl fmt::Display for EquationMeaning {
     }
 }
 
-/// A graphical function as the compiler reads it (`variable::parse_table`):
+/// A graphical function as the engine reads it (`GraphicalFunction::x_values`):
 /// a table that leaves out its x points is the table that writes out the x
 /// points the compiler spreads over its scale. The scales are compared as
 /// stored: the x scale is where omitted x points are spread, and a format
@@ -530,7 +553,8 @@ impl Table {
     fn of(gf: &GraphicalFunction) -> Table {
         let GraphicalFunction {
             kind,
-            x_points,
+            // Read by `x_values`.
+            x_points: _,
             y_points,
             x_scale,
             y_scale,
@@ -539,15 +563,11 @@ impl Table {
             let GraphicalFunctionScale { min, max } = scale;
             (*min, *max)
         };
-        // A table the compiler refuses (`parse_table`'s `BadTable`) is
-        // compared as it is stored; the refusal shows in the errors.
-        let x = match simlin_engine::parse_table(Some(gf)) {
-            Ok(Some(table)) => table.x,
-            _ => x_points.clone().unwrap_or_default(),
-        };
         Table {
             kind: *kind,
-            x,
+            // What a table that is refused holds is compared too; that it is
+            // refused shows in the errors.
+            x: gf.x_values(),
             y: y_points.clone(),
             x_scale: scale(x_scale),
             y_scale: scale(y_scale),
@@ -722,7 +742,7 @@ struct VariableMeaning {
     /// The elements it defines (canonical keys; `""` for a scalar), or None
     /// when a dimension's elements are unknown.
     elements: Option<BTreeSet<String>>,
-    /// Whether the variable is a table alone (`variable::is_lookup_only`, the
+    /// Whether the variable is a table alone (`datamodel::is_lookup_only`, the
     /// compiler's own verdict): a table other variables look values up in,
     /// with no equation and no series of its own.
     table_only: bool,
@@ -895,7 +915,7 @@ impl VariableMeaning {
         // A table alone has no equation, whatever stands where one would be
         // (nothing, or the MDL sentinel): the compiler's verdict, asked of
         // the compiler's own rule.
-        let table_only = equation.is_some_and(|eq| simlin_engine::is_lookup_only(eq, gf));
+        let table_only = equation.is_some_and(|eq| is_lookup_only(eq, gf));
         let mut meaning = VariableMeaning {
             name: name.clone(),
             kind,
@@ -1305,12 +1325,12 @@ fn control_variable_kept(ident: &str, var: &VariableMeaning, specs: &Specs) -> b
     value.is_some_and(|value| same_value(value, spec))
 }
 
-/// `compiled_alike(model, others, ident)` says whether a variable of the
-/// original's model `model` compiles to the code it does in the save's `others`.
+/// `means_the_same(model, others, ident)` says whether the equations of a variable
+/// of the original's model `model` come to what they do in the save's `others`.
 fn compare_structure(
     original: &Meaning,
     saved: &Meaning,
-    compiled_alike: &dyn Fn(&str, &str, &str) -> bool,
+    means_the_same: &dyn Fn(&str, &str, &str) -> bool,
 ) -> Vec<Found> {
     let Meaning {
         specs,
@@ -1368,7 +1388,7 @@ fn compare_structure(
             continue;
         };
         paired.insert(other.0);
-        let alike = |ident: &str| compiled_alike(key, other.0, ident);
+        let alike = |ident: &str| means_the_same(key, other.0, ident);
         compare_model(model, other.1, original, saved, &alike, &mut found);
     }
     for (key, model) in &saved.models {
@@ -1451,7 +1471,7 @@ fn compare_model(
     saved: &ModelMeaning,
     original_project: &Meaning,
     saved_project: &Meaning,
-    compiled_alike: &dyn Fn(&str) -> bool,
+    means_the_same: &dyn Fn(&str) -> bool,
     found: &mut Vec<Found>,
 ) {
     let ModelMeaning {
@@ -1481,7 +1501,7 @@ fn compare_model(
     for (key, var) in variables {
         match saved.variables.get(key) {
             Some(other) => {
-                let alike = || compiled_alike(key);
+                let alike = || means_the_same(key);
                 compare_variable(var, other, &alike, &mut |reason, shows| {
                     found.push(about(var, reason, shows))
                 })
@@ -1558,7 +1578,7 @@ fn compare_macro(
 fn compare_variable(
     a: &VariableMeaning,
     b: &VariableMeaning,
-    compiled_alike: &dyn Fn() -> bool,
+    means_the_same: &dyn Fn() -> bool,
     say: &mut dyn FnMut(String, Shows),
 ) {
     let VariableMeaning {
@@ -1646,7 +1666,7 @@ fn compare_variable(
         (Some(was), Some(is)) => was != is && followed(was, a) && followed(is, b),
         _ => false,
     };
-    let alike = (!differing.is_empty() || other_initials || other_default) && compiled_alike();
+    let alike = (!differing.is_empty() || other_initials || other_default) && means_the_same();
     if alike {
         differing.clear();
     }
@@ -1878,18 +1898,12 @@ fn main_variables(project: &Project) -> BTreeSet<String> {
 /// instance (`hares·births`, the instance's).
 ///
 /// The whole column is asked first because a name may hold either mark
-/// itself (`"x [usd]"` is `x_[usd]`). A column the compiler adds for itself,
-/// whose name carries the synthetic prefix (`simlin_engine::ltm::is_synthetic_node_name`,
-/// the mark `capture::synthetic_ident` gives a builtin's helper), belongs to
-/// none: what it holds shows in the variables it feeds, and a save may compute
-/// them without it. Nor does the clock (`time`, unless the model declares a
-/// variable of the name, whose series the column then is).
+/// itself (`"x [usd]"` is `x_[usd]`). The clock's columns belong to none (`time`,
+/// unless the model declares a variable of the name, whose series the column then
+/// is).
 pub fn column_variable<'a>(column: &'a str, variables: &BTreeSet<String>) -> Option<&'a str> {
     if variables.contains(column) {
         return Some(column);
-    }
-    if simlin_engine::ltm::is_synthetic_node_name(column) {
-        return None;
     }
     column
         .char_indices()

@@ -35,7 +35,7 @@ use simlin_base::datamodel;
 use simlin_base::results::{Method, Results, Specs};
 use simlin_base::sim_err;
 use simlin_compiler::Finding;
-pub use simlin_compiler::{ConveyorOption, Read, Reads, wasm};
+pub use simlin_compiler::{ConveyorOption, Meanings, Read, Reads, wasm};
 
 use crate::db::{LtmOverlay, SimlinDb, SourceProject};
 use crate::diagnostic::Diagnostic;
@@ -201,6 +201,13 @@ pub fn reads(project: &datamodel::Project, model: &str) -> Option<BTreeMap<Strin
     let names = model.variables.iter().map(|v| v.get_ident());
     let names = names.map(|n| simlin_base::canonicalize(n).into_owned());
     Some(names.zip(all).collect())
+}
+
+/// What the equations of a model's variables come to, one that does not run too: for
+/// a host that has to know whether two spellings of an equation are the same.
+/// `None` for a model that there is none of.
+pub fn meanings(project: &datamodel::Project, model: &str) -> Option<Meanings> {
+    Meanings::new(&project::project(project, model), model)
 }
 
 /// What there is to say of the loops of a project, for a host that was asked for

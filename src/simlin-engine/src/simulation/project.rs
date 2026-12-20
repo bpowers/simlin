@@ -286,23 +286,10 @@ fn clauses(
     }
 }
 
-/// A graphical function's points. Without places for its values they are spread
-/// evenly over its scale.
+/// A graphical function's points.
 fn table(gf: &datamodel::GraphicalFunction) -> Table {
-    let count = gf.y_points.len();
-    let (min, max) = (gf.x_scale.min, gf.x_scale.max);
-    let spread = |i: usize| {
-        if count == 1 {
-            min
-        } else {
-            (i as f64 / (count as f64 - 1.0)) * (max - min) + min
-        }
-    };
     Table {
-        x: gf
-            .x_points
-            .clone()
-            .unwrap_or_else(|| (0..count).map(spread).collect()),
+        x: gf.x_values(),
         y: gf.y_points.clone(),
         mode: match gf.kind {
             datamodel::GraphicalFunctionKind::Continuous => Mode::Interpolate,
