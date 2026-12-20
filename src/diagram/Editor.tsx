@@ -399,8 +399,9 @@ interface EditorPropsBase {
   // The initial project has changes that were never saved: they are, at once.
   initialProjectUnsaved?: boolean;
   // Told when there starts and stops being something that `onSave` has not
-  // taken: text typed in the details panel or the menu, an edit on its way
-  // to the engine, or a save that has not gone well.
+  // taken: text typed in the details panel or the menu, a name being typed on
+  // the diagram, an edit on its way to the engine, or a save that has not gone
+  // well.
   // It is told after the unmount as well, while `onClose` says it is closing.
   onUnsaved?: (unsaved: boolean) => void;
   // For a host that can go on without the Editor: on unmount what is not saved
@@ -657,7 +658,8 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     setState({ controllerSnapshot: controller.getSnapshot() });
     let unsaved = false;
     const tellUnsaved = (): void => {
-      if ((controller.getSnapshot().unsaved || r.hasDraft || r.menuDraft !== undefined) !== unsaved) {
+      const typed = r.hasDraft || r.menuDraft !== undefined || r.diagram?.session.unsent === true;
+      if ((controller.getSnapshot().unsaved || typed) !== unsaved) {
         unsaved = !unsaved;
         latest.current.props.onUnsaved?.(unsaved);
       }
@@ -826,7 +828,12 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     }
     try {
       r.diagram = newEditor.openDiagram(
-        { submit: (edit) => controller.enqueueEnginePatch(edit), onError: appendModelError, onLost: loseDiagram },
+        {
+          submit: (edit) => controller.enqueueEnginePatch(edit),
+          onError: appendModelError,
+          onLost: loseDiagram,
+          onUnsent: () => r.tellUnsaved?.(),
+        },
         committed,
         shown,
       );

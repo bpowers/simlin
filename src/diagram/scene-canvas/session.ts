@@ -30,6 +30,8 @@ export interface SessionHost {
   }) => Promise<boolean>;
   /** Something a person has to be told. */
   readonly onError: (message: string) => void;
+  /** `unsent` may not be what it was. */
+  readonly onUnsent: () => void;
   /** The engine cannot draw the project on this thread, so another canvas has to. */
   readonly onLost: () => void;
 }
@@ -112,6 +114,20 @@ export class DiagramSession {
     this.redraw(this.document);
   }
 
+  private changed(change: SessionChange): void {
+    this.onChange(change);
+    this.host.onUnsent();
+  }
+
+  /** Whether there is work here that no edit was sent with: a new element that waits for its first name, or a name that differs. */
+  get unsent(): boolean {
+    const { typing } = this;
+    return (
+      this.unnamed !== undefined ||
+      (typing !== undefined && sanitizeLabelInput(typing.text) !== sanitizeLabelInput(this.nameOf(typing.uid) ?? ''))
+    );
+  }
+
   // --- what is shown
 
   /** Follows the controller: what its project holds, which model it shows, and whether edits are on their way. */
@@ -134,7 +150,7 @@ export class DiagramSession {
     }
     if (moved) {
       this.attempt((document) => this.redraw(document));
-      this.onChange('replaced');
+      this.changed('replaced');
     }
   }
 
@@ -231,7 +247,7 @@ export class DiagramSession {
     this.leaveName();
     if (this.drag !== undefined) {
       this.drop();
-      this.onChange('replaced');
+      this.changed('replaced');
     }
     const patch = this.attempt((document) => document.planDelete(this.modelName, uids));
     if (patch !== undefined && this.landOrSay(patch)) {
@@ -265,13 +281,13 @@ export class DiagramSession {
   openName(uid: number): void {
     const text = this.nameOf(uid);
     this.typing = text === undefined ? undefined : { uid, text, error: undefined };
-    this.onChange('named');
+    this.changed('named');
   }
 
   typeName(text: string): void {
     if (this.typing !== undefined) {
       this.typing = { uid: this.typing.uid, text, error: undefined };
-      this.onChange('named');
+      this.changed('named');
     }
   }
 
@@ -281,7 +297,7 @@ export class DiagramSession {
     const error = typing && this.name(typing.uid, typing.text);
     if (typing !== undefined && error !== undefined) {
       this.typing = { ...typing, error };
-      this.onChange('named');
+      this.changed('named');
     }
     return error === undefined;
   }
@@ -350,7 +366,7 @@ export class DiagramSession {
   private closeName(): void {
     if (this.typing !== undefined) {
       this.typing = undefined;
-      this.onChange('named');
+      this.changed('named');
     }
   }
 
@@ -368,7 +384,7 @@ export class DiagramSession {
       this.redraw(document);
     });
     this.catchUp();
-    this.onChange('edited');
+    this.changed('edited');
   }
 
   /**
@@ -395,7 +411,7 @@ export class DiagramSession {
       }
       return true;
     });
-    this.onChange('edited');
+    this.changed('edited');
     return refusal ?? (landed ? undefined : {});
   }
 
@@ -432,7 +448,7 @@ export class DiagramSession {
           if (this.typing !== undefined && this.nameOf(this.typing.uid) === undefined) {
             this.typing = undefined;
           }
-          this.onChange('replaced');
+          this.changed('replaced');
         }
       }
       this.inStep = true;
@@ -468,7 +484,7 @@ export class DiagramSession {
     this.picture.clear();
     this.host.onError('Something went wrong in the diagram, and your last change may not have been made');
     if (this.editsQueued) {
-      this.onChange('replaced');
+      this.changed('replaced');
     } else {
       this.reopen();
     }
@@ -485,7 +501,7 @@ export class DiagramSession {
     }
     try {
       this.open();
-      this.onChange('replaced');
+      this.changed('replaced');
     } catch (e: unknown) {
       console.error('the diagram could not be opened again:', e);
       this.disposed = true;

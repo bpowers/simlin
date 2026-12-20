@@ -653,6 +653,46 @@ describe('the new diagram editor', () => {
       });
     }
 
+    // The browser asks before a page with something unsaved is closed.
+    it('is unsaved while it differs, and so is an element that waits for its first one', async () => {
+      const said: boolean[] = [];
+      const p = await Person.open('scene', PROJECT, { onUnsaved: (unsaved) => said.push(unsaved) });
+      p.doubleClick(label(p, 'x'));
+      expect(said).toEqual([]);
+      await p.type('w');
+      expect(said).toEqual([true]);
+      await p.type('x');
+      expect(said).toEqual([true, false]);
+      await p.type('w');
+      p.escape();
+      expect(said).toEqual([true, false, true, false]);
+
+      p.tool('Flow');
+      p.drag(NOTHING, by(NOTHING, 100, 0));
+      expect(p.naming()).toBe('New Flow');
+      expect(said).toHaveLength(5);
+      p.enter();
+      expect(said).toHaveLength(5);
+      await p.settled();
+      expect(said).toEqual([true, false, true, false, true, false]);
+    });
+
+    it('is saved when the project is left', async () => {
+      for (const [what, name] of [
+        ['a name', 'typed'],
+        ['a first name', 'New Variable'],
+      ] as const) {
+        let closed: Promise<boolean> | undefined;
+        const p = await Person.open('scene', PROJECT, { onClose: (end) => (closed = end) });
+        // One that is refused leaves the element as it was drawn.
+        await typed(p, what, what === 'a name' ? 'typed' : 'X');
+        p.leaveEditor();
+        expect(await closed).toBe(true);
+        expect(p.saves[p.saves.length - 1].models[0].auxiliaries.map((aux) => aux.name)).toContain(name);
+        Person.leave();
+      }
+    });
+
     it('opened and left as it was stands in the way of nothing', async () => {
       const p = await Person.open('scene', PROJECT);
       p.drag(Y, by(Y, 30, 0));
