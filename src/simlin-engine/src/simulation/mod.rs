@@ -580,16 +580,10 @@ impl Run {
             Machine::Arrays { run, arrays } => (run, arrays),
             Machine::Bytecode(vm) => return vm.into_results(),
         };
-        let width = arrays.places.len();
-        let mut data = Vec::with_capacity(run.rows() * width);
-        for row in 0..run.rows() {
-            let places = arrays.places.iter();
-            data.extend(places.map(|&place| run.saved(row, place)));
-        }
         Results {
             offsets: arrays.columns.clone(),
-            data: data.into_boxed_slice(),
-            step_size: width,
+            data: run.saved_at(&arrays.places).into_boxed_slice(),
+            step_size: arrays.places.len(),
             step_count: run.rows(),
             specs: self.specs,
             is_vensim: false,

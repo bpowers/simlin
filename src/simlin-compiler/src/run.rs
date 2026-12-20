@@ -571,6 +571,22 @@ impl Run {
         was.map_or(self.memory[place as usize], |b| b.1)
     }
 
+    /// The values at some places in the rows that it has saved, a row after another.
+    pub fn saved_at(&self, places: &[u32]) -> Vec<f64> {
+        let width = self.compiled.program().row as usize;
+        let mut all = Vec::with_capacity(self.saved * places.len());
+        for (at, row) in self.rows.chunks(width).enumerate() {
+            let one = |&place: &u32| match row.get(place as usize) {
+                Some(&value) => value,
+                // Mostly no number was given on the way, and it is what it is now.
+                None if self.before.is_empty() => self.memory[place as usize],
+                None => self.saved(at, place),
+            };
+            all.extend(places.iter().map(one));
+        }
+        all
+    }
+
     /// The value at a place in each row that it has saved.
     pub fn series(&self, place: u32) -> impl Iterator<Item = f64> + '_ {
         (0..self.saved).map(move |row| self.saved(row, place))

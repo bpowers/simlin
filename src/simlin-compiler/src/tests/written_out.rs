@@ -1523,10 +1523,18 @@ pub fn values(
     }
     run.to_end().unwrap();
     values.sort();
-    Ok(values
-        .into_iter()
-        .map(|(n, at)| (n, run.series(at).collect()))
-        .collect())
+    let places: Vec<u32> = values.iter().map(|v| v.1).collect();
+    let rows = run.saved_at(&places);
+    let values = values.into_iter().zip(0..).map(|((n, at), column)| {
+        let series: Vec<f64> = run.series(at).collect();
+        let rows = rows.iter().skip(column).step_by(places.len());
+        let same = rows
+            .map(|v| v.to_bits())
+            .eq(series.iter().map(|v| v.to_bits()));
+        assert!(same, "{n} is the same in the rows");
+        (n, series)
+    });
+    Ok(values.collect())
 }
 
 /// The first of all values that two runs do not agree about, and what each has.
