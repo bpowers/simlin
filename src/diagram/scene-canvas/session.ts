@@ -158,6 +158,11 @@ export class DiagramSession {
     this.picture.replace(document.scene(this.modelName));
   }
 
+  /** The engine's own picture of the diagram, as an SVG document. */
+  svg(): string | undefined {
+    return this.attempt((document) => document.svg(this.modelName));
+  }
+
   // --- gestures
 
   /** What a press at a point is on. */

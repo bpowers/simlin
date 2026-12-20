@@ -274,6 +274,33 @@ describe('the new diagram editor', () => {
     expect(says()).toBeUndefined();
   });
 
+  it('goes on paper as the engine draws it: what the window shows, with its results and warnings', async () => {
+    const project = JSON.parse(JSON.stringify(PROJECT).replace('no such thing', '3')) as typeof PROJECT;
+    const p = await Person.open('scene', project);
+    p.wheel(NOTHING, { x: 30, y: -40 });
+    const ops = [{ type: 'setUnits' as const, payload: { ident: 'x', units: 'no such ((' } }];
+    act(() => {
+      void p.controller.enqueueModelEdit({ label: 'u', buildPatch: () => ({ models: [{ name: 'main', ops }] }) });
+    });
+    await p.settled();
+    const { x, y, zoom } = p.window();
+    expect([p.results(), p.warnings()]).toEqual([9, 1]);
+    const paper = p.surface()!.previousElementSibling!;
+    expect(paper.childNodes).toHaveLength(0);
+    fireEvent(window, new Event('beforeprint'));
+    const svg = paper.querySelector('svg')!;
+    const box = p.root.querySelector('.simlin-canvas')!;
+    expect(svg.getAttribute('viewBox')).toBe([-x, -y, box.clientWidth / zoom, box.clientHeight / zoom].join(' '));
+    expect(svg.getAttribute('style')).toBeNull();
+    expect(new Set([...svg.querySelectorAll('text')].map((text) => text.textContent))).toEqual(
+      new Set([...p.names().keys()]),
+    );
+    expect(svg.querySelectorAll('path[stroke="#2299dd"]')).toHaveLength(9);
+    expect(svg.querySelectorAll(':scope > circle')).toHaveLength(1);
+    fireEvent(window, new Event('afterprint'));
+    expect(paper.childNodes).toHaveLength(0);
+  });
+
   it('tells a screen reader what is in the diagram, as it changes', async () => {
     const p = await Person.open('scene', PROJECT);
     const told = (): string[] =>

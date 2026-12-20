@@ -45,6 +45,8 @@ The rules behind the entries are in `2026-09-10-diagram-editing-core.md` (invari
   Tested: no test.
 - **D15. A painted diagram is painted again** when the browser took back what was painted, when the page is seen again, and when it is on another screen, as fine as that is; an SVG is the browser's to keep.
   Tested: `scene-canvas-editor.test.tsx`.
+- **D16. On paper** there is the diagram alone, without the buttons and panels: what the window shows of it, in its own shape, as fine as the printer, with its results and warnings, in the light theme's colours.
+  Tested: `scene-canvas-editor.test.tsx`; the paper itself, `src/app/e2e/diagram-editor.spec.ts`, in Chromium, which alone prints for a test.
 - **D17. While it loads** for more than a second, the editor says so in the diagram's place.
   Tested: `scene-canvas-editor.test.tsx`, `src/app/e2e/diagram-editor.spec.ts`.
 

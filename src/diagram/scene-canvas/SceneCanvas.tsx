@@ -13,7 +13,8 @@ import type { CanvasProps } from '../drawing/Canvas';
 import { anyModuleHasModelReference } from '../module-warning';
 import { Hand, type HandProps } from './hand';
 import { NameEditor } from './NameEditor';
-import { paint, type Marks } from './paint';
+import { paint, type Marks, type Size, type View } from './paint';
+import { drawForPaper } from './paper';
 import type { DiagramSession } from './session';
 import { LABEL_FONTS, LABEL_WEIGHTS, themeOf } from './theme';
 
@@ -77,6 +78,7 @@ export const SceneCanvas = React.memo(function SceneCanvas(props: SceneCanvasPro
   const { session } = props;
   const root = React.useRef<HTMLDivElement>(null);
   const canvas = React.useRef<HTMLCanvasElement>(null);
+  const paper = React.useRef<HTMLDivElement>(null);
   const hand = React.useRef<Hand | undefined>(undefined);
   const latest = React.useRef(props);
   latest.current = props;
@@ -108,6 +110,11 @@ export const SceneCanvas = React.memo(function SceneCanvas(props: SceneCanvasPro
     const [box, surface] = [root.current!, canvas.current!];
     const ctx = surface.getContext('2d')!;
     let told: readonly SceneElement[] | undefined;
+    let seen: { readonly view: View; readonly size: Size } | undefined;
+    const shown: Pick<Marks, 'series' | 'hasWarning'> = {
+      series: (ident) => latest.current.model.variables.get(ident)?.data,
+      hasWarning: (element) => warns.current(element),
+    };
     const made = new Hand(
       session,
       {
@@ -126,12 +133,8 @@ export const SceneCanvas = React.memo(function SceneCanvas(props: SceneCanvasPro
             surface.width = width;
             surface.height = height;
           }
-          const everything: Marks = {
-            ...marks,
-            series: (ident) => latest.current.model.variables.get(ident)?.data,
-            hasWarning: (element) => warns.current(element),
-          };
-          paint(ctx, session.picture, themeOf(box), view, size, ratio, everything);
+          paint(ctx, session.picture, themeOf(box), view, size, ratio, { ...marks, ...shown });
+          seen = { view, size };
           if (session.picture.kept() !== told) {
             told = session.picture.kept();
             React.startTransition(() => setContents(contentsOf(session.picture.kept())));
@@ -184,6 +187,16 @@ export const SceneCanvas = React.memo(function SceneCanvas(props: SceneCanvasPro
       again();
     };
     anotherScreen();
+    const place = paper.current!;
+    const print = (): void => {
+      const svg = session.svg();
+      if (svg !== undefined && seen !== undefined) {
+        drawForPaper(place, svg, session.picture, seen.view, seen.size, shown);
+      }
+    };
+    const printed = (): void => place.replaceChildren();
+    window.addEventListener('beforeprint', print);
+    window.addEventListener('afterprint', printed);
     return () => {
       made.dispose();
       hand.current = undefined;
@@ -196,6 +209,8 @@ export const SceneCanvas = React.memo(function SceneCanvas(props: SceneCanvasPro
       surface.removeEventListener('contextrestored', again);
       document.removeEventListener('visibilitychange', again);
       screen?.removeEventListener('change', anotherScreen);
+      window.removeEventListener('beforeprint', print);
+      window.removeEventListener('afterprint', printed);
     };
   }, [session]);
 
@@ -219,6 +234,7 @@ export const SceneCanvas = React.memo(function SceneCanvas(props: SceneCanvasPro
   const at = label && hand.current?.toCanvas(label.lines[0].x, label.lines[0].y);
   return (
     <div ref={root} className={`${styles.canvas} simlin-canvas`} tabIndex={-1}>
+      <div ref={paper} className={styles.paper} aria-hidden />
       <canvas
         ref={canvas}
         aria-hidden

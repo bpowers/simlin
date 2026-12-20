@@ -224,6 +224,8 @@ Nothing here works out geometry, hit testing or an edit; where it seems to need 
   Letting go keeps the frame as part of the scene, so an edit builds no new one; `tests/scene-canvas-picture.test.ts` holds that to a scene built afresh after every kind of drag.
 - `paint.ts` -- Paints a picture on a 2D context: the colours and widths of each of the contract's paints, results, warning dots, the selection, a drop target, the selection box.
   Paths are kept by the shape they are of, so a frame builds only what it changes.
+- `paper.ts` -- The diagram on paper: the engine's own SVG of it, cut to what the window shows, with results and warnings over it.
+  It is there from the browser's `beforeprint` to its `afterprint`, and the print rules of `SceneCanvas.module.css` and `Editor.module.css` show it in place of the canvas and hide the rest of the editor.
 - `sparkline.ts` -- The lines of a variable's results, thinned to what can be seen at the greatest zoom.
 - `theme.ts` -- The colours, read from the tokens of `theme.css` as they apply to the canvas.
 

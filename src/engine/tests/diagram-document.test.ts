@@ -95,6 +95,13 @@ describe('DiagramDocument', () => {
     expect(() => DiagramDocument.open(new Uint8Array([1, 2, 3]))).toThrow();
   });
 
+  it('gives the engine`s own picture, as a file gets it', async () => {
+    const project = await Project.openProtobuf(stored);
+    expect(fishbanks().svg('main')).toBe(await project.renderSvgString('main'));
+    await project.dispose();
+    expect(() => fishbanks().svg('no such model')).toThrow(/no such model/);
+  });
+
   describe('a press reaches the engine whole:', () => {
     it('where it is, and what it is on', () => {
       const document = fishbanks();
