@@ -10,6 +10,7 @@ mod conveyors;
 mod elements;
 mod findings;
 mod issues;
+mod json;
 mod large;
 mod lined_up;
 mod loops;
@@ -34,7 +35,7 @@ const NAN: f64 = f64::NAN;
 
 /// Limits that send every reduction through a loop along one of its axes,
 /// whatever its size.
-fn in_loops() -> Limits {
+pub fn in_loops() -> Limits {
     Limits {
         at_once: 0,
         at_a_position: 0,
@@ -43,14 +44,14 @@ fn in_loops() -> Limits {
 }
 
 /// Limits that take every equation apart at each few operations.
-fn in_parts() -> Limits {
+pub fn in_parts() -> Limits {
     Limits {
         tallest: 3,
         ..Limits::default()
     }
 }
 
-fn compile(text: &str, limits: Limits) -> Result<(Arc<Compiled>, Specs), Vec<Finding>> {
+pub fn compile(text: &str, limits: Limits) -> Result<(Arc<Compiled>, Specs), Vec<Finding>> {
     let (project, specs) = text::read(text);
     Ok((Arc::new(compile_within(&project, limits)?), specs))
 }

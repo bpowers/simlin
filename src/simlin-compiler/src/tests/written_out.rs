@@ -1466,6 +1466,11 @@ impl X {
     }
 }
 
+/// The random model of a seed, with arrays.
+pub fn arrays(seed: u64) -> String {
+    Model::new(seed, false).arrays()
+}
+
 /// A random model with arrays and the same written out, every reduction a
 /// variable of its own, if links are scored in both alike; and numbers to give
 /// it part of the way.

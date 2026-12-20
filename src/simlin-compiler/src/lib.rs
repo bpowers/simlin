@@ -87,6 +87,7 @@ mod table;
 #[cfg(test)]
 mod tests;
 mod units;
+pub mod wasm;
 
 pub use compiled::{Checked, Compiled, check, check_units, compile};
 pub use finding::{Finding, FindingKind, Misread, Place};

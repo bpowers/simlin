@@ -14,6 +14,7 @@ use crate::compiled::Compiled;
 use crate::finding::{Finding, FindingKind, Limits};
 use crate::machine::{self, Kept, Shared};
 use crate::program::{Instruction, Program};
+use crate::wasm::Generated;
 
 /// How the stocks are integrated.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -120,6 +121,9 @@ pub struct Run {
     grid: Grid,
     memory: Vec<f64>,
     kept: Kept,
+    /// What works out the values of a step in the interpreter's place, if there is
+    /// something that does.
+    generated: Option<Arc<Generated>>,
     /// The numbers given for places of the model's own.
     given: Vec<(u32, f64)>,
     /// Those that were given as it started, and each number that a place has had
@@ -170,8 +174,8 @@ pub(crate) struct Seen<'a> {
 }
 
 /// A part of a program.
-#[derive(Clone, Copy)]
-enum Phase {
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Phase {
     Start,
     Once,
     Step,
@@ -179,7 +183,7 @@ enum Phase {
     Lag,
 }
 
-fn instructions(p: &Program, phase: Phase) -> &[Instruction] {
+pub(crate) fn instructions(p: &Program, phase: Phase) -> &[Instruction] {
     match phase {
         Phase::Start => &p.start,
         Phase::Once => &p.once,
@@ -226,6 +230,7 @@ impl Run {
             specs,
             grid,
             kept,
+            generated: None,
             given: Vec::new(),
             first: Vec::new(),
             later: Vec::new(),
@@ -244,8 +249,29 @@ impl Run {
     }
 
     /// What it is a run of.
-    pub fn compiled(&self) -> &Compiled {
+    pub fn compiled(&self) -> &Arc<Compiled> {
         &self.compiled
+    }
+
+    /// Has generated code work out the values of each step from here on, which has to
+    /// be of what this is a run of ([`Generated::is_of`]).
+    pub fn work_out_by(&mut self, generated: Arc<Generated>) {
+        self.generated = Some(generated);
+    }
+
+    pub fn is_generated(&self) -> bool {
+        self.generated.is_some()
+    }
+
+    /// How many times the values of a step are worked out from here to the end.
+    pub(crate) fn evaluations_left(&self) -> f64 {
+        let steps = (self.grid.last + 1).saturating_sub(self.step) as f64;
+        steps
+            * match self.specs.method {
+                Method::Euler => 1.0,
+                Method::RungeKutta2 => 3.0,
+                Method::RungeKutta4 => 5.0,
+            }
     }
 
     pub fn specs(&self) -> &Specs {
@@ -451,6 +477,11 @@ impl Run {
             tables: &p.tables,
             shapes: &p.shapes,
         };
+        if let Some(generated) = &self.generated
+            && generated.work_out(phase, &mut self.memory, &shared, &mut self.kept)
+        {
+            return;
+        }
         machine::run(
             instructions(p, phase),
             &mut self.memory,

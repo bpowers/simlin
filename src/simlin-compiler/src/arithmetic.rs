@@ -136,6 +136,9 @@ pub fn binary(op: Binary, l: f64, r: f64) -> f64 {
                 r
             }
         }
+        // Most of the powers that models have are squares. This is the nearest number to
+        // one; glibc's `pow` gives its neighbour for one in some 1,600.
+        Binary::Pow if r == 2.0 => l * l,
         Binary::Pow => l.powf(r),
         Binary::Mod => modulo(l, r),
         Binary::Quantum => quantum(l, r),

@@ -21,9 +21,14 @@ use crate::program::{AFTER_CLOCK, B, Code, Instruction, NAN_AT, Program, Slot};
 use crate::share::Values;
 use crate::table::Table;
 
-/// Marks a place in the pool, which goes after the temporaries once their
-/// extent is known.
+/// Marks a place in the pool of constants, which goes after what is kept once the
+/// extent of that is known.
 const POOL: u32 = 1 << 31;
+/// Marks a place among what is kept, which goes after the temporaries.
+const KEPT: u32 = POOL | 1 << 30;
+/// What is kept starts at a multiple of so many places, so that it does so still
+/// when an equation takes a few more temporaries.
+const ROUND: u32 = 64;
 /// The most numbers a value may be that is kept from one equation to another,
 /// or from one step to the next. More would be memory to save time that is
 /// short.
@@ -43,10 +48,14 @@ struct Emit<'a> {
     shares: bool,
     program: Program,
     out: Vec<Instruction>,
+    /// Where in `out` what is worked out by itself starts.
+    starts: Vec<u32>,
     /// The equation being emitted.
     equation: &'a Equation,
-    /// Constants, and values that are kept.
+    /// Constants.
     pool: Vec<f64>,
+    /// How many numbers there is room for among what is kept.
+    keeps: u32,
     /// Where in the pool each constant is, by its bits, and each list of the
     /// positions along an axis, by its length.
     constants: Map<u64, u32>,
@@ -147,8 +156,10 @@ fn program(
         shares,
         program,
         out: Vec::new(),
+        starts: Vec::new(),
         equation,
         pool: Vec::new(),
+        keeps: 0,
         constants: Map::default(),
         positions: Map::default(),
         values: Values::new(flat),
@@ -202,8 +213,10 @@ fn program(
         e.keep(e.equation.x, true);
     }
     e.program.once = std::mem::take(&mut e.out);
+    e.starts.clear();
     e.equations(&step);
     e.program.step = std::mem::take(&mut e.out);
+    e.program.starts[0] = std::mem::take(&mut e.starts);
     let in_step = e.kept.clone();
     for lagged in [false, true] {
         // Runge-Kutta works out the stocks' part again for each stage, at other
@@ -236,6 +249,7 @@ fn program(
         } else {
             &mut e.program.advance
         }) = out;
+        e.program.starts[1 + usize::from(lagged)] = std::mem::take(&mut e.starts);
     }
     // What is kept is of the step that worked it out.
     e.kept.clear();
@@ -418,8 +432,14 @@ impl<'a> Emit<'a> {
 
     fn begin(&mut self, i: u32) {
         self.equation = &self.flat.equations[i as usize];
+        self.start();
+    }
+
+    /// What comes next is worked out by itself.
+    fn start(&mut self) {
         self.top = self.temporaries;
         self.held.clear();
+        self.starts.push(self.out.len() as u32);
     }
 
     /// Works out the values in `x` that are to be kept and are not there yet:
@@ -442,12 +462,11 @@ impl<'a> Emit<'a> {
         {
             return;
         }
-        let at = self.pool.len() as u32 | POOL;
-        self.pool
-            .resize(self.pool.len() + self.size(axes) as usize, 0.0);
-        self.top = self.temporaries;
-        self.held.clear();
+        let at = self.keeps | KEPT;
+        self.keeps += self.size(axes);
+        self.start();
         self.into(x, axes, at);
+        self.start();
         self.kept[n] = Some(at);
     }
 
@@ -544,15 +563,23 @@ impl<'a> Emit<'a> {
         })
     }
 
-    /// Puts the pool after the temporaries.
+    /// Puts what is kept and the pool after the temporaries.
     fn finish(mut self, mut again: Vec<(Vec<Instruction>, u32)>) -> (Program, Again) {
-        let base = self.high;
+        let kept = self.high.next_multiple_of(ROUND);
+        let constants = kept + self.keeps;
         let fix = |p: &mut u32| {
-            if *p & POOL != 0 {
-                *p = base + (*p & !POOL);
+            if *p & KEPT == KEPT {
+                *p = kept + (*p & !KEPT);
+            } else if *p & POOL != 0 {
+                *p = constants + (*p & !POOL);
             }
         };
         let p = &mut self.program;
+        p.temporaries = Slot {
+            at: self.temporaries,
+            len: self.high - self.temporaries,
+        };
+        p.constants = constants;
         for i in [
             &mut p.start,
             &mut p.once,
@@ -569,7 +596,7 @@ impl<'a> Emit<'a> {
                 .for_each(fix);
         }
         p.places.iter_mut().for_each(fix);
-        p.image.resize(base as usize, 0.0);
+        p.image.resize(constants as usize, 0.0);
         p.image.extend(&self.pool);
         let (equations, to) = (again, self.temporaries);
         (self.program, Again { equations, to })
