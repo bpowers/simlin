@@ -306,6 +306,9 @@ typedef struct {
   // those of the last (`SimlinLoop.first_element`).
   SimlinLoop *elements;
   uintptr_t element_count;
+  // Why no loop has a score, of a run in which none was active, as in a model at
+  // rest: a sentence for a person. Null otherwise.
+  char *note;
 } SimlinLoops;
 
 // Opaque model structure

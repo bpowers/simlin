@@ -241,6 +241,34 @@ fn separate_elements_are_one_line_with_each_in_it() {
     }
 }
 
+/// Of a run at rest it is said why no loop has a score, and of no other.
+#[test]
+fn a_run_at_rest_says_that_no_loop_was_active() {
+    let seeks = |first: &str| {
+        TestProject::new("seeks")
+            .with_sim_time(0.0, 10.0, 1.0)
+            .stock("level", first, &["inflow"], &[], None)
+            .flow("inflow", "(100 - level) / 5", None)
+    };
+    let rests = loops_of(&seeks("100"));
+    assert!(
+        rests
+            .note()
+            .is_some_and(|n| n.contains("No loop was active"))
+    );
+    let listed = rests.list();
+    assert_eq!(told(&listed.loops), ["b1: inflow level"]);
+    assert!(listed.loops[0].share.iter().all(|s| *s == 0.0));
+    assert_eq!(loops_of(&seeks("50")).note(), None);
+    // Of what was not run there is nothing to say of a run, nor of a model that has
+    // no loops.
+    let project = seeks("100").build_datamodel();
+    let model = Compilation::new(&project, "main").loops(&project).unwrap();
+    assert_eq!(model.note(), None);
+    let none = TestProject::new("none").with_sim_time(0.0, 3.0, 1.0);
+    assert_eq!(loops_of(&none.aux("a", "1", None)).note(), None);
+}
+
 /// Places that have nothing to do with each other, each with a rate at which its
 /// people are born and one at which they die.
 fn apart(places: &[(&str, f64, f64)]) -> TestProject {

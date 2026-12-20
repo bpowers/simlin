@@ -323,6 +323,22 @@ class TestAnalyzeAnalysisError:
         assert analysis.analysis_error is None
         assert [loop.id for loop in analysis.loops] == ["r1"]
 
+    def test_a_model_at_rest_says_why_nothing_led(self) -> None:
+        from simlin.types import Flow, Stock
+
+        model = simlin.Project.new(name="seeks", sim_start=0.0, sim_stop=5.0, dt=1.0).main_model
+        with model.edit() as (_current, patch):
+            patch.upsert(Stock(name="level", initial_equation="100", inflows=["inflow"]))
+            patch.upsert(Flow(name="inflow", equation="(100 - level) / 5"))
+        analysis = model.analyze()
+        assert analysis.analysis_error is None
+        assert analysis.note is not None
+        assert "No loop was active" in analysis.note
+        assert [loop.id for loop in analysis.loops] == ["b1"]
+        with model.edit() as (_current, patch):
+            patch.upsert(Stock(name="level", initial_equation="50", inflows=["inflow"]))
+        assert model.analyze().note is None
+
 
 @pytest.fixture
 def rk4_feedback_model() -> simlin.Model:

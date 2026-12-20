@@ -581,6 +581,7 @@ fn loop_report(analysis: &LoopAnalysis) -> Vec<String> {
         (n, Some(total)) => format!("# {n} of {total} feedback loops, those that did the most:"),
         (n, None) => format!("# {n} feedback loops, of more than are known:"),
     }];
+    lines.extend(analysis.note().map(|note| format!("# {note}")));
     if analysis.every > 1 {
         lines.push(format!(
             "# Scored at one of every {} of the {} saved times.",
@@ -1312,6 +1313,17 @@ mod diagnostic_reporting_tests {
             first.ends_with(" feedback loops, of more than are known:"),
             "{first}"
         );
+
+        // Of a model at rest it is said that no loop was active.
+        let rests = simlin_engine::test_common::TestProject::new("rests")
+            .with_sim_time(0.0, 5.0, 1.0)
+            .stock("level", "100", &["inflow"], &[], None)
+            .flow("inflow", "(100 - level) / 5", None)
+            .build_datamodel();
+        let (_, loops) = with_loops(&rests).expect("it runs");
+        let lines = loop_report(&loops.expect("its loops were asked for"));
+        assert_eq!(lines[0], "# 1 feedback loop:");
+        assert!(lines[1].starts_with("# No loop was active"), "{lines:#?}");
 
         // Of a run too long to score every row of it is said how many are.
         let (_, loops) = with_loops(&project).expect("it runs");

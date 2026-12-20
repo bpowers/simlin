@@ -493,6 +493,11 @@ pub struct LoopsOutput {
     /// was.
     #[serde(skip_serializing_if = "is_one")]
     pub scored_every: usize,
+    /// Why no loop has a score, of a run in which none was active, as in a model at
+    /// rest: `loopDominance` then has the loops of the model's equations.  Elided
+    /// otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<&'static str>,
     /// Why there are no loops, when the model does not compile or run (GH #660).
     /// Elided when it does, and an empty `loopDominance` then means that the model
     /// has none that acted.
@@ -516,6 +521,7 @@ impl From<simlin_engine::loops::LoopAnalysis> for LoopsOutput {
             complete: list.is_whole(),
             total_loops: list.total,
             scored_every: analysis.every,
+            note: analysis.note(),
             loop_dominance: list.loops.into_iter().map(Into::into).collect(),
             partitions: list
                 .partitions
@@ -639,6 +645,20 @@ mod tests {
         let stopped = on_the_wire(told(&dense(10).build_datamodel(), false).into());
         assert!(stopped.0 > 0);
         assert_eq!((stopped.1, stopped.2), (false.into(), None));
+
+        // Of a model at rest it is said that no loop was active.
+        let note = |first: &str| {
+            let seeks = TestProject::new("seeks")
+                .with_sim_time(0.0, 5.0, 1.0)
+                .stock("level", first, &["inflow"], &[], None)
+                .flow("inflow", "(100 - level) / 5", None)
+                .build_datamodel();
+            let value = serde_json::to_value(LoopsOutput::of(&seeks, "main")).unwrap();
+            assert_eq!(value["loopDominance"].as_array().unwrap().len(), 1);
+            value.get("note").cloned()
+        };
+        assert!(note("100").is_some_and(|n| n.as_str().unwrap().contains("No loop was active")));
+        assert_eq!(note("50"), None);
 
         let regions = TestProject::new("regions")
             .with_sim_time(0.0, 5.0, 1.0)

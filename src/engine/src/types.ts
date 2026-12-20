@@ -677,4 +677,9 @@ export interface LoopList {
    * was scored. A step that was not has the values of the last one that was.
    */
   readonly scoredEvery: number;
+  /**
+   * Why no loop has a score, of a run in which none was active, as in a model at
+   * rest: a sentence for a person. Null otherwise.
+   */
+  readonly note: string | null;
 }

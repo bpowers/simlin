@@ -649,6 +649,10 @@ A long run with many loops is not scored at every step: `analysis.scored_every`
 says that the first of every so many steps was, and the steps between have the
 scores of the last one that was.
 
+A model that starts at rest and is never disturbed has no active loop, and
+`analysis.note` says so. The loops are then those of its equations, with no
+scores.
+
 If there are specific loops you always want listed, name them with
 `patch.set_loop_name()` inside `model.edit()`.
 

@@ -287,19 +287,20 @@ function readLoopArray(
  * @returns The loops, and whether and of how many they are all
  */
 export function readLoops(loopsPtr: SimlinLoopsPtr): Loops {
-  if (loopsPtr === 0) return { loops: [], complete: false, total: null, scoredEvery: 1 };
+  if (loopsPtr === 0) return { loops: [], complete: false, total: null, scoredEvery: 1, note: null };
   ensureStructSizesValidated();
 
   const view = new DataView(getMemory().buffer);
   // SimlinLoops: loops, partitions and periods, each a pointer and a count, then
   // complete: bool(1) at offset 24, total: i32(4) at 28, scored_every: usize(4), and
-  // elements as a pointer and a count.
+  // elements as a pointer and a count, and note as a pointer.
   const total = view.getInt32(loopsPtr + 28, true);
   return {
     loops: readLoopArray(view, listAt(view, loopsPtr), readLoopArray(view, listAt(view, loopsPtr + 36), [])),
     complete: view.getUint8(loopsPtr + 24) !== 0,
     total: total < 0 ? null : total,
     scoredEvery: view.getUint32(loopsPtr + 32, true),
+    note: wasmToString(view.getUint32(loopsPtr + 44, true)),
   };
 }
 

@@ -263,6 +263,7 @@ fn loops_to_ffi(analysis: &LoopAnalysis) -> *mut SimlinLoops {
         scored_every: analysis.every,
         elements,
         element_count,
+        note: c_string_or_null(&analysis.note().map(str::to_string)),
     }))
 }
 
@@ -351,6 +352,7 @@ pub unsafe extern "C" fn simlin_free_loops(loops: *mut SimlinLoops) {
     let mut all = take_back(loops.loops, loops.count).into_vec();
     all.extend(take_back(loops.elements, loops.element_count).into_vec());
     all.into_iter().for_each(|l| drop_loop(l));
+    drop_c_string(loops.note);
     for partition in take_back(loops.partitions, loops.partition_count).iter_mut() {
         drop_partition(partition);
     }

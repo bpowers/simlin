@@ -595,6 +595,18 @@ impl LoopAnalysis {
         self.acted.is_some()
     }
 
+    /// What there is to say of a run in which no loop did anything, as in a model at
+    /// rest: without it an answer reads as if the model had nothing to show.
+    pub fn note(&self) -> Option<&'static str> {
+        const IDLE: &str = "No loop was active in the run, as in a model at rest: every score \
+                            is zero, and these are the loops of the model's equations. To see \
+                            which of them lead, start the model away from rest, or disturb it \
+                            with a STEP or a PULSE.";
+        let has_loops = |m: &Arc<Named>| !m.loops.loops.is_empty();
+        let is_idle = !self.time.is_empty() && !self.has_scores();
+        (is_idle && self.model.as_ref().is_some_and(has_loops)).then_some(IDLE)
+    }
+
     /// Whether the loops are all there are: that acted in the run, or that the
     /// model has. Where they are not the search was cut short, and what is here
     /// is the strongest that were found of a run or the shortest of a structure.

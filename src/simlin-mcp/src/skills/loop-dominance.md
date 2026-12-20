@@ -143,6 +143,7 @@ for loop in model.loops:
 
 - `run.analysis.complete` -- `False` when loops were left out; a loop missing from the list is then not evidence that the model lacks it
 - `run.analysis.total` -- how many loops there are ("200 of 2592 loops"), or `None` when there were too many to count them
+- `run.analysis.note` -- says that no loop was active, as in a model at rest; the loops are then those of the model's equations, with no scores. Start it away from rest, or disturb it with a `STEP` or a `PULSE`, to see which lead
 - `run.analysis.scored_every` -- more than 1 when a long run was scored at the first of every so many steps; a lead then changes hands no nearer than that
 
 ## Finding the Most Important Loop

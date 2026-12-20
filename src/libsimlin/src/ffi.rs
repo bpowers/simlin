@@ -210,6 +210,9 @@ pub struct SimlinLoops {
     /// those of the last (`SimlinLoop.first_element`).
     pub elements: *mut SimlinLoop,
     pub element_count: usize,
+    /// Why no loop has a score, of a run in which none was active, as in a model at
+    /// rest: a sentence for a person. Null otherwise.
+    pub note: *mut c_char,
 }
 
 /// What a variable has on another, through all the ways that it has: what a model

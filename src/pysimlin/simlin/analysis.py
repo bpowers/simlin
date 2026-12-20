@@ -467,6 +467,10 @@ class Analysis:
     score each step of a long run would be too much. A step between two of them has
     the score of the first, so a lead changes hands no nearer than that."""
 
+    note: str | None = None
+    """Why no loop has a score, of a run in which none was active, as in a model at
+    rest: ``loops`` then has those of the model's equations. None otherwise."""
+
     analysis_error: str | None = None
     """Why there is no analysis, when the model does not compile or run. Every
     other field is then empty."""

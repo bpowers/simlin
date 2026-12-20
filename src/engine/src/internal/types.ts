@@ -211,4 +211,5 @@ export interface Loops {
   // How many there would be with none left out, or null where nobody counted.
   total: number | null;
   scoredEvery: number;
+  note: string | null;
 }

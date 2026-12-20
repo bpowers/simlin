@@ -147,6 +147,25 @@ describe('LTM on the wasm engine (public API)', () => {
     await sim.dispose();
   });
 
+  // A model at rest shows nothing of its loops, which is no fault of anyone's.
+  it.each(['vm', 'wasm'] as const)('a %s run at rest says why its loops have no scores', async (engine) => {
+    const notes = [100, 50].map(async (level) => {
+      const model = {
+        name: 'main',
+        stocks: [{ name: 'level', initialEquation: `${level}`, inflows: ['inflow'], outflows: [] }],
+        flows: [{ name: 'inflow', equation: '(100 - level) / 5' }],
+      };
+      const simSpecs = { startTime: 0, endTime: 5, dt: '1' };
+      const seeks = await Project.openJson(JSON.stringify({ name: 'seeks', simSpecs, models: [model] }));
+      const { loops, note } = await (await (await seeks.mainModel()).run({}, { engine })).loops();
+      expect(loops.map((l) => l.id)).toEqual(['b1']);
+      await seeks.dispose();
+      return note;
+    });
+    const [rests, moves] = await Promise.all(notes);
+    expect([rests?.includes('No loop was active'), moves]).toEqual([true, null]);
+  });
+
   // The loops that an array's elements have alike are one, with each in it; and of
   // more loops than are listed it is said how many there are.
   it.each(['vm', 'wasm'] as const)(

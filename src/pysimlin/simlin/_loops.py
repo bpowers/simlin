@@ -35,6 +35,7 @@ def take_loops(c_loops: Any) -> Analysis:
             complete=bool(c_loops.complete),
             total=None if total < 0 else total,
             scored_every=int(c_loops.scored_every),
+            note=c_to_string(c_loops.note),
         )
     finally:
         lib.simlin_free_loops(c_loops)
