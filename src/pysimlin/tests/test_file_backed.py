@@ -39,7 +39,7 @@ from simlin import (
 from simlin._disk import _UNKNOWN, content_hash
 from simlin.tools import ToolSession
 
-from .conftest import get_repo_root
+from .conftest import WITH_A_MACRO, get_repo_root, give_the_macro_a_variable
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -2106,6 +2106,11 @@ WITH_A_PAGE = """<?xml version="1.0" encoding="utf-8"?>
 """
 
 
+A_PAGE = """
+<views><view type="interface"><slider x="1" y="1"><entity name="a"/></slider></view></views>
+"""
+
+
 class TestSavedIntoItsFile:
     """An XMILE file changes where the model was edited, and nowhere else."""
 
@@ -2186,9 +2191,62 @@ class TestSavedIntoItsFile:
             warnings.simplefilter("error")
             self._set_rate(project, "0.2")
 
-    def test_a_file_written_anew_is_told_with_what_it_leaves_out(self, tmp_path: Path) -> None:
+    def test_a_file_written_anew_is_told_each_time(self, tmp_path: Path) -> None:
+        """Python shows a warning of one text from one line once, and what a
+        file says is told once; what it loses is told whenever it does."""
+        text = WITH_A_MACRO.replace("</variables>", "</variables>" + A_PAGE)
+        path = tmp_path / "model.stmx"
+        path.write_text(text)
+        project = Project.open(path, watch=False)
+        events = _Events()
+        project.on_change(events)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("default")
+            for _ in range(2):
+                path.write_text(text)
+                project.reload()
+                give_the_macro_a_variable(project)
+        lost = (
+            "the file was written anew, because the edit could not be made in it as it stood; "
+            "1 slider in this file is not kept"
+        )
+        assert [str(w.message) for w in caught] == [f"simlin: model.stmx: {lost}"] * 2
+        # At the line that edits, which is the helper's.
+        assert {w.filename for w in caught} == {give_the_macro_a_variable.__code__.co_filename}
+        edits = [e.written_anew for e in events.events if e.source == "edit"]
+        assert edits == [lost, lost]
+        # The next edit is made in the file as it now is.
+        project.reload()
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            _add_aux(project.main_model, "one_more")
+        assert events.events[-1].written_anew is None
+
+        # Whoever makes errors of warnings keeps the file.
+        path.write_text(text)
+        project.reload()
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            with pytest.raises(RuntimeWarning, match="written anew"):
+                give_the_macro_a_variable(project)
+        assert path.read_text() == text
+        assert project.dirty
+
+    def test_a_file_that_changes_while_it_is_saved_is_not_overwritten(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         path, project = self._open(tmp_path, autosave=False)
-        path.write_bytes(b"\xff\xfe not a model")
-        with pytest.warns(RuntimeWarning, match="XMILE export: the file was written anew"):
-            project.save(force=True)
-        assert simlin.load(path).get_variable("seen") is not None
+        self._set_rate(project, "0.2")
+        theirs = WITH_A_PAGE.replace("<slider ", '<slider color="red" ')
+        merge = simlin.project._ffi_save_into_xmile
+
+        def slowly(*args: object) -> object:
+            merged = merge(*args)
+            path.write_text(theirs)
+            return merged
+
+        monkeypatch.setattr(simlin.project, "_ffi_save_into_xmile", slowly)
+        with pytest.raises(SimlinRuntimeError, match="changed on disk"):
+            project.save()
+        assert path.read_text() == theirs
+        assert project.dirty

@@ -268,7 +268,8 @@ pages, styles, comments and whatever else Simlin does not read stay as they
 are, byte for byte, and a variable you rename is renamed on them too. If a
 graph or a slider still names a variable you deleted, a `RuntimeWarning` says
 so. In the rare case where an edit cannot be made in the file as it stands,
-the file is written anew and a `RuntimeWarning` says what that left out.
+the file is written anew, and a `RuntimeWarning` (in the editor, a notice)
+says what that left out, each time it happens.
 `save_as()` to another `.stmx` or `.xmile` copies the file with your edits in
 it; to any other format it writes the model alone and warns of what stays
 behind.

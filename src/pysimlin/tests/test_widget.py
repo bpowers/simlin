@@ -76,6 +76,8 @@ from simlin import Aux, ChangeEvent, Model, Project, SimlinAssetError
 from simlin._widget_core import MAX_SNAPSHOT_BYTES, snapshot_wire_size
 from simlin.widget import ModelWidget, WidgetAssets, resolve_assets
 
+from .conftest import WITH_A_MACRO, give_the_macro_a_variable
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
@@ -609,6 +611,48 @@ class TestSnapshotAccept:
         for fn in queue[3:]:
             fn()
         assert [kind for kind, _, _ in _sent(w)] == ["update", "custom"]
+
+
+class TestWhatASaveCostsTheFile:
+    """A warning raised while a comm message is handled shows in no cell, so
+    the editor itself says what a save lost."""
+
+    def _open(self, tmp_path: Path) -> Model:
+        path = tmp_path / "macro.stmx"
+        path.write_text(WITH_A_MACRO)
+        return simlin.open(path, watch=False)
+
+    def _notices(self, w: ModelWidget) -> list[tuple[str, str]]:
+        custom = [content for kind, content, _ in _sent(w) if kind == "custom"]
+        return [(c["text"], c["level"]) for c in custom if c["type"] == "notice"]
+
+    LOST = (
+        "The file was written anew, because the edit could not be made in it as it stood.",
+        "warn",
+    )
+
+    def test_an_edit_in_the_editor(self, tmp_path: Path, assets: WidgetAssets) -> None:
+        model = self._open(tmp_path)
+        w = _widget(model, assets)
+        scratch = _project(simlin.load(tmp_path / "macro.stmx"))
+        give_the_macro_a_variable(scratch)
+        text = _browser_shaped(scratch.serialize_json())
+        base = model.revision
+        _drain(w)
+        with pytest.warns(RuntimeWarning, match="written anew"):
+            _from_browser(w, {"type": "snapshot", "base": base, "json": text})
+        assert self._notices(w) == [self.LOST]
+        assert ("custom", {"type": "saved", "revision": base + 1}, None) in _sent(w)
+        assert model.dirty is False
+
+    def test_an_edit_in_python(self, tmp_path: Path, assets: WidgetAssets) -> None:
+        model = self._open(tmp_path)
+        w = _widget(model, assets)
+        _drain(w)
+        with pytest.warns(RuntimeWarning, match="written anew"):
+            give_the_macro_a_variable(_project(model))
+        assert self._notices(w) == [self.LOST]
+        assert w.revision == model.revision
 
 
 class TestSnapshotReject:

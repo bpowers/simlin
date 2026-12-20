@@ -412,12 +412,15 @@ pub unsafe extern "C" fn simlin_project_serialize_mdl(
 ///
 /// The result is read back before it is returned. When the edits cannot be made
 /// in the file, or `original` is none a project opens from, the project is
-/// written alone. That is said first of what is said of the file, each a
-/// `Warning`-severity detail, as `simlin_project_serialize_mdl` reports them, on
-/// `out_collected_errors` (NULL when there is nothing to say, and NULL may be
-/// passed to discard it): `the file was written anew, because the edit could not
-/// be made in it as it stood; 12 graphs in this file are not kept`, or a part of
-/// the file that still names a variable the model has no more.
+/// written alone, and the file has lost what no project keeps of it. What is said
+/// of the file is on `out_collected_errors` (NULL when there is nothing to say,
+/// and NULL may be passed to discard it), each a `Warning`-severity detail as
+/// `simlin_project_serialize_mdl` reports them:
+/// - first, of kind `Project`, that it was written alone, which a host tells a
+///   person at every save it is true of: `the file was written anew, because the
+///   edit could not be made in it as it stood; 12 graphs in this file are not kept`;
+/// - of kind `Model`, each part of the file that still names a variable the model
+///   has no more, which stays true from save to save.
 ///
 /// The project keeps nothing of the file: a host gives the bytes that are there
 /// now, which it has to read to know that nobody else changed them.
@@ -490,14 +493,11 @@ pub unsafe extern "C" fn simlin_project_save_into(
     ) {
         return;
     }
-    let said = saved.written_anew.into_iter();
-    let said = said.chain(saved.warnings.into_iter().map(|w| w.message));
-    store_warnings(
-        out_collected_errors,
-        "XMILE export",
-        said.map(|said| (SimlinErrorKind::Model, said)),
-        None,
-    );
+    let of_the_file = |why| (SimlinErrorKind::Project, why);
+    let anew = saved.written_anew.into_iter().map(of_the_file);
+    let warnings = saved.warnings.into_iter();
+    let said = anew.chain(warnings.map(|w| (SimlinErrorKind::Model, w.message)));
+    store_warnings(out_collected_errors, "XMILE export", said, None);
 }
 
 /// Check whether saving a project in a format keeps what its model means

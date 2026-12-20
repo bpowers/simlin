@@ -931,6 +931,9 @@ unsafe fn save_into(
             assert_eq!(detail.severity, SimlinErrorSeverity::Warning);
             let message = CStr::from_ptr(detail.message).to_str().unwrap();
             let reason = message.strip_prefix("XMILE export: ").expect(message);
+            // What the file lost is told by its kind from what it still says.
+            let anew = reason.starts_with("the file was written anew");
+            assert_eq!(detail.kind == SimlinErrorKind::Project, anew, "{reason}");
             said.push(reason.to_string());
         }
         simlin_error_free(collected);

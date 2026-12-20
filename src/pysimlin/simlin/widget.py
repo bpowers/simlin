@@ -84,6 +84,7 @@ from ._widget_core import (
     dispatch_for_shell,
     is_own_change,
     notice_for_change,
+    notice_for_write,
     oversize_notice,
     oversize_report_warning,
     oversize_warning,
@@ -439,15 +440,18 @@ class ModelWidget(anywidget.AnyWidget):
         snapshot (already pushed as the exact bytes it sent), otherwise push
         the project's current pair -- read at delivery time, not from the
         event, since a later change may already have landed -- and say
-        where the change came from."""
+        where the change came from, or, whoever made it, what saving it cost
+        the file: a warning raised while an edit of the browser's is handled
+        shows in no cell."""
         with self._state_lock:
             own = is_own_change(event, self._own_revisions)
             self._own_revisions.discard(event.revision)
-        if own:
-            return
-        self._push_from_project()
-        text, level = notice_for_change(event.source)
-        self._notice(text, level)
+        if not own:
+            self._push_from_project()
+        if event.written_anew is not None:
+            self._notice(*notice_for_write(event.written_anew))
+        elif not own:
+            self._notice(*notice_for_change(event.source))
 
     # ── browser -> kernel ───────────────────────────────────────────
 

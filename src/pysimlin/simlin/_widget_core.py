@@ -560,6 +560,12 @@ def is_own_change(event: ChangeEvent, own_revisions: Collection[int]) -> bool:
     return event.source == "widget" and event.revision in own_revisions
 
 
+def notice_for_write(written_anew: str) -> tuple[str, NoticeLevel]:
+    """The toast for a change that the project's file was written anew for
+    (``ChangeEvent.written_anew``), whoever made it."""
+    return (f"{written_anew[:1].upper()}{written_anew[1:]}.", "warn")
+
+
 def notice_for_change(source: ChangeSource) -> tuple[str, NoticeLevel]:
     """The toast for a kernel-originated change the browser is about to be
     remounted on.  Every source has a text (the arm table is the
@@ -626,6 +632,7 @@ __all__ = [
     "missing_asset_message",
     "missing_dependency_message",
     "notice_for_change",
+    "notice_for_write",
     "notice_message",
     "oversize_notice",
     "oversize_report_warning",
