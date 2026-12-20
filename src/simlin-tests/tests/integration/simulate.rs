@@ -4039,7 +4039,7 @@ fn a_macros_parameter_named_like_the_clocks_is_its_own() {
     ];
     for (name, at_the_end) in clocks {
         let written = name.to_uppercase();
-        // No equation has a name for how often a run is saved, so only its own is read.
+        // The model's `saveper` cannot be said beside a macro's own.
         let of_model = if name == "saveper" {
             "0".to_string()
         } else {
@@ -4047,7 +4047,6 @@ fn a_macros_parameter_named_like_the_clocks_is_its_own() {
         };
         let of_run = match name {
             "dt" => "TIME STEP",
-            "saveper" => "0.5",
             _ => &written,
         };
         let mdl = format!(
@@ -4079,6 +4078,142 @@ TIME STEP = 0.5 ~~|
             assert!((y - own - of_model).abs() < 1e-9, "{name}, {how}: y is {y}");
             let z = macro_test_value_at(&results, "z", step);
             assert!((z - at_the_end).abs() < 1e-9, "{name}, {how}: z is {z}");
+        }
+    }
+}
+
+/// An equation reads how long it is between saved rows as `SAVEPER`: Vensim's simulation
+/// control parameters "are model variables"
+/// (vensim.com/documentation/ref_sim_control_params.html). It is so in a macro too, and
+/// after a save in either format; and it is what the project's save step is, whatever a
+/// file said. The numbers are worked out by hand: no run of Vensim's under test/ has one.
+#[test]
+fn an_equation_reads_the_save_step() {
+    let mdl = |save: &str, more: &str| {
+        format!(
+            "{{UTF-8}}
+:MACRO: M(a)
+M = a + SAVEPER$ * 100 ~~|
+:END OF MACRO:
+:MACRO: OWN(a, saveper)
+OWN = a + saveper ~~|
+:END OF MACRO:
+x = SAVEPER * 10 ~~|
+s = INTEG(Saveper, 0) ~~|
+of a macro = M(1) ~~|
+own = OWN(1, 7) ~~|
+{more}INITIAL TIME = 0 ~~|
+FINAL TIME = 2 ~~|
+SAVEPER = {save} ~~|
+TIME STEP = 0.25 ~~|
+"
+        )
+    };
+    let hold = |project: &simlin_base::datamodel::Project, save: f64, how: &str| {
+        let results = simulated(project);
+        assert_eq!(results.step_count, (2.0 / save) as usize + 1, "{how}");
+        for row in 0..results.step_count {
+            let time = row as f64 * save;
+            for (name, want) in [
+                ("x", save * 10.0),
+                ("s", save * time),
+                ("of_a_macro", 1.0 + save * 100.0),
+                ("own", 8.0),
+            ] {
+                let is = macro_test_value_at(&results, name, row);
+                assert!(
+                    (is - want).abs() < 1e-9,
+                    "{how}, {save}: {name} is {is} at {time}"
+                );
+            }
+        }
+    };
+    for (save, value, written) in [
+        ("0.5", 0.5, "0.5 * 10"),
+        ("TIME STEP", 0.25, "DT * 10"),
+        ("0.25", 0.25, "DT * 10"),
+    ] {
+        let project = open_vensim(&mdl(save, "")).unwrap();
+        hold(&project, value, "read");
+
+        let as_mdl = simlin_formats::to_mdl(&project).unwrap();
+        for text in [
+            "SAVEPER * 10",
+            "s net flow = SAVEPER",
+            "SAVEPER$ * 100",
+            "a + saveper",
+        ] {
+            assert!(as_mdl.contains(text), "no {text} in\n{as_mdl}");
+        }
+        hold(&open_vensim(&as_mdl).unwrap(), value, "saved as Vensim");
+
+        // A save as XMILE no longer follows the save step, which a person is told.
+        let respelled = |format| {
+            let changes = simlin_save_check::check_save(&project, format).unwrap();
+            let changed = changes.into_iter().filter_map(|change| change.variable);
+            changed.collect::<Vec<_>>()
+        };
+        use simlin_save_check::SaveFormat::{Mdl, Xmile};
+        assert_eq!(respelled(Mdl), [""; 0]);
+        assert_eq!(respelled(Xmile), ["m", "s_net_flow", "x"]);
+
+        // No other tool has a name for it in XMILE.
+        let as_xmile = simlin_formats::to_xmile(&project).unwrap();
+        assert!(
+            as_xmile.contains(&format!("<eqn>{written}</eqn>")),
+            "{as_xmile}"
+        );
+        assert!(!as_xmile.to_lowercase().contains("saveper *"), "{as_xmile}");
+        let as_xmile = simlin_formats::open_xmile(&mut as_xmile.as_bytes()).unwrap();
+        hold(&as_xmile, value, "saved as XMILE");
+
+        let mut project = project;
+        project.sim_specs.save_step = Some(simlin_base::datamodel::Dt::Dt(1.0));
+        hold(&project, 1.0, "given another");
+    }
+
+    // In a macro with a `saveper` of its own the model's is refused, and not taken for it.
+    let both = mdl("0.5", "").replace("a + saveper", "a + saveper + SAVEPER$");
+    let why = simlin_engine::Simulation::compile(&open_vensim(&both).unwrap(), "main");
+    let why = why.expect_err("it is refused").to_string();
+    assert!(
+        why.contains("there is no variable named 'saveper$'"),
+        "{why}"
+    );
+}
+
+/// What a model calls `saveper` itself is that, and an XMILE save leaves it so: a variable,
+/// a dimension.
+#[test]
+fn a_models_own_saveper_is_itself() {
+    let file = |of_dimension: bool| {
+        let (dimensions, variables) = if of_dimension {
+            (
+                r#"<dimensions><dim name="saveper" size="2"/></dimensions>"#,
+                r#"<aux name="a"><dimensions><dim name="saveper"/></dimensions><eqn>saveper * 2</eqn></aux>
+<aux name="y"><eqn>SUM(a[*])</eqn></aux>"#,
+            )
+        } else {
+            (
+                "",
+                r#"<aux name="saveper"><eqn>3</eqn></aux><aux name="y"><eqn>saveper * 2</eqn></aux>"#,
+            )
+        };
+        format!(
+            r#"<xmile version="1.0" xmlns="http://docs.oasis-open.org/xmile/ns/XMILE/v1.0">
+<header><vendor>t</vendor><product version="1">t</product></header>
+<sim_specs><start>0</start><stop>1</stop><dt>1</dt></sim_specs>{dimensions}
+<model><variables>{variables}</variables></model></xmile>"#
+        )
+    };
+    for of_dimension in [false, true] {
+        let text = file(of_dimension);
+        let project = simlin_formats::open_xmile(&mut text.as_bytes()).unwrap();
+        let saved = simlin_formats::to_xmile(&project).unwrap();
+        assert!(saved.contains("<eqn>saveper * 2</eqn>"), "{saved}");
+        let again = simlin_formats::open_xmile(&mut saved.as_bytes()).unwrap();
+        for project in [project, again] {
+            assert_eq!(macro_test_value_at(&simulated(&project), "y", 1), 6.0);
         }
     }
 }

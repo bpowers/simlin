@@ -148,6 +148,13 @@ impl Lower<'_> {
         if self.flat.dims.named(s).is_some() {
             return not_over(self.names.str(s), span);
         }
+        // Vensim's name for how long it is between saved rows. Its simulation control
+        // parameters "are model variables" (vensim.com/documentation/
+        // ref_sim_control_params.html), so an equation may read one, and the others
+        // have a name in XMILE. A variable of this name is that variable.
+        if self.names.str(s) == "saveper" {
+            return Ok(self.flat.exprs.push(Op::Clock(Clock::Save)));
+        }
         if let Some(on) = cx.on.filter(|_| self.flat.dims.is_element(s)) {
             let message = format!(
                 "'{}' is not an element of '{}'",

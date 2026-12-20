@@ -2056,6 +2056,28 @@ fn a_rename_of_a_variable_named_for_a_global_leaves_the_equations_reading_it() {
     assert_eq!(after["horizon"], vec![50.0; after["horizon"].len()]);
 }
 
+/// An equation reads the save step as `SAVEPER` where no variable has that name, so none is
+/// given it there. In a model that does not read it, it is a name like another.
+#[test]
+fn a_rename_to_the_save_steps_name_is_refused_where_it_is_read() {
+    let base = |reader: &str| {
+        project(vec![model(
+            "main",
+            vec![aux("x", "5"), aux("reader", reader)],
+        )])
+    };
+    let read = base("x * SAVEPER");
+    let mut project = read.clone();
+    let refused = apply_patch_in_place(&mut project, rename_in("main", "x", "Saveper"));
+    let reason = refused.unwrap_err().to_string();
+    assert!(reason.contains("how often the run is saved"), "{reason}");
+    assert!(project == read, "refused, it changed nothing");
+
+    let mut project = base("x * 2");
+    apply_patch(&mut project, rename_in("main", "x", "Saveper")).unwrap();
+    assert_eq!(scalar(&project, "main", "reader"), "saveper * 2");
+}
+
 /// A rename does not give a variable one of the engine's built-in clock names
 /// (`results::IMPLICIT_GLOBALS`): one row per name, as written canonically and in
 /// a display spelling, each refused, changing nothing. A name that only

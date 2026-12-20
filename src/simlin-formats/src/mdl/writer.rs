@@ -938,6 +938,21 @@ impl WriterContext {
         self
     }
 
+    /// The name of one of the run's clock as an equation writes it. In a macro a name
+    /// is the macro's own, and the run's has a `$` after it (`Time$` in C-LEARN's
+    /// macros).
+    fn of_run(&self, keyword: &str) -> String {
+        let mark = if self.is_macro { "$" } else { "" };
+        format!("{keyword}{mark}")
+    }
+
+    /// Whether `ident` is Vensim's name for the save step, which the engine reads by it,
+    /// and no variable's.
+    fn is_save_step(&self, ident: &str) -> bool {
+        let canonical = simlin_base::common::canonicalize(ident);
+        canonical == "saveper" && !self.is_variable(&canonical)
+    }
+
     /// True when a call of `function` (an engine name) written as `mdl_name`
     /// is one Vensim reads: a function the reader's table holds, a macro of
     /// the project, or a call of one of the model's own tables.
@@ -1885,6 +1900,7 @@ impl Visitor<String> for MdlPrintVisitor<'_> {
                     s.clone()
                 }
             }
+            Expr0::Var(id, _) if self.ctx.is_save_step(id.as_str()) => self.ctx.of_run("SAVEPER"),
             Expr0::Var(id, _) => self.ctx.element_value(id.as_str()).unwrap_or_else(|| {
                 let argument = (!self.as_written).then_some(self.argument);
                 let bare = &mut self.inexact.bare;
@@ -1918,11 +1934,8 @@ impl Visitor<String> for MdlPrintVisitor<'_> {
                         return PI_LITERAL.to_owned();
                     }
                     // TIME/DT/... are bare keywords in Vensim (no parentheses).
-                    // In a macro a name is the macro's own, and the run's clock has a
-                    // `$` after it (`Time$` in C-LEARN's macros).
                     if let Some(kw) = mdl_bare_keyword(func) {
-                        let of_run = if self.ctx.is_macro { "$" } else { "" };
-                        return format!("{kw}{of_run}");
+                        return self.ctx.of_run(kw);
                     }
                 }
                 // Vensim lookup calls use `table_name ( input )` syntax

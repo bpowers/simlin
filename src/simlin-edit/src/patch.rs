@@ -1013,6 +1013,19 @@ fn apply_rename_variable(
         ));
     }
 
+    // An equation reads the save step by Vensim's name for it where no variable has that
+    // name, and would read this one.
+    if new_ident.as_str() == "saveper" && !variables_naming(project, model_name, to).is_empty() {
+        return Err(Error::new(
+            ErrorKind::Model,
+            ErrorCode::DuplicateVariable,
+            Some(format!(
+                "cannot rename '{from}' to '{to}': an equation reads how often the run is \
+                 saved by that name, and would read the variable"
+            )),
+        ));
+    }
+
     // A reference reaches the renamed variable from its own model and from
     // every model that instantiates that model, however deep; no other model
     // can name it. Every text is respelled before any is written, so a

@@ -9,6 +9,8 @@ use std::collections::HashMap;
 
 use simlin_base::common::{CanonicalElementName, canonicalize};
 use simlin_base::datamodel::{Dimension, DimensionElements, Equation, NameRole, Project, Variable};
+use simlin_base::lexer::{Lexer, Token};
+use simlin_base::results::{Specs, written};
 
 /// How the engine marks a period that is part of a name rather than between a
 /// module and its variable (`simlin_base::common`'s `LITERAL_PERIOD_SENTINEL`).
@@ -56,6 +58,50 @@ pub(crate) fn path_in_a_file(path: &str) -> String {
         .map(|name| with_its_periods(name).unwrap_or_else(|| name.to_string()))
         .collect();
     written.join(".")
+}
+
+/// Writes what the save step is where an equation reads it as `SAVEPER`, which is Vensim's
+/// name for it and the engine's: XMILE has none, and another tool would find no such
+/// variable. One that is the time step is `DT`, as it is where a Vensim file says so. What
+/// is lost is that it follows the project's save step.
+pub(crate) fn write_out_save_step(project: &mut Project) {
+    let is_it = |name: &str| canonicalize(name) == "saveper";
+    // Then what an equation writes may be the dimension or its element.
+    let is_a_dimensions = |d: &Dimension| match &d.elements {
+        DimensionElements::Named(elements) => is_it(&d.name) || elements.iter().any(|e| is_it(e)),
+        DimensionElements::Indexed(_) => is_it(&d.name),
+    };
+    if project.dimensions.iter().any(is_a_dimensions) {
+        return;
+    }
+    let of_project = &project.sim_specs;
+    for model in &mut project.models {
+        if model.get_variable("saveper").is_some() {
+            continue;
+        }
+        let specs = Specs::from(model.sim_specs.as_ref().unwrap_or(of_project));
+        let step = if specs.save_step == specs.dt {
+            "DT".to_string()
+        } else {
+            written(specs.save_step)
+        };
+        let written_out = |text: &str| {
+            let tokens = Lexer::new(text).collect::<Result<Vec<_>, _>>().ok()?;
+            let mut out = text.to_string();
+            let read =
+                |t: &&(usize, Token, usize)| matches!(t.1, Token::Ident(name) if is_it(name));
+            for (start, _, end) in tokens.iter().rev().filter(read) {
+                out.replace_range(*start..*end, &step);
+            }
+            (out != text).then_some(out)
+        };
+        let with = |v: &Variable| v.map_expression_texts(|_, text| written_out(text));
+        for at in 0..model.variables.len() {
+            if let Some(variable) = with(&model.variables[at]) {
+                model.variables.replace(at, variable);
+            }
+        }
+    }
 }
 
 /// Puts each element's name that has a comma in it in quotes, in the keys of the
