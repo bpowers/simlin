@@ -403,10 +403,6 @@ impl Compiled {
         &self.flat
     }
 
-    pub fn has_conveyor(&self) -> bool {
-        !self.flat.conveyors.is_empty()
-    }
-
     /// The same project as another list of variables, which begins with this
     /// one's, and another program: a run of it gives the same values.
     pub(crate) fn with(&self, flat: Flat, program: Program) -> Compiled {

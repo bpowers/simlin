@@ -70,9 +70,9 @@ There is no mode, and no list of loops that a host has to choose between because
 - **Where nobody has a run, one is made to see the signs** (`Compilation::loops`, `Compilation::links`): of a link whose equation settles no sign what is told is what a run with the model's own values shows, and a loop has the sign of its links.
   A loop that has a link that did nothing there, or was of both signs, has none.
   A model that does not run, or would for more than about a second, has what the equations settle, and those of a `Simulation` are the equations' alone.
-- A model with a conveyor or a queue has no scores.
-  Its loops are those of its structure that pass none, and they and its links are what the bytecode compiler has (`Compilation::loops`, `Compilation::links`).
-  The links of a model that does not compile are what its variables read, with no signs.
+- **A loop that the method has no rule for has no score, and is listed and said to have none** (`LoopSummary::scored`): one that goes by what leaks from a conveyor, or by what changes how a conveyor carries ([conveyors.md](/docs/design/conveyors.md)).
+  It comes from the model's structure, after the loops that acted; where that has too many loops to list, `LoopAnalysis::leaves_out_unscored` says that there are some.
+- The links of a model that does not compile are what its variables read, with no signs.
 
 ## Compilation pipeline
 
@@ -303,7 +303,7 @@ Everything else is tracked queries:
 
 ## Loops That Matter (LTM) in the bytecode compiler
 
-What this section describes is behind no answer of a product, but for the loops of a model with a conveyor or a queue, which are its structure's: a run's loops are simlin-compiler's ("Loops" above).
+What this section describes is behind no answer of a product: a run's loops are simlin-compiler's ("Loops" above).
 Its scores are what simlin-tests' `two_engines_loops` holds those to.
 
 LTM instruments a model with synthetic variables (link scores, loop scores, aggregate nodes, module pathway and composite scores) that are compiled through the same fragment pipeline as user variables and read back after simulation.

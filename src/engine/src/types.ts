@@ -573,7 +573,8 @@ export interface Link {
   /** Polarity of the causal relationship */
   readonly polarity: LinkPolarity;
   /**
-   * Link scores (Loops That Matter) at each saved step, if there is a run.
+   * Link scores (Loops That Matter) at each saved step, if there is a run, and a
+   * rule for the link's score: there is none for one by what leaks from a conveyor.
    *
    * The raw score divides by the change in `to`, so it is NOT comparable
    * across different targets and is unusable for ranking links globally
@@ -640,7 +641,12 @@ export interface Loop {
    * the partition's stock set for a durable identity.
    */
   readonly partition: number | null;
-  /** The loop's score at each saved step, if there is a run. */
+  /**
+   * The loop's score at each saved step, if there is a run. A loop of a run without
+   * one is one that the method has no rule for, which goes by what leaks from a
+   * conveyor or by something it changes of how the conveyor carries: what it did is
+   * not known, and no other loop's {@link relativeScore} counts it.
+   */
   readonly score?: Float64Array;
   /**
    * That over the sizes of the scores of every loop that it is measured against,
@@ -669,7 +675,8 @@ export interface LoopList {
   readonly complete: boolean;
   /**
    * How many there would be with none left out, of which at most some 200 are
-   * listed, or null where nobody counted them: there were too many to look at.
+   * listed, or null where nobody counted them: there were too many to look at, or
+   * some have no score and are too many to list.
    */
   readonly total: number | null;
   /**

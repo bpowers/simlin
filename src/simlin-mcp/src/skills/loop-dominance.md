@@ -37,11 +37,11 @@ Each `Loop` has:
   - `LoopPolarity.UNDETERMINED` -- mixed signs with neither side dominant enough to clear the threshold (U)
 
   `Run.loops` can return any of the five; `Model.loops` reports the sign that the equations settle whatever a run does, and where they settle none the one that its links have all through a run of the model with its own values, so never the `MOSTLY_*` variants.
-- `behavior_time_series` -- NumPy array of signed relative loop scores in `[-1, 1]` per timestep (`None` for structural loops from `Model.loops`). Each value is the loop's share of its cycle partition's total absolute loop score, sign preserved (a balancing loop reads negative), so `abs(...)` is comparable across loops
+- `behavior_time_series` -- NumPy array of signed relative loop scores in `[-1, 1]` per timestep (`None` for structural loops from `Model.loops`). Each value is the loop's share of its cycle partition's total absolute loop score, sign preserved (a balancing loop reads negative), so `abs(...)` is comparable across loops. It is `None` in a run too for a loop that the method has no rule to score: one that goes by a conveyor's leak, or by something it changes of how the conveyor carries, such as its transit time. What such a loop did is not known, and no other loop's share counts it
 
 ### Importance Methods
 
-- `loop.average_importance()` -- Mean of absolute behavior_time_series values. Returns `None` if no behavioral data.
+- `loop.average_importance()` -- Mean of absolute behavior_time_series values. Returns `None` if no behavioral data, so rank loops by `loop.average_importance() or 0`.
 - `loop.max_importance()` -- Maximum of absolute behavior_time_series values. Returns `None` if no behavioral data.
 - `loop.contains_variable(name)` -- Check if a variable participates in this loop.
 

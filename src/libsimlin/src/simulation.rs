@@ -151,12 +151,12 @@ pub unsafe extern "C" fn simlin_sim_run_to_end(
     clear_out_error(out_error);
     let sim_ref = ffi_try!(out_error, require_sim(sim));
     let mut state = sim_ref.state.lock().unwrap();
+    state.loops = None;
     if let Some(mut run) = state.run.take() {
         match run.run_to_end() {
             Ok(_) => {
                 state.history = run.history();
                 state.results = Some(run.into_results());
-                state.loops = None;
             }
             Err(err) => {
                 state.run = Some(run);

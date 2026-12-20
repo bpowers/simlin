@@ -1717,18 +1717,24 @@ fn conveyors_in_arrays_and_modules_have_loops() {
     near(&of(&told, "m\u{b7}out"), &of(&alone, "out"));
 }
 
-/// A run that stopped has the loops of what there is of it.
+/// A run that stopped has the loops of what there is of it, the step that it could not
+/// go on from too.
 #[test]
 fn a_run_that_stopped_has_loops() {
-    let text = |end: &str| {
+    let text = |end: &str, at: &str| {
         format!(
-            "run 0 to {end} by 1\nconveyor s = 40 + in - out | len 4 - STEP(4, 6)\nin = 0.5 * s"
+            "run 0 to {end} by 1\nconveyor s = 40 + in - out | len 4 - STEP(4, {at})\nin = 0.5 * s"
         )
     };
-    let mut run = ready(&text("9"));
+    let mut run = ready(&text("9", "6"));
     assert!(run.to_end().is_err());
     let told = loops_of(&run.history());
-    let whole = loops(&text("5"));
-    assert_eq!((told.times.len(), chains(&told)), (6, chains(&whole)));
+    let whole = loops(&text("6", "7"));
+    assert_eq!((told.times.len(), run.rows()), (7, 7));
+    assert_eq!(chains(&told), chains(&whole));
+    for (told, whole) in told.loops.iter().zip(&whole.loops) {
+        // What leaves goes by the time that is none now.
+        near(&told.score[..6], &whole.score[..6]);
+    }
     near(&told.loops[0].score, &whole.loops[0].score);
 }

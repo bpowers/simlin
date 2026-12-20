@@ -96,7 +96,11 @@ pub fn scores(
         }
         scorer.stale = true;
     }
-    run.watch(history.step as f64, &mut |seen| scorer.see(seen))?;
+    let end = run.watch(history.step as f64, &mut |seen| scorer.see(seen));
+    // One that stopped does so again, once it has shown the step that it stopped at.
+    if !history.stopped {
+        end?;
+    }
     let mut scores = scorer.scores;
     scores.saved = Saved {
         times: run.series(0).take(saved).collect(),

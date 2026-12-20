@@ -532,7 +532,7 @@ fn what_is_refused_is_refused_whatever_is_asked_of_it() {
     let compilation = Compilation::new(&project, "main");
     let mut refused = vec![
         Simulation::compile(&project, "main").err(),
-        compilation.loops(&project).err(),
+        compilation.loops().err(),
     ];
     for overlay in [LtmOverlay::Off, LtmOverlay::On] {
         let bytecode = bytecode(&mut db, source, &project, "main", overlay);

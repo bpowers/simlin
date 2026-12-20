@@ -223,8 +223,9 @@ typedef struct {
   // are what two results have in common.
   int32_t partition;
   // The loop's score at each saved step (`score_len` of them), or NULL where
-  // there is none: of a model that was not run, or has a conveyor or a queue. A
-  // step at which a score is not defined is NaN.
+  // there is none: of a model that was not run, or of a loop that there is no rule
+  // to score (`simlin_analyze_get_loops_runtime`). A step at which a score is not
+  // defined is NaN.
   double *score;
   uintptr_t score_len;
   // That over the sizes of the scores of every loop that it is measured against,
@@ -297,7 +298,8 @@ typedef struct {
   // either way.
   bool complete;
   // How many there would be with all of them, or -1 where nobody counted them:
-  // there were too many to look at, or whoever asked had no more time. Where it
+  // there were too many to look at, whoever asked had no more time, or some have no
+  // score and the model has too many loops to list those. Where it
   // is more than `count` (at most some 200 are listed) these are the strongest
   // of each partition and of each step, and then the most important others; of a
   // model that was not run they are the shortest.
@@ -337,7 +339,8 @@ typedef struct {
   char *to;
   SimlinLinkPolarity polarity;
   // How much of the change of `to` the link made at each saved step
-  // (`score_len` of them), or NULL where nothing was run. It is over the change
+  // (`score_len` of them), or NULL where nothing was run and of a link that there is
+  // no rule to score, as one by what leaks from a conveyor. It is over the change
   // of `to`, so it says nothing about links to different variables: compare
   // those by `relative_score`.
   double *score;
@@ -483,6 +486,10 @@ SimlinLoops *simlin_analyze_get_loops(SimlinModel *model, SimlinError **out_erro
 // MostlyBalancing where at least 0.99 of what it did was of one, and
 // Undetermined otherwise. In a run in which no stock moves no loop acts, and
 // every loop has the sign that its equations give it.
+//
+// A loop that goes by a conveyor in a way that the method has no rule for, such as
+// by what leaks from it or by a transit time that the loop changes, has no score
+// and no share (NULL), and comes after those that acted. What it did is not known.
 //
 // `periods` says which loops led and when, partition by partition. There are none
 // in a partition where elements of an array meet in a total: each element's loop
@@ -1651,10 +1658,8 @@ bool simlin_project_is_simulatable(SimlinProject *project,
 // static errors (equation parsing, unit checking, etc.) and also attempts to
 // compile the default model to find any compilation-time errors.
 //
-// Once the loops or the links of a run were asked for, a model with a conveyor or a
-// queue has a warning that they have no scores, which names the stock
-// (`ConveyorLtmDegraded` or `QueueLtmDegraded`), and a name that the model gives to
-// what is no loop of it has one that says so (`DoesNotExist`).
+// Once the loops or the links of a run were asked for, a name that the model gives to
+// what is no loop of it has a warning that says so (`DoesNotExist`).
 //
 // The caller must free the returned error object using `simlin_error_free`.
 //

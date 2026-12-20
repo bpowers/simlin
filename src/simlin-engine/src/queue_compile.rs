@@ -1648,8 +1648,7 @@ pub(crate) fn build_compiled_fresh(
 ///
 /// `special` is what a caller needs in order to reason about LTM: the expansion
 /// path compiles a different `SourceProject` (with the LTM overlay `Off`), so a
-/// special-stock model carries no LTM instrumentation
-/// ([`crate::simulation::Simulation::has_loop_scores`]).
+/// special-stock model carries no LTM instrumentation.
 #[derive(Debug)]
 pub struct SimBuild {
     /// The salsa memo's own `Arc`, on both paths: the `Vm` takes the same one,

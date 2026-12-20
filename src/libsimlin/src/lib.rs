@@ -506,11 +506,10 @@ pub struct SimlinProject {
     /// -- a run, the loops, what is wrong with the model -- keeps no one waiting,
     /// and an edit that lands meanwhile leaves it the contents it has.
     pub datamodel: OrderedMutex<ProjectContents>,
-    /// Whether anyone asked for the loops or the links of a run of this project. A
-    /// model with a conveyor or a queue then gets a warning that they have no
-    /// scores (`simlin_project_get_errors`), which is of no interest to one who
-    /// never asked for them (GH #466).
-    pub(crate) scores_requested: AtomicBool,
+    /// Whether anyone asked for the loops or the links of a run of this project. A name
+    /// that is of no loop is then told of (`simlin_project_get_errors`): whoever never
+    /// asks is not kept waiting for a search.
+    pub(crate) loops_requested: AtomicBool,
     pub ref_count: AtomicUsize,
 }
 
@@ -520,7 +519,7 @@ impl SimlinProject {
     pub(crate) fn new(datamodel: simlin_base::datamodel::Project) -> SimlinProject {
         SimlinProject {
             datamodel: OrderedMutex::new(Rank::Contents, ProjectContents::new(datamodel)),
-            scores_requested: AtomicBool::new(false),
+            loops_requested: AtomicBool::new(false),
             ref_count: AtomicUsize::new(1),
         }
     }
@@ -597,7 +596,7 @@ pub(crate) struct SimState {
     /// one that a reset makes.
     pub(crate) overrides: HashMap<usize, f64>,
     /// What `results` were made from, which is what their loops are worked out
-    /// from; `None` for a model with a conveyor or a queue.
+    /// from.
     pub(crate) history: Option<simlin_engine::loops::History>,
     /// The loops of what was run so far, once someone asked for them. Whatever
     /// moves the run or sets a value drops them.

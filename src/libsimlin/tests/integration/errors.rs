@@ -2,13 +2,13 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
-use std::ffi::{CStr, CString};
+use std::ffi::CStr;
 use std::ptr;
 
 use simlin::*;
 use simlin_engine::test_common::TestProject;
 
-use crate::common::{expect_error_code, expect_no_error, open_project_from_datamodel};
+use crate::common::{expect_no_error, open_project_from_datamodel};
 
 #[test]
 fn test_error_kind_equation_error() {
@@ -249,28 +249,6 @@ fn test_error_str() {
     }
 }
 
-/// Returns true if any error detail's message contains `needle`.
-///
-/// # Safety
-/// `all_errors` must be a valid non-null `SimlinError` pointer.
-unsafe fn any_detail_message_contains(all_errors: *const SimlinError, needle: &str) -> bool {
-    let count = simlin_error_get_detail_count(all_errors);
-    if count == 0 {
-        return false;
-    }
-    let details = simlin_error_get_details(all_errors);
-    let slice = std::slice::from_raw_parts(details, count);
-    slice.iter().any(|d| {
-        if d.message.is_null() {
-            return false;
-        }
-        CStr::from_ptr(d.message)
-            .to_str()
-            .map(|m| m.contains(needle))
-            .unwrap_or(false)
-    })
-}
-
 /// A queue is opened and saved, and not simulated: `simlin_project_get_errors`
 /// says so once, of the queue.
 #[test]
@@ -432,84 +410,6 @@ fn asking_for_loops_that_have_scores_adds_no_error() {
         simlin_sim_unref(sim);
         simlin_model_unref(model);
         simlin_project_unref(project);
-    }
-}
-
-/// The loops and the links of a model with a conveyor have no scores, and that is
-/// said to who asks for those of a run, whichever call asks, and to nobody before.
-#[test]
-fn a_conveyors_loops_have_no_scores_and_who_asks_for_them_is_told() {
-    type Ask = unsafe fn(*mut SimlinModel, *mut SimlinSim) -> usize;
-    unsafe fn loops(_: *mut SimlinModel, sim: *mut SimlinSim) -> usize {
-        let mut err = ptr::null_mut();
-        let loops = simlin_analyze_get_loops_runtime(sim, 0, &mut err);
-        expect_no_error(err, "the loops of a run");
-        let count = (*loops).count;
-        assert!((0..count).all(|i| (*(*loops).loops.add(i)).score.is_null()));
-        assert!(!(*loops).complete, "those through it are not among them");
-        simlin_free_loops(loops);
-        count
-    }
-    unsafe fn links(_: *mut SimlinModel, sim: *mut SimlinSim) -> usize {
-        let mut err = ptr::null_mut();
-        let links = simlin_analyze_get_links(sim, &mut err);
-        expect_no_error(err, "the links of a run");
-        let count = (*links).count;
-        assert!((0..count).all(|i| (*(*links).links.add(i)).score.is_null()));
-        simlin_free_links(links);
-        count
-    }
-    unsafe fn score(_: *mut SimlinModel, sim: *mut SimlinSim) -> usize {
-        let (mut err, mut written) = (ptr::null_mut(), 0);
-        let (mut into, id) = ([0.0; 4], CString::new("r1").unwrap());
-        let ask = simlin_analyze_get_relative_loop_score;
-        ask(
-            sim,
-            id.as_ptr(),
-            into.as_mut_ptr(),
-            4,
-            &mut written,
-            &mut err,
-        );
-        expect_error_code(err, SimlinErrorCode::DoesNotExist, "there is none");
-        written
-    }
-    let asks: [Ask; 3] = [loops, links, score];
-    let xml = include_str!("../../../../test/conveyors/minimal_conveyor.xmile");
-    let stock = "conveyor stock";
-    {
-        let datamodel =
-            simlin_formats::open_xmile(&mut std::io::BufReader::new(xml.as_bytes())).unwrap();
-        for (i, ask) in asks.into_iter().enumerate() {
-            let project = open_project_from_datamodel(&datamodel);
-            unsafe {
-                let mut err = ptr::null_mut();
-                let is_told = || {
-                    let mut err = ptr::null_mut();
-                    let errors = simlin_project_get_errors(project, &mut err);
-                    expect_no_error(err, "get_errors");
-                    let said = !errors.is_null()
-                        && any_detail_message_contains(errors, stock)
-                        && any_detail_message_contains(errors, "is degraded");
-                    simlin_error_free(errors);
-                    said
-                };
-                let model = simlin_project_get_model(project, ptr::null(), &mut err);
-                expect_no_error(err, "get_model");
-                let sim = simlin_sim_new(model, &mut err);
-                expect_no_error(err, "sim_new");
-                simlin_sim_run_to_end(sim, &mut err);
-                expect_no_error(err, "running it");
-                simlin_free_loops(simlin_analyze_get_loops(model, &mut err));
-                expect_no_error(err, "the model's loops");
-                assert!(!is_told(), "nobody asked for a score: {stock}, {i}");
-                ask(model, sim);
-                assert!(is_told(), "{stock}, {i}");
-                simlin_sim_unref(sim);
-                simlin_model_unref(model);
-                simlin_project_unref(project);
-            }
-        }
     }
 }
 

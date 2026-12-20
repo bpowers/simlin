@@ -620,9 +620,8 @@ struct Swept {
     arrayed: usize,
 }
 
-/// Holds models to the list.
-/// Whether a model has a conveyor, whose loops have no scores on either engine.
-pub fn has_conveyor(project: &Project) -> bool {
+/// Whether a model has a conveyor, whose loops the bytecode compiler does not score.
+fn has_conveyor(project: &Project) -> bool {
     let mut all = project.models.iter().flat_map(|m| m.variables.iter());
     all.any(|v| match v {
         Variable::Stock(s) => s.compat.conveyor.is_some(),
@@ -630,6 +629,7 @@ pub fn has_conveyor(project: &Project) -> bool {
     })
 }
 
+/// Holds models to the list.
 fn sweep(paths: &[String]) -> Swept {
     use rayon::prelude::*;
     let compared = paths.par_iter().filter_map(|path| {

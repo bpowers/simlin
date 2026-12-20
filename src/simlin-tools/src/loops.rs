@@ -191,15 +191,15 @@ pub struct AnalyzeLoopsOutput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub through: Option<String>,
     /// The loops the analysis has (those through `through`, when given): the
-    /// loops active in the run, or, from structure, the model's. The loops that
-    /// the elements of an array have alike are one.
+    /// loops active in the run and those that have no score, or, from structure,
+    /// the model's. The loops that the elements of an array have alike are one.
     pub found: usize,
     /// Whether those are every such loop. False when the analysis left out
     /// loops that never held a thousandth of their partition's activity;
     /// when it kept only the most important of the run's loops; when the
     /// search of the run was cut short, so that these are the strongest it
     /// found; when the model has too many for its structure alone to list; or
-    /// when it has a conveyor or a queue, whose loops are not analyzed.
+    /// when it has some with no score that are not listed.
     /// That no loop goes through a variable is shown only from every loop
     /// of the model: a complete analysis, or the active loops with the
     /// `inactive` ones, where the structure lists them.
@@ -341,9 +341,17 @@ pub struct LoopReport {
     pub stocks: Vec<String>,
     /// Its share of the partition's loop activity, from 0 to 1, averaged over
     /// the steps at which the partition was active: the shares of a
-    /// partition's loops sum to 1. Absent for loops from structure.
+    /// partition's loops sum to 1. Absent for loops from structure, and for one
+    /// that has no score.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub share: Option<f64>,
+    /// False for a loop that has no score, and otherwise absent: Loops That
+    /// Matter has no rule for a loop that goes by a conveyor's leak, or by
+    /// something the loop itself changes of how a conveyor carries, such as its
+    /// transit time. What the loop did in the run is not known, and the shares
+    /// of the others leave it out.
+    #[serde(skip_serializing_if = "is_true")]
+    pub scored: bool,
 }
 
 /// The loop that one element of an array has, of those that its elements have
@@ -384,6 +392,10 @@ pub struct ChainLink {
 
 fn is_one(n: &usize) -> bool {
     *n == 1
+}
+
+fn is_true(is: &bool) -> bool {
+    *is
 }
 
 /// Loops the analysis has and the answer does not list.
@@ -451,12 +463,12 @@ pub(crate) struct LoopAnalysis {
     /// How many of the run's loops are left out for never holding a thousandth
     /// of their partition's activity.
     negligible: usize,
+    /// Whether the model has loops with no score that are not in `loops`
+    /// ([`engine::LoopAnalysis::leaves_out_unscored`]).
+    unscored_left_out: bool,
     /// Whether the model's structure alone enumerates its loops (from
     /// structure, whether `loops` is all of them).
     enumerated: bool,
-    /// Whether the model has a conveyor or a queue: a run of it scores no
-    /// loop, and its structure leaves out the links they make.
-    conveyors: bool,
     /// The model's loops from structure that the run does not have, shortest
     /// first; `None` from structure, and when the structure alone does not
     /// enumerate the model's loops.
@@ -507,8 +519,11 @@ impl LoopAnalysis {
     /// model: what an absence can be shown from.
     fn complete(&self) -> bool {
         match self.basis {
-            LoopBasis::Run => !self.cut_short && !self.is_capped && self.negligible == 0,
-            LoopBasis::Structure => self.enumerated && !self.conveyors,
+            LoopBasis::Run => {
+                let is_all = !self.cut_short && !self.is_capped && self.negligible == 0;
+                is_all && !self.unscored_left_out
+            }
+            LoopBasis::Structure => self.enumerated,
         }
     }
 
@@ -581,6 +596,8 @@ pub(crate) struct AnalyzedLoop {
     /// What tells the loops that it competes with ([`engine::LoopSummary::group`]).
     group: Option<u32>,
     name: Option<String>,
+    /// Whether there is a rule for its score ([`LoopReport::scored`]).
+    scored: bool,
 }
 
 impl AnalyzedLoop {
@@ -606,9 +623,14 @@ impl AnalyzedLoop {
         mark.strip_suffix(']')
     }
 
-    /// Whether it did anything in the run.
+    /// Whether it did anything in the run that a score shows.
     fn has_acted(&self) -> bool {
         self.rel.iter().any(|&s| s != 0.0)
+    }
+
+    /// Whether it did nothing in the run, which nobody knows of one with no score.
+    fn is_inactive(&self) -> bool {
+        self.scored && !self.has_acted()
     }
 
     /// Whether the loop goes through `ident` (canonical): a variable, at any
@@ -843,7 +865,7 @@ fn report_by_id_of(
         let of_cut = analysis.cut.iter().flat_map(|c| &c.loops);
         let is_of_run = analysis.basis == LoopBasis::Run;
         if let Some(l) = analysis.find(key) {
-            if is_of_run && !l.has_acted() {
+            if is_of_run && l.is_inactive() {
                 inactive.push(whole(l));
             } else {
                 reports.push((l.partition, whole(l)));
@@ -1006,16 +1028,21 @@ pub(crate) fn leaders_after(
 pub(crate) fn polarity_of(analysis: &LoopAnalysis, key: &[String]) -> Option<LoopPolarityName> {
     let is_of_run = analysis.basis == LoopBasis::Run;
     let found = analysis.find(key);
-    let found = found.filter(|l| l.has_acted() || !is_of_run);
+    let found = found.filter(|l| !is_of_run || !l.is_inactive());
     found.map(|l| l.polarity)
 }
 
 /// How an answer says that the loop whose cycle is `key`, one of the model's
 /// loops from structure, is not among the analysis's loops of the run: it is
 /// inactive in a run the analysis has every loop of, and otherwise inactive
-/// or among those the analysis left out, which it cannot tell apart; `None`
-/// for a loop the structure does not list either.
+/// or among those the analysis left out, which it cannot tell apart, or it has no
+/// score; `None` for a loop the structure does not list either.
 pub(crate) fn unreported(analysis: &LoopAnalysis, key: &[String], run: &str) -> Option<String> {
+    if analysis.find(key).is_some_and(|l| !l.scored) {
+        return Some(format!(
+            "a loop that has no score, so what it did in run '{run}' is not known"
+        ));
+    }
     let idle = analysis.inactive.iter().flatten();
     let mut idle = idle.flat_map(AnalyzedLoop::each);
     // That of an element whose others acted is with them.
@@ -1132,31 +1159,24 @@ fn analyze(
         is_stopped.set(waiting.is_some_and(|waiting| waiting()));
         !is_stopped.get()
     };
-    let found = match &run.made {
-        Some((simulation, _)) if stocks_move_by_residue(model, run) => simulation
-            .loops()
-            .map_err(|e| unanalyzable(runs::describe(&e)))?,
-        Some((simulation, history)) => simulation
-            .loops_of(history, &mut go_on)
-            .map_err(|e| unanalyzable(runs::describe(&e)))?,
-        // The loops of a model with a conveyor or a queue have no scores.
-        None => {
-            let planned = runs::planned_project(ws.project, &model.name, &run.plan);
-            let planned = planned.map_err(unanalyzable)?;
-            Compilation::new(&planned, &model.name)
-                .loops(&planned)
-                .map_err(|e| unanalyzable(runs::describe(&e)))?
-        }
+    let Some((simulation, history)) = &run.made else {
+        return Err(unanalyzable("only its numbers were kept"));
     };
+    let found = if stocks_move_by_residue(model, run) {
+        simulation.loops()
+    } else {
+        simulation.loops_of(history, &mut go_on)
+    };
+    let found = found.map_err(|e| unanalyzable(runs::describe(&e)))?;
     if is_stopped.get() {
         return Err(ToolError::interrupted());
     }
-    Ok(kept(found, model, run.made.is_none()))
+    Ok(kept(found, model))
 }
 
 /// What is kept of the loops of a run of `model`, or where none acted of its
 /// structure.
-fn kept(found: engine::LoopAnalysis, model: &datamodel::Model, conveyors: bool) -> LoopAnalysis {
+fn kept(found: engine::LoopAnalysis, model: &datamodel::Model) -> LoopAnalysis {
     let names = ModelNames::new(model);
     let list = found.list();
     let is_whole = list.is_whole();
@@ -1165,13 +1185,15 @@ fn kept(found: engine::LoopAnalysis, model: &datamodel::Model, conveyors: bool) 
     let (loops, idle): (Vec<_>, Vec<_>) = list
         .loops
         .into_iter()
-        .partition(|l| !is_of_run || l.has_acted());
+        .partition(|l| !is_of_run || l.has_acted() || !l.scored);
     let mut inactive = names.loops_of(&idle, false);
     inactive.sort_by(|a, b| a.chain.len().cmp(&b.chain.len()).then(a.key.cmp(&b.key)));
     // Those told of stand for each of their elements' loops, whatever it did.
     let (acted, worth) = found.counts();
-    let told: usize = loops.iter().map(|l| l.loops).sum();
+    let told = loops.iter().filter(|l| l.scored);
+    let told: usize = told.map(|l| l.loops).sum();
     let is_seen = found.is_complete();
+    let unscored_left_out = found.leaves_out_unscored();
     LoopAnalysis {
         basis: if is_of_run {
             LoopBasis::Run
@@ -1179,7 +1201,13 @@ fn kept(found: engine::LoopAnalysis, model: &datamodel::Model, conveyors: bool) 
             LoopBasis::Structure
         },
         worth: list.total.map(|total| total - idle.len()),
-        is_capped: is_of_run && is_seen && !is_whole,
+        is_capped: is_of_run
+            && is_seen
+            && if unscored_left_out {
+                told < worth
+            } else {
+                !is_whole
+            },
         scored_every: found.every,
         loops: names.loops_of(&loops, is_of_run),
         partitions: list
@@ -1197,8 +1225,8 @@ fn kept(found: engine::LoopAnalysis, model: &datamodel::Model, conveyors: bool) 
         } else {
             0
         },
+        unscored_left_out,
         enumerated: every,
-        conveyors,
         inactive: (is_of_run && every).then_some(inactive),
         cut: None,
     }
@@ -1264,15 +1292,8 @@ fn cut(
     }
     ws.yield_point()?;
     let before = into(compilation.links(ws.project));
-    let after = match &run.made {
-        Some((simulation, _)) => simulation.links().unwrap_or_default(),
-        None => {
-            let planned = runs::planned_project(ws.project, &model.name, &run.plan);
-            let planned = planned.map_err(unanalyzable)?;
-            Compilation::new(&planned, &model.name).links(&planned)
-        }
-    };
-    let after = into(after);
+    let after = run.made.as_ref().and_then(|made| made.0.links().ok());
+    let after = into(after.unwrap_or_default());
     let mut links: Vec<(String, String)> = before.difference(&after).cloned().collect();
     links.sort();
 
@@ -1286,7 +1307,7 @@ fn cut(
         }
         Err(refusal) if refusal.is_interrupted() => return Err(refusal),
         Err(_) => {
-            let structure = compilation.loops(ws.project).unwrap_or_default();
+            let structure = compilation.loops().unwrap_or_default();
             ModelNames::new(model).loops_of(&structure.list().loops, false)
         }
     };
@@ -1368,10 +1389,11 @@ impl<'a> ModelNames<'a> {
                 elements: vec![],
                 polarity: l.polarity.into(),
                 rel: if of_run { l.share.clone() } else { vec![] },
-                share: of_run.then_some(l.mean),
+                share: (of_run && l.scored).then_some(l.mean),
                 partition: l.partition,
                 group: l.group,
                 name: l.name.clone(),
+                scored: l.scored,
             }
         };
         let of = list.iter().map(|l| {
@@ -1910,6 +1932,7 @@ fn loop_report(l: &AnalyzedLoop, id: String, names: &ModelNames<'_>, detail: Det
                 .collect()
         },
         share: share(l),
+        scored: l.scored,
     }
 }
 
@@ -1925,24 +1948,22 @@ fn note(
     const DISTURB: &str = "To see which loop dominates, disturb the model: run_experiment with a \
                            change from a time after the start (a step in an input), then analyze \
                            that run.";
-    const INACTIVE: &str = "No loop was active in this run: every loop's score is zero \
-                            throughout, or its stocks move only by the rounding of what they are \
-                            computed from, as in a model at rest";
+    let loops = |n: usize| match n {
+        1 => "1 loop".to_string(),
+        n => format!("{n} loops"),
+    };
+    let unscored = analysis.loops.iter().filter(|l| !l.scored).count();
+    let inactive = format!(
+        "No loop{} was active in this run: every loop's score is zero throughout, or its stocks \
+         move only by the rounding of what they are computed from, as in a model at rest",
+        if unscored > 0 {
+            " that has a score"
+        } else {
+            ""
+        }
+    );
     let mut notes: Vec<String> = Vec::new();
     match analysis.basis {
-        LoopBasis::Structure if analysis.conveyors => {
-            notes.push(format!(
-                "The engine does not analyze loops through a conveyor or a queue: a run of this \
-                 model scores none of its loops, and its structure leaves out the links a \
-                 conveyor or queue makes. {}",
-                if analysis.loops.is_empty() {
-                    "No loop is found without them."
-                } else {
-                    "These are its loops from structure that do not pass through one, with their \
-                     equations' signs."
-                }
-            ));
-        }
         LoopBasis::Structure if analysis.enumerated && analysis.loops.is_empty() => {
             notes.push(if analysis.cut.is_some() {
                 "With its equations replaced, the model has no feedback loops.".to_string()
@@ -1952,13 +1973,13 @@ fn note(
         }
         LoopBasis::Structure if analysis.enumerated => {
             notes.push(format!(
-                "{INACTIVE}, so which loop dominates is undefined. These are the model's loops \
+                "{inactive}, so which loop dominates is undefined. These are the model's loops \
                  from its structure, with their equations' signs. {DISTURB}"
             ));
         }
         LoopBasis::Structure => {
             notes.push(format!(
-                "{INACTIVE}, and the model has too many loops to list from its structure alone: \
+                "{inactive}, and the model has too many loops to list from its structure alone: \
                  these are the shortest that were found. {DISTURB}"
             ));
         }
@@ -1971,15 +1992,11 @@ fn note(
                         .to_string(),
                 );
             }
-            let loops = |n: usize| match n {
-                1 => "1 loop".to_string(),
-                n => format!("{n} loops"),
-            };
             if analysis.is_capped {
                 notes.push(format!(
                     "The analysis keeps {} of {}: those that did the most in each partition and \
                      at each time, then the most important others.",
-                    loops(analysis.loops.len()),
+                    loops(analysis.loops.len() - unscored),
                     match analysis.worth {
                         Some(worth) => format!("the {worth} that the run has"),
                         None => "those that the run has, which nobody counted".to_string(),
@@ -2034,6 +2051,26 @@ fn note(
                 ));
             }
         }
+    }
+    if unscored > 0 {
+        let (has, it, what) = match unscored {
+            1 => ("has", "it", "it goes"),
+            _ => ("have", "them", "they go"),
+        };
+        notes.push(format!(
+            "{} here {has} no score (`scored` is false): Loops That Matter has no rule for {it}, \
+             since {what} by a conveyor's leak or by how the conveyor carries. What came of {it} \
+             is not known, and the shares and the timeline leave {it} out.",
+            loops(unscored),
+        ));
+    }
+    if analysis.unscored_left_out {
+        notes.push(
+            "The model also has loops that go by a conveyor's leak or by how the conveyor carries. \
+             They have no score, since Loops That Matter has no rule for them, and the model has \
+             too many loops to list them; the shares and the timeline leave them out."
+                .to_string(),
+        );
     }
     if let Some(through) = through
         && found == 0

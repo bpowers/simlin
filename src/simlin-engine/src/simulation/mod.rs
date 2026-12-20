@@ -225,18 +225,9 @@ pub fn reads(project: &datamodel::Project, model: &str) -> Option<BTreeMap<Strin
 }
 
 /// What there is to say of the loops of a project, for a host that was asked for
-/// them: which stock keeps a model's from having scores, and which name is of no
-/// loop.
+/// them: which name is of no loop.
 pub fn loop_advice(project: &datamodel::Project) -> Vec<Diagnostic> {
-    let mut all = Vec::new();
-    if has_conveyor(project) {
-        let db = &mut SimlinDb::default();
-        let source = db.sync(project);
-        all = crate::db::collect_diagnostics_but_units(db, source, LtmOverlay::On);
-        all.retain(|d| d.code() == ErrorCode::ConveyorLtmDegraded);
-    }
-    all.extend(loops::names_of_nothing(project));
-    all
+    loops::names_of_nothing(project)
 }
 
 /// Everything there is to say of a project, for a host that runs its default
@@ -310,12 +301,6 @@ impl Simulation {
             (Program::Bytecode(a), Program::Bytecode(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
-    }
-
-    /// Whether the loops of its runs have scores ([`loops`]). Those of a model with
-    /// a conveyor have none.
-    pub fn has_loop_scores(&self) -> bool {
-        matches!(&self.program, Program::Arrays(a) if !a.compiled.has_conveyor())
     }
 
     /// The bytecode, where the VM runs it.
@@ -572,11 +557,11 @@ impl Run {
         }
     }
 
-    /// What it was made from, for the loops of it
-    /// ([`simlin_compiler::loops`]); none of a model with a conveyor.
+    /// What it was made from, for the loops of it ([`simlin_compiler::loops`]); none
+    /// where the VM runs it.
     pub fn history(&self) -> Option<simlin_compiler::History> {
         match &self.machine {
-            Machine::Arrays { run, .. } => (!run.compiled().has_conveyor()).then(|| run.history()),
+            Machine::Arrays { run, .. } => Some(run.history()),
             Machine::Bytecode(_) => None,
         }
     }

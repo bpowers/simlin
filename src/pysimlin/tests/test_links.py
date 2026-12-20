@@ -369,8 +369,8 @@ class TestRun:
 
 
 class TestDiagnosticsOfLoops:
-    """That loops were asked for adds nothing to what is wrong with a model whose
-    loops have scores, and says of a model with a conveyor that its have none."""
+    """That loops were asked for adds nothing to what is wrong with a model, of which
+    a loop says by itself that it has no score."""
 
     def test_a_long_loop_is_nothing_to_report(self) -> None:
         model = _large_scc_model(51)
@@ -379,20 +379,23 @@ class TestDiagnosticsOfLoops:
         assert model.run().loops
         assert project.get_errors() == []
 
-    def test_a_conveyors_loops_have_no_scores(self, logistic_growth_ltm_path: Path) -> None:
+    def test_a_loop_by_a_leak_has_no_score(self, logistic_growth_ltm_path: Path) -> None:
         corpus = logistic_growth_ltm_path.parents[1]
-        model = simlin.load(corpus / "conveyors" / "minimal_conveyor.xmile")
+        model = simlin.load(corpus / "conveyors" / "leaky_conveyor.xmile")
         project = model.project
         assert project is not None
 
-        def degraded() -> list[simlin.ErrorDetail]:
-            return [d for d in project.get_errors() if "is degraded" in (d.message or "")]
-
         run = model.run()
-        assert not run.results.empty
-        assert degraded() == [], "nobody asked for its loops"
-        assert (run.loops, run.dominant_periods, run.loops_complete) == ((), (), False)
-        assert [d.severity for d in degraded()] == [simlin.ErrorSeverity.WARNING]
+        assert run.loops_complete
+        told = [(loop.variables[1], loop.max_importance()) for loop in run.loops]
+        assert told[0] == ("departing", pytest.approx(1.0))
+        assert sorted(told[1:]) == [("seepage", None), ("spillage", None)]
+        assert all(loop.score is None for loop in run.loops[1:])
+        with model.simulate() as sim:
+            sim.run_to_end()
+            without = [link.to_var for link in sim.get_links() if link.score is None]
+        assert sorted(without) == ["seepage", "spillage"]
+        assert project.get_errors() == []
 
 
 def _rk4_feedback_model() -> simlin.Model:

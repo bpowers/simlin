@@ -158,9 +158,7 @@ fn structure_of(host: &mut Host, model_name: &str) -> Option<Vec<AnalyzedLoop>> 
         .iter()
         .find(|m| m.name == model_name)
         .unwrap();
-    let found = Compilation::new(project, model_name)
-        .loops(project)
-        .unwrap();
+    let found = Compilation::new(project, model_name).loops().unwrap();
     let list = found.has_every_loop_of_the_model().then(|| found.list());
     list.map(|list| ModelNames::new(model).loops_of(&list.loops, false))
 }
@@ -172,7 +170,8 @@ fn structure_of(host: &mut Host, model_name: &str) -> Option<Vec<AnalyzedLoop>> 
 /// - A run's loop is one of the model's structural loops under the same key,
 ///   where the structure enumerates them; the loops it lists as inactive are
 ///   the rest of them.
-/// - Where the run has every loop, a partition's shares sum to one.
+/// - Where the run has every loop, a partition's shares sum to one, which leave
+///   out the loops that have no score.
 /// - Every boundary of a partition's timeline is a step at which the loops
 ///   that hold the lead change, and its spans tile the run.
 fn breaches(
@@ -211,7 +210,8 @@ fn breaches(
     }
 
     let steps = analysis.times.len();
-    for (partition, members) in by_partition(analysis.loops.iter().map(|l| (l.partition, l))) {
+    let scored = analysis.loops.iter().filter(|l| l.scored);
+    for (partition, members) in by_partition(scored.map(|l| (l.partition, l))) {
         if analysis.complete() {
             let total: f64 = members.iter().filter_map(|l| l.share).sum();
             if (total - 1.0).abs() > 1e-6 {
@@ -1911,7 +1911,7 @@ fn an_analysis_that_is_not_every_loop_says_so() {
         let mut run = simulation.run().unwrap();
         run.run_to_end().unwrap();
         let found = simulation.loops_of(&run.history().unwrap(), &mut || goes_on);
-        kept(found.unwrap(), &project.models[0], false)
+        kept(found.unwrap(), &project.models[0])
     };
     let told = |analysis: &LoopAnalysis| note(analysis, None, 12, &[]).unwrap_or_default();
 
@@ -1945,7 +1945,7 @@ fn an_analysis_says_how_many_steps_were_scored() {
     run.run_to_end().unwrap();
     let mut found = run.loops(&simulation).unwrap();
     let said = |found| {
-        let analysis = kept(found, &project.models[0], false);
+        let analysis = kept(found, &project.models[0]);
         note(&analysis, None, 2, &[])
     };
     found.every = 3;
@@ -2343,36 +2343,113 @@ fn every_corpus_models_loop_analysis_agrees_with_its_scores_and_structure() {
     assert!(found.is_empty(), "{found:#?}");
 }
 
+/// Alumni bring in students, who come to be alumni through a conveyor or leave it on
+/// the way; and a debt of nothing that would grow. The loops of the conveyor are the
+/// run's with the others, but for the one by who leaves, which no rule scores: it is
+/// listed with the others of its partition and said to have no score, and it is not
+/// inactive.
 #[test]
-fn a_model_with_a_conveyor_says_its_loops_through_it_are_not_analyzed() {
-    // Alumni recruit students, who graduate through a conveyor into alumni:
-    // a loop through the conveyor, which the engine neither scores in a run
-    // nor sees in the structure.
-    let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+fn a_loop_that_no_rule_scores_is_listed_and_said_to_have_no_score() {
+    let xml = |alumni: u32| {
+        format!(
+            r#"<?xml version="1.0" encoding="utf-8"?>
 <xmile version="1.0" xmlns="http://docs.oasis-open.org/xmile/ns/XMILE/v1.0">
   <header><name>pipeline</name><vendor>test</vendor><product version="1.0">test</product>
-    <options><uses_conveyor/></options></header>
+    <options><uses_conveyor leak="true"/></options></header>
   <sim_specs method="Euler" time_units="Months"><start>0</start><stop>12</stop><dt>0.25</dt></sim_specs>
   <model><variables>
-    <stock name="Students"><eqn>100</eqn><inflow>matriculating</inflow><outflow>graduating</outflow>
-      <conveyor><len>4</len></conveyor></stock>
+    <stock name="Students"><eqn>{alumni} * 10</eqn><inflow>matriculating</inflow>
+      <outflow>graduating</outflow><outflow>leaving</outflow><conveyor><len>4</len></conveyor></stock>
     <flow name="matriculating"><eqn>Alumni * 0.1</eqn><non_negative/></flow>
     <flow name="graduating"></flow>
-    <stock name="Alumni"><eqn>10</eqn><inflow>graduating</inflow></stock>
+    <flow name="leaving"><eqn>0.05</eqn><leak/></flow>
+    <stock name="Alumni"><eqn>{alumni}</eqn><inflow>graduating</inflow></stock>
+    <stock name="Debt"><eqn>0</eqn><inflow>interest</inflow></stock>
+    <flow name="interest"><eqn>Debt * 0.1</eqn></flow>
   </variables></model>
-</xmile>"#;
-    let project = simlin_formats::open_xmile(&mut std::io::BufReader::new(xml.as_bytes())).unwrap();
-    let mut host = Host::new(project);
-    let mut session = Session::new("main");
+</xmile>"#
+        )
+    };
+    let open = |alumni| {
+        let xml = xml(alumni);
+        simlin_formats::open_xmile(&mut std::io::BufReader::new(xml.as_bytes())).unwrap()
+    };
+    let (mut host, mut session) = (Host::new(open(10)), Session::new("main"));
     let output = analyze(&mut host, &mut session, json!({}));
-    assert_eq!(output["basis"], "structure");
-    assert_eq!(output["complete"], false);
+    assert_eq!(
+        (&output["basis"], &output["complete"], &output["found"]),
+        (&json!("run"), &json!(true), &json!(3))
+    );
+    let partition = &output["partitions"][0];
+    assert_eq!(partition["stocks"], json!(["Alumni", "Students"]));
+    let loops = partition["loops"].as_array().unwrap();
+    let scored = loops
+        .iter()
+        .map(|l| (l.get("scored"), l["share"].is_number()));
+    let scored: Vec<_> = scored.collect();
+    let is_not = json!(false);
+    assert_eq!(scored, [(None, true), (None, true), (Some(&is_not), false)]);
+    let through: Vec<&Value> = (loops[2]["chain"].as_array().unwrap().iter())
+        .map(|step| &step["variable"])
+        .collect();
+    assert_eq!(through, ["Students", "leaving"]);
+    assert!(!partition["dominance"].as_array().unwrap().is_empty());
+    let idle = &output["inactive"]["loops"];
+    assert_eq!(
+        (idle.as_array().unwrap().len(), idle[0].get("scored")),
+        (1, None)
+    );
+    let note = output["note"].as_str().unwrap();
+    assert!(note.starts_with("1 loop here has no score"), "{note}");
+    assert!(!note.contains("leaves out"), "{note}");
+
+    // By its id it comes whole, and what can be said of it is: that it is a loop, of
+    // its sign, and not that it led or did not.
+    let id = loops[2]["id"].clone();
+    let whole = analyze(&mut host, &mut session, json!({"loops": [id]}));
+    assert_eq!(whole["partitions"][0]["loops"][0], loops[2]);
+    assert!(whole.get("inactive").is_none(), "{whole}");
+    let mut cite = |citation: Value| {
+        let verdict = cited(&mut host, &mut session, citation);
+        let reason = verdict["failures"][0]["reason"].as_str().map(String::from);
+        (verdict["holds"] == true, reason.unwrap_or_default())
+    };
+    assert!(cite(json!({"cites": "loop", "id": id, "polarity": "balancing"})).0);
+    let (holds, why) = cite(json!({"cites": "leads", "loop": id, "from": 0, "to": 12}));
+    assert!(
+        !holds && why.contains("has no score, so what it did"),
+        "{why}"
+    );
+    let (holds, why) = cite(json!({"cites": "no_loop_through", "variable": "leaving"}));
+    assert!(!holds && !why.contains("inactive"), "{why}");
+
+    // A model with too many loops to list those of its structure has some of them.
+    let covid = corpus_model("../../test/conveyors/covid19_severity.stmx");
+    let output = analyze(&mut Host::new(covid), &mut Session::new("main"), json!({}));
+    assert_eq!(
+        (&output["basis"], &output["complete"]),
+        (&json!("run"), &json!(false))
+    );
     let note = output["note"].as_str().unwrap();
     assert!(
-        note.contains("does not analyze loops through a conveyor or a queue"),
+        note.contains("also has loops that go by a conveyor's leak"),
         "{note}"
     );
-    assert!(!note.contains("no feedback loops"), "{note}");
+    assert!(!note.contains("The analysis keeps"), "{note}");
+
+    // With nobody in it nothing happens that a score would show.
+    let mut host = Host::new(open(0));
+    let output = analyze(&mut host, &mut Session::new("main"), json!({}));
+    assert_eq!(
+        (&output["basis"], &output["found"]),
+        (&json!("structure"), &json!(4))
+    );
+    let note = output["note"].as_str().unwrap();
+    assert!(
+        note.starts_with("No loop that has a score was active in this run")
+            && note.contains("1 loop here has no score"),
+        "{note}"
+    );
 }
 
 /// A link through an aggregate (a SUM over an array's elements) is signed by

@@ -1152,7 +1152,7 @@ fn no_loop(project: &datamodel::Project, model_name: &str, variables: &[String])
         ));
     }
     let compilation = Compilation::new(project, model_name);
-    let loops = match compilation.loops(project) {
+    let loops = match compilation.loops() {
         Ok(loops) => loops.list().loops,
         Err(err) => {
             return Some(format!(

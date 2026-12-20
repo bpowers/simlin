@@ -116,6 +116,9 @@ Nothing is asked of a run before it is made, and one that nobody asks for its lo
 - `edges.rs` has those links as a search has them, with macros' insides left out; `search.rs` finds every loop whose links act at one time, within a limit of work, and `strong.rs` the strongest at each row where that is too many; `tally.rs` adds up what is seen, and `choose.rs` picks what is worth telling.
   What is told is families, some two hundred at most, with their loops as far as there is room for their scores (`Ask::told`).
 - `report.rs` puts names to loops, families and links; `periods.rs` says which of some loops led and when.
+- `conveyors.rs` has a conveyor as a step on the way round: a stock that its net flow changes, whose content moves what leaves at its end as if all on it were mixed (the reference, section 7.2).
+  The method has no rule for the other ways through one, a leak or what changes how it carries.
+  A link by those is `How::Unscored`: it has a sign and no score, and a loop with one is known from the structure (`Loop::scored`) and is not among a run's, which says that there are such (`Loops::unscored`).
 
 A `LoopSearch` is of a run, or of what the equations make (`of_structure`): those have no scores, and `settled.rs` says which links have a sign.
 A function there is one link however many it has inside, and of its ways one that does something goes before one that does nothing.

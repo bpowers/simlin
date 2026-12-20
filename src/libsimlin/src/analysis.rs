@@ -58,50 +58,44 @@ unsafe fn compiled(
     }
 }
 
-/// Someone wants scores of a run of the model: its project then says so where there
-/// are none to be had (`simlin_project_get_errors`).
-unsafe fn ask_for_scores(model: &SimlinModel) {
-    let asked = &(*model.project).scores_requested;
+/// Someone wants the loops of a run of the model: its project then says which name
+/// that it gives is of none (`simlin_project_get_errors`).
+unsafe fn ask_for_loops(model: &SimlinModel) {
+    let asked = &(*model.project).loops_requested;
     asked.store(true, std::sync::atomic::Ordering::Release);
 }
 
 /// The loops that a model's equations make, as its project has it now.
 unsafe fn loops_of_model(model: &SimlinModel) -> Result<LoopAnalysis> {
-    let (contents, compilation) = compiled(model)?;
-    let loops = compilation.loops(&contents);
+    let (_, compilation) = compiled(model)?;
+    let loops = compilation.loops();
     Ok(loops.map_err(|e| ffi_error_from_engine(&e))?)
 }
 
 /// The loops of what a simulation has run so far, looked for no longer than
-/// `budget`. Those of a model with a conveyor or a queue have no scores, and are
-/// the ones of its structure.
+/// `budget`.
 unsafe fn loops_of_run(sim: &SimlinSim, budget: Option<Duration>) -> Result<Arc<LoopAnalysis>> {
-    ask_for_scores(&*sim.model);
-    {
-        let mut state = sim.state.lock().unwrap();
-        if let Some(known) = &state.loops {
-            return Ok(known.clone());
-        }
-        let (Some(simulation), true) = (state.simulation.clone(), state.has_run()) else {
-            let message = "simulation has no results; run the simulation first";
-            return fail(SimlinErrorCode::Generic, message);
-        };
-        if let Some(history) = state.history() {
-            let until = budget.map(|budget| Instant::now() + budget);
-            let mut in_time = true;
-            let mut go_on = || {
-                in_time = until.is_none_or(|until| Instant::now() < until);
-                in_time
-            };
-            let loops = simulation.loops_of(&history, &mut go_on);
-            let loops = Arc::new(loops.map_err(|e| ffi_error_from_engine(&e))?);
-            // One who has more time gets more of them.
-            state.loops = in_time.then(|| loops.clone());
-            return Ok(loops);
-        }
+    ask_for_loops(&*sim.model);
+    let mut state = sim.state.lock().unwrap();
+    if let Some(known) = &state.loops {
+        return Ok(known.clone());
     }
-    // The locks of a project come before a simulation's.
-    Ok(Arc::new(loops_of_model(&*sim.model)?))
+    let history = state.history().filter(|_| state.has_run());
+    let (Some(simulation), Some(history)) = (state.simulation.clone(), history) else {
+        let message = "simulation has no results; run the simulation first";
+        return fail(SimlinErrorCode::Generic, message);
+    };
+    let until = budget.map(|budget| Instant::now() + budget);
+    let mut in_time = true;
+    let mut go_on = || {
+        in_time = until.is_none_or(|until| Instant::now() < until);
+        in_time
+    };
+    let loops = simulation.loops_of(&history, &mut go_on);
+    let loops = Arc::new(loops.map_err(|e| ffi_error_from_engine(&e))?);
+    // One who has more time gets more of them.
+    state.loops = in_time.then(|| loops.clone());
+    Ok(loops)
 }
 
 /// The links between a model's variables, with their signs. One that does not
@@ -312,6 +306,10 @@ pub unsafe extern "C" fn simlin_analyze_get_loops(
 /// Undetermined otherwise. In a run in which no stock moves no loop acts, and
 /// every loop has the sign that its equations give it.
 ///
+/// A loop that goes by a conveyor in a way that the method has no rule for, such as
+/// by what leaks from it or by a transit time that the loop changes, has no score
+/// and no share (NULL), and comes after those that acted. What it did is not known.
+///
 /// `periods` says which loops led and when, partition by partition. There are none
 /// in a partition where elements of an array meet in a total: each element's loop
 /// is then a small part of what limits them all, and none of them leads.
@@ -379,7 +377,7 @@ pub unsafe extern "C" fn simlin_analyze_get_links(
     out_error: *mut *mut SimlinError,
 ) -> *mut SimlinLinks {
     let links = |sim: &SimlinSim| {
-        ask_for_scores(&*sim.model);
+        ask_for_loops(&*sim.model);
         let history = {
             let state = sim.state.lock().unwrap();
             state.history().filter(|_| state.has_run())
@@ -402,8 +400,7 @@ pub unsafe extern "C" fn simlin_analyze_get_links(
 /// Reads a run back from the rows that a WebAssembly module saved of it, which
 /// are its results region as far as it was written, and the layout that
 /// `simlin_model_compile_to_wasm` gave with the module; then makes that run again,
-/// to ask for its loops. There is none to be had for a model with a conveyor or a
-/// queue, whose loops and links have no scores.
+/// to ask for its loops.
 ///
 /// `slab_ptr` may be at any address: the numbers are copied out as bytes.
 unsafe fn run_from_wasm(
@@ -412,8 +409,8 @@ unsafe fn run_from_wasm(
     slab_len: usize,
     layout_ptr: *const u8,
     layout_len: usize,
-) -> Result<Option<(Simulation, Run)>> {
-    ask_for_scores(model);
+) -> Result<(Simulation, Run)> {
+    ask_for_loops(model);
     let generic = SimlinErrorCode::Generic;
     if layout_ptr.is_null() {
         return fail(generic, "wasm layout pointer must not be NULL");
@@ -431,12 +428,9 @@ unsafe fn run_from_wasm(
     let simulation = compilation
         .simulation()
         .map_err(|e| ffi_error_from_engine(&e))?;
-    if !simulation.has_loop_scores() {
-        return Ok(None);
-    }
     let run = simulation.made_again(&results);
     let run = run.map_err(|e| ffi_error_from_engine(&e))?;
-    Ok(Some((simulation, run)))
+    Ok((simulation, run))
 }
 
 /// Gets the links between a model's variables with their scores, as
@@ -465,12 +459,9 @@ pub unsafe extern "C" fn simlin_analyze_links_from_wasm_results(
     out_error: *mut *mut SimlinError,
 ) -> *mut SimlinLinks {
     let links = require_model(model).and_then(|model| {
-        let run = run_from_wasm(model, slab_ptr, slab_len, layout_ptr, layout_len)?;
-        let history = run.and_then(|(_, run)| run.history());
-        let Some(history) = history else {
-            return Ok(owned_links_to_ffi(links_of_model(model)?, 1));
-        };
-        let links = simlin_engine::loops::links_of(&history);
+        let (_, run) = run_from_wasm(model, slab_ptr, slab_len, layout_ptr, layout_len)?;
+        let links = run.history().map(|h| simlin_engine::loops::links_of(&h));
+        let links = links.expect("it has one that is made again");
         let links = links.map_err(|e| ffi_error_from_engine(&e))?;
         Ok(owned_links_to_ffi(links.links, links.every))
     });
@@ -580,7 +571,7 @@ impl Series {
         if series.is_empty() {
             return fail(
                 SimlinErrorCode::DoesNotExist,
-                format!("loop '{}' does not have loop score data", found.id),
+                format!("the loop '{}' has no score", found.id),
             );
         }
         let count = series.len().min(len);
@@ -620,11 +611,8 @@ pub unsafe extern "C" fn simlin_analyze_loops_from_wasm_results(
     out_error: *mut *mut SimlinError,
 ) -> *mut SimlinLoops {
     let loops = require_model(model).and_then(|model| {
-        let run = run_from_wasm(model, slab_ptr, slab_len, layout_ptr, layout_len)?;
-        let loops = match run {
-            Some((simulation, run)) => run.loops(&simulation),
-            None => return Ok(loops_to_ffi(&loops_of_model(model)?)),
-        };
+        let made = run_from_wasm(model, slab_ptr, slab_len, layout_ptr, layout_len)?;
+        let loops = made.1.loops(&made.0);
         Ok(loops_to_ffi(&loops.map_err(|e| ffi_error_from_engine(&e))?))
     });
     or_store(loops, out_error, ptr::null_mut())

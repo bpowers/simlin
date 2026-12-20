@@ -366,28 +366,39 @@ async fn read_model_reports_a_loop_through_many_variables() {
     assert!(longest >= Some(51), "{longest:?}");
 }
 
-/// The loops of a model with a conveyor have no scores, and a warning in the
-/// answer says so.
+/// The loops of a model with a conveyor are among the others, and one that the method
+/// has no rule to score says so by itself.
 #[tokio::test]
-async fn read_model_says_that_a_conveyors_loops_have_no_scores() {
+async fn read_model_says_which_loops_of_a_conveyor_have_no_score() {
     let input = ReadModelInput {
         project_path: concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../test/conveyors/minimal_conveyor.xmile"
+            "/../../test/conveyors/leaky_conveyor.xmile"
         )
         .to_string(),
         model_name: None,
     };
     let output = read_model(&TestFileSystemAccess, input).await.unwrap();
-    assert!(output.loops.loop_dominance.is_empty());
-    assert!(!output.loops.complete);
-    assert!(output.loops.analysis_error.is_none());
-    assert!(!output.loops.time.is_empty(), "it is run all the same");
-    let codes: Vec<&str> = output.warnings.iter().map(|w| w.code.as_str()).collect();
-    assert!(
-        codes.contains(&"conveyor_ltm_degraded"),
-        "{:?}",
-        output.warnings
+    assert!(output.warnings.is_empty(), "{:?}", output.warnings);
+    assert!(output.loops.complete && output.loops.analysis_error.is_none());
+    let rows = output.loops.time.len();
+    let wire = serde_json::to_value(&output).unwrap();
+    let loops = wire["loopDominance"].as_array().unwrap().iter();
+    let told: Vec<_> = loops
+        .map(|l| {
+            let importance = l["importance"].as_array().unwrap();
+            let variables = l["variables"].as_array().unwrap();
+            let through = variables[1].as_str().unwrap();
+            (through, importance.len(), l.get("scored").cloned())
+        })
+        .collect();
+    assert_eq!(
+        told,
+        [
+            ("departing", rows, None),
+            ("spillage", 0, Some(false.into())),
+            ("seepage", 0, Some(false.into())),
+        ]
     );
 }
 

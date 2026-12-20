@@ -157,8 +157,10 @@ pub struct History {
     pub(crate) specs: Specs,
     pub(crate) first: Vec<(u32, f64)>,
     pub(crate) later: Vec<(u64, u32, f64)>,
-    /// The step it stood at.
+    /// How many steps it took, and whether the last of them is one that it could not
+    /// go on from.
     pub(crate) step: u64,
+    pub(crate) stopped: bool,
 }
 
 /// A step of a run with every value worked out for it, before it is taken.
@@ -264,12 +266,14 @@ impl Run {
         } else {
             &self.given
         };
+        let stopped = self.started && self.stopped.is_some();
         History {
             compiled: self.compiled.clone(),
             specs: self.specs.clone(),
             first: first.clone(),
             later: self.later.clone(),
-            step: self.step,
+            step: self.step + u64::from(stopped),
+            stopped,
         }
     }
 

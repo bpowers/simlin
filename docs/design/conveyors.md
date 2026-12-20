@@ -180,6 +180,17 @@ A slat with 10 on it and 0.5 a step to leak in 10 steps ends with nothing, and n
 `SUM`, `MEAN`, `MIN`, `MAX`, `STDDEV`, `PROD` and `SIZE` of a conveyor are of its slats (XMILE 3.7.1), so `SUM(belt)` is `belt`.
 Of an array of conveyors they are of the elements where it says so, `MAX(belt[*])`, and of one element's slats where it names one, `MAX(belt[north])`; `MAX(belt)` by itself could be either and is refused, but for `SUM`, which is the same both ways.
 
+## Its loops
+
+The method has what a conveyor does to a change "as if it were the eventual response", as if all that is on it were mixed ([the method](/docs/reference/ltm--loops-that-matter.md), section 7.2).
+So a conveyor is a stock like any other, which its net flow changes, and what is on it moves what leaves at its end by the one over the transit time.
+The effect has its sign and its size when what leaves does change, which can be a transit time after what caused it.
+A capacity and an inflow limit are parts of the inflows' equations, and the loops that they make are scored as any are.
+
+The paper has no rule for the rest: for what leaks, for what one slat holds or the least, the most and the mean of them, and for what changes the way that material rides, which is a transit time, `sample`, `arrest` and a leak's fraction.
+A loop that goes by one of these is listed, with its sign where it has one, and said to have no score (`simlin_engine::loops::LoopSummary::scored`).
+What it did in a run is not known, and no other loop's share counts it.
+
 ## When a run stops
 
 A run stops where a conveyor comes to something that has no meaning, or that would never end.
@@ -213,6 +224,8 @@ A person with Stella could settle them with a small model each.
 - That an arrayed flow of conveyors is summed where it joins a stock that is not arrayed, as in `test/conveyors/covid19_severity.stmx`: nothing says so, but nothing else keeps what flows.
 - The order in which inflows are served where the equation of one reads another.
   They are served as the stock lists them, and in Stella "the prioritization is altered to reflect dependency relationships among inflows to a given conveyor" ("Flow prioritization"), which does not say how.
+- That what comes on by `source` between two conveyors of one transit time is there in the same step: "no delay is introduced" ("Spreading Conveyor Inputs").
+  The numbers of `test/conveyors/covid19_severity.stmx` rest on that sentence, and a run of it from Stella would settle it: `tested_asymptomatic_contagious[moderate]` is at its most 184.85 at time 74, and would be 206.33 at 74.25 were it a step late.
 - Whether what comes on by `source` with no delay also leaks from the second conveyor in that step: it does not here, as nothing that enters does.
 
 ## Where the bytecode VM differs

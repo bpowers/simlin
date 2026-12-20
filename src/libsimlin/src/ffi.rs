@@ -156,8 +156,9 @@ pub struct SimlinLoop {
     /// are what two results have in common.
     pub partition: i32,
     /// The loop's score at each saved step (`score_len` of them), or NULL where
-    /// there is none: of a model that was not run, or has a conveyor or a queue. A
-    /// step at which a score is not defined is NaN.
+    /// there is none: of a model that was not run, or of a loop that there is no rule
+    /// to score (`simlin_analyze_get_loops_runtime`). A step at which a score is not
+    /// defined is NaN.
     pub score: *mut f64,
     pub score_len: usize,
     /// That over the sizes of the scores of every loop that it is measured against,
@@ -197,7 +198,8 @@ pub struct SimlinLoops {
     /// either way.
     pub complete: bool,
     /// How many there would be with all of them, or -1 where nobody counted them:
-    /// there were too many to look at, or whoever asked had no more time. Where it
+    /// there were too many to look at, whoever asked had no more time, or some have no
+    /// score and the model has too many loops to list those. Where it
     /// is more than `count` (at most some 200 are listed) these are the strongest
     /// of each partition and of each step, and then the most important others; of a
     /// model that was not run they are the shortest.
@@ -223,7 +225,8 @@ pub struct SimlinLink {
     pub to: *mut c_char,
     pub polarity: SimlinLinkPolarity,
     /// How much of the change of `to` the link made at each saved step
-    /// (`score_len` of them), or NULL where nothing was run. It is over the change
+    /// (`score_len` of them), or NULL where nothing was run and of a link that there is
+    /// no rule to score, as one by what leaks from a conveyor. It is over the change
     /// of `to`, so it says nothing about links to different variables: compare
     /// those by `relative_score`.
     pub score: *mut f64,

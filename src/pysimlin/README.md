@@ -554,6 +554,11 @@ subsystems have several partitions, and scores are only comparable between
 loops in the same one (`loop.partition` indexes `model.loop_partitions`); a
 loop alone in its partition scores exactly 1 by construction.
 
+A loop can have no score in a run: the method has no rule for one that goes by
+what leaks from a conveyor, or by something it changes of how the conveyor
+carries, such as its transit time. Its `behavior_time_series` and its importance
+are `None`; what it did is not known, and no other loop's share counts it.
+
 For loop structure without simulating, use `model.loops`: the same loops by
 the same numbers, with no behavior series. A loop's polarity there is the one that
 the equations settle whatever a run does, or where they settle none the one that its
@@ -643,7 +648,8 @@ a thousandth of what went on in their partition. Where it is `False`, a loop
 missing from the list is not evidence the model lacks it. `analysis.total` is how
 many there are, or `None` where nobody counted them: there were too many to look
 at, or the `timeout` elapsed, and the loops are then the strongest that were found
-by following the strongest links.
+by following the strongest links; or some have no score and the model has too many
+loops to list those.
 
 A long run with many loops is not scored at every step: `analysis.scored_every`
 says that the first of every so many steps was, and the steps between have the

@@ -340,8 +340,8 @@ pub(crate) struct Run {
     pub plan: RunPlan,
     pub results: Results,
     /// The model it is a run of, as the plan has it, and what it was given: what
-    /// its loops are worked out from. `None` for a model with a conveyor or a
-    /// queue, whose loops have no scores.
+    /// its loops are worked out from. `None` for one that is read for its numbers
+    /// alone (`execute_values`).
     pub made: Option<(Simulation, History)>,
     /// The run's loop analysis, once asked for.
     pub loops: OnceLock<Arc<LoopAnalysis>>,
