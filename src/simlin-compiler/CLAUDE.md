@@ -196,3 +196,4 @@ Each has one meaning in the code and its comments.
   A reduction **goes through** its axes.
 
 Rows of small models in a few lines of text (`tests/text.rs`) are how most of it is tested: `tests/` has a file for each subject.
+`tests/met.rs` and `tests/issues.rs` have the faults that people met in models, each by its issue: a new one gets its row there.

@@ -96,6 +96,45 @@ fn a_flow_scores_its_part_of_the_net_flow() {
     assert_eq!(link(text, "s", "in").score, [0.0; 6]);
 }
 
+/// Two models of Schoenberg, Davidsen and Eberlein (2020). Where a tenth is born and a
+/// twentieth dies the one loop is two thirds of what goes on and the other a third
+/// (figure 5). And yeast grows until the alcohol that it makes turns its growth round
+/// (the yeast alcohol model), so that loop has no sign of its own: it was of one for
+/// 147 steps of 200 and nearly all that it did.
+#[test]
+fn published_models_have_their_published_loops() {
+    let told = loops("run 0 to 10 by 1\nstock a = 100 + b - d\nb = 0.1 * a\nd = a / 20");
+    let share = |chain: &str| {
+        let is_it = |l: &&crate::loops::Loop| l.chain.iter().any(|s| s.name == chain);
+        told.loops.iter().find(is_it).unwrap().share[1..].to_vec()
+    };
+    near(&share("b"), &[2.0 / 3.0; 10]);
+    near(&share("d"), &[-1.0 / 3.0; 10]);
+
+    let yeast = "run 0 to 100 by 0.5\nstock c = 1 + b - d\nstock a = 0 + made\n\
+                 b = c * (1.1 - 0.1 * a) / 16\nd = c * EXP(a - 11) / 30\nmade = 0.01 * c";
+    let told = loops(yeast);
+    let growth = told
+        .loops
+        .iter()
+        .find(|l| l.chain.iter().map(|s| &s.name[..]).eq(["b", "c"]));
+    let growth = growth.expect("yeast makes yeast");
+    let steps = |up: bool| {
+        growth
+            .share
+            .iter()
+            .filter(|s| **s != 0.0 && (**s > 0.0) == up)
+            .count()
+    };
+    assert_eq!((steps(true), steps(false)), (147, 53));
+    assert_eq!(growth.sign, Sign::Mixed);
+    assert!(
+        (growth.confidence - 0.967).abs() < 2e-3,
+        "{}",
+        growth.confidence
+    );
+}
+
 /// A flow that stands still makes no change, alone or beside another, and one that
 /// goes in and out again makes none however it moves.
 #[test]
