@@ -348,3 +348,41 @@ fn one_request_beside_many_priorities_is_refused() {
     let alone = format!("{head}y = ALLOCATE BY PRIORITY(20, x[a], 9, 1, 35)");
     check(&[(&alone, "y", &[20.0])]);
 }
+
+/// Where the equation is over a part of what a star goes through, the line could be
+/// all of it or what the equation has of it, whatever the two are called.
+#[test]
+fn a_line_is_as_long_as_the_equation() {
+    let head = "dim D = a b c\ndim P = a b of D\ndim E = e1 e2 e3\nmap E -> D: e1=a e2=b e3=c\n\
+        x[D] = 10 * D\nw[E.e1] = 30\nw[E.e2] = 10\nw[E.e3] = 20\n";
+    for function in [
+        "RANK(#, 1)",
+        "VECTOR SORT ORDER(#, 1)",
+        "ALLOCATE BY PRIORITY(#, x[P], 9, 1, 35)",
+        "ALLOCATE BY PRIORITY(x[P], #, 9, 1, 35)",
+        "RANK(x[P] * #, 1)",
+    ] {
+        let of = |line: &str| format!("{head}y[P] = {}", function.replace('#', line));
+        let says = "is an array over 'e' where one value belongs";
+        for line in ["w[*]", "w", "w[E]"] {
+            refuse(&[(&of(line), FindingKind::Dimensions, says)]);
+        }
+        refuse(&[(&of("x[*]"), FindingKind::Dimensions, "")]);
+    }
+    let whole = format!("{head}of[E] = RANK(w[E], 1)\ny[P] = of[*]");
+    check(&[(&whole, "y[a]", &[3.0]), (&whole, "y[b]", &[1.0])]);
+}
+
+/// A line of an array that maps is in the order of the equation's elements.
+#[test]
+fn a_line_is_in_the_order_of_the_equation() {
+    let head = "dim D = a b c\ndim G = g1 g2 g3\nmap G -> D: g1=c g2=a g3=b\n\
+        x[G.g1] = 100\nx[G.g2] = 201\nx[G.g3] = 50\n";
+    for line in ["x[G]", "x[*]", "x"] {
+        let sorted = format!("{head}y[D] = VECTOR SORT ORDER({line}, 1)");
+        let ranked = format!("{head}y[D] = RANK({line}, 1)");
+        for (name, order, rank) in [("y[a]", 1.0, 3.0), ("y[b]", 2.0, 1.0), ("y[c]", 0.0, 2.0)] {
+            check(&[(&sorted, name, &[order]), (&ranked, name, &[rank])]);
+        }
+    }
+}

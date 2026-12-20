@@ -199,6 +199,8 @@ struct Model {
     of_whole: bool,
     /// The variable that is in a module.
     in_module: Option<usize>,
+    /// Whether what is made now is part of a line that a function sorts or ranks.
+    in_line: bool,
     /// Reductions that are to be variables of their own, by what they are
     /// written out as, and their names.
     nodes: Option<RefCell<Vec<(String, String)>>>,
@@ -259,6 +261,7 @@ impl Model {
             zero: "0",
             of_whole,
             in_module: None,
+            in_line: false,
             nodes: for_loops.then(RefCell::default),
             for_loops,
         };
@@ -514,12 +517,16 @@ impl Model {
                     });
                     let ix = ix.collect();
                     let own = self.called(X::Read(w, ix));
-                    if !self.for_loops && self.random.one_in(3) {
-                        let more = self.expression(v, 0, false);
-                        return vec![X::Sort(Box::new(two("+", own, more)))];
-                    }
-                    let more = self.expression(v, deep - 1, false);
-                    vec![X::Rank(Box::new(two("+", own, more)), None)]
+                    let is_sorted = !self.for_loops && self.random.one_in(3);
+                    self.in_line = true;
+                    let more = self.expression(v, if is_sorted { 0 } else { deep - 1 }, false);
+                    self.in_line = false;
+                    let line = Box::new(two("+", own, more));
+                    vec![if is_sorted {
+                        X::Sort(line)
+                    } else {
+                        X::Rank(line, None)
+                    }]
                 }
                 None => vec![self.expression(v, deep, false)],
             },
@@ -575,11 +582,15 @@ impl Model {
         }
     }
 
-    /// A variable before `me` each of whose dimensions goes with one of these.
+    /// A variable before `me` each of whose dimensions goes with one of these, the last
+    /// with as many elements: a line is along that one.
     fn that_goes_with(&mut self, me: usize, dims: &[Dim]) -> Option<usize> {
         let goes = |w: &usize| {
             let own = &self.vars[*w].dims;
-            own.len() == dims.len() && dims.iter().zip(own).all(|(d, own)| d.goes_with(*own))
+            let len = |dims: &[Dim]| dims.last().map(|d| d.elements().len());
+            own.len() == dims.len()
+                && len(own) == len(dims)
+                && dims.iter().zip(own).all(|(d, own)| d.goes_with(*own))
         };
         let all: Vec<usize> = (0..me).filter(goes).collect();
         (!all.is_empty()).then(|| self.random.pick(&all))
@@ -694,7 +705,12 @@ impl Model {
         for d in self.vars[v].dims.clone() {
             let own: Vec<usize> = (0..over.len()).filter(|&a| over[a].is_in(d)).collect();
             let same = own.iter().copied().find(|&a| over[a] == d);
-            let lined = (0..over.len()).find(|&a| !reduced && over[a].goes_with(d));
+            // Beside a line there is as much of it as there is of the line.
+            let fits = |a: usize| {
+                let is_line = self.in_line && a + 1 == over.len();
+                !is_line || over[a].elements().len() == d.elements().len()
+            };
+            let lined = (0..over.len()).find(|&a| !reduced && over[a].goes_with(d) && fits(a));
             ix.push(match self.random.below(10) {
                 0..=4 if reduced => Ix::Each(match d {
                     D if self.random.one_in(3) => P,

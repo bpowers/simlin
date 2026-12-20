@@ -1549,6 +1549,39 @@ fn dimensions_that_have_nothing_to_do_with_each_other() {
     );
 }
 
+/// A range beside a dimension that has just its elements is read by their names, and
+/// beside one that has others and none of the same names by the order. One that has
+/// some of the names at other places can mean either, and is refused.
+#[test]
+fn a_range_has_one_reading_or_is_refused() {
+    let head = "dim D = a b c\ndim P = a b of D\ndim T = b c of D\ndim U = b c\ndim R = b a\n\
+        dim Q = q r\ndim E = e1 e2 e3\nmap E -> D: e1=a e2=b e3=c\n\
+        x[D.a] = 29\nx[D.b] = 11\nx[D.c] = 20\nw[E.e1] = 30\nw[E.e2] = 10\nw[E.e3] = 20\n";
+    for (equation, first, second) in [
+        ("y[P] = x[a:b]", ("y[a]", 29.0), ("y[b]", 11.0)),
+        ("y[R] = x[a:b]", ("y[a]", 29.0), ("y[b]", 11.0)),
+        ("y[T] = x[b:c]", ("y[b]", 11.0), ("y[c]", 20.0)),
+        ("y[T] = w[e2:e3]", ("y[b]", 10.0), ("y[c]", 20.0)),
+        ("y[Q] = x[a:b]", ("y[q]", 29.0), ("y[r]", 11.0)),
+        ("y[D] = x[b:c]", ("y[a]", NAN), ("y[b]", 11.0)),
+        ("y[R] = RANK(w[e1:e2], 1)", ("y[a]", 2.0), ("y[b]", 1.0)),
+    ] {
+        let text = format!("{head}{equation}");
+        check(&[(&text, first.0, &[first.1]), (&text, second.0, &[second.1])]);
+    }
+    for equation in [
+        "y[T] = x[a:b]",
+        "y[U] = x[a:b]",
+        "y[T] = w[e1:e2]",
+        "y[T] = RANK(w[e1:e2], 1)",
+        "y[T] = VECTOR ELM MAP(w[e1], x[a:b])",
+    ] {
+        let of = if equation.contains("[U]") { 'u' } else { 't' };
+        let says = format!("has other elements by the names of '{of}' than by their order");
+        refuse(&[(&format!("{head}{equation}"), FindingKind::Dimensions, &says)]);
+    }
+}
+
 /// Two reductions of one number over different dimensions are two values.
 #[test]
 fn a_reduction_of_a_number_is_its_own_for_each_size() {
