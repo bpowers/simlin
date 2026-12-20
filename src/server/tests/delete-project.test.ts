@@ -14,29 +14,31 @@ interface MockProjectRecord {
   getOwnerId(): string;
   getIsPublic(): boolean;
   getFileId(): string | undefined;
+  getOriginalFileId(): string;
 }
 
-function mockProject(id: string, ownerId?: string): MockProjectRecord {
+function mockProject(id: string, ownerId?: string, originalFileId = ''): MockProjectRecord {
   const owner = ownerId ?? (id.split('/')[0] as string);
   return {
     getId: () => id,
     getOwnerId: () => owner,
     getIsPublic: () => false,
     getFileId: () => 'file-abc',
+    getOriginalFileId: () => originalFileId,
   };
 }
 
 interface MockDeps {
   deps: DeleteProjectHandlerDeps;
   projectFindOne: Mock;
-  projectDeleteCalls: Array<{ projectId: string; currentFileId: string | undefined }>;
+  projectDeleteCalls: Array<{ projectId: string; namedFileIds: readonly string[] }>;
   previewDeleteCalls: string[];
 }
 
 function mockDeps(
   opts: { project?: MockProjectRecord; previewDeleteRejects?: boolean; projectDeleteRejects?: boolean } = {},
 ): MockDeps {
-  const projectDeleteCalls: Array<{ projectId: string; currentFileId: string | undefined }> = [];
+  const projectDeleteCalls: Array<{ projectId: string; namedFileIds: readonly string[] }> = [];
   const previewDeleteCalls: string[] = [];
   const projectFindOne = rs.fn().mockResolvedValue(opts.project);
   return {
@@ -56,8 +58,8 @@ function mockDeps(
             }
           }),
         },
-        deleteProjectAndFiles: rs.fn(async (projectId: string, currentFileId: string | undefined) => {
-          projectDeleteCalls.push({ projectId, currentFileId });
+        deleteProjectAndFiles: rs.fn(async (projectId: string, namedFileIds: readonly string[]) => {
+          projectDeleteCalls.push({ projectId, namedFileIds });
           if (opts.projectDeleteRejects) {
             throw new Error('project delete failed');
           }
@@ -110,10 +112,20 @@ describe('createDeleteProjectHandler', () => {
 
     await handler(mockRequest({ username: 'alice', projectName: 'climate', userId: 'alice' }), res);
 
-    expect(projectDeleteCalls).toEqual([{ projectId: 'alice/climate', currentFileId: 'file-abc' }]);
+    expect(projectDeleteCalls).toEqual([{ projectId: 'alice/climate', namedFileIds: ['file-abc'] }]);
     expect(previewDeleteCalls).toEqual(['alice/climate']);
     expect(statusCode()).toBe(200);
     expect(jsonBody()).toEqual({});
+  });
+
+  it('deletes the file it was imported from with the project that names it', async () => {
+    const { deps, projectDeleteCalls } = mockDeps({ project: mockProject('alice/climate', 'alice', 'file-original') });
+    const { res, statusCode } = mockResponse();
+
+    await createDeleteProjectHandler(deps)(mockRequest({ userId: 'alice' }), res);
+
+    expect(projectDeleteCalls).toEqual([{ projectId: 'alice/climate', namedFileIds: ['file-abc', 'file-original'] }]);
+    expect(statusCode()).toBe(200);
   });
 
   it('still returns 200 when preview deletion fails', async () => {
@@ -127,7 +139,7 @@ describe('createDeleteProjectHandler', () => {
 
     await handler(mockRequest({ userId: 'alice' }), res);
 
-    expect(projectDeleteCalls).toEqual([{ projectId: 'alice/climate', currentFileId: 'file-abc' }]);
+    expect(projectDeleteCalls).toEqual([{ projectId: 'alice/climate', namedFileIds: ['file-abc'] }]);
     expect(statusCode()).toBe(200);
   });
 
@@ -141,7 +153,7 @@ describe('createDeleteProjectHandler', () => {
 
     await handler(mockRequest({ userId: 'alice' }), res);
 
-    expect(projectDeleteCalls).toEqual([{ projectId: 'alice/climate', currentFileId: 'file-abc' }]);
+    expect(projectDeleteCalls).toEqual([{ projectId: 'alice/climate', namedFileIds: ['file-abc'] }]);
     expect(previewDeleteCalls).toEqual([]);
     expect(statusCode()).toBe(500);
     expect(jsonBody()).toEqual({ error: 'unable to delete project' });

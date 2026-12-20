@@ -22,6 +22,7 @@ export interface ProjectRecord {
   getOwnerId(): string;
   getIsPublic(): boolean;
   getFileId(): string | undefined;
+  getOriginalFileId(): string;
 }
 
 export interface ProjectRouteHandlerDeps {
@@ -39,7 +40,14 @@ export interface DeleteProjectHandlerDeps {
   db: {
     project: ProjectDb;
     preview: DeletablePreviewDb;
-    deleteProjectAndFiles(id: string, currentFileId: string | undefined): Promise<void>;
+    deleteProjectAndFiles(id: string, namedFileIds: readonly string[]): Promise<void>;
+  };
+}
+
+export interface OriginalFileHandlerDeps {
+  db: {
+    project: ProjectDb;
+    file: { findOne(id: string): Promise<{ getOriginal_asU8(): Uint8Array } | undefined> };
   };
 }
 
@@ -111,46 +119,53 @@ export function createProjectRouteHandler(deps: ProjectRouteHandlerDeps) {
 }
 
 /**
+ * The project that a request names, for a route that is its owner's alone.
+ * Anyone else is answered here, and gets undefined.
+ *
+ * Ownership is checked twice: once against the URL username before any DB
+ * lookup -- so a logged-in user can't probe whether another user's private
+ * project exists via the 404-vs-401 distinction -- and again against the stored
+ * record's ownerId as defense in depth.
+ */
+async function findOwnProject(projects: ProjectDb, req: Request, res: Response): Promise<ProjectRecord | undefined> {
+  const authUser = getAuthenticatedUser(req);
+  const username = req.params.username as string;
+  if (authUser?.userId !== username) {
+    res.status(401).json({ error: 'unauthorized' });
+    return undefined;
+  }
+
+  const project = await projects.findOne(`${username}/${req.params.projectName as string}`);
+  if (!project) {
+    res.status(404).json({});
+    return undefined;
+  }
+
+  if (!isResourceOwner(authUser, project.getOwnerId())) {
+    res.status(401).json({ error: 'unauthorized' });
+    return undefined;
+  }
+  return project;
+}
+
+/**
  * Create the route handler for DELETE /api/projects/:username/:projectName.
  *
- * Permanently deletes the project (no soft-delete / undo). Only the project's
- * owner may delete it. Ownership is checked twice: once against the URL
- * username before any DB lookup -- so a logged-in user can't probe whether
- * another user's private project exists via the 404-vs-401 distinction -- and
- * again against the stored record's ownerId as defense in depth. Stored model
- * contents are deleted with the project; the cached preview PNG is removed on
- * a best-effort basis.
+ * Permanently deletes the project (no soft-delete / undo), which only its owner
+ * may. Stored model contents, and the file it was imported from, are deleted
+ * with it; the cached preview PNG is removed on a best-effort basis.
  */
 export function createDeleteProjectHandler(deps: DeleteProjectHandlerDeps) {
   return async (req: Request, res: Response): Promise<void> => {
-    const authUser = getAuthenticatedUser(req);
-    if (!authUser) {
-      res.status(401).json({ error: 'unauthorized' });
-      return;
-    }
-
-    const username = req.params.username as string;
-    const projectName = req.params.projectName as string;
-
-    if (authUser.userId !== username) {
-      res.status(401).json({ error: 'unauthorized' });
-      return;
-    }
-
-    const projectId = `${username}/${projectName}`;
-    const project = await deps.db.project.findOne(projectId);
+    const project = await findOwnProject(deps.db.project, req, res);
     if (!project) {
-      res.status(404).json({});
       return;
     }
-
-    if (!isResourceOwner(authUser, project.getOwnerId())) {
-      res.status(401).json({ error: 'unauthorized' });
-      return;
-    }
+    const projectId = project.getId();
 
     try {
-      await deps.db.deleteProjectAndFiles(projectId, project.getFileId());
+      const named = [project.getFileId(), project.getOriginalFileId()].filter((id): id is string => !!id);
+      await deps.db.deleteProjectAndFiles(projectId, named);
     } catch (err) {
       logger.error(`unable to delete project ${projectId}: ${err}`);
       res.status(500).json({ error: 'unable to delete project' });
@@ -167,5 +182,35 @@ export function createDeleteProjectHandler(deps: DeleteProjectHandlerDeps) {
     }
 
     res.status(200).json({});
+  };
+}
+
+/**
+ * Create the route handler for GET /api/projects/:username/:projectName/original:
+ * the file that the project was imported from, as it was.
+ *
+ * It is the owner's alone, of a public project too: a file can hold comments and
+ * pages that its owner never saw in Simlin, and does not know they would share.
+ */
+export function createOriginalFileHandler(deps: OriginalFileHandlerDeps) {
+  return async (req: Request, res: Response): Promise<void> => {
+    const project = await findOwnProject(deps.db.project, req, res);
+    if (!project) {
+      return;
+    }
+    const id = project.getOriginalFileId();
+    const file = id ? await deps.db.file.findOne(id) : undefined;
+    if (!file) {
+      res.status(404).json({});
+      return;
+    }
+    res.set({
+      // Never a page of this site, whatever is in it.
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Content-Disposition': 'attachment',
+      // Another project can take the name.
+      'Cache-Control': 'no-store',
+    });
+    res.status(200).send(Buffer.from(file.getOriginal_asU8()));
   };
 }

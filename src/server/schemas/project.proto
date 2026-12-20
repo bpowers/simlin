@@ -18,4 +18,9 @@ message Project {
   string file_id = 8;
   google.protobuf.Timestamp created = 9;
   google.protobuf.Timestamp updated = 10;
+  // The file that the project was imported from, where it was kept: its row in
+  // the files table, and the extension of its name ("mdl", "stmx", "itmx",
+  // "xmile"), which says what format it is in.
+  string original_file_id = 12;
+  string original_extension = 13;
 }

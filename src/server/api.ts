@@ -2,6 +2,7 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
+import type { ModelFile } from '@simlin/core/model-file';
 import { Request, Response, Router } from 'express';
 import { Timestamp } from 'google-protobuf/google/protobuf/timestamp_pb';
 import * as logger from './logger';
@@ -11,10 +12,11 @@ import { Application } from './application';
 import { Database } from './models/db-interfaces';
 import { AlreadyExistsError, TooLargeError } from './models/table';
 import { populateExamples } from './new-user';
-import { createFile, createProject, emptyProject } from './project-creation';
+import { createFile, createOriginalFile, createProject, emptyProject } from './project-creation';
 import { renderToPNG } from './render';
-import { createDeleteProjectHandler } from './route-handlers';
+import { createDeleteProjectHandler, createOriginalFileHandler } from './route-handlers';
 import { setSessionUser } from './session-auth';
+import { File as FilePb } from './schemas/file_pb';
 import { Preview as PreviewPb } from './schemas/preview_pb';
 import { Project as ProjectPb } from './schemas/project_pb';
 import { User as UserPb } from './schemas/user_pb';
@@ -136,48 +138,65 @@ export const apiRouter = (app: Application): Router => {
         sdPB = Buffer.from(await emptyProject(projectName, user.getDisplayName()));
       }
 
-      const filePb = createFile(project.getId(), user.getId(), undefined, sdPB);
-
       // File ids hash content plus creation-millisecond, so a duplicate-id
       // rejection means a byte-identical doc already exists; reusing it is
       // sound because the two are interchangeable by construction.
-      let createdFile = true;
+      const written: FilePb[] = [];
+      const store = async (file: FilePb): Promise<string> => {
+        try {
+          await app.db.file.create(file.getId(), file);
+          written.push(file);
+        } catch (err) {
+          if (!(err instanceof AlreadyExistsError)) {
+            throw err;
+          }
+        }
+        return file.getId();
+      };
+
       try {
-        await app.db.file.create(filePb.getId(), filePb);
+        project.setFileId(await store(createFile(project.getId(), user.getId(), undefined, sdPB)));
       } catch (err) {
         if (err instanceof TooLargeError) {
           refuseTooLarge(res, project.getId(), err);
           return;
         }
-        if (!(err instanceof AlreadyExistsError)) {
-          throw err;
-        }
-        createdFile = false;
+        throw err;
       }
 
-      project.setFileId(filePb.getId());
+      const original = req.body.original as ModelFile | undefined;
+      if (original !== undefined) {
+        // The import goes well without it. The client sees from the answer that
+        // the project has none, and says so.
+        const contents = Buffer.from(original.text, 'utf8');
+        try {
+          project.setOriginalFileId(await store(createOriginalFile(project.getId(), user.getId(), contents)));
+          project.setOriginalExtension(original.extension);
+        } catch (err) {
+          logger.warn(`the file ${project.getId()} was imported from is not kept: ${getErrorMessage(err)}`);
+        }
+      }
+
       try {
         await app.db.project.create(project.getId(), project);
       } catch (err) {
-        // Same cleanup rule as the save path's 409 branch: delete only a
-        // File this request actually wrote, and never one the winning row
+        // Same cleanup rule as the save path's 409 branch: delete only
+        // Files this request actually wrote, and never one the winning row
         // references (an identical concurrent create in the same
-        // millisecond shares our file id). A crash before this delete
-        // leaks the File PERMANENTLY -- unlike save-path leaks, which are
-        // at least reaped when their project is deleted, this File's
-        // project row was never created, so nothing scans for it (unless
+        // millisecond shares our file ids). A crash before this delete
+        // leaks the Files PERMANENTLY -- unlike save-path leaks, which are
+        // at least reaped when their project is deleted, these Files'
+        // project row was never created, so nothing scans for them (unless
         // a same-named project is later created and then deleted).
         // Closing the window needs a cross-table transaction the Table
         // interface doesn't expose.
-        if (createdFile) {
-          try {
-            const winner = await app.db.project.findOne(project.getId());
-            if (winner?.getFileId() !== filePb.getId()) {
-              await app.db.file.deleteOne(filePb.getId());
-            }
-          } catch (cleanupErr) {
-            logger.warn(`unable to delete orphaned file ${filePb.getId()} for ${project.getId()}: ${cleanupErr}`);
-          }
+        try {
+          const winner = await app.db.project.findOne(project.getId());
+          const named = [winner?.getFileId(), winner?.getOriginalFileId()];
+          const orphans = written.map((file) => file.getId()).filter((id) => !named.includes(id));
+          await Promise.all(orphans.map((id) => app.db.file.deleteOne(id)));
+        } catch (cleanupErr) {
+          logger.warn(`unable to delete orphaned files for ${project.getId()}: ${cleanupErr}`);
         }
         if (err instanceof AlreadyExistsError) {
           res.status(400).json({ error: 'project name already taken' });
@@ -422,6 +441,8 @@ export const apiRouter = (app: Application): Router => {
   });
 
   api.delete('/projects/:username/:projectName', createDeleteProjectHandler({ db: app.db }));
+
+  api.get('/projects/:username/:projectName/original', createOriginalFileHandler({ db: app.db }));
 
   api.patch('/user', async (req: Request, res: Response): Promise<void> => {
     const userModel = getUser(req, res);

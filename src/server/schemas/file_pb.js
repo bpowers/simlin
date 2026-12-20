@@ -84,7 +84,8 @@ projectId: jspb.Message.getFieldWithDefault(msg, 3, ""),
 userId: jspb.Message.getFieldWithDefault(msg, 4, ""),
 created: (f = msg.getCreated()) && google_protobuf_timestamp_pb.Timestamp.toObject(includeInstance, f),
 jsonContents: jspb.Message.getFieldWithDefault(msg, 6, ""),
-projectContents: msg.getProjectContents_asB64()
+projectContents: msg.getProjectContents_asB64(),
+original: msg.getOriginal_asB64()
   };
 
   if (includeInstance) {
@@ -149,6 +150,10 @@ proto.File.deserializeBinaryFromReader = function(msg, reader) {
     case 7:
       var value = /** @type {!Uint8Array} */ (reader.readBytes());
       msg.setProjectContents(value);
+      break;
+    case 8:
+      var value = /** @type {!Uint8Array} */ (reader.readBytes());
+      msg.setOriginal(value);
       break;
     default:
       reader.skipField();
@@ -226,6 +231,13 @@ proto.File.serializeBinaryToWriter = function(message, writer) {
   if (f.length > 0) {
     writer.writeBytes(
       7,
+      f
+    );
+  }
+  f = message.getOriginal_asU8();
+  if (f.length > 0) {
+    writer.writeBytes(
+      8,
       f
     );
   }
@@ -417,6 +429,48 @@ proto.File.prototype.getProjectContents_asU8 = function() {
  */
 proto.File.prototype.setProjectContents = function(value) {
   return jspb.Message.setProto3BytesField(this, 7, value);
+};
+
+
+/**
+ * optional bytes original = 8;
+ * @return {!(string|Uint8Array)}
+ */
+proto.File.prototype.getOriginal = function() {
+  return /** @type {!(string|Uint8Array)} */ (jspb.Message.getFieldWithDefault(this, 8, ""));
+};
+
+
+/**
+ * optional bytes original = 8;
+ * This is a type-conversion wrapper around `getOriginal()`
+ * @return {string}
+ */
+proto.File.prototype.getOriginal_asB64 = function() {
+  return /** @type {string} */ (jspb.Message.bytesAsB64(
+      this.getOriginal()));
+};
+
+
+/**
+ * optional bytes original = 8;
+ * Note that Uint8Array is not supported on all browsers.
+ * @see http://caniuse.com/Uint8Array
+ * This is a type-conversion wrapper around `getOriginal()`
+ * @return {!Uint8Array}
+ */
+proto.File.prototype.getOriginal_asU8 = function() {
+  return /** @type {!Uint8Array} */ (jspb.Message.bytesAsU8(
+      this.getOriginal()));
+};
+
+
+/**
+ * @param {!(string|Uint8Array)} value
+ * @return {!proto.File} returns this
+ */
+proto.File.prototype.setOriginal = function(value) {
+  return jspb.Message.setProto3BytesField(this, 8, value);
 };
 
 

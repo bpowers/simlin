@@ -227,7 +227,10 @@ gcloud app services set-traffic default --splits=<known-good-version>=1
 ```
 
 Instant, no rebuild -- but **lossy** for any model a user edited via the new app: the new engine writes protobuf fields the old engine doesn't recognize, and the old engine drops them on the next save.
-The Firestore document envelopes (`user`, `project`, `file`, `preview` schemas in `src/server/schemas/`) are unchanged, so the documents themselves stay readable both ways; only the model content inside `File.projectContents` is at risk.
+The Firestore document envelopes (`user`, `project`, `file`, `preview` schemas in `src/server/schemas/`) only ever gain fields, so the documents themselves stay readable both ways.
+A version that does not know a field drops it when it next writes the document, though.
+A version from before `Project.original_file_id` therefore makes a project that it saves forget the file it was imported from: from then on the project downloads as XMILE, and the file's row stays until the project is deleted.
+The same holds while a canary and production run side by side on one Firestore.
 If GAE no longer holds a good version, roll forward from the deployed commit instead.
 
 ## CI coverage of the deploy build

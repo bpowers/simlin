@@ -22,6 +22,7 @@ function createMockProject(opts: {
     getOwnerId: () => ownerId,
     getIsPublic: () => opts.isPublic,
     getFileId: () => opts.fileId,
+    getOriginalFileId: () => '',
   };
 }
 

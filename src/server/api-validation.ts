@@ -7,6 +7,8 @@
 // express, DB, protobuf, or engine WASM), so they can be unit-tested in
 // isolation without pulling the server's render/DB surface into the test graph.
 
+import { isModelFileExtension, type ModelFile } from '@simlin/core/model-file';
+
 // body-parser 2 (paired with Express 5) leaves `req.body` undefined for
 // empty-body or non-matching-Content-Type requests, where body-parser 1 left
 // `{}`. These validators guard that case so a malformed request gets the
@@ -17,6 +19,10 @@
 export function validateCreateProjectBody(body: unknown): string | undefined {
   if (typeof body !== 'object' || body === null || !(body as Record<string, unknown>).projectName) {
     return 'projectName is required';
+  }
+  const { original } = body as { original?: Partial<ModelFile> | null };
+  if (original !== undefined && !(typeof original?.text === 'string' && isModelFileExtension(original.extension))) {
+    return 'original must have the text and the extension of a model file';
   }
   return undefined;
 }

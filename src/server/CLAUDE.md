@@ -11,7 +11,10 @@ For build/test/lint commands, see [docs/dev/commands.md](/docs/dev/commands.md).
 - `app.ts` -- Express app setup and routing
 - `api.ts` -- API endpoint handlers.
   The save and create paths fast-fail before persisting anything (stale version / taken name), write the File before the conditional project update, and share a two-guard orphan cleanup on both conflict and transport-failure outcomes: never delete a File another request wrote, and never one the winning project row references (identical same-millisecond saves share a file id).
-  A rejected conditional update is a transport failure and surfaces as a 500, never a 409
+  A rejected conditional update is a transport failure and surfaces as a 500, never a 409.
+  A project created from a file (`original` in the body: its text and extension) keeps that file once, in a row of `files` that the project row names (`originalFileId`, `originalExtension`), and gives it to its owner alone, at the project's own path with "original" after it.
+  It is no part of the project's contents, which travel with every save.
+  A file that cannot be kept fails no import: the answer names none, and the client tells the person
 - `authn.ts` -- Firebase authentication middleware (login route + session wiring).
   Every POST /session failure answers the API's JSON `{error}` envelope with a user-renderable message (raw Firebase/DB detail goes only to the log); the previous plain-text `sendStatus(500)` made the client's `response.json()` throw and masked the real failure (issue #927)
 - `authz.ts` -- Authorization middleware: authentication evidence is the deserialized `req.user` via `isAuthenticated`, never the raw session shape (issue #930).
@@ -41,5 +44,5 @@ For build/test/lint commands, see [docs/dev/commands.md](/docs/dev/commands.md).
   C-LEARN, 1.2 MB, takes 295 KB.
   One that does not fit even so rejects as `TooLargeError` before anything is written, which the create and save routes answer with a 413
 - `schemas/` -- Data validation schemas
-- `tests/firestore-stand-in.ts` -- A Firestore client over a Map that refuses a document over 1 MiB by the documented sizes, for tests of what a row holds
+- `tests/firestore-stand-in.ts` -- A Firestore client over a Map that refuses a document over 1 MiB by the documented sizes, for tests of what a row holds and of which rows go with a project
 - `tests/wire-harness.ts` -- Wire-level test harness: the real middleware chain in app.ts order (seshcookie -> sessionAuth -> authz -> apiRouter, plus the HTML project route) over a Map-backed database, so tests exercise the interaction between the auth and save pieces (stale cookies, the public carve-out, version races) rather than any one unit

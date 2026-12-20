@@ -3,7 +3,7 @@
 // Version 2.0, that can be found in the LICENSE file.
 
 // A Firestore client over a Map, for what FirestoreTable calls on one row at a
-// time. It keeps the one rule of the real service that decides which projects
+// time and FirestoreDatabase on the rows of a project. It keeps the one rule of the real service that decides which projects
 // can be stored: a document over 1 MiB is refused, by the sizes documented at
 // firebase.google.com/docs/firestore/quotas and .../storage-size. The shape of
 // that refusal is a guess: it was not seen from the real service.
@@ -56,30 +56,48 @@ export function firestoreStandIn(): { client: Firestore; rows: (collection: stri
     }
     return existing;
   };
+  const put = async (name: string, id: string, row: Row): Promise<void> => {
+    const size = documentSize(name, id, row);
+    if (size > MaxDocumentBytes) {
+      throw Object.assign(new Error(`3 INVALID_ARGUMENT: ${size} bytes`), { code: 3 });
+    }
+    rows(name).set(id, row);
+  };
+  const doc = (name: string, id: string) => ({
+    get: async () => {
+      const row = rows(name).get(id);
+      return { exists: row !== undefined, get: (field: string) => row?.[field] };
+    },
+    create: async (row: Row) => {
+      if (rows(name).has(id)) {
+        throw Object.assign(new Error('6 ALREADY_EXISTS'), { code: 6 });
+      }
+      await put(name, id, row);
+    },
+    update: (row: Row) => put(name, id, { ...rows(name).get(id), ...row }),
+    delete: async () => {
+      rows(name).delete(id);
+    },
+  });
+  type Doc = ReturnType<typeof doc>;
   const client = {
     collection: (name: string) => ({
-      doc: (id: string) => ({
-        get: () => {
-          const row = rows(name).get(id);
-          return Promise.resolve({ exists: row !== undefined, get: (field: string) => row?.[field] });
-        },
-        create: (row: Row) => {
-          if (rows(name).has(id)) {
-            return Promise.reject(Object.assign(new Error('6 ALREADY_EXISTS'), { code: 6 }));
-          }
-          const size = documentSize(name, id, row);
-          if (size > MaxDocumentBytes) {
-            return Promise.reject(Object.assign(new Error(`3 INVALID_ARGUMENT: ${size} bytes`), { code: 3 }));
-          }
-          rows(name).set(id, row);
-          return Promise.resolve({});
-        },
-        delete: () => {
-          rows(name).delete(id);
-          return Promise.resolve({});
-        },
+      doc: (id: string) => doc(name, id),
+      where: (field: string, _is: '==', value: unknown) => ({
+        get: async () => ({
+          docs: [...rows(name)].filter(([, row]) => row[field] === value).map(([id]) => ({ id, ref: doc(name, id) })),
+        }),
       }),
     }),
+    batch: () => {
+      const deleted: Doc[] = [];
+      return {
+        delete: (ref: Doc) => deleted.push(ref),
+        commit: () => Promise.all(deleted.map((ref) => ref.delete())),
+      };
+    },
+    runTransaction: (run: (tx: unknown) => Promise<void>) =>
+      run({ get: (ref: Doc) => ref.get(), update: (ref: Doc, row: Row) => ref.update(row) }),
   };
   return { client: client as unknown as Firestore, rows };
 }

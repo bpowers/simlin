@@ -14,6 +14,7 @@ For build/test/lint commands, see [docs/dev/commands.md](/docs/dev/commands.md).
 - `common.ts` -- Common types and utilities
 - `collections.ts` -- Collection utility functions
 - `errors.ts` -- `ErrorCode` and `errorCodeDescription`: a copy of `@simlin/engine`'s table (core never imports that package's index, which loads the engine), held to that table by `tests/errors.test.ts`
+- `model-file.ts` -- The kinds of file a project is imported from, by their extension, for the app that sends one, the server that keeps it and the editor that saves into it
 - `index.ts` -- Public exports
 
 ## Contracts

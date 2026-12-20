@@ -88,7 +88,9 @@ collaboratorIdList: (f = jspb.Message.getRepeatedField(msg, 6)) == null ? undefi
 version: jspb.Message.getFieldWithDefault(msg, 7, 0),
 fileId: jspb.Message.getFieldWithDefault(msg, 8, ""),
 created: (f = msg.getCreated()) && google_protobuf_timestamp_pb.Timestamp.toObject(includeInstance, f),
-updated: (f = msg.getUpdated()) && google_protobuf_timestamp_pb.Timestamp.toObject(includeInstance, f)
+updated: (f = msg.getUpdated()) && google_protobuf_timestamp_pb.Timestamp.toObject(includeInstance, f),
+originalFileId: jspb.Message.getFieldWithDefault(msg, 12, ""),
+originalExtension: jspb.Message.getFieldWithDefault(msg, 13, "")
   };
 
   if (includeInstance) {
@@ -170,6 +172,14 @@ proto.Project.deserializeBinaryFromReader = function(msg, reader) {
       var value = new google_protobuf_timestamp_pb.Timestamp;
       reader.readMessage(value,google_protobuf_timestamp_pb.Timestamp.deserializeBinaryFromReader);
       msg.setUpdated(value);
+      break;
+    case 12:
+      var value = /** @type {string} */ (reader.readStringRequireUtf8());
+      msg.setOriginalFileId(value);
+      break;
+    case 13:
+      var value = /** @type {string} */ (reader.readStringRequireUtf8());
+      msg.setOriginalExtension(value);
       break;
     default:
       reader.skipField();
@@ -277,6 +287,20 @@ proto.Project.serializeBinaryToWriter = function(message, writer) {
       10,
       f,
       google_protobuf_timestamp_pb.Timestamp.serializeBinaryToWriter
+    );
+  }
+  f = message.getOriginalFileId();
+  if (f.length > 0) {
+    writer.writeString(
+      12,
+      f
+    );
+  }
+  f = message.getOriginalExtension();
+  if (f.length > 0) {
+    writer.writeString(
+      13,
+      f
     );
   }
 };
@@ -553,6 +577,42 @@ proto.Project.prototype.clearUpdated = function() {
  */
 proto.Project.prototype.hasUpdated = function() {
   return jspb.Message.getField(this, 10) != null;
+};
+
+
+/**
+ * optional string original_file_id = 12;
+ * @return {string}
+ */
+proto.Project.prototype.getOriginalFileId = function() {
+  return /** @type {string} */ (jspb.Message.getFieldWithDefault(this, 12, ""));
+};
+
+
+/**
+ * @param {string} value
+ * @return {!proto.Project} returns this
+ */
+proto.Project.prototype.setOriginalFileId = function(value) {
+  return jspb.Message.setProto3StringField(this, 12, value);
+};
+
+
+/**
+ * optional string original_extension = 13;
+ * @return {string}
+ */
+proto.Project.prototype.getOriginalExtension = function() {
+  return /** @type {string} */ (jspb.Message.getFieldWithDefault(this, 13, ""));
+};
+
+
+/**
+ * @param {string} value
+ * @return {!proto.Project} returns this
+ */
+proto.Project.prototype.setOriginalExtension = function(value) {
+  return jspb.Message.setProto3StringField(this, 13, value);
 };
 
 

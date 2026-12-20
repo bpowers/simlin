@@ -46,6 +46,12 @@ export class Project extends jspb.Message {
   getUpdated(): google_protobuf_timestamp_pb.Timestamp | undefined;
   setUpdated(value?: google_protobuf_timestamp_pb.Timestamp): void;
 
+  getOriginalFileId(): string;
+  setOriginalFileId(value: string): void;
+
+  getOriginalExtension(): string;
+  setOriginalExtension(value: string): void;
+
   serializeBinary(): Uint8Array;
   toObject(includeInstance?: boolean): Project.AsObject;
   static toObject(includeInstance: boolean, msg: Project): Project.AsObject;
@@ -69,5 +75,7 @@ export namespace Project {
     fileId: string;
     created?: google_protobuf_timestamp_pb.Timestamp.AsObject;
     updated?: google_protobuf_timestamp_pb.Timestamp.AsObject;
+    originalFileId: string;
+    originalExtension: string;
   };
 }

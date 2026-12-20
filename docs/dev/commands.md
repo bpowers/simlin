@@ -64,7 +64,7 @@ See [benchmarks.md](benchmarks.md) for profiling instructions.
 
 | Command | Description |
 |---------|-------------|
-| `pnpm build:gen-protobufs` | Regenerate protobuf bindings (TypeScript + Rust) |
+| `pnpm build:gen-protobufs` | Regenerate protobuf bindings (TypeScript + Rust); needs `protoc` and its JavaScript plugin, `protoc-gen-js` |
 | `cbindgen --config src/libsimlin/cbindgen.toml --crate simlin --output src/libsimlin/simlin.h` | Regenerate C header from FFI exports |
 
 ## Component-Specific Commands

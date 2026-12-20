@@ -20,5 +20,10 @@ export interface Database {
   readonly preview: Table<Preview>;
   readonly user: Table<User>;
 
-  deleteProjectAndFiles(projectId: string, currentFileId: string | undefined): Promise<void>;
+  /**
+   * Deletes a project and every row of `file` that is of it. The rows that the
+   * project itself names go together with it, so that one whose deletion fails
+   * half-way is still whole.
+   */
+  deleteProjectAndFiles(projectId: string, namedFileIds: readonly string[]): Promise<void>;
 }

@@ -32,6 +32,11 @@ export class File extends jspb.Message {
   getProjectContents_asB64(): string;
   setProjectContents(value: Uint8Array | string): void;
 
+  getOriginal(): Uint8Array | string;
+  getOriginal_asU8(): Uint8Array;
+  getOriginal_asB64(): string;
+  setOriginal(value: Uint8Array | string): void;
+
   serializeBinary(): Uint8Array;
   toObject(includeInstance?: boolean): File.AsObject;
   static toObject(includeInstance: boolean, msg: File): File.AsObject;
@@ -51,5 +56,6 @@ export namespace File {
     created?: google_protobuf_timestamp_pb.Timestamp.AsObject;
     jsonContents: string;
     projectContents: Uint8Array | string;
+    original: Uint8Array | string;
   };
 }

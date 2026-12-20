@@ -71,6 +71,19 @@ export function createFile(
   prevId: string | undefined,
   pbContents: Uint8Array | undefined,
 ): DbFilePb {
+  return fileOf(projectId, userId, (filePb) => {
+    if (pbContents) {
+      filePb.setProjectContents(pbContents);
+    }
+  });
+}
+
+/** The row that keeps the file a project was imported from. */
+export function createOriginalFile(projectId: string, userId: string, original: Uint8Array): DbFilePb {
+  return fileOf(projectId, userId, (filePb) => filePb.setOriginal(original));
+}
+
+function fileOf(projectId: string, userId: string, fill: (filePb: DbFilePb) => void): DbFilePb {
   const created = new Timestamp();
   created.fromDate(new Date());
 
@@ -78,9 +91,7 @@ export function createFile(
   filePb.setProjectId(projectId);
   filePb.setUserId(userId);
   filePb.setCreated(created);
-  if (pbContents) {
-    filePb.setProjectContents(pbContents);
-  }
+  fill(filePb);
 
   const hash = createHash('sha256');
   hash.update(filePb.serializeBinary());

@@ -25,7 +25,7 @@ export class FirestoreDatabase implements Database {
     this.client = client;
     const db = this.client;
 
-    this.file = new FirestoreTable(File, { db, name: 'files', unqueried: ['projectContents'] });
+    this.file = new FirestoreTable(File, { db, name: 'files', unqueried: ['projectContents', 'original'] });
     this.project = new FirestoreTable(Project, { db, name: 'project', hoistColumns: { version: 7 } });
     this.preview = new FirestoreTable(Preview, { db, name: 'preview' });
     this.user = new FirestoreTable(User, { db, name: 'user', hoistColumns: { email: 2 } });
@@ -35,9 +35,9 @@ export class FirestoreDatabase implements Database {
     await Promise.all([this.file.init(), this.project.init(), this.preview.init(), this.user.init()]);
   }
 
-  async deleteProjectAndFiles(projectId: string, currentFileId: string | undefined): Promise<void> {
+  async deleteProjectAndFiles(projectId: string, namedFileIds: readonly string[]): Promise<void> {
     const files = await this.client.collection('files').where('projectId', '==', projectId).get();
-    const historicalFileRefs = files.docs.filter((doc) => doc.id !== currentFileId).map((doc) => doc.ref);
+    const historicalFileRefs = files.docs.filter((doc) => !namedFileIds.includes(doc.id)).map((doc) => doc.ref);
 
     for (let i = 0; i < historicalFileRefs.length; i += 500) {
       const batch = this.client.batch();
@@ -49,8 +49,8 @@ export class FirestoreDatabase implements Database {
 
     const finalBatch = this.client.batch();
     finalBatch.delete(this.client.collection('project').doc(firestoreDocumentId(projectId)));
-    if (currentFileId) {
-      finalBatch.delete(this.client.collection('files').doc(firestoreDocumentId(currentFileId)));
+    for (const fileId of namedFileIds) {
+      finalBatch.delete(this.client.collection('files').doc(firestoreDocumentId(fileId)));
     }
     await finalBatch.commit();
   }
