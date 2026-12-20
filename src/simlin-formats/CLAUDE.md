@@ -10,8 +10,9 @@ Design references: [MDL parser](/docs/design/mdl-parser.md), [VDF format](/docs/
 
 - `compat.rs` is the top-level entry: `open_xmile`, `open_vensim`, `open_vensim_with_data`, `open_systems`, `to_xmile`, `to_mdl`, `to_systems`.
   `open_xmile_with_warnings` and `open_vensim_with_warnings` (`open_vensim_with_data_and_warnings` for a file whose data references need a `DataProvider`: the MDL report is made as the file is converted, which fails on a reference it cannot resolve) open the same project and also return an `ImportWarning` for each kind of thing the file holds that the project does not keep (`import_losses.rs` holds the type and the wording both readers share: `29 comments on view 'View 1' are not kept, such as ...`).
-  A host shows a person `ImportWarning::summary`: each warning that changes how the model runs (`changes_the_run`), whole, then the rest counted by kind.
-  The CLI prints it on STDERR, pysimlin raises it as a `RuntimeWarning` when it opens a file, and MCP puts it in its answers.
+  A host that will write another file from the project shows a person `ImportWarning::summary`: each warning that changes how the model runs (`changes_the_run`), whole, then the rest counted by kind.
+  One that saves into the file, or writes nothing, shows `ImportWarning::of_the_run`, since the file keeps the rest.
+  The CLI prints either on STDERR, pysimlin raises it as a `RuntimeWarning`, and MCP puts it in its answers.
   A file that holds no model (an XMILE file with no `<model>`, a Vensim file with no equations, a systems file with no stocks) is refused, since every part of those formats may be left out and any other file would open as an empty project.
 - `xmile/` reads and writes XMILE with `simlin:` vendor extensions for element mappings, data sources, EXCEPT metadata, and multi-output macro invocations.
   Two contracts the XMILE writer keeps: every attribute it emits goes through `push_attribute`, and a newline inside a name is spelled as the two-character XMILE escape `\n` (the datamodel's stored form, which Stella also writes), never a raw newline -- XML attribute normalization would read one back as a space; only the free-text attributes decode the escape (`decode_free_text_attribute`).

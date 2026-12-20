@@ -275,9 +275,9 @@ behind.
 
 A file of any other format is written anew from the model in memory. For
 Simlin JSON that is the same document. For Vensim `.mdl` the file is
-re-emitted from Simlin's model, so the first save of a Vensim-authored file shows a whole-file diff:
-formatting is normalised, identifier casing is normalised, spaces
-in unit names become `_`, and constructs Simlin does not carry are dropped:
+re-emitted from Simlin's model, so the first save of a Vensim-authored file
+shows a whole-file diff: formatting is normalised, identifier casing is
+normalised, spaces in unit names become `_`, and constructs Simlin does not carry are dropped:
 unit ranges such as `[0,?]` silently, a non-negativity flag or a discrete
 lookup with a `RuntimeWarning` (once per distinct message per project).
 Keep the original under version control if that diff matters.
