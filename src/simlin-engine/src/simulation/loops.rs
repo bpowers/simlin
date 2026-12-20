@@ -928,18 +928,26 @@ impl Simulation {
     /// each, and undetermined where they settle none. None where the bytecode VM
     /// runs the model ([`Compilation::loops`]).
     pub fn loops(&self) -> Result<LoopAnalysis> {
+        self.structure(None)
+    }
+
+    /// The same, with the signs that a run showed where the equations settle none.
+    fn structure(&self, run: Option<&History>) -> Result<LoopAnalysis> {
         let Program::Arrays(arrays) = &self.program else {
             return Ok(LoopAnalysis::default());
         };
         let Some(history) = self.run()?.history() else {
             return Ok(LoopAnalysis::default());
         };
-        let model = match arrays.structure(&history)? {
-            Some(whole) => whole,
-            None => {
-                let of = LoopSearch::of_structure(&history).map_err(|f| in_words(&f))?;
-                let loops = search(of, &arrays.kept(), &mut || true);
-                Arc::new(Named::new(loops, None, &arrays.given_names))
+        let model = match (arrays.structure(&history)?, run) {
+            (Some(whole), None) => whole,
+            (whole, run) => {
+                let of = match run {
+                    Some(run) => LoopSearch::of_structure_in_run(run),
+                    None => LoopSearch::of_structure(&history),
+                };
+                let loops = search(of.map_err(|f| in_words(&f))?, &arrays.kept(), &mut || true);
+                Arc::new(Named::new(loops, whole.as_deref(), &arrays.given_names))
             }
         };
         Ok(LoopAnalysis {
@@ -989,19 +997,27 @@ impl Simulation {
         })
     }
 
+    /// A run of the model with its own values, for the signs that it shows: none
+    /// where it does not get to its end or would take more than about a second.
+    fn own_run(&self) -> Option<History> {
+        const MOST: u64 = 500_000_000;
+        let Program::Arrays(arrays) = &self.program else {
+            return None;
+        };
+        let steps = self.specs().final_step();
+        if steps.saturating_mul(arrays.places.len() as u64) > MOST {
+            return None;
+        }
+        let mut run = self.run().ok()?;
+        run.run_to_end().ok()?;
+        run.history()
+    }
+
     /// The links between the model's variables, with the sign that the equations
     /// settle of each. None where the bytecode VM runs the model.
     pub fn links(&self) -> Result<Vec<ModelLink>> {
-        match self.run()?.history() {
-            Some(history) => {
-                let mut links = links_of(&history)?.links;
-                for link in &mut links {
-                    (link.score, link.relative_score, link.scored_input_count) = (None, None, 0);
-                }
-                Ok(links)
-            }
-            None => Ok(Vec::new()),
-        }
+        let unrun = self.run()?.history();
+        unrun.map_or_else(|| Ok(Vec::new()), |history| signs_of(&history))
     }
 
     /// A run that saved `results`, to ask for its loops: one that another machine
@@ -1147,6 +1163,15 @@ pub fn links_of(history: &History) -> Result<RunLinks> {
     })
 }
 
+/// The same links with their signs alone.
+fn signs_of(history: &History) -> Result<Vec<ModelLink>> {
+    let mut links = links_of(history)?.links;
+    for link in &mut links {
+        (link.score, link.relative_score, link.scored_input_count) = (None, None, 0);
+    }
+    Ok(links)
+}
+
 /// The model of a project that is analyzed for `name`, or the reason that there is
 /// none. "main" is the first one where no model has that name.
 pub fn analyzed_model<'a>(
@@ -1186,14 +1211,15 @@ pub fn analyze(compilation: &Compilation, budget: Option<Duration>) -> LoopAnaly
 
 impl Compilation {
     /// The loops that the model's equations make, whichever engine runs it.
-    /// `project` is the one it is of.
+    /// `project` is the one it is of. Of what the equations settle no sign it is
+    /// what a run with the model's own values shows, where there is one to be had.
     pub fn loops(&self, project: &datamodel::Project) -> Result<LoopAnalysis> {
         if let Some(refusal) = self.refusal() {
             return Err(refusal);
         }
         let simulation = self.simulation()?;
         if simulation.has_loop_scores() {
-            return simulation.loops();
+            return simulation.structure(simulation.own_run().as_ref());
         }
         let db = &mut SimlinDb::default();
         let source = db.sync(project);
@@ -1205,15 +1231,17 @@ impl Compilation {
         }))
     }
 
-    /// The links between the model's variables, with the sign that the equations
-    /// settle of each. One that does not compile has them too, as far as its
-    /// equations can be read, and their signs are not known. `project` is the one
-    /// it is of.
+    /// The links between the model's variables, with the sign that each has in a
+    /// run with the model's own values, or where there is none to be had the one
+    /// that the equations settle. A model that does not compile has them too, as
+    /// far as its equations can be read, and their signs are not known. `project`
+    /// is the one it is of.
     pub fn links(&self, project: &datamodel::Project) -> Vec<ModelLink> {
         if let Ok(simulation) = self.simulation() {
             if simulation.has_loop_scores() {
+                let of_run = simulation.own_run().and_then(|h| signs_of(&h).ok());
                 // No run can be made by some clocks, and then no constant has a value.
-                if let Ok(links) = simulation.links() {
+                if let Some(links) = of_run.or_else(|| simulation.links().ok()) {
                     return links;
                 }
             } else {
@@ -1241,20 +1269,6 @@ impl Compilation {
         let mut links: Vec<ModelLink> = ends.map(link).collect();
         links.sort_by(|a, b| (&a.from, &a.to).cmp(&(&b.from, &b.to)));
         links
-    }
-}
-
-impl Compilation {
-    /// The same links as a run of the model as it is has them ([`links_of`]), or
-    /// where there is none to be had as [`Compilation::links`] does.
-    pub fn links_in_a_run(&self, project: &datamodel::Project) -> Vec<ModelLink> {
-        let run = || {
-            let mut run = self.simulation()?.run()?;
-            run.run_to_end()?;
-            run.history().map(|history| links_of(&history)).transpose()
-        };
-        let links = run().unwrap_or(None);
-        links.map_or_else(|| self.links(project), |of| of.links)
     }
 }
 

@@ -557,11 +557,12 @@ class Model:
             return deps
 
     def get_links(self) -> list[Link]:
-        """Get all causal links in the model (static analysis).
+        """Get all causal links in the model, without scores.
 
-        This returns the structural links in the model without simulation data,
-        with each link's statically analyzed polarity (``+``, ``-``, or ``?``
-        when the equation's monotonicity cannot be determined). Macro/module
+        Each has the polarity that it has in a run of the model with its own values
+        (``+``, ``-``, or ``?`` where it went both ways), which is made to see that.
+        Where the model does not run, or would for more than about a second, it is the
+        one that the equation settles whatever comes of a run. Macro/module
         internals (e.g. the stocks inside a SMOOTH) are collapsed into composite
         edges between the variables the modeler authored, matching
         ``Sim.get_links()``'s default view.
@@ -681,12 +682,14 @@ class Model:
 
     @property
     def loops(self) -> tuple[Loop, ...]:
-        """The feedback loops that the model's equations make, without a run.
+        """The feedback loops that the model's equations make, without scores.
 
-        Each has the polarity that the equations settle whatever a run does, and is
-        ``UNDETERMINED`` where they settle none, as where a stock is multiplied by
-        another: a run says what those are. The loops that the elements of an array
-        have alike are one loop, by the names of its variables without their
+        Each has the polarity that the equations settle whatever a run does, and where
+        they settle none, as where a stock is multiplied by another, the one that its
+        links have all through a run of the model with its own values. It is
+        ``UNDETERMINED`` where one of them has both signs there or does nothing, and
+        where the run would take more than about a second. The loops that the elements of
+        an array have alike are one loop, by the names of its variables without their
         elements, with each by itself in its :attr:`Loop.elements`.
 
         :attr:`Run.loops` has the same loops by the same numbers (:attr:`Loop.id`), with

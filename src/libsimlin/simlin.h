@@ -442,12 +442,13 @@ extern "C" {
 // Get the feedback loops that a model's equations make.
 //
 // No simulation is needed. A loop has the sign that its equations settle whatever
-// comes of a run: a constant counts by its value, and of what else changes only
-// what its own equation says. Where they do not settle it, as where a stock is
-// multiplied by another, it is Undetermined, with a confidence of 0, and a run
-// says what it was. The loops that the elements of an array have alike are one, by
-// the names of its variables without their elements, with each by itself among its
-// `elements`. There are no periods.
+// comes of a run, and where they settle none, as where a stock is multiplied by
+// another, the one that its links have all through a run of the model with its own
+// values, which is made to see that. It is Undetermined, with a confidence of 0,
+// where one of them has both signs there or does nothing, and where the run would
+// take more than about a second. The loops that the elements of an array have alike
+// are one, by the names of its variables without their elements, with each by
+// itself among its `elements`. There are no scores and no periods.
 //
 // An id is a letter and a number, `r1` or `b2`. The number is the loop's own, here
 // and in every run of the model, and the letter is what the loop is here, or was
@@ -997,7 +998,9 @@ void simlin_model_get_incoming_links(SimlinModel *model,
                                      SimlinError **out_error);
 
 // Gets the links between a model's variables, with the sign of each: as
-// `simlin_analyze_get_links` gives them, without scores.
+// `simlin_analyze_get_links` gives them of a run of the model with its own values,
+// without scores. Where there is no such run, or it would take more than about a
+// second, a sign is the one that the equation settles whatever comes of one.
 //
 // # Safety
 // - `model` must be a valid pointer to a SimlinModel

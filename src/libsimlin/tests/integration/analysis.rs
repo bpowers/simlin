@@ -2994,6 +2994,7 @@ fn competing_sign_flip_through_the_c_abi(
 fn runtime_loops_report_definite_rux() {
     let (structural, structural_confidence, runtime, confidence) =
         competing_sign_flip_through_the_c_abi("inflow");
+    // Of the model a sign is told where it is the same all through a run.
     assert!(structural == SimlinLoopPolarity::Undetermined);
     assert_eq!(structural_confidence, 0.0);
     assert!(
@@ -3015,6 +3016,7 @@ fn runtime_loops_report_definite_rux() {
 fn runtime_loops_report_definite_bux() {
     let (structural, structural_confidence, runtime, confidence) =
         competing_sign_flip_through_the_c_abi("outflow");
+    // Of the model a sign is told where it is the same all through a run.
     assert!(structural == SimlinLoopPolarity::Undetermined);
     assert_eq!(structural_confidence, 0.0);
     assert!(

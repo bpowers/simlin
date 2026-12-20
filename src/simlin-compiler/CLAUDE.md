@@ -106,6 +106,7 @@ What holds there:
 - **A sign is stated without a run only where the equation settles it** (`settled.rs`): the target can only go one way as the source goes up, with a constant for its value and whatever else changes for anything that its own equation can give.
   Never try the equation at a point: that is a sign at the point, and a run can show the other.
   Of a run, what it did not move is settled in the same way by the values that it had.
+  The structure's loops can be asked for with the signs that links had in a run (`LoopSearch::of_structure_in_run`), where the equations settle none.
 - **Two sources are moved together only where no value reads both,** wanted as links or not (`links.rs`, `apart`).
 - **A loop passes a reduction once.**
   A reduction in a person's equation is a node wherever it stands: at the top, in an argument, in what a `PREVIOUS` takes.

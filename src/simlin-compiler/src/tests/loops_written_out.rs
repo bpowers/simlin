@@ -389,18 +389,21 @@ fn check(seed: u64) -> Option<usize> {
             fail(format!("{settled:?} is settled, and here {shown:?}"));
         }
     }
-    let mut structure = LoopSearch::of_structure(&run.history()).unwrap();
-    assert!(structure.advance(u64::MAX));
-    let settled: BTreeMap<u64, Sign> = structure
-        .finish(&[])
-        .families
-        .iter()
-        .map(|f| (f.id, f.sign))
-        .collect();
-    for shown in &ours.families {
-        let settled = settled.get(&shown.id).filter(|s| **s != Sign::Mixed);
-        if settled.is_some_and(|s| *s != shown.sign) {
-            fail(format!("{settled:?} is settled, and here {shown:?}"));
+    // Nor does a run show another sign of a loop than all of its links had there.
+    for search in [LoopSearch::of_structure, LoopSearch::of_structure_in_run] {
+        let mut structure = search(&run.history()).unwrap();
+        assert!(structure.advance(u64::MAX));
+        let settled: BTreeMap<u64, Sign> = structure
+            .finish(&[])
+            .families
+            .iter()
+            .map(|f| (f.id, f.sign))
+            .collect();
+        for shown in &ours.families {
+            let settled = settled.get(&shown.id).filter(|s| **s != Sign::Mixed);
+            if settled.is_some_and(|s| *s != shown.sign) {
+                fail(format!("{settled:?} is settled, and here {shown:?}"));
+            }
         }
     }
 

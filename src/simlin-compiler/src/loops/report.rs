@@ -12,7 +12,7 @@ use super::edges::{Budget, Edges, Node, Of, collapse};
 use super::links::{By, How};
 use super::score::{self, Saved, Scores};
 use super::search::{Ask, Search};
-use super::settled;
+use super::settled::{self, Seen};
 use super::split::Role;
 use crate::finding::Finding;
 use crate::function::Function;
@@ -195,7 +195,7 @@ impl LoopSearch {
             ..ask
         };
         if ready.is_still(&run) {
-            return LoopSearch::by_structure(ready, history, Some(&run), scores.saved);
+            return LoopSearch::by_structure(ready, history, Some((&run, None)), scores.saved);
         }
         Ok(LoopSearch {
             search: Search::new(ready.edges(&scores), &ready.nodes(), ask),
@@ -212,10 +212,19 @@ impl LoopSearch {
         LoopSearch::by_structure(ready, history, None, Saved::default())
     }
 
+    /// The same, but where the equations settle no sign of a link it is the one that
+    /// the link has in the run that the history is of.
+    pub fn of_structure_in_run(history: &History) -> Result<LoopSearch, Box<Finding>> {
+        let ready = Ready::new(&history.compiled, false)?;
+        let (run, scores) = score::scores(&ready, history, Ask::default().scores)?;
+        let moved = (!ready.is_still(&run)).then_some(&scores);
+        LoopSearch::by_structure(ready, history, Some((&run, moved)), Saved::default())
+    }
+
     fn by_structure(
         ready: Ready,
         history: &History,
-        run: Option<&Run>,
+        run: Option<Seen>,
         saved: Saved,
     ) -> Result<LoopSearch, Box<Finding>> {
         let nodes = ready.nodes();
@@ -654,7 +663,7 @@ pub fn links(history: &History) -> Result<Links, Box<Finding>> {
 pub(crate) fn links_within(history: &History, ask: Ask) -> Result<Links, Box<Finding>> {
     let ready = Ready::new(&history.compiled, true)?;
     let (run, scores) = score::scores(&ready, history, ask.scores)?;
-    let run = (history.step > 0).then_some(&run);
+    let run = (history.step > 0).then_some((&run, None));
     let settled = settled::settled(&ready, &ready.nodes(), history, run)?;
     let (settled, followed) = ready.made(&settled);
     let (made, whole) = ready.made(&scores);

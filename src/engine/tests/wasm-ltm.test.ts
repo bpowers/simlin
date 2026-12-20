@@ -88,15 +88,15 @@ describe('LTM on the wasm engine (public API)', () => {
     expect(asked.map((spy) => spy.mock.calls.length)).toEqual([1, 1]);
     asked.forEach((spy) => spy.mockRestore());
     // The model's loops, by the same numbers, with the most important first, the limit
-    // ruling longer than the growth, and with what each was, which the equations do
-    // not settle.
+    // ruling longer than the growth. What each is the equations do not settle, so of
+    // the model it is told by a run of it.
     const byNumber = ({ loops }: LoopList) =>
       loops.map((l) => [l.id.slice(1), l.variables] as const).sort((a, b) => (a[0] > b[0] ? 1 : -1));
     const structure = await model.loops();
     expect(byNumber(list)).toEqual(byNumber(structure));
     expect(structure.loops.map((l) => [l.id, l.score])).toEqual([
-      ['u1', undefined],
-      ['u2', undefined],
+      ['r1', undefined],
+      ['b2', undefined],
     ]);
     expect(list.loops.map((l) => l.id)).toEqual(['b2', 'r1']);
     expect([list.complete, list.total, list.scoredEvery]).toEqual([true, 2, 1]);

@@ -803,10 +803,14 @@ fn add((least, most): (&mut f64, &mut f64), v: f64) {
     };
 }
 
+/// A run that has gone on from its start, and what each link did in it if that is
+/// to say anything: not where it stood still but for rounding.
+pub type Seen<'a> = (&'a Run, Option<&'a Scores>);
+
 /// Every link's sign by its equation, as scores by which the loops of the
 /// structure can be searched for ([`Edges::signs`](super::edges::Edges)). Of what
-/// the equations do not settle it is by what every value was in a `run` that has
-/// gone on from its start, if there is one.
+/// the equations do not settle it is the one that the link had all through a `run`,
+/// if there is one, and if it did nothing there by what every value was in it.
 ///
 /// Every link has a score of one half at each row, so that a longer loop scores
 /// less and nothing else tells two apart. A function is one link, however many it
@@ -817,14 +821,20 @@ pub fn settled(
     ready: &Ready,
     nodes: &[Node],
     history: &History,
-    run: Option<&Run>,
+    run: Option<Seen>,
 ) -> Result<Scores, Box<Finding>> {
     let mut goes = by_equations(ready, history)?;
-    if let Some(run) = run {
-        let settled = goes.iter_mut().zip(by_values(ready, run));
-        settled
-            .filter(|(goes, _)| !goes.is_settled())
-            .for_each(|(goes, by_values)| *goes = by_values);
+    if let Some((run, scores)) = run {
+        let by_values = by_values(ready, run).into_iter().enumerate();
+        for (goes, (link, by_values)) in goes.iter_mut().zip(by_values) {
+            if !goes.is_settled() {
+                let went = scores.map_or(Goes::default(), |s| Goes {
+                    up: s.series(link).iter().any(|s| *s > 0.0),
+                    down: s.series(link).iter().any(|s| *s < 0.0),
+                });
+                *goes = if went.is_nothing() { by_values } else { went };
+            }
+        }
     }
     let mut of = Vec::with_capacity(goes.len() * TRIES);
     for (l, goes) in ready.links.links.iter().zip(goes) {

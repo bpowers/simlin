@@ -81,7 +81,7 @@ fn a_stock_reads_its_flows_and_its_initial_value_only_at_the_start() {
     for (from, to, polarity) in [
         ("growth", "level", Some(LinkPolarity::Positive)),
         ("decay", "level", Some(LinkPolarity::Negative)),
-        ("rate", "growth", Some(LinkPolarity::Unknown)),
+        ("rate", "growth", Some(LinkPolarity::Positive)),
         ("s0", "level", None),
     ] {
         let pair = (from.to_string(), to.to_string());

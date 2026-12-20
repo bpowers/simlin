@@ -293,8 +293,9 @@ export class Model {
   }
 
   /**
-   * The feedback loops that the model's equations make, without a run, each with the
-   * sign that those settle.
+   * The feedback loops that the model's equations make, without scores. The sign of
+   * each is the one that those settle, or else the one that its links have all
+   * through a run of the model with its own values.
    */
   async loops(): Promise<LoopList> {
     this.checkDisposed();
@@ -323,7 +324,8 @@ export class Model {
   }
 
   /**
-   * Get all causal links in the model (static analysis).
+   * Get all causal links in the model, without scores. The sign of each is the one
+   * that it has in a run of the model with its own values.
    * @returns List of Link objects representing causal relationships
    */
   async getLinks(): Promise<Link[]> {

@@ -555,9 +555,9 @@ loops in the same one (`loop.partition` indexes `model.loop_partitions`); a
 loop alone in its partition scores exactly 1 by construction.
 
 For loop structure without simulating, use `model.loops`: the same loops by
-the same numbers, with no behavior series. A loop has a polarity there only
-where the equations settle it whatever the run does, and is `UNDETERMINED`
-otherwise.
+the same numbers, with no behavior series. A loop's polarity there is the one that
+the equations settle whatever a run does, or where they settle none the one that its
+links have all through a run of the model with its own values.
 
 The loops that the elements of an array have alike are one loop, and its
 `elements` has each by itself (`r1[north]`), with a score and an importance of

@@ -187,7 +187,7 @@ fn serialize_project(
             // regenerated independently.
             if let Some(model) = project.models.first() {
                 let links = simlin_engine::simulation::Compilation::new(project, &model.name)
-                    .links_in_a_run(project)
+                    .links(project)
                     .into_iter()
                     .map(|link| ((link.from, link.to), link.polarity))
                     .collect();

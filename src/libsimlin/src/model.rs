@@ -557,7 +557,9 @@ pub unsafe extern "C" fn simlin_model_get_incoming_links(
 }
 
 /// Gets the links between a model's variables, with the sign of each: as
-/// `simlin_analyze_get_links` gives them, without scores.
+/// `simlin_analyze_get_links` gives them of a run of the model with its own values,
+/// without scores. Where there is no such run, or it would take more than about a
+/// second, a sign is the one that the equation settles whatever comes of one.
 ///
 /// # Safety
 /// - `model` must be a valid pointer to a SimlinModel

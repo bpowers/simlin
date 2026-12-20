@@ -3,7 +3,7 @@
 A loop through what goes into a delay is of a sign that the equations settle. One
 through the delay's time goes by ``stock / (delay_time / 3)``, which falls as the
 time grows only while the stock inside is above zero: a run shows that, and no
-equation says it.
+equation says it, so what is said of the model is what a run of it shows.
 """
 
 from __future__ import annotations
@@ -28,19 +28,10 @@ def _delay_time_loop_model(flow_equation: str) -> simlin.Model:
 
 class TestModuleInputPortPolarity:
     def test_a_delay_time_loop_is_balancing_in_a_run(self) -> None:
+        # What a longer delay does depends on whether what goes in is above zero.
         model = _delay_time_loop_model("DELAY3(inp, tau)")
-        structural = model.loops
-        assert len(structural) == 1
-        # What a longer delay does depends on whether what goes in is above zero, and
-        # nothing in the equations says that a stock inside the delay is.
-        assert structural[0].id == "u1"
-        assert structural[0].polarity == LoopPolarity.UNDETERMINED
-        assert structural[0].polarity_confidence == 0.0
-
-        run = model.run()
-        assert len(run.loops) == 1
-        assert run.loops[0].id == "b1"
-        assert run.loops[0].polarity == LoopPolarity.BALANCING
+        for loops in (model.loops, model.run().loops):
+            assert [(lp.id, lp.polarity) for lp in loops] == [("b1", LoopPolarity.BALANCING)]
 
     def test_smth1_input_port_loop_stays_reinforcing(self) -> None:
         project = simlin.Project.new(name="smth_input", sim_start=0.0, sim_stop=30.0, dt=0.5)

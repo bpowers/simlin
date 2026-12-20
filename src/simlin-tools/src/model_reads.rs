@@ -133,7 +133,7 @@ pub(crate) type Polarities = Arc<HashMap<(String, String), LinkPolarity>>;
 
 /// The polarities of a model's links. They are what its `current` run shows, and
 /// where the run moved nothing by a link what the equation makes of the values it
-/// had; of a model that does not run, what the equations settle. A read that is no
+/// had; with no current run they are what `Compilation::links` says. A read that is no
 /// causal link has none: one made only when the model starts, or of a table.
 pub(crate) fn polarities(
     project: &datamodel::Project,

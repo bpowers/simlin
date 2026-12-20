@@ -797,9 +797,60 @@ fn links_have_signs_and_in_a_run_scores() {
     let rate = scored[4].score.as_ref().unwrap();
     assert!(rate.len() == 121 && rate.iter().all(|&s| s == 0.0));
 
-    let compilation = Compilation::new(&project, "main");
-    assert_eq!(compilation.links(&project), links);
-    assert_eq!(compilation.links_in_a_run(&project), scored);
+    // Where nobody ran the model it is run to see them.
+    let shown = Compilation::new(&project, "main").links(&project);
+    assert_eq!(of(&shown), of(&scored));
+    assert!(shown.iter().all(unscored));
+}
+
+/// The loops of a model that nobody ran have the signs that a run with its own
+/// values shows, where the equations settle none, each element's its own. A model
+/// that would run for too long has those of its equations alone.
+#[test]
+fn a_model_is_run_for_the_signs_that_its_equations_leave_open() {
+    let loops_of = |project: &datamodel::Project| {
+        let loops = Compilation::new(project, "main").loops(project).unwrap();
+        assert!(!loops.has_scores());
+        loops.list().loops
+    };
+    let mut project = crowded().build_datamodel();
+    let loops = loops_of(&project);
+    assert_eq!(told(&loops), ["b1: deaths people", "r2: births people"]);
+    let known = |l: &LoopSummary| (l.polarity, l.polarity_confidence, l.score.len());
+    let (up, down) = (LoopPolarity::Reinforcing, LoopPolarity::Balancing);
+    let of: Vec<_> = loops.iter().map(known).collect();
+    assert_eq!(of, [(down, 1.0, 0), (up, 1.0, 0)]);
+
+    // Of three regions one is empty and stays so.
+    let regions = regions()
+        .array_with_ranges(
+            "turn[region]",
+            vec![("north", "1"), ("south", "-1"), ("west", "0")],
+        )
+        .array_stock("other[region]", "1", &["change"], &[], None)
+        .array_flow("change[region]", "other * other * turn * 0.001", None)
+        .build_datamodel();
+    let loops = loops_of(&regions);
+    let change = loops.iter().find(|l| l.chain[0].name == "change").unwrap();
+    assert_eq!(change.polarity, LoopPolarity::Undetermined);
+    let each: Vec<_> = change
+        .elements
+        .iter()
+        .map(|l| (&l.id[..], l.polarity))
+        .collect();
+    let id = &change.id[1..];
+    let (north, south) = (format!("r{id}[north]"), format!("b{id}[south]"));
+    assert_eq!(each[0], (&north[..], up));
+    assert_eq!(each[1], (&south[..], down));
+
+    project.sim_specs.stop = 9e7;
+    project.sim_specs.dt = datamodel::Dt::Dt(1.0);
+    project.sim_specs.save_step = Some(datamodel::Dt::Dt(1e7));
+    let loops = loops_of(&project);
+    assert_eq!(told(&loops), ["r2: births people", "u1: deaths people"]);
+    let links = Compilation::new(&project, "main").links(&project);
+    let of_deaths = links.iter().find(|l| l.to == "deaths").unwrap();
+    assert_eq!(of_deaths.polarity, LinkPolarity::Unknown);
 }
 
 /// A link that was nearly all the time of one sign has that sign, and one whose
@@ -817,7 +868,7 @@ fn a_link_that_is_mostly_of_a_sign_has_it() {
         .array_with_ranges("rate[region]", vec![("north", "1"), ("south", "-1")])
         .array_aux("each[region]", "x * rate")
         .build_datamodel();
-    let links = Compilation::new(&project, "main").links_in_a_run(&project);
+    let links = Compilation::new(&project, "main").links(&project);
     let of = |to: &str| {
         let link = links.iter().find(|l| l.from == "x" && l.to == to);
         link.unwrap().polarity
@@ -903,7 +954,7 @@ fn a_model_that_does_not_compile_says_why_it_has_no_loops() {
         ends(&whole.links(&crowded().build_datamodel()))
     );
     assert!(links.iter().all(|l| l.polarity == LinkPolarity::Unknown));
-    assert_eq!(compilation.links_in_a_run(&project), links);
+    assert_eq!(compilation.links(&project), links);
 }
 
 #[test]

@@ -176,8 +176,8 @@ class TestLtmBalancingLoop:
 
 
 class TestALoopThroughAFunction:
-    """A loop through ``SMTH1`` and a parabola, which rises where the run is: the run
-    says so, and the equations do not, of one loop by one number."""
+    """A loop through ``SMTH1`` and a parabola, which rises where the run is: a run
+    says so, and the equations do not."""
 
     def test_it_is_reinforcing_where_the_parabola_rises(self) -> None:
         project = Project.new(name="module_parabola", sim_start=0.0, sim_stop=8.0, dt=1.0)
@@ -190,12 +190,9 @@ class TestALoopThroughAFunction:
             patch.upsert(Aux(name="effect", equation="smoothed * (1000 - smoothed) / 100000"))
             patch.upsert(Flow(name="growth", equation="effect"))
 
-        run = model.run()
-        of = [[(loop.id, loop.polarity) for loop in loops] for loops in (model.loops, run.loops)]
-        assert of == [
-            [("u1", LoopPolarity.UNDETERMINED)],
-            [("r1", LoopPolarity.REINFORCING)],
-        ]
+        for loops in (model.loops, model.run().loops):
+            of = [(loop.id, loop.polarity) for loop in loops]
+            assert of == [("r1", LoopPolarity.REINFORCING)]
 
 
 class TestRuntimeLoopsFfiAgreesWithPython:
@@ -252,24 +249,21 @@ class TestRuntimeLoopsFfiAgreesWithPython:
         # ...and unlike the primitive, Run.loops carries the behavior series.
         assert run_loop.behavior_time_series is not None
 
-    def test_run_loops_differs_from_structural(self) -> None:
-        """Nothing in the equations settles the loop's sign, and the run says how far
-        it was of each."""
+    def test_the_models_loop_is_what_a_run_of_it_shows(self) -> None:
+        """Nothing in the equations settles the loop's sign, and a run says that it was
+        of each for a part of the time."""
         project = self._sign_flipping_logistic()
         model = project.main_model
 
-        structural = model.loops
-        assert len(structural) == 1
-        assert structural[0].polarity == LoopPolarity.UNDETERMINED
-        assert structural[0].polarity_confidence == 0.0
-
-        run = model.run()
-        run_loop = run.loops[0]
+        run_loop = model.run().loops[0]
         assert run_loop.polarity == LoopPolarity.UNDETERMINED
         assert 0.0 < run_loop.polarity_confidence < 1.0, (
             "the sign-straddling loop must reclassify to a strictly intermediate "
             f"confidence, got {run_loop.polarity_confidence}"
         )
+        structural = model.loops
+        assert [loop.id for loop in structural] == [run_loop.id]
+        assert structural[0].polarity == LoopPolarity.UNDETERMINED
 
     def test_run_loops_of_an_array_are_those_of_the_sim(self) -> None:
         """On a model with arrays too, where a loop is of all elements."""
