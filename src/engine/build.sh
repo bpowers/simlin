@@ -60,6 +60,11 @@ fi
 # each frame, which nothing here can set: that is what the limits are for.
 WASM_STACK=$((4 * 1024 * 1024))
 
+# Generated code for runs goes into the module's own function table, so its host
+# has to be given that and to be able to make it longer
+# (src/libsimlin/src/generated.rs).
+OPEN_TABLE=(-C link-arg=--export-table -C link-arg=--growable-table)
+
 build_wasm() {
   local out_name="$1"
   shift
@@ -81,7 +86,7 @@ build_wasm() {
   # unaffected, and the invocation is idempotent: it no-ops when nothing has
   # changed.
   cargo rustc -p simlin --lib --profile "$WASM_PROFILE" --target wasm32-unknown-unknown --crate-type cdylib \
-    --target-dir "$target_dir" "$@" -- -C "link-arg=-zstack-size=$WASM_STACK"
+    --target-dir "$target_dir" "$@" -- -C "link-arg=-zstack-size=$WASM_STACK" "${OPEN_TABLE[@]}"
 
   # Whether this invocation will optimize. Decided BEFORE the cache check
   # because it is part of the cache key -- see below.

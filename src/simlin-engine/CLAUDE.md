@@ -34,6 +34,8 @@ There is no setting and no second try.
   A host asks `simulation::diagnostics` or `Compilation::diagnostics`, never `collect_all_diagnostics`, which says what the bytecode compiler lacks as if the model lacked it.
 - `simulation/units.rs` is what a host is told of units, which simlin-compiler checks whichever engine runs the model.
   They are among `Compilation::diagnostics`, and `units::check` is for a host that compiles nothing; `units::UnitReader` reads texts of units by what a project declares.
+- A host that is WebAssembly can have a run's steps worked out by code that simlin-compiler generates: `simulation::wasm` is that, and `Run::of_arrays` the run to give it to.
+  What a run gives is the same.
 - Results have the same columns from both: the clock's time first (`results::TIME_OFF`), then the variables, by name.
   The helper variables that the bytecode pipeline makes (`$⁚...`) are in its results alone.
 - What needs the bytecode itself asks for it by name, `simulation::bytecode`: the WebAssembly that simlin-wasmgen makes of it.

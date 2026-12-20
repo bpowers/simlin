@@ -73,6 +73,7 @@ import {
   WasmLayout,
   WasmBlobExports,
 } from './internal/wasmgen';
+import { generateFor, takeBackGenerated } from './internal/generated';
 import { canonicalizeIdent } from './internal/canonicalize';
 import {
   SimlinProjectPtr,
@@ -347,6 +348,7 @@ export class DirectBackend implements EngineBackend {
     }
     entry.disposed = true;
     simlin_project_unref(entry.ptr);
+    takeBackGenerated();
   }
 
   projectGetModelCount(handle: ProjectHandle): number {
@@ -582,6 +584,7 @@ export class DirectBackend implements EngineBackend {
       this.releaseWasmSimState(entry);
     } else {
       simlin_sim_unref(entry.ptr);
+      takeBackGenerated();
     }
   }
 
@@ -637,6 +640,7 @@ export class DirectBackend implements EngineBackend {
       this.throwIfWasmRuntimeError(entry.wasmExports!);
       return;
     }
+    generateFor(entry.ptr);
     simlin_sim_run_to(entry.ptr, time);
   }
 
@@ -648,6 +652,7 @@ export class DirectBackend implements EngineBackend {
       this.throwIfWasmRuntimeError(entry.wasmExports!);
       return;
     }
+    generateFor(entry.ptr);
     simlin_sim_run_to_end(entry.ptr);
   }
 

@@ -36,7 +36,7 @@ use simlin_base::datamodel;
 use simlin_base::results::{Method, Results, Specs};
 use simlin_base::sim_err;
 use simlin_compiler::Finding;
-pub use simlin_compiler::{ConveyorOption, Read, Reads};
+pub use simlin_compiler::{ConveyorOption, Read, Reads, wasm};
 
 use crate::db::{LtmOverlay, SimlinDb, SourceProject};
 use crate::diagnostic::Diagnostic;
@@ -417,6 +417,15 @@ enum Machine {
 impl Run {
     pub fn specs(&self) -> &Specs {
         &self.specs
+    }
+
+    /// The run that simlin-compiler makes, if it is what makes this, for a host that
+    /// has it make a step by generated code ([`wasm`]).
+    pub fn of_arrays(&mut self) -> Option<&mut simlin_compiler::Run> {
+        match &mut self.machine {
+            Machine::Arrays { run, .. } => Some(run),
+            Machine::Bytecode(_) => None,
+        }
     }
 
     /// Takes every step up to the one at the stop time.

@@ -11,6 +11,9 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const { Project, configureWasm, ready, resetWasm } = require('../lib/index.js');
+const { generateWhen } = require('../lib/internal/generated.js');
+// What makes code of an equation goes as deep as what compiles it.
+generateWhen('always');
 
 const FORMS = {
   brackets: ['(', ')'],

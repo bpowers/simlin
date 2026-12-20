@@ -96,6 +96,17 @@ describe('wasm build artifacts', () => {
     expect(exports.has('simlin_model_compile_to_wasm')).toBe(true);
   });
 
+  // Generated code for runs is put in the module's own function table (build.sh has the
+  // linker leave it open), and a run would do without and say nothing.
+  it.each(['libsimlin.wasm', 'libsimlin-browser.wasm'])('%s has a function table that can grow', async (name) => {
+    const module = await WebAssembly.compile(fs.readFileSync(path.join(CORE_DIR, name)));
+    const memory = new WebAssembly.Memory({ initial: 1 });
+    const { exports } = await WebAssembly.instantiate(module, { env: { memory } });
+    const table = exports.__indirect_function_table as WebAssembly.Table;
+    const length = table.length;
+    expect(table.grow(1)).toBe(length);
+  });
+
   it('browser artifact is meaningfully smaller than the full artifact', () => {
     const full = fs.statSync(path.join(CORE_DIR, 'libsimlin.wasm')).size;
     const slim = fs.statSync(path.join(CORE_DIR, 'libsimlin-browser.wasm')).size;

@@ -52,6 +52,7 @@ For build/test/lint commands, see [docs/dev/commands.md](/docs/dev/commands.md).
 - `src/worker-trampoline.ts` -- Cross-origin embed support (issue #688): pure decision/construction functions plus an injectable spawn shell that boots the engine worker through a same-origin blob: trampoline when the resolved chunk URL is cross-origin (third-party pages hotlinking sd-component.js).
   The bundler-facing constraints (inline `new Worker(new URL(...))` pattern, classic-worker downgrade under UMD, `publicPath: 'auto'` deriving from `self.location` in classic worker chunks) are documented in the module header; `backend-factory.browser.ts` and `engine-worker.ts` are the two consumers
 - `src/internal/` -- Internal modules (project, model, memory, error, import-export)
+- `src/internal/generated.ts` -- Generated code for runs ("Generated code" below)
 - `src/internal/wasmgen.ts` -- `simlin_model_compile_to_wasm` FFI wrapper + the pure `parseWasmLayout` / `readStridedSeries` / `decodeWasmError` decoders for the per-model wasm blob (re-exported via `@simlin/engine/internal`)
 - `src/internal/canonicalize.ts` -- pure `canonicalizeIdent`, a faithful port of the Rust canonicalizer and the only one in TypeScript: `@simlin/core/canonicalize` re-exports it for the editor, and here it resolves caller names to wasm-layout slots.
   It imports nothing, so that core can load it without the engine; not re-exported from the `internal` barrel
@@ -62,6 +63,18 @@ For build/test/lint commands, see [docs/dev/commands.md](/docs/dev/commands.md).
   The `AddModelOp` (`type: 'addModel'`) creates a new empty model in the project.
   Type guards `isSetSimSpecs` and `isAddModel` are provided.
 - The engine processes `projectOps` before model-level `ops` in a patch, so `AddModel` can be combined with `upsertModule` in a single patch to atomically create a model and reference it.
+
+### Generated code
+
+A long run has the values of its steps worked out by WebAssembly of its own equations, which nobody asks for and nobody sees: it gives the same numbers to the last bit, in a fraction of the time.
+libsimlin decides whether a run is worth it and writes the bytes ([`generated.rs`](/src/libsimlin/src/generated.rs)); `internal/generated.ts` makes modules of them, since only JavaScript can, and puts the function of each in libsimlin's own function table.
+
+- `DirectBackend` asks before each run (`generateFor`), in a worker and on a main thread alike.
+  Nothing waits: a module is one function of some kilobytes, and Chrome refuses to compile one while a main thread waits only from 8 MB on.
+- Where a module cannot be made, by the policy of a page or a limit of the browser, runs are interpreted, no other module is tried, and nothing is said.
+- A project keeps the code of its model as it last ran, and an edit makes only what it changed anew: what V8 did to make the rest fast is not lost.
+  What nothing uses any longer is taken out of the table after each run that made some and whenever a simulation or a project is disposed of (`takeBackGenerated`): V8 keeps the code of a function that is in a table.
+- build.sh has the linker export the table and let it grow.
 
 ### Simulation engine selection (vm vs wasm)
 
@@ -96,6 +109,8 @@ For build/test/lint commands, see [docs/dev/commands.md](/docs/dev/commands.md).
 - `tests/cleanup.test.ts` -- Resource cleanup tests
 - `tests/diagram-document.test.ts` -- The synchronous document: every field of a press reaches the engine, a drag lands what it shows, a refusal changes nothing, nothing is kept
 - `tests/wasmgen.test.ts` -- Unit tests for the pure layout decoders
+- `tests/generated.test.ts` -- Runs by generated code held to the interpreter's, number for number (`both-ways.ts`): every operation on odd numbers, random models (`random-models.ts`) and some of `test/`; when code is made, kept, made anew and given back; and what happens where it cannot be made.
+  `GATES=1` has it run every model under `test/`, 20,000 random ones, and the 20,000 that simlin-compiler's test `write_random_models` writes; the lane that tests the shipping build does.
 - `tests/canonicalize.test.ts` -- `canonicalizeIdent` against the engine's own answers, for every variable of every model under `test/` and a list of unusual spellings
 - `tests/wasm-browser.test.ts` -- The browser flavor's source resolution: no source adopts the bundler-instantiated artifact (stubbed via an `rstest.config.mts` alias on the `.wasm` import, `tests/stubs/browser-wasm-stub.ts`), while bytes / module / URL / provider / `configureWasm` instantiate the caller's source and never touch the bundle
 - `tests/wasm-supplied.test.ts` -- The host-supplied flavor and the shared runtime core: every `WasmSource` shape (ArrayBuffer, offset `Uint8Array` view, precompiled module, URL via global `fetch`, provider function, `configureWasm` override), the loud no-source failure, single-flight and retry-after-failure semantics, `adoptInstance` memory selection
