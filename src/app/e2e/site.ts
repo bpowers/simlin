@@ -134,7 +134,7 @@ export class Site {
   }
 
   /** Opens a project in the app, and lets nothing go out to anywhere else. */
-  async open(page: Page, name: string, oldDiagramEditor = false): Promise<void> {
+  async open(page: Page, name: string, { oldDiagramEditor = false } = {}): Promise<void> {
     await page.route('**', (route) =>
       /^(data|blob):/.test(route.request().url()) || route.request().url().startsWith(this.url)
         ? route.continue()

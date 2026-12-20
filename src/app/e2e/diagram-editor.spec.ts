@@ -71,7 +71,7 @@ async function apart(page: Page, name: string, settle = 2500): Promise<number> {
       .context()
       .browser()!
       .newPage({ viewport: { width: 1280, height: 900 } });
-    await site.open(other, name, old);
+    await site.open(other, name, { oldDiagramEditor: old });
     // The run that draws the results has to come in.
     await other.waitForTimeout(settle);
     await other.addStyleTag({
@@ -491,7 +491,7 @@ test('turned on again with an edit on its way it waits for that, says so, and ke
     auxiliaries: [{ name: 'one', equation: '1' }],
     views: [{ viewBox, elements: [{ type: 'aux', uid: 1, name: 'one', x: 400, y: 300, labelSide: 'bottom' }] }],
   } as unknown as JsonModel);
-  await site.open(page, 'waits', true);
+  await site.open(page, 'waits', { oldDiagramEditor: true });
   await page.mouse.move(900, 600);
   await page.mouse.wheel(-60, -30);
   await expect.poll(async () => page.locator('svg.simlin-canvas > g').getAttribute('transform')).toContain(' 60 30)');
