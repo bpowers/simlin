@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 
 use super::*;
 use simlin_base::datamodel::{self, Variable};
-use simlin_engine::db::SimlinDb;
+use simlin_engine::simulation::Simulation;
 use simlin_engine::test_common::TestProject;
 
 /// The reads of `project`'s first model.
@@ -23,17 +23,15 @@ fn polarities_of(project: &datamodel::Project) -> Polarities {
     polarities(project, &project.models[0], None)
 }
 
-/// The causal links of `project`'s first model as the bytecode compiler has them,
-/// as `(from, to)`.
-fn links_of(project: &datamodel::Project) -> BTreeSet<(String, String)> {
-    let db = SimlinDb::default();
-    let source_project = simlin_engine::db::sync_from_datamodel(&db, project).project;
-    let name = simlin_base::canonicalize(&project.models[0].name).into_owned();
-    let model = source_project.models(&db)[name.as_str()];
-    simlin_engine::analysis::model_links(&db, model, source_project, None, false)
-        .into_iter()
-        .map(|link| (link.from, link.to))
-        .collect()
+/// The links between the variables of `project`'s first model as its loops are found
+/// by, each as `(from, to)`, a module as one variable; `None` for a model that does
+/// not run.
+fn links_of(project: &datamodel::Project) -> Option<BTreeSet<(String, String)>> {
+    let simulation = Simulation::compile(project, &project.models[0].name).ok()?;
+    let whole = |name: String| name.split('\u{b7}').next().unwrap_or_default().to_string();
+    let links = simulation.links().ok()?.into_iter();
+    let links = links.map(|link| (whole(link.from), whole(link.to)));
+    Some(links.filter(|(from, to)| from != to).collect())
 }
 
 /// The read of `from` by `to`, which the model must have.
@@ -291,61 +289,56 @@ fn a_name_no_variable_has_is_no_read() {
     );
 }
 
-/// The two owners agree on what they share: every causal link is a read, and
-/// every read made past the start is a causal link or a read of a table. A
-/// read in a stock's or a flow's option, or of what the loops' engine has an
-/// error for, is in no causal graph (the special-stock build reads the one,
-/// nothing the other), and is left out of the comparison.
-///
-/// The causal graph also links a bare `INIT(x)` argument to its reader (a
-/// read of the frozen snapshot, which `model_causal_edges` records as it
-/// records any per-step read), so a causal link may be a read made only at
-/// the start; no other read at the start is one. It also links a name no
-/// variable has, which is no read.
-fn assert_reads_agree_with_the_causal_links(label: &str, project: &datamodel::Project) {
-    let model = &project.models[0];
-    let links: BTreeSet<(String, String)> = links_of(project)
-        .into_iter()
-        .filter(|(from, _)| model.get_variable(from).is_some())
-        .collect();
-    // What the loops' engine has an error for (`COSH`, `DELAY`, a `DELAYN` of
-    // most orders) has no link there, nor has what is given to a macro that has
-    // one inside.
-    let db = SimlinDb::default();
-    let source = simlin_engine::db::sync_from_datamodel(&db, project).project;
-    let mut told =
-        simlin_engine::db::collect_all_diagnostics(&db, source, simlin_engine::db::LtmOverlay::Off);
-    told.retain(|d| d.severity == simlin_engine::db::DiagnosticSeverity::Error);
-    let main = simlin_base::canonicalize(&model.name);
-    let is_inside_wrong = told
-        .iter()
-        .any(|d| simlin_base::canonicalize(&d.model) != main);
-    let unlinkable: BTreeSet<String> = told
-        .into_iter()
-        .filter_map(|d| d.owner.or(d.variable))
-        .map(|name| simlin_base::canonicalize(&name).into_owned())
+/// The reads of the corpus' models that are no link, since nothing that they read comes
+/// to the variable as the model runs: the branch that a constant never takes, the
+/// length of an array, and a table that a module is given.
+const NO_LINK: [(&str, &str); 4] = [
+    ("test_2_t", "test_2_result"),
+    ("test_3_f", "test_3_result"),
+    ("values", "count"),
+    ("profile", "not_mixing"),
+];
+
+/// Two ways to what reads what agree on a model that runs: its equations as a person
+/// wrote them, which `model_reads` goes by, and what a run of it works out, which its
+/// loops are found by. Every link is a read, and every read made past the start is a
+/// link, a read of a table, or in a conveyor's or a leak's option. What a conveyor's
+/// flows bring is the conveyor's to say, so their links are in no text.
+fn assert_reads_agree_with_the_links(label: &str, project: &datamodel::Project) -> bool {
+    let Some(mut links) = links_of(project) else {
+        return false;
+    };
+    let conveyors = project.models[0].variables.iter().filter_map(|v| match v {
+        Variable::Stock(s) if s.compat.conveyor.is_some() => Some(s),
+        _ => None,
+    });
+    let flows = conveyors.flat_map(|s| s.inflows.iter().chain(&s.outflows));
+    let flows: BTreeSet<String> = flows
+        .map(|f| simlin_base::canonicalize(f).into_owned())
         .collect();
     let reads = reads_of(project);
     let all: BTreeSet<(String, String)> = reads
         .iter()
         .map(|r| (r.from.clone(), r.to.clone()))
         .collect();
+    links.retain(|link| !flows.contains(&link.1) || all.contains(link));
     let unread: Vec<_> = links.difference(&all).collect();
     let unlinked: Vec<_> = reads
         .iter()
-        .filter(|r| !r.start_only && !r.table && r.option.is_none())
-        .filter(|r| !is_inside_wrong && !unlinkable.contains(&r.to))
+        .filter(|r| !r.start_only && !r.table && r.option.is_none() && r.from != r.to)
         .map(|r| (r.from.clone(), r.to.clone()))
         .filter(|pair| !links.contains(pair))
+        .filter(|(from, to)| !NO_LINK.contains(&(&from[..], &to[..])))
         .collect();
     assert!(
         unread.is_empty() && unlinked.is_empty(),
-        "{label}: causal links that are no read: {unread:?}; reads past the start that are no causal link: {unlinked:?}"
+        "{label}: links that are no read: {unread:?}; reads past the start that are no link: {unlinked:?}"
     );
+    true
 }
 
 #[test]
-fn every_causal_link_is_a_read_and_every_read_past_the_start_a_link() {
+fn every_link_is_a_read_and_every_read_past_the_start_a_link() {
     let project = TestProject::new("mixed")
         .stock("level", "s0", &["growth"], &[], None)
         .flow("growth", "level * rate * SMTH1(pressure, delay_time)", None)
@@ -361,15 +354,15 @@ fn every_causal_link_is_a_read_and_every_read_past_the_start_a_link() {
             None,
         )
         .build_datamodel();
-    assert_reads_agree_with_the_causal_links("mixed", &project);
+    assert!(assert_reads_agree_with_the_links("mixed", &project));
 }
 
 #[test]
-#[ignore = "every corpus model's reads against its causal links; run under the gates profile"]
-fn every_corpus_models_reads_agree_with_its_causal_links() {
+#[ignore = "every corpus model's reads against its links; run under the gates profile"]
+fn every_corpus_models_reads_agree_with_its_links() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test");
     let mut dirs = vec![root];
-    let mut swept = 0;
+    let (mut swept, mut compared) = (0, 0);
     while let Some(dir) = dirs.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
@@ -410,10 +403,12 @@ fn every_corpus_models_reads_agree_with_its_causal_links() {
             if path.ends_with("except.xmile") || path.ends_with("except2.xmile") {
                 continue;
             }
-            assert_reads_agree_with_the_causal_links(&path.display().to_string(), &project);
+            let label = path.display().to_string();
+            compared += usize::from(assert_reads_agree_with_the_links(&label, &project));
         }
     }
     assert!(swept > 400, "the corpus is present: {swept} models");
+    assert!(compared > 390, "{compared} models run");
 }
 
 /// The aux an option of the fixture below names, by the option: a row per

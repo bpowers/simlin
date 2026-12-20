@@ -62,10 +62,7 @@ mod tests {
     use buffa::Message;
     use simlin_base::canonicalize;
     use simlin_base::datamodel::Variable;
-    use simlin_engine::Vm;
-    use simlin_engine::db::{
-        LtmOverlay, SimlinDb, compile_project_incremental, sync_from_datamodel_incremental,
-    };
+    use simlin_engine::test_common::{collect_results, run_as_a_host_does};
 
     /// A model whose stock, its flow and what sets the flow have a period in
     /// their names, spelled by `spell` where a project holds a name and as
@@ -99,13 +96,9 @@ mod tests {
 
     /// Each variable's last value, by canonical name.
     fn run(project: &Project) -> Vec<(String, f64)> {
-        let mut db = SimlinDb::default();
-        let sync = sync_from_datamodel_incremental(&mut db, project, None);
-        let compiled = compile_project_incremental(&db, sync.project, "main", LtmOverlay::Off)
-            .unwrap_or_else(|err| panic!("does not compile: {err}\n{project:#?}"));
-        let mut vm = Vm::new(compiled).expect("the VM builds");
-        vm.run_to_end().expect("the model runs");
-        let series = simlin_engine::test_common::collect_results(&vm.into_results());
+        let run = run_as_a_host_does(project, "main")
+            .unwrap_or_else(|err| panic!("does not run: {err}\n{project:#?}"));
+        let series = collect_results(&run);
         let mut ends: Vec<(String, f64)> = project.models[0]
             .variables
             .iter()

@@ -380,33 +380,30 @@ const COMPETING_LEAKS: &str = r#"<?xml version="1.0" encoding="utf-8"?>
   </variables></model>
 </xmile>"#;
 
+/// An overflow has to come after the outflow that it takes the rest of, though its
+/// name sorts first.
 #[test]
-fn a_queue_whose_overflow_sorts_first_still_expands_after_an_edit() {
+fn a_queues_overflow_stays_last_after_an_edit() {
     let project = open(QUEUE_WITH_OVERFLOW);
-    let expands = |project: &datamodel::Project| {
-        simlin_engine::queue_compile::expand_queues(project, &project.models[0].name).map(|_| ())
+    let waiting = |project: &datamodel::Project| match project.models[0].get_variable("waiting") {
+        Some(Variable::Stock(waiting)) => waiting.clone(),
+        other => unreachable!("the fixture's waiting is a stock: {other:?}"),
     };
-    assert_eq!(expands(&project), Ok(()), "the fixture expands as opened");
+    let in_order = ["into_belt", "balk"];
+    assert_eq!(waiting(&project).outflows, in_order);
+    let after_a_rename = renamed(&project, "graduating", "leaving");
+    assert_eq!(waiting(&after_a_rename).outflows, in_order);
 
-    assert_eq!(
-        expands(&renamed(&project, "graduating", "leaving")),
-        Ok(()),
-        "after a rename of a flow the queue does not name"
-    );
-
-    let Some(Variable::Stock(waiting)) = project.models[0].get_variable("waiting").cloned() else {
-        unreachable!("the fixture's waiting is a stock")
-    };
     let mut upserted = project.clone();
     apply_patch(
         &mut upserted,
         model_patch(vec![ModelOperation::UpsertStock(datamodel::Stock {
             documentation: "edited".to_string(),
-            ..waiting
+            ..waiting(&project)
         })]),
     )
     .unwrap();
-    assert_eq!(expands(&upserted), Ok(()), "after an upsert of the queue");
+    assert_eq!(waiting(&upserted).outflows, in_order);
 }
 
 #[test]

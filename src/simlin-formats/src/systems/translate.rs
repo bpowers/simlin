@@ -1255,9 +1255,6 @@ mod tests {
     // ===================================================================
 
     use crate::systems::parse;
-    use simlin_engine::db::{
-        SimlinDb, compile_project_incremental, sync_from_datamodel_incremental,
-    };
 
     fn read_example(name: &str) -> String {
         let path = format!(
@@ -1275,15 +1272,8 @@ mod tests {
         let model = parse(&contents).unwrap_or_else(|e| panic!("{name}: parse failed: {e:?}"));
         let project =
             translate(&model, 5).unwrap_or_else(|e| panic!("{name}: translate failed: {e:?}"));
-        let mut db = SimlinDb::default();
-        let sync = sync_from_datamodel_incremental(&mut db, &project, None);
-        let _compiled = compile_project_incremental(
-            &db,
-            sync.project,
-            "main",
-            simlin_engine::db::LtmOverlay::Off,
-        )
-        .unwrap_or_else(|e| panic!("{name}: compilation failed: {e:?}"));
+        simlin_engine::simulation::Simulation::compile(&project, "main")
+            .unwrap_or_else(|e| panic!("{name}: compilation failed: {e:?}"));
         project
     }
 
