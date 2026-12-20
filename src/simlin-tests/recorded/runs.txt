@@ -834,7 +834,7 @@ not_mixing·recovered 0 27.51311 440.3038 mean 175.654
 not_mixing·recovering 0.03333333 3.989634 2.513279 mean 4.398325
 not_mixing·risky_contacts 39.96004 1702.949 292.1119 mean 1035.296
 not_mixing·susceptible 1000 876.213 533.2807 mean 761.5615
-not_mixing·total_pop 1001 1001 1001 mean 1001
+not_mixing·total_pop 1001
 not_mixing·transit_time 30.09101
 not_mixing_at_all·adjustment_start_time 30
 not_mixing_at_all·contact_adjustment 0.5
@@ -850,7 +850,7 @@ not_mixing_at_all·recovered 0 18.82334 441.7811 mean 175.39
 not_mixing_at_all·recovering 0.07142857 2.920219 2.168645 mean 4.412203
 not_mixing_at_all·risky_contacts 39.96004 1749.082 235.1221 mean 1026.205
 not_mixing_at_all·susceptible 1000 883.0401 537.3177 mean 762.2458
-not_mixing_at_all·total_pop 1001 1001 1001 mean 1001
+not_mixing_at_all·total_pop 1001
 not_mixing_at_all·transit_time 14
 perfect_mixing·adjustment_srat_time 30
 perfect_mixing·contact_adjustment 0.5
@@ -866,7 +866,7 @@ perfect_mixing·recovered 0 55.73133 520.5771 mean 203.863
 perfect_mixing·recovering 0.07142857 5.895568 4.516583 mean 5.204053
 perfect_mixing·risky_contacts 49.55045 1764.195 653.5671 mean 1293.532
 perfect_mixing·susceptible 1000 862.7307 417.1907 mean 724.2802
-perfect_mixing·total_pop 1001 1001 1001 mean 1001
+perfect_mixing·total_pop 1001
 == test/cross_agg_ltm/cross_agg.stmx
 21 rows, 10 values
 time 0 7 20 mean 10
@@ -953,7 +953,7 @@ agriculture_to_waste 40000 392.5188 0.04599726 mean 2909.094
 average_adult_literacy_rate 1
 * average_capital_lifetime 20
 average_life_expectancy 1
-average_life_of_agriculture_land 50 50 50 mean 50
+average_life_of_agriculture_land 50
 average_oil_market_price 1
 * average_settlement_land_per_person 0.021
 average_training_expenditure 0 0 0.07204289 mean 0.02803311
@@ -967,7 +967,7 @@ desired_change_in_agriculture_land -359999.9 -3437.429 -0.3364714 mean -25611.37
 desired_change_in_settlement_land -70442.99 -0.4040792 -1.418249e-11 mean -2009.069
 desired_settlement_land 0.021
 education_expenditure 0.52 0.4375 0.3461538 mean 0.4105382
-effect_of_agricultural_productivity_on_tfp 1 1 1 mean 1
+effect_of_agricultural_productivity_on_tfp 1
 effect_of_life_expectancy_on_tfp 1
 effect_of_literacy_rate_on_tfp 1.246417
 effect_of_oil_price_on_tfp 1
@@ -1033,7 +1033,7 @@ roads_expenditure 0.26 0.38125 0.2692308 mean 0.306377
 settlement_land 140886 0.8291583 0.021 mean 4018.159
 settlement_land_gap -140886 -0.8081583 -2.836498e-11 mean -4018.138
 tfp 1
-tfp_0 1.246417 1.246417 1.246417 mean 1.246417
+tfp_0 1.246417
 * time_for_changes_in_energy_prices_to_effect_tfp 1.5
 * time_to_convert_forest_land 5
 * time_to_convert_waste_land 2
@@ -1042,7 +1042,7 @@ tfp_0 1.246417 1.246417 1.246417 mean 1.246417
 * time_to_update_expectations 1
 total_desired_share 0.99
 total_farmers 0.3
-total_land_area 16201900 16201900 16201900 mean 16201900
+total_land_area 16201900
 total_percentage_of_budget_requested 1 1 1.3 mean 1.120053
 total_population 1
 trained_farmers 0 0 1.260099e-6 mean 4.734646e-7
@@ -1114,6 +1114,8 @@ population 10 12.1 16.1051 mean 12.85935
 * source[4] 1
 * source[5] 1
 total 3
+== test/metasd/FREE/FREE6/FREE6-corrected/all_data.mdl
+does not open: Failed to parse MDL: view error: Invalid view version: V160  Do not put anything below this section - it will be ignored
 == test/metasd/FREE/FREE6/FREE6-corrected/conversion.mdl
 101 rows, 128 values
 given conversion_efficiency[oilgas,liquid] 1.675 from 33 on, 24 end elsewhere: aggr_secondary_price[liquid] at 9.906317, price_coeff[oilgas,liquid] at 0.2648221, primary_demand[coal,liquid] at 0.3144863
@@ -1378,6 +1380,8 @@ total_primary_demand[oilgas] 0.07780016
 total_primary_demand[newt] 0.1505504
 total_primary_demand[hn] 0.1871451
 total_primary_demand[newe] 1.35808
+== test/metasd/FREE/FREE6/FREE6-corrected/conversion3.mdl
+does not open: Failed to parse MDL: view error: Invalid view version: V160  Do not put anything below this section - it will be ignored
 == test/metasd/FREE/FREE6/FREE6-corrected/energy_pos_loop.mdl
 101 rows, 36 values
 given discards NaN from 33 on, 0 end elsewhere: 
@@ -1453,6 +1457,8 @@ technology_data[coal] 1
 technology_data[oilgas] 1
 technology_data[hn] 1
 technology_data[new] 1
+== test/metasd/FREE/FREE6/FREE6-original/all_data.mdl
+does not open: Failed to parse MDL: view error: Invalid view version: V160  Do not put anything below this section - it will be ignored
 == test/metasd/FREE/FREE6/FREE6-original/conversion.mdl
 101 rows, 128 values
 given conversion_efficiency[oilgas,liquid] 1.675 from 33 on, 24 end elsewhere: aggr_secondary_price[liquid] at 9.906317, price_coeff[oilgas,liquid] at 0.2648221, primary_demand[coal,liquid] at 0.3144863
@@ -1717,6 +1723,8 @@ total_primary_demand[oilgas] 0.07780016
 total_primary_demand[newt] 0.1505504
 total_primary_demand[hn] 0.1871451
 total_primary_demand[newe] 1.35808
+== test/metasd/FREE/FREE6/FREE6-original/conversion3.mdl
+does not open: Failed to parse MDL: view error: Invalid view version: V160  Do not put anything below this section - it will be ignored
 == test/metasd/FREE/FREE6/FREE6-original/energy_pos_loop.mdl
 101 rows, 36 values
 given discards NaN from 33 on, 0 end elsewhere: 
@@ -1825,10 +1833,10 @@ autonomous_technology[coal] 1 3.155926 29.90055 mean 8.607866
 autonomous_technology[oilgas] 1 3.155926 29.90055 mean 8.607866
 autonomous_technology[hn] 1 3.155926 29.90055 mean 8.607866
 autonomous_technology[new] 1 308.6185 22910260 mean 1505182
-availability[coal] 1 1 1 mean 1
+availability[coal] 1
 availability[oilgas] 1 1 1 mean 0.9995254
-availability[hn] 1 1 1 mean 1
-availability[new] 1 1 1 mean 1
+availability[hn] 1
+availability[new] 1
 average_aeei 1 0.6379946 0.2757179 mean 0.5583659
 average_atmos_retention 0.3423801 0.3847909 -1.26289 mean 0.1906398
 average_energy_price 1
@@ -2363,7 +2371,7 @@ marginal_eff_energy_capital_ratio[coal] 1.924933e-11 4.586697e-11 7.313865e-9 me
 marginal_eff_energy_capital_ratio[oilgas] 2.194866e-11 1.797379e-9 9.642343e-6 mean 7.903087e-7
 marginal_eff_energy_capital_ratio[hn] 1.641542e-10 1.349273e-9 3.071744e-8 mean 6.370413e-9
 marginal_eff_energy_capital_ratio[new] 4.237342e-8 4.614048e-8 1.285477e-6 mean 2.525259e-7
-marginal_equiv_consumption 0.000665779 0.000665779 0.000665779 mean 0.000665779
+marginal_equiv_consumption 0.000665779
 marginal_prod_of_labor 5638.346 41416.42 549700.8 mean 145102.6
 * marginal_resource_eff_energy_capital_ratio[coal] 0
 marginal_resource_eff_energy_capital_ratio[oilgas] -1.286841e-14 -4.33526e-11 -4.585233e-7 mean -3.690348e-8
@@ -9057,6 +9065,8 @@ final_time 30
 heat_loss_to_room 11 4.02125 0.5374001 mean 3.475292
 * room_temperature 70
 teacup_temperature 180 110.2125 75.374 mean 104.7529
+== test/test-models/samples/teacup/teacup_mdl.mdl
+does not open: Failed to parse MDL: reader error: parse error: parse error at 47..50: unexpected Symbol while parsing number
 == test/test-models/samples/teacup/teacup_w_diagram.xmile
 241 rows, 8 values
 given room_temperature 105.25 from 10 on, 2 end elsewhere: heat_loss_to_room at 0.06035577, teacup_temperature at 105.8536
@@ -9803,7 +9813,7 @@ combined[sub1] 3 6.375 15.15 mean 8.638749
 combined[sub2] -3 -6.375 -15.15 mean -8.638749
 combined[sub3] -0.2068966 -0.0007334963 -1.875176e-5 mean -0.008422912
 combined[sub4] 0.6666667 -0.1904762 -0.2807018 mean -0.1655854
-combined[sub5] -2.25 -2.25 -2.25 mean -2.25
+combined[sub5] -2.25
 combined[sub6] -0.5 -0.3125 -0.14 mean -0.2841156
 combined[sub7] 1.333333 0.02083333 -0.01666667 mean 0.08799997
 combined[sub8] 3 0.75 0.3 mean 0.7774976
@@ -9820,15 +9830,15 @@ expo[sub6] 0.917004
 expo[sub7] 1 16 100 mean 37.15
 expo[sub8] 1 0.0625 0.01 mean 0.1046332
 expo[sub9] 1 0.0625 0.01 mean 0.1046332
-product[sub1] 2.25 2.25 2.25 mean 2.25
-product[sub2] -2.25 -2.25 -2.25 mean -2.25
-product[sub3] -2.25 -2.25 -2.25 mean -2.25
-product[sub4] -0.4444444 -0.4444444 -0.4444444 mean -0.4444444
-product[sub5] -2.25 -2.25 -2.25 mean -2.25
+product[sub1] 2.25
+product[sub2] -2.25
+product[sub3] -2.25
+product[sub4] -0.4444444
+product[sub5] -2.25
 product[sub6] -1 -0.0625 -0.01 mean -0.1046332
-product[sub7] -2.25 -2.25 -2.25 mean -2.25
+product[sub7] -2.25
 product[sub8] 1 0.0625 0.01 mean 0.1046332
-product[sub9] 2.25 2.25 2.25 mean 2.25
+product[sub9] 2.25
 time1 -1 -4 -10 mean -5.5
 time2 2 8 20 mean 11
 time3 3 12 30 mean 16.5
@@ -9852,7 +9862,7 @@ combined[sub1] 2.505 10.00125 25.0005 mean 13.7513
 combined[sub2] -3.1 -10.15 -25.06 mean -13.9055
 combined[sub3] -0.1793833 -0.001566484 -8.253371e-5 mean -0.008623345
 combined[sub4] 0.04694836 -0.3562341 -0.5843293 mean -0.393463
-combined[sub5] -0.0125 -0.0125 -0.0125 mean -0.0125
+combined[sub5] -0.0125
 combined[sub6] 0.234 0.0135 0.0018 mean 0.02355696
 combined[sub7] 0.0424 -0.03485 -0.017576 mean -0.02647009
 combined[sub8] 0.2752 0.0688 0.02752 mean 0.07132244
@@ -9867,15 +9877,15 @@ expo[sub6] 0.9441945
 expo[sub7] 1 1.152922e18 1e30 mean 4.121728e28
 expo[sub8] 1 8.673617e-19 1e-30 mean 0.01166978
 expo[sub9] 1 0.9592641 0.9332543 mean 0.9546083
-product[sub1] 60 60 60 mean 60
-product[sub2] -60 -60 -60 mean -60
-product[sub3] -60 -60 -60 mean -60
-product[sub4] -0.01666667 -0.01666667 -0.01666667 mean -0.01666667
-product[sub5] -60 -60 -60 mean -60
+product[sub1] 60
+product[sub2] -60
+product[sub3] -60
+product[sub4] -0.01666667
+product[sub5] -60
 product[sub6] -0.026 -0.001625 -0.00026 mean -0.002720462
-product[sub7] -13.84615 -13.84615 -13.84615 mean -13.84615
+product[sub7] -13.84615
 product[sub8] 0.026 0.001625 0.00026 mean 0.002720462
-product[sub9] 13.84615 13.84615 13.84615 mean 13.84615
+product[sub9] 13.84615
 time1 -1 -4 -10 mean -5.5
 time2 2 8 20 mean 11
 time3 3 12 30 mean 16.5
@@ -9899,7 +9909,7 @@ combined[sub1] 2.505 10.00125 25.0005 mean 13.7513
 combined[sub2] -3.1 -10.15 -25.06 mean -13.9055
 combined[sub3] -0.1793833 -0.001566484 -8.253371e-5 mean -0.008623345
 combined[sub4] 0.04694836 -0.3562341 -0.5843293 mean -0.393463
-combined[sub5] -0.0125 -0.0125 -0.0125 mean -0.0125
+combined[sub5] -0.0125
 combined[sub6] 0.234 0.0135 0.0018 mean 0.02355696
 combined[sub7] 0.0424 -0.03485 -0.017576 mean -0.02647009
 combined[sub8] 0.2752 0.0688 0.02752 mean 0.07132244
@@ -9914,15 +9924,15 @@ expo[sub6] 0.9441945
 expo[sub7] 1 1.152922e18 1e30 mean 4.121728e28
 expo[sub8] 1 8.673617e-19 1e-30 mean 0.01166978
 expo[sub9] 1 0.9592641 0.9332543 mean 0.9546083
-product[sub1] 60 60 60 mean 60
-product[sub2] -60 -60 -60 mean -60
-product[sub3] -60 -60 -60 mean -60
-product[sub4] -0.01666667 -0.01666667 -0.01666667 mean -0.01666667
-product[sub5] -60 -60 -60 mean -60
+product[sub1] 60
+product[sub2] -60
+product[sub3] -60
+product[sub4] -0.01666667
+product[sub5] -60
 product[sub6] -0.026 -0.001625 -0.00026 mean -0.002720462
-product[sub7] -13.84615 -13.84615 -13.84615 mean -13.84615
+product[sub7] -13.84615
 product[sub8] 0.026 0.001625 0.00026 mean 0.002720462
-product[sub9] 13.84615 13.84615 13.84615 mean 13.84615
+product[sub9] 13.84615
 time1 -1 -4 -10 mean -5.5
 time2 2 8 20 mean 11
 time3 3 12 30 mean 16.5
@@ -10800,7 +10810,7 @@ dt 0.03125
 initial_time 0
 final_time 100
 cosine_of_t 1
-sine_of_t 10 10 10 mean 10
+sine_of_t 10
 == test/test-models/tests/euler_step_vs_saveper/test_euler_step_vs_saveper.xmile
 101 rows, 6 values
 time 0 33 100 mean 50
@@ -11385,6 +11395,12 @@ final_time 100
 gamed_equation 3 399 1203 mean 603
 * gamed_variable 12
 stock 0 396 1200 mean 600
+== test/test-models/tests/get_constants/test_get_constants.mdl
+does not open: Failed to parse MDL: import error: cannot resolve data file 'data.csv': No such file or directory (os error 2)
+== test/test-models/tests/get_constants_incomplete_subscript/test_get_constants_incomplete_subscript.mdl
+does not open: Failed to parse MDL: import error: non-numeric value at (3,2) in 'inputs.xls'
+== test/test-models/tests/get_constants_subranges/test_get_constants_subranges.mdl
+does not open: Failed to parse MDL: import error: cell (2,1) out of range in 'inputs.xlsx'
 == test/test-models/tests/get_data/test_get_data.mdl
 does not run: xls_data_across: the variable has no equation; xls_data_down: the variable has no equation
 == test/test-models/tests/get_data_args_3d_xls/test_get_data_args_3d_xls.mdl
@@ -11410,6 +11426,14 @@ accumulation_forward[b,row2] 0
 * data_forward[a,row2] 0
 * data_forward[b,row1] 0
 * data_forward[b,row2] 0
+== test/test-models/tests/get_lookups_data_3d_xls/test_get_lookups_data_3d_xls.mdl
+does not open: Failed to parse MDL: reader error: parse error: parse error at 315..361: unexpected Symbol while parsing number
+== test/test-models/tests/get_lookups_subscripted_args/test_get_lookups_subscripted_args.mdl
+does not open: Failed to parse MDL: reader error: parse error: parse error at 931..977: unexpected Symbol while parsing number
+== test/test-models/tests/get_lookups_subset/test_get_lookups_subset.mdl
+does not open: Failed to parse MDL: reader error: parse error: parse error at 324..370: unexpected Symbol while parsing number
+== test/test-models/tests/get_mixed_definitions/test_get_mixed_definitions.mdl
+does not open: Failed to parse MDL: import error: invalid column reference 'var_d': expected alphabetic characters only
 == test/test-models/tests/get_subscript_3d_arrays_xls/test_get_subscript_3d_arrays_xls.mdl
 2 rows, 28 values
 given three_dimensional_constant[entry2,column2,depth1] 0.28 from 0 on, 1 end elsewhere: three_dimensional_variable[entry2,column2,depth1] at 0.28
@@ -11445,8 +11469,12 @@ three_dimensional_variable[entry3,column2,depth2] 0.06
 does not run: get_time_0_dim_0: there is no function named 'get_time_value'; get_time_0_dim_1: there is no function named 'get_time_value'; get_time_0_dim_10: there is no function named 'get_time_value'; and also in get_time_0_dim_2, get_time_0_dim_3, get_time_0_dim_4, get_time_0_dim_5, get_time_0_dim_6, get_time_0_dim_7, get_time_0_dim_8, get_time_0_dim_9, get_time_1_dim_0, get_time_1_dim_1, get_time_1_dim_10, get_time_1_dim_2, get_time_1_dim_3, get_time_1_dim_4, get_time_1_dim_5, get_time_1_dim_6, get_time_1_dim_7, get_time_1_dim_8, get_time_1_dim_9
 == test/test-models/tests/get_time_value/test_get_time_value_simple.mdl
 does not run: get_time_0_dim_0: there is no function named 'get_time_value'
+== test/test-models/tests/get_values_order/test_get_values_order.mdl
+does not open: Failed to parse MDL: import error: invalid cell reference 'var1all': bad row number
 == test/test-models/tests/get_with_missing_values_xlsx/test_get_with_missing_values_xlsx.mdl
 does not run: data_hb1: the variable has no equation; data_hb3: the variable has no equation; data_hb4: the variable has no equation; and also in data_interp1, data_interp3, data_interp4, data_lf1, data_lf3, data_lf4, lookup3, lookup4, out_lookup3, out_lookup4
+== test/test-models/tests/get_xls_cellrange/test_get_xls_cellrange.mdl
+does not open: Failed to parse MDL: import error: invalid column reference 'Time1': expected alphabetic characters only
 == test/test-models/tests/if_stmt/if_stmt.mdl
 49 rows, 5 values
 time 0 4 12 mean 6
@@ -12223,6 +12251,8 @@ equality 1
 * numerator 3
 quotient 0.75
 * quotient_target 0.75
+== test/test-models/tests/odd_number_quotes/teacup_3quotes.mdl
+does not open: Failed to parse MDL: reader error: parse error: parse error at 47..50: unexpected Symbol while parsing number
 == test/test-models/tests/parentheses/test_parens.mdl
 2 rows, 8 values
 given var2 10.75 from 0 on, 1 end elsewhere: equation_parenthesis_test at 166.5
@@ -12347,6 +12377,8 @@ power5[e,b,g] 9
 * var4[e,f] 3
 * var4[e,g] 2
 x 0 1.6 4 mean 2
+== test/test-models/tests/reality_checks/test_reality_checks.mdl
+does not open: Failed to parse MDL: reader error: parse error: parse error at 43..58: unexpected :THE CONDITION: while parsing '~' or '|' after equation
 == test/test-models/tests/reference_capitalization/test_reference_capitalization.mdl
 2 rows, 6 values
 given capitalized_variable 7.75 from 0 on, 1 end elsewhere: lowercase_reference at 7.75
@@ -14361,7 +14393,7 @@ switching_out[c2] 0 0.0198553 0.0200001 mean 0.01864196
 switching_out[c3] 0 0.0198909 0.02000016 mean 0.01832614
 switching_out[c4] 0 0.02032651 0.01999993 mean 0.0193131
 switching_out[c5] 0 0.01920828 0.01999987 mean 0.01755239
-total 1 1 1 mean 1
+total 1
 * transition_matrix[c1,c1] 0
 * transition_matrix[c1,c2] 0.3
 * transition_matrix[c1,c3] 0.2
@@ -14415,7 +14447,7 @@ switching_out[c2] 0 0.0198553 0.0200001 mean 0.01864196
 switching_out[c3] 0 0.0198909 0.02000016 mean 0.01832614
 switching_out[c4] 0 0.02032651 0.01999993 mean 0.0193131
 switching_out[c5] 0 0.01920828 0.01999987 mean 0.01755239
-total 1 1 1 mean 1
+total 1
 * transition_matrix[c1,c1] 0
 * transition_matrix[c1,c2] 0.3
 * transition_matrix[c1,c3] 0.2
@@ -15617,7 +15649,7 @@ var_integer[b,e] 10 3 -10 mean 0
 var_integer[c,d] -10 6 40 mean 14.85149
 var_integer[c,e] 1 0 0 mean 0.00990099
 var_integer2[a,d] 0 11 33 mean 16.33663
-var_integer2[a,e] 0 0 0 mean 0
+var_integer2[a,e] 0
 var_integer2[b,d] 0 -8 -25 mean -12.12871
 var_integer2[b,e] 2 0 -2 mean 0
 var_integer2[c,d] 10 -6 -40 mean -14.85149
@@ -15626,7 +15658,7 @@ var_integer3[a,d] 0 0 0 mean 0.04950495
 var_integer3[a,e] -3 -4 0 mean -14.94059
 var_integer3[b,d] 0 0 0 mean -0.07920792
 var_integer3[b,e] 0 1 0 mean 0
-var_integer3[c,d] 0 0 0 mean 0
+var_integer3[c,d] 0
 var_integer3[c,e] -1 -34 -101 mean -50.9802
 var_modulo[a,d] 0 0 1 mean 0.990099
 var_modulo[a,e] -1 -0.67 0 mean -0.5
@@ -15641,7 +15673,7 @@ var_modulo3[b,e] 1 0.4 -1 mean -3.517538e-17
 var_modulo3[c,d] -1 0.5 1 mean 0.7425743
 var_modulo3[c,e] 1 0.02941176 0.00990099 mean 0.0514582
 var_quantum1[a,d] 0 33 99 mean 49.0099
-var_quantum1[a,e] 0 0 0 mean 0
+var_quantum1[a,e] 0
 var_quantum1[b,d] 0 -32 -100 mean -48.51485
 var_quantum1[b,e] 8 0 -8 mean 0
 var_quantum1[c,d] -10 6.5 40 mean 15
@@ -15653,7 +15685,7 @@ var_quantum2[b,e] 0 3.4 4 mean 2.679208
 var_quantum2[c,d] -1 0 0 mean -0.2277228
 var_quantum2[c,e] -1 -1 -1 mean -0.9997935
 var_quantum3[a,d] 0 33 99 mean 49.0099
-var_quantum3[a,e] 0 0 0 mean 0
+var_quantum3[a,e] 0
 var_quantum3[b,d] 0 -33 -99 mean -49.0099
 var_quantum3[b,e] 9 3 -9 mean 0
 var_quantum3[c,d] -9 6 39 mean 14.25743
@@ -16109,11 +16141,11 @@ final_time 20
 * inflowa 1
 stocka -10 -3.375 10 mean 0
 test_arccos 2.566371 2.908185 2.566371 mean 1.650085
-test_arcsin 0.575222 0.2334073 -0.575222 mean 5.516636e-18
-test_arctan -0.575222 -0.2334073 0.575222 mean 4.137477e-18
+test_arcsin 0.575222 0.2334073 -0.575222 mean 0e-14~
+test_arctan -0.575222 -0.2334073 0.575222 mean 0e-14~
 test_cos -0.8390715 -0.9728839 -0.8390715 mean -0.05920542
-test_sin 0.5440211 0.2312938 -0.5440211 mean 3.03415e-17
-test_tan -0.6483608 -0.2377404 0.6483608 mean 1.861865e-17
+test_sin 0.5440211 0.2312938 -0.5440211 mean 0e-14~
+test_tan -0.6483608 -0.2377404 0.6483608 mean 0e-14~
 == test/test-models/tests/trig/test_trig.stmx
 161 rows, 14 values
 given initial_time 0.25 from 6.625 on, 0 end elsewhere: 
@@ -16125,11 +16157,11 @@ dt 0.125
 saveper 0.125
 stocka -10 -3.375 10 mean 0
 test_arccos 2.566371 2.908185 2.566371 mean 1.650085
-test_arcsin 0.575222 0.2334073 -0.575222 mean 5.516636e-18
-test_arctan -0.575222 -0.2334073 0.575222 mean 4.137477e-18
+test_arcsin 0.575222 0.2334073 -0.575222 mean 0e-14~
+test_arctan -0.575222 -0.2334073 0.575222 mean 0e-14~
 test_cos -0.8390715 -0.9728839 -0.8390715 mean -0.05920542
-test_sin 0.5440211 0.2312938 -0.5440211 mean 3.03415e-17
-test_tan -0.6483608 -0.2377404 0.6483608 mean 1.861865e-17
+test_sin 0.5440211 0.2312938 -0.5440211 mean 0e-14~
+test_tan -0.6483608 -0.2377404 0.6483608 mean 0e-14~
 * time_step 0.125
 == test/test-models/tests/trig/test_trig.xmile
 161 rows, 12 values
@@ -16141,11 +16173,11 @@ final_time 20
 * inflowa 1
 stocka -10 -3.375 10 mean 0
 test_arccos 2.566371 2.908185 2.566371 mean 1.650085
-test_arcsin 0.575222 0.2334073 -0.575222 mean 5.516636e-18
-test_arctan -0.575222 -0.2334073 0.575222 mean 4.137477e-18
+test_arcsin 0.575222 0.2334073 -0.575222 mean 0e-14~
+test_arctan -0.575222 -0.2334073 0.575222 mean 0e-14~
 test_cos -0.8390715 -0.9728839 -0.8390715 mean -0.05920542
-test_sin 0.5440211 0.2312938 -0.5440211 mean 3.03415e-17
-test_tan -0.6483608 -0.2377404 0.6483608 mean 1.861865e-17
+test_sin 0.5440211 0.2312938 -0.5440211 mean 0e-14~
+test_tan -0.6483608 -0.2377404 0.6483608 mean 0e-14~
 == test/test-models/tests/unchangeable_constant/test_unchangeable_constant.mdl
 11 rows, 6 values
 given unchangeable_constant 10.75 from 3 on, 0 end elsewhere: 
@@ -16219,6 +16251,8 @@ lower_bounded_stock 10 3 -10 mean 0
 * upper_bound_0 -2
 * upper_bound_above_0 4
 * upper_bound_below_0 -10
+== test/test-models/tests/vector_order/test_vector_order.mdl
+does not open: Failed to parse MDL: import error: invalid column reference 'time_index': expected alphabetic characters only
 == test/test-models/tests/vector_select/test_vector_select.mdl
 5 rows, 520 values
 given selection_matrix_all_zeros[a2,b3] 0.25 from 1 on, 22 end elsewhere: dout1[b3] at -0.3, dout1_0[b3] at -1.2, dout1_1[b3] at 1.046635
@@ -16503,7 +16537,7 @@ hout4[a2,b2] 0 576 0 mean 115.2
 hout4[a2,b3] 40 6144 10 mean 1242.8
 hout4[a2,b4] 30 1944 7.5 mean 399.3
 hout4[a3,b1] 0 0 0 mean -0.6
-hout4[a3,b2] 0 0 0 mean 0
+hout4[a3,b2] 0
 hout4[a3,b3] 0 0 0 mean 0.8
 hout4[a3,b4] 0 0 0 mean 0.6
 hout4[a4,b1] -4.2 0.972 -1.05 mean -1.2756
@@ -16742,6 +16776,8 @@ hout5_1[a5,b4] 303.4644
 * selection_matrix_one_nonzero_per_column[a5,b2] -1
 * selection_matrix_one_nonzero_per_column[a5,b3] 0
 * selection_matrix_one_nonzero_per_column[a5,b4] 0
+== test/test-models/tests/with_lookup/test_with_lookup.mdl
+does not open: Failed to parse MDL: import error: invalid cell reference 'var1_': bad row number
 == test/test-models/tests/xidz_zidz/xidz_zidz.mdl
 2 rows, 9 values
 given numerator 16.75 from 0 on, 0 end elsewhere: 
@@ -20520,6 +20556,8 @@ year_to_start_scenario 2010
 * years_to_delay 3
 zero_emissions 0
 * zero_rise 0
+== test/xmutil_test_models/C-LEARN v77 for Vensim.xmile
+does not open: the file holds no <model>, so it is not an XMILE model
 == test/conveyors/depreciate.stmx
 31 rows, 9 values
 given dtime 30.25 from 2030 on, 0 end elsewhere: 

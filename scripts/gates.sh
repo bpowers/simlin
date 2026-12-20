@@ -33,6 +33,12 @@ PACKAGES=(-p simlin-compiler -p simlin-formats -p simlin-edit -p simlin-tools -p
 FEATURES="simlin-formats/ext_data,simlin-tests/ext_data"
 FEATURE_TESTS=(data_provider::)
 
+# What a recording is written by (`simlin-tests`' recorded.rs): its numbers have the
+# digits that no maths library changes.
+if [ -n "${RECORD:-}" ]; then
+    FEATURES+=",simlin-tests/shaken"
+fi
+
 # The unit tests and the one integration harness. Naming them keeps the
 # doctests, which hold no gate, from being built under a second profile.
 TARGETS=(--lib --test integration)

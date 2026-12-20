@@ -16,7 +16,8 @@ use simlin_base::common::Ident;
 use simlin_base::datamodel::{self, Project};
 use simlin_engine::Simulation;
 
-use crate::recorded::{hold, in_short};
+use crate::digits::in_short;
+use crate::recorded::hold;
 
 fn open(path: &str) -> Project {
     crate::corpus::open(path).unwrap_or_else(|| panic!("{path} opens"))
@@ -583,14 +584,15 @@ fn random_conveyors_give_what_is_recorded() {
         let results = run(&made.project("")).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
         let of = made.moving().flat_map(|name| elements(&results, name));
         let of: BTreeSet<String> = of.collect();
-        let line = |name: &String| format!("{name} {}", in_short(&series(&results, name)));
+        let line = |name: &String| {
+            format!(
+                "{name} {}",
+                in_short(series(&results, name).iter().copied())
+            )
+        };
         (format!("seed {seed}"), of.iter().map(line).collect())
     };
-    hold(
-        "conveyors.txt",
-        &(1..=60).map(section).collect::<Vec<_>>(),
-        true,
-    );
+    hold("conveyors.txt", true, &|| (1..=60).map(section).collect());
 }
 
 #[test]

@@ -1192,7 +1192,7 @@ energy_order_rate +> scheduled_production 0.9818841
 energy_price_discount +> operative_energy_price 0
 energy_price_perc_time ?> perceived_energy_price 0
 energy_price_trend +> lr_expected_energy_price 0.150259
-energy_producer_price ?> indicated_producer_price 9.106565e-14
+energy_producer_price ?> indicated_producer_price 0e-12~
 energy_producer_price +> primary_energy_price 0.9855072
 energy_producer_price -> producer_price_chg_rt 0.4880642
 energy_production +> availability 0.005224091

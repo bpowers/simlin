@@ -13,12 +13,20 @@
 //! RECORD=1 scripts/gates.sh recorded
 //! ```
 //!
+//! That says which models it changes. It drops none, and records none as not running
+//! that ran, but for those that are named: `DROP=test/a.mdl,test/b.stmx`.
+//!
+//! They hold on every machine: a number is written with the digits that the last bit of
+//! the maths library leaves alone ([`crate::digits`]), and a word that turns on that bit
+//! is not recorded at all, since then it is the engine that lets rounding decide.
+//!
 //! They say what is, and not what is right. Where a tool has said what is right,
 //! its own output is the measure, in `simulate.rs` and its neighbours, and a
 //! recording that disagrees with that is the one that is wrong.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use std::io::Write as _;
 use std::path::PathBuf;
 
 use rayon::prelude::*;
@@ -30,7 +38,8 @@ use simlin_engine::loops::{self, LoopSummary};
 use simlin_engine::{Compilation, Run, Simulation, loop_advice, units};
 use simlin_engine::{Diagnostic, DiagnosticCategory, DiagnosticSeverity};
 
-use crate::corpus::{corpus, open};
+use crate::corpus::{corpus, open, read};
+use crate::digits::{in_short, is_same, number, write};
 use crate::ways_to_break::{BREAKS, broken};
 
 /// What a model gives, as the lines of its section, none for one that has
@@ -49,72 +58,20 @@ fn file(name: &str) -> PathBuf {
     PathBuf::from("recorded").join(name)
 }
 
-/// A number to seven digits.
-fn short(v: f64) -> String {
-    let v: f64 = format!("{v:.6e}").parse().expect("a number");
-    if v == 0.0 || !v.is_finite() || (1e-4..1e9).contains(&v.abs()) {
-        format!("{}", v + 0.0)
-    } else {
-        format!("{v:e}")
-    }
-}
-
-/// How far a number can be from what was recorded, of its size, that is the same but
-/// for the last digit that is recorded.
-const NEAR: f64 = 1.1e-6;
-
-/// The last bit of a power, an exponential, a logarithm or a sine is another on
-/// another machine, and these are the models that carry it into the digits that are
-/// recorded, each with how far. They were found by moving every such result by a last
-/// bit, up or down by chance, in many runs of all of the models: this one was off by
-/// 8.3e-6 at most. The words, the loops and their order were always the same, and
-/// have to be: where they are not, it is the engine that lets rounding decide.
-const SENSITIVE: [(&str, f64); 1] = [("test/metasd/FREE/FREE6/FREE6-original/free 6.mdl", 2e-5)];
-
-/// How near a number has to be to what was recorded.
-#[derive(Clone, Copy)]
-struct Near {
-    of_size: f64,
-    /// Whether the numbers of a line are of one thing. What is left where large ones
-    /// cancel is then as near as those are.
-    of_line: bool,
-}
-
-/// Whether two lines say the same: each word is the same, or both are numbers that
-/// are near each other.
-fn is_same(was: &str, now: &str, near: Near) -> bool {
-    let words = |line: &str| -> Vec<(String, Option<f64>)> {
-        let parts = line.split([' ', '(', ')', ',', ':']);
-        let number = |w: &str| w.parse().ok().filter(|v: &f64| v.is_finite());
-        parts.map(|w| (w.to_string(), number(w))).collect()
-    };
-    let (was, now) = (words(was), words(now));
-    let sizes = was.iter().chain(&now).filter_map(|w| w.1.map(f64::abs));
-    let largest = sizes.fold(0.0, f64::max);
-    let is_near = |a: &(String, Option<f64>), b: &(String, Option<f64>)| match (a.1, b.1) {
-        (Some(a), Some(b)) => {
-            let own = a.abs().max(b.abs());
-            let size = if near.of_line { largest } else { own };
-            (a - b).abs() <= 1e-12 + near.of_size * size
-        }
-        _ => a.0 == b.0,
-    };
-    was.len() == now.len() && was.iter().zip(&now).all(|(a, b)| is_near(a, b))
-}
-
 /// The lines of two sections that are not in both, but for how many there are.
-fn difference(was: &[&str], now: &[&str], near: Near) -> Option<String> {
-    let same = was.iter().zip(now).take_while(|(a, b)| is_same(a, b, near));
+fn difference(was: &[&str], now: &[&str]) -> Option<String> {
+    let same = was.iter().zip(now).take_while(|(a, b)| is_same(a, b));
     let from = same.count();
     let (was, now) = (&was[from..], &now[from..]);
     if was.is_empty() && now.is_empty() {
         return None;
     }
     let same = was.iter().rev().zip(now.iter().rev());
-    let end = same.take_while(|(a, b)| is_same(a, b, near)).count();
+    let end = same.take_while(|(a, b)| is_same(a, b)).count();
     let some = |what: &str, lines: &[&str]| {
         let mut text = String::new();
         for line in lines.iter().take(5) {
+            let line = write(&[line]).unwrap_or_default();
             let _ = write!(text, "\n    {what} {line}");
         }
         if lines.len() > 5 {
@@ -126,36 +83,70 @@ fn difference(was: &[&str], now: &[&str], near: Near) -> Option<String> {
     Some(some("was", was) + &some("now", now))
 }
 
-/// Holds sections, each with its name, to a recording, or writes it. `all` is
-/// whether these are all there are.
-pub fn hold(name: &str, sections: &[(String, Vec<String>)], all: bool) {
-    let path = file(name);
-    if all && std::env::var_os("RECORD").is_some() {
-        let mut text = String::new();
-        for (name, lines) in sections.iter().filter(|s| !s.1.is_empty()) {
-            let _ = writeln!(text, "== {name}\n{}", lines.join("\n"));
-        }
-        return std::fs::write(&path, text).expect("the recording is written");
-    }
-    let text = std::fs::read_to_string(&path).expect("the recording is there");
-    let mut recorded: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+/// Sections, each with its name, whose numbers are not written yet.
+pub type Sections = Vec<(String, Vec<String>)>;
+
+/// The ways that the last bit of the maths library goes as models are recorded: as it
+/// does here, always up, always down, and by chance.
+const WAYS: u64 = 12;
+
+/// What asks for a recording. One that is empty is not set.
+fn asked(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.is_empty())
+}
+
+/// What `of` gives as the last bit of the maths library goes each way. No two such
+/// questions are asked at once: every run there is goes that way.
+#[cfg(feature = "shaken")]
+fn shaken<T>(of: &dyn Fn() -> T) -> Vec<T> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let one = |way| {
+        simlin_compiler::shaken::shake(way);
+        of()
+    };
+    let all = (0..WAYS).map(one).collect();
+    simlin_compiler::shaken::shake(0);
+    all
+}
+
+#[cfg(not(feature = "shaken"))]
+fn shaken<T>(_: &dyn Fn() -> T) -> Vec<T> {
+    panic!(
+        "a recording is written by `RECORD=1 scripts/gates.sh recorded`, which asks for {WAYS} ways of the maths library"
+    )
+}
+
+/// The sections of a recording, by their names.
+fn sections_of(text: &str) -> BTreeMap<&str, Vec<&str>> {
+    let mut all: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     let mut section = "";
     for line in text.lines() {
         match line.strip_prefix("== ") {
             Some(name) => section = name,
-            None => recorded.entry(section).or_default().push(line),
+            None => all.entry(section).or_default().push(line),
         }
     }
+    all
+}
+
+/// Holds sections to a recording, or writes it. `all` is whether these are all there
+/// are.
+pub fn hold(name: &str, all: bool, sections: &dyn Fn() -> Sections) {
+    if asked("RECORD").is_some() {
+        if all {
+            record(name, &shaken(sections));
+        }
+        return;
+    }
+    let text = std::fs::read_to_string(file(name)).expect("the recording is there");
+    let mut recorded = sections_of(&text);
+    let sections = sections();
     let mut wrong = Vec::new();
-    for (section, now) in sections {
+    for (section, now) in &sections {
         let was = recorded.remove(&section[..]).unwrap_or_default();
         let now: Vec<&str> = now.iter().flat_map(|l| l.lines()).collect();
-        let sensitive = SENSITIVE.iter().find(|s| s.0 == section);
-        let near = Near {
-            of_size: sensitive.map_or(NEAR, |s| s.1),
-            of_line: !matches!(name, "loops.txt" | "links.txt"),
-        };
-        wrong.extend(difference(&was, &now, near).map(|what| format!("{section}{what}")));
+        wrong.extend(difference(&was, &now).map(|what| format!("{section}{what}")));
     }
     if all {
         let gone = recorded.keys();
@@ -169,22 +160,112 @@ pub fn hold(name: &str, sections: &[(String, Vec<String>)], all: bool) {
     );
 }
 
-/// A value at the start, at a third and at the end of a run, and its mean, or what it
-/// is where that is one number throughout.
-pub fn in_short(series: &[f64]) -> String {
-    let first = series[0];
-    if series.iter().all(|v| v.to_bits() == first.to_bits()) {
-        return short(first);
+/// The sections that a recording has and is to lose: those that are not `there` any more,
+/// and those of a model that ran and does not.
+fn lost<'a>(
+    was: &BTreeMap<&'a str, Vec<&str>>,
+    now: &BTreeMap<&str, Vec<&str>>,
+    there: &BTreeSet<&str>,
+) -> Vec<&'a str> {
+    let runs = |of: Option<&Vec<&str>>| of.is_some_and(|l| l[0].contains(" rows, "));
+    let is_lost = |section: &&str| {
+        !there.contains(section) || runs(was.get(section)) && !runs(now.get(section))
+    };
+    was.keys().copied().filter(is_lost).collect()
+}
+
+/// A file that is gone, one that no longer runs and one that is cut short are no reason
+/// to record less; one that has nothing said of it any more is.
+#[test]
+fn a_recording_loses_no_model_unasked() {
+    let was = "== gone\n9 rows, 2 values\n== broke\n9 rows, 2 values\nx 1\n== shut\n9 rows, 2 values\n== quiet\na warning\n== broken\ndoes not run: why\n== well\n9 rows, 2 values";
+    let now = "== broke\ndoes not run: why\n== shut\ndoes not open: why\n== broken\ndoes not run: how\n== well\n9 rows, 1 values\n== new\ndoes not run: why";
+    let there = BTreeSet::from(["broke", "shut", "quiet", "broken", "well", "new"]);
+    let lost = lost(&sections_of(was), &sections_of(now), &there);
+    assert_eq!(lost, ["broke", "gone", "shut"]);
+}
+
+/// Writes a recording, given its sections as they come out each way, and says what is
+/// new in it.
+fn record(name: &str, ways: &[Sections]) {
+    let mut text = String::new();
+    let mut turns = Vec::new();
+    for (k, (section, lines)) in ways[0].iter().enumerate() {
+        let of_way = |w: &Sections| -> Vec<String> {
+            let lines = w[k].1.iter().flat_map(|l| l.lines());
+            lines.map(String::from).collect()
+        };
+        let ways: Vec<Vec<String>> = ways.iter().map(of_way).collect();
+        if !lines.is_empty() {
+            let _ = writeln!(text, "== {section}");
+        }
+        let usual = &ways[0];
+        if let Some(other) = ways.iter().find(|w| w.len() != usual.len()) {
+            turns.push(format!(
+                "{section}: {} lines or {}",
+                usual.len(),
+                other.len()
+            ));
+            continue;
+        }
+        for at in 0..usual.len() {
+            let line: Vec<&str> = ways.iter().map(|w| &w[at][..]).collect();
+            match write(&line) {
+                Some(line) => _ = writeln!(text, "{line}"),
+                None => {
+                    let mut each: Vec<String> = line.iter().filter_map(|l| write(&[l])).collect();
+                    each.sort();
+                    each.dedup();
+                    turns.push(format!("{section}:\n    {}", each.join("\n    ")));
+                }
+            }
+        }
     }
-    let rows = series.len();
-    let sampled = [0, rows / 3, rows - 1].map(|k| short(series[k]));
-    let finite = series.iter().filter(|v| v.is_finite());
-    let (sum, n) = finite.fold((0.0, 0), |(sum, n), v| (sum + v, n + 1));
-    format!(
-        "{} mean {}",
-        sampled.join(" "),
-        short(sum / f64::from(n.max(1)))
-    )
+    assert!(
+        turns.is_empty(),
+        "in {name} the last bit of a power or an exponential decides what is said, and it is another on another machine:\n{}",
+        turns.join("\n")
+    );
+
+    let path = file(name);
+    let old = std::fs::read_to_string(&path).unwrap_or_default();
+    let (was, now) = (sections_of(&old), sections_of(&text));
+    let there: BTreeSet<&str> = ways[0].iter().map(|s| &s.0[..]).collect();
+    let may_go = asked("DROP").unwrap_or_default();
+    let is_named = |section: &&str| may_go.split(',').any(|name| name == *section);
+    let lost = lost(&was, &now, &there);
+    let lost: Vec<&str> = lost.into_iter().filter(|s| !is_named(s)).collect();
+    assert!(
+        lost.is_empty(),
+        "{name} is as it was: these are recorded, and are gone or no longer run (if that is meant, DROP={}):\n{}",
+        lost.join(","),
+        lost.join("\n")
+    );
+    std::fs::write(&path, &text).expect("the recording is written");
+
+    let mut told = String::new();
+    let mut changed = 0;
+    let all: BTreeSet<&str> = was.keys().chain(now.keys()).copied().collect();
+    for section in all {
+        let nothing = Vec::new();
+        let [was, now] = [&was, &now].map(|of| of.get(section).unwrap_or(&nothing));
+        let added = now.iter().filter(|l| !was.contains(l)).count();
+        let dropped = was.iter().filter(|l| !now.contains(l)).count();
+        if was != now {
+            changed += 1;
+            let what = match (was.is_empty(), now.is_empty()) {
+                (true, _) => ", which is new",
+                (_, true) => ", which is gone",
+                _ => "",
+            };
+            let _ = writeln!(told, "  {section}{what}: -{dropped} +{added} lines");
+        }
+    }
+    // Past the harness, which shows what a test prints only where it fails.
+    let told = format!("{name}: {changed} of its sections changed\n{told}");
+    std::io::stderr()
+        .write_all(told.as_bytes())
+        .expect("it is told");
 }
 
 fn main_of(project: &Project) -> &str {
@@ -273,12 +354,12 @@ fn runs(project: &Project) -> Vec<String> {
         let ends: Vec<String> = others
             .clone()
             .take(3)
-            .map(|c| format!("{} at {}", c.0, short(last(&given, c.1))))
+            .map(|c| format!("{} at {}", c.0, number(last(&given, c.1))))
             .collect();
         lines.push(format!(
             "given {name} {} from {} on, {} end elsewhere: {}",
-            short(value),
-            short(third),
+            number(value),
+            number(third),
             others.count(),
             ends.join(", ")
         ));
@@ -286,20 +367,7 @@ fn runs(project: &Project) -> Vec<String> {
 
     for &(name, at) in &columns {
         let mark = if simulation.is_settable(at) { "* " } else { "" };
-        let series = (0..rows).map(|k| row(k)[at]);
-        let first = row(0)[at];
-        let value = if series.clone().all(|v| v.to_bits() == first.to_bits()) {
-            short(first)
-        } else {
-            let sampled = [0, rows / 3, rows - 1].map(|k| short(row(k)[at]));
-            let finite = series.filter(|v| v.is_finite());
-            let (sum, n) = finite.fold((0.0, 0), |(sum, n), v| (sum + v, n + 1));
-            format!(
-                "{} mean {}",
-                sampled.join(" "),
-                short(sum / f64::from(n.max(1)))
-            )
-        };
+        let value = in_short((0..rows).map(|k| row(k)[at]));
         lines.push(format!("{mark}{name} {value}"));
     }
     lines
@@ -362,9 +430,9 @@ fn loops(project: &Project) -> Vec<String> {
         of.every
     ));
     lines.extend(of.note());
-    let last = |of: &[f64]| of.last().map_or("none".to_string(), |v| short(*v));
+    let last = |of: &[f64]| of.last().map_or("none".to_string(), |v| number(*v));
     let line = |l: &LoopSummary| {
-        let mut line = l.id.clone();
+        let mut line = format!("{} {:?}", l.id, l.polarity);
         if let Some(name) = &l.name {
             let _ = write!(line, " \"{name}\"");
         }
@@ -376,8 +444,8 @@ fn loops(project: &Project) -> Vec<String> {
                 let _ = write!(
                     line,
                     " sure {} mean {} last share {} score {}",
-                    short(l.polarity_confidence),
-                    short(l.mean),
+                    number(l.polarity_confidence),
+                    number(l.mean),
                     last(&l.share),
                     last(&l.score)
                 );
@@ -414,11 +482,11 @@ fn loops(project: &Project) -> Vec<String> {
         let differ = p.elements_differ.as_ref().map(|d| format!(" ({d})"));
         lines.push(format!(
             "from {} to {} in {}: {} with {}{}",
-            short(p.start),
-            short(p.end),
+            number(p.start),
+            number(p.end),
             p.partition.map_or(0, |p| p + 1),
             p.dominant_loops.join(" "),
-            short(p.combined_score),
+            number(p.combined_score),
             differ.unwrap_or_default()
         ));
     }
@@ -443,7 +511,7 @@ fn links(project: &Project) -> Vec<String> {
         };
         let share = l.relative_score.as_ref().map(|all| {
             let sum: f64 = all.iter().filter(|s| s.is_finite()).map(|s| s.abs()).sum();
-            short(sum / all.len().max(1) as f64)
+            number(sum / all.len().max(1) as f64)
         });
         let share = share.unwrap_or_else(|| "not scored".to_string());
         format!("{} {sign}> {} {share}", l.from, l.to)
@@ -451,16 +519,23 @@ fn links(project: &Project) -> Vec<String> {
     links.iter().map(line).collect()
 }
 
-/// Sections of every recording but those of what is broken, for some files.
+/// Holds every recording but those of what is broken, for some files, and says how many
+/// are models. Of one that no reader reads, the reader's word is recorded.
 fn hold_all(paths: &[String], all: bool) -> usize {
-    let of = |path: &String| Some((path.clone(), open(path)?));
-    let projects: Vec<(String, Project)> = paths.par_iter().filter_map(of).collect();
+    let of = |path: &String| (path.clone(), read(path));
+    let projects: Vec<(String, Result<Project, String>)> = paths.par_iter().map(of).collect();
     for (name, say) in RECORDINGS {
-        let section = |(path, project): &(String, Project)| (path.clone(), say(project));
-        let sections: Vec<(String, Vec<String>)> = projects.par_iter().map(section).collect();
-        hold(name, &sections, all);
+        let section = |(path, project): &(String, Result<Project, String>)| {
+            let lines = match project {
+                Ok(project) => say(project),
+                Err(why) if name == "runs.txt" => vec![format!("does not open: {why}")],
+                Err(_) => Vec::new(),
+            };
+            (path.clone(), lines)
+        };
+        hold(name, all, &|| projects.par_iter().map(section).collect());
     }
-    projects.len()
+    projects.iter().filter(|p| p.1.is_ok()).count()
 }
 
 /// Models of stocks and tables, of modules, of arrays, of delays, macros and
@@ -586,14 +661,15 @@ const FEW: [&str; 6] = [
 
 #[test]
 fn what_is_said_of_a_few_broken_models_is_what_is_recorded() {
-    let mut sections = Vec::new();
-    for path in FEW {
-        let whole = open(path).expect("the model opens");
-        for (way, place, said) in break_it(&whole, path) {
-            sections.push((format!("{path}, {way}, place {place}"), said));
-        }
-    }
-    hold("said_of_a_few_broken.txt", &sections, true);
+    hold("said_of_a_few_broken.txt", true, &|| {
+        let of = |path: &str| {
+            let whole = open(path).expect("the model opens");
+            let all = break_it(&whole, path).into_iter();
+            let section = |(way, place, said)| (format!("{path}, {way}, place {place}"), said);
+            all.map(section).collect::<Sections>()
+        };
+        FEW.into_iter().flat_map(of).collect()
+    });
 }
 
 /// What is said of every other model that is broken is too much to read. A line has
@@ -622,14 +698,15 @@ fn what_is_said_of_every_broken_model_is_what_is_recorded() {
         }
         Some((path.clone(), lines, words))
     };
-    let all: Vec<_> = paths.par_iter().filter_map(of).collect();
     let recorded = std::fs::read_to_string(file("said_of_every_broken.txt")).unwrap_or_default();
-    let recorded: std::collections::BTreeSet<&str> = recorded.lines().collect();
-    for (path, lines, words) in &all {
-        for line in lines.iter().filter(|l| !recorded.contains(&l[..])) {
-            println!("{path}, {line}:\n  {}", words[line].join("\n  "));
+    let recorded: BTreeSet<&str> = recorded.lines().collect();
+    hold("said_of_every_broken.txt", true, &|| {
+        let all: Vec<_> = paths.par_iter().filter_map(of).collect();
+        for (path, lines, words) in &all {
+            for line in lines.iter().filter(|l| !recorded.contains(&l[..])) {
+                println!("{path}, {line}:\n  {}", words[line].join("\n  "));
+            }
         }
-    }
-    let sections: Vec<_> = all.into_iter().map(|(p, lines, _)| (p, lines)).collect();
-    hold("said_of_every_broken.txt", &sections, true);
+        all.into_iter().map(|(p, lines, _)| (p, lines)).collect()
+    });
 }

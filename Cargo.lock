@@ -2311,6 +2311,7 @@ dependencies = [
  "serde",
  "serde_json",
  "simlin-base",
+ "simlin-compiler",
  "simlin-diagram",
  "simlin-edit",
  "simlin-engine",

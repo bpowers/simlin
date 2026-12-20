@@ -83,6 +83,8 @@ mod parse;
 mod program;
 mod project;
 mod run;
+#[cfg(feature = "shaken")]
+pub mod shaken;
 mod share;
 mod table;
 #[cfg(test)]

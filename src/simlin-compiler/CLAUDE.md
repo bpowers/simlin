@@ -85,6 +85,9 @@ What holds there:
   What is not told is what only comes of another fault, so a variable that is wrong is no fault of its readers.
 - **A finding is whose it is.**
   `Flat::finding` names the variable that a person wrote, in the model they wrote it in, once however many uses that model has.
+- **What a person is told does not turn on the last bit of the maths library.**
+  A sine, an exponential, a logarithm or a power has another one on another machine.
+  Each goes through `arithmetic::from_library`, where the `shaken` feature moves it, for the tests that find out what it decides.
 - **Every element is as if it had been written out.**
   An array equation means its elements' equations; `tests/written_out.rs` holds random models to that, a hundred in the suite and 50,000 as a gate.
   `tests/lined_up.rs` holds the functions that give arrays to the same with a variable for each argument, for arrays over every dimension that goes with the equation's.

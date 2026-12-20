@@ -30,6 +30,7 @@ mod build_determinism;
 mod conveyors;
 mod corpus;
 mod diagram;
+mod digits;
 mod element_subscripts;
 mod field_edits;
 mod import_losses;

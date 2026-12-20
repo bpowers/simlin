@@ -9,6 +9,9 @@ See the root `CLAUDE.md` for the development rules and [Rust standards](/docs/de
   It holds the model corpus (`tests/integration/simulate.rs` and its neighbours run every corpus model as a host does), round trips of the file formats, the loops of whole models, and the VDF parity harness.
   `recorded.rs` holds every corpus model to what it gave when it was last recorded, in `recorded/`: its numbers, what is said of it as it is and broken in each of `ways_to_break.rs`' ways, its loops and its links.
   `scripts/gates.sh recorded` with `RECORD=1` in the environment writes the recordings anew, and the diff is what a change of the engine changes for a person; where a tool's own output is under `test/`, that is the measure and not the recording.
+  It says which models changed, and drops none and records none as not running any more unless it is named in `DROP`.
+  `digits.rs` writes a number with the digits that hold on every machine and holds one to those: the models are run with the last bit of every sine, exponential, logarithm and power moved (the `shaken` feature, which `gates.sh` turns on to record).
+  Where words turn on that bit, recording fails: mend what lets rounding decide, never the recording.
   `corpus.rs` has the models' paths and opens them.
   `array_values.rs` holds array equations to values worked out by hand or read off Vensim's output, and those that are refused to what is said of them.
   `conveyors.rs` holds conveyors to what is known of them from outside: the three real models that have any, and random ones to what must be so of every conveyor.

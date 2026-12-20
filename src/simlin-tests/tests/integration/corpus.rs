@@ -46,16 +46,22 @@ pub fn corpus() -> Vec<String> {
 /// A corpus model, with the data files beside it; `None` for a file no reader
 /// reads.
 pub fn open(path: &str) -> Option<Project> {
+    read(path).ok()
+}
+
+/// The same, with what the reader says of a file that it does not read.
+pub fn read(path: &str) -> Result<Project, String> {
     let file = PathBuf::from("../..").join(path);
-    let bytes = std::fs::read(&file).ok()?;
+    let bytes = std::fs::read(&file).map_err(|e| e.to_string())?;
     let text = String::from_utf8_lossy(&bytes);
-    if path.ends_with(".txt") {
-        let model = simlin_formats::systems::parse(&text).ok()?;
-        simlin_formats::systems::translate::translate(&model, 5).ok()
+    let project = if path.ends_with(".txt") {
+        let model = simlin_formats::systems::parse(&text).map_err(|e| e.to_string())?;
+        simlin_formats::systems::translate::translate(&model, 5)
     } else if path.to_lowercase().ends_with(".mdl") {
-        let provider = FilesystemDataProvider::new(file.parent()?);
-        simlin_formats::open_vensim_with_data(&text, Some(&provider)).ok()
+        let provider = FilesystemDataProvider::new(file.parent().unwrap_or(&file));
+        simlin_formats::open_vensim_with_data(&text, Some(&provider))
     } else {
-        simlin_formats::open_xmile(&mut text.as_bytes()).ok()
-    }
+        simlin_formats::open_xmile(&mut text.as_bytes())
+    };
+    project.map_err(|e| e.to_string())
 }
