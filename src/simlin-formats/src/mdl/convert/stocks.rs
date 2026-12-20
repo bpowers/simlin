@@ -695,6 +695,16 @@ impl<'input> ConversionContext<'input> {
                     return false;
                 }
 
+                // A control variable has an equation in the file but is no
+                // variable of the project's, which holds its number.
+                if self
+                    .symbols
+                    .get(&canonical)
+                    .is_some_and(|info| info.unwanted)
+                {
+                    return false;
+                }
+
                 // Unknown symbol check: if we don't know about this symbol,
                 // treat as invalid for flow decomposition (could be a constant or error)
                 if !self.symbols.contains_key(&canonical) {
@@ -763,6 +773,7 @@ fn is_zero(expr: &Expr<'_>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::control::Control;
     use super::super::convert_mdl;
     use simlin_base::datamodel::{Equation, GraphicalFunctionKind, Variable};
 
@@ -1072,6 +1083,38 @@ rate = 1
             assert!(
                 !s.inflows.contains(&"stock2".to_string()),
                 "stock2 should not be used as inflow since it's a stock"
+            );
+        }
+    }
+
+    #[test]
+    fn a_control_variable_as_a_rate_is_a_net_flow() {
+        for (control, name) in
+            Control::ALL
+                .into_iter()
+                .zip(["STARTTIME", "STOPTIME", "DT", "SAVEPER"])
+        {
+            let project = convert_mdl(&format!(
+                "s = INTEG({}, 0) ~~|
+INITIAL TIME = 1 ~~|
+FINAL TIME = 5 ~~|
+TIME STEP = 0.5 ~~|
+SAVEPER = 1 ~~|
+",
+                control.name()
+            ))
+            .unwrap();
+            let main = &project.models[0];
+            let Some(Variable::Stock(stock)) = main.get_variable("s") else {
+                panic!("no stock");
+            };
+            let [flow] = &stock.inflows[..] else {
+                panic!("{name}: {:?}", stock.inflows);
+            };
+            let flow = main.get_variable(flow).expect("the stock's flow is there");
+            assert_eq!(
+                flow.get_equation(),
+                Some(&Equation::Scalar(name.to_string()))
             );
         }
     }

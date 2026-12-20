@@ -45,6 +45,7 @@ For the design and the Vensim format notes, see [docs/design/mdl-parser.md](/doc
 - `stocks.rs` -- Stock/flow linking via is_all_plus_minus algorithm and the synthetic net flow.
   A flow is the stock's own where the rate writes it with the stock's dimensions or the subscripts the writer writes for its name there (`is_the_stocks_flow`, over `implied_subscripts.rs`): the stock's own on each axis of the flow, in the flow's order, or what a mapping pairs with them.
   A stock over part of its flow's dimension, or over another of the same elements, takes a net flow that reads the flow element by element (`convert/flow_dimension_tests.rs`).
+  A control variable is none (`INTEG(TIME STEP, 0)`): the project holds its number and has no variable of its name, so the rate is a net flow.
   Every name the reader writes outside an equation -- a variable's own, a flow in a stock's list, a group's member -- is an ident (`helpers::variable_ident`), so the engine reads one name for one variable (`convert/flow_name_tests.rs`).
 - `dimensions.rs` -- Dimension/subscript building with range expansion and `DimensionMapping` construction; `axis_dimension` and `smallest_dimension_holding`, the reader's dimension rule, which the writer asks too
 - `external_data.rs` -- GET DIRECT DATA/CONSTANTS/LOOKUPS/SUBSCRIPT resolution via `DataProvider` trait
