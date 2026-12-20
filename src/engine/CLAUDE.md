@@ -70,7 +70,8 @@ libsimlin decides whether a run is worth it and writes the bytes ([`generated.rs
 
 - `DirectBackend` asks before each run (`generateFor`), in a worker and on a main thread alike.
   Nothing waits: a module is one function of some kilobytes, and Chrome refuses to compile one while a main thread waits only from 8 MB on.
-- Where a module cannot be made, by the policy of a page or a limit of the browser, runs are interpreted, no other module is tried, and nothing is said.
+- Where a module cannot be made, or the table does not grow for it, runs are interpreted, no other module is tried, and nothing is said.
+  Tests ask for code for every run (`generateWhen`), and then what stops it fails the run: a fault that made every module invalid would otherwise pass them all.
 - A project keeps the code of its model as it last ran, and an edit makes only what it changed anew: what V8 did to make the rest fast is not lost.
   What nothing uses any longer is taken out of the table after each run that made some and whenever a simulation or a project is disposed of (`takeBackGenerated`): V8 keeps the code of a function that is in a table.
 - build.sh has the linker export the table and let it grow.
@@ -93,7 +94,7 @@ libsimlin decides whether a run is worth it and writes the bytes ([`generated.rs
 - `tests/race.test.ts` -- Concurrency tests
 - `tests/cleanup.test.ts` -- Resource cleanup tests
 - `tests/diagram-document.test.ts` -- The synchronous document: every field of a press reaches the engine, a drag lands what it shows, a refusal changes nothing, nothing is kept
-- `tests/generated.test.ts` -- Runs by generated code held to the interpreter's, number for number (`both-ways.ts`): every operation on odd numbers, random models (`random-models.ts`) and some of `test/`; when code is made, kept, made anew and given back; and what happens where it cannot be made.
+- `tests/generated.test.ts` -- Runs by generated code held to the interpreter's, number for number (`both-ways.ts`): every operation on odd numbers, random models (`random-models.ts`) and some of `test/`; after edits too; when code is made, kept, made anew and given back; that it is what works a run out; and what happens where it cannot be made.
   `GATES=1` has it run every model under `test/`, 10,000 random ones, and the 20,000 that simlin-compiler's test `write_random_models` writes; the lane that tests the shipping build does.
 - `tests/canonicalize.test.ts` -- `canonicalizeIdent` against the engine's own answers, for every variable of every model under `test/` and a list of unusual spellings
 - `tests/wasm-browser.test.ts` -- The browser flavor's source resolution: no source adopts the bundler-instantiated artifact (stubbed via an `rstest.config.mts` alias on the `.wasm` import, `tests/stubs/browser-wasm-stub.ts`), while bytes / module / URL / provider / `configureWasm` instantiate the caller's source and never touch the bundle

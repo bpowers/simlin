@@ -19,7 +19,7 @@ import { getExports, getMemory } from '@simlin/engine/internal/wasm';
 import type { ModelHandle, ProjectHandle } from '../src/backend';
 import { DirectBackend } from '../src/direct-backend';
 import { generateWhen, takeBackGenerated } from '../src/internal/generated';
-import { bothWays } from './both-ways';
+import { bothWays, type Compared } from './both-ways';
 import { everyOperation, randomModel } from './random-models';
 
 const ROOT = path.join(__dirname, '..', '..', '..');
@@ -44,18 +44,16 @@ function openFile(file: string): ProjectHandle {
 /** What a model is called when something is wrong with it, and how it is opened, if it can be. */
 type Model = [string, () => ProjectHandle | null];
 
-/** Holds models to the interpreter, and says how many run. */
-function hold(models: Iterable<Model>, toTheEnd = false): number {
-  const compared = { runs: 0, numbers: 0 };
-  let ran = 0;
+/** Holds models to the interpreter, and says how many there were to hold. */
+function hold(models: Iterable<Model>, toTheEnd = false): Compared {
+  const compared = { models: 0, generated: 0, still: 0, edits: 0, runs: 0, numbers: 0 };
   for (const [name, open] of models) {
     const found = bothWays(backend, open, compared, toTheEnd);
     if (typeof found === 'string') {
       throw new Error(`${name}: ${found}`);
     }
-    ran += found === null ? 0 : 1;
   }
-  return ran;
+  return compared;
 }
 
 describe('generated code gives what the interpreter does', () => {
@@ -87,25 +85,37 @@ describe('generated code gives what the interpreter does', () => {
   }
 
   it('of every operation, on numbers that are odd', () => {
-    expect(hold([['operations', () => openJson(everyOperation())]], true)).toBe(1);
+    expect(hold([['operations', () => openJson(everyOperation())]], true).generated).toBe(1);
   });
 
   it('of random models', () => {
-    expect(hold(random(1, 121))).toBe(120);
+    const { generated, edits } = hold(random(1, 121));
+    expect(generated).toBe(120);
+    expect(edits).toBeGreaterThan(240);
   });
 
   it('of models that people made', () => {
     const some = ['test-models/samples', 'sdeverywhere/models', 'modules_hares_and_foxes', 'metasd/WRLD3-03'];
-    const ran = some.map((dir) => hold(files(path.join(ROOT, 'test', dir))));
-    expect(Math.min(...ran)).toBeGreaterThan(0);
+    for (const dir of some) {
+      const { generated, edits } = hold(files(path.join(ROOT, 'test', dir)));
+      expect(Math.min(generated, edits), dir).toBeGreaterThan(0);
+    }
   });
 
   it.runIf(GATES)('of every model there is', { timeout: 600_000 }, () => {
-    expect(hold(files(path.join(ROOT, 'test')))).toBeGreaterThan(400);
+    const { models, generated, still, edits } = hold(files(path.join(ROOT, 'test')));
+    expect(models).toBeGreaterThan(400);
+    expect(generated).toBeGreaterThan(280);
+    // These have a conveyor or a queue, which the bytecode VM runs.
+    expect(models - generated - still).toBe(8);
+    expect(edits).toBeGreaterThan(400);
   });
 
   it.runIf(GATES)('of many random models', { timeout: 1_800_000 }, () => {
-    expect(hold(random(1000, 11_000))).toBe(10_000);
+    const { generated, still, edits } = hold(random(1000, 11_000));
+    expect(generated + still).toBe(10_000);
+    expect(still).toBeLessThan(200);
+    expect(edits).toBeGreaterThan(20_000);
   });
 
   it.runIf(GATES)('of the random models that simlin-compiler is tested by', { timeout: 1_800_000 }, () => {
@@ -115,7 +125,7 @@ describe('generated code gives what the interpreter does', () => {
       .split('\n');
     const models = all.map((json): Model => [json, () => openJson(json)]);
     // The rest go round in a circle.
-    expect(hold(models)).toBeGreaterThan(all.length / 2);
+    expect(hold(models).generated).toBeGreaterThan(all.length / 2);
   });
 });
 
@@ -292,21 +302,98 @@ describe('code for a model', () => {
     expect(free.map((place) => table.get(place)).every((f) => f === null)).toBe(true);
   });
 
-  it('is done without where it cannot be made', () => {
-    WebAssembly.Module = new Proxy(Module, {
-      construct(): never {
-        made++;
-        throw new WebAssembly.CompileError('blocked by the policy of the page');
-      },
-    });
+  // The rest of this file would pass if the runs that have code did without it.
+  it('is what works out the values of the runs that have it', () => {
     const project = openJson(chain(1000, 2000));
     const model = backend.projectGetModel(project, null);
-    const values = run(model);
-    expect(run(model)).toEqual(values);
-    // It is not tried for each run.
-    expect(made).toBe(1);
+    // `run` as a module has it, and nothing in it.
+    const nothing = [
+      [0, 97, 115, 109, 1, 0, 0, 0],
+      [1, 7, 1, 96, 3, 127, 127, 127, 0],
+      [3, 2, 1, 0],
+      [7, 7, 1, 3, 114, 117, 110, 0, 0],
+      [10, 4, 1, 2, 0, 11],
+    ];
+    const e500 = () => {
+      const sim = backend.simNew(model);
+      backend.simRunToEnd(sim);
+      const series = backend.simGetSeries(sim, 'e500');
+      backend.simDispose(sim);
+      return new Set(series).size;
+    };
+    WebAssembly.Module = new Proxy(Module, {
+      construct: (target) => new target(new Uint8Array(nothing.flat())),
+    });
+    expect(e500()).toBe(1);
     WebAssembly.Module = Module;
+    generateWhen('never');
+    expect(e500()).toBe(11);
+    backend.projectDispose(project);
+  });
+
+  // What is wrong in each, and how often a run tries it.
+  const failures: [string, () => () => void][] = [
+    [
+      'a module is refused',
+      () => {
+        WebAssembly.Module = new Proxy(Module, {
+          construct(): never {
+            made++;
+            throw new WebAssembly.CompileError('refused');
+          },
+        });
+        return () => (WebAssembly.Module = Module);
+      },
+    ],
+    [
+      'the function table does not grow any more',
+      () => {
+        const { grow } = WebAssembly.Table.prototype;
+        let places = 3;
+        WebAssembly.Table.prototype.grow = function (...args) {
+          if (places-- === 0) {
+            throw new RangeError('WebAssembly.Table.grow(): failed to grow table by 1');
+          }
+          return grow.apply(this, args);
+        };
+        return () => (WebAssembly.Table.prototype.grow = grow);
+      },
+    ],
+  ];
+  it.each(failures)('is done without where %s', (_, fail) => {
+    const table = getExports().__indirect_function_table as WebAssembly.Table;
+    // The places that are free are used first.
+    const taken = takeBackGenerated().splice(0);
+    const project = openJson(chain(1000, 2000));
+    const model = backend.projectGetModel(project, null);
+    const places = table.length;
+    const restore = fail();
+    let values: Float64Array;
+    try {
+      values = run(model);
+      const tried = made;
+      expect(tried).toBeGreaterThan(0);
+      // It is not tried for each run.
+      expect(run(model)).toEqual(values);
+      expect(made).toBe(tried);
+    } finally {
+      restore();
+    }
+    // None of those that were made is left.
+    for (let place = places; place < table.length; place++) {
+      expect(table.get(place)).toBe(null);
+    }
+    taken.push(...takeBackGenerated().splice(0));
     expect(values).toEqual(interpreted(project));
+    // Where a test asks for code there is code, or it hears why not.
+    generateWhen('always');
+    const again = fail();
+    try {
+      expect(() => run(model)).toThrow(/refused|grow/);
+    } finally {
+      again();
+      takeBackGenerated().push(...taken);
+    }
     backend.projectDispose(project);
   });
 });

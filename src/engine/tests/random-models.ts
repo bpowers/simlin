@@ -258,6 +258,8 @@ class Writer {
  */
 export function everyOperation(): string {
   const odd = '0 (0*-1) 1 -1 2 0.5 2.5 -2.5 0.3 1e-17 -1e-16 5e-324 1e300 (1/0) (-1/0) (0/0)'.split(' ');
+  // The furthest number from 0 that is equal to it, and the next after that.
+  odd.push('2.220446049250313e-16', '-2.220446049250313e-16', '2.2204460492503136e-16');
   odd.push('(0.1 + 0.2)', '(1 + 2e-16)', '(1 + 9e-16)', '(1 + 1e-14)', '(1e300 * (1 + 2e-16))', '2.7', '-3.2');
   const auxiliaries: object[] = [];
   const add = (equation: string) => auxiliaries.push({ name: `x${auxiliaries.length}`, equation });

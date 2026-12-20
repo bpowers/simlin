@@ -12,10 +12,84 @@ import type { ModelHandle, ProjectHandle, SimHandle } from '../src/backend';
 import { DirectBackend } from '../src/direct-backend';
 import { generateWhen } from '../src/internal/generated';
 
-/** How many numbers were compared. */
+/** How much was compared. */
 export interface Compared {
+  /**
+   * The models that run, those of them that code was made for, those that need none
+   * since nothing in them changes from step to step, and their edits.
+   */
+  models: number;
+  generated: number;
+  still: number;
+  edits: number;
   runs: number;
   numbers: number;
+}
+
+/** A variable in a project's file, as far as an edit of it goes. */
+interface Written {
+  name: string;
+  equation?: string;
+  arrayedEquation?: { equation?: string; elements?: Written[] };
+  graphicalFunction?: { points?: [number, number][]; yPoints?: number[] };
+}
+
+/**
+ * A variable as a person may leave it: with another number in its equation, as a number
+ * or no number any more, or with another point in its table.
+ */
+function edited(variable: Written, how: number): Written {
+  const of = (equation: string | undefined): string | undefined => {
+    if (!equation) {
+      return equation;
+    }
+    const number = /(?<![\w."])\d+(\.\d+)?(?![\w."])/;
+    return how === 0 && number.test(equation)
+      ? equation.replace(number, (n) => String(Number(n) * 1.5 + 1))
+      : how === 1 && Number.isNaN(Number(equation))
+        ? '2.5'
+        : `(${equation}) * 1.25 + TIME / 64`;
+  };
+  const { arrayedEquation: array, graphicalFunction: table } = variable;
+  return {
+    ...variable,
+    equation: of(variable.equation),
+    ...(array && {
+      arrayedEquation: {
+        ...array,
+        equation: of(array.equation),
+        elements: array.elements?.map((element) => edited(element, how)),
+      },
+    }),
+    ...(table && {
+      graphicalFunction: {
+        ...table,
+        points: table.points?.map(([x, y], i): [number, number] => [x, i === how ? y + 1 : y]),
+        yPoints: table.yPoints?.map((y, i) => (i === how ? y + 1 : y)),
+      },
+    }),
+  };
+}
+
+/** Edits a variable of the main model, if the project still runs with it so. */
+function edit(backend: DirectBackend, project: ProjectHandle, how: number): boolean {
+  const { models } = JSON.parse(new TextDecoder().decode(backend.projectSerializeJson(project, 0))) as {
+    models: { name: string; auxiliaries?: Written[] }[];
+  };
+  const main = models.find((model) => model.name === 'main') ?? models[0];
+  const all = main.auxiliaries ?? [];
+  if (all.length === 0) {
+    return false;
+  }
+  // One from each third of them.
+  const aux = edited(all[Math.floor(((how + 0.5) / 3) * all.length)], how) as never;
+  const patch = { models: [{ name: main.name, ops: [{ type: 'upsertAux' as const, payload: { aux } }] }] };
+  try {
+    backend.projectApplyPatch(project, patch, false, false);
+  } catch {
+    return false;
+  }
+  return backend.projectIsSimulatable(project, null);
 }
 
 const bits = new DataView(new ArrayBuffer(8));
@@ -35,9 +109,10 @@ type Seen = (number | string)[];
 
 /**
  * Runs the main model of a project both ways, and says of the first thing that differs
- * what it is. It runs to its end, and unless that is all: with a third of its numbers changed, each third in
- * turn; and on its way it stops, is read, is given other numbers and goes on, and is made
- * again after a reset. Null if the project does not run.
+ * what it is. It runs to its end, and unless that is all: with a third of its numbers
+ * changed, each third in turn; on its way it stops, is read, is given other numbers and
+ * goes on, and is made again after a reset; and after each of three edits, when most of
+ * its code is what it was. Null if the project does not run.
  */
 export function bothWays(
   backend: DirectBackend,
@@ -77,7 +152,26 @@ export function bothWays(
         : `${what}: number ${at} of ${a.length} (${b.length}) is ${a[at]}, and ${b[at]} by generated code`;
     };
 
-    let found = differ('to the end', watch(all));
+    const { Module } = WebAssembly;
+    let made = 0;
+    WebAssembly.Module = new Proxy(Module, {
+      construct(target, args: [BufferSource]) {
+        made++;
+        return new target(...args);
+      },
+    });
+    let found: string | undefined;
+    try {
+      found = differ('to the end', watch(all));
+    } finally {
+      WebAssembly.Module = Module;
+    }
+    compared.models++;
+    if (made > 0) {
+      compared.generated++;
+    } else if (isStill(backend, model)) {
+      compared.still++;
+    }
     if (toTheEnd) {
       return found;
     }
@@ -134,10 +228,31 @@ export function bothWays(
         }
       }),
     );
+    for (const how of [0, 1, 2]) {
+      if (found === undefined && edit(backend, project, how)) {
+        compared.edits++;
+        found = differ(`after an edit (${how})`, watch(all));
+      }
+    }
     return found;
   } finally {
     backend.projectDispose(project);
     generateWhen('worth it');
+  }
+}
+
+/** Whether nothing in a model but its clock changes in a run. */
+function isStill(backend: DirectBackend, model: ModelHandle): boolean {
+  const sim = backend.simNew(model);
+  try {
+    backend.simRunToEnd(sim);
+    const { varNames, stepCount, values } = backend.simGetResults(sim);
+    return varNames.every((name, i) => {
+      const series = values.subarray(i * stepCount, (i + 1) * stepCount);
+      return name === 'time' || series.every((value) => same(value, series[0]));
+    });
+  } finally {
+    backend.simDispose(sim);
   }
 }
 

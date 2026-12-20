@@ -28,7 +28,10 @@ type When = 'worth it' | 'always' | 'never';
 
 let when: When = 'worth it';
 
-/** For tests, which hold runs with and without generated code to each other. */
+/**
+ * For tests, which hold runs with and without generated code to each other. `always` is
+ * for every run, and then one whose code cannot be made fails.
+ */
 export function generateWhen(how: When): void {
   when = how;
 }
@@ -56,18 +59,25 @@ export function takeBackGenerated(): number[] {
 }
 
 /**
- * The function of a module, or null where the host will not make it: the policy of a
- * page can forbid that, and an engine has limits of its own. A main thread need not wait
- * for it: Chrome refuses there only what is over 8 MB, and a module is one function of
- * some kilobytes.
+ * Makes a module of its bytes, and says where in the table its function is; or 0 where
+ * the host will not: an engine has limits of its own, on modules and on the table. (A
+ * page whose policy forbids it has no libsimlin either.) A main thread need not wait for
+ * a module: Chrome refuses there only what is over 8 MB, and one is a function of some
+ * kilobytes.
  */
-function make(bytes: Uint8Array<ArrayBuffer>): WebAssembly.ExportValue | null {
+function make(table: WebAssembly.Table, free: number[], bytes: Uint8Array<ArrayBuffer>): number {
   try {
     const module = new WebAssembly.Module(bytes);
     const engine = getExports() as unknown as WebAssembly.ModuleImports;
-    return new WebAssembly.Instance(module, { engine }).exports.run;
-  } catch {
-    return null;
+    const { run } = new WebAssembly.Instance(module, { engine }).exports;
+    const place = free.pop() ?? table.grow(1);
+    table.set(place, run);
+    return place;
+  } catch (error) {
+    if (when === 'always') {
+      throw error;
+    }
+    return 0;
   }
 }
 
@@ -83,16 +93,14 @@ export function generateFor(sim: SimlinSimPtr): void {
   try {
     let bytes: number;
     while ((bytes = exports.simlin_generated_next(sim, outLen)) !== 0) {
-      const run = make(new Uint8Array(getMemory().buffer, bytes, readOutUsize(outLen)) as Uint8Array<ArrayBuffer>);
-      if (run === null) {
+      const module = new Uint8Array(getMemory().buffer, bytes, readOutUsize(outLen)) as Uint8Array<ArrayBuffer>;
+      const place = make(table, places, module);
+      exports.simlin_generated_made(place);
+      if (place === 0) {
         // What stopped this one stops the next too, so none is tried again.
         when = 'never';
-        exports.simlin_generated_made(0);
         break;
       }
-      const place = places.pop() ?? table.grow(1);
-      table.set(place, run);
-      exports.simlin_generated_made(place);
     }
   } finally {
     free(outLen);
