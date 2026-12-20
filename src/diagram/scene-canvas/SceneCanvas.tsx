@@ -15,7 +15,7 @@ import { Hand, type HandProps } from './hand';
 import { NameEditor } from './NameEditor';
 import { paint, type Marks } from './paint';
 import type { DiagramSession } from './session';
-import { themeOf } from './theme';
+import { LABEL_FONTS, LABEL_WEIGHTS, themeOf } from './theme';
 
 import styles from './SceneCanvas.module.css';
 
@@ -165,8 +165,25 @@ export const SceneCanvas = React.memo(function SceneCanvas(props: SceneCanvasPro
     pinches.forEach((name) => box.addEventListener(name, pinch, { passive: false }));
     box.addEventListener('transitionrun', again);
     window.addEventListener('keydown', escape);
-    // A label painted before its font arrived is in another.
+    // A label painted before its font arrived is in another. Not every browser
+    // tells of a font that only a canvas uses (WebKit does not), so it is asked for.
     document.fonts?.addEventListener('loadingdone', again);
+    for (const weight of LABEL_WEIGHTS) {
+      document.fonts?.load(`${weight} 12px ${LABEL_FONTS}`).then(again, () => {});
+    }
+    // A browser can take back what was painted, from a page that is not seen
+    // or when the graphics card starts over.
+    surface.addEventListener('contextrestored', again);
+    document.addEventListener('visibilitychange', again);
+    // The box is as large as it was on a screen that is finer or coarser.
+    let screen: MediaQueryList | undefined;
+    const anotherScreen = (): void => {
+      screen?.removeEventListener('change', anotherScreen);
+      screen = window.matchMedia?.(`(resolution: ${window.devicePixelRatio}dppx)`);
+      screen?.addEventListener('change', anotherScreen);
+      again();
+    };
+    anotherScreen();
     return () => {
       made.dispose();
       hand.current = undefined;
@@ -176,6 +193,9 @@ export const SceneCanvas = React.memo(function SceneCanvas(props: SceneCanvasPro
       box.removeEventListener('transitionrun', again);
       window.removeEventListener('keydown', escape);
       document.fonts?.removeEventListener('loadingdone', again);
+      surface.removeEventListener('contextrestored', again);
+      document.removeEventListener('visibilitychange', again);
+      screen?.removeEventListener('change', anotherScreen);
     };
   }, [session]);
 

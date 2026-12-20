@@ -4,6 +4,8 @@
 
 /** What names on a diagram are written in: Roboto, and where the page has none, what `.canvas text` falls back to. */
 export const LABEL_FONTS = "'Roboto', 'Open Sans', 'Arial', sans-serif";
+/** How heavy the names of variables, and of groups, are written (`docs/design/diagram-scene.md`). */
+export const LABEL_WEIGHTS: readonly number[] = [300, 500];
 
 /** The colours of a diagram, by what they are for. */
 export interface DiagramTheme {

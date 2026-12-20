@@ -332,21 +332,73 @@ describe('the new diagram editor', () => {
     expect(p.selections).toEqual([]);
   });
 
-  it('D3: is painted again when a font has come, and as fine as the screen is', async () => {
-    const fonts = new EventTarget();
-    Object.defineProperty(document, 'fonts', { configurable: true, value: fonts });
-    const ratio = rs.spyOn(window, 'devicePixelRatio', 'get').mockReturnValue(2);
-    const p = await Person.open('scene', PROJECT);
-    const { width, height } = p.surface() as HTMLCanvasElement;
-    expect([width, height]).toEqual([2000, 2000]);
-    const paints = p.paints();
-    p.frame();
-    expect(p.paints()).toBe(paints);
-    fonts.dispatchEvent(new Event('loadingdone'));
-    p.frame();
-    expect(p.paints()).toBe(paints + 1);
-    ratio.mockRestore();
-    delete (document as unknown as Record<string, unknown>).fonts;
+  describe('is painted again', () => {
+    const size = (p: Person): number[] => {
+      const { width, height } = p.surface() as HTMLCanvasElement;
+      return [width, height];
+    };
+    /** Holds that an event on something has the diagram painted once more, and that nothing else does. */
+    const again = (p: Person, from: EventTarget, name: string): void => {
+      p.frame();
+      const paints = p.paints();
+      p.frame();
+      expect(p.paints()).toBe(paints);
+      from.dispatchEvent(new Event(name));
+      p.frame();
+      expect(p.paints()).toBe(paints + 1);
+    };
+
+    it('D3: when a font has come, which it asks for', async () => {
+      const asked = new Map<string, () => void>();
+      const load = (font: string): Promise<void> => new Promise((come) => asked.set(font, come));
+      const fonts = Object.assign(new EventTarget(), { load });
+      Object.defineProperty(document, 'fonts', { configurable: true, value: fonts });
+      const p = await Person.open('scene', PROJECT);
+      again(p, fonts, 'loadingdone');
+      // What names, and what groups, are written in.
+      expect([...asked.keys()].map((font) => font.slice(0, font.indexOf(',')))).toEqual([
+        "300 12px 'Roboto'",
+        "500 12px 'Roboto'",
+      ]);
+      for (const come of asked.values()) {
+        const paints = p.paints();
+        come();
+        await Promise.resolve();
+        p.frame();
+        expect(p.paints()).toBe(paints + 1);
+      }
+      delete (document as unknown as Record<string, unknown>).fonts;
+    });
+
+    it('D15: when the browser took what was painted, or the page is seen again', async () => {
+      const p = await Person.open('scene', PROJECT);
+      again(p, p.surface()!, 'contextrestored');
+      again(p, document, 'visibilitychange');
+    });
+
+    it('D15: as fine as the screen it is on, and again on another', async () => {
+      const screens: Array<{ query: string; listeners: EventTarget }> = [];
+      const matchMedia = (query: string): EventTarget => {
+        const listeners = new EventTarget();
+        screens.push({ query, listeners });
+        return listeners;
+      };
+      Object.defineProperty(window, 'matchMedia', { configurable: true, value: matchMedia });
+      const ratio = rs.spyOn(window, 'devicePixelRatio', 'get').mockReturnValue(2);
+      const p = await Person.open('scene', PROJECT);
+      expect(size(p)).toEqual([2000, 2000]);
+      for (const [from, to] of [
+        [2, 1.5],
+        [1.5, 1],
+      ]) {
+        ratio.mockReturnValue(to);
+        const { query, listeners } = screens[screens.length - 1];
+        expect(query).toBe(`(resolution: ${from}dppx)`);
+        again(p, listeners, 'change');
+        expect(size(p)).toEqual([1000 * to, 1000 * to]);
+      }
+      delete (window as unknown as Record<string, unknown>).matchMedia;
+    });
   });
 
   for (const [what, held, reach] of [
@@ -483,20 +535,6 @@ describe('the new diagram editor', () => {
       expect(p.root.querySelector('[data-simlin-details-slot]')!.contains(document.activeElement)).toBe(true);
     });
 
-    it('is not finished by the Enter that takes what an input method offers', async () => {
-      const p = await Person.open('scene', PROJECT);
-      await typed(p, 'a name');
-      const field = document.activeElement!;
-      act(() => {
-        fireEvent.keyDown(field, { key: 'Enter', isComposing: true });
-      });
-      expect(p.naming()).toBe('typed');
-      act(() => {
-        fireEvent.keyDown(field, { key: 'Enter' });
-      });
-      expect(p.naming()).toBeUndefined();
-    });
-
     // A browser may leave the keyboard where it is on a click (Safari does, on
     // a button), and so may a screen reader.
     for (const [what, click] of [
@@ -521,6 +559,26 @@ describe('the new diagram editor', () => {
         expect(p.names().has('A')).toBe(true);
         const child = (await p.project()).models.find(({ name }) => name === 'child')!;
         expect(child.auxiliaries.map(({ name }) => name)).toEqual(['typed']);
+      });
+    }
+
+    // An input method takes Enter for what it offers, and Escape to give that
+    // up. Safari says so by the key's code alone: it ends the composition first.
+    // https://www.w3.org/TR/uievents/#determine-keydown-keyup-keyCode
+    for (const [browser, composing] of [
+      ['most browsers', { isComposing: true }],
+      ['Safari', { keyCode: 229 }],
+    ] as const) {
+      it(`is not done or given up by a key of an input method in ${browser}`, async () => {
+        const p = await Person.open('scene', PROJECT);
+        await typed(p, 'a name');
+        for (const key of ['Enter', 'Escape']) {
+          act(() => void fireEvent.keyDown(document.activeElement!, { key, ...composing }));
+          expect(p.naming()).toBe('typed');
+        }
+        p.enter();
+        expect(p.naming()).toBeUndefined();
+        expect(await names(p)).toEqual(['typed', 'y', 'z']);
       });
     }
 

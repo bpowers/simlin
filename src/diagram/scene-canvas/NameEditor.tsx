@@ -56,8 +56,12 @@ export function NameEditor(props: NameEditorProps): React.ReactElement {
   const left = { start: x - PADDING * zoom, middle: x - width / 2, end: x - width + PADDING * zoom }[label.anchor];
 
   const handleKeyDown = (e: React.KeyboardEvent): void => {
-    // Enter while an input method is open takes what it offers.
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+    // Keys that go to an input method, which 229 stands for where the browser
+    // ends the composition first.
+    if (e.nativeEvent.isComposing || e.keyCode === 229) {
+      return;
+    }
+    if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       props.onDone();
     } else if (e.key === 'Escape') {
