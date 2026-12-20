@@ -6,6 +6,7 @@
 
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
+import { rectanglesOn } from './pdf';
 import { Site } from './site';
 
 let site: Site;
@@ -84,6 +85,24 @@ test('is drawn as wide as its place, follows it, and leaves the page its scrolli
   expect(Math.abs((await box()).height - wide.height / 2)).toBeLessThan(1);
   await sharp();
   expect(await canvas.evaluate((el) => window.getComputedStyle(el.parentElement!).touchAction)).toBe('auto');
+});
+
+test('goes on paper whole, as wide as there is room', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'only Chromium prints for a test');
+  await embed(page, 'width: 100%');
+  const canvas = page.locator('canvas');
+  await expect.poll(() => results(canvas)).toBeGreaterThan(50);
+  const across = await canvas.evaluate((el) => parseFloat(el.parentElement!.style.aspectRatio));
+  // Letter, upright, is 612 points wide, and the window is wider. Stocks are 45 by 35, as nothing else is.
+  const pdf = await page.pdf({ format: 'Letter' });
+  const stocks = rectanglesOn(pdf).filter(({ sides }) => Math.abs(sides - 45 / 35) < 0.001);
+  expect(stocks.length).toBeGreaterThan(2);
+  for (const { width, height } of stocks) {
+    expect(width).toBeCloseTo((45 * 612) / across, 0);
+    expect(width / height).toBeCloseTo(45 / 35, 2);
+  }
+  // On the screen it is as it was.
+  await expect.poll(async () => (await canvas.boundingBox())!.width).toBeCloseTo(1280, 0);
 });
 
 test('several on one page are drawn by one engine, each with its results', async ({ page }) => {

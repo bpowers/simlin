@@ -21,6 +21,9 @@ import styles from './StaticDiagram.module.css';
 
 type Results = ReadonlyMap<string, readonly Series[]>;
 
+/** How many points a picture has for each of the page's when it goes on paper, which is finer than a screen. */
+const PRINTED = 3;
+
 /** What a diagram takes up, with some room around it, as in the engine's SVG of it. */
 function frameOf({ left, top, right, bottom }: SceneRect): { x: number; y: number; width: number; height: number } {
   const [x, y] = [Math.floor(left) - 10, Math.floor(top) - 10];
@@ -101,21 +104,27 @@ export function StaticDiagram({ project }: StaticDiagramProps): React.ReactEleme
       series: (ident) => results?.get(ident),
       hasWarning: () => false,
     };
-    const draw = (): void => {
+    const draw = (fine?: number): void => {
       const size = { width: holder.clientWidth, height: holder.clientHeight };
       const zoom = Math.min(size.width / frame.width, size.height / frame.height);
       if (zoom > 0) {
-        const ratio = fitToScreen(surface, size);
+        const ratio = fitToScreen(surface, size, fine);
         paint(ctx, picture, themeOf(holder), { x: -frame.x, y: -frame.y, zoom }, size, ratio, marks);
       }
     };
     draw();
-    const observer = new ResizeObserver(draw);
+    const again = (): void => draw();
+    const observer = new ResizeObserver(again);
     observer.observe(holder);
-    const leaveIt = keepPainted(holder, surface, draw);
+    const leaveIt = keepPainted(holder, surface, again);
+    const print = (): void => draw(PRINTED);
+    window.addEventListener('beforeprint', print);
+    window.addEventListener('afterprint', again);
     return () => {
       observer.disconnect();
       leaveIt();
+      window.removeEventListener('beforeprint', print);
+      window.removeEventListener('afterprint', again);
     };
   }, [drawn, results]);
 

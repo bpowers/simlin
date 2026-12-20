@@ -15,12 +15,12 @@
  */
 
 import * as fs from 'node:fs';
-import { inflateSync } from 'node:zlib';
 
 import { expect, test, type Page } from '@playwright/test';
 
 import type { JsonModel, JsonViewElement } from '@simlin/engine';
 
+import { rectanglesOn } from './pdf';
 import { holdWorker, Site } from './site';
 
 let site: Site;
@@ -394,47 +394,6 @@ test('on a slow line the page says that it loads, until the diagram is there', a
   }
 });
 
-/** The rectangles drawn on a page of a PDF, as wide and as high as they are on paper. */
-function rectangles(pdf: Buffer): Array<{ width: number; height: number; sides: number }> {
-  const found: Array<{ width: number; height: number; sides: number }> = [];
-  for (let at = pdf.indexOf('stream\n'); at !== -1; at = pdf.indexOf('stream\n', at + 1)) {
-    let text: string;
-    try {
-      text = inflateSync(pdf.subarray(at + 7)).toString('latin1');
-    } catch {
-      // The word is in `endstream` too, and in what is not compressed.
-      continue;
-    }
-    // How long what is one unit across and one unit down comes out.
-    const outer: Array<[number, number]> = [];
-    let scale: [number, number] = [1, 1];
-    const numbers: number[] = [];
-    for (const token of text.split(/\s+/)) {
-      const [a, , , d] = numbers.slice(-6);
-      const [x, y, width, height] = numbers.slice(-4);
-      if (token === 'q') {
-        outer.push(scale);
-      } else if (token === 'Q') {
-        scale = outer.pop() ?? [1, 1];
-      } else if (token === 'cm') {
-        scale = [scale[0] * a, scale[1] * d];
-      } else if (token === 're' && x !== undefined && y !== undefined) {
-        found.push({
-          width: Math.abs(width * scale[0]),
-          height: Math.abs(height * scale[1]),
-          sides: width / height,
-        });
-      }
-      if (/^-?[\d.]+$/.test(token)) {
-        numbers.push(Number(token));
-      } else {
-        numbers.length = 0;
-      }
-    }
-  }
-  return found;
-}
-
 test('on paper there is the diagram alone, whole, in its own shape', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'only Chromium prints for a test');
   await site.keepFile('printed', 'default_projects/fishbanks/model.xmile');
@@ -443,7 +402,7 @@ test('on paper there is the diagram alone, whole, in its own shape', async ({ pa
   // Letter, upright: 612 by 792 points.
   const pdf = await page.pdf({ format: 'Letter', printBackground: true });
   // Stocks are 45 by 35, as nothing else is, and the window is 1280 across.
-  const stocks = rectangles(pdf).filter(({ sides }) => Math.abs(sides - 45 / 35) < 0.001);
+  const stocks = rectanglesOn(pdf).filter(({ sides }) => Math.abs(sides - 45 / 35) < 0.001);
   expect(stocks.length).toBeGreaterThan(2);
   for (const { width, height } of stocks) {
     expect(width / height).toBeCloseTo(45 / 35, 2);

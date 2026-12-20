@@ -38,6 +38,7 @@ The rules behind the entries are in [the editing core's design](/docs/design-pla
 - **D12. A drag redraws** only what changes, and unchanged elements keep their drawing.
   Tested: `scene-canvas-picture.test.ts`; how fast that is on the largest model, `src/notebook-widget/e2e/diagram-editing-perf.spec.ts`.
 - **D13. A still picture** (`StaticDiagram`, and so the `sd-model` embed) draws the diagram to its own bounds, in the light theme's colours, and answers to nothing.
+  On paper it is whole, as wide as there is room.
   Tested: `static-diagram.test.tsx`, `src/app/e2e/embed.spec.ts`.
 - **D14. The pointer** becomes a hand over an end of a flow or link that can be taken hold of.
   Tested: `diagram-behaviours.test.tsx`.

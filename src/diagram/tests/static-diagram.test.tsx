@@ -7,7 +7,7 @@
 import { describe, it, expect, afterEach, beforeAll, rs } from '@rstest/core';
 
 import * as React from 'react';
-import { act, cleanup, render, type RenderResult } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, type RenderResult } from '@testing-library/react';
 
 import { Project } from '@simlin/engine';
 
@@ -92,6 +92,20 @@ describe('a still diagram', () => {
       expect(painted.transform()).toEqual({ scale: zoom, x: -Number(x) * zoom, y: -Number(y) * zoom });
       expect([canvas.width, canvas.height]).toEqual(size);
     }
+  });
+
+  it('is painted finer while the page is printed, and as before afterwards', async () => {
+    const { container, painted } = await show(RUNS);
+    const canvas = container.querySelector('canvas')!;
+    resizeTo(400, 300);
+    const { scale } = painted.transform();
+    fireEvent(window, new Event('beforeprint'));
+    expect([canvas.width, canvas.height]).toEqual([1200, 900]);
+    expect(painted.transform().scale).toBe(3 * scale);
+    expect(lines(painted)).toBe(9);
+    fireEvent(window, new Event('afterprint'));
+    expect([canvas.width, canvas.height]).toEqual([400, 300]);
+    expect(painted.transform().scale).toBe(scale);
   });
 
   it('mounts twice, as React`s strict mode has it, and lets go of both projects', async () => {

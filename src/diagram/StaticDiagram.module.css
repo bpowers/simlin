@@ -14,6 +14,14 @@
   display: block;
 }
 
+/* Nobody measures the paper: what was painted takes the width it has there. */
+@media print {
+  .still canvas {
+    width: 100% !important;
+    height: auto !important;
+  }
+}
+
 .failed {
   margin: 0;
   padding: var(--spacing-2);
