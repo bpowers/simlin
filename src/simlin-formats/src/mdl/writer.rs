@@ -3512,8 +3512,8 @@ fn format_sketch_name(name: &str) -> String {
     format_mdl_ident(&unquoted_display(name))
 }
 
-/// Number of `type 1` pipe-connector records `write_flow_pipe_connectors`
-/// emits for `flow`, whose ends `cut` says the segment cannot draw.
+/// Number of `type 1` pipe-connector records
+/// `write_flow_pipe_connectors_with_context` emits for `flow`, whose ends `cut` says the segment cannot draw.
 ///
 /// This MUST stay in lockstep with `write_flow_pipe_connectors_with_context`:
 /// `SketchUidRemap::dense_for_segment` reserves a contiguous UID block of this

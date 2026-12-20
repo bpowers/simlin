@@ -22,19 +22,15 @@ use crate::common::{expect_error_code, expect_no_error, open_project_from_datamo
 /// 3. After `run_to_end` (the run has been consumed into results): a constant
 ///    override is ACCEPTED and staged -- it does not alter the saved results,
 ///    but applies to the run recreated by the next `simlin_sim_reset` (the
-///    documented contract; see also `test_libsimlin_set_value_when_vm_is_none`).
+///    documented contract; see also `test_set_value_when_there_is_no_run`).
 ///    Non-constants still reject with BadOverride and unknown names with
 ///    DoesNotExist on that no-run path.
 /// 4. After reset + rerun the staged override is visible in the new results.
 ///
 /// Phases 2 and 3 are the two branches of `simlin_sim_set_value`: with a live
-/// run it delegates to `Run::set_value`, and without one it re-derives the same
-/// verdicts from `CompiledSimulation::is_constant_offset`. Both are covered
-/// here so the pair cannot drift apart.
-///
-/// An earlier revision asserted phase 3 fails with NotSimulatable; that
-/// reflected a long-gone API and never actually ran (the fixture path was
-/// stale, so the whole test silently skipped).
+/// run it delegates to `Run::set_value`, and without one it asks the simulation
+/// (`Simulation::is_settable`). Both are covered here so the pair cannot drift
+/// apart.
 #[test]
 fn test_set_value_phases() {
     // Load the SIR project fixture. This must be a hard failure, not a skip:
@@ -640,7 +636,7 @@ fn test_libsimlin_set_value_survives_run_to_end() {
 }
 
 #[test]
-fn test_libsimlin_set_value_when_vm_is_none() {
+fn test_set_value_when_there_is_no_run() {
     let dm = build_population_datamodel();
     unsafe {
         let (proj, model, sim) = create_test_sim(&dm);
@@ -1580,14 +1576,10 @@ fn test_set_value_on_conveyor_driven_flow_rejected() {
 
 /// End-to-end FFI proof (F12) that a stock marked as BOTH a conveyor and a queue
 /// is rejected -- loudly, naming the stock -- through the production
-/// `simlin_sim_new` path, rather than silently building both a conveyor and a
-/// queue plan over the same stock+outflow and mis-simulating. This exercises the
-/// full round-trip: the XMILE reader preserves both markers, protobuf carries them
-/// side by side, and the unified special-stock build path rejects the conflict up
-/// front. `simlin_sim_new` defers a compile error into the sim's `vm_error` (it
-/// returns a non-null sim), so the rejection surfaces on the first run. The wire
-/// error code collapses to `Generic` (the wire enum does not track the engine's
-/// growing conveyor/queue tail), so we assert on the message naming the stock.
+/// `simlin_sim_new` path. This exercises the full round-trip: the XMILE reader
+/// preserves both markers, protobuf carries them side by side, and the compiler
+/// refuses the stock. `simlin_sim_new` returns a non-null sim all the same, and the
+/// refusal surfaces on the first run, naming the stock.
 #[test]
 fn test_stock_with_both_conveyor_and_queue_rejected_via_ffi() {
     let xml = r#"<?xml version="1.0" encoding="utf-8"?>

@@ -45,7 +45,7 @@ pub(crate) struct ModelRead {
 /// "nothing reads this constant" is false of them.
 ///
 /// What a variable's texts name, a stock's flows and what a module is connected
-/// to are the compiler's to say (`simulation::reads`). A name the model
+/// to are the compiler's to say (`simlin_engine::reads`). A name the model
 /// does not have (an equation's misspelling, a flow a stock lists that is gone)
 /// is the reader's error, which its diagnostics report, not a read of anything.
 ///

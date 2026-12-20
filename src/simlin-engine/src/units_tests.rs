@@ -3,8 +3,7 @@
 // Version 2.0, that can be found in the LICENSE file.
 
 //! What a host is told of a project's units. The rules of units have their tests
-//! in simlin-compiler, and what the other engine says of the corpus is held to
-//! it by simlin-tests' `units_side_by_side`.
+//! in simlin-compiler, and what is said of the corpus is recorded in simlin-tests.
 
 use simlin_base::datamodel::{self, UnitMap};
 

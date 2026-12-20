@@ -623,7 +623,7 @@ impl TryFrom<project_io::variable::Equation> for Equation {
         // `dimension_names` and each element's `subscript` are STRUCTURED ident
         // references (dimension/element names), not free equation text, and are
         // matched symmetrically through `canonicalize` against the dimension
-        // DECLARATION (`get_dimensions` in variable.rs). They must be migrated
+        // DECLARATION. They must be migrated
         // exactly like the declaration so a pre-#559 raw-`.` literal period
         // resolves on both sides (#690); migrating only one side yields
         // `fig·_3 != fig‥_3` -> `BadDimensionName` / a 0.0 element fallback. The
@@ -1367,8 +1367,7 @@ fn test_aux_ident_literal_period_migrated_on_deserialize() {
 /// same way the matching DECLARATION (`Dimension.name`/elements) is. These are
 /// structured ident lists (not free equation text), stored by 2022 in raw-`.`
 /// canonical form and matched symmetrically through `canonicalize` on both
-/// sides (`get_dimensions` in variable.rs compares `canonicalize(reference) ==
-/// canonicalize(dim.name())`). Migrating only the declaration would corrupt the
+/// sides. Migrating only the declaration would corrupt the
 /// reference asymmetrically (`fig·_3 != fig‥_3`) and yield `BadDimensionName`.
 #[test]
 fn test_equation_dimension_and_subscript_references_migrated_on_deserialize() {
@@ -3279,8 +3278,8 @@ fn test_module_reference_src_dst_not_migrated_690() {
 /// with a literal-period DIMENSION name "Fig. 3" (stored canonical `fig._3`)
 /// plus an Apply-to-All variable over it. The dimension DECLARATION and the
 /// equation's `dimension_names` REFERENCE must migrate consistently, or
-/// `get_dimensions` (variable.rs) sees `canonicalize(declaration)=fig‥_3 !=
-/// canonicalize(reference)=fig·_3` and fails with `BadDimensionName`.
+/// `canonicalize(declaration)=fig‥_3 != canonicalize(reference)=fig·_3` and the
+/// compiler says `BadDimensionName`.
 #[test]
 fn test_period_dimension_name_simulates_after_deserialize_690() {
     use simlin_engine::test_common::TestProject;

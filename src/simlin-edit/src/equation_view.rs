@@ -17,8 +17,7 @@
 //! makes of it, and nothing is resolved but what a host needs to draw a
 //! reference: whether the model has the variable and how the model spells it,
 //! and what each index inside brackets names on the axis it indexes (an
-//! element first, then a dimension, the compiler's precedence,
-//! `dimensions::resolve_axis_index_name`). Where the grouping rule every
+//! element first, then a dimension, the compiler's precedence). Where the grouping rule every
 //! printer applies (`ast::needs_parens`) puts parentheses, the tree has a
 //! `group` node, so a host needs no precedence table of its own.
 //!
@@ -554,7 +553,7 @@ impl Scope<'_> {
             },
             IndexExpr0::Expr(Expr0::Var(name, loc)) => {
                 // An element of the axis first, then a dimension: the
-                // compiler's precedence (`dimensions::resolve_axis_index_name`).
+                // compiler's precedence.
                 if let Some(axis) = axis
                     && let Some(element) = element_of(axis, name.as_str())
                 {

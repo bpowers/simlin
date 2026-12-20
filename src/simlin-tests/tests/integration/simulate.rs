@@ -1085,21 +1085,15 @@ fn cell(row: &HashMap<String, f64>, name: &str) -> f64 {
         .unwrap_or_else(|| panic!("{name} missing from results"))
 }
 
-/// A repeated active dimension is TWO axes, and each occurrence is supplied by
-/// its own.
+/// A dimension that an equation is over twice is TWO axes, and each occurrence is
+/// supplied by its own.
 ///
-/// The allocation `dimensions::match_axes_partial` performs is POSITIONAL, so
-/// `o[D,D] = square[*,*]` over `square[D,D]` pairs view axis 0 with active axis
-/// 0 and view axis 1 with active axis 1, and `o[d_i,d_j]` is `square[d_i,d_j]`.
-/// Keyed by dimension NAME instead, the two `D` occurrences collapse onto
-/// whichever was inserted last and every element reads the DIAGONAL
-/// `square[d_j,d_j]`: `o[d1,d2]` was 22 rather than 12, a silent wrong row.
+/// `o[D,D] = square[*,*]` over `square[D,D]` pairs the first of each and the second
+/// of each, so `o[d_i,d_j]` is `square[d_i,d_j]`, and not the diagonal.
 ///
-/// `o_vec[D,D] = vec[*]` has one source axis and two candidate targets, so the
-/// tie is broken WITHIN the exact-name rule by target order -- the first. That
-/// is the element the subscript-less spelling `o_vec_bare[D,D] = vec` reads, so
-/// the two agree; keyed by name they disagreed, the starred one reading
-/// `vec[d_j]` and the bare one `vec[d_i]`.
+/// `o_vec[D,D] = vec[*]` has one source axis and two candidates, of which it takes
+/// the first. That is the element the subscript-less spelling `o_vec_bare[D,D] =
+/// vec` reads, so the two agree.
 ///
 /// Values are derived from the rules rather than from a run: `square[d_i,d_j]`
 /// is `10i+j`, `vec[d_k]` is `10^(k-1)`, and `o_mul` is their product at the
@@ -1311,22 +1305,12 @@ fn arrays_go_together_through_a_declared_mapping() {
     }
 }
 
-/// Within the mapping rung, a source axis takes the FIRST TARGET any of the
-/// rung's sub-rules relates it to.
+/// Of the dimensions that a mapping relates it to, a flow's goes with the FIRST that
+/// its stock is over, whichever way round the mapping is declared.
 ///
-/// A stock's flow wiring is what reaches the implicit-axis allocation from
-/// production (`Context::fold_flows`), so the fixture is an inflow rather than
-/// an aux equation. `level[T1,T2]` with an inflow `flow[S]`, `S -> T2` and
-/// `T1 -> S`: `T1` is the first target, and the REVERSE sub-rule relates it to
-/// `S`, so `S` pairs with `T1` and `level[t_i,u_j]` accumulates `flow[s_i]`.
-/// Staging the sub-rules across all targets instead -- forward and
-/// forward-to-a-parent for every target, then reverse for every target -- makes
-/// `S` take `T2` by its own declared `maps_to`, and `level[t_i,u_j]`
-/// accumulated `flow[s_j]`: `level[t1,u2]` was 2 where it is now 1.
-///
-/// Neither ordering is more correct than the other; unifying them is the point,
-/// and target order is what the other matchers already used. With `dt` = 1 over
-/// one step the stock's final value IS its inflow.
+/// `level[T1,T2]` has an inflow `flow[S]`, with `S -> T2` and `T1 -> S`: `T1` is the
+/// first, so `level[t_i,u_j]` accumulates `flow[s_i]`. The order is Simlin's own.
+/// With `dt` = 1 over one step the stock's final value IS its inflow.
 #[test]
 fn a_source_axis_takes_the_first_target_the_mapping_rung_relates_it_to() {
     let datamodel = simlin_engine::test_common::TestProject::new("mapping_suborder")
@@ -2241,7 +2225,7 @@ fn simulates_lookup_arrayed() {
 
 /// Per-element lookups against Vensim's own run, one of them listed out of x
 /// order: `lookup2dim[B,E]((2,-3),(1,-7),(0,-1))`, which Vensim reads as the
-/// curve through its points in x order (`variable::parse_table`).
+/// curve through its points in x order.
 #[test]
 fn simulates_subscripted_lookups_mdl() {
     simulate_mdl_path(
@@ -2343,8 +2327,7 @@ fn vensims_documented_lookup_examples_simulate_as_documented() {
 }
 
 /// A graphical function's `type` is read from XMILE and decides how the
-/// variable that holds it reads it: XMILE 1.0 section 3.1.4, quoted on
-/// `LookupMode::of_kind`. The points are `(0,0), (1,10), (2,10)`.
+/// variable that holds it reads it: XMILE 1.0 section 3.1.4. The points are `(0,0), (1,10), (2,10)`.
 #[test]
 fn an_xmile_graphical_functions_type_decides_how_it_is_read() {
     let model = |gf_type: &str, input: &str| {

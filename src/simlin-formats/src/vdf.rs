@@ -3045,7 +3045,7 @@ mod tests {
         }
     }
 
-    // ---- Section-6 tests (previously in vdf/tests/section6_tests.rs) ----
+    // ---- Section-6 tests ----
 
     #[test]
     fn test_section6_ref_stream_counts() {

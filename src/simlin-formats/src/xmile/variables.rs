@@ -2056,8 +2056,7 @@ mod queue_tests {
     }
 
     /// A stock carrying BOTH a `<conveyor>` block and a `<queue/>` marker is a
-    /// type conflict the COMPILER rejects (F12,
-    /// [`simlin_base::common::ErrorCode::StockBothConveyorAndQueue`]), but the READER
+    /// type conflict the COMPILER rejects, but the READER
     /// must stay faithful: it parses both markers onto the stock and the writer
     /// re-emits both. Rejection is deliberately a compile-time concern, not a
     /// parse-time one, so the reader never silently drops one marker (which would

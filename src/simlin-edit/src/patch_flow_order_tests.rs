@@ -322,7 +322,7 @@ fn every_operation_leaves_a_stocks_flows_in_the_order_they_were_given() {
 
 /// A queue feeding a capacity-limited conveyor, with an `<overflow/>` second
 /// outflow. `balk` sorts before `into_belt`, and an overflow may never be a
-/// queue's first outflow (`ErrorCode::QueueOverflowNotOnQueue`).
+/// queue's first outflow (XMILE 1.0 section 4.3).
 const QUEUE_WITH_OVERFLOW: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <xmile version="1.0" xmlns="http://docs.oasis-open.org/xmile/ns/XMILE/v1.0">
   <header><name>overflow</name><vendor>t</vendor><product version="1.0">t</product></header>

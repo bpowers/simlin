@@ -286,8 +286,8 @@ pub enum Equation {
         // When Some, this equation applies to all elements not in the Vec above.
         Option<String>,
         // True when this arrayed equation was derived from EXCEPT syntax during
-        // MDL conversion. Drives `apply_default_to_missing` in the AST layer,
-        // replacing the old text-comparison heuristic.
+        // MDL conversion: an element with no equation of its own then has the
+        // default.
         bool,
     ),
 }
@@ -2163,15 +2163,13 @@ pub struct Dimension {
     ///
     /// **Important**: Dimension mappings are only supported for named dimensions
     /// (those with explicit element names). Indexed dimensions (numeric subscripts)
-    /// cannot have mappings - the engine will return None from `get_maps_to` for
-    /// indexed dimensions. Additionally, both dimensions in a mapping must have
+    /// cannot have mappings - the engine reads none of them. Additionally, both dimensions in a mapping must have
     /// the same number of elements for valid positional correspondence.
     pub mappings: Vec<DimensionMapping>,
     /// The dimension this one is a part of.
     ///
     /// For an indexed dimension: if `SubIndex(3)` is a subdimension of
-    /// `FullIndex(5)`, then `parent = Some("FullIndex")`, which is what lets
-    /// `compute_subdimension_relation` resolve the pair. A named one is part
+    /// `FullIndex(5)`, then `parent = Some("FullIndex")`, which is all that says so. A named one is part
     /// of any dimension that has all its elements, declared or not; its parent
     /// says that its elements keep their numbers in the whole. Where an equation
     /// reads the dimension's name as a value, that is the number it gets

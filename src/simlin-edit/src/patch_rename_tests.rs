@@ -432,9 +432,8 @@ fn assert_same_run_in(
     to: &str,
 ) {
     let (from, to) = (canonicalize(from), canonicalize(to));
-    // A call of a macro instantiates the macro's model under a name a parse
-    // synthesized (`$⁚{parent}⁚{n}⁚{macro}`, `capture::synthetic_ident`, with
-    // a trailing `⁚{element}` per element), which only the run's names show.
+    // A call of a macro instantiates the macro's model under a name of the
+    // compiler's, which only the run's names show.
     let model_key = canonicalize(model);
     let mut paths = instance_paths(project, model);
     for name in before.keys() {

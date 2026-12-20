@@ -2323,9 +2323,8 @@ mod macro_tests {
     /// order (here the body var `intermediate` would sit before the ports
     /// `input`/`parameter` while canonical order interleaves them), so
     /// without the reader sorting the macro model its protobuf round-trip is
-    /// lossy and every wired `.xmile` macro fixture trips
-    /// `assert_eq!(datamodel_project, datamodel_project2)` in
-    /// `simulate_path_with`.
+    /// lossy, and simlin-tests, which holds every fixture to surviving one, says
+    /// so of every macro fixture.
     #[test]
     fn macro_import_variables_are_canonical_ident_ordered() {
         // The macro_multi_expression fixture shape: a helper body var plus a
@@ -2757,9 +2756,8 @@ mod macro_tests {
 
         // Byte-stable round-trip: a project produced by the reader (`rt`)
         // re-serializes and re-parses to a byte-identical XMILE. This is the
-        // exact invariant `simulate_path_with` enforces for wired fixtures
-        // (`serialized_xmile`/`serialized_xmile2` both derive from the
-        // reader's output). We deliberately do NOT compare against the first
+        // exact invariant simlin-tests holds every fixture to, where both texts
+        // derive from the reader's output. We deliberately do NOT compare against the first
         // `xml`: that was serialized from a hand-built project whose macro
         // body variables are not in canonical-ident order, whereas every
         // reader-produced model (`<model>` and, now, `<macro>`) is

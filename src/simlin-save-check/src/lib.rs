@@ -285,7 +285,7 @@ fn read(
 // field added to that type does not compile here until it is given a place in
 // the meaning or named, with the reason, as no part of it. The comparisons
 // further down destructure the meaning types the same way, so a field that
-// has a place is also compared. `save_check::tests::fields::every_field_is_compared_or_named`
+// has a place is also compared. `every_field_is_compared_or_named`
 // holds each field to its row.
 
 /// Whether two values are the same number: `==`, with NaN the same as NaN

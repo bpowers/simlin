@@ -15,7 +15,7 @@
 //!
 //! A run is fresh while the model has what the run simulated: the project as
 //! a simulation reads it, without its diagrams, notes and units
-//! (`simulation::key`). The revision alone cannot say, since a layout edit
+//! (`simlin_engine::key`). The revision alone cannot say, since a layout edit
 //! advances it and changes no run. The current run is cached for its key, and
 //! a named run keeps the key and revision it was made at, so a reader can tell
 //! a run of the model as it was from one of the model as it is.

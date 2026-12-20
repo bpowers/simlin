@@ -1657,8 +1657,7 @@ fn test_layout_deterministic_per_seed() {
     );
 }
 
-/// The incremental layout path (`incremental_layout` ->
-/// `compute_new_element_positions`) must also be deterministic for a fixed
+/// The incremental layout path (`incremental_layout`) must also be deterministic for a fixed
 /// model + patch.  This guards against the same class of HashMap-iteration
 /// nondeterminism in the incremental code paths.
 #[test]

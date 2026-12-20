@@ -26,8 +26,8 @@ fn load_mdl(path: &str) -> simlin_base::datamodel::Project {
     open_vensim(&contents).unwrap_or_else(|e| panic!("parse mdl {path}: {e}"))
 }
 
-/// Crude stdlib-call detector that only looks at the leading token. Used
-/// here so the test does not depend on internal `extract_stdlib_call_info`.
+/// Crude stdlib-call detector that only looks at the leading token, so that the test
+/// depends on nothing internal.
 fn equation_starts_with_stdlib_call(eq: &str) -> bool {
     let trimmed = eq.trim();
     let Some(paren) = trimmed.find('(') else {

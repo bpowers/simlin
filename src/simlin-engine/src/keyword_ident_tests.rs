@@ -297,12 +297,9 @@ fn a_keyword_named_variable_compiles_clean() {
     assert_eq!(7.0, final_value(&project, "c"));
 }
 
-/// GH #976's verified repro. Renaming an UNRELATED variable (`b` -> `bee`)
-/// reprints every dependent equation through `expr2_to_string` -> `print_ident`.
-/// With no keyword clause in `needs_quoting` the reference to `if` came back
-/// bare, so the patched -- and PERSISTED -- datamodel held `bee = if * 2`, which
-/// no longer parses: an edit that touched neither `if` nor its reader silently
-/// destroyed a valid saved model.
+/// GH #976. Renaming an UNRELATED variable (`b` -> `bee`) prints every dependent
+/// equation again (`print_ident`), and a reference to `if` has to keep its quotes:
+/// `bee = if * 2` does not parse, and the patched datamodel is what is saved.
 #[test]
 fn renaming_an_unrelated_variable_preserves_a_keyword_reference() {
     let mut project = read_xmile(KEYWORD_MODEL_VARS);

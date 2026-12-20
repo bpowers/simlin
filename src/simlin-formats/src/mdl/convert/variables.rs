@@ -664,11 +664,9 @@ impl<'input> ConversionContext<'input> {
         // `DataProvider`, the commonest shape in the checked-in corpus -- leaves
         // an empty equation in every slot, and collapsing that yields
         // `ApplyToAll(dims, "")`, which is an `EmptyEquation` error where the
-        // `Arrayed` form imported cleanly. It costs the readers too: a variable
-        // with no parseable equation has no dimensions, so a consumer's
-        // `SUM(v[Dim!])` then fails as `CantSubscriptScalar`. Measured on four
-        // corpus models (`groupon 1-3`, `get_with_missing_values_xlsx`), which
-        // gained failing variables until this test was widened.
+        // `Arrayed` form imports cleanly, and costs the readers too. Four corpus
+        // models have such variables (`groupon 1-3`,
+        // `get_with_missing_values_xlsx`).
         //
         // The gate also asks the SOURCE SPELLING, not just the expanded slots:
         // every LHS subscript must name a subscript RANGE. Coverage arithmetic

@@ -2026,9 +2026,7 @@ mod schema_tests {
     ///
     /// The test never writes: a test that regenerates the artifact it checks
     /// can never fail on drift, and silently rewrites a checked-in doc
-    /// mid-test-run. Regeneration is opt-in through `UPDATE_SCHEMA=1`,
-    /// mirroring the crate's `UPDATE_FRAGMENT_GOLDEN` / `UPDATE_LTM_GOLDEN`
-    /// convention.
+    /// mid-test-run. Regeneration is opt-in through `UPDATE_SCHEMA=1`.
     #[test]
     fn schema_matches_the_checked_in_file() {
         let generated = generate_schema_json();

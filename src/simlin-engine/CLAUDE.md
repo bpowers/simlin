@@ -9,7 +9,7 @@ The diagram layout ([simlin-layout](/src/simlin-layout/CLAUDE.md)), the [save ch
 
 Design references:
 
-- [Engine performance](/docs/design/engine-performance.md) -- the measured profile and how to measure a change
+- [Benchmarks](/docs/dev/benchmarks.md) -- what there is to measure with, and how to measure a change
 - [Loops That Matter](/docs/reference/ltm--loops-that-matter.md) -- the method that loops are scored by
 - [Conveyors](/docs/design/conveyors.md) and [queues](/docs/design/queues.md) -- what each does, and where that is from
 - [XMILE v1.0](/docs/reference/xmile-v1.0.html) -- the interchange spec; grep it before claiming what it says

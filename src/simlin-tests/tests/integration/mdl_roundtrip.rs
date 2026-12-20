@@ -1720,7 +1720,6 @@ const MAX_FIXTURE_BYTES: u64 = 200 * 1024;
 /// shrink coverage with no signal. This floor turns that collapse into a loud
 /// failure. Set well below today's ~209 attempted/re-parseable so ordinary
 /// corpus edits don't trip it, but high enough to catch a real collapse.
-/// (Mirrors the `ltm_corpus_floor_gate` precedent.)
 const MIN_CORPUS_FIXTURES: usize = 200;
 
 /// Fixtures whose writer OUTPUT currently fails to re-parse. Calibrated

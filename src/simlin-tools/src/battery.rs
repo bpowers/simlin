@@ -955,7 +955,7 @@ fn nothing_read(model: &datamodel::Model) -> String {
 }
 
 /// Whether the model declares units on any variable. Unit checking is opt-in
-/// by declaring them (`simulation::units::check`), so a model that
+/// by declaring them (`simlin_engine::units::check`), so a model that
 /// declares none has no unit diagnostics from its equations, whatever they
 /// are; a broken unit definition is the project's and is reported anyway.
 fn declares_units(model: &datamodel::Model) -> bool {

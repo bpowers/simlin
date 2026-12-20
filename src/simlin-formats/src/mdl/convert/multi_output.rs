@@ -5,8 +5,8 @@
 //! Materialization of Vensim multi-output (`:`-list) macro invocations.
 //!
 //! A single-output macro invocation (`total = M(a, b)`) has a plain-text
-//! equivalent and is left as ordinary equation text -- it is expanded later
-//! by `BuiltinVisitor` (Phase 3). A *multi-output* invocation
+//! equivalent and is left as ordinary equation text -- the compiler
+//! reads the call. A *multi-output* invocation
 //! (`total = add3(a, b, c : minv, maxv)`) cannot be expressed as plain text
 //! (a call returns several named values at once), so it is materialized here,
 //! at MDL import, **before** `build_equation` / the XMILE formatter ever sees
@@ -38,10 +38,8 @@
 //!   `{module}.{macro_internal_output_name}` (e.g. `{module}.minval`).
 //!
 //! The module-output reference text uses an ASCII period at the datamodel
-//! layer; `canonicalize()` converts it to U+00B7 only at compile-time parse
-//! (the authoritative Separator convention). The reference then resolves
-//! through the fully-general `get_submodel_offset` machinery exactly like any
-//! other `module.output` reference.
+//! layer; `canonicalize()` converts it to U+00B7 where it is read, and the
+//! reference resolves like any other `module.output` reference.
 
 use std::collections::{HashMap, HashSet};
 

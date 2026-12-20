@@ -559,8 +559,8 @@ enum Written {
 
 /// The names `text` writes, canonically, by a reading of its characters that
 /// shares nothing with the parser: bare words and quoted names, comments
-/// skipped, each with how it is written ([`Written`]). Independent of the dependency query
-/// `model_reads` and `model_links` both read, so what both miss shows here.
+/// skipped, each with how it is written ([`Written`]). Independent of what `model_reads`
+/// asks, so what that misses shows here.
 fn names_written(text: &str) -> BTreeSet<(String, Written)> {
     let chars: Vec<char> = text.chars().collect();
     let mut names = BTreeSet::new();

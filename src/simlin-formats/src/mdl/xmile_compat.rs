@@ -264,12 +264,9 @@ impl XmileFormatter {
         // conversion templates emit, e.g. `SAMPLE IF TRUE(c,in,init)` ->
         // `( IF c THEN in ELSE PREVIOUS(SELF, init) )` (see the
         // `"sample if true"` arm below) -- is deliberately UNTOUCHED: that
-        // `SELF` is always inside `PREVIOUS()`, so the still-needed
-        // `self_allowed` Var arm continues to resolve it (the SAMPLE IF
-        // TRUE MDL round-trip in `writer.rs::recognize_sample_if_true`
-        // depends on it). The scalar `x = PREVIOUS(x, 0)` control instead
-        // resolves via the ordinary `LoadPrev` path (real name, no
-        // `self` token).
+        // `SELF` is always inside `PREVIOUS()`, where the engine reads it (the
+        // SAMPLE IF TRUE MDL round-trip in
+        // `writer.rs::recognize_sample_if_true` depends on it).
         if subscripts.is_empty()
             && let Some(element) = self.element_value(name)
         {

@@ -3666,11 +3666,9 @@ mod tests {
         assert_eq!(TestProject::from_datamodel(project).error_diagnostics(), []);
     }
 
-    /// `canonicalize_module` canonicalized only the module ident, leaving the
-    /// reference endpoints verbatim -- so a non-canonical `src`/`dst` arriving
-    /// via the FFI `apply_patch` (pysimlin `upsert_module`) disagreed with the
-    /// canonical idents every UI/engine consumer compares against. Mirror
-    /// `canonicalize_stock`'s inflow/outflow canonicalization.
+    /// A non-canonical `src`/`dst` arriving by a patch (pysimlin's
+    /// `upsert_module`) is stored canonical, as a stock's inflows and outflows are:
+    /// every consumer compares it with canonical idents.
     #[test]
     fn upsert_module_canonicalizes_references() {
         let mut project = TestProject::new("test").build_datamodel();
@@ -4552,9 +4550,8 @@ mod tests {
         // deserialized project carrying `deleted: true`). Re-naming the same
         // variable set via SetLoopName means "name/pin this loop" and must REVIVE
         // the entry (clear `deleted`); otherwise the consumers that filter out
-        // deleted entries -- pinned-loop scoring (`pinned_loops_from_datamodel`)
-        // and the loop-name display (`build_uid_to_loop_name`) -- silently ignore
-        // it, so the user's re-pin has no effect.
+        // deleted entries (the loops that are always told, and the names of loops)
+        // silently ignore it, so the user's re-pin has no effect.
         let mut project = TestProject::new("test")
             .aux("x", "1", None)
             .aux("y", "x", None)

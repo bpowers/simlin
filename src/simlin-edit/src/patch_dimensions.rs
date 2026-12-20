@@ -12,7 +12,7 @@
 //!
 //! A name inside a subscript's brackets can be a dimension, an element of any
 //! dimension, or a variable, and the compiler has one precedence for it
-//! (`dimensions::resolve_axis_index_name`). A rename that would leave a
+//! (`subscript` in its `lower/reference.rs`). A rename that would leave a
 //! bracketed name meaning something else is refused, the posture a variable
 //! rename takes (`patch::Reader`): a rename does not choose among readings.
 

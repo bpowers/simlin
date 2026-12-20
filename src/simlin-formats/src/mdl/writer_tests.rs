@@ -1492,11 +1492,9 @@ fn project_to_mdl_accepts_main_plus_macro_model() {
     );
 }
 
-// `project_to_mdl_rejects_module_variable` was rewritten (per Phase 6
-// Task 2) into `project_to_mdl_rejects_ordinary_module_variable` (an
-// ordinary non-macro Module is still rejected) plus
-// `project_to_mdl_accepts_macro_module_variable` (a macro-module is
-// accepted and reconstructed as a `:` invocation). See those tests below.
+// A module of a macro's model is written as a `:` invocation
+// (`project_to_mdl_accepts_macro_module_variable`), and any other is refused
+// (`project_to_mdl_rejects_ordinary_module_variable`), both below.
 
 #[test]
 fn project_to_mdl_succeeds_single_model() {
