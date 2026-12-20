@@ -6,7 +6,7 @@ import * as React from 'react';
 import clsx from 'clsx';
 
 import { fromUint8Array } from '@simlin/core/base64';
-import { modelFileExtension, type ModelFile, type ModelFileExtension } from '@simlin/core/model-file';
+import { modelFileExtension, type ModelFile } from '@simlin/core/model-file';
 
 import {
   Accordion,
@@ -60,6 +60,9 @@ interface Imported {
   original: ModelFile | undefined;
 }
 
+// Whether a project that is imported from such a file downloads as that file.
+const isSavedInto = (fileName: string): boolean => formatToSaveInto(modelFileExtension(fileName)) !== undefined;
+
 // What came of reading a file: a project, or why there is none.
 type Read = { kind: 'read'; imported: Imported } | { kind: 'not read'; problem: string };
 
@@ -98,8 +101,8 @@ function CreatedWithoutFile({ fileName, onOpen }: { fileName: string; onOpen: ()
         Your project is ready
       </h2>
       <p className={clsx(typography.subtitle1, styles.subtitle)}>
-        Simlin couldn&apos;t keep a copy of {fileName}, so downloading this project gives you a new XMILE file and not
-        your own.
+        Simlin couldn&apos;t keep a copy of {fileName}
+        {isSavedInto(fileName) ? ', so downloading this project gives you a new XMILE file and not your own' : ''}.
       </p>
       <div className={clsx(styles.actions, styles.createdActions)}>
         <Button onClick={onOpen} color="primary" variant="contained">
@@ -114,8 +117,8 @@ export function NewProject(props: NewProjectProps): React.JSX.Element {
   const [projectNameField, setProjectNameField] = React.useState('');
   const [descriptionField, setDescriptionField] = React.useState('');
   const [errorMsg, setErrorMsg] = React.useState<string | undefined>(undefined);
-  // The chosen file, once it is read and the server will be asked to keep it.
-  const [toKeep, setToKeep] = React.useState<{ name: string; extension: ModelFileExtension } | undefined>(undefined);
+  // The name of the chosen file, once it is read and the server will be asked to keep it.
+  const [toKeep, setToKeep] = React.useState<string | undefined>(undefined);
   // Created without the file it was imported from, which the person is told
   // before they go on to it.
   const [withoutFile, setWithoutFile] = React.useState<{ project: Project; fileName: string } | undefined>(undefined);
@@ -243,8 +246,7 @@ export function NewProject(props: NewProjectProps): React.JSX.Element {
     if (chosen.current === reading) {
       setErrorMsg(read.kind === 'read' ? undefined : read.problem);
       chosen.current = read.kind === 'read' ? reading : undefined;
-      const original = read.kind === 'read' ? read.imported.original : undefined;
-      setToKeep(original && { name: file.name, extension: original.extension });
+      setToKeep(read.kind === 'read' && read.imported.original ? file.name : undefined);
     }
   };
 
@@ -356,10 +358,8 @@ export function NewProject(props: NewProjectProps): React.JSX.Element {
                   {/* Always there, so that it is read out when it is filled. */}
                   <p role="status" className={clsx(typography.body2, styles.toKeep)}>
                     {toKeep
-                      ? `Simlin keeps a copy of ${toKeep.name}` +
-                        (formatToSaveInto(toKeep.extension) === undefined
-                          ? ''
-                          : ', so that you can download it with your changes') +
+                      ? `Simlin keeps a copy of ${toKeep}` +
+                        (isSavedInto(toKeep) ? ', so that you can download it with your changes' : '') +
                         '. Only you can get it.'
                       : ''}
                   </p>

@@ -237,9 +237,12 @@ describe('a model file that is imported', () => {
   async function isTold(name: string, onProjectCreated: ReturnType<typeof rs.fn>, project: unknown): Promise<void> {
     await waitFor(() => expect(screen.getByRole('heading').textContent).toBe('Your project is ready'));
     expect(document.activeElement).toBe(screen.getByRole('heading'));
-    expect(screen.getByText(/downloading this project/).textContent).toBe(
-      `Simlin couldn't keep a copy of ${name}, so downloading this project gives you a new XMILE file and not your own.`,
-    );
+    // A Vensim file is not what a download would have been: that is a new XMILE
+    // file whether there is a copy or not.
+    const without = name.endsWith('.mdl')
+      ? ''
+      : ', so downloading this project gives you a new XMILE file and not your own';
+    expect(screen.getByText(/keep a copy/).textContent).toBe(`Simlin couldn't keep a copy of ${name}${without}.`);
     expect(onProjectCreated).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Open project' }));
     expect(onProjectCreated).toHaveBeenCalledWith(project);
@@ -267,13 +270,18 @@ describe('a model file that is imported', () => {
     await isTold('fish.xmile', onProjectCreated, project);
   });
 
-  it('is not sent when it is not UTF-8, since it could not be given back as it is', async () => {
-    // An e with an acute accent, in what Windows and old Macs wrote it.
-    const text = Buffer.from(bytesOf(FISH)).toString('latin1').replace('<vendor>', '<vendor>Ren\u00e9 ');
-    const contents = new Uint8Array(Buffer.from(text, 'latin1'));
+  it.each([
+    { name: 'fish.xmile', file: FISH, at: '<vendor>' },
+    { name: 'tea.mdl', file: 'test/test-models/samples/teacup/teacup.mdl', at: 'Heat Loss to Room=' },
+  ])('is not sent when it is not UTF-8, since it could not be given back as it is ($name)', async (row) => {
+    // An e with an acute accent, as Windows wrote it.
+    const text = Buffer.from(bytesOf(row.file)).toString('latin1');
+    expect(text).toContain(row.at);
+    const accented = text.replace(row.at, row.name.endsWith('.mdl') ? `{caf\u00e9}\n${row.at}` : `${row.at}Ren\u00e9 `);
     const without = { id: 'tester/climate', originalExtension: '' };
-    const { sent, onProjectCreated } = await create('fish.xmile', contents, json(200, without));
+    const contents = new Uint8Array(Buffer.from(accented, 'latin1'));
+    const { sent, onProjectCreated } = await create(row.name, contents, json(200, without));
     expect(sent[0].original).toBeUndefined();
-    await isTold('fish.xmile', onProjectCreated, without);
+    await isTold(row.name, onProjectCreated, without);
   });
 });
