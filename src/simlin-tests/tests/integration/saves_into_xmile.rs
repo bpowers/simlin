@@ -816,6 +816,31 @@ fn equations_agree_on_a_rename() {
     }
 }
 
+/// The points of a table that is edited have between them what they had.
+#[test]
+fn a_table_keeps_what_the_file_has_between_its_points() {
+    let table = |points: &str| {
+        let points = points.replace(',', ";");
+        let table =
+            format!("<xscale min=\"0\" max=\"2\"/>\n\t\t\t\t\t<ypts sep=\";\">{points}</ypts>");
+        let table = format!("<eqn>1</eqn>\n\t\t\t\t<gf>\n\t\t\t\t\t{table}\n\t\t\t\t</gf>");
+        let aux = format!("\t\t\t<aux name=\"a\">\n\t\t\t\t{table}\n\t\t\t</aux>\n");
+        file("", &aux)
+    };
+    let text = table("3,4,5");
+    let project = open(&text);
+    let read = project.models[0].get_variable("a").unwrap();
+    let mut lookup = read.graphical_function().unwrap().clone();
+    assert_eq!(lookup.y_points, [3.0, 4.0, 5.0]);
+    lookup.y_points[1] = 4.5;
+    let edit = ModelOperation::SetLookup {
+        ident: "a".to_string(),
+        element: None,
+        lookup: Some(lookup),
+    };
+    assert_eq!(save_edit(&text, edit), (table("3,4.5,5"), vec![]));
+}
+
 /// The names a deleted variable leaves behind are told of. A group's list of its
 /// variables says nothing else, so there it goes.
 #[test]

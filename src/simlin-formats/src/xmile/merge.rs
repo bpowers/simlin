@@ -16,6 +16,7 @@
 //! It need not be right about a file, since the caller reads the result back
 //! (`save_into`).
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::hash::Hash;
 use std::ops::Range;
@@ -313,7 +314,14 @@ impl Merge<'_> {
 
     /// Puts other text in an element, which was read to hold `was`. The space the
     /// reader leaves out around it stays, and so does a comment, after the text.
+    /// Between the points of a table is what the file has there.
     fn set_text(&mut self, to: usize, was: &str, text: &str) {
+        let separator = match self.file.tag(to) {
+            "xpts" | "ypts" => self.file.value(to, "sep").filter(|sep| !sep.is_empty()),
+            _ => None,
+        };
+        let text = separator.map_or(Cow::Borrowed(text), |sep| text.replace(',', &sep).into());
+        let text = &*text;
         let mut inner = self.file.inner(to);
         let old = &self.file.text[inner.clone()];
         if old.trim() != old && was.trim() == was {
