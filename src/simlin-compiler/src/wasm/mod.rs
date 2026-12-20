@@ -178,10 +178,10 @@ pub fn is_worth_it(run: &Run) -> bool {
 
 impl Generated {
     /// Whether this is of a project too that differs from the one it was generated
-    /// for in numbers alone.
+    /// for in numbers alone, and in none that it was made for.
     pub fn is_of(&self, compiled: &Arc<Compiled>) -> bool {
         self.of.as_ptr() == Arc::as_ptr(compiled)
-            || known::is_alike(&self.program, compiled.program())
+            || known::is_alike(&self.program, compiled.program(), &self.assumed)
     }
 
     /// Works a phase out in the interpreter's place, unless the run has another

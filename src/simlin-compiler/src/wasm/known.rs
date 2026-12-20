@@ -5,6 +5,7 @@
 //! What is known of memory before a run.
 
 use crate::program::{Code, NAN_AT, Program};
+use crate::table::Table;
 
 /// Which places of a program's memory nothing works out.
 pub struct Known<'a> {
@@ -65,19 +66,27 @@ impl<'a> Known<'a> {
 }
 
 /// What two programs have to have alike for the code of one to be the other's.
-/// Their models may differ in the numbers that are written in them.
-pub fn is_alike(a: &Program, b: &Program) -> bool {
+/// Their models may differ in the numbers that are written in them, but for those
+/// that the code was made for.
+pub fn is_alike(a: &Program, b: &Program, assumed: &[(u32, f64)]) -> bool {
+    // 0 and -0 are equal, and give another number to what divides by them.
     let same = |a: &[f64], b: &[f64]| {
         a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.to_bits() == b.to_bits())
     };
+    let is_same =
+        |(a, b): (&Table, &Table)| a.mode == b.mode && same(&a.x, &b.x) && same(&a.y, &b.y);
     a.step == b.step
         && a.advance == b.advance
         && a.lag == b.lag
         && a.places == b.places
-        && a.tables == b.tables
+        && a.tables.len() == b.tables.len()
+        && a.tables.iter().zip(&b.tables).all(is_same)
         && a.constants == b.constants
         && same(
             &a.image[a.constants as usize..],
             &b.image[b.constants as usize..],
         )
+        && assumed
+            .iter()
+            .all(|&(place, n)| b.image[place as usize].to_bits() == n.to_bits())
 }

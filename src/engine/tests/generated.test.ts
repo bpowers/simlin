@@ -224,24 +224,29 @@ describe('code for a model', () => {
     const project = openJson(chain(1000, 2000));
     const model = backend.projectGetModel(project, null);
     run(model);
-    const edits: [string, string, number][] = [
-      // A number is no part of the code, but for what a selection does.
-      ['rate', '0.3', 0],
-      ['action', '3', 2],
-      ['action', '4', 2],
-      // An equation is a module, and maybe the next one's end moves for it.
-      ['e500', 'e499 * 3 + rate', 2],
-      ['e500', 'e499 * 3 - rate', 2],
-      ['e700', 'IF stock > 3 THEN e699 ELSE SQRT(e698 + 1) * 1.25', 2],
+    const edits: [string, string, number, number][] = [
+      // A number of the model is no part of the code, but for what a selection does.
+      ['rate', '0.3', 0, 0],
+      ['action', '3', 1, 2],
+      ['rate', '0.2', 0, 0],
+      ['action', '4', 1, 2],
+      // An equation is a module, and maybe the next one's end moves for it. So is a number
+      // that is written in one.
+      ['e500', 'e499 * 3 + rate', 1, 2],
+      ['e500', 'e499 * 4 + rate', 1, 2],
+      ['e500', 'e499 * 4 - rate', 1, 2],
+      ['e700', 'IF stock > 3 THEN e699 ELSE SQRT(e698 + 1) * 1.25', 1, 2],
+      ['e700', 'IF stock > 2 THEN e699 ELSE SQRT(e698 + 1) * 1.25', 1, 2],
       // What becomes a number, or no number any more, leaves its place among what changes
       // from step to step, and all that are after it move.
-      ['e2', '0.25', Infinity],
-      ['e2', 'e1 + 1', Infinity],
+      ['e2', '0.25', 1, Infinity],
+      ['e2', 'e1 + 1', 1, Infinity],
     ];
-    for (const [ident, equation, most] of edits) {
+    for (const [ident, equation, least, most] of edits) {
       edit(project, ident, equation);
       made = 0;
       expect(run(model), `${ident} = ${equation}`).toEqual(interpreted(project));
+      expect(made, `${ident} = ${equation}`).toBeGreaterThanOrEqual(least);
       expect(made, `${ident} = ${equation}`).toBeLessThanOrEqual(most);
     }
     backend.projectDispose(project);

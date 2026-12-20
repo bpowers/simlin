@@ -105,7 +105,15 @@ fn an_edit_leaves_the_modules_of_other_equations() {
     let table = |points: &str| compiled(&format!("table t = {points}\nx = LOOKUP(t, TIME)"));
     let before = table("(0,1) (2,5)");
     let (code, _) = made(&before, None);
-    assert!(code.is_of(&before) && !code.is_of(&table("(0,1) (2,6)")));
+    assert!(code.is_of(&before));
+    for other in ["(0,1) (2,6)", "(0,1) (3,5)", "(0,1) (2,5) (3,5)"] {
+        assert!(!code.is_of(&table(other)), "{other}");
+    }
+
+    // 0 and -0 are equal, and what is divided by them is not.
+    let zero = table("(0,0) (2,5)");
+    let (code, _) = made(&zero, None);
+    assert!(code.is_of(&zero) && !code.is_of(&table("(0,-0) (2,5)")));
 }
 
 /// A value is worked out once in a module, however many want it: one that is worked out
@@ -190,6 +198,12 @@ fn code_is_not_for_a_run_with_another_action() {
     assert!(calls.swap(0, Relaxed) > 0);
     assert_eq!(run(Some(3.0)), [0.0, 6.0, 12.0]);
     assert_eq!(calls.load(Relaxed), 0);
+
+    // A model that says another has code of its own.
+    let edited = compiled(&model.replace("how = 0", "how = 3"));
+    assert!(code.is_of(&all) && !code.is_of(&edited));
+    let (of_edited, new) = made(&edited, Some(&code));
+    assert!(new == 1 && of_edited.is_of(&edited) && !of_edited.is_of(&all));
 }
 
 #[test]
