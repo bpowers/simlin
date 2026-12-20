@@ -911,6 +911,7 @@ fn what_is_on_a_conveyor_can_be_read() {
             ("SIZE(s)", 3.0),
             ("s[1]", 1.0),
             ("s[k + 1] + s[k] * 10", 26.0),
+            ("s[k + 0.7]", 2.0),
             ("INIT(s[3])", 6.0),
             // There is none past the last, nor before the first.
             ("s[4]", NAN),

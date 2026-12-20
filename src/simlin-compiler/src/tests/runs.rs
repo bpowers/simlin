@@ -97,8 +97,8 @@ fn a_number_given_part_of_the_way() {
     for _ in 0..2 {
         run.to_end().unwrap();
         assert_eq!(
-            (series(&run, "s"), series(&run, "first")),
-            (vec![3.0, 6.0, 9.0, 12.0, 15.0], vec![3.0; 5])
+            [series(&run, "s"), series(&run, "first"), series(&run, "k")],
+            [vec![3.0, 6.0, 9.0, 12.0, 15.0], vec![3.0; 5], vec![3.0; 5]]
         );
         run.reset();
     }

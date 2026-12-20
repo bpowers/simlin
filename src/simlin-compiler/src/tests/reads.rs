@@ -108,6 +108,7 @@ fn what_a_variable_reads() {
         ("x = a + (b $ c", "?, ?a, ?b, ?c"),
         ("x = MAX(a, v[p] +", "?, ?a, ?v"),
         ("x = a + q *", "?, ?a, ?q"),
+        ("x = v[c] *", "?, ?v, ?c"),
         ("x = \"a\" m.out {b", "?, ?a, ?m.out"),
         ("x = \"a + b", "?, ?a, ?b"),
         ("x = a\ninit x = b +", "?, a, ?b@start"),

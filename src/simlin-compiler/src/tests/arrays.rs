@@ -107,6 +107,14 @@ fn what_a_reference_reads() {
             ("y[R,D] = m[@2,@1]", "y[q,b]", &[22.0]),
             ("y = x[@3]", "y", &[4.0]),
             ("y[R,D] = m'", "y[q,c]", &[42.0]),
+            // Of a square one each number changes places with one of the same
+            // dimension.
+            (
+                "dim N = 2\nsquare[N,N] = 0\nsquare[1,2] = 5\nsquare[2,1] = 7\ny[N,N] = square'",
+                "y[1,2]",
+                &[7.0],
+            ),
+            ("y[D] = x[D + 0.5]", "y[b]", &[2.0]),
             // A dimension's name is the place along it, whichever of the
             // equation's it is read by.
             (
@@ -266,6 +274,12 @@ fn reductions() {
                 "y[a]",
                 &[NAN],
             ),
+            // A table for one element, and one for all the others.
+            (
+                "dim N = 3\ntable t[R,N] = (0,0) (10,100)\ntable t[p,1] = (0,0) (10,50)\ny[R,N] = LOOKUP(t, 5)",
+                "y[q,3]",
+                &[50.0],
+            ),
             // An element with an equation of its own, and the rest.
             ("y[D] = x[D] * 10\ny[b] = 5", "y[b]", &[5.0]),
             ("y[D] = x[D] * 10\ny[b] = 5", "y[c]", &[40.0]),
@@ -365,6 +379,12 @@ fn functions_that_give_arrays() {
                 "y[c]",
                 &[0.0],
             ),
+            // What is no number is after all that are, whichever way they go.
+            (
+                "y[D] = VECTOR SORT ORDER(IF D = 2 THEN 0/0 ELSE x[D], -1)",
+                "y[b]",
+                &[0.0],
+            ),
             ("y[D] = RANK(x[D], -1)", "y[a]", &[3.0]),
             ("y[D] = RANK(x, -1)", "y[c]", &[1.0]),
             ("y[D] = RANK(x * -1, -1)", "y[c]", &[3.0]),
@@ -461,7 +481,7 @@ fn an_allocation_by_the_width_and_the_elasticity_of_a_curve() {
 #[test]
 fn an_argument_is_what_a_variable_of_it_would_be() {
     let head = "dim D = a b c\ndim P = b c of D\ndim E = p q\ndim F = c a b\nmap F -> D: c=c a=a b=b\nx[a] = 30\nx[b] = 20\nx[c] = 11\ns[D] = x[D] * 10\nw[F] = x[F]\nm[D,E] = IF E = 1 THEN x[D] ELSE x[D] * D\npr[D] = 4 - D\n\
-        dim H = d e f h\ndim Q = d e f of H\nmap Q -> D:\ndim K = d f e\nmap K -> D: d=b f=a e=c\nu[Q] = 20 + 5 * SIN(Q * 2)\nv[H] = 20 + 5 * SIN(H * 3)";
+        dim Big = d e f h\ndim Few = d e f of Big\nmap Few -> D:\ndim Turned = d f e\nmap Turned -> D: d=b f=a e=c\ndim Same = b c a\nu[Few] = 20 + 5 * SIN(Few * 2)\nv[Big] = 20 + 5 * SIN(Big * 3)\no[Same] = 20 + 5 * SIN(Same * 4)";
     let functions = [
         "VECTOR SORT ORDER(#, 1)",
         "RANK(#, 1)",
@@ -492,12 +512,17 @@ fn an_argument_is_what_a_variable_of_it_would_be() {
         "w[*] * x[*]",
         "x[*] * w",
         "m[*,q]",
+        "SUM(m)",
         "u[*]",
         "u[*] * D",
         "x[*] * u[*] * w[F]",
-        "u[*:K]",
-        "v[*:Q]",
-        "v[*:Q] * x[*]",
+        "u[*:Turned]",
+        "v[*:Few]",
+        "v[*:Few] * x[*]",
+        // One that only has the same elements, in another order.
+        "o[*]",
+        "o[*] * D",
+        "x[D] * o[*]",
     ] {
         for function in functions {
             let run = |inside: &str| {
@@ -1218,6 +1243,11 @@ fn a_priority_goes_with_the_request_of_its_name() {
             );
             check_with(head, &[(&text, "y[f1]", &[10.0]), (&text, "y[f3]", &[0.0])]);
         }
+        // In a reduction too: a stock of 10 is all given to `f1`, who has 100 of it.
+        let text = format!(
+            "prio[{over}] = IF {over} = {over}.{element} THEN 9 ELSE 1\nworth[Farm] = IF Farm = 1 THEN 100 ELSE 1\ny = SUM(ALLOCATE BY PRIORITY(demand[*] * worth[*] / worth[*], prio[*], 0, 1, 10) * worth[*])"
+        );
+        check_with(head, &[(&text, "y", &[1000.0])]);
     }
     check_with(
         head,
