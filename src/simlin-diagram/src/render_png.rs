@@ -443,6 +443,20 @@ mod tests {
     }
 
     #[test]
+    fn text_the_font_has_no_glyph_for_leaves_a_mark() {
+        let drawn = |text: &str| {
+            let svg = format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><text x="10" y="25" font-family="Another Font" font-size="16" fill="#000000">{text}</text></svg>"##
+            );
+            svg_to_png(&svg, &PngRenderOpts::default()).expect("it renders")
+        };
+        let nothing = drawn("");
+        for text in ["\u{4eba}\u{53e3}", "\u{1f600}"] {
+            assert_ne!(drawn(text), nothing, "{text} is drawn as nothing");
+        }
+    }
+
+    #[test]
     fn test_svg_to_png_invalid_svg() {
         let result = svg_to_png("not valid svg at all", &PngRenderOpts::default());
         assert!(result.is_err());
