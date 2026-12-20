@@ -20,7 +20,7 @@ import { describe, test, expect, beforeEach, afterEach, rs } from '@rstest/core'
 import type { MockInstance } from '@rstest/core';
 
 import * as React from 'react';
-import { render, act, cleanup } from '@testing-library/react';
+import { render, act } from '@testing-library/react';
 
 import { fromUint8Array } from '@simlin/core/base64';
 import type { ProtobufProjectData } from '../Editor';
@@ -42,16 +42,6 @@ rs.mock('../Editor', () => ({
   // distinguishable from the placeholder.
   Editor: (p: CapturedEditorProps) => {
     captured = p;
-    return null;
-  },
-}));
-
-let shown: Readonly<Uint8Array> | string | undefined;
-
-rs.mock('../StaticDiagram', () => ({
-  __esModule: true,
-  StaticDiagram: (p: { project: Readonly<Uint8Array> | string }) => {
-    shown = p.project;
     return null;
   },
 }));
@@ -79,7 +69,7 @@ async function flushDeferredLoad(): Promise<void> {
 // so <Editor> mounts and `captured` holds the wired-up handlers.
 async function renderLoaded(
   fetchImpl: (input: string, init?: RequestInit) => Promise<Response>,
-  props: { readOnlyMode?: boolean; embedded?: boolean } = {},
+  props: { readOnlyMode?: boolean } = {},
 ): Promise<void> {
   captured = undefined;
   (globalThis as unknown as { fetch: typeof fetch }).fetch = rs.fn(fetchImpl) as unknown as typeof fetch;
@@ -111,13 +101,6 @@ describe('HostedWebEditor shell glue', () => {
 
     expect(captured).toBeDefined();
     expect(captured!.initialProjectVersion).toBe(5);
-  });
-
-  test('shows an embed as a still picture, with no Editor', async () => {
-    cleanup();
-    await renderLoaded(async () => loadedResponse(5), { embedded: true });
-    expect(captured).toBeUndefined();
-    expect(shown).toEqual(new Uint8Array([1, 2, 3]));
   });
 
   describe('handleSave', () => {

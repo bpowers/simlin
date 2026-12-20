@@ -13,7 +13,7 @@
 
 import { fromUint8Array, toUint8Array } from '@simlin/core/base64';
 
-import { ProtobufProjectData } from './Editor';
+import type { ProtobufProjectData } from './Editor';
 
 export interface ProjectEndpoint {
   base: string;

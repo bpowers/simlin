@@ -7,9 +7,8 @@ import { createRoot, type Root } from 'react-dom/client';
 
 import { baseURL } from '@simlin/core/common';
 import '@simlin/diagram/reset.css';
-import 'katex/dist/katex.min.css';
 import '@simlin/diagram/theme.css';
-import { HostedWebEditor } from '@simlin/diagram/HostedWebEditor';
+import { HostedDiagram } from '@simlin/diagram/HostedDiagram';
 
 // try to get the base URL from the src attribute of the current script
 // (so that e.g. localhost:3000 works for testing), but fall back to baseURL
@@ -42,42 +41,41 @@ class SDModel extends HTMLElement {
       this.shadow = this.attachShadow({ mode: 'closed' });
     }
 
-    this.mountEditor(this.shadow);
+    this.mountDiagram(this.shadow);
   }
 
   disconnectedCallback() {
-    this.unmountEditor();
+    this.unmountDiagram();
   }
 
   attributeChangedCallback(_name: string, oldValue: string | null, newValue: string | null) {
     // Fires per spec even when the value did not change; remounting then
-    // would tear down the editor and refetch the identical project for a
+    // would tear down the diagram and refetch the identical project for a
     // no-op write.
     if (oldValue === newValue) {
       return;
     }
     // A live username/projectname change is a project SWAP, so it must
-    // REMOUNT rather than re-render: HostedWebEditor loads its project once
-    // per mount, so a bare re-render would leave the old project's data on
-    // screen while save/delete quietly retarget the new identity. This also
-    // fires for initial attribute values before connectedCallback and for
-    // changes made while detached; the reactRoot guard skips those (a
-    // (re)connect reads the current values itself).
+    // REMOUNT rather than re-render: HostedDiagram loads its project once
+    // per mount, so a bare re-render would leave the old project's diagram on
+    // screen. This also fires for initial attribute values before
+    // connectedCallback and for changes made while detached; the reactRoot
+    // guard skips those (a (re)connect reads the current values itself).
     if (this.reactRoot === undefined || this.shadow === undefined) {
       return;
     }
-    this.unmountEditor();
-    this.mountEditor(this.shadow);
+    this.unmountDiagram();
+    this.mountDiagram(this.shadow);
   }
 
   // A React root can't render again once unmounted, so every mount starts
   // over: drop whatever the previous mount left in the shadow root and build
   // a fresh mount div + fresh React root, rendering from the element's
   // current attribute values.
-  private mountEditor(shadow: ShadowRoot) {
+  private mountDiagram(shadow: ShadowRoot) {
     // Defensive: call sites already unmount before remounting, but a missed
     // ordering here would leak a live React tree behind replaceChildren().
-    this.unmountEditor();
+    this.unmountDiagram();
     shadow.replaceChildren();
     const mountPoint = document.createElement('div');
     mountPoint.setAttribute('class', 'model-Editor-full');
@@ -92,16 +90,15 @@ class SDModel extends HTMLElement {
     this.reactRoot.render(
       <div className="model-Editor-full">
         <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,400,500" />
-        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto+Mono&display=swap" />
         <link rel="stylesheet" href={stylesheet} />
-        <HostedWebEditor username={username} projectName={projectName} embedded={true} baseURL={base} />
+        <HostedDiagram username={username} projectName={projectName} baseURL={base} />
       </div>,
     );
   }
 
-  private unmountEditor() {
-    // Unmount so React runs effect cleanups -- that's where the Editor
-    // disposes its ProjectController and the engine resources behind it.
+  private unmountDiagram() {
+    // Unmount so React runs effect cleanups -- that's where the diagram stops
+    // listening to the page and lets go of what the engine holds for it.
     // Without this, removing the element leaks all of that until page unload.
     if (this.reactRoot !== undefined) {
       this.reactRoot.unmount();
@@ -127,7 +124,7 @@ if (!document.getElementById(cssTagId)) {
 // remount re-injecting the script tag), and a second define() for an
 // already-registered name throws NotSupportedError. First registration wins --
 // including its base URL: the registered class closes over the first
-// evaluation's module-scope scriptURL, so the stylesheet/save origin derived
+// evaluation's module-scope scriptURL, so the stylesheet and API origin derived
 // from document.currentScript sticks for the lifetime of the page.
 if (!customElements.get('sd-model')) {
   customElements.define('sd-model', SDModel);

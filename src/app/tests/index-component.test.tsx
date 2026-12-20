@@ -7,7 +7,7 @@ import { describe, it, expect, beforeEach, afterEach, rs } from '@rstest/core';
 import * as React from 'react';
 import { act, waitFor } from '@testing-library/react';
 
-// Observation point for the editor's React lifecycle: the sd-model element
+// Observation point for the diagram's React lifecycle: the sd-model element
 // renders into a closed shadow root, so the mounted tree is not reachable via
 // DOM queries. The mock instead records props at render time and counts
 // mount/cleanup effect runs, which is exactly what the custom element's
@@ -15,24 +15,24 @@ import { act, waitFor } from '@testing-library/react';
 // alongside the hoisted rs.mock call so the factory can name it (a plain
 // module-scope const would still be in its temporal dead zone when the factory
 // first runs; see docs/dev/typescript.md).
-const editorSpy = rs.hoisted(() => ({
+const diagramSpy = rs.hoisted(() => ({
   mounts: 0,
   cleanups: 0,
-  lastProps: undefined as undefined | { username: string; projectName: string; embedded: boolean; baseURL: string },
+  lastProps: undefined as undefined | { username: string; projectName: string; baseURL: string },
 }));
 
-rs.mock('@simlin/diagram/HostedWebEditor', () => {
-  function HostedWebEditor(props: { username: string; projectName: string; embedded: boolean; baseURL: string }) {
-    editorSpy.lastProps = props;
+rs.mock('@simlin/diagram/HostedDiagram', () => {
+  function HostedDiagram(props: { username: string; projectName: string; baseURL: string }) {
+    diagramSpy.lastProps = props;
     React.useEffect(() => {
-      editorSpy.mounts += 1;
+      diagramSpy.mounts += 1;
       return () => {
-        editorSpy.cleanups += 1;
+        diagramSpy.cleanups += 1;
       };
     }, []);
-    return React.createElement('div', { 'data-testid': 'hosted-editor' }, `${props.username}/${props.projectName}`);
+    return React.createElement('div', { 'data-testid': 'hosted-diagram' }, `${props.username}/${props.projectName}`);
   }
-  return { HostedWebEditor };
+  return { HostedDiagram };
 });
 
 import '../index-component';
@@ -53,9 +53,9 @@ function mockShadowRoots(): { fakeRoots: HTMLDivElement[]; attachShadow: ReturnT
 
 describe('sd-model web component', () => {
   beforeEach(() => {
-    editorSpy.mounts = 0;
-    editorSpy.cleanups = 0;
-    editorSpy.lastProps = undefined;
+    diagramSpy.mounts = 0;
+    diagramSpy.cleanups = 0;
+    diagramSpy.lastProps = undefined;
   });
 
   afterEach(async () => {
@@ -84,7 +84,7 @@ describe('sd-model web component', () => {
     });
   });
 
-  it('renders the editor with the element attribute values on connect', async () => {
+  it('renders the diagram with the element attribute values on connect', async () => {
     mockShadowRoots();
 
     const element = document.createElement('sd-model');
@@ -95,7 +95,7 @@ describe('sd-model web component', () => {
     });
 
     await waitFor(() => {
-      expect(editorSpy.lastProps).toMatchObject({ username: 'alice', projectName: 'growth', embedded: true });
+      expect(diagramSpy.lastProps).toMatchObject({ username: 'alice', projectName: 'growth' });
     });
   });
 
@@ -107,7 +107,7 @@ describe('sd-model web component', () => {
       document.body.appendChild(element);
     });
     await waitFor(() => {
-      expect(editorSpy.mounts).toBe(1);
+      expect(diagramSpy.mounts).toBe(1);
     });
 
     await act(async () => {
@@ -115,8 +115,8 @@ describe('sd-model web component', () => {
     });
 
     // Without a disconnectedCallback the root (and every resource behind the
-    // editor) stays alive forever after the host removes the element.
-    expect(editorSpy.cleanups).toBe(1);
+    // diagram) stays alive forever after the host removes the element.
+    expect(diagramSpy.cleanups).toBe(1);
   });
 
   it('survives disconnect followed by reconnect of the same element', async () => {
@@ -128,7 +128,7 @@ describe('sd-model web component', () => {
       document.body.appendChild(element);
     });
     await waitFor(() => {
-      expect(editorSpy.mounts).toBe(1);
+      expect(diagramSpy.mounts).toBe(1);
     });
 
     await act(async () => {
@@ -139,9 +139,9 @@ describe('sd-model web component', () => {
     });
 
     await waitFor(() => {
-      expect(editorSpy.mounts).toBe(2);
+      expect(diagramSpy.mounts).toBe(2);
     });
-    expect(editorSpy.cleanups).toBe(1);
+    expect(diagramSpy.cleanups).toBe(1);
   });
 
   it('reparenting a connected element (synchronous disconnect + connect) remounts cleanly', async () => {
@@ -153,7 +153,7 @@ describe('sd-model web component', () => {
       document.body.appendChild(element);
     });
     await waitFor(() => {
-      expect(editorSpy.mounts).toBe(1);
+      expect(diagramSpy.mounts).toBe(1);
     });
 
     const container = document.createElement('div');
@@ -163,9 +163,9 @@ describe('sd-model web component', () => {
     });
 
     await waitFor(() => {
-      expect(editorSpy.mounts).toBe(2);
+      expect(diagramSpy.mounts).toBe(2);
     });
-    expect(editorSpy.cleanups).toBe(1);
+    expect(diagramSpy.cleanups).toBe(1);
   });
 
   it('reconnect renders with attribute values changed while detached', async () => {
@@ -176,7 +176,7 @@ describe('sd-model web component', () => {
       document.body.appendChild(element);
     });
     await waitFor(() => {
-      expect(editorSpy.lastProps?.username).toBe('alice');
+      expect(diagramSpy.lastProps?.username).toBe('alice');
     });
 
     await act(async () => {
@@ -189,13 +189,13 @@ describe('sd-model web component', () => {
     });
 
     await waitFor(() => {
-      expect(editorSpy.lastProps).toMatchObject({ username: 'bob', projectName: 'decay' });
+      expect(diagramSpy.lastProps).toMatchObject({ username: 'bob', projectName: 'decay' });
     });
     // Exactly one mount per connect: the detached setAttribute calls must not
-    // have mounted an editor into the detached shadow root (which the
+    // have mounted a diagram into the detached shadow root (which the
     // reconnect's own mount would then leak).
-    expect(editorSpy.mounts).toBe(2);
-    expect(editorSpy.cleanups).toBe(1);
+    expect(diagramSpy.mounts).toBe(2);
+    expect(diagramSpy.cleanups).toBe(1);
   });
 
   it('ignores same-value attribute writes while connected', async () => {
@@ -207,18 +207,18 @@ describe('sd-model web component', () => {
       document.body.appendChild(element);
     });
     await waitFor(() => {
-      expect(editorSpy.mounts).toBe(1);
+      expect(diagramSpy.mounts).toBe(1);
     });
 
     // Per spec attributeChangedCallback fires even when the value did not
-    // change; remounting there would tear down the editor and refetch the
+    // change; remounting there would tear down the diagram and refetch the
     // identical project for a no-op write.
     await act(async () => {
       element.setAttribute('username', 'alice');
     });
 
-    expect(editorSpy.mounts).toBe(1);
-    expect(editorSpy.cleanups).toBe(0);
+    expect(diagramSpy.mounts).toBe(1);
+    expect(diagramSpy.cleanups).toBe(0);
   });
 
   it('attaches the shadow root only once across reconnects', async () => {
@@ -238,11 +238,10 @@ describe('sd-model web component', () => {
     expect(attachShadow).toHaveBeenCalledTimes(1);
   });
 
-  it('remounts the editor when an attribute changes while connected', async () => {
+  it('remounts the diagram when an attribute changes while connected', async () => {
     // An attribute change is a project SWAP, so it must REMOUNT (old tree torn
-    // down, fresh mount): HostedWebEditor loads its project once per mount, so
-    // a bare re-render would keep showing the old project's data while
-    // save/delete silently target the new identity.
+    // down, fresh mount): HostedDiagram loads its project once per mount, so
+    // a bare re-render would keep showing the old project's diagram.
     mockShadowRoots();
 
     const element = document.createElement('sd-model');
@@ -252,17 +251,17 @@ describe('sd-model web component', () => {
       document.body.appendChild(element);
     });
     await waitFor(() => {
-      expect(editorSpy.lastProps?.username).toBe('alice');
+      expect(diagramSpy.lastProps?.username).toBe('alice');
     });
 
     await act(async () => {
       element.setAttribute('username', 'bob');
     });
     await waitFor(() => {
-      expect(editorSpy.lastProps?.username).toBe('bob');
+      expect(diagramSpy.lastProps?.username).toBe('bob');
     });
-    expect(editorSpy.mounts).toBe(2);
-    expect(editorSpy.cleanups).toBe(1);
+    expect(diagramSpy.mounts).toBe(2);
+    expect(diagramSpy.cleanups).toBe(1);
 
     // projectName exercises the case-insensitivity of HTML attributes: the
     // observed attribute list must use the lowercased spelling for this to fire.
@@ -270,10 +269,10 @@ describe('sd-model web component', () => {
       element.setAttribute('projectName', 'decay');
     });
     await waitFor(() => {
-      expect(editorSpy.lastProps?.projectName).toBe('decay');
+      expect(diagramSpy.lastProps?.projectName).toBe('decay');
     });
-    expect(editorSpy.mounts).toBe(3);
-    expect(editorSpy.cleanups).toBe(2);
+    expect(diagramSpy.mounts).toBe(3);
+    expect(diagramSpy.cleanups).toBe(2);
   });
 
   it('keeps multiple instances independent', async () => {
@@ -300,7 +299,7 @@ describe('sd-model web component', () => {
     });
 
     // Only the removed instance tears down; the other keeps rendering.
-    expect(editorSpy.cleanups).toBe(1);
+    expect(diagramSpy.cleanups).toBe(1);
     expect(fakeRoots[1]?.textContent).toContain('bob/decay');
   });
 
