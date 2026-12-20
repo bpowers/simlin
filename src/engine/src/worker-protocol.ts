@@ -11,7 +11,6 @@
  * Handles are opaque integers that reference WASM objects in the worker.
  */
 
-import type { SimEngine } from './backend';
 import type { ErrorDetail } from './internal/types';
 
 // Branded handle types for messages (mirrors backend.ts, but without class brands)
@@ -63,6 +62,7 @@ export type WorkerRequest =
     }
   | { type: 'projectSerializeXmile'; requestId: number; handle: WorkerProjectHandle }
   | { type: 'projectRenderSvg'; requestId: number; handle: WorkerProjectHandle; modelName: string }
+  | { type: 'projectRenderScene'; requestId: number; handle: WorkerProjectHandle; modelName: string }
   | {
       type: 'projectRenderPng';
       requestId: number;
@@ -92,7 +92,7 @@ export type WorkerRequest =
   | { type: 'modelGetVarNames'; requestId: number; handle: WorkerModelHandle; typeMask: number; filter: string | null }
   | { type: 'modelGetSimSpecsJson'; requestId: number; handle: WorkerModelHandle }
   // Sim operations
-  | { type: 'simNew'; requestId: number; modelHandle: WorkerModelHandle; enableLtm: boolean; engine?: SimEngine }
+  | { type: 'simNew'; requestId: number; modelHandle: WorkerModelHandle }
   | { type: 'simDispose'; requestId: number; handle: WorkerSimHandle }
   | { type: 'simRunTo'; requestId: number; handle: WorkerSimHandle; time: number }
   | { type: 'simRunToEnd'; requestId: number; handle: WorkerSimHandle }
@@ -104,7 +104,8 @@ export type WorkerRequest =
   | { type: 'simGetSeries'; requestId: number; handle: WorkerSimHandle; name: string }
   | { type: 'simGetVarNames'; requestId: number; handle: WorkerSimHandle }
   | { type: 'simGetResults'; requestId: number; handle: WorkerSimHandle }
-  | { type: 'simGetLinks'; requestId: number; handle: WorkerSimHandle };
+  | { type: 'simGetLinks'; requestId: number; handle: WorkerSimHandle }
+  | { type: 'simGetLoops'; requestId: number; handle: WorkerSimHandle };
 
 // ---- Response Messages ----
 
@@ -187,6 +188,7 @@ export const VALID_REQUEST_TYPES: ReadonlySet<string> = new Set([
   'projectSerializeJson',
   'projectSerializeXmile',
   'projectRenderSvg',
+  'projectRenderScene',
   'projectRenderPng',
   'projectGetErrors',
   'projectApplyPatch',
@@ -213,6 +215,7 @@ export const VALID_REQUEST_TYPES: ReadonlySet<string> = new Set([
   'simGetVarNames',
   'simGetResults',
   'simGetLinks',
+  'simGetLoops',
 ]);
 
 export function isValidRequest(msg: unknown): msg is WorkerRequest {

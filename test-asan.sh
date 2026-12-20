@@ -4,8 +4,8 @@
 # ASan report leaves the script -- and the scheduled job that runs it -- green.
 set -exo pipefail
 
-# Test full Rust suite with ASAN on Linux
-echo "Running full test suite with ASAN..."
+# Test the C interface with ASAN on Linux
+echo "Running libsimlin's tests with ASAN..."
 
 # Ensure we're on Linux
 if [[ "$OSTYPE" != "linux-gnu"* ]]; then
@@ -31,8 +31,8 @@ export ASAN=1
 TARGET=$(rustc -vV | sed -n 's/^host: //p')
 echo "Using target: $TARGET"
 
-# Run the engine's suite under ASan: the VM, the bytecode it runs, and the
-# hashing it leans on are where the engine's `unsafe` is.
+# libsimlin is where there is `unsafe`: every other crate forbids it. Its tests take
+# whole models through everything a host asks for.
 # Use -Zbuild-std to rebuild std library with ASAN
 # Log to file for analysis
 # Every test binary runs and the summaries below print before the script
@@ -47,10 +47,10 @@ echo "Using target: $TARGET"
 # engine refuses a run with. ASan's default aborts the process instead.
 STATUS=0
 
-echo "Testing simlin-engine and simlin-tests..."
+echo "Testing libsimlin..."
 RUST_BACKTRACE=1 \
 ASAN_OPTIONS="allocator_may_return_null=1:detect_leaks=1:check_initialization_order=1:strict_init_order=1:verbosity=0:print_stats=1" \
-cargo +"$NIGHTLY_TOOLCHAIN" test -Zbuild-std --target "$TARGET" -p simlin-base -p simlin-diagram -p simlin-formats -p simlin-edit -p simlin-engine -p simlin-wasmgen -p simlin-layout -p simlin-save-check -p simlin-tools -p simlin-tests --no-fail-fast 2>&1 | tee asan-test.log || STATUS=$?
+cargo +"$NIGHTLY_TOOLCHAIN" test -Zbuild-std --target "$TARGET" -p simlin --no-fail-fast 2>&1 | tee asan-test.log || STATUS=$?
 
 echo ""
 echo "=== ASAN Summary ==="

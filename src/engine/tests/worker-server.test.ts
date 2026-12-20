@@ -257,7 +257,6 @@ describe('WorkerServer', () => {
         type: 'simNew',
         requestId: nextRequestId(),
         modelHandle,
-        enableLtm: false,
       });
       expect(simResp.type).toBe('success');
       const simHandle = (simResp as Extract<WorkerResponse, { type: 'success' }>).result as number;
@@ -420,7 +419,6 @@ describe('WorkerServer', () => {
         type: 'simNew',
         requestId: nextRequestId(),
         modelHandle,
-        enableLtm: false,
       });
       const simHandle = (simResp as Extract<WorkerResponse, { type: 'success' }>).result as number;
 
@@ -593,7 +591,6 @@ describe('WorkerServer', () => {
         type: 'simNew',
         requestId: nextRequestId(),
         modelHandle,
-        enableLtm: false,
       });
       const simHandle = (simResp as Extract<WorkerResponse, { type: 'success' }>).result as number;
 

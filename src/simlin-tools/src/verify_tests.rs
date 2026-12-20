@@ -143,7 +143,7 @@ fn every_kind_of_citation_holds_when_true_and_says_what_is_true_when_not() {
         (
             json!({"cites": "reads", "variable": "fractional_birth_rate", "reads": "population",
                    "polarity": "+"}),
-            Some("is negative by its equation"),
+            Some("is negative in the model's run"),
         ),
         (
             json!({"cites": "reads", "variable": "births", "reads": "capacity"}),
@@ -1005,6 +1005,7 @@ fn a_lead_is_the_largest_share_and_a_polarity_is_its_own_or_mostly_it() {
             largest,
             strongest: None,
             active: 1,
+            leaves_out: false,
         };
         assert_eq!(lead.leads(), holds, "{share} of {largest}");
     }

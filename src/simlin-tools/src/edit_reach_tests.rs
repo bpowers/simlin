@@ -342,10 +342,10 @@ fn a_delete_of_what_a_broken_equation_still_names_is_refused() {
 }
 
 /// The corpus case: in the beer game `order step` calls a function the engine
-/// does not have, so its equation is read from its text, which names `order
-/// step size`; a readers citation of none fails, and the delete is refused.
+/// does not have, and names `order step size`; a readers citation of none
+/// fails, and the delete is refused.
 #[test]
-fn a_variable_an_unread_equation_names_has_a_reader_and_is_not_deleted() {
+fn a_variable_an_equation_in_error_names_has_a_reader_and_is_not_deleted() {
     let mut host = Host::new(corpus("metasd/beer-game/RealBeer4-Sterman13.mdl"));
     let mut session = Session::new("main");
     read(&mut host, &mut session);
@@ -356,9 +356,7 @@ fn a_variable_an_unread_equation_names_has_a_reader_and_is_not_deleted() {
     );
     let readers = record["variables"][0]["readers"].as_array().unwrap();
     assert!(
-        readers
-            .iter()
-            .any(|r| r["name"] == "order_step" && r["unchecked"] == true),
+        readers.iter().any(|r| r["name"] == "order_step"),
         "{record}"
     );
     let verdict = host.call(
@@ -404,9 +402,8 @@ fn a_delete_a_broken_reader_in_another_model_names_is_refused() {
     assert_eq!(readers, [(json!("filling"), json!("main"))], "{refusal}");
 }
 
-/// The engine reports one cycle of a model, so a cycle the edit writes hides
-/// behind one the model has; judged with the broken variables set aside, it
-/// is the edit's own error, and refused.
+/// A cycle the edit writes is its own error, and refused, whatever cycle the
+/// model has.
 #[test]
 fn a_cycle_written_beside_one_the_model_had_is_refused() {
     let project = simlin_engine::test_common::TestProject::new("cycles")
@@ -428,14 +425,13 @@ fn a_cycle_written_beside_one_the_model_had_is_refused() {
         refusal["error"]
             .as_str()
             .unwrap()
-            .contains("in an equation it writes"),
+            .contains("It adds an error (c: 'c' depends on itself"),
         "{refusal}"
     );
 }
 
-/// A repair is not blamed for an error the model had and hid: with two
-/// cycles, the engine reports one; repairing it brings out the other, which
-/// was there before the edit, and the repair is made.
+/// A repair is not blamed for another error the model had: with two cycles, the
+/// repair of either is made.
 #[test]
 fn a_repair_is_not_blamed_for_an_error_the_model_hid() {
     let project = simlin_engine::test_common::TestProject::new("cycles")

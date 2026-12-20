@@ -11,7 +11,7 @@ use crate::ast::expr0_strategy::expr_strategy;
 use crate::ast::print_eqn;
 
 fn parse(text: &str) -> Expr0 {
-    Expr0::new(text, LexerType::Equation)
+    Expr0::new(text)
         .unwrap_or_else(|e| panic!("`{text}` does not parse: {e:?}"))
         .unwrap_or_else(|| panic!("`{text}` is empty"))
 }
@@ -20,22 +20,15 @@ fn no_macro(_: &str) -> bool {
     false
 }
 
-fn spelling(text: &str) -> CanonicalEqn {
-    parse(text).canonical(Aliases::Spelling)
+fn canonical(text: &str) -> CanonicalEqn {
+    parse(text).canonical(&no_macro)
 }
 
-fn engine(text: &str) -> CanonicalEqn {
-    parse(text).canonical(Aliases::Engine {
-        is_macro: &no_macro,
-    })
-}
-
-/// Spellings a reader of the text would call one equation are one canonical
-/// form under either mode; the engine's rewrites are one form only under
-/// `Aliases::Engine`.
+/// Which spellings a reader of the text would call one equation
+/// ([`Expr0::eq_ignoring_loc`]), and which have one canonical form.
 #[test]
 fn spellings_of_one_equation_share_a_canonical_form() {
-    // (a, b, the same under Spelling, the same under Engine)
+    // (a, b, the same to a reader, the same in canonical form)
     let rows = [
         ("600000", "6e+05", true, true),
         (".12", "0.12", true, true),
@@ -49,7 +42,7 @@ fn spellings_of_one_equation_share_a_canonical_form() {
         ("a // b", "safediv(a, b)", true, true),
         ("IF a THEN b ELSE 1", "if (a) then (b) else (1)", true, true),
         ("a   +   b", "a + b", true, true),
-        // The engine's own rewrites.
+        // Several names of one thing.
         ("MODULO(a, 3)", "a mod 3", false, true),
         ("PI()", "3.141592653589793", false, true),
         ("SIN(PI())", "sin(3.141592653589793)", false, true),
@@ -57,8 +50,8 @@ fn spellings_of_one_equation_share_a_canonical_form() {
         ("inf", "1e400", false, true),
         ("STARTTIME", "INITIAL_TIME", false, true),
         ("DT * 2", "time_step * 2", false, true),
-        // Never the same: the engine computes these differently, or reads a
-        // different thing.
+        // Never the same: these are computed differently, or read a different
+        // thing.
         ("a + b", "b + a", false, false),
         ("1 * INT(a / 1)", "QUANTUM(a, 1)", false, false),
         ("0.1 + 0.2", "0.30000000000000004", false, false),
@@ -69,9 +62,9 @@ fn spellings_of_one_equation_share_a_canonical_form() {
         ("-a", "0 - a", false, false),
         ("a - (b - 1)", "a - b - 1", false, false),
     ];
-    for (a, b, same_spelling, same_engine) in rows {
-        assert_eq!(spelling(a) == spelling(b), same_spelling, "{a} and {b}");
-        assert_eq!(engine(a) == engine(b), same_engine, "{a} and {b}");
+    for (a, b, to_a_reader, in_form) in rows {
+        assert_eq!(parse(a).eq_ignoring_loc(&parse(b)), to_a_reader, "{a}, {b}");
+        assert_eq!(canonical(a) == canonical(b), in_form, "{a}, {b}");
     }
 }
 
@@ -80,18 +73,14 @@ fn spellings_of_one_equation_share_a_canonical_form() {
 #[test]
 fn a_call_a_macro_takes_is_left_as_written() {
     let is_macro = |name: &str| matches!(name, "modulo" | "inf" | "pi" | "starttime");
-    let with_macros = |text: &str| {
-        parse(text).canonical(Aliases::Engine {
-            is_macro: &is_macro,
-        })
-    };
+    let with_macros = |text: &str| parse(text).canonical(&is_macro);
     for (a, b) in [
         ("MODULO(a, 3)", "a mod 3"),
         ("INF()", "1e400"),
         ("PI()", "3.141592653589793"),
         ("STARTTIME()", "INITIAL_TIME()"),
     ] {
-        assert!(engine(a) == engine(b), "{a} and {b} with no macro");
+        assert!(canonical(a) == canonical(b), "{a} and {b} with no macro");
         assert!(
             with_macros(a) != with_macros(b),
             "{a} and {b} beside a macro of the name"
@@ -102,14 +91,10 @@ fn a_call_a_macro_takes_is_left_as_written() {
     // `TIME_STEP` the macro's value, so neither is respelled as the other.
     for sig in BuiltinSig::ALL {
         let target_is_macro = |name: &str| name == sig.name;
-        let args = vec!["a"; sig.min_args as usize].join(", ");
+        let args = vec!["a"; sig.arg_kinds.len()].join(", ");
         for alias in sig.aliases {
             let (as_alias, as_name) = (format!("{alias}({args})"), format!("{}({args})", sig.name));
-            let beside_macro = |text: &str| {
-                parse(text).canonical(Aliases::Engine {
-                    is_macro: &target_is_macro,
-                })
-            };
+            let beside_macro = |text: &str| parse(text).canonical(&target_is_macro);
             assert!(
                 beside_macro(&as_alias) != beside_macro(&as_name),
                 "{alias} and {} beside a macro named {}",
@@ -125,31 +110,25 @@ fn a_call_a_macro_takes_is_left_as_written() {
 /// still its value and a builtin's alias still the builtin.
 #[test]
 fn no_call_is_folded_inside_a_subscript() {
-    assert!(engine("x[1e400]") != engine("x[INF()]"));
-    assert!(engine("x[3.141592653589793]") != engine("x[PI()]"));
-    assert!(engine("x[MODULO(i, 3)]") != engine("x[i mod 3]"));
-    assert!(engine("x[MAX(1, INF())]") != engine("x[MAX(1, 1e400)]"));
-    assert!(engine("x[6e+05]") == engine("x[600000]"));
-    assert!(engine("x[STARTTIME]") == engine("x[INITIAL_TIME]"));
+    assert!(canonical("x[1e400]") != canonical("x[INF()]"));
+    assert!(canonical("x[3.141592653589793]") != canonical("x[PI()]"));
+    assert!(canonical("x[MODULO(i, 3)]") != canonical("x[i mod 3]"));
+    assert!(canonical("x[MAX(1, INF())]") != canonical("x[MAX(1, 1e400)]"));
+    assert!(canonical("x[6e+05]") == canonical("x[600000]"));
+    assert!(canonical("x[STARTTIME]") == canonical("x[INITIAL_TIME]"));
 }
 
-/// Every alias in the builtin table is its builtin under `Aliases::Engine`,
-/// and stays its own spelling under `Aliases::Spelling`.
+/// Every other name in the builtin table is its builtin's.
 #[test]
 fn every_builtin_alias_is_its_builtin() {
     let mut aliases = 0;
     for sig in BuiltinSig::ALL {
         for alias in sig.aliases {
             aliases += 1;
-            let args = vec!["a"; sig.min_args as usize].join(", ");
+            let args = vec!["a"; sig.arg_kinds.len()].join(", ");
             let (as_alias, as_name) = (format!("{alias}({args})"), format!("{}({args})", sig.name));
             assert!(
-                engine(&as_alias) == engine(&as_name),
-                "{alias} and {}",
-                sig.name
-            );
-            assert!(
-                spelling(&as_alias) != spelling(&as_name),
+                canonical(&as_alias) == canonical(&as_name),
                 "{alias} and {}",
                 sig.name
             );
@@ -171,21 +150,10 @@ fn a_canonical_form_prints_as_an_equation() {
         ("x[\"A 1\", *:Dim, 2.0]", "x[a_1, *:dim, 2]"),
         ("1e16 + 0.00001 + 1e-6", "1e16 + 0.00001 + 1e-6"),
     ] {
-        assert_eq!(engine(text).to_string(), printed, "{text}");
+        assert_eq!(canonical(text).to_string(), printed, "{text}");
     }
-    assert_eq!(spelling("PI() + 1").to_string(), "pi() + 1");
-    assert!(CanonicalEqn::parse("a +", Aliases::Spelling).is_err());
-    assert!(matches!(
-        CanonicalEqn::parse("  ", Aliases::Spelling),
-        Ok(None)
-    ));
-    assert_eq!(
-        CanonicalEqn::parse("A + 1", Aliases::Spelling)
-            .expect("it parses")
-            .expect("it is not empty")
-            .expr(),
-        spelling("a + 1").expr()
-    );
+    assert!(CanonicalEqn::parse("a +", &no_macro).is_err());
+    assert!(matches!(CanonicalEqn::parse("  ", &no_macro), Ok(None)));
 }
 
 /// Equal canonical forms hash alike, so a set of them holds one of each
@@ -194,38 +162,23 @@ fn a_canonical_form_prints_as_an_equation() {
 fn equal_canonical_forms_hash_alike() {
     let forms: HashSet<CanonicalEqn> = ["a + 6e+05", "A + 600000", "\"a\"+600000.0", "a + 1"]
         .into_iter()
-        .map(spelling)
+        .map(canonical)
         .collect();
     assert_eq!(forms.len(), 2);
 }
 
 proptest! {
-    /// `Expr0::eq_ignoring_loc` is canonical equality under
-    /// `Aliases::Spelling`, walked without building the trees: on an
-    /// equation and its own printed-and-reparsed respelling (always the
-    /// same), and on two independent equations (rarely the same).
+    /// An equation is the same as what it is printed as, and two that are the same to a
+    /// reader have one canonical form, which is its own.
     #[test]
-    fn eq_ignoring_loc_is_canonical_equality(a in expr_strategy(), b in expr_strategy()) {
+    fn what_is_the_same_to_a_reader_has_one_form(a in expr_strategy(), b in expr_strategy()) {
         let respelled = parse(&print_eqn(&a));
         prop_assert!(a.eq_ignoring_loc(&respelled), "{}", print_eqn(&a));
-        prop_assert!(a.canonical(Aliases::Spelling) == respelled.canonical(Aliases::Spelling));
-        prop_assert_eq!(
-            a.eq_ignoring_loc(&b),
-            a.canonical(Aliases::Spelling) == b.canonical(Aliases::Spelling),
-            "{} and {}",
-            print_eqn(&a),
-            print_eqn(&b)
-        );
-    }
-
-    /// The canonical form is a fixed point: the canonical form of its own
-    /// tree is itself, under either mode.
-    #[test]
-    fn a_canonical_form_is_its_own_canonical_form(expr in expr_strategy()) {
-        let engine = Aliases::Engine { is_macro: &no_macro };
-        for aliases in [Aliases::Spelling, engine] {
-            let once = expr.canonical(aliases);
-            prop_assert!(once.expr().canonical(aliases) == once, "{}", once);
+        let form = a.canonical(&no_macro);
+        prop_assert!(form == respelled.canonical(&no_macro));
+        prop_assert!(form.expr().canonical(&no_macro) == form, "{}", form);
+        if a.eq_ignoring_loc(&b) {
+            prop_assert!(form == b.canonical(&no_macro), "{} and {}", form, print_eqn(&b));
         }
     }
 }

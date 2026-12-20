@@ -29,8 +29,8 @@
 // expressed both signs over a simulation but one dominates with high
 // confidence; they are reported here verbatim rather than coalesced down to
 // `Reinforcing`/`Balancing` (GH #495).  The companion
-// `SimlinLoop.polarity_confidence` / `SimlinDiscoveredLoop.polarity_confidence`
-// carries the `[0.0, 1.0]` confidence ratio behind the classification.
+// `SimlinLoop.polarity_confidence` carries the `[0.0, 1.0]` confidence ratio
+// behind the classification.
 typedef enum {
   SIMLIN_LOOP_POLARITY_REINFORCING = 0,
   SIMLIN_LOOP_POLARITY_BALANCING = 1,
@@ -47,21 +47,6 @@ typedef enum {
   SIMLIN_LINK_POLARITY_NEGATIVE = 1,
   SIMLIN_LINK_POLARITY_UNKNOWN = 2,
 } SimlinLinkPolarity;
-
-// The LTM loop-enumeration mode a simulation resolved to.
-//
-// `Disabled` means the simulation was created without LTM (`enable_ltm =
-// false`), so no loop enumeration ran. `Exhaustive` means every elementary
-// circuit was enumerated (Johnson). `Discovery` means the model tripped the
-// SCC-size gate (or discovery was requested directly) and loops are found
-// post-simulation from the recorded link scores instead. Without this signal
-// a caller cannot tell why an LTM-enabled run produced empty or different
-// loop results.
-typedef enum {
-  SIMLIN_LTM_MODE_DISABLED = 0,
-  SIMLIN_LTM_MODE_EXHAUSTIVE = 1,
-  SIMLIN_LTM_MODE_DISCOVERY = 2,
-} SimlinLtmMode;
 
 // Which part of an element a hit lands on.
 typedef enum {
@@ -92,6 +77,8 @@ typedef enum {
 } SimlinPointerKind;
 
 // Error codes for the C API
+//
+// A number is one code for good: one that is missing was a code that nothing gives.
 typedef enum {
   // Success - no error
   SIMLIN_ERROR_CODE_NO_ERROR = 0,
@@ -99,7 +86,6 @@ typedef enum {
   SIMLIN_ERROR_CODE_XML_DESERIALIZATION = 2,
   SIMLIN_ERROR_CODE_VENSIM_CONVERSION = 3,
   SIMLIN_ERROR_CODE_PROTOBUF_DECODE = 4,
-  SIMLIN_ERROR_CODE_INVALID_TOKEN = 5,
   SIMLIN_ERROR_CODE_UNRECOGNIZED_EOF = 6,
   SIMLIN_ERROR_CODE_UNRECOGNIZED_TOKEN = 7,
   SIMLIN_ERROR_CODE_EXTRA_TOKEN = 8,
@@ -110,42 +96,34 @@ typedef enum {
   SIMLIN_ERROR_CODE_BAD_BUILTIN_ARGS = 13,
   SIMLIN_ERROR_CODE_EMPTY_EQUATION = 14,
   SIMLIN_ERROR_CODE_BAD_MODULE_INPUT_DST = 15,
-  SIMLIN_ERROR_CODE_BAD_MODULE_INPUT_SRC = 16,
   SIMLIN_ERROR_CODE_NOT_SIMULATABLE = 17,
   SIMLIN_ERROR_CODE_BAD_TABLE = 18,
   SIMLIN_ERROR_CODE_BAD_SIM_SPECS = 19,
-  SIMLIN_ERROR_CODE_NO_ABSOLUTE_REFERENCES = 20,
   SIMLIN_ERROR_CODE_CIRCULAR_DEPENDENCY = 21,
-  SIMLIN_ERROR_CODE_ARRAYS_NOT_IMPLEMENTED = 22,
-  SIMLIN_ERROR_CODE_MULTI_DIMENSIONAL_ARRAYS_NOT_IMPLEMENTED = 23,
   SIMLIN_ERROR_CODE_BAD_DIMENSION_NAME = 24,
   SIMLIN_ERROR_CODE_BAD_MODEL_NAME = 25,
   SIMLIN_ERROR_CODE_MISMATCHED_DIMENSIONS = 26,
-  SIMLIN_ERROR_CODE_ARRAY_REFERENCE_NEEDS_EXPLICIT_SUBSCRIPTS = 27,
   SIMLIN_ERROR_CODE_DUPLICATE_VARIABLE = 28,
   SIMLIN_ERROR_CODE_UNKNOWN_DEPENDENCY = 29,
+  // Nothing gives this one, which the editor names.
   SIMLIN_ERROR_CODE_VARIABLES_HAVE_ERRORS = 30,
   SIMLIN_ERROR_CODE_UNIT_DEFINITION_ERRORS = 31,
   SIMLIN_ERROR_CODE_GENERIC = 32,
   SIMLIN_ERROR_CODE_UNIT_MISMATCH = 33,
   SIMLIN_ERROR_CODE_BAD_OVERRIDE = 34,
+  // Nothing gives this one, which the editor names.
   SIMLIN_ERROR_CODE_NO_APP_IN_UNITS = 35,
-  SIMLIN_ERROR_CODE_NO_SUBSCRIPT_IN_UNITS = 36,
-  SIMLIN_ERROR_CODE_NO_IF_IN_UNITS = 37,
-  SIMLIN_ERROR_CODE_NO_UNARY_OP_IN_UNITS = 38,
-  SIMLIN_ERROR_CODE_BAD_BINARY_OP_IN_UNITS = 39,
-  SIMLIN_ERROR_CODE_NO_CONST_IN_UNITS = 40,
   SIMLIN_ERROR_CODE_EXPECTED_INTEGER = 41,
-  SIMLIN_ERROR_CODE_EXPECTED_INTEGER_ONE = 42,
   SIMLIN_ERROR_CODE_DUPLICATE_UNIT = 43,
-  SIMLIN_ERROR_CODE_EXPECTED_MODULE = 44,
-  SIMLIN_ERROR_CODE_EXPECTED_IDENT = 45,
-  // The entry point stopped for other work on the project that was
-  // waiting for it (a person's edit, a simulation) and kept nothing: made
-  // again once that work is done, it answers. A host's read of a tool
-  // session's run (`simlin_tool_session_get_run`) reports it, where no such
-  // run is `DoesNotExist`.
+  // The entry point stopped for an edit that was waiting for it and kept
+  // nothing: made again once the edit is made, it answers. A host's read of a
+  // tool session's run (`simlin_tool_session_get_run`) reports it, where no
+  // such run is `DoesNotExist`.
   SIMLIN_ERROR_CODE_INTERRUPTED = 46,
+  // A run that began cannot go on from the time it has come to, which the
+  // message says. `simlin_sim_get_stepcount` and `simlin_sim_get_series` have
+  // the rows up to then.
+  SIMLIN_ERROR_CODE_RUN_STOPPED = 47,
 } SimlinErrorCode;
 
 // Error kind categorizing where in the project the error originates.
@@ -165,16 +143,14 @@ typedef enum {
   SIMLIN_UNIT_ERROR_KIND_DEFINITION = 1,
   // Dimensional analysis mismatch
   SIMLIN_UNIT_ERROR_KIND_CONSISTENCY = 2,
-  // Inference error spanning multiple variables
+  // Nothing gives this one, which the editor names.
   SIMLIN_UNIT_ERROR_KIND_INFERENCE = 3,
 } SimlinUnitErrorKind;
 
 // Severity of an error detail. Distinguishes hard errors (the model cannot be
 // simulated, or a value is wrong) from advisory warnings (the model is still
-// usable, e.g. the LTM auto-flip-to-discovery advisory). Defaults to `Error`
-// so the common case (compile/parse/unit errors) keeps its meaning; the LTM
-// diagnostic pipeline marks its advisories `Warning` so callers (pysimlin's
-// `check()`, the TS engine) can present them without claiming the model is
+// usable, e.g. an element that has no equation), so that callers (pysimlin's
+// `check()`, the TS engine) can present those without claiming the model is
 // broken.
 typedef enum {
   SIMLIN_ERROR_SEVERITY_ERROR = 0,
@@ -215,78 +191,122 @@ typedef struct SimlinGesture SimlinGesture;
 // model it was made for.
 typedef struct SimlinToolSession SimlinToolSession;
 
-// A single feedback loop
+// A feedback loop, or those that the elements of an array have alike as one.
 typedef struct {
+  // `r1`, `b2`, `u3`, or `r1[north]` for the loop of one element
+  // (`simlin_analyze_get_loops`).
   char *id;
+  // The variables around the loop, each once (`var_count` of them): with their
+  // elements for one loop, and without for those of an array taken as one.
   char **variables;
   uintptr_t var_count;
   SimlinLoopPolarity polarity;
-  // Human-meaningful loop name the modeler assigned via `SetLoopName`
-  // (pysimlin `set_loop_name`), or NULL when the loop has no assigned
-  // name.  The struct grew additively for this field (mirroring how
-  // `SimlinLink` gained `relative_score`); `simlin_sizeof_loop` and the
-  // `@simlin/engine` `LOOP_SIZE`/`readLoops` offsets track it.
+  // The name that the model gives the loop (`SetLoopName`), or NULL.
   char *name;
-  // Polarity-confidence ratio in `[0.0, 1.0]` behind `polarity` (GH #495):
-  // `1.0` for a clean `Reinforcing`/`Balancing` loop, `0.0` for
-  // `Undetermined`.  On the STRUCTURAL `simlin_analyze_get_loops` surface
-  // this is `1.0`/`0.0` by design (a loop's links are either all signed or
-  // at least one is unknown); the mixed-sign `MostlyReinforcing`/
-  // `MostlyBalancing` variants with intermediate confidence appear on the
-  // discovery surface (`SimlinDiscoveredLoop`).  Adding this `f64` grew the
-  // struct additively (8-byte alignment pushed it past the old 20 bytes);
-  // `simlin_sizeof_loop` and the `@simlin/engine` `LOOP_SIZE`/`readLoops`
-  // offsets track the new size.
+  // How much of what the loop did was of one sign, from 0 to 1. Of a model that
+  // was not run it is 1 where the sign is known and 0 where it is not.
   double polarity_confidence;
-  // RESULT-SCOPED index into `SimlinLoops.partitions` naming the loop's
-  // cycle partition, or -1 for a loop whose stocks resolve to no
-  // parent-level partition (a pure module-internal loop).  A single index
-  // suffices because a feedback loop's stocks form one strongly-connected
-  // set (mirroring `SimlinDiscoveredLoop.partition`).  Indices are dense,
-  // assigned in first-appearance order over this `SimlinLoops` list; they
-  // identify partitions within ONE result only and are not stable across
-  // runs or model edits -- key on the partition's stock-name SET for a
-  // durable identity.  Both this exhaustive surface and the discovery
-  // surface (`SimlinDiscoveredLoop.partition`) partition stocks at
-  // ELEMENT granularity (`population[nyc]`; plain names for scalar
-  // models), so the stock set is a usable cross-surface key for arrayed
-  // models too (GH #746; before that fix this surface partitioned at
-  // variable granularity and the sets matched only for scalar models).
-  // Adding this `i32` grew the struct additively past its old
-  // 32 bytes (`simlin_sizeof_loop` and the `@simlin/engine`
-  // `LOOP_SIZE`/`readLoops` offsets track the new size).
+  // Its place in `SimlinLoops.partitions`, or -1 for a loop that passes no stock
+  // of the model. It is of this one result: the names of a partition's stocks
+  // are what two results have in common.
   int32_t partition;
+  // The loop's score at each saved step (`score_len` of them), or NULL where
+  // there is none: of a model that was not run, or of a loop that there is no rule
+  // to score (`simlin_analyze_get_loops_runtime`). A step at which a score is not
+  // defined is NaN.
+  double *score;
+  uintptr_t score_len;
+  // That over the sizes of the scores of every loop that it is measured against,
+  // from -1 to 1, or NULL where `score` is: below zero where it counteracted
+  // change, and zero where it did nothing. A loop alone has a share of one
+  // whatever it does, and `score` says more of it.
+  double *relative_score;
+  uintptr_t relative_score_len;
+  // How many loops it is: more than one for those that the elements of an array
+  // have alike.
+  uintptr_t loop_count;
+  // Those by themselves, the most important first: `element_count` of
+  // `SimlinLoops.elements`, from `first_element` on. None for one loop, and fewer
+  // than `loop_count` where some did too little to speak of, or were too many.
+  // The share of each is of what went on among the stocks that it feeds, and
+  // where those are its own that of all of them is the mean of theirs.
+  uintptr_t first_element;
+  uintptr_t element_count;
+  // Why the loop has no score in any run, as "passes a leak", or NULL for one that has:
+  // the method has no rule for what it passes. What it did is not known.
+  char *not_scored;
 } SimlinLoop;
 
-// One cycle partition referenced by a discovery result's loops: a group of
-// stocks connected by feedback, within which relative loop scores are
-// normalized and therefore comparable.  Lets callers group/filter loops
-// partition-by-partition (e.g. lead with the model's giant component).
+// Stocks that feed each other. A loop's share is of what went on in its own
+// partition, so only the loops of one partition compare.
 typedef struct {
-  // The partition's stock names (element-level for arrayed models),
-  // sorted lexicographically.  `stock_count` entries.
+  // The names of the stocks, each element of an array by itself, in order
+  // (`stock_count` of them).
   char **stocks;
   uintptr_t stock_count;
-  // Number of loops in the returned loop list that belong to this
-  // partition.
+  // How many of the listed loops are in it.
   uintptr_t loop_count;
-} SimlinDiscoveredPartition;
+} SimlinPartition;
+
+// A time over which the same loops led in a partition: the fewest whose shares
+// have one sign and come to half of what went on there. Partitions follow each
+// other in the order of their loops (GH #998).
+typedef struct {
+  // Start time of this period.
+  double start;
+  // End time of this period.
+  double end;
+  // The ids of the loops that led (`dominant_loop_count` of them).
+  char **dominant_loops;
+  uintptr_t dominant_loop_count;
+  // Their share together, over the period.
+  double combined_score;
+  // Its place in the partitions of the same result, or -1 for a loop that is in
+  // none.
+  int32_t partition;
+  // Which loop led in which elements of an array, such as "r1 in north; b2 in
+  // south", where they go their own way and were not led by the same one: those
+  // above are then what leads on average, which may be true of none. Null
+  // otherwise.
+  char *elements_differ;
+} SimlinDominantPeriod;
 
 // List of loops returned by analysis
 typedef struct {
   SimlinLoop *loops;
   uintptr_t count;
-  // The cycle partitions referenced by `loops` (each loop's `partition`
-  // indexes this array).  Dense, in first-appearance order over the loop
-  // list; result-scoped.  Reuses `SimlinDiscoveredPartition` so the
-  // exhaustive/pinned loop surface reports partitions in the same shape as
-  // the discovery surface.  Both surfaces partition stocks at element
-  // granularity (see `SimlinLoop.partition`), so the stock SETS are a
-  // usable cross-surface key for scalar and arrayed models alike.
-  // Appended after `loops`/`count` so the existing container offsets the TS
-  // reader uses are unchanged.
-  SimlinDiscoveredPartition *partitions;
+  // The partitions that the loops are in, in the order the loops first come to
+  // them.
+  SimlinPartition *partitions;
   uintptr_t partition_count;
+  // Which loops led and when, partition by partition: none for the loops of a
+  // model that was not run, nor in a partition where elements of an array meet
+  // in a total.
+  SimlinDominantPeriod *periods;
+  uintptr_t period_count;
+  // Whether none was left out: `total` is known and is `count`. A loop that
+  // never was a thousandth of what went on in its partition is not told of
+  // either way.
+  bool complete;
+  // How many there would be with all of them, or -1 where nobody counted them:
+  // there were too many to look at, whoever asked had no more time, or some have no
+  // score and the model has too many loops to list all of those. Where it
+  // is more than `count` (at most some 200 are listed) these are the strongest
+  // of each partition and of each step, and then the most important others; of a
+  // model that was not run they are the shortest.
+  int32_t total;
+  // The scores are of the first saved step and of every so many after it: 1
+  // where each was scored, and more where that would have been too much. A step
+  // that was not scored has the values of the last one before it that was.
+  uintptr_t scored_every;
+  // The loops of single elements that `loops` stand for, those of each one after
+  // those of the last (`SimlinLoop.first_element`).
+  SimlinLoop *elements;
+  uintptr_t element_count;
+  // What there is to say of the scores of a run, for a person: why no loop has one,
+  // where none was active, as in a model at rest; and that the shares are of the
+  // loops that have one, where others have none. Null otherwise.
+  char *note;
 } SimlinLoops;
 
 // Opaque model structure
@@ -304,199 +324,25 @@ typedef struct {
   uint8_t _private[0];
 } SimlinSim;
 
-// A single loop found by post-simulation LTM loop discovery.
-//
-// This mirrors `SimlinLoop` but adds a per-timestep `importance` series.
-// We do NOT reuse `SimlinLoop` (despite the score-on-loop suggestion in the
-// task brief): `SimlinLoop` has no score field, and adding one would change
-// its wasm32 layout (which `@simlin/engine` asserts against `simlin_sizeof_loop`).
-// A separate struct keeps the discovery surface from disturbing the existing
-// structural-loop ABI that TypeScript/Python read.
-typedef struct {
-  // Deterministic loop id (`r1`, `b1`, `u1`, ...).
-  char *id;
-  // Variable names around the loop, with the first variable repeated at the
-  // end so the chain closes.  `var_count` entries.
-  char **variables;
-  uintptr_t var_count;
-  SimlinLoopPolarity polarity;
-  // Per-timestep |importance| series (length `importance_len`, matching the
-  // analysis time array).  Owned `f64` buffer freed with the loop.
-  double *importance;
-  uintptr_t importance_len;
-  // Human-meaningful loop name the modeler assigned via `SetLoopName`
-  // (pysimlin `set_loop_name`), or NULL when the loop has no assigned
-  // name.  Owned `c_char` buffer freed with the loop.
-  char *name;
-  // RESULT-SCOPED index into `SimlinDiscoveryResult.partitions` naming the
-  // loop's cycle partition, or -1 for a loop whose stocks resolve to no
-  // parent-level partition (a pure module-internal loop).  Indices are
-  // dense, assigned in first-appearance order over the ranked loop list;
-  // they identify partitions within ONE discovery result only and are not
-  // stable across runs or model edits.
-  int32_t partition;
-  // Polarity-confidence ratio in `[0.0, 1.0]` behind `polarity` (GH #495):
-  // `1.0` for a clean `Reinforcing`/`Balancing` loop, a value below 1.0 for
-  // a mixed-sign `MostlyReinforcing`/`MostlyBalancing` loop, `0.0` for
-  // `Undetermined`.  This is the high-value confidence surface: discovery
-  // classifies loops from runtime score series, so the Rux/Bux variants and
-  // their intermediate confidences actually appear here.
-  double polarity_confidence;
-} SimlinDiscoveredLoop;
-
-// A time interval during which a specific set of loops dominates behavior.
-//
-// Dominance is computed WITHIN a cycle partition (GH #998): a loop's
-// importance series is its share of its own partition's total, so
-// cross-partition ranking is not well-defined and a loop alone in its
-// partition would read exactly 1.0 at every active step.  Each period
-// therefore says which partition it describes, and a result carries one
-// period timeline per partition (partition-major order, most-competitive
-// partition first).
-typedef struct {
-  // Start time of this period.
-  double start;
-  // End time of this period.
-  double end;
-  // Names of the dominant loops during this period (`dominant_loop_count`).
-  char **dominant_loops;
-  uintptr_t dominant_loop_count;
-  // Combined relative score of the dominant loops.
-  double combined_score;
-  // RESULT-SCOPED index into `SimlinDiscoveryResult.partitions` naming the
-  // cycle partition this period describes -- the same index space as
-  // `SimlinDiscoveredLoop.partition` -- or -1 for a period of a loop with
-  // no parent-level partition (a module-internal loop, which competes only
-  // against itself, mirroring the ranking's per-loop Solo groups).
-  // Appended additively (GH #998).
-  int32_t partition;
-} SimlinDominantPeriod;
-
-// The cohesive output of one discovery run: discovered loops, dominant
-// periods, and whether the time budget elapsed before discovery finished.
-//
-// Returning loops + periods + truncated together is a deliberate exception to
-// libsimlin's "keep the FFI small/orthogonal, no bulk endpoints" rule: these
-// three are the single result of ONE expensive analysis run, not a batch
-// convenience.  Splitting them across separate FFIs would force the caller to
-// re-run discovery (the costly part) once per output.
-typedef struct {
-  SimlinDiscoveredLoop *loops;
-  uintptr_t loop_count;
-  SimlinDominantPeriod *periods;
-  uintptr_t period_count;
-  // The cycle partitions referenced by `loops` (each loop's `partition`
-  // indexes this array).  Dense, in first-appearance order over the
-  // ranked loop list; result-scoped.
-  SimlinDiscoveredPartition *partitions;
-  uintptr_t partition_count;
-  // Non-zero when discovery hit its wall-clock `budget_ms` before finishing,
-  // so `loops`/`periods` may be partial.
-  bool truncated;
-  // Non-zero when discovery's cross-element-through-aggregate loop recovery
-  // (GH #696) hit its reducer-loop-count budget, so some cross-agg reducer
-  // loops are absent from `loops`.  Distinct from `truncated` (the wall-clock
-  // time budget): this is the structural-completeness signal (GH #515/#696)
-  // that mirrors exhaustive mode's analogous salsa Warning, surfacing the
-  // completeness asymmetry that previously left discovery callers blind.
-  bool agg_recovery_truncated;
-  // Non-zero when discovery's candidate generation was the union-graph
-  // circuit enumeration AND it ran to completion: `loops` is then the
-  // retention/ranking pipeline's selection from the PROVABLY COMPLETE set
-  // of loops that can ever score, so discovery was exact rather than
-  // heuristic (exact for cross-aggregate reducer loops too only while
-  // `agg_recovery_truncated` is also false: those are stitched under their
-  // own budget).  Zero means the shortest-path fallback generated the
-  // candidates -- an explicit SAMPLE of the loop universe -- because the
-  // enumeration's budgets or `budget_ms` did not allow it to finish.  Read
-  // this before treating an absent loop as evidence the model has none.
-  //
-  // Meaningless (`false` by construction) when `analysis_error` is
-  // non-NULL: analysis never reached candidate generation at all, so this
-  // is not "a sample" in the sense above -- check `analysis_error` first.
-  bool enumeration_complete;
-  // How many loops passed discovery's retention filter, BEFORE the
-  // reported-loop cap truncated `loops`.  Equal to `loop_count` when the
-  // cap did not bind, and above it when it did -- the signal that `loops`
-  // is a coverage-aware SUBSET of the loops worth reporting (each step's
-  // dominant loop per competing partition is guaranteed a slot while those
-  // dominant loops fit the cap, the rest
-  // is filled by mean importance): presented in importance order, but not
-  // a strict most-important-first prefix.
-  uintptr_t retained_loops;
-  // The size of the candidate universe: how many DISTINCT loops' mass the
-  // discovery denominators sum -- the ever-simultaneously-active
-  // elementary cycles the enumeration found, minus any non-representative
-  // duplicate the retention pass merges into a single reported loop, plus
-  // any cross-aggregate loop stitched together from disjoint elementary
-  // pieces -- which is the population every reported loop's importance is
-  // measured against.  `-1` when `enumeration_complete` is zero, since a
-  // sampled report has no universe to describe; the two fields always
-  // agree, and the sentinel keeps "the fallback ran" distinct from a
-  // genuinely empty universe (`0`).  Also `-1` when `analysis_error` is
-  // non-NULL (analysis never ran, so there is no universe of any kind).
-  int64_t universe_loops;
-  // Non-NULL when the model could not be compiled or analyzed for LTM at
-  // all -- a malformed equation, an unresolved reference, or a hard
-  // compile failure.  When set, every OTHER field describes an
-  // analysis that never started: `loops`/`periods`/`partitions` are
-  // empty, `loop_count`/`period_count`/`partition_count`/`retained_loops`
-  // are `0`, `enumeration_complete` is `false`, and `universe_loops` is
-  // `-1` -- the SAME shape a genuinely sampled (fallback) run with zero
-  // discovered loops would report, which is why `analysis_error` is the
-  // field to check FIRST.  The three outcomes, in the order to test them:
-  //
-  // 1. **Never ran**: `analysis_error` non-NULL.  Nothing below is
-  //    meaningful; the message names the compile failure.
-  // 2. **Sampled**: `analysis_error` NULL, `enumeration_complete` is
-  //    `false`.  `loops` is an explicit SAMPLE of the loop universe (the
-  //    shortest-path fallback ran because the exact enumeration's budgets
-  //    or the caller's `budget_ms` did not allow it to finish);
-  //    `universe_loops` is `-1` here too, but for a different reason (a
-  //    sample has no universe to describe, not that analysis never ran).
-  // 3. **Exact**: `analysis_error` NULL, `enumeration_complete` is
-  //    `true`.  `loops` is the retention/ranking selection from the
-  //    PROVABLY COMPLETE candidate universe; `universe_loops` names that
-  //    universe's size.
-  //
-  // Owned; freed alongside the rest of the result by
-  // `simlin_free_discovery_result`.
-  char *analysis_error;
-} SimlinDiscoveryResult;
-
-// Single causal link structure
+// What a variable has on another, through all the ways that it has: what a model
+// keeps inside itself, as a delay does, is no variable of it.
 typedef struct {
   char *from;
   char *to;
   SimlinLinkPolarity polarity;
-  // Raw LTM link-score series (length `score_len`), or NULL when LTM was
-  // not enabled / the edge has no score column.  The raw score divides by
-  // the change in `to`, so it is NOT comparable across different targets
-  // and is unusable for ranking links globally -- use `relative_score`
-  // (GH #652).
+  // How much of the change of `to` the link made at each saved step
+  // (`score_len` of them), or NULL where nothing was run and of a link that there is
+  // no rule to score, as one by what leaks from a conveyor. It is over the change
+  // of `to`, so it says nothing about links to different variables: compare
+  // those by `relative_score`.
   double *score;
   uintptr_t score_len;
-  // Relative LTM link-score series (length `relative_score_len`), or NULL
-  // when `score` is NULL.  The raw score normalized, per target and per
-  // timestep, against the sum of `|score|` over all of `to`'s scored
-  // inputs -- a value in `[-1, 1]` (GH #652).  Comparable between the
-  // inputs of ONE target; see `scored_input_count` for the cross-target
-  // ranking caveat.  When non-NULL its length equals `score_len`.
+  // That over what all the links to `to` made, from -1 to 1, or NULL where
+  // `score` is.
   double *relative_score;
   uintptr_t relative_score_len;
-  // The size of `relative_score`'s normalization group (GH #998): how
-  // many CONTRIBUTING links share this link's `to` target, itself
-  // included; 0 when this link never contributes (no score series, or an
-  // all-NaN one -- an all-NaN series adds no summand to any step's
-  // denominator, so it is no competition).  A group of ONE reads exactly
-  // `±1` at every step BY CONSTRUCTION -- ranking links globally by
-  // `|relative_score|` floats such no-competition links to the top (58 of
-  // C-LEARN's global top 100 were single-input targets).  Group links by
-  // `to` and rank within a group; use this field to detect the trivial
-  // groups.  Per-step residual: a link NaN at SOME steps counts here yet
-  // leaves its siblings momentarily unopposed at those steps -- a scalar
-  // cannot carry that.  Appended additively (`simlin_sizeof_link` and the
-  // `@simlin/engine` `LINK_SIZE`/`readLinks` offsets track it).
+  // How many of the links to `to` ever acted. Where it is one, `relative_score`
+  // is 1 or -1 whatever the link does, and says nothing (GH #998).
   uintptr_t scored_input_count;
 } SimlinLink;
 
@@ -504,6 +350,8 @@ typedef struct {
 typedef struct {
   SimlinLink *links;
   uintptr_t count;
+  // As `SimlinLoops.scored_every`, of the links' scores.
+  uintptr_t scored_every;
 } SimlinLinks;
 
 // A press, resolved by the host: where it landed (model coordinates), what it
@@ -593,71 +441,62 @@ typedef struct {
 extern "C" {
 #endif // __cplusplus
 
-// Get the feedback loops detected in a model, with STRUCTURAL polarity.
+// Get the feedback loops that a model's equations make.
 //
-// The polarity reported here comes from static analysis of the loops' link
-// signs (`model_detected_loops`): a loop is Reinforcing/Balancing only when
-// every link has a determined sign (confidence 1.0), Undetermined when any
-// link is unknown (confidence 0.0).  No simulation is required -- this works
-// off a `SimlinModel` alone.  For the RUNTIME polarity (Rux/Bux from the
-// post-sim `loop_score` series, per the LTM papers' confidence gate) use
-// `simlin_analyze_get_loops_runtime`, which takes a run `SimlinSim`.
+// No simulation is needed. A loop has the sign that its equations settle whatever
+// comes of a run, and where they settle none, as where a stock is multiplied by
+// another, the one that its links have all through a run of the model with its own
+// values, which is made to see that. It is Undetermined, with a confidence of 0,
+// where one of them has both signs there or does nothing, and where the run would
+// take more than about a second. The loops that the elements of an array have alike
+// are one, by the names of its variables without their elements, with each by
+// itself among its `elements`. There are no scores and no periods.
+//
+// An id is a letter and a number, `r1` or `b2`. The number is the loop's own, here
+// and in every run of the model, and the letter is what the loop is here, or was
+// in a run: reinforcing, balancing or undetermined. Only where all of a model's
+// loops can be listed do they have numbers of their own: one with more has the
+// shortest of them here, `s1`, `s2` and so on, with `complete` unset, and the
+// loops of each run of it are numbered by how much they mattered in that run.
 //
 // # Safety
 // - `model` must be a valid pointer to a SimlinModel
 // - The returned SimlinLoops must be freed with simlin_free_loops
 SimlinLoops *simlin_analyze_get_loops(SimlinModel *model, SimlinError **out_error);
 
-// Get the feedback loops detected in a model, with RUNTIME polarity derived
-// from a completed simulation's per-step loop-score series.
+// Get the feedback loops of what a simulation has run so far, with the sign and
+// the scores of each and the periods over which each led.
 //
-// This is the sim-bearing sibling of `simlin_analyze_get_loops` (which takes
-// only a `SimlinModel` and reports STRUCTURAL polarity).  It builds the same
-// exhaustive `model_detected_loops` set, then runs the engine's
-// `reclassify_loops_from_results` primitive (GH #679) over it: for every loop
-// whose `$⁚ltm⁚loop_score⁚{id}` series exists in the results, the loop's
-// polarity and confidence are overwritten by
-// `crate::ltm::LoopPolarity::from_runtime_scores` over the loop's
-// partition-RELATIVE series (its per-step share of its cycle partition, the
-// same series `simlin_analyze_get_relative_loop_score` returns): the LTM
-// papers' Rux/Bux/U classification with the 0.99 confidence gate, on a
-// bounded, dominance-weighted base.  A loop whose runtime score
-// is never active keeps its structural classification.  Loop IDs are stable
-// (a `u1` stays `u1` even after its polarity flips to Reinforcing).
+// They are listed as `simlin_analyze_get_loops` lists them, and are kept for the
+// next call until the simulation moves on or a value is set. `budget_ms` bounds
+// the time spent looking for them; 0 is no bound but the engine's own, and the only
+// one that a WebAssembly build takes, which has no clock. When it runs out the loops
+// are the strongest of those that were seen, and `total` is -1.
 //
-// This is the FIRST production caller of `reclassify_loops_from_results`: it
-// is the only path on which the exhaustive loop surface can report Rux/Bux,
-// or a runtime sign flip (e.g. a structurally-Undetermined loop that the
-// simulation shows is single-signed), which the structural surface can never
-// express.
+// The most important loops come first, and last those of the model that never
+// acted in this run. A loop that showed both signs is MostlyReinforcing or
+// MostlyBalancing where at least 0.99 of what it did was of one, and
+// Undetermined otherwise. In a run in which no stock moves no loop acts, and
+// every loop has the sign that its equations give it.
 //
-// **A2A (arrayed) semantics**: the engine primitive concatenates ALL element
-// slots of an arrayed loop's `loop_score` series into one sample set before
-// classifying, so an A2A loop with one reinforcing element and one balancing
-// element classifies Undetermined -- the whole-loop behavior rather than any
-// single slot.  pysimlin's `Run.loops` is built directly on this primitive
-// (it adds only the per-step behavior series on top), so it reports exactly
-// this all-slots classification.  See the note on
-// `engine::db::reclassify_loops_from_results`.
+// A loop that goes by a conveyor in a way that the method has no rule for, such as
+// by what leaks from it or by a transit time that the loop changes, has no score
+// and no share (NULL), says so (`not_scored`), and comes after those that acted. What
+// it did is not known, and the shares are of what the others did, which `note` says.
 //
-// Requires `sim` to have been created with `enable_ltm = true` and run to
-// completion (it must hold `Results`); otherwise an error is reported through
-// `out_error`.  When LTM was not enabled the `loop_score` series are absent,
-// so the result degenerates to the structural classification.
+// `periods` says which loops led and when, partition by partition. There are none
+// in a partition where elements of an array meet in a total: each element's loop
+// is then a small part of what limits them all, and none of them leads.
 //
-// The loop LIST is the project's current contents; the slot width each
-// loop's scores are read with is the sim's own compile-era snapshot
-// (`SimState::loop_partitions`), as `simlin_analyze_get_relative_loop_score`
-// resolves against.  After an edit that changed the loop structure
-// (`simlin_project_apply_patch`, `simlin_project_replace_contents`) the two
-// therefore mix: a loop added since the run has no column and keeps its
-// structural label, and a loop whose id was renumbered reads the column its
-// id had.  Re-run before analyzing.
+// The loops are those of the model as it was when the simulation was made,
+// whatever has been changed in the project since.
 //
 // # Safety
 // - `sim` must be a valid pointer to a SimlinSim that has been run.
 // - The returned SimlinLoops must be freed with simlin_free_loops.
-SimlinLoops *simlin_analyze_get_loops_runtime(SimlinSim *sim, SimlinError **out_error);
+SimlinLoops *simlin_analyze_get_loops_runtime(SimlinSim *sim,
+                                              uint32_t budget_ms,
+                                              SimlinError **out_error);
 
 // Frees a SimlinLoops structure
 //
@@ -665,122 +504,18 @@ SimlinLoops *simlin_analyze_get_loops_runtime(SimlinSim *sim, SimlinError **out_
 // - `loops` must be a valid pointer returned by simlin_analyze_get_loops
 void simlin_free_loops(SimlinLoops *loops);
 
-// Run post-simulation LTM loop discovery on a model and return the
-// discovered loops (with per-step importance series), the dominant periods,
-// and a truncation flag, as one `SimlinDiscoveryResult`.
+// Gets the links between a model's variables, with the score of each at every
+// step that the simulation has saved so far; before it has run, the sign of each
+// alone.
 //
-// `budget_ms` bounds the wall-clock time spent generating loop candidates;
-// `0` means unlimited.  When the budget elapses before discovery finishes,
-// `truncated` is set and the returned loops/periods reflect only the
-// timesteps processed so far.  Discovery on very large models can be
-// infeasibly slow (GH #647), so the budget lets callers bound it.
-//
-// This deliberately returns loops + periods + truncated together rather than
-// as three orthogonal FFIs (see the `SimlinDiscoveryResult` doc comment):
-// they are the cohesive output of ONE expensive analysis run, not a batch
-// convenience, so splitting them would force re-running discovery per output.
-//
-// # Safety
-// - `model` must be a valid pointer to a `SimlinModel`.
-// - The returned `SimlinDiscoveryResult` must be freed with
-//   `simlin_free_discovery_result`.
-SimlinDiscoveryResult *simlin_analyze_discover_loops(SimlinModel *model,
-                                                     uint64_t budget_ms,
-                                                     SimlinError **out_error);
-
-// Frees a `SimlinDiscoveryResult` returned by `simlin_analyze_discover_loops`.
-//
-// # Safety
-// - `result` must be a valid pointer returned by `simlin_analyze_discover_loops`
-//   (or NULL, in which case this is a no-op).
-void simlin_free_discovery_result(SimlinDiscoveryResult *result);
-
-// Gets all causal links in a model
-//
-// Returns all causal links detected in the model.
-// This includes flow-to-stock, stock-to-flow, and auxiliary-to-auxiliary links.
-// If the simulation has been run with LTM enabled, link scores will be included.
-//
-// `include_internal` selects the view: when `false`, macro/module-internal
-// synthetic nodes (`$⁚{var}⁚{n}⁚{func}`, `$⁚ltm⁚agg⁚{n}`, etc.) are collapsed
-// out -- each chain `X -> internal -> Y` becomes one composite edge `X -> Y`
-// carrying the composite (largest-magnitude path) link score, so the
-// through-contribution is preserved (LTM ref 6.4).  When `true`, the raw
-// causal graph (including every synthetic node) is returned.
+// A link that goes through a `SMTH1`, a macro or a sum inside an equation is one
+// link, from the variable that goes in to the one whose equation it is. A
+// module's variables are named with it (`hares·births`).
 //
 // # Safety
 // - `sim` must be a valid pointer to a SimlinSim
 // - The returned SimlinLinks must be freed with simlin_free_links
-SimlinLinks *simlin_analyze_get_links(SimlinSim *sim,
-                                      bool include_internal,
-                                      SimlinError **out_error);
-
-// Reports the LTM loop-enumeration mode the simulation resolved to.
-//
-// Returns `Disabled` when the sim was created with `enable_ltm = false` (or
-// compilation failed before LTM could run), `Exhaustive` when every
-// elementary circuit was enumerated, and `Discovery` when the model tripped
-// the SCC-size gate (or discovery was requested directly) so loops are
-// found post-simulation from the recorded link scores.  The mode is captured
-// at `simlin_sim_new` time, so it is available without running the
-// simulation.
-//
-// On a NULL `sim` the function reports the error through `out_error` and
-// returns `Disabled`.
-//
-// # Safety
-// - `sim` must be a valid pointer to a `SimlinSim`.
-SimlinLtmMode simlin_sim_get_ltm_mode(SimlinSim *sim, SimlinError **out_error);
-
-// Gets all causal links in a model with LTM link-score series derived from
-// a wasm-produced result slab.
-//
-// This is the wasm-backend twin of `simlin_analyze_get_links`: instead of
-// reading the `Results` off a `SimlinSim`'s `SimState`, it rebuilds them
-// from a `(slab, WasmLayout)` pair produced by running the blob returned
-// from `simlin_model_compile_to_wasm(model, ltm_enabled=true, ..)`.  Both
-// FFI functions funnel through the same `engine::analysis::model_links` so the link
-// set and per-link score series agree to within the underlying VM/wasm
-// numeric tolerance.
-//
-// The slab is the host-extracted bytes starting at the blob's
-// `results_offset` (the f64-array image of the results region, little-endian).
-// Its byte length encodes how many rows the blob has actually written:
-// `saved_steps * n_slots * 8`, where `saved_steps` is the live `G_SAVED`
-// counter the blob exposes (which equals `n_chunks` after a full run but is
-// 0 for a fresh or just-reset sim and `< n_chunks` mid-run via `run_to`).
-// Passing the slab at its saved length -- not its `n_chunks * n_slots * 8`
-// capacity -- keeps the analytic core from seeing uninit/stale tail rows
-// and mirrors what `simlin_sim_get_series` already does on the VM side.
-// The layout buffer is the bytes returned in `simlin_model_compile_to_wasm`'s
-// `out_layout`.  Both buffers are owned by the caller and only read; this
-// function copies them as needed.
-//
-// Because the links analysis is structure-driven (the unique `(from, to)`
-// edges come from `model_causal_edges`, which has no LTM dependency), this
-// function reads no LTM derivation -- it only needs the wasm-produced score
-// columns from the slab.  `ltm_snapshots` is read only by the rel-loop-score
-// counterpart.
-//
-// # Safety
-// - `model` must be a valid pointer to a `SimlinModel`.
-// - `slab_ptr` must be a non-NULL pointer to `slab_len` valid bytes; the
-//   buffer is read but not retained.
-// - `layout_ptr` must be a non-NULL pointer to `layout_len` valid bytes
-//   produced by `WasmLayout::serialize` (i.e. the `out_layout` buffer of
-//   `simlin_model_compile_to_wasm`).
-// - The returned `SimlinLinks` must be freed with `simlin_free_links`.
-//
-// `include_internal` matches `simlin_analyze_get_links`: `false` collapses
-// macro/module-internal synthetic nodes (preserving the composite
-// through-contribution); `true` returns the raw causal graph.
-SimlinLinks *simlin_analyze_links_from_wasm_results(SimlinModel *model,
-                                                    const uint8_t *slab_ptr,
-                                                    uintptr_t slab_len,
-                                                    const uint8_t *layout_ptr,
-                                                    uintptr_t layout_len,
-                                                    bool include_internal,
-                                                    SimlinError **out_error);
+SimlinLinks *simlin_analyze_get_links(SimlinSim *sim, SimlinError **out_error);
 
 // Frees a SimlinLinks structure
 //
@@ -788,77 +523,18 @@ SimlinLinks *simlin_analyze_links_from_wasm_results(SimlinModel *model,
 // - `links` must be valid pointer returned by simlin_analyze_get_links
 void simlin_free_links(SimlinLinks *links);
 
-// Compute a loop's relative-loop-score series from a wasm-produced result
-// slab.
+// Gets the share of a loop at each step that a simulation has saved so far: its
+// score over the sum of the sizes of the scores of every loop of its partition,
+// from -1 to 1. A loop alone in its partition has a share of one whatever it
+// does, and `simlin_analyze_get_loop_score` says more of it.
 //
-// The wasm-backend twin of `simlin_analyze_get_relative_loop_score`.  Both
-// FFIs resolve the loop id against the `loop_element_index` snapshot and
-// funnel through `rel_loop_score_series` over an `engine::Results` and the
-// `loop_partitions` snapshot, so the per-loop time series they produce
-// cannot diverge by construction.
-//
-// Unlike the links twin, the rel-loop-score path needs the snapshots
-// `model_ltm_variables` derives (the per-loop partition map and slot
-// metadata).  This function reads them through `ltm_snapshots`, at the
-// project db's current revision; see that function for when they match the
-// blob's layout.
-//
-// The `loop_id` is parsed in the FFI shell (the engine-side core takes
-// a base id + `(element_index, n_slots)` pair); a bare id on a scalar
-// loop resolves to slot 0, a bare id on an arrayed loop resolves to the
-// argmax-abs aggregator across all slots, and a subscripted id
-// (`r1[Boston]`, `r1[Boston, 2]`) resolves to a specific slot via
-// `LoopElementIndex::resolve`.  See `resolve_loop_query` for the
-// resolution shared with the VM FFI.
-//
-// The series is copied into `results_ptr` clamped to `len` entries; the
-// number written is reported through `out_written`, matching the out-buffer
-// semantics of `simlin_analyze_get_relative_loop_score`.  The number written
-// is bounded by the slab's row count -- callers should pass the saved-rows
-// slab (`saved_steps * n_slots * 8` bytes), not the blob's full capacity,
-// for the same reason as the links twin above.
+// A loop that the elements of an array have alike is by its id, `r1`, what those
+// of all elements are together, or where the elements do not feed each other the
+// mean of what each is, and by its element, `r1[Boston]` or `r1[Boston, 2]`, the
+// one of that element.
 //
 // # Safety
-// - `model` must be a valid pointer to a `SimlinModel`.
-// - `slab_ptr` / `layout_ptr` are the byte buffers produced by the wasm
-//   blob's results region and `simlin_model_compile_to_wasm`'s `out_layout`,
-//   respectively; both are read but not retained.
-// - `loop_id` must be a valid null-terminated C string.
-// - `results_ptr` must point to a writable array of at least `len` doubles.
-// - `out_written` must be a writable `*mut usize`.
-// - `out_error` may be null or a writable `**mut SimlinError`.
-void simlin_analyze_rel_loop_score_from_wasm_results(SimlinModel *model,
-                                                     const uint8_t *slab_ptr,
-                                                     uintptr_t slab_len,
-                                                     const uint8_t *layout_ptr,
-                                                     uintptr_t layout_len,
-                                                     const char *loop_id,
-                                                     double *results_ptr,
-                                                     uintptr_t len,
-                                                     uintptr_t *out_written,
-                                                     SimlinError **out_error);
-
-// Gets the relative loop score time series for a specific loop
-//
-// Renamed for clarity from simlin_analyze_get_rel_loop_score
-//
-// The relative score normalizes a loop's raw `loop_score` against the
-// magnitudes of all loops sharing its cycle-partition, so it reads as the
-// loop's fractional contribution to behavior.
-//
-// **Lone-pin caveat**: a modeler-pinned loop (`pin{n}` id) occupies its own
-// single-slot partition. When it is the only loop scored there -- always so
-// in discovery mode (no enumerated loop scores exist), and in exhaustive mode
-// when it is the lone loop through its stock -- the relative score degenerates
-// to exactly `+1`/`-1` (active/inactive) because there is nothing else to
-// normalize against. For a lone pin the RAW `loop_score` series is the
-// informative one: read it via `simlin_analyze_get_loop_score`, which takes
-// the same loop-id syntax (per-element access included, GH #998).
-// Multiple pins on stocks in the same SCC partition normalize against each
-// other normally. See `engine::ltm_post::compute_rel_loop_scores`.
-//
-// # Safety
-// - `sim` must be a valid pointer to a SimlinSim that has been run to completion
+// - `sim` must be a valid pointer to a SimlinSim that has been run
 // - `loop_id` must be a valid C string
 // - `results` must be a valid pointer to an array of at least `len` doubles
 void simlin_analyze_get_relative_loop_score(SimlinSim *sim,
@@ -868,44 +544,13 @@ void simlin_analyze_get_relative_loop_score(SimlinSim *sim,
                                             uintptr_t *out_written,
                                             SimlinError **out_error);
 
-// # Safety
-//
-// - `sim` must be a valid pointer to a SimlinSim object
-// - `loop_id` must be a valid null-terminated C string
-// - `results_ptr` must point to a valid array of at least `len` doubles
-// - `out_written` must be a valid pointer to a usize
-// - `out_error` may be null or a valid pointer to a SimlinError pointer
-void simlin_analyze_get_rel_loop_score(SimlinSim *sim,
-                                       const char *loop_id,
-                                       double *results_ptr,
-                                       uintptr_t len,
-                                       uintptr_t *out_written,
-                                       SimlinError **out_error);
-
-// Gets the RAW loop score time series for a specific loop (GH #998).
-//
-// The raw sibling of `simlin_analyze_get_relative_loop_score`: same loop-id
-// syntax (bare `r1`, or subscripted `r1[Boston]` / `r1[Boston, 2]` for
-// arrayed loops), same slot resolution, but the series is the loop's raw
-// `loop_score` with NO partition normalization.  A bare id on an arrayed
-// loop returns the signed argmax-abs aggregate across slots (the dominant
-// element's raw contribution at each step); a subscripted id returns that
-// element's own series.  A step where EVERY slot is NaN stays NaN in the
-// aggregate (honest raw data -- unlike the relative accessor's bare-id
-// aggregate, whose 0.0-on-undefined matches its SAFEDIV "inactive"
-// convention).
-//
-// This is the accessor a LONE PIN needs: a modeler-pinned loop alone in
-// its cycle partition has a relative score of exactly `+1`/`-1` by
-// construction (nothing else to normalize against), so its raw series is
-// the informative one -- and reading the raw synthetic via
-// `simlin_sim_get_series` resolves to element 0 only on an arrayed loop,
-// silently disagreeing with the relative accessor's aggregate.  This FFI
-// closes that gap with per-element raw access through the same subscript
-// resolution the relative accessor uses.
+// Gets the score of a loop at each step that a simulation has saved so far: the
+// product of the scores of its links, before it is made a share of its
+// partition. Loops are named as for `simlin_analyze_get_relative_loop_score`, and
+// a step at which a score is not defined is NaN.
 //
 // # Safety
-// - `sim` must be a valid pointer to a SimlinSim that has been run to completion
+// - `sim` must be a valid pointer to a SimlinSim that has been run
 // - `loop_id` must be a valid C string
 // - `results_ptr` must be a valid pointer to an array of at least `len` doubles
 // - `out_written` must be a writable `*mut usize`
@@ -917,19 +562,9 @@ void simlin_analyze_get_loop_score(SimlinSim *sim,
                                    uintptr_t *out_written,
                                    SimlinError **out_error);
 
-// Get the number of element slots a loop's `loop_score` series occupies.
-//
-// For scalar loops this is 1; for arrayed (A2A) loops it equals the
-// product of the loop's dimension lengths.  Used by callers (pysimlin,
-// the TS engine) to detect whether a loop supports subscripted access
-// (`r1[Boston]`) or only bare ID access.
-//
-// Errors with `DoesNotExist` if the loop_id is not present in the
-// snapshot captured at `simlin_sim_new` time -- typically because the
-// sim was created with `enable_ltm = false`, the loop was added in a
-// later patch (the snapshot is bound to compilation-era loops), or
-// the LTM pipeline auto-flipped to discovery mode (which doesn't
-// emit loop_score variables).
+// Get how many loops an id stands for: one, or as many as the elements of an
+// array have alike, each of which can be asked for by its element
+// (`r1[Boston]`). The simulation need not have run.
 //
 // # Safety
 // - `sim` must be a valid pointer to a SimlinSim
@@ -1212,51 +847,6 @@ void simlin_free(uint8_t *ptr);
 // - `s` must be a valid pointer returned by simlin API functions that return strings
 void simlin_free_string(char *s);
 
-// Compile the model to a self-contained WebAssembly module plus its layout.
-//
-// The emitted module exports its own linear `memory` and a `run` function
-// that executes the whole simulation in one call, writing step-major result
-// snapshots into a results region of its memory. This is an alternative to
-// the bytecode VM intended for fast, repeated re-simulation (e.g. interactive
-// parameter scrubbing): the host instantiates the module once and calls `run`
-// on every change.
-//
-// Two buffers are returned via the malloc-return convention, each freed
-// separately with `simlin_free`:
-// - `out_wasm`/`out_wasm_len`: the wasm blob.
-// - `out_layout`/`out_layout_len`: a self-describing, length-prefixed layout
-//   buffer (all integers little-endian): `n_slots` (u64), `n_chunks` (u64),
-//   `results_offset` (u64), `count` (u32), then per entry `name_len` (u32) +
-//   UTF-8 name + `offset` (u64). A host strides one variable's `n_chunks`-long
-//   series from the results region using `results_offset`, `n_slots`, and the
-//   variable's `offset` from this map.
-//
-// Uses the project's persistent incremental compiler -- no `SimlinSim` is
-// required. Unchanged compilation reuses the same queries as VM creation when
-// the requested discovery mode matches the project setting.
-// Any compile or codegen failure stores a `SimlinError` and leaves both
-// output buffers NULL.
-//
-// `ltm_enabled` selects the LTM overlay and latches the project's LTM
-// diagnostic request, as `simlin_sim_new` does. `ltm_discovery_mode` overrides
-// discovery for this compile only; the shared project's prior flag is restored
-// on success and failure. Special stocks follow the VM's expansion path and
-// LTM degradation contract.
-//
-// # Safety
-// - `model` must be a valid pointer to a SimlinModel
-// - `out_wasm`, `out_wasm_len`, `out_layout`, and `out_layout_len` must be
-//   valid, non-null pointers
-// - `out_error` may be null
-void simlin_model_compile_to_wasm(SimlinModel *model,
-                                  bool ltm_enabled,
-                                  bool ltm_discovery_mode,
-                                  uint8_t **out_wasm,
-                                  uintptr_t *out_wasm_len,
-                                  uint8_t **out_layout,
-                                  uintptr_t *out_layout_len,
-                                  SimlinError **out_error);
-
 // Increments the reference count of a model
 //
 // # Safety
@@ -1311,12 +901,12 @@ void simlin_model_get_var_names(SimlinModel *model,
                                 SimlinError **out_error);
 
 // Gets the incoming links (dependencies) for a variable: the variables of
-// this model it reads, itself or through the private helpers its equation
-// synthesizes. A read of another model's variable through a module instance
+// this model that its equations name, with the tables they look something up
+// in, or that a module is connected to. It answers for an equation in error
+// too, by the names it has. A read of another model's variable through a module instance
 // (`child.output`) is not a variable of this model and is not listed --
-// neither the composite nor the instance; a diagram draws that link to the
-// module box (`layout::rendered_dependency_ident`), this surface lists
-// variables.
+// neither the composite nor the instance: a diagram draws that link to the
+// module's box, and this lists variables.
 //
 // # Safety
 // - `model` must be a valid pointer to a SimlinModel
@@ -1335,17 +925,10 @@ void simlin_model_get_incoming_links(SimlinModel *model,
                                      uintptr_t *out_written,
                                      SimlinError **out_error);
 
-// Gets all causal links in a model
-//
-// Returns all causal links detected in the model, with their statically
-// analyzed polarities. This includes flow-to-stock, stock-to-flow, and
-// auxiliary-to-auxiliary links.
-//
-// The view matches `simlin_analyze_get_links`'s default
-// (`include_internal = false`): macro/module-internal synthetic nodes are
-// collapsed into composite real-variable edges. Both functions funnel
-// through the same `engine::analysis::model_links`, so the model-level (structural,
-// score-less) and sim-level (scored) link sets cannot drift apart.
+// Gets the links between a model's variables, with the sign of each: as
+// `simlin_analyze_get_links` gives them of a run of the model with its own values,
+// without scores. Where there is no such run, or it would take more than about a
+// second, a sign is the one that the equation settles whatever comes of one.
 //
 // # Safety
 // - `model` must be a valid pointer to a SimlinModel
@@ -1355,7 +938,9 @@ SimlinLinks *simlin_model_get_links(SimlinModel *model, SimlinError **out_error)
 // Gets the LaTeX representation of a variable's equation
 //
 // Returns the equation rendered as a LaTeX string, or NULL if the variable
-// doesn't exist or doesn't have an equation (e.g., modules).
+// doesn't exist or has no one equation to render: a module, an array with an
+// equation for each element, or a text that is no equation, such as the list
+// of what a conveyor starts with.
 //
 // # Safety
 // - `model` must be a valid pointer to a SimlinModel
@@ -1437,12 +1022,11 @@ void simlin_model_get_sim_specs_json(SimlinModel *model,
                                      uintptr_t *out_len,
                                      SimlinError **out_error);
 
-// Make the library ready: run what it has to run as it starts, and install the
-// panic hook so that subsequent panics stash their message in a buffer readable
-// via `simlin_get_panic_message()`.
+// Make the library ready: install the panic hook so that subsequent panics stash
+// their message in a buffer readable via `simlin_get_panic_message()`.
 //
-// A WASM host has to call it before any other function, once after it
-// instantiates the module.  A native one need not.
+// A WASM host calls it before any other function, once after it instantiates the
+// module.  A native one need not.
 void simlin_init(void);
 
 // Return the last panic message as a null-terminated C string, or null
@@ -1785,10 +1369,8 @@ SimlinModel *simlin_project_get_model(SimlinProject *project,
 // `dst` shares `src`'s `datamodel::Project` rather than copying it: the two
 // hold one datamodel until either is edited, and the edit copies it first, so
 // neither ever sees the other's changes. A copy of a project, such as a host
-// keeps for each undo step, therefore costs a reference count, and a project
-// that is only copied, read or written never builds a salsa database. When
-// `dst` has one, it is re-synced incrementally, so unchanged variables keep
-// their cached compile fragments. `src` is only read (its refcount is not
+// keeps for each undo step, therefore costs a reference count. `src` is only
+// read (its refcount is not
 // touched) and may be freed immediately afterwards.
 //
 // This is the in-place reload primitive: a caller that reloads a project
@@ -1825,16 +1407,11 @@ SimlinModel *simlin_project_get_model(SimlinProject *project,
 // # Locking
 //
 // `src`'s datamodel lock is taken alone, just long enough to share its
-// datamodel, and released BEFORE `dst`'s locks are acquired -- so two threads
+// datamodel, and released BEFORE `dst`'s is acquired -- so two threads
 // replacing in opposite directions cannot deadlock, and `dst == src` does not
 // self-deadlock. Replacing `dst`'s contents with the datamodel it already
 // holds -- `dst == src`, or a copy that still shares it -- changes nothing:
-// the revision stays, and the db is not touched. `dst`'s datamodel and db
-// locks are then held together, in the datamodel-then-db order used
-// project-wide, across both the db re-sync and the datamodel swap, so no
-// concurrent reader (`simlin_sim_new`, `simlin_project_get_errors`,
-// `simlin_project_apply_patch`) observes the datamodel and the db
-// disagreeing.
+// the revision stays.
 //
 // # Safety
 // - `dst` must be a valid pointer to a SimlinProject
@@ -1977,13 +1554,13 @@ SimlinProject *simlin_project_open_systems(const uint8_t *data,
 
 // Check if a project's model can be simulated
 //
-// Returns true if the model can be simulated (i.e., can be compiled to a VM
+// Returns true if the model can be simulated (it compiles
 // without errors), false otherwise. This is a quick check for the UI to determine
 // if the "Run Simulation" button should be enabled.
 //
 // # Safety
 // - `project` must be a valid pointer to a SimlinProject
-// - `model_name` may be null (defaults to "main") or must be a valid UTF-8 C string
+// - `model_name` may be null (the default model) or must be a valid UTF-8 C string
 bool simlin_project_is_simulatable(SimlinProject *project,
                                    const char *model_name,
                                    SimlinError **out_error);
@@ -1992,7 +1569,10 @@ bool simlin_project_is_simulatable(SimlinProject *project,
 //
 // Returns NULL if no errors exist in the project. This function collects all
 // static errors (equation parsing, unit checking, etc.) and also attempts to
-// compile the "main" model to find any compilation-time errors.
+// compile the default model to find any compilation-time errors.
+//
+// Once the loops or the links of a run were asked for, a name that the model gives to
+// what is no loop of it has a warning that says so (`DoesNotExist`).
 //
 // The caller must free the returned error object using `simlin_error_free`.
 //
@@ -2341,17 +1921,9 @@ void simlin_project_render_png(SimlinProject *project,
 
 // Creates a new simulation context
 //
-// `enable_ltm` requests Loops That Matter instrumentation. For an ordinary
-// model this produces a sim whose results carry the LTM link/loop-score
-// series. For a model containing a conveyor or queue stock, LTM is a
-// documented degradation: the flow-to-stock link score treats a stock's net
-// flow as its rate of change (plain INTEG), which neither special stock is,
-// so the sim is created WITHOUT LTM instrumentation and
-// `simlin_sim_get_ltm_mode` reports `Disabled`. `enable_ltm = true` is still
-// honored as a request in that case:
-// `simlin_project_get_errors` will surface a `ConveyorLtmDegraded` /
-// `QueueLtmDegraded` `Warning` naming the offending stock, so the caller learns
-// why scores are absent instead of the request being silently dropped.
+// The loops of any simulation can be asked for once it has run
+// (`simlin_analyze_get_loops_runtime`), and one that nobody asks for its loops pays
+// nothing for them.
 //
 // A model that does not compile still gets a simulation: the failure is
 // kept and reported by the first call that runs it (`simlin_sim_run_to`,
@@ -2360,7 +1932,7 @@ void simlin_project_render_png(SimlinProject *project,
 //
 // # Safety
 // - `model` must be a valid pointer to a SimlinModel
-SimlinSim *simlin_sim_new(SimlinModel *model, bool enable_ltm, SimlinError **out_error);
+SimlinSim *simlin_sim_new(SimlinModel *model, SimlinError **out_error);
 
 // Increments the reference count of a simulation
 //
@@ -2391,7 +1963,9 @@ void simlin_sim_run_to(SimlinSim *sim, double time, SimlinError **out_error);
 // - `sim` must be a valid pointer to a SimlinSim
 void simlin_sim_run_to_end(SimlinSim *sim, SimlinError **out_error);
 
-// Gets the number of time steps in the results
+// Gets the number of rows there are: of a run that is over, or of one that stopped
+// on its way or was run to a time, those up to there. It is an error to ask before
+// it has run at all.
 //
 // # Safety
 // - `sim` must be a valid pointer to a SimlinSim
@@ -2558,36 +2132,23 @@ void simlin_tool_session_unref(SimlinToolSession *session);
 // A tool that reads answers the project as it is when the call starts, at
 // that revision. It holds the session for the call, and the project's
 // datamodel only while it takes the contents it answers from (shared, not
-// copied) and their revision: it then answers under the database lock alone,
-// so a host's hit tests, planners and revision reads, which lock only the
-// datamodel, never wait behind an analysis. Any other entry point that waits
-// for the database meanwhile is the person's work, or an edit: an edit
-// landing (`simlin_project_apply_patch`, an undo's
-// `simlin_project_replace_contents`, a call of a tool that edits), a
-// simulation (`simlin_sim_new`), a read of the diagnostics and the others
-// `SimlinProject::waiting_for_db` lists, which hold the datamodel while they
-// wait and so keep those readers waiting with them, and a query that takes
-// the database alone (an equation's rendering, the model's links). So the
-// call stops for it between units of its work (a slice of a simulation, a
-// stage of an analysis) and answers a refusal with `"interrupted": true`
-// that kept nothing: the entry point waits at most one unit. A host that
-// retries by itself does so once that work is done -- after an edit, at the
-// next revision -- and never in a loop against a project that stays busy.
+// copied) and their revision, so what a person does with the project meanwhile
+// -- an edit, a run, a look at its loops -- waits for no call.
+//
+// Only a call on the same session does. When that is an edit, the call stops
+// for it between units of its work (a slice of a simulation, some milliseconds
+// of a search for loops) and answers a refusal with `"interrupted": true` that
+// kept nothing. A host that retries by itself does so once the edit is made, and
+// never in a loop against a session that stays busy.
 //
 // A tool that edits (`edit_model`) is a writer, as
-// `simlin_project_apply_patch` is: it holds the session, the datamodel and
-// the database for the whole call, so nothing lands between its gate and its
-// edit, and when the gate passes it makes the edit before it returns
-// (`simlin_tools::ToolOutput::edited`), the database synced to the
-// edited project and the contents replaced by it under both locks, which
-// advances the revision. An edit its gate refuses is a refusal, with
-// `out_is_error` set; it and an edit that changes nothing leave the project
-// and its revision as they were. It stops for no other work (it is the work
-// others wait for), and counts itself among the waiters a
-// reading call stops for from before it waits for the session: a call on the
-// same session holds the session for the whole call, and one on another the
-// database, so either stops at its next checkpoint rather than keep the edit
-// waiting for the rest of it.
+// `simlin_project_apply_patch` is: it holds the session and the datamodel for
+// the whole call, so nothing lands between its gate and its edit, and when the
+// gate passes it makes the edit before it returns
+// (`simlin_tools::ToolOutput::edited`), the contents replaced by the edited
+// project, which advances the revision. An edit its gate refuses is a refusal,
+// with `out_is_error` set; it and an edit that changes nothing leave the
+// project and its revision as they were. It stops for no other work.
 //
 // A call its host cancels (`simlin_tool_session_cancel`) stops at its
 // checkpoints and answers a refusal with `"cancelled": true`, which no host
@@ -2611,7 +2172,7 @@ void simlin_tool_session_call(SimlinToolSession *session,
 // waiting for the session -- as a host does when what they were for is gone,
 // such as the window whose analysis a call runs: each stops at its next
 // checkpoint, between units of its work, or, still waiting for the session,
-// as it gets it, before it waits for the database, and answers a refusal
+// as it gets it, and answers a refusal
 // with `"cancelled": true` that kept nothing, which a host does not retry. A
 // call made after this returns runs as usual. It returns at once, without
 // waiting for the calls to stop, and takes no lock, so any thread may make
@@ -2666,11 +2227,9 @@ void simlin_tool_session_get_changes(SimlinToolSession *session,
 // to `out_revision`, and whether the model has changed since (its diagrams
 // aside) to `out_stale`; either may be NULL. NULL with `DoesNotExist` when
 // the session has no such run, and with the reason when the model does not
-// simulate. A read that must simulate stops, as a tool call does, for an
-// edit or a simulation that waits for the project, and keeps nothing: NULL
-// with `Interrupted`, for a host that reads it again once that work is done.
-// A run the session keeps the results of is read from the contents alone,
-// so it waits for no work on the database, another session's call among it.
+// simulate. A read that must simulate stops, as a tool call does, for an edit
+// that waits for the session, and keeps nothing: NULL with `Interrupted`, for a
+// host that reads it again once the edit is made.
 // The handle holds a copy of the run's series.
 //
 // # Safety
@@ -2693,7 +2252,7 @@ SimlinResults *simlin_tool_session_get_run(SimlinToolSession *session,
 // "fromTime"?}`, and the specs it set (`start`, `stop`, `dt`, `method`).
 // The run `"current"`, the model as it is, is always there and is not
 // listed. What a host's run list, chart picker and "run again" read. Locks
-// the session and, to take the contents, the datamodel; never the database.
+// the session and, to take the contents, the datamodel.
 //
 // # Safety
 // - `session` must be a valid pointer to a SimlinToolSession

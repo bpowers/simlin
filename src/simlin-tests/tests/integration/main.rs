@@ -12,8 +12,7 @@
 //! link time, disk, and scan cost constant as tests grow. See GH issue #706.
 //!
 //! Add new integration tests as a `mod` here, not as a new file directly
-//! under `tests/`. The one exception is `tests/vm_alloc.rs`, which installs a
-//! counting `#[global_allocator]` and therefore must remain its own process.
+//! under `tests/`.
 //!
 //! Feature gating: `file_io` is always on for this harness -- the package's
 //! edge onto the engine asks for it (see Cargo.toml), because `file_io` gates a
@@ -28,25 +27,17 @@ mod test_helpers;
 mod array_values;
 mod broken_equations;
 mod build_determinism;
-mod clearn_unit_errors;
-mod compiler_vector;
+mod conveyors;
+mod corpus;
 mod diagram;
+mod digits;
 mod element_subscripts;
 mod field_edits;
 mod import_losses;
 mod json_patch;
 mod json_roundtrip;
 mod layout;
-mod ltm_array_agg;
-mod ltm_discovery_large_models;
-mod ltm_dt_invariance;
-mod ltm_flow_to_stock;
-mod ltm_frozen_clock;
-mod ltm_integration_method;
-mod ltm_loop_nodes;
-mod ltm_relative_scores;
-mod ltm_replay;
-mod ltm_snapshot_inputs;
+mod loops;
 mod mdl_roundtrip;
 mod mdl_saves_of_arrays;
 mod mdl_saves_of_edits;
@@ -54,18 +45,14 @@ mod mdl_saves_of_names;
 mod mdl_saves_of_xmile;
 mod mdl_saves_with_a_view;
 mod mdl_vensim_truth;
-mod metasd_macros;
+mod recorded;
 mod roundtrip;
 mod save_meaning;
 mod simulate;
-mod simulate_ltm;
-mod simulate_ltm_pinned;
-mod simulate_ltm_wasm;
 mod simulate_systems;
 mod stored_projects;
 mod systems_roundtrip;
-mod two_engines;
-mod unit_alias_module_inference;
+mod units_of_large_models;
 mod vdf_alias_decoder;
 mod vdf_data_grid;
 mod vdf_multidim;
@@ -76,5 +63,4 @@ mod vdf_multidim;
 mod vdf_parity;
 mod vdf_sensitivity;
 mod vdf_structural_invariants;
-mod wrld3_ltm_panic;
-mod wrld3_unit_errors;
+mod ways_to_break;

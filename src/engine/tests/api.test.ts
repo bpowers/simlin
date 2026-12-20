@@ -28,6 +28,7 @@ import {
   SIMLIN_VARTYPE_AUX,
   SIMLIN_VARTYPE_MODULE,
 } from '../src';
+import { DiagramDocument } from '../src/diagram-document';
 import type { JsonStock, JsonFlow, JsonAuxiliary, JsonProject } from '../src/json-types';
 
 // Helper to load the WASM module
@@ -163,6 +164,19 @@ describe('High-Level API', () => {
       await project.dispose();
     });
 
+    it('should render a scene, as the synchronous document does', async () => {
+      const project = await openTestProject();
+
+      const scene = await project.renderScene('main');
+      const document = DiagramDocument.open(await project.serializeProtobuf());
+      expect(scene.elements.length).toBeGreaterThan(0);
+      expect(scene).toEqual(document.scene('main'));
+      await expect(project.renderScene('no such model')).rejects.toThrow();
+
+      document.dispose();
+      await project.dispose();
+    });
+
     it('should render PNG at intrinsic size', async () => {
       const project = await openTestProject();
 
@@ -202,7 +216,7 @@ describe('High-Level API', () => {
       const project = await openTestProject();
 
       const model = await project.mainModel();
-      const loops = await model.loops();
+      const { loops } = await model.loops();
       expect(Array.isArray(loops)).toBe(true);
 
       await project.dispose();
@@ -505,13 +519,26 @@ describe('High-Level API', () => {
       await sim.dispose();
     });
 
-    it('should create simulation with LTM enabled', async () => {
+    it('keeps the numbers it was given through a reset', async () => {
       const model = await project.mainModel();
-      const sim = await model.simulate({}, { enableLtm: true });
+      const sim = await model.simulate({ room_temperature: 40 });
+      await sim.runToEnd();
+      const first = await sim.getSeries('teacup_temperature');
+      await sim.reset();
+      await sim.runToEnd();
+      expect(sim.overrides).toEqual({ room_temperature: 40 });
+      expect((await sim.getSeries('room_temperature'))[0]).toBe(40);
+      expect(await sim.getSeries('teacup_temperature')).toEqual(first);
+      expect(first).not.toEqual((await model.run()).getSeries('teacup_temperature'));
+      await sim.dispose();
+    });
+
+    it('should get the links of a run', async () => {
+      const model = await project.mainModel();
+      const sim = await model.simulate();
 
       await sim.runToEnd();
 
-      // Should be able to get links with LTM scores
       const links = await sim.getLinks();
       expect(Array.isArray(links)).toBe(true);
 

@@ -4,7 +4,7 @@
 
 //! Standalone profiling harness for the C-LEARN hero model.
 //!
-//! Times each pipeline stage (parse, compile-via-salsa, VM construction, run)
+//! Times each pipeline stage (parse, compile, run and, when asked, its loops)
 //! and reports allocation counts / peak live bytes per stage via a counting
 //! global allocator. Designed as a focused `perf record` / heaptrack target:
 //! set `CLEARN_PROFILE=compile` or `CLEARN_PROFILE=run` and a high iteration
@@ -19,7 +19,7 @@
 //!
 //! Environment:
 //!   CLEARN_MODEL          override the .mdl path
-//!   CLEARN_LTM            "1" to compile with Loops That Matter enabled
+//!   CLEARN_LOOPS          "1" to also time the feedback loops of a run
 //!   CLEARN_COMPILE_ITERS  extra compile-only iterations (default 0)
 //!   CLEARN_RUN_ITERS      extra run-only iterations (default 0)
 //!   CLEARN_PROFILE        "compile" | "run" | "both" (default both) -- which
@@ -27,29 +27,23 @@
 //!   CLEARN_COUNT_ALLOCS   "1" to count allocations per phase (distorts timing)
 //!   CLEARN_ALLOC_HIST     "1" to also print, per phase, a histogram of
 //!                         allocation and realloc sizes (implies counting)
-//!   CLEARN_DIAGNOSTICS    "1" to run `collect_all_diagnostics` (the fragment
-//!                         and unit passes) inside the compile phase, as every
-//!                         product path that reports errors does
-//!   CLEARN_RESIDENCY      "1" to report the bytes the database retains after
-//!                         a compile, with the artifact, the database and the
-//!                         sync state dropped one at a time
+//!   CLEARN_DIAGNOSTICS    "1" to also put what there is to say of the model into
+//!                         words in the compile phase, as every product path that
+//!                         reports errors does
 
 use std::alloc::{GlobalAlloc, Layout};
 
 // Back the counting allocator with mimalloc, which is what every native binary
 // embedding the engine installs (simlin-cli, simlin-mcp, and libsimlin under
 // its `mimalloc` feature, which pysimlin's build turns on).
-// The compile path is allocation-bound, so profiling against system malloc
-// measures an allocator no shipped native build runs.
+// Profiling against the system's allocator would measure one that no shipped native
+// build runs.
 use mimalloc::MiMalloc as Backing;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 
-use simlin_engine::db::{
-    PersistentSyncState, SimlinDb, collect_all_diagnostics, compile_project_incremental,
-    sync_from_datamodel_incremental,
-};
-use simlin_engine::{CompiledSimulation, Vm};
+use simlin_base::datamodel;
+use simlin_engine::{Compilation, Simulation, loops};
 use simlin_formats::open_vensim;
 
 // --- Counting allocator -----------------------------------------------------
@@ -57,9 +51,8 @@ use simlin_formats::open_vensim;
 // Tracks cumulative allocation calls/bytes plus live bytes and a high-water
 // mark. A `GlobalAlloc` must be `Sync` and serves every thread in the process,
 // so the counters are atomic and the peak is maintained with a CAS loop. That
-// is a requirement of the allocator position, not of the workload:
-// compile_project_incremental runs on one thread today (measured at 0.9996 CPUs
-// utilized). `realloc` is overridden so reallocs can be histogrammed
+// is a requirement of the allocator position, not of the workload, which runs on
+// one thread. `realloc` is overridden so reallocs can be histogrammed
 // separately (an allocator serves a grow-in-place very differently from a
 // fresh block), but each one is still counted as one allocation of the new
 // size, exactly as the default `GlobalAlloc::realloc` (alloc + copy + dealloc)
@@ -294,74 +287,12 @@ fn model_path() -> String {
     )
 }
 
-/// One compile with everything it retains: the database (every salsa memo),
-/// the sync state (the input handles) and the artifact.
-struct RetainedCompile {
-    db: SimlinDb,
-    sync: PersistentSyncState,
-    compiled: std::sync::Arc<CompiledSimulation>,
-}
-
-fn compile_retained(
-    datamodel: &simlin_base::datamodel::Project,
-    ltm: bool,
-    diagnostics: bool,
-) -> RetainedCompile {
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, datamodel, None);
+fn compile(project: &datamodel::Project, diagnostics: bool) -> Compilation {
+    let compilation = Compilation::new(project, "main");
     if diagnostics {
-        std::hint::black_box(collect_all_diagnostics(
-            &db,
-            sync.project,
-            simlin_engine::db::LtmOverlay::from(ltm),
-        ));
+        std::hint::black_box(compilation.diagnostics(project));
     }
-    let compiled = compile_project_incremental(
-        &db,
-        sync.project,
-        "main",
-        simlin_engine::db::LtmOverlay::from(ltm),
-    )
-    .unwrap();
-    RetainedCompile { db, sync, compiled }
-}
-
-fn compile_once(
-    datamodel: &simlin_base::datamodel::Project,
-    ltm: bool,
-    diagnostics: bool,
-) -> std::sync::Arc<CompiledSimulation> {
-    compile_retained(datamodel, ltm, diagnostics).compiled
-}
-
-fn print_residency(label: &str, baseline: usize) {
-    let live = LIVE_BYTES.load(Ordering::Relaxed);
-    let delta = live as i64 - baseline as i64;
-    println!(
-        "residency {label:<18} live {:>12} bytes ({:>8.2} MiB) | above baseline {delta:>+12} bytes ({:>+8.2} MiB)",
-        live,
-        mib(live),
-        delta as f64 / (1024.0 * 1024.0),
-    );
-}
-
-/// What a compile leaves resident, attributed by dropping each owner in turn:
-/// the artifact first (what a caller keeps to simulate), then the database
-/// (every salsa memo -- the parse and lowering memos, fragments, layouts),
-/// then the sync state. The parsed datamodel stays alive throughout, as it
-/// does in every embedding.
-fn residency_census(datamodel: &simlin_base::datamodel::Project, ltm: bool, diagnostics: bool) {
-    let baseline = LIVE_BYTES.load(Ordering::Relaxed);
-    print_residency("baseline", baseline);
-    let retained = compile_retained(datamodel, ltm, diagnostics);
-    print_residency("db+sync+artifact", baseline);
-    let RetainedCompile { db, sync, compiled } = retained;
-    drop(compiled);
-    print_residency("db+sync", baseline);
-    drop(db);
-    print_residency("sync", baseline);
-    drop(sync);
-    print_residency("after all drops", baseline);
+    compilation
 }
 
 fn env_usize(key: &str, default: usize) -> usize {
@@ -376,10 +307,9 @@ fn main() {
     let compile_iters = env_usize("CLEARN_COMPILE_ITERS", 0);
     let run_iters = env_usize("CLEARN_RUN_ITERS", 0);
     let which = std::env::var("CLEARN_PROFILE").unwrap_or_else(|_| "both".to_string());
-    let ltm = std::env::var("CLEARN_LTM").is_ok_and(|v| v != "0");
+    let with_loops = std::env::var("CLEARN_LOOPS").is_ok_and(|v| v != "0");
     let diagnostics = std::env::var("CLEARN_DIAGNOSTICS").is_ok_and(|v| v != "0");
-    let residency = std::env::var("CLEARN_RESIDENCY").is_ok_and(|v| v != "0");
-    if residency || std::env::var("CLEARN_COUNT_ALLOCS").is_ok_and(|v| v != "0") {
+    if std::env::var("CLEARN_COUNT_ALLOCS").is_ok_and(|v| v != "0") {
         COUNTING_ON.store(true, Ordering::Relaxed);
     }
     if std::env::var("CLEARN_ALLOC_HIST").is_ok_and(|v| v != "0") {
@@ -388,7 +318,7 @@ fn main() {
     }
 
     println!("model: {path}");
-    println!("ltm:   {ltm}");
+    println!("loops: {with_loops}");
     println!("diagnostics: {diagnostics}");
 
     let contents = phase("read_file", || {
@@ -408,80 +338,21 @@ fn main() {
         datamodel.dimensions.len()
     );
 
-    if residency {
-        residency_census(&datamodel, ltm, diagnostics);
-    }
+    let compilation = phase("compile", || compile(&datamodel, diagnostics));
+    let simulation: Simulation = compilation.simulation().unwrap();
+    println!("  values: {}", simulation.row_len());
 
-    let compiled = phase("compile (salsa)", || {
-        compile_once(&datamodel, ltm, diagnostics)
-    });
-    println!("  n_slots (root): {}", compiled.n_slots());
-
-    let prof = compiled.bytecode_profile();
-    println!(
-        "  bytecode: {} opcodes ({:.1} KiB @ 8B) = {} flow + {} stock + {} initial ({} initials)",
-        prof.total_opcodes,
-        (prof.total_opcodes * 8) as f64 / 1024.0,
-        prof.flow_opcodes,
-        prof.stock_opcodes,
-        prof.initial_opcodes,
-        prof.n_initials,
-    );
-    println!(
-        "  flow opcodes after 3-address fusion (est): {} -> {} ({:.1}% reduction)",
-        prof.flow_opcodes,
-        prof.flow_opcodes_after_fusion,
-        100.0 * (prof.flow_opcodes - prof.flow_opcodes_after_fusion) as f64
-            / prof.flow_opcodes as f64,
-    );
-    println!(
-        "  tables: {} literals, {} GFs / {} points, {} temp slots, {} dims, {} static_views, {} dim_lists, {} names, {} modules",
-        prof.total_literals,
-        prof.graphical_functions,
-        prof.graphical_function_points,
-        prof.temp_storage_slots,
-        prof.dimensions,
-        prof.static_views,
-        prof.dim_lists,
-        prof.names,
-        prof.n_modules,
-    );
-    let mut hist: Vec<_> = prof.histogram.iter().collect();
-    hist.sort_by(|a, b| b.1.cmp(a.1));
-    // `CLEARN_HISTOGRAM=full` prints every opcode rather than the top 25, so a
-    // ledger row can account for a rare opcode's count (the array-producing
-    // builtins are far outside the top 25 on C-LEARN).
-    let shown = if std::env::var("CLEARN_HISTOGRAM").is_ok_and(|v| v == "full") {
-        hist.len()
-    } else {
-        25
-    };
-    println!("  opcode histogram ({shown} of {}):", prof.histogram.len());
-    for (name, count) in hist.iter().take(shown) {
-        let pct = **count as f64 / prof.total_opcodes as f64 * 100.0;
-        println!("    {name:<22} {count:>9}  {pct:>5.1}%");
-    }
-
-    let fused_total: usize = prof.fused_histogram.values().sum();
-    let mut fhist: Vec<_> = prof.fused_histogram.iter().collect();
-    fhist.sort_by(|a, b| b.1.cmp(a.1));
-    println!("  post-fusion flow+stock stream: {fused_total} opcodes; fused-binop counts:");
-    for (name, count) in fhist
-        .iter()
-        .filter(|(n, _)| n.starts_with("Bin") || n.starts_with("Assign"))
-    {
-        println!("    {name:<22} {count:>9}");
-    }
-
-    let mut vm = phase("Vm::new", || Vm::new(compiled.clone()).unwrap());
-    println!("  variables (offsets): {}", vm.names_as_strs().len());
-
-    phase("run_to_end", || vm.run_to_end().unwrap());
-    let results = vm.into_results();
+    let mut run = phase("make a run", || simulation.run().unwrap());
+    phase("run_to_end", || run.run_to_end().unwrap());
+    let results = run.into_results();
     println!(
         "  result slots/step: {}, saved steps: {}",
         results.step_size, results.step_count
     );
+    if with_loops {
+        let found = phase("loops", || loops::analyze(&compilation, None));
+        println!("  loops: {:?}", found.counts());
+    }
 
     // Extra-iteration loops for external samplers (perf/heaptrack). Kept out of
     // the per-phase accounting above; these print only aggregate timing.
@@ -491,21 +362,20 @@ fn main() {
     if compile_iters > 0 && do_compile {
         let t0 = Instant::now();
         for _ in 0..compile_iters {
-            std::hint::black_box(compile_once(&datamodel, ltm, diagnostics));
+            std::hint::black_box(compile(&datamodel, diagnostics));
         }
         let per = t0.elapsed().as_secs_f64() * 1000.0 / compile_iters as f64;
         println!("compile x{compile_iters}: {per:.2} ms/iter");
     }
 
     if run_iters > 0 && do_run {
-        let compiled = compile_once(&datamodel, ltm, diagnostics);
         let t0 = Instant::now();
         for _ in 0..run_iters {
-            let mut vm = Vm::new(compiled.clone()).unwrap();
-            vm.run_to_end().unwrap();
-            std::hint::black_box(&vm);
+            let mut run = simulation.run().unwrap();
+            run.run_to_end().unwrap();
+            std::hint::black_box(&run);
         }
         let per = t0.elapsed().as_secs_f64() * 1000.0 / run_iters as f64;
-        println!("run x{run_iters}: {per:.2} ms/iter (incl. Vm::new + clone)");
+        println!("run x{run_iters}: {per:.2} ms/iter (incl. making it)");
     }
 }

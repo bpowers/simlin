@@ -3,9 +3,9 @@
 // Version 2.0, that can be found in the LICENSE file.
 
 //! A patch keeps the order of a stock's inflow and outflow lists. The order
-//! is the flows' priority (XMILE 1.0 section 4.2): a queue serves its
-//! outflows in list order and may mark only a later one `<overflow/>`, and a
-//! conveyor admits its coupled inflows in list order.
+//! is the flows' priority (XMILE 1.0 section 4.2): a queue may mark only a later
+//! outflow `<overflow/>`, and a conveyor serves its inflows and its leaks in
+//! list order.
 
 use std::collections::HashMap;
 use std::io::BufReader;
@@ -33,8 +33,7 @@ fn open(xmile: &str) -> datamodel::Project {
 /// Every series the project's run saves, by name.
 fn series(project: &datamodel::Project) -> HashMap<String, Vec<f64>> {
     let main = project.models[0].name.clone();
-    let run =
-        simlin_engine::test_common::run_as_a_host_does(project, &main).expect("the fixture runs");
+    let run = simlin_engine::test_common::simulate(project, &main).expect("the fixture runs");
     simlin_engine::test_common::collect_results(&run)
 }
 
@@ -323,7 +322,7 @@ fn every_operation_leaves_a_stocks_flows_in_the_order_they_were_given() {
 
 /// A queue feeding a capacity-limited conveyor, with an `<overflow/>` second
 /// outflow. `balk` sorts before `into_belt`, and an overflow may never be a
-/// queue's first outflow (`ErrorCode::QueueOverflowNotOnQueue`).
+/// queue's first outflow (XMILE 1.0 section 4.3).
 const QUEUE_WITH_OVERFLOW: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <xmile version="1.0" xmlns="http://docs.oasis-open.org/xmile/ns/XMILE/v1.0">
   <header><name>overflow</name><vendor>t</vendor><product version="1.0">t</product></header>
@@ -343,100 +342,95 @@ const QUEUE_WITH_OVERFLOW: &str = r#"<?xml version="1.0" encoding="utf-8"?>
   </variables></model>
 </xmile>"#;
 
-/// Two queues feeding one conveyor whose shared budget admits the first
-/// listed inflow first; the belt lists `into_belt_b` before `into_belt_a`.
-const TWO_QUEUES_ONE_CONVEYOR: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+/// Two flows into one conveyor whose limit lets in all of the one that is listed
+/// first and half of the other; the belt lists `zin` before `ain`.
+const TWO_INFLOWS_ONE_LIMIT: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <xmile version="1.0" xmlns="http://docs.oasis-open.org/xmile/ns/XMILE/v1.0">
-  <header><name>two queues</name><vendor>t</vendor><product version="1.0">t</product></header>
+  <header><name>two inflows</name><vendor>t</vendor><product version="1.0">t</product></header>
   <sim_specs method="Euler" time_units="Months"><start>0</start><stop>4</stop><dt>1</dt></sim_specs>
   <model><variables>
-    <stock name="waiting_a"><eqn>0</eqn><inflow>arrivals_a</inflow><outflow>into_belt_a</outflow><queue/></stock>
-    <flow name="arrivals_a"><eqn>4</eqn><non_negative/></flow>
-    <flow name="into_belt_a"><eqn>0</eqn></flow>
-    <stock name="waiting_b"><eqn>0</eqn><inflow>arrivals_b</inflow><outflow>into_belt_b</outflow><queue/></stock>
-    <flow name="arrivals_b"><eqn>4</eqn><non_negative/></flow>
-    <flow name="into_belt_b"><eqn>0</eqn></flow>
     <stock name="belt"><eqn>0</eqn>
-      <inflow>into_belt_b</inflow><inflow>into_belt_a</inflow>
-      <outflow>graduating</outflow>
-      <conveyor discrete="true" one_at_a_time="false" batch_integrity="false">
-        <len>100</len><in_limit>6</in_limit></conveyor></stock>
-    <flow name="graduating"><eqn>0</eqn></flow>
-    <stock name="alumni"><eqn>0</eqn><inflow>graduating</inflow></stock>
+      <inflow>zin</inflow><inflow>ain</inflow><outflow>graduating</outflow>
+      <conveyor><len>100</len><in_limit>6</in_limit></conveyor></stock>
+    <flow name="zin"><eqn>4</eqn></flow>
+    <flow name="ain"><eqn>4</eqn></flow>
+    <flow name="graduating"/>
     <flow name="unrelated"><eqn>1</eqn></flow>
     <stock name="elsewhere"><eqn>0</eqn><inflow>unrelated</inflow></stock>
   </variables></model>
 </xmile>"#;
 
-/// One queue with two ordinary outflows, the first listed serving everything;
-/// `zeta` is listed before `alpha`.
-const COMPETING_OUTFLOWS: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+/// A conveyor with two leaks that are to take more than all there is, of which
+/// the one that is listed first gets its share; `zeta` is listed before `alpha`.
+const COMPETING_LEAKS: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <xmile version="1.0" xmlns="http://docs.oasis-open.org/xmile/ns/XMILE/v1.0">
   <header><name>competing</name><vendor>t</vendor><product version="1.0">t</product></header>
   <sim_specs method="Euler" time_units="Months"><start>0</start><stop>4</stop><dt>1</dt></sim_specs>
   <model><variables>
-    <stock name="waiting"><eqn>0</eqn><inflow>arrivals</inflow>
-      <outflow>zeta</outflow><outflow>alpha</outflow><queue/></stock>
-    <flow name="arrivals"><eqn>4</eqn><non_negative/></flow>
-    <flow name="zeta"><eqn>0</eqn></flow>
-    <flow name="alpha"><eqn>0</eqn></flow>
-    <stock name="via_zeta"><eqn>0</eqn><inflow>zeta</inflow></stock>
-    <stock name="via_alpha"><eqn>0</eqn><inflow>alpha</inflow></stock>
+    <stock name="belt"><eqn>0</eqn><inflow>arrivals</inflow>
+      <outflow>graduating</outflow><outflow>zeta</outflow><outflow>alpha</outflow>
+      <conveyor><len>1</len></conveyor></stock>
+    <flow name="arrivals"><eqn>4</eqn></flow>
+    <flow name="graduating"/>
+    <flow name="zeta"><leak>0.75</leak></flow>
+    <flow name="alpha"><leak>0.75</leak></flow>
     <flow name="unrelated"><eqn>1</eqn></flow>
     <stock name="elsewhere"><eqn>0</eqn><inflow>unrelated</inflow></stock>
   </variables></model>
 </xmile>"#;
 
+/// An overflow has to come after the outflow that it takes the rest of, though its
+/// name sorts first.
 #[test]
-fn a_queue_whose_overflow_sorts_first_still_expands_after_an_edit() {
+fn a_queues_overflow_stays_last_after_an_edit() {
     let project = open(QUEUE_WITH_OVERFLOW);
-    let expands = |project: &datamodel::Project| {
-        simlin_engine::queue_compile::expand_queues(project, &project.models[0].name).map(|_| ())
+    let waiting = |project: &datamodel::Project| match project.models[0].get_variable("waiting") {
+        Some(Variable::Stock(waiting)) => waiting.clone(),
+        other => unreachable!("the fixture's waiting is a stock: {other:?}"),
     };
-    assert_eq!(expands(&project), Ok(()), "the fixture expands as opened");
+    let in_order = ["into_belt", "balk"];
+    assert_eq!(waiting(&project).outflows, in_order);
+    let after_a_rename = renamed(&project, "graduating", "leaving");
+    assert_eq!(waiting(&after_a_rename).outflows, in_order);
 
-    assert_eq!(
-        expands(&renamed(&project, "graduating", "leaving")),
-        Ok(()),
-        "after a rename of a flow the queue does not name"
-    );
-
-    let Some(Variable::Stock(waiting)) = project.models[0].get_variable("waiting").cloned() else {
-        unreachable!("the fixture's waiting is a stock")
-    };
     let mut upserted = project.clone();
     apply_patch(
         &mut upserted,
         model_patch(vec![ModelOperation::UpsertStock(datamodel::Stock {
             documentation: "edited".to_string(),
-            ..waiting
+            ..waiting(&project)
         })]),
     )
     .unwrap();
-    assert_eq!(expands(&upserted), Ok(()), "after an upsert of the queue");
+    assert_eq!(waiting(&upserted).outflows, in_order);
 }
 
 #[test]
 fn a_rename_of_an_unrelated_flow_changes_no_series_where_order_is_priority() {
-    for (what, xmile, reordered) in [
+    for (what, xmile, first, second) in [
         (
-            "two queues feeding one conveyor",
-            TWO_QUEUES_ONE_CONVEYOR,
-            "waiting_a",
+            "two inflows of one conveyor",
+            TWO_INFLOWS_ONE_LIMIT,
+            ("zin", 4.0),
+            ("ain", 2.0),
         ),
-        ("two outflows of one queue", COMPETING_OUTFLOWS, "via_zeta"),
+        (
+            "two leaks of one conveyor",
+            COMPETING_LEAKS,
+            ("zeta", 3.0),
+            ("alpha", 1.0),
+        ),
     ] {
         let project = open(xmile);
         let before = series(&project);
+        for (name, value) in [first, second] {
+            assert_eq!(before[name][1], value, "{what}: {name} goes by its place");
+        }
         let mut after = series(&renamed(&project, "unrelated", "still unrelated"));
         // The renamed flow's own series moves to its new name.
         let moved = after.remove("still_unrelated");
         assert!(moved.is_some(), "{what}: the renamed flow has a series");
         after.insert("unrelated".to_string(), moved.unwrap_or_default());
-        assert!(
-            before[reordered].iter().any(|value| *value != 0.0),
-            "{what}: the fixture's priority shows in {reordered}"
-        );
         assert_eq!(before.len(), after.len(), "{what}: the same variables");
         for (name, values) in &before {
             assert_eq!(Some(values), after.get(name), "{what}: {name}");

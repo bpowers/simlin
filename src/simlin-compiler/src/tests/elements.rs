@@ -93,22 +93,22 @@ fn each_element_waits_for_the_one_before() {
         (
             "dim D = a b c\ny[D] = y[D-1] + y[D+1]",
             Circle,
-            "these depend on each other at one time: y",
+            "'y' depends on itself at one time: y \u{2192} y",
         ),
         (
             "dim D = a b c\ny[a] = 1\ny[b] = y[TIME + 1]",
             Circle,
-            "these depend on each other at one time: y",
+            "'y' reads itself at an element that is worked out as the model runs",
         ),
         (
             "dim D = a b c\ny[D] = 1 + SUM(y[*])",
             Circle,
-            "these depend on each other at one time: y",
+            "'y' depends on itself at one time: y \u{2192} y",
         ),
         (
             "dim D = a b c\nq[D] = TIME\ninit q = q[D-1] + q[D+1]\nstock s[D] = q",
             Circle,
-            "at one time: q",
+            "at one time: q \u{2192} q",
         ),
     ]);
 }
@@ -255,7 +255,7 @@ fn elements_that_wait_for_the_same_thing() {
         &[(
             "y[E] = IF E = 1 THEN 5 ELSE z[E]\nz[E] = k\nk = y[q] + 1",
             Circle,
-            "at one time: k, y, z",
+            "at one time: k \u{2192} y \u{2192} z \u{2192} k",
         )],
     );
 }
@@ -272,27 +272,27 @@ fn array_functions_among_elements_that_wait_for_each_other() {
             (
                 "y[D] = IF D = 1 THEN 1 ELSE VECTOR ELM MAP(y[D - 1], 0) + 1",
                 Circle,
-                "at one time: y",
+                "at one time: y \u{2192} y",
             ),
             (
                 "y[D] = IF D = 1 THEN 1 ELSE z[D] + 1\nz[D] = VECTOR ELM MAP(y[D - 1], D * 0)",
                 Circle,
-                "at one time: y, z",
+                "at one time: y \u{2192} z \u{2192} y",
             ),
             (
                 "y[D] = IF D = 1 THEN 5 ELSE z[D - 1] + 1\nz[D] = RANK(y[*], 1)",
                 Circle,
-                "at one time: y, z",
+                "at one time: y \u{2192} z \u{2192} y",
             ),
             (
                 "y[D] = IF D = 1 THEN 5 ELSE VECTOR SORT ORDER(y[*], 1)",
                 Circle,
-                "at one time: y",
+                "at one time: y \u{2192} y",
             ),
             (
                 "y[D] = IF D = 1 THEN 5 ELSE z[D - 1] + 1\nz[D] = ALLOCATE BY PRIORITY(y[D], pr[D], 0, 1, 4)",
                 Circle,
-                "at one time: y, z",
+                "at one time: y \u{2192} z \u{2192} y",
             ),
         ],
     );
@@ -410,8 +410,7 @@ fn a_row_stays_a_row_where_its_elements_wait() {
 /// Whether a value is needed as the run starts is asked of a variable and not of
 /// each of its elements. So a circle at the start among elements that nothing
 /// needs then is refused where another element of the same variable is needed,
-/// though the model could run. The bytecode compiler refuses it too, and also
-/// where no element is needed. It has been seen in random models alone.
+/// though the model could run. It has been seen in random models alone.
 #[test]
 fn a_circle_at_the_start_that_nothing_needs() {
     let head = "dim D = a b\nx[D] = 1\ninit x = IF D = 1 THEN 2 ELSE z[D]\nz[D] = x[D]";
@@ -420,7 +419,7 @@ fn a_circle_at_the_start_that_nothing_needs() {
         &[(
             "stock s = x[a]",
             FindingKind::Circle,
-            "these depend on each other at one time: x, z",
+            "the initial value of 'x' depends on itself at one time: x \u{2192} z \u{2192} x",
         )],
     );
     check_with(head, &[("stock s = 1", "z[b]", &[1.0])]);

@@ -92,7 +92,7 @@ async function exit(page: Page): Promise<void> {
 const home = (page: Page) => page.getByRole('button', { name: 'New Project' }).first();
 const go = (page: Page, to: string): Promise<void> =>
   page.evaluate((path) => window.history.pushState({}, '', path), to);
-const editor = (page: Page) => page.locator('svg.simlin-canvas');
+const editor = (page: Page) => page.locator('.simlin-canvas canvas');
 
 /** Has the browser close the tab, and tells whether it asked first. Asked, it stays unless told to go. */
 async function closeTab(page: Page, leave: boolean): Promise<boolean> {
@@ -102,13 +102,18 @@ async function closeTab(page: Page, leave: boolean): Promise<boolean> {
     void (leave ? dialog.accept() : dialog.dismiss());
   });
   await page.close({ runBeforeUnload: true });
-  await expect.poll(() => asked || page.isClosed()).toBe(true);
+  if (page.context().browser()!.browserType().name() === 'webkit') {
+    // Playwright's WebKit does not tell of a page that closed without asking.
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  } else {
+    await expect.poll(() => asked || page.isClosed()).toBe(true);
+  }
   return asked;
 }
 
 test('a change made just before leaving is saved, while the person goes on', async ({ page }) => {
   await site.keep('left', model());
-  await site.open(page, 'left', false);
+  await site.open(page, 'left');
   await holdWorker(page, { delay: 1500 });
   server.delay = 1500;
   // Two changes, so that one still waits behind the other.
@@ -132,7 +137,7 @@ test('a change made just before leaving is saved, while the person goes on', asy
 
 test('a change that could not be saved after leaving is told of, and is there to go back to', async ({ page }) => {
   await site.keep('failed', model());
-  await site.open(page, 'failed', false);
+  await site.open(page, 'failed');
   server.refuse = 503;
   await drag(page, [400, 300], [450, 380]);
   await exit(page);
@@ -161,7 +166,7 @@ test('a change that could not be saved after leaving is told of, and is there to
 
 test('the browser asks before the tab is closed only while something is not saved', async ({ page }) => {
   await site.keep('asks', model());
-  await site.open(page, 'asks', false);
+  await site.open(page, 'asks');
   // Looked around in and run, but not changed.
   await page.mouse.move(700, 600);
   await page.mouse.wheel(40, 40);
@@ -182,7 +187,7 @@ test('the browser asks before the tab is closed only while something is not save
 test('a save on its way when the tab is closed still arrives', async ({ page, context }) => {
   await context.newPage();
   await site.keep('sent', model());
-  await site.open(page, 'sent', false);
+  await site.open(page, 'sent');
   await page.unrouteAll();
   server.delay = 1500;
   const sent = page.waitForRequest((request) => request.method() === 'POST');
@@ -197,7 +202,7 @@ test('a save on its way when the tab is closed still arrives', async ({ page, co
 test('one project is never saved over another that is opened straight from it', async ({ page }) => {
   await site.keep('first', model('111'));
   await site.keep('second', model('222'));
-  await site.open(page, 'first', false);
+  await site.open(page, 'first');
   await holdWorker(page, { delay: 700 });
   await drag(page, [400, 300], [450, 380]);
   await go(page, '/me/second');
@@ -218,10 +223,15 @@ for (const [field, y, text] of [
 ] as const) {
   test(`text typed in the ${field} is saved by leaving, and asked for before the tab is closed`, async ({ page }) => {
     await site.keep('text', model());
-    await site.open(page, 'text', false);
+    await site.open(page, 'text');
     await exit(page);
     await go(page, '/me/text');
-    await page.locator('svg.simlin-canvas circle').first().click();
+    await expect(editor(page)).toBeVisible();
+    await page.mouse.click(400, 300);
+    // At a person's pace: in WebKit a field that is drawn again within 0.1 s of
+    // the click that put the caret in it loses that, and the equation's preview
+    // comes in a moment after the panel.
+    await page.waitForTimeout(400);
     await page.mouse.click(1000, y);
     await page.keyboard.type(text);
     const shown = await page.evaluate(() => document.activeElement!.textContent!.replace('\uFEFF', ''));
@@ -230,13 +240,34 @@ for (const [field, y, text] of [
     await page.goBack();
     await expect(home(page)).toBeVisible();
     await expect.poll(async () => (await site.saved('text')).auxiliaries[0][field]).toBe(shown);
+    // The page hears of it a moment after the server has it.
+    await page.waitForTimeout(300);
     expect(await closeTab(page, true)).toBe(false);
   });
 }
 
+test('a name being typed is saved by leaving, and asked for before the tab is closed', async ({ page }) => {
+  await site.keep('named', model());
+  await site.open(page, 'named');
+  await exit(page);
+  await go(page, '/me/named');
+  await expect(editor(page)).toBeVisible();
+  await page.getByRole('button', { name: 'hide or show editor tools' }).click();
+  await page.getByRole('button', { name: 'Stock', exact: true }).click();
+  await page.mouse.click(600, 500);
+  await page.keyboard.type('caught');
+  expect(await closeTab(page, false)).toBe(true);
+  await page.goBack();
+  await expect(home(page)).toBeVisible();
+  await expect.poll(async () => (await site.saved('named')).stocks?.map(({ name }) => name)).toEqual(['caught']);
+  // The page hears of it a moment after the server has it.
+  await page.waitForTimeout(300);
+  expect(await closeTab(page, true)).toBe(false);
+});
+
 test('a stop time typed in the menu is saved by leaving, and asked for before the tab is closed', async ({ page }) => {
   await site.keep('time', model());
-  await site.open(page, 'time', false);
+  await site.open(page, 'time');
   await exit(page);
   await go(page, '/me/time');
   await page.getByRole('button', { name: 'Menu' }).click();
@@ -253,7 +284,7 @@ test('a stop time typed in the menu is saved by leaving, and asked for before th
 
 test('changes that were kept are not saved over another project of that name', async ({ page }) => {
   await site.keep('again', model('111'));
-  await site.open(page, 'again', false);
+  await site.open(page, 'again');
   server.refuse = 503;
   await drag(page, [400, 300], [450, 380]);
   await exit(page);
@@ -271,7 +302,7 @@ test('changes that were kept are not saved over another project of that name', a
 
 test('a save whose answer is lost is known to be saved', async ({ page }) => {
   await site.keep('answer', model());
-  await site.open(page, 'answer', false);
+  await site.open(page, 'answer');
   server.loseAnswer = true;
   await drag(page, [400, 300], [450, 380]);
   await expect.poll(() => place('answer')).toEqual([450, 380]);
@@ -295,8 +326,8 @@ async function signOut(page: Page): Promise<void> {
 
 test('signing out waits for the project that was just left', async ({ page }) => {
   await site.keep('out', model());
-  await site.open(page, 'out', false);
-  server.delay = 1000;
+  await site.open(page, 'out');
+  server.delay = 3000;
   await drag(page, [400, 300], [450, 380]);
   await exit(page);
   await signOut(page);
@@ -307,7 +338,7 @@ test('signing out waits for the project that was just left', async ({ page }) =>
 
 test('signing out asks when a save fails, or does not end', async ({ page }) => {
   await site.keep('stuck', model());
-  await site.open(page, 'stuck', false);
+  await site.open(page, 'stuck');
   Object.assign(server, { delay: 800, refuse: 503 });
   await drag(page, [400, 300], [450, 380]);
   await exit(page);

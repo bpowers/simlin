@@ -213,8 +213,8 @@ impl From<datamodel::Project> for File {
     fn from(project: datamodel::Project) -> Self {
         // Scan for conveyor/queue stocks and their advisory sub-features before
         // we consume `models`, so the writer can re-emit the <uses_conveyor>
-        // (docs/design/conveyors.md §3.1) and <uses_queue> (docs/design/queues.md
-        // §3.1) headers. The per-stock <conveyor>/<queue/> blocks are the
+        // (docs/design/conveyors.md) and <uses_queue> (docs/design/queues.md)
+        // headers. The per-stock <conveyor>/<queue/> blocks are the
         // authoritative signal; the headers are Stella/isee interop fidelity
         // only. <uses_conveyor> carries arrest="true" when any conveyor has an
         // <arrest> expression and leak="true" when any flow is leak-marked;
@@ -923,7 +923,7 @@ impl ToXml<XmlWriter> for Feature {
             }
             Feature::UsesConveyor { arrest, leak } => {
                 // The attributes are advisory sub-feature declarations
-                // (docs/design/conveyors.md §3.1): announce each only when a
+                // (docs/design/conveyors.md): announce each only when a
                 // conveyor actually uses it; a plain conveyor emits a bare
                 // <uses_conveyor/>, mirroring the <uses_queue/> rule below.
                 let mut attrs: Vec<(&str, &str)> = vec![];
@@ -938,7 +938,7 @@ impl ToXml<XmlWriter> for Feature {
             Feature::UsesQueue { overflow } => {
                 // Announce overflow="true" only when a queue outflow is an
                 // overflow; a plain queue emits a bare <uses_queue/>
-                // (docs/design/queues.md §3.1).
+                // (docs/design/queues.md).
                 let mut attrs: Vec<(&str, &str)> = vec![];
                 if overflow.unwrap_or(false) {
                     attrs.push(("overflow", "true"));
@@ -1157,7 +1157,7 @@ impl<'de> Deserialize<'de> for Feature {
                         }
                     }
                     // The spec's §2.2.1 sample block spells this plural
-                    // (`<uses_conveyors leak="true"/>`); conveyors.md §3.1
+                    // (`<uses_conveyors leak="true"/>`); conveyors.md
                     // promises we accept both spellings.
                     "uses_conveyor" | "uses_conveyors" => {
                         let attrs: feature_attrs::UsesConveyor = variant.newtype_variant()?;
@@ -1490,7 +1490,10 @@ fn test_sim_specs_parsing() {
 }
 
 pub fn project_to_xmile(project: &datamodel::Project) -> Result<String> {
-    let file: File = crate::written_names::named_as_in_equations(project).into();
+    let mut named = crate::written_names::named_as_in_equations(project);
+    crate::written_names::quote_elements_with_commas(&mut named);
+    crate::written_names::write_out_save_step(&mut named);
+    let file: File = named.into();
 
     let mut writer = Writer::new_with_indent(Cursor::new(Vec::new()), b' ', 4);
 
@@ -1512,15 +1515,24 @@ pub fn project_to_xmile(project: &datamodel::Project) -> Result<String> {
 }
 
 pub fn project_from_reader(reader: &mut dyn BufRead) -> Result<datamodel::Project> {
-    use quick_xml::de;
-    let file: File = match de::from_reader(reader) {
+    let mut xml = Vec::new();
+    if let Err(err) = reader.read_to_end(&mut xml) {
+        return import_err!(XmlDeserialization, err.to_string());
+    }
+    project_from_xml(&xml)
+}
+
+fn project_from_xml(xml: &[u8]) -> Result<datamodel::Project> {
+    let file: File = match quick_xml::de::from_reader(xml) {
         Ok(file) => file,
         Err(err) => {
             return import_err!(XmlDeserialization, err.to_string());
         }
     };
 
-    convert_file_to_project(file)
+    let mut project = convert_file_to_project(file)?;
+    variables::name_other_options(&mut project, xml);
+    Ok(project)
 }
 
 /// [`project_from_reader`], also returning what the file holds that the
@@ -1536,7 +1548,7 @@ pub fn project_from_reader_with_warnings(
     if let Err(err) = reader.read_to_end(&mut xml) {
         return import_err!(XmlDeserialization, err.to_string());
     }
-    let project = project_from_reader(&mut xml.as_slice())?;
+    let project = project_from_xml(&xml)?;
     Ok((project, unread::unread_content(&xml)))
 }
 
@@ -2312,9 +2324,8 @@ mod macro_tests {
     /// order (here the body var `intermediate` would sit before the ports
     /// `input`/`parameter` while canonical order interleaves them), so
     /// without the reader sorting the macro model its protobuf round-trip is
-    /// lossy and every wired `.xmile` macro fixture trips
-    /// `assert_eq!(datamodel_project, datamodel_project2)` in
-    /// `simulate_path_with`.
+    /// lossy, and simlin-tests, which holds every fixture to surviving one, says
+    /// so of every macro fixture.
     #[test]
     fn macro_import_variables_are_canonical_ident_ordered() {
         // The macro_multi_expression fixture shape: a helper body var plus a
@@ -2746,9 +2757,8 @@ mod macro_tests {
 
         // Byte-stable round-trip: a project produced by the reader (`rt`)
         // re-serializes and re-parses to a byte-identical XMILE. This is the
-        // exact invariant `simulate_path_with` enforces for wired fixtures
-        // (`serialized_xmile`/`serialized_xmile2` both derive from the
-        // reader's output). We deliberately do NOT compare against the first
+        // exact invariant simlin-tests holds every fixture to, where both texts
+        // derive from the reader's output. We deliberately do NOT compare against the first
         // `xml`: that was serialized from a hand-built project whose macro
         // body variables are not in canonical-ident order, whereas every
         // reader-produced model (`<model>` and, now, `<macro>`) is
@@ -2903,6 +2913,30 @@ mod options_tests {
     use super::*;
     use std::io::BufReader;
 
+    /// What Stella writes of how much of a model an AI made, in a file of its own.
+    #[test]
+    fn what_a_file_says_of_ai_is_read() {
+        let text = include_str!("../../../../test/ai-information/PureHumanModel.stmx");
+        let project = crate::open_xmile(&mut BufReader::new(text.as_bytes())).unwrap();
+        let said = project.ai_information.unwrap();
+        let status = said.status;
+        assert_eq!(
+            (&status.key_url[..], &status.algorithm[..]),
+            ("https://iseesystems.com/keys/stella01.txt", "ed25519")
+        );
+        assert!(status.signature.starts_with("hnBrID6G4q9c"));
+        assert_eq!(
+            (&status.tags["uses"][..], &status.tags["sampling"][..]),
+            ("false", "1")
+        );
+        assert!(
+            said.testing
+                .unwrap()
+                .signed_message_body
+                .ends_with("price=50")
+        );
+    }
+
     /// Wrap an `<options>` block in a minimal, valid XMILE document with a
     /// conveyor stock (so the writer's re-canonicalized header is non-empty
     /// and observable).
@@ -2938,7 +2972,7 @@ mod options_tests {
     }
 
     /// The OASIS spec's own sample block (section 2.2.1) spells the option
-    /// `<uses_conveyors/>` (plural); conveyors.md section 3.1 promises we
+    /// `<uses_conveyors/>` (plural); conveyors.md promises we
     /// accept both spellings. Attributes must survive the alias.
     #[test]
     fn plural_uses_conveyors_parses_with_attributes() {
@@ -3072,7 +3106,7 @@ mod options_tests {
     /// serde drops it as an unknown element/attribute. That must stay
     /// HARMLESS -- never a parse failure -- because the header option is
     /// advisory and the per-stock `<conveyor>` block is authoritative
-    /// (conveyors.md section 3.1 documents this contract): the file opens,
+    /// (conveyors.md documents this contract): the file opens,
     /// the stock's conveyor block survives, and the writer re-canonicalizes
     /// the header to the element form. The root-element attribute spelling
     /// (`uses_conveyor=""` on `<xmile>`) rides along under the same rule.

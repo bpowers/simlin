@@ -12,8 +12,10 @@
 //! move it there.
 
 use crate::arithmetic::{self, truthy};
+use crate::belt::Part;
 use crate::dims::{DimId, Dims, MapId, NONE};
 use crate::finding::Limits;
+use crate::names::Map;
 use crate::parse::Span;
 use crate::table::Mode;
 
@@ -68,7 +70,7 @@ pub struct Args {
     len: u32,
 }
 
-/// What the clock says, and where in memory it is: these are the first four
+/// What the clock says, and where in memory it is: these are the first five
 /// places.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Clock {
@@ -76,6 +78,8 @@ pub enum Clock {
     Dt,
     Start,
     Stop,
+    /// How long it is from one saved row to the next.
+    Save,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -172,8 +176,9 @@ pub enum Op {
     PositionIn(AxisId, MapId),
     Load(VarId, Access),
     /// A load that reads no element whatever its other indexes are, by the
-    /// variable and along which of its dimensions: not a number.
-    Nowhere(VarId, u32),
+    /// variable, along which of its dimensions, and whether it is before the
+    /// first or past the last, if that is known: not a number.
+    Nowhere(VarId, u32, Option<bool>),
     Unary(Unary, ExprId),
     Binary(Binary, ExprId, ExprId),
     Ternary(Ternary, ExprId, ExprId, ExprId),
@@ -188,7 +193,16 @@ pub enum Op {
     /// Gives an array over the axes in the set, once for each point of the
     /// rest.
     Array(ArrayFunction, AxisSet, Args),
+    /// Asks something of the belt of a conveyor, or has it go on. Where a belt is
+    /// loaded or goes on, that is all there is to the equation. Some arguments of
+    /// [`Part::Move`] stand for what they read from and not for its value: a
+    /// lookup for the table, and a belt's size for the belt.
+    Belt(Part, VarId, Access, Args),
 }
+
+/// There are many of them, so one more number in the longest makes every compile
+/// slower.
+const _: () = assert!(size_of::<Op>() == 24);
 
 /// Every operation of a project's equations.
 #[derive(Clone, Default, Debug)]
@@ -196,12 +210,30 @@ pub struct Exprs {
     ops: Vec<Op>,
     /// The axes each operation depends on.
     axes: Vec<AxisSet>,
+    /// How many operations tall the tree under each one is.
+    heights: Vec<u32>,
     /// Where in its equation's text each operation was written.
     spans: Vec<Span>,
     /// The text that operations pushed now come from.
     pub here: Span,
     indexes: Vec<Index>,
+    /// Of the indexes that are no element, whether each that a subscript was
+    /// worked out to is before the first, by its place in `indexes`.
+    before: Vec<(u32, bool)>,
     lists: Vec<ExprId>,
+    /// By the arm of an `IF` that is its value whatever else is so, the one that
+    /// is not. Only a person has a use for that: it is no part of an equation.
+    passed_over: Map<ExprId, Vec<PassedOver>>,
+}
+
+/// The arm of an `IF` that is never taken, as its condition is a constant.
+#[derive(Clone, Copy, Debug)]
+pub struct PassedOver {
+    pub arm: ExprId,
+    /// Whether it is the one for a condition that holds.
+    pub is_then: bool,
+    /// Where the `IF` is.
+    pub span: Span,
 }
 
 impl Exprs {
@@ -217,6 +249,10 @@ impl Exprs {
     /// The axes an operation depends on.
     pub fn axes(&self, x: ExprId) -> AxisSet {
         self.axes[x as usize]
+    }
+
+    pub fn height(&self, x: ExprId) -> u32 {
+        self.heights[x as usize]
     }
 
     pub fn span(&self, x: ExprId) -> Span {
@@ -243,6 +279,18 @@ impl Exprs {
             at,
             len: indexes.len() as u32,
         }
+    }
+
+    /// Says of an access whose index along a dimension is no element that it is
+    /// before the first, or past the last.
+    pub fn set_before(&mut self, a: Access, dimension: usize, before: bool) {
+        self.before.push((a.at + dimension as u32, before));
+    }
+
+    /// What was said by [`Exprs::set_before`].
+    pub fn is_before(&self, a: Access, dimension: usize) -> Option<bool> {
+        let at = a.at + dimension as u32;
+        self.before.iter().rev().find(|b| b.0 == at).map(|b| b.1)
     }
 
     pub fn list(&mut self, args: &[ExprId]) -> Args {
@@ -274,10 +322,10 @@ impl Exprs {
 
     pub fn push(&mut self, op: Op) -> ExprId {
         let nowhere = |a: Access| self.indexes(a).iter().position(|i| *i == Index::At(NONE));
-        let op = if let Op::Load(v, a) = op
+        let op = if let Op::Load(v, a) | Op::Belt(_, v, a, _) = op
             && let Some(dimension) = nowhere(a)
         {
-            Op::Nowhere(v, dimension as u32)
+            Op::Nowhere(v, dimension as u32, self.is_before(a, dimension))
         } else {
             op
         };
@@ -293,11 +341,16 @@ impl Exprs {
             Op::Reduce(_, along, x) => self.axes(x) & !along,
             Op::Select(along, args) => all(args) & !along,
             Op::Array(_, result, args) => all(args) | result,
+            Op::Belt(_, _, a, args) => self.access_axes(a) | all(args),
         };
         self.ops.push(op);
         self.axes.push(axes);
         self.spans.push(self.here);
-        self.ops.len() as ExprId - 1
+        let x = self.ops.len() as ExprId - 1;
+        let mut below = 0;
+        self.parts(x, &mut |part| below = below.max(self.height(part)));
+        self.heights.push(below + 1);
+        x
     }
 
     /// Has a load read its variable by other indexes, which depend on the same
@@ -307,6 +360,13 @@ impl Exprs {
         if let Op::Load(_, a) = &mut self.ops[x as usize] {
             *a = access;
         }
+    }
+
+    /// Has an expression be a read of a variable that has its value along the
+    /// axes it depends on.
+    pub fn read_from(&mut self, x: ExprId, v: VarId) {
+        let indexes: Vec<Index> = bits(self.axes(x)).map(Index::Axis).collect();
+        self.ops[x as usize] = Op::Load(v, self.access(&indexes));
     }
 
     pub fn number(&mut self, v: f64) -> ExprId {
@@ -342,16 +402,24 @@ impl Exprs {
 
     /// `IF`: one arm alone where the condition is a constant.
     pub fn choose(&mut self, condition: ExprId, then: ExprId, otherwise: ExprId) -> ExprId {
-        match self.known(condition) {
-            Some(v) => {
-                if truthy(v) {
-                    then
-                } else {
-                    otherwise
-                }
-            }
-            None => self.push(Op::Ternary(Ternary::If, condition, then, otherwise)),
-        }
+        let Some(v) = self.known(condition) else {
+            return self.push(Op::Ternary(Ternary::If, condition, then, otherwise));
+        };
+        let is_then = !truthy(v);
+        let (taken, arm) = if is_then {
+            (otherwise, then)
+        } else {
+            (then, otherwise)
+        };
+        let span = self.here;
+        let all = self.passed_over.entry(taken).or_default();
+        all.push(PassedOver { arm, is_then, span });
+        taken
+    }
+
+    /// The arms that were passed over for one.
+    pub fn passed_over(&self, taken: ExprId) -> &[PassedOver] {
+        self.passed_over.get(&taken).map_or(&[], |all| all)
     }
 
     /// The value of an expression that reads nothing but positions, at a point:
@@ -425,6 +493,12 @@ impl Exprs {
             Op::Array(f, result, args) => {
                 Op::Array(f, change.set(result), self.copy_args(args, change))
             }
+            Op::Belt(part, v, a, args) => Op::Belt(
+                part,
+                v,
+                self.copy_access(a, change),
+                self.copy_args(args, change),
+            ),
         };
         self.here = span;
         self.push(op)
@@ -475,6 +549,10 @@ impl Exprs {
             Op::Select(_, args) | Op::Array(_, _, args) => {
                 self.args(args).iter().for_each(|&x| f(x))
             }
+            Op::Belt(_, _, a, args) => {
+                computed(a, f);
+                self.args(args).iter().for_each(|&x| f(x));
+            }
         }
     }
 
@@ -520,7 +598,7 @@ impl Exprs {
             || match self.op(x) {
                 Op::Load(_, access) => !(own(access) && self.is_computed(access)),
                 Op::Lookup(_, _, access, _) => !own(access),
-                Op::Select(..) | Op::Array(..) => false,
+                Op::Select(..) | Op::Array(..) | Op::Belt(..) => false,
                 _ => true,
             };
         let mut all = one;
@@ -529,12 +607,12 @@ impl Exprs {
     }
 
     /// Calls `f` for each variable an expression reads, tables aside, and where
-    /// it reads it.
+    /// it reads it. What loads a belt reads nothing of it.
     pub fn reads(&self, x: ExprId, f: &mut dyn FnMut(VarId, Access)) {
-        self.each(x, &mut |x| {
-            if let Op::Load(v, a) = self.op(x) {
-                f(v, a);
-            }
+        self.each(x, &mut |x| match self.op(x) {
+            Op::Belt(Part::Load | Part::List, ..) => {}
+            Op::Load(v, a) | Op::Belt(_, v, a, _) => f(v, a),
+            _ => {}
         });
     }
 }

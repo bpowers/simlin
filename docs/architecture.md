@@ -11,12 +11,15 @@ The one exception: changes to protobuf files must follow standard best practices
 ## Component Descriptions
 
 ### `src/simlin-base` (Rust)
-What every simlin crate is built on: the data model and the patches to it, identifiers, errors, dimensions, the equation lexer, parser and AST, the builtin functions, the standard library of module functions, and the results of a run.
-- `builtins.rs` defines builtin functions (including `PREVIOUS`, `INIT`); stateful module functions (TREND, SMOOTH3) are model definitions in `stdlib/*.stmx`, generated into `stdlib.gen.rs`
+What most simlin crates are built on: the data model and the patches to it, identifiers, errors, dimensions, equations as text (the lexer, the parser and the printers), the names of the builtin functions, the standard library of module functions, and the results of a run.
+- Stateful functions that a file can hold as a module (TREND, SMOOTH3) are model definitions in `stdlib/*.stmx`, generated into `stdlib.gen.rs`
 
 ### `src/simlin-compiler` (Rust)
-A compiler that does its work in one batch, and the machine that runs what it makes: a project as plain data in, a compiled project or every finding out, and a run that can stop at any step and go on.
-It depends on no other crate here; simlin-engine gives it models and runs what it makes.
+The engine: a compiler that does its work in one batch, and the machine that runs what it makes.
+A project as plain data goes in, a compiled project or every finding comes out, and a run can stop at any step and go on.
+It checks the project's units too (`units/`), whether the project runs or not, and finds the feedback loops of a run (`loops/`).
+For a host that is WebAssembly it writes modules that do what the machine does at each step (`wasm/`), which libsimlin and `@simlin/engine` have long runs use.
+It depends on no other crate here.
 
 ### `src/simlin-diagram` (Rust)
 A model's stock-and-flow diagram drawn: as SVG, as PNG and as the scene display list a host draws, with the exact geometry of each element.
@@ -29,18 +32,8 @@ The files a model is kept in, read and written: Vensim MDL and VDF, XMILE, the s
 Edits to a project: the patches a host or an agent lands, the plans of a person's gestures on a diagram, and a variable's equations as a host draws them.
 
 ### `src/simlin-engine` (Rust)
-Core simulation engine.
-Compiles, type-checks, unit-checks, and simulates SD models; [src/simlin-engine/CLAUDE.md](/src/simlin-engine/CLAUDE.md) is the map of the crate and its standing invariants.
-- `simulation/` is what every host compiles and runs a model with, and the one place that decides which engine does: simlin-compiler runs every model, except that the bytecode VM runs one with a conveyor or a queue and every run that is asked for its loops
-- Equation text becomes bytecode, and that a run, in six stages: parse (simlin-base's `parser`, `variable.rs`), module-function expansion (`builtins_visitor.rs`, `capture.rs`), AST lowering (`ast/`, `model.rs`), per-variable fragment compilation (`compiler/fragment.rs`, `compiler/`), assembly (`db/layout.rs`, `db/assemble.rs`, `compiler/symbolic.rs`) and execution (`vm.rs`, simlin-wasmgen).
-  `queue_compile::compile_sim()` is the way in, over salsa tracked queries (`db.rs`, `db/`) keyed per variable so an edit recompiles the variables it touches
-- Every compiler decision has one owner, and a second implementation of any of them is a defect: `parse_var` (the parse), `MacroRegistry::resolve_call` (routing a stdlib or macro call), `SnapshotArg::access` (what `PREVIOUS`/`INIT` addresses), `capture::synthetic_ident` (helper names), `classify_dependencies` and `DepRef` (dependencies), `ast::LoweringScope` (what the `Expr2` lowering knows), `BuiltinFn::signature()` (per-builtin facts), `dimensions::match_axes` (axis pairing), `lower_fragment` (per-variable lowering), `compiler/array_operand.rs` with `TempAllocator` (array temps), `FragmentMerger` and `segment_member_by_element` (assembly)
-- Bytecode runs on a stack-based VM (`vm.rs`) with `PREVIOUS`/`INIT` intrinsic opcodes; both opcode enums are declared by tables (`symbolic_opcode_table!`, `opcode_table!`) from which the operand accessors derive
-- Loops That Matter (`db/ltm/`, `db/ltm_ir.rs`, `db/analysis.rs`, `ltm_agg.rs`, `ltm_augment.rs`, `ltm_finding.rs`) compiles its synthetic variables through the same fragment pipeline as user variables; see [docs/design/ltm--loops-that-matter.md](/docs/design/ltm--loops-that-matter.md)
-
-### `src/simlin-wasmgen` (Rust)
-An alternative WebAssembly code-generation backend: it lowers a compiled model to one self-contained wasm module (no host imports) for fast repeated re-simulation; the VM stays the correctness oracle (every emitted module is checked against it).
-Surfaced through libsimlin `simlin_model_compile_to_wasm`.
+simlin-compiler for the data model of simlin-base: gives it projects as it reads them, and gives hosts what it finds as the errors, runs, loops and links that they show.
+[src/simlin-engine/CLAUDE.md](/src/simlin-engine/CLAUDE.md) is the map of the crate.
 
 ### `src/simlin-layout` (Rust)
 A model's stock-and-flow diagram laid out: whole, or kept in line with the model after an edit without moving what the edit did not touch.
@@ -70,7 +63,7 @@ Protobuf-based `datamodel.ts`, `canonicalize.ts` for variable name handling.
 ### `src/diagram` (TypeScript)
 React components for model visualization and editing.
 General-purpose SD model editor toolkit without Simlin app dependencies.
-`Editor.tsx` handles user interaction; `drawing/` contains rendering components.
+`Editor.tsx` is the editor around a diagram; `scene-canvas/` paints the diagram from the engine's scene and turns what a hand does on it into the engine's edits.
 
 ### `src/app` (TypeScript)
 Full-featured SD application.
@@ -120,10 +113,9 @@ The allowed dependency graph is enforced by `scripts/check-deps.py` reading from
 - `simlin-edit` -> `simlin-base`, `simlin-diagram`, `simlin-formats`
 - `simlin-engine` -> `simlin-base`, `simlin-compiler`
 - `simlin-layout` -> `simlin-engine`, `simlin-edit`, `simlin-diagram`, `simlin-base`
-- `simlin-wasmgen` -> `simlin-base`, `simlin-engine`
 - `simlin-save-check` -> `simlin-engine`, `simlin-formats`, `simlin-base`
 - `simlin-tools` -> `simlin-save-check`, `simlin-layout`, `simlin-engine`, `simlin-edit`, `simlin-formats`, `simlin-base`
-- `simlin` (libsimlin) -> `simlin-tools` (optional), `simlin-save-check`, `simlin-layout`, `simlin-wasmgen`, `simlin-engine`, `simlin-edit`, `simlin-formats`, `simlin-diagram`, `simlin-base`
+- `simlin` (libsimlin) -> `simlin-tools` (optional), `simlin-save-check`, `simlin-layout`, `simlin-engine`, `simlin-edit`, `simlin-formats`, `simlin-diagram`, `simlin-base`
 - `simlin-mcp-core` -> `simlin-layout`, `simlin-engine`, `simlin-edit`, `simlin-formats`, `simlin-base`
 - `simlin-mcp` -> `simlin-mcp-core`
 - `simlin-cli` -> `simlin-engine`, `simlin-formats`, `simlin-diagram`, `simlin-base`

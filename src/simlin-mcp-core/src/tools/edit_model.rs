@@ -11,7 +11,7 @@
 //! bookkeeping data.  An upsert replaces what these types can say of a
 //! variable and keeps the rest of it (`keep_unsaid`).
 //!
-//! After patch application a salsa-driven diagnostic pass ensures the
+//! After patch application the project's diagnostics ensure the
 //! edit does not introduce *new* errors (existing errors are tolerated so
 //! models can be repaired incrementally); a gate failure surfaces as
 //! `AccessError::Validation { errors }` with the same `ErrorOutput` shape
@@ -29,10 +29,7 @@ use simlin_formats::json as ejson;
 use crate::access::ProjectAccess;
 use crate::errors::AccessError;
 use crate::open::resolve_model_name;
-use crate::types::{
-    DominantPeriodOutput, ErrorOutput, LoopDominanceSummary, PartitionOutput, SimSpecsChange,
-    model_snapshot, preflight_export,
-};
+use crate::types::{ErrorOutput, LoopsOutput, SimSpecsChange, model_snapshot, preflight_export};
 
 // ── Curated input types ───────────────────────────────────────────────
 //
@@ -218,48 +215,9 @@ pub struct EditModelOutput {
     /// path, regardless of source format.
     pub project_path: String,
     pub model: ejson::Model,
-    pub time: Vec<f64>,
-    pub loop_dominance: Vec<LoopDominanceSummary>,
-    /// The cycle partitions referenced by `loopDominance` (each summary's
-    /// `partition` indexes this list).  Elided when empty to preserve the
-    /// stable wire shape.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub partitions: Vec<PartitionOutput>,
-    pub dominant_loops_by_period: Vec<DominantPeriodOutput>,
-    /// True when discovery's cross-element-through-aggregate loop recovery hit
-    /// its budget, so `loopDominance` may be missing some cross-agg reducer
-    /// loops. A result-level structural-completeness signal (not per-loop);
-    /// elided when false to preserve the stable wire shape.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub agg_recovery_truncated: bool,
-    /// True when candidate generation stopped before covering every saved
-    /// step (the fallback's candidate bound tripped); elided when false. See
-    /// `ReadModelOutput::truncated`.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub truncated: bool,
-    /// True when loop discovery ENUMERATED every loop that could ever score
-    /// and `loopDominance` is the exact selection from that set (exact for
-    /// cross-aggregate reducer loops too only while `aggRecoveryTruncated` is
-    /// absent/false); false when a budget cut the enumeration short and a
-    /// shortest-path search SAMPLED the model's loops instead. See
-    /// `ReadModelOutput::enumeration_complete`
-    /// for why this one is always serialized where `aggRecoveryTruncated` is
-    /// elided: here the interesting value is `false`, and a reader that
-    /// cannot see the field cannot tell an exact analysis from a sample.
-    pub enumeration_complete: bool,
-    /// How many loops passed discovery's importance filter before the report
-    /// cap truncated `loopDominance`; above `loopDominance.len()` when the cap
-    /// bound (a coverage-aware subset in importance order, not a strict
-    /// prefix). Always serialized -- see `ReadModelOutput::retained_loops`.
-    pub retained_loops: usize,
-    /// How many DISTINCT loops' mass the discovery denominators sum. Elided
-    /// when `enumerationComplete` is false, since a sample has no universe
-    /// to report -- see `ReadModelOutput::universe_loops`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub universe_loops: Option<usize>,
-    /// Non-fatal diagnostics scoped to the edited model: the LTM auto-flip
-    /// advisory and synthetic-fragment compile-failure warnings (GH #662),
-    /// plus the on-disk writer's lossiness warnings (an MDL project holding
+    #[serde(flatten)]
+    pub loops: LoopsOutput,
+    /// Non-fatal diagnostics scoped to the edited model, plus the on-disk writer's lossiness warnings (an MDL project holding
     /// a construct Vensim cannot express is saved in its closest
     /// representable form; the message carries an `MDL export:` prefix), and a
     /// diagram sync that failed (the edit landed but the diagram still shows
@@ -272,12 +230,6 @@ pub struct EditModelOutput {
     /// JSON) when there are none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<ErrorOutput>,
-    /// `Some(message)` when the just-edited model could not be compiled for
-    /// LTM loop analysis (so `loop_dominance` is empty because of a failure,
-    /// not an absence of loops); see `ReadModelOutput::analysis_error` and
-    /// GH #660.  Elided from the wire shape when `None`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub analysis_error: Option<String>,
     pub dry_run: bool,
 }
 
@@ -319,28 +271,12 @@ pub async fn edit_model<A: ProjectAccess>(
     // variable_name) rather than count means edits that fix one error
     // while introducing a different one are still rejected even though
     // the count stayed the same.
-    //
-    // EditModel always runs LTM loop analysis (via `analyze_model`), so both
-    // diagnostic passes collect under the LTM overlay (GH #662), as libsimlin
-    // does for a project that simulated with LTM (GH #466). Collecting under
-    // the overlay on the pre- AND post-edit passes keeps the new-error delta
-    // symmetric: the LTM-only diagnostics (advisory Warnings) are computed
-    // the same way on both sides, so they can never spuriously read as a
-    // "new error".
     let pre_edit_error_keys: std::collections::HashSet<_> = {
-        let pre_db = simlin_engine::db::SimlinDb::default();
-        let pre_sync = simlin_engine::db::sync_from_datamodel(&pre_db, &project);
-        let pre_source_project = pre_sync.project;
-        let all_diags = simlin_engine::simulation::diagnostics(
-            &pre_db,
-            pre_source_project,
-            &project,
-            simlin_engine::db::LtmOverlay::On,
-        );
+        let all_diags = simlin_engine::diagnostics(&project);
         simlin_engine::errors::collect_formatted_errors(
             all_diags
                 .iter()
-                .filter(|d| matches!(d.severity, simlin_engine::db::DiagnosticSeverity::Error)),
+                .filter(|d| matches!(d.severity, simlin_engine::DiagnosticSeverity::Error)),
             &project,
         )
         .errors
@@ -375,24 +311,13 @@ pub async fn edit_model<A: ProjectAccess>(
         None
     };
 
-    // One SimlinDb shared between the diagnostic gate and analyze_model
-    // so salsa's caches are reused.
-    let mut db = simlin_engine::db::SimlinDb::default();
-    let sync = simlin_engine::db::sync_from_datamodel(&db, &project);
-    let source_project = sync.project;
-
-    // Collect post-edit diagnostics under the LTM overlay (GH #662), so LTM
-    // advisory Warnings reach the caller.
-    let all_diagnostics = simlin_engine::simulation::diagnostics(
-        &db,
-        source_project,
-        &project,
-        simlin_engine::db::LtmOverlay::On,
-    );
+    // The loops of a run are a part of the answer, so a name that is of none is told of.
+    let mut all_diagnostics = simlin_engine::diagnostics(&project);
+    all_diagnostics.extend(simlin_engine::loop_advice(&project));
     let post_formatted = simlin_engine::errors::collect_formatted_errors(
         all_diagnostics
             .iter()
-            .filter(|d| matches!(d.severity, simlin_engine::db::DiagnosticSeverity::Error)),
+            .filter(|d| matches!(d.severity, simlin_engine::DiagnosticSeverity::Error)),
         &project,
     );
     let post_edit_model_errors: Vec<_> = post_formatted
@@ -401,15 +326,14 @@ pub async fn edit_model<A: ProjectAccess>(
         .filter(|e| e.model_name.as_ref().is_none_or(|name| name == &model_name))
         .collect();
 
-    // Model-scoped non-fatal warnings (e.g. the LTM auto-flip advisory) to
-    // include in the success response (GH #662).
+    // Model-scoped non-fatal warnings to include in the success response.
     // What the edit's rewrite of the file leaves out of it comes first.
     let mut warnings = opened.warnings;
     warnings.extend(
         simlin_engine::errors::collect_formatted_errors(
             all_diagnostics
                 .iter()
-                .filter(|d| matches!(d.severity, simlin_engine::db::DiagnosticSeverity::Warning)),
+                .filter(|d| matches!(d.severity, simlin_engine::DiagnosticSeverity::Warning)),
             &project,
         )
         .errors
@@ -434,16 +358,6 @@ pub async fn edit_model<A: ProjectAccess>(
         });
     }
 
-    // No discovery budget here (see the rationale in read_model.rs): EditModel
-    // analyses the just-edited model for the MCP response, not a bulk run.
-    let analysis = simlin_engine::analysis::analyze_model(
-        &project,
-        &mut db,
-        source_project,
-        &model_name,
-        None,
-    )
-    .map_err(|e| AccessError::ParseError(anyhow::anyhow!("analysis failed: {e}")))?;
     let model = model_snapshot(&project, &model_name)?;
 
     // Pre-flight the on-disk writer before touching the backing store: a
@@ -466,38 +380,11 @@ pub async fn edit_model<A: ProjectAccess>(
         warnings.extend(saved.warnings);
     }
 
-    let agg_recovery_truncated = analysis.agg_recovery_truncated;
-    let truncated = analysis.truncated;
-    let enumeration_complete = analysis.enumeration_complete;
-    let retained_loops = analysis.retained_loops;
-    let universe_loops = analysis.universe_loops;
-    let partitions: Vec<PartitionOutput> = analysis.partitions.iter().map(Into::into).collect();
-    let loop_dominance: Vec<LoopDominanceSummary> = analysis
-        .loop_dominance
-        .into_iter()
-        .map(Into::into)
-        .collect();
-
-    let dominant_loops_by_period: Vec<DominantPeriodOutput> = analysis
-        .dominant_loops_by_period
-        .into_iter()
-        .map(Into::into)
-        .collect();
-
     Ok(EditModelOutput {
         project_path: path.display().to_string(),
+        loops: LoopsOutput::of(&project, &model_name),
         model,
-        time: analysis.time,
-        loop_dominance,
-        partitions,
-        dominant_loops_by_period,
-        agg_recovery_truncated,
-        truncated,
-        enumeration_complete,
-        retained_loops,
-        universe_loops,
         warnings,
-        analysis_error: analysis.analysis_error,
         dry_run,
     })
 }
@@ -525,12 +412,12 @@ fn sync_diagram(
     let synced = if let (Some(old_sf), Some(patch)) = (old_view, model_patch) {
         if !old_sf.elements.is_empty() {
             let old_sf = old_sf.clone();
-            simlin_layout::incremental_layout(&old_sf, project, model_name, patch, None)
+            simlin_layout::incremental_layout(&old_sf, project, model_name, patch)
         } else {
-            simlin_layout::generate_best_layout(project, model_name, None)
+            simlin_layout::generate_best_layout(project, model_name)
         }
     } else {
-        simlin_layout::generate_best_layout(project, model_name, None)
+        simlin_layout::generate_best_layout(project, model_name)
     };
 
     install_synced_view(project, model_name, synced)
@@ -876,7 +763,7 @@ mod tests {
             ),
         )
         .expect("the patch applies");
-        let synced = simlin_layout::generate_best_layout(&project, "main", None).expect("layout");
+        let synced = simlin_layout::generate_best_layout(&project, "main").expect("layout");
         let first = simlin_base::datamodel::StockFlow {
             elements: Vec::new().into(),
             zoom: 2.0,

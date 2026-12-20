@@ -171,8 +171,8 @@ fn binding_aux(
 /// Reconstruct the Phase-4-materialized multi-output invocation cluster from
 /// a `simlin:macro-invocation` extension: the input-only `Variable::Module`,
 /// the primary-output binding `Aux` (the call-site LHS), and one `Aux` per
-/// additional `:`-output. This is the exact inverse of the project-level
-/// extraction (`extract_macro_invocation`), so the datamodel shape -- and
+/// additional `:`-output. This is the exact inverse of what the writer extracts
+/// from a project, so the datamodel shape -- and
 /// hence the XMILE round-trip -- is byte-stable.
 fn reconstruct_macro_invocation(inv: &MacroInvocation) -> Vec<datamodel::Variable> {
     let mut out: Vec<datamodel::Variable> = Vec::with_capacity(2 + inv.outputs.len());

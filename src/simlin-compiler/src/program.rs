@@ -9,6 +9,7 @@
 //! the constants, the temporaries. An instruction names places in it and how
 //! many elements it works on, so reading a variable or a constant takes none.
 
+use crate::belt::{Part, Shape};
 use crate::ir::{ArrayFunction, Binary, Reducer, Ternary, Unary};
 use crate::table::{Mode, Table};
 
@@ -64,9 +65,16 @@ pub enum Code {
     /// `d[i]` goes into a delay as long as `b[i]`, and what comes out goes to
     /// `d[i]`; delays from `c` on. One starts full of `a[i]`.
     Shift,
+    /// `d[i]` is what belt `places[a + i]`, of shape `c`, gives, or not a number
+    /// where that is [`NOWHERE`]. Its arguments are at `places[b..]`, two numbers
+    /// for each: where the first element's is, and how far on the next one's.
+    Belt(Part),
     /// `d[i] = a[i] + b[i] * dt`
     Advance,
 }
+
+/// A run reads them all at every step, so one that is longer makes each slower.
+const _: () = assert!(size_of::<Instruction>() == 24);
 
 /// Which operands are arrays, for `Instruction::lanes`.
 pub const A: u8 = 1;
@@ -108,12 +116,22 @@ pub struct Program {
     pub advance: Vec<Instruction>,
     /// The lagged values' next ones, to `next` after the stocks'.
     pub lag: Vec<Instruction>,
+    /// Where in `step`, `advance` and `lag` something is worked out by itself, an
+    /// equation or a value that is kept: no temporary is read there or later that
+    /// was written before.
+    pub starts: [Vec<u32>; 3],
+    /// The temporaries: what is worked out on the way to a value.
+    pub temporaries: Slot,
+    /// Where the constants start, the last of memory: no instruction writes them.
+    pub constants: u32,
     /// Lists of places in memory that instructions name.
     pub places: Vec<u32>,
     pub tables: Vec<Table>,
     /// How many hints and delays the instructions number.
     pub hints: u32,
     pub delays: u32,
+    /// The shapes of the conveyors.
+    pub shapes: Vec<Shape>,
     /// The memory as a run starts, constants in place.
     pub image: Vec<f64>,
     /// Where each variable is.
@@ -121,6 +139,9 @@ pub struct Program {
     pub stocks: Slot,
     /// The stocks and the lagged values after them.
     pub states: Slot,
+    /// What is on each belt, the last of the lagged values: a belt's number is
+    /// where in this it is.
+    pub belts: Slot,
     /// Where the states' next values are worked out.
     pub next: u32,
     /// The part of memory that changes from step to step, from its start: what
@@ -130,8 +151,8 @@ pub struct Program {
 
 /// The place that holds not a number, for reads of no element. The clock is in
 /// the places before it.
-pub const NAN_AT: u32 = 4;
+pub const NAN_AT: u32 = 5;
 /// The first place after the clock's and [`NAN_AT`].
-pub const AFTER_CLOCK: u32 = 5;
+pub const AFTER_CLOCK: u32 = 6;
 /// How far on a moving place is that is at no element.
 pub const NOWHERE: u32 = u32::MAX >> 1;

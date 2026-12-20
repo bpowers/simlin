@@ -345,7 +345,7 @@ impl<'input> ConversionContext<'input> {
             let on_axis: BTreeSet<String> = defined
                 .iter()
                 .flat_map(|each| &each.keys)
-                .filter_map(|key| key.split(',').nth(axis).map(canonical_name))
+                .filter_map(|key| key.get(axis).map(|name| canonical_name(name)))
                 .collect();
             let named: Vec<String> = defined
                 .iter()
@@ -520,8 +520,7 @@ impl<'input> ConversionContext<'input> {
 
         // Build element map: key -> (equation_string, initial_equation, gf)
         // Later equations override earlier ones (element-specific overrides apply-to-all)
-        let mut element_map: HashMap<String, (String, Option<String>, Option<GraphicalFunction>)> =
-            HashMap::new();
+        let mut element_map: HashMap<&[String], _> = HashMap::new();
 
         // Track the default equation text for EXCEPT semantics.
         // When an equation has :EXCEPT:, its RHS becomes the default for all
@@ -574,21 +573,13 @@ impl<'input> ConversionContext<'input> {
             for (position, key) in exp_eq.defined.keys.iter().enumerate() {
                 if let Some(values) = listed {
                     let text = format_number(values[position]);
-                    element_map.insert(key.clone(), (text, None, None));
+                    element_map.insert(key, (text, None, None));
                     continue;
                 }
 
-                // Split element key to get per-dimension element names
-                let element_parts: Vec<&str> = key.split(',').collect();
-                debug_assert_eq!(
-                    element_parts.len(),
-                    exp_eq.defined.subscripts.len(),
-                    "element key parts count must match LHS subscript count"
-                );
-
                 // Build per-element context for substitution (only when needed)
                 let ctx = if needs_substitution {
-                    self.build_element_context(&exp_eq.defined.subscripts, &element_parts)
+                    self.build_element_context(&exp_eq.defined.subscripts, key)
                 } else {
                     crate::mdl::xmile_compat::ElementContext {
                         substitutions: HashMap::new(),
@@ -602,7 +593,7 @@ impl<'input> ConversionContext<'input> {
                 // names like "B1"). adjust_call_for_element maps the last two
                 // offsets to row/col, so including pinned dims would shift the
                 // varying-dimension offsets to the wrong positions.
-                let element_offsets: Vec<usize> = element_parts
+                let element_offsets: Vec<usize> = key
                     .iter()
                     .zip(exp_eq.defined.subscripts.iter())
                     .filter(|(_, sub)| self.subscript_names_a_dimension(sub))
@@ -617,7 +608,7 @@ impl<'input> ConversionContext<'input> {
                     &element_offsets,
                 )?;
 
-                element_map.insert(key.clone(), (eq_str, initial_eq, gf));
+                element_map.insert(key, (eq_str, initial_eq, gf));
             }
         }
 
@@ -633,7 +624,7 @@ impl<'input> ConversionContext<'input> {
             element_map
                 .into_iter()
                 .map(|(key, (eq_str, initial_eq, gf))| {
-                    (canonical_element_key(&key), eq_str, initial_eq, gf)
+                    (canonical_element_key(key), eq_str, initial_eq, gf)
                 })
                 .collect();
         elements.sort_by(|a, b| a.0.cmp(&b.0));
@@ -673,11 +664,9 @@ impl<'input> ConversionContext<'input> {
         // `DataProvider`, the commonest shape in the checked-in corpus -- leaves
         // an empty equation in every slot, and collapsing that yields
         // `ApplyToAll(dims, "")`, which is an `EmptyEquation` error where the
-        // `Arrayed` form imported cleanly. It costs the readers too: a variable
-        // with no parseable equation has no dimensions, so a consumer's
-        // `SUM(v[Dim!])` then fails as `CantSubscriptScalar`. Measured on four
-        // corpus models (`groupon 1-3`, `get_with_missing_values_xlsx`), which
-        // gained failing variables until this test was widened.
+        // `Arrayed` form imports cleanly, and costs the readers too. Four corpus
+        // models have such variables (`groupon 1-3`,
+        // `get_with_missing_values_xlsx`).
         //
         // The gate also asks the SOURCE SPELLING, not just the expanded slots:
         // every LHS subscript must name a subscript RANGE. Coverage arithmetic
@@ -893,7 +882,7 @@ impl<'input> ConversionContext<'input> {
     pub(super) fn build_element_context(
         &self,
         lhs_subscripts: &[String],
-        element_parts: &[&str],
+        element_parts: &[String],
     ) -> crate::mdl::xmile_compat::ElementContext {
         use crate::mdl::xmile_compat::ElementContext;
         use simlin_base::common::CanonicalDimensionName;
@@ -1519,11 +1508,10 @@ pub(super) fn points_in_x_order(x_vals: Vec<f64>, y_vals: Vec<f64>) -> (Vec<f64>
 #[path = "lookup_order_tests.rs"]
 mod lookup_order_tests;
 
-/// The canonical key of an element key the converter builds (`a1,B2`, its
-/// parts as the file spells them): what every reader of a datamodel stores
-/// (`CanonicalElementName::from_subscript`, the one owner).
-pub(super) fn canonical_element_key(key: &str) -> String {
-    simlin_base::common::CanonicalElementName::from_subscript(key)
+/// The canonical key of an element, by its names as the file spells them: what
+/// every reader of a datamodel stores (`CanonicalElementName`, the one owner).
+pub(super) fn canonical_element_key(names: &[String]) -> String {
+    simlin_base::common::CanonicalElementName::from_parts(names)
         .as_str()
         .to_owned()
 }

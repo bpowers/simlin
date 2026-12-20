@@ -546,10 +546,8 @@ export enum LinkPolarity {
  * `MostlyReinforcing`/`MostlyBalancing` ("Rux"/"Bux" in the LTM literature)
  * are the mixed-sign runtime polarities: the loop expressed both signs over
  * the simulation but one dominates with high confidence (see
- * {@link Loop.polarityConfidence}). They appear only on a run's loop surface
- * (libsimlin's `simlin_analyze_get_loops_runtime`), which this package does
- * not bind yet (GH #731); the structural surface reports only Reinforcing/
- * Balancing/Undetermined.
+ * {@link Loop.polarityConfidence}). Only a run's loops have them; those of a
+ * model that was not run are Reinforcing, Balancing or Undetermined.
  */
 export enum LoopPolarity {
   /** Reinforcing: amplifies changes (positive feedback) */
@@ -575,7 +573,8 @@ export interface Link {
   /** Polarity of the causal relationship */
   readonly polarity: LinkPolarity;
   /**
-   * Raw LTM (Loops That Matter) link scores over time, if available.
+   * Link scores (Loops That Matter) at each saved step, if there is a run, and a
+   * rule for the link's score: there is none for one by what leaks from a conveyor.
    *
    * The raw score divides by the change in `to`, so it is NOT comparable
    * across different targets and is unusable for ranking links globally
@@ -583,7 +582,7 @@ export interface Link {
    */
   readonly score?: Float64Array;
   /**
-   * Relative LTM link scores over time, if available.
+   * Relative link scores at each saved step, if there is a run.
    *
    * The raw {@link score} normalized, per target and per timestep, against
    * the sum of `|score|` over all of `to`'s scored inputs -- a value in
@@ -594,30 +593,38 @@ export interface Link {
   readonly relativeScore?: Float64Array;
   /**
    * The size of {@link relativeScore}'s normalization group: how many
-   * CONTRIBUTING links share this link's `to` target, itself included; 0
-   * when this link never contributes (no score series, or an all-NaN one,
-   * which adds no summand to any step's denominator). A group of ONE reads
+   * links to this link's `to` target ever acted; 0 where there is no run. A
+   * group of ONE reads
    * exactly ±1 at every step BY CONSTRUCTION, so ranking links globally by
    * `|relativeScore|` floats such no-competition links to the top -- group
    * links by `to` and rank within a group, using this field to detect the
    * trivial groups (GH #998).
    */
   readonly scoredInputCount: number;
+  /** Which steps the scores are of, as {@link LoopList.scoredEvery} says of loops'. */
+  readonly scoredEvery: number;
 }
 
 /**
- * A feedback loop in the model.
+ * A feedback loop in the model, or those that the elements of an array have alike.
  */
 export interface Loop {
-  /** Loop identifier */
+  /**
+   * Loop identifier, such as `r1` or `b2`. The letter is what the loop is here, or
+   * was in this run; the number is the loop's own in every run of a model whose
+   * loops can all be listed. The loop of one element of an array is `r1[north]`.
+   */
   readonly id: string;
-  /** Variables in the loop (in order) */
+  /**
+   * Variables in the loop (in order). The loops that the elements of an array have
+   * alike are one, by the names of its variables without their elements.
+   */
   readonly variables: readonly string[];
   /** Loop polarity (reinforcing or balancing) */
   readonly polarity: LoopPolarity;
   /**
    * Modeler-assigned loop name (via `setLoopName`), or null when the loop has
-   * no assigned name. Non-null only for pinned loops.
+   * no assigned name.
    */
   readonly name: string | null;
   /**
@@ -629,35 +636,63 @@ export interface Loop {
   readonly polarityConfidence: number;
   /**
    * Result-scoped index naming this loop's cycle partition (GH #685), or
-   * `null` for a loop with no parent-level partition (a pure module-internal
-   * loop). Indices are dense, in first-appearance order over the loop list;
-   * they are NOT stable across model edits, so key on the partition's stock
-   * set for a durable identity. The exhaustive (`Model.loops`) and discovery
-   * surfaces report the same partition stock sets for a given model.
+   * `null` for a loop that is in none. Indices are dense, in first-appearance
+   * order over the loop list; they are NOT stable across model edits, so key on
+   * the partition's stock set for a durable identity.
    */
   readonly partition: number | null;
+  /**
+   * The loop's score at each saved step, if there is a run and it has one
+   * ({@link notScored}).
+   */
+  readonly score?: Float64Array;
+  /**
+   * That over the sizes of the scores of every loop that it is measured against,
+   * from -1 to 1. A loop alone in its partition has a share of one whatever it
+   * does, and {@link score} says more of it.
+   */
+  readonly relativeScore?: Float64Array;
+  /**
+   * Why the loop has no score in any run, such as `passes a leak`, or null for one that
+   * has. The method has no rule for what leaks from a conveyor, nor for what changes how
+   * one carries: what such a loop did is not known, and no other loop's
+   * {@link relativeScore} counts it.
+   */
+  readonly notScored: string | null;
+  /** How many loops it is: more than one for those of an array's elements. */
+  readonly loopCount: number;
+  /**
+   * Those by themselves, the most important first: empty for one loop, and fewer
+   * than {@link loopCount} where some did too little to speak of or there were too
+   * many. The share of each is of what went on among the stocks that it feeds.
+   */
+  readonly elements: readonly Loop[];
 }
 
-/**
- * A period of time where specific loops are dominant.
- *
- * Dominance is computed WITHIN a cycle partition (a loop's importance is its
- * share of its own partition's total, so cross-partition ranking is not
- * well-defined); a result carries one period timeline per partition, and
- * `partition` says which one this period describes.
- */
-export interface DominantPeriod {
-  /** IDs of dominant loops during this period */
-  readonly dominantLoops: readonly string[];
-  /** Start time of this period */
-  readonly startTime: number;
-  /** End time of this period */
-  readonly endTime: number;
+/** The loops of a model or of a run, and whether they are all. */
+export interface LoopList {
+  /** The most important first; of a model that was not run, the shortest. */
+  readonly loops: readonly Loop[];
   /**
-   * Result-scoped index naming the cycle partition this period describes
-   * (the same index space as `Loop.partition`), or `null` for a period of a
-   * loop with no parent-level partition (a module-internal loop, which
-   * competes only against itself).
+   * Whether none was left out but loops that never were a thousandth of what went
+   * on in their partition.
    */
-  readonly partition: number | null;
+  readonly complete: boolean;
+  /**
+   * How many there would be with none left out, of which at most some 200 are
+   * listed, or null where nobody counted them: there were too many to look at, or
+   * some have no score and are too many to list all.
+   */
+  readonly total: number | null;
+  /**
+   * Scores are of the first saved step and of every so many after it: 1 where each
+   * was scored. A step that was not has the values of the last one that was.
+   */
+  readonly scoredEvery: number;
+  /**
+   * What there is to say of the scores of a run, for a person: why no loop has one,
+   * where none was active, as in a model at rest; and that each share is of the loops
+   * that have one, where others have none. Null otherwise.
+   */
+  readonly note: string | null;
 }

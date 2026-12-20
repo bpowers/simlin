@@ -17,6 +17,7 @@ The two build concurrently, each in its own target directory.
   SVG rendering (pure string generation) remains available.
 
 `tests/wasm-artifacts.test.ts` pins this contract (export presence/absence and the size delta); `scripts/verify-deploy-build.sh` re-checks it on the assembled deploy.
+The stack in the module's own memory is the linker's default, 1 MB, and `tests/deep-equations.test.ts` holds both artifacts to taking the deepest equations that the parsers let through, on as much of the other stack as a worker has in Chrome.
 Both files ship in the npm package; the GAE deploy excludes the browser artifact from the upload (`.gcloudignore`) because rsbuild bundles a hashed copy into the SPA's static assets.
 
 For global development standards, see the root [CLAUDE.md](/CLAUDE.md).
@@ -51,8 +52,8 @@ For build/test/lint commands, see [docs/dev/commands.md](/docs/dev/commands.md).
 - `src/worker-trampoline.ts` -- Cross-origin embed support (issue #688): pure decision/construction functions plus an injectable spawn shell that boots the engine worker through a same-origin blob: trampoline when the resolved chunk URL is cross-origin (third-party pages hotlinking sd-component.js).
   The bundler-facing constraints (inline `new Worker(new URL(...))` pattern, classic-worker downgrade under UMD, `publicPath: 'auto'` deriving from `self.location` in classic worker chunks) are documented in the module header; `backend-factory.browser.ts` and `engine-worker.ts` are the two consumers
 - `src/internal/` -- Internal modules (project, model, memory, error, import-export)
-- `src/internal/wasmgen.ts` -- `simlin_model_compile_to_wasm` FFI wrapper + the pure `parseWasmLayout` / `readStridedSeries` / `decodeWasmError` decoders for the per-model wasm blob (re-exported via `@simlin/engine/internal`)
-- `src/internal/canonicalize.ts` -- pure `canonicalizeIdent`, a faithful port of the Rust canonicalizer and the only one in TypeScript: `@simlin/core/canonicalize` re-exports it for the editor, and here it resolves caller names to wasm-layout slots.
+- `src/internal/generated.ts` -- Generated code for runs ("Generated code" below)
+- `src/internal/canonicalize.ts` -- pure `canonicalizeIdent`, a faithful port of the Rust canonicalizer and the only one in TypeScript: `@simlin/core/canonicalize` re-exports it for the editor, and here a model finds what is said of it by its name.
   It imports nothing, so that core can load it without the engine; not re-exported from the `internal` barrel
 
 ## Contracts
@@ -62,27 +63,26 @@ For build/test/lint commands, see [docs/dev/commands.md](/docs/dev/commands.md).
   Type guards `isSetSimSpecs` and `isAddModel` are provided.
 - The engine processes `projectOps` before model-level `ops` in a patch, so `AddModel` can be combined with `upsertModule` in a single patch to atomically create a model and reference it.
 
-### Simulation engine selection (vm vs wasm)
+### Generated code
 
-- `SimEngine = 'vm' | 'wasm'` (exported from `backend.ts`).
-  `Model.simulate(overrides, { engine })` and `Model.run(overrides, { engine })` accept it; `'vm'` (libsimlin's own run of the model) is the default.
-  `'wasm'` runs the model as a self-contained per-model WebAssembly blob, intended for fast repeated re-runs (interactive scrubbing).
-- The wasm path is currently exercised under Node (`DirectBackend`) and through the Web Worker (`WorkerBackend`).
-  A generated blob is made from the engine's bytecode; tests hold it to libsimlin's own run.
-- `EngineBackend.simNew(modelHandle, enableLtm, engine?)` takes the optional engine.
-  `DirectBackend` demuxes every sim op on the entry's engine: a `'wasm'` handle has no native sim pointer (`ptr === 0`); it owns a `WebAssembly.Instance` plus decoded `WasmLayout`, drives the blob's exports directly (`run_to`/`reset`/`set_value`/`memory`), reads series strided from linear memory, and resolves caller names via `canonicalizeIdent`.
-  `'vm'` (the default/absent case) calls libsimlin.
-- Worker path: an optional `engine` field on the `simNew` worker message (`worker-protocol.ts` / `-server.ts` / `-backend.ts`) threads selection through; it is purely additive and defaults to vm when absent.
-- Runtime errors on wasm: a wasm export cannot return a `Result`, so a blob that hits a simulation error (today only the conveyor belt pass's `ConveyorTransitTooLong` / `ConveyorTransitNotPositive`) abandons the failing step, records the error in an internal channel, and returns *normally*.
-  `DirectBackend` therefore polls the blob's `get_error()` after every `run_to` (`throwIfWasmRuntimeError`) and throws, so the wasm path cannot hand back a silently truncated series where the VM would have returned `Err`.
-  The channel is sticky until `reset`.
-  It reports the raw `ErrorCode` discriminant and conveyor plan index rather than the VM's message text, which needs the model's `ConveyorPlan` list (Rust-side only: `wasmgen::reconstruct_error`).
-  Reachable since GH #924 removed the wasm-side conveyor reject: a belt model compiles to wasm, and a non-positive or out-of-bound transit raises.
-  A queue-only or ordinary model still cannot raise (its blob elides the guards).
-  The decode half is unit-tested by the pure `decodeWasmError` tests.
-- LTM on wasm (enforced authoritatively in the backend, covering the worker path): `Model.simulate({ engine: 'wasm', enableLtm: true })` resolves a `Sim`; the wasm compile threads `enableLtm` through to `simlin_model_compile_to_wasm` so the blob carries the LTM series, and `simGetLinks` on a wasm sim reads that slab and runs the shared analytic core via `simlin_analyze_links_from_wasm_results` -- matching the VM's link set, polarities, and per-step scores within `1e-6`.
-  The wasm sim retains its model pointer (`simlin_model_ref`/`unref` paired with `simNew`/`dispose`) so the from-wasm analysis FFI has a valid handle.
-  A genuinely-unlowerable LTM model (the wasm backend cannot lower a construct used in the model) surfaces the `WasmGenError` to the caller with **no silent VM fallback**, exactly like a non-LTM unsupported model -- `Model.simulate({ engine: 'wasm' })` rejects; the same model still runs on `engine: 'vm'`.
+A long run has the values of its steps worked out by WebAssembly of its own equations, which nobody asks for and nobody sees: it gives the same numbers to the last bit, in a fraction of the time.
+libsimlin decides whether a run is worth it and writes the bytes ([`generated.rs`](/src/libsimlin/src/generated.rs)); `internal/generated.ts` makes modules of them, since only JavaScript can, and puts the function of each in libsimlin's own function table.
+
+- `DirectBackend` asks before each run (`generateFor`), in a worker and on a main thread alike.
+  Nothing waits: a module is one function of some kilobytes, and Chrome refuses to compile one while a main thread waits only from 8 MB on.
+- Where a module cannot be made, or the table does not grow for it, runs are interpreted, no other module is tried, and nothing is said.
+  Tests ask for code for every run (`generateWhen`), and then what stops it fails the run: a fault that made every module invalid would otherwise pass them all.
+- A project keeps the code of its model as it last ran, and an edit makes only what it changed anew: what V8 did to make the rest fast is not lost.
+  What nothing uses any longer is taken out of the table after each run that made some and whenever a simulation or a project is disposed of (`takeBackGenerated`): V8 keeps the code of a function that is in a table.
+- build.sh has the linker export the table and let it grow.
+
+### Runs
+
+- `Model.simulate(overrides)` is a simulation that goes a step at a time, and `Model.run(overrides)` one that is over: which of them the engine generates code for is the engine's to say.
+- A `LoopList` says of how many loops it is a part (`total`, `complete`) and which steps were scored (`scoredEvery`); the loops of an array's elements are one, with each in its `elements`.
+- A `Run` has its series as it is made, and works its loops and links out when `run.loops()` or `run.links()` is first called, from the simulation that it is of: on a large model they take longer than the run, and the editor makes a run after every edit and reads neither.
+  One of `Model.run()` keeps its simulation for that, whose results are in wasm memory, until `run.dispose()` or, for who forgets it, until it is collected (`internal/dispose.ts`).
+  One of `Sim.getRun()` asks the `Sim`, and refuses once that has gone on, since the loops would be of another run.
 
 ## Tests
 
@@ -90,24 +90,21 @@ For build/test/lint commands, see [docs/dev/commands.md](/docs/dev/commands.md).
 - `tests/integration.test.ts` -- Integration tests against the raw wasm exports, including the walk of `simlin_error_str` that holds `SimlinErrorCode` and `ErrorCode` to the codes libsimlin names
 - `tests/worker-backend.test.ts`, `tests/worker-server.test.ts`, `tests/direct-backend.test.ts` -- Backend tests
 - `tests/worker-round-trips.test.ts` -- What a run and the links of many variables cost in messages over a worker
+- `tests/loops.test.ts` -- The loops and links of a run: worked out once and when asked, of the steps there are, and refused once the simulation went on
 - `tests/race.test.ts` -- Concurrency tests
 - `tests/cleanup.test.ts` -- Resource cleanup tests
 - `tests/diagram-document.test.ts` -- The synchronous document: every field of a press reaches the engine, a drag lands what it shows, a refusal changes nothing, nothing is kept
-- `tests/wasmgen.test.ts` -- Unit tests for the pure layout decoders
+- `tests/generated.test.ts` -- Runs by generated code held to the interpreter's, number for number (`both-ways.ts`): every operation on odd numbers, random models (`random-models.ts`) and some of `test/`; after edits too, and where a conveyor stops a run; when code is made, kept, made anew and given back; that it is what works a run out; and what happens where it cannot be made.
+  `GATES=1` has it run every model under `test/`, 5000 random ones, and the 12,000 that simlin-compiler's test `write_random_models` writes, some of them around conveyors; the lane that tests the shipping build does.
 - `tests/canonicalize.test.ts` -- `canonicalizeIdent` against the engine's own answers, for every variable of every model under `test/` and a list of unusual spellings
 - `tests/wasm-browser.test.ts` -- The browser flavor's source resolution: no source adopts the bundler-instantiated artifact (stubbed via an `rstest.config.mts` alias on the `.wasm` import, `tests/stubs/browser-wasm-stub.ts`), while bytes / module / URL / provider / `configureWasm` instantiate the caller's source and never touch the bundle
 - `tests/wasm-supplied.test.ts` -- The host-supplied flavor and the shared runtime core: every `WasmSource` shape (ArrayBuffer, offset `Uint8Array` view, precompiled module, URL via global `fetch`, provider function, `configureWasm` override), the loud no-source failure, single-flight and retry-after-failure semantics, `adoptInstance` memory selection
 - `tests/worker-trampoline.test.ts` -- Unit tests for the cross-origin worker trampoline (origin decision, trampoline source, spawn interception with fake Worker/URL)
-- `tests/wasm-backend.test.ts`, `tests/wasm-model.test.ts`, `tests/worker-wasm.test.ts` -- wasm-vs-VM parity through `DirectBackend`, the `Model`/`Sim` facade, and the Web Worker
-- `tests/wasm-ltm.test.ts` -- LTM-on-wasm parity through the TypeScript surface: drives `Model.simulate({ engine: 'wasm', enableLtm: true })` end-to-end and asserts the resulting `Run.links` match the VM (link set, polarities, per-step scores).
-  Includes a `WorkerBackend` twin and an Unsupported-LTM case that surfaces as a rejection without falling back to the VM
-- `tests/ltm-test-helpers.ts` -- shared helpers for the LTM tests (`linksByKey`, `expectScoresClose`); kept separate from the test files so the wasm and worker LTM suites compare links the same way
 
 ## Benchmarks
 
-`tests/backend-bench.ts` (runner) + `tests/bench-stats.ts` (pure median/warmup harness, always unit-tested) measure node VM-vs-wasm eval time via `Model.simulate({ engine })`.
-The runner is gated behind `RUN_BENCH` so it stays out of the default `pnpm test`.
-See [docs/dev/benchmarks.md](/docs/dev/benchmarks.md#node-vm-vs-wasm-eval-benchmark).
+`bench/runs.mjs` times runs, interpreted and by generated code, after an edit and with other numbers, and `bench/pays.mjs` those of a model that was just opened, for when code pays.
+See [docs/dev/benchmarks.md](/docs/dev/benchmarks.md#node-benchmark-of-runs).
 
 `bench/clearn-alloc.mjs` is a standalone script (not a test) that compares two or more wasm bundles -- builds with different global allocators -- on the whole C-LEARN pipeline through this package's public API, per stage, with peak `memory.size`.
 See [docs/dev/benchmarks.md](/docs/dev/benchmarks.md#node-allocator-benchmark-for-the-wasm-bundle).

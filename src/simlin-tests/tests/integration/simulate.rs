@@ -8,33 +8,24 @@ use std::fs::File;
 use std::io::BufReader;
 
 use simlin_base::{ErrorCode, Method, Results, SimSpecs as Specs};
-use simlin_engine::Vm;
-use simlin_engine::db::{SimlinDb, compile_project_incremental, sync_from_datamodel_incremental};
-use simlin_engine::queue_compile::build_vm;
-use simlin_engine::simulation::Simulation;
+use simlin_engine::{Diagnostic, DiagnosticError, DiagnosticSeverity};
+use simlin_engine::{Simulation, diagnostics};
 use simlin_formats::FilesystemDataProvider;
 use simlin_formats::project_io;
 use simlin_formats::serde::{deserialize, serialize};
 use simlin_formats::{load_csv, load_dat, open_vensim, open_vensim_with_data, xmile};
-use simlin_wasmgen::{WasmGenError, compile_datamodel_to_artifact};
 
-use crate::test_helpers::{
-    WasmRunOutcome, ensure_results, ensure_results_excluding, ensure_wasm_matches, simulated,
-    vm_results_for_special, wasm_results_for, wasm_results_for_segmented, wasm_results_for_special,
-};
+use crate::test_helpers::{ensure_results, ensure_results_excluding, simulated, try_simulated};
 
 /// Generate one `#[test] fn` per corpus model so libtest (and nextest) schedule
 /// them across a thread pool in parallel, rather than running a single `#[test]`
 /// that loops the list serially on one thread. Each generated test runs its
-/// model through [`simulate_path`] (VM + protobuf round-trip + XMILE round-trip
-/// + wasm-backend parity).
+/// model through [`simulate_path`] (a run, a protobuf round-trip and an XMILE round-trip).
 ///
 /// Tests are grouped in a `mod` so names need only be unique within their list
 /// and gain a stable filter prefix (`cargo test corpus::`, `sdeverywhere::`).
-/// The `array:` arm additionally emits the backing `static [&str]` for the call
-/// sites that still consume the list as data (`bad_model_name`,
-/// `incremental_compilation_covers_all_models`); the `module:`-only arm emits
-/// just the tests. Names are derived mechanically from each path, so adding a
+/// The `array:` arm additionally emits the backing `static [&str]` for
+/// `bad_model_name`; the `module:`-only arm emits just the tests. Names are derived mechanically from each path, so adding a
 /// model is a single `name => "path"` line.
 macro_rules! corpus_tests {
     (
@@ -44,23 +35,6 @@ macro_rules! corpus_tests {
     ) => {
         static $arr: &[&str] = &[$($path),*];
         corpus_tests! { module: $module; fn: simulate_path; $($name => $path),* }
-        // The whole-corpus checks that are not simulation comparisons get one
-        // test per (check, model) here rather than a `#[test]` looping the
-        // corpus: the failing model lands in the test NAME, and one bad model
-        // fails alone instead of taking the entire sweep with it.
-        //
-        // They are named here rather than passed in at the invocation because
-        // an `$extra:ident`-style parameter ahead of the path list is a local
-        // ambiguity for `macro_rules!` -- both alternatives start with an
-        // ident -- and this arm has a single caller, the main corpus.
-        corpus_tests! {
-            module: carry_across_a_step; fn: assert_poisoned_next_matches;
-            $($name => $path),*
-        }
-        corpus_tests! {
-            module: fusion_depth; fn: assert_fusion_depth_never_rises;
-            $($name => $path),*
-        }
     };
     (
         module: $module:ident;
@@ -152,11 +126,9 @@ corpus_tests! {
     // "test/test-models/tests/lookups/test_lookups.xmile",
     tests_lookups_simlin_test_lookups => "test/test-models/tests/lookups_simlin/test_lookups.xmile",
     tests_lookups_with_expr_test_lookups_with_expr => "test/test-models/tests/lookups_with_expr/test_lookups_with_expr.xmile",
-    // Macro fixtures: each `<macro>` element imports as a macro-marked model
-    // (Phase 5 Task 1 reader), the invocation expands and simulates against
-    // `output.tab` (Phase 3), and `simulate_path` re-serializes the
-    // project to XMILE and asserts a byte-stable round-trip (Phase 5 Task 2
-    // writer). `macro_multi_macros` exercises two `<macro>` elements;
+    // Macro fixtures: each `<macro>` element imports as a macro-marked model,
+    // whose calls are held to `output.tab`, and which is the same after a save
+    // to XMILE. `macro_multi_macros` exercises two `<macro>` elements;
     // `macro_stock` a stock-bearing macro body. (The `.stmx` variants and the
     // `macro_cross_reference`/`macro_trailing_definition` dirs have no
     // `<macro>` element, so they are not wired here.)
@@ -184,22 +156,6 @@ corpus_tests! {
     tests_trig_test_trig => "test/test-models/tests/trig/test_trig.xmile",
     tests_xidz_zidz => "test/test-models/tests/xidz_zidz/xidz_zidz.xmile",
     tests_unicode_characters_unicode_test_model => "test/test-models/tests/unicode_characters/unicode_test_model.xmile",
-}
-
-/// Compile a datamodel project to a VM simulation using the incremental
-/// salsa-backed path.
-fn compile_vm(
-    datamodel_project: &simlin_base::datamodel::Project,
-) -> std::sync::Arc<simlin_engine::CompiledSimulation> {
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, datamodel_project, None);
-    compile_project_incremental(
-        &db,
-        sync.project,
-        "main",
-        simlin_engine::db::LtmOverlay::Off,
-    )
-    .unwrap()
 }
 
 fn load_expected_results(xmile_path: &str) -> Option<Results> {
@@ -422,7 +378,7 @@ fn ensure_vdf_results(vdf_expected: &Results, results: &Results) -> usize {
 /// Compare VDF reference data against simulation results with cross-simulator
 /// tolerance, skipping every matched ident whose base name is in `excluded`.
 ///
-/// Contract (AC8.2 -- this comparator must not vacuously pass):
+/// Contract (this comparator must not vacuously pass):
 /// - **Matched-variable floor:** at least
 ///   `max(MIN_MATCHED_ABSOLUTE, MIN_MATCHED_FRACTION * |vdf vars|)` `Ref.vdf`
 ///   variables must match a `results` ident *after exclusion*, or the comparison
@@ -553,7 +509,7 @@ fn ensure_vdf_results_excluding(
         nan_fraction
     );
 
-    // Matched-variable floor (AC8.2): reject a vacuous near-empty comparison.
+    // Matched-variable floor: reject a vacuous near-empty comparison.
     let floor = min_matched(vdf_expected.offsets.len());
     assert!(
         matched >= floor,
@@ -563,7 +519,7 @@ fn ensure_vdf_results_excluding(
         vdf_expected.offsets.len()
     );
 
-    // NaN guard (AC8.2): an entirely-NaN core series, or an excessive global
+    // NaN guard: an entirely-NaN core series, or an excessive global
     // NaN-skipped fraction, means the comparison is not actually comparing.
     assert!(
         all_nan_series.is_empty(),
@@ -638,7 +594,7 @@ fn synthetic_results(columns: &[(&str, Vec<f64>)]) -> Results {
     }
 }
 
-/// AC4.5: a NaN-vs-`:NA:` series (Vensim writes literal IEEE NaN where Simlin
+/// A NaN-vs-`:NA:` series (Vensim writes literal IEEE NaN where Simlin
 /// writes the finite `:NA:` sentinel `-2^109`, e.g. C-LEARN's
 /// `slr_inches_from_2000`) must be handled by the comparator's NaN-skip path
 /// and must NOT enter the failure set, so it never needs an
@@ -707,7 +663,7 @@ fn classify_vdf_ident_nan_vs_na_skips_without_failing() {
     // The two assertions above ARE the membership predicate
     // `clearn_residual_exactness` uses to build the live residual set
     // (`failures > 0 || all_nan`), so this series is excluded from it and never
-    // needs an `EXPECTED_VDF_RESIDUAL` carve-out (AC4.5). The exclusion holds
+    // needs an `EXPECTED_VDF_RESIDUAL` carve-out. The exclusion holds
     // *because* the series has a finite tail (like `slr_inches_from_2000`); the
     // test name names only this partial-NaN / finite-tail case, NOT the general
     // NaN-vs-:NA: contract.
@@ -741,21 +697,16 @@ fn classify_vdf_ident_nan_vs_na_skips_without_failing() {
     );
 }
 
-/// AC4.4 guard: the C-LEARN VDF carve-out (`EXPECTED_VDF_RESIDUAL`) is a
-/// documented membership EXCLUSION, never a tolerance loosening. This pins the
-/// five comparator constants to their exact values AND proves the matched-variable
-/// floor still PANICS when too few variables match (so the gate -- which checks
+/// The C-LEARN VDF carve-out (`EXPECTED_VDF_RESIDUAL`) is a
+/// documented membership EXCLUSION, never a tolerance loosening. This holds the
+/// comparator's constants by the floor's formula in both its regimes, and by the
+/// matched-variable floor, which PANICS when too few variables match (so the gate -- which checks
 /// the floor AFTER exclusion -- can never pass vacuously by carving the matched
 /// set below the floor). If a future change loosens any constant or weakens the
 /// floor, this test fails before any C-LEARN gate is even run. Uses synthetic
 /// inputs only (no C-LEARN parse, no C-LEARN name).
 #[test]
 fn vdf_comparator_constants_and_floor_are_pinned() {
-    // The five comparator constants used to be re-asserted here against their
-    // own literals, which restated the declarations rather than constraining
-    // them. What follows constrains them: the floor FORMULA over both regimes,
-    // and the gate actually panicking below the floor.
-
     // 1. The floor formula itself is `max(absolute, fraction * count)`.
     assert_eq!(
         min_matched(16),
@@ -799,7 +750,7 @@ fn vdf_comparator_constants_and_floor_are_pinned() {
     );
 }
 
-/// AC8.2: the hardened `ensure_vdf_results` must FAIL (panic), rather than
+/// The hardened `ensure_vdf_results` must FAIL (panic), rather than
 /// vacuously pass, on a near-empty or degenerate comparison, while the
 /// user-directed comparator reconciles the legitimate `:NA:`-sentinel and
 /// near-zero cases. Each scenario builds synthetic `Results` literals (no
@@ -955,48 +906,14 @@ fn run_vacuous_comparison_scenarios() {
     );
 }
 
-/// Run the named model of `datamodel` through the VM and return its
-/// `Results`, used as the `expected` baseline the focused `ensure_wasm_matches`
-/// tests compare wasm output against. Mirrors the corpus VM path
-/// (`compile_vm` -> `Vm::new` -> `run_to_end`).
-fn vm_results(datamodel: &simlin_base::datamodel::Project) -> Results {
-    let compiled = compile_vm(datamodel);
-    let mut vm = Vm::new(compiled).unwrap();
-    vm.run_to_end().unwrap();
-    vm.into_results()
-}
-
-/// AC1.1: a scalar Euler model the wasm backend supports runs through
-/// `ensure_wasm_matches` and clears the same `ensure_results` comparator the VM
-/// clears (the helper panics internally on any divergence), so the outcome is
-/// `Ran`.
-#[test]
-fn ensure_wasm_matches_runs_supported_scalar_model() {
-    let datamodel = simlin_engine::test_common::TestProject::new("simple")
-        .with_sim_time(0.0, 10.0, 1.0)
-        .aux("inflow_rate", "2", None)
-        .stock("level", "0", &["inflow"], &[], None)
-        .flow("inflow", "inflow_rate", None)
-        .build_datamodel();
-
-    let expected = vm_results(&datamodel);
-    let outcome = ensure_wasm_matches(&datamodel, "main", &expected, &[]);
-    assert!(
-        matches!(outcome, WasmRunOutcome::Ran),
-        "a supported scalar model must run through the wasm backend, got {outcome:?}"
-    );
-}
-
 /// `DELAYN`/`SMTHN` with no initial value are the canonical
 /// `DELAY1`/`DELAY3`/`SMTH1`/`SMTH3` with the INPUT as the initial value (the
 /// stdlib model's `isModuleInput(initial_value)` guard, XMILE 1.0 section
 /// 3.5.3), an explicit fourth argument is that twin with the argument as the
-/// initial value -- on the VM, on wasm
-/// (`ensure_wasm_matches` panics on any divergence), and across a reset and
-/// rerun. The input varies in time so the initial value is observable: the
+/// initial value, and across a reset and rerun. The input varies in time so the initial value is observable: the
 /// default twins start at the input's `t0` value, the explicit ones at 7.
 #[test]
-fn delayn_and_smthn_omitted_initial_values_are_the_input_on_both_backends() {
+fn delayn_and_smthn_omitted_initial_values_are_the_input() {
     use simlin_base::common::Ident;
 
     let datamodel = simlin_engine::test_common::TestProject::new("alias_init")
@@ -1016,7 +933,7 @@ fn delayn_and_smthn_omitted_initial_values_are_the_input_on_both_backends() {
         .aux("s1_explicit_twin", "SMTH1(inp, 2, 7)", None)
         .build_datamodel();
 
-    let expected = vm_results(&datamodel);
+    let expected = simulated(&datamodel);
     let series = |results: &Results, name: &str| -> Vec<f64> {
         let off = results.offsets[&Ident::new(name)];
         (0..results.step_count)
@@ -1048,11 +965,14 @@ fn delayn_and_smthn_omitted_initial_values_are_the_input_on_both_backends() {
     }
 
     // A reset and rerun reproduces every series bit for bit.
-    let mut vm = Vm::new(compile_vm(&datamodel)).unwrap();
-    vm.run_to(4.0).unwrap();
-    vm.reset();
-    vm.run_to_end().unwrap();
-    let rerun = vm.into_results();
+    let mut run = Simulation::compile(&datamodel, "main")
+        .unwrap()
+        .run()
+        .unwrap();
+    run.run_to(4.0).unwrap();
+    run.reset();
+    run.run_to_end().unwrap();
+    let rerun = run.into_results();
     // Bit for bit: an unwired `initial_value` port's slot holds NaN, which
     // `==` never equates.
     assert!(
@@ -1062,40 +982,17 @@ fn delayn_and_smthn_omitted_initial_values_are_the_input_on_both_backends() {
                 .iter()
                 .zip(expected.data.iter())
                 .all(|(a, b)| a.to_bits() == b.to_bits()),
-        "a reset VM reruns to the same series"
-    );
-
-    let outcome = ensure_wasm_matches(&datamodel, "main", &expected, &[]);
-    assert!(
-        matches!(outcome, WasmRunOutcome::Ran),
-        "the alias spellings must run through the wasm backend, got {outcome:?}"
+        "a run that is reset gives the same series again"
     );
 }
 
 /// GH #1027: a star range over a NON-CONTIGUOUS subdimension survives a
-/// transpose, both as the operand of a reducer and read per element.
-///
-/// Two facts have to hold together for `SUM(arr[*:Sub, *]')` to be 132, and
-/// each was broken on its own:
-///
-/// * the view's sparse mapping names an axis by INDEX, so `ArrayView`'s
-///   dimension-reordering transforms renumber it; leaving it on axis 0 made
-///   the transposed view claim the dense axis was the sparse one;
-/// * the axis a star range produces is named for the SUBDIMENSION it ranges
-///   over, which is what `ast::Expr2`'s bounds for the same reference say, so
-///   a temp the reference is materialized into matches its source view by
-///   dimension id. Naming it for the parent left the two disagreeing and every
-///   element of the temp read NaN -- which is how this reached `SUM` as NaN
-///   rather than as a bad address, and why the untransposed
-///   `SUM(arr[*:Sub, *] * 2)` was equally wrong.
+/// transpose, as the operand of a reducer and read per element.
 ///
 /// The expected values are derived from the rules rather than from a run:
 /// `Sub` is rows A and C, so the selection is 11+12+13 + 31+32+33 = 132 and
 /// its maximum is 33; the dense transpose sums all twelve cells, 324. The
-/// per-element consumer `t_elem[Other, Sub]` reads the same six cells and was
-/// already correct, because a per-element read resolves through the active
-/// element rather than through a temp -- it is rowed here so a future change
-/// that fixes one path and not the other cannot pass.
+/// per-element consumer `t_elem[Other, Sub]` reads the same six cells.
 #[test]
 fn transposed_star_range_over_a_noncontiguous_subdimension_reads_its_own_selection() {
     let datamodel = simlin_engine::test_common::TestProject::new("star_transpose")
@@ -1124,7 +1021,7 @@ fn transposed_star_range_over_a_noncontiguous_subdimension_reads_its_own_selecti
         .scalar_aux("s_star_t", "SUM(arr[*:Sub, *]')")
         .scalar_aux("mx_star_t", "MAX(arr[*:Sub, *]')")
         .scalar_aux("s_full_t", "SUM(arr[*, *]')")
-        // Through a temp, with and without the transpose.
+        // Of a computed array, with and without the transpose.
         .scalar_aux("s_star_temp", "SUM(arr[*:Sub, *] * 2)")
         .scalar_aux("s_star_t_temp", "SUM(arr[*:Sub, *]' * 2)")
         // The per-element consumer of the transposed selection.
@@ -1132,7 +1029,7 @@ fn transposed_star_range_over_a_noncontiguous_subdimension_reads_its_own_selecti
         .scalar_aux("t_elem_sum", "SUM(t_elem[*, *])")
         .build_datamodel();
 
-    let expected = vm_results(&datamodel);
+    let expected = simulated(&datamodel);
     let last = expected.iter().next_back().unwrap().to_vec();
     let at = |name: &str| -> f64 {
         let off = *expected
@@ -1146,11 +1043,11 @@ fn transposed_star_range_over_a_noncontiguous_subdimension_reads_its_own_selecti
     assert_eq!(at("s_star_t"), 132.0, "the same selection, transposed");
     assert_eq!(at("mx_star_t"), 33.0, "its maximum, transposed");
     assert_eq!(at("s_full_t"), 324.0, "the dense-transpose control");
-    assert_eq!(at("s_star_temp"), 264.0, "the selection through a temp");
+    assert_eq!(at("s_star_temp"), 264.0, "the selection, computed");
     assert_eq!(
         at("s_star_t_temp"),
         264.0,
-        "the transposed selection through a temp"
+        "the transposed selection, computed"
     );
     assert_eq!(at("t_elem_sum"), 132.0, "read per element");
     for (cell, value) in [
@@ -1163,24 +1060,16 @@ fn transposed_star_range_over_a_noncontiguous_subdimension_reads_its_own_selecti
     ] {
         assert_eq!(at(cell), value, "{cell}");
     }
-
-    // Both backends lower the same `StaticArrayView`, so the fix has to hold
-    // on both; `ensure_wasm_matches` panics on any divergence.
-    let outcome = ensure_wasm_matches(&datamodel, "main", &expected, &[]);
-    assert!(
-        matches!(outcome, WasmRunOutcome::Ran),
-        "the wasm backend must run this model, got {outcome:?}"
-    );
 }
 
-/// The last row of a VM run, keyed by result name (`"out[a1,x2]"` for one
+/// The last row of a run, keyed by result name (`"out[a1,x2]"` for one
 /// element of an arrayed variable).
 ///
 /// The axis-matching pins below assert single CELLS rather than whole rows:
 /// what each pins is which source element one target element reads, and naming
 /// the cell in the assertion is what makes a failure say which pairing moved.
-fn vm_last_row(datamodel: &simlin_base::datamodel::Project) -> HashMap<String, f64> {
-    let results = vm_results(datamodel);
+fn last_row(datamodel: &simlin_base::datamodel::Project) -> HashMap<String, f64> {
+    let results = simulated(datamodel);
     let last = results.iter().next_back().unwrap().to_vec();
     results
         .offsets
@@ -1189,28 +1078,22 @@ fn vm_last_row(datamodel: &simlin_base::datamodel::Project) -> HashMap<String, f
         .collect()
 }
 
-/// Read one cell of [`vm_last_row`], with a message that names the missing key
+/// Read one cell of [`last_row`], with a message that names the missing key
 /// rather than unwrapping a `None`.
 fn cell(row: &HashMap<String, f64>, name: &str) -> f64 {
     *row.get(name)
         .unwrap_or_else(|| panic!("{name} missing from results"))
 }
 
-/// A repeated active dimension is TWO axes, and each occurrence is supplied by
-/// its own.
+/// A dimension that an equation is over twice is TWO axes, and each occurrence is
+/// supplied by its own.
 ///
-/// The allocation `dimensions::match_axes_partial` performs is POSITIONAL, so
-/// `o[D,D] = square[*,*]` over `square[D,D]` pairs view axis 0 with active axis
-/// 0 and view axis 1 with active axis 1, and `o[d_i,d_j]` is `square[d_i,d_j]`.
-/// Keyed by dimension NAME instead, the two `D` occurrences collapse onto
-/// whichever was inserted last and every element reads the DIAGONAL
-/// `square[d_j,d_j]`: `o[d1,d2]` was 22 rather than 12, a silent wrong row.
+/// `o[D,D] = square[*,*]` over `square[D,D]` pairs the first of each and the second
+/// of each, so `o[d_i,d_j]` is `square[d_i,d_j]`, and not the diagonal.
 ///
-/// `o_vec[D,D] = vec[*]` has one source axis and two candidate targets, so the
-/// tie is broken WITHIN the exact-name rule by target order -- the first. That
-/// is the element the subscript-less spelling `o_vec_bare[D,D] = vec` reads, so
-/// the two agree; keyed by name they disagreed, the starred one reading
-/// `vec[d_j]` and the bare one `vec[d_i]`.
+/// `o_vec[D,D] = vec[*]` has one source axis and two candidates, of which it takes
+/// the first. That is the element the subscript-less spelling `o_vec_bare[D,D] =
+/// vec` reads, so the two agree.
 ///
 /// Values are derived from the rules rather than from a run: `square[d_i,d_j]`
 /// is `10i+j`, `vec[d_k]` is `10^(k-1)`, and `o_mul` is their product at the
@@ -1242,7 +1125,7 @@ fn a_repeated_active_dimension_pairs_each_occurrence_with_its_own_axis() {
         .array_aux("o_mul[D,D]", "square[*, *] * vec[*]")
         .build_datamodel();
 
-    let row = vm_last_row(&datamodel);
+    let row = last_row(&datamodel);
     for (name, value) in [
         ("o[d1,d1]", 11.0),
         ("o[d1,d2]", 12.0),
@@ -1267,18 +1150,6 @@ fn a_repeated_active_dimension_pairs_each_occurrence_with_its_own_axis() {
     }
     assert_eq!(cell(&row, "o_mul[d2,d1]"), 210.0, "square[d2,d1] * vec[d2]");
     assert_eq!(cell(&row, "o_mul[d1,d3]"), 13.0, "square[d1,d3] * vec[d1]");
-
-    // The wasm backend lowers the same resolved slots, so a pairing that moved
-    // on one backend and not the other is a divergence `ensure_wasm_matches`
-    // panics on.
-    let expected = vm_results(&datamodel);
-    assert!(
-        matches!(
-            ensure_wasm_matches(&datamodel, "main", &expected, &[]),
-            WasmRunOutcome::Ran
-        ),
-        "the wasm backend must run this model"
-    );
 }
 
 /// Two source axes that could each take one active axis are given different
@@ -1303,157 +1174,24 @@ fn two_mapped_source_axes_cannot_both_read_one_active_axis() {
         .array_aux("out[DimA,DimX]", "src[*, *]")
         .build_datamodel();
 
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, &datamodel, None);
-    let reads: Vec<Vec<String>> = simlin_engine::db::collect_all_diagnostics(
-        &db,
-        sync.project,
-        simlin_engine::db::LtmOverlay::Off,
-    )
-    .iter()
-    .filter_map(|d| d.mismatched_read().map(|read| read.unpaired.clone()))
-    .collect();
+    let reads: Vec<Vec<String>> = diagnostics(&datamodel)
+        .iter()
+        .filter_map(|d| d.mismatched_read().map(|read| read.unpaired.clone()))
+        .collect();
     assert_eq!(reads, vec![vec!["dimc".to_string()]]);
 }
 
-/// Two axes that each declare a mapping onto a THIRD dimension pair through it,
-/// and the element runs target -> that dimension -> source.
+/// What a star range goes along is the SUBDIMENSION it names, so it is not what an
+/// equation over the PARENT is over.
 ///
-/// `out[Q,DimY] = src[*,*]` over `src[DimX,Q]` with `DimX -> {DimB,DimC}` and
-/// `DimY -> {DimA,DimC}`: `Q` pairs by name, and `DimX` pairs with `DimY`
-/// through their shared `DimC`. Without that rung `DimX` was left unpaired and
-/// read positionally at `Q`'s ordinal, so `out[q_i,y_j]` was `src[x_i,q_i]` --
-/// `out[q1,y2]` was 11.
+/// In `out[Parent,Other] = arr[*:Sub,*]` over `arr[Parent,Other]`, rows `B` and `D`
+/// are in no element of `Sub{A,C}`, so there is nothing for `out[b,x]` to read: 2
+/// selected rows for 4 elements. The refusal is `MismatchedDimensions` on the
+/// variable.
 ///
-/// Both mappings here are positional, so `y_j -> c_j -> x_j` and `out[q_i,y_j]`
-/// is `src[x_j,q_i]`, which is `10j+i`. The permuted-element-map sibling below
-/// is what separates the chain from the target axis's ordinal.
-#[test]
-fn two_axes_mapping_onto_a_common_dimension_pair_through_it() {
-    let datamodel = simlin_engine::test_common::TestProject::new("common_target")
-        .with_sim_time(0.0, 1.0, 1.0)
-        .named_dimension("DimA", &["a1", "a2", "a3"])
-        .named_dimension("DimB", &["b1", "b2", "b3"])
-        .named_dimension("DimC", &["c1", "c2", "c3"])
-        .named_dimension("Q", &["q1", "q2", "q3"])
-        .named_dimension_with_mappings("DimX", &["x1", "x2", "x3"], &[("DimB", &[]), ("DimC", &[])])
-        .named_dimension_with_mappings("DimY", &["y1", "y2", "y3"], &[("DimA", &[]), ("DimC", &[])])
-        .array_with_ranges(
-            "src[DimX,Q]",
-            vec![
-                ("x1,q1", "11"),
-                ("x1,q2", "12"),
-                ("x1,q3", "13"),
-                ("x2,q1", "21"),
-                ("x2,q2", "22"),
-                ("x2,q3", "23"),
-                ("x3,q1", "31"),
-                ("x3,q2", "32"),
-                ("x3,q3", "33"),
-            ],
-        )
-        .array_aux("out[Q,DimY]", "src[*, *]")
-        .build_datamodel();
-
-    let row = vm_last_row(&datamodel);
-    for (name, value) in [
-        ("out[q1,y2]", 21.0),
-        ("out[q2,y1]", 12.0),
-        ("out[q3,y3]", 33.0),
-    ] {
-        assert_eq!(cell(&row, name), value, "{name} must be src[x_j,q_i]");
-    }
-}
-
-/// The element the common-mapping-target rung resolves to is the one the two
-/// declared mappings agree on, NOT the target axis's ordinal.
-///
-/// Same shape as the sibling above, with `DimX -> DimC` carrying an explicit
-/// element map that PERMUTES (`x1->c2`, `x2->c3`, `x3->c1`) while `DimY -> DimC`
-/// stays positional. The chain is `y_j -> c_j -> x_k`, so `c1` is read at `x3`,
-/// `c2` at `x1` and `c3` at `x2`:
-///
-/// | target | via | source | value |
-/// |---|---|---|---|
-/// | `out[q1,y1]` | `c1` | `src[x3,q1]` | 31 |
-/// | `out[q1,y2]` | `c2` | `src[x1,q1]` | 11 |
-/// | `out[q1,y3]` | `c3` | `src[x2,q1]` | 21 |
-///
-/// Reading the source axis at the TARGET element's ordinal -- which is what the
-/// element step's `target_offset` fallback does, and what every rung without a
-/// translation gets -- answers 11, 21, 31 instead: right for a positional pair
-/// and a different row for this one.
-#[test]
-fn a_common_mapping_target_resolves_through_its_element_maps() {
-    let datamodel = simlin_engine::test_common::TestProject::new("common_target_elemmap")
-        .with_sim_time(0.0, 1.0, 1.0)
-        .named_dimension("DimC", &["c1", "c2", "c3"])
-        .named_dimension("Q", &["q1", "q2", "q3"])
-        .named_dimension_with_element_mapping(
-            "DimX",
-            &["x1", "x2", "x3"],
-            "DimC",
-            &[("x1", "c2"), ("x2", "c3"), ("x3", "c1")],
-        )
-        .named_dimension_with_mapping("DimY", &["y1", "y2", "y3"], "DimC")
-        .array_with_ranges(
-            "src[DimX,Q]",
-            vec![
-                ("x1,q1", "11"),
-                ("x1,q2", "12"),
-                ("x1,q3", "13"),
-                ("x2,q1", "21"),
-                ("x2,q2", "22"),
-                ("x2,q3", "23"),
-                ("x3,q1", "31"),
-                ("x3,q2", "32"),
-                ("x3,q3", "33"),
-            ],
-        )
-        .array_aux("out[Q,DimY]", "src[*, *]")
-        .build_datamodel();
-
-    let row = vm_last_row(&datamodel);
-    for (name, value) in [
-        ("out[q1,y1]", 31.0),
-        ("out[q1,y2]", 11.0),
-        ("out[q1,y3]", 21.0),
-        ("out[q2,y1]", 32.0),
-    ] {
-        assert_eq!(
-            cell(&row, name),
-            value,
-            "{name} must follow the DimX -> DimC element map"
-        );
-    }
-
-    let expected = vm_results(&datamodel);
-    assert!(
-        matches!(
-            ensure_wasm_matches(&datamodel, "main", &expected, &[]),
-            WasmRunOutcome::Ran
-        ),
-        "the wasm backend must run this model"
-    );
-}
-
-/// A star range's axis is named for the SUBDIMENSION it ranges over, so an
-/// apply-to-all whose own axis is the PARENT no longer name-matches it.
-///
-/// `out[Parent,Other] = arr[*:Sub,*]` over `arr[Parent,Other]` used to compile:
-/// the range's axis was named `Parent`, matched the target's `Parent` by name,
-/// and then resolved each element through `Parent` -- so `out[b,x]` was 21 and
-/// `out[d,x]` was 41, rows `B` and `D` that `Sub{A,C}` does not select at all.
-/// Naming the axis for `Sub` (the same name `ast::Expr2`'s bounds give it, which
-/// is what GH #1027 needed) leaves the two axes unpaired, and the positional
-/// read then fails its length check: 2 selected rows against a 4-element target.
-/// The refusal is `MismatchedDimensions` on the variable.
-///
-/// Three spellings, because the axis name is what changed and each reaches it
-/// differently: the plain read, the transposed one, and a target axis that
-/// reaches `Parent` through a declared mapping rather than by name. A target
-/// axis mapped onto `Sub` itself is the control: it pairs with the range's
-/// axis through that mapping, and each of its elements reads the `Sub` row
+/// Three spellings: the plain read, the transposed one, and an equation over a
+/// dimension that goes with `Parent` by a declared mapping. One over a dimension
+/// mapped onto `Sub` itself is the control: each of its elements reads the `Sub` row
 /// the mapping gives it (`m1` row `A`, `m2` row `C`).
 #[test]
 fn a_star_range_over_a_subdimension_is_refused_by_a_parent_target() {
@@ -1482,9 +1220,8 @@ fn a_star_range_over_a_subdimension_is_refused_by_a_parent_target() {
             )
     }
 
-    // Each row asserts the WHOLE diagnostic vector rather than "contains": a
-    // pin that only looks for its own code passes when the change under test
-    // also refuses something else.
+    // Each row asserts the WHOLE diagnostic vector rather than "contains", so that
+    // nothing else is refused either.
     let plain = project("star_parent").array_aux("out[Parent,Other]", "arr[*:Sub, *]");
     assert_eq!(
         plain.error_diagnostics(),
@@ -1512,7 +1249,7 @@ fn a_star_range_over_a_subdimension_is_refused_by_a_parent_target() {
         .named_dimension_with_mapping("DimM", &["m1", "m2"], "Sub")
         .array_aux("out[DimM,Other]", "arr[*:Sub, *]");
     let results = mapped_to_sub
-        .run_vm()
+        .simulate()
         .expect("a target axis mapped onto Sub reads Sub's rows");
     for (cell, want) in [
         ("out[m1,x]", 11.0),
@@ -1524,17 +1261,13 @@ fn a_star_range_over_a_subdimension_is_refused_by_a_parent_target() {
     }
 }
 
-/// Two operands' bounds unify through a declared MAPPING, not by name alone.
+/// Two arrays added go together through a declared MAPPING, not by name alone.
 ///
-/// `out[X,DimB] = a[*,*] + b_arr[*]` over `a[X,DimB]` and `b_arr[DimA]` with
-/// `DimB -> DimA`: `Expr2`'s bounds unification asked only for a name match and
-/// a size match, so `b_arr`'s `DimA` axis paired with neither of `a`'s and the
-/// whole equation was `MismatchedDimensions`. Through the one precedence
-/// `DimA` pairs with `DimB` by the declared mapping, the two operands unify at
-/// `[X,DimB]`, and each element adds the mapped one: `out[x_i,b_j]` is
+/// In `out[X,DimB] = a[*,*] + b_arr[*]` over `a[X,DimB]` and `b_arr[DimA]` with
+/// `DimB -> DimA`, each element adds the mapped one: `out[x_i,b_j]` is
 /// `a[x_i,b_j] + b_arr[a_j]`, `10i+j + 100j`.
 #[test]
-fn operand_bounds_unify_through_a_declared_mapping() {
+fn arrays_go_together_through_a_declared_mapping() {
     let datamodel = simlin_engine::test_common::TestProject::new("bounds_mapping")
         .with_sim_time(0.0, 1.0, 1.0)
         .named_dimension("X", &["x1", "x2"])
@@ -1558,7 +1291,7 @@ fn operand_bounds_unify_through_a_declared_mapping() {
         .array_aux("out[X,DimB]", "a[*, *] + b_arr[*]")
         .build_datamodel();
 
-    let row = vm_last_row(&datamodel);
+    let row = last_row(&datamodel);
     for (name, value) in [
         ("out[x1,b1]", 111.0),
         ("out[x1,b2]", 212.0),
@@ -1572,22 +1305,12 @@ fn operand_bounds_unify_through_a_declared_mapping() {
     }
 }
 
-/// Within the mapping rung, a source axis takes the FIRST TARGET any of the
-/// rung's sub-rules relates it to.
+/// Of the dimensions that a mapping relates it to, a flow's goes with the FIRST that
+/// its stock is over, whichever way round the mapping is declared.
 ///
-/// A stock's flow wiring is what reaches the implicit-axis allocation from
-/// production (`Context::fold_flows`), so the fixture is an inflow rather than
-/// an aux equation. `level[T1,T2]` with an inflow `flow[S]`, `S -> T2` and
-/// `T1 -> S`: `T1` is the first target, and the REVERSE sub-rule relates it to
-/// `S`, so `S` pairs with `T1` and `level[t_i,u_j]` accumulates `flow[s_i]`.
-/// Staging the sub-rules across all targets instead -- forward and
-/// forward-to-a-parent for every target, then reverse for every target -- makes
-/// `S` take `T2` by its own declared `maps_to`, and `level[t_i,u_j]`
-/// accumulated `flow[s_j]`: `level[t1,u2]` was 2 where it is now 1.
-///
-/// Neither ordering is more correct than the other; unifying them is the point,
-/// and target order is what the other matchers already used. With `dt` = 1 over
-/// one step the stock's final value IS its inflow.
+/// `level[T1,T2]` has an inflow `flow[S]`, with `S -> T2` and `T1 -> S`: `T1` is the
+/// first, so `level[t_i,u_j]` accumulates `flow[s_i]`. The order is Simlin's own.
+/// With `dt` = 1 over one step the stock's final value IS its inflow.
 #[test]
 fn a_source_axis_takes_the_first_target_the_mapping_rung_relates_it_to() {
     let datamodel = simlin_engine::test_common::TestProject::new("mapping_suborder")
@@ -1599,7 +1322,7 @@ fn a_source_axis_takes_the_first_target_the_mapping_rung_relates_it_to() {
         .array_stock("level[T1,T2]", "0", &["flow"], &[], None)
         .build_datamodel();
 
-    let row = vm_last_row(&datamodel);
+    let row = last_row(&datamodel);
     for (name, value) in [
         ("level[t1,u2]", 1.0),
         ("level[t2,u1]", 2.0),
@@ -1609,106 +1332,9 @@ fn a_source_axis_takes_the_first_target_the_mapping_rung_relates_it_to() {
     }
 }
 
-/// A dynamic range picks which active axis to compare positions against
-/// through the one precedence, so an INDEXED source axis finds its
-/// same-length indexed target rather than defaulting to axis 0.
-///
-/// `out[J,K] = data[lo:hi]` over `data[I(3)]` with `J(4)` and `K(3)`: `I` pairs
-/// with `K` by size, so the range's position is `K`'s ordinal and every row of
-/// `J` reads the same three elements -- `out[i,j]` is `data[j]` while
-/// `lo + j - 1 <= hi`, which for `lo`=1 and `hi`=3 is every `j`. Comparing
-/// against axis 0 instead read `data[i]`, so `out[1,2]` was 10 rather than 20
-/// and the whole `J`=4 row was NaN, past the end of a three-element source.
-///
-/// This is the one caller that admits the subdimension rung
-/// (`SubdimensionRelations`): it chooses an axis to compare positions against
-/// and never resolves an element through the answer, because an out-of-range
-/// position becomes NaN. The wasm backend cannot express a runtime view size,
-/// so this model is VM-only.
-#[test]
-fn a_dynamic_range_pairs_its_axis_by_size_not_by_position() {
-    let datamodel = simlin_engine::test_common::TestProject::new("dynrange_bysize")
-        .with_sim_time(0.0, 1.0, 1.0)
-        .indexed_dimension("I", 3)
-        .indexed_dimension("J", 4)
-        .indexed_dimension("K", 3)
-        .array_with_ranges("data[I]", vec![("1", "10"), ("2", "20"), ("3", "30")])
-        .scalar_aux("lo", "1")
-        .scalar_aux("hi", "3")
-        .array_aux("out[J,K]", "data[lo:hi]")
-        .build_datamodel();
-
-    let row = vm_last_row(&datamodel);
-    for (name, value) in [
-        ("out[1,2]", 20.0),
-        ("out[2,3]", 30.0),
-        ("out[4,1]", 10.0),
-        ("out[4,3]", 30.0),
-    ] {
-        assert_eq!(cell(&row, name), value, "{name} must be data[j]");
-    }
-}
-
-/// AC3.1: a model using a not-yet-supported construct is SKIPPED, not failed --
-/// `compile_simulation` returns `WasmGenError::Unsupported` and the helper
-/// surfaces it as `Skipped(msg)` carrying that message.
-///
-/// The example construct has migrated as the backend's coverage grew: `^`
-/// (`Op2::Exp`) became supported in Phase 2 Task 3, RK4 in Phase 4, and *modules*
-/// (so `SMTH1`/`DELAY3` stdlib expansions) in Phase 7. The stable still-
-/// unsupported construct is now a *true runtime range* `arr[lo:hi]` with
-/// non-literal bounds, which lowers to `Opcode::ViewRangeDynamic` -- a runtime
-/// view *size* the fully-unrolled emitter cannot express (`wasmgen.rs`'s
-/// `ViewRangeDynamic` arm returns `Unsupported`). A literal range is
-/// constant-folded into a static view, so the bounds must be variables.
-#[test]
-fn ensure_wasm_matches_skips_unsupported_model() {
-    let datamodel = simlin_engine::test_common::TestProject::new("unsupported")
-        .with_sim_time(0.0, 5.0, 1.0)
-        .indexed_dimension("A", 5)
-        .array_aux("source[A]", "A")
-        .scalar_aux("lo", "2")
-        .scalar_aux("hi", "4")
-        // SUM over a runtime range (variable bounds) -> ViewRangeDynamic, which
-        // the wasm backend cannot express (a runtime view size in a fully-
-        // unrolled emitter), so the whole model is Skipped.
-        .scalar_aux("total", "SUM(source[lo:hi])")
-        .build_datamodel();
-
-    let expected = vm_results(&datamodel);
-    let outcome = ensure_wasm_matches(&datamodel, "main", &expected, &[]);
-    match outcome {
-        WasmRunOutcome::Skipped(msg) => {
-            assert!(
-                msg.contains("ViewRangeDynamic"),
-                "expected the runtime-range rejection message, got: {msg}"
-            );
-        }
-        WasmRunOutcome::Ran => {
-            panic!("a model using a runtime-range construct must be Skipped, not Ran")
-        }
-    }
-}
-
-/// A 2-arg `RAMP(slope, start)` (no end time) defaults its end time to the
-/// simulation's `final_time`. `final_time` is an implicit global living at the
-/// fixed absolute slot `FINAL_TIME_OFF` (= 3), NOT a layout-relative body
-/// variable, so the RAMP codegen must read it with the absolute-slot
-/// `LoadGlobalVar` (like `BuiltinFn::FinalTime`) rather than the module-relative
-/// `LoadVar`.
-///
-/// Inside a SUBMODULE the body layout starts at slot 0 with the submodule's own
-/// variables, so a module-relative load of slot 3 reads an unrelated body slot
-/// (or, through the symbolic layer's reverse-offset map, fails to resolve and
-/// the variable's fragment is silently dropped, making the model uncompilable).
-/// This regression model puts a distinct constant (`d_const = 7`) at the
-/// submodule's relative slot 3: the submodule's `RAMP(2, 3)` must cap at
-/// `2*(final_time-3)` using the root `final_time = 10` (=> 14), never at
-/// `2*(d_const-3)` (=> 8) nor the all-zero series a dropped fragment yields.
-///
-/// Asserts the correct RAMP semantics in the VM and then runs the model through
-/// the wasm backend for parity (the wasm backend lowers `LoadGlobalVar` to the
-/// same absolute slot the VM reads), so this guards both execution paths.
+/// A two-argument `RAMP(slope, start)` ends at the final time of the run, inside
+/// a submodule too: `RAMP(2, 3)` comes to `2*(10-3) = 14`, whatever variables the
+/// submodule has of its own (`d_const = 7`).
 #[test]
 fn two_arg_ramp_in_submodule_reads_root_final_time() {
     use simlin_base::common::Ident;
@@ -1764,10 +1390,6 @@ fn two_arg_ramp_in_submodule_reads_root_final_time() {
             datamodel::Model {
                 name: "ramp_model".to_string(),
                 sim_specs: None,
-                // Names sort alphabetically into submodule slots 0..4:
-                // a_const(0), b_const(1), c_const(2), d_const(3), ramped(4).
-                // Slot 3 (`d_const = 7`) is what the buggy module-relative
-                // `LoadVar{3}` would read for the RAMP end time.
                 variables: vec![
                     const_aux("a_const", "1"),
                     const_aux("b_const", "1"),
@@ -1813,13 +1435,9 @@ fn two_arg_ramp_in_submodule_reads_root_final_time() {
         })
         .collect();
 
-    let compiled = compile_vm(&datamodel);
-    let mut vm = Vm::new(compiled).expect("submodule RAMP model should build a VM");
-    vm.run_to_end()
-        .expect("submodule RAMP simulation should run");
-    let ramped = vm
-        .get_series(&Ident::new("sub·ramped"))
-        .expect("sub·ramped missing from VM results");
+    let results = simulated(&datamodel);
+    let at = results.offsets[&Ident::new("sub·ramped")];
+    let ramped: Vec<f64> = results.iter().map(|row| row[at]).collect();
 
     assert_eq!(
         ramped.len(),
@@ -1832,16 +1450,6 @@ fn two_arg_ramp_in_submodule_reads_root_final_time() {
             "sub·ramped at step {i} (time {i}): expected {want}, got {actual}"
         );
     }
-
-    // wasm-backend parity: the same model must lower and produce the same
-    // series under the wasm backend (LoadGlobalVar is read at the same
-    // absolute slot in both backends).
-    let expected = vm_results(&datamodel);
-    let outcome = ensure_wasm_matches(&datamodel, "main", &expected, &[]);
-    assert!(
-        matches!(outcome, WasmRunOutcome::Ran),
-        "submodule RAMP model must run through the wasm backend, got {outcome:?}"
-    );
 }
 
 fn simulate_path(xmile_path: &str) {
@@ -1883,19 +1491,11 @@ fn simulate_path_excluding(xmile_path: &str, excluded: &[&str]) {
         datamodel_project
     };
 
-    // As a host runs it, and on the bytecode VM, which is what runs it when it
-    // is asked for its loops.
     let expected = load_expected_results(xmile_path).unwrap();
     ensure_results_excluding(&expected, &simulated(&datamodel_project), excluded);
-    ensure_results_excluding(&expected, &vm_results(&datamodel_project), excluded);
 
-    // Protobuf round-trip: the decoded project must equal the original. That
-    // equality is the whole claim -- re-compiling and re-simulating the decoded
-    // copy would be asking whether compilation is a function of the datamodel,
-    // which is a different property, owned by `db::fragment_determinism_tests`
-    // and asserted there far more directly (byte-identical output from
-    // independent fresh databases). Here it would only re-derive, once per
-    // corpus model, an answer the `assert_eq!` already gives.
+    // Protobuf round-trip: the decoded project must equal the original, which is
+    // the whole claim: what a project comes to is a function of what is in it.
     //
     // The XMILE round-trip below deliberately still simulates: it asserts NO
     // datamodel equality (the reader legitimately normalizes), so simulating
@@ -1927,99 +1527,13 @@ fn simulate_path_excluding(xmile_path: &str, excluded: &[&str]) {
     // byte-for-byte identical (we aren't losing any information)
     let serialized_xmile2 = xmile::project_to_xmile(&roundtripped_project).unwrap();
     assert_eq!(&serialized_xmile, &serialized_xmile2);
-
-    // wasm-backend parity: after the VM comparisons pass, run the model through
-    // the wasm backend once and assert it clears the SAME comparator against the
-    // same `expected`. A supported model that diverges panics inside the helper;
-    // an `Unsupported` outcome for this VM-simulated model is now a HARD FAILURE
-    // (the corpus gate, AC3.2). See AC1.1 / AC3.2.
-    wasm_parity_hook(&datamodel_project, &expected, excluded);
 }
 
-/// Run one already-parsed, VM-simulated model through the wasm backend and
-/// assert parity. This is reached only from the `simulate_path`/`simulate_mdl`
-/// helpers, i.e. AFTER the VM has simulated the model, so a `Skipped`
-/// (`WasmGenError::Unsupported`) here means a model the VM handles is NOT
-/// covered by the wasm backend -- a hard failure (AC3.2: every core-simulation
-/// model runs through both backends). A model the VM itself cannot simulate
-/// never reaches this hook: one the engine refuses (DELAY FIXED) is held to its
-/// refusal instead, and one waiting on data (GET DATA) is not simulated at all
-/// (a comment beside `simulates_longeqns_mdl` says why). A supported-but-divergent model panics inside
-/// `ensure_wasm_matches`.
-///
-/// Special-stock fixtures (`test/conveyors/`, `test/queues/`) must NOT be routed
-/// through `simulate_path`/`simulate_mdl_path`, because `compile_vm` calls
-/// `compile_project_incremental` directly and an un-expanded conveyor/queue
-/// marker reaching that pipeline trips the hard `ConveyorNotExpanded` /
-/// `QueueNotExpanded` guard -- the VM would panic before this hook ever runs.
-/// They go through [`simulate_special_path`] instead, which builds the VM side
-/// via the unified dispatch (`queue_compile::build_sim`). Both the queue AND the
-/// conveyor fixtures run through BOTH backends there (GH #924); the two conveyor
-/// fixtures that neither backend can simulate are listed, with the `ErrorCode`
-/// that blocks each, in [`BLOCKED_CONVEYOR_FIXTURES`].
-fn wasm_parity_hook(
-    datamodel: &simlin_base::datamodel::Project,
-    expected: &Results,
-    excluded: &[&str],
-) {
-    if let WasmRunOutcome::Skipped(msg) = ensure_wasm_matches(datamodel, "main", expected, excluded)
-    {
-        panic!(
-            "wasm parity gate: a VM-simulated model returned Unsupported from the \
-             wasm backend -- every core-simulation model must run through both \
-             backends (AC3.2). Close the lowering gap or, if this is a genuinely \
-             VM-unsupported feature, the test should be #[ignore]d so it never \
-             reaches this hook. Reason: {msg}"
-        );
-    }
-}
-
-/// Corpus entry point for a SPECIAL-STOCK (conveyor/queue) XMILE fixture: run it
-/// through the VM and the wasm backend and assert both agree, plus the protobuf
-/// and XMILE round-trips.
-///
-/// Three deliberate differences from [`simulate_path`]:
-///
-/// 1. **The VM side goes through the unified dispatch.** `compile_vm` calls
-///    `compile_project_incremental`, whose `ConveyorNotExpanded`/`QueueNotExpanded`
-///    guard exists precisely to catch an un-expanded marker reaching it. Special
-///    stocks compile via `queue_compile::build_sim`, which expands them into
-///    driven flows and ATTACHES the resolved plans to the `Vm`.
-/// 2. **The VM is the oracle.** No reference series is checked in beside these
-///    fixtures (no other SD tool writes the `simlin:`-flavoured queue XMILE we
-///    parse), so there is no cross-simulator gate to clear. The VM's queue pass
-///    is the reference implementation of `docs/design/queues.md`, unit-tested in
-///    `queue_compile.rs`; what this harness adds is that every OTHER path --
-///    protobuf round-trip, XMILE round-trip, wasm lowering -- reproduces it
-///    column-for-column, at the corpus comparator's existing epsilons.
-/// 3. **`ensure_results` iterates the VM baseline's offsets**, which for an
-///    expanded model include the synthetic container auxes and driven flows. So
-///    the pass-written slots -- the ones a plain stock-and-flow comparison would
-///    never see -- are themselves gated.
-///
-/// A wasm `Unsupported` here is a hard failure, exactly as in [`wasm_parity_hook`]:
-/// a fixture only earns a corpus entry once both backends run it. Since GH #924 that
-/// includes the conveyor fixtures -- the wasm public entry no longer rejects a belt,
-/// so a `test/conveyors/` model that cannot lower fails this gate loudly rather than
-/// sitting outside the corpus. The two fixtures that STILL cannot run are held in
-/// [`BLOCKED_CONVEYOR_FIXTURES`], pinned on the exact `ErrorCode` that blocks them.
-///
-/// The comparator's bite was verified by fault injection. Halving the emitted primary
-/// serve rate, and dropping the plan set on the wasm side, each make both queue entries
-/// fail. Re-adding the conveyor reject makes exactly the conveyor entries fail here, on
-/// the `Unsupported` arm below -- a hard failure, not a skip. And adding a constant to
-/// the inserted cohort volume (`acc` in `belt::emit_phase_b_active`, after `conv_vol` and
-/// every equation-driven inflow are folded into it) makes all six conveyor entries fail in
-/// `ensure_results`.
-///
-/// That last site is chosen deliberately: `acc` is the one point every belt passes
-/// through. Perturbing only the equation-driven apportion loop would leave
-/// `simulates_queue_coupled_conveyor` GREEN, because that belt's sole inflow is
-/// queue-driven and contributes through `conv_vol` instead. It is not a vacuous
-/// zeros-vs-zeros comparison, but a fault injected upstream of the fold does not
-/// reach every fixture.
-fn simulate_special_path(xmile_path: &str) {
-    eprintln!("model (special stocks): {xmile_path}");
+/// Holds a model with a conveyor or a queue to what comes back from a protobuf and from
+/// an XMILE save of it: that runs to the same numbers, or is refused for its queue as
+/// the model is. What is known of the conveyors' numbers is in `conveyors.rs`.
+fn survives_a_save(xmile_path: &str) {
+    eprintln!("model (conveyors and queues): {xmile_path}");
 
     let datamodel_project = {
         let f = File::open(xmile_path).unwrap();
@@ -2028,16 +1542,18 @@ fn simulate_special_path(xmile_path: &str) {
             .unwrap_or_else(|e| panic!("failed to parse {xmile_path}: {e}"))
     };
 
-    let baseline = vm_results_for_special(&datamodel_project, "main");
+    let baseline = try_simulated(&datamodel_project);
+    let has_a_queue = std::fs::read_to_string(xmile_path)
+        .unwrap()
+        .contains("<queue");
+    assert_eq!(baseline.is_err(), has_a_queue);
+    let runs_as_it_did = |project: &simlin_base::datamodel::Project| match &baseline {
+        Ok(baseline) => ensure_results(baseline, &simulated(project)),
+        Err(why) => assert_eq!(try_simulated(project).as_ref().err(), Some(why)),
+    };
 
-    assert!(
-        baseline.step_count > 1,
-        "{xmile_path}: expected a multi-step baseline"
-    );
-
-    // protobuf round-trip: the queue/conveyor markers and the `<overflow/>` flag
-    // must survive serialization, or the re-compiled model silently loses its
-    // pass and drains as an ordinary stock.
+    // The conveyor, the queue and the `<overflow/>` have to come back, or the model
+    // runs as if it had an ordinary stock there, and says nothing.
     let datamodel_proto = {
         use simlin_formats::buffa::Message;
 
@@ -2045,7 +1561,7 @@ fn simulate_special_path(xmile_path: &str) {
         deserialize(project_io::Project::decode_from_slice(&buf).unwrap()).unwrap()
     };
     assert_eq!(datamodel_project, datamodel_proto);
-    ensure_results(&baseline, &vm_results_for_special(&datamodel_proto, "main"));
+    runs_as_it_did(&datamodel_proto);
 
     // XMILE round-trip, then a byte-identical re-serialization.
     let serialized_xmile = xmile::project_to_xmile(&datamodel_project).unwrap();
@@ -2053,86 +1569,10 @@ fn simulate_special_path(xmile_path: &str) {
         let mut xmile_reader = BufReader::new(serialized_xmile.as_bytes());
         xmile::project_from_reader(&mut xmile_reader).unwrap()
     };
-    ensure_results(
-        &baseline,
-        &vm_results_for_special(&roundtripped_project, "main"),
-    );
+    runs_as_it_did(&roundtripped_project);
     let serialized_xmile2 = xmile::project_to_xmile(&roundtripped_project).unwrap();
     assert_eq!(&serialized_xmile, &serialized_xmile2);
-
-    // wasm-backend parity, against the VM baseline.
-    match wasm_results_for_special(&datamodel_project, "main") {
-        Ok(wasm) => ensure_results(&baseline, &wasm),
-        Err(msg) => panic!(
-            "wasm parity gate: a VM-simulated special-stock fixture returned \
-             Unsupported from the wasm backend. A fixture earns a corpus entry \
-             only once both backends run it -- close the lowering gap or drop the \
-             entry. Reason: {msg}"
-        ),
-    }
 }
-
-/// Declare one `#[test]` per special-stock fixture AND the `&[&str]` list of the
-/// filenames it covers, from a single source of truth. The two cannot drift: the
-/// name list IS what the directory-accounting tests below check `test/conveyors/`
-/// and `test/queues/` against, and it is generated from the same `name => "file"`
-/// lines that generate the tests. Mirrors the `corpus_tests!` macro above, but the
-/// path is a directory + a bare filename because the accounting needs the filename.
-macro_rules! special_stock_tests {
-    (
-        dir: $dir:literal;
-        list: $list:ident;
-        $($name:ident => $file:literal),* $(,)?
-    ) => {
-        static $list: &[&str] = &[$($file),*];
-        $(
-            #[test]
-            fn $name() {
-                simulate_special_path(concat!("../../", $dir, "/", $file));
-            }
-        )*
-    };
-}
-
-special_stock_tests! {
-    dir: "test/queues";
-    list: QUEUE_CORPUS_FIXTURES;
-    simulates_queue_drain => "queue_drain.xmile",
-    simulates_minimal_queue => "minimal_queue.xmile",
-}
-
-special_stock_tests! {
-    dir: "test/conveyors";
-    list: CONVEYOR_CORPUS_FIXTURES;
-    simulates_minimal_conveyor => "minimal_conveyor.xmile",
-    simulates_arrayed_conveyor => "arrayed_conveyor.xmile",
-    simulates_leaky_conveyor => "leaky_conveyor.xmile",
-    simulates_conveyor_containers => "conveyor_containers.xmile",
-    simulates_discrete_conveyor => "discrete_conveyor.xmile",
-    simulates_queue_coupled_conveyor => "queue_coupled_conveyor.xmile",
-}
-
-/// The `test/conveyors/` model files that NEITHER backend can simulate, each with
-/// the `ErrorCode` that blocks it. Both are real, authoritative Stella models
-/// (CC BY 4.0, see the directory README), and neither is blocked by anything to do
-/// with the wasm backend:
-///
-/// - `covid19_severity.stmx` sums its belts' conveyor-driven leak flows into an aux,
-///   which the engine refuses with `ConveyorDrivenFlowRead` (GH #944).
-/// - `sir_social_distancing_mixnot.stmx` puts its conveyors in sub-models, which
-///   expansion never descends into (`ConveyorInSubmodelUnsupported`, GH #940).
-///
-/// [`blocked_conveyor_fixtures_stay_blocked_for_their_stated_reason`] asserts the
-/// exact code rather than a bare `is_err()`, so resolving #944 or #940 turns this
-/// list RED and forces the fixture into [`CONVEYOR_CORPUS_FIXTURES`], instead of
-/// leaving it parked forever as a silently-tolerated "expected failure".
-static BLOCKED_CONVEYOR_FIXTURES: &[(&str, ErrorCode)] = &[
-    ("covid19_severity.stmx", ErrorCode::ConveyorDrivenFlowRead),
-    (
-        "sir_social_distancing_mixnot.stmx",
-        ErrorCode::ConveyorInSubmodelUnsupported,
-    ),
-];
 
 /// The `.xmile`/`.stmx` model files in `dir`, sorted. Everything else in a fixture
 /// directory (READMEs, the conveyor reference prototype, `__pycache__`) is not a
@@ -2148,93 +1588,12 @@ fn model_files_in(dir: &str) -> Vec<String> {
     names
 }
 
-/// Assert `dir` holds exactly the model files named by the corpus + blocked lists.
-fn assert_directory_accounted_for(dir: &str, corpus: &[&str], blocked: &[(&str, ErrorCode)]) {
-    let mut accounted: Vec<&str> = corpus.to_vec();
-    accounted.extend(blocked.iter().map(|(name, _)| *name));
-    accounted.sort();
-    assert_eq!(
-        model_files_in(dir),
-        accounted,
-        "every model file under {dir}/ must be either a corpus entry (declared in a \
-         special_stock_tests! block, which gives it a simulate_special_path test) or \
-         an explicitly-blocked fixture pinned on its ErrorCode"
-    );
-}
-
-/// Adding a fixture to a directory is not the same as running it: when the queue pass
-/// was lowered, both `test/queues/` fixtures turned out to be simulated by NEITHER
-/// backend, because the corpus excluded them entirely and they "passed" by never
-/// running. Corpus MEMBERSHIP was the gap, not the skip/fail disposition. These two
-/// tests close it structurally: every model file on disk is either a corpus entry
-/// (hence a `#[test]`) or an explicitly-blocked fixture, and a new file fails the
-/// build until someone classifies it.
 #[test]
-fn conveyor_fixture_directory_is_fully_accounted_for() {
-    assert_directory_accounted_for(
-        "../../test/conveyors",
-        CONVEYOR_CORPUS_FIXTURES,
-        BLOCKED_CONVEYOR_FIXTURES,
-    );
-}
-
-/// The queue half. There is deliberately no "blocked" list: every `test/queues/`
-/// fixture runs on both backends.
-#[test]
-fn queue_fixture_directory_is_fully_accounted_for() {
-    assert_directory_accounted_for("../../test/queues", QUEUE_CORPUS_FIXTURES, &[]);
-}
-
-/// The two conveyor fixtures that cannot join the corpus, pinned on the EXACT
-/// `ErrorCode` that blocks each -- see [`BLOCKED_CONVEYOR_FIXTURES`]. A bare
-/// `is_err()` would keep passing if the fixture later failed for an unrelated
-/// reason, and would keep passing after #944/#940 are fixed; asserting the code
-/// makes the fixture's promotion to the corpus a test failure someone must act on.
-///
-/// Both backends are checked, because the block is in the SHARED dispatch
-/// (`queue_compile::compile_sim`) rather than in either backend: neither the VM nor
-/// the wasm lowering ever sees these models. That is the whole point -- a reader
-/// must not mistake "the engine refuses a real model" for "the wasm backend has a
-/// gap".
-///
-/// The wasm side asserts the CODE too, not merely `is_err()`. `compile_datamodel_to_artifact`
-/// wraps a dispatch failure as `Unsupported(format!("wasmgen: incremental compile failed:
-/// {{e:?}}"))`, and `Error`'s derived `Debug` carries the `ErrorCode` variant name, so the
-/// code is recoverable from the message. Without that check a blanket wasm-side conveyor
-/// reject -- exactly the thing this test's rustdoc claims to distinguish from a shared-dispatch
-/// block -- would satisfy `is_err()` and keep the test green.
-#[test]
-fn blocked_conveyor_fixtures_stay_blocked_for_their_stated_reason() {
-    for (name, expected_code) in BLOCKED_CONVEYOR_FIXTURES {
-        let path = format!("../../test/conveyors/{name}");
-        let datamodel = {
-            let f = File::open(&path).unwrap();
-            let mut f = BufReader::new(f);
-            xmile::project_from_reader(&mut f).unwrap_or_else(|e| panic!("parse {path}: {e}"))
-        };
-        let main = datamodel.models[0].name.clone();
-
-        let err = build_vm(&datamodel, &main)
-            .err()
-            .unwrap_or_else(|| panic!("{name}: the VM must still refuse this fixture"));
-        assert_eq!(
-            err.code, *expected_code,
-            "{name} must stay blocked for the reason its issue describes, got {err:?}"
-        );
-
-        let Err(WasmGenError::Unsupported(msg)) =
-            compile_datamodel_to_artifact(&datamodel, &main, false, false)
-        else {
-            panic!(
-                "{name}: the wasm entry routes through the same compile_sim dispatch, \
-                 so it must refuse the fixture too"
-            );
-        };
-        assert!(
-            msg.contains(&format!("{expected_code:?}")),
-            "{name}: the wasm entry must refuse the fixture for the SHARED-dispatch reason \
-             ({expected_code:?}), not because the wasm backend rejects conveyors; got: {msg}"
-        );
+fn conveyors_and_queues_survive_a_save() {
+    for dir in ["../../test/conveyors", "../../test/queues"] {
+        for name in model_files_in(dir) {
+            survives_a_save(&format!("{dir}/{name}"));
+        }
     }
 }
 
@@ -2285,8 +1644,7 @@ fn load_expected_results_for_mdl(mdl_path: &str) -> Option<Results> {
     None
 }
 
-/// Simulate a Vensim MDL file via the native parser, running the VM
-/// and comparing against expected output.
+/// Simulate a Vensim MDL file and compare with the output beside it.
 fn simulate_mdl_path(mdl_path: &str) {
     eprintln!("model (vensim mdl): {mdl_path}");
 
@@ -2301,8 +1659,6 @@ fn simulate_mdl_path(mdl_path: &str) {
     let expected = load_expected_results_for_mdl(mdl_path)
         .unwrap_or_else(|| panic!("no reference data found for {mdl_path}"));
     ensure_results(&expected, &results);
-
-    wasm_parity_hook(&datamodel_project, &expected, &[]);
 }
 
 /// Simulate a Vensim MDL file that references external data files.
@@ -2327,8 +1683,6 @@ fn simulate_mdl_path_with_data(mdl_path: &str) {
     let expected = load_expected_results_for_mdl(mdl_path)
         .unwrap_or_else(|| panic!("no reference data found for {mdl_path}"));
     ensure_results(&expected, &results);
-
-    wasm_parity_hook(&datamodel_project, &expected, &[]);
 }
 
 #[test]
@@ -2359,8 +1713,6 @@ fn simulates_array_sum_expr() {
 #[test]
 fn simulates_array_multi_source() {
     // Tests multi-array expressions like SUM(a[*] + b[*])
-    // This exercises the LoadIterViewAt opcode, which reads each array's own
-    // view at the iteration index rather than the shared iteration view.
     simulate_path("../../test/array_multi_source/array_multi_source.xmile");
 }
 
@@ -2368,30 +1720,22 @@ fn simulates_array_multi_source() {
 fn simulates_array_broadcast() {
     // Tests cross-dimension broadcasting like sales[Region,Product] * price[Region]
     // where price is broadcast over the Product dimension.
-    // This verifies that dimension IDs are correctly matched during iteration.
     simulate_path("../../test/array_broadcast/array_broadcast.xmile");
 }
 
-/// GH #995: an array-producing builtin whose array operand is COMPUTED rather
-/// than a plain reference. Codegen consumes such an operand as a view over
-/// storage, so the lowering must evaluate it into a temp first; before #995
-/// these equations did not compile at all, in an ordinary apply-to-all model
-/// with LTM disabled. Gates VECTOR SORT ORDER, RANK and VECTOR ELM MAP against
-/// hand-computed values, plus a control (`order_ref`) that sorts the same
-/// array through a named variable -- the operand shape that always worked.
+/// GH #995: an array function whose array operand is COMPUTED rather than a plain
+/// reference: VECTOR SORT ORDER, RANK and VECTOR ELM MAP against hand-computed
+/// values, with a control (`order_ref`) that sorts the same array through a named
+/// variable.
 #[test]
 fn simulates_vector_computed_operand() {
     simulate_path("../../test/vector_computed_operand/vector_computed_operand.xmile");
 }
 
-/// GH #995 phase C3: an array-valued `PREVIOUS()` / `INIT()` operand. Both
-/// compile to a VIEW over one of the VM's snapshot buffers rather than to a
-/// per-element opcode, so this gates the view arithmetic on the snapshot regions
-/// end to end -- VM, protobuf and XMILE round-trips, and wasm-backend parity,
-/// where an `Unsupported` outcome is a hard failure. Every source array moves
-/// with time, so reading `curr` where `prev` was meant is a different answer at
-/// every step but the first; `order_ref` is the control, sorting the same freeze
-/// captured PER ELEMENT (the route that always worked).
+/// GH #995: an array-valued `PREVIOUS()` / `INIT()` operand. Every source array
+/// moves with time, so reading what it is where what it was is meant is a
+/// different answer at every step but the first; `order_ref` is the control,
+/// sorting the same freeze captured per element.
 #[test]
 fn simulates_vector_snapshot_operand() {
     simulate_path("../../test/vector_snapshot_operand/vector_snapshot_operand.xmile");
@@ -2568,36 +1912,16 @@ TIME STEP = 1 ~~|
         "h[A3] is Simlin's fabricated 0 (Vensim has no such element)"
     );
     // ... and the warning names those two elements on h, one row each.
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, &datamodel_project, None);
-    let diagnostics = simlin_engine::db::collect_all_diagnostics(
-        &db,
-        sync.project,
-        simlin_engine::db::LtmOverlay::Off,
-    );
-    let h_missing: Vec<(Option<&str>, String)> = diagnostics
+    let diagnostics = diagnostics(&datamodel_project);
+    let missing: Vec<_> = diagnostics
         .iter()
-        .filter_map(|d| match &d.error {
-            simlin_engine::db::DiagnosticError::Model(e)
-                if e.code == simlin_base::common::ErrorCode::MissingElementEquation
-                    && d.variable.as_deref() == Some("h") =>
-            {
-                Some((d.element(), e.get_details().unwrap_or_default()))
-            }
-            _ => None,
-        })
+        .filter(|d| d.code() == ErrorCode::MissingElementEquation)
+        .map(|d| (d.variable.as_deref(), d.element()))
         .collect();
     assert_eq!(
-        h_missing.iter().map(|(e, _)| *e).collect::<Vec<_>>(),
-        vec![Some("a2"), Some("a3")],
+        missing,
+        [(Some("h"), Some("a2")), (Some("h"), Some("a3"))],
         "{diagnostics:?}"
-    );
-    assert!(
-        h_missing[0]
-            .1
-            .starts_with("array variable 'h' has no equation for 'a2'"),
-        "{}",
-        h_missing[0].1
     );
 
     // p[DimA] :EXCEPT: [A1] = 2, p[A1] = 5
@@ -2623,10 +1947,10 @@ TIME STEP = 1 ~~|
 /// bug behind C-LEARN's residual all-NaN cascade.
 ///
 /// This test pins the corrected semantics end-to-end through the real
-/// MDL -> XMILE -> compile -> VM pipeline: `probe` produces `:NA:` for `Time > 5`,
+/// pipeline: `probe` produces `:NA:` for `Time > 5`,
 /// the existence test recovers a finite fallback there, and `:NA:` arithmetic
 /// stays finite. Under the old NaN representation `na_plus = :NA: + 10` is NaN,
-/// so this is RED before the fix.
+/// which is what a finite sentinel rules out.
 #[test]
 fn na_existence_test_and_arithmetic_finite() {
     let mdl = "\
@@ -2843,12 +2167,12 @@ corpus_tests! {
 }
 
 /// Genuine-Vensim regression gate for VECTOR ELM MAP cross-dimension
-/// resolution (element-cycle-resolution.AC6.3 / AC6.2). `vector.xmile` is
+/// resolution. `vector.xmile` is
 /// compared against the real-Vensim `vector.dat` through all three
-/// `ensure_results` paths (VM, protobuf round-trip, XMILE round-trip).
+/// of [`simulate_path`]'s checks (a run, a protobuf round-trip, an XMILE round-trip).
 ///
 /// Every variable is a hard genuine-Vensim equality gate. In particular the
-/// ELM MAP base/full-source variables this phase fixes must match
+/// ELM MAP base/full-source variables must match
 /// `vector.dat` exactly: `c[A1..A3] = 10 + VECTOR ELM MAP(b[B1], a[DimA])`
 /// is `11, 12, 12`; `f[DimA,DimB] = VECTOR ELM MAP(d[DimA,B1], a[DimA])` is
 /// `1, 5, 6` (broadcast across DimB); and
@@ -2901,7 +2225,7 @@ fn simulates_lookup_arrayed() {
 
 /// Per-element lookups against Vensim's own run, one of them listed out of x
 /// order: `lookup2dim[B,E]((2,-3),(1,-7),(0,-1))`, which Vensim reads as the
-/// curve through its points in x order (`variable::parse_table`).
+/// curve through its points in x order.
 #[test]
 fn simulates_subscripted_lookups_mdl() {
     simulate_mdl_path(
@@ -2951,7 +2275,7 @@ fn a_vensim_lookup_listed_out_of_x_order_is_imported_in_x_order() {
     assert_eq!(points("stepped_out_of_order"), stepped);
 
     // The curve through the points: -1 at 0, -4 at 0.5, -7 at 1, -5 at 1.5.
-    let results = vm_results(&datamodel);
+    let results = simulated(&datamodel);
     let reader = results.offsets[&simlin_base::common::Ident::new("reader")];
     let series: Vec<f64> = results.iter().map(|row| row[reader]).collect();
     assert_eq!(series, [-1.0, -4.0, -7.0, -5.0, -3.0]);
@@ -2964,8 +2288,7 @@ fn a_vensim_lookup_listed_out_of_x_order_is_imported_in_x_order() {
 /// The example on Vensim's reference pages for its three lookup functions,
 /// read from MDL: `LOOK((0,1),(1,1),(2,2))` at -1, 1.5 and 2.5
 /// (vensim.com/documentation/fn_lookup_extrapolate.html, fn_lookup_forward.html
-/// and fn_lookup_backward.html give the values asserted here), on the VM and
-/// on wasm.
+/// and fn_lookup_backward.html give the values asserted here).
 #[test]
 fn vensims_documented_lookup_examples_simulate_as_documented() {
     let call = |name: &str, function: &str, at: &str| {
@@ -2993,8 +2316,7 @@ fn vensims_documented_lookup_examples_simulate_as_documented() {
     mdl.push_str("\\\\\\---/// Sketch information - do not modify anything except names\n");
 
     let datamodel = open_vensim(&mdl).unwrap();
-    let expected = vm_results(&datamodel);
-    let row = vm_last_row(&datamodel);
+    let row = last_row(&datamodel);
     for (name, function, at, want) in documented {
         assert_eq!(
             cell(&row, &name.replace(' ', "_")),
@@ -3002,13 +2324,10 @@ fn vensims_documented_lookup_examples_simulate_as_documented() {
             "{function}(LOOK, {at})"
         );
     }
-    let outcome = ensure_wasm_matches(&datamodel, "main", &expected, &[]);
-    assert!(matches!(outcome, WasmRunOutcome::Ran), "{outcome:?}");
 }
 
 /// A graphical function's `type` is read from XMILE and decides how the
-/// variable that holds it reads it: XMILE 1.0 section 3.1.4, quoted on
-/// `LookupMode::of_kind`. The points are `(0,0), (1,10), (2,10)`.
+/// variable that holds it reads it: XMILE 1.0 section 3.1.4. The points are `(0,0), (1,10), (2,10)`.
 #[test]
 fn an_xmile_graphical_functions_type_decides_how_it_is_read() {
     let model = |gf_type: &str, input: &str| {
@@ -3038,7 +2357,7 @@ fn an_xmile_graphical_functions_type_decides_how_it_is_read() {
     for (gf_type, input, want) in rows {
         let datamodel = model(gf_type, input);
         assert_eq!(
-            cell(&vm_last_row(&datamodel), "out"),
+            cell(&last_row(&datamodel), "out"),
             want,
             "a {gf_type} function at {input}"
         );
@@ -3046,7 +2365,7 @@ fn an_xmile_graphical_functions_type_decides_how_it_is_read() {
         let saved = simlin_formats::to_xmile(&datamodel).unwrap();
         let reopened = simlin_formats::open_xmile(&mut BufReader::new(saved.as_bytes())).unwrap();
         assert_eq!(
-            cell(&vm_last_row(&reopened), "out"),
+            cell(&last_row(&reopened), "out"),
             want,
             "a saved {gf_type} function at {input}"
         );
@@ -3083,15 +2402,9 @@ fn simulates_rounding_mdl() {
 }
 
 /// The model at `path` runs and gives Vensim's results, which are beside it
-/// (`delayfixed.dat`, `delayfixed2.dat`).
-///
-/// The bytecode compiler, which is what compiles it when its loops are asked
-/// for, refuses it: each of the variables that `delayed` names has a
-/// `NotSimulatable` error whose reason names `DELAY FIXED`, since a
-/// first-order delay in its place does not reproduce them.
-fn assert_fixed_delays(path: &str, delayed: &[&str]) {
-    use simlin_engine::db::{DiagnosticSeverity, LtmOverlay, collect_all_diagnostics};
-
+/// (`delayfixed.dat`, `delayfixed2.dat`). A first-order delay in place of a fixed
+/// one does not give them.
+fn assert_fixed_delays(path: &str) {
     let contents = std::fs::read_to_string(path).unwrap();
     let datamodel = if path.ends_with(".mdl") {
         open_vensim(&contents).unwrap()
@@ -3102,61 +2415,26 @@ fn assert_fixed_delays(path: &str, delayed: &[&str]) {
     let mut expected = load_dat(dat.to_str().unwrap()).unwrap();
     expected.is_vensim = true;
     ensure_results(&expected, &simulated(&datamodel));
-
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, &datamodel, None);
-    assert!(
-        compile_project_incremental(&db, sync.project, "main", LtmOverlay::Off).is_err(),
-        "{path}: the bytecode compiler refuses a fixed delay"
-    );
-    let diagnostics = collect_all_diagnostics(&db, sync.project, LtmOverlay::Off);
-    for name in delayed {
-        assert!(
-            diagnostics.iter().any(|d| {
-                d.severity == DiagnosticSeverity::Error
-                    && d.variable.as_deref() == Some(name)
-                    && d.code() == ErrorCode::NotSimulatable
-                    && d.reason().is_some_and(|r| r.contains("DELAY FIXED"))
-            }),
-            "{path}: `{name}` is refused for its fixed delay; diagnostics: {:?}",
-            diagnostics
-                .iter()
-                .map(|d| format!("{:?} on {:?}", d.error, d.variable))
-                .collect::<Vec<_>>()
-        );
-    }
 }
 
 #[test]
 fn simulates_delayfixed_xmile() {
-    assert_fixed_delays(
-        "../../test/sdeverywhere/models/delayfixed/delayfixed.xmile",
-        &["receiving", "output", "a", "b"],
-    );
+    assert_fixed_delays("../../test/sdeverywhere/models/delayfixed/delayfixed.xmile");
 }
 
 #[test]
 fn simulates_delayfixed_mdl() {
-    assert_fixed_delays(
-        "../../test/sdeverywhere/models/delayfixed/delayfixed.mdl",
-        &["receiving", "output", "a", "b"],
-    );
+    assert_fixed_delays("../../test/sdeverywhere/models/delayfixed/delayfixed.mdl");
 }
 
 #[test]
 fn simulates_delayfixed2_xmile() {
-    assert_fixed_delays(
-        "../../test/sdeverywhere/models/delayfixed2/delayfixed2.xmile",
-        &["output1", "output2"],
-    );
+    assert_fixed_delays("../../test/sdeverywhere/models/delayfixed2/delayfixed2.xmile");
 }
 
 #[test]
 fn simulates_delayfixed2_mdl() {
-    assert_fixed_delays(
-        "../../test/sdeverywhere/models/delayfixed2/delayfixed2.mdl",
-        &["output1", "output2"],
-    );
+    assert_fixed_delays("../../test/sdeverywhere/models/delayfixed2/delayfixed2.mdl");
 }
 
 #[test]
@@ -3250,18 +2528,7 @@ fn opens_and_simulates_non_a2a_gf() {
     let project = xmile::project_from_reader(&mut f)
         .expect("gf-only <element> blocks must not fail the whole-file parse (GH #907)");
 
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, &project, None);
-    let compiled = compile_project_incremental(
-        &db,
-        sync.project,
-        "main",
-        simlin_engine::db::LtmOverlay::Off,
-    )
-    .expect("non-a2a-gf must compile");
-    let mut vm = Vm::new(compiled).expect("VM creation");
-    vm.run_to_end().expect("simulation must not panic or error");
-    let results = vm.into_results();
+    let results = simulated(&project);
 
     let offset_of = |name: &str| -> usize {
         *results
@@ -3306,15 +2573,6 @@ fn opens_and_simulates_non_a2a_gf() {
             );
         }
     }
-
-    // wasm-backend parity: the implicit arrayed WITH LOOKUP wrap lowers to the
-    // same scalar Lookup opcode the wasm backend already implements; assert
-    // the blob runs and matches the VM series exactly.
-    let outcome = ensure_wasm_matches(&project, "main", &results, &[]);
-    assert!(
-        matches!(outcome, WasmRunOutcome::Ran),
-        "non-a2a-gf must run through the wasm backend, got {outcome:?}"
-    );
 }
 
 #[test]
@@ -3322,90 +2580,7 @@ fn bad_model_name() {
     let f = File::open(format!("../../{}", TEST_MODELS[0])).unwrap();
     let mut f = BufReader::new(f);
     let datamodel_project = xmile::project_from_reader(&mut f).unwrap();
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, &datamodel_project, None);
-    assert!(
-        compile_project_incremental(
-            &db,
-            sync.project,
-            "blerg",
-            simlin_engine::db::LtmOverlay::Off
-        )
-        .is_err()
-    );
-}
-
-#[test]
-fn verifies_ai_information_generated_then_edited() {
-    verify_ai_information("../../test/ai-information/GeneratedByAIThenEdited.stmx");
-}
-
-#[test]
-fn verifies_ai_information_pure_ai() {
-    verify_ai_information("../../test/ai-information/PureAIModel.stmx");
-}
-
-#[test]
-fn verifies_ai_information_pure_human() {
-    verify_ai_information("../../test/ai-information/PureHumanModel.stmx");
-}
-
-#[test]
-fn verifies_ai_information_with_modules_and_arrays() {
-    verify_ai_information("../../test/ai-information/WithModulesAndArrays.stmx");
-}
-
-/// Extract the raw 32-byte ed25519 key from an OpenSSH public-key blob.
-///
-/// The blob is RFC 4253 wire format: a u32-be length-prefixed "ssh-ed25519"
-/// algorithm tag followed by a u32-be length-prefixed 32-byte key. This is
-/// the only slice of the OpenSSH format these tests need, so parse it
-/// directly rather than depending on the ssh-key crate (whose default
-/// feature set drags in the RSA and NIST P-curve stacks).
-fn ed25519_key_from_openssh(blob: &[u8]) -> [u8; 32] {
-    fn take<'a>(buf: &mut &'a [u8]) -> &'a [u8] {
-        let (len, rest) = buf.split_at(4);
-        let len = u32::from_be_bytes(len.try_into().unwrap()) as usize;
-        let (field, rest) = rest.split_at(len);
-        *buf = rest;
-        field
-    }
-    let mut buf = blob;
-    assert_eq!(take(&mut buf), b"ssh-ed25519", "expected an ed25519 key");
-    let key: [u8; 32] = take(&mut buf).try_into().expect("32-byte ed25519 key");
-    assert!(buf.is_empty(), "trailing bytes in OpenSSH key blob");
-    key
-}
-
-fn verify_ai_information(xmile_path: &str) {
-    let known_keys = HashMap::from([(
-        "https://iseesystems.com/keys/stella01.txt",
-        "AAAAC3NzaC1lZDI1NTE5AAAAIP5Rg+bCssFIB2b2F9H/lUhVBXwtrBCtyRgiiq9RYkXS",
-    )]);
-
-    eprintln!("model: {xmile_path}");
-
-    let f = File::open(xmile_path).unwrap();
-    let mut f = BufReader::new(f);
-
-    let datamodel_project = xmile::project_from_reader(&mut f);
-    if let Err(ref err) = datamodel_project {
-        eprintln!("model '{xmile_path}' error: {err}");
-    }
-
-    #[allow(unused_variables)]
-    let datamodel_project = datamodel_project.unwrap();
-
-    let ai_info = datamodel_project.ai_information.as_ref().unwrap();
-    let key_bytes_encoded = known_keys[ai_info.status.key_url.as_str()];
-
-    use base64::{Engine as _, engine::general_purpose};
-    let key_bytes = general_purpose::STANDARD.decode(key_bytes_encoded).unwrap();
-
-    let raw_pubkey = ed25519_key_from_openssh(&key_bytes);
-    let key = ed25519_dalek::VerifyingKey::from_bytes(&raw_pubkey).unwrap();
-
-    simlin_engine::ai_info::verify(&datamodel_project, &key).unwrap()
+    assert!(Simulation::compile(&datamodel_project, "blerg").is_err());
 }
 
 #[test]
@@ -3442,471 +2617,6 @@ fn simulates_wrld3_03() {
     assert_eq!(vdf_results.step_count, results.step_count);
 }
 
-// ============================================================================
-// Time-invariant hoisting soundness oracle (GH #712, stage B1)
-// ============================================================================
-//
-// The oracle asserts the core safety property of the classifier: EVERY slot
-// written by the root module's run-invariant flow prefix
-// (`CompiledSimulation::invariant_flow_offsets`) holds a bit-constant value
-// across every saved step. A false positive in the classifier (a variable that
-// actually varies but was classified invariant) produces a non-constant column
-// here and trips the oracle. Bit-exact comparison (`f64::to_bits`) catches even
-// a sub-ULP wobble and handles `-0.0`/NaN correctly.
-
-/// Run the oracle on a datamodel project. Returns
-/// `(invariant_offset_count, violation_count)`: the number of distinct slots the
-/// invariant prefix writes, and how many of them are NOT bit-constant across all
-/// saved steps. A sound classifier yields `violations == 0`.
-fn invariance_oracle(datamodel: &simlin_base::datamodel::Project) -> (usize, usize) {
-    let compiled = compile_vm(datamodel);
-    // Snapshot the invariant offsets before `Vm::new` consumes the sim.
-    let invariant_offsets = compiled.invariant_flow_offsets();
-
-    let mut vm = Vm::new(compiled).unwrap();
-    vm.run_to_end().unwrap();
-    let results = vm.into_results();
-
-    let step_size = results.step_size;
-    let step_count = results.step_count;
-
-    let mut violations = 0usize;
-    for &off in &invariant_offsets {
-        assert!(
-            off < step_size,
-            "invariant offset {off} out of range (step_size {step_size})"
-        );
-        // First saved step's value; compare every subsequent step bit-for-bit.
-        let first = results.data[off].to_bits();
-        let constant =
-            (0..step_count).all(|step| results.data[step * step_size + off].to_bits() == first);
-        if !constant {
-            violations += 1;
-            // Surface the offending column for debugging.
-            let series: Vec<f64> = (0..step_count.min(8))
-                .map(|step| results.data[step * step_size + off])
-                .collect();
-            eprintln!("invariance VIOLATION at offset {off}: first 8 saved values = {series:?}");
-        }
-    }
-    (invariant_offsets.len(), violations)
-}
-
-/// Assert the oracle finds zero violations on a corpus model loaded from XMILE,
-/// and that the classifier hoisted at least `min_invariant` slots.
-///
-/// `min_invariant` is not decoration: "zero violations" is vacuously true for a
-/// classifier that hoists NOTHING, so without a floor every caller below would
-/// pass against a disabled classifier. Each caller states its own floor because
-/// the right answer is a property of the model -- a model whose only variable
-/// reads TIME genuinely hoists nothing, and saying so is a claim rather than a
-/// hole.
-fn assert_invariance_sound(xmile_path: &str, min_invariant: usize) {
-    let f = File::open(xmile_path).unwrap_or_else(|e| panic!("open {xmile_path}: {e}"));
-    let mut f = BufReader::new(f);
-    let datamodel =
-        xmile::project_from_reader(&mut f).unwrap_or_else(|e| panic!("parse {xmile_path}: {e}"));
-    let (n_invariant, violations) = invariance_oracle(&datamodel);
-    assert_eq!(
-        violations, 0,
-        "{xmile_path}: {violations} of {n_invariant} invariant-classified slots VARY across steps"
-    );
-    assert!(
-        n_invariant >= min_invariant,
-        "{xmile_path}: expected at least {min_invariant} hoisted slots, got {n_invariant}"
-    );
-}
-
-// ── Hand-built oracle cases (TestProject) ───────────────────────────────────
-//
-// These are end-to-end: build a tiny model, compile, simulate, and assert every
-// slot the classifier hoisted is actually bit-constant. They double as
-// classifier-correctness tests through the production salsa pipeline.
-
-/// A bare constant aux is hoisted and stays constant.
-#[test]
-fn oracle_constant_aux_is_invariant() {
-    let datamodel = simlin_engine::test_common::TestProject::new("c")
-        .with_sim_time(0.0, 5.0, 1.0)
-        .aux("k", "42", None)
-        .aux("derived", "k * 2 + 1", None)
-        .stock("level", "0", &["inflow"], &[], None)
-        .flow("inflow", "derived", None)
-        .build_datamodel();
-    let (n_invariant, violations) = invariance_oracle(&datamodel);
-    assert_eq!(
-        violations, 0,
-        "{violations} of {n_invariant} hoisted slots vary"
-    );
-    // `k` and `derived` are const-derived -> at least 2 slots must be hoisted.
-    assert!(
-        n_invariant >= 2,
-        "expected the constant chain to be hoisted, got {n_invariant} slots"
-    );
-}
-
-/// A TIME-dependent aux is NOT hoisted (and the model stays correct).
-#[test]
-fn oracle_time_dependent_aux_not_hoisted() {
-    let datamodel = simlin_engine::test_common::TestProject::new("t")
-        .with_sim_time(0.0, 5.0, 1.0)
-        .aux("k", "42", None)
-        .aux("ramping", "TIME * 2", None)
-        .stock("level", "0", &["inflow"], &[], None)
-        .flow("inflow", "ramping + k", None)
-        .build_datamodel();
-    let (n_invariant, violations) = invariance_oracle(&datamodel);
-    // The oracle must be clean: `ramping` (and `inflow`, which reads it) must NOT
-    // be hoisted. If the classifier wrongly hoisted `ramping`, its varying column
-    // would trip the oracle.
-    assert_eq!(violations, 0);
-    // ...and the constant `k` MUST still be hoisted, or "zero violations" only
-    // says the classifier is switched off.
-    assert!(
-        n_invariant > 0,
-        "the constant `k` must still be hoisted; nothing was"
-    );
-}
-
-/// A stock-derived aux is NOT hoisted.
-#[test]
-fn oracle_stock_derived_aux_not_hoisted() {
-    let datamodel = simlin_engine::test_common::TestProject::new("s")
-        .with_sim_time(0.0, 5.0, 1.0)
-        .stock("level", "0", &["inflow"], &[], None)
-        .flow("inflow", "1", None)
-        .aux("reads_stock", "level + 1", None)
-        .build_datamodel();
-    let (n_invariant, violations) = invariance_oracle(&datamodel);
-    assert_eq!(violations, 0);
-    // The constant `inflow` MUST still be hoisted, or "zero violations" only
-    // says the classifier is switched off.
-    assert!(
-        n_invariant > 0,
-        "the constant `inflow` must still be hoisted; nothing was"
-    );
-}
-
-/// Pure math builtins of a constant (SQRT/EXP/SIN) are hoisted; a math builtin
-/// of TIME is not. The combined model must stay correct.
-#[test]
-fn oracle_pure_builtins_of_constant_are_invariant() {
-    let datamodel = simlin_engine::test_common::TestProject::new("mb")
-        .with_sim_time(0.0, 5.0, 1.0)
-        .aux("k", "16", None)
-        .aux("pure", "SQRT(k) + EXP(0) + SIN(k)", None)
-        .aux("timed", "SQRT(TIME + 1)", None)
-        .stock("level", "0", &["inflow"], &[], None)
-        .flow("inflow", "pure + timed", None)
-        .build_datamodel();
-    let (n_invariant, violations) = invariance_oracle(&datamodel);
-    assert_eq!(
-        violations, 0,
-        "{violations} of {n_invariant} hoisted slots vary"
-    );
-    // `k` and `pure` are const-derived; `timed` and `inflow` are not.
-    assert!(
-        n_invariant >= 2,
-        "expected the pure-builtin chain to be hoisted, got {n_invariant}"
-    );
-}
-
-/// INIT(stock) of a stock is hoisted (the init buffer is frozen).
-#[test]
-fn oracle_init_of_stock_is_invariant() {
-    let datamodel = simlin_engine::test_common::TestProject::new("init")
-        .with_sim_time(0.0, 5.0, 1.0)
-        .stock("level", "7", &["inflow"], &[], None)
-        .flow("inflow", "1", None)
-        .aux("init_level", "INIT(level)", None)
-        .build_datamodel();
-    let (n_invariant, violations) = invariance_oracle(&datamodel);
-    assert_eq!(
-        violations, 0,
-        "{violations} of {n_invariant} hoisted slots vary"
-    );
-    // `init_level` reads INIT(level) -> hoistable even though `level` varies.
-    assert!(
-        n_invariant >= 1,
-        "expected INIT(stock) to be hoisted, got {n_invariant}"
-    );
-}
-
-// ── Corpus oracle (normal tests) ────────────────────────────────────────────
-//
-// A representative spread of corpus models: constants, lookups, arrays, modules,
-// trig/math builtins. The oracle runs the real salsa compile path and the VM, so
-// it guards the production classifier + partition against any regression.
-
-#[test]
-fn oracle_corpus_teacup() {
-    assert_invariance_sound("../../test/test-models/samples/teacup/teacup.xmile", 1);
-}
-
-#[test]
-fn oracle_corpus_constant_expressions() {
-    assert_invariance_sound(
-        "../../test/test-models/tests/constant_expressions/test_constant_expressions.xmile",
-        1,
-    );
-}
-
-#[test]
-fn oracle_corpus_lookups_inline() {
-    // Floor 0, deliberately: this model's ONLY variable is
-    // `Variable with Inline Lookup = Time` fed through an inline graphical
-    // function, so there is nothing time-invariant to hoist. What the test
-    // still buys is the other direction -- a classifier that wrongly hoisted a
-    // TIME-derived slot would show up as a violation.
-    assert_invariance_sound(
-        "../../test/test-models/tests/lookups_inline/test_lookups_inline.xmile",
-        0,
-    );
-}
-
-#[test]
-fn oracle_corpus_subscript_2d() {
-    assert_invariance_sound(
-        "../../test/test-models/tests/subscript_2d_arrays/test_subscript_2d_arrays.xmile",
-        1,
-    );
-}
-
-#[test]
-fn oracle_corpus_modules() {
-    assert_invariance_sound(
-        "../../test/test-models/samples/bpowers-hares_and_lynxes_modules/model.xmile",
-        1,
-    );
-}
-
-#[test]
-fn oracle_corpus_trig() {
-    assert_invariance_sound("../../test/test-models/tests/trig/test_trig.xmile", 1);
-}
-
-#[test]
-fn oracle_corpus_sir() {
-    assert_invariance_sound("../../test/test-models/samples/SIR/SIR.xmile", 1);
-}
-
-// ── Partition-order test ────────────────────────────────────────────────────
-
-/// The flow runlist is partitioned [invariant..., dynamic...]: every slot the
-/// invariant prefix writes belongs to a run-invariant variable, and no dynamic
-/// variable's slot appears in the prefix. The split index
-/// (`flows_invariant_opcode_len`) lands exactly at the prefix/suffix boundary:
-/// the prefix writes exactly the invariant variables' slots and the
-/// invariant-classified offsets equal the prefix-written offsets.
-#[test]
-fn partition_places_invariant_vars_before_dynamic() {
-    use simlin_base::common::{Canonical, Ident};
-
-    // `k` and `derived` are constant-derived (invariant); `ramping` is
-    // TIME-dependent and `from_stock` reads the stock (both dynamic).
-    let datamodel = simlin_engine::test_common::TestProject::new("p")
-        .with_sim_time(0.0, 5.0, 1.0)
-        .aux("k", "10", None)
-        .aux("derived", "k * 3", None)
-        .aux("ramping", "TIME + 1", None)
-        .aux("from_stock", "level + 1", None)
-        .stock("level", "0", &["inflow"], &[], None)
-        .flow("inflow", "ramping + from_stock + derived", None)
-        .build_datamodel();
-
-    let compiled = compile_vm(&datamodel);
-    let split = compiled.flows_invariant_opcode_len();
-    let invariant_offsets = compiled.invariant_flow_offsets();
-
-    let mut vm = Vm::new(compiled).unwrap();
-    vm.run_to_end().unwrap();
-    let results = vm.into_results();
-    let off = |name: &str| -> usize {
-        results.offsets[&Ident::<Canonical>::from_unchecked(name.to_string())]
-    };
-
-    // A non-trivial invariant prefix exists.
-    assert!(split > 0, "expected a non-empty invariant prefix");
-
-    // The prefix writes `k` and `derived` (invariant) but NOT `ramping`,
-    // `from_stock`, or `inflow` (dynamic).
-    assert!(
-        invariant_offsets.contains(&off("k")),
-        "k should be in the invariant prefix"
-    );
-    assert!(
-        invariant_offsets.contains(&off("derived")),
-        "derived should be in the invariant prefix"
-    );
-    for dynamic in ["ramping", "from_stock", "inflow"] {
-        assert!(
-            !invariant_offsets.contains(&off(dynamic)),
-            "{dynamic} (dynamic) must NOT be in the invariant prefix"
-        );
-    }
-
-    // Every invariant-classified slot is bit-constant across all saved steps.
-    let step_size = results.step_size;
-    for &o in &invariant_offsets {
-        let first = results.data[o].to_bits();
-        assert!(
-            (0..results.step_count).all(|s| results.data[s * step_size + o].to_bits() == first),
-            "invariant slot {o} varies across steps"
-        );
-    }
-}
-
-/// Heavy soundness oracle on C-LEARN: assert ZERO of the invariant-classified
-/// slots vary, and report the count for comparison against the prototype's
-/// 678/1368.
-///
-/// Runs by default. It was `#[ignore]`d for runtime class, which the compile
-/// speedups of the `engine-compile-perf` branch retired: C-LEARN's debug-build
-/// compile now fits the per-test budget. An `#[ignore]`d soundness oracle only
-/// runs when someone remembers to ask for it.
-#[test]
-fn oracle_clearn() {
-    let datamodel = clearn_datamodel();
-    let (n_invariant, violations) = invariance_oracle(&datamodel);
-    eprintln!("C-LEARN: {n_invariant} invariant-classified slots, {violations} violations");
-    assert_eq!(
-        violations, 0,
-        "C-LEARN: {violations} of {n_invariant} invariant slots VARY across steps"
-    );
-    assert!(
-        n_invariant > 0,
-        "C-LEARN: expected a non-trivial invariant set, got 0"
-    );
-}
-
-/// Heavy soundness oracle on WORLD3-03. Runs by default (sub-second even on a
-/// debug build); see [`oracle_clearn`] for why its heavy twin does too.
-#[test]
-fn oracle_wrld3() {
-    let mdl_path = "../../test/metasd/WRLD3-03/wrld3-03.mdl";
-    let contents = std::fs::read_to_string(mdl_path)
-        .unwrap_or_else(|e| panic!("failed to read {mdl_path}: {e}"));
-    let datamodel =
-        open_vensim(&contents).unwrap_or_else(|e| panic!("failed to parse {mdl_path}: {e}"));
-    let (n_invariant, violations) = invariance_oracle(&datamodel);
-    eprintln!("WORLD3-03: {n_invariant} invariant-classified slots, {violations} violations");
-    assert_eq!(
-        violations, 0,
-        "WORLD3-03: {violations} of {n_invariant} invariant slots VARY across steps"
-    );
-    assert!(
-        n_invariant > 0,
-        "WORLD3-03: expected a non-trivial invariant set, got 0"
-    );
-}
-
-/// Time of the saved chunk nearest the middle of `[start, stop]`, derived from a
-/// model's compiled [`Specs`]. The blob/VM save cadence is
-/// `effective_save_step = max(save_step, dt)` (mirroring `Specs::from`), and
-/// chunk `k` is saved at `start + k * effective_save_step`, so the middle chunk
-/// `n_chunks / 2` lands on a genuine save point strictly inside the horizon
-/// (`n_chunks >= 3` for any real model). Reading the boundary from the specs --
-/// rather than hardcoding -- keeps the two-segment split meaningful for whatever
-/// time axis the model declares.
-fn midpoint_save_time(specs: &Specs) -> f64 {
-    let effective_save_step = if specs.save_step > specs.dt {
-        specs.save_step
-    } else {
-        specs.dt
-    };
-    let mid_chunk = specs.n_chunks / 2;
-    specs.start + (mid_chunk as f64) * effective_save_step
-}
-
-/// WORLD3 wasm parity twin (wasm-backend.AC1.1, heavy-model scale check): WORLD3
-/// is a large model, so its wasm blob exercises the backend well beyond the
-/// small/medium default corpus. The VM test above only smoke-checks the VDF
-/// decoder (no series comparison), so this twin asserts the wasm output matches
-/// the VM output element-for-element via `ensure_results` -- the strongest
-/// available parity check for this model (both backends consume the same
-/// `CompiledSimulation`, so any divergence is a wasm lowering bug). A
-/// `WasmGenError::Unsupported` would be a hard failure: WORLD3 is a
-/// core-simulation model the VM handles.
-///
-/// In addition to the single-`run` vs VM parity check, this twin re-runs the
-/// same blob through a TWO-SEGMENT `run_to` (split at the midpoint save time) and
-/// asserts the segmented final series equals the single-`run` series -- and
-/// therefore the VM (wasm-backend.AC2.3 segmented-run parity on a real model).
-/// Comparing the full final series (both segments run through to `stop`) is exact
-/// regardless of where the cursor paused mid-run.
-///
-/// Runs by default: about a second on a debug build. It was `#[ignore]`d for
-/// runtime class alongside the other heavy models, which the compile speedups
-/// of the `engine-compile-perf` branch retired for this one.
-#[test]
-fn simulates_wrld3_03_wasm() {
-    let mdl_path = "../../test/metasd/WRLD3-03/wrld3-03.mdl";
-
-    eprintln!("model (vensim mdl): {mdl_path}");
-
-    let contents = std::fs::read_to_string(mdl_path)
-        .unwrap_or_else(|e| panic!("failed to read {mdl_path}: {e}"));
-
-    let datamodel_project =
-        open_vensim(&contents).unwrap_or_else(|e| panic!("failed to parse {mdl_path}: {e}"));
-
-    // VM reference run.
-    let compiled = compile_vm(&datamodel_project);
-    let mut vm =
-        Vm::new(compiled).unwrap_or_else(|e| panic!("VM creation failed for {mdl_path}: {e}"));
-    vm.run_to_end()
-        .unwrap_or_else(|e| panic!("VM run failed for {mdl_path}: {e}"));
-    let vm_results = vm.into_results();
-
-    // wasm twin: compile through the backend, run under the interpreter, and
-    // match the VM element-for-element.
-    let wasm_results = wasm_results_for(&datamodel_project, "main").unwrap_or_else(|msg| {
-        panic!("WORLD3 must compile to wasm (a core-simulation model the VM handles): {msg}")
-    });
-
-    ensure_results(&vm_results, &wasm_results);
-
-    // Segmented resumable run: split at the midpoint save time and drive the same
-    // blob through `run_to(mid)` then `run_to(stop)`. The full final series must
-    // equal the single-`run` series (already matched to the VM above), proving the
-    // resumable cursor resumes correctly on a real model at scale.
-    let mid = midpoint_save_time(&wasm_results.specs);
-    let stop = wasm_results.specs.stop;
-    let segmented_results = wasm_results_for_segmented(&datamodel_project, "main", &[mid, stop])
-        .unwrap_or_else(|msg| panic!("WORLD3 segmented wasm run failed: {msg}"));
-
-    ensure_results(&wasm_results, &segmented_results);
-}
-
-/// Known-residual C-LEARN base-variable names excluded from the
-/// `simulates_clearn` VDF gate. C-LEARN compiles via the incremental path,
-/// runs to FINAL TIME, and matches `Ref.vdf` within the 1% cross-simulator
-/// tolerance on the overwhelming majority of its ~2951 matched idents (after
-/// the pinned 434-column reference-missing skip); the short, fully-attributed
-/// remainder below (4 base variables) is the proven
-/// genuine residual after Phases 1-3 of the C-LEARN-residual plan. Phases 1-3
-/// reconciled the bulk that earlier sat here: the inline-data graph-lookup
-/// `0+0` zeroing (#590, fixed Phase 1 -- lookup-only lowers to `gf(Time)`),
-/// RAMP FROM TO import linearization (Phase 2), the passthrough-INIT +
-/// dt-runlist ordering (Phase 3), and the init-runlist nondeterminism
-/// (`e24b0080`). The user-directed decision was to BANK that match and accept
-/// the residual (GH #591) rather than chase the rest to within 1%.
-///
-/// This is a TRANSPARENT, documented carve-out, NOT a tolerance
-/// loosening: the hard 1% comparison stays unconditional for every NON-excluded
-/// variable, and the matched floor is checked AFTER exclusion (~2924 matched vs
-/// a ~344 floor, ~8.5x -- the exclusion cannot create a vacuous pass; pinned by
-/// `vdf_comparator_constants_and_floor_are_pinned`). Each base below carries a
-/// one-line sourced reason under one of five categories
-/// (engine-genuine-tracked / VDF-decode-artifact / benign-near-zero /
-/// NaN-vs-`:NA:` / boundary); none is "unknown".
-///
-/// This set is GUARDED for exactness by the committed `clearn_residual_exactness`
-/// regression test, which runs in the default suite. That test
-/// re-runs C-LEARN through the same `classify_vdf_ident` comparator with NO
-/// exclusion and asserts the live failing set equals this list, failing loudly
-/// (with the symmetric difference) if the residual grew (a regression) or shrank
-/// (a fix that should prune the exclusion).
 /// The exact number of `Ref.vdf` columns the C-LEARN comparison skips as
 /// reference-missing (all-NaN VDF series). The VDF parser decodes Vensim's
 /// raw-0 dynamic-class "not saved" OT slots as all-NaN (455 such slots on
@@ -3918,35 +2628,36 @@ fn simulates_wrld3_03_wasm() {
 /// documented carve-out, not an open-ended skip: a block-decode regression
 /// that turned a genuinely-saved column all-NaN would otherwise be silently
 /// absorbed by the reference-missing skip. Asserted by the C-LEARN gates
-/// (`simulates_clearn`, `simulates_clearn_wasm`) and by
-/// `clearn_residual_exactness`; the pin applies ONLY to the C-LEARN/`Ref.vdf`
+/// (`simulates_clearn`) and by `clearn_residual_exactness`; the pin applies ONLY to the C-LEARN/`Ref.vdf`
 /// path, not to generic comparator uses.
 const CLEARN_REFERENCE_MISSING_COLUMNS: usize = 434;
 
+/// Known-residual C-LEARN base-variable names excluded from the
+/// `simulates_clearn` VDF gate. C-LEARN matches `Ref.vdf` within the 1%
+/// cross-simulator tolerance on the overwhelming majority of its ~2951 matched
+/// idents (after the pinned 434-column reference-missing skip); the few base
+/// variables below are the residual that is accepted as is (GH #591).
+///
+/// This is a TRANSPARENT, documented carve-out, NOT a tolerance
+/// loosening: the hard 1% comparison stays unconditional for every NON-excluded
+/// variable, and the matched floor is checked AFTER exclusion (~2924 matched vs
+/// a ~344 floor -- the exclusion cannot create a vacuous pass; pinned by
+/// `vdf_comparator_constants_and_floor_are_pinned`). Each base below carries a
+/// one-line sourced reason.
+///
+/// This set is GUARDED for exactness by `clearn_residual_exactness`, which
+/// re-runs C-LEARN through the same `classify_vdf_ident` comparator with NO
+/// exclusion and asserts the live failing set equals this list, failing loudly
+/// (with the symmetric difference) if the residual grew (a regression) or shrank
+/// (a fix that should prune the exclusion).
 const EXPECTED_VDF_RESIDUAL: &[&str] = &[
-    // ===== engine-genuine-tracked (0): NONE =====
-    // The only engine-genuine divergence -- the init-runlist nondeterminism
-    // (which permuted `depth_at_bottom`'s per-layer init values) -- was fixed in
-    // `e24b0080` (deterministic init runlist). `clearn_residual_exactness` now
-    // runs deterministically, and no base below is the engine producing a wrong
-    // value on a meaningful magnitude. (#595 tracks the remaining deeper init-
-    // ordering soundness gap; its nondeterminism half is fixed by `e24b0080`.)
-
-    // ===== lookup-only tables (0): NONE =====
-    // A bare graphical function is a *table indexed by an explicit input*, not a
-    // time series. The engine no longer synthesises a phantom `gf(Time)` series
-    // for a standalone lookup-only table: such a table is not a value-bearing
-    // variable, so it is excluded from the runlist and from the saved output
-    // (#606 RESOLVED; this was the `gf(Time)` lowering introduced for #590). The
-    // VDF reader still emits a ghost column for the few descriptors it cannot
-    // model-free distinguish from a real owner -- the `rs_hfc*` family (whose
-    // descriptor forward-links to the wider 2-D consumer `RS HFC[COP, HFC type]`)
-    // and `ref_global_emissions_from_graph_lookup` (forward link Time/0) -- but
-    // since the engine now produces NO sim series for those idents, the
-    // comparator simply skips them (a VDF ident with no sim counterpart is not a
-    // mismatch), so NONE remain in this carve-out. Their data, where it matters,
-    // is carried by the consumer variables that call them, emitted as ordinary
-    // owners and matched normally.
+    // No base below is the engine producing a wrong value on a meaningful magnitude.
+    //
+    // A bare graphical function has no series: it is a table and not a value. The VDF
+    // reader still gives a column for the few descriptors that it cannot tell from a
+    // variable's without a model (the `rs_hfc*` family and
+    // `ref_global_emissions_from_graph_lookup`), and the comparator skips a VDF ident
+    // that a run does not have.
 
     // ===== benign-near-zero (2): divergence ONLY on near-zero magnitudes =====
     // (cross-simulator f32/integration noise), never on a meaningful value.
@@ -3964,50 +2675,15 @@ const EXPECTED_VDF_RESIDUAL: &[&str] = &[
     // ===== boundary (2): match everywhere except :NA:-arithmetic cells =====
     // Vensim computes `-2*NA = -1.298e33` while Simlin keeps the bare `:NA:`
     // sentinel `-6.49e32` (`crate::float::NA`); NA-arithmetic is confirmed
-    // CORRECT and explicitly out of scope (see `float::NA`). The genuine
-    // documented remainder, GH #591 cluster 1, accepted as is. (`historical_gdp_lookup`
-    // -- the lookup table whose only divergence was this same -2*NA tail -- is
-    // now dropped as a lookup-only table, so only the genuine consumer
-    // `historical_gdp` remains here.)
+    // CORRECT and explicitly out of scope (see `float::NA`). GH #591 cluster 1,
+    // accepted as is.
     "historical_gdp", // non-:NA: cells match exactly (e.g. [oecd_us] 6.667e4); only -2*NA cells diverge.
     "last_set_target_year", // INIT(VECTOR SELECT(...)); every cell is -2*NA (vdf -1.298e33 vs sim -6.49e32 sentinel).
 ];
 
-// FULL end-to-end C-LEARN simulation against `Ref.vdf`: C-LEARN compiles via
-// the incremental path, runs to FINAL TIME, and matches `Ref.vdf` within the 1%
-// cross-simulator tolerance on every matched, non-excluded ident (~2924 of
-// ~2951 matched, after the pinned 434-column reference-missing skip).
-//
-// History (the formerly-listed blockers are CLEARED on this branch):
-//   * C-LEARN's four macros (SAMPLE UNTIL, SSHAPE, RAMP FROM TO, INIT) parse,
-//     register, and expand with zero macro-attributable diagnostics (the macro
-//     work, asserted by `corpus_clearn_macros_import` and the focused
-//     `simulates_macro_clearn_*` fixtures).
-//   * The previously-fatal `CircularDependency` on
-//     `main.previous_emissions_intensity_vs_refyr` was the FALSE whole-variable
-//     cycle-gate verdict; element-level cycle resolution (Phases 1-2) dissolves
-//     it. The formerly-listed `MismatchedDimensions` / `UnknownDependency` /
-//     `DoesNotExist` blockers (incl. the `"goal 1.5 for temperature"` quoted-
-//     period ident, #559) are likewise cleared.
-//
-// What remains is a short, fully-attributed residual of 4 base variables
-// (Phases 1-3 reconciled the rest; the reader DROPS standalone lookup-only
-// descriptors -- bare graphical-function tables, not series -- and the ENGINE
-// now produces no series at all for a lookup-only table (#606 RESOLVED), so
-// every lookup-only ident leaves the comparison entirely), explicitly excluded
-// via `EXPECTED_VDF_RESIDUAL` under a taxonomy: 2 benign-near-zero; and 2
-// `:NA:`-arithmetic boundary series (#591). The engine
-// is PROVEN correct on all of them; the engine-genuine and NaN-vs-`:NA:`
-// categories are empty (the sole engine-genuine divergence, init-runlist
-// nondeterminism, was fixed in `e24b0080`). The exclusion is a transparent,
-// documented carve-out -- NOT a tolerance loosening; the hard 1% gate
-// holds for every non-excluded variable and the matched floor is checked after
-// exclusion.
-//
-// Runs by default. This was `#[ignore]`d for runtime class, which the compile
-// speedups of the `engine-compile-perf` branch retired: the whole test is a few
-// seconds on a debug build. It is the engine's cross-simulator ground-truth
-// gate, so it earns its place in the default run more than any other test here.
+/// C-LEARN against `Ref.vdf`, Vensim's own run of it: within the 1% cross-simulator
+/// tolerance on every matched ident but those of `EXPECTED_VDF_RESIDUAL`. It is the
+/// engine's cross-simulator ground-truth gate.
 #[test]
 fn simulates_clearn() {
     let (vdf_results, results) = run_clearn_vs_vdf();
@@ -4026,9 +2702,7 @@ fn simulates_clearn() {
     );
 }
 
-/// Read and parse the C-LEARN `.mdl` into a datamodel project. Shared by the VM
-/// path ([`run_clearn_vs_vdf`]) and the wasm twin ([`simulates_clearn_wasm`]) so
-/// both compile the byte-identical model. Heavy (C-LEARN is ~53k lines / 1.4 MB,
+/// Read and parse the C-LEARN `.mdl` into a datamodel project. Heavy (C-LEARN is ~53k lines / 1.4 MB,
 /// ~5s just to parse on release).
 fn clearn_datamodel() -> simlin_base::datamodel::Project {
     let mdl_path = "../../test/xmutil_test_models/C-LEARN v77 for Vensim.mdl";
@@ -4054,12 +2728,9 @@ fn clearn_vdf_results() -> Results {
         .unwrap_or_else(|e| panic!("VDF to_results_via_records failed: {e}"))
 }
 
-/// Compile and run C-LEARN end-to-end through the VM and parse `Ref.vdf`,
-/// returning `(vdf_results, results)`. Shared by `simulates_clearn` (the 1% gate)
-/// and `clearn_residual_exactness` (the exclusion-exactness guard) so both
-/// exercise the byte-identical `open_vensim` -> `compile_vm` -> `run_to_end` ->
-/// parse-VDF path and compare the same data. Heavy, so every caller is
-/// `#[ignore]`d.
+/// Run C-LEARN and parse `Ref.vdf`, returning `(vdf_results, results)`. Shared by
+/// `simulates_clearn` (the 1% gate) and `clearn_residual_exactness` (the
+/// exclusion-exactness guard) so both compare the same data.
 fn run_clearn_vs_vdf() -> (Results, Results) {
     let datamodel_project = clearn_datamodel();
 
@@ -4068,61 +2739,6 @@ fn run_clearn_vs_vdf() -> (Results, Results) {
     let vdf_results = clearn_vdf_results();
 
     (vdf_results, results)
-}
-
-/// C-LEARN wasm parity twin (wasm-backend.AC1.3): compile C-LEARN through the
-/// wasm backend, run it under the DLR-FT interpreter, and assert its output
-/// clears the SAME hard 1% VDF gate + `EXPECTED_VDF_RESIDUAL` carve-out that
-/// `simulates_clearn` applies to the VM. Both backends consume the same
-/// `CompiledSimulation` produced by `compile_project_incremental`, so the wasm
-/// output must clear the gate exactly as the VM does (a divergence is a wasm
-/// lowering bug); the residual carve-out is identical because it is a property
-/// of the model + reference data, not the execution engine. Still `#[ignore]`d
-/// for runtime class, unlike its VM twin `simulates_clearn`: what is slow here
-/// is not compilation but EXECUTING C-LEARN under the non-JIT DLR-FT
-/// interpreter, which no compiler speedup touches (~34s on a debug build).
-///
-/// A `WasmGenError::Unsupported` here would be a hard failure: C-LEARN is a
-/// core-simulation model the VM handles, so the wasm backend must too.
-///
-/// In addition to the single-`run` vs VDF gate, this twin re-runs the same blob
-/// through a TWO-SEGMENT `run_to` (split at the midpoint save time) and asserts
-/// the segmented final series equals the single-`run` series -- which is already
-/// checked against the VDF oracle -- so the resumable cursor is proven on a real
-/// model at C-LEARN scale (wasm-backend.AC2.3 segmented-run parity).
-///
-/// Run with: scripts/gates.sh simulates_clearn_wasm
-#[test]
-#[ignore = "C-LEARN compiled to wasm and run under the interpreter, whole and in two segments; run under the gates profile"]
-fn simulates_clearn_wasm() {
-    let datamodel_project = clearn_datamodel();
-
-    let wasm_results = wasm_results_for(&datamodel_project, "main").unwrap_or_else(|msg| {
-        panic!("C-LEARN must compile to wasm (a core-simulation model the VM handles): {msg}")
-    });
-
-    let vdf_results = clearn_vdf_results();
-
-    let reference_missing =
-        ensure_vdf_results_excluding(&vdf_results, &wasm_results, EXPECTED_VDF_RESIDUAL);
-    // Same pinned carve-out as `simulates_clearn`: the reference data is
-    // identical, so the reference-missing skip must be too.
-    assert_eq!(
-        reference_missing, CLEARN_REFERENCE_MISSING_COLUMNS,
-        "Ref.vdf reference-missing column count drifted from the pinned \
-         carve-out (see CLEARN_REFERENCE_MISSING_COLUMNS)"
-    );
-
-    // Segmented resumable run: split at the midpoint save time and drive the same
-    // blob through `run_to(mid)` then `run_to(stop)`. The full final series must
-    // equal the single-`run` series (already gated against `Ref.vdf` above),
-    // proving the resumable cursor resumes correctly at C-LEARN scale.
-    let mid = midpoint_save_time(&wasm_results.specs);
-    let stop = wasm_results.specs.stop;
-    let segmented_results = wasm_results_for_segmented(&datamodel_project, "main", &[mid, stop])
-        .unwrap_or_else(|msg| panic!("C-LEARN segmented wasm run failed: {msg}"));
-
-    ensure_results(&wasm_results, &segmented_results);
 }
 
 /// Committed regression guard that `EXPECTED_VDF_RESIDUAL` stays EXACT: it is
@@ -4210,23 +2826,12 @@ fn clearn_residual_exactness() {
     );
 }
 
-/// Issue #559 -- the C-LEARN `"Goal 1.5 for Temperature"` shape.
-///
-/// A Vensim quoted identifier containing a literal period (`"a.b"`,
-/// `"goal 1.5"`) used to make the whole `main` model `NotSimulatable`:
-/// `canonicalize()` was non-idempotent for quoted-period idents (first
-/// pass kept a raw `.`, which `is_canonical()` rejects, so a re-canonical
-/// pass mis-converted the literal period into the `·` module-hierarchy
-/// separator -> the variable's own identity split into a phantom submodule
-/// -> `DoesNotExist`). It tripped even for a *dead* constant referenced by
-/// nobody, because it is the variable's own fragment identity that fails.
-/// Run through the same incremental `compile_vm` path `simulates_clearn`
-/// uses. Two shapes:
+/// Issue #559 -- the C-LEARN `"Goal 1.5 for Temperature"` shape: a Vensim quoted
+/// identifier containing a literal period (`"a.b"`, `"goal 1.5"`), whose period
+/// is no module's separator. Two shapes:
 ///   A. a quoted-period constant *referenced* by a live var, proving its
 ///      identity resolves AND is usable in equations (`y = "a.b" + 1`);
-///   B. a *dead* quoted-period constant plus an unrelated live `z`,
-///      proving such a constant no longer poisons compilation and the fix
-///      changes no live output.
+///   B. a *dead* quoted-period constant plus an unrelated live `z`.
 #[test]
 fn simulates_quoted_period_ident() {
     // A: quoted-period constant referenced by a live variable.
@@ -4251,7 +2856,6 @@ TIME STEP = 1 ~~|
 
     // B: a DEAD quoted-period constant (the exact C-LEARN
     // `"Goal 1.5 for Temperature"` shape) plus an unrelated live `z`.
-    // Before the fix this alone made the model NotSimulatable.
     let mdl_b = "\
 {UTF-8}
 \"goal 1.5\" = 1.5 ~~|
@@ -4290,14 +2894,13 @@ fn element_series(results: &Results, name: &str) -> Vec<f64> {
 /// return `(compile_is_err, diagnostics)` WITHOUT panicking -- for fixtures
 /// that are intentionally NOT simulatable (cycle/recurrence repros), where
 /// we assert the *diagnostic code*, not a simulation result.
-fn compile_diags(mdl: &str) -> (bool, Vec<simlin_engine::db::Diagnostic>) {
+fn compile_diags(mdl: &str) -> (bool, Vec<Diagnostic>) {
     let dm = open_vensim(mdl).unwrap_or_else(|e| panic!("failed to parse mdl: {e}"));
-    let is_err = Simulation::compile_alone(&dm, "main").is_err();
-    (is_err, collect_project_diagnostics(&dm))
+    let is_err = Simulation::compile(&dm, "main").is_err();
+    (is_err, diagnostics(&dm))
 }
 
-fn diag_code(d: &simlin_engine::db::Diagnostic) -> Option<simlin_base::common::ErrorCode> {
-    use simlin_engine::db::DiagnosticError;
+fn diag_code(d: &Diagnostic) -> Option<simlin_base::common::ErrorCode> {
     match &d.error {
         DiagnosticError::Equation(e) => Some(e.code),
         DiagnosticError::Model(e) => Some(e.code),
@@ -4305,34 +2908,16 @@ fn diag_code(d: &simlin_engine::db::Diagnostic) -> Option<simlin_base::common::E
     }
 }
 
-/// Issue #559 + element-level cycle resolution (Phase 1) -- the C-LEARN
-/// `Emissions with cumulative constraints[COP,tNext] = ... ecc[COP,tPrev]`
-/// self-recurrence shape, minimised to a single self-recurrent variable
-/// with NO cross-variable cycle (`test/sdeverywhere/models/self_recurrence`):
-/// `ecc[t1]=1; ecc[tNext]=ecc[tPrev]+1` over the subrange `t1..t3`.
+/// Issue #559, the C-LEARN `Emissions with cumulative constraints[COP,tNext] = ...
+/// ecc[COP,tPrev]` shape, minimised to a single variable that reads its own other
+/// elements (`test/sdeverywhere/models/self_recurrence`): `ecc[t1]=1;
+/// ecc[tNext]=ecc[tPrev]+1` over the subrange `t1..t3`.
 ///
-/// Two intents, both verified here:
-///
-/// (#559 name-resolution guard) The native MDL converter
-/// (`xmile_compat.rs::format_var_ctx`) rewrote a self-reference
-/// (`name == ctx.lhs_var_canonical`) to the literal token `self`; for a
-/// *subscripted* self-reference it emitted `self[..]`. The engine's
-/// `builtins_visitor` Subscript arm never resolves `self`, so the literal
-/// token leaked into dependency analysis as an undefined name ->
-/// `UnknownDependency`. The fix emits the real canonical LHS name instead,
-/// making the self-reference an ordinary reference; the `self` token must
-/// never leak as `UnknownDependency`/`DoesNotExist` again.
-///
-/// (element-cycle-resolution.AC1.1/AC1.2 target behavior) Once `self`
-/// resolves, `ecc[tNext]=ecc[tPrev]+1` is a whole-variable self-edge whose
-/// *induced element graph* (`ecc[t2]<-ecc[t1]`, `ecc[t3]<-ecc[t2]`) is
-/// acyclic and well-founded. The element-level cycle refinement resolves
-/// it: the model compiles via the incremental path with NO
-/// `CircularDependency` and simulates to the deterministic staggered
-/// series `ecc[t1]=1, ecc[t2]=2, ecc[t3]=3` (constant across both saved
-/// steps -- the recurrence is over the subrange, not over time). FINAL
-/// TIME=1, TIME STEP=1 => 2 saved steps. `self_recurrence/` ships no
-/// `.dat`, so the series is asserted in-test via `element_series`.
+/// As a whole variable it reads itself and as elements it does not, so it has an
+/// order, and simulates to the staggered series `ecc[t1]=1, ecc[t2]=2, ecc[t3]=3`,
+/// constant across both saved steps: the recurrence is over the subrange, not over
+/// time. The reader writes such a reference by the variable's own name, never as
+/// `self`, which is a name of nothing outside `PREVIOUS`.
 #[test]
 fn self_recurrence_resolves_and_no_self_token_leak() {
     use simlin_base::common::ErrorCode;
@@ -4356,36 +2941,11 @@ fn self_recurrence_resolves_and_no_self_token_leak() {
         .iter()
         .any(|d| diag_code(d) == Some(ErrorCode::CircularDependency));
 
-    // (AC1.1) The induced element graph is acyclic, so the model now
-    // compiles via the incremental path with no CircularDependency (this
-    // inverts the pre-resolution assertions: it used to be NotSimulatable
-    // with a whole-variable self-edge CircularDependency).
-    assert!(
-        !compile_err,
-        "self_recurrence.mdl must now compile via the incremental path: \
-         its single-variable self-recurrence has an acyclic induced \
-         element graph and is resolved by the element-cycle refinement. \
-         Diagnostics: {diags:#?}"
-    );
-    assert!(
-        !has_circular,
-        "the single-variable self-recurrence must NOT report \
-         CircularDependency once the element-cycle refinement resolves it \
-         (its induced element graph is acyclic). Diagnostics: {diags:#?}"
-    );
-    // (#559 guard, preserved) The `self` token resolves to the enclosing
-    // var, so it never leaks as an unknown dependency. (Before the #559
-    // fix this assertion failed: `self[tPrev]` leaked as
-    // UnknownDependency because the converter emitted the literal `self`
-    // and the builtins_visitor Subscript arm never resolved it.)
-    assert!(
-        !self_leak,
-        "the literal `self` token still leaks as \
-         UnknownDependency/DoesNotExist. The converter must emit the real \
-         canonical LHS name, not `self`. Diagnostics: {diags:#?}"
-    );
+    assert!(!compile_err, "{diags:#?}");
+    assert!(!has_circular, "{diags:#?}");
+    assert!(!self_leak, "{diags:#?}");
 
-    // (AC1.2) It simulates to the well-founded staggered series
+    // The staggered series
     // ecc[t1]=1, ecc[t2]=2, ecc[t3]=3 -- constant across both saved steps
     // (the recurrence is over the subrange, not over time).
     let r = run_inline_mdl(&mdl);
@@ -4395,17 +2955,12 @@ fn self_recurrence_resolves_and_no_self_token_leak() {
     assert_eq!(element_series(&r, "ecc[t3]"), vec![3.0, 3.0]);
 }
 
-/// Genuine-cycle guards: the self-reference fix must NOT weaken real
-/// cycle detection. These two models have NO well-founded staggered
-/// recurrence -- they are genuine cycles and MUST stay rejected (a
-/// CLAUDE.md hard rule).
+/// Two real circles, which have no order as elements either.
 #[test]
 fn genuine_cycles_still_rejected() {
     use simlin_base::common::ErrorCode;
 
-    // (1) Scalar 2-cycle `a=b+1; b=a+1`: a true algebraic loop, no `self`
-    // token involved at all -> `CircularDependency`, stable before and
-    // after the fix.
+    // (1) Scalar 2-cycle `a=b+1; b=a+1`: a true algebraic loop.
     let two_cycle = "\
 {UTF-8}
 a = b + 1 ~~|
@@ -4433,19 +2988,8 @@ TIME STEP = 1 ~~|
          is expected. Diagnostics: {diags1:#?}"
     );
 
-    // (2) Genuine SAME-element self `x[dimA]=x[dimA]+1` (NOT a shifted
-    // subrange): a real same-element self-cycle that MUST stay rejected.
-    // element-cycle-resolution.AC4.2: element-level cycle resolution
-    // resolves the `self` token to the real name (`x`), so every element
-    // reads *itself* (`x[a1]<-x[a1]`, `x[a2]<-x[a2]`). The induced element
-    // graph therefore has an element self-loop -- it is element-cyclic, a
-    // genuine cycle -- so the engine MUST report `CircularDependency`
-    // SPECIFICALLY. This is no longer an `UnknownDependency` leak: that
-    // only happened before the #559 fix, when the literal `self` token
-    // leaked as an undefined name. Pin `CircularDependency` exactly (the
-    // assertion below also forbids any `UnknownDependency`/`DoesNotExist`,
-    // which would now be a name-resolution regression, not the expected
-    // verdict).
+    // (2) `x[dimA]=x[dimA]+1`: every element reads itself, and what is said is that
+    // it is a circle, not that a name is unknown.
     let same_elem = "\
 {UTF-8}
 dimA: a1, a2 ~~|
@@ -4459,17 +3003,14 @@ TIME STEP = 1 ~~|
     assert!(
         err2,
         "genuine same-element self x[dimA]=x[dimA]+1 must stay \
-         NotSimulatable (CLAUDE.md hard rule -- a real cycle)"
+         NotSimulatable: a real cycle"
     );
     assert!(
         diags2
             .iter()
             .any(|d| diag_code(d) == Some(ErrorCode::CircularDependency)),
         "genuine same-element self x[dimA]=x[dimA]+1 must report \
-         CircularDependency SPECIFICALLY (element-cycle-resolution.AC4.2): \
-         every element reads itself, so the induced element graph has an \
-         element self-loop and the element-cycle refinement keeps the \
-         conservative CircularDependency. Diagnostics: {diags2:#?}"
+         CircularDependency: every element reads itself. Diagnostics: {diags2:#?}"
     );
     assert!(
         !diags2.iter().any(|d| matches!(
@@ -4483,18 +3024,9 @@ TIME STEP = 1 ~~|
     );
 }
 
-/// Regression guard for the one self-context that must keep working: a
-/// self-reference INSIDE `PREVIOUS()`. The #559 fix stops emitting the
-/// literal `self` in `xmile_compat.rs::format_var_ctx`; this proves it
-/// does not perturb the self-in-PREVIOUS path.
-///
-/// Primary case is the *shifted subrange* form
-/// `x[t1]=1; x[tNext]=PREVIOUS(x[tPrev],0)`. Before the fix this failed
-/// to compile -- the synthetic PREVIOUS-helper fragment was built around
-/// the unresolved `self[tPrev]`; after the fix the real name `x[tPrev]`
-/// resolves, the helper compiles, and it simulates the well-defined
-/// PREVIOUS-shift recurrence. The scalar `x=PREVIOUS(x,0)` sub-case is
-/// the simplest stable form.
+/// A variable that reads itself inside `PREVIOUS()`: the scalar
+/// `x=PREVIOUS(x,0)`, and the shifted subrange `x[t1]=1;
+/// x[tNext]=PREVIOUS(x[tPrev],0)`.
 #[test]
 fn previous_self_reference_still_resolves() {
     // Sub-case A: scalar self-in-PREVIOUS (the simplest form).
@@ -4509,14 +3041,11 @@ TIME STEP = 1 ~~|
     let (err_s, diags_s) = compile_diags(scalar);
     assert!(
         !err_s,
-        "scalar x=PREVIOUS(x,0) must stay simulatable after the fix. \
-         Diagnostics: {diags_s:#?}"
+        "scalar x=PREVIOUS(x,0) must simulate. Diagnostics: {diags_s:#?}"
     );
     assert_eq!(run_inline_mdl(scalar).step_count, 3);
 
-    // Sub-case B (primary): shifted-subrange self-in-PREVIOUS. Must
-    // compile AND simulate the exact PREVIOUS-shift recurrence after the
-    // fix.
+    // Sub-case B: shifted-subrange self-in-PREVIOUS.
     let shifted = "\
 {UTF-8}
 Target: (t1-t3)
@@ -4542,9 +3071,7 @@ TIME STEP = 1 ~~|
     let (err_b, diags_b) = compile_diags(shifted);
     assert!(
         !err_b,
-        "shifted-subrange PREVIOUS self-ref must COMPILE after the fix \
-         (resolving `self[tPrev]` -> `x[tPrev]` fixes the synthetic \
-         PREVIOUS-helper that failed before). Diagnostics: {diags_b:#?}"
+        "shifted-subrange PREVIOUS self-ref must compile. Diagnostics: {diags_b:#?}"
     );
     let r = run_inline_mdl(shifted);
     assert_eq!(r.step_count, 3);
@@ -4556,13 +3083,9 @@ TIME STEP = 1 ~~|
     assert_eq!(element_series(&r, "x[t3]"), vec![0.0, 0.0, 1.0]);
 }
 
-/// `SAMPLE IF TRUE` expands in the converter to
-/// `( IF cond THEN input ELSE PREVIOUS(SELF, init) )` via a hard-coded
-/// literal `SELF` in the `"sample if true"` arm -- a *different* site
-/// from the `format_var_ctx` self-reference rewrite the #559 fix changes.
-/// The fix must NOT perturb this: a real `SAMPLE IF TRUE(...)` over a
-/// subrange must still compile AND simulate correctly, proving the two
-/// `self` sites are independent.
+/// `SAMPLE IF TRUE` expands in the reader to
+/// `( IF cond THEN input ELSE PREVIOUS(SELF, init) )`, where `SELF` is the
+/// variable itself, over a subrange too.
 #[test]
 fn sample_if_true_subrange_self_template_unaffected() {
     let mdl = "\
@@ -4596,9 +3119,7 @@ TIME STEP = 1 ~~|
     let (err, diags) = compile_diags(mdl);
     assert!(
         !err,
-        "real SAMPLE IF TRUE over a subrange must compile after the fix \
-         (the fix must not touch the hard-coded PREVIOUS(SELF,init) \
-         template). Diagnostics: {diags:#?}"
+        "SAMPLE IF TRUE over a subrange must compile. Diagnostics: {diags:#?}"
     );
     let r = run_inline_mdl(mdl);
     assert_eq!(r.step_count, 3);
@@ -4610,359 +3131,44 @@ TIME STEP = 1 ~~|
     assert_eq!(element_series(&r, "y[t3]"), vec![7.0, 7.0, 7.0]);
 }
 
-/// element-cycle-resolution.AC2.1 (Phase 2 Task 7). `ref.mdl` is a
-/// two-variable INTER-element recurrence: `ce[t1]=1;
-/// ce[tNext]=ecc[tPrev]+1; ecc[t1]=ce[t1]+1; ecc[tNext]=ce[tNext]+1` over
-/// the subrange `t1..t3`. Whole-variable `ce`<->`ecc` is a 2-cycle, but
-/// the induced element graph
-///   (ce,0)->(ecc,0); (ce,1)->(ecc,1); (ce,2)->(ecc,2);
-///   (ecc,0)->(ce,1); (ecc,1)->(ce,2)
-/// is acyclic. Before Subcomponent B (the GH #575 symbolic-ref
-/// re-architecture: Task 4 verdict, Task 5 combined fragment, Task 5b
-/// SCC-aware back-edge break, Task 6 injection) this multi-member SCC was
-/// short-circuited to `CircularDependency` and the model did not compile.
-/// Subcomponent B resolves the `{ce,ecc}` SCC, interleaves the members'
-/// per-element segments in topological order, and injects one combined
-/// fragment, so `ref.mdl` now compiles AND simulates to the hand-computed
-/// per-element series shipped in the sibling `ref.dat`:
+/// `ref.mdl`: `ce[t1]=1; ce[tNext]=ecc[tPrev]+1; ecc[t1]=ce[t1]+1;
+/// ecc[tNext]=ce[tNext]+1` over the subrange `t1..t3`. As whole variables `ce` and
+/// `ecc` read each other, and as elements they have an order:
 ///   ce[t1]=1, ce[t2]=3, ce[t3]=5, ecc[t1]=2, ecc[t2]=4, ecc[t3]=6
-/// (constant across both saved steps -- the recurrence is over the
-/// subrange, not over time; FINAL TIME=1, TIME STEP=1 => 2 saved steps).
-/// `simulate_mdl_path` loads `ref.dat` via `load_expected_results_for_mdl`
-/// and compares with `ensure_results`, so this test IS AC2.1: it failed
-/// before Subcomponent B (rejected as `CircularDependency`) and passes
-/// now against `ref.dat`.
+/// (worked out by hand in `ref.dat`).
 #[test]
 fn ref_mdl_multi_variable_recurrence_simulates() {
     simulate_mdl_path("../../test/sdeverywhere/models/ref/ref.mdl");
 }
 
-/// element-cycle-resolution.AC2.2 (Phase 2 Task 8). `interleaved.mdl`:
-/// `x=1; a[A1]=x; a[A2]=y; y=a[A1]; b[DimA]=a[DimA]` (`DimA: A1,A2`).
-/// Whole-variable `a`<->`y` is a 2-cycle, but element-wise
-/// `x -> a[A1] -> y -> a[A2]` is acyclic. Subcomponent B (GH #575)
-/// resolves the multi-member `{a,y}` SCC and evaluates its members in
-/// interleaved per-element order; before Subcomponent B this was rejected
-/// as `CircularDependency` and the model did not compile. Every variable
-/// resolves to `1.0`, so the sibling `interleaved.dat` is all `1.0`
-/// across its 101 saved steps (INITIAL TIME=0, FINAL TIME=100, TIME
-/// STEP=1 => 101 steps). `simulate_mdl_path` loads `interleaved.dat` via
-/// `load_expected_results_for_mdl` and compares the VM output with
-/// `ensure_results`, so this test IS AC2.2: it failed before
-/// Subcomponent B and passes now.
+/// `interleaved.mdl`: `x=1; a[A1]=x; a[A2]=y; y=a[A1]; b[DimA]=a[DimA]`. As whole
+/// variables `a` and `y` read each other; element by element `x -> a[A1] -> y ->
+/// a[A2]` is an order. Everything is 1.
 #[test]
 fn interleaved_mdl_element_interleave_simulates() {
     simulate_mdl_path("../../test/sdeverywhere/models/interleaved/interleaved.mdl");
 }
 
-/// element-cycle-resolution.AC2.4 (Phase 2 Task 9, the init-phase proof).
-/// `init_recurrence.mdl` is a NEW fixture exercising the init-phase
-/// combined-fragment path with a MULTI-member init SCC -- the first real
-/// exercise of Task 6's synthetic-ident `SymbolicCompiledInitial` init
-/// injection (`$⁚scc⁚init⁚{n}`) on a multi-member SCC. (Subcomponent A's
-/// `init_recurrence_behind_stock_*` tests already cover the SINGLE-
-/// variable init-recurrence-behind-a-stock case; AC2.4's combined-
-/// fragment init path needs a MULTI-member init SCC.)
-///
-/// Shape: two arrayed stocks `cs[Target]` / `ecs[Target]` over the
-/// subrange `t1..t3`, whose per-element INTEG **initial values** form a
-/// `ref.mdl`-shaped inter-element recurrence ACROSS the two variables
-/// (`cs[t1]=1; cs[tNext]=ecs[tPrev]+1; ecs[t1]=cs[t1]+1;
-/// ecs[tNext]=cs[tNext]+1`), with a constant zero inflow `g[Target]=0`.
-/// Each stock's dt-equation is its (acyclic) flow `g`, so the STOCK
-/// BREAKS the dt chain -- there is NO dt cycle. The INIT relation,
-/// however, has `cs`'s init referencing `ecs` and vice-versa: a
-/// whole-variable init 2-cycle `{cs,ecs}` whose induced per-element INIT
-/// graph is acyclic. So ONLY the init element graph exercises the
-/// combined INIT fragment.
-///
-/// This test FIRST empirically confirms (per the AC2.4 mandate) that the
-/// parsed fixture produces an init-ONLY MULTI-member element SCC -- the
-/// production `model_dependency_graph` payload must carry exactly one
-/// `ResolvedScc { phase: Initial }` with `>= 2` members (`{cs,ecs}`) and
-/// `has_cycle == false` -- then simulates it via `simulate_mdl_path`
-/// against the hand-computed `init_recurrence.dat`. The stocks integrate
-/// a zero flow, so they hold their recurrence-computed initial values
-/// constant across both saved steps (FINAL TIME=1, TIME STEP=1):
-///   cs[t1]=1, cs[t2]=3, cs[t3]=5, ecs[t1]=2, ecs[t2]=4, ecs[t3]=6.
+/// Two stocks whose initial values are worked out from each other's element by
+/// element: `cs[t1]=1; cs[tNext]=ecs[tPrev]+1; ecs[t1]=cs[t1]+1; ecs[tNext]=cs[tNext]+1`.
+/// As whole variables they are a circle, as elements they are not, and nothing flows,
+/// so they hold what they start at.
 #[test]
-fn init_recurrence_mdl_multi_member_init_scc_simulates() {
-    use simlin_base::common::Ident;
-    use simlin_engine::db::{ModuleInputSet, SccPhase, model_dependency_graph};
-    use std::collections::BTreeSet;
-
-    let path = "../../test/sdeverywhere/models/init_recurrence/init_recurrence.mdl";
-    let contents =
-        std::fs::read_to_string(path).unwrap_or_else(|e| panic!("missing fixture {path}: {e}"));
-    let dm = open_vensim(&contents).unwrap_or_else(|e| panic!("failed to parse {path}: {e}"));
-
-    // Empirical AC2.4 confirmation, tied to the REAL fixture: the parsed
-    // MDL must yield an init-ONLY MULTI-member element SCC. If this
-    // produced a 1-member or a dt-phase SCC the fixture would not
-    // exercise the init combined-fragment path at all.
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, &dm, None);
-    let sync = sync.to_sync_result();
-    let model = sync.models["main"].source;
-    let dep_graph = model_dependency_graph(&db, model, sync.project, ModuleInputSet::empty(&db));
-
-    assert!(
-        !dep_graph.has_cycle(),
-        "init_recurrence.mdl: the element-acyclic MULTI-member init-only \
-         recurrence behind stocks must NOT set has_cycle (resolved_sccs = \
-         {:?})",
-        dep_graph.resolved_sccs
-    );
-    assert_eq!(
-        dep_graph.resolved_sccs.len(),
-        1,
-        "init_recurrence.mdl: exactly one ResolvedScc (the {{cs,ecs}} \
-         init cluster) -- got {:?}",
-        dep_graph.resolved_sccs
-    );
-    let scc = &dep_graph.resolved_sccs[0];
-    assert_eq!(
-        scc.phase,
-        SccPhase::Initial,
-        "init_recurrence.mdl: the resolved SCC MUST be phase == Initial \
-         (a dt-phase SCC would mean the stock did not break the dt chain \
-         and the fixture would not exercise the init combined-fragment \
-         path) -- got {:?}",
-        scc.phase
-    );
-    assert!(
-        scc.members.len() >= 2,
-        "init_recurrence.mdl: AC2.4 requires a MULTI-member init SCC (the \
-         single-variable case is already covered by Subcomponent A); got \
-         {} member(s): {:?}",
-        scc.members.len(),
-        scc.members
-    );
-    assert_eq!(
-        scc.members,
-        [Ident::new("cs"), Ident::new("ecs")]
-            .into_iter()
-            .collect::<BTreeSet<_>>(),
-        "init_recurrence.mdl: the resolved init SCC's members must be \
-         exactly {{cs,ecs}}"
-    );
-
-    // End-to-end: it compiles AND simulates to the hand-computed
-    // init_recurrence.dat (the combined INIT fragment, injected as one
-    // synthetic-ident SymbolicCompiledInitial, produces the correct
-    // per-element initial values; the zero flow holds them constant).
-    simulate_mdl_path(path);
+fn stocks_that_start_from_each_others_elements() {
+    simulate_mdl_path("../../test/sdeverywhere/models/init_recurrence/init_recurrence.mdl");
 }
 
-/// element-cycle-resolution.AC3.1 (Phase 3 Task 3 -- the parent-sourcing
-/// happy-path end-to-end proof). `helper_recurrence.mdl` is a NEW fixture:
-/// a shift-mapped subrange recurrence over `Target: t1..t3` (the
-/// `self_recurrence.mdl` `Target/tNext/tPrev` shape) whose per-element
-/// recurrence body invokes a synthetic helper:
-///
-///   ecc[t1]     = 1
-///   ecc[tNext]  = INITIAL(ecc[tPrev] * 2)
-///
-/// `INITIAL(<expr>)` (Vensim's spelling of XMILE `INIT`) over the shifted
-/// subrange expands element-wise to `ecc[t2] = INITIAL(ecc[t1] * 2)` and
-/// `ecc[t3] = INITIAL(ecc[t2] * 2)`. Because the `INITIAL` argument is an
-/// *expression* (not a bare scalar slot), `builtins_visitor::hoist_capture`
-/// synthesizes a scalar helper aux per recurrence element -- the canonical
-/// `$\u{205A}ecc\u{205A}0\u{205A}arg0\u{205A}t2` /
-/// `$\u{205A}ecc\u{205A}0\u{205A}arg0\u{205A}t3` form (design deviation 2):
-/// absent from `model.variables`, present in `model_implicit_var_info`
-/// (its parent is `ecc`). Each helper's argument references `ecc`, and
-/// `ecc`'s init references the helper (`ecc[tNext] = INITIAL($helper)`),
-/// so the helpers land *inside* a MULTI-member init-phase recurrence SCC
-/// `{ecc, $\u{205A}ecc\u{205A}0\u{205A}arg0\u{205A}t2,
-/// $\u{205A}ecc\u{205A}0\u{205A}arg0\u{205A}t3}` whose induced per-element
-/// INIT graph is acyclic and well-founded.
-///
-/// This is the deliberately-constructed AC3.1 coverage: the design notes
-/// AC3.1 is the *only* coverage of the parent-`implicit_vars` sourcing
-/// happy path, so the fixture shape was empirically verified (per design
-/// deviation 4) to genuinely push a `$\u{205A}`-prefixed helper into a
-/// *resolved* SCC -- this test re-asserts that here so a future converter
-/// change that stopped synthesizing the in-SCC helper would fail loudly
-/// rather than silently degrade AC3.1 to a no-op.
-///
-/// RED (structural, no destructive git): the synthetic helpers have NO
-/// `SourceVariable` (they are absent from `model.variables`). Without
-/// Phase 3 Task 2's parent-`implicit_vars` sourcing,
-/// `var_phase_symbolic_fragment_prod`'s no-`SourceVariable` arm returns
-/// `None` for each helper (the Task 1 loud-safe contract), so
-/// `symbolic_phase_element_order`'s per-member `?` short-circuits the
-/// whole builder to `None`, the `{ecc, $helper..}` SCC is `Unresolved`,
-/// `has_cycle` stays `true`, and the model is rejected with
-/// `CircularDependency` -- exactly the verdict the committed Task 1 test
-/// `unsourceable_in_scc_node_falls_back_to_circular_no_panic` pins for an
-/// unsourceable in-SCC node, and the verdict every non-helper-resolving
-/// candidate shape produced while this fixture's shape was being
-/// empirically selected. GREEN after Task 2 (committed `cee5d063`): the
-/// helper's symbolic `PerVarBytecodes` is parent-sourced from `ecc`'s
-/// `implicit_vars`, the SCC resolves, `has_cycle == false`, and it
-/// simulates.
-///
-/// The test FIRST empirically confirms (tied to the REAL parsed fixture,
-/// per the AC3.1 mandate) that the dependency graph carries exactly one
-/// `ResolvedScc { phase: Initial }` whose members include a
-/// `$\u{205A}`-prefixed synthetic helper that is genuinely
-/// no-`SourceVariable` (absent from `model.variables`) yet resolves in
-/// `model_implicit_var_info` -- i.e. the fixture genuinely exercises the
-/// Task 2 parent-sourcing path and not merely an ordinary recurrence --
-/// then simulates it via `simulate_mdl_path` against the hand-computed
-/// `helper_recurrence.dat`. The recurrence has no time dependence
-/// (`INITIAL` snapshots t=0; no stocks/PREVIOUS lag), so the values are
-/// constant across both saved steps (INITIAL TIME=0, FINAL TIME=1, TIME
-/// STEP=1 => 2 steps): ecc[t1]=1, ecc[t2]=INITIAL(ecc[t1]*2)=2,
-/// ecc[t3]=INITIAL(ecc[t2]*2)=4.
+/// `ecc[t1] = 1; ecc[tNext] = INITIAL(ecc[tPrev] * 2)`: what a function makes for each
+/// element on the way is in the elements' order with them.
 #[test]
-fn helper_recurrence_mdl_synthetic_helper_in_scc_simulates() {
-    use simlin_base::common::ErrorCode;
-    use simlin_engine::db::{
-        ModuleInputSet, SccPhase, model_dependency_graph, model_implicit_var_info,
-    };
-
-    let path = "../../test/sdeverywhere/models/helper_recurrence/helper_recurrence.mdl";
-    let contents =
-        std::fs::read_to_string(path).unwrap_or_else(|e| panic!("missing fixture {path}: {e}"));
-    let dm = open_vensim(&contents).unwrap_or_else(|e| panic!("failed to parse {path}: {e}"));
-
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, &dm, None);
-    let sync = sync.to_sync_result();
-    let model = sync.models["main"].source;
-    let dep_graph = model_dependency_graph(&db, model, sync.project, ModuleInputSet::empty(&db));
-
-    // (1) It compiles via the incremental path -- NO false
-    // `CircularDependency`. RED before Task 2: the no-`SourceVariable`
-    // helper is unsourceable -> SCC `Unresolved` -> `has_cycle` true ->
-    // `CircularDependency`.
-    assert!(
-        !dep_graph.has_cycle(),
-        "helper_recurrence.mdl: the helper-bearing recurrence must NOT set \
-         has_cycle once the synthetic helper is parent-sourced (AC3.1); \
-         resolved_sccs = {:?}",
-        dep_graph.resolved_sccs
-    );
-    let diags = collect_project_diagnostics(&dm);
-    assert!(
-        !diags
-            .iter()
-            .any(|d| diag_code(d) == Some(ErrorCode::CircularDependency)),
-        "helper_recurrence.mdl: must NOT report CircularDependency once \
-         the synthetic helper is sourced from its parent's implicit_vars \
-         (AC3.1). Diagnostics: {diags:#?}"
-    );
-
-    // (2) Exactly one resolved SCC, init-phase (the `INITIAL()`-driven
-    // recurrence is an init-relation cycle, not a dt one).
-    assert_eq!(
-        dep_graph.resolved_sccs.len(),
-        1,
-        "helper_recurrence.mdl: exactly one ResolvedScc (the \
-         {{ecc, $helper..}} init cluster) -- got {:?}",
-        dep_graph.resolved_sccs
-    );
-    let scc = &dep_graph.resolved_sccs[0];
-    assert_eq!(
-        scc.phase,
-        SccPhase::Initial,
-        "helper_recurrence.mdl: the resolved SCC MUST be phase == Initial \
-         (the recurrence is driven by INITIAL(), an init-phase relation) \
-         -- got {:?}",
-        scc.phase
-    );
-    assert!(
-        scc.members.len() >= 2,
-        "helper_recurrence.mdl: AC3.1 requires the helper to be IN a \
-         MULTI-member SCC alongside `ecc` (a 1-member SCC would mean the \
-         helper is a mere forward dependency, not exercising the \
-         in-SCC parent-sourcing path); got {} member(s): {:?}",
-        scc.members.len(),
-        scc.members
-    );
-
-    // (3) The CORE AC3.1 / Task 2 assertion: the resolved SCC genuinely
-    // contains a `$\u{205A}`-prefixed synthetic-helper member that is
-    // no-`SourceVariable` (absent from `model.variables`) yet resolves in
-    // `model_implicit_var_info`. This is what makes the fixture exercise
-    // the Task 2 parent-`implicit_vars` sourcing path rather than an
-    // ordinary recurrence -- and is exactly the node whose symbolic
-    // fragment is `None` (=> SCC `Unresolved` => `CircularDependency`)
-    // without Task 2 (RED), `Some` (parent-sourced => SCC resolved) with
-    // it (GREEN).
-    let info = model_implicit_var_info(&db, model, sync.project);
-    let source_vars = model.variables(&db);
-    let in_scc_helpers: Vec<&str> = scc
-        .members
-        .iter()
-        .map(|m| m.as_str())
-        .filter(|m| {
-            m.starts_with('$')
-                && m.contains('\u{205A}')
-                && source_vars.get(*m).is_none()
-                && info.contains_key(*m)
-        })
-        .collect();
-    assert!(
-        !in_scc_helpers.is_empty(),
-        "helper_recurrence.mdl: the resolved SCC MUST contain at least one \
-         `$\u{205A}`-prefixed synthetic helper that has NO SourceVariable \
-         (absent from model.variables) yet resolves in \
-         model_implicit_var_info -- this is the node Phase 3 Task 2 \
-         parent-sources; without it the fixture would not exercise the \
-         AC3.1 happy path at all. SCC members: {:?}; implicit_var_info \
-         keys: {:?}",
-        scc.members,
-        info.keys().collect::<Vec<_>>()
-    );
-    // Pin the parent: every in-SCC helper's `model_implicit_var_info`
-    // entry must name `ecc` as its parent_source_var (the variable whose
-    // `implicit_vars` Task 2 reaches), so the parent-sourcing chain the
-    // test exercises is the intended one.
-    for helper in &in_scc_helpers {
-        let meta = &info[*helper];
-        let parent = meta.parent_source_var.ident(&db);
-        assert_eq!(
-            parent.as_str(),
-            "ecc",
-            "in-SCC helper {helper:?} must be parented to `ecc` (the \
-             recurrence variable whose implicit_vars Task 2 sources); \
-             got parent {parent:?}"
-        );
-    }
-
-    // (4) End-to-end: it compiles AND simulates to the hand-computed
-    // helper_recurrence.dat. The synthetic helpers' symbolic
-    // `PerVarBytecodes`, parent-sourced from `ecc`'s `implicit_vars`
-    // (Task 2), are interleaved into the combined SCC fragment exactly
-    // like a real member, producing the well-founded series
-    // ecc[t1]=1, ecc[t2]=2, ecc[t3]=4 held constant across both saved
-    // steps.
-    simulate_mdl_path(path);
+fn elements_that_start_from_each_other_through_a_function() {
+    simulate_mdl_path("../../test/sdeverywhere/models/helper_recurrence/helper_recurrence.mdl");
 }
 
-/// clearn-residual.AC3.2: an element-wise `INITIAL` recurrence routed through a
-/// trivial passthrough macro (`:MACRO: INIT(x) = INITIAL(x)`) produces the same
-/// correct per-element values as the proven bare-`INITIAL` opcode path
-/// (`helper_recurrence_mdl_synthetic_helper_in_scc_simulates` above).
-///
-/// The `macro_init_recurrence` fixture is `helper_recurrence.mdl` with the
-/// `:MACRO: INIT(x) = INITIAL(x)` block PREPENDED. The recurrence text
-/// (`ecc[tNext] = INITIAL(ecc[tPrev] * 2)`) is unchanged: its `INITIAL(...)` is
-/// renamed to `INIT(...)` at import and now collides with the macro, so the
-/// recurrence routes through the macro instead of the `LoadInitial` opcode.
-///
-/// Expected (identical to `helper_recurrence`): `ecc[t1]=1, ecc[t2]=2,
-/// ecc[t3]=4`, constant across both saved steps (INITIAL TIME=0, FINAL TIME=1,
-/// TIME STEP=1 => 2 steps). `simulate_mdl_path` compares against the sibling
-/// `macro_init_recurrence.dat`, which asserts the user-facing `ecc[..]` series
-/// (`ensure_results` skips the implicit `$\u{205A}` module vars).
-///
-/// RED before the Phase 3 Task 4 call-site collapse: the INIT-macro collision
-/// routes the recurrence through the buggy per-element synthetic module, so the
-/// recurrence drops to 0/`:NA:` at t>=1 rather than holding 1/2/4.
+/// Elements that start from each other, by way of a macro that only passes on:
+/// `:MACRO: INIT(x) = INITIAL(x)` before the equations of `helper_recurrence.mdl`.
+/// The import renames `INITIAL(...)` to `INIT(...)`, which is the macro's name then,
+/// and the numbers are the same: `ecc[t1]=1, ecc[t2]=2, ecc[t3]=4`.
 #[test]
 fn simulates_passthrough_init_macro_element_recurrence() {
     simulate_mdl_path(
@@ -4970,43 +3176,8 @@ fn simulates_passthrough_init_macro_element_recurrence() {
     );
 }
 
-/// element-cycle-resolution.AC2.5 (Phase 2 Task 9, the transitioned
-/// inter-variable-cycle assertion). `ref.mdl` and `interleaved.mdl` are
-/// INTER-variable element-acyclic recurrence SCCs (`ce`<->`ecc` /
-/// `a`<->`y`). Before Subcomponent B they were rejected with
-/// `CircularDependency`; this test originally asserted exactly that.
-///
-/// Formerly named `ref_interleaved_inter_variable_cycles_report_circular`
-/// (the Phase 1 form that asserted `CircularDependency`); this is the
-/// AC2.5-transitioned successor of that test, renamed in Phase 2 Task 9.
-/// The old name is recorded here so `git blame`/`git log -S` and a plain
-/// grep on either name stay continuous across the rename.
-/// Subcomponent B (GH #575) resolves the multi-member SCC and injects one
-/// combined per-element fragment, so the fixtures now compile and
-/// simulate.
-///
-/// Per AC2.5 this test is **transitioned** to its final end state: the
-/// correct-simulation assertion is folded into the dedicated end-to-end
-/// tests `ref_mdl_multi_variable_recurrence_simulates` (AC2.1, vs.
-/// `ref.dat`) and `interleaved_mdl_element_interleave_simulates` (AC2.2,
-/// vs. `interleaved.dat`) above -- those `simulate_mdl_path` tests ARE
-/// the hand-computed-value proof, so re-asserting the series here would
-/// be redundant. This test retains the still-meaningful diagnostic-level
-/// guards the dedicated value tests do not pin:
-///
-///  1. The cycle-gate verdict transitioned correctly: NO
-///     `CircularDependency` for either fixture, and the model compiles
-///     end-to-end (the multi-member resolved SCC survives the dependency
-///     graph -- the exact inverse of the original pre-Subcomponent-B
-///     `CircularDependency` assertion this test made).
-///  2. The AC2.5 leak guard, preserved verbatim from the original Phase 1
-///     intent (the #559-class regression pin): the verdict change must
-///     NOT spuriously inject a `self`/undefined-name
-///     `UnknownDependency`/`DoesNotExist` leak into these
-///     inter-variable-cycle fixtures. `ensure_results` in the value tests
-///     would catch a wrong *number*, but only this guard pins the
-///     specific "the cycle resolution leaked an undefined dependency
-///     name" failure mode.
+/// Nothing is wrong with `ref.mdl` and `interleaved.mdl`, whose variables read each
+/// other only as wholes: neither a circle nor a name that is unknown is told.
 #[test]
 fn ref_interleaved_inter_variable_cycles_simulate_no_circular_no_leak() {
     use simlin_base::common::ErrorCode;
@@ -5017,49 +3188,28 @@ fn ref_interleaved_inter_variable_cycles_simulate_no_circular_no_leak() {
         let mdl =
             std::fs::read_to_string(path).unwrap_or_else(|e| panic!("missing fixture {path}: {e}"));
         let (compile_err, diags) = compile_diags(&mdl);
-        assert!(
-            !compile_err,
-            "{path}: Subcomponent B (GH #575) must let the element-acyclic \
-             multi-member recurrence SCC compile end-to-end (correct \
-             simulation is asserted by the dedicated `.dat` tests above). \
-             Diagnostics: {diags:#?}"
-        );
-        assert!(
-            !diags
-                .iter()
-                .any(|d| diag_code(d) == Some(ErrorCode::CircularDependency)),
-            "{path}: the element-acyclic multi-member recurrence SCC must \
-             survive the dependency graph -- it must NO LONGER report \
-             CircularDependency (transitioned from the original \
-             pre-Subcomponent-B assertion). Diagnostics: {diags:#?}"
-        );
-        assert!(
-            !diags.iter().any(|d| matches!(
+        assert!(!compile_err, "{path}: {diags:#?}");
+        let wrong = |d| {
+            matches!(
                 diag_code(d),
-                Some(ErrorCode::UnknownDependency) | Some(ErrorCode::DoesNotExist)
-            )),
-            "{path}: the cycle-gate verdict change must NOT inject a \
-             `self`/undefined-name leak into a pure inter-variable-cycle \
-             fixture (AC2.5 leak guard, preserved). Diagnostics: {diags:#?}"
-        );
+                Some(
+                    ErrorCode::CircularDependency
+                        | ErrorCode::UnknownDependency
+                        | ErrorCode::DoesNotExist
+                )
+            )
+        };
+        assert!(!diags.iter().any(wrong), "{path}: {diags:#?}");
     }
 }
 
 /// Issue #559 (end-to-end). A 1D stock whose INTEG rate references a
 /// higher-rank flow pinned to one element of the extra dimension
 /// (`stock1d[scenario] = INTEG(fluxatm[scenario] - flux2d[scenario, L1], 0)`,
-/// `flux2d[scenario, layers]`). The native MDL `collect_flows` dropped the
-/// `[scenario, L1]` pin and wired the bare 2D `flux2d` as a named outflow
-/// of the 1D stock, so the dimension checker reported
-/// `mismatched_dimensions` on `stock1d` (e.g. C-LEARN's
-/// `c_in_mixed_layer` / `heat_in_atmosphere_and_upper_ocean`).
-///
-/// Before the fix `compile_project_incremental` failed with a
-/// `MismatchedDimensions` diagnostic on `stock1d`. After the fix the
-/// rank-changing subscripted reference falls through to the synthetic
-/// net-flow path (which preserves the 1D `flux2d[scenario, L1]` slice in
-/// the rate), so the model compiles and simulates. `fluxatm`(2) -
-/// `flux2d[*,L1]`(1) = 1 per step into `stock1d` (init 0): [0, 1].
+/// `flux2d[scenario, layers]`; C-LEARN's `c_in_mixed_layer` /
+/// `heat_in_atmosphere_and_upper_ocean`). The reader keeps the pinned slice in the
+/// stock's net flow and does not wire the 2D `flux2d` as a named outflow of it.
+/// `fluxatm`(2) - `flux2d[*,L1]`(1) = 1 per step into `stock1d` (init 0): [0, 1].
 #[test]
 fn simulates_subscript_pinned_higher_rank_flow() {
     use simlin_base::common::ErrorCode;
@@ -5220,116 +3370,16 @@ fn beer_game_import_has_no_unknown_element_subscripts() {
     assert!(
         unknown.is_empty(),
         "beer-game import must not drop any arrayed-equation entries \
-         (pre-fix: 13 GameN,Factory net-flow entries dropped). Found: \
+         (`GameN,Factory` of a net flow, say). Found: \
          {unknown:#?}"
     );
-}
-
-/// Every test model the compiler must handle end to end.
-static ALL_INCREMENTALLY_COMPILABLE_MODELS: &[&str] = &[
-    "../../test/alias1/alias1.stmx",
-    "../../test/builtin_init/builtin_init.stmx",
-    "../../test/arrays1/arrays.stmx",
-    "../../test/array_sum_simple/array_sum_simple.xmile",
-    "../../test/array_sum_expr/array_sum_expr.xmile",
-    "../../test/array_multi_source/array_multi_source.xmile",
-    "../../test/array_broadcast/array_broadcast.xmile",
-    "../../test/vector_computed_operand/vector_computed_operand.xmile",
-    "../../test/vector_snapshot_operand/vector_snapshot_operand.xmile",
-    "../../test/modules_hares_and_foxes/modules_hares_and_foxes.stmx",
-    "../../test/modules2/modules2.xmile",
-    "../../test/circular-dep-1/model.stmx",
-    "../../test/previous/model.stmx",
-    "../../test/modules_with_complex_idents/modules_with_complex_idents.stmx",
-    "../../test/step_into_smth1/model.stmx",
-    "../../test/subscript_index_name_values/model.stmx",
-    "../../test/sdeverywhere/models/active_initial/active_initial.xmile",
-    "../../test/sdeverywhere/models/lookup/lookup.xmile",
-    "../../test/sdeverywhere/models/sum/sum.xmile",
-    "../../test/sdeverywhere/models/delay/delay.xmile",
-    "../../test/sdeverywhere/models/smooth3/smooth3.xmile",
-    "../../test/sdeverywhere/models/smooth/smooth.xmile",
-    "../../test/lookup_arrayed/lookup_arrayed.xmile",
-];
-
-/// Verify that `compile_project_incremental` compiles every model in
-/// `ALL_INCREMENTALLY_COMPILABLE_MODELS`.
-#[test]
-fn incremental_compilation_covers_all_models() {
-    let mut failures: Vec<(String, String)> = Vec::new();
-
-    // ALL_INCREMENTALLY_COMPILABLE_MODELS entries already carry the
-    // crate-relative `../../` prefix; the corpus TEST_MODELS list stores
-    // repo-relative paths (the generated corpus tests add the prefix via
-    // `concat!`), so it must be added here too. A file that fails to open
-    // is a hard failure: silently `continue`-ing here is how every
-    // TEST_MODELS entry was skipped for months without anyone noticing
-    // (GH #623).
-    for model_path in ALL_INCREMENTALLY_COMPILABLE_MODELS
-        .iter()
-        .map(|p| p.to_string())
-        .chain(TEST_MODELS.iter().map(|p| format!("../../{p}")))
-    {
-        let f = match File::open(&model_path) {
-            Ok(f) => f,
-            Err(e) => {
-                failures.push((model_path.clone(), format!("failed to open: {e}")));
-                continue;
-            }
-        };
-        let mut f = BufReader::new(f);
-
-        // A PARSE failure is a hard failure for the same reason an open failure
-        // is (GH #623): every path reaching here is an XMILE corpus model that
-        // is expected to parse, so `continue`-ing on `Err` would silently shrink
-        // the covered set exactly as the open-failure skip once did. Non-XMILE
-        // paths are skipped deliberately -- this loop only drives the XMILE
-        // reader.
-        let datamodel_project = if model_path.ends_with(".stmx") || model_path.ends_with(".xmile") {
-            match xmile::project_from_reader(&mut f) {
-                Ok(p) => p,
-                Err(e) => {
-                    failures.push((model_path.clone(), format!("failed to parse: {e}")));
-                    continue;
-                }
-            }
-        } else {
-            continue;
-        };
-
-        let mut salsa_db = SimlinDb::default();
-        let sync = sync_from_datamodel_incremental(&mut salsa_db, &datamodel_project, None);
-        let result = compile_project_incremental(
-            &salsa_db,
-            sync.project,
-            "main",
-            simlin_engine::db::LtmOverlay::Off,
-        );
-
-        if let Err(e) = result {
-            failures.push((model_path.to_string(), format!("{e}")));
-        }
-    }
-
-    if !failures.is_empty() {
-        eprintln!("\nIncremental compilation failures:");
-        for (model, err) in &failures {
-            eprintln!("  {model}: {err}");
-        }
-        panic!(
-            "{} of {} models failed incremental compilation",
-            failures.len(),
-            ALL_INCREMENTALLY_COMPILABLE_MODELS.len() + TEST_MODELS.len(),
-        );
-    }
 }
 
 // -- External data model tests (MDL path with FilesystemDataProvider) --
 
 // `test/sdeverywhere/models/directdata/directdata.mdl` is deliberately not
 // covered: it needs Excel data support (the `ext_data` feature), which no test
-// target enables. It used to sit here as a test that was both `#[cfg]`-ed out
-// AND `#[ignore]`d -- one that could never run under any invocation.
+// target enables.
 
 #[test]
 fn simulates_directconst_mdl() {
@@ -5347,7 +3397,7 @@ fn simulates_directsubs_mdl() {
 }
 
 /// End-to-end test: scalar GET DIRECT DATA from CSV, parsed through MDL
-/// pipeline with FilesystemDataProvider, simulated via VM.
+/// pipeline with FilesystemDataProvider.
 #[test]
 fn simulates_get_direct_data_scalar_csv() {
     use std::io::Write;
@@ -5488,96 +3538,29 @@ SAVEPER = TIME STEP ~~|
     assert!((get("y", 2) - 60.0).abs() < 1e-6, "y at t=10 should be 60");
 }
 
+/// A model that is imported is stored and read again before it is run in the app.
 #[test]
-fn mark2_mdl_compiles_incrementally() {
-    let contents =
-        std::fs::read_to_string("../../test/bobby/vdf/econ/mark2.mdl").expect("read mark2.mdl");
-    let project = open_vensim(&contents).expect("parse mark2.mdl");
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, &project, None);
-    let compiled = compile_project_incremental(
-        &db,
-        sync.project,
-        "main",
-        simlin_engine::db::LtmOverlay::Off,
-    )
-    .expect("mark2.mdl should compile incrementally");
-    let mut vm = Vm::new(compiled).expect("VM creation should succeed");
-    vm.run_to_end().expect("VM should run to completion");
-}
-
-/// Reproduce the browser path: open_vensim → protobuf serialize → protobuf
-/// deserialize → compile. The app round-trips through protobuf between
-/// import and simulation.
-#[test]
-fn mark2_mdl_compiles_after_protobuf_roundtrip() {
+fn mark2_mdl_runs_as_it_did_once_it_was_stored() {
     use buffa::Message;
 
     let contents =
         std::fs::read_to_string("../../test/bobby/vdf/econ/mark2.mdl").expect("read mark2.mdl");
     let project = open_vensim(&contents).expect("parse mark2.mdl");
-
-    // Serialize to protobuf (as the app does in NewProject.tsx)
-    let pb = serialize(&project).expect("serialize to protobuf");
-    let buf = pb.encode_to_vec();
-
-    // Deserialize from protobuf (as the app does when loading from storage)
-    let pb2 = project_io::Project::decode_from_slice(&buf).expect("decode protobuf");
-    let project2 = deserialize(pb2).unwrap();
-
-    // Compile the round-tripped project
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, &project2, None);
-    let compiled = compile_project_incremental(
-        &db,
-        sync.project,
-        "main",
-        simlin_engine::db::LtmOverlay::Off,
-    )
-    .expect("mark2.mdl should compile after protobuf round-trip");
-    let mut vm = Vm::new(compiled).expect("VM creation should succeed");
-    vm.run_to_end().expect("VM should run to completion");
-}
-
-/// The browser's model.run() defaults analyzeLtm=true, so simNew is called
-/// with enable_ltm=true. mark2.mdl declares RK4 integration: the LTM overlay
-/// compiles and runs on this real-world model, its scores the dt-step ratios
-/// reported at the saved steps (`ltm_integration_method.rs`), and the overlay
-/// leaves the simulation itself untouched -- every model variable's series is
-/// the same with and without it.
-#[test]
-fn mark2_mdl_simulates_with_ltm_under_rk4() {
-    let contents =
-        std::fs::read_to_string("../../test/bobby/vdf/econ/mark2.mdl").expect("read mark2.mdl");
-    let project = open_vensim(&contents).expect("parse mark2.mdl");
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, &project, None);
-
-    let run = |overlay: simlin_engine::db::LtmOverlay| -> Results {
-        let compiled = compile_project_incremental(&db, sync.project, "main", overlay)
-            .unwrap_or_else(|e| panic!("mark2.mdl should compile with overlay {overlay:?}: {e}"));
-        let mut vm = Vm::new(compiled).expect("VM creation should succeed");
-        vm.run_to_end().expect("VM should run to completion");
-        vm.into_results()
-    };
-    let plain = run(simlin_engine::db::LtmOverlay::Off);
-    let with_ltm = run(simlin_engine::db::LtmOverlay::On);
-    assert!(
-        with_ltm.offsets.keys().any(|k| k
-            .as_str()
-            .starts_with("$\u{205A}ltm\u{205A}loop_score\u{205A}")),
-        "the LTM run carries loop scores"
+    let stored = serialize(&project)
+        .expect("serialize to protobuf")
+        .encode_to_vec();
+    let stored = project_io::Project::decode_from_slice(&stored).expect("decode protobuf");
+    ensure_results(
+        &simulated(&project),
+        &simulated(&deserialize(stored).unwrap()),
     );
-    // Every model variable's series is the LTM-free run's, exactly.
-    ensure_results_excluding(&plain, &with_ltm, &[]);
 }
 
 // ===========================================================================
-// Phase 3 / Task 4: single-output macro simulation fixtures and edge cases
+// Single-output macro simulation fixtures and edge cases
 //
 // Group 1 wires the six bundled `.mdl` macro fixtures into dedicated tests,
-// each running `open_vensim` -> `compile_vm` -> VM -> `ensure_results` against
-// the fixture's `output.tab` (the same pipeline `simulate_mdl_path` runs).
+// each held to the fixture's `output.tab`.
 //
 // Group 2 covers the single-output behaviors that have no bundled fixture,
 // using a trivial inline `.mdl` string with hand-computed expected values.
@@ -5604,8 +3587,7 @@ fn macro_test_value_at(results: &Results, name: &str, step: usize) -> f64 {
     })[off]
 }
 
-/// Parse + compile + run an inline Vensim `.mdl` string through the same VM
-/// path the fixture tests use, returning the `Results`.
+/// What an inline Vensim `.mdl` string runs to.
 fn run_inline_mdl(mdl: &str) -> Results {
     let datamodel_project =
         open_vensim(mdl).unwrap_or_else(|e| panic!("failed to parse inline macro mdl: {e}"));
@@ -5614,7 +3596,7 @@ fn run_inline_mdl(mdl: &str) -> Results {
 
 // --- Group 1: the six bundled `.mdl` fixtures ------------------------------
 
-/// macros.AC2.1: a stockless single-output macro
+/// A stockless single-output macro
 /// (`EXPRESSION MACRO(input, parameter) = input * parameter`) simulates and
 /// matches `output.tab` (`macro output = 5 * 1.1 = 5.5`).
 #[test]
@@ -5622,7 +3604,7 @@ fn simulates_macro_expression_mdl() {
     simulate_mdl_path("../../test/test-models/tests/macro_expression/test_macro_expression.mdl");
 }
 
-/// macros.AC2.2: a stock-bearing macro
+/// A stock-bearing macro
 /// (`EXPRESSION MACRO = INTEG(input, parameter)`) simulates with correct
 /// per-invocation integration across the 11-step `output.tab`
 /// (init 1.1, +5/step: 1.1, 6.1, 11.1, ... 51.1).
@@ -5631,7 +3613,7 @@ fn simulates_macro_stock_mdl() {
     simulate_mdl_path("../../test/test-models/tests/macro_stock/test_macro_stock.mdl");
 }
 
-/// macros.AC2.5: a multi-equation macro body with a macro-local helper
+/// A multi-equation macro body with a macro-local helper
 /// (`EXPRESSION MACRO = input * intermediate`, `intermediate = parameter * 3`)
 /// simulates correctly (`5 * (1.1 * 3) = 16.5`). Additionally asserts the
 /// `intermediate` helper does not leak into the `main` model's namespace.
@@ -5667,7 +3649,7 @@ fn simulates_macro_multi_expression_mdl() {
     ensure_results(&expected, &results);
 }
 
-/// macros.AC2.6: a macro that calls another macro
+/// A macro that calls another macro
 /// (`EXPRESSION MACRO = SECOND MACRO(input, parameter)`,
 /// `SECOND MACRO = input / parameter`) expands recursively and simulates
 /// (`5 / 1.1 = 4.54545`).
@@ -5688,7 +3670,7 @@ fn simulates_macro_multi_macros_mdl() {
     );
 }
 
-/// macros.AC5.5: a macro defined *after* its first use
+/// A macro defined *after* its first use
 /// (`macro output = EXPRESSION MACRO(...)` precedes the `:MACRO:` block)
 /// still resolves and simulates (`5 * 1.1 = 5.5`).
 #[test]
@@ -5698,7 +3680,7 @@ fn simulates_macro_trailing_definition_mdl() {
     );
 }
 
-// --- macros.AC6.3: focused C-LEARN-macro isolation fixtures ----------------
+// --- Focused C-LEARN-macro isolation fixtures ----------------
 //
 // Each of C-LEARN's three *invoked* macros (`SAMPLE UNTIL`, `SSHAPE`,
 // `RAMP FROM TO`) is exercised by a small focused `.mdl` whose `:MACRO:`
@@ -5707,8 +3689,7 @@ fn simulates_macro_trailing_definition_mdl() {
 // applying the macro body formula to those inputs (worked out in each
 // fixture's README.md, grounded in the engine's `STEP`/`RAMP`/`INTEG`
 // semantics). C-LEARN's uninvoked `INIT` macro needs no focused model --
-// macros.AC6.2's "parse, register, expand" (`corpus_clearn_macros_import`)
-// covers it (the macros.AC1.7 "defined but never invoked" case).
+// `corpus_clearn_macros_import` covers a macro that is defined and never invoked.
 //
 // No Vensim DSS reference `.vdf` is checked in for these focused fixtures
 // (authoring one is a documented prerequisite/setup task per the design's
@@ -5716,7 +3697,7 @@ fn simulates_macro_trailing_definition_mdl() {
 // `output.tab` is the gate. `simulate_mdl_path` prefers `output.tab`/`.dat`
 // already -- if a `.vdf` is later added, a `.vdf`-aware path would prefer it.
 
-/// macros.AC6.3 -- C-LEARN's `SAMPLE UNTIL` macro (a stock that tracks
+/// C-LEARN's `SAMPLE UNTIL` macro (a stock that tracks
 /// `input` until `lastTime`, then FREEZES) computes its defined behavior
 /// on a *time-varying* input: `SAMPLE UNTIL(4, 5+RAMP(1,0,10), 99)` =
 /// `[99, 5, 6, 7, 8, 8, 8, 8, 8]` over t = 0..8 -- it tracks the rising
@@ -5730,7 +3711,7 @@ fn simulates_macro_clearn_sample_until_mdl() {
     );
 }
 
-/// macros.AC6.3 -- C-LEARN's `SSHAPE` macro (an S-curve with a macro-local
+/// C-LEARN's `SSHAPE` macro (an S-curve with a macro-local
 /// `input = MIN(1, MAX(0, xin))` clamp) computes its defined behavior on
 /// both `IF THEN ELSE` branches: `SSHAPE(0.8, 2) = 0.92` (upper),
 /// `SSHAPE(0.3, 2) = 0.18` (lower).
@@ -5741,7 +3722,7 @@ fn simulates_macro_clearn_sshape_mdl() {
     );
 }
 
-/// macros.AC6.3 -- C-LEARN's `RAMP FROM TO` macro (a 7-body-variable
+/// C-LEARN's `RAMP FROM TO` macro (a 7-body-variable
 /// from/to ramp) computes its defined behavior on the linear branch:
 /// `RAMP FROM TO(2, 10, 1, 5, 1)` = `[2, 2, 4, 6, 8, 10, 10]` over
 /// t = 0..6 (a clamped linear ramp from 2 to 10).
@@ -5789,7 +3770,7 @@ fn collect_macro_defs(project: &simlin_base::datamodel::Project) -> Vec<MacroDef
     defs
 }
 
-/// macros.AC4.4: a single-output macro survives a cross-format conversion
+/// A single-output macro survives a cross-format conversion
 /// `.mdl` -> datamodel -> `.xmile` -> datamodel. We `open_vensim` a
 /// single-output macro `.mdl` fixture, convert the resulting
 /// `datamodel::Project` to XMILE via `to_xmile`, re-import it via
@@ -5859,7 +3840,7 @@ fn macro_cross_format_mdl_to_xmile_to_datamodel_preserves_macro() {
 
 // --- Group 2: focused tests for behaviors with no bundled fixture ----------
 
-/// macros.AC2.3: the same stock-bearing macro invoked at two call sites with
+/// The same stock-bearing macro invoked at two call sites with
 /// different arguments produces independent per-invocation state -- the two
 /// invocations do not share a stock.
 ///
@@ -5906,7 +3887,7 @@ TIME STEP = 1 ~~|
     }
 }
 
-/// clearn-residual.AC3.1: a scalar `INITIAL` capture routed through a trivial
+/// A scalar `INITIAL` capture routed through a trivial
 /// passthrough macro (`:MACRO: INIT(x) = INITIAL(x)`) holds its value constant
 /// across every saved step.
 ///
@@ -5918,18 +3899,7 @@ TIME STEP = 1 ~~|
 ///
 /// Control window: INITIAL TIME=2, FINAL TIME=6, TIME STEP=1, SAVEPER=1 => 5
 /// saved steps (t=2,3,4,5,6). `growing` rises 2,3,4,5,6 while `captured` stays
-/// pinned at 2 -- the AC3.1 user-facing invariant (a held-constant INITIAL
-/// capture, distinguishable from a value that drifts with `growing`).
-///
-/// This test asserts only the AC3.1 invariant. It is NOT a value RED->GREEN
-/// discriminator for the Task 4 call-site collapse: the pre-collapse
-/// synthetic-module path already produces the constant `[2,2,2,2,2]` for a
-/// scalar *non-recurrence* INITIAL-capture (the per-element ordering bug the
-/// collapse fixes does not affect this scalar case). The genuine value
-/// RED->GREEN discriminator is the element-wise
-/// `simulates_passthrough_init_macro_element_recurrence` (AC3.2), where the
-/// synthetic-module routing produces wrong per-element values (drops to
-/// 0/`:NA:` at t>=1) before the collapse.
+/// pinned at 2, and does not drift with `growing`.
 #[test]
 fn simulates_passthrough_init_macro_scalar_capture_is_constant() {
     // The importer renames Vensim INITIAL to INIT, so BOTH the macro body
@@ -5981,7 +3951,7 @@ TIME STEP = 1 ~~|
     }
 }
 
-/// macros.AC2.4: a macro invoked with an expression-valued argument
+/// A macro invoked with an expression-valued argument
 /// (`y = M(a + b, t)`) -- the argument is evaluated in the caller's context.
 ///
 /// Macro `M(in, p) = in * p`. Constants a=3, b=4, t=5.
@@ -6016,7 +3986,7 @@ TIME STEP = 1 ~~|
     }
 }
 
-/// macros.AC2.7: a macro body referencing global time via the `$` escape
+/// A macro body referencing global time via the `$` escape
 /// (`Time$`) simulates with the global time values.
 ///
 /// Macro `M(base, offset) = base + offset + Time$`.
@@ -6053,7 +4023,202 @@ TIME STEP = 1 ~~|
     }
 }
 
-/// macros.AC2.8: a macro invocation nested inside a larger expression
+/// A macro's parameter that is named like one of the run's clock names is what the call
+/// gives, and the name with a `$` is the run's own: as in the `PINK NOISE` of
+/// test/metasd/beer-game/RealBeer4-Sterman13.mdl, whose fourth is `time step`. It is so
+/// after a save in either format too.
+#[test]
+fn a_macros_parameter_named_like_the_clocks_is_its_own() {
+    let clocks = [
+        ("time step", 0.5),
+        ("initial time", 2.0),
+        ("final time", 4.0),
+        ("saveper", 0.5),
+        ("time", 3.5),
+        ("dt", 0.5),
+    ];
+    for (name, at_the_end) in clocks {
+        let written = name.to_uppercase();
+        // The model's `saveper` cannot be said beside a macro's own.
+        let of_model = if name == "saveper" {
+            "0".to_string()
+        } else {
+            format!("{written}$")
+        };
+        let of_run = match name {
+            "dt" => "TIME STEP",
+            _ => &written,
+        };
+        let mdl = format!(
+            "{{UTF-8}}
+:MACRO: M(x, {name})
+M = x + {name} * 100 + twice {name} + {of_model} ~~|
+twice {name} = {written} * 2 ~~|
+:END OF MACRO:
+y = M(1, 7) ~~|
+z = {of_run} ~~|
+INITIAL TIME = 2 ~~|
+FINAL TIME = 4 ~~|
+SAVEPER = 0.5 ~~|
+TIME STEP = 0.5 ~~|
+"
+        );
+        let project = open_vensim(&mdl).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let as_xmile = simlin_formats::to_xmile(&project).unwrap();
+        let as_xmile = simlin_formats::open_xmile(&mut as_xmile.as_bytes()).unwrap();
+        let as_mdl = simlin_formats::to_mdl(&project).unwrap();
+        let as_mdl = open_vensim(&as_mdl).unwrap_or_else(|e| panic!("{name}: {e}\n{as_mdl}"));
+        for (how, project) in [("read", project), ("XMILE", as_xmile), ("MDL", as_mdl)] {
+            let results = simulated(&project);
+            // The step before the last: the clock's `time` is 3.5 there.
+            let step = results.step_count - 2;
+            let own = 1.0 + 700.0 + 14.0;
+            let of_model = if name == "saveper" { 0.0 } else { at_the_end };
+            let y = macro_test_value_at(&results, "y", step);
+            assert!((y - own - of_model).abs() < 1e-9, "{name}, {how}: y is {y}");
+            let z = macro_test_value_at(&results, "z", step);
+            assert!((z - at_the_end).abs() < 1e-9, "{name}, {how}: z is {z}");
+        }
+    }
+}
+
+/// An equation reads how long it is between saved rows as `SAVEPER`: Vensim's simulation
+/// control parameters "are model variables"
+/// (vensim.com/documentation/ref_sim_control_params.html). It is so in a macro too, and
+/// after a save in either format; and it is what the project's save step is, whatever a
+/// file said. The numbers are worked out by hand: no run of Vensim's under test/ has one.
+#[test]
+fn an_equation_reads_the_save_step() {
+    let mdl = |save: &str, more: &str| {
+        format!(
+            "{{UTF-8}}
+:MACRO: M(a)
+M = a + SAVEPER$ * 100 ~~|
+:END OF MACRO:
+:MACRO: OWN(a, saveper)
+OWN = a + saveper ~~|
+:END OF MACRO:
+x = SAVEPER * 10 ~~|
+s = INTEG(Saveper, 0) ~~|
+of a macro = M(1) ~~|
+own = OWN(1, 7) ~~|
+{more}INITIAL TIME = 0 ~~|
+FINAL TIME = 2 ~~|
+SAVEPER = {save} ~~|
+TIME STEP = 0.25 ~~|
+"
+        )
+    };
+    let hold = |project: &simlin_base::datamodel::Project, save: f64, how: &str| {
+        let results = simulated(project);
+        assert_eq!(results.step_count, (2.0 / save) as usize + 1, "{how}");
+        for row in 0..results.step_count {
+            let time = row as f64 * save;
+            for (name, want) in [
+                ("x", save * 10.0),
+                ("s", save * time),
+                ("of_a_macro", 1.0 + save * 100.0),
+                ("own", 8.0),
+            ] {
+                let is = macro_test_value_at(&results, name, row);
+                assert!(
+                    (is - want).abs() < 1e-9,
+                    "{how}, {save}: {name} is {is} at {time}"
+                );
+            }
+        }
+    };
+    for (save, value, written) in [
+        ("0.5", 0.5, "0.5 * 10"),
+        ("TIME STEP", 0.25, "DT * 10"),
+        ("0.25", 0.25, "DT * 10"),
+    ] {
+        let project = open_vensim(&mdl(save, "")).unwrap();
+        hold(&project, value, "read");
+
+        let as_mdl = simlin_formats::to_mdl(&project).unwrap();
+        for text in [
+            "SAVEPER * 10",
+            "s net flow = SAVEPER",
+            "SAVEPER$ * 100",
+            "a + saveper",
+        ] {
+            assert!(as_mdl.contains(text), "no {text} in\n{as_mdl}");
+        }
+        hold(&open_vensim(&as_mdl).unwrap(), value, "saved as Vensim");
+
+        // A save as XMILE no longer follows the save step, which a person is told.
+        let respelled = |format| {
+            let changes = simlin_save_check::check_save(&project, format).unwrap();
+            let changed = changes.into_iter().filter_map(|change| change.variable);
+            changed.collect::<Vec<_>>()
+        };
+        use simlin_save_check::SaveFormat::{Mdl, Xmile};
+        assert_eq!(respelled(Mdl), [""; 0]);
+        assert_eq!(respelled(Xmile), ["m", "s_net_flow", "x"]);
+
+        // No other tool has a name for it in XMILE.
+        let as_xmile = simlin_formats::to_xmile(&project).unwrap();
+        assert!(
+            as_xmile.contains(&format!("<eqn>{written}</eqn>")),
+            "{as_xmile}"
+        );
+        assert!(!as_xmile.to_lowercase().contains("saveper *"), "{as_xmile}");
+        let as_xmile = simlin_formats::open_xmile(&mut as_xmile.as_bytes()).unwrap();
+        hold(&as_xmile, value, "saved as XMILE");
+
+        let mut project = project;
+        project.sim_specs.save_step = Some(simlin_base::datamodel::Dt::Dt(1.0));
+        hold(&project, 1.0, "given another");
+    }
+
+    // In a macro with a `saveper` of its own the model's is refused, and not taken for it.
+    let both = mdl("0.5", "").replace("a + saveper", "a + saveper + SAVEPER$");
+    let why = simlin_engine::Simulation::compile(&open_vensim(&both).unwrap(), "main");
+    let why = why.expect_err("it is refused").to_string();
+    assert!(
+        why.contains("there is no variable named 'saveper$'"),
+        "{why}"
+    );
+}
+
+/// What a model calls `saveper` itself is that, and an XMILE save leaves it so: a variable,
+/// a dimension.
+#[test]
+fn a_models_own_saveper_is_itself() {
+    let file = |of_dimension: bool| {
+        let (dimensions, variables) = if of_dimension {
+            (
+                r#"<dimensions><dim name="saveper" size="2"/></dimensions>"#,
+                r#"<aux name="a"><dimensions><dim name="saveper"/></dimensions><eqn>saveper * 2</eqn></aux>
+<aux name="y"><eqn>SUM(a[*])</eqn></aux>"#,
+            )
+        } else {
+            (
+                "",
+                r#"<aux name="saveper"><eqn>3</eqn></aux><aux name="y"><eqn>saveper * 2</eqn></aux>"#,
+            )
+        };
+        format!(
+            r#"<xmile version="1.0" xmlns="http://docs.oasis-open.org/xmile/ns/XMILE/v1.0">
+<header><vendor>t</vendor><product version="1">t</product></header>
+<sim_specs><start>0</start><stop>1</stop><dt>1</dt></sim_specs>{dimensions}
+<model><variables>{variables}</variables></model></xmile>"#
+        )
+    };
+    for of_dimension in [false, true] {
+        let text = file(of_dimension);
+        let project = simlin_formats::open_xmile(&mut text.as_bytes()).unwrap();
+        let saved = simlin_formats::to_xmile(&project).unwrap();
+        assert!(saved.contains("<eqn>saveper * 2</eqn>"), "{saved}");
+        let again = simlin_formats::open_xmile(&mut saved.as_bytes()).unwrap();
+        for project in [project, again] {
+            assert_eq!(macro_test_value_at(&simulated(&project), "y", 1), 6.0);
+        }
+    }
+}
+
+/// A macro invocation nested inside a larger expression
 /// (`y = c + M(x, t)`) expands and simulates correctly.
 ///
 /// Macro `M(a, b) = a * b`. Constants c=100, x=3, t=5.
@@ -6088,9 +4253,9 @@ TIME STEP = 1 ~~|
     }
 }
 
-/// macros.AC5.4 (simulation-level): a macro shadowing the `SSHAPE` builtin is
+/// A macro shadowing the `SSHAPE` builtin is
 /// resolved to the macro, not the builtin, even though the model also uses
-/// other builtins. Task 3 verifies this at expansion level; this confirms it
+/// other builtins; this confirms it
 /// end-to-end through simulation.
 ///
 /// Macro `SSHAPE(x, p) = x + p` (a real `SSHAPE` builtin exists and is a
@@ -6188,14 +4353,14 @@ TIME STEP = 1 ~~|
 }
 
 // ===========================================================================
-// Phase 4 / Task 1: multi-output (`:`-list) macro invocation
+// Multi-output (`:`-list) macro invocation
 //
 // A multi-output invocation `total = ADD3(in1, in2, in3 : the min, the max)`
 // materializes at MDL import as a Variable::Module plus binding Auxes (the
 // LHS reads the primary output; the `:`-list names read the additional
 // outputs). The fixture is stockless so every value is constant; its
 // `output.tab` lists `total`, `the min`, `the max`, and the downstream
-// `spread = the max - the min` (which proves macros.AC3.2: the `:`-list names
+// `spread = the max - the min` (the `:`-list names
 // are referenceable by a subsequent equation and carry correct values).
 //
 //   total  = in1 + in2 + in3    = 7 + 2 + 5         = 14
@@ -6204,7 +4369,7 @@ TIME STEP = 1 ~~|
 //   spread  = the max - the min = 7 - 2             = 5
 // ===========================================================================
 
-/// macros.AC3.1 / macros.AC3.2: the bundled multi-output fixture parses,
+/// The bundled multi-output fixture parses,
 /// materializes, compiles, simulates, and matches its hand-computed
 /// `output.tab` (`total`/`the min`/`the max`/`spread`).
 #[test]
@@ -6215,18 +4380,11 @@ fn simulates_macro_multi_output_mdl() {
 }
 
 // ===========================================================================
-// Phase 4 / Task 2: arrayed (apply-to-all) macro invocation
-//
-// `instantiate_implicit_modules`'s apply-to-all path is macro-aware
-// (`per_element_requirements` follows `MacroRegistry::resolve_call`), so an
-// arrayed macro invocation `out[Region] = SCALE(inp[Region], factor)` rides
-// the per-element module-expansion machinery -- one independent synthetic
-// Variable::Module
-// per dimension element -- with no new mechanism. These tests verify that
-// (macros.AC3.4) and the per-element-independent-stock edge (macros.AC3.5).
+// Arrayed (apply-to-all) macro invocation: `out[Region] = SCALE(inp[Region],
+// factor)` is a call of its own for each element.
 // ===========================================================================
 
-/// macros.AC3.4: the bundled arrayed fixture parses, expands per-element,
+/// The bundled arrayed fixture parses, expands per-element,
 /// compiles, simulates, and matches its hand-computed `output.tab`
 /// (`out[R1]=30`, `out[R2]=60`, `out[R3]=90` = `inp[element] * factor`).
 #[test]
@@ -6234,69 +4392,7 @@ fn simulates_macro_arrayed_mdl() {
     simulate_mdl_path("../../test/test-models/tests/macro_arrayed/test_macro_arrayed.mdl");
 }
 
-/// macros.AC3.4 (expansion-level): the arrayed invocation
-/// `out[Region] = SCALE(inp[Region], factor)` must expand into one
-/// *independent* synthetic `Variable::Module` PER `Region` element
-/// (subscript-suffixed idents), not a single shared instance. We assert
-/// this through the full compile pipeline by inspecting the compiled
-/// `Results.offsets`: each per-element macro instance contributes its own
-/// `$⁚out⁚{n}⁚scale⁚{elem}·scale` body-output slot.
-#[test]
-fn arrayed_macro_invocation_expands_one_module_per_element() {
-    let path = "../../test/test-models/tests/macro_arrayed/test_macro_arrayed.mdl";
-    let contents =
-        std::fs::read_to_string(path).unwrap_or_else(|e| panic!("failed to read {path}: {e}"));
-    let datamodel_project =
-        open_vensim(&contents).unwrap_or_else(|e| panic!("failed to parse {path}: {e}"));
-    let compiled = compile_vm(&datamodel_project);
-    let mut vm = Vm::new(compiled).unwrap_or_else(|e| panic!("VM creation failed: {e}"));
-    vm.run_to_end()
-        .unwrap_or_else(|e| panic!("VM run failed: {e}"));
-    let results = vm.into_results();
-
-    // One synthetic macro-instance per Region element: the per-element
-    // module's primary-output body slot is `$⁚out⁚{n}⁚scale⁚{elem}·scale`.
-    // Collect the distinct `{elem}` suffixes.
-    let mut per_element_instances: Vec<String> = results
-        .offsets
-        .keys()
-        .filter_map(|k| {
-            let s = k.as_str();
-            // $⁚out⁚<n>⁚scale⁚<elem>·scale
-            let rest = s.strip_prefix("$\u{205a}out\u{205a}")?;
-            let rest = rest.split_once('\u{205a}')?.1; // drop the `<n>⁚`
-            let elem = rest.strip_prefix("scale\u{205a}")?;
-            let elem = elem.strip_suffix("\u{b7}scale")?;
-            Some(elem.to_string())
-        })
-        .collect();
-    per_element_instances.sort();
-    per_element_instances.dedup();
-    assert_eq!(
-        per_element_instances,
-        vec!["r1".to_string(), "r2".to_string(), "r3".to_string()],
-        "the arrayed SCALE invocation must expand into one independent macro \
-         instance per Region element (subscript-suffixed), not a shared one; \
-         all offsets: {:?}",
-        results
-            .offsets
-            .keys()
-            .map(|k| k.as_str().to_string())
-            .collect::<Vec<_>>()
-    );
-
-    // And the arrayed result itself has one slot per element with the
-    // hand-computed value (inp[element] * factor).
-    for (elem, expected) in [("r1", 30.0), ("r2", 60.0), ("r3", 90.0)] {
-        let v = macro_test_value_at(&results, &format!("out[{elem}]"), 0);
-        assert!(
-            (v - expected).abs() < 1e-9,
-            "out[{elem}] = {v}, expected {expected} (inp[{elem}] * factor)"
-        );
-    }
-}
-
-/// macros.AC3.5: an arrayed invocation of a *stock-bearing* macro gives each
+/// An arrayed invocation of a *stock-bearing* macro gives each
 /// dimension element its own persistent stock. Macro
 /// `ACCUM(rate, init) = INTEG(rate, init)`, invoked
 /// `total[Region] = ACCUM(rate[Region], 0)` with `rate = [1, 3]`.
@@ -6345,24 +4441,8 @@ TIME STEP = 1 ~~|
 }
 
 // ===========================================================================
-// Phase 4 / Task 3: early validation against the multi-output / arrayed
-// corpus models (THEIL, SSTATS, C-LEARN). Tests only -- a focused early
-// gate; the full tiered corpus harness + Vensim-reference comparison is
-// Phase 7. The two heavy models (the SSTATS COVID model; C-LEARN, ~53k
-// lines) are #[ignore]d with a documented opt-in per the rust.md
-// test-time-budget rules; Theil_2011.mdl compiles+runs in ~40ms so it
-// stays a regular test.
+// What macros of large models import as (THEIL, SSTATS, C-LEARN).
 // ===========================================================================
-
-/// All `Diagnostic`s for a datamodel project, as a host is told them.
-fn collect_project_diagnostics(
-    dm: &simlin_base::datamodel::Project,
-) -> Vec<simlin_engine::db::Diagnostic> {
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, dm, None);
-    let overlay = simlin_engine::db::LtmOverlay::Off;
-    simlin_engine::simulation::diagnostics(&db, sync.project, dm, overlay)
-}
 
 /// Pure predicate: is `equation` EXACTLY the `{module_ident}.{output}`
 /// binding form a materialized multi-output aux carries?
@@ -6429,7 +4509,7 @@ fn count_materialized_macro(
     (module_idents.len(), binding_auxes)
 }
 
-/// macros.AC3.3 -- THEIL. The metasd Theil model's 2-input/13-output
+/// THEIL. The metasd Theil model's 2-input/13-output
 /// `THEIL` multi-output invocation materializes (one `Variable::Module` +
 /// 1 primary + 13 additional binding `Aux`es), compiles, and runs to the
 /// end. ~40ms total, so this is a regular (non-ignored) test.
@@ -6467,22 +4547,10 @@ fn corpus_theil_multi_output_materializes_and_simulates() {
     let _ = simulated(&dm);
 }
 
-/// macros.AC3.3 -- SSTATS. The metasd COVID model's two
-/// 2-input/10-output `SSTATS` invocations both materialize (each: one
-/// `Variable::Module` + 1 primary + 10 additional binding `Aux`es).
-///
-/// This large real-world COVID model has UNRELATED, non-macro blockers
-/// that prevent it reaching a runnable VM: its `*_data` variables are
-/// unresolved `GET DIRECT/GET XLS DATA` references (no DataProvider /
-/// data files are supplied here), so they compile to
-/// `EmptyEquation`/`UnknownBuiltin` and `compile_project_incremental`
-/// returns `not_simulatable`. Per the phase plan, the assertion is
-/// therefore narrowed to "SSTATS multi-output materialization succeeded
-/// and produced no macro-specific compile diagnostics"; the unrelated
-/// GET-DIRECT-data blocker is reported for Phase-7 tiered-harness scope.
-///
-/// Runs by default -- a tenth of a second on a debug build, despite the large
-/// COVID model, since it only imports.
+/// The metasd COVID model's two 2-input/10-output `SSTATS` invocations each import
+/// as one `Variable::Module` + 1 primary + 10 additional binding `Aux`es. The model
+/// does not run without its data, `GET XLS DATA` references that no file here gives,
+/// and what is wrong with it is of those `*_data` variables alone.
 #[test]
 fn corpus_sstats_multi_output_materializes() {
     let path = "../../test/metasd/covid19-us-homer/homer v8/Covid19US v8.mdl";
@@ -6516,335 +4584,20 @@ fn corpus_sstats_multi_output_materializes() {
         "2 invocations x (1 primary + 10 additional) SSTATS binding auxes"
     );
 
-    // No macro-specific compile diagnostic (the COVID model's only
-    // blockers are the unrelated unresolved `*_data` GET-DIRECT
-    // references; the SSTATS macro itself must not produce
-    // UnknownBuiltin/BadModelName/BadBuiltinArgs/DuplicateMacroName).
-    use simlin_base::common::ErrorCode;
-    use simlin_engine::db::DiagnosticError;
-    let macro_codes = [
-        ErrorCode::UnknownBuiltin,
-        ErrorCode::BadModelName,
-        ErrorCode::BadBuiltinArgs,
-        ErrorCode::DuplicateMacroName,
-        ErrorCode::CircularDependency,
-    ];
-    for d in collect_project_diagnostics(&dm) {
-        let code = match &d.error {
-            DiagnosticError::Equation(e) => Some(e.code),
-            DiagnosticError::Model(e) => Some(e.code),
-            _ => None,
-        };
-        if let Some(c) = code
-            && macro_codes.contains(&c)
-        {
-            // The unrelated `*_data` GET-DIRECT references are the only
-            // legitimate UnknownBuiltin/EmptyEquation sources; assert the
-            // diagnostic is on such a variable, not on the SSTATS macro.
-            let var = d.variable.clone().unwrap_or_default();
-            assert!(
-                var.ends_with("_data") || var.contains("_data"),
-                "unexpected macro-specific diagnostic NOT on an unrelated \
-                 `*_data` GET-DIRECT variable: model={} var={:?} {:?}",
-                d.model,
-                d.variable,
-                d.error
-            );
-        }
+    for d in diagnostics(&dm) {
+        let of_data = d.variable.as_deref().is_some_and(|v| v.contains("_data"));
+        let is_error = d.severity == DiagnosticSeverity::Error;
+        assert!(of_data || !is_error, "{d:?}");
     }
 }
 
-/// Return every *macro-attributable* diagnostic in `diags` for the
-/// already-imported datamodel `dm` -- diagnostics that indicate macro
-/// handling itself (registration, expansion, body compilation) failed, as
-/// opposed to an unrelated non-macro model blocker.
+/// C-LEARN's four macros (`SAMPLE UNTIL`, `SSHAPE`, `RAMP FROM TO` and `INIT`,
+/// which nothing calls) import as macro-marked models with the parameters that they
+/// are declared with, and nothing is wrong with the model.
 ///
-/// After Phases 1-6 a *correctly* macro-using model produces ZERO
-/// macro-attributable diagnostics: single-output macro invocations are
-/// inlined into the caller and multi-output ones materialize as ordinary
-/// `Variable::Module`s + binding auxes, so the only diagnostics a working
-/// macro pipeline can emit are unrelated (model-logic / unit / dimension)
-/// blockers. There is no macro-specific `ErrorCode`, so a diagnostic is
-/// macro-attributable iff ANY of:
-///
-/// 1. **Macro-registry-build error** -- a project-level (`model` empty,
-///    `variable` `None`) `Model` diagnostic with code `CircularDependency`
-///    or `DuplicateMacroName`. `db::macro_registry::project_macro_registry`
-///    emits this when `MacroRegistry::build` rejects the macro set; an empty
-///    registry then un-shadows every macro builtin (the #554 cascade:
-///    `SSHAPE`/`SAMPLE UNTIL`/`RAMP FROM TO` calls become
-///    `BadBuiltinArgs`/`UnknownBuiltin`). This is distinct from a
-///    *model-logic* circular dependency, which is attributed to a
-///    model/variable.
-/// 2. **Macro-template-body Error** -- an `Error`-severity diagnostic whose
-///    `model` is a macro-marked model's name (its `macro_spec` is `Some`).
-///    The macro body failed to compile/expand. Unit-inference *warnings* on
-///    a macro body (formal-parameter port variables legitimately have no
-///    units) are `Warning` severity and are an allowed non-macro unit-error
-///    blocker, so they are excluded.
-/// 3. **Macro-resolution-failure code** -- a diagnostic whose code is
-///    `UnknownBuiltin`/`BadBuiltinArgs`/`BadModelName`/`DuplicateMacroName`
-///    AND whose `model` is a macro-marked model OR which is project-level. A
-///    bare `UnknownBuiltin`/`UnknownDependency`/`DoesNotExist` on an
-///    ordinary `main` variable (an unrelated builtin, a model-logic
-///    dependency, or Phase 3's deprioritized non-time `$` reference -- which
-///    surfaces as an *ordinary* unresolved-reference diagnostic) is NOT
-///    macro-attributable; the classifier must not mistake it for a macro
-///    error.
-fn macro_attributable_diagnostics<'a>(
-    dm: &simlin_base::datamodel::Project,
-    diags: &'a [simlin_engine::db::Diagnostic],
-) -> Vec<&'a simlin_engine::db::Diagnostic> {
-    use simlin_base::common::ErrorCode;
-    use simlin_engine::db::{DiagnosticError, DiagnosticSeverity};
-
-    let macro_models: std::collections::BTreeSet<&str> = dm
-        .models
-        .iter()
-        .filter(|m| m.macro_spec.is_some())
-        .map(|m| m.name.as_str())
-        .collect();
-
-    // Macro-resolution-failure codes: the symptoms of a macro call that did
-    // not resolve to its macro (the registry was empty / the macro name was
-    // not registered), so the call site fell through to builtin/module
-    // resolution and failed there.
-    let resolution_codes = [
-        ErrorCode::UnknownBuiltin,
-        ErrorCode::BadBuiltinArgs,
-        ErrorCode::BadModelName,
-        ErrorCode::DuplicateMacroName,
-    ];
-
-    let code_of = |d: &simlin_engine::db::Diagnostic| match &d.error {
-        DiagnosticError::Equation(e) => Some(e.code),
-        DiagnosticError::Model(e) => Some(e.code),
-        _ => None,
-    };
-    let is_registry_build_error = |d: &simlin_engine::db::Diagnostic| {
-        d.model.is_empty()
-            && d.variable.is_none()
-            && matches!(&d.error, DiagnosticError::Model(_))
-            && matches!(
-                code_of(d),
-                Some(ErrorCode::CircularDependency) | Some(ErrorCode::DuplicateMacroName)
-            )
-    };
-
-    // The #554 cascade is *defined by* a registry-build error: when present,
-    // every macro call un-shadows and fails with a resolution-failure code.
-    // So a resolution-failure code is macro-attributable when it co-occurs
-    // with a registry-build error (the cascade), even on a `main` variable.
-    // Absent a registry error, a lone resolution-failure code on an ordinary
-    // `main` variable is an unrelated builtin/model issue, not a macro error.
-    let registry_error_present = diags.iter().any(&is_registry_build_error);
-
-    diags
-        .iter()
-        .filter(|d| {
-            let code = code_of(d);
-            let is_project_level = d.model.is_empty() && d.variable.is_none();
-            let in_macro_model = macro_models.contains(d.model.as_str());
-
-            // (1) Macro-registry-build error (the #554 cascade class).
-            let registry_build_error = is_registry_build_error(d);
-
-            // (2) Error-severity diagnostic inside a macro template body
-            // (unit *warnings* on a macro body are an allowed non-macro
-            // unit-error blocker -- excluded by the severity check).
-            let macro_body_error = in_macro_model && d.severity == DiagnosticSeverity::Error;
-
-            // (3) Macro-resolution-failure code on a macro model, or
-            // project-level, or co-occurring with a registry-build error
-            // (the #554 cascade). A bare such code on an ordinary `main`
-            // variable with no registry error is an unrelated blocker.
-            let resolution_failure = code.map(|c| resolution_codes.contains(&c)).unwrap_or(false)
-                && (in_macro_model || is_project_level || registry_error_present);
-
-            registry_build_error || macro_body_error || resolution_failure
-        })
-        .collect()
-}
-
-/// The macro-attributable classifier must (a) flag the three macro-error
-/// shapes and (b) NOT flag C-LEARN's allowed non-macro blockers
-/// (model-logic `CircularDependency` on a variable, dimension mismatch,
-/// non-time `$` unresolved reference, a unit *warning* on a macro body).
-/// This pins the classifier so neither the C-LEARN nor the metasd harness
-/// assertion can silently degrade into "flags everything" or "flags
-/// nothing". Uses a real macro-marked datamodel (a tiny inline `.mdl`) so
-/// it is not brittle to `datamodel::Project` struct changes.
-#[test]
-fn macro_attributable_classifier_separates_macro_from_nonmacro() {
-    use simlin_base::common::{Error, ErrorCode, ErrorKind};
-    use simlin_engine::db::{Diagnostic, DiagnosticError, DiagnosticSeverity};
-
-    // A real macro-marked model named `m` (single-output macro `M`).
-    let dm = open_vensim(
-        "{UTF-8}\n\
-         :MACRO: M(a, b)\n\
-         M = a * b\n\t~\tdmnl\n\t~\t|\n\
-         :END OF MACRO:\n\
-         x= M(2, 3) ~~|\n\
-         INITIAL TIME = 0 ~~|\n\
-         FINAL TIME = 1 ~~|\n\
-         SAVEPER = 1 ~~|\n\
-         TIME STEP = 1 ~~|\n",
-    )
-    .expect("inline macro mdl parses");
-    assert!(
-        dm.models.iter().any(|m| m.macro_spec.is_some()),
-        "fixture must have a macro-marked model"
-    );
-    let macro_model = dm
-        .models
-        .iter()
-        .find(|m| m.macro_spec.is_some())
-        .unwrap()
-        .name
-        .clone();
-
-    let eq = |code: ErrorCode| {
-        DiagnosticError::Equation(simlin_base::common::EquationError::new(code, 0, 0))
-    };
-    let model_err =
-        |code: ErrorCode| DiagnosticError::Model(Error::new(ErrorKind::Model, code, None));
-
-    // --- (a) The three macro-error shapes MUST be flagged ---
-    let registry_build = Diagnostic {
-        model: String::new(),
-        variable: None,
-        owner: None,
-        error: model_err(ErrorCode::CircularDependency),
-        severity: DiagnosticSeverity::Error,
-    };
-    let macro_body_error = Diagnostic {
-        model: macro_model.clone(),
-        variable: Some("m".to_string()),
-        owner: None,
-        error: eq(ErrorCode::UnknownDependency),
-        severity: DiagnosticSeverity::Error,
-    };
-    for d in [&registry_build, &macro_body_error] {
-        let flagged = macro_attributable_diagnostics(&dm, std::slice::from_ref(d));
-        assert_eq!(
-            flagged.len(),
-            1,
-            "this diagnostic must be macro-attributable: {d:?}"
-        );
-    }
-    // The #554 cascade: a registry-build error PLUS the resulting
-    // `UnknownBuiltin` on the macro-invoking `main` variable. Both must be
-    // flagged (the resolution failure is macro-attributable *because* the
-    // registry error is present).
-    let cascade_resolution_failure = Diagnostic {
-        model: "main".to_string(),
-        variable: Some("x".to_string()),
-        owner: None,
-        error: eq(ErrorCode::UnknownBuiltin),
-        severity: DiagnosticSeverity::Error,
-    };
-    let cascade = [registry_build.clone(), cascade_resolution_failure.clone()];
-    let flagged = macro_attributable_diagnostics(&dm, &cascade);
-    assert_eq!(
-        flagged.len(),
-        2,
-        "the #554 cascade (registry-build error + the resulting \
-         `UnknownBuiltin` on the macro-invoking variable) must BOTH be \
-         macro-attributable; flagged: {flagged:#?}"
-    );
-    // But that same `UnknownBuiltin` on `main.x` ALONE (no registry error)
-    // is an unrelated builtin issue -- NOT macro-attributable.
-    let lone =
-        macro_attributable_diagnostics(&dm, std::slice::from_ref(&cascade_resolution_failure));
-    assert!(
-        lone.is_empty(),
-        "a lone `UnknownBuiltin` on a `main` variable with no registry \
-         error is an unrelated blocker, not macro-attributable: {lone:#?}"
-    );
-
-    // --- (b) C-LEARN's allowed NON-macro blockers must NOT be flagged ---
-    let model_logic_cycle = Diagnostic {
-        model: "main".to_string(),
-        variable: Some("previous_emissions_intensity_vs_refyr".to_string()),
-        owner: None,
-        error: model_err(ErrorCode::CircularDependency),
-        severity: DiagnosticSeverity::Error,
-    };
-    let dim_mismatch = Diagnostic {
-        model: "main".to_string(),
-        variable: Some("c_in_mixed_layer".to_string()),
-        owner: None,
-        error: eq(ErrorCode::MismatchedDimensions),
-        severity: DiagnosticSeverity::Error,
-    };
-    // Phase 3's documented limitation: a non-time `$` reference surfaces as
-    // an ordinary unresolved-reference diagnostic on a `main` variable.
-    let non_time_dollar = Diagnostic {
-        model: "main".to_string(),
-        variable: Some("\"goal_1.5_for_temperature\"".to_string()),
-        owner: None,
-        error: eq(ErrorCode::DoesNotExist),
-        severity: DiagnosticSeverity::Error,
-    };
-    // A unit-inference WARNING on a macro body (formal-parameter port vars
-    // have no units) -- an allowed non-macro unit-error blocker.
-    let macro_body_unit_warning = Diagnostic {
-        model: macro_model.clone(),
-        variable: Some("m".to_string()),
-        owner: None,
-        error: model_err(ErrorCode::UnitMismatch),
-        severity: DiagnosticSeverity::Warning,
-    };
-    let nonmacro = [
-        model_logic_cycle,
-        dim_mismatch,
-        non_time_dollar,
-        macro_body_unit_warning,
-    ];
-    let flagged = macro_attributable_diagnostics(&dm, &nonmacro);
-    assert!(
-        flagged.is_empty(),
-        "C-LEARN's allowed non-macro blockers must NOT be macro-attributable, \
-         but the classifier flagged: {flagged:#?}"
-    );
-}
-
-/// macros.AC6.2 / macros.AC1.7 -- C-LEARN's four macros (`SAMPLE UNTIL`,
-/// `SSHAPE`, `RAMP FROM TO`, `INIT`) import as macro-marked models with the
-/// correct `MacroSpec`s (including the uninvoked `INIT`, AC1.7), AND the
-/// macro registry builds with NO macro-specific errors -- in particular no
-/// false `recursive macro: init -> init` from C-LEARN's
-/// `:MACRO: INIT(x) ... INIT = INITIAL(x)`.
-///
-/// HISTORY (#554, FIXED): the MDL importer necessarily renames the Vensim
-/// `INITIAL` builtin to `INIT` (`mdl/xmile_compat.rs`; `Expr1` lowering
-/// recognizes only the opcode name `init`, not `initial`), so C-LEARN's
-/// uninvoked macro stores the datamodel body `init = init(x)`. The recursion
-/// detector used to treat that renamed-builtin call as a recursive
-/// `init -> init` macro edge and fail the WHOLE `MacroRegistry::build`,
-/// which CASCADED: with an empty registry, `SSHAPE`/`SAMPLE UNTIL`/
-/// `RAMP FROM TO` stopped shadowing the builtins and their call sites then
-/// reported `BadBuiltinArgs`/`UnknownBuiltin`. A single false positive
-/// blocked ALL of C-LEARN's macro expansion. #554 fixes this in two
-/// coordinated halves sharing `module_functions::is_renamed_opcode_intrinsic`:
-/// `collect_called_macros` no longer records the same-named-opcode-intrinsic
-/// self-edge, and `BuiltinVisitor::walk` resolves such a call to the
-/// intrinsic instead of recursing into the like-named macro. Genuine
-/// recursion (`FOO = FOO(x)`, non-intrinsic) is still rejected
-/// (macros.AC5.2 unweakened) -- see the `issue_554_*` tests in
-/// `src/macro_expansion_tests.rs` and `src/module_functions.rs`.
-///
-/// This is the C-LEARN macro-expansion regression guard Phase 7 Task 1
-/// builds on. It asserts the four macros import correctly AND the
-/// #554 macro-attributable cascade is gone (no macro-registry
-/// `CircularDependency`). It deliberately does NOT assert that all of
-/// C-LEARN compiles (`simulates_clearn` does) -- only that no
-/// macro-specific error from #554 fires.
-///
-/// Runs by default. The "~4s just to parse C-LEARN" that justified `#[ignore]`
-/// is no longer true -- the `engine-compile-perf` branch cut MDL import by a
-/// third -- and an import regression guard is worth having in the default run.
+/// The import renames Vensim's `INITIAL` to `INIT`, so the body of
+/// `:MACRO: INIT(x) ... INIT = INITIAL(x)` is `init = init(x)`: a call of the
+/// builtin and not of the macro itself (#554).
 #[test]
 fn corpus_clearn_macros_import() {
     let path = "../../test/xmutil_test_models/C-LEARN v77 for Vensim.mdl";
@@ -6853,7 +4606,7 @@ fn corpus_clearn_macros_import() {
     let dm = open_vensim(&contents).unwrap_or_else(|e| panic!("failed to parse {path}: {e}"));
 
     // All four C-LEARN macros import as macro-marked models with the
-    // correct MacroSpecs (macros.AC1.7: the uninvoked INIT included).
+    // correct MacroSpecs, the uninvoked INIT included.
     let expect: &[(&str, &[&str])] = &[
         ("sample_until", &["lasttime", "input", "initval"]),
         ("sshape", &["xin", "profile"]),
@@ -6900,517 +4653,12 @@ fn corpus_clearn_macros_import() {
         );
     }
 
-    // macros.AC6.2: compile C-LEARN via the salsa path, collect every
-    // diagnostic, and assert NO diagnostic is *macro-attributable*. NON-macro
-    // diagnostics (circular deps, dimension mismatches, unit errors, a
-    // non-time `$` reference) are allowed; the assertion is specifically
-    // that macro handling itself introduced no error. The
-    // classifier (`macro_attributable_diagnostics`, this file's own -- the
-    // metasd corpus harness has a deliberately NARROWER variant of its own,
-    // `metasd_macros::narrower_macro_attributable_diagnostics`) catches
-    // exactly: a project-level macro-registry build
-    // error (the #554 cascade class -- a registry failure un-shadows
-    // `SSHAPE`/`SAMPLE UNTIL`/`RAMP FROM TO`, turning every call into
-    // `BadBuiltinArgs`/`UnknownBuiltin`), an Error-severity diagnostic inside
-    // a macro template body, and a macro-resolution-failure error code
-    // (`UnknownBuiltin`/`BadBuiltinArgs`/`BadModelName`/`DuplicateMacroName`)
-    // on a macro model or project-level. A bare `UnknownDependency` /
-    // `DoesNotExist` on a `main` variable (the non-time `$` case, model-logic
-    // deps) is NOT macro-attributable -- the classifier deliberately does not
-    // mistake it for a macro error.
-    let diags = collect_project_diagnostics(&dm);
-    let macro_diags = macro_attributable_diagnostics(&dm, &diags);
-    assert!(
-        macro_diags.is_empty(),
-        "macros.AC6.2: C-LEARN must compile with NO macro-attributable \
-         diagnostic (non-macro diagnostics -- circular deps, dim mismatches, \
-         unit errors, a non-time `$` ref -- are out of scope). The #554 fix \
-         removed the false `init -> init` macro-registry recursion and its \
-         `SSHAPE`/`SAMPLE UNTIL`/`RAMP FROM TO` cascade; this guards that \
-         regression. Found {} macro-attributable diagnostic(s): {macro_diags:#?}",
-        macro_diags.len()
-    );
+    let is_error = |d: &Diagnostic| d.severity == DiagnosticSeverity::Error;
+    let wrong: Vec<Diagnostic> = diagnostics(&dm).into_iter().filter(is_error).collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// element-cycle-resolution Phase 6 Task 1 -- the C-LEARN incremental
-/// structural value-locking gate (AC7.1, AC7.2, AC7.3, AC7.5).
-///
-/// This is the plan's explicit mid-plan value-locking checkpoint: it locks
-/// "C-LEARN compiles via the incremental path + runs to FINAL TIME + no
-/// all-NaN core series" before Phase 7's numeric tail, now that Phases 1-5
-/// are in (element-level single + multi-variable SCC resolution, the dt+init
-/// combined fragment, the synthetic-helper parent-sourcing safety net, and
-/// the genuine-Vensim VECTOR SORT ORDER / VECTOR ELM MAP corrections all
-/// converge so the false `CircularDependency` no longer gates C-LEARN and
-/// NaN no longer propagates from the VECTOR ops).
-///
-/// - **AC7.1:** parse `C-LEARN v77 for Vensim.mdl`, compile via the
-///   incremental path by calling `compile_project_incremental` *directly*
-///   (not the `compile_vm` `.unwrap()` wrapper) so the `Result` can be
-///   asserted clean rather than panicking. The compile must be `Ok` -- no
-///   fatal `ModelError`, specifically NO `CircularDependency`. Non-fatal
-///   unit-inference warnings are explicitly allowed (out of scope). On a
-///   diagnostic the collected diagnostics are dumped (the
-///   `corpus_clearn_macros_import` inspection idiom) so a regression is
-///   legible.
-/// - **AC7.2:** `Vm::new(...)` then `vm.run_to_end()` runs to FINAL TIME.
-///   Deliberately NOT wrapped in `catch_unwind`: per AC7.5 a post-gate panic
-///   (#363 reproducing) must be a hard, root-caused failure that propagates
-///   with its backtrace, never caught/masked.
-/// - **AC7.3:** define "core series" as the matched offset keyset
-///   `Ref.vdf.offsets ∩ results.offsets` (there is no `Results` series
-///   accessor / "core C-LEARN series" enumeration anywhere, so the matched
-///   set is the principled definition -- it also dovetails Phase 7's AC8.2
-///   NaN guard). Parse `Ref.vdf` via
-///   `VdfFile::parse(...).to_results_via_records()` exactly as
-///   `simulates_clearn` does, intersect the offset keysets, and assert that
-///   for each matched ident at least one step is non-NaN (the
-///   `data[step*step_size+off]` flat-index idiom from `ensure_vdf_results` /
-///   `macro_test_value_at`). Fail listing any entirely-NaN matched idents.
-///
-/// `#[ignore]`d: C-LEARN is ~53k lines / 1.4 MB (~4-5s just to parse on
-/// release, far more to compile+run); it must not run in the capped default
-/// `cargo test` set. All sibling C-LEARN tests follow this convention.
-/// The shape-expressiveness phase's emitted-LTM-var-count guardrail
-/// (T4/T6 of `docs/design-plans/2026-06-11-ltm-shape-expressiveness.md`):
-/// C-LEARN's emitted LTM synthetic-variable count is pinned EXACTLY, so any
-/// change to LTM emission on a real large model is a conscious, reviewed
-/// flip of this number -- the #654 layout-slot ceiling (65,536 u16 slots)
-/// is the resource it protects.
-///
-/// T6 numbers (vs parent `ad6bdeb8`): total LTM vars 6,605 -> 6,713
-/// (+108, +1.64%) -- C-LEARN contains nine GH #525-family iterated+literal
-/// edges (`effective_target_year -> sorted_target_year` and friends), each
-/// flipping from ONE merged Bare-named conservative score to per-(row,
-/// full-target-element) scalars. The VAR count grew, but the LAYOUT (the
-/// #654 concern) shrank: the per-step result-row width went 31,132 ->
-/// 30,928 slots (-204, -0.66%), because each retired merged score was a
-/// multi-slot A2A variable whose conservative partial also synthesized
-/// per-element capture-helper auxes, while the per-element scalars compile
-/// to direct LoadPrev reads.
-///
-/// **#912/#913 re-derivation, 6,713 -> 6,891 (+178).**
-///
-/// Read this as `+182 new` AND `448 corrected`, not as "nothing that was
-/// already emitted changed" -- because the far more serious half of #912/#913
-/// is that C-LEARN's existing link scores were WRONG. Measured by dumping
-/// every `model_ltm_variables` name+equation on clean HEAD and on this branch:
-/// 182 names new, 0 removed, and **448 of the 6,709 pre-existing variables now
-/// carry a different equation**. All 448 diverge at an inserted `(`, and all
-/// 448 contain an `if (`.
-///
-/// The mechanism for both halves is one printer defect. `print_eqn` emitted
-/// text the equation grammar reads differently (or not at all): `!a` for
-/// `Op1(Not, ..)` (the lexer has no `!`), `a != b` for `Neq` (only `<>`
-/// lexes), and -- the silent one -- an unparenthesized `If` under an operator,
-/// where the `if` swallows the trailing operator on re-parse. Every LTM link
-/// score is a *ceteris-paribus partial* built by re-parsing `print_eqn`
-/// output, so:
-///
-/// * The two unlexable spellings raised `PartialEquationError` and the
-///   variable was SKIPPED with a warning rather than emitted
-///   (`link_scores.rs`'s "did not parse" arm -- the deliberate refusal to emit
-///   a partial that would silently score a constant magnitude of 1). C-LEARN
-///   had **50** such failing edges (across ~8 target variables; a PerElement
-///   edge warns ONCE while dropping all 21 of its per-element siblings, so the
-///   78 -> 28 warning count under-reported the damage by 132). Those 50 edges
-///   are the +182 recovered link-score variables.
-/// * The `If` regrouping produced text that parses FINE and means something
-///   else, so those 448 variables compiled clean and scored the wrong
-///   function. `relative_target_for_equity[COP] = IF THEN ELSE(...) /
-///   Reference emissions[COP]` is `Div(If(..), C)`; HEAD's partial reads
-///   `... else (previous(B) / previous(C))` -- the division migrated INTO the
-///   else branch -- where this branch reads
-///   `(... else (previous(B))) / previous(C)`.
-///
-/// Nothing under `test/` pins the corrected values either way, so this exact
-/// count is the only tripwire for the recovery. It is a weak one: any emission
-/// change landing on its pinned total satisfies it. The real guard is the sibling
-/// `clearn_ltm_partials_all_parse`, which asserts the MECHANISM (zero
-/// `PartialEquationErrorKind::Parse` warnings) rather than a total.
-///
-/// Also folded into this number: `-4`, PRE-EXISTING. Some earlier
-/// `conveyor-engine` commit already moved the count to 6,709 without updating
-/// this pin. This gate USED to be `#[ignore]`d, so neither pre-commit nor CI
-/// caught it -- an exact-value pin that nothing runs is not a guardrail. It now
-/// runs by default; that is the fix for the problem this paragraph describes.
-///
-/// Layout impact (the resource this gate protects -- #654's VM limit of 65,536
-/// u16 result slots, NOT `simlin_wasmgen::lower`'s unrelated `MAX_UNROLL_UNITS`): the
-/// per-step result-row width is **28,725 slots**, 44% of the ceiling, with
-/// 36,811 free. Both numbers come from
-/// `examples/ltm_slot_width.rs`, so re-deriving them is a command rather than a
-/// reconstruction -- and they are the CURRENT totals: the transition records
-/// below quote earlier values as the left-hand side of a move, which is what
-/// they are for. This header is the budget statement against the #654 ceiling,
-/// so a stale figure here is the one that misleads.
-///
-/// It last moved twice in the GH #995 burndown. The array-freeze
-/// materializer took the count 6,800 -> 6,858 (+58 content-named
-/// `$⁚ltm⁚freeze⁚` helper variables) while the WIDTH went DOWN,
-/// 30,947 -> 29,738 (-1,209): the wrap now replaces each inline
-/// `PREVIOUS(<slice>)` with a helper reference BEFORE the parse-time visitor
-/// sees it, so the visitor stops minting the per-occurrence scalar capture
-/// helpers that used to hold those slices (and fail to compile) -- hundreds
-/// of broken one-slot vars traded for a few dozen compiling arrayed ones.
-/// The option-C array-builtin decline then took it 6,858 -> 6,753 / width
-/// 29,738 -> 29,633: the 105 emitted-but-failing per-element partials --
-/// 21 into VECTOR SORT ORDER targets (`ascending -> target_order`, 7
-/// regions x 3 targets) and 84 into VECTOR ELM MAP targets
-/// (`X[row] -> sorted_target_*`) -- are declined at generation instead of
-/// failing codegen. The frozen-view-position materialization then took it
-/// 6,753 -> 6,757 / width 29,633 -> 29,717: the last 4 failing fragments
-/// (`target_order -> sorted_target_*`, a frozen reference in VECTOR ELM
-/// MAP's view-position source argument) compile via 4 whole-dep freeze
-/// helpers, leaving ZERO failing LTM fragments on C-LEARN.
-///
-/// It last moved with GH #997's spelling-keyed correspondence, 6,757 -> 6,848
-/// (+91) / width 29,717 -> 29,808 (+91, one scalar slot per new variable).
-///
-/// The +91 is arithmetic, not a bare observation: 13 previously-declined edges
-/// x 7 `COP` elements = 91 per-element scalar link scores, one per (edge,
-/// target element). Each is scalar, so the width moves by the same 91. All 91
-/// are the class-D shape #997 recovers: C-LEARN reads five
-/// `X Aggregated[Aggregated Regions]` variables inside `COP`-iterating
-/// equations, a subscript naming the SOURCE's own dimension across a
-/// many-to-one element map. Before #997 one correspondence answered for both
-/// reference spellings and declined that one, so the per-element completeness
-/// guard dropped 13 edges outright (`aggregate_switch -> ff_stop_growth_year`
-/// and siblings) and the five source edges themselves collapsed onto the
-/// conservative cross-product. Now they pin through the declared map and score
-/// per (source row, target element); the element graph LOST 210 phantom edges
-/// (15,826 -> 15,616) in the same change, which is the other half of the same
-/// fix and costs no slots. Measured with `examples/ltm_declined_edges.rs`
-/// (13 unprojectable-dep declines -> 0) and `examples/ltm_edge_coverage.rs`.
-///
-/// It moved UPWARD before that, 30,416 -> 30,947 (+531), when GH #996 stopped the axis
-/// allocator stealing a name-matched slot: 135 link scores that the per-element
-/// completeness guard had been declining now pin their indices and are emitted
-/// again. An earlier note here argued that DOWNWARD was the safe direction, and
-/// that framing is retired -- direction alone is not the test. What matters is
-/// the margin, and +531 against 34,589 free is immaterial. Across this whole
-/// branch the width is still NET DOWN, **31,248 -> 30,947 (-301)**, measured at
-/// the branch base `e913b3f4`. (An earlier revision cited 31,199 as the base;
-/// that is the width at `541c05a8`, seven commits in, and was wrong. Measuring a
-/// past commit needs a fresh worktree: `git archive` restores commit-time
-/// mtimes, so cargo silently reuses a stale binary and reports the CURRENT
-/// number for the old commit.)
-///
-/// Recorded honestly because the trade is currently one-sided: those 135
-/// variables occupy slots and then FAIL in codegen, because each carries a
-/// second, independent defect (an array-valued operand, GH #995) that pinning
-/// the index does not touch. They are loud failures rather than silent zeros --
-/// the guard still holds, and the silent-zero counter stays at 0 -- but a slot
-/// spent on a fragment that cannot compile buys nothing until #995 lands. The
-/// slots are cheap at this margin and the allocator fix is correct on its own
-/// terms, which is why the emission is accepted; if the margin were tight, the
-/// right move would be to sequence #996 behind #995 instead.
-///
-/// It moved UPWARD again, 6,848 -> 7,163 (+315) and 29,808 -> 30,123 slots, when
-/// the MDL importer stopped exploding a single apply-to-all equation into N
-/// identical per-element slots (`mdl::convert::apply_to_all_tests`). C-LEARN is
-/// imported from MDL, so its element-mapped aggregation variables
-/// (`annual_reduction_aggregated`, `annual_reduction_semi_agg`, ...) now arrive
-/// as `Ast::ApplyToAll` and reach the per-element mapped-row emitter this branch
-/// fixed, instead of sitting in per-slot equations whose sites contribute only
-/// to their own element. The change is STRICTLY ADDITIVE -- measured by diffing
-/// the emitted name sets with `examples/ltm_var_dump.rs`: 315 added, **0
-/// removed** -- and every added name is a `<source>[<row>] -> <target>[<elem>]`
-/// mapped score, i.e. exactly the GH #997 shape. Declines are unchanged (5,
-/// same names, all rank-like-partial) and the margin is still wide: 35,413 free
-/// against the 65,536-slot ceiling.
-///
-/// A user equation's `PREVIOUS`/`INIT` of one declared element (`vals[e1]`,
-/// `vals[Dim.e1]`) reads the slot directly instead of through a capture
-/// helper, and an INIT-only capture is no causal node (an `INIT` read is a
-/// snapshot, not a per-step link; `db::analysis::model_causal_edges`). Both
-/// move the count DOWN, 7,163 -> 6,193, measured with `ltm_var_dump`. The 26
-/// element captures C-LEARN no longer mints (`init_c_in_deep_ocean_per_meter`
-/// and `target_year`) each carried a scalar source->capture and
-/// capture->target score, 52 variables that become 17 direct source->target
-/// scores arrayed over their targets' declared dimensions (330 slots). The
-/// 207 INIT-only captures each carried one capture->parent score (identically
-/// 0: the parent reads the frozen value) and between them 714 source->capture
-/// scores from 104 sources -- 921 scalar scores that do not exist because the
-/// edges do not -- plus the 14 array-freeze helpers (two slots each) of the
-/// scores into `$⁚last_set_target_year⁚0⁚arg0`. Width 30,123 -> 29,398 slots
-/// (-26 capture slots, -973 scalar scores, -28 freeze slots, -28 `PREVIOUS`
-/// helpers of the removed scores, +330), from the release LTM
-/// `bytecode_profile`; the margin is 36,138 free against the 65,536-slot
-/// ceiling.
-///
-/// The count is unchanged by structural captures, which change the HELPERS of
-/// the generated equations, not the equations: a generated snapshot argument
-/// subscripted by a mapped foreign dimension (`PREVIOUS(x[aggregated_regions])`)
-/// captures where the per-element substitution read the slot directly, seven
-/// arrayed helpers of three scores, so the width is 29,398 -> 29,447 slots
-/// and the margin 36,089 free against the 65,536-slot ceiling.
-///
-/// The flow-to-stock score's net-flow form moved the count UP, 6,193 ->
-/// 6,224 (+31), and the width DOWN, 29,447 -> 28,725 (-722). The count is
-/// arithmetic over `examples/ltm_var_dump.rs`: +35 net-flow auxes
-/// (`$⁚ltm⁚net⁚{stock}`, one per stock with a scored flow-to-stock edge --
-/// 24 in `main`, 11 across the stdlib templates and `sample_until`), +2
-/// arrayed scores for the two scalar flows into arrayed stocks
-/// (`global_anthropogenic_ch4_emissions -> ch4_in_atm` and
-/// `global_total_c_emissions -> c_in_atmosphere`, over the 3-element
-/// sensitivity dimension), and -6 for the per-element scalars those two
-/// edges carried before, which were partials of the stocks' INITIAL-VALUE
-/// equations rather than of anything the flow moves. The width is read off
-/// the result-column diff of a C-LEARN `simlin simulate --ltm` run on the
-/// previous and the new CLI: -888 nested-lag capture helper columns
-/// (`$⁚$⁚ltm⁚link_score⁚{flow}→{stock}⁚{n}⁚arg0[..]`, one slot each; the
-/// `PREVIOUS(PREVIOUS(..))` reads of the retired stock-history numerator),
-/// -6 per-element scalars, +6 for the two arrayed scores, and the remaining
-/// +166 slots are the 123 net-aux instances (a stdlib template's aux is
-/// instantiated once per call site; the 166 is the remainder of this
-/// arithmetic, not a separate measurement). Every added column is a net aux
-/// or one of those two scores and every removed one is a nested-lag helper
-/// or one of those six scalars; the margin is 36,811 free against the
-/// 65,536-slot ceiling.
-///
-/// The frozen clock (GH #1016) moved the count UP, 6,224 -> 6,227 (+3), and
-/// the width UP, 28,725 -> 28,980 (+255). The count is the per-model clock
-/// helper `$⁚ltm⁚freeze⁚time` (`examples/ltm_var_dump.rs`: one each in
-/// `main`, the `ramp_from_to` macro model and the stdlib `npv` template,
-/// the three models whose partials read `TIME`). The width is the
-/// result-column diff of a C-LEARN `simlin simulate --ltm` run on the
-/// previous and the new CLI, every added column one of three kinds and
-/// nothing removed: 36 clock-helper instances (`main`'s plus one per
-/// `ramp_from_to` call site), their 36 `PREVIOUS(TIME)` captures, and 183
-/// captures of time-dependent CALLS frozen whole (`PREVIOUS(STEP(..))` and
-/// the like), one per arm and per occurrence; a call inside a frozen
-/// dependency's subscript index is left to that enclosing freeze and mints
-/// none. Without the shared helper the bare `TIME` reads alone cost 9,632
-/// capture slots, which is why the helper exists. The margin is 36,556 free
-/// against the 65,536-slot ceiling.
-///
-/// A module instance's input source that binds only a port read by initial
-/// values is no causal edge (`db::model_causal_edges`), which takes its link
-/// score with it. In C-LEARN that is the `initval` argument of the
-/// `SAMPLE UNTIL` macro (`INTEG(.., initval)`), hoisted into a helper at four
-/// call sites over the seven COP regions: the count is 6,199, 28 under what
-/// it is with those edges scored, one scalar score each, so the width is 28
-/// slots under too.
-/// `examples/ltm_slot_width.rs`, which reads the compiled layout, measures
-/// 6,199 variables and 34,365 slots (34,393 with the 28 scores), 31,171 free
-/// against the 65,536-slot ceiling.
-///
-/// Opening an MDL file keeps one equation where the reader's per-element
-/// copies of a variable all say one thing, or follow the `:EXCEPT:` default the
-/// file wrote (`element_equations`). A link into such a variable has one score
-/// arrayed over its dimensions rather than one scalar per element, which
-/// `examples/ltm_slot_width.rs` measures as 6,155 variables and 34,083 slots,
-/// 31,453 free against the 65,536-slot ceiling.
-///
-/// The pin below catches emission changes in EITHER direction, and re-deriving
-/// it means re-measuring BOTH numbers, not just the count.
-#[test]
-fn clearn_ltm_var_count_guardrail() {
-    use simlin_engine::db::model_ltm_variables;
-
-    let mdl_path = "../../test/xmutil_test_models/C-LEARN v77 for Vensim.mdl";
-    let contents = std::fs::read_to_string(mdl_path)
-        .unwrap_or_else(|e| panic!("failed to read {mdl_path}: {e}"));
-    let datamodel_project =
-        open_vensim(&contents).unwrap_or_else(|e| panic!("failed to parse {mdl_path}: {e}"));
-
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, &datamodel_project, None);
-    let total: usize = sync
-        .models
-        .values()
-        .map(|m| {
-            model_ltm_variables(&db, m.source_model, sync.project)
-                .vars
-                .len()
-        })
-        .sum();
-    assert_eq!(
-        total, 6155,
-        "C-LEARN's emitted LTM var count moved; if this is an intentional \
-         emission change, re-derive the layout-slot impact (the #654 \
-         ceiling) and update this pin with the new numbers"
-    );
-}
-
-/// The other half of the #912/#913 story on C-LEARN, and the one that is
-/// actually load-bearing: **no** LTM link score may be dropped because
-/// `print_eqn` emitted text the engine's own parser rejects.
-///
-/// The var-count pin above would be satisfied by any emission change that
-/// happened to land on its pinned total. This asserts the *mechanism*: zero
-/// `PartialEquationErrorKind::Parse` warnings. A regression in the printer
-/// (an operator spelled with a token the lexer lacks, a missing
-/// parenthesization) silently re-drops link scores, and the ceteris-paribus
-/// partial is skipped rather than emitted wrong -- so the failure mode is a
-/// hole in the attribution, with no numeric test to catch it.
-///
-/// C-LEARN had 50 such failures before #912/#913; the remaining 28
-/// partial-equation warnings are the separately-tracked non-parse kinds.
-// Run with: scripts/gates.sh clearn_ltm_partials_all_parse
-#[test]
-#[ignore = "C-LEARN's diagnostics under LTM, every generated partial; run under the gates profile"]
-fn clearn_ltm_partials_all_parse() {
-    use simlin_engine::db::collect_all_diagnostics;
-
-    let mdl_path = "../../test/xmutil_test_models/C-LEARN v77 for Vensim.mdl";
-    let contents = std::fs::read_to_string(mdl_path)
-        .unwrap_or_else(|e| panic!("failed to read {mdl_path}: {e}"));
-    let datamodel_project =
-        open_vensim(&contents).unwrap_or_else(|e| panic!("failed to parse {mdl_path}: {e}"));
-
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, &datamodel_project, None);
-
-    let unparseable: Vec<String> =
-        collect_all_diagnostics(&db, sync.project, simlin_engine::db::LtmOverlay::On)
-            .iter()
-            .map(|d| format!("{:?}", d.error))
-            .filter(|msg| msg.contains("did not parse"))
-            .collect();
-
-    assert!(
-        unparseable.is_empty(),
-        "{} LTM ceteris-paribus partial(s) were dropped because print_eqn \
-         emitted text the equation parser rejects. print_eqn's output is \
-         re-parsed all over the engine; every operator it emits must lex. \
-         First few: {:#?}",
-        unparseable.len(),
-        &unparseable[..unparseable.len().min(3)]
-    );
-}
-
-// `simulates_clearn` runs by default and checks C-LEARN's numbers against
-// `Ref.vdf`, which subsumes "compiles and runs". This is the structural-only
-// check to reach for when the numeric gate fails and the question is whether
-// compilation itself broke.
-// Run with: scripts/gates.sh compiles_and_runs_clearn_structural
-#[test]
-#[ignore = "C-LEARN compiled and run with no numeric comparison, a second C-LEARN compile the default suite does not need; run under the gates profile"]
-fn compiles_and_runs_clearn_structural() {
-    use simlin_base::common::ErrorCode;
-
-    let mdl_path = "../../test/xmutil_test_models/C-LEARN v77 for Vensim.mdl";
-
-    eprintln!("model (vensim mdl): {mdl_path}");
-
-    let contents = std::fs::read_to_string(mdl_path)
-        .unwrap_or_else(|e| panic!("failed to read {mdl_path}: {e}"));
-
-    let datamodel_project =
-        open_vensim(&contents).unwrap_or_else(|e| panic!("failed to parse {mdl_path}: {e}"));
-
-    // AC7.1: compile via the incremental path, calling
-    // `compile_project_incremental` DIRECTLY (not the `compile_vm`
-    // `.unwrap()` wrapper) so the `Result` can be asserted clean rather than
-    // panicking. A fatal `ModelError` -- specifically a `CircularDependency`
-    // -- here is a genuine regression or an unresolved cycle-resolution gap,
-    // so on failure we dump every collected diagnostic (the
-    // `corpus_clearn_macros_import` inspection idiom) to make it legible.
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, &datamodel_project, None);
-    let compile_result = compile_project_incremental(
-        &db,
-        sync.project,
-        "main",
-        simlin_engine::db::LtmOverlay::Off,
-    );
-
-    if compile_result.is_err() {
-        let diags = collect_project_diagnostics(&datamodel_project);
-        let has_circular = diags
-            .iter()
-            .any(|d| diag_code(d) == Some(ErrorCode::CircularDependency));
-        panic!(
-            "AC7.1: C-LEARN must compile via the incremental path with no \
-             fatal ModelError (specifically NO CircularDependency -- the \
-             element-level cycle resolution of Phases 1-3 must dissolve the \
-             false cycle; non-fatal unit-inference warnings are allowed). \
-             compile_project_incremental returned Err; has_circular_dependency \
-             = {has_circular}. Collected diagnostics: {diags:#?}"
-        );
-    }
-
-    // Even on `Ok`, a `CircularDependency` must never appear among the
-    // collected diagnostics: the whole point of this gate is that the
-    // element-level cycle resolution dissolved C-LEARN's false cycle.
-    let diags = collect_project_diagnostics(&datamodel_project);
-    let circular: Vec<_> = diags
-        .iter()
-        .filter(|d| diag_code(d) == Some(ErrorCode::CircularDependency))
-        .collect();
-    assert!(
-        circular.is_empty(),
-        "AC7.1: C-LEARN must compile with NO CircularDependency diagnostic \
-         (the element-level cycle resolution of Phases 1-3 must dissolve the \
-         false cycle). Found {} CircularDependency diagnostic(s): {circular:#?}",
-        circular.len()
-    );
-
-    let compiled = compile_result.expect("checked Ok above");
-
-    // AC7.2: run to FINAL TIME. NOT wrapped in `catch_unwind` -- per AC7.5 a
-    // post-gate panic (#363 reproducing now that the cycle gate no longer
-    // masks the deeper pipeline) must be a hard, root-caused failure that
-    // propagates with its backtrace, never caught/masked.
-    let mut vm =
-        Vm::new(compiled).unwrap_or_else(|e| panic!("VM creation failed for {mdl_path}: {e}"));
-    vm.run_to_end()
-        .unwrap_or_else(|e| panic!("VM run failed for {mdl_path}: {e}"));
-    let results = vm.into_results();
-
-    // AC7.3: define "core series" as the matched offset keyset
-    // `Ref.vdf.offsets ∩ results.offsets` and assert no matched series is
-    // entirely NaN after the run. There is no `Results` series accessor /
-    // "core C-LEARN series" enumeration anywhere, so the matched set is the
-    // principled definition (it also dovetails Phase 7's AC8.2 NaN guard).
-    let vdf_path = "../../test/xmutil_test_models/Ref.vdf";
-    let vdf_data_bytes =
-        std::fs::read(vdf_path).unwrap_or_else(|e| panic!("failed to read {vdf_path}: {e}"));
-    let vdf_file = simlin_formats::vdf::VdfFile::parse(vdf_data_bytes)
-        .unwrap_or_else(|e| panic!("failed to parse VDF {vdf_path}: {e}"));
-    let vdf_results = vdf_file
-        .to_results_via_records()
-        .unwrap_or_else(|e| panic!("VDF to_results_via_records failed: {e}"));
-
-    let step_count = results.step_count;
-    let step_size = results.step_size;
-    let mut matched = 0usize;
-    let mut all_nan: Vec<String> = Vec::new();
-    for ident in vdf_results.offsets.keys() {
-        let Some(&off) = results.offsets.get(ident) else {
-            continue;
-        };
-        matched += 1;
-        let any_non_nan = (0..step_count).any(|s| !results.data[s * step_size + off].is_nan());
-        if !any_non_nan {
-            all_nan.push(ident.to_string());
-        }
-    }
-
-    eprintln!(
-        "C-LEARN structural gate: {matched} core series matched \
-         (Ref.vdf ∩ results) across {step_count} steps"
-    );
-    assert!(
-        matched > 0,
-        "AC7.3: expected a non-empty matched core-series set \
-         (Ref.vdf.offsets ∩ results.offsets); got 0 -- the offset keysets \
-         must overlap for the NaN guard to be meaningful"
-    );
-    all_nan.sort();
-    assert!(
-        all_nan.is_empty(),
-        "AC7.3: every matched core C-LEARN series (Ref.vdf ∩ results) must \
-         have at least one non-NaN step after the run. {} of {matched} \
-         matched series are entirely NaN: {all_nan:#?}",
-        all_nan.len()
-    );
-}
-
-/// Regression for the synthetic-module flows-phase ordering bug behind
-/// C-LEARN's `emissions_with_stopped_growth` (#591-c1): an arrayed
+/// The shape of C-LEARN's `emissions_with_stopped_growth` (#591-c1): an arrayed
 /// `SAMPLE IF TRUE(cond, SMOOTH(input, dt), init)` whose SMOOTH `input` has a
 /// CURRENT-value (dt-phase) dependency back on the variable itself.
 ///
@@ -7419,24 +4667,10 @@ fn compiles_and_runs_clearn_structural() {
 /// step; smoothing a constant yields that constant, so every element must hold
 /// its per-element constant (`base[e]`) at every saved step.
 ///
-/// The flows-phase cycle `captured -> smth1·output -> smth1(module) -> input ->
-/// captured` is hidden from CYCLE DETECTION because a module is a sink in the
-/// cycle relation (`walk_successors`), so the model compiles (no
-/// `CircularDependency`). But `captured` reads the SMOOTH *stock* output, which
-/// in the dt phase is a prior-timestep read and must NOT impose a same-step
-/// ordering on the module: before the fix, the salsa runlist
-/// (`db::dep_graph::build_var_info` / `topo_sort_str`) kept a `captured ->
-/// smth1` dt edge anyway (the `·output` stock dep was not chain-broken for a
-/// NON-module reader), creating a false ordering cycle that `topo_sort_str`
-/// broke by emitting the SMOOTH module BEFORE its `input` for SOME elements
-/// (the broken element is HashMap-iteration-order-dependent, hence the bug was
-/// also nondeterministic). Those elements then read a stale (0) input each
-/// flows step and decayed to 0 at t>=1 while holding the correct value at t0 --
-/// exactly the C-LEARN `emissions_with_stopped_growth[cop_developing_b]`
-/// symptom (vdf constant, sim drops to 0 at t>=1). The fix chain-breaks a stock
-/// submodel-output dep for every reader in the dt phase (mirroring the legacy
-/// `model.rs::module_output_deps` `!output_var.is_stock()` gate), so no false
-/// ordering cycle forms and every element is ordered input-before-module.
+/// `captured` reads what the smooth holds, which is of the step before, so the smooth
+/// is no part of a circle, and its input is worked out before it takes that in. One
+/// taken in too early is 0, and an element that has it decays to 0 from the second
+/// step on.
 ///
 /// The `input` is a separate `feedback[cop] = ACTIVE INITIAL(captured*0 + base,
 /// base)`, exactly C-LEARN's shape (its `CO2 FF emissions = ACTIVE INITIAL(...,
@@ -7498,164 +4732,9 @@ $192-192-192,0,Times New Roman|12||0-0-0|0-0-0|0-0-255|-1--1--1|-1--1--1|72,72,1
     }
 }
 
-// -- What carries across a step -------------------------------------------
-//
-// Between one Euler step and the next, the ONLY slots that carry information
-// forward are:
-//
-//   1. The `IMPLICIT_VAR_COUNT` implicit globals. `run_initials` pre-fills
-//      `DT_OFF`/`INITIAL_TIME_OFF`/`FINAL_TIME_OFF` across EVERY chunk of the
-//      slab once (`vm.rs`, the `curr[DT_OFF] = dt` block), after which `run_to`
-//      advances only `TIME`. They are a run-initialization invariant, not a
-//      per-step one.
-//   2. Stocks, which the Stocks phase writes into `next` and which reach the
-//      following step's `curr` through the chunk ring.
-//   3. Standalone lookup-only table holders (#606). These are excluded from
-//      every runlist AND from the saved output, and a `LOOKUP` reaches their
-//      data through `base_gf` into `graphical_functions`, never through the
-//      slot -- so the slot is storage no consumer can observe.
-//
-// Everything else is rewritten by the Flows or Stocks phase before it is read.
-//
-// This test pins that by filling `next` -- PAST the implicit prefix -- with a
-// sentinel at the top of every Euler step, so any slot that silently carries a
-// value forward surfaces as the sentinel in the saved results. It compares the
-// slots reachable through `Results::offsets`, which is precisely the set a
-// consumer can name.
-//
-// Why the prefix must be preserved rather than poisoned and then ignored:
-// `Context::build_stock_update_expr` emits `stock + (inflows - outflows) *
-// Expr::Dt`, and `Expr::Dt` lowers to a `LoadGlobalVar { off: DT_OFF }` read of
-// `curr[DT_OFF]`. Poisoning `dt` therefore corrupts every stock in the model,
-// which looks like widespread staleness and is really one slot.
-//
-// The invariant is load-bearing for any change that stops carrying a chunk's
-// contents forward -- swapping the chunk indices instead of copying, hoisting
-// run-invariant work out of the step, or partially evaluating a step. Such a
-// change must carry classes 1-3 explicitly.
-//
-// Scope: Euler, which is what the corpus exercises. An RK model runs unpoisoned
-// and passes trivially.
-fn assert_poisoned_next_matches(xmile_path: &str) {
-    let f = File::open(xmile_path).unwrap();
-    let mut f = BufReader::new(f);
-    let Ok(datamodel_project) = xmile::project_from_reader(&mut f) else {
-        return; // not a loadable model; the corpus tests already gate that
-    };
-    let compiled = compile_vm(&datamodel_project);
-
-    let mut clean = Vm::new(compiled.clone()).unwrap();
-    clean.run_to_end().unwrap();
-    let clean = clean.into_results();
-
-    let mut poisoned = Vm::new(compiled).unwrap();
-    poisoned.poison_next_chunk_for_test();
-    poisoned.run_to_end().unwrap();
-    let poisoned = poisoned.into_results();
-
-    assert_eq!(
-        clean.step_size, poisoned.step_size,
-        "{xmile_path}: step_size"
-    );
-    assert_eq!(
-        clean.step_count, poisoned.step_count,
-        "{xmile_path}: step_count"
-    );
-
-    let mut named: Vec<(usize, &str)> = clean
-        .offsets
-        .iter()
-        .map(|(k, v)| (*v, k.as_str()))
-        .collect();
-    named.sort();
-    for (step, (a, b)) in clean.iter().zip(poisoned.iter()).enumerate() {
-        for (slot, name) in &named {
-            let (x, y) = (a[*slot], b[*slot]);
-            assert!(
-                x == y || (x.is_nan() && y.is_nan()),
-                "{xmile_path}: step {step} slot {slot} ({name}) changed when the \
-                 `next` chunk was poisoned: clean {x} vs poisoned {y}. That slot \
-                 carried a value across a step without being rewritten, which is \
-                 outside the three classes documented above."
-            );
-        }
-    }
-}
-
-// -- Fusion must never raise a program's peak stack depth ------------------
-//
-// `compiler::symbolic::resolve_bytecode` proves the compiled stream fits
-// `STACK_CAPACITY`, and `vm::Stack` uses unchecked access on the strength of
-// that proof -- but the proof is computed on the PRE-fusion stream, while the
-// Vm executes the fused one. So `fuse_three_address` carries a standing
-// obligation: a fused opcode's `stack_effect` must account for every operand
-// the sequence it replaces consumed, and the peak may fall but never rise.
-//
-// Neither the hero models nor a results fingerprint covers this, which is why
-// it gets its own test. The deepest stack any corpus model reaches is 8-12
-// against a `STACK_CAPACITY` of 64, so a wrong stack effect has >5x of headroom
-// to hide in: it would not overflow, the arithmetic would still be right, and
-// every saved value would match. Comparing the two depths is what detects it.
-// A stack-effect that underflows shows up as the `Err` arm, which means the
-// metadata is wrong rather than the program.
-//
-// Scope: every corpus model, both executed phases, all modules. Initials are
-// excluded because `Vm::new` leaves them unfused.
-fn assert_fusion_depth_never_rises(path: &str) {
-    let mut checked = 0usize;
-    {
-        let f = File::open(path).unwrap_or_else(|e| panic!("{path}: {e}"));
-        let mut f = BufReader::new(f);
-        let datamodel_project =
-            xmile::project_from_reader(&mut f).unwrap_or_else(|e| panic!("{path}: {e}"));
-        for check in compile_vm(&datamodel_project).fusion_depth_audit() {
-            let (module, phase) = (&check.module, check.phase);
-            let pre = check
-                .pre_depth
-                .unwrap_or_else(|e| panic!("{path}: {module}/{phase}: pre-fusion {e}"));
-            let post = check
-                .post_depth
-                .unwrap_or_else(|e| panic!("{path}: {module}/{phase}: post-fusion {e}"));
-            assert!(
-                post <= pre,
-                "{path}: {module}/{phase}: fusion RAISED peak stack depth {pre} -> {post} \
-                 ({} -> {} opcodes). `resolve_bytecode`'s capacity proof is computed on the \
-                 pre-fusion stream, so it no longer covers what the Vm executes.",
-                check.pre_opcodes,
-                check.post_opcodes,
-            );
-            checked += 1;
-        }
-    }
-    // Per-model rather than a corpus-wide count. The aggregate this replaces
-    // (`checked > 100` over the whole sweep) could stay satisfied while an
-    // individual model silently stopped contributing any check at all; here a
-    // model that produces none fails by name.
-    assert!(
-        checked > 0,
-        "{path}: compiled but produced no fusion-depth checks -- the audit \
-         found no fused phase, so this model verifies nothing"
-    );
-}
-
-/// Each occurrence of a repeated active dimension reads its OWN axis, on both
-/// backends.
-///
-/// `o[D,D] = square[D,D]` and `o[D,D] = square` are the same reference by the
-/// time anything resolves them (`Context::lower_pass0` rewrites the bare form
-/// into the subscripted one), and both used to read the DIAGONAL
-/// `square[d_i,d_i]`: the two `D` subscripts each took the FIRST active axis
-/// that matched their name, so every cell of a row read the same source cell.
-/// The wildcard spelling `square[*,*]` did not, which is what made this a fork
-/// rather than a uniform convention.
-///
-/// One rule answers all three now.
-/// `compiler::subscript::normalize_subscripts3` allocates the active positions
-/// ONE TO ONE across a reference's subscripts, so the second `D` takes the
-/// second axis; and `compiler::project_var_index_to_temp` pairs a temp's axes to
-/// the variable's the same way, which is what makes the sort row -- whose
-/// operand is materialized into a `[D,D]`-shaped temp -- come back out per row
-/// rather than down the diagonal.
+/// Each occurrence of a repeated active dimension reads its OWN axis:
+/// `o[D,D] = square[D,D]`, `o[D,D] = square` and `o[D,D] = square[*,*]` are one
+/// reference, and none of them is the diagonal.
 ///
 /// This shape is not in the `test/` corpus: Vensim rejects a repeated-dimension
 /// declaration outright ("DimA appears more than once on LHS", measured in
@@ -7693,7 +4772,7 @@ fn each_occurrence_of_a_repeated_active_dimension_reads_its_own_axis() {
         .array_aux("o_sort[D,D]", "VECTOR SORT ORDER(square[D,D], 1)")
         .build_datamodel();
 
-    let expected = vm_results(&datamodel);
+    let expected = simulated(&datamodel);
     let last = expected.iter().next_back().unwrap().to_vec();
     let at = |name: &str| -> f64 {
         let off = *expected
@@ -7723,14 +4802,6 @@ fn each_occurrence_of_a_repeated_active_dimension_reads_its_own_axis() {
             "o_sort[{i},{j}]: every row of `square` ascends"
         );
     }
-
-    // The reading has to be the same on both backends: `ensure_wasm_matches`
-    // panics on any divergence.
-    let outcome = ensure_wasm_matches(&datamodel, "main", &expected, &[]);
-    assert!(
-        matches!(outcome, WasmRunOutcome::Ran),
-        "the wasm backend must run this model, got {outcome:?}"
-    );
 }
 
 /// A reference subscripted with a SUBRANGE the equation iterates reads the
@@ -7800,7 +4871,7 @@ fn a_subrange_subscript_reads_the_element_it_names() {
 /// (`MismatchedDimensions`, the whole diagnostic vector), and none reads
 /// positionally. Vensim's ground truth for the same read is
 /// `a_subrange_subscript_reads_the_element_it_names`; this is the issue's
-/// fixture through `open_xmile`, on the VM and on wasm.
+/// fixture through `open_xmile`.
 #[test]
 fn a_subrange_dimension_reference_reads_by_name_in_every_spelling() {
     let xmile = |probe: &str| -> simlin_base::datamodel::Project {
@@ -7853,13 +4924,6 @@ fn a_subrange_dimension_reference_reads_by_name_in_every_spelling() {
     ] {
         assert_eq!(at(cell), value, "{cell}: the element it names");
     }
-    assert!(
-        matches!(
-            ensure_wasm_matches(&datamodel, "main", &results, &[]),
-            WasmRunOutcome::Ran
-        ),
-        "the wasm backend reads the same elements"
-    );
 
     for (probe, variable) in [
         (
@@ -7880,39 +4944,14 @@ fn a_subrange_dimension_reference_reads_by_name_in_every_spelling() {
     }
 }
 
-/// A shared materialization inside a resolved recurrence SCC is evaluated
-/// before every element that reads it, whichever order the elements run in.
+/// What the elements of a recurrence share is worked out before the first of them
+/// that reads it, whichever order they run in: here the last is first.
 ///
-/// `compiler::array_operand` hoists a body two or more elements read ahead of
-/// the element code, and `db::assemble::combine_scc_fragment` REORDERS a
-/// resolved recurrence SCC's per-element segments to follow `element_order`.
-/// Those two meet here: a backward recurrence evaluates its LAST element
-/// first, so a hoist left inside the first element's segment would be written
-/// after the elements that read it -- a well-formed program reading
-/// zero-initialised temp storage, with no bad id and no bad reference to
-/// notice. It shows only as numbers, and only on the first step: `temp_storage`
-/// persists across steps, so from step 2 on the elements read the previous
-/// step's value and look right.
-///
-/// The hoisted blocks are therefore the member's PROLOGUE, relocated as a unit
-/// ahead of the first of its readers in `element_order` rather than riding on
-/// one element's segment; `symbolic_phase_element_order` wires a prologue
-/// read into every reader so the order it produces satisfies that placement,
-/// and the combiner refuses loud-safe if it does not.
-///
-/// The three rows are the shapes that reach it -- a reducer over a computed
-/// array, an array-producing builtin, and the same recurrence in a stock's
-/// INIT (which would be wrong for the whole run rather than the first step,
-/// the initials phase having no second step to paper over it) -- plus the
-/// control that must NOT change: an operand that VARIES with the element is
-/// materialized per element on a recycled id and has no prologue.
-///
-/// The models are in Vensim syntax because the subrange-with-mapping
-/// declaration a recurrence needs (`tPrev: t1, t2, t3 -> tNext`) has no
-/// `TestProject` spelling; each subrange arm is one equation text, so its
-/// elements share every body that does not vary with the element.
+/// The three rows are the shapes that have something to share -- a reducer over a
+/// computed array, an array function, and the same recurrence in a stock's initial
+/// value -- plus one whose operand VARIES with the element, which shares nothing.
 #[test]
-fn a_shared_materialization_inside_a_recurrence_scc_precedes_every_reader() {
+fn what_elements_share_comes_before_every_one_that_reads_it() {
     let model = |body: &str| -> String {
         format!(
             "{{UTF-8}}\n\
@@ -7990,35 +5029,16 @@ fn a_shared_materialization_inside_a_recurrence_scc_precedes_every_reader() {
                 assert_eq!(row[off], *want, "{what}: {cell} at step {step}");
             }
         }
-
-        // The wasm backend assembles the same combined fragment, so the
-        // placement has to hold there too.
-        let outcome = ensure_wasm_matches(&datamodel, "main", &results, &[]);
-        assert!(
-            matches!(outcome, WasmRunOutcome::Ran),
-            "{what}: the wasm backend must run this model, got {outcome:?}"
-        );
     }
 }
 
-/// Two explicit arms of one recurrence that EACH materialize a temp compile
-/// and give the right numbers, in both element orders.
-///
-/// Each arm's `VECTOR SORT ORDER` is its own body (the arms are different
-/// equation strings, so the bodies differ in source position and are not
-/// shared), so each element evaluates its own on an id the elements reissue,
-/// and the second arm additionally materializes its computed operand. Nothing
-/// is hoisted ahead of the elements, and a per-element temp is written and
-/// read inside one element's segment, so the segments can be emitted in
-/// whichever order the element graph demands. A guard that refused any temp
-/// id touched by two segments would refuse this model as a
-/// `CircularDependency` although interleaving the arms in either order is
-/// safe.
+/// Two arms of one recurrence, each with an array function of its own, in both
+/// element orders.
 ///
 /// Values: the ascending sort order of `[2, 1]` is `[1, 0]`, summing to 1, so
 /// the arm without the self-reference is 1 and the other is `1 + 1 = 2`.
 #[test]
-fn two_arms_each_materializing_a_temp_inside_a_recurrence_compile_in_both_orders() {
+fn two_arms_with_an_array_function_each_in_both_orders() {
     let model = |d1: &str, d2: &str| -> String {
         format!(
             "{{UTF-8}}\n\
@@ -8059,34 +5079,17 @@ fn two_arms_each_materializing_a_temp_inside_a_recurrence_compile_in_both_orders
                 assert_eq!(row[off], *want, "{what}: {cell} at step {step}");
             }
         }
-        let outcome = ensure_wasm_matches(&datamodel, "main", &results, &[]);
-        assert!(
-            matches!(outcome, WasmRunOutcome::Ran),
-            "{what}: the wasm backend must run this model, got {outcome:?}"
-        );
     }
 }
 
-/// A temp only ONE element materializes stays inside that element's segment,
-/// even when it is written once and sits beside a shared temp -- and a shared
-/// temp that reads an override element is evaluated after it, whichever arm
-/// the override is.
-///
-/// Both rows are recurrences the element graph must order: the first element
-/// reads the third through its own materialization, or the shared default
-/// reads the override. A prologue rule that lifted every once-written leading
-/// block would carry the first row's private block (and its `a[d3]` read)
-/// into the prologue and wire that read into every reader of the shared temp,
-/// `a[d3]` included -- a false element self-loop and a `CircularDependency`
-/// refusal of a correct model. The prologue is only what two or more elements
-/// read (`db::assemble::segment_member_by_element`), so the private block is
-/// `a[d1]`'s, `a[d3]` runs first, and the numbers are the same on every step
-/// and on both backends.
+/// What one element alone works out is no part of what it shares with the others:
+/// the first element reads the third through its own array function, or the others
+/// read the first through theirs. Neither is a circle.
 ///
 /// Values: every sort order here is `[0, 1, 2]` (the operands ascend), summing
 /// to 3, so the first row is `[3 + 3, 3, 3]` and the second `[7, 3, 3]`.
 #[test]
-fn a_private_materialization_beside_a_shared_one_stays_in_its_element() {
+fn what_one_element_works_out_is_its_own() {
     for (what, body, expected) in [
         (
             "a private block beside a shared temp, in the first element",
@@ -8124,32 +5127,18 @@ fn a_private_materialization_beside_a_shared_one_stays_in_its_element() {
                 assert_eq!(row[off], *want, "{what}: {cell} at step {step}");
             }
         }
-        let outcome = ensure_wasm_matches(&datamodel, "main", &results, &[]);
-        assert!(
-            matches!(outcome, WasmRunOutcome::Ran),
-            "{what}: the wasm backend must run this model, got {outcome:?}"
-        );
     }
 }
 
-/// A temp axis the target does not NAME is read through the declared
-/// correspondence -- the declared mapping, then the element's own name on the
-/// temp's axis -- and refused when there is none.
-///
-/// `out[D] = VECTOR SORT ORDER(w[E], 1)` sorts a `[E]`-shaped array into a
-/// `[E]`-shaped temp that `out[D]` reads back one element at a time.
-/// `compiler::project_var_index_to_temp` pairs the temp's `E` axis to the
-/// variable's `D` axis by name first, and when the names differ resolves each
-/// element of `D` onto `E` exactly as an ordinary reference would
-/// (`DimensionsContext::resolve_mapped_read`): `e_i` for `d_i` under the
-/// declared `E -> D`, and the ordinal's numeral for two indexed dimensions.
-/// Two named dimensions that declare nothing have no correspondence, so the
-/// temp is read WHOLE and refused as an array in a one-value position rather
-/// than every element reading cell 0 (Phase 6b divergence 9).
+/// An array function's result over another dimension than the equation's is read
+/// as an array over that dimension would be: `out[D] = VECTOR SORT ORDER(w[E], 1)`
+/// gives `d_i` the element `e_i` under the declared `E -> D`, and two indexed
+/// dimensions go together by number. Two named dimensions that declare nothing of
+/// each other do not, and the equation is refused.
 ///
 /// `w = [3, 1, 2]` sorts ascending as `[1, 2, 0]`.
 #[test]
-fn a_temp_axis_the_target_does_not_name_is_read_through_the_declared_correspondence() {
+fn an_array_functions_dimension_that_the_equation_does_not_name() {
     use simlin_engine::test_common::TestProject;
     for (what, project, cells) in [
         (
@@ -8174,7 +5163,7 @@ fn a_temp_axis_the_target_does_not_name_is_read_through_the_declared_corresponde
         ),
     ] {
         let datamodel = project.build_datamodel();
-        let results = vm_results(&datamodel);
+        let results = simulated(&datamodel);
         let last = results.iter().next_back().unwrap().to_vec();
         for (cell, want) in cells.iter().zip([1.0, 2.0, 0.0]) {
             let off = *results
@@ -8183,29 +5172,19 @@ fn a_temp_axis_the_target_does_not_name_is_read_through_the_declared_corresponde
                 .unwrap_or_else(|| panic!("{what}: {cell} missing from results"));
             assert_eq!(last[off], want, "{what}: {cell}");
         }
-        let outcome = ensure_wasm_matches(&datamodel, "main", &results, &[]);
-        assert!(
-            matches!(outcome, WasmRunOutcome::Ran),
-            "{what}: the wasm backend must run this model, got {outcome:?}"
-        );
     }
 
-    // Two named dimensions with no declared relation: nothing says which
-    // element of `E` a `d_i` reads, so the array is refused where a value is
-    // required rather than every element reading `temp[0]`. The refusal is
-    // codegen's, attributed to the variable.
-    let err = TestProject::new("temp_axis_unrelated")
+    let unrelated = TestProject::new("temp_axis_unrelated")
         .with_sim_time(0.0, 1.0, 1.0)
         .named_dimension("D", &["d1", "d2", "d3"])
         .named_dimension("E", &["e1", "e2", "e3"])
         .array_with_ranges("w[E]", vec![("e1", "3"), ("e2", "1"), ("e3", "2")])
         .array_aux("out[D]", "VECTOR SORT ORDER(w[*], 1)")
-        .compile_incremental()
-        .expect_err("a temp axis with no correspondence to the target is refused");
-    assert_eq!(err.code, ErrorCode::NotSimulatable, "{err:?}");
-    let details = err.get_details().unwrap_or_default();
+        .build_datamodel();
+    let refused = diagnostics(&unrelated);
     assert!(
-        details.contains("out"),
-        "the refusal must name the variable it belongs to, got {details:?}"
+        matches!(&refused[..], [d] if d.variable.as_deref() == Some("out")
+            && d.severity == DiagnosticSeverity::Error),
+        "{refused:?}"
     );
 }

@@ -145,6 +145,7 @@ fn fixture() -> Project {
                         one_at_a_time: true,
                         exponential_leak: false,
                         ignore_earlier_zone_losses: false,
+                        other_options: Vec::new(),
                     }),
                     ..Compat::default()
                 },
@@ -467,7 +468,8 @@ fn field_lists(project: &Project) -> Vec<(&'static str, Vec<&'static str>)> {
                 batch_integrity,
                 one_at_a_time,
                 exponential_leak,
-                ignore_earlier_zone_losses
+                ignore_earlier_zone_losses,
+                other_options
             } = belt.compat.conveyor.expect("belt is a conveyor")
         ),
         fields!(
@@ -1160,6 +1162,9 @@ fn rows() -> Vec<Row> {
         }),
         row("Conveyor", "ignore_earlier_zone_losses", CONVEYOR, |p| {
             conveyor(p).ignore_earlier_zone_losses = true
+        }),
+        row("Conveyor", "other_options", CONVEYOR, |p| {
+            conveyor(p).other_options = vec!["fifo=true".to_string()]
         }),
         // ---- Leakage ----
         row(

@@ -114,7 +114,7 @@ Its binary levels disagree with Vensim and XMILE, which put `+`/`-` above the co
 
 ### Phase 4: Built-in Functions (`builtins.rs`)
 
-Function recognition via `is_builtin()` using `to_lower_space()` canonicalization.
+Function recognition using `to_lower_space()` canonicalization.
 Categories:
 - Mathematical: ABS, EXP, SQRT, LN, LOG, SIN, COS, TAN, MIN, MAX, INTEGER, MODULO, QUANTUM
 - Conditional: IF THEN ELSE, ZIDZ, XIDZ
@@ -188,7 +188,7 @@ The format constrains the writer in ways worth stating:
 
 The production paths return errors rather than panicking:
 1. Tabbed array parsing (`normalizer.rs`): returns `Result`
-2. Number parsing helper (`parser_helpers.rs`): returns `Result`
+2. Number parsing helper (`parser.rs`): returns `Result`
 3. View parsing (`view/mod.rs`): uses `ok_or(ViewError::UnexpectedEndOfInput)`
 4. Normalizer invariant (`normalizer.rs`): returns `Ok(None)` instead of panicking
 5. Invariant unwraps in conversion/view processing: all use `match`/`continue`/`Option`

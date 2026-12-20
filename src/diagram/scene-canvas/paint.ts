@@ -102,7 +102,7 @@ const HALO: ReadonlyArray<readonly [width: number, alpha: number]> = [
 const HALO_REACH = 8;
 
 const ALIGN = { start: 'left', middle: 'center', end: 'right' } as const;
-const WARNING_RADIUS = 3;
+export const WARNING_RADIUS = 3;
 const NO_DASH: number[] = [];
 
 const paths = new WeakMap<SceneShape, Path2D>();
@@ -172,6 +172,23 @@ function sparklineOf(series: readonly Series[], width: number, height: number): 
     known.push(found);
   }
   return found;
+}
+
+/**
+ * Gives a canvas a size on the page, and a pixel for each of the screen's there,
+ * so that nothing it is painted with is stretched, or as many more as are asked
+ * for. Returns how many pixels there are for each of the page's.
+ */
+export function fitToScreen(surface: HTMLCanvasElement, size: Size, atLeast = 1): number {
+  const ratio = Math.max(window.devicePixelRatio || 1, atLeast);
+  const [width, height] = [Math.round(size.width * ratio), Math.round(size.height * ratio)];
+  if (surface.width !== width || surface.height !== height) {
+    surface.width = width;
+    surface.height = height;
+  }
+  surface.style.width = `${width / ratio}px`;
+  surface.style.height = `${height / ratio}px`;
+  return ratio;
 }
 
 /** Paints what is in sight of a diagram. `ratio` is the screen's pixels for each of the page's. */
@@ -253,51 +270,68 @@ function paintElement(
   }
 }
 
-function paintSparkline(ctx: CanvasRenderingContext2D, theme: DiagramTheme, element: SceneElement, marks: Marks): void {
-  const slot = element.sparkline;
-  const series = slot === null || element.ident === null ? undefined : marks.series(element.ident);
+/** Where the results of what an element shows are drawn, and their lines there; undefined where there are none. */
+export function resultsIn(
+  { sparkline: slot, ident }: SceneElement,
+  marks: Pick<Marks, 'series'>,
+): (SparklineGeometry & { x: number; y: number; width: number; paths: readonly Path2D[] }) | undefined {
+  const series = slot === null || ident === null ? undefined : marks.series(ident);
   if (slot === null || series === undefined || series.length === 0) {
-    return;
+    return undefined;
   }
   const { geometry, lines } = sparklineOf(series, slot.width, slot.height);
-  if (geometry === undefined) {
+  return geometry && { x: slot.x, y: slot.y, width: slot.width, ...geometry, paths: lines };
+}
+
+/** The colour of one of so many lines of results. */
+export const lineColour = (i: number, count: number): string => (count === 1 ? '#2299dd' : Dark2[i % Dark2.length]);
+
+function paintSparkline(ctx: CanvasRenderingContext2D, theme: DiagramTheme, element: SceneElement, marks: Marks): void {
+  const results = resultsIn(element, marks);
+  if (results === undefined) {
     return;
   }
+  const { x, y, width, axis, paths: lines } = results;
   ctx.save();
-  ctx.translate(slot.x, slot.y);
+  ctx.translate(x, y);
   ctx.lineCap = 'round';
   ctx.strokeStyle = theme.textLight;
   ctx.lineWidth = 0.75;
   ctx.beginPath();
-  ctx.moveTo(0, geometry.axis);
-  ctx.lineTo(slot.width, geometry.axis);
+  ctx.moveTo(0, axis);
+  ctx.lineTo(width, axis);
   ctx.stroke();
   ctx.lineWidth = 0.5;
   lines.forEach((line, i) => {
-    ctx.strokeStyle = lines.length === 1 ? '#2299dd' : Dark2[i % Dark2.length];
+    ctx.strokeStyle = lineColour(i, lines.length);
     ctx.stroke(line);
   });
   ctx.restore();
 }
 
-/** A dot at the upper right of the shape a variable is drawn as. */
-function paintWarning(ctx: CanvasRenderingContext2D, theme: DiagramTheme, element: SceneElement): void {
+/** Where a warning's dot goes: the upper right of the shape a variable is drawn as. */
+export function warningAt(element: SceneElement): { x: number; y: number } | undefined {
   const drawn = element.shapes.filter((shape) => TARGETS.has(shape.paint));
   // Of an arrayed variable's three copies, the one where the variable is.
   const shape = drawn[drawn.length === 3 ? 1 : 0];
-  let x: number;
-  let y: number;
-  if (shape?.type === 'rect') {
-    [x, y] = [shape.x + shape.width - 1, shape.y + 1];
-  } else if (shape?.type === 'circle') {
-    [x, y] = [shape.cx + shape.r * Math.SQRT1_2, shape.cy - shape.r * Math.SQRT1_2];
-  } else {
-    return;
+  switch (shape?.type) {
+    case 'rect':
+      return { x: shape.x + shape.width - 1, y: shape.y + 1 };
+    case 'circle':
+      return { x: shape.cx + shape.r * Math.SQRT1_2, y: shape.cy - shape.r * Math.SQRT1_2 };
+    default:
+      return undefined;
   }
-  ctx.fillStyle = theme.warning;
-  ctx.beginPath();
-  ctx.arc(x, y, WARNING_RADIUS, 0, 2 * Math.PI);
-  ctx.fill();
+}
+
+function paintWarning(ctx: CanvasRenderingContext2D, theme: DiagramTheme, element: SceneElement): void {
+  const at = warningAt(element);
+  if (at !== undefined) {
+    ctx.fillStyle = theme.warning;
+    ctx.beginPath();
+    ctx.arc(at.x, at.y, WARNING_RADIUS, 0, 2 * Math.PI);
+    ctx.fill();
+  }
 }
 
 function paintLabel(ctx: CanvasRenderingContext2D, theme: DiagramTheme, label: SceneLabel, selected: boolean): void {

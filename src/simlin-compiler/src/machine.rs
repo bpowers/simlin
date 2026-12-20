@@ -8,8 +8,10 @@
 mod allocate;
 
 use std::cell::Cell;
+use std::ops::Range;
 
-use crate::arithmetic::{binary, pulse, ramp, sshape, truthy, unary};
+use crate::arithmetic::{binary, from_library, pulse, ramp, sshape, truthy, unary};
+use crate::belt::{self, Belts, Shape};
 use crate::ir::{ArrayFunction, Binary, Reducer, Ternary};
 use crate::program::{A, B, C, Code, Instruction, NAN_AT, NOWHERE};
 use crate::table::Table;
@@ -18,6 +20,7 @@ use crate::table::Table;
 pub struct Shared<'a> {
     pub places: &'a [u32],
     pub tables: &'a [Table],
+    pub shapes: &'a [Shape],
 }
 
 /// What a run keeps beside its memory.
@@ -28,11 +31,12 @@ pub struct Kept {
     /// For each element of a fixed delay, the values it has taken in and not
     /// yet given back, and where the next goes.
     pub delays: Vec<(Vec<f64>, usize)>,
+    pub belts: Belts,
 }
 
 /// Memory whose numbers can be read and written through any number of
 /// references: what an instruction reads may be where it writes.
-type Memory = [Cell<f64>];
+pub type Memory = [Cell<f64>];
 
 #[inline(always)]
 fn run_of(m: &Memory, at: u32, n: usize) -> &Memory {
@@ -83,7 +87,19 @@ pub fn dispatch(code: Code, n: u32) -> u8 {
 
 pub fn run(code: &[Instruction], memory: &mut [f64], shared: &Shared, kept: &mut Kept) {
     let m = Cell::from_mut(memory).as_slice_of_cells();
-    let mut at = 0;
+    run_part(code, 0..code.len(), m, shared, kept);
+}
+
+/// Runs some of the instructions, which jump to none that is not among them.
+pub fn run_part(
+    code: &[Instruction],
+    part: Range<usize>,
+    m: &Memory,
+    shared: &Shared,
+    kept: &mut Kept,
+) {
+    let code = &code[..part.end];
+    let mut at = part.start;
     while at < code.len() {
         let i = &code[at];
         at += 1;
@@ -253,6 +269,7 @@ fn other(i: &Instruction, m: &Memory, at: &mut usize, shared: &Shared, kept: &mu
             }
         }
         Code::Shift => shift(m, i, &mut kept.delays),
+        Code::Belt(part) => belt::run(part, i, m, shared, &mut kept.belts),
         Code::Select => select(m, i, shared.places),
         Code::Array(f) => array(f, m, i, shared.places),
         Code::Advance => {
@@ -290,8 +307,7 @@ pub fn nothing(reducer: Reducer) -> f64 {
 
 /// A reduction from `so_far` on. A mean's is its sum.
 #[inline(always)]
-fn combine(reducer: Reducer, so_far: f64, xs: &Memory) -> f64 {
-    let xs = xs.iter().map(Cell::get);
+fn combine(reducer: Reducer, so_far: f64, xs: impl Iterator<Item = f64>) -> f64 {
     match reducer {
         Reducer::Product => xs.fold(so_far, |s, x| s * x),
         Reducer::Max => xs.fold(so_far, |s, x| if x > s { x } else { s }),
@@ -307,38 +323,62 @@ fn fold(reducer: Reducer, m: &Memory, i: &Instruction) {
         return zip::<true, true>(m, &Instruction { b: i.d, ..*i }, |x, so_far| so_far + x);
     }
     for (k, d) in run_of(m, i.d, i.n as usize).iter().enumerate() {
-        d.set(combine(
-            reducer,
-            d.get(),
-            run_of(m, i.a + (k * c) as u32, c),
-        ));
+        let xs = run_of(m, i.a + (k * c) as u32, c).iter().map(Cell::get);
+        d.set(combine(reducer, d.get(), xs));
     }
 }
 
 fn reduce(reducer: Reducer, m: &Memory, i: &Instruction) {
     let c = i.c as usize;
     for (k, d) in run_of(m, i.d, i.n as usize).iter().enumerate() {
-        let xs = run_of(m, i.a + (k * c) as u32, c);
-        let all = combine(reducer, nothing(reducer), xs);
-        d.set(match reducer {
-            Reducer::Mean => all / c as f64,
-            Reducer::Stddev => {
-                let mean = all / c as f64;
-                let squares = xs.iter().fold(0.0, |s, x| s + (x.get() - mean).powf(2.0));
-                (squares / c as f64).sqrt()
-            }
-            _ => all,
-        });
+        let xs = run_of(m, i.a + (k * c) as u32, c).iter().map(Cell::get);
+        d.set(reduced(reducer, xs));
     }
 }
 
-/// Weighs values by a selection and combines them. The rule is Vensim's,
-/// recovered from its output in test/test-models/tests/vector_select: `action`
-/// 0 to 4 combine selection times value, 5 raises the values to the selection,
-/// and 6 to 10 combine the values alone. Any other gives no number.
+/// Some values as one.
+#[inline(always)]
+pub fn reduced(reducer: Reducer, xs: impl ExactSizeIterator<Item = f64> + Clone) -> f64 {
+    let count = xs.len() as f64;
+    let all = combine(reducer, nothing(reducer), xs.clone());
+    match reducer {
+        Reducer::Mean => all / count,
+        Reducer::Stddev => {
+            let mean = all / count;
+            let squares = xs.fold(0.0, |s, x| s + (x - mean) * (x - mean));
+            (squares / count).sqrt()
+        }
+        _ => all,
+    }
+}
+
+/// What an action of a selection does with the values: how it combines them, and
+/// whether each is weighed first by its selection. The rule is Vensim's, recovered
+/// from its output in test/test-models/tests/vector_select: 0 to 4 combine
+/// selection times value, and 6 to 10 the values alone. 5 raises the values to the
+/// selection, and any other gives no number: they are no reduction.
+pub fn action(action: f64) -> Option<(Reducer, bool)> {
+    // A cast makes 0 of what is no number.
+    let action = if action.is_nan() {
+        -1
+    } else {
+        action.round() as i32
+    };
+    let reducer = match action {
+        0 | 6 => Reducer::Sum,
+        1 | 7 => Reducer::Product,
+        2 | 8 => Reducer::Min,
+        3 | 9 => Reducer::Max,
+        4 | 10 => Reducer::Mean,
+        _ => return None,
+    };
+    Some((reducer, action < 5))
+}
+
+/// Weighs values by a selection and combines them, as an action says.
 fn select(m: &Memory, i: &Instruction, places: &[u32]) {
     let c = i.c as usize;
-    let [selection, values, none, action] = places[i.b as usize..][..4] else {
+    let [selection, values, none, how] = places[i.b as usize..][..4] else {
         unreachable!("there are four")
     };
     for k in 0..i.n {
@@ -350,20 +390,18 @@ fn select(m: &Memory, i: &Instruction, places: &[u32]) {
             .map(|(s, x)| (s.get(), x.get()))
             .filter(|p| p.0 != 0.0)
             .collect();
-        let action = m[(action + k) as usize].get().round();
-        let weighs = action < 5.0;
-        let of = || picked.iter().map(|&(s, x)| if weighs { s * x } else { x });
-        // A cast makes 0 of what is no number.
-        let action = if action.is_nan() { -1 } else { action as i32 };
-        let found = match action {
+        let how = m[(how + k) as usize].get();
+        let found = match action(how) {
             _ if picked.is_empty() => m[(none + k) as usize].get(),
-            1 | 7 => of().product(),
-            2 | 8 => of().fold(f64::INFINITY, |s, x| if x < s { x } else { s }),
-            3 | 9 => of().fold(f64::NEG_INFINITY, |s, x| if x > s { x } else { s }),
-            4 | 10 => of().sum::<f64>() / picked.len() as f64,
-            5 => picked.iter().map(|&(s, x)| x.powf(s)).product(),
-            0 | 6 => of().sum(),
-            _ => f64::NAN,
+            Some((reducer, weighs)) => {
+                let one = |&(s, x): &(f64, f64)| if weighs { s * x } else { x };
+                reduced(reducer, picked.iter().map(one))
+            }
+            None if how.round() == 5.0 => picked
+                .iter()
+                .map(|&(s, x)| from_library(x.powf(s)))
+                .product(),
+            None => f64::NAN,
         };
         m[(i.d + k) as usize].set(found);
     }
@@ -508,6 +546,7 @@ mod tests {
             &Shared {
                 places,
                 tables: &[],
+                shapes: &[],
             },
             &mut Kept::default(),
         );

@@ -26,7 +26,6 @@ from .analysis import (
     LinkPolarity,
     Loop,
     LoopPolarity,
-    LtmMode,
     Partition,
     links_by_target,
 )
@@ -206,7 +205,6 @@ __all__ = [
     "LinkPolarity",
     "Loop",
     "LoopPolarity",
-    "LtmMode",
     "Model",
     "ModelIssue",
     "Module",

@@ -12,7 +12,7 @@
 //!
 //! A name inside a subscript's brackets can be a dimension, an element of any
 //! dimension, or a variable, and the compiler has one precedence for it
-//! (`dimensions::resolve_axis_index_name`). A rename that would leave a
+//! (`subscript` in its `lower/reference.rs`). A rename that would leave a
 //! bracketed name meaning something else is refused, the posture a variable
 //! rename takes (`patch::Reader`): a rename does not choose among readings.
 
@@ -434,12 +434,7 @@ fn respell_texts(
         let mut unreadable: Option<String> = None;
         let edited = var.map_expression_texts(|_, text| {
             let new = respelled(text, respell)?;
-            if unreadable.is_none()
-                && !matches!(
-                    simlin_base::ast::Expr0::new(&new, simlin_base::lexer::LexerType::Equation),
-                    Ok(Some(_))
-                )
-            {
+            if unreadable.is_none() && !matches!(simlin_base::ast::Expr0::new(&new), Ok(Some(_))) {
                 unreadable = Some(text.to_string());
             }
             Some(new)

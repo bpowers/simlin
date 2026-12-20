@@ -121,9 +121,8 @@ function replaceWhitespaceWithUnderscore(s: string): string {
  *
  * Reproduces Rust `simlin-base/src/common.rs` `canonicalize` exactly, so that
  * a name read out of a project finds the variable the engine knows by it: in
- * the editor's model (`@simlin/core/canonicalize`), in the engine's results and
- * errors, and in the wasm `WasmLayout`. It is the only copy of the rule in
- * TypeScript; `tests/canonicalize.test.ts` holds it to the engine's own answers.
+ * the editor's model (`@simlin/core/canonicalize`) and in the engine's results
+ * and errors. It is the only copy of the rule in TypeScript; `tests/canonicalize.test.ts` holds it to the engine's own answers.
  * The steps, per quote-aware part:
  *   1. trim the whole input;
  *   2. split into quote-aware parts (a `.` does not split a quoted segment);

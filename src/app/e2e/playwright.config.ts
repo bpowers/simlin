@@ -4,9 +4,12 @@
 
 import { defineConfig, devices } from '@playwright/test';
 
+const viewport = { width: 1280, height: 900 };
+
 // Journeys through the built app. Nothing else has to run: each test serves
 // `build/` itself and answers the few API calls the app makes (site.ts), so
-// `pnpm build` is the only prerequisite. Run with `pnpm test:e2e` in src/app.
+// `pnpm build` is the only prerequisite. Run with `pnpm test:e2e` in src/app,
+// and `--project=chromium` where that is the only browser.
 export default defineConfig({
   testDir: '.',
   testMatch: /.*\.spec\.ts/,
@@ -20,7 +23,10 @@ export default defineConfig({
   use: {
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
-    ...devices['Desktop Chrome'],
-    viewport: { width: 1280, height: 900 },
   },
+  projects: [
+    { name: 'chromium', use: { ...devices['Desktop Chrome'], viewport } },
+    { name: 'firefox', use: { ...devices['Desktop Firefox'], viewport } },
+    { name: 'webkit', use: { ...devices['Desktop Safari'], viewport } },
+  ],
 });

@@ -115,6 +115,8 @@ class Conveyor:
     one_at_a_time: bool = False
     exponential_leak: bool = False
     ignore_earlier_zone_losses: bool = False
+    other_options: tuple[str, ...] = ()
+    """Options a file gives it that have no meaning in Simlin, each as ``name=value``."""
 
 
 @dataclass(frozen=True)

@@ -167,7 +167,7 @@ class TestReplaceContents:
         assert model.project is project
         assert set(model.get_var_names()) == {"population", "net_growth", "rate"}
         # ... and simulates them.
-        run = model.run(analyze_loops=False)
+        run = model.run()
         assert "population" in run.results.columns
         assert run.results["population"].iloc[-1] > 50
 

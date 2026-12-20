@@ -38,10 +38,38 @@ pub struct SimlinToolSession {
     /// a cancel covers exactly the calls that began before it, however many
     /// cancels race.
     cancellations: AtomicU64,
+    /// How many calls of a tool that edits wait for the session. A call that reads
+    /// holds the session for all of its length, so it looks at this between units
+    /// of its work and stops while it is not zero
+    /// (`simlin_tools::Workspace::waiting`).
+    edits_waiting: AtomicUsize,
     /// How many calls have begun on the session, the ones waiting for it
     /// included: what a test waits on before it cancels them.
     #[cfg(test)]
     calls_begun: AtomicU64,
+}
+
+impl SimlinToolSession {
+    /// Counts the caller among the edits that wait, until the guard drops.
+    pub(crate) fn count_waiting(&self) -> Waiting<'_> {
+        self.edits_waiting.fetch_add(1, Ordering::SeqCst);
+        Waiting(&self.edits_waiting)
+    }
+}
+
+/// Whether `count` is not zero, asked again at each call.
+fn is_nonzero(count: &AtomicUsize) -> impl Fn() -> bool + Sync + '_ {
+    || count.load(Ordering::SeqCst) > 0
+}
+
+/// An edit counted in `SimlinToolSession::edits_waiting`, uncounted when it drops
+/// however the wait ends, a poisoned lock's panic included.
+pub(crate) struct Waiting<'a>(&'a AtomicUsize);
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 #[cfg(test)]
@@ -50,6 +78,67 @@ impl SimlinToolSession {
     /// included.
     pub(crate) fn calls_begun(&self) -> u64 {
         self.calls_begun.load(Ordering::SeqCst)
+    }
+
+    /// Whether the session is over a model of the project at `address`.
+    pub(crate) fn is_of(&self, address: usize) -> bool {
+        // The model keeps its project alive, as the session does the model.
+        unsafe { (*self.model).project as usize == address }
+    }
+
+    /// Whether an edit waits for the session.
+    pub(crate) fn is_waited_on(&self) -> bool {
+        is_nonzero(&self.edits_waiting)()
+    }
+}
+
+#[cfg(test)]
+type ReadTestHook = std::sync::Arc<dyn Fn(&SimlinToolSession) + Send + Sync + 'static>;
+
+#[cfg(test)]
+static READ_TEST_HOOK: std::sync::Mutex<Option<ReadTestHook>> = std::sync::Mutex::new(None);
+
+/// Held by each installed hook's guard, so tests that install one run one at a
+/// time: there is one hook for every session.
+#[cfg(test)]
+static READ_TEST_HOOK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Runs `hook` while the guard lives in every call that reads, once it has the
+/// contents it answers from and has let go of the datamodel: what a test of the
+/// locks waits at.
+#[cfg(test)]
+pub(crate) fn install_read_test_hook(hook: ReadTestHook) -> ReadTestHookGuard {
+    let lock = READ_TEST_HOOK_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *READ_TEST_HOOK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(hook);
+    ReadTestHookGuard { _lock: lock }
+}
+
+#[cfg(test)]
+pub(crate) struct ReadTestHookGuard {
+    _lock: std::sync::MutexGuard<'static, ()>,
+}
+
+#[cfg(test)]
+impl Drop for ReadTestHookGuard {
+    fn drop(&mut self) {
+        *READ_TEST_HOOK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+}
+
+#[cfg(test)]
+fn run_read_test_hook(session: &SimlinToolSession) {
+    let hook = READ_TEST_HOOK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    if let Some(hook) = hook {
+        hook(session);
     }
 }
 
@@ -111,6 +200,7 @@ pub unsafe extern "C" fn simlin_tool_session_new(
         ),
         ref_count: AtomicUsize::new(1),
         cancellations: AtomicU64::new(0),
+        edits_waiting: AtomicUsize::new(0),
         #[cfg(test)]
         calls_begun: AtomicU64::new(0),
     }))
@@ -168,36 +258,23 @@ unsafe fn require_session<'a>(
 /// A tool that reads answers the project as it is when the call starts, at
 /// that revision. It holds the session for the call, and the project's
 /// datamodel only while it takes the contents it answers from (shared, not
-/// copied) and their revision: it then answers under the database lock alone,
-/// so a host's hit tests, planners and revision reads, which lock only the
-/// datamodel, never wait behind an analysis. Any other entry point that waits
-/// for the database meanwhile is the person's work, or an edit: an edit
-/// landing (`simlin_project_apply_patch`, an undo's
-/// `simlin_project_replace_contents`, a call of a tool that edits), a
-/// simulation (`simlin_sim_new`), a read of the diagnostics and the others
-/// `SimlinProject::waiting_for_db` lists, which hold the datamodel while they
-/// wait and so keep those readers waiting with them, and a query that takes
-/// the database alone (an equation's rendering, the model's links). So the
-/// call stops for it between units of its work (a slice of a simulation, a
-/// stage of an analysis) and answers a refusal with `"interrupted": true`
-/// that kept nothing: the entry point waits at most one unit. A host that
-/// retries by itself does so once that work is done -- after an edit, at the
-/// next revision -- and never in a loop against a project that stays busy.
+/// copied) and their revision, so what a person does with the project meanwhile
+/// -- an edit, a run, a look at its loops -- waits for no call.
+///
+/// Only a call on the same session does. When that is an edit, the call stops
+/// for it between units of its work (a slice of a simulation, some milliseconds
+/// of a search for loops) and answers a refusal with `"interrupted": true` that
+/// kept nothing. A host that retries by itself does so once the edit is made, and
+/// never in a loop against a session that stays busy.
 ///
 /// A tool that edits (`edit_model`) is a writer, as
-/// `simlin_project_apply_patch` is: it holds the session, the datamodel and
-/// the database for the whole call, so nothing lands between its gate and its
-/// edit, and when the gate passes it makes the edit before it returns
-/// (`simlin_tools::ToolOutput::edited`), the database synced to the
-/// edited project and the contents replaced by it under both locks, which
-/// advances the revision. An edit its gate refuses is a refusal, with
-/// `out_is_error` set; it and an edit that changes nothing leave the project
-/// and its revision as they were. It stops for no other work (it is the work
-/// others wait for), and counts itself among the waiters a
-/// reading call stops for from before it waits for the session: a call on the
-/// same session holds the session for the whole call, and one on another the
-/// database, so either stops at its next checkpoint rather than keep the edit
-/// waiting for the rest of it.
+/// `simlin_project_apply_patch` is: it holds the session and the datamodel for
+/// the whole call, so nothing lands between its gate and its edit, and when the
+/// gate passes it makes the edit before it returns
+/// (`simlin_tools::ToolOutput::edited`), the contents replaced by the edited
+/// project, which advances the revision. An edit its gate refuses is a refusal,
+/// with `out_is_error` set; it and an edit that changes nothing leave the
+/// project and its revision as they were. It stops for no other work.
 ///
 /// A call its host cancels (`simlin_tool_session_cancel`) stops at its
 /// checkpoints and answers a refusal with `"cancelled": true`, which no host
@@ -318,10 +395,8 @@ pub unsafe extern "C" fn simlin_tool_session_call(
     }
 }
 
-/// Answer a call of a tool that reads: the session held for the call, and
-/// the project's contents and database taken as a reader takes them
-/// ([`snapshot`]), so the call answers under the database alone and stops for
-/// work that waits for it.
+/// Answer a call of a tool that reads: the session held for the call, and the
+/// project's contents taken with their revision, with the datamodel released.
 fn answer_read(
     session: &SimlinToolSession,
     project: &crate::SimlinProject,
@@ -330,18 +405,16 @@ fn answer_read(
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Result<simlin_tools::ToolOutput, simlin_tools::UnknownTool> {
     let mut tool_session = session.session.lock().unwrap();
-    // A call cancelled while it waited for the session answers now, before it
-    // waits for the database, which another session's call may hold.
+    // A call cancelled while it waited for the session answers now.
     if cancelled() {
         return Ok(simlin_tools::ToolOutput::cancelled());
     }
-    let (contents, revision, mut db) = snapshot(project);
+    let (contents, revision) = contents_of(project);
     #[cfg(test)]
-    crate::invoke_db_section_test_hook(project);
-    let waiting = || project.is_waited_on();
+    run_read_test_hook(session);
+    let waiting = is_nonzero(&session.edits_waiting);
     let workspace = simlin_tools::Workspace {
         project: &contents,
-        db: &mut db,
         revision,
         waiting: Some(&waiting),
         cancelled: Some(cancelled),
@@ -356,10 +429,9 @@ fn answer_read(
     Ok(output)
 }
 
-/// Answer a call of a tool that edits, and make its edit: the session, the
-/// datamodel and the database held for the whole call, in that order, as an
-/// edit landing holds them, so the gate judges the very contents the edit
-/// then replaces.
+/// Answer a call of a tool that edits, and make its edit: the session and the
+/// datamodel held for the whole call, in that order, so the gate judges the very
+/// contents the edit then replaces.
 fn answer_edit(
     session: &SimlinToolSession,
     project: &crate::SimlinProject,
@@ -367,33 +439,28 @@ fn answer_edit(
     input: &str,
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Result<simlin_tools::ToolOutput, simlin_tools::UnknownTool> {
-    // Counted until it holds the database, which no reading call then does.
-    let waiting = project.count_waiting();
+    // Counted until it holds the session, which no reading call then does.
+    let waiting = session.count_waiting();
     let mut tool_session = session.session.lock().unwrap();
+    drop(waiting);
     // A call cancelled while it waited for the session answers now, before it
-    // waits for the project, whose database another session's call may hold.
+    // waits for the project.
     if cancelled() {
         return Ok(simlin_tools::ToolOutput::cancelled());
     }
     let mut datamodel = project.datamodel.lock().unwrap();
-    let mut db = project.lock_db_with(&datamodel);
-    drop(waiting);
     let revision = datamodel.revision();
     // It is the work other calls stop for, so it stops for none.
     let workspace = simlin_tools::Workspace {
         project: &datamodel,
-        db: &mut db,
         revision,
         waiting: None,
         cancelled: Some(cancelled),
     };
     let mut output = tool_session.call(workspace, name, input)?;
-    // The gate staged on the database and restored it, so it is synced to
-    // the contents the call was given. The edit: the database synced to the
-    // project the call's edit leaves, then the contents replaced by it, which
-    // advances the revision.
+    // The edit: the contents replaced by the project the call's edit leaves,
+    // which advances the revision.
     if let Some(edited) = output.edited.take() {
-        db.sync(&edited);
         datamodel.replace(std::sync::Arc::new(edited));
     }
     Ok(output)
@@ -403,7 +470,7 @@ fn answer_edit(
 /// waiting for the session -- as a host does when what they were for is gone,
 /// such as the window whose analysis a call runs: each stops at its next
 /// checkpoint, between units of its work, or, still waiting for the session,
-/// as it gets it, before it waits for the database, and answers a refusal
+/// as it gets it, and answers a refusal
 /// with `"cancelled": true` that kept nothing, which a host does not retry. A
 /// call made after this returns runs as usual. It returns at once, without
 /// waiting for the calls to stop, and takes no lock, so any thread may make
@@ -476,34 +543,15 @@ pub unsafe extern "C" fn simlin_tool_session_forget_run(
     }
 }
 
-/// The project's contents and revision, taken under the datamodel lock, and
-/// its database, locked, with the datamodel released: what a tool entry point
-/// answers from. The contents are the project's own, shared, so taking them
-/// copies nothing; an edit that lands meanwhile copies them first, as any edit
-/// of shared contents does. The database stays synced to them while it is
-/// held, since a sync needs its lock. The project-wide order, datamodel then
-/// database, is kept, and the first call on a project builds its database
-/// from the contents it locked. When another holder has the database --
-/// another session's call, or a host's query that holds only the database --
-/// the call waits for it with the datamodel released, so the datamodel's
-/// readers answer meanwhile and an edit that comes waits for the database
-/// counted, which a call holding it stops for; then it takes the contents
-/// again.
-fn snapshot(
+/// The project's contents and their revision: what a tool entry point answers
+/// from. The contents are the project's own, shared, so taking them copies
+/// nothing; an edit that lands meanwhile copies them first, as any edit of shared
+/// contents does.
+fn contents_of(
     project: &crate::SimlinProject,
-) -> (
-    std::sync::Arc<simlin_base::datamodel::Project>,
-    u64,
-    crate::DbLock<'_>,
-) {
-    loop {
-        let datamodel = project.datamodel.lock().unwrap();
-        if let Some(db) = project.try_lock_db_for_call(&datamodel) {
-            return (datamodel.shared(), datamodel.revision(), db);
-        }
-        drop(datamodel);
-        project.wait_for_db();
-    }
+) -> (std::sync::Arc<simlin_base::datamodel::Project>, u64) {
+    let datamodel = project.datamodel.lock().unwrap();
+    (datamodel.shared(), datamodel.revision())
 }
 
 /// Write what changed in the session's model since the session's last
@@ -570,11 +618,9 @@ pub unsafe extern "C" fn simlin_tool_session_get_changes(
 /// to `out_revision`, and whether the model has changed since (its diagrams
 /// aside) to `out_stale`; either may be NULL. NULL with `DoesNotExist` when
 /// the session has no such run, and with the reason when the model does not
-/// simulate. A read that must simulate stops, as a tool call does, for an
-/// edit or a simulation that waits for the project, and keeps nothing: NULL
-/// with `Interrupted`, for a host that reads it again once that work is done.
-/// A run the session keeps the results of is read from the contents alone,
-/// so it waits for no work on the database, another session's call among it.
+/// simulate. A read that must simulate stops, as a tool call does, for an edit
+/// that waits for the session, and keeps nothing: NULL with `Interrupted`, for a
+/// host that reads it again once the edit is made.
 /// The handle holds a copy of the run's series.
 ///
 /// # Safety
@@ -615,22 +661,13 @@ pub unsafe extern "C" fn simlin_tool_session_get_run(
 
     let project = &*(*session_ref.model).project;
     let mut tool_session = session_ref.session.lock().unwrap();
-    // A run the session keeps is read from the contents alone, so the read
-    // waits for no one's work on the database (another session's call among
-    // it); only a run that must be made takes the database.
-    let (contents, revision) = {
-        let datamodel = project.datamodel.lock().unwrap();
-        (datamodel.shared(), datamodel.revision())
-    };
+    let (contents, revision) = contents_of(project);
     let results = match tool_session.kept_run_results(&contents, revision, name) {
         Some(kept) => Ok(kept),
         None => {
-            drop(contents);
-            let (contents, revision, mut db) = snapshot(project);
-            let waiting = || project.is_waited_on();
+            let waiting = is_nonzero(&session_ref.edits_waiting);
             let workspace = simlin_tools::Workspace {
                 project: &contents,
-                db: &mut db,
                 revision,
                 waiting: Some(&waiting),
                 cancelled: None,
@@ -677,7 +714,7 @@ pub unsafe extern "C" fn simlin_tool_session_get_run(
 /// "fromTime"?}`, and the specs it set (`start`, `stop`, `dt`, `method`).
 /// The run `"current"`, the model as it is, is always there and is not
 /// listed. What a host's run list, chart picker and "run again" read. Locks
-/// the session and, to take the contents, the datamodel; never the database.
+/// the session and, to take the contents, the datamodel.
 ///
 /// # Safety
 /// - `session` must be a valid pointer to a SimlinToolSession
@@ -707,12 +744,7 @@ pub unsafe extern "C" fn simlin_tool_session_list_runs(
     };
     let project = &*(*session_ref.model).project;
     let mut tool_session = session_ref.session.lock().unwrap();
-    // The listing reads the contents alone, shared and released before it is
-    // made: it waits for no one's work on the database, and builds none.
-    let (contents, revision) = {
-        let datamodel = project.datamodel.lock().unwrap();
-        (datamodel.shared(), datamodel.revision())
-    };
+    let (contents, revision) = contents_of(project);
     let runs = tool_session.runs(&contents, revision);
     drop(tool_session);
     let json = serde_json::to_vec(&runs).expect("a run listing serializes");

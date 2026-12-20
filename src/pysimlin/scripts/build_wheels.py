@@ -67,9 +67,9 @@ def build_libsimlin() -> Path:
     if system not in ("Darwin", "Linux"):
         raise RuntimeError(f"Unsupported platform: {system}")
 
-    # The mimalloc feature swaps in mimalloc as the global allocator: the
-    # engine compile path is allocation-heavy and mimalloc roughly halves
-    # allocator time on native builds (docs/design/engine-performance.md).
+    # The mimalloc feature swaps in mimalloc as the global allocator, which opens
+    # a large Vensim file and finds loops in a fifth less time than the system's
+    # (docs/dev/benchmarks.md).
     subprocess.run(
         ["cargo", "build", "--release", "--features", "mimalloc"], cwd=LIBSIMLIN_DIR, check=True
     )

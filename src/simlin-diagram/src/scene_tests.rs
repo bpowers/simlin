@@ -6,8 +6,7 @@
 //!
 //! The oracle for every number here is the SVG `render_svg` prints for the
 //! same project. The scene describes exactly the drawing that SVG describes,
-//! and the SVG is byte-identical to the web editor's static renderer, so a
-//! scene number is checked against the SVG's printed number by
+//! so a scene number is checked against the SVG's printed number by
 //! [`assert_scene_draws_the_svg`], never against a second statement of the
 //! geometry. The corpus models' scenes are checked the same way in
 //! simlin-tests (`tests/integration/diagram.rs`).
@@ -312,9 +311,7 @@ fn stocks_auxes_and_flows_stack_three_copies_when_arrayed() {
                 .filter(|s| shape_paint(s) == paint)
                 .collect();
             assert_eq!(stacked.len(), copies, "{row} {kind:?}: copies");
-            // `Stock.tsx`, `Auxiliary.tsx` and `Flow.tsx` translate the
-            // sparkline to `cx - arrayedOffset + 1 - w / 2` with width `w - 2`
-            // (`r` for a circle): inside the front copy, the one drawn last.
+            // Results are drawn inside the front copy, the one drawn last.
             let slot = element.sparkline.expect("a stock, aux or flow has a slot");
             let expected = match stacked.last() {
                 Some(SceneShape::Rect(front)) => SparklineSlot {
@@ -414,8 +411,7 @@ fn an_alias_shows_its_targets_ident_and_sparkline_and_a_missing_target_neither()
             target_present,
             "{row}: sparkline slot"
         );
-        // `Alias.tsx` draws one circle, `isArrayed = false`, whatever the
-        // target's equation.
+        // An alias is one circle, whatever its target's equation.
         assert!(!shown.is_arrayed, "{row}");
         assert_eq!(paints(shown), vec![ScenePaint::Alias], "{row}");
         let label = shown.label.as_ref().expect("an alias is labeled");

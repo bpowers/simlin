@@ -14,16 +14,15 @@ Exception: protobuf files must follow standard versioning (we have a DB with ser
 
 | Component             | Language    | Description                                                       | Docs                                        |
 |-----------------------|-------------|-------------------------------------------------------------------|---------------------------------------------|
-| `src/simlin-base`     | Rust        | Data model, identifiers, equation AST, results: what the rest is built on | [CLAUDE.md](/src/simlin-base/CLAUDE.md) |
-| `src/simlin-compiler` | Rust        | Compiles a project in one batch and runs it, for simlin-engine | [CLAUDE.md](/src/simlin-compiler/CLAUDE.md) |
+| `src/simlin-base`     | Rust        | Data model, identifiers, equations as text, results: what the rest is built on | [CLAUDE.md](/src/simlin-base/CLAUDE.md) |
+| `src/simlin-compiler` | Rust        | The engine: compiles, checks and runs a project, and finds its loops | [CLAUDE.md](/src/simlin-compiler/CLAUDE.md) |
 | `src/simlin-diagram`  | Rust        | Draws a diagram: SVG, PNG and the scene display list              | [CLAUDE.md](/src/simlin-diagram/CLAUDE.md)  |
 | `src/simlin-edit`     | Rust        | Patches to a project, diagram gestures, equation views            | [CLAUDE.md](/src/simlin-edit/CLAUDE.md)     |
-| `src/simlin-engine`   | Rust        | Compiles, type-checks, and simulates SD models                    | [CLAUDE.md](/src/simlin-engine/CLAUDE.md)   |
+| `src/simlin-engine`   | Rust        | simlin-compiler for the data model: runs, errors and loops for hosts | [CLAUDE.md](/src/simlin-engine/CLAUDE.md)   |
 | `src/simlin-formats`  | Rust        | Reads and writes XMILE, Vensim, systems, JSON and protobuf files  | [CLAUDE.md](/src/simlin-formats/CLAUDE.md)  |
 | `src/simlin-layout`   | Rust        | Lays out a model's diagram, whole or after an edit                | [CLAUDE.md](/src/simlin-layout/CLAUDE.md)   |
 | `src/simlin-save-check` | Rust      | Whether saving a project in a format keeps what it means          | [CLAUDE.md](/src/simlin-save-check/CLAUDE.md) |
 | `src/simlin-tools`    | Rust        | The agent tool surface: sessions answering tool calls with JSON   | [CLAUDE.md](/src/simlin-tools/CLAUDE.md)    |
-| `src/simlin-wasmgen`  | Rust        | Compiles a model to a self-contained wasm module                  | [CLAUDE.md](/src/simlin-wasmgen/CLAUDE.md)  |
 | `src/libsimlin`       | Rust        | Flat C FFI to simlin-engine (WASM, CGo, C/C++)                    | [CLAUDE.md](/src/libsimlin/CLAUDE.md)       |
 | `src/simlin-mcp-core` | Rust        | Transport-agnostic MCP tool surface (`ProjectAccess` trait, rmcp `ServerHandler`) | [CLAUDE.md](/src/simlin-mcp-core/CLAUDE.md) |
 | `src/simlin-mcp`      | Rust/JS     | Stdio MCP server for AI assistants (`@simlin/mcp` npm)            | [CLAUDE.md](/src/simlin-mcp/CLAUDE.md)      |
@@ -100,13 +99,13 @@ Lean on the pre-commit hook: run `git commit ...` and fix reported problems rath
 ## Hard Rules
 
 IMPORTANT: Simple, general, testable, maintainable code is better than preserving an interface.
-There are NO places where VM bytecode is serialized to disk; backwards compatibility is ONLY needed for protobufs.
+What a model compiles to is NEVER written to disk; backwards compatibility is ONLY needed for protobufs.
 
 **CRITICAL**: ALL work must follow test-driven development targeting 95%+ code coverage.
 For TypeScript, follow the functional core / imperative shell pattern.
 
 **CRITICAL**: Individual unit tests must complete in a few seconds on a debug build.
-`cargo test --workspace` runs under a 3-minute wall-clock cap in both pre-commit and CI.
+`cargo test --workspace` runs under a 4-minute wall-clock cap in both pre-commit and CI.
 Do not test production threshold gates by building fixtures large enough to trip them -- use a test-only override and a tiny fixture.
 See [docs/dev/rust.md](/docs/dev/rust.md#test-time-budgets) for details.
 

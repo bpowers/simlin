@@ -59,7 +59,7 @@ Some major components are:
 - `simlin_project_ref/unref`: Reference counting
 
 ### Simulation Operations
-- `simlin_sim_new`: Create a simulation from a model (`enable_ltm` turns on Loops That Matter analysis)
+- `simlin_sim_new`: Create a simulation from a model
 - `simlin_sim_run_to`: Run simulation to a specific time
 - `simlin_sim_run_to_end`: Complete the simulation
 - `simlin_sim_reset`: Reset to initial conditions
@@ -68,11 +68,12 @@ Some major components are:
 - `simlin_sim_get_value`: Get current variable value
 - `simlin_sim_set_value`: Modify variable value
 - `simlin_sim_get_series`: Retrieve complete time series
-- `simlin_sim_get_varnames`: List all variables
+- `simlin_sim_get_var_names`: List all variables
 
 ### Analysis Operations
-- `simlin_analyze_get_loops`: Detect feedback loops
-- `simlin_analyze_get_rel_loop_score`: Calculate loop importance
+- `simlin_analyze_get_loops`: The feedback loops that a model's equations make
+- `simlin_analyze_get_loops_runtime`: The loops of a run, with the scores of each and when each led
+- `simlin_analyze_get_links`: The links between variables, with the scores that a run gives them
 
 ### Memory Management
 - `simlin_malloc/free`: WebAssembly memory allocation
@@ -81,7 +82,10 @@ Some major components are:
 
 ## Error Handling
 
-All functions that can fail return an error code corresponding to the simlin-engine `ErrorCode` enum. Use `simlin_error_str` to get human-readable error descriptions. Common error codes include:
+A function that can fail takes an `out_error`, which it sets to a `SimlinError` when it does: `simlin_error_get_code` has its code, of the engine's `ErrorCode` enum, and `simlin_error_get_message` says what is wrong.
+Free it with `simlin_error_free`.
+`simlin_error_str` describes a code by itself.
+Common codes include:
 
 - `NoError` (0): Success
 - `DoesNotExist`: Variable or model not found
@@ -102,5 +106,4 @@ The library uses reference counting to ensure memory safety across the FFI bound
 
 The engine uses canonicalized names internally (lowercase, spaces → underscores). The FFI layer handles canonicalization automatically, but be aware that:
 - `"Infectious"` and `"infectious"` resolve to the same variable (variable names are case-insensitive)
-- The API tries exact matches first, then suffix matches for module-qualified names
-- Use `simlin_sim_get_varnames()` to see the exact names the engine recognizes
+- Use `simlin_sim_get_var_names()` to see the exact names the engine recognizes

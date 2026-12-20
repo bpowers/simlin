@@ -102,20 +102,24 @@ fi
 #    component renders inside a closed shadow root, so document-level CSS from
 #    the embedding page cannot style it; sd-component.js links this exact file
 #    into the shadow tree.
+#
+#    An embed is a still picture, and other people's pages load whatever its
+#    entry imports. KaTeX comes with the editor alone (its equations), so
+#    finding it here means that the whole editor is in the bundle.
 if [ ! -f public/static/css/sd-component.css ]; then
     fail "public/static/css/sd-component.css missing (closed-shadow web component would render without its stylesheet)"
 else
     size=$(wc -c < public/static/css/sd-component.css)
     if [ "$size" -lt 1024 ]; then
         fail "public/static/css/sd-component.css is suspiciously small ($size bytes)"
-    elif ! LC_ALL=C grep -q 'simlinCanvas' public/static/css/sd-component.css; then
-        fail "public/static/css/sd-component.css does not contain expected diagram canvas styles"
+    elif ! LC_ALL=C grep -q '\.still-' public/static/css/sd-component.css; then
+        fail "public/static/css/sd-component.css does not contain the still picture's styles (src/diagram/StaticDiagram.module.css)"
     elif ! LC_ALL=C grep -q -- '--color-primary' public/static/css/sd-component.css; then
         fail "public/static/css/sd-component.css does not contain expected theme styles"
-    elif ! LC_ALL=C grep -q 'KaTeX_Main' public/static/css/sd-component.css; then
-        fail "public/static/css/sd-component.css does not contain expected KaTeX styles"
+    elif LC_ALL=C grep -qi 'katex' public/static/css/sd-component.css public/static/js/sd-component.js; then
+        fail "sd-component carries KaTeX, so the embed imports the editor (src/diagram/HostedDiagram.tsx must not)"
     else
-        pass "public/static/css/sd-component.css exists and contains editor styles ($size bytes)"
+        pass "public/static/css/sd-component.css exists, and contains the still picture's styles and not the editor's ($size bytes)"
     fi
 fi
 

@@ -381,7 +381,7 @@ fn as_a_tool_edits_it(
     let patch: simlin_base::project_patch::ProjectPatch = patch.into();
     apply_patch(&mut tool, patch.clone()).expect("the patch lands");
     let name = tool.models[0].name.clone();
-    let laid_out = simlin_layout::incremental_layout(&before, &tool, &name, &patch.models[0], None)
+    let laid_out = simlin_layout::incremental_layout(&before, &tool, &name, &patch.models[0])
         .expect("the edit is laid out");
     tool.models[0].views[0] = View::StockFlow(laid_out);
     tool
@@ -515,7 +515,7 @@ fn a_variable_added_to_any_corpus_file_is_on_its_sheet_with_its_arrow() {
 
 /// Every corpus file of several views, opened.
 fn files_of_several_views() -> Vec<(String, datamodel::Project)> {
-    let files: Vec<_> = crate::test_helpers::corpus()
+    let files: Vec<_> = crate::corpus::corpus()
         .into_iter()
         .map(|path| format!("../../{path}"))
         .filter(|path| path.ends_with(".mdl"))

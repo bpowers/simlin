@@ -26,7 +26,9 @@
 //! same loop read from any run, at any revision, from a run's scores or from
 //! structure, has one id; the same nodes in the other direction are another
 //! loop; and so are two loops between the same variables of which one passes
-//! through a builtin (`level - SMTH1(level, 3)`).
+//! through a builtin (`level - SMTH1(level, 3)`). The loops that the elements of an
+//! array have alike are one, by its variables without elements, and the one of an
+//! element has that id with the element: `L1[north]`.
 
 use std::collections::HashMap;
 
@@ -37,13 +39,11 @@ use schemars::JsonSchema;
 
 use simlin_base::common::ErrorCode;
 use simlin_base::datamodel;
-use simlin_engine::db::{
-    Diagnostic, DiagnosticCategory, DiagnosticError, DiagnosticSeverity, LtmOverlay,
-};
-use simlin_engine::errors::format_diagnostic_with_datamodel;
-use simlin_engine::simulation::{Compilation, diagnostics};
+use simlin_engine::Compilation;
+use simlin_engine::errors::{format_diagnostic_with_datamodel, variable_equation_text};
+use simlin_engine::{Diagnostic, DiagnosticCategory, DiagnosticError, DiagnosticSeverity};
 
-use super::{ResolvedModel, Workspace};
+use super::Workspace;
 
 /// Whether a diagnostic stops the model from simulating or only warns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -79,10 +79,6 @@ pub enum DiagnosticCategoryName {
     UnitDefinition,
     /// An equation whose computed units disagree with its declared units.
     UnitConsistency,
-    /// A contradiction among the units the model's equations imply.
-    UnitInference,
-    /// A construct the compiler refuses.
-    Assembly,
     /// A value a run produces that is not a number: what an edit's gate
     /// finds in the run, where the engine's diagnostics are silent.
     Value,
@@ -95,8 +91,6 @@ impl From<DiagnosticCategory> for DiagnosticCategoryName {
             DiagnosticCategory::Model => DiagnosticCategoryName::Model,
             DiagnosticCategory::UnitDefinition => DiagnosticCategoryName::UnitDefinition,
             DiagnosticCategory::UnitConsistency => DiagnosticCategoryName::UnitConsistency,
-            DiagnosticCategory::UnitInference => DiagnosticCategoryName::UnitInference,
-            DiagnosticCategory::Assembly => DiagnosticCategoryName::Assembly,
         }
     }
 }
@@ -131,6 +125,23 @@ struct DiagnosticKey {
     reason: Option<String>,
     /// Which of the rows alike in all of the above this is, in report order.
     occurrence: usize,
+}
+
+/// The key of the loop that an element of an array has, of those of `key`: `north`,
+/// or `north > south` for one that goes through both, however it is spelled.
+pub(crate) fn of_element(key: &[String], element: &str) -> Vec<String> {
+    let each = element.split('>').map(super::series::element_key);
+    let mark = format!("[{}]", each.collect::<Vec<_>>().join(" > "));
+    key.iter().cloned().chain([mark]).collect()
+}
+
+/// The parts of a loop's key: what those of all elements have, and which element's
+/// it is as its id has it, or nothing.
+fn and_element(key: &[String]) -> (&[String], &str) {
+    match key.split_last() {
+        Some((mark, all)) if mark.starts_with('[') => (all, mark),
+        _ => (key, ""),
+    }
 }
 
 /// The ids a session has given out.
@@ -169,23 +180,30 @@ impl Evidence {
         format!("T{number}")
     }
 
-    /// The cycle, in canonical rotation, of the loop this session calls `id`.
-    pub(crate) fn loop_key(&self, id: &str) -> Option<&[String]> {
+    /// The cycle, in canonical rotation, of the loop this session calls `id`: of
+    /// that of an element of an array ([`of_element`]), whether or not it has one.
+    pub(crate) fn loop_key(&self, id: &str) -> Option<Vec<String>> {
+        let (id, element) = match id.split_once('[') {
+            Some((id, rest)) => (id.trim_end(), Some(rest.strip_suffix(']')?)),
+            None => (id, None),
+        };
         let number: u32 = id.strip_prefix('L')?.parse().ok()?;
-        self.loops
-            .iter()
-            .find(|&(_, &n)| n == number)
-            .map(|(key, _)| key.as_slice())
+        let (key, _) = self.loops.iter().find(|&(_, &n)| n == number)?;
+        Some(match element {
+            Some(element) => of_element(key, element),
+            None => key.clone(),
+        })
     }
 
     /// The id of the loop whose cycle, in canonical rotation, is `key`.
     pub(crate) fn loop_id(&mut self, key: &[String]) -> String {
+        let (key, element) = and_element(key);
         let next = &mut self.next_loop;
         let number = *self.loops.entry(key.to_vec()).or_insert_with(|| {
             *next += 1;
             *next
         });
-        format!("L{number}")
+        format!("L{number}{element}")
     }
 
     /// The ids loops would be given, without giving any: for fitting an
@@ -233,31 +251,31 @@ impl Evidence {
             .collect()
     }
 
-    /// The model's diagnostics as the engine collects them (the model as
-    /// written, without the LTM overlay: an analysis's advisories belong to
-    /// the analysis), each under its id. Project-level diagnostics, which
+    /// The model's diagnostics as the engine collects them (an
+    /// analysis's advisories belong to the analysis), each under its id. Project-level diagnostics, which
     /// belong to no model, are the model's too, since they stop it compiling.
     /// Where none of these is an error and the model does not run all the same,
     /// for its clock or for a model that it uses, that is one.
     pub(crate) fn report_diagnostics(
         &mut self,
         ws: &Workspace<'_>,
-        resolved: &ResolvedModel<'_>,
+        model: &datamodel::Model,
     ) -> Vec<DiagnosticReport> {
-        let model_name = simlin_base::canonicalize(&resolved.model.name).into_owned();
-        let mut own: Vec<Diagnostic> =
-            diagnostics(ws.db, resolved.source_project, ws.project, LtmOverlay::Off)
-                .into_iter()
-                .filter(|d| d.model.is_empty() || simlin_base::canonicalize(&d.model) == model_name)
-                .collect();
+        let model_name = simlin_base::canonicalize(&model.name).into_owned();
+        let compilation = Compilation::new(ws.project, &model_name);
+        let mut own: Vec<Diagnostic> = compilation
+            .diagnostics(ws.project)
+            .iter()
+            .filter(|d| d.model.is_empty() || simlin_base::canonicalize(&d.model) == model_name)
+            .cloned()
+            .collect();
         let is_error = |d: &Diagnostic| d.severity == DiagnosticSeverity::Error;
         if !own.iter().any(is_error)
-            && let Some(why) = Compilation::new(ws.project, &model_name).refusal()
+            && let Some(why) = compilation.refusal()
         {
             let row = Diagnostic {
                 model: String::new(),
                 variable: None,
-                owner: None,
                 severity: DiagnosticSeverity::Error,
                 error: DiagnosticError::Model(why),
             };
@@ -265,13 +283,13 @@ impl Evidence {
         }
         let described: Vec<Described> = own
             .iter()
-            .map(|diagnostic| describe(diagnostic, ws.project, resolved.model))
+            .map(|diagnostic| describe(diagnostic, ws.project, model))
             .collect();
         let ids = self.diagnostic_ids(described.iter().map(Described::identity));
         described
             .into_iter()
             .zip(ids)
-            .map(|(described, id)| described.report(id, resolved.model))
+            .map(|(described, id)| described.report(id, model))
             .collect()
     }
 }
@@ -287,8 +305,9 @@ pub(crate) struct LoopIdPreview<'a> {
 
 impl LoopIdPreview<'_> {
     pub(crate) fn loop_id(&mut self, key: &[String]) -> String {
+        let (key, element) = and_element(key);
         if let Some(number) = self.evidence.loops.get(key) {
-            return format!("L{number}");
+            return format!("L{number}{element}");
         }
         let position = match self.unnamed.iter().position(|k| k == key) {
             Some(position) => position,
@@ -297,7 +316,8 @@ impl LoopIdPreview<'_> {
                 self.unnamed.len() - 1
             }
         };
-        format!("L{}", self.evidence.next_loop as usize + position + 1)
+        let number = self.evidence.next_loop as usize + position + 1;
+        format!("L{number}{element}")
     }
 }
 
@@ -395,46 +415,6 @@ pub(crate) fn describe(
     }
 }
 
-/// `text`, an engine message, with each name of a hidden variable the
-/// compiler made said as what it stands for: one the special-stock build
-/// added (`$conv$belt$len`, "the transit time of the conveyor 'belt'",
-/// `conveyor_compile::describe_helper`), and one a parse made for a call or
-/// an argument (`$⁚x⁚0⁚smth1`, "the SMTH1 in 'x'", `capture::synthetic_parent`),
-/// with whatever of the instance it reads (`·output`). An agent can pass no
-/// such name back to a tool, and wrote none of them.
-pub(crate) fn explain_helpers(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find('$') {
-        out.push_str(&rest[..at]);
-        let tail = &rest[at..];
-        // A helper's name runs to the first character no name of one holds;
-        // it starts with the `$` itself, so it is never empty.
-        let end = tail
-            .char_indices()
-            .find(|&(_, c)| {
-                !(c.is_alphanumeric() || matches!(c, '_' | '$' | '⁚' | '\u{00B7}' | ','))
-            })
-            .map_or(tail.len(), |(i, _)| i);
-        let name = tail[..end].trim_end_matches(',');
-        let end = name.len();
-        let helper = name.split('\u{00B7}').next().unwrap_or(name);
-        let described = simlin_engine::conveyor_compile::describe_helper(name).or_else(|| {
-            simlin_engine::capture::synthetic_parent(helper).map(|(parent, part)| {
-                if part.starts_with("arg") {
-                    format!("a part of the equation of '{parent}'")
-                } else {
-                    format!("the {} in '{parent}'", part.to_uppercase())
-                }
-            })
-        });
-        out.push_str(described.as_deref().unwrap_or(name));
-        rest = &tail[end..];
-    }
-    out.push_str(rest);
-    out
-}
-
 /// A variable's name as the model spells it, for a name the engine reports
 /// canonically; the name itself when the model has no such variable.
 pub(crate) fn display_name(model: &datamodel::Model, name: &str) -> String {
@@ -459,16 +439,8 @@ fn quoted_span(
     let var = model.get_variable(formatted.variable_name.as_deref()?)?;
     let text = match diagnostic.category() {
         DiagnosticCategory::UnitDefinition => var.get_units()?.clone(),
-        DiagnosticCategory::Equation => match var.get_equation()? {
-            datamodel::Equation::Scalar(eqn) | datamodel::Equation::ApplyToAll(_, eqn) => {
-                eqn.clone()
-            }
-            datamodel::Equation::Arrayed(..) => return None,
-        },
-        DiagnosticCategory::Model
-        | DiagnosticCategory::UnitConsistency
-        | DiagnosticCategory::UnitInference
-        | DiagnosticCategory::Assembly => return None,
+        DiagnosticCategory::Equation => variable_equation_text(var, diagnostic.element())?,
+        DiagnosticCategory::Model | DiagnosticCategory::UnitConsistency => return None,
     };
     let (start, end) = (
         formatted.start_offset as usize,
@@ -479,13 +451,19 @@ fn quoted_span(
     } else {
         None
     };
-    Some(match span {
+    let quote = match span {
         Some(span) if !span.trim().is_empty() => format!(
             "at `{}` in `{}`",
             window(span, 0, span.len(), QUOTE_CHARS / 2),
             window(&text, start, end, QUOTE_CHARS)
         ),
         _ => format!("in `{}`", window(&text, 0, 0, QUOTE_CHARS)),
+    };
+    // Which of an array's equations it is.
+    let is_one_of_many = matches!(var.get_equation(), Some(datamodel::Equation::Arrayed(..)));
+    Some(match diagnostic.element() {
+        Some(element) if is_one_of_many => format!("{quote} of [{element}]"),
+        _ => quote,
     })
 }
 

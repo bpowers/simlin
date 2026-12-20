@@ -16,7 +16,7 @@ npm install @simlin/core
 import { Project, Variable, projectFromJson } from '@simlin/core/datamodel';
 import { canonicalize } from '@simlin/core/canonicalize';
 import { Series, defined, exists } from '@simlin/core/common';
-import { first, last, getOrThrow } from '@simlin/core/collections';
+import { first, last } from '@simlin/core/collections';
 import { ErrorCode, errorCodeDescription } from '@simlin/core/errors';
 ```
 

@@ -366,10 +366,10 @@ fn test_project_serialize() {
         assert!(!model2.is_null());
 
         err = ptr::null_mut();
-        let sim1 = simlin_sim_new(model1, false, &mut err as *mut *mut SimlinError);
+        let sim1 = simlin_sim_new(model1, &mut err as *mut *mut SimlinError);
         assert!(err.is_null());
         err = ptr::null_mut();
-        let sim2 = simlin_sim_new(model2, false, &mut err as *mut *mut SimlinError);
+        let sim2 = simlin_sim_new(model2, &mut err as *mut *mut SimlinError);
         assert!(err.is_null());
         assert!(!sim1.is_null());
         assert!(!sim2.is_null());
@@ -451,9 +451,6 @@ fn test_project_serialize_with_ltm() {
         let proj = simlin_project_open_protobuf(buf.as_ptr(), buf.len(), &mut err);
         assert!(!proj.is_null());
 
-        // LTM will be enabled when creating simulation
-
-        // Serialize the project (should NOT include LTM variables)
         let mut output: *mut u8 = std::ptr::null_mut();
         let mut output_len: usize = 0;
         err = ptr::null_mut();
@@ -484,10 +481,10 @@ fn test_project_serialize_with_ltm() {
         assert!(!model2.is_null());
 
         err = ptr::null_mut();
-        let sim1 = simlin_sim_new(model1, true, &mut err as *mut *mut SimlinError); // Has LTM
+        let sim1 = simlin_sim_new(model1, &mut err as *mut *mut SimlinError);
         assert!(err.is_null());
         err = ptr::null_mut();
-        let sim2 = simlin_sim_new(model2, false, &mut err as *mut *mut SimlinError); // No LTM
+        let sim2 = simlin_sim_new(model2, &mut err as *mut *mut SimlinError);
         assert!(err.is_null());
 
         // Run both
@@ -498,8 +495,7 @@ fn test_project_serialize_with_ltm() {
         simlin_sim_run_to_end(sim2, &mut err as *mut *mut SimlinError);
         assert!(err.is_null());
 
-        // Both original models should have the same number of variables
-        // (they're from the same serialized project without LTM augmentation)
+        // A run adds nothing to its model.
         let mut var_count1: usize = 0;
         err = ptr::null_mut();
         simlin_model_get_var_count(

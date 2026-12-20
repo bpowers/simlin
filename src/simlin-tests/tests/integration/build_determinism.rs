@@ -7,32 +7,26 @@
 //! A model file is opened twice in one process and every artifact is built
 //! from each open. Two `HashMap`s of the same contents iterate in different
 //! orders within a process (each takes its own `RandomState`), so an artifact
-//! that differs between the two builds took its order from a map: the class
-//! the salsa layer's "never let `HashMap` iteration order reach a cached value
-//! or the compiled artifact" rule is about, held here on the surfaces a host
-//! reads rather than on one query.
+//! that differs between the two builds took its order from a map.
 //!
 //! The artifacts are the import warnings, the protobuf, JSON, XMILE and MDL
-//! saves, the diagnostics as hosts format them, the causal links (collapsed
-//! and raw), the wasm blob and its layout, the results as TSV, and the loop
-//! analysis. One listed in [`artifacts`] is covered; a surface added to the
-//! engine is not until it is listed there.
+//! saves, the diagnostics as hosts format them, what each variable reads, the
+//! results as TSV, and the links and the loops. One listed in [`artifacts`] is
+//! covered; a surface added to the engine is not until it is listed there.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::BufReader;
 
 use simlin_base::datamodel::Project;
-use simlin_engine::db::{
-    LtmOverlay, SimlinDb, collect_all_diagnostics, compile_project_incremental,
-    sync_from_datamodel_incremental,
-};
+use simlin_engine::loops;
+use simlin_engine::{Compilation, reads};
 use simlin_formats::buffa::Message;
 
-use crate::test_helpers::corpus;
+use crate::corpus::corpus;
 
-/// Loop analysis compiles the model under the LTM overlay and searches its
-/// loops, so only files up to this size take it.
+/// Loop analysis runs the model and searches its loops, so only files up to this size
+/// take it.
 const LOOP_ANALYSIS_MAX_BYTES: usize = 20 * 1024;
 
 fn open(path: &str, bytes: &[u8]) -> Option<(Project, Vec<String>)> {
@@ -78,91 +72,39 @@ fn artifacts(path: &str, bytes: &[u8]) -> Option<BTreeMap<&'static str, Vec<u8>>
     } else {
         project.models.first().map(|m| m.name.clone())?
     };
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, &project, None);
-
-    let diagnostics = collect_all_diagnostics(&db, sync.project, LtmOverlay::Off);
-    let formatted = simlin_engine::errors::collect_formatted_errors(&diagnostics, &project);
+    let lines = |lines: Vec<String>| lines.join("\n").into_bytes();
+    let compilation = Compilation::new(&project, &main);
+    let formatted = simlin_engine::errors::collect_formatted_errors(
+        compilation.diagnostics(&project),
+        &project,
+    );
     out.insert(
         "diagnostics",
-        formatted
-            .errors
-            .iter()
-            .map(|e| format!("{e:?}"))
-            .collect::<Vec<_>>()
-            .join("\n")
-            .into_bytes(),
+        lines(formatted.errors.iter().map(|e| format!("{e:?}")).collect()),
+    );
+    out.insert(
+        "reads",
+        format!("{:?}", reads(&project, &main)).into_bytes(),
     );
 
-    // The links before compiling, as a host's structural query reads them. A
-    // module cycle is refused before any recursive query runs.
-    if simlin_engine::db::project_module_graph(&db, sync.project)
-        .cycle_error_from(&main)
-        .is_none()
-        && let Some(model) = sync
-            .project
-            .models(&db)
-            .get(simlin_base::canonicalize(&main).as_ref())
+    if let Ok(simulation) = compilation.simulation()
+        && let Ok(mut run) = simulation.run()
+        && run.run_to_end().is_ok()
     {
-        for (name, internal) in [("links", false), ("links (internal)", true)] {
-            let links =
-                simlin_engine::analysis::model_links(&db, *model, sync.project, None, internal);
+        if bytes.len() <= LOOP_ANALYSIS_MAX_BYTES {
+            let links = loops::links_of(&run.history()).map(|of| of.links);
+            let links = links.unwrap_or_default();
             out.insert(
-                name,
-                links
-                    .iter()
-                    .map(|l| format!("{} -> {} {:?}", l.from, l.to, l.polarity))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-                    .into_bytes(),
+                "links",
+                lines(links.iter().map(|l| format!("{l:?}")).collect()),
             );
+            let found = loops::analyze(&compilation, None).list();
+            let told = found.loops.iter().map(|l| format!("{l:?}")).collect();
+            out.insert("loop analysis", lines(told));
         }
-    }
-
-    if let Ok(compiled) = compile_project_incremental(&db, sync.project, &main, LtmOverlay::Off) {
-        if let Ok(artifact) = simlin_wasmgen::compile_simulation(&compiled) {
-            out.insert("wasm blob", artifact.wasm);
-            out.insert("wasm layout", artifact.layout.serialize());
-        }
-        if let Ok(mut vm) = simlin_engine::Vm::new(compiled)
-            && vm.run_to_end().is_ok()
-        {
-            let mut tsv = Vec::new();
-            if vm.into_results().write_tsv(&mut tsv, None).is_ok() {
-                out.insert("results tsv", tsv);
-            }
-        }
-    }
-
-    if bytes.len() <= LOOP_ANALYSIS_MAX_BYTES {
-        let mut db = SimlinDb::default();
-        let sync = sync_from_datamodel_incremental(&mut db, &project, None);
-        if let Ok(analysis) =
-            simlin_engine::analysis::analyze_model(&project, &mut db, sync.project, &main, None)
-        {
-            let mut text = String::new();
-            for l in &analysis.loop_dominance {
-                text.push_str(&format!(
-                    "{} {:?} {} {:?} {:?} {:?}\n",
-                    l.loop_id,
-                    l.name,
-                    l.polarity,
-                    l.variables,
-                    l.partition,
-                    l.importance.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
-                ));
-            }
-            for p in &analysis.dominant_loops_by_period {
-                text.push_str(&format!(
-                    "{} {} {:?} {}\n",
-                    p.start,
-                    p.end,
-                    p.dominant_loops,
-                    p.combined_score.to_bits()
-                ));
-            }
-            text.push_str(&format!("{:?}", analysis.analysis_error));
-            out.insert("loop analysis", text.into_bytes());
+        let mut tsv = Vec::new();
+        if run.into_results().write_tsv(&mut tsv, None).is_ok() {
+            out.insert("results tsv", tsv);
         }
     }
     Some(out)

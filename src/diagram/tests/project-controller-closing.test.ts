@@ -22,6 +22,7 @@ import {
   type FakeEngine,
   type FakeEngineOptions,
 } from './fake-engine';
+import { editView } from './support/view-edit';
 
 type Save = ProjectControllerConfig['save'];
 
@@ -83,7 +84,7 @@ function edit({ controller }: Desk, equation: string): Promise<boolean> {
 function move({ controller }: Desk, dx: number): Promise<boolean> {
   const view = controller.getView() as StockFlowView;
   const elements = view.elements.map((el) => ('x' in el ? { ...el, x: el.x + dx } : el));
-  return controller.enqueueViewEdit({ label: 'move', nextView: { ...view, elements } as StockFlowView });
+  return editView(controller, 'move', { ...view, elements } as StockFlowView);
 }
 
 const unsaved = ({ controller }: Desk): boolean => controller.getSnapshot().unsaved;

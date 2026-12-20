@@ -5,19 +5,17 @@
 
 // Allocator A/B benchmark for the libsimlin wasm bundle, on the heaviest model
 // we have (C-LEARN v77, ~53k MDL lines). It drives the public @simlin/engine
-// API exactly as the app does -- Project.openVensim (parse + salsa sync),
-// Model.simulate (salsa compile + Vm::new), Sim.runToEnd, then every series
-// and, with LTM, the link scores -- and times each stage per bundle. The
-// compile stage is the allocator-bound one (tens of millions of small,
-// short-lived allocations on this model), which is why bundles built with
+// API exactly as the app does -- Project.openVensim, Model.simulate (the
+// compile), Sim.runToEnd, then every series and the link scores -- and times
+// each stage per bundle. Opening the file is what an allocator matters to (many
+// small things that are made and dropped), which is why bundles built with
 // different global allocators are compared here rather than on a synthetic
 // allocation loop.
 //
 // Usage:
 //   node src/engine/bench/clearn-alloc.mjs [options] NAME=PATH.wasm [NAME=PATH.wasm ...]
-//     --iters N        measured iterations per bundle and LTM mode (default 10)
+//     --iters N        measured iterations per bundle (default 10)
 //     --warmup N       discarded iterations before measuring (default 2)
-//     --ltm MODE       on | off | both (default both)
 //     --model PATH     a Vensim .mdl (default: C-LEARN v77)
 //     --count-grows    rewrite each bundle so every `memory.grow` also bumps an
 //                      exported counter (needs `wasm-tools` on PATH); the
@@ -59,7 +57,6 @@ const { values: opts, positionals } = parseArgs({
   options: {
     iters: { type: 'string', default: '10' },
     warmup: { type: 'string', default: '2' },
-    ltm: { type: 'string', default: 'both' },
     model: { type: 'string', default: DEFAULT_MODEL },
     'count-grows': { type: 'boolean', default: false },
     json: { type: 'string' },
@@ -69,7 +66,7 @@ const { values: opts, positionals } = parseArgs({
 });
 
 if (opts.help || positionals.length === 0) {
-  console.error('usage: clearn-alloc.mjs [--iters N] [--warmup N] [--ltm on|off|both] [--model PATH]');
+  console.error('usage: clearn-alloc.mjs [--iters N] [--warmup N] [--model PATH]');
   console.error('                        [--count-grows] [--json PATH] NAME=PATH.wasm [NAME=PATH.wasm ...]');
   process.exit(positionals.length === 0 ? 2 : 0);
 }
@@ -78,10 +75,6 @@ const iters = Number.parseInt(opts.iters, 10);
 const warmup = Number.parseInt(opts.warmup, 10);
 if (!Number.isInteger(iters) || iters < 1 || !Number.isInteger(warmup) || warmup < 0) {
   throw new Error(`--iters must be >= 1 and --warmup >= 0 (got ${opts.iters}, ${opts.warmup})`);
-}
-const ltmModes = { on: [true], off: [false], both: [true, false] }[opts.ltm];
-if (ltmModes === undefined) {
-  throw new Error(`--ltm must be on, off or both (got ${opts.ltm})`);
 }
 
 /**
@@ -136,7 +129,7 @@ function parseBundleArg(arg, tmpDir) {
   return { name, wasmPath, growSites, sizeBytes: fs.statSync(wasmPath).size };
 }
 
-/** Upper-middle element of the sorted samples, matching tests/bench-stats.ts. */
+/** Upper-middle element of the sorted samples. */
 function median(xs) {
   const sorted = [...xs].sort((a, b) => a - b);
   return sorted[sorted.length >> 1];
@@ -152,7 +145,7 @@ function pages() {
  * grow counts (exact when instrumented; otherwise a lower bound from buffer
  * identity changes observed between stages).
  */
-async function runOnce(module, modelBytes, enableLtm) {
+async function runOnce(module, modelBytes) {
   const ms = {};
   const pagesAfter = {};
   let bufferChanges = 0;
@@ -177,7 +170,7 @@ async function runOnce(module, modelBytes, enableLtm) {
 
   const project = await stage('open', () => Project.openVensim(modelBytes));
   const model = await project.mainModel();
-  const sim = await stage('compile', () => model.simulate({}, { enableLtm, engine: 'vm' }));
+  const sim = await stage('compile', () => model.simulate());
   await stage('run', () => sim.runToEnd());
   const stepCount = await sim.getStepCount();
   const names = await sim.getVarNames();
@@ -186,11 +179,9 @@ async function runOnce(module, modelBytes, enableLtm) {
       await sim.getSeries(name);
     }
   });
-  if (enableLtm) {
-    const links = await stage('links', () => sim.getLinks());
-    if (links.length === 0) {
-      throw new Error('LTM run produced no links');
-    }
+  const links = await stage('links', () => sim.getLinks());
+  if (links.length === 0) {
+    throw new Error('the run has no links');
   }
   await stage('dispose', async () => {
     await sim.dispose();
@@ -223,8 +214,8 @@ function fmtMiB(pagesCount) {
   return ((pagesCount * WASM_PAGE) / (1024 * 1024)).toFixed(1);
 }
 
-function printTable(bundles, enableLtm, samples) {
-  const stages = ['open', 'compile', 'run', 'series', ...(enableLtm ? ['links'] : []), 'dispose', 'total'];
+function printTable(bundles, samples) {
+  const stages = ['open', 'compile', 'run', 'series', 'links', 'dispose', 'total'];
   const head = ['stage'];
   const align = ['---'];
   for (const [i, b] of bundles.entries()) {
@@ -277,7 +268,7 @@ function printTable(bundles, enableLtm, samples) {
   const first = base[0];
   console.log('');
   console.log(
-    `### ${path.basename(opts.model)}, LTM ${enableLtm ? 'on' : 'off'}: ${iters} iterations after ${warmup} warm-up, ` +
+    `### ${path.basename(opts.model)}: ${iters} iterations after ${warmup} warm-up, ` +
       `node ${process.version} (V8 ${process.versions.v8}), ${first.varCount} variables x ${first.stepCount} steps`,
   );
   console.log('');
@@ -306,29 +297,25 @@ async function main() {
       b.module = await compileBundle(b);
     }
 
-    const all = {};
-    for (const enableLtm of ltmModes) {
-      const samples = Object.fromEntries(bundles.map((b) => [b.name, []]));
-      for (let i = 0; i < warmup + iters; i++) {
-        for (const b of bundles) {
-          if (typeof globalThis.gc === 'function') {
-            globalThis.gc();
-          }
-          const sample = await runOnce(b.module, modelBytes, enableLtm);
-          if (i >= warmup) {
-            samples[b.name].push(sample);
-          }
-          process.stderr.write(
-            `${enableLtm ? 'ltm ' : 'nol '}${i < warmup ? 'warm' : 'iter'} ${String(i + 1).padStart(2)} ${b.name.padEnd(12)} ` +
-              `open ${fmtMs(sample.ms.open).padStart(5)}  compile ${fmtMs(sample.ms.compile).padStart(5)}  ` +
-              `run ${fmtMs(sample.ms.run).padStart(5)}  total ${fmtMs(sample.ms.total).padStart(5)} ms  ` +
-              `pages ${String(sample.peakPages).padStart(5)}\n`,
-          );
+    const samples = Object.fromEntries(bundles.map((b) => [b.name, []]));
+    for (let i = 0; i < warmup + iters; i++) {
+      for (const b of bundles) {
+        if (typeof globalThis.gc === 'function') {
+          globalThis.gc();
         }
+        const sample = await runOnce(b.module, modelBytes);
+        if (i >= warmup) {
+          samples[b.name].push(sample);
+        }
+        process.stderr.write(
+          `${i < warmup ? 'warm' : 'iter'} ${String(i + 1).padStart(2)} ${b.name.padEnd(12)} ` +
+            `open ${fmtMs(sample.ms.open).padStart(5)}  compile ${fmtMs(sample.ms.compile).padStart(5)}  ` +
+            `run ${fmtMs(sample.ms.run).padStart(5)}  total ${fmtMs(sample.ms.total).padStart(5)} ms  ` +
+            `pages ${String(sample.peakPages).padStart(5)}\n`,
+        );
       }
-      printTable(bundles, enableLtm, samples);
-      all[enableLtm ? 'ltm' : 'noltm'] = samples;
     }
+    printTable(bundles, samples);
 
     if (opts.json) {
       fs.writeFileSync(
@@ -346,7 +333,7 @@ async function main() {
               sizeBytes,
               growSites,
             })),
-            samples: all,
+            samples,
           },
           null,
           2,

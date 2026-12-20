@@ -16,7 +16,7 @@ schema = ["dep:schemars", "simlin-edit/schema", "simlin-formats/schema"]
 [dependencies]
 simlin-base = { version = "0.1", path = "../simlin-base" }
 simlin-edit = { version = "0.1", path = "../simlin-edit" }
-simlin-engine = { version = "0.1", path = "../simlin-engine", default-features = false }
+simlin-engine = { version = "0.1", path = "../simlin-engine" }
 simlin-formats = { version = "0.1", path = "../simlin-formats", default-features = false }
 simlin-layout = { version = "0.1", path = "../simlin-layout" }
 simlin-save-check = { version = "0.1", path = "../simlin-save-check" }

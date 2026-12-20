@@ -9,6 +9,7 @@ mod large;
 mod read;
 mod value;
 
+use crate::belt::Part;
 use crate::dims::NONE;
 use crate::finding::Limits;
 use crate::ir::{AXES, Axis, AxisId, AxisSet, ExprId, Index, Op, VarId, bits, points};
@@ -20,9 +21,14 @@ use crate::program::{AFTER_CLOCK, B, Code, Instruction, NAN_AT, Program, Slot};
 use crate::share::Values;
 use crate::table::Table;
 
-/// Marks a place in the pool, which goes after the temporaries once their
-/// extent is known.
+/// Marks a place in the pool of constants, which goes after what is kept once the
+/// extent of that is known.
 const POOL: u32 = 1 << 31;
+/// Marks a place among what is kept, which goes after the temporaries.
+const KEPT: u32 = POOL | 1 << 30;
+/// What is kept starts at a multiple of so many places, so that it does so still
+/// when an equation takes a few more temporaries.
+const ROUND: u32 = 64;
 /// The most numbers a value may be that is kept from one equation to another,
 /// or from one step to the next. More would be memory to save time that is
 /// short.
@@ -42,10 +48,14 @@ struct Emit<'a> {
     shares: bool,
     program: Program,
     out: Vec<Instruction>,
+    /// Where in `out` what is worked out by itself starts.
+    starts: Vec<u32>,
     /// The equation being emitted.
     equation: &'a Equation,
-    /// Constants, and values that are kept.
+    /// Constants.
     pool: Vec<f64>,
+    /// How many numbers there is room for among what is kept.
+    keeps: u32,
     /// Where in the pool each constant is, by its bits, and each list of the
     /// positions along an axis, by its length.
     constants: Map<u64, u32>,
@@ -68,7 +78,47 @@ struct Emit<'a> {
 
 /// Compiles the equations of a plan.
 pub fn emit(flat: &Flat, plan: &Plan, limits: &Limits) -> Program {
-    program(flat, plan, limits, true)
+    program(flat, plan, limits, true, &[], &[]).0
+}
+
+/// Equations to work out once more, each by itself, over the memory of a program
+/// at any step. They share nothing with the program's own. Some have others before
+/// them, whose values then go where they always do.
+#[derive(Clone, Default, Debug)]
+pub struct Again {
+    /// For each equation asked for, its instructions and how many values they
+    /// give.
+    pub equations: Vec<(Vec<Instruction>, u32)>,
+    /// Where each puts its values, side by side in the order of the points of
+    /// its outer axes: a place that no variable has.
+    pub to: u32,
+}
+
+/// The same program, in which each variable that `own` holds has a place of its
+/// own, whatever it is another name for, and what works out the equations of
+/// `again` once more.
+pub fn emit_again(
+    flat: &Flat,
+    plan: &Plan,
+    limits: &Limits,
+    own: &[bool],
+    again: &[Vec<u32>],
+) -> (Program, Again) {
+    program(flat, plan, limits, true, own, again)
+}
+
+/// Where such a program has its variables: one with no instructions yet.
+pub fn places(flat: &Flat, plan: &Plan, own: &[bool]) -> Program {
+    layout(flat, plan, &names_for(flat, own))
+}
+
+/// The variables that are another by a second name, but for those that are to
+/// have a place of their `own`.
+fn names_for(flat: &Flat, own: &[bool]) -> Vec<Option<(VarId, u32)>> {
+    let mut same = aliases(flat);
+    let own = same.iter_mut().zip(own).filter(|(_, own)| **own);
+    own.for_each(|(same, _)| *same = None);
+    same
 }
 
 /// The same with nothing shared: every variable has a place of its own, and
@@ -76,21 +126,29 @@ pub fn emit(flat: &Flat, plan: &Plan, limits: &Limits) -> Program {
 /// the same values bit for bit, so a run of it is a check on what is shared.
 #[cfg(test)]
 pub fn emit_alone(flat: &Flat, plan: &Plan, limits: &Limits) -> Program {
-    program(flat, plan, limits, false)
+    program(flat, plan, limits, false, &[], &[]).0
 }
 
-fn program(flat: &Flat, plan: &Plan, limits: &Limits, shares: bool) -> Program {
+fn program(
+    flat: &Flat,
+    plan: &Plan,
+    limits: &Limits,
+    shares: bool,
+    own: &[bool],
+    again: &[Vec<u32>],
+) -> (Program, Again) {
     let same = if shares {
-        aliases(flat)
+        names_for(flat, own)
     } else {
         vec![None; flat.vars.len()]
     };
     let mut program = layout(flat, plan, &same);
     // The last table is empty: what an element with no table reads.
     program.tables = flat.tables.iter().cloned().chain([Table::none()]).collect();
+    program.shapes = flat.conveyors.iter().map(|c| c.shape.clone()).collect();
     let temporaries = program.image.len() as u32;
     let Some(equation) = flat.equations.first() else {
-        return program;
+        return (program, Again::default());
     };
     let mut e = Emit {
         flat,
@@ -98,8 +156,10 @@ fn program(flat: &Flat, plan: &Plan, limits: &Limits, shares: bool) -> Program {
         shares,
         program,
         out: Vec::new(),
+        starts: Vec::new(),
         equation,
         pool: Vec::new(),
+        keeps: 0,
         constants: Map::default(),
         positions: Map::default(),
         values: Values::new(flat),
@@ -122,7 +182,7 @@ fn program(flat: &Flat, plan: &Plan, limits: &Limits, shares: bool) -> Program {
     let of_states = |lagged: bool| {
         let class = move |c: Class| {
             if lagged {
-                matches!(c, Class::Previous | Class::Delayed)
+                matches!(c, Class::Previous | Class::Delayed | Class::Belt)
             } else {
                 c == Class::Stock
             }
@@ -153,8 +213,10 @@ fn program(flat: &Flat, plan: &Plan, limits: &Limits, shares: bool) -> Program {
         e.keep(e.equation.x, true);
     }
     e.program.once = std::mem::take(&mut e.out);
+    e.starts.clear();
     e.equations(&step);
     e.program.step = std::mem::take(&mut e.out);
+    e.program.starts[0] = std::mem::take(&mut e.starts);
     let in_step = e.kept.clone();
     for lagged in [false, true] {
         // Runge-Kutta works out the stocks' part again for each stage, at other
@@ -178,14 +240,21 @@ fn program(flat: &Flat, plan: &Plan, limits: &Limits, shares: bool) -> Program {
                 e.program.delays += var.len;
             }
         }
+        if lagged && e.program.belts.len > 0 {
+            e.push(Code::Belt(Part::Turn), 0, 1, 0, 0, 0, 0);
+        }
         let out = std::mem::take(&mut e.out);
         *(if lagged {
             &mut e.program.lag
         } else {
             &mut e.program.advance
         }) = out;
+        e.program.starts[1 + usize::from(lagged)] = std::mem::take(&mut e.starts);
     }
-    e.finish()
+    // What is kept is of the step that worked it out.
+    e.kept.clear();
+    let again = again.iter().map(|all| e.by_themselves(all)).collect();
+    e.finish(again)
 }
 
 /// Gives each variable a place: first what has a state, then what changes from
@@ -219,14 +288,16 @@ fn layout(flat: &Flat, plan: &Plan, same: &[Option<(VarId, u32)>]) -> Program {
     let class = |v: usize| flat.vars[v].class;
     let stocks = place(&|v| class(v) == Class::Stock);
     let lagged = place(&|v| matches!(class(v), Class::Previous | Class::Delayed));
+    let belts = place(&|v| class(v) == Class::Belt);
     let moving = |v: usize| plan.often[v] == Often::Step;
     let values = place(&|v| class(v) == Class::Value && moving(v));
     place(&|v| class(v) == Class::Initial || class(v) == Class::Value && !moving(v));
     program.stocks = stocks;
     program.states = Slot {
         at: stocks.at,
-        len: stocks.len + lagged.len,
+        len: stocks.len + lagged.len + belts.len,
     };
+    program.belts = belts;
     program.row = values.at + values.len;
     program.next = top;
     for v in 0..flat.vars.len() {
@@ -341,10 +412,34 @@ impl<'a> Emit<'a> {
         }
     }
 
+    /// Instructions that work out some equations in order and put the values of
+    /// the last side by side in the first temporaries, and how many those are.
+    fn by_themselves(&mut self, all: &[u32]) -> (Vec<Instruction>, u32) {
+        let mut n = 0;
+        for (left, &i) in (0..all.len()).rev().zip(all) {
+            self.begin(i);
+            if left > 0 {
+                self.assign(self.program.slots[self.equation.var.0 as usize].at);
+                continue;
+            }
+            let axes = set_of(self.equation.outer as usize);
+            n = self.size(axes);
+            let to = self.temporary(n);
+            self.into(self.equation.x, axes, to);
+        }
+        (std::mem::take(&mut self.out), n)
+    }
+
     fn begin(&mut self, i: u32) {
         self.equation = &self.flat.equations[i as usize];
+        self.start();
+    }
+
+    /// What comes next is worked out by itself.
+    fn start(&mut self) {
         self.top = self.temporaries;
         self.held.clear();
+        self.starts.push(self.out.len() as u32);
     }
 
     /// Works out the values in `x` that are to be kept and are not there yet:
@@ -367,12 +462,11 @@ impl<'a> Emit<'a> {
         {
             return;
         }
-        let at = self.pool.len() as u32 | POOL;
-        self.pool
-            .resize(self.pool.len() + self.size(axes) as usize, 0.0);
-        self.top = self.temporaries;
-        self.held.clear();
+        let at = self.keeps | KEPT;
+        self.keeps += self.size(axes);
+        self.start();
         self.into(x, axes, at);
+        self.start();
         self.kept[n] = Some(at);
     }
 
@@ -469,15 +563,23 @@ impl<'a> Emit<'a> {
         })
     }
 
-    /// Puts the pool after the temporaries.
-    fn finish(mut self) -> Program {
-        let base = self.high;
+    /// Puts what is kept and the pool after the temporaries.
+    fn finish(mut self, mut again: Vec<(Vec<Instruction>, u32)>) -> (Program, Again) {
+        let kept = self.high.next_multiple_of(ROUND);
+        let constants = kept + self.keeps;
         let fix = |p: &mut u32| {
-            if *p & POOL != 0 {
-                *p = base + (*p & !POOL);
+            if *p & KEPT == KEPT {
+                *p = kept + (*p & !KEPT);
+            } else if *p & POOL != 0 {
+                *p = constants + (*p & !POOL);
             }
         };
         let p = &mut self.program;
+        p.temporaries = Slot {
+            at: self.temporaries,
+            len: self.high - self.temporaries,
+        };
+        p.constants = constants;
         for i in [
             &mut p.start,
             &mut p.once,
@@ -486,6 +588,7 @@ impl<'a> Emit<'a> {
             &mut p.lag,
         ]
         .into_iter()
+        .chain(again.iter_mut().map(|a| &mut a.0))
         .flatten()
         {
             [&mut i.d, &mut i.a, &mut i.b, &mut i.c]
@@ -493,9 +596,10 @@ impl<'a> Emit<'a> {
                 .for_each(fix);
         }
         p.places.iter_mut().for_each(fix);
-        p.image.resize(base as usize, 0.0);
+        p.image.resize(constants as usize, 0.0);
         p.image.extend(&self.pool);
-        self.program
+        let (equations, to) = (again, self.temporaries);
+        (self.program, Again { equations, to })
     }
 }
 

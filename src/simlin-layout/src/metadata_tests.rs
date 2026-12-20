@@ -2,18 +2,18 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 use simlin_base::datamodel;
 
 use super::*;
 use crate::generate_layout;
-use crate::layout_tests::{TEST_MODEL, make_aux, simple_model, test_project};
+use crate::layout_tests::{TEST_MODEL, simple_model, test_project};
 
 #[test]
 fn test_compute_metadata_chains() {
     let project = test_project(simple_model());
-    let metadata = compute_metadata(&project, TEST_MODEL, None).unwrap();
+    let metadata = compute_metadata(&project, TEST_MODEL).unwrap();
 
     // Should detect one chain: population + births + deaths
     assert_eq!(metadata.chains.len(), 1);
@@ -29,7 +29,7 @@ fn test_compute_metadata_chains() {
 #[test]
 fn test_compute_metadata_dep_graph() {
     let project = test_project(simple_model());
-    let metadata = compute_metadata(&project, TEST_MODEL, None).unwrap();
+    let metadata = compute_metadata(&project, TEST_MODEL).unwrap();
 
     // births depends on population and birth_rate
     let births_deps = metadata.dep_graph.get("births").unwrap();
@@ -106,7 +106,7 @@ fn test_compute_metadata_reads_through_builtin_calls_and_tables() {
             groups: Vec::new(),
             macro_spec: None,
         };
-        let metadata = compute_metadata(&test_project(model), TEST_MODEL, None).unwrap();
+        let metadata = compute_metadata(&test_project(model), TEST_MODEL).unwrap();
         let deps: Vec<&str> = metadata.dep_graph["out"]
             .iter()
             .map(String::as_str)
@@ -125,7 +125,7 @@ fn test_compute_metadata_reads_through_builtin_calls_and_tables() {
 #[test]
 fn test_compute_metadata_constants() {
     let project = test_project(simple_model());
-    let metadata = compute_metadata(&project, TEST_MODEL, None).unwrap();
+    let metadata = compute_metadata(&project, TEST_MODEL).unwrap();
 
     // birth_rate and death_rate are constants (scalar equations with no variable references)
     assert!(metadata.is_constant("birth_rate"));
@@ -156,109 +156,6 @@ fn test_detect_chains_multiple() {
         &all_flows,
     );
     assert_eq!(chains.len(), 2);
-}
-
-#[test]
-fn test_contains_ident_word_boundary() {
-    assert!(contains_ident("a + b * c", "b"));
-    assert!(!contains_ident("abc", "b"));
-    assert!(contains_ident("birth_rate * population", "birth_rate"));
-    assert!(!contains_ident("high_birth_rate * x", "birth_rate"));
-}
-
-#[test]
-fn test_extract_equation_deps_simple() {
-    let var = make_aux("births", "population * birth_rate");
-    let idents: HashSet<String> = ["population", "birth_rate", "births", "death_rate"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-    let mut deps = extract_equation_deps(&var, &idents);
-    deps.sort();
-    assert_eq!(deps, vec!["birth_rate", "population"]);
-}
-
-#[test]
-fn test_extract_equation_deps_excludes_self() {
-    let var = make_aux("x", "x + y");
-    let idents: HashSet<String> = ["x", "y"].iter().map(|s| s.to_string()).collect();
-    let deps = extract_equation_deps(&var, &idents);
-    assert_eq!(deps, vec!["y"]);
-}
-
-#[test]
-fn test_extract_equation_deps_builtin_function() {
-    let var = make_aux("result", "MAX(a, b)");
-    let idents: HashSet<String> = ["a", "b", "result"].iter().map(|s| s.to_string()).collect();
-    let mut deps = extract_equation_deps(&var, &idents);
-    deps.sort();
-    assert_eq!(deps, vec!["a", "b"]);
-}
-
-#[test]
-fn test_extract_equation_deps_if_then_else() {
-    let var = make_aux("output", "IF THEN ELSE(flag > 0, alpha, beta)");
-    let idents: HashSet<String> = ["flag", "alpha", "beta", "output"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-    let mut deps = extract_equation_deps(&var, &idents);
-    deps.sort();
-    assert_eq!(deps, vec!["alpha", "beta", "flag"]);
-}
-
-#[test]
-fn test_extract_equation_deps_no_equation() {
-    let var = datamodel::Variable::Stock(datamodel::Stock {
-        ident: "stock".to_string(),
-        equation: datamodel::Equation::Scalar(String::new()),
-        documentation: String::new(),
-        units: None,
-        inflows: vec![],
-        outflows: vec![],
-        compat: datamodel::Compat {
-            visibility: datamodel::Visibility::Public,
-            ..datamodel::Compat::default()
-        },
-        ai_state: None,
-        uid: None,
-    });
-    let idents: HashSet<String> = ["stock", "x"].iter().map(|s| s.to_string()).collect();
-    let deps = extract_equation_deps(&var, &idents);
-    assert!(deps.is_empty());
-}
-
-#[test]
-fn test_extract_equation_deps_arrayed_uses_all_entries() {
-    let var = datamodel::Variable::Aux(datamodel::Aux {
-        ident: "arr".to_string(),
-        equation: datamodel::Equation::Arrayed(
-            vec!["dim".to_string()],
-            vec![
-                ("a".to_string(), "foo".to_string(), None, None),
-                ("b".to_string(), "bar".to_string(), None, None),
-            ],
-            None,
-            false,
-        ),
-        documentation: String::new(),
-        units: None,
-        gf: None,
-        compat: datamodel::Compat {
-            visibility: datamodel::Visibility::Public,
-            ..datamodel::Compat::default()
-        },
-        ai_state: None,
-        uid: None,
-    });
-    let idents: HashSet<String> = ["arr", "foo", "bar"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-
-    let mut deps = extract_equation_deps(&var, &idents);
-    deps.sort();
-    assert_eq!(deps, vec!["bar", "foo"]);
 }
 
 #[test]
@@ -316,7 +213,7 @@ fn test_compute_metadata_includes_isolated_flows_when_stocks_exist() {
     };
 
     let project = test_project(model);
-    let metadata = compute_metadata(&project, TEST_MODEL, None).unwrap();
+    let metadata = compute_metadata(&project, TEST_MODEL).unwrap();
 
     assert!(
         metadata
@@ -324,61 +221,6 @@ fn test_compute_metadata_includes_isolated_flows_when_stocks_exist() {
             .iter()
             .any(|chain| chain.flows.contains(&"isolated_flow".to_string())),
         "expected isolated_flow to be represented in some chain"
-    );
-}
-
-#[test]
-fn test_compute_metadata_populates_feedback_loops_from_model_metadata() {
-    let model = datamodel::Model {
-        name: TEST_MODEL.to_string(),
-        sim_specs: None,
-        variables: vec![
-            datamodel::Variable::Aux(datamodel::Aux {
-                ident: "x".to_string(),
-                equation: datamodel::Equation::Scalar("y".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                compat: datamodel::Compat {
-                    visibility: datamodel::Visibility::Public,
-                    ..datamodel::Compat::default()
-                },
-                ai_state: None,
-                uid: Some(1),
-            }),
-            datamodel::Variable::Aux(datamodel::Aux {
-                ident: "y".to_string(),
-                equation: datamodel::Equation::Scalar("x".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                compat: datamodel::Compat {
-                    visibility: datamodel::Visibility::Public,
-                    ..datamodel::Compat::default()
-                },
-                ai_state: None,
-                uid: Some(2),
-            }),
-        ]
-        .into(),
-        views: Vec::new(),
-        loop_metadata: vec![datamodel::LoopMetadata {
-            uids: vec![1, 2],
-            deleted: false,
-            name: "R1".to_string(),
-            description: String::new(),
-        }],
-        groups: Vec::new(),
-        macro_spec: None,
-    };
-
-    let project = test_project(model);
-    let metadata = compute_metadata(&project, TEST_MODEL, None).unwrap();
-    assert_eq!(metadata.feedback_loops.len(), 1);
-    assert_eq!(metadata.feedback_loops[0].name, "R1");
-    assert_eq!(
-        metadata.feedback_loops[0].causal_chain(),
-        &["x".to_string(), "y".to_string(), "x".to_string()]
     );
 }
 
@@ -549,7 +391,7 @@ fn test_ast_deps_exclude_builtins() {
         macro_spec: None,
     };
     let project = test_project(model);
-    let metadata = compute_metadata(&project, TEST_MODEL, None).unwrap();
+    let metadata = compute_metadata(&project, TEST_MODEL).unwrap();
 
     let output_deps = metadata.dep_graph.get("output").unwrap();
     assert!(output_deps.contains("rate"), "output should depend on rate");
@@ -614,7 +456,7 @@ fn test_ast_deps_no_false_positives() {
         macro_spec: None,
     };
     let project = test_project(model);
-    let metadata = compute_metadata(&project, TEST_MODEL, None).unwrap();
+    let metadata = compute_metadata(&project, TEST_MODEL).unwrap();
 
     let output_deps = metadata.dep_graph.get("output").unwrap();
     assert!(
@@ -682,7 +524,7 @@ fn test_deps_fallback_on_compile_error() {
         macro_spec: None,
     };
     let project = test_project(model);
-    let result = generate_layout(&project, TEST_MODEL, None);
+    let result = generate_layout(&project, TEST_MODEL);
     assert!(
         result.is_ok(),
         "layout should succeed despite compile error, via fallback"
@@ -690,71 +532,15 @@ fn test_deps_fallback_on_compile_error() {
 }
 
 #[test]
-fn test_ltm_fallback_on_sim_error() {
-    // A model with loop_metadata but that can't be simulated should
-    // fall back to persisted loop_metadata UIDs for feedback loops.
-    let model = datamodel::Model {
-        name: TEST_MODEL.to_string(),
-        sim_specs: None,
-        variables: vec![
-            datamodel::Variable::Aux(datamodel::Aux {
-                ident: "x".to_string(),
-                equation: datamodel::Equation::Scalar("y".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                ai_state: None,
-                uid: Some(1),
-                compat: datamodel::Compat {
-                    visibility: datamodel::Visibility::Public,
-                    ..Default::default()
-                },
-            }),
-            datamodel::Variable::Aux(datamodel::Aux {
-                ident: "y".to_string(),
-                equation: datamodel::Equation::Scalar("x".to_string()),
-                documentation: String::new(),
-                units: None,
-                gf: None,
-                ai_state: None,
-                uid: Some(2),
-                compat: datamodel::Compat {
-                    visibility: datamodel::Visibility::Public,
-                    ..Default::default()
-                },
-            }),
-        ]
-        .into(),
-        views: Vec::new(),
-        loop_metadata: vec![datamodel::LoopMetadata {
-            uids: vec![1, 2],
-            deleted: false,
-            name: "R1".to_string(),
-            description: String::new(),
-        }],
-        groups: Vec::new(),
-        macro_spec: None,
-    };
-    let project = test_project(model);
-    let metadata = compute_metadata(&project, TEST_MODEL, None).unwrap();
-
-    // Should have fallen back to persisted metadata since this minimal
-    // model doesn't have sim_specs and can't simulate.
-    assert_eq!(metadata.feedback_loops.len(), 1);
-    assert_eq!(metadata.feedback_loops[0].name, "R1");
-}
-
-#[test]
 fn test_compute_metadata_returns_none_for_unknown_model() {
     let project = test_project(simple_model());
-    assert!(compute_metadata(&project, "nonexistent", None).is_none());
+    assert!(compute_metadata(&project, "nonexistent").is_none());
 }
 
 #[test]
-fn test_compute_metadata_falls_back_for_invalid_equation() {
-    // A variable with an unparseable equation should still get
-    // string-heuristic dependencies rather than being treated as a
-    // constant.
+fn test_compute_metadata_reads_an_invalid_equation() {
+    // A variable with an unparseable equation depends on the names in it
+    // rather than being treated as a constant.
     let model = datamodel::Model {
         name: TEST_MODEL.to_string(),
         sim_specs: None,
@@ -796,12 +582,12 @@ fn test_compute_metadata_falls_back_for_invalid_equation() {
         macro_spec: None,
     };
     let project = test_project(model);
-    let metadata = compute_metadata(&project, TEST_MODEL, None).unwrap();
+    let metadata = compute_metadata(&project, TEST_MODEL).unwrap();
 
     let births_deps = metadata.dep_graph.get("births").unwrap();
     assert!(
         births_deps.contains("population"),
-        "births should depend on population via string-heuristic fallback, got: {:?}",
+        "births should depend on population, which is in its text, got: {:?}",
         births_deps,
     );
     assert!(
@@ -863,7 +649,7 @@ fn test_compute_metadata_excludes_non_model_deps() {
         macro_spec: None,
     };
     let project = test_project(model);
-    let metadata = compute_metadata(&project, TEST_MODEL, None).unwrap();
+    let metadata = compute_metadata(&project, TEST_MODEL).unwrap();
 
     // "phantom" is not a model variable so should not appear in the dep graph
     let all_graph_nodes: BTreeSet<&String> = metadata
@@ -893,39 +679,11 @@ fn test_compute_metadata_excludes_non_model_deps() {
 }
 
 #[test]
-fn test_resolve_model_name_returns_actual_name_for_main_alias() {
-    let model = datamodel::Model {
-        name: String::new(),
-        sim_specs: None,
-        variables: Vec::new().into(),
-        views: Vec::new(),
-        loop_metadata: Vec::new(),
-        groups: Vec::new(),
-        macro_spec: None,
-    };
-    let project = test_project(model);
-    // "main" should resolve to the empty string (the actual model name)
-    assert_eq!(resolve_model_name(&project, "main"), "");
-}
-
-#[test]
-fn test_resolve_model_name_passthrough_for_named_model() {
-    let project = test_project(simple_model());
-    assert_eq!(resolve_model_name(&project, TEST_MODEL), TEST_MODEL);
-}
-
-#[test]
-fn test_resolve_model_name_passthrough_for_unknown_model() {
-    let project = test_project(simple_model());
-    assert_eq!(resolve_model_name(&project, "nonexistent"), "nonexistent");
-}
-
-#[test]
 fn test_compute_metadata_with_main_alias() {
     let mut model = simple_model();
     model.name = String::new();
     let project = test_project(model);
-    let metadata = compute_metadata(&project, "main", None);
+    let metadata = compute_metadata(&project, "main");
     assert!(
         metadata.is_some(),
         "compute_metadata should work with 'main' alias for unnamed models"
@@ -934,38 +692,11 @@ fn test_compute_metadata_with_main_alias() {
     assert!(!metadata.dep_graph.is_empty());
 }
 
-#[test]
-fn test_module_root_and_output_refs_map_to_rendered_dependencies() {
-    let all_idents: HashSet<String> = ["area", "hares", "lynxes"]
-        .into_iter()
-        .map(str::to_string)
-        .collect();
-
-    assert_eq!(
-        rendered_dependency_ident("·area", "hares", &all_idents).as_deref(),
-        Some("area"),
-        "a leading module-root ref should map to the top-level variable",
-    );
-    assert_eq!(
-        rendered_dependency_ident("lynxes·lynxes", "hares", &all_idents).as_deref(),
-        Some("lynxes"),
-        "a module output ref should map to the rendered module element",
-    );
-    assert_eq!(
-        rendered_dependency_ident("hares·hare_density", "hares", &all_idents),
-        None,
-        "a module output ref that maps back to the dependent is a self-edge",
-    );
-}
-
 /// When an aux references a module output via a dotted name
 /// (e.g., `my_module.the_output` which canonicalizes to `my_module·the_output`),
-/// the salsa AST path produces a dependency on the dotted form. The dep_graph
-/// filter must map that back to the module name so the layout edge is preserved.
+/// the layout edge is to the module.
 #[test]
-fn test_module_output_dep_preserved_with_db_state() {
-    use simlin_engine::db::{SimlinDb, sync_from_datamodel};
-
+fn test_module_output_dep_is_the_modules() {
     // Submodel: has an output variable named "the_output"
     let submodel = datamodel::Model {
         name: "sub".to_string(),
@@ -1040,11 +771,7 @@ fn test_module_output_dep_preserved_with_db_state() {
         ai_information: None,
     };
 
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel(&db, &project);
-    let source_project = sync.project;
-
-    let metadata = compute_metadata(&project, TEST_MODEL, Some((&mut db, source_project))).unwrap();
+    let metadata = compute_metadata(&project, TEST_MODEL).unwrap();
 
     // "consumer" should depend on "my_module" (the module variable),
     // not the unresolvable "my_module·the_output".

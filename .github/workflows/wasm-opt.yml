@@ -53,7 +53,6 @@ name: WASM optimized-bundle check
       - 'src/simlin-layout/**'
       - 'src/simlin-save-check/**'
       - 'src/simlin-tools/**'
-      - 'src/simlin-wasmgen/**'
       - 'src/libsimlin/**'
       - 'src/engine/**'
       - 'Cargo.lock'
@@ -82,7 +81,6 @@ name: WASM optimized-bundle check
       - 'src/simlin-layout/**'
       - 'src/simlin-save-check/**'
       - 'src/simlin-tools/**'
-      - 'src/simlin-wasmgen/**'
       - 'src/libsimlin/**'
       - 'src/engine/**'
       - 'Cargo.lock'
@@ -178,3 +176,13 @@ jobs:
 
       - name: Run the TypeScript tests against the optimized bundle
         run: pnpm test
+
+      # The runs of a large model in a browser are by code that the engine
+      # generates, and a wrong number there is one that nobody else computes. The
+      # tests hold it to the interpreter over a few models; this is over all there
+      # are and tens of thousands of random ones.
+      - name: Hold generated code to the interpreter over every model
+        timeout-minutes: 20
+        run: |
+          cargo test --profile gates -p simlin-compiler --lib -- --ignored write_random_models
+          GATES=1 pnpm -C src/engine test generated

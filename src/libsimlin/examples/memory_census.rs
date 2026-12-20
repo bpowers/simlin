@@ -15,13 +15,12 @@
 //!
 //! Workloads (`--workload`, default `all`):
 //!
-//! - `open`: open the model, which builds no database; the datamodel, and
-//!   what a database synced to it holds, measured apart.
+//! - `open`: open the model, which compiles nothing; the datamodel, and how much
+//!   of it is variables and views.
 //! - `simulate`: compile and run, then read the series a diagram's sparklines
 //!   draw, as a host does after opening.
 //! - `diagnostics`: `simlin_project_get_errors` after the first run.
-//! - `loops`: structural loops, a Loops That Matter run with its links, and
-//!   loop discovery.
+//! - `loops`: the loops of the model, a run with its links, and its loops.
 //! - `undo`: `--edits N` (default 50) edits landed the way a host lands them
 //!   -- apply the edit's patch, copy the project for undo, render the scene,
 //!   simulate, fetch diagnostics -- keeping every copy, as an undo history
@@ -266,9 +265,9 @@ unsafe fn series(sim: *mut SimlinSim, name: &str, steps: usize) -> Vec<f64> {
 
 /// Compiles and runs the model, then reads `time` and every series whose
 /// variable a sparkline draws, as a host does after an edit.
-unsafe fn simulate(model: *mut SimlinModel, ltm: bool, sparklines: &[String]) -> Run {
+unsafe fn simulate(model: *mut SimlinModel, sparklines: &[String]) -> Run {
     let mut err = ptr::null_mut();
-    let sim = simlin_sim_new(model, ltm, &mut err);
+    let sim = simlin_sim_new(model, &mut err);
     check(err, "creating a simulation");
     simlin_sim_run_to_end(sim, &mut err);
     check(err, "running the simulation");
@@ -484,7 +483,7 @@ unsafe fn open_session(options: &Options) -> Session {
     }
 }
 
-/// The datamodel and a database synced to it, measured apart.
+/// The datamodel, and how much of it is variables and views.
 unsafe fn open_breakdown(session: &Session) {
     let contents = (*session.project).datamodel.lock().unwrap();
     let project: &simlin_base::datamodel::Project = &contents;
@@ -505,20 +504,12 @@ unsafe fn open_breakdown(session: &Session) {
         drop(v);
         size
     };
-    let before = live();
-    let mut db = simlin_engine::db::SimlinDb::default();
-    let empty_db = live() - before;
-    db.sync(&copy);
-    let synced_db = live() - before;
     println!(
-        "  datamodel {:.2} MiB (variables {:.2}, views {:.2}); empty db {:.2} MiB, synced db {:.2} MiB",
+        "  datamodel {:.2} MiB (variables {:.2}, views {:.2})",
         mib(datamodel),
         mib(variables),
-        mib(views),
-        mib(empty_db),
-        mib(synced_db)
+        mib(views)
     );
-    drop(db);
     drop(copy);
 }
 
@@ -536,7 +527,7 @@ unsafe fn close(session: Session) {
 unsafe fn workload_simulate(options: &Options) {
     let session = open_session(options);
     let run = step("simulate (compile, run, read)", || {
-        simulate(session.model, false, &session.sparklines)
+        simulate(session.model, &session.sparklines)
     });
     println!(
         "  {} sparkline idents, {} series read",
@@ -544,7 +535,7 @@ unsafe fn workload_simulate(options: &Options) {
         run.series.len()
     );
     let again = step("simulate again (unchanged)", || {
-        simulate(session.model, false, &session.sparklines)
+        simulate(session.model, &session.sparklines)
     });
     held_by("the second run", || drop(again));
     let mut run = run;
@@ -561,9 +552,7 @@ unsafe fn workload_simulate(options: &Options) {
 
 unsafe fn workload_diagnostics(options: &Options) {
     let session = open_session(options);
-    let run = step("simulate", || {
-        simulate(session.model, false, &session.sparklines)
-    });
+    let run = step("simulate", || simulate(session.model, &session.sparklines));
     let count = step("get_errors", || diagnostics(session.project));
     println!("  {count} diagnostics");
     step("get_errors again", || diagnostics(session.project));
@@ -578,9 +567,7 @@ unsafe fn workload_diagnostics(options: &Options) {
 
 unsafe fn workload_loops(options: &Options) {
     let session = open_session(options);
-    let run = step("simulate", || {
-        simulate(session.model, false, &session.sparklines)
-    });
+    let run = step("simulate", || simulate(session.model, &session.sparklines));
     step("get_errors", || diagnostics(session.project));
     let mut err = ptr::null_mut();
     let loops = step("structural loops", || {
@@ -590,26 +577,22 @@ unsafe fn workload_loops(options: &Options) {
     });
     println!("  {} loops", (*loops).count);
     held_by("the structural loops", || simlin_free_loops(loops));
-    let ltm = step("LTM run (compile, run)", || {
-        simulate(session.model, true, &[])
-    });
-    let links = step("LTM links", || {
-        let links = simlin_analyze_get_links(ltm.sim, false, &mut err);
-        check(err, "LTM links");
+    let asked = step("a run", || simulate(session.model, &[]));
+    let links = step("links of the run", || {
+        let links = simlin_analyze_get_links(asked.sim, &mut err);
+        check(err, "links of the run");
         links
     });
-    held_by("the LTM links", || simlin_free_links(links));
-    held_by("the LTM run", || drop(ltm));
-    step("get_errors (LTM requested)", || {
+    held_by("the links of the run", || simlin_free_links(links));
+    let loops = step("loops of the run", || {
+        let loops = simlin_analyze_get_loops_runtime(asked.sim, 0, &mut err);
+        check(err, "loops of the run");
+        loops
+    });
+    held_by("the loops of the run", || simlin_free_loops(loops));
+    held_by("the run", || drop(asked));
+    step("get_errors (loops asked for)", || {
         diagnostics(session.project)
-    });
-    let discovered = step("loop discovery (10 s budget)", || {
-        let result = simlin_analyze_discover_loops(session.model, 10_000, &mut err);
-        check(err, "loop discovery");
-        result
-    });
-    held_by("the discovery result", || {
-        simlin_free_discovery_result(discovered)
     });
     held_by("the plain run", || drop(run));
     let before = live();
@@ -710,9 +693,7 @@ unsafe fn land_edit(session: &Session, edit: Edit, i: usize) {
 
 unsafe fn workload_undo(options: &Options) {
     let session = open_session(options);
-    let mut run = step("simulate", || {
-        simulate(session.model, false, &session.sparklines)
-    });
+    let mut run = step("simulate", || simulate(session.model, &session.sparklines));
     step("get_errors", || diagnostics(session.project));
     let Some(target) = edit_target(&session, options.edit) else {
         println!("nothing in the model for these edits to change: undo skipped");
@@ -734,7 +715,7 @@ unsafe fn workload_undo(options: &Options) {
             if rendered != scene {
                 scene = rendered;
             }
-            run = simulate(session.model, false, &session.sparklines);
+            run = simulate(session.model, &session.sparklines);
             diagnostics(session.project);
         };
         if quiet {
@@ -762,7 +743,7 @@ unsafe fn workload_undo(options: &Options) {
                 simlin_project_unref(head);
             }
             head = duplicate(session.project);
-            run = simulate(session.model, false, &session.sparklines);
+            run = simulate(session.model, &session.sparklines);
             diagnostics(session.project);
         };
         if i == options.edits - 1 || i == 0 {
@@ -794,9 +775,7 @@ unsafe fn workload_undo(options: &Options) {
 
 unsafe fn workload_draft(options: &Options) {
     let session = open_session(options);
-    let run = step("simulate", || {
-        simulate(session.model, false, &session.sparklines)
-    });
+    let run = step("simulate", || simulate(session.model, &session.sparklines));
     step("get_errors", || diagnostics(session.project));
     let Some(ident) = session.constants.first().cloned() else {
         println!("no constant aux to edit: draft skipped");
@@ -821,7 +800,7 @@ unsafe fn workload_draft(options: &Options) {
             diagnostics(scratch);
             simlin_project_is_simulatable(scratch, session.c_name.as_ptr(), &mut err);
             check(err, "checking the draft");
-            preview = Some(simulate(scratch_model, false, std::slice::from_ref(&ident)));
+            preview = Some(simulate(scratch_model, std::slice::from_ref(&ident)));
         });
     }
     held_by("the preview run", || drop(preview.take()));

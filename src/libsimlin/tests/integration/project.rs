@@ -117,7 +117,7 @@ fn test_import_xmile() {
         assert!(!model.is_null());
 
         err = ptr::null_mut();
-        let sim = simlin_sim_new(model, false, &mut err as *mut *mut SimlinError);
+        let sim = simlin_sim_new(model, &mut err as *mut *mut SimlinError);
         assert!(err.is_null());
         assert!(!sim.is_null());
 
@@ -171,7 +171,7 @@ fn test_import_mdl() {
         assert!(!model.is_null());
 
         err = ptr::null_mut();
-        let sim = simlin_sim_new(model, false, &mut err as *mut *mut SimlinError);
+        let sim = simlin_sim_new(model, &mut err as *mut *mut SimlinError);
         assert!(err.is_null());
         assert!(!sim.is_null());
 
@@ -279,7 +279,7 @@ fn test_project_add_model() {
 
         // Verify the new model can be used to create a simulation
         err = ptr::null_mut();
-        let sim = simlin_sim_new(new_model, false, &mut err as *mut *mut SimlinError);
+        let sim = simlin_sim_new(new_model, &mut err as *mut *mut SimlinError);
         assert!(err.is_null());
         assert!(!sim.is_null());
 
@@ -531,7 +531,7 @@ fn test_project_json_open_invalid_json() {
         );
 
         assert!(proj.is_null(), "expected null project for invalid JSON");
-        // assert_ne!(err, simlin_base::ErrorCode::NoError as c_int);  // Obsolete assertion from old API
+        expect_error_code(err, SimlinErrorCode::Generic, "text that is not JSON");
     }
 }
 
@@ -543,7 +543,7 @@ fn test_project_json_open_null_input() {
             simlin_project_open_json(ptr::null(), 0, SimlinJsonFormat::Native as u32, &mut err);
 
         assert!(proj.is_null());
-        // assert_eq!(err, simlin_base::ErrorCode::Generic as c_int);  // Obsolete assertion from old API
+        expect_error_code(err, SimlinErrorCode::Generic, "no text");
     }
 }
 
@@ -673,7 +673,7 @@ fn test_project_json_open_sdai_invalid() {
             proj.is_null(),
             "expected null project for invalid SDAI JSON"
         );
-        // assert_ne!(err, simlin_base::ErrorCode::NoError as c_int);  // Obsolete assertion from old API
+        expect_error_code(err, SimlinErrorCode::Generic, "a type that there is not");
     }
 }
 
@@ -745,10 +745,7 @@ fn test_is_simulatable_invalid_project() {
     }
 }
 
-/// F2 regression: `simlin_project_is_simulatable` must return true for a model
-/// that contains a queue stock. Before the `build_sim` dispatch, the ordinary
-/// `compile_project_incremental` path hit the `QueueNotExpanded` guard, so this
-/// returned false for a model that `simlin_sim_new` simulates correctly.
+/// A queue is opened and saved, and not simulated.
 #[test]
 fn test_is_simulatable_queue_model() {
     let xml = include_str!("../../../../test/queues/queue_drain.xmile");
@@ -761,13 +758,13 @@ fn test_is_simulatable_queue_model() {
         let is_sim =
             simlin_project_is_simulatable(proj, ptr::null(), &mut err as *mut *mut SimlinError);
         assert!(err.is_null(), "should not have error");
-        assert!(is_sim, "queue model must be simulatable");
+        assert!(!is_sim);
 
         simlin_project_unref(proj);
     }
 }
 
-/// F2 regression twin for a conveyor stock.
+/// A model with a conveyor is simulated.
 #[test]
 fn test_is_simulatable_conveyor_model() {
     let xml = include_str!("../../../../test/conveyors/minimal_conveyor.xmile");
@@ -796,6 +793,7 @@ fn test_is_simulatable_null_project() {
             &mut err as *mut *mut SimlinError,
         );
         assert!(!is_sim, "null project should not be simulatable");
+        expect_error_code(err, SimlinErrorCode::Generic, "no project");
     }
 }
 
@@ -956,7 +954,7 @@ fn test_project_open_roundtrip() {
 
         // Create a simulation
         err = ptr::null_mut();
-        let sim = simlin_sim_new(model, false, &mut err as *mut *mut SimlinError);
+        let sim = simlin_sim_new(model, &mut err as *mut *mut SimlinError);
         assert!(err.is_null());
         assert!(!sim.is_null());
 
@@ -1047,10 +1045,10 @@ fn test_import_export_roundtrip() {
         assert!(!model2.is_null());
 
         err = ptr::null_mut();
-        let sim1 = simlin_sim_new(model1, false, &mut err as *mut *mut SimlinError);
+        let sim1 = simlin_sim_new(model1, &mut err as *mut *mut SimlinError);
         assert!(err.is_null());
         err = ptr::null_mut();
-        let sim2 = simlin_sim_new(model2, false, &mut err as *mut *mut SimlinError);
+        let sim2 = simlin_sim_new(model2, &mut err as *mut *mut SimlinError);
         assert!(err.is_null());
         assert!(!sim1.is_null());
         assert!(!sim2.is_null());
@@ -1437,10 +1435,7 @@ fn test_error_api_no_errors() {
 }
 
 #[test]
-fn test_get_errors_repeated_calls_reuse_sync_state() {
-    // Verifies that calling simlin_project_get_errors multiple times
-    // reuses the persistent sync state rather than creating fresh
-    // salsa inputs on every call (which would cause unbounded DB growth).
+fn test_get_errors_repeated_calls_answer_alike() {
     let project =
         simlin_formats::project_io::Project {
             name: "repeated_errors".to_string(),
@@ -1499,8 +1494,6 @@ fn test_get_errors_repeated_calls_reuse_sync_state() {
         let proj = simlin_project_open_protobuf(buf.as_ptr(), buf.len(), &mut err);
         assert!(!proj.is_null());
 
-        // Call get_errors multiple times -- each should return the
-        // same result and not grow the DB.
         for _ in 0..5 {
             err = ptr::null_mut();
             let all_errors = simlin_project_get_errors(proj, &mut err as *mut *mut SimlinError);
@@ -1520,9 +1513,9 @@ fn test_error_api_null_safety() {
         let mut err: *mut SimlinError = ptr::null_mut();
         let errors = simlin_project_get_errors(ptr::null_mut(), &mut err as *mut *mut SimlinError);
         assert!(errors.is_null());
+        expect_error_code(err, SimlinErrorCode::Generic, "no project");
 
         // Test free functions with null (should not crash)
-        simlin_error_free(ptr::null_mut());
         simlin_error_free(ptr::null_mut());
     }
 }
@@ -2088,7 +2081,7 @@ fn test_replace_contents_live_model_handle_observes_new_contents() {
         // ... and a simulation created through it compiles the replacement
         // (20 time units => 21 saved steps, vs 11 for the original).
         err = ptr::null_mut();
-        let sim = simlin_sim_new(model, false, &mut err);
+        let sim = simlin_sim_new(model, &mut err);
         expect_no_error(err, "sim_new after replace");
         err = ptr::null_mut();
         simlin_sim_run_to_end(sim, &mut err);
@@ -2120,8 +2113,7 @@ fn test_replace_contents_live_model_handle_observes_new_contents() {
 
 /// `simlin_project_get_errors` on the destination reflects the replacement's
 /// diagnostics: a clean project replaced by a broken one reports the error,
-/// and replacing back clears it (the salsa db is re-synced, not just the
-/// datamodel swapped).
+/// and replacing back clears it.
 #[test]
 fn test_replace_contents_get_errors_reflects_new_contents() {
     let clean = population_project(10.0);
@@ -2202,7 +2194,7 @@ fn test_replace_contents_missing_model_handle_errors_cleanly() {
         // `simlin_sim_new` defers a compile failure to the first run (its own
         // contract), so the missing model surfaces there, naming the model.
         err = ptr::null_mut();
-        let sim = simlin_sim_new(main_handle, false, &mut err);
+        let sim = simlin_sim_new(main_handle, &mut err);
         expect_no_error(err, "sim_new (deferred compile failure)");
         assert!(!sim.is_null());
         err = ptr::null_mut();
@@ -2264,7 +2256,7 @@ fn test_replace_contents_existing_sim_is_stale_snapshot() {
         expect_no_error(err, "get_model");
 
         err = ptr::null_mut();
-        let old_sim = simlin_sim_new(model, false, &mut err);
+        let old_sim = simlin_sim_new(model, &mut err);
         expect_no_error(err, "sim_new (before)");
         err = ptr::null_mut();
         simlin_sim_run_to_end(old_sim, &mut err);
@@ -2286,7 +2278,7 @@ fn test_replace_contents_existing_sim_is_stale_snapshot() {
 
         // A fresh sim from the same handle picks up the replacement.
         err = ptr::null_mut();
-        let new_sim = simlin_sim_new(model, false, &mut err);
+        let new_sim = simlin_sim_new(model, &mut err);
         expect_no_error(err, "sim_new (after)");
         err = ptr::null_mut();
         simlin_sim_run_to_end(new_sim, &mut err);

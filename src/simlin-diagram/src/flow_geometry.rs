@@ -4,7 +4,7 @@
 
 //! Where a flow pipe meets the elements it connects.
 //!
-//! Every renderer -- this crate's `diagram`, the TypeScript editor -- draws a
+//! The drawing (`elements`, which the SVG and the scene read) shows a
 //! stock as a `STOCK_WIDTH` x `STOCK_HEIGHT` box at its center, whatever size
 //! the producing tool drew it, and a cloud as a glyph centered on its point.
 //! The geometry of a flow is judged against those shapes, at the units of the
@@ -873,9 +873,7 @@ pub(crate) fn project_valve_onto_pipe(points: &[FlowPoint], valve: &mut (f64, f6
 
 /// Keep a valve the layout placed where the editor would leave it and clear of
 /// the other flows' pipes: at least `VALVE_CLAMP_MARGIN` from the ends of the
-/// segment it sits on (the margin `clampToSegment` in
-/// `src/diagram/drawing/Flow.tsx` clamps a dragged valve to along its closest
-/// segment), and at least `VALVE_CLAMP_MARGIN` from every pipe in
+/// segment it sits on, and at least `VALVE_CLAMP_MARGIN` from every pipe in
 /// `other_pipes`. A valve that already satisfies both is not moved. Otherwise
 /// it moves to the nearest position of the pipe that does (the earlier segment
 /// on a tie). Where no segment has one -- every long-enough segment runs within

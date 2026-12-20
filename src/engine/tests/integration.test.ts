@@ -115,8 +115,9 @@ describe('WASM Integration Tests', () => {
 
     // `SimlinErrorCode` (internal/types.ts) and `ErrorCode` (errors.ts) are
     // hand-written copies of libsimlin's enum. The engine names each of its
-    // codes and answers 'unknown_error' past the last, so walking the codes
-    // from zero gives the engine's own list to hold both copies to.
+    // codes and answers 'unknown_error' to a number that is none, past the last or
+    // where there was one, so asking of them all gives the engine's own list to hold
+    // both copies to.
     it('mirrors every code the engine names, number for number, in both TypeScript tables', () => {
       const error_str_fn = instance.exports.simlin_error_str as (code: number) => number;
       const memory = instance.exports.memory as WebAssembly.Memory;
@@ -129,19 +130,16 @@ describe('WASM Integration Tests', () => {
         return decoder.decode(view.slice(ptr, end));
       };
 
-      const engineNames: string[] = [];
-      for (let name = nameOf(0); name !== 'unknown_error'; name = nameOf(engineNames.length)) {
-        engineNames.push(name);
-        expect(engineNames.length).toBeLessThan(1000);
-      }
-      expect(engineNames.length).toBeGreaterThan(0);
+      const all = Array.from({ length: 1000 }, (_, code): [string, number] => [nameOf(code), code]);
+      const codes = all.filter(([name]) => name !== 'unknown_error');
+      expect(codes.length).toBeGreaterThan(0);
 
       const pascalCase = (snake: string): string =>
         snake
           .split('_')
           .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
           .join('');
-      const expected = engineNames.map((name, code) => [pascalCase(name), code]);
+      const expected = codes.map(([name, code]) => [pascalCase(name), code]);
       // A numeric enum also maps each number back to its name; the members
       // are the entries whose value is the number.
       const members = (table: object): [string, number][] =>
@@ -150,8 +148,8 @@ describe('WASM Integration Tests', () => {
       expect(members(ErrorCode)).toEqual(expected);
 
       // Each code has a description of its own, not the one an unknown code gets.
-      const unknown = errorCodeDescription(engineNames.length as ErrorCode);
-      for (let code = 0; code < engineNames.length; code++) {
+      const unknown = errorCodeDescription(1000 as ErrorCode);
+      for (const [, code] of codes) {
         expect(errorCodeDescription(code as ErrorCode)).not.toBe(unknown);
       }
     });
@@ -187,7 +185,7 @@ describe('WASM Integration Tests', () => {
         outErr: number,
       ) => number;
       const model_unref_fn = instance.exports.simlin_model_unref as (ptr: number) => void;
-      const sim_new_fn = instance.exports.simlin_sim_new as (model: number, ltm: number, outErr: number) => number;
+      const sim_new_fn = instance.exports.simlin_sim_new as (model: number, outErr: number) => number;
       const sim_run_to_end_fn = instance.exports.simlin_sim_run_to_end as (sim: number, outErr: number) => void;
       const sim_get_stepcount_fn = instance.exports.simlin_sim_get_stepcount as (
         sim: number,
@@ -234,7 +232,7 @@ describe('WASM Integration Tests', () => {
       expect(model).toBeGreaterThan(0);
 
       // Create simulation
-      const sim = sim_new_fn(model, 0, outErrPtr);
+      const sim = sim_new_fn(model, outErrPtr);
       checkError(outErrPtr, 'sim_new');
       expect(sim).toBeGreaterThan(0);
 
@@ -506,9 +504,9 @@ describe('WASM Integration Tests', () => {
       const rustSizes = getRustStructSizes();
       expect(rustSizes.ptrSize).toBe(4); // wasm32 pointers are 4 bytes
       // SimlinLoop: id + variables + var_count + polarity + name + pad +
-      // polarity_confidence (f64 @24) + partition (i32 @32) + tail pad = 40
-      // bytes (partition added in GH #685, atop polarity_confidence GH #495).
-      expect(rustSizes.loopSize).toBe(40);
+      // polarity_confidence (f64 @24) + partition (i32 @32) + score and
+      // relative_score with their lengths + loop_count + elements with theirs.
+      expect(rustSizes.loopSize).toBe(72);
       // SimlinLink: from + to + polarity + score + score_len + relative_score +
       // relative_score_len + scored_input_count (GH #998) = 32 bytes.
       expect(rustSizes.linkSize).toBe(32);

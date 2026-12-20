@@ -71,12 +71,9 @@ fn test_model_get_latex_equation_nonexistent_var() {
 #[test]
 fn test_model_get_latex_equation_null_for_conveyor_init_list_stock() {
     // A conveyor stock's <eqn> may be a section 7.2 explicit init list
-    // ("10, 20, 30"), which is not a scalar expression. The salsa parse path
-    // substitutes a constant placeholder so diagnostics stay clean, but a
-    // LaTeX preview of that placeholder -- with eqnloc click-to-caret ranges
-    // mapped into the placeholder text -- would be confidently wrong. The
-    // LaTeX surface must return NULL for a list-initialized conveyor stock
-    // (no preview beats a wrong one); ordinary variables keep their preview.
+    // ("10, 20, 30"), which is not a scalar expression. The LaTeX surface must
+    // return NULL for a list-initialized conveyor stock (no preview beats a
+    // wrong one); ordinary variables keep their preview.
     let xmile = r#"<?xml version="1.0" encoding="utf-8"?>
 <xmile version="1.0" xmlns="http://docs.oasis-open.org/xmile/ns/XMILE/v1.0">
   <header><name>t</name><vendor>t</vendor><product version="1.0">t</product>
@@ -307,31 +304,26 @@ fn test_model_get_latex_equation_module_var_no_ast() {
     }
 }
 
+/// A name with a NUL in it, which a C string cannot have, is there with something
+/// in the place of the NUL: a link is not left out in silence, nor does it keep
+/// the others from being told.
 #[test]
-fn test_model_get_links_rejects_nul() {
+fn a_link_from_a_name_with_a_nul_is_told() {
     let datamodel = TestProject::new("nul_links")
         .stock("stock", "0", &["bad\0flow"], &[], None)
+        .flow("bad\0flow", "1", None)
         .build_datamodel();
     let proj = open_project_from_datamodel(&datamodel);
 
     unsafe {
         let mut err: *mut SimlinError = ptr::null_mut();
         let model = simlin_project_get_model(proj, ptr::null(), &mut err);
-        assert!(!model.is_null());
+        let links = simlin_model_get_links(model, &mut err);
         assert!(err.is_null());
-
-        let mut out_error: *mut SimlinError = ptr::null_mut();
-        let links = simlin_model_get_links(model, &mut out_error);
-        assert!(links.is_null());
-        assert!(!out_error.is_null());
-        assert_eq!(simlin_error_get_code(out_error), SimlinErrorCode::Generic);
-
-        let msg_ptr = simlin_error_get_message(out_error);
-        assert!(!msg_ptr.is_null());
-        let msg = CStr::from_ptr(msg_ptr).to_str().unwrap();
-        assert!(msg.contains("NUL"));
-
-        simlin_error_free(out_error);
+        assert_eq!((*links).count, 1);
+        let from = CStr::from_ptr((*(*links).links).from).to_str().unwrap();
+        assert_eq!(from, "bad\u{fffd}flow");
+        simlin_free_links(links);
         simlin_model_unref(model);
         simlin_project_unref(proj);
     }
@@ -1220,7 +1212,7 @@ fn test_model_null_safety() {
         simlin_error_free(err);
 
         err = ptr::null_mut();
-        let sim = simlin_sim_new(ptr::null_mut(), false, &mut err as *mut *mut SimlinError);
+        let sim = simlin_sim_new(ptr::null_mut(), &mut err as *mut *mut SimlinError);
         assert!(!err.is_null(), "sim_new(NULL model) must error");
         assert!(sim.is_null());
         assert_eq!(simlin_error_get_code(err), SimlinErrorCode::Generic);
@@ -1284,11 +1276,8 @@ fn test_model_get_links_reports_polarity() {
 
 #[test]
 fn test_model_get_links_collapses_macro_internals() {
-    // The model-level link view must match the sim-level default
-    // (include_internal=false): macro/module-internal synthetic nodes
-    // ($-prefixed) are collapsed into composite real-variable edges, so the
-    // through-contribution of a SMOOTH is one `level -> smoothed` edge rather
-    // than a chain through `$⁚smoothed⁚0⁚smth1`.
+    // The links of a model are those of its simulation: what goes through a SMOOTH is
+    // one link, `level -> smoothed`, and what the SMOOTH keeps is on none.
     let datamodel = TestProject::new("collapse_test")
         .aux("level", "TIME * 2", None)
         .aux("smoothed", "SMTH1(level, 5)", None)

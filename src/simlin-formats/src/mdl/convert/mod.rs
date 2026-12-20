@@ -137,6 +137,8 @@ pub(crate) struct ConversionContext<'input> {
     /// The control variables whose equations are not constants, so the sim
     /// specs hold their defaults (`control::read_controls`).
     unread_controls: Vec<control::Control>,
+    /// Whether these are the equations of a macro, whose names are its own.
+    is_macro_body: bool,
 }
 
 impl<'input> ConversionContext<'input> {
@@ -239,6 +241,7 @@ impl<'input> ConversionContext<'input> {
             report_losses: false,
             compact_elements: true,
             unread_controls: Vec::new(),
+            is_macro_body: false,
         }
     }
 
@@ -384,6 +387,7 @@ impl<'input> ConversionContext<'input> {
         }));
         self.formatter
             .set_scope(crate::mdl::xmile_compat::NameScope {
+                is_macro_body: self.is_macro_body,
                 variables: self.symbols.keys().cloned().collect(),
                 elements,
                 macros,
@@ -1418,14 +1422,8 @@ x = 5
             .iter()
             .find(|v| v.get_ident() == "mymacro")
             .expect("macro body aux mymacro");
-        // `Time$` / `TIME STEP$` are rewritten to the canonical engine time
-        // idents (`time` / `time_step`), which the shared XMILE formatter then
-        // renders in its uniform time-name form (`TIME` / `DT`) -- exactly as
-        // it does for an ordinary non-macro equation that references `Time` /
-        // `TIME STEP`. `TIME` and `DT` are the 0-arity engine time builtins
-        // (`DT` is the `time_step` alias); the engine resolves them inside a
-        // module body at any depth. The point of AC1.5 is that no `$`-escape
-        // survives and the references are the canonical engine time vars.
+        // They come out as they do in an equation of the model's: `TIME` and `DT` are
+        // the run's clock in a macro at any depth.
         let eq = scalar_eq(body);
         assert_eq!(
             eq, "input * TIME / DT",

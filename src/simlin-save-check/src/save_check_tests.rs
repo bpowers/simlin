@@ -584,7 +584,7 @@ fn arrayed(equations: [&str; 2], tables: bool, default: Option<(&str, bool)>) ->
 }
 
 /// A variable is a table alone by the compiler's own rule
-/// (`variable::is_lookup_only`), which reads every arm and a default that
+/// (`datamodel::is_lookup_only`), which reads every arm and a default that
 /// applies: an empty equation and the MDL sentinel `0+0` both say so, and a
 /// default with an equation says it is computed.
 #[test]
@@ -786,11 +786,10 @@ fn variables_pair_by_their_canonical_ident() {
 
 /// MDL has no conveyor (Vensim has no such stock; what the MDL writer warns
 /// of), so the belt reads back as a plain stock and its outflow, which the
-/// belt computes, with no equation. The compiler's helpers for the belt and
-/// its leaks are not the model's variables: the changes are named on the
-/// belt, its leaks and the outflow.
+/// belt computes, with no equation. The changes are named on the belt, its leaks
+/// and the outflow, and on no other variable.
 #[test]
-fn a_change_is_named_on_the_models_variables_not_the_compilers_helpers() {
+fn a_change_is_named_on_the_models_variables() {
     let project = corpus_file("test/conveyors/leaky_conveyor.xmile");
     let changes = check_save(&project, SaveFormat::Mdl).unwrap();
     let reasons = reasons(&changes);
@@ -913,8 +912,7 @@ fn a_model_that_does_not_simulate_changes_when_its_errors_do() {
             "'demands' is defined over dim2, not dim",
             "'demands' gains elements 'd' and 'e'",
             "'stock' has an error in the save that the model does not: \
-             mismatched_dimensions -- 'demands' is arrayed over 'dim2', which the variable \
-             reading it is not",
+             mismatched_dimensions -- 'demands' is an array over 'dim2' where one value belongs",
         ],
         "{changes:?}"
     );
@@ -994,18 +992,13 @@ fn the_run_names_a_variable_whatever_its_name_holds() {
 
 /// Which variable a results column belongs to: the declared name the whole
 /// column is, else the longest declared name it extends with an element key
-/// or a sub-model path; a column the compiler adds for itself (its names
-/// carry `ltm::SYNTHETIC_NODE_PREFIX`) and the clock belong to none, even
-/// beside a quoted name that spells a helper's.
+/// or a sub-model path; the clock belongs to none.
 #[test]
 fn a_results_column_belongs_to_the_variable_it_extends() {
-    // A quoted name may spell anything, a helper's name included.
-    let helper_spelled = "$\u{205a}y\u{205a}0\u{205a}smth1";
-    let declared: std::collections::BTreeSet<String> =
-        ["x", "$x", "a[b]", "a", "hares", "x_[usd]", helper_spelled]
-            .into_iter()
-            .map(String::from)
-            .collect();
+    let declared: std::collections::BTreeSet<String> = ["x", "$x", "a[b]", "a", "hares", "x_[usd]"]
+        .into_iter()
+        .map(String::from)
+        .collect();
     for (column, owner) in [
         ("x", Some("x")),
         ("x[e1,e2]", Some("x")),
@@ -1018,11 +1011,6 @@ fn a_results_column_belongs_to_the_variable_it_extends() {
         ("a[c]", Some("a")),
         ("hares\u{b7}births", Some("hares")),
         ("hares\u{b7}births[e1]", Some("hares")),
-        ("$\u{205a}x\u{205a}0\u{205a}smth1\u{b7}output", None),
-        ("$\u{205a}x\u{205a}0\u{205a}arg0[e1]", None),
-        (helper_spelled, Some(helper_spelled)),
-        ("$\u{205a}y\u{205a}0\u{205a}smth1\u{b7}output", None),
-        ("$conv$len$belt", None),
         ("time", None),
         ("nowhere", None),
         ("nowhere[x]", None),

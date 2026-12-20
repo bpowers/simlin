@@ -8,8 +8,8 @@ import type { Rect as ViewRect, UID } from '@simlin/core/datamodel';
 import { setsEqual } from '@simlin/core/common';
 import type { Hit, Outcome, PointerKind, Press, Tool } from '@simlin/engine/diagram-document';
 
-import type { Point } from '../drawing/common';
-import { ClickDragThresholdPx } from '../drawing/pointer-utils';
+import type { Marks, Size, View } from './paint';
+import type { DiagramSession } from './session';
 import {
   calculateVelocity,
   centerOffsetForBounds,
@@ -25,19 +25,21 @@ import {
   wheelPanOffset,
   wheelZoom,
   zoomAroundPoint,
+  type Point,
   type VelocitySample,
-} from '../drawing/viewport';
-import type { Marks, Size, View } from './paint';
-import type { DiagramSession } from './session';
+} from './viewport';
 
 /** What the hand is told by the host, each time it changes. */
 export interface HandProps {
   readonly view: { readonly viewBox: ViewRect; readonly zoom: number };
   readonly selection: ReadonlySet<UID>;
   readonly selectedTool: Tool | undefined;
-  readonly readOnly?: boolean;
-  readonly pressesDisabled?: boolean;
-  readonly recenterOffscreenOnMount?: boolean;
+  /** Nothing can be edited: only selected, looked around in, and opened. */
+  readonly readOnly: boolean;
+  /** An undo is on its way, and an edit made now would be made on what it takes away. */
+  readonly pressesDisabled: boolean;
+  /** Whether a diagram that is out of sight when it opens is brought back: not when the host carried the window over from where a person had it. */
+  readonly recenterOffscreenOnMount: boolean;
   readonly onSetSelection: (selection: ReadonlySet<UID>) => void;
   readonly onClearSelectedTool: () => void;
   readonly onShowVariableDetails: () => void;
@@ -92,6 +94,8 @@ type Act =
       readonly from: Point;
       /** Whether the engine takes it further than a tap, as it does not for a viewer. */
       readonly drags: boolean;
+      /** Whether it pans when it goes further, as a finger's on nothing does. */
+      readonly pans: boolean;
       /** What is drawn as selected while it is held. */
       selection: ReadonlySet<UID>;
       /** Where the pointer is on the page, once it has gone further than a click does. */
@@ -115,6 +119,8 @@ type Act =
  * hidden by itself, a mouse's is a point.
  */
 const REACH: Readonly<Record<PointerKind, number>> = { mouse: 4, pencil: 8, touch: 22 };
+/** A press that wanders no further than this many pixels is a click: hands are not still, on a trackpad or a screen least of all. */
+const CLICK_WANDER = 5;
 /** Two taps in the same place within this long are a double click. */
 const DOUBLE_CLICK_MS = 500;
 /** How long after the last wheel event the window has settled. */
@@ -233,7 +239,7 @@ export class Hand {
       ({ x, y } = fittedOffset(bounds, viewBox, zoom, size));
     }
     const offscreen = bounds !== undefined && isDiagramOffscreen(bounds, { x, y }, zoom, size);
-    if (offscreen && this.props.recenterOffscreenOnMount !== false) {
+    if (offscreen && this.props.recenterOffscreenOnMount) {
       ({ x, y } = centerOffsetForBounds(bounds, zoom, size));
     }
     this.view = { x, y, zoom };
@@ -424,7 +430,9 @@ export class Hand {
 
   private pressAct(pointerId: number, press: Press, from: Point, drags: boolean): Extract<Act, { kind: 'press' }> {
     const { selection } = this.props;
-    return { kind: 'press', pointerId, press, from, drags, selection, to: undefined, target: null, band: false };
+    // Not when nothing is known of what it is on.
+    const pans = press.hit === undefined && !this.session.waits;
+    return { kind: 'press', pointerId, press, from, drags, pans, selection, to: undefined, target: null, band: false };
   }
 
   pointerMove(e: PointerInput): void {
@@ -457,14 +465,14 @@ export class Hand {
         this.pan(act, at);
         break;
       case 'press': {
-        const far = Math.hypot(at.x - act.from.x, at.y - act.from.y) > ClickDragThresholdPx;
+        const far = Math.hypot(at.x - act.from.x, at.y - act.from.y) > CLICK_WANDER;
         if (act.to === undefined && !far) {
           break;
         }
         if (act.drags) {
           act.to = at;
           this.invalidate();
-        } else if (act.press.hit === undefined && !this.props.pressesDisabled) {
+        } else if (act.pans && !this.props.pressesDisabled) {
           const pan: Act = { kind: 'pan', pointerId: e.pointerId, held: act.press, samples: [], moved: false };
           this.act = pan;
           this.pan(pan, at);
@@ -510,7 +518,10 @@ export class Hand {
           this.tap(act);
         } else if (act.drags) {
           const { x, y } = this.toModel({ x: e.clientX, y: e.clientY });
-          this.apply(this.session.release(x, y));
+          const outcome = this.session.release(x, y);
+          if (outcome?.commit !== 'none') {
+            this.apply(outcome);
+          }
         }
     }
     if (this.session.naming === undefined) {
@@ -573,9 +584,13 @@ export class Hand {
     }
   }
 
-  /** Passes on what a tap or a drag came to. */
+  /**
+   * Passes on what a tap or a drag came to. A tap that changes nothing of the
+   * selection still means something: it opens the details of what is selected
+   * already, and one on nothing closes what is open.
+   */
   private apply(outcome: Outcome | undefined): void {
-    if (outcome === undefined || outcome.commit === 'none') {
+    if (outcome === undefined) {
       return;
     }
     if (outcome.handoff !== null) {

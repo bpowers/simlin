@@ -173,7 +173,7 @@ Point {
 **Imported geometry**: a saved or imported flow may break these rules (diagonal
 segments, ends with no attachment from a Vensim import, a valve off the path).
 It renders unmodified; the first edit that routes it repairs it (`heal` in
-`flow-geometry/`), giving any unattached end a cloud.
+`src/simlin-edit/src/editing/`), giving any unattached end a cloud.
 
 ### Auxiliary Variables
 
@@ -404,11 +404,11 @@ switch(side) {
 - **Stored form**: a line break in a name is the literal two-character
   backslash-n (`\n`), the same escape Stella writes into XMILE `name`
   attributes and the XMILE spec prescribes for user text (section 4.1). Both
-  the editor's rename/create paths (`encodeNameNewlines`) and the engine's
+  the editor's rename/create paths (`storedName`) and the engine's
   automatic layout (`format_label_with_line_breaks`) write this form; never
   put a raw newline character into a name -- an XML parser normalizes it to
   a space inside an attribute and the break is silently lost.
-- **Rendering**: `displayName()` decodes the escape (and leaves a raw newline
+- **Rendering**: `display_name` decodes the escape (and leaves a raw newline
   that an older JSON file may still carry) so `Label` splits on the actual
   newline character
 - Line spacing: 14px between baselines
@@ -423,15 +423,16 @@ switch(side) {
 ### Display Name Processing
 - **Underscores to spaces**: `initial_inventory` → `initial inventory`
 - **Newline support**: the stored `\n` escape in names creates multi-line labels
-- Implemented by `displayName()` function
+- Implemented by `display_name` in `src/simlin-diagram/src/common.rs`
 
 ## Element Connections and Constraints
 
 ### Flow Connections
 
-Flows connect stocks and clouds. `flow-geometry/` owns every rule in
-[Flow Elements](#flow-elements), and `tests/support/flow-invariants.ts` checks
-them on every flow an edit routes:
+Flows connect stocks and clouds. The engine's editing core
+(`src/simlin-edit/src/editing/`) owns every rule in
+[Flow Elements](#flow-elements), and its `invariants.rs` checks them on every
+flow an edit routes:
 
 1. **Stock-to-Stock flows**: both ends on faces; the path is straight when the
    faces line up, otherwise an L, Z or bracket. The source and sink are
@@ -443,19 +444,19 @@ them on every flow an edit routes:
 
 ### Flow Movement Algorithm
 
-Every canvas edit is planned by `gesture-planner/` from the view as it was when
+Every canvas edit is planned by the engine's editing core from the view as it was when
 the gesture started (the base view), never from the previous frame, so the frame
 previewed at a pointer position is exactly the frame committed there. Movement
 below 5 screen pixels is a click and changes nothing.
 
 - **Moving a selection**: selected elements translate. A flow with both ends
   moving translates; a flow with one moving end re-routes that end to its moved
-  terminal (`routeEnd`), keeping the face it was attached to where it can; a
+  terminal (`route_end`), keeping the face it was attached to where it can; a
   selected flow with neither end moving slides its valve. Links whose endpoints
   moved turn their arcs once, from the final positions.
 - **Dragging a valve or a pipe**: the first move past the click threshold decides
-  once. Along the pressed segment slides the valve along the path (`slideValve`);
-  perpendicular to it offsets that segment (`offsetSegment`), bending a straight
+  once. Along the pressed segment slides the valve along the path;
+  perpendicular to it offsets that segment (`offset.rs`), bending a straight
   flow into an L or, between two stocks, a bracket.
 - **Dragging a flow end** (its arrowhead, its source grip, or its cloud): the end
   follows the pointer. Over a stock that is a valid target it routes onto that

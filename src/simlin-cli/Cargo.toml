@@ -16,9 +16,9 @@ simlin-base = { version = "0.1", path = "../simlin-base" }
 simlin-diagram = { version = "0.1", path = "../simlin-diagram" }
 simlin-formats = { version = "0.1", path = "../simlin-formats", features = ["file_io"] }
 simlin-engine = { version = "0.1", path = "../simlin-engine" }
-# mimalloc is this binary's global allocator (installed in main.rs): the engine
-# compile path is allocation-heavy and mimalloc roughly halves allocator time
-# (docs/design/engine-performance.md). Depended on directly rather than through
+# mimalloc is this binary's global allocator (installed in main.rs): it
+# opens a large Vensim file and finds loops in a fifth less time than the
+# system's (docs/dev/benchmarks.md). Depended on directly rather than through
 # libsimlin so the CLI's dependency closure contains no cdylib/staticlib crate.
 # libsimlin emits a fixed-name (unhashed) rlib that cannot coexist with the
 # workspace's feature-unified variant of itself, so depending on it forced this

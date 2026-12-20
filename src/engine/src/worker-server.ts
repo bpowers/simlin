@@ -282,6 +282,12 @@ export class WorkerServer {
         this.sendBytesWithTransfer(requestId, result);
         return;
       }
+      case 'projectRenderScene': {
+        const handle = this.getProjectHandle(request.handle);
+        const result = this.backend.projectRenderScene(handle, request.modelName);
+        this.sendBytesWithTransfer(requestId, result);
+        return;
+      }
       case 'projectRenderPng': {
         const handle = this.getProjectHandle(request.handle);
         const result = this.backend.projectRenderPng(handle, request.modelName, request.width, request.height);
@@ -358,7 +364,7 @@ export class WorkerServer {
       // Sim operations
       case 'simNew': {
         const modelHandle = this.getModelHandle(request.modelHandle);
-        const backendSimHandle = this.backend.simNew(modelHandle, request.enableLtm, request.engine);
+        const backendSimHandle = this.backend.simNew(modelHandle);
         const parentProject = this.modelToProject.get(request.modelHandle);
         if (parentProject === undefined) {
           throw new Error(`Model handle ${request.modelHandle} not associated with a project`);
@@ -431,6 +437,11 @@ export class WorkerServer {
       case 'simGetLinks': {
         const handle = this.getSimHandle(request.handle);
         this.sendSuccess(requestId, this.backend.simGetLinks(handle));
+        return;
+      }
+      case 'simGetLoops': {
+        const handle = this.getSimHandle(request.handle);
+        this.sendSuccess(requestId, this.backend.simGetLoops(handle));
         return;
       }
 

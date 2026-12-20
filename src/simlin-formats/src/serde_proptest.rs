@@ -383,6 +383,7 @@ fn compat() -> BoxedStrategy<Compat> {
     let conveyor = (
         (text(), opt_text(), opt_text(), opt_text(), opt_text()),
         prop::array::uniform5(any::<bool>()),
+        prop::collection::vec(text(), 0..3),
     )
         .prop_map(
             |(
@@ -394,6 +395,7 @@ fn compat() -> BoxedStrategy<Compat> {
                     exponential_leak,
                     ignore_earlier_zone_losses,
                 ],
+                other_options,
             )| Conveyor {
                 transit_time,
                 capacity,
@@ -405,6 +407,7 @@ fn compat() -> BoxedStrategy<Compat> {
                 one_at_a_time,
                 exponential_leak,
                 ignore_earlier_zone_losses,
+                other_options,
             },
         );
     let leakage = (opt_text(), any::<bool>(), opt_text(), opt_text()).prop_map(

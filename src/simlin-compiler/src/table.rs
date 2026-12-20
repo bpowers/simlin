@@ -51,6 +51,32 @@ fn at_or_above(x: &[f64], at: f64, hint: &mut u32) -> usize {
     i
 }
 
+/// Where to read a table at `at`, which is level past its ends: the point there or
+/// before it, and whether that has the value, as one at `at` and one at an end
+/// do. Otherwise it is on the line from there to the next.
+///
+/// It is made a part of what calls it: a model like World3 is mostly lookups, and
+/// takes a tenth longer to run where each is a call.
+#[inline(always)]
+pub fn between(x: &[f64], at: f64, hint: &mut u32) -> (usize, bool) {
+    let last = x.len() - 1;
+    if at < x[0] {
+        return (0, true);
+    }
+    if at > x[last] {
+        return (last, true);
+    }
+    let i = at_or_above(x, at, hint);
+    if i == 0 {
+        // What is not a number is at no point.
+        (0, !at.is_nan())
+    } else if approx_eq(x[i], at) {
+        (i, true)
+    } else {
+        (i - 1, false)
+    }
+}
+
 /// On the line from `inner` through `end`, past `end`. It is level where the
 /// two share an `x`, which makes no line, and where they share a `y`: past the
 /// end by infinity, the slope of 0 would give what is not a number.
@@ -92,15 +118,38 @@ impl Table {
         ))
     }
 
+    /// The mean of x up to `to`, the values at each saying how much there is of it.
+    /// isee's page on `LOOKUPMEAN` has it "the expected value of X", by the area
+    /// under the curve:
+    /// <https://www.iseesystems.com/resources/help/v3/Content/08-Reference/07-Builtins/Graphical_builtins.htm>
+    pub(crate) fn mean(&self, to: f64) -> f64 {
+        let (mut area, mut moment) = (0.0, 0.0);
+        let pairs = self.x.windows(2).zip(self.y.windows(2));
+        for (x, y) in pairs.filter(|(x, _)| x[0] < to) {
+            let (h, a) = (x[1].min(to) - x[0], y[0]);
+            let b = match self.mode {
+                Mode::Backward => a,
+                Mode::Forward => y[1],
+                Mode::Interpolate | Mode::Extrapolate => a + (y[1] - a) * h / (x[1] - x[0]),
+            };
+            area += h * (a + b) / 2.0;
+            moment += x[0] * h * (a + b) / 2.0 + h * h * (a + 2.0 * b) / 6.0;
+        }
+        moment / area
+    }
+
     /// The value at `at`. `hint` is where the last search ended, for the next
     /// one.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn at(&self, mode: Mode, at: f64, hint: &mut u32) -> f64 {
         let (x, y) = (&self.x[..], &self.y[..self.x.len()]);
         let point = |i: usize| (x[i], y[i]);
         let last = x.len().wrapping_sub(1);
         if x.is_empty() || at.is_nan() {
             return f64::NAN;
+        }
+        if mode == Mode::Interpolate {
+            return self.on_line(at, hint);
         }
         if at < x[0] {
             return if mode == Mode::Extrapolate && last > 0 {
@@ -119,15 +168,23 @@ impl Table {
         match mode {
             Mode::Backward => y[x.partition_point(|&v| v <= at) - 1],
             Mode::Forward => y[at_or_above(x, at, hint)],
-            Mode::Interpolate | Mode::Extrapolate => {
-                let i = at_or_above(x, at, hint);
-                if i == 0 || approx_eq(x[i], at) {
-                    return y[i];
-                }
-                let slope = (y[i] - y[i - 1]) / (x[i] - x[i - 1]);
-                (at - x[i - 1]) * slope + y[i - 1]
-            }
+            Mode::Interpolate | Mode::Extrapolate => self.on_line(at, hint),
         }
+    }
+
+    #[inline(always)]
+    fn on_line(&self, at: f64, hint: &mut u32) -> f64 {
+        let (i, is_there) = between(&self.x, at, hint);
+        if is_there {
+            self.y[i]
+        } else {
+            (at - self.x[i]) * self.slope(i) + self.y[i]
+        }
+    }
+
+    /// How fast it rises from a point to the next.
+    pub(crate) fn slope(&self, i: usize) -> f64 {
+        (self.y[i + 1] - self.y[i]) / (self.x[i + 1] - self.x[i])
     }
 }
 

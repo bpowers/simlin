@@ -40,7 +40,7 @@ fn equation_of(mdl: &str, ident: &str) -> Equation {
 fn finals(mdl: &str, keys: &[&str]) -> Vec<f64> {
     let project = crate::open_vensim(mdl).expect("import");
     let tp = simlin_engine::test_common::TestProject::from_datamodel(project);
-    let all = tp.run_vm().expect("model must compile and run");
+    let all = tp.simulate().expect("model must compile and run");
     keys.iter()
         .map(|k| {
             *all.get(*k)

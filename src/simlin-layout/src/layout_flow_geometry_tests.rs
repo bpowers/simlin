@@ -139,7 +139,7 @@ fn test_fresh_layout_holds_the_flow_invariants() {
         simlin_formats::compat::open_xmile(&mut std::io::BufReader::new(LEAKY.as_bytes()))
             .expect("leaky_conveyor imports");
     let model_name = project.models[0].name.clone();
-    let view = generate_layout(&project, &model_name, None).expect("layout");
+    let view = generate_layout(&project, &model_name).expect("layout");
     assert_eq!(
         flow_invariant_violations(&view.elements.to_vec()),
         Vec::<String>::new()

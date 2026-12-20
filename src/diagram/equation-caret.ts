@@ -278,8 +278,8 @@ const isParen = (ch: string | undefined): boolean => ch === '(' || ch === ')';
 /**
  * Map a click within a single source-annotated span -- an element the engine
  * tagged with `\htmlData{eqnloc=…}` (a syntax-node span) or `\htmlData{oploc=…}`
- * (the gap around a binary/unary operator); see `latex_eqn_expr0_annotated` on
- * the Rust side -- to a caret offset in the equation text.
+ * (the gap around a binary/unary operator); see `simlin-base/src/ast/latex.rs`
+ * -- to a caret offset in the equation text.
  *
  * `[spanStart, spanEnd)` is the half-open byte range the span covers. We trim
  * whitespace (and, for an operator gap, parentheses) off both ends so the

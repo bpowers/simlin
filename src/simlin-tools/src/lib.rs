@@ -41,12 +41,11 @@
 //! - **One owner per decision.** Names resolve through `names`, diagnostics
 //!   are reported through `evidence`, what a variable reads and what reads
 //!   it come from [`crate::model_reads::model_reads`], and a model's causal
-//!   links, which loops are made of, from `simlin_engine::analysis::model_links`.
-//! - **A person's work comes first.** A call that other work on the project
-//!   waits for -- an edit, a run of the model, a read of its diagnostics --
-//!   stops between units
-//!   of its own work ([`Workspace::waiting`]) and answers that it kept
-//!   nothing, so that work waits at most one unit, and the agent calls again.
+//!   links, which loops are made of, from `simlin_engine::loops`.
+//! - **What waits comes first.** A call that other work waits for -- an edit by
+//!   the same session -- stops between units of its own work
+//!   ([`Workspace::waiting`]) and answers that it kept nothing, so that work
+//!   waits at most one unit, and the agent calls again.
 //!   A call its host cancels stops at the same points
 //!   ([`Workspace::cancelled`]), and is not called again.
 
@@ -54,6 +53,7 @@ mod battery;
 mod behavior;
 mod catalog;
 mod changes;
+mod dominance;
 mod edit;
 mod evidence;
 mod experiment;
@@ -89,7 +89,7 @@ pub use experiment::{
 };
 pub use loops::{
     AnalyzeLoopsInput, AnalyzeLoopsOutput, ChainLink, CutLink, CutReport, DominanceSpan,
-    InactiveLoops, LoopBasis, LoopPolarityName, LoopReport, LoopShare, OmittedLoops,
+    ElementLoop, InactiveLoops, LoopBasis, LoopPolarityName, LoopReport, LoopShare, OmittedLoops,
     PartitionReport,
 };
 pub use outline::{
@@ -119,26 +119,21 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use simlin_base::datamodel;
-use simlin_engine::db::{SimlinDb, SourceModel, SourceProject};
 
-/// What a tool call reads: a project, the salsa database synced to it, and the
-/// project's revision.
+/// What a tool call reads: a project, and its revision.
 ///
-/// `db` must have been synced to `project` with [`SimlinDb::sync`], so that
-/// `db.current_source_project()` names it. `revision` is the host's statement
-/// of which contents these are: two calls that pass the same revision must pass
-/// the same contents (libsimlin's `ProjectContents` counts every mutation; a
-/// host with no counter passes a hash of what it read).
+/// `revision` is the host's statement of which contents these are: two calls
+/// that pass the same revision must pass the same contents (libsimlin's
+/// `ProjectContents` counts every mutation; a host with no counter passes a hash
+/// of what it read).
 pub struct Workspace<'a> {
     pub project: &'a datamodel::Project,
-    pub db: &'a mut SimlinDb,
     pub revision: u64,
-    /// Whether other work on the project waits for the call to release the
-    /// database: a person's edit or undo, a run of the model as it is, a
-    /// host's read of its diagnostics or its loops. A call
-    /// asks between units of its work -- a slice of a simulation, a stage of an analysis
-    /// -- and stops there, keeping nothing, so that work waits at most one
-    /// unit. `None` for a host whose calls never share the project.
+    /// Whether other work waits for this call to end: an edit by the same
+    /// session. A call asks between units of its work -- a slice of a simulation,
+    /// some milliseconds of a search for loops -- and stops there, keeping
+    /// nothing, so that work waits at most one unit. `None` for a host whose
+    /// calls never overlap.
     pub waiting: Option<&'a (dyn Fn() -> bool + Sync)>,
     /// Whether the host has cancelled the call: what it was for is gone, as
     /// when the person closes the window it answers. A call stops for it
@@ -181,9 +176,8 @@ pub struct ToolOutput {
     pub cancelled: bool,
     /// The project as the call's edit leaves it: present exactly when a tool
     /// whose effect is an edit ([`ToolEffect::Edit`]) made one that changes
-    /// the project. The host makes it the project's contents in one edit and
-    /// syncs its database to it; the session already holds what the edit
-    /// changed as read. Absent for every read, every refusal, a call that
+    /// the project. The host makes it the project's contents in one edit; the
+    /// session already holds what the edit changed as read. Absent for every read, every refusal, a call that
     /// stopped, and an edit that changes nothing.
     pub edited: Option<datamodel::Project>,
 }
@@ -360,8 +354,8 @@ impl Session {
         name: &str,
     ) -> Result<RunResults, RunUnavailable> {
         let (results, cancelled) = checkpointed(ws, |ws| {
-            let resolved = resolve_model(ws.project, ws.db, &self.model_name)?;
-            let run = self.runs.get(ws, resolved.model, name)?;
+            let model = resolve_model(ws.project, &self.model_name)?;
+            let run = self.runs.get(ws, model, name)?;
             let stale = !self.runs.is_fresh(ws, &run);
             Ok(RunResults {
                 results: run.results.clone(),
@@ -467,7 +461,6 @@ impl Session {
 fn checkpointed<T>(ws: Workspace<'_>, answer: impl FnOnce(&mut Workspace<'_>) -> T) -> (T, bool) {
     let Workspace {
         project,
-        db,
         revision,
         waiting,
         cancelled,
@@ -482,7 +475,6 @@ fn checkpointed<T>(ws: Workspace<'_>, answer: impl FnOnce(&mut Workspace<'_>) ->
     };
     let mut ws = Workspace {
         project,
-        db,
         revision,
         waiting: Some(&stop),
         cancelled,
@@ -713,7 +705,7 @@ impl ToolOutput {
 
 /// The datamodel model a session's name names: the model of that name, or for
 /// `"main"` the project's first model when none is called that -- the rule
-/// `analysis::analyze_model` and the MCP tools apply.
+/// the MCP tools apply.
 pub(crate) fn resolve_datamodel_model<'a>(
     project: &'a datamodel::Project,
     name: &str,
@@ -737,40 +729,14 @@ fn model_not_found(project: &datamodel::Project, name: &str) -> ToolError {
     ToolError::new(format!("the project has no model named '{name}'")).with_suggestions(names)
 }
 
-/// A session's model in both representations: the datamodel a tool reads text
-/// from and the salsa handles it runs queries against.
-pub(crate) struct ResolvedModel<'a> {
-    pub model: &'a datamodel::Model,
-    pub source_project: SourceProject,
-    pub source_model: SourceModel,
-}
-
-/// Resolve the session's model in `project`, whose database is `db`, or refuse
-/// naming the models the project has. The model borrows the project, not the
-/// workspace, so a tool can hold it while it runs the workspace's database.
+/// The session's model in `project`, or a refusal that names the models the
+/// project has. The model borrows the project, not the workspace, so a tool can
+/// hold it while it works in the workspace.
 pub(crate) fn resolve_model<'p>(
     project: &'p datamodel::Project,
-    db: &SimlinDb,
     name: &str,
-) -> Result<ResolvedModel<'p>, ToolError> {
-    let not_found = || model_not_found(project, name);
-    let model = resolve_datamodel_model(project, name).ok_or_else(not_found)?;
-    let source_project = db.current_source_project().ok_or_else(|| {
-        ToolError::new(
-            "the project has not been compiled; the host must sync it before calling a tool",
-        )
-    })?;
-    let canonical = simlin_base::canonicalize(&model.name);
-    let source_model = source_project
-        .models(db)
-        .get(canonical.as_ref())
-        .copied()
-        .ok_or_else(not_found)?;
-    Ok(ResolvedModel {
-        model,
-        source_project,
-        source_model,
-    })
+) -> Result<&'p datamodel::Model, ToolError> {
+    resolve_datamodel_model(project, name).ok_or_else(|| model_not_found(project, name))
 }
 
 #[cfg(test)]

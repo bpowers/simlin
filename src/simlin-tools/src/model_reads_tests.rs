@@ -9,30 +9,29 @@ use std::collections::BTreeSet;
 
 use super::*;
 use simlin_base::datamodel::{self, Variable};
-use simlin_engine::DepLag;
-use simlin_engine::db::{DepPhase, SimlinDb};
-use simlin_engine::ltm::LinkPolarity;
+use simlin_engine::Simulation;
 use simlin_engine::test_common::TestProject;
 
 /// The reads of `project`'s first model.
 fn reads_of(project: &datamodel::Project) -> Vec<ModelRead> {
-    let db = SimlinDb::default();
-    let source_project = simlin_engine::db::sync_from_datamodel(&db, project).project;
-    let name = simlin_base::canonicalize(&project.models[0].name).into_owned();
-    let model = source_project.models(&db)[name.as_str()];
-    model_reads(&db, model, source_project)
+    model_reads(project, &project.models[0])
 }
 
-/// The causal links of `project`'s first model, as `(from, to)`.
-fn links_of(project: &datamodel::Project) -> BTreeSet<(String, String)> {
-    let db = SimlinDb::default();
-    let source_project = simlin_engine::db::sync_from_datamodel(&db, project).project;
-    let name = simlin_base::canonicalize(&project.models[0].name).into_owned();
-    let model = source_project.models(&db)[name.as_str()];
-    model_links(&db, model, source_project, None, false)
-        .into_iter()
-        .map(|link| (link.from, link.to))
-        .collect()
+/// The polarities of `project`'s first model, which does not run as far as they
+/// know.
+fn polarities_of(project: &datamodel::Project) -> Polarities {
+    polarities(project, &project.models[0], None)
+}
+
+/// The links between the variables of `project`'s first model as its loops are found
+/// by, each as `(from, to)`, a module as one variable; `None` for a model that does
+/// not run.
+fn links_of(project: &datamodel::Project) -> Option<BTreeSet<(String, String)>> {
+    let simulation = Simulation::compile(project, &project.models[0].name).ok()?;
+    let whole = |name: String| name.split('\u{b7}').next().unwrap_or_default().to_string();
+    let links = simulation.links().ok()?.into_iter();
+    let links = links.map(|link| (whole(link.from), whole(link.to)));
+    Some(links.filter(|(from, to)| from != to).collect())
 }
 
 /// The read of `from` by `to`, which the model must have.
@@ -48,26 +47,6 @@ fn pairs(reads: &[ModelRead]) -> Vec<(&str, &str, bool)> {
         .iter()
         .map(|r| (r.from.as_str(), r.to.as_str(), r.start_only))
         .collect()
-}
-
-/// Whether a read is made only at the start is decided by its phase and lag,
-/// a row for each: the match names every phase and every lag, so a new one
-/// does not compile until it has a row.
-#[test]
-fn a_read_is_at_the_start_in_the_initial_phase_or_of_the_initial_snapshot() {
-    for phase in [DepPhase::Dt, DepPhase::Init] {
-        for lag in [DepLag::Current, DepLag::Previous, DepLag::Initial] {
-            let expected = match (phase, lag) {
-                (DepPhase::Init, DepLag::Current) => true,
-                (DepPhase::Init, DepLag::Previous) => true,
-                (DepPhase::Init, DepLag::Initial) => true,
-                (DepPhase::Dt, DepLag::Initial) => true,
-                (DepPhase::Dt, DepLag::Current) => false,
-                (DepPhase::Dt, DepLag::Previous) => false,
-            };
-            assert_eq!(read_at_start(phase, lag), expected, "{phase:?} {lag:?}");
-        }
-    }
 }
 
 #[test]
@@ -96,23 +75,16 @@ fn a_stock_reads_its_flows_and_its_initial_value_only_at_the_start() {
         ],
         "sorted by reader, then by what is read"
     );
-    assert_eq!(
-        read(&reads, "growth", "level").polarity,
-        LinkPolarity::Positive
-    );
-    assert_eq!(
-        read(&reads, "decay", "level").polarity,
-        LinkPolarity::Negative
-    );
-    assert_eq!(
-        read(&reads, "lifetime", "decay").polarity,
-        LinkPolarity::Negative
-    );
-    assert_eq!(
-        read(&reads, "s0", "level").polarity,
-        LinkPolarity::Unknown,
-        "a read at the start is no causal link, and has no polarity"
-    );
+    let polarities = polarities_of(&project);
+    for (from, to, polarity) in [
+        ("growth", "level", Some(LinkPolarity::Positive)),
+        ("decay", "level", Some(LinkPolarity::Negative)),
+        ("rate", "growth", Some(LinkPolarity::Positive)),
+        ("s0", "level", None),
+    ] {
+        let pair = (from.to_string(), to.to_string());
+        assert_eq!(polarities.get(&pair).copied(), polarity, "{pair:?}");
+    }
 }
 
 /// One row per way an equation reads a name only at the start, and per way
@@ -138,11 +110,6 @@ fn an_init_argument_is_read_at_the_start_and_a_previous_argument_every_step() {
             [("source", "reader", start_only)],
             "{equation}: a helper the parse makes is no variable, and what it reads the reader reads"
         );
-        // The causal graph links a bare `INIT(source)`, and a read at the
-        // start still has no polarity.
-        if start_only {
-            assert_eq!(reads[0].polarity, LinkPolarity::Unknown, "{equation}");
-        }
     }
 }
 
@@ -186,8 +153,7 @@ fn what_a_smooth_reads_its_variable_reads() {
 
 /// A smooth's initial-value argument sets where the smooth starts and moves
 /// nothing after, so it is read at the start, bare or hoisted into a helper:
-/// the causal edges leave it out for the same reason
-/// (`db::model_causal_edges`'s `start_only_inputs`).
+/// the causal edges leave it out for the same reason.
 #[test]
 fn a_smooths_initial_value_argument_is_read_at_the_start() {
     let project = TestProject::new("smooth")
@@ -234,11 +200,9 @@ fn a_table_is_read_by_the_variable_that_looks_it_up() {
     );
     let table = read(&reads, "effect_table", "effect");
     assert!(table.table && !read(&reads, "pressure", "effect").table);
-    assert_eq!(
-        table.polarity,
-        LinkPolarity::Unknown,
-        "a table is no causal link"
-    );
+    let pair = (table.from.clone(), table.to.clone());
+    let polarities = polarities_of(&project);
+    assert_eq!(polarities.get(&pair), None, "a table is no causal link");
 }
 
 /// A table looked up inside a helper (`INIT`'s captured argument, a
@@ -325,44 +289,56 @@ fn a_name_no_variable_has_is_no_read() {
     );
 }
 
-/// The two owners agree on what they share: every causal link is a read, and
-/// every read made past the start is a causal link or a read of a table. A
-/// read in a stock's or a flow's option, or in the text of an equation the
-/// compiler cannot read, is in no causal graph of the model as written (the
-/// special-stock build reads the one, nothing reads the other), and is left
-/// out of the comparison.
-///
-/// The causal graph also links a bare `INIT(x)` argument to its reader (a
-/// read of the frozen snapshot, which `model_causal_edges` records as it
-/// records any per-step read), so a causal link may be a read made only at
-/// the start; no other read at the start is one. It also links a name no
-/// variable has, which is no read.
-fn assert_reads_agree_with_the_causal_links(label: &str, project: &datamodel::Project) {
-    let model = &project.models[0];
-    let links: BTreeSet<(String, String)> = links_of(project)
-        .into_iter()
-        .filter(|(from, _)| model.get_variable(from).is_some())
+/// The reads of the corpus' models that are no link, since nothing that they read comes
+/// to the variable as the model runs: the branch that a constant never takes, the
+/// length of an array, and a table that a module is given.
+const NO_LINK: [(&str, &str); 4] = [
+    ("test_2_t", "test_2_result"),
+    ("test_3_f", "test_3_result"),
+    ("values", "count"),
+    ("profile", "not_mixing"),
+];
+
+/// Two ways to what reads what agree on a model that runs: its equations as a person
+/// wrote them, which `model_reads` goes by, and what a run of it works out, which its
+/// loops are found by. Every link is a read, and every read made past the start is a
+/// link, a read of a table, or in a conveyor's or a leak's option. What a conveyor's
+/// flows bring is the conveyor's to say, so their links are in no text.
+fn assert_reads_agree_with_the_links(label: &str, project: &datamodel::Project) -> bool {
+    let Some(mut links) = links_of(project) else {
+        return false;
+    };
+    let conveyors = project.models[0].variables.iter().filter_map(|v| match v {
+        Variable::Stock(s) if s.compat.conveyor.is_some() => Some(s),
+        _ => None,
+    });
+    let flows = conveyors.flat_map(|s| s.inflows.iter().chain(&s.outflows));
+    let flows: BTreeSet<String> = flows
+        .map(|f| simlin_base::canonicalize(f).into_owned())
         .collect();
     let reads = reads_of(project);
     let all: BTreeSet<(String, String)> = reads
         .iter()
         .map(|r| (r.from.clone(), r.to.clone()))
         .collect();
+    links.retain(|link| !flows.contains(&link.1) || all.contains(link));
     let unread: Vec<_> = links.difference(&all).collect();
     let unlinked: Vec<_> = reads
         .iter()
-        .filter(|r| !r.start_only && !r.table && r.option.is_none() && !r.unchecked)
+        .filter(|r| !r.start_only && !r.table && r.option.is_none() && r.from != r.to)
         .map(|r| (r.from.clone(), r.to.clone()))
         .filter(|pair| !links.contains(pair))
+        .filter(|(from, to)| !NO_LINK.contains(&(&from[..], &to[..])))
         .collect();
     assert!(
         unread.is_empty() && unlinked.is_empty(),
-        "{label}: causal links that are no read: {unread:?}; reads past the start that are no causal link: {unlinked:?}"
+        "{label}: links that are no read: {unread:?}; reads past the start that are no link: {unlinked:?}"
     );
+    true
 }
 
 #[test]
-fn every_causal_link_is_a_read_and_every_read_past_the_start_a_link() {
+fn every_link_is_a_read_and_every_read_past_the_start_a_link() {
     let project = TestProject::new("mixed")
         .stock("level", "s0", &["growth"], &[], None)
         .flow("growth", "level * rate * SMTH1(pressure, delay_time)", None)
@@ -378,15 +354,15 @@ fn every_causal_link_is_a_read_and_every_read_past_the_start_a_link() {
             None,
         )
         .build_datamodel();
-    assert_reads_agree_with_the_causal_links("mixed", &project);
+    assert!(assert_reads_agree_with_the_links("mixed", &project));
 }
 
 #[test]
-#[ignore = "every corpus model's reads against its causal links; run under the gates profile"]
-fn every_corpus_models_reads_agree_with_its_causal_links() {
+#[ignore = "every corpus model's reads against its links; run under the gates profile"]
+fn every_corpus_models_reads_agree_with_its_links() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test");
     let mut dirs = vec![root];
-    let mut swept = 0;
+    let (mut swept, mut compared) = (0, 0);
     while let Some(dir) = dirs.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
@@ -421,10 +397,18 @@ fn every_corpus_models_reads_agree_with_its_causal_links() {
                 continue;
             };
             swept += 1;
-            assert_reads_agree_with_the_causal_links(&path.display().to_string(), &project);
+            // `z` lists element A2 twice, and what counts is the last, which
+            // reads neither of what the first names: that is written, and moves
+            // nothing.
+            if path.ends_with("except.xmile") || path.ends_with("except2.xmile") {
+                continue;
+            }
+            let label = path.display().to_string();
+            compared += usize::from(assert_reads_agree_with_the_links(&label, &project));
         }
     }
     assert!(swept > 400, "the corpus is present: {swept} models");
+    assert!(compared > 390, "{compared} models run");
 }
 
 /// The aux an option of the fixture below names, by the option: a row per
@@ -472,6 +456,7 @@ fn a_stock_and_a_flow_read_what_their_options_name() {
             one_at_a_time: true,
             exponential_leak: false,
             ignore_earlier_zone_losses: false,
+            other_options: Vec::new(),
         });
     }
     if let Some(Variable::Flow(leaking)) = model.get_variable_mut("leaking") {
@@ -535,38 +520,30 @@ fn a_corpus_conveyor_reads_its_transit_time() {
     assert!(stocks > 0, "the premise: the model has conveyors");
 }
 
-/// An equation the compiler cannot read (here an unknown function) has no
-/// dependency set, and still reads what its text writes: those reads are
-/// marked unchecked. An equation that does not parse reads what no one can
-/// know, and is listed as such; a model of readable equations lists none.
+/// An equation with something wrong with it reads the names it has. One that is
+/// no equation yet may come to read more than anyone can know, and is listed as
+/// such; what is written in it so far is marked unchecked.
 #[test]
-fn an_equation_the_compiler_cannot_read_still_reads_what_it_writes() {
+fn an_equation_that_is_wrong_still_reads_what_it_writes() {
     let project = TestProject::new("broken")
         .with_sim_time(0.0, 4.0, 1.0)
         .aux("rate", "0.1", None)
         .aux("start", "5", None)
         .aux("step", "NO_SUCH_FUNCTION(rate, start)", None)
+        .aux("half", "start * 2 + rate +", None)
         .aux("fine", "rate * 2", None)
         .build_datamodel();
     let reads = reads_of(&project);
-    for from in ["rate", "start"] {
-        assert!(read(&reads, from, "step").unchecked, "{reads:?}");
+    for (from, to, unchecked) in [
+        ("rate", "step", false),
+        ("start", "step", false),
+        ("rate", "half", true),
+        ("start", "half", true),
+        ("rate", "fine", false),
+    ] {
+        assert_eq!(read(&reads, from, to).unchecked, unchecked, "{to}: {from}");
     }
-    assert!(!read(&reads, "rate", "fine").unchecked);
-
-    let db = SimlinDb::default();
-    let unread = |project: &datamodel::Project| {
-        let source = simlin_engine::db::sync_from_datamodel(&db, project).project;
-        let model = source.models(&db)["main"];
-        model_unread_equations(&db, model)
-    };
-    assert_eq!(unread(&project), Vec::<String>::new());
-    let garbled = TestProject::new("garbled")
-        .with_sim_time(0.0, 4.0, 1.0)
-        .aux("rate", "0.1", None)
-        .aux("half", "rate +", None)
-        .build_datamodel();
-    assert_eq!(unread(&garbled), ["half"]);
+    assert_eq!(model_unread_equations(&project.models[0]), ["half"]);
 }
 
 /// How a text writes a name.
@@ -582,8 +559,8 @@ enum Written {
 
 /// The names `text` writes, canonically, by a reading of its characters that
 /// shares nothing with the parser: bare words and quoted names, comments
-/// skipped, each with how it is written ([`Written`]). Independent of the dependency query
-/// `model_reads` and `model_links` both read, so what both miss shows here.
+/// skipped, each with how it is written ([`Written`]). Independent of what `model_reads`
+/// asks, so what that misses shows here.
 fn names_written(text: &str) -> BTreeSet<(String, Written)> {
     let chars: Vec<char> = text.chars().collect();
     let mut names = BTreeSet::new();
@@ -685,9 +662,9 @@ fn reads_written(
             .flat_map(|(_, text)| names_written(text))
             .filter(|(name, written)| match written {
                 Written::Quoted => true,
-                Written::Bare => !simlin_base::builtins::is_0_arity_builtin_fn(name),
+                Written::Bare => !simlin_base::builtins::is_0_arity_builtin_fn_ci(name),
                 Written::Called => {
-                    !simlin_base::builtins::is_0_arity_builtin_fn(name) && tables.contains(name)
+                    !simlin_base::builtins::is_0_arity_builtin_fn_ci(name) && tables.contains(name)
                 }
             })
             .map(|(name, _)| name)
@@ -700,6 +677,12 @@ fn reads_written(
                     .chain(&stock.outflows)
                     .map(|f| simlin_base::canonicalize(f).into_owned()),
             ),
+            // An inflow spread along a conveyor names the table that says how.
+            Variable::Flow(flow) => {
+                if let Some(datamodel::SpreadFlow::Dist(name)) = &flow.compat.spreadflow {
+                    written.insert(simlin_base::canonicalize(name).into_owned());
+                }
+            }
             // A module wired from its own output binds nothing (a Stella
             // import wires those as inputs), so that wire is no read.
             Variable::Module(module) => written.extend(
@@ -739,11 +722,6 @@ fn reads_against_text(
     model_name: &str,
 ) -> (Vec<String>, Vec<String>) {
     let model = project.get_model(model_name).unwrap();
-    let mut db = simlin_engine::db::SimlinDb::default();
-    db.sync(project);
-    let source_project = db.current_source_project().unwrap();
-    let canonical = simlin_base::canonicalize(model_name);
-    let source_model = *source_project.models(&db).get(canonical.as_ref()).unwrap();
     // A name a dimension or an element also has may be a subscript in the
     // text, so neither side counts it.
     let subscripts: BTreeSet<String> = project
@@ -761,16 +739,14 @@ fn reads_against_text(
             names
         })
         .collect();
-    let by_engine: BTreeSet<(String, String)> = model_reads(&db, source_model, source_project)
+    let by_engine: BTreeSet<(String, String)> = model_reads(project, model)
         .into_iter()
         .filter(|r| !subscripts.contains(&r.from))
         .map(|r| (r.from, r.to))
         .collect();
     // An equation that does not parse reads what no one can know
     // (`model_unread_equations`), so its reader is no part of the comparison.
-    let unread: BTreeSet<String> = model_unread_equations(&db, source_model)
-        .into_iter()
-        .collect();
+    let unread: BTreeSet<String> = model_unread_equations(model).into_iter().collect();
     let by_engine: BTreeSet<(String, String)> = by_engine
         .into_iter()
         .filter(|(_, to)| !unread.contains(to))
@@ -826,6 +802,7 @@ fn reads_match_what_the_text_writes() {
         "test/lookup_arrayed/lookup_arrayed.xmile",
         "test/previous/model.stmx",
         "test/conveyors/leaky_conveyor.xmile",
+        "test/conveyors/sir_social_distancing_mixnot.stmx",
     ] {
         assert_reads_match_the_text(path);
     }
@@ -871,11 +848,6 @@ fn every_corpus_models_reads_match_what_the_text_writes() {
                 continue;
             };
             swept += 1;
-            // `z` lists element A2 twice, and the engine computes its last
-            // arm, which reads neither: the text gate reads every arm.
-            if path.ends_with("except.xmile") || path.ends_with("except2.xmile") {
-                continue;
-            }
             for model in project.models.iter().filter(|m| m.macro_spec.is_none()) {
                 let (missed, invented) = reads_against_text(&project, &model.name);
                 if !missed.is_empty() || !invented.is_empty() {

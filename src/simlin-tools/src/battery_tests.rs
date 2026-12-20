@@ -71,12 +71,12 @@ fn time_constants_of(project: &TestProject) -> Vec<(String, TimeConstantEvidence
 fn time_constants_in(project: datamodel::Project) -> Vec<(String, TimeConstantEvidence, f64)> {
     let mut host = Host::new(project);
     let ws = host.workspace();
-    let resolved = resolve_model(ws.project, ws.db, "main").ok().unwrap();
-    let graph = Graph::of(ws.db, &resolved);
-    let units = Units::of(&ws, &resolved);
-    let parsed = Parsed::of(resolved.model);
+    let model = resolve_model(ws.project, "main").ok().unwrap();
+    let graph = Graph::of(ws.project, model);
+    let units = Units::of(ws.project, model);
+    let parsed = Parsed::of(model);
     let mut found: Vec<(String, TimeConstantEvidence, f64)> =
-        time_constants(resolved.model, &graph, &units, &parsed)
+        time_constants(model, &graph, &units, &parsed)
             .0
             .into_iter()
             .map(|(name, tc)| (name, tc.evidence, tc.stages))
@@ -2433,9 +2433,9 @@ fn conversion(name: &str, units: &str, value: f64) -> bool {
         .aux(name, &value.to_string(), Some(units));
     let mut host = Host::from_test_project(&project);
     let ws = host.workspace();
-    let resolved = resolve_model(ws.project, ws.db, "main").ok().unwrap();
-    let units = Units::of(&ws, &resolved);
-    let var = resolved.model.get_variable(name).unwrap();
+    let model = resolve_model(ws.project, "main").ok().unwrap();
+    let units = Units::of(ws.project, model);
+    let var = model.get_variable(name).unwrap();
     let declared = units.of_variable(var).unwrap();
     is_unit_conversion(name, &declared, &[value], &units)
 }
@@ -2558,9 +2558,9 @@ fn read_as_the_battery<T>(
         .ok()
         .unwrap();
     let ws = host.workspace();
-    let resolved = resolve_model(ws.project, ws.db, "main").ok().unwrap();
-    let reading = Reading::of(&ws, &resolved, &base);
-    read(resolved.model, &reading, &base)
+    let model = resolve_model(ws.project, "main").ok().unwrap();
+    let reading = Reading::of(&ws, model, &base);
+    read(model, &reading, &base)
 }
 
 /// The names of `project`'s constants `pick` picks out of the battery's
@@ -3628,7 +3628,7 @@ fn a_time_constants_floor_is_dt_in_the_constants_own_unit() {
 
 /// The arguments of `call`, parsed.
 fn arguments(call: &str) -> Vec<Expr0> {
-    match Expr0::new(call, LexerType::Equation) {
+    match Expr0::new(call) {
         Ok(Some(Expr0::App(UntypedBuiltinFn(_, args), _))) => args.into_vec(),
         _ => panic!("{call} is a call"),
     }
@@ -3639,23 +3639,18 @@ fn arguments(call: &str) -> Vec<Expr0> {
 /// to a stdlib model (`stdlib::MODEL_NAMES`) and every alias of one.
 #[test]
 fn a_delays_time_and_stages_are_known_for_each_function_the_engine_expands() {
-    let aliases = ["delay", "delayn", "smthn"];
-    for alias in aliases {
-        assert!(
-            simlin_base::builtins::is_stdlib_module_function(alias),
-            "{alias}"
-        );
-    }
-    for name in simlin_base::stdlib::MODEL_NAMES.iter().chain(&aliases) {
+    for name in simlin_base::stdlib::MODEL_NAMES
+        .iter()
+        .chain(&["delay", "delayn", "smthn"])
+    {
         // What each function is, written here independently of the stdlib's
         // models: the argument that is its time, and its order when called
         // with a third argument of 3.
         let expected = match *name {
             "smth1" | "delay1" | "trend" => Some((1, 1.0)),
             "smth3" | "delay3" => Some((1, 3.0)),
-            // The pipeline delay has no order: the engine runs it as a
-            // first-order one.
-            "delay" => Some((1, 1.0)),
+            // What comes out is what went in that time ago, whatever the DT.
+            "delay" => None,
             "delayn" | "smthn" => Some((1, 3.0)),
             // A net present value's second argument is a discount rate, and
             // the systems-format models are no functions an equation calls.
@@ -3668,7 +3663,7 @@ fn a_delays_time_and_stages_are_known_for_each_function_the_engine_expands() {
             "{name}"
         );
     }
-    // The order an alias is given is its stages; one that is no number
+    // The order given is the stages; one that is no number
     // leaves it first order.
     for (function, call, stages) in [
         ("smthn", "smthn(input, t, 1)", 1.0),
@@ -3695,6 +3690,7 @@ fn a_delays_time_and_stages_are_known_for_each_function_the_engine_expands() {
         ("SMTHN(level, t, 3)", 3.0),
         ("DELAYN(level, t, 3)", 3.0),
         ("Smthn(level, t, 1)", 1.0),
+        ("DELAY(level, t)", 0.0),
         ("NPV(level, t)", 0.0),
     ] {
         let project = TestProject::new("delays")

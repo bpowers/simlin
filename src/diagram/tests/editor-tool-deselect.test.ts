@@ -53,14 +53,6 @@ rs.mock('../components/SpeedDial', () => {
   };
 });
 
-// Canvas mounts a ResizeObserver and reads SVG geometry jsdom lacks; this test
-// exercises only the toolbar, so stub Canvas to a null renderer.
-rs.mock('../drawing/Canvas', () => ({
-  __esModule: true,
-  Canvas: () => null,
-  inCreationUid: -2,
-}));
-
 import { Editor, type EditorProps } from '../Editor';
 
 function makeSnapshot(): ProjectSnapshot {
@@ -78,7 +70,6 @@ function makeSnapshot(): ProjectSnapshot {
       simSpecs: { start: 0, stop: 100, dt: { isReciprocal: false, value: 1 }, timeUnits: 'years' },
     },
     modelName: 'main',
-    projectVersion: 1,
     serverVersion: 1,
     status: 'ok',
     cachedErrors: { simError: undefined, modelErrors: [], varErrors: new Map(), unitErrors: new Map() },
@@ -96,7 +87,6 @@ function makeProps(overrides: Partial<EditorProps> = {}): EditorProps {
     initialProjectJson: '{}',
     initialProjectVersion: 1,
     name: 'test-project',
-    embedded: false,
     readOnlyMode: false,
     onSave: async () => 1,
     ...overrides,

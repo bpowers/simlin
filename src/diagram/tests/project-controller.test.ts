@@ -3,20 +3,19 @@
 // Version 2.0, that can be found in the LICENSE file.
 
 // ProjectController against the fake engine (no WASM, no jsdom): the open
-// lifecycle, edit items, truncation, stale tokens, maintenance coalescing and
+// lifecycle, edit items, truncation, maintenance coalescing and
 // its starvation bound, viewport items, per-model rendering during navigation,
 // undo gating, history, saves and server-version bookkeeping, sim runs, error
 // derivation, and the one-executor guarantee.
 //
 // What this establishes: the controller's queueing, rendering and failure
-// rules on scripted engine behavior. What it does not: that the real engine
-// accepts the patches the controller builds (view-model-sync.test.ts and
-// editor-engine-races.test.ts run those through libsimlin), or any Editor or
-// Canvas wiring.
+// rules on scripted engine behavior. What it does not, but for the suites at its
+// end that run on the real engine: what the engine makes of a patch, or any
+// wiring of the Editor and the diagram (editor-engine-races.test.tsx).
 //
 // The fake engine's serialization follows applied patches through
 // `statefulProject`, which implements only the patch ops these tests send (view
-// upserts, aux upserts and deletes). It is a test double for "the engine
+// upserts and edits, aux upserts and deletes). It is a test double for "the engine
 // serializes what it was patched to", not a second implementation of patch
 // semantics; the real semantics are exercised through libsimlin elsewhere.
 
@@ -33,9 +32,9 @@ import {
 } from '@simlin/core/datamodel';
 import type { JsonProject, JsonProjectPatch, ErrorDetail } from '@simlin/engine';
 import { SimlinErrorKind, SimlinErrorSeverity, SimlinUnitErrorKind } from '@simlin/engine';
-import { planGesture } from '../gesture-planner';
-import { createdVariable } from '../view-model-sync';
+import { createdVariable } from '../created-variable';
 import { describeWithEngine, loadEngine } from './support/engine';
+import { editView } from './support/view-edit';
 
 import {
   ProjectController,
@@ -69,6 +68,36 @@ type JsonModelState = {
   views: Array<Record<string, unknown>>;
 };
 
+interface Drawn {
+  readonly uid: number;
+  readonly name?: string;
+}
+
+/** An edit of a view, with what it makes, renames and deletes among the auxiliaries. */
+function editAsTheEngineDoes(
+  model: JsonModelState,
+  edit: { upsert: readonly object[]; remove: readonly number[] },
+): void {
+  const view = model.views[0] as { elements?: Drawn[] };
+  const elements = new Map((view.elements ?? []).map((element) => [element.uid, element]));
+  const known = (name: string | undefined) => (a: { name: string }) =>
+    canonicalize(a.name) === canonicalize(name ?? '');
+  for (const uid of edit.remove) {
+    model.auxiliaries = model.auxiliaries.filter((a) => !known(elements.get(uid)?.name)(a));
+    elements.delete(uid);
+  }
+  for (const element of edit.upsert as Drawn[]) {
+    const before = elements.get(element.uid);
+    if (before === undefined && element.name !== undefined) {
+      model.auxiliaries = [...model.auxiliaries, { name: element.name }];
+    } else if (before?.name !== element.name) {
+      model.auxiliaries = model.auxiliaries.map((a) => (known(before?.name)(a) ? { ...a, name: element.name! } : a));
+    }
+    elements.set(element.uid, element);
+  }
+  model.views[0] = { ...view, elements: [...elements.values()] };
+}
+
 function statefulProject(json: string): {
   json: (includeStdlib: boolean) => string;
   apply: (patch: JsonProjectPatch) => void;
@@ -85,6 +114,8 @@ function statefulProject(json: string): {
         for (const op of modelPatch.ops) {
           if (op.type === 'upsertView') {
             model.views[op.payload.index] = op.payload.view as unknown as Record<string, unknown>;
+          } else if (op.type === 'editView') {
+            editAsTheEngineDoes(model, op.payload);
           } else if (op.type === 'upsertAux') {
             const ident = canonicalize(op.payload.aux.name);
             model.auxiliaries = [
@@ -101,8 +132,7 @@ function statefulProject(json: string): {
   };
 }
 
-// An aux element as the Canvas stages one and the Editor commits it (a real uid,
-// no var ref yet).
+// An aux element as an edit makes one: a uid, and no variable yet.
 function aux(uid: number, name: string, x = 10, y = 10): AuxViewElement {
   return {
     type: 'aux',
@@ -191,8 +221,11 @@ describe('ProjectController open lifecycle', () => {
     controller.subscribe(() => {
       notifies++;
     });
-    await controller.openInitialProject();
+    const opened = controller.openInitialProject();
+    expect(controller.getSnapshot().opening).toBe(true);
+    await opened;
     const s = controller.getSnapshot();
+    expect(s.opening).toBe(false);
     expect(s.project?.name).toBe('test');
     expect(s.serverVersion).toBe(3);
     expect(notifies).toBeGreaterThan(0);
@@ -203,7 +236,7 @@ describe('ProjectController open lifecycle', () => {
     const { config, errors } = makeControllerConfig({ openThrows: new Error('bad bytes') });
     const controller = new ProjectController(config);
     await controller.openInitialProject();
-    expect(controller.getSnapshot().project).toBeUndefined();
+    expect(controller.getSnapshot()).toMatchObject({ project: undefined, opening: false });
     expect(errors.map((e) => e.message)).toEqual(['opening the project in the engine failed: bad bytes']);
     await controller.dispose();
   });
@@ -330,7 +363,7 @@ describe('ProjectController edit items', () => {
     const gate = makeGate();
     const { controller, engine } = await openController({ applyPatchGate: () => gate.wait() });
     const next = withElements(view(controller), aux(2, 'b'));
-    const landed = controller.enqueueViewEdit({ label: 'create', nextView: next });
+    const landed = editView(controller, 'create', next);
     // Optimistic: rendered before any engine call.
     expect(uids(view(controller))).toEqual([1, 2]);
     expect(controller.getSnapshot().canUndo).toBe(false);
@@ -338,7 +371,7 @@ describe('ProjectController edit items', () => {
     expect(await landed).toBe(true);
     await controller.whenIdle();
     expect(engine.appliedPatches).toHaveLength(1);
-    expect(engine.appliedPatches[0].models![0].ops.map((op) => op.type)).toEqual(['upsertAux', 'upsertView']);
+    expect(engine.appliedPatches[0].models![0].ops.map((op) => op.type)).toEqual(['editView']);
     expect(uids(view(controller))).toEqual([1, 2]);
     expect(controller.getSnapshot().canUndo).toBe(true);
     await controller.dispose();
@@ -351,7 +384,7 @@ describe('ProjectController edit items', () => {
     })();
     void engines;
     for (let i = 0; i < 3; i++) {
-      await controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 10) });
+      await editView(controller, 'move', moved(view(controller), 1, 10));
     }
     await controller.whenIdle();
     // Three edits on top of the open: three undos available, not four.
@@ -361,7 +394,7 @@ describe('ProjectController edit items', () => {
     undos = history.length - 1;
     expect(undos).toBe(3);
     for (let i = 0; i < MaxUndoSize + 2; i++) {
-      await controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 10) });
+      await editView(controller, 'move', moved(view(controller), 1, 10));
     }
     await controller.whenIdle();
     expect((controller as unknown as { projectHistory: unknown[] }).projectHistory).toHaveLength(MaxUndoSize);
@@ -373,7 +406,7 @@ describe('ProjectController edit items', () => {
     const { controller, engine } = await openController({
       applyPatchGate: (_p, i) => (i === 0 ? gate.wait() : Promise.resolve()),
     });
-    void controller.enqueueViewEdit({ label: 'create', nextView: withElements(view(controller), aux(2, 'b')) });
+    void editView(controller, 'create', withElements(view(controller), aux(2, 'b')));
     const seen: string[][] = [];
     const landed = controller.enqueueModelEdit({
       label: 'equation',
@@ -392,14 +425,13 @@ describe('ProjectController edit items', () => {
     await controller.dispose();
   });
 
-  it('a failing model-only edit only reports: a later view edit lands and the token does not move', async () => {
+  it('a failing model-only edit only reports: a later view edit lands', async () => {
     // Nothing is planned on a model-only edit (it has no next view), so its
     // failure -- a builder throw or an engine rejection -- discards nothing.
     for (const failure of ['builder', 'engine'] as const) {
       const { controller, errors, engine } = await openController({
         applyPatchThrows: (_p, i) => (failure === 'engine' && i === 0 ? new Error('rejected') : undefined),
       });
-      const tokenBefore = controller.getSnapshot().token;
       const failing = controller.enqueueModelEdit({
         label: 'equation',
         buildPatch: () => {
@@ -409,15 +441,14 @@ describe('ProjectController edit items', () => {
           return { models: [] };
         },
       });
-      const move = controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 10) });
+      const move = editView(controller, 'move', moved(view(controller), 1, 10));
       expect(await failing).toBe(false);
       expect(await move).toBe(true);
       await controller.whenIdle();
       expect(errors.map((e) => e.message)).toEqual([
         failure === 'builder' ? "variable 'gone' does not exist" : 'rejected',
       ]);
-      expect(controller.getSnapshot().token).toBe(tokenBefore);
-      expect(engine.appliedPatches.map((p) => p.models![0].ops[0].type)).toEqual(['upsertView']);
+      expect(engine.appliedPatches.map((p) => p.models![0].ops[0].type)).toEqual(['editView']);
       await controller.dispose();
     }
   });
@@ -436,7 +467,7 @@ describe('ProjectController edit items', () => {
         return { models: [] };
       },
     });
-    void controller.enqueueViewEdit({ label: 'create', nextView: withElements(view(controller), aux(2, 'b')) });
+    void editView(controller, 'create', withElements(view(controller), aux(2, 'b')));
     expect(uids(view(controller))).toEqual([1, 2]);
     gate.open();
     await controller.whenIdle();
@@ -446,90 +477,19 @@ describe('ProjectController edit items', () => {
 
   it('an edit whose serialized project equals the history head records no history entry', async () => {
     const { controller, engine } = await openController({ protobuf: new Uint8Array([7]) });
-    expect(await controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 10) })).toBe(true);
+    expect(await editView(controller, 'move', moved(view(controller), 1, 10))).toBe(true);
     await controller.whenIdle();
     expect(engine.appliedPatches).toHaveLength(1);
     expect(controller.getSnapshot().canUndo).toBe(false);
     await controller.dispose();
   });
 
-  it("an edit's upsertView carries the committed viewport, never the live one", async () => {
-    const gate = makeGate();
-    const { controller, engine } = await openController({
-      applyPatchGate: (_p, i) => (i === 0 ? gate.wait() : Promise.resolve()),
-    });
-    void controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 5) });
-    void controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 5) });
-    controller.setViewport('main', { viewBox: { x: 9, y: 9, width: 800, height: 600 }, zoom: 2 });
-    // The second edit was planned before the pan, the viewport item queued after it.
-    gate.open();
-    await controller.whenIdle();
-    const [first, second, viewportPatch] = engine.appliedPatches;
-    expect(viewOps(first)[0].payload.view.zoom).toBe(1);
-    expect(viewOps(second)[0].payload.view.zoom).toBe(1);
-    expect(viewOps(viewportPatch)[0].payload.view.zoom).toBe(2);
-    await controller.dispose();
-  });
-
-  it('a view with a non-finite coordinate is refused before anything renders or patches (#818)', async () => {
+  it('a window with a coordinate that is no number is refused', async () => {
     const { controller, engine, errors } = await openController();
-    const before = controller.getSnapshot();
-    const badStock: StockViewElement = {
-      type: 'stock',
-      uid: 999,
-      name: 'bad',
-      ident: 'bad',
-      var: undefined,
-      x: NaN,
-      y: 0,
-      labelSide: 'top',
-      isZeroRadius: false,
-      inflows: [],
-      outflows: [],
-    };
-    expect(
-      await controller.enqueueViewEdit({ label: 'move', nextView: withElements(view(controller), badStock) }),
-    ).toBe(false);
-    expect(controller.getSnapshot()).toBe(before);
-    expect(engine.appliedPatches).toHaveLength(0);
-    expect(errors).toHaveLength(1);
-    expect(errors[0].message).toContain('uid=999');
-
     controller.setViewport('main', { viewBox: { x: NaN, y: 0, width: 1, height: 1 }, zoom: 1 });
     await controller.whenIdle();
     expect(engine.appliedPatches).toHaveLength(0);
-    expect(errors).toHaveLength(2);
-    await controller.dispose();
-  });
-
-  it('newVariableName allocates past pending creates; nameError reports a pending create', async () => {
-    const gate = makeGate();
-    const { controller } = await openController({ applyPatchGate: () => gate.wait() });
-    expect(controller.newVariableName('New Variable')).toBe('New Variable');
-    void controller.enqueueViewEdit({
-      label: 'create',
-      nextView: withElements(view(controller), aux(2, 'New Variable')),
-    });
-    expect(controller.newVariableName('New Variable')).toBe('New Variable 1');
-    expect(controller.nameError('new variable', undefined)).toBeDefined();
-    expect(controller.nameError('a', 'a')).toBeUndefined();
-    gate.open();
-    await controller.whenIdle();
-    await controller.dispose();
-  });
-
-  it('a committed variable with no element on the view still takes its name', async () => {
-    const engine = makeFakeEngine({
-      json: validProjectJson({
-        auxiliaries: [{ name: 'a', equation: '1' }, { name: 'Hidden' }],
-        mainViewElements: [{ type: 'aux', uid: 1, name: 'a', x: 0, y: 0 }],
-      }),
-    });
-    const { config } = makeControllerConfig({ engine, format: 'json' });
-    const controller = new ProjectController(config);
-    await controller.openInitialProject();
-    expect(controller.nameError('HIDDEN', undefined)).toBeDefined();
-    expect(controller.newVariableName('hidden')).toBe('hidden 1');
+    expect(errors).toHaveLength(1);
     await controller.dispose();
   });
 });
@@ -607,20 +567,15 @@ describe('ProjectController a patch that applied but could not be read back', ()
     const { controller, failures, opens, errors } = armed('succeeds');
     await controller.openInitialProject();
     await controller.whenIdle();
-    const tokenBefore = controller.getSnapshot().token;
 
     failures.remaining = 1;
-    const create = controller.enqueueViewEdit({
-      label: 'create',
-      nextView: withElements(view(controller), aux(2, 'b')),
-    });
-    const later = controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 2, 30) });
+    const create = editView(controller, 'create', withElements(view(controller), aux(2, 'b')));
+    const later = editView(controller, 'move', moved(view(controller), 2, 30));
     expect(await create).toBe(true);
     expect(await later).toBe(true);
     await controller.whenIdle();
 
     expect(errors).toEqual([]);
-    expect(controller.getSnapshot().token).toBe(tokenBefore);
     expect(uids(view(controller))).toEqual([1, 2]);
     // The open, the create (recorded by the re-read) and the move.
     expect(history(controller).projectHistory).toHaveLength(3);
@@ -635,14 +590,10 @@ describe('ProjectController a patch that applied but could not be read back', ()
     controller.setViewport('main', { viewBox: { x: 3, y: 0, width: 800, height: 600 }, zoom: 2 });
     await controller.whenIdle();
     const head = history(controller).projectHistory[0];
-    const tokenBefore = controller.getSnapshot().token;
 
     failures.remaining = 2;
-    const create = controller.enqueueViewEdit({
-      label: 'create',
-      nextView: withElements(view(controller), aux(2, 'b')),
-    });
-    const later = controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 2, 30) });
+    const create = editView(controller, 'create', withElements(view(controller), aux(2, 'b')));
+    const later = editView(controller, 'move', moved(view(controller), 2, 30));
     expect(await create).toBe(false);
     expect(await later).toBe(false);
     await controller.whenIdle();
@@ -650,7 +601,6 @@ describe('ProjectController a patch that applied but could not be read back', ()
     expect(errors.map((e) => e.message)).toEqual([
       'reading the project back after create failed: injected read failure (1 later edit discarded)',
     ]);
-    expect(controller.getSnapshot().token).toBe(tokenBefore + 1);
     expect(opens).toEqual([head]);
     expect(engine.disposeCount).toBe(1);
     expect(uids(view(controller))).toEqual([1]);
@@ -666,7 +616,7 @@ describe('ProjectController a patch that applied but could not be read back', ()
     await controller.openInitialProject();
     await controller.whenIdle();
     failures.remaining = 2;
-    expect(await controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 10) })).toBe(false);
+    expect(await editView(controller, 'move', moved(view(controller), 1, 10))).toBe(false);
     await controller.whenIdle();
     expect(reopened).toHaveLength(1);
     for (const marker of ['getErrors', 'getModel', 'run']) {
@@ -683,25 +633,19 @@ describe('ProjectController a patch that applied but could not be read back', ()
     const { controller, failures, opens, errors } = armed({ gate });
     await controller.openInitialProject();
     await controller.whenIdle();
-    const tokenBefore = controller.getSnapshot().token;
 
     failures.remaining = 2;
-    const create = controller.enqueueViewEdit({
-      label: 'create',
-      nextView: withElements(view(controller), aux(2, 'b')),
-    });
+    const create = editView(controller, 'create', withElements(view(controller), aux(2, 'b')));
     await until(() => opens.length === 1);
     // Nothing is decided yet: the failed create still renders, and the token
     // has not moved, so this is what a handler plans on.
     expect(uids(view(controller))).toEqual([1, 2]);
-    expect(controller.getSnapshot().token).toBe(tokenBefore);
-    const planned = controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 2, 30) });
+    const planned = editView(controller, 'move', moved(view(controller), 2, 30));
     openGate();
     expect(await create).toBe(false);
     expect(await planned).toBe(false);
     await controller.whenIdle();
 
-    expect(controller.getSnapshot().token).toBe(tokenBefore + 1);
     expect(uids(view(controller))).toEqual([1]);
     expect(errors.map((e) => e.message)).toEqual([
       'reading the project back after create failed: injected read failure (1 later edit discarded)',
@@ -714,17 +658,13 @@ describe('ProjectController a patch that applied but could not be read back', ()
     await controller.openInitialProject();
     await controller.whenIdle();
     // History to undo, so the refusal below is the unavailable state's doing.
-    await controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 10) });
+    await editView(controller, 'move', moved(view(controller), 1, 10));
     await controller.whenIdle();
     expect(controller.getSnapshot().canUndo).toBe(true);
-    const tokenBefore = controller.getSnapshot().token;
 
     failures.remaining = 2;
-    const create = controller.enqueueViewEdit({
-      label: 'create',
-      nextView: withElements(view(controller), aux(2, 'b')),
-    });
-    const later = controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 2, 30) });
+    const create = editView(controller, 'create', withElements(view(controller), aux(2, 'b')));
+    const later = editView(controller, 'move', moved(view(controller), 2, 30));
     const query = controller.query(async () => 'answer');
     expect(await create).toBe(false);
     expect(await later).toBe(false);
@@ -734,10 +674,9 @@ describe('ProjectController a patch that applied but could not be read back', ()
     const s = controller.getSnapshot();
     expect(s.engineUnavailable).toBe(true);
     expect(s.status).toBe('disabled');
-    expect(s.token).toBe(tokenBefore);
     expect(engine.disposeCount).toBe(1);
     expect(await controller.enqueueModelEdit({ label: 'equation', buildPatch: () => ({ models: [] }) })).toBe(false);
-    expect(await controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 5) })).toBe(false);
+    expect(await editView(controller, 'move', moved(view(controller), 1, 5))).toBe(false);
     expect(await controller.query(async () => 1)).toBeUndefined();
     expect(controller.getSnapshot().canUndo).toBe(false);
     controller.undoRedo('undo');
@@ -758,10 +697,7 @@ describe('ProjectController a patch that applied but could not be read back', ()
     await controller.whenIdle();
 
     failures.remaining = 2;
-    const create = controller.enqueueViewEdit({
-      label: 'create',
-      nextView: withElements(view(controller), aux(2, 'b')),
-    });
+    const create = editView(controller, 'create', withElements(view(controller), aux(2, 'b')));
     await until(() => opens.length === 1);
     const disposing = controller.dispose();
     openGate();
@@ -777,7 +713,7 @@ describe('ProjectController a patch that applied but could not be read back', ()
     const { controller, reopened, failures, opens, errors } = armed('succeeds');
     await controller.openInitialProject();
     await controller.whenIdle();
-    await controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 10) });
+    await editView(controller, 'move', moved(view(controller), 1, 10));
     controller.undoRedo('undo');
     await controller.whenIdle();
     expect(controller.getSnapshot().canRedo).toBe(true);
@@ -804,7 +740,7 @@ describe('ProjectController a patch that applied but could not be read back', ()
     const { controller, reopened, failures, opens, errors } = armed('succeeds');
     await controller.openInitialProject();
     await controller.whenIdle();
-    await controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 10) });
+    await editView(controller, 'move', moved(view(controller), 1, 10));
     controller.undoRedo('undo');
     await controller.whenIdle();
     const { projectHistory, projectOffset } = history(controller);
@@ -840,15 +776,11 @@ describe('ProjectController truncation when an edit fails', () => {
         applyPatchGate: (_p, i) => (i === 0 ? gate.wait() : Promise.resolve()),
         applyPatchThrows: (_p, i) => (i === 0 ? new Error('boom') : undefined),
       });
-      const tokenBefore = controller.getSnapshot().token;
-      const failing = controller.enqueueViewEdit({
-        label: 'create',
-        nextView: withElements(view(controller), aux(2, 'b')),
-      });
+      const failing = editView(controller, 'create', withElements(view(controller), aux(2, 'b')));
       let laterResult: Promise<unknown> = Promise.resolve();
       switch (later) {
         case 'viewEdit':
-          laterResult = controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 2, 30) });
+          laterResult = editView(controller, 'move', moved(view(controller), 2, 30));
           break;
         case 'modelEdit':
           laterResult = controller.enqueueModelEdit({ label: 'eq', buildPatch: () => ({ models: [] }) });
@@ -867,7 +799,6 @@ describe('ProjectController truncation when an edit fails', () => {
 
       // Model and diagram agree: the rendered view is committed.
       expect(uids(view(controller))).toEqual([1]);
-      expect(controller.getSnapshot().token).toBe(tokenBefore + 1);
       expect(errors.map((e) => e.message)).toEqual([discarded ? 'boom (1 later edit discarded)' : 'boom']);
       if (discarded) {
         expect(laterValue).toBe(false);
@@ -893,10 +824,7 @@ describe('ProjectController truncation when an edit fails', () => {
       applyPatchGate: (_p, i) => (i === 0 ? gate.wait() : Promise.resolve()),
       applyPatchThrows: (_p, i) => (i === 0 ? new Error('boom') : undefined),
     });
-    const created = controller.enqueueViewEdit({
-      label: 'create',
-      nextView: withElements(view(controller), aux(2, 'b')),
-    });
+    const created = editView(controller, 'create', withElements(view(controller), aux(2, 'b')));
     // The user types an equation for b while its create is still in flight. The
     // builder reads the committed variable at dequeue, as the Editor's does.
     const equation = controller.enqueueModelEdit({
@@ -926,13 +854,10 @@ describe('ProjectController truncation when an edit fails', () => {
       applyPatchGate: (_p, i) => (i === 0 ? gate.wait() : Promise.resolve()),
       applyPatchThrows: (_p, i) => (i === 0 ? new Error('boom') : undefined),
     });
-    const created = controller.enqueueViewEdit({
-      label: 'create',
-      nextView: withElements(view(controller), aux(2, 'b')),
-    });
+    const created = editView(controller, 'create', withElements(view(controller), aux(2, 'b')));
     // Planned on the optimistic view: element 2 exists only there.
     expect(uids(view(controller))).toEqual([1, 2]);
-    const moveIt = controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 2, 30) });
+    const moveIt = editView(controller, 'move', moved(view(controller), 2, 30));
     gate.open();
     expect(await created).toBe(false);
     expect(await moveIt).toBe(false);
@@ -945,22 +870,10 @@ describe('ProjectController truncation when an edit fails', () => {
     const { controller, engine, errors } = await openController({
       applyPatchThrows: (_p, i) => (i === 1 ? new Error('second failed') : undefined),
     });
-    const first = controller.enqueueViewEdit({
-      label: 'create',
-      nextView: withElements(view(controller), aux(2, 'b')),
-    });
-    const second = controller.enqueueViewEdit({
-      label: 'create',
-      nextView: withElements(view(controller), aux(3, 'c')),
-    });
-    const third = controller.enqueueViewEdit({
-      label: 'create',
-      nextView: withElements(view(controller), aux(4, 'd')),
-    });
-    const fourth = controller.enqueueViewEdit({
-      label: 'create',
-      nextView: withElements(view(controller), aux(5, 'e')),
-    });
+    const first = editView(controller, 'create', withElements(view(controller), aux(2, 'b')));
+    const second = editView(controller, 'create', withElements(view(controller), aux(3, 'c')));
+    const third = editView(controller, 'create', withElements(view(controller), aux(4, 'd')));
+    const fourth = editView(controller, 'create', withElements(view(controller), aux(5, 'e')));
     expect(await Promise.all([first, second, third, fourth])).toEqual([true, false, false, false]);
     await controller.whenIdle();
     expect(engine.appliedPatches).toHaveLength(1);
@@ -970,39 +883,10 @@ describe('ProjectController truncation when an edit fails', () => {
   });
 });
 
-describe('ProjectController stale tokens', () => {
-  it('a gesture planned before a failure is refused at enqueue', async () => {
-    const { controller, engine, errors } = await openController({
-      applyPatchThrows: (_p, i) => (i === 0 ? new Error('boom') : undefined),
-    });
-    const plannedUnder = controller.getSnapshot().token;
-    const plannedOn = view(controller);
-    await controller.enqueueViewEdit({ label: 'create', nextView: withElements(view(controller), aux(2, 'b')) });
-    expect(controller.getSnapshot().token).toBe(plannedUnder + 1);
-    const renderedX: number[] = [];
-    controller.subscribe(() => {
-      renderedX.push(view(controller).elements.find((el) => el.uid === 1)!.x);
-    });
-    const landed = await controller.enqueueViewEdit({
-      label: 'move',
-      nextView: moved(plannedOn, 1, 20),
-      token: plannedUnder,
-    });
-    expect(landed).toBe(false);
-    await controller.whenIdle();
-    // Refused before it could render: the stale view never flashes.
-    expect(renderedX).not.toContain(plannedOn.elements.find((el) => el.uid === 1)!.x + 20);
-    expect(engine.appliedPatches).toHaveLength(0);
-    expect(errors.map((e) => e.message)).toEqual([
-      'boom',
-      'move discarded: the project changed while it was being made',
-    ]);
-    await controller.dispose();
-  });
-
-  it('an edit with a next view planned while an undo is queued is refused quietly', async () => {
+describe('ProjectController edits beside an undo', () => {
+  it('a view edit planned while an undo is queued is refused quietly', async () => {
     const { controller, engine, errors } = await openController();
-    await controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 10) });
+    await editView(controller, 'move', moved(view(controller), 1, 10));
     await controller.whenIdle();
     expect(controller.getSnapshot().canUndo).toBe(true);
 
@@ -1013,7 +897,7 @@ describe('ProjectController stale tokens', () => {
     });
     // Planned now, on the pre-undo view: it could only be dropped once the undo
     // lands, and that is no failure of the user's to report.
-    const stale = controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 10) });
+    const stale = editView(controller, 'move', moved(view(controller), 1, 10));
     expect(seen).toHaveLength(0);
     expect(await stale).toBe(false);
     await controller.whenIdle();
@@ -1023,36 +907,10 @@ describe('ProjectController stale tokens', () => {
     await controller.dispose();
   });
 
-  it('a view edit whose token moved before dequeue is dropped with the edits planned on it, and the token moves only once', async () => {
-    // No production path moves the token while a view edit stays queued (a
-    // truncation discards it, and an undo cannot be queued ahead of one), so the
-    // move is made by hand; this pins the dequeue check behind the enqueue check.
-    const gate = makeGate();
-    const { controller, engine, errors } = await openController({
-      applyPatchGate: (_p, i) => (i === 0 ? gate.wait() : Promise.resolve()),
-    });
-    void controller.enqueueModelEdit({ label: 'equation', buildPatch: () => ({ models: [] }) });
-    const stale = controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 10) });
-    const plannedOnIt = controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 10) });
-    const tokenBefore = controller.getSnapshot().token;
-    (controller as unknown as { token: number }).token += 1;
-    gate.open();
-    expect(await stale).toBe(false);
-    expect(await plannedOnIt).toBe(false);
-    await controller.whenIdle();
-    expect(controller.getSnapshot().token).toBe(tokenBefore + 1);
-    expect(errors.map((e) => e.message)).toEqual([
-      'move discarded: the project changed while it was being made (1 later edit discarded)',
-    ]);
-    expect(engine.appliedPatches).toHaveLength(1);
-    await controller.dispose();
-  });
-
-  it('a model-only edit planned before an undo lands is exempt: it derives its payload at dequeue and lands', async () => {
+  it('a model-only edit planned before an undo lands derives its payload at dequeue, and lands', async () => {
     const { controller, engine, errors } = await openController();
-    await controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 10) });
+    await editView(controller, 'move', moved(view(controller), 1, 10));
     await controller.whenIdle();
-    const tokenBefore = controller.getSnapshot().token;
 
     controller.undoRedo('undo');
     const modelOnly = controller.enqueueModelEdit({
@@ -1063,9 +921,8 @@ describe('ProjectController stale tokens', () => {
     });
     expect(await modelOnly).toBe(true);
     await controller.whenIdle();
-    expect(controller.getSnapshot().token).toBe(tokenBefore + 1);
     expect(errors).toEqual([]);
-    expect(engine.appliedPatches.map((p) => p.models![0].ops[0].type)).toEqual(['upsertView', 'upsertAux']);
+    expect(engine.appliedPatches.map((p) => p.models![0].ops[0].type)).toEqual(['editView', 'upsertAux']);
     await controller.dispose();
   });
 });
@@ -1076,10 +933,10 @@ describe('ProjectController undo/redo gating', () => {
     const { controller, openedWith } = await openController({
       applyPatchGate: (_p, i) => (i === 1 ? gate.wait() : Promise.resolve()),
     });
-    await controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 10) });
+    await editView(controller, 'move', moved(view(controller), 1, 10));
     expect(controller.getSnapshot().canUndo).toBe(true);
 
-    const pending = controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 10) });
+    const pending = editView(controller, 'move', moved(view(controller), 1, 10));
     expect(controller.getSnapshot().canUndo).toBe(false);
     expect(controller.canUndo()).toBe(false);
     controller.undoRedo('undo');
@@ -1092,7 +949,7 @@ describe('ProjectController undo/redo gating', () => {
     await controller.dispose();
   });
 
-  it('a queued undo blocks further undo and flags undoRedoQueued; landing restores, bumps the token, and keeps the window', async () => {
+  it('a queued undo blocks further undo and flags undoRedoQueued; landing restores, and keeps the window', async () => {
     const original = validProjectJson({
       auxiliaries: [{ name: 'a', equation: '1' }],
       mainViewElements: [{ type: 'aux', uid: 1, name: 'a', x: 0, y: 0 }],
@@ -1108,10 +965,9 @@ describe('ProjectController undo/redo gating', () => {
     await controller.openInitialProject();
     await controller.whenIdle();
     const openBytes = (controller as unknown as { projectHistory: Uint8Array[] }).projectHistory[0];
-    await controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 10) });
+    await editView(controller, 'move', moved(view(controller), 1, 10));
     controller.setViewport('main', { viewBox: { x: 77, y: 0, width: 800, height: 600 }, zoom: 3 });
     await controller.whenIdle();
-    const tokenBefore = controller.getSnapshot().token;
 
     controller.undoRedo('undo');
     expect(controller.getSnapshot().undoRedoQueued).toBe(true);
@@ -1122,7 +978,6 @@ describe('ProjectController undo/redo gating', () => {
     expect(openedWith[openedWith.length - 1]).toEqual(openBytes);
     const s = controller.getSnapshot();
     expect(s.undoRedoQueued).toBe(false);
-    expect(s.token).toBe(tokenBefore + 1);
     expect(s.canRedo).toBe(true);
     // The element went back; the window did not.
     expect((view(controller).elements[0] as AuxViewElement).x).toBe(0);
@@ -1138,7 +993,7 @@ describe('ProjectController undo/redo gating', () => {
     const { controller, errors, openedWith } = await openController({
       applyPatchGate: (_p, i) => (i === 1 ? gate.wait() : Promise.resolve()),
     });
-    await controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 10) });
+    await editView(controller, 'move', moved(view(controller), 1, 10));
     const afterMove = (controller as unknown as { projectHistory: Uint8Array[] }).projectHistory[0];
     const draft = controller.enqueueModelEdit({
       label: 'units',
@@ -1166,7 +1021,7 @@ describe('ProjectController undo/redo gating', () => {
     const { controller, errors, openedWith } = await openController({
       applyPatchThrows: (_p, i) => (i === 1 ? new Error('rejected') : undefined),
     });
-    await controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 10) });
+    await editView(controller, 'move', moved(view(controller), 1, 10));
     const draft = controller.enqueueModelEdit({ label: 'units', buildPatch: () => ({ models: [] }) });
     controller.undoRedo('undo', { afterQueuedEdits: true });
     expect(controller.getSnapshot().undoRedoQueued).toBe(true);
@@ -1183,7 +1038,7 @@ describe('ProjectController undo/redo gating', () => {
     // No history at all.
     controller.undoRedo('undo', { afterQueuedEdits: true });
     expect(controller.getSnapshot().undoRedoQueued).toBe(false);
-    await controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 10) });
+    await editView(controller, 'move', moved(view(controller), 1, 10));
     await controller.whenIdle();
     // History to undo, none to redo.
     controller.undoRedo('redo', { afterQueuedEdits: true });
@@ -1196,8 +1051,8 @@ describe('ProjectController undo/redo gating', () => {
 
   it('a second undo is refused while one is queued, with or without afterQueuedEdits', async () => {
     const { controller, openedWith } = await openController();
-    await controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 10) });
-    await controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 10) });
+    await editView(controller, 'move', moved(view(controller), 1, 10));
+    await editView(controller, 'move', moved(view(controller), 1, 10));
     await controller.whenIdle();
     controller.undoRedo('undo');
     controller.undoRedo('undo');
@@ -1210,13 +1065,13 @@ describe('ProjectController undo/redo gating', () => {
 
   it('an edit landing after an undo discards the redo branch', async () => {
     const { controller, openedWith } = await openController();
-    await controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 10) });
-    await controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 10) });
+    await editView(controller, 'move', moved(view(controller), 1, 10));
+    await editView(controller, 'move', moved(view(controller), 1, 10));
     await controller.whenIdle();
     controller.undoRedo('undo');
     await controller.whenIdle();
     expect(controller.getSnapshot().canRedo).toBe(true);
-    await controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 30) });
+    await editView(controller, 'move', moved(view(controller), 1, 30));
     await controller.whenIdle();
     expect(controller.getSnapshot().canRedo).toBe(false);
     const opens = openedWith.length;
@@ -1240,7 +1095,7 @@ describe('ProjectController undo/redo gating', () => {
       },
     });
     await controller.openInitialProject();
-    await controller.enqueueViewEdit({ label: 'move', nextView: moved(controller.getView()!, 1, 10) });
+    await editView(controller, 'move', moved(controller.getView()!, 1, 10));
     await controller.whenIdle();
     controller.undoRedo('undo');
     await controller.whenIdle();
@@ -1295,10 +1150,7 @@ describe('ProjectController maintenance', () => {
     const runsBefore = engine.runCalls.length;
     // Creates, since a geometry-only edit requests no sim run at all.
     for (let i = 0; i < 3; i++) {
-      void controller.enqueueViewEdit({
-        label: 'create',
-        nextView: withElements(view(controller), aux(2 + i, `n${i}`)),
-      });
+      void editView(controller, 'create', withElements(view(controller), aux(2 + i, `n${i}`)));
     }
     gate.open();
     await controller.whenIdle();
@@ -1317,10 +1169,7 @@ describe('ProjectController maintenance', () => {
     // Creates, so every maintenance kind is pending at the bound (a geometry-only
     // edit requests only the save).
     for (let i = 0; i < MaintenanceEditBound + 2; i++) {
-      void controller.enqueueViewEdit({
-        label: 'create',
-        nextView: withElements(view(controller), aux(2 + i, `n${i}`)),
-      });
+      void editView(controller, 'create', withElements(view(controller), aux(2 + i, `n${i}`)));
     }
     await controller.whenIdle();
     const calls = engine.calls.slice(start);
@@ -1373,7 +1222,7 @@ describe('ProjectController maintenance', () => {
     );
     const start = engine.calls.length;
     for (let i = 0; i < 3; i++) {
-      void controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 10) });
+      void editView(controller, 'move', moved(view(controller), 1, 10));
     }
     await controller.whenIdle();
     expect(countBefore(engine.calls.slice(start), 'applyPatch', 'serializeJson:save')).toBe(1);
@@ -1383,10 +1232,7 @@ describe('ProjectController maintenance', () => {
   it('a save serializes the committed state: never while an edit is in flight', async () => {
     const gate = makeGate();
     const { controller, engine, saves } = await openController({ applyPatchGate: () => gate.wait() });
-    const landed = controller.enqueueViewEdit({
-      label: 'create',
-      nextView: withElements(view(controller), aux(2, 'b')),
-    });
+    const landed = editView(controller, 'create', withElements(view(controller), aux(2, 'b')));
     controller.requestSave();
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(engine.calls.filter((c) => c === 'serializeJson:save')).toHaveLength(0);
@@ -1403,7 +1249,7 @@ describe('ProjectController maintenance', () => {
   it('every engine call runs through one executor: no two ever overlap', async () => {
     const { controller, engine } = await openController();
     for (let i = 0; i < 4; i++) {
-      void controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 10) });
+      void editView(controller, 'move', moved(view(controller), 1, 10));
       controller.setViewport('main', { viewBox: { x: i, y: 0, width: 800, height: 600 }, zoom: 1 });
       void controller.query((e) => e.getErrors());
       controller.requestSave();
@@ -1432,7 +1278,7 @@ describe('ProjectController viewport items', () => {
     const { controller, engine } = await openController({
       applyPatchGate: (_p, i) => (i === 0 ? gate.wait() : Promise.resolve()),
     });
-    void controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 10) });
+    void editView(controller, 'move', moved(view(controller), 1, 10));
     controller.setViewport('main', { viewBox: { x: 1, y: 0, width: 800, height: 600 }, zoom: 1.5 });
     controller.setViewport('main', { viewBox: { x: 2, y: 0, width: 800, height: 600 }, zoom: 2.5 });
     gate.open();
@@ -1442,20 +1288,20 @@ describe('ProjectController viewport items', () => {
     await controller.dispose();
   });
 
-  it('a rejected viewport persist renders the committed viewport again, and an edit planned on it upserts the committed one', async () => {
+  it('a rejected viewport persist renders the committed viewport again, and an edit made meanwhile leaves it so', async () => {
     const { controller, engine, errors } = await openController({
       applyPatchThrows: (_p, i) => (i === 0 ? new Error('view rejected') : undefined),
     });
     controller.setViewport('main', { viewBox: { x: 9, y: 9, width: 800, height: 600 }, zoom: 2 });
     expect(view(controller).zoom).toBe(2);
     // Planned while the live viewport rendered.
-    const move = controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 10) });
+    const move = editView(controller, 'move', moved(view(controller), 1, 10));
     expect(await move).toBe(true);
     await controller.whenIdle();
     expect(errors.map((e) => e.message)).toEqual(['view rejected']);
     expect(view(controller).zoom).toBe(1);
     expect(engine.appliedPatches).toHaveLength(1);
-    expect(viewOps(engine.appliedPatches[0])[0].payload.view.zoom).toBe(1);
+    expect(engine.appliedPatches[0].models![0].ops.map((op) => op.type)).toEqual(['editView']);
     await controller.dispose();
   });
 
@@ -1481,19 +1327,15 @@ describe('ProjectController viewport items', () => {
     const { controller, engine } = await openController({
       applyPatchGate: (_p, i) => (i === 0 ? gate.wait() : Promise.resolve()),
     });
-    void controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 10) });
+    void editView(controller, 'move', moved(view(controller), 1, 10));
     controller.setViewport('main', { viewBox: { x: 3, y: 0, width: 800, height: 600 }, zoom: 1.25 });
-    void controller.enqueueViewEdit({ label: 'create', nextView: withElements(view(controller), aux(2, 'b')) });
+    void editView(controller, 'create', withElements(view(controller), aux(2, 'b')));
     expect(uids(view(controller))).toEqual([1, 2]);
     gate.open();
     await controller.whenIdle();
-    const [, viewportPatch, createPatch] = engine.appliedPatches;
-    expect(viewOps(viewportPatch)[0].payload.view.elements.map((el) => el.uid)).toEqual([1]);
-    expect(
-      viewOps(createPatch)[0]
-        .payload.view.elements.map((el) => el.uid)
-        .sort(),
-    ).toEqual([1, 2]);
+    expect(viewOps(engine.appliedPatches[1])[0].payload.view.elements.map((el) => el.uid)).toEqual([1]);
+    expect(uids(view(controller))).toEqual([1, 2]);
+    expect(view(controller).zoom).toBe(1.25);
     await controller.dispose();
   });
 });
@@ -1545,7 +1387,7 @@ describe('ProjectController pending renames', () => {
     const committedA = controller.getModel()!.variables.get('a')!;
     expect(committedA.unitErrors).toBeDefined();
 
-    const renaming = controller.enqueueViewEdit({ label: 'rename', nextView: renamed(view(controller), 1, 'Alpha') });
+    const renaming = editView(controller, 'rename', renamed(view(controller), 1, 'Alpha'));
     const model = controller.getModel()!;
     expect(model.variables.has('a')).toBe(false);
     const alpha = model.variables.get('alpha')!;
@@ -1553,9 +1395,6 @@ describe('ProjectController pending renames', () => {
     expect(alpha.unitErrors).toEqual(committedA.unitErrors);
     // b's dependency on a is the link from the renamed element: no drift.
     expect(model.variables.get('b')!.connectorErrors).toBeUndefined();
-    // Renaming back is free while the rename is pending; the new name is taken.
-    expect(controller.nameError('A', 'alpha')).toBeUndefined();
-    expect(controller.nameError('alpha', undefined)).toBeDefined();
     // Every model renders its pending renames, not just the one being viewed.
     controller.drillIntoModule('m', 'child', new Set(), { x: 0, y: 0, width: 1, height: 1 }, 1);
     expect(controller.getSnapshot().project!.models.get('main')!.variables.has('alpha')).toBe(true);
@@ -1607,27 +1446,21 @@ describe('ProjectController per-model rendering during navigation', () => {
     const { controller, engine } = await openWithChild({
       applyPatchGate: (_p, i) => (i === 0 ? gate.wait() : Promise.resolve()),
     });
-    void controller.enqueueViewEdit({ label: 'create', nextView: withElements(view(controller), aux(2, 'b')) });
+    void editView(controller, 'create', withElements(view(controller), aux(2, 'b')));
     const main = view(controller);
     controller.drillIntoModule('m', 'child', new Set(), main.viewBox, main.zoom);
     expect(controller.getSnapshot().modelName).toBe('child');
     expect(uids(view(controller, 'main'))).toEqual([1, 2]);
     expect(uids(view(controller, 'child'))).toEqual([1]);
 
-    void controller.enqueueViewEdit({
-      label: 'create',
-      nextView: withElements(view(controller, 'child'), aux(3, 'd')),
-    });
+    void editView(controller, 'create', withElements(view(controller, 'child'), aux(3, 'd')));
     expect(uids(view(controller, 'child'))).toEqual([1, 3]);
     expect(uids(view(controller, 'main'))).toEqual([1, 2]);
     gate.open();
     await controller.whenIdle();
     expect(engine.appliedPatches.map((p) => p.models![0].name)).toEqual(['main', 'child']);
-    expect(
-      viewOps(engine.appliedPatches[1], 'child')[0]
-        .payload.view.elements.map((el) => el.uid)
-        .sort(),
-    ).toEqual([1, 3]);
+    expect(uids(view(controller, 'child'))).toEqual([1, 3]);
+    expect(uids(view(controller, 'main'))).toEqual([1, 2]);
     await controller.dispose();
   });
 
@@ -1671,7 +1504,7 @@ describe('ProjectController saves and server-version bookkeeping (#958)', () => 
       },
     );
     for (let i = 0; i < 12; i++) {
-      await controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 1) });
+      await editView(controller, 'move', moved(view(controller), 1, 1));
       await controller.whenIdle();
     }
     expect(sent.length).toBeGreaterThan(0);
@@ -1730,9 +1563,9 @@ describe('ProjectController saves and server-version bookkeeping (#958)', () => 
     expect(saved).toHaveLength(1);
     // Two more edits land while the first save is in flight: each requests a
     // save; only the latest serialization is flushed, once.
-    await controller.enqueueViewEdit({ label: 'create', nextView: withElements(view(controller), aux(2, 'b')) });
+    await editView(controller, 'create', withElements(view(controller), aux(2, 'b')));
     await new Promise((resolve) => setTimeout(resolve, 20));
-    await controller.enqueueViewEdit({ label: 'create', nextView: withElements(view(controller), aux(3, 'c')) });
+    await editView(controller, 'create', withElements(view(controller), aux(3, 'c')));
     await new Promise((resolve) => setTimeout(resolve, 20));
     hostGate.open();
     await controller.whenIdle();
@@ -1760,7 +1593,7 @@ describe('ProjectController saves and server-version bookkeeping (#958)', () => 
     );
     controller.requestSave();
     await new Promise((resolve) => setTimeout(resolve, 5));
-    await controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 1) });
+    await editView(controller, 'move', moved(view(controller), 1, 1));
     await controller.whenIdle();
     expect(calls).toBe(2);
     expect(errors.map((e) => e.message)).toEqual(['network failure']);
@@ -1791,21 +1624,19 @@ describe('ProjectController saves and server-version bookkeeping (#958)', () => 
     await controller.dispose();
   });
 
-  it('the viewport stream advances the render key but never saves or moves the server version', async () => {
+  it('the viewport stream never saves or moves the server version', async () => {
     const { controller, saves } = await openController({}, { initialVersion: 5 });
-    const before = controller.getSnapshot();
     for (let i = 0; i < 5; i++) {
       controller.setViewport('main', { viewBox: { x: i, y: 0, width: 800, height: 600 }, zoom: 1 + i });
       await controller.whenIdle();
     }
     const after = controller.getSnapshot();
-    expect(after.projectVersion).toBeGreaterThan(before.projectVersion);
     expect(saves).toHaveLength(0);
     expect(after.serverVersion).toBe(5);
     await controller.dispose();
   });
 
-  it('a save acknowledgment republishes without replacing the rendered project (no Canvas re-cache)', async () => {
+  it('a save acknowledgment republishes without replacing the rendered project', async () => {
     const { controller } = await openController({}, { initialVersion: 5, save: async () => 9 });
     const before = controller.getSnapshot();
     controller.requestSave();
@@ -1813,7 +1644,6 @@ describe('ProjectController saves and server-version bookkeeping (#958)', () => 
     const after = controller.getSnapshot();
     expect(after.serverVersion).toBe(9);
     expect(after.project).toBe(before.project);
-    expect(after.projectVersion).toBe(before.projectVersion);
     await controller.dispose();
   });
 
@@ -1834,10 +1664,10 @@ describe('ProjectController saves and server-version bookkeeping (#958)', () => 
         },
       },
     );
-    await controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 1) });
+    await editView(controller, 'move', moved(view(controller), 1, 1));
     await controller.whenIdle();
     expect(controller.getSnapshot().serverVersion).toBe(6);
-    await controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 1) });
+    await editView(controller, 'move', moved(view(controller), 1, 1));
     await controller.whenIdle();
     controller.undoRedo('undo');
     await controller.whenIdle();
@@ -1848,22 +1678,27 @@ describe('ProjectController saves and server-version bookkeeping (#958)', () => 
 });
 
 describe('ProjectController sim runs', () => {
-  it('attaches sim data to main and falls back to non-LTM on first-run failure', async () => {
-    let firstRun = true;
-    const { controller, engine, errors } = await openController({
-      run: () => {
-        if (firstRun) {
-          firstRun = false;
-          throw new Error('LTM blew up');
-        }
-        return fakeRun({ time: [0, 1], a: [10, 20] });
-      },
-    });
-    expect(errors.map((e) => e.message)).toEqual(['LTM blew up']);
-    expect(engine.runCalls).toHaveLength(2);
-    expect(engine.runCalls[1].analyzeLtm).toBe(false);
+  it('attaches the series of a run to main, and lets go of the run', async () => {
+    let disposed = 0;
+    const run = { ...fakeRun({ time: [0, 1], a: [10, 20] }), dispose: async () => void disposed++ };
+    const { controller, engine, errors } = await openController({ run: () => run });
+    expect(errors).toEqual([]);
+    expect(engine.runCalls).toHaveLength(1);
+    expect(disposed).toBe(1);
     expect(controller.getSnapshot().data.has('a')).toBe(true);
     expect(controller.getSnapshot().project?.models.get('main')?.variables.get('a')?.data).toBeDefined();
+    await controller.dispose();
+  });
+
+  it('reports a run that failed, once, and has no series of it', async () => {
+    const { controller, engine, errors } = await openController({
+      run: () => {
+        throw new Error('it blew up');
+      },
+    });
+    expect(errors.map((e) => e.message)).toEqual(['it blew up']);
+    expect(engine.runCalls).toHaveLength(1);
+    expect(controller.getSnapshot().data.size).toBe(0);
     await controller.dispose();
   });
 
@@ -1942,7 +1777,7 @@ describe('ProjectController results before the rest', () => {
 
   it('an edit of the diagram, whose names the results need, is read back and saved first and then run', async () => {
     const { controller, since } = await opened();
-    await controller.enqueueViewEdit({ label: 'create', nextView: withElements(view(controller), aux(2, 'b')) });
+    await editView(controller, 'create', withElements(view(controller), aux(2, 'b')));
     await controller.whenIdle();
     expect(since()).toEqual(['applyPatch', ...READ_BACK, ...SAVE, ...RUN, ...ERRORS, ...LINKS]);
     await controller.dispose();
@@ -1995,9 +1830,8 @@ describe('ProjectController results before the rest', () => {
     fails = true;
     expect(await controller.enqueueModelEdit(equation('2'))).toBe(true);
     await controller.whenIdle();
-    // The run and the retry without loops, once each.
-    expect(errors.map((e) => e.message)).toEqual(['no such run', 'no such run']);
-    expect(since().filter((call) => call === 'run')).toHaveLength(2);
+    expect(errors.map((e) => e.message)).toEqual(['no such run']);
+    expect(since().filter((call) => call === 'run')).toHaveLength(1);
     expect(saves).toHaveLength(1);
     expect(a()).toBe(before);
     await controller.dispose();
@@ -2180,64 +2014,13 @@ describe('ProjectController model refresh after a landed edit', () => {
   const opTypes = (patch: JsonProjectPatch | undefined): string[] =>
     (patch?.models ?? []).flatMap((m) => m.ops.map((op) => op.type));
 
-  const named = (type: 'stock' | 'flow' | 'aux' | 'module', uid: number, name: string): ViewElement =>
-    ({
-      type,
-      uid,
-      name,
-      ident: canonicalize(name),
-      var: undefined,
-      x: 200,
-      y: 200,
-      labelSide: 'bottom',
-      isZeroRadius: false,
-      ...(type === 'stock' ? { inflows: [], outflows: [] } : {}),
-      ...(type === 'flow' ? { points: [] } : {}),
-    }) as unknown as ViewElement;
-
-  // One row per model op buildEditOps emits for a view edit (view-model-sync.ts:
-  // renames, deletes, a create per element kind, stock list changes); each row
-  // checks its edit applied that op, so the row exercises the arm it names.
-  // Undo/redo, a model-only edit and a patch with no ops follow; the reopen arm
-  // is in 'a patch that applied but could not be read back', and the open's own
-  // refresh in the open lifecycle suite.
-  const viewEditRows: ReadonlyArray<{ op: string; next: (v: StockFlowView) => StockFlowView }> = [
-    {
-      op: 'renameVariable',
-      next: (v) => ({
-        ...v,
-        elements: v.elements.map((el) =>
-          el.uid === 5 && el.type === 'aux' ? { ...el, name: 'renamed', ident: 'renamed' } : el,
-        ),
-      }),
-    },
-    { op: 'deleteVariable', next: (v) => ({ ...v, elements: v.elements.filter((el) => el.uid !== 5) }) },
-    { op: 'upsertStock', next: (v) => withElements(v, named('stock', 10, 'new stock')) },
-    { op: 'upsertFlow', next: (v) => withElements(v, named('flow', 10, 'new flow')) },
-    { op: 'upsertAux', next: (v) => withElements(v, named('aux', 10, 'new aux')) },
-    { op: 'upsertModule', next: (v) => withElements(v, named('module', 10, 'new module')) },
-    {
-      op: 'updateStockFlows',
-      next: (v) => ({
-        ...v,
-        elements: v.elements
-          .filter((el) => el.uid !== 4)
-          .map((el) =>
-            el.type === 'flow' && el.uid === 2
-              ? { ...el, points: [el.points[0], { ...el.points[1], attachedToUid: 1 }] }
-              : el,
-          ),
-      }),
-    },
-  ];
-
-  it('a geometry-only view edit (only upsertView) saves and refreshes nothing derived from the model', async () => {
+  it('a move saves and refreshes nothing derived from the model', async () => {
     const opened = await openController({}, {}, stockFlowJson);
     const savesBefore = opened.saves.length;
     const calls = await callsDuring(opened, () =>
-      opened.controller.enqueueViewEdit({ label: 'move', nextView: moved(view(opened.controller), 5, 10) }),
+      editView(opened.controller, 'move', moved(view(opened.controller), 5, 10)),
     );
-    expect(opTypes(opened.engine.appliedPatches.at(-1))).toEqual(['upsertView']);
+    expect(opTypes(opened.engine.appliedPatches.at(-1))).toEqual(['editView']);
     expect(calls).toContain(SAVE);
     expect(opened.saves.length).toBe(savesBefore + 1);
     for (const marker of ['getErrors', 'isSimulatable', 'getModel', 'getIncomingLinksOf', 'mainModel', 'run']) {
@@ -2245,20 +2028,6 @@ describe('ProjectController model refresh after a landed edit', () => {
     }
     await opened.controller.dispose();
   });
-
-  for (const row of viewEditRows) {
-    it(`a view edit applying ${row.op} saves and refreshes errors, connectors and the sim`, async () => {
-      const opened = await openController({}, {}, stockFlowJson);
-      const calls = await callsDuring(opened, () =>
-        opened.controller.enqueueViewEdit({ label: row.op, nextView: row.next(view(opened.controller)) }),
-      );
-      expect(opTypes(opened.engine.appliedPatches.at(-1))).toContain(row.op);
-      for (const marker of [SAVE, ...MODEL_REFRESH]) {
-        expect(calls).toContain(marker);
-      }
-      await opened.controller.dispose();
-    });
-  }
 
   it('a model-only edit saves and refreshes errors, connectors and the sim', async () => {
     const opened = await openController({}, {}, stockFlowJson);
@@ -2279,7 +2048,7 @@ describe('ProjectController model refresh after a landed edit', () => {
   for (const direction of ['undo', 'redo'] as const) {
     it(`${direction} saves and refreshes errors, connectors and the sim, even of a geometry-only edit`, async () => {
       const opened = await openController({}, {}, stockFlowJson);
-      await opened.controller.enqueueViewEdit({ label: 'move', nextView: moved(view(opened.controller), 5, 10) });
+      await editView(opened.controller, 'move', moved(view(opened.controller), 5, 10));
       await opened.controller.whenIdle();
       if (direction === 'redo') {
         opened.controller.undoRedo('undo');
@@ -2421,7 +2190,11 @@ describe('ProjectController sim series identity', () => {
       const names = Object.keys(series);
       const all = new Float64Array(names.flatMap((name) => series[name]));
       const at = (name: string) => names.indexOf(name) * 3;
-      return { varNames: names, getSeries: (name: string) => all.subarray(at(name), at(name) + 3) };
+      return {
+        varNames: names,
+        getSeries: (name: string) => all.subarray(at(name), at(name) + 3),
+        dispose: () => Promise.resolve(),
+      };
     };
     const results = [first, { ...first, b: [4, 5, 7] }];
     let call = 0;
@@ -2443,7 +2216,7 @@ describe('ProjectController sim series identity', () => {
     const before = opened.controller.getSnapshot();
     const arrayA = attached(opened.controller, 'a');
     expect(arrayA).toBeDefined();
-    await opened.controller.enqueueViewEdit({ label: 'move', nextView: moved(view(opened.controller), 1, 10) });
+    await editView(opened.controller, 'move', moved(view(opened.controller), 1, 10));
     await opened.controller.whenIdle();
     expect(opened.engine.runCalls).toHaveLength(1);
     expect(opened.controller.getSnapshot().project).not.toBe(before.project);
@@ -2587,6 +2360,121 @@ describe('convertErrorDetails', () => {
 // Undo and redo take back edits, not where the user is looking. Each snapshot in
 // the history carries the windows of the moment it was recorded, so without this
 // an undo jumps the view away from what it changed and saves the project so.
+// Whether an edit of the diagram changes the model is known only once the engine
+// has applied it: a move does not, and each of these does.
+describeWithEngine('what an edit of the diagram refreshes, on the real engine', () => {
+  const at = (uid: number, name: string, x: number, y: number) => ({ uid, name, x, y });
+  const project = {
+    name: 'refresh',
+    simSpecs: { startTime: 0, endTime: 3, dt: '1' },
+    models: [
+      {
+        name: 'main',
+        stocks: [{ name: 's', initialEquation: '1', inflows: [], outflows: [] }],
+        flows: [{ name: 'f', equation: '1' }],
+        auxiliaries: [{ name: 'a', equation: '1' }],
+        modules: [{ name: 'm', modelName: 'child' }],
+        views: [
+          {
+            elements: [
+              { type: 'stock', ...at(1, 's', 100, 100) },
+              {
+                type: 'flow',
+                ...at(2, 'f', 40, 100),
+                points: [
+                  { x: 0, y: 100, attachedToUid: 3 },
+                  { x: 77.5, y: 100, attachedToUid: 4 },
+                ],
+              },
+              { type: 'cloud', uid: 3, flowUid: 2, x: 0, y: 100 },
+              { type: 'cloud', uid: 4, flowUid: 2, x: 77.5, y: 100 },
+              { type: 'aux', ...at(5, 'a', 0, 0) },
+              { type: 'module', ...at(6, 'm', 300, 100) },
+            ],
+          },
+        ],
+      },
+      { name: 'child', auxiliaries: [{ name: 'c', equation: '1' }], views: [{ elements: [] }] },
+    ],
+  };
+  const change =
+    (uid: number, over: object) =>
+    (v: StockFlowView): StockFlowView => ({
+      ...v,
+      elements: v.elements.map((el) => (el.uid === uid ? ({ ...el, ...over } as ViewElement) : el)),
+    });
+  const without =
+    (...gone: number[]) =>
+    (v: StockFlowView): StockFlowView => ({ ...v, elements: v.elements.filter(({ uid }) => !gone.includes(uid)) });
+  const element = (type: 'stock' | 'aux', name: string): ViewElement =>
+    ({
+      type,
+      ...at(10, name, 200, 200),
+      ident: name,
+      labelSide: 'bottom',
+      isZeroRadius: false,
+    }) as unknown as ViewElement;
+
+  const rows: ReadonlyArray<[string, (v: StockFlowView) => StockFlowView]> = [
+    ['renames a variable', change(5, { name: 'renamed', ident: 'renamed' })],
+    ['renames a module', change(6, { name: 'renamed', ident: 'renamed' })],
+    ['deletes a variable', without(5)],
+    ['deletes a flow', without(2, 3, 4)],
+    ['makes a stock', (v) => withElements(v, element('stock', 'fresh'))],
+    ['makes an auxiliary', (v) => withElements(v, element('aux', 'fresh'))],
+    [
+      'gives a stock an inflow',
+      (v) => {
+        const flow = v.elements.find(({ uid }) => uid === 2) as { points: object[] } & ViewElement;
+        return change(2, { points: [flow.points[0], { ...flow.points[1], attachedToUid: 1 }] })(without(4)(v));
+      },
+    ],
+  ];
+  const all: ReadonlyArray<readonly [string, (v: StockFlowView) => StockFlowView, boolean]> = [
+    ['moves', change(5, { x: 40 }), false],
+    ['turns a name', change(5, { labelSide: 'left' }), false],
+    ...rows.map(([what, next]) => [what, next, true] as const),
+  ];
+
+  for (const [what, next, refreshes] of all) {
+    it(`an edit that ${what} is saved, and ${refreshes ? 'its errors, connectors and results are looked up' : 'nothing else is looked up'}`, async () => {
+      const engine = await loadEngine();
+      let saves = 0;
+      const errors: Error[] = [];
+      const controller = new ProjectController({
+        initialProjectVersion: 1,
+        input: { format: 'json', data: JSON.stringify(project) },
+        openProtobuf: (data) => engine.Project.openProtobuf(data) as unknown as Promise<EngineApi>,
+        openJson: (data) => engine.Project.openJson(data) as unknown as Promise<EngineApi>,
+        save: async (_project, version) => {
+          saves++;
+          return version + 1;
+        },
+        onError: (err) => errors.push(err),
+      });
+      await controller.openInitialProject();
+      await controller.whenIdle();
+      const looked: string[] = [];
+      await controller.query(async (open) => {
+        const real = open as unknown as Record<'getErrors' | 'getModel' | 'isSimulatable', () => unknown>;
+        for (const name of ['getErrors', 'getModel', 'isSimulatable'] as const) {
+          const ask = real[name].bind(real) as () => never;
+          real[name] = () => {
+            looked.push(name);
+            return ask();
+          };
+        }
+      });
+      expect(await editView(controller, what, next(view(controller)))).toBe(true);
+      await controller.whenIdle();
+      expect(errors).toEqual([]);
+      expect(saves).toBe(1);
+      expect([...new Set(looked)].sort()).toEqual(refreshes ? ['getErrors', 'getModel', 'isSimulatable'] : []);
+      await controller.dispose();
+    });
+  }
+});
+
 describeWithEngine('the windows of an undone or redone project, on the real engine', () => {
   type Window = { x: number; y: number; width: number; height: number; zoom: number };
 
@@ -2660,9 +2548,7 @@ describeWithEngine('the windows of an undone or redone project, on the real engi
         await controller.whenIdle();
       },
       move: async () => {
-        expect(await controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 10) })).toBe(
-          true,
-        );
+        expect(await editView(controller, 'move', moved(view(controller), 1, 10))).toBe(true);
         await controller.whenIdle();
       },
       undoRedo: async (direction) => {
@@ -2747,7 +2633,7 @@ describeWithEngine('convertErrorDetails over the real engine', () => {
       expect(varErrors.has('level')).toBe(false);
       const warnings = varWarnings.get('level') ?? [];
       expect(warnings).toHaveLength(1);
-      expect(warnings[0].details).toContain("repeats 'f'");
+      expect(warnings[0].details).toContain("has 'f' twice among its inflows");
       expect(await project.isSimulatable()).toBe(true);
     } finally {
       await project.dispose();
@@ -2869,24 +2755,7 @@ describe('ProjectController pending creations', () => {
     };
   }
 
-  function drawFlow(controller: ProjectController, fromUid: number, toUid: number) {
-    const rendered = view(controller);
-    const at = (uid: number) => rendered.elements.find((el) => el.uid === uid)!;
-    return planGesture({
-      view: rendered,
-      variables: controller.getModel()!.variables,
-      selection: new Set(),
-      gesture: { kind: 'createFlow', from: { stock: fromUid } },
-      press: at(fromUid),
-      current: at(toUid),
-      zoom: 1,
-      pointerType: 'mouse',
-      readOnly: false,
-      names: (base) => controller.newVariableName(base),
-    });
-  }
-
-  it('the rendered model holds the variable a queued create will produce, so a flow can be drawn onto it', async () => {
+  it('the rendered model holds the variable a queued create will produce', async () => {
     const gate = makeGate();
     const engine = makeFakeEngine({ json, applyPatchGate: () => gate.wait(), applyPatchThrows: true });
     const { config } = makeControllerConfig({ engine, format: 'json' });
@@ -2895,12 +2764,10 @@ describe('ProjectController pending creations', () => {
     await controller.whenIdle();
 
     const b = stock(3, 'B', 400, 100);
-    const creating = controller.enqueueViewEdit({ label: 'create', nextView: withElements(view(controller), b) });
+    const creating = editView(controller, 'create', withElements(view(controller), b));
     expect(controller.getModel()!.variables.get('b')).toEqual(createdVariable(b));
-    expect(drawFlow(controller, 1, 3).commit).toBe('edit');
     // The orphan resolves to nothing, pending creates or not.
     expect(controller.getModel()!.variables.has('ghost')).toBe(false);
-    expect(drawFlow(controller, 1, 2).commit).toBe('none');
 
     // The create fails: the rendered model no longer holds its variable.
     gate.open();
@@ -3045,8 +2912,8 @@ describe('ProjectController snapshots and disposal', () => {
     controller.subscribe(() => {
       notifies++;
     });
-    const running = controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 10) });
-    const queued = controller.enqueueViewEdit({ label: 'move', nextView: moved(view(controller), 1, 10) });
+    const running = editView(controller, 'move', moved(view(controller), 1, 10));
+    const queued = editView(controller, 'move', moved(view(controller), 1, 10));
     await new Promise((resolve) => setTimeout(resolve, 10));
     notifies = 0;
     const disposing = controller.dispose();

@@ -165,7 +165,7 @@ fn test_branching_outflows_stocks_not_stacked() {
         make_flow("to_b"),
     ]);
     let project = test_project(model);
-    let result = generate_layout(&project, TEST_MODEL, None).unwrap();
+    let result = generate_layout(&project, TEST_MODEL).unwrap();
 
     assert_no_stock_overlap(&result);
     assert_flow_endpoints_attached(&result);
@@ -183,7 +183,7 @@ fn test_merging_inflows_stocks_not_stacked() {
         make_flow("from_b"),
     ]);
     let project = test_project(model);
-    let result = generate_layout(&project, TEST_MODEL, None).unwrap();
+    let result = generate_layout(&project, TEST_MODEL).unwrap();
 
     assert_no_stock_overlap(&result);
     assert_flow_endpoints_attached(&result);
@@ -210,7 +210,7 @@ fn test_compartment_fan_stocks_not_stacked() {
         make_flow("into_plasma_b"),
     ]);
     let project = test_project(model);
-    let result = generate_layout(&project, TEST_MODEL, None).unwrap();
+    let result = generate_layout(&project, TEST_MODEL).unwrap();
 
     assert_no_stock_overlap(&result);
     assert_flow_endpoints_attached(&result);
@@ -230,7 +230,7 @@ fn test_bidirectional_flows_get_distinct_valves() {
         make_flow("b_to_a"),
     ]);
     let project = test_project(model);
-    let result = generate_layout(&project, TEST_MODEL, None).unwrap();
+    let result = generate_layout(&project, TEST_MODEL).unwrap();
 
     let valves: Vec<(String, f64, f64)> = result
         .elements
@@ -270,7 +270,7 @@ fn test_branching_layout_deterministic() {
     ]);
     let project = test_project(model);
 
-    let a = generate_layout(&project, TEST_MODEL, None).unwrap();
-    let b = generate_layout(&project, TEST_MODEL, None).unwrap();
+    let a = generate_layout(&project, TEST_MODEL).unwrap();
+    let b = generate_layout(&project, TEST_MODEL).unwrap();
     assert_eq!(a, b, "branching layout must be deterministic per seed");
 }

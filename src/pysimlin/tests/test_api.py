@@ -134,7 +134,7 @@ class TestCompleteWorkflow:
         model = simlin.load(teacup_stmx_path)
 
         # Override room_temperature, which is a simple constant (equation = "70")
-        custom_run = model.run(overrides={"room_temperature": 42.0}, analyze_loops=False)
+        custom_run = model.run(overrides={"room_temperature": 42.0})
 
         assert isinstance(custom_run, Run)
         assert len(custom_run.results) > 0
@@ -150,7 +150,7 @@ class TestCompleteWorkflow:
         base_run = model.base_case
 
         # Override room_temperature, which is a simple constant (equation = "70")
-        custom_run = model.run(overrides={"room_temperature": 99.0}, analyze_loops=False)
+        custom_run = model.run(overrides={"room_temperature": 99.0})
 
         # Both should be Run objects
         assert isinstance(base_run, Run)

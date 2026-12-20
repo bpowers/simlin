@@ -105,7 +105,7 @@ impl ToXml<XmlWriter> for DataSourceElement {
 /// function (Stella's non-A2A gf export) or other per-element attributes, so
 /// `eqn` is optional (GH #907). An absent eqn converts to an empty element
 /// equation in the datamodel -- the same "no functional input" encoding a
-/// whole lookup-only variable uses (`variable::is_lookup_only`).
+/// whole lookup-only variable uses (`datamodel::is_lookup_only`).
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct VarElement {
     #[serde(rename = "@subscript")]
@@ -133,11 +133,11 @@ impl ToXml<XmlWriter> for VarElement {
     }
 }
 
-/// The `<conveyor>` block on a conveyor stock. See docs/design/conveyors.md §3.2.
+/// The `<conveyor>` block on a conveyor stock. See docs/design/conveyors.md.
 /// The `<len>` transit time is required; the rest are optional. Boolean sub-feature
 /// attributes are `Option<bool>` so an absent attribute maps to the documented
 /// default (not blindly `false`) during datamodel conversion.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Conveyor {
     pub len: String,
     pub capacity: Option<String>,
@@ -152,6 +152,118 @@ pub struct Conveyor {
     pub one_at_a_time: Option<bool>,
     #[serde(rename = "@exponential_leak")]
     pub exponential_leak: Option<bool>,
+    /// Its other attributes, by name and value
+    /// (`datamodel::Conveyor::other_options`).
+    #[serde(skip)]
+    pub other: Vec<(String, String)>,
+}
+
+/// By hand, since a derived reader leaves out an attribute that it does not know:
+/// Stella's `force_leak_fraction`, or whatever it writes for a FIFO conveyor,
+/// changes a run.
+impl<'de> Deserialize<'de> for Conveyor {
+    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> std::result::Result<Self, D::Error> {
+        struct Reader;
+        impl<'de> serde::de::Visitor<'de> for Reader {
+            type Value = Conveyor;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a <conveyor>")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut all: A,
+            ) -> std::result::Result<Conveyor, A::Error> {
+                let mut c = Conveyor::default();
+                let mut len = None;
+                while let Some(key) = all.next_key::<String>()? {
+                    match &key[..] {
+                        "len" => len = Some(all.next_value()?),
+                        "capacity" => c.capacity = Some(all.next_value()?),
+                        "in_limit" => c.in_limit = Some(all.next_value()?),
+                        "sample" => c.sample = Some(all.next_value()?),
+                        "arrest" => c.arrest = Some(all.next_value()?),
+                        "@discrete" => c.discrete = Some(all.next_value()?),
+                        "@batch_integrity" => c.batch_integrity = Some(all.next_value()?),
+                        "@one_at_a_time" => c.one_at_a_time = Some(all.next_value()?),
+                        "@exponential_leak" => c.exponential_leak = Some(all.next_value()?),
+                        key => match key.strip_prefix('@') {
+                            Some(name) => c.other.push((name.to_string(), all.next_value()?)),
+                            // `unread` reports an element.
+                            None => {
+                                all.next_value::<serde::de::IgnoredAny>()?;
+                            }
+                        },
+                    }
+                }
+                c.len = len.ok_or_else(|| serde::de::Error::missing_field("len"))?;
+                Ok(c)
+            }
+        }
+        from.deserialize_map(Reader)
+    }
+}
+
+/// Isee's own names, the one namespace that a file has besides XMILE's and this
+/// program's.
+const ISEE: &str = "isee:";
+
+/// Gives the options of conveyors that have no meaning here the names that their
+/// file has. The deserializer leaves a prefix out, and Stella may not know an
+/// option of its own without.
+pub(crate) fn name_other_options(project: &mut datamodel::Project, xml: &[u8]) {
+    let has_some = |v: &datamodel::Variable| match v {
+        datamodel::Variable::Stock(s) => {
+            let conveyor = s.compat.conveyor.as_ref();
+            conveyor.is_some_and(|c| !c.other_options.is_empty())
+        }
+        _ => false,
+    };
+    let all = project.models.iter().flat_map(|m| m.variables.iter());
+    if !all.into_iter().any(has_some) {
+        return;
+    }
+    let mut prefixed = std::collections::BTreeSet::new();
+    let mut reader = quick_xml::Reader::from_reader(xml);
+    while let Ok(event) = reader.read_event() {
+        use quick_xml::events::Event;
+        let conveyor = match &event {
+            Event::Eof => break,
+            Event::Start(e) | Event::Empty(e) if e.local_name().as_ref() == b"conveyor" => e,
+            _ => continue,
+        };
+        let names = conveyor.attributes().flatten();
+        let names = names.filter_map(|a| String::from_utf8(a.key.as_ref().to_vec()).ok());
+        prefixed.extend(names.filter_map(|n| n.strip_prefix(ISEE).map(str::to_string)));
+    }
+    for model in &mut project.models {
+        model.variables.rewrite(|all| {
+            for v in all.iter_mut().filter(|v| has_some(v)) {
+                let datamodel::Variable::Stock(s) = v else {
+                    continue;
+                };
+                for option in s
+                    .compat
+                    .conveyor
+                    .iter_mut()
+                    .flat_map(|c| &mut c.other_options)
+                {
+                    let name = option.split('=').next().unwrap_or_default();
+                    if prefixed.contains(name) {
+                        *option = format!("{ISEE}{option}");
+                    }
+                }
+            }
+        });
+    }
+}
+
+/// Whether a text can be the name of an attribute as it is.
+fn is_attribute_name(name: &str) -> bool {
+    let mut chars = name.strip_prefix(ISEE).unwrap_or(name).chars();
+    chars.next().is_some_and(|c| c.is_alphabetic() || c == '_')
+        && chars.all(|c| c.is_alphanumeric() || "_-.".contains(c))
 }
 
 impl ToXml<XmlWriter> for Conveyor {
@@ -171,6 +283,11 @@ impl ToXml<XmlWriter> for Conveyor {
         if self.exponential_leak == Some(true) {
             attrs.push(("exponential_leak", "true"));
         }
+        let other = self
+            .other
+            .iter()
+            .map(|(name, value)| (&name[..], &value[..]));
+        attrs.extend(other.filter(|(name, _)| is_attribute_name(name)));
         write_tag_start_with_attrs(writer, "conveyor", &attrs)?;
         write_tag(writer, "len", &self.len)?;
         if let Some(ref c) = self.capacity {
@@ -190,7 +307,7 @@ impl ToXml<XmlWriter> for Conveyor {
 }
 
 /// The `<queue/>` marker on a queue stock. A bare marker with no options
-/// (XMILE §4.2; docs/design/queues.md §3.2). Present iff the stock is a queue.
+/// (XMILE §4.2; docs/design/queues.md). Present iff the stock is a queue.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct Queue {}
 
@@ -318,6 +435,11 @@ fn conveyor_to_datamodel(c: Conveyor) -> datamodel::Conveyor {
         // vendor attribute whose exact name is unconfirmed (no vendored fixture
         // uses it); default to false until a real file pins the spelling.
         ignore_earlier_zone_losses: false,
+        other_options: c
+            .other
+            .into_iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect(),
     }
 }
 
@@ -334,6 +456,12 @@ fn conveyor_from_datamodel(c: datamodel::Conveyor) -> Conveyor {
         batch_integrity: if c.batch_integrity { Some(true) } else { None },
         one_at_a_time: if c.one_at_a_time { None } else { Some(false) },
         exponential_leak: if c.exponential_leak { Some(true) } else { None },
+        other: c
+            .other_options
+            .iter()
+            .filter_map(|option| option.split_once('='))
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect(),
     }
 }
 
@@ -550,7 +678,7 @@ pub struct Flow {
     pub gf: Option<Gf>,
     pub non_negative: Option<NonNegative>,
     // A bare `<overflow/>` marker: this flow is a queue overflow outflow, active
-    // only when a higher-priority outflow is blocked (docs/design/queues.md §3.3).
+    // only when a higher-priority outflow is blocked (docs/design/queues.md).
     pub overflow: Option<NonNegative>,
     // Conveyor leakage: a `<leak>`/`<leak/>` marks this flow as a leakage
     // outflow; `<leak_integers/>` restricts it to whole units; the leak zone is
@@ -685,7 +813,7 @@ impl From<Flow> for datamodel::Flow {
         if flow.leak.is_some() {
             // A value-bearing `<leak>expr</leak>` supplies the fraction; a bare
             // `<leak/>` leaves it None and the runtime falls back to the flow's
-            // `<eqn>` (docs/design/conveyors.md §3.3).
+            // `<eqn>` (docs/design/conveyors.md).
             let fraction = flow
                 .leak
                 .as_ref()
@@ -1552,6 +1680,42 @@ mod conveyor_tests {
     }
 
     #[test]
+    fn an_option_with_no_meaning_here_is_kept_and_saved() {
+        let xml = wrap(
+            r#"
+        <stock name="belt"><eqn>0</eqn><inflow>i</inflow><outflow>o</outflow>
+          <conveyor force_leak_fraction="true" isee:fifo="a &amp; b" exponential_leak="true">
+            <len>4</len>
+          </conveyor>
+        </stock>
+        <flow name="i"><eqn>1</eqn></flow>
+        <flow name="o"/>"#,
+        );
+        let p = roundtrip(&parse(&xml));
+        let c = find_stock(&p, "belt").compat.conveyor.as_ref().unwrap();
+        assert!(c.exponential_leak);
+        assert_eq!(
+            c.other_options,
+            ["force_leak_fraction=true", "isee:fifo=a & b"]
+        );
+        // As its file has it, and nothing that would be no XML.
+        let mut p = p.clone();
+        p.models[0].variables.rewrite(|all| {
+            for v in all.iter_mut() {
+                if let datamodel::Variable::Stock(s) = v {
+                    let c = s.compat.conveyor.as_mut().unwrap();
+                    c.other_options.push("a:b=1".to_string());
+                    c.other_options.push("no name=1".to_string());
+                }
+            }
+        });
+        let xml = project_to_xmile(&p).expect("serialize");
+        assert!(xml.contains("isee:fifo=\"a &amp; b\""), "{xml}");
+        assert!(xml.contains(" force_leak_fraction=\"true\""), "{xml}");
+        assert!(!xml.contains("a:b") && !xml.contains("no name"), "{xml}");
+    }
+
+    #[test]
     fn leak_marker_plus_eqn_encoding() {
         // Stella's form: a bare <leak/> marker; the fraction lives in <eqn>.
         // Leakage.fraction stays None (the runtime falls back to the eqn).
@@ -1652,7 +1816,7 @@ mod conveyor_tests {
 
     /// The `test/conveyors/minimal_conveyor.xmile` fixture declares
     /// `<uses_conveyor/>` in its header; a full read -> write -> read must
-    /// preserve that declaration (conveyors.md sections 3.1/9.7 -- Stella/isee
+    /// preserve that declaration (conveyors.md -- Stella/isee
     /// interop relies on the header advertising the feature). The fixture's
     /// conveyor has no `<arrest>` and no leak flows, so the re-emitted header
     /// must carry neither advisory attribute (mirroring the bare
@@ -1686,7 +1850,7 @@ mod conveyor_tests {
 
     /// A conveyor using `<arrest>` plus a leak-marked outflow must advertise
     /// both sub-features on the header (`arrest="true" leak="true"`,
-    /// conveyors.md section 3.1), and the emitted attributes must round-trip
+    /// conveyors.md), and the emitted attributes must round-trip
     /// through the actual reader into the parsed [`crate::xmile::Feature`] --
     /// pinning that the writer spells the attributes the way the parser
     /// deserializes them (attribute form, not child elements).
@@ -1823,7 +1987,7 @@ mod queue_tests {
     /// The `test/queues/minimal_queue.xmile` fixture (a queue stock with a
     /// primary + an `<overflow/>` outflow, plus `<uses_queue overflow="true"/>`)
     /// survives read -> write -> read with the queue marker, the overflow
-    /// marker, AND the header preserved -- no data loss (queues.md §11 step 1).
+    /// marker, AND the header preserved -- no data loss (queues.md).
     #[test]
     fn minimal_queue_fixture_roundtrips_without_loss() {
         let xml = include_str!("../../../../test/queues/minimal_queue.xmile");
@@ -1892,8 +2056,7 @@ mod queue_tests {
     }
 
     /// A stock carrying BOTH a `<conveyor>` block and a `<queue/>` marker is a
-    /// type conflict the COMPILER rejects (F12,
-    /// [`simlin_base::common::ErrorCode::StockBothConveyorAndQueue`]), but the READER
+    /// type conflict the COMPILER rejects, but the READER
     /// must stay faithful: it parses both markers onto the stock and the writer
     /// re-emits both. Rejection is deliberately a compile-time concern, not a
     /// parse-time one, so the reader never silently drops one marker (which would

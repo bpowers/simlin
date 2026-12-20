@@ -261,8 +261,8 @@ pub(crate) fn read_model(
     ws: &Workspace<'_>,
     _input: ReadModelInput,
 ) -> Result<ReadModelOutput, ToolError> {
-    let resolved = resolve_model(ws.project, ws.db, &session.model_name)?;
-    let diagnostics = session.evidence.report_diagnostics(ws, &resolved);
+    let model = resolve_model(ws.project, &session.model_name)?;
+    let diagnostics = session.evidence.report_diagnostics(ws, model);
     // The model resolved above, so the report is never refused here; it is
     // fitted to a quarter of the budget, so it never refuses the read.
     let changes = session
@@ -270,18 +270,18 @@ pub(crate) fn read_model(
         .unwrap_or_default()
         .map(|changes| changes.fitted(session.outline_budget / 4));
 
-    let full = full_outline(ws, resolved.model, diagnostics, changes);
+    let full = full_outline(ws, model, diagnostics, changes);
     let budget = session.outline_budget;
     let outline = if serialized_len(&full) <= budget {
         full
     } else if let Some(fitted) = with_fitted_diagnostics(&full, budget) {
         fitted
     } else {
-        sector_outline(full, resolved.model, budget)?
+        sector_outline(full, model, budget)?
     };
     // A refused read is no read: only an outline that was answered is what
     // the session last read.
-    session.last_read = Some(ReadSnapshot::new(ws.revision, ws.project, resolved.model));
+    session.last_read = Some(ReadSnapshot::new(ws.revision, ws.project, model));
     Ok(outline)
 }
 

@@ -60,7 +60,7 @@ fn sim_specs() -> datamodel::SimSpecs {
 
 /// Run a project and return the final-timestep value of the named variable.
 fn run_and_get(project: &datamodel::Project, var_name: &str) -> f64 {
-    let run = simlin_engine::test_common::run_as_a_host_does(project, "main")
+    let run = simlin_engine::test_common::simulate(project, "main")
         .unwrap_or_else(|e| panic!("the project does not run: {e}"));
     let series = simlin_engine::test_common::collect_results(&run);
     let series = series

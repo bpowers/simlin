@@ -194,12 +194,9 @@ fn test_project_apply_patch_upsert_flow() {
     }
 }
 
-/// F2 regression: `simlin_project_apply_patch` with `allow_errors=false` must
-/// ACCEPT a benign edit to a queue model. Before the `build_sim` dispatch, the
-/// staged-validation compile hit the `QueueNotExpanded` guard, so `sim_error`
-/// was `Some(QueueNotExpanded)`, the patch was rejected, and `db.restore` rolled
-/// back EVERY edit -- making queue models permanently un-editable. Queue
-/// fixtures emit no other Error-severity diagnostic, so the patch fully commits.
+/// `simlin_project_apply_patch` with `allow_errors=false` ACCEPTS a benign edit to
+/// a model with a queue. That it does not simulate is said among the collected
+/// errors and is no reason to refuse the edit, or no such model could be edited.
 #[test]
 fn test_project_apply_patch_queue_model_accepts_benign_edit() {
     let xml = include_str!("../../../../test/queues/queue_drain.xmile");
@@ -243,7 +240,12 @@ fn test_project_apply_patch_queue_model_accepts_benign_edit() {
             out_error.is_null(),
             "benign edit to a queue model must not be rejected"
         );
-        assert!(collected_errors.is_null(), "no errors expected");
+        assert_eq!(
+            simlin_error_get_detail_count(collected_errors),
+            1,
+            "that the queue is not simulated is said"
+        );
+        simlin_error_free(collected_errors);
 
         let project_locked = (*proj).datamodel.lock().unwrap();
         let model = project_locked.get_model("main").unwrap();
@@ -257,13 +259,43 @@ fn test_project_apply_patch_queue_model_accepts_benign_edit() {
     }
 }
 
+/// What is wrong with a model that has a queue still rejects a patch.
+#[test]
+fn test_project_apply_patch_queue_model_rejects_what_is_wrong() {
+    let xml = include_str!("../../../../test/queues/queue_drain.xmile");
+    let datamodel = simlin_formats::open_xmile(&mut std::io::BufReader::new(xml.as_bytes()))
+        .expect("parse queue_drain.xmile");
+    let proj = open_project_from_datamodel(&datamodel);
+    let patch = br#"{"models": [{"name": "main", "ops": [{"type": "upsertAux", "payload":
+        {"aux": {"name": "probe", "equation": "there_is_none"}}}]}]}"#;
+
+    unsafe {
+        let mut out_error: *mut SimlinError = ptr::null_mut();
+        simlin_project_apply_patch(
+            proj,
+            patch.as_ptr(),
+            patch.len(),
+            false,
+            false,
+            ptr::null_mut(),
+            &mut out_error,
+        );
+        assert!(!out_error.is_null());
+        assert_eq!(
+            simlin_error_get_code(out_error),
+            SimlinErrorCode::UnknownDependency
+        );
+        simlin_error_free(out_error);
+        simlin_project_unref(proj);
+    }
+}
+
 /// F15 regression: `simlin_project_apply_patch` with `allow_errors=false` must
 /// ACCEPT a benign edit to a CONVEYOR model. The minimal_conveyor fixture's
 /// `graduating` outflow carries no `<eqn>` (the conveyor pass drives it), which
-/// the salsa diagnostic path used to report as an Error-severity phantom
-/// `empty_equation`. `first_error_code` scans staged diagnostics BEFORE the sim
-/// error, so that phantom made `apply_patch` reject (and `db.restore` roll back)
-/// every edit to a valid conveyor model -- the conveyor twin of the queue
+/// must not be an Error-severity phantom `empty_equation`: `first_error_code`
+/// scans the diagnostics BEFORE the sim error, so such a phantom makes
+/// `apply_patch` reject every edit to a valid conveyor model -- the conveyor twin of the queue
 /// `test_project_apply_patch_queue_model_accepts_benign_edit` above.
 #[test]
 fn test_project_apply_patch_conveyor_model_accepts_benign_edit() {
@@ -1355,80 +1387,6 @@ fn test_apply_patch_xmile_empty_equation_reject() {
     }
 }
 
-/// An LTM simulation must not change how later patch validation compiles:
-/// validation assesses the project with the LTM overlay `Off`, whatever
-/// `enable_ltm` earlier sims on the project passed, so an LTM-only rejection
-/// never blocks a patch.
-#[test]
-fn test_ltm_sim_then_patch_does_not_inherit_ltm_mode() {
-    let datamodel = TestProject::new("ltm_sim_patch_ordering")
-        .with_sim_time(0.0, 10.0, 1.0)
-        .stock("population", "100", &["births"], &["deaths"], None)
-        .flow("births", "population * birth_rate", None)
-        .flow("deaths", "population * 0.01", None)
-        .aux("birth_rate", "0.02", None)
-        .build_datamodel();
-    let proj = open_project_from_datamodel(&datamodel);
-
-    unsafe {
-        let mut out_error: *mut SimlinError = ptr::null_mut();
-
-        // First, create an LTM simulation.
-        let model = simlin_project_get_model(proj, ptr::null(), &mut out_error);
-        assert!(!model.is_null());
-
-        let sim = simlin_sim_new(model, true, &mut out_error);
-        assert!(!sim.is_null(), "LTM simulation creation should succeed");
-        assert!(out_error.is_null());
-        simlin_sim_run_to_end(sim, &mut out_error);
-        assert!(out_error.is_null());
-        simlin_sim_unref(sim);
-        simlin_model_unref(model);
-
-        // Now apply a patch. Validation compiles with the overlay Off, so the
-        // LTM sim above must not change its outcome.
-        let patch_json = r#"{
-            "models": [{ "name": "main", "ops": [
-                { "type": "upsertAux", "payload": { "aux": { "name": "birth_rate", "equation": "0.03" } } }
-            ]}]
-        }"#;
-        let patch_bytes = patch_json.as_bytes();
-        let mut collected: *mut SimlinError = ptr::null_mut();
-        simlin_project_apply_patch(
-            proj,
-            patch_bytes.as_ptr(),
-            patch_bytes.len(),
-            false,
-            true,
-            &mut collected,
-            &mut out_error,
-        );
-        assert!(
-            out_error.is_null(),
-            "patch after LTM sim should not fail due to stale LTM mode"
-        );
-        if !collected.is_null() {
-            simlin_error_free(collected);
-        }
-
-        // Verify normal simulation still works after the patch
-        let model2 = simlin_project_get_model(proj, ptr::null(), &mut out_error);
-        assert!(!model2.is_null());
-        let sim2 = simlin_sim_new(model2, false, &mut out_error);
-        assert!(
-            !sim2.is_null(),
-            "non-LTM simulation should work after patch"
-        );
-        assert!(out_error.is_null());
-        simlin_sim_run_to_end(sim2, &mut out_error);
-        assert!(out_error.is_null());
-        simlin_sim_unref(sim2);
-        simlin_model_unref(model2);
-
-        simlin_project_unref(proj);
-    }
-}
-
 /// Verify that simlin_project_get_errors produces error details with
 /// snippet/squiggle formatting when a variable has an equation error.
 #[test]
@@ -1797,20 +1755,15 @@ fn test_patch_with_preexisting_unit_warnings_succeeds() {
 
     let proj = open_project_from_datamodel(&datamodel);
 
-    // Verify the project has unit warnings via salsa diagnostics: a unit
+    // The premise: the project has unit warnings. A unit
     // mismatch surfaces as the per-variable consistency row and the
     // model-level inference umbrella, both `Unit` warnings.
     {
-        let db = unsafe { (*proj).lock_db() };
-        let source_project = db.current_source_project().unwrap();
-        let diags = simlin_engine::db::collect_all_diagnostics(
-            &db,
-            source_project,
-            simlin_engine::db::LtmOverlay::Off,
-        );
+        let contents = unsafe { (*proj).datamodel.lock().unwrap() };
+        let diags = simlin_engine::diagnostics(&contents);
         let has_unit_diags = diags.iter().any(|d| {
-            d.severity == simlin_engine::db::DiagnosticSeverity::Warning
-                && matches!(d.error, simlin_engine::db::DiagnosticError::Unit(_))
+            d.severity == simlin_engine::DiagnosticSeverity::Warning
+                && matches!(d.error, simlin_engine::DiagnosticError::Unit(_))
         });
         assert!(has_unit_diags, "expected unit warnings in the model");
     }
@@ -1874,23 +1827,9 @@ fn test_patch_with_preexisting_unit_warnings_succeeds() {
     }
 }
 
-/// Regression for the salsa accumulator-replay bug (engine
-/// `test_diagnostics_stable_across_*`): a project with PRE-EXISTING unit
-/// warnings, after an unrelated patch (`setLoopName`, which writes only
-/// `SourceModel.pinned_loops` and bumps the salsa revision without touching
-/// any unit-relevant input), must still report those warnings -- and a
-/// subsequent `setSimSpecs` patch must be ACCEPTED rather than rejected with
-/// "patch introduces unit warning ... which previously had none".
-///
-/// Before the fix the unrelated patch made `collect_all_diagnostics` return an
-/// empty set (the diagnostics were validated-but-not-re-executed and salsa
-/// pruned them), so:
-///   1. `get_errors` after the `setLoopName` patch returned 0 warnings, and
-///   2. the `setSimSpecs` patch's pre-patch baseline was empty, so the
-///      pre-existing warnings looked NEW and the patch was wrongly rejected.
-///
-/// This was order-dependent: the same `setSimSpecs` patch applied first (on a
-/// fresh load) was accepted.
+/// A project with unit warnings still has them after a patch that touches no
+/// unit (`setLoopName`), and a later patch (`setSimSpecs`) is not refused for
+/// them as if it had brought them in.
 #[test]
 fn test_unrelated_patch_then_sim_specs_keeps_unit_warnings() {
     let datamodel = TestProject::new("unit_test")
@@ -1905,18 +1844,13 @@ fn test_unrelated_patch_then_sim_specs_keeps_unit_warnings() {
 
     // Count the Warning-severity unit diagnostics the project reports.
     let unit_warning_count = |proj: *mut SimlinProject| -> usize {
-        let db = unsafe { (*proj).lock_db() };
-        let source_project = db.current_source_project().unwrap();
-        let diags = simlin_engine::db::collect_all_diagnostics(
-            &db,
-            source_project,
-            simlin_engine::db::LtmOverlay::Off,
-        );
+        let contents = unsafe { (*proj).datamodel.lock().unwrap() };
+        let diags = simlin_engine::diagnostics(&contents);
         diags
             .iter()
             .filter(|d| {
-                d.severity == simlin_engine::db::DiagnosticSeverity::Warning
-                    && matches!(d.error, simlin_engine::db::DiagnosticError::Unit(_))
+                d.severity == simlin_engine::DiagnosticSeverity::Warning
+                    && matches!(d.error, simlin_engine::DiagnosticError::Unit(_))
             })
             .count()
     };
@@ -1929,7 +1863,6 @@ fn test_unrelated_patch_then_sim_specs_keeps_unit_warnings() {
 
     unsafe {
         // 1) Apply an unrelated patch: name/pin a loop over existing vars.
-        //    This writes `pinned_loops` only, bumping the salsa revision.
         let loop_patch = r#"{
             "models": [{
                 "name": "main",
@@ -2059,18 +1992,13 @@ fn test_patch_introducing_new_unit_warning_rejected() {
 
     let proj = open_project_from_datamodel(&datamodel);
 
-    // Verify no unit warnings initially via salsa diagnostics
+    // The premise: no unit warnings.
     {
-        let db = unsafe { (*proj).lock_db() };
-        let source_project = db.current_source_project().unwrap();
-        let diags = simlin_engine::db::collect_all_diagnostics(
-            &db,
-            source_project,
-            simlin_engine::db::LtmOverlay::Off,
-        );
+        let contents = unsafe { (*proj).datamodel.lock().unwrap() };
+        let diags = simlin_engine::diagnostics(&contents);
         let has_unit_diags = diags.iter().any(|d| {
-            matches!(d.error, simlin_engine::db::DiagnosticError::Unit(_))
-                && d.severity == simlin_engine::db::DiagnosticSeverity::Warning
+            matches!(d.error, simlin_engine::DiagnosticError::Unit(_))
+                && d.severity == simlin_engine::DiagnosticSeverity::Warning
         });
         assert!(!has_unit_diags, "should not have unit warnings initially");
     }
@@ -2264,11 +2192,11 @@ fn test_multiple_patches_then_sim() {
             simlin_error_free(collected2);
         }
 
-        // sim_new should compile with the latest DB state (birth_rate=0.05)
+        // sim_new compiles the model as it is (birth_rate=0.05)
         let model = simlin_project_get_model(proj, ptr::null(), &mut out_error);
         assert!(!model.is_null());
 
-        let sim = simlin_sim_new(model, false, &mut out_error);
+        let sim = simlin_sim_new(model, &mut out_error);
         assert!(!sim.is_null());
         assert!(out_error.is_null());
 
@@ -2306,8 +2234,8 @@ fn test_multiple_patches_then_sim() {
 }
 
 #[test]
-fn test_patch_then_ltm_sim_compiles_normally() {
-    let datamodel = TestProject::new("ltm_incr_bypass")
+fn test_patch_then_run() {
+    let datamodel = TestProject::new("patched")
         .with_sim_time(0.0, 10.0, 1.0)
         .stock("population", "100", &["births"], &["deaths"], None)
         .flow("births", "population * birth_rate", None)
@@ -2341,11 +2269,10 @@ fn test_patch_then_ltm_sim_compiles_normally() {
             simlin_error_free(collected);
         }
 
-        // Create LTM simulation -- simlin_sim_new uses the incremental pipeline for both LTM and non-LTM
         let model = simlin_project_get_model(proj, ptr::null(), &mut out_error);
         assert!(!model.is_null());
 
-        let sim = simlin_sim_new(model, true, &mut out_error);
+        let sim = simlin_sim_new(model, &mut out_error);
         assert!(!sim.is_null());
         assert!(out_error.is_null());
 
@@ -2387,7 +2314,7 @@ fn test_delete_module_variable_does_not_panic() {
         assert!(err.is_null());
         assert!(!model.is_null());
 
-        let sim = simlin_sim_new(model, false, &mut err);
+        let sim = simlin_sim_new(model, &mut err);
         assert!(!sim.is_null(), "hiring model must simulate before delete");
         assert!(err.is_null());
         simlin_sim_unref(sim);

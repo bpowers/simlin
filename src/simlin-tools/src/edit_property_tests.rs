@@ -18,7 +18,8 @@ use serde_json::{Value, json};
 use crate::test_support::Host;
 use crate::{Session, ToolOutput};
 use simlin_base::datamodel::{self, Variable};
-use simlin_engine::db::{DiagnosticSeverity, LtmOverlay, SimlinDb, collect_all_diagnostics};
+use simlin_engine::Compilation;
+use simlin_engine::DiagnosticSeverity;
 use simlin_engine::test_common::TestProject;
 
 struct Rng(u64);
@@ -236,11 +237,10 @@ struct Judged {
 /// An independent judgement of a project: its error diagnostics by (model, variable, code),
 /// whether it simulates, and which series are not finite.
 fn judge(project: &datamodel::Project) -> Judged {
-    let mut db = SimlinDb::default();
-    db.sync(project);
-    let source = db.current_source_project().unwrap();
+    let name = project.models[0].name.clone();
+    let compilation = Compilation::new(project, &name);
     let mut errors = BTreeMap::new();
-    for d in collect_all_diagnostics(&db, source, LtmOverlay::Off) {
+    for d in compilation.diagnostics(project) {
         if d.severity == DiagnosticSeverity::Error {
             // The engine reports a cycle under its least member, which an
             // edit that renames or adds a member moves: a cycle is the
@@ -252,13 +252,12 @@ fn judge(project: &datamodel::Project) -> Judged {
             *errors.entry((d.model.clone(), variable, code)).or_insert(0) += 1;
         }
     }
-    let name = project.models[0].name.clone();
     let mut non_finite = BTreeSet::new();
-    let simulates = match simlin_engine::build_sim(&mut db, source, project, &name, LtmOverlay::Off)
-    {
-        Ok(mut vm) => match vm.run_to_end() {
+    let run = compilation.simulation().and_then(|s| s.run());
+    let simulates = match run {
+        Ok(mut run) => match run.run_to_end() {
             Ok(()) => {
-                let results = vm.into_results();
+                let results = run.into_results();
                 let rows: Vec<&[f64]> = results.iter().collect();
                 for (key, &offset) in &results.offsets {
                     if key.as_str().starts_with('$') {

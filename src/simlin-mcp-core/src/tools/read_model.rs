@@ -19,9 +19,7 @@ use simlin_formats::json;
 use crate::access::ProjectAccess;
 use crate::errors::AccessError;
 use crate::open::resolve_model_name;
-use crate::types::{
-    DominantPeriodOutput, ErrorOutput, LoopDominanceSummary, PartitionOutput, model_snapshot,
-};
+use crate::types::{ErrorOutput, LoopsOutput, model_snapshot};
 
 /// Input for the `ReadModel` tool.
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -46,84 +44,15 @@ pub struct ReadModelInput {
 #[serde(rename_all = "camelCase")]
 pub struct ReadModelOutput {
     pub model: json::Model,
-    pub time: Vec<f64>,
-    pub loop_dominance: Vec<LoopDominanceSummary>,
-    /// The cycle partitions referenced by `loopDominance` (each summary's
-    /// `partition` indexes this list).  Elided when empty to preserve the
-    /// stable wire shape; the stock SET of each entry is the durable per-result
-    /// identity.  Both this surface and the exhaustive (`Model.loops`) surface
-    /// partition stocks at element granularity (GH #746), so the stock sets
-    /// are a usable cross-surface key for scalar and arrayed models alike.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub partitions: Vec<PartitionOutput>,
-    pub dominant_loops_by_period: Vec<DominantPeriodOutput>,
-    /// True when discovery's cross-element-through-aggregate loop recovery hit
-    /// its budget, so `loopDominance` may be missing some cross-agg reducer
-    /// loops. A result-level structural-completeness signal (not per-loop);
-    /// elided when false to preserve the stable wire shape.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub agg_recovery_truncated: bool,
-    /// True when candidate generation stopped before covering every saved
-    /// step: the shortest-path fallback hit its candidate bound (or a
-    /// wall-clock budget, though these tools pass none), so `loopDominance`
-    /// is a sample cut short rather than a completed one. Elided when false,
-    /// like `aggRecoveryTruncated`: the interesting value is `true`.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub truncated: bool,
-    /// True when loop discovery ENUMERATED every loop that could ever score
-    /// and `loopDominance` is the exact selection from that set (exact for
-    /// cross-aggregate reducer loops too only while `aggRecoveryTruncated` is
-    /// absent/false); false when a budget cut the enumeration short and a
-    /// shortest-path search SAMPLED the model's loops instead, so a loop
-    /// absent from `loopDominance` is not evidence the model lacks it.
-    ///
-    /// ALWAYS serialized, unlike `aggRecoveryTruncated` above: there the
-    /// interesting value is `true` and eliding the common `false` keeps the
-    /// wire shape stable, while here the interesting value is `false` and a
-    /// reader that cannot see the field cannot tell an exact analysis from a
-    /// sampled one -- silently reading a sample as exhaustive is exactly the
-    /// mistake this field exists to prevent.
-    pub enumeration_complete: bool,
-    /// How many loops passed discovery's importance filter before the report
-    /// cap truncated `loopDominance`. Above `loopDominance.len()` when the cap
-    /// bound, which is the signal that the list is a coverage-aware SUBSET of
-    /// the retained loops (each step's dominant loop per competing partition
-    /// is guaranteed a slot while those fit the cap, the rest is filled by mean
-    /// importance): presented in importance order, but not a strict
-    /// most-important-first prefix.
-    ///
-    /// Always serialized, and not optional: every count this can carry is a
-    /// real statement, `0` ("no loop cleared the filter") included, so there
-    /// is no value whose absence would mean anything a `0` does not.
-    pub retained_loops: usize,
-    /// How many DISTINCT loops' mass the discovery denominators sum -- the
-    /// ever-simultaneously-active loops the enumerated candidate universe
-    /// held, minus any non-representative duplicate retention merges into a
-    /// single reported loop, plus any cross-aggregate loop stitched together
-    /// from disjoint elementary pieces -- the population each loop's
-    /// importance is a share of.
-    ///
-    /// Elided when `enumerationComplete` is false, because a SAMPLE has no
-    /// universe to report -- which is a different claim from a universe of
-    /// zero, and the reason this one field is optional where the two above
-    /// are not.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub universe_loops: Option<usize>,
+    #[serde(flatten)]
+    pub loops: LoopsOutput,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub errors: Vec<ErrorOutput>,
-    /// Non-fatal diagnostics scoped to the requested model: the LTM auto-flip
-    /// advisory and synthetic-fragment compile-failure warnings the engine
-    /// emits when LTM analysis runs (GH #662).  Before them, what the file
-    /// holds that the project does not keep (the message carries an `import:`
-    /// prefix).  Empty (and elided from JSON) when there are none.
+    /// Non-fatal diagnostics scoped to the requested model.  Before them, what
+    /// the file holds that the project does not keep (the message carries an
+    /// `import:` prefix).  Empty (and elided from JSON) when there are none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<ErrorOutput>,
-    /// `Some(message)` when the model could not be compiled for LTM loop
-    /// analysis, so `loop_dominance` is empty *because of a failure*, not
-    /// because the model has no loops (GH #660).  Elided from the wire shape
-    /// when `None`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub analysis_error: Option<String>,
 }
 
 /// Read a model and return its JSON snapshot.
@@ -145,68 +74,20 @@ pub async fn read_model<A: ProjectAccess>(
     let requested_name = input.model_name.as_deref().unwrap_or("main");
     let model_name = resolve_model_name(&project, requested_name);
 
-    let mut db = simlin_engine::db::SimlinDb::default();
-    let sync = simlin_engine::db::sync_from_datamodel(&db, &project);
-    let source_project = sync.project;
-
-    // ReadModel always runs LTM loop analysis (via `analyze_model` below), so
-    // the diagnostic-collection pass runs under the LTM overlay too --
-    // otherwise the LTM-only advisories (the auto-flip-to-discovery warning,
-    // the synthetic-fragment compile-failure warnings) silently never reach
-    // the caller (GH #662). This mirrors libsimlin's
-    // `simlin_project_get_errors` for a project that simulated with LTM
-    // (GH #466).
-    let diagnostics = simlin_engine::simulation::diagnostics(
-        &db,
-        source_project,
-        &project,
-        simlin_engine::db::LtmOverlay::On,
-    );
+    // The loops of a run are a part of the answer, so a name that is of none is told of.
+    let mut diagnostics = simlin_engine::diagnostics(&project);
+    diagnostics.extend(simlin_engine::loop_advice(&project));
 
     let (errors, model_warnings) = format_model_diagnostics(&diagnostics, &project, model_name);
     let mut warnings = opened.warnings;
     warnings.extend(model_warnings);
 
-    // No discovery budget here: ReadModel runs on user-opened models that are
-    // already known-tractable for the MCP surface. The opt-in budgeted path is
-    // pysimlin's `Model.analyze(timeout=...)`.
-    let analysis =
-        simlin_engine::analysis::analyze_model(&project, &mut db, source_project, model_name, None)
-            .map_err(|e| AccessError::ParseError(anyhow::anyhow!("analysis failed: {e}")))?;
-
     let model = model_snapshot(&project, model_name)?;
-    let agg_recovery_truncated = analysis.agg_recovery_truncated;
-    let truncated = analysis.truncated;
-    let enumeration_complete = analysis.enumeration_complete;
-    let retained_loops = analysis.retained_loops;
-    let universe_loops = analysis.universe_loops;
-    let partitions: Vec<PartitionOutput> = analysis.partitions.iter().map(Into::into).collect();
-    let loop_dominance: Vec<LoopDominanceSummary> = analysis
-        .loop_dominance
-        .into_iter()
-        .map(Into::into)
-        .collect();
-
-    let dominant_loops_by_period: Vec<DominantPeriodOutput> = analysis
-        .dominant_loops_by_period
-        .into_iter()
-        .map(Into::into)
-        .collect();
-
     Ok(ReadModelOutput {
         model,
-        time: analysis.time,
-        loop_dominance,
-        partitions,
-        dominant_loops_by_period,
-        agg_recovery_truncated,
-        truncated,
-        enumeration_complete,
-        retained_loops,
-        universe_loops,
+        loops: LoopsOutput::of(&project, model_name),
         errors,
         warnings,
-        analysis_error: analysis.analysis_error,
     })
 }
 
@@ -215,18 +96,18 @@ pub async fn read_model<A: ProjectAccess>(
 /// Both lists keep only the diagnostics relevant to `model_name` (project-level
 /// diagnostics with no model name still surface), so a client reading one model
 /// of a multi-model project is not confused by sibling-model noise.  Splitting
-/// by severity lets the caller present hard errors and advisory warnings (e.g.
-/// the LTM auto-flip-to-discovery notice, GH #662) in distinct output fields.
+/// by severity lets the caller present hard errors and advisory warnings in
+/// distinct output fields.
 ///
 /// pattern: Functional Core -- pure over its inputs (no I/O).
 fn format_model_diagnostics(
-    diagnostics: &[simlin_engine::db::Diagnostic],
+    diagnostics: &[simlin_engine::Diagnostic],
     project: &simlin_base::datamodel::Project,
     model_name: &str,
 ) -> (Vec<ErrorOutput>, Vec<ErrorOutput>) {
-    use simlin_engine::db::DiagnosticSeverity;
+    use simlin_engine::DiagnosticSeverity;
     let collect = |severity: DiagnosticSeverity| -> Vec<ErrorOutput> {
-        let matching: Vec<&simlin_engine::db::Diagnostic> = diagnostics
+        let matching: Vec<&simlin_engine::Diagnostic> = diagnostics
             .iter()
             .filter(|d| d.severity == severity)
             .collect();

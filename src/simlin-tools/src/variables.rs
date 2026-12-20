@@ -32,7 +32,7 @@ use serde::{Deserialize, Serialize};
 use schemars::JsonSchema;
 
 use simlin_base::datamodel::{self, Equation, Variable};
-use simlin_engine::ltm::LinkPolarity;
+use simlin_engine::loops::LinkPolarity;
 
 use super::evidence::{DiagnosticReport, display_name, window};
 use super::outline::{AuxKind, aux_kind, dimensions};
@@ -172,8 +172,10 @@ impl From<LinkPolarity> for LinkPolarityName {
 #[serde(rename_all = "camelCase")]
 pub struct LinkRef {
     pub name: String,
-    /// The sign of the causal link; `?` for a read that is no causal link (a
-    /// table looked up, a read made only at the start).
+    /// The sign of the causal link in the model's run; `?` where it pulls both
+    /// ways, where the model does not run and its equation does not settle it, and
+    /// for a read that is no causal link (a table looked up, a read made only at
+    /// the start).
     pub polarity: LinkPolarityName,
     /// Set when the read is made only as the model starts (a stock's initial
     /// value, an `INIT` argument): it sets where the reader starts and does
@@ -184,9 +186,8 @@ pub struct LinkRef {
     /// engine reads it there, outside the reader's equation.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub option: Option<StockOptionName>,
-    /// Set when the read is written in an equation the engine cannot compile
-    /// (an unknown function, a wrong argument count): the reader reads it
-    /// once that equation compiles.
+    /// Set when the read is written in a text that is no equation yet: what it
+    /// reads for certain shows once it is one.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub unchecked: bool,
 }
@@ -409,8 +410,7 @@ pub(crate) fn read_variables(
             input.names.len()
         )));
     }
-    let resolved = resolve_model(ws.project, ws.db, &session.model_name)?;
-    let model = resolved.model;
+    let model = resolve_model(ws.project, &session.model_name)?;
 
     let mut records: Vec<(&Variable, Option<String>)> = Vec::new();
     let mut not_found = Vec::new();
@@ -434,7 +434,7 @@ pub(crate) fn read_variables(
         }
     }
 
-    let diagnostics = session.evidence.report_diagnostics(ws, &resolved);
+    let diagnostics = session.evidence.report_diagnostics(ws, model);
     // A model that does not simulate still has definitions to read; its
     // records say why they carry no behavior.
     let (current, behavior_unavailable) = match session.runs.current(ws, model) {
@@ -442,8 +442,12 @@ pub(crate) fn read_variables(
         Err(refusal) if refusal.is_interrupted() => return Err(refusal),
         Err(refusal) => (None, Some(refusal.error)),
     };
-    let reads =
-        crate::model_reads::model_reads(&*ws.db, resolved.source_model, resolved.source_project);
+    let reads = crate::model_reads::model_reads(ws.project, model);
+    let polarities = crate::model_reads::polarities(ws.project, model, current.as_deref());
+    let polarity = |read: &crate::model_reads::ModelRead| {
+        let of = polarities.get(&(read.from.clone(), read.to.clone()));
+        of.filter(|_| !read.start_only).copied()
+    };
 
     let variables: Vec<VariableRecord> = records
         .into_iter()
@@ -451,7 +455,7 @@ pub(crate) fn read_variables(
             let canonical = simlin_base::canonicalize(var.get_ident()).into_owned();
             let neighbor = |name: &str, read: &crate::model_reads::ModelRead| LinkRef {
                 name: display_name(model, name),
-                polarity: read.polarity.into(),
+                polarity: polarity(read).unwrap_or(LinkPolarity::Unknown).into(),
                 start_only: read.start_only,
                 option: read.option.map(StockOptionName::from),
                 unchecked: read.unchecked,
@@ -898,8 +902,8 @@ pub(crate) fn find_variables(
             names::MAX_QUERY_CHARS
         )));
     }
-    let resolved = resolve_model(ws.project, ws.db, model_name)?;
-    let matches = names::rank(resolved.model, &input.phrase)
+    let model = resolve_model(ws.project, model_name)?;
+    let matches = names::rank(model, &input.phrase)
         .into_iter()
         .filter(|(score, _)| *score >= MATCH_THRESHOLD)
         .take(MAX_MATCHES)

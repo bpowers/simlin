@@ -26,6 +26,8 @@ import { describe, it, expect, beforeEach, afterEach, rs } from '@rstest/core';
 import * as React from 'react';
 import { act, render } from '@testing-library/react';
 
+import * as standIn from './support/stand-in-diagram' with { rstest: 'importActual' };
+
 import { projectFromJson, type JsonProject, type Project, type Variable } from '@simlin/core/datamodel';
 import { mapSet } from '@simlin/core/common';
 import { ProjectController, type ProjectSnapshot } from '../project-controller';
@@ -65,19 +67,7 @@ rs.mock('../VariableDetails', () => ({
   },
 }));
 
-interface CapturedCanvasProps {
-  onSetSelection: (sel: ReadonlySet<number>) => void;
-  onShowVariableDetails: () => void;
-}
-let capturedCanvasProps: CapturedCanvasProps | undefined;
-rs.mock('../drawing/Canvas', () => ({
-  __esModule: true,
-  Canvas: (p: CapturedCanvasProps) => {
-    capturedCanvasProps = p;
-    return null;
-  },
-  inCreationUid: -2,
-}));
+rs.mock('../scene-canvas/open', () => standIn.withoutEngine);
 
 import { Editor, detailsPanelKey, type EditorProps } from '../Editor';
 
@@ -92,10 +82,10 @@ function withVariable(project: Project, ident: string, patch: Partial<Variable>)
   return { ...project, models: mapSet(project.models, 'main', { ...model, variables }) };
 }
 
-function makeSnapshot(project: Project, projectVersion: number, restoreSeq = 0, token = 0): ProjectSnapshot {
+function makeSnapshot(project: Project, restoreSeq = 0): ProjectSnapshot {
   return {
     project,
-    projectVersion,
+    committed: new Uint8Array(),
     serverVersion: 1,
     status: 'ok',
     cachedErrors: {
@@ -111,7 +101,6 @@ function makeSnapshot(project: Project, projectVersion: number, restoreSeq = 0, 
     canUndo: false,
     canRedo: false,
     undoRedoQueued: false,
-    token,
     restoreSeq,
     navResetSeq: 0,
   } as unknown as ProjectSnapshot;
@@ -185,9 +174,9 @@ describe('Editor details-panel key', () => {
 
   beforeEach(() => {
     variableDetailsMounts = 0;
-    capturedCanvasProps = undefined;
+    standIn.diagram.props = undefined;
     listener = undefined;
-    snapshot = makeSnapshot(baseProject(), 1);
+    snapshot = makeSnapshot(baseProject());
     rs.spyOn(ProjectController.prototype, 'getSnapshot').mockImplementation(() => snapshot);
     rs.spyOn(ProjectController.prototype, 'subscribe').mockImplementation((l: () => void) => {
       listener = l;
@@ -203,6 +192,16 @@ describe('Editor details-panel key', () => {
     rs.restoreAllMocks();
   });
 
+  async function openPanel(): Promise<void> {
+    render(React.createElement(Editor, makeProps()));
+    await standIn.drawn();
+    act(() => {
+      standIn.diagram.props!.onSetSelection(new Set([1]));
+      standIn.diagram.props!.onShowVariableDetails();
+    });
+    expect(variableDetailsMounts).toBe(1);
+  }
+
   function publish(next: ProjectSnapshot): void {
     snapshot = next;
     act(() => {
@@ -211,17 +210,10 @@ describe('Editor details-panel key', () => {
   }
 
   for (const row of ROWS) {
-    it(`${row.remounts ? 'remounts' : 'does not remount'} the open panel when ${row.name} changes`, () => {
-      act(() => {
-        render(React.createElement(Editor, makeProps()));
-      });
-      act(() => {
-        capturedCanvasProps!.onSetSelection(new Set([1]));
-        capturedCanvasProps!.onShowVariableDetails();
-      });
-      expect(variableDetailsMounts).toBe(1);
+    it(`${row.remounts ? 'remounts' : 'does not remount'} the open panel when ${row.name} changes`, async () => {
+      await openPanel();
 
-      publish(makeSnapshot(row.change(baseProject()), 2));
+      publish(makeSnapshot(row.change(baseProject())));
       expect(variableDetailsMounts).toBe(row.remounts ? 2 : 1);
     });
   }
@@ -252,40 +244,22 @@ describe('Editor details-panel key', () => {
     }
   });
 
-  it('remounts the open panel when another element is selected, even one whose variable has the same content', () => {
+  it('remounts the open panel when another element is selected, even one whose variable has the same content', async () => {
     // y gets x's content, so only the selected element tells the two panels apart.
-    snapshot = makeSnapshot(withVariable(baseProject(), 'y', { equation: { type: 'scalar', equation: '1' } }), 1);
+    snapshot = makeSnapshot(withVariable(baseProject(), 'y', { equation: { type: 'scalar', equation: '1' } }));
+    await openPanel();
     act(() => {
-      render(React.createElement(Editor, makeProps()));
-    });
-    act(() => {
-      capturedCanvasProps!.onSetSelection(new Set([1]));
-      capturedCanvasProps!.onShowVariableDetails();
-    });
-    expect(variableDetailsMounts).toBe(1);
-    act(() => {
-      capturedCanvasProps!.onSetSelection(new Set([2]));
-      capturedCanvasProps!.onShowVariableDetails();
+      standIn.diagram.props!.onSetSelection(new Set([2]));
+      standIn.diagram.props!.onShowVariableDetails();
     });
     expect(variableDetailsMounts).toBe(2);
   });
 
-  // The two counters that move without x's content changing: an undo/redo
-  // landing (restoreSeq) remounts, since the restored content can equal the
-  // content the panel was seeded from while the panel holds a draft whose edit
-  // was undone; the token (which a failure elsewhere also moves) does not.
-  for (const counter of ['restoreSeq', 'token'] as const) {
-    it(`${counter === 'restoreSeq' ? 'remounts' : 'does not remount'} the open panel when only the ${counter} moves`, () => {
-      act(() => {
-        render(React.createElement(Editor, makeProps()));
-      });
-      act(() => {
-        capturedCanvasProps!.onSetSelection(new Set([1]));
-        capturedCanvasProps!.onShowVariableDetails();
-      });
-      expect(variableDetailsMounts).toBe(1);
-      publish(counter === 'restoreSeq' ? makeSnapshot(baseProject(), 2, 1, 0) : makeSnapshot(baseProject(), 2, 0, 1));
-      expect(variableDetailsMounts).toBe(counter === 'restoreSeq' ? 2 : 1);
-    });
-  }
+  // An undo or redo that lands moves restoreSeq: what it restores can equal what
+  // the panel was seeded from while the panel holds a draft whose edit was undone.
+  it('remounts the open panel when only the restoreSeq moves', async () => {
+    await openPanel();
+    publish(makeSnapshot(baseProject(), 1));
+    expect(variableDetailsMounts).toBe(2);
+  });
 });

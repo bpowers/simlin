@@ -2,28 +2,21 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
-//! What an array equation computes: in a host's run, on the bytecode VM and in
-//! generated wasm.
+//! What an array equation computes, in a run as a host makes it.
 //!
 //! Each model is the text of a file a person could open, read by the XMILE or
 //! the Vensim reader, and each expected value is worked out by hand or read off
-//! Vensim's own output. That the VM and the wasm agree proves nothing about
-//! either, since the wasm lowering mirrors the VM opcode for opcode.
-//!
-//! What the bytecode compiler refuses, a host can run or refuse too, and each
-//! row says which.
+//! Vensim's own output.
 
 use std::io::BufReader;
 
 use simlin_base::Results;
 use simlin_base::common::{Canonical, Ident};
 use simlin_base::datamodel::Project;
-use simlin_engine::db::{
-    DiagnosticSeverity, LtmOverlay, SimlinDb, collect_all_diagnostics,
-    sync_from_datamodel_incremental,
-};
+use simlin_engine::DiagnosticSeverity;
+use simlin_engine::diagnostics;
 
-use crate::test_helpers::{try_simulated, vm_results_for_special, wasm_results_for_special};
+use crate::test_helpers::try_simulated;
 
 /// An XMILE file from time 0 to 2 by 1 over `dimensions`, whose main model
 /// holds `variables` and which `models` (further `<model>`s) follow.
@@ -59,91 +52,43 @@ fn series(results: &Results, name: &str) -> Vec<f64> {
     results.iter().map(|row| row[offset]).collect()
 }
 
-/// Hold each named series of a host's run to its values.
-fn assert_a_host_computes(project: &Project, expected: &[(&str, &[f64])]) {
-    let host = try_simulated(project).unwrap_or_else(|e| panic!("a host runs the model: {e}"));
-    assert_holds("a host", &host, expected);
-}
-
-/// Run `project` as a host does and on both backends, and hold each named series
-/// to its values, one per saved step. A not-a-number is expected as one.
+/// Hold each named series of a run of `project` to its values, one per saved step. A
+/// not-a-number is expected as one.
 fn assert_computes(project: &Project, expected: &[(&str, &[f64])]) {
-    assert_a_host_computes(project, expected);
-    let vm = vm_results_for_special(project, "main");
-    let wasm =
-        wasm_results_for_special(project, "main").expect("the wasm backend lowers the model");
-    assert_holds("vm", &vm, expected);
-    assert_holds("wasm", &wasm, expected);
-}
-
-/// [`assert_computes`] for a model the wasm backend refuses.
-fn assert_computes_but_in_wasm(project: &Project, expected: &[(&str, &[f64])]) {
-    assert_a_host_computes(project, expected);
-    assert_holds("vm", &vm_results_for_special(project, "main"), expected);
-    assert!(wasm_results_for_special(project, "main").is_err());
-}
-
-fn assert_holds(backend: &str, results: &Results, expected: &[(&str, &[f64])]) {
+    let results = try_simulated(project).unwrap_or_else(|e| panic!("the model runs: {e}"));
     for (name, want) in expected {
-        let got = series(results, name);
+        let got = series(&results, name);
         let same = got.len() == want.len()
             && got
                 .iter()
                 .zip(*want)
                 .all(|(got, want)| (got.is_nan() && want.is_nan()) || (got - want).abs() < 1e-9);
-        assert!(same, "{backend}: {name} is {got:?}, not {want:?}");
+        assert!(same, "{name} is {got:?}, not {want:?}");
     }
 }
 
-/// Hold `project` to being refused by a host, and by the bytecode compiler with
-/// an error on `variable` whose message holds `why`.
+/// Hold `project` to being refused, with an error on `variable` whose message holds
+/// `why`.
 fn assert_refused(project: &Project, variable: &str, why: &str) {
-    if let Ok(host) = try_simulated(project) {
-        let names: Vec<&str> = host.offsets.keys().map(|n| n.as_str()).collect();
-        panic!("a host runs what the bytecode compiler refuses ({why}): {names:?}");
-    }
-    assert_the_bytecode_refuses(project, variable, why);
-}
-
-/// Hold `project` to being refused by the bytecode compiler, with an error on
-/// `variable` whose message holds `why`, and run by a host.
-fn assert_a_host_alone_computes(
-    project: &Project,
-    (variable, why): (&str, &str),
-    expected: &[(&str, &[f64])],
-) {
-    assert_the_bytecode_refuses(project, variable, why);
-    assert_a_host_computes(project, expected);
-}
-
-/// Hold `project` to being refused by a host, whose message holds `why`, and run
-/// by the bytecode VM.
-fn assert_the_bytecode_alone_computes(project: &Project, why: &str, expected: &[(&str, &[f64])]) {
-    let refused = try_simulated(project).map(|_| ()).unwrap_err();
-    assert!(refused.to_string().contains(why), "{refused}");
-    assert_holds("vm", &vm_results_for_special(project, "main"), expected);
-}
-
-fn assert_the_bytecode_refuses(project: &Project, variable: &str, why: &str) {
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, project, None);
-    let errors: Vec<(String, String)> = collect_all_diagnostics(&db, sync.project, LtmOverlay::Off)
+    assert!(try_simulated(project).is_err(), "it runs ({why})");
+    let told = diagnostics(project);
+    let is_it = |d: &simlin_engine::Diagnostic| {
+        d.severity == DiagnosticSeverity::Error
+            && d.variable.as_deref() == Some(variable)
+            && d.reason().is_some_and(|reason| reason.contains(why))
+    };
+    let reasons: Vec<_> = told
         .iter()
-        .filter(|d| d.severity == DiagnosticSeverity::Error)
-        .map(|d| {
-            (
-                d.variable.clone().unwrap_or_default(),
-                d.reason().unwrap_or_default().to_string(),
-            )
-        })
+        .map(|d| (d.variable.as_deref(), d.reason()))
         .collect();
     assert!(
-        errors
-            .iter()
-            .any(|(on, reason)| on == variable && reason.contains(why)),
-        "no error on {variable} saying {why:?}: {errors:?}"
+        told.iter().any(is_it),
+        "no error on {variable} saying {why:?}: {reasons:?}"
     );
 }
+
+/// What is said of a range whose ends the model works out, where it cannot be.
+const MOVES: &str = "a range whose ends change as the model runs is for SUM and its like";
 
 const D: &str = r#"<dim name="D"><elem name="a"/><elem name="b"/><elem name="c"/></dim>
 <dim name="P"><elem name="kind"/><elem name="priority"/><elem name="width"/><elem name="extra"/></dim>"#;
@@ -241,14 +186,14 @@ fn a_sum_reads_the_element_each_term_computes() {
     }
 }
 
-/// A run of elements whose ends the model computes has no length to line up
-/// with the array beside it.
+/// A range whose ends the model works out has no length to line up with the array
+/// beside it.
 #[test]
 fn a_moving_range_beside_an_array_is_refused() {
     let project = over_e(
         r#"<aux name="i"><eqn>1 + TIME</eqn></aux><aux name="t"><eqn>SUM(y[i:3] * w[*])</eqn></aux>"#,
     );
-    assert_refused(&project, "t", "'y' is read over several elements");
+    assert_refused(&project, "t", MOVES);
 }
 
 /// An index may itself be a subscript, whichever axis it is on.
@@ -321,14 +266,9 @@ fn arrays_in_two_orders_are_lined_up_by_dimension() {
     ] {
         assert_computes(&of(eqn), &[("t", &[want; 3])]);
     }
-    // A transpose of an array lines up the same way; one of an array the
-    // equation works out has nothing to turn in bytecode.
+    // A transpose lines up the same way, of an array the equation works out too.
     assert_computes(&of("MAX(m[*,*] - n')"), &[("t", &[-66.0; 3])]);
-    assert_a_host_alone_computes(
-        &of("SUM((m[*,*] * 2)')"),
-        ("t", "transpose"),
-        &[("t", &[396.0; 3])],
-    );
+    assert_computes(&of("SUM((m[*,*] * 2)')"), &[("t", &[396.0; 3])]);
 }
 
 /// `m[E, D]` is 11, 12, 13; 21, 22, 23; 31, 32, 33 and `k[D]` 3, 2, 1, beside
@@ -385,12 +325,9 @@ fn a_star_beside_a_computed_index_is_the_whole_dimension() {
         "IF E > 1 THEN SUM(m[E - 1, *] + 0 * k[*]) ELSE 5",
         &row_before(5.0),
     );
-    // The row before the first is no row, so in bytecode what it is combined
-    // with cannot say how many terms the sum has. A host reads it as it reads
-    // the row by itself.
-    assert_a_host_alone_computes(
+    // The row before the first is no row, whatever it is combined with.
+    assert_computes(
         &over_e_and_d(&aux_t("E,D", "SUM(m[E - 1, *] + 0 * k[*])")),
-        ("t", "names none of its elements"),
         &[
             ("t[p,a]", &[nan; 3]),
             ("t[q,b]", &[36.0; 3]),
@@ -413,27 +350,23 @@ fn a_star_beside_a_computed_index_is_the_whole_dimension() {
     }
 }
 
-/// In an equation for one number a row the model picks is refused in bytecode.
 #[test]
 fn a_scalar_sum_of_a_moving_row() {
-    assert_a_host_alone_computes(
+    assert_computes(
         &over_e_and_d(&aux_t("", "SUM(m[i, *])")),
-        ("t", "'m' is arrayed over 'd'"),
         &[("t", &[36.0, 66.0, 96.0])],
     );
 }
 
-/// Part of a dimension, or a range whose end moves, is summed as far as it
-/// goes. The wasm backend works out every element's place before the run, and
-/// refuses both.
+/// Part of a dimension, or a range whose end moves, is summed as far as it goes.
 #[test]
 fn part_of_a_dimension_beside_a_computed_index_is_summed_as_far_as_it_goes() {
-    assert_computes_but_in_wasm(
+    assert_computes(
         &over_e_and_d(&aux_t("D", "SUM(m[*:Late, i])")),
         &[("t[b]", &[52.0, 54.0, 56.0])],
     );
     for (dims, t) in [("D", "t[b]"), ("", "t")] {
-        assert_computes_but_in_wasm(
+        assert_computes(
             &over_e_and_d(&aux_t(dims, "SUM(k[1:i])")),
             &[(t, &[3.0, 5.0, 6.0])],
         );
@@ -441,8 +374,7 @@ fn part_of_a_dimension_beside_a_computed_index_is_summed_as_far_as_it_goes() {
 }
 
 /// The same for a function that sorts, ranks or shares a row, whose dimension
-/// is named rather than starred. The bytecode has to know the row's length, and
-/// one the model picks as it runs does not say it.
+/// is named rather than starred.
 #[test]
 fn a_function_over_a_computed_row_reads_all_of_it() {
     let nan = f64::NAN;
@@ -478,55 +410,39 @@ fn a_function_over_a_computed_row_reads_all_of_it() {
             [[1.0; 3], [2.0; 3], [1.0; 3]],
         ),
     ];
-    let unknown = "how many elements it is given";
     for (eqn, [a, b, c]) in rows {
-        assert_a_host_alone_computes(
+        assert_computes(
             &over_e_and_d(&aux_t("D", eqn)),
-            ("t", unknown),
             &[("t[a]", &a), ("t[b]", &b), ("t[c]", &c)],
         );
     }
     assert_refused(
         &over_e_and_d(&aux_t("D", "VECTOR SORT ORDER(k[1:i], 1)")),
         "t",
-        unknown,
+        MOVES,
     );
 }
 
 /// A smooth, a lag or a starting value of each element of an array is an array
-/// the model has to keep. The bytecode compiler cannot do that inside a sum and
-/// refuses it, where it would otherwise be one element's; in a host's run it is
-/// what it is written out as a variable. That is right in both, and so is one of
-/// a whole array the model has, or of one number.
+/// the model has to keep: inside a sum it is what it is written out as a variable,
+/// and so is one of a whole array the model has, or of one number.
 #[test]
 fn what_is_kept_for_each_element_inside_a_sum() {
     for (dims, t) in [("E", "t[q]"), ("E,D", "t[q,a]"), ("D", "t[b]"), ("", "t")] {
         // `v` is 0, 1, 2, `w` 1, 2, 3 and `i` starts at 1.
-        for (eqn, func, want) in [
-            ("SUM(SMTH1(v[*] + TIME, 2))", "smth1", [3.0, 3.0, 4.5]),
-            ("SUM(PREVIOUS(v[*] * w[*]))", "previous", [0.0, 8.0, 8.0]),
-            ("SUM(INIT(v[*] + w[*]))", "init", [9.0; 3]),
-            ("MAX(INIT(m[*, i]))", "init", [31.0; 3]),
-            ("SUM(INIT(w[INT(v[*:Late])]))", "init", [3.0; 3]),
+        for (eqn, want) in [
+            ("SUM(SMTH1(v[*] + TIME, 2))", [3.0, 3.0, 4.5]),
+            ("SUM(PREVIOUS(v[*] * w[*]))", [0.0, 8.0, 8.0]),
+            ("SUM(INIT(v[*] + w[*]))", [9.0; 3]),
+            ("MAX(INIT(m[*, i]))", [31.0; 3]),
+            ("SUM(INIT(w[INT(v[*:Late])]))", [3.0; 3]),
             (
                 "SUM(v[*] * PREVIOUS(SUM(m[*, *]) + w[*], 0))",
-                "previous",
                 [0.0, 602.0, 602.0],
             ),
-            (
-                "VECTOR SELECT(v[*], DELAY1(w[*], 2), 0, 0, 0)",
-                "delay1",
-                [8.0; 3],
-            ),
+            ("VECTOR SELECT(v[*], DELAY1(w[*], 2), 0, 0, 0)", [8.0; 3]),
         ] {
-            assert_a_host_alone_computes(
-                &over_e_and_d(&aux_t(dims, eqn)),
-                (
-                    "t",
-                    &format!("'{func}' has one value for each element of the equation"),
-                ),
-                &[(t, &want)],
-            );
+            assert_computes(&over_e_and_d(&aux_t(dims, eqn)), &[(t, &want)]);
         }
     }
     let project = over_e_and_d(
@@ -619,9 +535,8 @@ fn vector_select_pairs_every_element_of_two_dimensions() {
         assert_computes(&over_e_and_d(&aux_t(dims, eqn)), &[(t, want)]);
     }
     // 3, 2 and 1 of each row.
-    assert_a_host_alone_computes(
+    assert_computes(
         &over_e_and_d(&aux_t("D", "VECTOR SELECT(k[*], m[i, *], 0, 0, 0)")),
-        ("t", "VECTOR SELECT pairs the elements"),
         &[("t[b]", &[70.0, 130.0, 190.0])],
     );
 }
@@ -713,11 +628,11 @@ fn each_element_of_the_other_dimensions_is_an_allocation_of_its_own() {
     for (eqn, why) in [
         (
             "ALLOCATE_BY_PRIORITY(k[D], w[*:Late], 3, 2, 4)",
-            "a priority for each request",
+            "the priorities are over more than the requests",
         ),
         (
             "ALLOCATE_AVAILABLE(k[D], profile[E, D, width], 4)",
-            "reads four numbers",
+            "read from the first of its 4 numbers, and this names number 3",
         ),
     ] {
         assert_refused(&with("E,D", eqn), "t", why);
@@ -796,7 +711,7 @@ total = SUM(number[Later!]) ~~|",
     let mut edited = vensim.clone();
     let range = later("summed", "SUM(x[1:Later])");
     edited.models[0].variables.push(range);
-    assert_computes_but_in_wasm(&edited, &[("summed[old]", &[60.0; 3])]);
+    assert_computes(&edited, &[("summed[old]", &[60.0; 3])]);
 
     let xmile = over_e(
         r#"<aux name="number"><dimensions><dim name="Late"/></dimensions><eqn>Late</eqn></aux>
@@ -817,7 +732,7 @@ total = SUM(number[Later!]) ~~|",
 /// equation named there is the element being computed: each row of
 /// `rows[Row,Part] = VECTOR ELM MAP(m[Row,a], off[Part])` is read from its own
 /// (Vensim's run of `f` in `test/sdeverywhere/models/vector`, whose offsets are
-/// over the dimension of the source; `compiler::Context::lower_elm_map`).
+/// over the dimension of the source).
 #[test]
 fn a_mapped_element_is_counted_from_the_one_the_source_names() {
     let nan = f64::NAN;
@@ -902,17 +817,13 @@ total[Row] = SUM(VECTOR ELM MAP(m[Row, a], off[Part!])) ~~|");
         assert_computes(&over_e_and_d(&aux_t(dims, eqn)), expected);
     }
 
-    // A host takes no source that is picked as the model runs.
+    // No source is picked as the model runs.
     let picked = over_e_and_d(&aux_t("D", "VECTOR ELM MAP(m[i, D], 1)"));
-    assert_the_bytecode_alone_computes(
-        &picked,
-        "counts from cannot change as the model runs",
-        &[("t[a]", &[12.0, 22.0, 32.0]), ("t[c]", &[21.0, 31.0, nan])],
-    );
+    assert_refused(&picked, "t", "counts from cannot change as the model runs");
     assert_refused(
         &over_e_and_d(&aux_t("", "SUM(VECTOR ELM MAP(y[1 + v[*]], 0))")),
         "t",
-        "reads several elements of 'y'",
+        "counts from cannot change as the model runs",
     );
 
     for (dims, eqn, why) in [
@@ -920,18 +831,18 @@ total[Row] = SUM(VECTOR ELM MAP(m[Row, a], off[Part!])) ~~|");
         (
             "D",
             "VECTOR ELM MAP(m[*, a], k[D])",
-            "its first argument is all of 'e'",
+            "counts from one element, and this is several",
         ),
         // Outside a reduction a `*` is no one element.
         (
             "",
             "VECTOR ELM MAP(y[*], i)",
-            "its first argument is all of 'e'",
+            "counts from one element, and this is several",
         ),
         (
             "E",
             "VECTOR ELM MAP(y[*], v[E])",
-            "its first argument is all of 'e'",
+            "counts from one element, and this is several",
         ),
     ] {
         assert_refused(&over_e_and_d(&aux_t(dims, eqn)), "t", why);
@@ -1037,22 +948,16 @@ fn an_array_function_over_a_part_of_a_dimension_works_along_the_part() {
         assert_computes(&farms(dims, equation), &expected);
     }
     // Named, the part is the equation's element of the order, and only the star
-    // is what the sum goes along: 20 times the place of each. The bytecode goes
-    // along both at once.
+    // is what the sum goes along: 20 times the place of each.
     let project = farms(
         "Late",
         "SUM(VECTOR SORT ORDER(prio[Late], 1) * demand[*:Late])",
     );
-    assert_a_host_computes(&project, &[("t[f3]", &[20.0; 3]), ("t[f4]", &[0.0; 3])]);
-    let vm = vm_results_for_special(&project, "main");
-    assert_holds("vm", &vm, &[("t[f3]", &[10.0; 3]), ("t[f4]", &[10.0; 3])]);
+    assert_computes(&project, &[("t[f3]", &[20.0; 3]), ("t[f4]", &[0.0; 3])]);
 }
 
-/// Bytecode reads an allocation's requests and its priorities place by place, so
-/// priorities over a dimension that has the requesters in another order are
-/// refused, which would serve one requester by another's priority; priorities
-/// over one with each of them in the same place are read. In a host's run a
-/// priority goes with the request of its name, or the one it is mapped to.
+/// A priority goes with the request of its name, or the one it is mapped to, over a
+/// dimension that has the requesters in another order too.
 #[test]
 fn an_allocation_by_priorities_in_another_order() {
     let farms = |variables: &str| {
@@ -1068,7 +973,7 @@ fn an_allocation_by_priorities_in_another_order() {
                 r#"<aux name="demand"><dimensions><dim name="Farm"/></dimensions><eqn>10</eqn></aux>
 <aux name="want"><dimensions><dim name="Row"/><dim name="Col"/></dimensions><eqn>10</eqn></aux>
 <aux name="first"><dimensions><dim name="Col"/></dimensions><eqn>4 - Col</eqn></aux>
-<aux name="turned"><dimensions><dim name="Col"/><dim name="Row"/></dimensions><eqn>4 - Col</eqn></aux>
+<aux name="flipped"><dimensions><dim name="Col"/><dim name="Row"/></dimensions><eqn>4 - Col</eqn></aux>
 {variables}"#
             ),
             "",
@@ -1086,11 +991,7 @@ fn an_allocation_by_priorities_in_another_order() {
     }
     // `f3` is the first of both, and has the highest priority.
     for dim in ["Order", "Turned"] {
-        assert_a_host_alone_computes(
-            &over(dim),
-            ("t", "in the same order"),
-            &[("t[f1]", &[0.0; 3]), ("t[f3]", &[10.0; 3])],
-        );
+        assert_computes(&over(dim), &[("t[f1]", &[0.0; 3]), ("t[f3]", &[10.0; 3])]);
     }
     // Two numbered dimensions of one length have their elements in the same
     // places, but not those of the rows and the columns of a square.
@@ -1099,9 +1000,8 @@ fn an_allocation_by_priorities_in_another_order() {
         &of("ALLOCATE_BY_PRIORITY(want[*,*], first[*], 0, 1, 10)"),
         &[("t[2,1]", &[10.0; 3]), ("t[2,3]", &[0.0; 3])],
     );
-    assert_a_host_alone_computes(
-        &of("ALLOCATE_BY_PRIORITY(want[*,*], turned[*,*], 0, 1, 10)"),
-        ("t", "in the same order"),
+    assert_computes(
+        &of("ALLOCATE_BY_PRIORITY(want[*,*], flipped[*,*], 0, 1, 10)"),
         &[("t[2,1]", &[10.0; 3]), ("t[2,3]", &[0.0; 3])],
     );
 }
@@ -1154,18 +1054,14 @@ fn a_sum_reads_a_row_only_where_its_condition_does() {
     );
     // Where the row that is taken is no row, it is still told: by an error, or
     // by what is no number.
-    assert_a_host_alone_computes(
+    assert_computes(
         &over_e_and_d(&aux_t("E", "SUM(IF E > 0 THEN m[E - 1, *] * 2 ELSE k[*])")),
-        ("t", "names none of its elements"),
         &[("t[p]", &[f64::NAN; 3]), ("t[r]", &[132.0; 3])],
     );
 }
 
-/// A mean of an array worked out over one dimension twice is refused by the
-/// bytecode compiler, as a sum of one is: no array of the VM's says which of the
-/// two each element is along, so inside another sum the mean read the diagonal.
-/// The square itself, and a mean over two dimensions, are read, and a host's run
-/// has every pair.
+/// A mean or a sum of an array worked out over one dimension twice has every pair,
+/// inside another sum too, and not the diagonal.
 #[test]
 fn a_mean_over_one_dimension_twice() {
     let square = |equation: &str| {
@@ -1183,11 +1079,7 @@ fn a_mean_over_one_dimension_twice() {
         ("SUM(k[*] * MEAN(sq[*,*] * 2))", 6.0 * 12.0),
         ("SUM(k[*] * MEAN(sq[*,*] + k[*]))", 6.0 * 8.0),
     ] {
-        assert_a_host_alone_computes(
-            &square(equation),
-            ("t", "an array operand here must be"),
-            &[("t", &[want; 3])],
-        );
+        assert_computes(&square(equation), &[("t", &[want; 3])]);
     }
     // `m` is 11 to 33 and `k` sums to 6.
     for (equation, want) in [
@@ -1245,13 +1137,11 @@ m[R, D] = 1, 2, 3; 10, 20, 30; ~~|\n"
         }
     }
     let project = mdl(&equations);
-    let vm = vm_results_for_special(&project, "main");
-    let wasm = wasm_results_for_special(&project, "main").expect("wasm lowers the model");
-    let host = try_simulated(&project).expect("a host runs the model");
-    for results in [&host, &vm, &wasm] {
+    let results = try_simulated(&project).expect("the model runs");
+    {
         for (function, i, args, sum) in &names {
             let of =
-                |how: &str| series(results, &format!("{}_{how}_{i}", function.to_lowercase()))[0];
+                |how: &str| series(&results, &format!("{}_{how}_{i}", function.to_lowercase()))[0];
             let (by, inside, beside) = (of("by"), of("in"), of("beside"));
             assert_eq!(by, inside, "{function} of {args}");
             if *function == "SUM" {
@@ -1270,6 +1160,7 @@ m[R, D] = 1, 2, 3; 10, 20, 30; ~~|\n"
 /// variable.
 #[test]
 fn a_mapping_of_a_value_kept_beside_the_equation_is_refused() {
+    let why = "counts along a variable, and this is worked out";
     for (dims, equation) in [
         ("E", "VECTOR ELM MAP(PREVIOUS(y[INT(i)], 0), v[E])"),
         ("E", "VECTOR ELM MAP(INIT(y[INT(i)]), v[E])"),
@@ -1277,11 +1168,7 @@ fn a_mapping_of_a_value_kept_beside_the_equation_is_refused() {
         ("E", "VECTOR ELM MAP(SMTH1(y[E], 3), v[E])"),
         ("", "VECTOR ELM MAP(SMTH1(y[q], 3), 1)"),
     ] {
-        assert_refused(
-            &over_e_and_d(&aux_t(dims, equation)),
-            "t",
-            "has to be a variable",
-        );
+        assert_refused(&over_e_and_d(&aux_t(dims, equation)), "t", why);
     }
     // Nor is one worked out in place mapped in a reduction, where each term would
     // be counted from the first value and not from its own.
@@ -1291,29 +1178,22 @@ fn a_mapping_of_a_value_kept_beside_the_equation_is_refused() {
         "SUM(1 + VECTOR ELM MAP(VECTOR ELM MAP(w[*], v[*]), 0 * w[*]))",
         "SUM(VECTOR ELM MAP(-w[*], 0))",
     ] {
-        assert_refused(
-            &over_e_and_d(&aux_t("", equation)),
-            "t",
-            "has to be a variable",
-        );
+        assert_refused(&over_e_and_d(&aux_t("", equation)), "t", why);
     }
-    // A lag of an element that is named is to the bytecode a read of the
-    // variable's last step. A host takes no source but a variable.
-    let why = "counts along a variable, and this is worked out";
-    assert_the_bytecode_alone_computes(
+    // A lag of a variable is no variable either.
+    assert_refused(
         &over_e_and_d(&aux_t("E", "VECTOR ELM MAP(PREVIOUS(y[p], 0), v[E])")),
+        "t",
         why,
-        &[("t[p]", &[0.0, 10.0, 10.0]), ("t[r]", &[0.0, 30.0, 30.0])],
     );
     let summed = "SUM(VECTOR ELM MAP(PREVIOUS(y[*]), 0 * v[*]))";
     let summed = over_e_and_d(&aux_t("", summed));
-    assert_the_bytecode_alone_computes(&summed, why, &[("t", &[0.0, 60.0, 60.0])]);
+    assert_refused(&summed, "t", why);
 }
 
 /// Ranked within each region and summed, the ranks of five companies are 15 for
 /// each region and their places in order 10, as they are where the ranks have a
-/// variable of their own. The bytecode sums those of every region for each.
-/// Neither has Vensim's word for it: no run checked in ranks inside a sum.
+/// variable of their own. No run of Vensim's checked in ranks inside a sum: unverified.
 #[test]
 fn a_rank_inside_a_sum_is_of_the_region_the_equation_is_at() {
     let project = mdl("Region: A, B, C ~~|\ncompany: c1, c2, c3, c4, c5 ~~|
@@ -1326,9 +1206,7 @@ sorted at once[Region] = SUM(VECTOR SORT ORDER(revenue[Region, company!], 1)) ~~
         let names = ["of_ranked", "at_once", "sorted_at_once"].map(|n| format!("{n}[{region}]"));
         let [of_ranked, at_once, sorted] = names.each_ref().map(|n| n.as_str());
         assert_computes(&project, &[(of_ranked, &[15.0; 3])]);
-        assert_a_host_computes(&project, &[(at_once, &[15.0; 3]), (sorted, &[10.0; 3])]);
-        let vm = vm_results_for_special(&project, "main");
-        assert_holds("vm", &vm, &[(at_once, &[45.0; 3]), (sorted, &[30.0; 3])]);
+        assert_computes(&project, &[(at_once, &[15.0; 3]), (sorted, &[10.0; 3])]);
     }
 }
 
@@ -1438,28 +1316,28 @@ fn a_function_of_an_array_given_one_number_has_one_answer() {
             assert_computes(&project, &expected);
         }
     }
-    // The bytecode compiler refuses a number that is no variable's where an array
-    // belongs; in a host's run it is an array of one like any other.
+    // A number that is no variable's is an array of one like any other.
     for (equation, want) in [
         ("VECTOR SELECT(0, y[q], 7, 0, 0)", 7.0),
         ("RANK(3, 1)", 1.0),
     ] {
-        assert_a_host_alone_computes(
+        assert_computes(
             &over_e_and_d(&aux_t("E", equation)),
-            ("t", "an array operand here must be"),
             &[("t[p]", &[want; 3])],
         );
     }
     // One priority is not one for each request, nor three of them one's.
-    for equation in [
-        "ALLOCATE_BY_PRIORITY(y[*], i, 3, 1, 8)",
-        "ALLOCATE_BY_PRIORITY(i, y[*], 3, 1, 8)",
-    ] {
-        assert_refused(
-            &over_e_and_d(&aux_t("E", equation)),
-            "t",
+    for (equation, why) in [
+        (
+            "ALLOCATE_BY_PRIORITY(y[*], i, 3, 1, 8)",
             "a priority for each request",
-        );
+        ),
+        (
+            "ALLOCATE_BY_PRIORITY(i, y[*], 3, 1, 8)",
+            "the priorities are over more than the requests",
+        ),
+    ] {
+        assert_refused(&over_e_and_d(&aux_t("E", equation)), "t", why);
     }
 }
 

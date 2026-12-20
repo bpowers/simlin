@@ -25,7 +25,7 @@ cd "$(git rev-parse --show-toplevel)"
 
 # The packages with gates. To add one, list it here with `-p`; its features go
 # in FEATURES in the same `package/feature` form.
-PACKAGES=(-p simlin-compiler -p simlin-formats -p simlin-edit -p simlin-engine -p simlin-wasmgen -p simlin-tools -p simlin-tests)
+PACKAGES=(-p simlin-compiler -p simlin-formats -p simlin-edit -p simlin-tools -p simlin-tests)
 
 # Features no other lane runs the suite with: `ext_data` (the Excel data
 # provider). FEATURE_TESTS is the libtest filter that selects their tests,
@@ -33,9 +33,14 @@ PACKAGES=(-p simlin-compiler -p simlin-formats -p simlin-edit -p simlin-engine -
 FEATURES="simlin-formats/ext_data,simlin-tests/ext_data"
 FEATURE_TESTS=(data_provider::)
 
+# What a recording is written by (`simlin-tests`' recorded.rs): its numbers have the
+# digits that no maths library changes.
+if [ -n "${RECORD:-}" ]; then
+    FEATURES+=",simlin-tests/shaken"
+fi
+
 # The unit tests and the one integration harness. Naming them keeps the
-# doctests and the allocator-counting harness (tests/vm_alloc.rs), which hold
-# no gate, from being built under a second profile.
+# doctests, which hold no gate, from being built under a second profile.
 TARGETS=(--lib --test integration)
 
 if [ "${1:-}" = "--no-run" ]; then

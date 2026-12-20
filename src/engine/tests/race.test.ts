@@ -80,7 +80,7 @@ describe('race conditions', () => {
     expect(names.length).toBeGreaterThan(0);
     expect(simulatable).toBe(true);
     expect(errors).toBeInstanceOf(Array);
-    expect(loops).toBeInstanceOf(Array);
+    expect(loops.loops).toBeInstanceOf(Array);
     expect(protobuf).toBeInstanceOf(Uint8Array);
     expect(protobuf.length).toBeGreaterThan(0);
   });
@@ -156,7 +156,7 @@ describe('race conditions', () => {
     const data = loadTestXmile();
     const projHandle = await backend.projectOpenXmile(data);
     const modelHandle = await backend.projectGetModel(projHandle, null);
-    const simHandle = await backend.simNew(modelHandle, false);
+    const simHandle = await backend.simNew(modelHandle);
 
     // Fire sim and project operations concurrently
     const [, , time, stepCount, errors] = await Promise.all([

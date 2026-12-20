@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use simlin_base::builtins::ArgKind;
 use simlin_base::common::{CanonicalDimensionName, CanonicalElementName};
 use simlin_base::datamodel::{Equation, GraphicalFunction};
-use simlin_base::dimensions::{Dimension, match_axes};
+use simlin_base::dimensions::{Dimension, Pairing};
 
 use super::ConversionContext;
 use super::control::Control;
@@ -54,8 +54,9 @@ impl<'input> ConversionContext<'input> {
             .unwrap_or_else(|| "Months".to_string());
         self.sim_specs.time_units = Some(time_units);
 
-        // The control variables are the sim specs, not variables.
-        for control in Control::ALL {
+        // The control variables are the sim specs, not variables. A macro has none:
+        // one of its parameters may be named like one, and is what the call gives.
+        for control in Control::ALL.iter().filter(|_| !self.is_macro_body) {
             if let Some(info) = self.symbols.get_mut(control.key()) {
                 info.unwanted = true;
             }
@@ -388,7 +389,7 @@ impl<'input> ConversionContext<'input> {
         let element = CanonicalElementName::from_raw;
         // What the engine takes for a stock's flow is one whose every axis pairs
         // with one of the stock's.
-        if match_axes(&source, &over, dims).is_none() {
+        if dims.pair(&source, &over, Pairing::Flow).contains(&None) {
             return false;
         }
         // A dimension's name reads the element the flow's name alone does,
@@ -464,7 +465,7 @@ impl<'input> ConversionContext<'input> {
 
         // Expand LHS subscripts to get dimensions and element keys
         let mut all_defined: Vec<DefinedElements> = Vec::new();
-        let mut element_rates: HashMap<String, String> = HashMap::new();
+        let mut element_rates: HashMap<Vec<String>, String> = HashMap::new();
 
         for eq in stock_equations {
             let lhs = match get_lhs(&eq.equation) {
@@ -499,8 +500,7 @@ impl<'input> ConversionContext<'input> {
             // slice of it, else `<stock>_net_flow` is MismatchedDimensions
             // (#559; C-LEARN's `c_in_deep_ocean_net_flow`).
             for key in &defined.keys {
-                let element_parts: Vec<&str> = key.split(',').collect();
-                let ctx = self.build_element_context(&defined.subscripts, &element_parts);
+                let ctx = self.build_element_context(&defined.subscripts, key);
                 let rate = self.formatter.format_expr_with_context(rate_expr, &ctx);
                 element_rates.insert(key.clone(), rate);
             }
@@ -695,6 +695,16 @@ impl<'input> ConversionContext<'input> {
                     return false;
                 }
 
+                // A control variable has an equation in the file but is no
+                // variable of the project's, which holds its number.
+                if self
+                    .symbols
+                    .get(&canonical)
+                    .is_some_and(|info| info.unwanted)
+                {
+                    return false;
+                }
+
                 // Unknown symbol check: if we don't know about this symbol,
                 // treat as invalid for flow decomposition (could be a constant or error)
                 if !self.symbols.contains_key(&canonical) {
@@ -763,6 +773,7 @@ fn is_zero(expr: &Expr<'_>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::control::Control;
     use super::super::convert_mdl;
     use simlin_base::datamodel::{Equation, GraphicalFunctionKind, Variable};
 
@@ -1072,6 +1083,38 @@ rate = 1
             assert!(
                 !s.inflows.contains(&"stock2".to_string()),
                 "stock2 should not be used as inflow since it's a stock"
+            );
+        }
+    }
+
+    #[test]
+    fn a_control_variable_as_a_rate_is_a_net_flow() {
+        for (control, name) in
+            Control::ALL
+                .into_iter()
+                .zip(["STARTTIME", "STOPTIME", "DT", "SAVEPER"])
+        {
+            let project = convert_mdl(&format!(
+                "s = INTEG({}, 0) ~~|
+INITIAL TIME = 1 ~~|
+FINAL TIME = 5 ~~|
+TIME STEP = 0.5 ~~|
+SAVEPER = 1 ~~|
+",
+                control.name()
+            ))
+            .unwrap();
+            let main = &project.models[0];
+            let Some(Variable::Stock(stock)) = main.get_variable("s") else {
+                panic!("no stock");
+            };
+            let [flow] = &stock.inflows[..] else {
+                panic!("{name}: {:?}", stock.inflows);
+            };
+            let flow = main.get_variable(flow).expect("the stock's flow is there");
+            assert_eq!(
+                flow.get_equation(),
+                Some(&Equation::Scalar(name.to_string()))
             );
         }
     }

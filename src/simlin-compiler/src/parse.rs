@@ -44,6 +44,9 @@ pub enum Node {
     Range(NodeId, NodeId),
     /// `@n` in a subscript.
     Position(u32),
+    /// What a conveyor starts with, where that is said for each unit of time.
+    /// Nothing else is one ([`parse_start`]), and it is in no other node.
+    List(List),
 }
 
 /// A range of bytes in an equation's text.
@@ -58,7 +61,8 @@ pub struct Span {
 pub struct Ast {
     nodes: Vec<Node>,
     spans: Vec<Span>,
-    /// How many nodes deep each one is.
+    /// How many nodes deep each one is. The terms of a sum are side by side
+    /// ([`Ast::terms`]), however many there are.
     depths: Vec<u32>,
     lists: Vec<NodeId>,
 }
@@ -68,6 +72,8 @@ pub struct Ast {
 pub struct ParseError {
     pub span: Span,
     pub message: &'static str,
+    /// Whether all there is may be the start of an equation.
+    pub is_unfinished: bool,
 }
 
 impl Ast {
@@ -84,6 +90,20 @@ impl Ast {
         &self.lists[l.at as usize..(l.at + l.len) as usize]
     }
 
+    /// The operands of a chain of operators, from the first on. In the tree each
+    /// has those before it on its left, and a chain can be of any length, so
+    /// whoever goes through a tree goes through these one after another.
+    pub fn terms(&self, mut n: NodeId) -> Vec<NodeId> {
+        let mut terms = Vec::new();
+        while let Node::Binary(_, before, last) = self.node(n) {
+            terms.push(last);
+            n = before;
+        }
+        terms.push(n);
+        terms.reverse();
+        terms
+    }
+
     /// Whether it is `0+0`, which XMILE files that came from Vensim have for
     /// the equation of a table that has none.
     pub fn is_zero_plus_zero(&self, n: NodeId) -> bool {
@@ -94,11 +114,12 @@ impl Ast {
     fn push(&mut self, n: Node, start: u32, end: u32) -> NodeId {
         let of = |n: NodeId| self.depths[n as usize];
         let below = match n {
+            Node::Binary(_, a, b) => (of(a) - 1).max(of(b)),
             Node::Number(_) | Node::Name(_) | Node::Star | Node::StarOf(_) | Node::Position(_) => 0,
             Node::Negate(a) | Node::Plus(a) | Node::Not(a) | Node::Transpose(a) => of(a),
-            Node::Binary(_, a, b) | Node::Range(a, b) => of(a).max(of(b)),
+            Node::Range(a, b) => of(a).max(of(b)),
             Node::If(a, b, c) => of(a).max(of(b)).max(of(c)),
-            Node::Call(_, l) | Node::Index(_, l) => {
+            Node::Call(_, l) | Node::Index(_, l) | Node::List(l) => {
                 self.list(l).iter().map(|&n| of(n)).max().unwrap_or(0)
             }
         };
@@ -152,51 +173,125 @@ struct Parser<'a> {
     token: Token,
     start: u32,
     end: u32,
-    /// Where the token before this one ended.
+    /// Where the token before this one started and ended.
+    last_start: u32,
     last_end: u32,
     /// How many expressions the one being read is inside.
     depth: u32,
 }
 
-/// The deepest an expression may be, by brackets or by the terms of a sum, each
-/// of which has those before it inside: this and every later pass follow the
-/// nesting on the stack.
-const DEEPEST: u32 = 1000;
+/// The deepest an expression may be: this and every later pass follow the nesting
+/// on the stack.
+///
+/// What there is for it is the stack of a worker in a browser, which nobody here
+/// can set. Chrome's has 500 KB, by how deep JavaScript goes there (version 149);
+/// Safari's could not be measured. In the module that ships the deepest of each
+/// form takes less than 250 KB of it in V8, for all that is done with an equation
+/// (`src/engine/tests/deep-equations.test.ts`).
+pub const DEEPEST: u32 = 200;
+
+const TOO_DEEP: &str = "this is nested too deeply";
 
 type Parsed<T> = Result<T, ParseError>;
 
 /// Parses one equation; `None` for one with nothing in it but space and
 /// comments.
 pub fn parse(text: &str, names: &mut Names, ast: &mut Ast) -> Parsed<Option<NodeId>> {
-    let (start, end, last_end) = (0, 0, 0);
-    let mut p = Parser {
-        text,
-        names,
-        ast,
-        pending: Vec::new(),
-        token: Token::End,
-        start,
-        end,
-        last_end,
-        depth: 0,
-    };
+    parse_as(text, names, ast, false)
+}
+
+/// Parses what a conveyor starts with: an equation, or a [`Node::List`] of
+/// several with commas between, and one after the last if a person wrote it.
+pub fn parse_start(text: &str, names: &mut Names, ast: &mut Ast) -> Parsed<Option<NodeId>> {
+    parse_as(text, names, ast, true)
+}
+
+fn parse_as(
+    text: &str,
+    names: &mut Names,
+    ast: &mut Ast,
+    can_be_list: bool,
+) -> Parsed<Option<NodeId>> {
+    let mut p = Parser::new(text, names, ast);
     p.next()?;
     if p.token == Token::End {
         return Ok(None);
     }
-    let n = p.expression(0)?;
+    let mut n = p.expression(0)?;
+    if can_be_list && p.token == Token::Comma {
+        let start = p.ast.span(n).start;
+        let mut items = vec![n];
+        while p.token == Token::Comma {
+            p.next()?;
+            if p.token != Token::End {
+                items.push(p.expression(0)?);
+            }
+        }
+        let items = p.ast.push_list(items);
+        n = p.ast.push(Node::List(items), start, p.last_end);
+    }
     if p.token != Token::End {
         return p.error("there is more here than one expression");
     }
     if p.ast.depths[n as usize] > DEEPEST {
-        return p.error("this is too long for one expression");
+        let whole = p.ast.span(n);
+        let (start, end) = (whole.start as usize, whole.end as usize);
+        return p.error_at(start, end, TOO_DEEP);
     }
     Ok(Some(n))
 }
 
+/// The names in a text that is no equation, those of functions aside, each with
+/// whether it is in a subscript: what there is to be had of an equation that is
+/// being typed.
+pub fn names_in(text: &str, names: &mut Names) -> Vec<(Sym, bool)> {
+    let mut ast = Ast::default();
+    let mut p = Parser::new(text, names, &mut ast);
+    let (mut out, mut subscripts) = (Vec::new(), 0u32);
+    loop {
+        match p.next() {
+            Ok(()) => match p.token {
+                Token::End => return out,
+                Token::OpenSubscript => subscripts += 1,
+                Token::CloseSubscript => subscripts = subscripts.saturating_sub(1),
+                Token::Name { sym, quoted } if quoted || Function::from_sym(sym).is_none() => {
+                    out.push((sym, subscripts > 0));
+                }
+                _ => {}
+            },
+            // On after the character that has no meaning. What follows a brace
+            // that is never closed is a comment.
+            Err(e) => {
+                let rest = &text[e.span.start as usize..];
+                let Some(c) = rest.chars().next().filter(|&c| c != '{') else {
+                    return out;
+                };
+                p.end = e.span.start + c.len_utf8() as u32;
+            }
+        }
+    }
+}
+
+/// The length of the word `s` starts with: a name without quotes, with periods
+/// in it, or a keyword.
+fn word_length(s: &str) -> usize {
+    let starts = |c: char| c == '_' || UnicodeXID::is_xid_start(c);
+    let is_in = |c: char| c == '_' || c == '.' || UnicodeXID::is_xid_continue(c);
+    if s.starts_with(starts) {
+        s.find(|c| !is_in(c)).unwrap_or(s.len())
+    } else {
+        0
+    }
+}
+
+/// Whether an equation can have all of a text as one word.
+pub fn is_word(text: &str) -> bool {
+    !text.is_empty() && word_length(text) == text.len()
+}
+
 /// The length of the number `s` starts with. It may be of what is no number, as
 /// `1e` is, which reading it then says.
-fn number_length(s: &[u8]) -> usize {
+pub fn number_length(s: &[u8]) -> usize {
     let digits = |from: usize| {
         from + s[from.min(s.len())..]
             .iter()
@@ -235,21 +330,37 @@ fn power(op: Binary) -> u8 {
     }
 }
 
-impl Parser<'_> {
-    /// Fault with the token it is at.
+impl<'a> Parser<'a> {
+    /// At the start of a text, before its first token.
+    fn new(text: &'a str, names: &'a mut Names, ast: &'a mut Ast) -> Parser<'a> {
+        Parser {
+            text,
+            names,
+            ast,
+            pending: Vec::new(),
+            token: Token::End,
+            start: 0,
+            end: 0,
+            last_start: 0,
+            last_end: 0,
+            depth: 0,
+        }
+    }
+
+    /// Fault with the token it is at. A text that ends where something belongs
+    /// is at fault in its last token, whatever space and comments come after:
+    /// past the end there is nothing to show.
     fn error<T>(&self, message: &'static str) -> Parsed<T> {
-        let ends = self.token == Token::End && message.ends_with("belongs here");
-        let message = if ends {
-            "the equation ends unexpectedly"
-        } else {
-            message
-        };
+        if self.token != Token::End {
+            return self.error_at(self.start as usize, self.end as usize, message);
+        }
         Err(ParseError {
             span: Span {
-                start: self.start,
-                end: self.end.max(self.start + 1),
+                start: self.last_start,
+                end: self.last_end,
             },
-            message,
+            message: "the equation ends unexpectedly",
+            is_unfinished: true,
         })
     }
 
@@ -260,6 +371,7 @@ impl Parser<'_> {
                 end: end as u32,
             },
             message,
+            is_unfinished: false,
         })
     }
 
@@ -284,7 +396,7 @@ impl Parser<'_> {
 
     /// Goes on to the next token.
     fn next(&mut self) -> Parsed<()> {
-        self.last_end = self.end;
+        (self.last_start, self.last_end) = (self.start, self.end);
         let i = self.skip_space(self.end as usize)?;
         let s = &self.text.as_bytes()[i..];
         let then = s.get(1).copied();
@@ -341,13 +453,7 @@ impl Parser<'_> {
     /// A name or a keyword at `i`, and its length.
     fn word(&mut self, i: usize) -> Parsed<(Token, usize)> {
         let rest = &self.text[i..];
-        let starts = |c: char| c == '_' || UnicodeXID::is_xid_start(c);
-        let is_in = |c: char| c == '_' || c == '.' || UnicodeXID::is_xid_continue(c);
-        let len = if rest.starts_with(starts) {
-            rest.find(|c| !is_in(c)).unwrap_or(rest.len())
-        } else {
-            0
-        };
+        let len = word_length(rest);
         if len == 0 {
             let c = rest.chars().next().map_or(1, char::len_utf8);
             return self.error_at(i, i + c, "this character has no meaning here");
@@ -387,7 +493,7 @@ impl Parser<'_> {
     fn expression(&mut self, least: u8) -> Parsed<NodeId> {
         self.depth += 1;
         let n = if self.depth > DEEPEST {
-            self.error("this is nested too deeply")
+            self.error(TOO_DEEP)
         } else {
             self.operators(least)
         };
@@ -629,6 +735,7 @@ mod tests {
                 Node::StarOf(s) => format!("*:{}", names.str(s)),
                 Node::Range(f, t) => format!("{}:{}", go(f), go(t)),
                 Node::Position(p) => format!("@{p}"),
+                Node::List(l) => list(l),
             }
         }
         let (mut a, mut names) = (Ast::default(), Names::default());
@@ -688,9 +795,16 @@ mod tests {
     #[test]
     fn errors_point_at_the_text() {
         check(&[
-            ("1 +", "3..4: the equation ends unexpectedly"),
+            ("1 +", "2..3: the equation ends unexpectedly"),
+            ("1 + ", "2..3: the equation ends unexpectedly"),
+            ("1 +\n\n", "2..3: the equation ends unexpectedly"),
+            ("1 + {more to come}", "2..3: the equation ends unexpectedly"),
+            (
+                "max(\u{e9}t\u{e9}, ",
+                "9..10: the equation ends unexpectedly",
+            ),
             ("a b", "2..3: there is more here than one expression"),
-            ("(a", "2..3: the equation ends unexpectedly"),
+            ("(a", "1..2: the equation ends unexpectedly"),
             ("(a]", "2..3: `)` belongs here"),
             ("f(a]", "3..4: `)` belongs here"),
             ("x[a)", "3..4: `]` belongs here"),
@@ -707,35 +821,60 @@ mod tests {
         ]);
     }
 
-    /// A stack that has room for the deepest a debug build can go, whose frames
-    /// are many times an optimized one's.
-    fn deep(test: fn()) {
-        std::thread::Builder::new()
-            .stack_size(64 << 20)
-            .spawn(test)
-            .expect("a thread")
-            .join()
-            .expect("the test");
-    }
-
+    /// One that is too deep is refused before it is followed any further: these
+    /// would overflow any stack.
     #[test]
     fn what_is_too_deep_is_said() {
-        deep(|| {
-            let ends =
-                |text: String, what: &str| assert!(show(&text).ends_with(what), "{}", show(&text));
-            ends("(".repeat(200_000), "nested too deeply");
-            ends("-".repeat(200_000), "nested too deeply");
-            ends("1+".repeat(200_000), "ends unexpectedly");
-            ends(
-                format!("{}1", "1+".repeat(200_000)),
-                "too long for one expression",
-            );
-            ends(
-                format!("a{}", "'".repeat(200_000)),
-                "too long for one expression",
-            );
-            ends(format!("{}1", "1+".repeat(998)), "Add 1)");
-            ends(format!("a{}+ 1", "\u{a0}".repeat(200_000)), "(a Add 1)");
-        });
+        let ends = |text: String, what: &str| {
+            let (mut a, mut names) = (Ast::default(), Names::default());
+            let wrong = parse(&text, &mut names, &mut a).expect_err("it is too deep");
+            assert!(wrong.message.ends_with(what), "{}", wrong.message);
+        };
+        for open in [
+            "(",
+            "-",
+            "not ",
+            "abs(",
+            "x[",
+            "2^",
+            "if 1 then 2 else ",
+            "if (",
+        ] {
+            ends(open.repeat(200_000), "nested too deeply");
+        }
+        let deep = format!("a{}", "'".repeat(200_000));
+        for text in [
+            format!("if {deep} then 1 else 2"),
+            format!("if 1 then {deep} else 2"),
+            format!("if 1 then 2 else {deep}"),
+        ] {
+            ends(text, "nested too deeply");
+        }
+        ends("1+".repeat(200_000), "ends unexpectedly");
+        ends(format!("a{}", "'".repeat(200_000)), "nested too deeply");
+        ends(format!("{}1", "1//".repeat(200_000)), "nested too deeply");
+        check(&[("not ((not a))", "!(!(a))")]);
+        assert!(show(&format!("a{}+ 1", "\u{a0}".repeat(200_000))) == "(a Add 1)");
+    }
+
+    /// A long sum has no depth: its terms are gone through one after another.
+    #[test]
+    fn a_chain_is_not_deep() {
+        let (mut a, mut names) = (Ast::default(), Names::default());
+        let text = format!("0{}", " + 1 - 2".repeat(100_000));
+        let n = parse(&text, &mut names, &mut a)
+            .expect("it is a sum")
+            .expect("it is there");
+        assert_eq!((a.depths[n as usize], a.terms(n).len()), (2, 200_001));
+        // What is in a term, or before it in brackets, is.
+        for (text, depth) in [
+            ("a + b", 2),
+            ("a + (b + c)", 3),
+            ("(a + -b) + c", 3),
+            ("f(a + b)", 3),
+        ] {
+            let n = parse(text, &mut names, &mut a).expect(text).expect(text);
+            assert_eq!(a.depths[n as usize], depth, "{text}");
+        }
     }
 }

@@ -3,26 +3,20 @@
 // Version 2.0, that can be found in the LICENSE file.
 
 //! That the engine computes the same numbers for an equation and for its
-//! canonical form (`ast::CanonicalEqn` under `Aliases::Engine`): the form is the
-//! engine's statement that two equations say one thing, and only a run says
-//! whether they do.
+//! canonical form (`ast::CanonicalEqn`): the form says that two equations are one,
+//! and only a run says whether they are.
 
-use simlin_base::ast::{
-    Aliases, BinaryOp, CanonicalEqn, Expr0, constant_for_call, operator_for_call,
-};
+use simlin_base::ast::{BinaryOp, CanonicalEqn, Expr0, constant_for_call, operator_for_call};
 use simlin_base::builtins::BuiltinSig;
 use simlin_base::common::Ident;
-use simlin_base::lexer::LexerType;
 
 use crate::test_common::TestProject;
 
 fn engine(text: &str) -> CanonicalEqn {
-    Expr0::new(text, LexerType::Equation)
+    Expr0::new(text)
         .unwrap_or_else(|e| panic!("`{text}` does not parse: {e:?}"))
         .unwrap_or_else(|| panic!("`{text}` is empty"))
-        .canonical(Aliases::Engine {
-            is_macro: &|_| false,
-        })
+        .canonical(&|_| false)
 }
 
 /// What the engine computes for `equation`, at the first step of a run.
@@ -32,7 +26,7 @@ fn value_of(equation: &str) -> f64 {
         .aux("b", "-3", None)
         .aux("x", equation, None)
         .build_datamodel();
-    let results = crate::test_common::run_as_a_host_does(&project, "main").expect("the model runs");
+    let results = crate::test_common::simulate(&project, "main").expect("the model runs");
     let at = results.offsets[&Ident::new("x")];
     results.iter().next().expect("a first step")[at]
 }
@@ -42,10 +36,10 @@ fn same_number(a: f64, b: f64) -> bool {
     a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan())
 }
 
-/// Every rewrite `Aliases::Engine` makes computes what the spelling it
+/// Every rewrite of the canonical form computes what the spelling it
 /// rewrites computes: the constants `PI()` and `INF()` fold to, the operator
 /// `MODULO` folds to (over divisors of either sign and zero), and every alias
-/// in the builtin table as its builtin. Each side runs through the VM, the
+/// in the builtin table as its builtin. Each side is run, the
 /// rewritten side as the canonical form prints.
 #[test]
 fn the_engines_rewrites_are_what_the_engine_computes() {
@@ -73,7 +67,7 @@ fn the_engines_rewrites_are_what_the_engine_computes() {
         "MODULO(a + 1, b - 1)".to_string(),
     ];
     for sig in BuiltinSig::ALL {
-        let args = vec!["a"; sig.min_args as usize].join(", ");
+        let args = vec!["a"; sig.arg_kinds.len()].join(", ");
         rewritten.extend(sig.aliases.iter().map(|alias| format!("{alias}({args})")));
     }
     for spelling in &rewritten {

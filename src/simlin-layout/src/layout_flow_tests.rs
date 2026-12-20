@@ -180,7 +180,7 @@ fn incremental(
         name: TEST_MODEL.to_string(),
         ops,
     };
-    incremental_layout(old_view, &patched, TEST_MODEL, &patch, None).expect("incremental layout")
+    incremental_layout(old_view, &patched, TEST_MODEL, &patch).expect("incremental layout")
 }
 
 fn assert_preserved(
@@ -285,7 +285,7 @@ fn assert_slot_keeps_spacing(view: &datamodel::StockFlow, ident: &str, row: &str
 #[test]
 fn a_flow_the_patch_names_keeps_its_geometry() {
     let base = chain_and_waste();
-    let old = generate_layout(&base, TEST_MODEL, None).expect("initial layout");
+    let old = generate_layout(&base, TEST_MODEL).expect("initial layout");
 
     let new = incremental(
         &base,
@@ -380,7 +380,7 @@ struct Reattachment {
 #[test]
 fn a_flow_whose_attachment_changes_is_rebuilt() {
     let base = chain_and_waste();
-    let old = generate_layout(&base, TEST_MODEL, None).expect("initial layout");
+    let old = generate_layout(&base, TEST_MODEL).expect("initial layout");
 
     let rows = vec![
         Reattachment {
@@ -494,7 +494,7 @@ fn a_flow_whose_attachment_changes_is_rebuilt() {
 #[test]
 fn a_flow_whose_sibling_changes_is_preserved() {
     let base = chain_and_waste();
-    let old = generate_layout(&base, TEST_MODEL, None).expect("initial layout");
+    let old = generate_layout(&base, TEST_MODEL).expect("initial layout");
 
     let new = incremental(
         &base,
@@ -556,7 +556,7 @@ fn a_flow_whose_sibling_changes_is_preserved() {
         stock("stock_a", &[], &["waste_flow"]),
         datamodel::Variable::Flow(flow("waste_flow", "5")),
     ]);
-    let old = generate_layout(&waste_only, TEST_MODEL, None).expect("initial layout");
+    let old = generate_layout(&waste_only, TEST_MODEL).expect("initial layout");
     let new = incremental(
         &waste_only,
         &old,
@@ -659,8 +659,8 @@ fn a_flow_created_on_an_imported_view_lands_clear_of_its_neighbours() {
             name: model_name.clone(),
             ops,
         };
-        let new = incremental_layout(old, &patched, &model_name, &patch, None)
-            .expect("incremental layout");
+        let new =
+            incremental_layout(old, &patched, &model_name, &patch).expect("incremental layout");
         (old.clone(), new)
     }
     fn assert_pre_existing_preserved(
@@ -878,7 +878,7 @@ fn a_flow_created_on_a_chain_drawn_any_way_stays_clear_of_its_pipe() {
                         name: name.clone(),
                         ops,
                     };
-                    let new = incremental_layout(old, &patched, &name, &patch, None)
+                    let new = incremental_layout(old, &patched, &name, &patch)
                         .expect("incremental layout");
 
                     assert_preserved(old, &new, &["moving"], &row);
@@ -1003,8 +1003,8 @@ fn a_flow_created_between_offset_stocks_keeps_its_spacing() {
                 },
             ],
         };
-        let new = incremental_layout(old, &patched, &model_name, &patch, None)
-            .expect("incremental layout");
+        let new =
+            incremental_layout(old, &patched, &model_name, &patch).expect("incremental layout");
         assert_preserved(old, &new, &["f1"], &row);
         assert_eq!(violations_of(&new, "back"), Vec::<String>::new(), "{row}");
         assert_slot_keeps_spacing(&new, "back", &row);
@@ -1062,7 +1062,7 @@ fn a_flow_the_patch_does_not_touch_is_preserved() {
         datamodel::Variable::Flow(flow("waste_b", "1")),
         datamodel::Variable::Aux(aux("leak_rate", "0.1")),
     ]);
-    let mut old = generate_layout(&base, TEST_MODEL, None).expect("initial layout");
+    let mut old = generate_layout(&base, TEST_MODEL).expect("initial layout");
     let stock_a_uid = stock_named(&old, "stock_a").uid;
     old.elements.rewrite(|elements| {
         for e in elements.iter_mut() {

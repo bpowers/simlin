@@ -19,9 +19,8 @@
 //! simlin-mcp --version    # print version
 //! ```
 
-// mimalloc on native builds: the engine compile path is allocation-heavy
-// (millions of small, short-lived allocations); mimalloc roughly halves the
-// allocator time vs the system malloc. See docs/design/engine-performance.md.
+// mimalloc on native builds: it opens a large Vensim file and finds loops in a
+// fifth less time than the system's allocator (docs/dev/benchmarks.md).
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 

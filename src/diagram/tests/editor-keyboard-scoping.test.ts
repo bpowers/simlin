@@ -28,10 +28,12 @@ import { act, fireEvent, render, type RenderResult } from '@testing-library/reac
 
 import * as react from 'react' with { rstest: 'importActual' };
 
+import * as standIn from './support/stand-in-diagram' with { rstest: 'importActual' };
+
 import type { StockFlowView, Variable } from '@simlin/core/datamodel';
 
 import { ProjectController, type ProjectSnapshot } from '../project-controller';
-import type { CanvasProps } from '../drawing/Canvas';
+import type { SceneCanvasProps } from '../scene-canvas/SceneCanvas';
 import { EDITOR_ROOT_ATTRIBUTE, activeEditorRoot } from '../editor-key-scope';
 
 rs.mock('../components/SpeedDial', () => {
@@ -43,23 +45,7 @@ rs.mock('../components/SpeedDial', () => {
   };
 });
 
-// Each mocked Canvas renders a marker element and hangs its latest props on it,
-// so a test with several Editors mounted can address each instance's canvas
-// contract (selection in / selection out) through the DOM it owns.
-const CANVAS_PROPS = 'canvasProps';
-rs.mock('../drawing/Canvas', () => ({
-  __esModule: true,
-  Canvas: (p: CanvasProps) =>
-    react.createElement('div', {
-      'data-testid': 'canvas',
-      ref: (el: (HTMLElement & Record<string, unknown>) | null) => {
-        if (el) {
-          el[CANVAS_PROPS] = p;
-        }
-      },
-    }),
-  inCreationUid: -2,
-}));
+rs.mock('../scene-canvas/open', () => standIn.withoutEngine);
 
 rs.mock('../VariableDetails', () => ({
   __esModule: true,
@@ -124,7 +110,7 @@ function makeSnapshot(): ProjectSnapshot {
       simSpecs: { start: 0, stop: 100, dt: { isReciprocal: false, value: 1 }, timeUnits: 'years' },
     },
     modelName: 'main',
-    projectVersion: 1,
+    committed: new Uint8Array(),
     serverVersion: 1,
     status: 'ok',
     cachedErrors: {
@@ -148,7 +134,6 @@ function makeProps(overrides: Partial<EditorProps> = {}): EditorProps {
     initialProjectJson: '{}',
     initialProjectVersion: 1,
     name: 'test-project',
-    embedded: false,
     readOnlyMode: false,
     onSave: async () => 1,
     ...overrides,
@@ -157,12 +142,12 @@ function makeProps(overrides: Partial<EditorProps> = {}): EditorProps {
 
 // One mounted Editor instance as the test sees it: its root element (the
 // Editor's outermost <div>), the controller the Editor built for it, and the
-// mocked Canvas's live props.
+// stand-in diagram's live props.
 interface Instance {
   result: RenderResult;
   root: HTMLElement;
   controller: ProjectController;
-  canvas: () => CanvasProps;
+  canvas: () => SceneCanvasProps;
 }
 
 describe('Editor keyboard scoping across instances', () => {
@@ -171,12 +156,12 @@ describe('Editor keyboard scoping across instances', () => {
   // prototype-level spy (undoRedo) was invoked on.
   let controllers: ProjectController[];
   let undoRedoCalls: Array<{ controller: ProjectController; kind: string }>;
-  let viewEditCalls: Array<{ controller: ProjectController; view: StockFlowView }>;
+  let deletedIn: ProjectController[];
 
   beforeEach(() => {
     controllers = [];
     undoRedoCalls = [];
-    viewEditCalls = [];
+    deletedIn = [];
     rs.spyOn(ProjectController.prototype, 'getSnapshot').mockReturnValue(makeSnapshot());
     rs.spyOn(ProjectController.prototype, 'openInitialProject').mockResolvedValue(undefined);
     rs.spyOn(ProjectController.prototype, 'dispose').mockResolvedValue(undefined);
@@ -184,11 +169,10 @@ describe('Editor keyboard scoping across instances', () => {
       controllers.push(this);
       return () => {};
     });
-    rs.spyOn(ProjectController.prototype, 'enqueueViewEdit').mockImplementation(async function (
+    rs.spyOn(ProjectController.prototype, 'enqueueEnginePatch').mockImplementation(async function (
       this: ProjectController,
-      edit: { nextView: StockFlowView },
     ) {
-      viewEditCalls.push({ controller: this, view: edit.nextView });
+      deletedIn.push(this);
       return true;
     });
     rs.spyOn(ProjectController.prototype, 'undoRedo').mockImplementation(function (
@@ -203,12 +187,10 @@ describe('Editor keyboard scoping across instances', () => {
     rs.restoreAllMocks();
   });
 
-  function mountEditor(props: EditorProps = makeProps()): Instance {
+  async function mountEditor(props: EditorProps = makeProps()): Promise<Instance> {
     const before = controllers.length;
-    let result!: RenderResult;
-    act(() => {
-      result = render(React.createElement(Editor, props));
-    });
+    const result = render(React.createElement(Editor, props));
+    await standIn.drawn(() => result.container.querySelector('[data-testid="canvas"]') !== null);
     const root = result.container.firstElementChild as HTMLElement;
     expect(root).not.toBeNull();
     // The root's scoping identity and its focus sink: the attribute is how
@@ -218,13 +200,7 @@ describe('Editor keyboard scoping across instances', () => {
     expect(root.getAttribute('tabindex')).toBe('-1');
     const controller = controllers[before];
     expect(controller).toBeDefined();
-    const canvas = (): CanvasProps => {
-      const el = result.container.querySelector('[data-testid="canvas"]') as
-        | (HTMLElement & Record<string, unknown>)
-        | null;
-      expect(el).not.toBeNull();
-      return el![CANVAS_PROPS] as CanvasProps;
-    };
+    const canvas = (): SceneCanvasProps => standIn.diagramIn(result.container);
     return { result, root, controller, canvas };
   }
 
@@ -234,12 +210,12 @@ describe('Editor keyboard scoping across instances', () => {
     });
   }
 
-  // A pointer press anywhere inside the instance (the canvas, in real use).
-  // The Canvas prevents the default focus change on pointerdown, so the press
-  // itself -- not a focus change -- is what marks the instance active; the
-  // container focus the Canvas applies on release is a separate step that
-  // these tests (with a stub Canvas) do not perform, which is exactly the
-  // focus-nowhere situation arm 3 exists for.
+  // A pointer press anywhere inside the instance (the diagram, in real use),
+  // which prevents the default focus change on pointerdown: so the press itself,
+  // not a focus change, is what marks the instance active. The focus that the
+  // diagram takes on release is a separate step that these tests, with a
+  // stand-in for it, do not perform, which is exactly the focus-nowhere
+  // situation arm 3 exists for.
   function pressInside(inst: Instance): void {
     act(() => {
       fireEvent.pointerDown(inst.root);
@@ -254,8 +230,8 @@ describe('Editor keyboard scoping across instances', () => {
   }
 
   it("Delete on <body> after pressing in B deletes B's selection only (arm 3)", async () => {
-    const a = mountEditor();
-    const b = mountEditor();
+    const a = await mountEditor();
+    const b = await mountEditor();
     select(a, 9);
     select(b, 9);
     pressInside(a);
@@ -263,14 +239,14 @@ describe('Editor keyboard scoping across instances', () => {
 
     await pressKey(document.body, { key: 'Delete' });
 
-    expect(viewEditCalls.map((c) => c.controller)).toEqual([b.controller]);
+    expect(deletedIn).toEqual([b.controller]);
     expect(b.canvas().selection.size).toBe(0);
     expect(a.canvas().selection.has(9)).toBe(true);
   });
 
   it('Ctrl+Z on <body> after pressing in A undoes A only, and moves with the most recent press (arm 3)', async () => {
-    const a = mountEditor();
-    const b = mountEditor();
+    const a = await mountEditor();
+    const b = await mountEditor();
     pressInside(b);
     pressInside(a);
 
@@ -283,8 +259,8 @@ describe('Editor keyboard scoping across instances', () => {
   });
 
   it('a key whose target is inside B acts on B even when A was the last pressed (arms 1 and 2)', async () => {
-    const a = mountEditor();
-    const b = mountEditor();
+    const a = await mountEditor();
+    const b = await mountEditor();
     select(a, 9);
     select(b, 9);
     pressInside(b);
@@ -294,14 +270,14 @@ describe('Editor keyboard scoping across instances', () => {
     // document -> window, so it names B and never A.
     await pressKey(b.root, { key: 'Delete' });
 
-    expect(viewEditCalls.map((c) => c.controller)).toEqual([b.controller]);
+    expect(deletedIn).toEqual([b.controller]);
     expect(b.canvas().selection.size).toBe(0);
     expect(a.canvas().selection.has(9)).toBe(true);
   });
 
   it('focus moving into an instance (keyboard navigation) marks it active (arm 3 via focus)', async () => {
-    const a = mountEditor();
-    const b = mountEditor();
+    const a = await mountEditor();
+    const b = await mountEditor();
     pressInside(a);
 
     // A focusable control inside B receives focus (as Tab would give it).
@@ -322,22 +298,22 @@ describe('Editor keyboard scoping across instances', () => {
   });
 
   it('with no activity in any instance, a key on <body> reaches nobody (arm 3, no active instance)', async () => {
-    const a = mountEditor();
-    const b = mountEditor();
+    const a = await mountEditor();
+    const b = await mountEditor();
     select(a, 9);
     select(b, 9);
 
     await pressKey(document.body, { key: 'Delete' });
     await pressKey(document, { key: 'z', ctrlKey: true });
 
-    expect(viewEditCalls).toEqual([]);
+    expect(deletedIn).toEqual([]);
     expect(undoRedoCalls).toEqual([]);
     expect(a.canvas().selection.has(9)).toBe(true);
     expect(b.canvas().selection.has(9)).toBe(true);
   });
 
   it('a key targeting an element outside every Editor reaches nobody, even the last-active one (arm 4)', async () => {
-    const a = mountEditor();
+    const a = await mountEditor();
     select(a, 9);
     pressInside(a);
 
@@ -349,13 +325,13 @@ describe('Editor keyboard scoping across instances', () => {
     await pressKey(outside, { key: 'z', ctrlKey: true });
     outside.remove();
 
-    expect(viewEditCalls).toEqual([]);
+    expect(deletedIn).toEqual([]);
     expect(undoRedoCalls).toEqual([]);
     expect(a.canvas().selection.has(9)).toBe(true);
   });
 
   it('a key typed in an editable element inside the active instance is left to that element', async () => {
-    const a = mountEditor();
+    const a = await mountEditor();
     select(a, 9);
     pressInside(a);
 
@@ -365,13 +341,13 @@ describe('Editor keyboard scoping across instances', () => {
     await pressKey(input, { key: 'z', ctrlKey: true });
     input.remove();
 
-    expect(viewEditCalls).toEqual([]);
+    expect(deletedIn).toEqual([]);
     expect(undoRedoCalls).toEqual([]);
   });
 
   it('unmounting the active instance releases it: keys on <body> then reach nobody until another press', async () => {
-    const a = mountEditor();
-    const b = mountEditor();
+    const a = await mountEditor();
+    const b = await mountEditor();
     pressInside(a);
     pressInside(b);
     expect(activeEditorRoot()).toBe(b.root);
@@ -391,12 +367,12 @@ describe('Editor keyboard scoping across instances', () => {
   });
 
   // A pointer press inside an instance also moves FOCUS into it (onto the
-  // root) when focus was elsewhere -- on the host page or <body>. The Canvas
+  // root) when focus was elsewhere -- on the host page or <body>. The diagram
   // prevents the default focus change on every pointerdown, so without this a
   // click on a variable left focus wherever it was: on a notebook cell, whose
   // shortcuts then took the keys the user meant for the Editor.
-  it('a press inside an instance moves focus onto its root when focus was outside every editor', () => {
-    const a = mountEditor();
+  it('a press inside an instance moves focus onto its root when focus was outside every editor', async () => {
+    const a = await mountEditor();
     const outside = document.createElement('button');
     document.body.appendChild(outside);
     outside.focus();
@@ -407,15 +383,15 @@ describe('Editor keyboard scoping across instances', () => {
     outside.remove();
   });
 
-  it('a press inside an instance leaves focus alone when it is already inside that instance (an editable keeps its caret)', () => {
-    const a = mountEditor();
+  it('a press inside an instance leaves focus alone when it is already inside that instance (an editable keeps its caret)', async () => {
+    const a = await mountEditor();
     const field = document.createElement('input');
     a.root.appendChild(field);
     field.focus();
     expect(document.activeElement).toBe(field);
 
-    // A press on the canvas while typing: focus stays where it is here (the
-    // Canvas's own click-settle focus is what later blurs and commits it).
+    // A press on the diagram while typing: focus stays where it is here (the
+    // diagram takes it when the press is done, and that commits the field).
     pressInside(a);
     expect(document.activeElement).toBe(field);
     // A press ON the focused editable itself, likewise.
@@ -426,8 +402,8 @@ describe('Editor keyboard scoping across instances', () => {
     field.remove();
   });
 
-  it('a press inside a portaled surface whose focus is on that surface (or an ancestor of the pressed element) leaves focus alone', () => {
-    const a = mountEditor();
+  it('a press inside a portaled surface whose focus is on that surface (or an ancestor of the pressed element) leaves focus alone', async () => {
+    const a = await mountEditor();
     // Open the model-properties drawer: it portals to document.body (not a
     // DOM descendant of the root) and focuses its panel on open.
     act(() => {
@@ -454,9 +430,9 @@ describe('Editor keyboard scoping across instances', () => {
     expect(document.activeElement).toBe(panel);
   });
 
-  it('a press inside B moves focus from A to B', () => {
-    const a = mountEditor();
-    const b = mountEditor();
+  it('a press inside B moves focus from A to B', async () => {
+    const a = await mountEditor();
+    const b = await mountEditor();
     pressInside(a);
     expect(document.activeElement).toBe(a.root);
     pressInside(b);
@@ -464,7 +440,7 @@ describe('Editor keyboard scoping across instances', () => {
   });
 
   it('a single Editor still handles a key on <body> after a press inside it (the app host)', async () => {
-    const a = mountEditor();
+    const a = await mountEditor();
     select(a, 9);
     pressInside(a);
 
@@ -473,7 +449,7 @@ describe('Editor keyboard scoping across instances', () => {
   });
 
   it('undo is refused while a press inside the editor is held (a live gesture), and allowed after release', async () => {
-    const a = mountEditor();
+    const a = await mountEditor();
     act(() => {
       fireEvent.pointerDown(a.root);
     });
@@ -519,7 +495,7 @@ describe('Editor keyboard scoping across instances', () => {
     expect(undoRedoCalls).toHaveLength(5);
   });
 
-  it('unmounting removes every window listener the Editor added to release a press', () => {
+  it('unmounting removes every window listener the Editor added to release a press', async () => {
     const added: Array<[string, unknown, unknown]> = [];
     const removed: Array<[string, unknown, unknown]> = [];
     const realAdd = window.addEventListener.bind(window);
@@ -536,7 +512,7 @@ describe('Editor keyboard scoping across instances', () => {
         realRemove(type, fn, opts);
       },
     );
-    const a = mountEditor();
+    const a = await mountEditor();
     const releases = added.filter(([type]) => ['pointerup', 'pointercancel', 'contextmenu', 'blur'].includes(type));
     expect(releases.map(([type]) => type).sort()).toEqual(['blur', 'contextmenu', 'pointercancel', 'pointerup']);
     act(() => {

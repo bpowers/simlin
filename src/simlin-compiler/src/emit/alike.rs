@@ -36,6 +36,7 @@ impl Emit<'_> {
     fn reads_slot(&self, x: ExprId, v: u32) -> bool {
         let slot = self.program.slots[v as usize];
         self.flat.exprs.any(x, &mut |x| {
+            // A plain one reads a belt by no other operation.
             let Op::Load(w, _) = self.flat.exprs.op(x) else {
                 return false;
             };
@@ -60,7 +61,8 @@ impl Emit<'_> {
             | Op::PositionIn(..)
             | Op::Reduce(..)
             | Op::Select(..)
-            | Op::Array(..) => true,
+            | Op::Array(..)
+            | Op::Belt(..) => true,
         })
     }
 

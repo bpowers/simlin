@@ -7,11 +7,8 @@
 //! builtin functions and the standard library of module functions, and the
 //! results of a run.
 
-// deny (not forbid): `rapidhash` views a slice of integers as bytes, its one
-// opt-in.
-#![deny(unsafe_code)]
+#![forbid(unsafe_code)]
 
-pub mod alloc;
 pub mod ast;
 pub mod builtins;
 pub mod common;
@@ -19,11 +16,8 @@ pub mod datamodel;
 pub mod dimensions;
 pub mod float;
 pub mod lexer;
-pub mod module_functions;
 pub mod parser;
 pub mod project_patch;
-#[doc(hidden)]
-pub mod rapidhash;
 pub mod results;
 pub mod shared_vec;
 #[path = "stdlib.gen.rs"]

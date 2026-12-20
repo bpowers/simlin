@@ -5,28 +5,17 @@ Each entry has a description, component, severity, and measurement command.
 
 ## Items
 
-### 2. `unwrap_or_default()` Usage in simlin-engine
+### 2. `unwrap_or_default()` Usage in the Rust Crates
 
-- **Component**: simlin-engine
+- **Component**: simlin-formats, simlin-tools, simlin-compiler
 - **Severity**: medium
 - **Description**: `unwrap_or_default()` can mask unexpected conditions by silently substituting default values.
   Many uses are idiomatic (e.g. `map.get().unwrap_or_default()` for missing keys), but others should be replaced with explicit error handling or `Option`/`Result` propagation.
   Tracked as a measurement, not enforced by ratchet -- automated grep-based enforcement cannot distinguish idiomatic from problematic uses and incentivizes worse code.
-- **Measure**: `rg 'unwrap_or_default\(\)' --type rust -c src/simlin-engine/`
-- **Count**: 99 occurrences across 17 files (as of 2026-02-15)
+- **Measure**: `rg 'unwrap_or_default\(\)' --type rust -g '!*tests*' -g '!*proptest*' -c src/simlin-*/src`
+- **Count**: 208, of which simlin-formats 125 (as of 2026-12-19)
 - **Owner**: unassigned
-- **Last reviewed**: 2026-02-15
-
-### 3. `println!` in Library Code
-
-- **Component**: simlin-engine, libsimlin
-- **Severity**: low
-- **Description**: `println!` calls in library code (outside CLI and test code) should use proper logging or be removed.
-  They can cause issues in WASM builds and pollute output for library consumers.
-- **Measure**: `rg 'println!' --type rust src/simlin-engine/src/ src/libsimlin/src/ -c`
-- **Count**: 55 in simlin-engine/src/, 6 in libsimlin/src/ (as of 2026-02-15)
-- **Owner**: unassigned
-- **Last reviewed**: 2026-02-15
+- **Last reviewed**: 2026-12-19
 
 ### 6. `@simlin/core` -> `@simlin/engine` Dependency Direction
 
@@ -39,36 +28,35 @@ Each entry has a description, component, severity, and measurement command.
 - **Owner**: unassigned
 - **Last reviewed**: 2026-02-15
 
-### 7. `.unwrap()` in simlin-engine
+### 7. `.unwrap()` in the Rust Crates
 
-- **Component**: simlin-engine
+- **Component**: simlin-formats, simlin-edit
 - **Severity**: medium
-- **Description**: 1,276 `.unwrap()` calls across 59 files.
-  Many are in test code (parser/tests.rs: 100, json_proptest.rs: 59, json_sdai_proptest.rs: 62) but a significant number are in production code paths.
-  The highest concentrations are in vm.rs (316), mdl/parser.rs (55), json.rs (41), and mdl/convert/variables.rs (39).
-  VM unwraps are largely on view_stack operations where emptiness would indicate a compiler bug, but other call sites could benefit from proper error propagation.
-- **Measure**: `rg '\.unwrap\(\)' --type rust -c src/simlin-engine/src/`
-- **Count**: 1,276 occurrences across 59 files (as of 2026-02-15)
+- **Description**: Most calls are in tests, some of them in modules beside the code.
+  A number is in production code paths, where a failure would be better told as an error.
+- **Measure**: `rg '\.unwrap\(\)' --type rust -g '!*tests*' -g '!*proptest*' -c src/simlin-*/src` (which counts test modules inside a source file)
+- **Count**: 1,142, of which simlin-formats 784 and simlin-edit 184 (as of 2026-12-19)
 - **Owner**: unassigned
-- **Last reviewed**: 2026-02-15
+- **Last reviewed**: 2026-12-19
 
 ### 8. `.unwrap()` in libsimlin
 
 - **Component**: libsimlin
 - **Severity**: medium
-- **Description**: 102 `.unwrap()` calls in production FFI code (excluding tests_remaining.rs).
-  Panicking across an FFI boundary is undefined behavior. lib.rs has 55 unwraps, simulation.rs has 14, model.rs has 8. These should be converted to return error codes through the FFI error mechanism.
-- **Measure**: `rg '\.unwrap\(\)' --type rust src/libsimlin/src/ --glob '!tests_remaining.rs' -c`
-- **Count**: 102 occurrences across 8 files (as of 2026-02-15)
+- **Description**: `.unwrap()` calls in the C interface, most of them of a lock that a panic has poisoned.
+  Panicking across an FFI boundary ends the host's process.
+  Those that can fail should be converted to return error codes through the FFI error mechanism.
+- **Measure**: `rg '\.unwrap\(\)' --type rust src/libsimlin/src/ -g '!*tests*' -c`
+- **Count**: 87 occurrences across 12 files (as of 2026-12-19)
 - **Owner**: unassigned
-- **Last reviewed**: 2026-02-15
+- **Last reviewed**: 2026-12-19
 
 ### 9. Explicit `any` Types in TypeScript
 
 - **Component**: TypeScript packages (diagram, server, app, core)
 - **Severity**: medium
 - **Description**: 42 explicit `: any` type annotations and 24 `as any` type assertions across the TypeScript codebase.
-  Heaviest concentrations: Editor.tsx (14 `: any`), server/authn.ts (7 `: any`), server/models/table-firestore.ts (5 `: any`), Canvas.tsx (5 `as any`), VariableDetails.tsx (4 `as any`).
+  Heaviest concentrations: Editor.tsx (14 `: any`), server/authn.ts (7 `: any`), server/models/table-firestore.ts (5 `: any`), VariableDetails.tsx (4 `as any`).
   These bypass type safety and should be replaced with proper types.
 - **Measure**: `rg ': any\b' --glob '*.{ts,tsx}' src/ -c` and `rg 'as any\b' --glob '*.{ts,tsx}' src/ -c`
 - **Count**: 42 `: any` + 24 `as any` = 66 total (as of 2026-02-15)
@@ -91,24 +79,22 @@ Each entry has a description, component, severity, and measurement command.
 
 - **Component**: all
 - **Severity**: low
-- **Description**: 81 TODO/FIXME/HACK/XXX comments across the codebase (Rust and TypeScript).
-  Highest concentrations: simlin-engine/model.rs (10), xmile/mod.rs (6), array_tests.rs (5), xmile/variables.rs (4).
+- **Description**: 24 TODO/FIXME/HACK/XXX comments across the codebase (Rust and TypeScript).
   These represent acknowledged but unresolved work items that should be triaged into tracked issues or resolved.
 - **Measure**: `rg 'TODO|FIXME|HACK|XXX' --glob '*.{rs,ts,tsx}' src/ -c`
-- **Count**: 81 occurrences across 36 files (as of 2026-02-15)
+- **Count**: 24 occurrences across 15 files (as of 2026-12-19)
 - **Owner**: unassigned
 - **Last reviewed**: 2026-02-15
 
 ### 12. `#[allow(dead_code)]` Suppressions
 
-- **Component**: simlin-engine
+- **Component**: simlin-formats
 - **Severity**: low
-- **Description**: `#[allow(dead_code)]` attributes scattered through simlin-engine: retained-for-discoverability registry fields in `wasmgen/lower.rs` (7), VDF record decoders (`vdf/record_results.rs`), test-only constructors (`test_common.rs`), and assorted AST, bytecode and importer helpers.
-  `SymbolicOpcode` and `Opcode` carry none: every variant is one `Compiler` constructs, and the dead-code lint (denied under clippy) is what keeps it that way.
-- **Measure**: `rg '#\[allow\(dead_code\)\]' --type rust src/simlin-engine/src/ -c`
-- **Count**: 40 occurrences across 22 files (as of 2026-09-03)
+- **Description**: VDF record decoders (`vdf/record_results.rs`) and a few importer helpers carry `#[allow(dead_code)]`.
+- **Measure**: `rg '#\[allow\(dead_code\)\]' --type rust src/simlin-*/src -c`
+- **Count**: 10, of which simlin-formats 7 (as of 2026-12-19)
 - **Owner**: unassigned
-- **Last reviewed**: 2026-09-03
+- **Last reviewed**: 2026-12-19
 
 ### 14. TypeScript Test Coverage Gaps
 
@@ -125,60 +111,15 @@ Each entry has a description, component, severity, and measurement command.
 - **Owner**: unassigned
 - **Last reviewed**: 2026-02-15
 
-### 15. `.clone()` Density in simlin-engine
-
-- **Component**: simlin-engine
-- **Severity**: low
-- **Description**: 707 `.clone()` calls across 50 files.
-  Most clones are in non-hot-path code (serde.rs: 49, ltm.rs: 49, model.rs: 47, units_infer.rs: 38, compiler/context.rs: 30).
-  The VM hot path has only 33 clones across 5,513 lines, which is well-controlled.
-  Many clones in compiler/ and model.rs are for building intermediate data structures during compilation, where ownership transfer is impractical.
-  Worth monitoring but not actionable today.
-- **Measure**: `rg '\.clone\(\)' --type rust src/simlin-engine/src/ -c`
-- **Count**: 707 occurrences across 50 files (as of 2026-02-15)
-- **Owner**: unassigned
-- **Last reviewed**: 2026-02-15
-
 ### 16. `eprintln!` in Library Code
 
-- **Component**: simlin-engine, libsimlin
+- **Component**: simlin-formats
 - **Severity**: low
-- **Description**: `eprintln!` calls in simlin-engine library code -- runtime warnings in results.rs (unsupported sim methods), model.rs (compilation errors), and variable.rs.
-  These should use proper error types or conditional logging rather than printing to stderr. libsimlin has none.
-- **Measure**: `rg 'eprintln!' --type rust src/simlin-engine/src/ src/libsimlin/src/ -c`
-- **Count**: 18 in simlin-engine, 0 in libsimlin (as of 2026-08-08)
+- **Description**: The MDL reader prints a warning where the mode of a `GET DATA BETWEEN TIMES` is no constant and it takes interpolation for it (`mdl/xmile_compat.rs`).
+  It should be one of the import's own warnings, which a host shows.
+- **Measure**: `rg 'eprintln!' --type rust src/simlin-*/src src/libsimlin/src -g '!*tests*'`
 - **Owner**: unassigned
-- **Last reviewed**: 2026-08-08
-
-### 17. Embedded Error Fields on Variable/ModelStage Types
-
-- **Component**: simlin-engine
-- **Severity**: RESOLVED (2026-07-26) -- **the original premise was half wrong; do not act on it**
-- **Description**: This entry used to claim that the `errors`/`unit_errors` fields on `Variable` and the `errors` field on `ModelStage0`/`ModelStage1` were all "redundant with the salsa incremental compilation pipeline ... dead weight carried through the monolithic compilation path", and that removing them would simplify the data model.
-  Every read site was classified before acting, and the four fields fall into two very different groups.
-
-  **`Variable::diagnostics` is a LIVE error channel, not residue.** It is how parsing and lowering report a failure on a variable (as context-free `DiagnosticError`s), and the salsa diagnostics are *downstream* of it: `db::var_fragment::explicit_fragment_input` reads the parsed variable's `Unit` entries (the malformed-`<units>`-string rows), its fatal entries (parse errors, where the conveyor/queue driven-flow `EmptyEquation` suppression applies) and the lowered variable's fatal entries (`MismatchedDimensions` and everything else `lower_ast` raises), and turns each into a `Diagnostic`.
-  Emptying the lowered read makes every dimension-mismatch diagnostic vanish; emptying the parsed read turns a spec-sanctioned empty equation on a conveyor-driven flow into a phantom error.
-  Deleting the field without first replacing the channel would silently drop diagnostics.
-  The claim is pinned as a test rather than left as prose: `db::diagnostic_tests::variable_error_fields_are_the_lowering_channel` asserts both that the stage's value carries the error in the field and that the matching diagnostic reaches `collect_all_diagnostics`.
-
-  **No whole-model lowered copy carries an error list.** The duplicate-canonical-ident collision (GH #891) is derived once per model by `db::diagnostic::model_duplicate_variables` and reported by `emit_duplicate_variable_diagnostics` (and as the hard error in `compile_project_incremental`); there is no whole-model simulatability gate reading a stage-level error list: `compile_project_incremental` is the only compiler, and its cycle gate (`db/dep_graph.rs`) decides whether a resolved recurrence SCC compiles.
-
-  Test helpers report `collect_all_diagnostics` (`test_common::TestProject::error_diagnostics` for the `(location, code)` view): the production source of truth, which carries the unknown-dependency, bare-lookup-table and assembly diagnostics and a source location on every row, and has no model-level `VariablesHaveErrors` roll-up (the code stays in the numbered FFI enum with no producer).
-- **Owner**: unassigned
-- **Last reviewed**: 2026-08-26
-
-### 18. Dimension-Granularity Incremental Invalidation
-
-- **Component**: simlin-engine (src/simlin-engine/src/db/fragment_compile.rs, src/simlin-engine/src/db/var_fragment.rs)
-- **Severity**: low
-- **Description**: The parse side is dimension-granular: `parse_source_variable` reads only the dimensions its equation names (`db::query::variable_relevant_dimensions`) and, for a qualified snapshot index, one element (`project_has_qualified_element`), so a dimension edit re-parses only the variables that read it (`db::dimension_invalidation_tests`).
-  The fragment side is not: `lowered_source_variable`, `compile_var_fragment` and `explicit_fragment_input` read `project_dimensions_context` whole, so a dimension edit re-lowers and recompiles every fragment of the project.
-  AC1.5 (dimension changes propagate correctly) holds through salsa's backdating -- this is a pure performance item, and it matters for projects with many dimensions and thousands of variables.
-- **Measure**: `rg -n 'project_dimensions_context\(db, project\)' src/simlin-engine/src/db/fragment_compile.rs src/simlin-engine/src/db/var_fragment.rs` (the whole-context reads a per-variable dimension projection would replace); `db::exec_probe::ProbedDb` over a dimension edit counts the fragments that recompile.
-- **Tracked**: GH #1045 (the work item; this entry holds the measure).
-- **Owner**: unassigned
-- **Last reviewed**: 2026-09-03
+- **Last reviewed**: 2026-12-19
 
 ### 19. Rust VDF Parser Boundary Parity
 
@@ -189,170 +130,16 @@ Each entry has a description, component, severity, and measurement command.
   The other two boundary cases the entry listed were already moot in Rust: the slot table and section-6 arrays are decoded from exact header/section-header pointers (`slot_table_from_header`, header `0x58`/`0x5C`/`0x60`), so the `SCEN01.VDF` candidate-scan preference and the empty-ref-stream overrun do not arise.
   Covered by `test_saved_suffix_blocks_use_wider_bitmap_grid`, `test_ref_raw_zero_dynamic_ot_entries_decode_as_missing`, and the `risk.vdf`/`risk2.vdf` extension of `test_section6_final_values_match_extracted_last_values`.
 
-### 20. LTM FixedIndex References Expand to N-squared Edges
-
-- **Component**: simlin-engine (src/simlin-engine/src/db/analysis.rs)
-- **Severity**: RESOLVED (2026-04-25)
-- **Description**: (**Resolved** during the per-reference element graph refactor; see commit ff3f1afe and `docs/design-plans/2026-04-25-ltm-per-ref-elem-graph.md`.) `classify_element_dependency` lumped both wildcard reducers (`population[*]`) and fixed-index references (`population[NYC]`) under `CrossElement`, which `expand_edge_to_elements` then expanded to the full N-by-N element cross-product.
-  For a pattern like `relative_pop[R] = population / population[NYC]` the true element structure is two N-edge patterns (same-element and broadcast from NYC), not N-squared.
-  On arrays with tens of elements the spurious edges triggered combinatorial loop-enumeration blow-ups even though their runtime link scores were effectively zero.
-  The fix replaces the per-`(from, to)` classifier with an AST-walking per-reference emitter (now `collect_all_reference_sites` in `db/ltm_ir.rs` + `emit_edges_for_reference` in `db/analysis.rs`) that classifies each reference by `RefShape` and emits `source[element] -> target[d]` for `FixedIndex(element)` references rather than the all-to-all expansion.
-  The companion `Wildcard`/`DynamicIndex` (inlined-reducer) cross-product was then also eliminated via aggregate-node hoisting -- a maximal inlined reducer is rerouted through a synthetic `$⁚ltm⁚agg⁚{n}` node (only the rows the reducer's `read_slice` reads, O(N+M)); see `docs/design-plans/2026-05-09-ltm-503-cross-element-agg.md` and commits 44527d17 / 3eca55fb.
-- **Note (2026-05-13):** The conservative-slice carve-out (a reducer over an explicit slice used as a sub-expression, `x[r] = ... + SUM(pop[NYC, *])`) was resolved by #514 (`docs/design-plans/2026-05-11-ltm-arrays-hardening.md`, Phase 4 -- commits ec018d0b / bfb61d08 / 7f837928): `AggNode.read_slice` (`AxisRead ∈ {Pinned, Iterated, Reduced}`) makes a sliced reducer hoistable and routes only the read rows through the agg; an arrayed reducer over an iterated dim (`SUM(matrix[D1, *])`) mints an arrayed agg with one slot per element.
-  The only thing that still takes the full cross-product from a reducer is the *bare dynamic index* -- `SUM(pop[idx, *])` with a non-literal `idx`, or `arr[i+1]` -- which isn't statically describable; that is a deliberate narrow carve-out (the IR reclassifies it as `DynamicIndex`).
-  Mapped-dimension sliced reducers are hoisted (GH #534) except where the correspondence declines them (no declared correspondence, a many-to-one map, or a `MappedRead` axis, GH #997), which stay conservative.
-- **Measure**: Build a test model with explicit subscript references and count element-level edges vs. `N + N` expected.
-- **Owner**: unassigned
-- **Last reviewed**: 2026-05-13
-
-### 21. LTM Polarity Analysis Has Reducer Blind Spots
-
-- **Component**: simlin-engine (src/simlin-engine/src/ltm.rs `analyze_expr_polarity_with_context`)
-- **Severity**: RESOLVED (2026-06-09)
-- **Description**: (**Resolved**: every half is closed, see the notes below; `ltm/polarity.rs` passes SUM/MEAN through.) Only the scalar two-arg forms of `Max(a, Some(b))` / `Min(a, Some(b))` are handled; the array reducer forms (`Sum`, `Mean`, `Max(_, None)`, `Min(_, None)`, `Stddev`, `Rank`) fall through to `App(_, _, _) => Unknown`.
-  Any variable computed via `SUM(x[*])` or `MEAN(x[*])` therefore contributes `Unknown` polarity, and every loop through it is classified `Undetermined`.
-  For `Sum` and `Mean` polarity is trivially the argument's polarity (monotone in every element).
-  Graphical-function monotonicity also uses a strict EPSILON=1e-10 check that flags numeric import noise as `Unknown`.
-  Fix: add reducer cases (pass through for SUM/MEAN, Unknown for STDDEV/RANK) and consider a plateau-tolerant GF monotonicity check.
-- **Related (different code site)**: #516 (LTM tracking epic: #488) -- cross-element loops recovered through a synthetic `$⁚ltm⁚agg` node always classify `Undetermined` because `recover_cross_agg_loops` (`src/simlin-engine/src/db/ltm.rs`) builds the agg-hop links off the variable-level graph, which has no agg node, so `polarity(X→agg)` / `polarity(agg→Y)` are `Unknown`.
-  Same SUM/MEAN-is-monotone fact as this item, applied to the synthetic aggregate's incoming/outgoing edges rather than to a `SUM(x[*])` user-variable RHS; the fix may share a "polarity of a monotone reducer's incoming edge" helper.
-- **Note (2026-05-13):** The graphical-function-monotonicity half is resolved -- #492 (`docs/design-plans/2026-05-11-ltm-arrays-hardening.md`, Phase 7 -- commit ee07c935) replaces the strict `EPSILON=1e-10` test with a y-range-relative epsilon (`max(EPSILON, range_rel * (y_max - y_min))`), so near-flat lookup arms with imported numeric noise no longer flip a monotone curve to `Unknown`.
-  Phase 7 also added per-element graphical-function static polarity (#502, commit 4991cd6c).
-  The reducer-blind-spot half was handled by #480 (closed); the residual nuance that the monotonicity check compares the y-delta `dy` rather than the slope `dy/dx` (non-uniform x-spacing) is tracked as GH #536.
-  The agg-hop-polarity half (`recover_agg_hop_polarities`) is tracked as #516.
-- **Note (2026-06-09):** The y-delta-vs-slope residual (GH #536) is fully resolved -- `analyze_graphical_function_polarity` classifies each segment by its slope against a tolerance of `1e-6 * (y_max - y_min) / avg_dx` where `avg_dx` is the average x-spacing.
-  On uniformly-spaced tables every `dx == avg_dx` so the per-segment dy threshold reduces EXACTLY to `1e-6 * (y_max - y_min)` -- the same value #492 used, preserving import-noise tolerance for finely-sampled tables.
-  For non-uniform tables the threshold scales proportionally with segment width so narrow steep changes are still caught (the original #536 motivation).
-  A degenerate `x[i] == x[i-1]` segment is skipped (duplicate point) or bails to `Unknown` (genuine vertical step).
-- **Tracked in**: #480 (LTM tracking epic: #488)
-- **Owner**: unassigned
-- **Last reviewed**: 2026-05-13
-
-### 22. LTM Dedup Keys Fold Distinct Directed Cycles with Matching Node Sets
-
-- **Component**: simlin-engine (src/simlin-engine/src/ltm.rs `IndexedGraph::dedup_circuits`, `CausalGraph::deduplicate_loops`)
-- **Severity**: RESOLVED
-- **Description**: (**Resolved** by #308: dedup keys on the canonical edge-sequence rotation, `ltm::canonical_rotation`.) Dedup hashed the sorted node-index vector.
-  In a multidigraph a cycle A->B->C->A and the distinct cycle A->C->B->A share a node set and are silently merged into a single `Loop`.
-  `test_layout_arms_race` exercises this today.
-  For scalar SD models with asymmetric dependency structure the merge happens to be benign, but the semantics are wrong: the two cycles have distinct edge sequences and potentially distinct polarity products.
-  Fix: key dedup by a canonical edge-sequence rotation (rotate so the lex-smallest node starts the cycle, then compare the ordered edge list) instead of the sorted node set.
-- **Tracked in**: #308 (LTM tracking epic: #488)
-- **Owner**: unassigned
-- **Last reviewed**: 2026-04-29
-
-### 23. LTM Circuit Enumeration Is Tiernan-Style, Not Johnson's
-
-- **Component**: simlin-engine (src/simlin-engine/src/ltm.rs `IndexedGraph::enumerate_circuits_in_scc`)
-- **Severity**: RESOLVED
-- **Description**: (**Resolved** in commit aa56c5a1 on the reduce-ltm-mem branch.) Production code now implements Johnson 1975 with the blocked-set + B[w] unblock-list mechanism; the misnamed "Johnson-style" Tiernan variant is retained only under `#[cfg(test)]` as a test oracle for a Johnson-vs-Tiernan equivalence proptest.  Keeping the entry as a historical pointer to the commit that fixed it.
-- **Owner**: unassigned
-- **Last reviewed**: 2026-04-18
-
-### 24. LTM SearchGraph Uses String-Backed Idents in Hot Path
-
-- **Component**: simlin-engine (src/simlin-engine/src/ltm_finding.rs)
-- **Severity**: RESOLVED
-- **Description**: (**Resolved**; the code this names no longer exists. See `docs/design-plans/2026-08-17-ltm-discovery-exact.md`.) The per-timestep DFS keyed its `best_score` and `visiting` state on `Ident<Canonical>` (String-backed), cloning identifiers into hash maps on every recursive call.
-  Discovery now runs entirely on integer-indexed structures: `IndexedSearch` interns each node once and both candidate generators address nodes, edges, activity bitsets, and score rows by `u32` index.
-  Kept as a historical pointer to the indexing lesson -- an `Ident`-keyed hot path in a per-step search is the shape to look for.
-- **Tracked in**: #481 (LTM tracking epic: #488)
-- **Owner**: unassigned
-- **Last reviewed**: 2026-08-18
-
-### 25. LTM Element-Level Loop Enumeration Runs at Wrong Granularity
-
-- **Component**: simlin-engine (src/simlin-engine/src/db/analysis.rs `model_loop_circuits_tiered`)
-- **Severity**: RESOLVED (2026-05-08, PR #496)
-- **Description**: (**Resolved** by the variable-level loop enumeration refactor; see `docs/design-plans/2026-05-06-ltm-482-variable-level-loop-enumeration.md`.) `model_element_loop_circuits` enumerated circuits on the full element graph; for a pure-A2A model with V variables over an N-element dimension, every variable-level cycle inflated to N element-level circuits that `build_element_level_loops` collapsed back to one A2A loop.
-  The fix is `model_loop_circuits_tiered`: it runs Johnson on the variable graph first, classifies each cycle by its `RefShape` composition via `model_edge_shapes`, and emits pure-scalar / pure-A2A cycles as Loops directly.
-  Only cross-element / mixed cycles flow through element-level Johnson, and only on the subgraph induced by their nodes.
-  The auto-flip gate now keys on the variable-level SCC (cheap pre-Johnson check) and the slow-path subgraph SCC (computed inside the tiered enumerator) rather than the full N-times-inflated element-graph SCC.
-- **Note (2026-04-25):** The per-reference element graph refactor (`docs/design-plans/2026-04-25-ltm-per-ref-elem-graph.md`) had earlier eliminated the spurious NxN edge density on `FixedIndex`-using models.
-  After that refactor pure-A2A models already had small element-graph SCCs; the remaining win for tiered enumeration is the elimination of redundant per-element circuit enumeration (O(N) circuits per pure-A2A cycle that were collapsed back to one Loop).
-  `MAX_LTM_SCC_NODES = 50` is retained: WRLD3 still trips it because its variable-level SCC is 166 (population, capital, agriculture, persistent-pollution, non-renewable resources) and the tiered enumerator gates on that.
-- **Tracked in**: #482 (LTM tracking epic: #488)
-- **Owner**: unassigned
-- **Last reviewed**: 2026-05-06
-
-### 26. LTM A2A Partial Equation Is Wrong When Target Mixes Same-Element and Cross-Element References
-
-- **Component**: simlin-engine (src/simlin-engine/src/ltm_augment.rs `build_partial_equation`)
-- **Severity**: RESOLVED (2026-04-25; reducer half superseded 2026-05-09)
-- **Description**: (**Resolved** alongside #20 via per-shape partial equations; see commit a3f595ac and `docs/design-plans/2026-04-25-ltm-per-ref-elem-graph.md`.) For a target like `share[R] = population / SUM(population[*])` the source `population` appears both as a bare (same-element) reference and inside a wildcard reducer.
-  The old A2A ceteris-paribus wrapper left all `population` references unchanged, so when `share[nyc]` was evaluated in the partial, `SUM(population[*])` used CURRENT populations for every element instead of PREV for the non-target elements.
-  The partial equalled the full expression, link-score magnitude was always 1, and dominance was misattributed.
-  The fix splits the link score per `RefShape`: `model_ltm_variables` emitted one `LtmSyntheticVar` per `(from, to, shape)` triple, and `build_partial_equation_shaped` (in `ltm_augment.rs`) holds the matching-shape references live while wrapping the rest in `PREVIOUS()`.
-  So `share = pop / SUM(pop[*])` produced both a Bare link score (`pop / PREVIOUS(SUM(pop[*]))`) and a Wildcard link score (`PREVIOUS(pop) / SUM(pop[*])`).
-  **Superseded-by**: the per-shape *Wildcard* link score described here (the `…⁚wildcard` variant) was retired in commit 49be92dc; reducer references are now hoisted into a `$⁚ltm⁚agg⁚{n}` aggregate node and the lumped reducer link score is decomposed into the chain `pop[d] → agg → share[r]` -- the `pop[d] → agg` half recovers each source element's fractional contribution to the aggregate's velocity (the `…⁚wildcard` variant's variable-level Δpop denominator never did).
-  The Bare-vs-FixedIndex per-shape split survives. See `docs/design-plans/2026-05-09-ltm-503-cross-element-agg.md`.
-- **Owner**: unassigned
-- **Last reviewed**: 2026-05-09
-
-### 27. LTM STDDEV/RANK Fallback Scores Are Silently Wrong
-
-- **Component**: simlin-engine (src/simlin-engine/src/ltm_augment.rs `generate_nonlinear_partial`)
-- **Severity**: RESOLVED (2026-05-13; STDDEV) / WONTFIX-by-design (RANK)
-- **Description**: For STDDEV and RANK the "nonlinear" reducer path returned the target variable itself, yielding a delta-ratio `(target - PREV(target)) / (source[d] - PREV(source[d]))` instead of a ceteris-paribus partial.
-  Under uniform scaling of all elements, STDDEV does not change, but the delta-ratio still reported nonzero per-element attributions.
-  The fix unrolls STDDEV element-by-element with the standard formula `sqrt(((s[d] - mean_p)^2 + sum_{i!=d}(PREV(s[i]) - mean_p)^2) / N)` where `mean_p = (s[d] + sum_{i!=d}PREV(s[i]))/N`.
-- **Note (2026-05-13):** MIN and MAX (the scalar two-arg forms) were already handled correctly via explicit nested binary calls with selective `PREVIOUS()` wrapping.
-  STDDEV is now resolved -- #483 (`docs/design-plans/2026-05-11-ltm-arrays-hardening.md`, Phase 6 -- commits 26ed48d3 / dd838dde) builds the analytic population-variance `sqrt` partial in `generate_nonlinear_partial` (divisor `N`, matching `vm.rs::Opcode::ArrayStddev`; the mean string-inlined; single-element variance is identically 0).
-  **RANK keeps the delta-ratio by design**: RANK is an order statistic (non-differentiable) and returns an array, so it can never be a real scalar/A2A reducer RHS -- the delta-ratio is the documented conservative stand-in, pinned by `test_generate_rank_keeps_delta_ratio` so the choice is explicit, not a silent fallback. (The pre-#483 `ltm_augment.rs:1374-1381` line ref is stale; the RANK arm is the `"RANK"` case in `generate_nonlinear_partial`.)
-- **Tracked in**: #483 (LTM tracking epic: #488)
-- **Owner**: unassigned
-- **Last reviewed**: 2026-05-13
-
-### 28. LTM Discovery Truncates Before Partition-Scoped Filtering
-
-- **Component**: simlin-engine (src/simlin-engine/src/ltm_finding.rs `rank_and_filter`)
-- **Severity**: RESOLVED
-- **Description**: (**Resolved** by GH #310; the ordering is now filter-then-cap, and the cap itself is coverage-aware -- see `rank_and_filter`'s rustdoc and `docs/design/ltm--loops-that-matter.md`, "Ranking and Filtering".) `rank_and_filter` used to sort by average absolute score, truncate to `MAX_LOOPS` = 200, and only then apply per-partition `MIN_CONTRIBUTION` filtering, so a loop dominant in a small partition but globally ranked below 200 was lost before the partition scope saw it.
-  Retention now runs over the whole discovered set before any cap, and `select_reported` guarantees every step's dominant loop within a competing partition a slot even under cap pressure.
-- **Tracked in**: #310 (LTM tracking epic: #488)
-- **Owner**: unassigned
-- **Last reviewed**: 2026-08-18
-
 ### 29. LTM LOOPSCORE / PATHSCORE Builtins Not Implemented
 
-- **Component**: simlin-engine (LTM augmentation layer)
+- **Component**: simlin-compiler
 - **Severity**: low
 - **Description**: The reference treats `LOOPSCORE(path...)` and `PATHSCORE(path...)` as equation-level primitives.
-  Simlin does not implement either as a builtin, but the *capability* LOOPSCORE exists for -- naming a loop and scoring it every run regardless of what discovery reported -- is implemented as pinned loops (`SetLoopName` patch primitive -> `LoopMetadata` -> `db/ltm/pinned.rs::model_pinned_loops`, which always emits that loop's `loop_score` in both modes; LTM ref section 10).
+  Simlin does not implement either as a builtin, but the *capability* LOOPSCORE exists for -- naming a loop and scoring it every run regardless of what is ranked above it -- is implemented as pinned loops (`SetLoopName` patch primitive -> `LoopMetadata`).
   What is missing is the equation-level syntax: a modeler cannot write `LOOPSCORE(a, b, c)` inside another variable's equation and use the value.
-  Fix: parse the builtins and lower them onto the existing pinned-loop machinery, so the two spellings share one implementation.
 - **Tracked in**: #484 (LTM tracking epic: #488)
 - **Owner**: unassigned
-- **Last reviewed**: 2026-08-18
-
-### 30. LTM Polarity Confidence Metric Missing
-
-- **Component**: simlin-engine (src/simlin-engine/src/ltm.rs `LoopPolarity::from_runtime_scores`)
-- **Severity**: RESOLVED (2026-05-08, PR #490)
-- **Description**: (**Resolved**.) The paper's polarity-confidence metric `|r - |b|| / (r + |b|)` classifies loops as Rux/Bux when mostly one polarity.
-  `LoopPolarity::from_runtime_scores` computes the ratio, classifies a mostly-one-sign loop as `MostlyReinforcing`/`MostlyBalancing`, and every loop surface carries it as `polarity_confidence`.
-- **Tracked in**: #485 (LTM tracking epic: #488)
-- **Owner**: unassigned
-- **Last reviewed**: 2026-05-06
-
-### 31. RK4 + LTM Combination Has No Hard-Error Guard
-
-- **Component**: simlin-engine (src/simlin-engine/src/ltm_augment.rs flow-to-stock path)
-- **Severity**: RESOLVED (2026-09-07)
-- **Description**: (**Resolved**.) The flow-to-stock link score is `|Δflow / Δnet|` over the stock's synthetic net-flow aux, a ratio of integration-step (dt) deltas with no stock history behind it, and the VM and wasm both re-evaluate the flows at the restored end-of-step state before snapshotting it under RK2/RK4, so LTM runs under every integration method and needs no guard (`src/simlin-tests/tests/integration/ltm_integration_method.rs` pins Euler, RK2 and RK4 identical on an isolated loop and on the births/deaths model, whose flows are proportional to the stock, and pins a nonlinear flow following each method's own trajectory).
-  Keeping the entry as a pointer to the design doc's "Integration Methods and Save Step" note.
-- **Tracked in**: #486 (LTM tracking epic: #488)
-- **Owner**: unassigned
-- **Last reviewed**: 2026-04-29
-
-### 32. LTM Unused `_is_affecting_stock` Flag
-
-- **Component**: simlin-engine (src/simlin-engine/src/ltm_augment.rs:374)
-- **Severity**: RESOLVED (2026-04-29)
-- **Description**: (**Resolved** in commit f408528b "engine: drop unused `_is_affecting_stock` flag in stock-to-flow link score".) `generate_stock_to_flow_equation` no longer computes the unused flag; structural routing now happens in `generate_link_score_equation` (`ltm_augment.rs:607-637`) before the three per-shape helpers (`generate_flow_to_stock_equation`, `generate_stock_to_flow_equation`, `generate_auxiliary_to_auxiliary_equation`) are invoked.
-  Keeping the entry as a historical pointer to the commit that removed it.
-- **Owner**: unassigned
-- **Last reviewed**: 2026-04-29
+- **Last reviewed**: 2026-12-19
 
 ### 33. VDF 0x53 Result-Family Tail Is Undecoded
 
@@ -362,38 +149,6 @@ Each entry has a description, component, severity, and measurement command.
   `tools/vdf_xray.py` can now inspect the ordinary run structures, but the extra tail and production Rust support for this result-family container are not decoded.
 - **Owner**: unassigned
 - **Last reviewed**: 2026-04-24
-
-### 34. A2A Loop Score Variable Broadcasts Slot 0 Across All Slots
-
-- **Component**: simlin-engine (`src/simlin-engine/src/db/ltm.rs::compile_ltm_equation_fragment`, LTM-var-to-LTM-var dep stub)
-- **Severity**: RESOLVED (2026-04-25; cross-element assertions tightened 2026-05-09)
-- **Description**: (**Resolved** during issue #463 work.) For an A2A arrayed loop, the loop_score equation `"link_score⁚A→B" * "link_score⁚B→A" * ...` was being compiled with every link_score reference treated as a scalar (slot 0 only) instead of A2A.
-  Root cause was at `compile_ltm_equation_fragment`'s LTM-var dep fallback (formerly `db/ltm.rs:798-816`): when an LTM equation depends on another LTM variable, the dep stub was hardcoded to `size: 1, ast: None`, forcing the compiler to emit slot-0 reads regardless of the dep's actual A2A dimensions.
-  The fix mirrors the working pattern used for explicit model A2A vars (line 740-743 / `build_stub_variable`): look up the dep's `LtmSyntheticVar.dimensions` via salsa-cached `model_ltm_variables`, build an `Ast::ApplyToAll(canonical_dims, dummy_const)` stub when dimensions is non-empty, and use the right `product(dim_lengths)` size.
-  Now `loop_score⁚<id>` slots correctly evaluate per-element.
-  Verified by `test_a2a_loop_score_has_distinct_per_element_values` in `tests/simulate_ltm.rs` and the layout bite check `test_arrayed_loop_importance_matches_argmax_abs_aggregation` in `tests/layout.rs`.
-  Two pre-existing tests (`test_arrayed_population_ltm_exhaustive`, `test_cross_element_ltm_exhaustive`) had assertions that passed pre-fix only because the broadcast bug hid equilibrium elements; those were initially relaxed to "at least one slot non-zero".
-  **Subsequently tightened**: once cross-element loops became scored on the element-level path (the per-reference element graph + the aggregate-node work; see commit d14c978b and `docs/design-plans/2026-05-09-ltm-503-cross-element-agg.md`), `test_cross_element_ltm_exhaustive` re-asserts a slot-by-slot non-zero check on the A2A reinforcing births loop and pins the exact element-path factor set of the cross-element migration loop's loop-score equation.
-  The migration loops still legitimately zero out one slot due to `MAX(...)` semantics in `migration_in` / `migration_out`, which is fixture behavior, so the "at least one slot non-zero" form persists for those.
-- **Owner**: unassigned
-- **Last reviewed**: 2026-05-09
-
-### 35. A2A Loops Get `partition = None` in `loop_partitions`
-
-- **Component**: simlin-engine (`src/simlin-engine/src/ltm.rs::CyclePartitions::partition_for_loop` + `db/ltm.rs::build_element_level_loops`)
-- **Severity**: RESOLVED (2026-05-13)
-- **Description**: The LTM partition map keyed on **element-level** stock names (e.g., `population[nyc]`) because it is built from `model_element_cycle_partitions`.
-  For pure-dimension A2A loops, however, `build_element_level_loops` called `var_graph.find_stocks_in_loop(&var_level_nodes)` and stored **variable-level** stock names (e.g., `population`) in `Loop::stocks`.
-  `partition_for_loop` then did `find_map(|s| stock_partition.get(s))` and the lookup missed, so every A2A loop returned `None`.
-  Result: the LTM `loop_partitions` map systematically reported `None` for arrayed loops, regardless of which element-level SCC they actually belonged to.
-- **Why this matters**: The `compute_rel_loop_scores*` family normalises against partition denominators.
-  With every A2A loop in the same fictitious "no parent" bucket, partition normalisation was wrong for any model that has multiple independent A2A loops (their rel-scores got cross-normalised against unrelated partitions).
-- **Note (2026-05-13):** Resolved by #487 (`docs/design-plans/2026-05-11-ltm-arrays-hardening.md`, Phase 2 -- commits 11eb1af1 / 40bf7d51 / f26330f6, plus c3318a2c relaxing the `sim_new` loop-partition assert in libsimlin).
-  Approach (a): an A2A `Loop`'s `stocks` now carry **element-level** stock names (the element-subscripted stocks the loop actually traverses), and `loop_partitions` is keyed *per slot* of the A2A loop -- `LtmVariablesResult::loop_partitions: HashMap<String, Vec<Option<usize>>>` -- since two elements of the same A2A loop can land in different cycle partitions.
-  `compute_rel_loop_scores` normalises each `(partition, slot)` loop score against the per-(partition, slot) sum, so an independent A2A loop no longer cross-pollutes a sibling. libsimlin consumes the per-slot data via the subscripted loop-id accessor (commit 40bf7d51); no new C accessor was needed.
-- **Tracked in**: #487 (LTM tracking epic: #488)
-- **Owner**: unassigned
-- **Last reviewed**: 2026-05-13
 
 ### 36. darwin-x64 Not Included in the @simlin/mcp npm Distribution
 
@@ -620,10 +375,8 @@ Each entry has a description, component, severity, and measurement command.
 - **Component**: core (`src/core/datamodel.ts:1336-1356`)
 - **Severity**: low
 - **Description**: The TS `Dimension` interface only carries `name` and `subscripts`, while the Rust JSON `Dimension` has `size`, `mapsTo`, `mappings`, and `parent`.
-  Today the deployed save paths bypass the TS `Project` for serialisation so the loss is invisible -- but `projectAttachData()` consults `dim.subscripts` to splay arrayed-variable Series data, and for indexed subdimensions the engine emits empty `elements`.
-  So TS sees an empty `subscripts` array and silently fails to attach data for any variable arrayed over an indexed subdimension; the user would observe missing sparkline series.
-  Pre-existing.
-- **Suspected fix**: Extend the TS `Dimension` type with `parent`/`mappings` (and optionally `size`) and use them in `projectAttachData`; alternatively add a code comment documenting the limitation and the safe paths if a full fix is out of scope.
+  The deployed save paths bypass the TS `Project` for serialisation, and results are attached by the names the run gives them (`groupSeriesByIdent`), so the loss is invisible; a caller that wrote a project from the TS `Project` would lose them.
+- **Suspected fix**: Extend the TS `Dimension` type with `parent`/`mappings` (and optionally `size`); alternatively add a code comment documenting the limitation and the safe paths if a full fix is out of scope.
 - **Owner**: unassigned
 - **Last reviewed**: 2026-05-08
 
@@ -642,34 +395,27 @@ Each entry has a description, component, severity, and measurement command.
 ### 60. No CI feature matrix for the engine crates' lib-only configurations
 
 - **Component**: build / CI (`scripts/pre-commit`, `.github/workflows/`, the `Cargo.toml` of each engine crate)
-- **Severity**: low (was medium; the dev-target half of this is now structurally impossible — see below)
+- **Severity**: low
 - **Description**: Neither the pre-commit hook nor CI exercises a Cargo **feature matrix** for the engine crates, so feature-gating bugs in a **library** are invisible to the canonical gate.
-  The features: simlin-formats `schema` (default), `file_io`, `ext_data`; simlin-diagram `png_render`; simlin-edit `schema`, `invariants`; simlin-engine `ai_info` (default), `ltm_bench`; simlin-layout `layout_eval`; simlin-tools `schema` (default); and each one's `test-support`.
+  The features: simlin-formats `schema` (default), `file_io`, `ext_data`; simlin-diagram `png_render`; simlin-edit `schema`, `invariants`; simlin-layout `layout_eval`; simlin-tools `schema` (default); and each one's `test-support`.
 
-  **Historical failure (no longer reachable).** During Phase 7c of the Vensim macro epic a subagent added `src/simlin-engine/tests/metasd_macros.rs` (which calls the `file_io`-gated `load_dat`/`load_csv`) WITHOUT the mirroring `required-features = ["file_io"]` entry.
-  That broke `cargo build -p simlin-engine --all-targets` whenever `file_io` was *not* enabled (`error[E0425]`, `load_dat`/`load_csv` configured out), and survived multiple commits because the workspace build pulls `file_io` into scope via cross-crate feature unification (`simlin-cli` requests `simlin-engine/file_io`).
-  The Cargo.toml fix landed in `7cba4ad2`.
-  The underlying hazard (GH #925) is gone: what `file_io` gates is `cfg(any(test, feature = "file_io"))`, and the integration tests, benches and examples are the `simlin-tests` package, whose edge onto simlin-formats asks for `file_io`.
-  A dev target can no longer break under a missing `file_io` — that entire failure class is gone, and the `#[cfg]`/`required-features` bookkeeping it demanded is gone with it.
-
-  **What remains.** The gap narrows to **lib-only** configurations: nothing gates `cargo check -p <crate> --lib --no-default-features` for the engine crates (or other non-default lib feature subsets), where a `#[cfg(feature = ...)]` mistake in `src/` can still break the build.
+  A dev target does not break where `file_io` is off (GH #925): what it gates is `cfg(any(test, feature = "file_io"))`, and the integration tests, benches and examples are the `simlin-tests` package, whose edge onto simlin-formats asks for it.
+  The gap is **lib-only** configurations: nothing gates `cargo check -p <crate> --lib --no-default-features` for the engine crates (or other non-default lib feature subsets), where a `#[cfg(feature = ...)]` mistake in `src/` can still break the build.
   In practice this is caught indirectly by the pre-commit WASM build (src/engine/build.sh's `cargo rustc -p simlin --lib --release --target wasm32-unknown-unknown --crate-type cdylib --no-default-features`, which compiles the engine crates with `file_io`/`schema`/`png_render` off), but that is one point sample, not a matrix, and it is a *release* build of a different crate.
   A workspace `--all-targets` build unifies the features its targets ask for, so it never type-checks the lib with `file_io` off — a matrix step must be `--lib`-scoped to test anything.
 - **Suspected fix**: Add a lib-scoped feature-matrix check to the pre-commit hook and/or CI: at minimum `cargo check --lib --no-default-features` and `cargo check --lib --all-features` of the engine crates.
   Optionally `cargo hack --feature-powerset --lib` (bounded).
-  Keep within the documented test-time budget ([docs/dev/rust.md#test-time-budgets](dev/rust.md)) — a couple of representative lib configurations, not the full powerset, is the pragmatic choice given the 3-minute workspace cap.
-- **Secondary note** (workflow, not a separate item): the original break propagated because multi-agent plan execution structurally trusts the inherited baseline — each subagent verified only its own delta, and several built *with* `file_io` and concluded the base was clean.
-  Subagents should verify the exact configuration they will later claim green BEFORE starting, and STOP if the inherited baseline is already broken.
+  Keep within the documented test-time budget ([docs/dev/rust.md#test-time-budgets](dev/rust.md)) — a couple of representative lib configurations, not the full powerset, is the pragmatic choice given the 4-minute workspace cap.
 - **Owner**: unassigned
 - **Last reviewed**: 2026-07-10
 
 ### 61. CLAUDE.md files decaying from orientation docs into append-only changelogs
 
-- **Component**: docs / process (`src/simlin-engine/CLAUDE.md`; the `project-claude-librarian` / `maintaining-project-context` skill)
-- **Severity**: RESOLVED (the documentation commit that closes the `compiler-unification-v2` branch, `doc: engine map, ledger and evergreen design docs`)
-- **Description**: `src/simlin-engine/CLAUDE.md` is a scannable map -- one bullet per pipeline stage and per `db/` file, each under about 120 words, with the standing invariants and the test that pins each -- and carries no "Last updated" stamp (`scripts/check-docs.py` refuses one) and no history (the root `CLAUDE.md`'s comment standards: documentation is evergreen, never a changelog).
+- **Component**: docs / process (every `CLAUDE.md`; the `project-claude-librarian` / `maintaining-project-context` skill)
+- **Severity**: RESOLVED
+- **Description**: a crate's CLAUDE.md is a scannable map with the standing invariants and the test that pins each, and carries no "Last updated" stamp (`scripts/check-docs.py` refuses one) and no history (the root `CLAUDE.md`'s comment standards: documentation is evergreen, never a changelog).
   The standing rule that keeps it so: a per-delta update to a CLAUDE.md rewrites the surrounding bullet as if the code had always been this way; it never appends a paragraph narrating the change, and a bullet that grows past a screen is split, not extended.
-  An epic's history lives in its design plan (`docs/design-plans/`), which is where the compiler-unification plan's ledger and divergence lists are.
+  An epic's history lives in its design plan (`docs/design-plans/`).
 - **Owner**: unassigned
 - **Last reviewed**: 2026-09-03
 
@@ -697,37 +443,6 @@ Each entry has a description, component, severity, and measurement command.
   Optionally add a guard in the execute step that refuses to start if the plan directory is untracked.
 - **Owner**: unassigned
 - **Last reviewed**: 2026-05-15
-
-### 65. Canvas boolean CanvasState not yet migrated onto the tagged-union interaction model
-
-- **Component**: diagram (`src/diagram/drawing/Canvas.tsx`, `src/diagram/drawing/canvas-interaction.ts`)
-- **Severity**: medium
-- **Description**: (**Resolved** on the canvas-interaction-migration branch; see `docs/design-plans/2026-06-07-canvas-interaction-migration.md`.) The gating prerequisite was satisfied first: a reconciler-level gesture-sequence suite (`tests/canvas-gesture-harness.tsx` + `canvas-gestures-*.test.tsx`, commit 0852bde0) drives the real `<Canvas>` through PointerEvent down/move/up/cancel sequences asserting only on prop callbacks and rendered DOM.
-  The migration (commit c2a391a5, fixed by 061320f2) then replaced the boolean modes and loose instance fields with a single `interaction: InteractionState` field.
-  One deliberate deviation from the suspected fix below, adjudicated in adversarial review: element/arrowhead/source press resolution (`handleSetSelection`) and pointer-up resolution stay in the shell because they are geometry-dominated; they compose the module's pure helpers and construct union variants directly.
-  The reducer's never-shell-driven `elementPointerDown` branch was deleted rather than kept as a parallel model (it was this entry's dual-source-of-truth complaint).
-  `reduceInteraction` owns the empty-canvas, creation-tool, pinch enter/exit, and label-drag-start mode transitions.
-  Canvas was subsequently converted to a function component (commit fe392c1c) with the same suite as the gate.
-- **Suspected fix**: Complete the migration: replace the boolean `CanvasState` modes with a single `InteractionState` field, drive `handlePointerDown`/`handleSetSelection`/`handlePointerCancel` through `reduceInteraction` (applying its effects), and read the union in render instead of the booleans.
-  This was deliberately deferred because doing it with behavior-preservation confidence needs end-to-end gesture-sequence tests that drive the Canvas through the React reconciler (pointer down -> move -> up), which do not yet exist; those tests should be written first.
-  Continuous pinch/pan/momentum physics stay shell-internal by design.
-- **Measure**: `grep -c 'isMovingArrow\|isMovingSource\|isMovingCanvas\|isDragSelecting\|isPinching\|isMovingLabel' src/diagram/drawing/Canvas.tsx` (drops to ~0 reads of the booleans when migrated).
-- **Owner**: unassigned
-- **Discovered**: Phase 3 Canvas refactor (diagram-react-refactor branch)
-- **Last reviewed**: 2026-06-07
-
-### 66. Dead constrain* movement methods on Canvas
-
-- **Component**: diagram (`src/diagram/drawing/Canvas.tsx`)
-- **Severity**: low
-- **Description**: (**Resolved** in commit dd624051 on the canvas-interaction-migration branch.) The three methods and the `UpdateCloudAndFlow`/`UpdateFlow`/`UpdateStockAndFlows` imports only they used were deleted ahead of the tagged-union migration (#65) so the migration diff stayed small.
-  They predated the unified `applyGroupMovement` (`group-movement.ts`), which owns live-preview movement geometry.
-- **Suspected fix**: Delete the three methods (and any now-unused helper imports they alone pull in).
-  Left in place during Phase 3 to keep that commit scoped to render purity + the interaction model.
-- **Measure**: `grep -rn 'constrainFlowMovement\|constrainCloudMovement\|constrainStockMovement' src/diagram --include='*.ts' --include='*.tsx' | grep -v '/lib'` returns nothing.
-- **Owner**: unassigned
-- **Discovered**: Phase 3 Canvas refactor (diagram-react-refactor branch)
-- **Last reviewed**: 2026-06-07
 
 ### 67. Connector-error recompute fires on viewport-only project rebuilds
 

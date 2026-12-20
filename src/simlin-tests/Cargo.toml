@@ -6,8 +6,8 @@ license = "Apache-2.0"
 edition = "2024"
 publish = false
 
-# The engine crates' black-box tests (one `tests/integration` harness and the
-# allocation counter beside it), benchmarks and instruments. They are a package
+# The engine crates' black-box tests (one `tests/integration` harness),
+# benchmarks and instruments. They are a package
 # of their own because they use every crate at once: a crate's own unit tests
 # cannot without depending on what is built on it. Nothing depends on this
 # package, so all of its dependencies are dev-dependencies.
@@ -20,8 +20,9 @@ publish = false
 instruments = ["simlin-layout/layout_eval"]
 # The Excel data provider, for the corpus models whose data is in a spreadsheet.
 ext_data = ["simlin-formats/ext_data"]
-# The loop-score tracing `ltm_full_bench` prints.
-ltm_bench = ["simlin-engine/ltm_bench"]
+
+# To record what models give (`tests/integration/recorded.rs`).
+shaken = ["simlin-compiler/shaken"]
 
 [dev-dependencies]
 # `file_io` is what makes the corpus tests run (`load_dat`, `load_csv`,
@@ -30,14 +31,13 @@ ltm_bench = ["simlin-engine/ltm_bench"]
 # compiles its test away without a word (GH #925).
 simlin-base = { path = "../simlin-base" }
 simlin-diagram = { path = "../simlin-diagram", features = ["png_render", "test-support"] }
+simlin-compiler = { path = "../simlin-compiler" }
 simlin-edit = { path = "../simlin-edit" }
 simlin-formats = { path = "../simlin-formats", features = ["file_io", "test-support"] }
 simlin-layout = { path = "../simlin-layout" }
 simlin-engine = { path = "../simlin-engine", features = ["test-support"] }
 simlin-save-check = { path = "../simlin-save-check" }
-simlin-wasmgen = { path = "../simlin-wasmgen" }
 buffa = "0.9"
-salsa = "0.28.5"
 rayon = "1"
 # The VDF parity harness (tests/integration/vdf_parity.rs) requires
 # bitwise-exact f64 decoding of tools/vdf_xray.py's JSON output. Without
@@ -54,28 +54,9 @@ proptest = "1.5"
 # To decode the PNGs the diagram tests render.
 resvg = { version = "0.50", default-features = false }
 tempfile = "3"
-base64 = "0.22"
-ed25519-dalek = "3"
-
-# The wasm interpreter the wasmgen backend's output is run under, at the commit
-# simlin-wasmgen pins.
-wasm-interpreter = { git = "https://github.com/DLR-FT/wasm-interpreter.git", rev = "64cedbba603edfd64cbb6b5a19f5fa34530bb03a" }
-checked = { git = "https://github.com/DLR-FT/wasm-interpreter.git", rev = "64cedbba603edfd64cbb6b5a19f5fa34530bb03a", features = ["linker", "interop"] }
-
-[[example]]
-name = "backend_bench"
-required-features = ["instruments"]
-
-[[example]]
-name = "clearn_discover"
-required-features = ["instruments"]
 
 [[example]]
 name = "clearn_profile"
-required-features = ["instruments"]
-
-[[example]]
-name = "depgraph_dump"
 required-features = ["instruments"]
 
 [[example]]
@@ -84,58 +65,6 @@ required-features = ["instruments"]
 
 [[example]]
 name = "layout_probe_models"
-required-features = ["instruments"]
-
-[[example]]
-name = "ltm_declined_edges"
-required-features = ["instruments"]
-
-[[example]]
-name = "ltm_discovery_bench"
-required-features = ["instruments"]
-
-[[example]]
-name = "ltm_edge_coverage"
-required-features = ["instruments"]
-
-[[example]]
-name = "ltm_fallback_eval"
-required-features = ["instruments"]
-
-[[example]]
-name = "ltm_fragment_failures"
-required-features = ["instruments"]
-
-[[example]]
-name = "ltm_full_bench"
-required-features = ["instruments"]
-
-[[example]]
-name = "ltm_helper_census"
-required-features = ["instruments"]
-
-[[example]]
-name = "ltm_mem_bench"
-required-features = ["instruments"]
-
-[[example]]
-name = "ltm_replay"
-required-features = ["instruments"]
-
-[[example]]
-name = "ltm_search_graph_dump"
-required-features = ["instruments"]
-
-[[example]]
-name = "ltm_slot_width"
-required-features = ["instruments"]
-
-[[example]]
-name = "ltm_var_dump"
-required-features = ["instruments"]
-
-[[example]]
-name = "mdl_compile_census"
 required-features = ["instruments"]
 
 [[bench]]
@@ -150,10 +79,6 @@ harness = false
 name = "compiler"
 harness = false
 
-[[bench]]
-name = "rapidhash_bench"
-harness = false
-
 # Every native binary that embeds the engine (simlin-cli, simlin-mcp, and
 # libsimlin's `mimalloc` feature, which pysimlin's build turns on) installs
 # mimalloc as its global allocator. The compile path is
@@ -163,9 +88,8 @@ harness = false
 #
 # A dev-dependency does NOT select an allocator -- each harness has to install
 # one -- so every harness that reports a timing or a memory figure does:
-# `examples/clearn_profile.rs`, `examples/backend_bench.rs` and
-# `examples/ltm_mem_bench.rs` back their counting allocators with it, and all
-# four benches declare it directly. Adding a harness here means adding the
+# `examples/clearn_profile.rs` backs its counting allocator with it, and the
+# benches declare it directly. Adding a harness here means adding the
 # `#[global_allocator]` too, or its numbers describe a different allocator than
 # the rest.
 #

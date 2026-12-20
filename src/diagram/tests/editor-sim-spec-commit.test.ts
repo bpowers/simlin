@@ -12,8 +12,7 @@
 // sets the right field and echoes the others from the COMMITTED specs.
 //
 // Mirrors editor-drawer-delete.test.ts: the drawer is mocked to a prop-recording
-// stub, Canvas is stubbed out, and the controller is stubbed so a seeded
-// snapshot supplies the project without WASM.
+// stub, and the controller is stubbed so a seeded snapshot supplies the project without WASM.
 
 import { describe, test, expect, beforeEach, afterEach, rs } from '@rstest/core';
 import type { MockInstance } from '@rstest/core';
@@ -38,12 +37,6 @@ rs.mock('../ModelPropertiesDrawer', () => ({
   },
 }));
 
-rs.mock('../drawing/Canvas', () => ({
-  __esModule: true,
-  Canvas: () => null,
-  inCreationUid: -2,
-}));
-
 import { Editor, type EditorProps } from '../Editor';
 
 function makeSnapshot(stop = 100): ProjectSnapshot {
@@ -66,7 +59,6 @@ function makeSnapshot(stop = 100): ProjectSnapshot {
       },
     },
     modelName: 'main',
-    projectVersion: 1,
     serverVersion: 1,
     status: 'ok',
     cachedErrors: { simError: undefined, modelErrors: [], varErrors: new Map(), unitErrors: new Map() },
@@ -86,7 +78,6 @@ function makeProps(overrides: Partial<EditorProps> = {}): EditorProps {
     initialProjectJson: '{}',
     initialProjectVersion: 1,
     name: 'test-project',
-    embedded: false,
     readOnlyMode: false,
     onSave: async () => 1,
     ...overrides,

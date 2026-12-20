@@ -55,7 +55,7 @@ use simlin_base::project_patch::{ModelOperation, ModelPatch};
 use simlin_diagram::common::Rect;
 use simlin_edit::editing::invariants::{Mode, check_flow_invariants};
 
-use super::compute_dependency_metadata;
+use super::compute_metadata;
 use super::cost::view_cost;
 use super::elements::arrayed_idents;
 use super::incremental::drawn_shape;
@@ -418,7 +418,7 @@ impl<'a> Side<'a> {
         view: &'a StockFlow,
     ) -> Option<Side<'a>> {
         let model = project.get_model(model_name)?;
-        let meta = compute_dependency_metadata(project, model_name, None)?;
+        let meta = compute_metadata(project, model_name)?;
         let kinds = model
             .variables
             .iter()

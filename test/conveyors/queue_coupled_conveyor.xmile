@@ -16,7 +16,7 @@
   </sim_specs>
   <model>
     <variables>
-      <!-- Queue -> discrete conveyor coupling (conveyors.md 11, queues.md 9). The
+      <!-- Queue -> discrete conveyor coupling. The
            queue's primary outflow IS the belt's inflow, so neither side-table pass
            can run to completion before the other: the belt's phase A must free the
            exit slat's room, the queue then serves at most what the belt will admit,
@@ -35,24 +35,18 @@
            What this fixture does NOT exercise: FIFO backlog discipline, or any of
            the four (one_at_a_time, batch_integrity) batch rules. `waiting` is 0 at
            every step and structurally must be: an `<overflow/>` removes exactly the
-           volume the downstream conveyor rejected this DT (queues.md section 4.5),
+           volume the downstream conveyor rejected this DT,
            so whatever the belt does not take, balking does -- the queue is empty at
            the end of every DT and never holds more than the current DT's arrivals.
-           There is never a second cohort to choose between. Those rules are covered
-           only by the synthetic models in `wasmgen/belt_tests.rs`;
-           `test/queues/queue_wait.xmile`, the backlog oracle queues.md section 12
-           still asks for, does not exist.
+           There is never a second cohort to choose between, so this model says
+           nothing of those rules.
 
            `discrete="true"` here is a COUPLING GATE, not an observable: XMILE
            3.7.2 requires a queue-fed belt to be discrete, and the engine enforces
            it. It does not make this belt's contents integral. They run 0.5, 1.25,
            1.75, 2.5 -- because the coupled admission path never quantizes, and
            with the default batch_integrity="false" the queue splits its front
-           cohort to fill exactly the room the belt reports. conveyors.md section
-           6.4 rule 1 asserts the opposite ("slat contents therefore stay
-           integral"). Both backends agree on the fractional answer, so this is a
-           spec-vs-implementation divergence, not a parity bug; it is under review
-           as GH #950, and resolving it will change this fixture's trajectory. -->
+           cohort to fill exactly the room the belt reports (GH #950). -->
       <stock name="waiting">
         <eqn>0</eqn>
         <inflow>arrivals</inflow>

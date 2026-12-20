@@ -10,7 +10,7 @@
 use crate::ast::{BinaryOp, Expr0, IndexExpr0, Literal, UnaryOp};
 use crate::builtins::{Loc, UntypedBuiltinFn};
 use crate::common::{EquationError, ErrorCode, RawIdent};
-use crate::lexer::{Lexer, LexerType, Spanned, Token};
+use crate::lexer::{Lexer, Spanned, Token};
 
 #[cfg(test)]
 mod tests;
@@ -87,10 +87,85 @@ impl<'a> From<&Token<'a>> for TokenKind {
     }
 }
 
+/// How deep an expression may be: how many brackets, calls, subscripts, signs and
+/// `else if`s one thing in it is inside. simlin-compiler's parser has the same
+/// limit, and says why it is this.
+pub const DEEPEST: u32 = 200;
+/// How tall the tree of an expression may be, in which each term of a sum has
+/// those before it below it. All that is done with a tree follows it on the
+/// stack, down to letting go of it.
+pub const TALLEST: u32 = 1000;
+
+/// How deep a parser is, and how tall the tree is that it read last.
+#[derive(Default)]
+pub struct Extent {
+    inside: u32,
+    height: u32,
+}
+
+impl Extent {
+    /// Goes into something, or says that it is too deep.
+    pub fn enter(&mut self) -> Result<(), &'static str> {
+        self.inside += 1;
+        if self.inside > DEEPEST {
+            return Err("this is nested too deeply");
+        }
+        Ok(())
+    }
+
+    pub fn leave(&mut self) {
+        self.inside -= 1;
+    }
+
+    /// How tall the last one was.
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
+    /// That the last one is a name or a number, or has nothing in it.
+    pub fn leaf(&mut self) {
+        self.height = 0;
+    }
+
+    /// That the last one is over the one before it and another that is `other`
+    /// tall, or says that it is too tall.
+    pub fn over(&mut self, other: u32) -> Result<(), &'static str> {
+        self.height = self.height.max(other) + 1;
+        if self.height > TALLEST {
+            return Err("this is too long for one expression");
+        }
+        Ok(())
+    }
+}
+
+/// Runs a test on a stack of 1 MB, the least that a program starts with anywhere,
+/// where all that is as deep as [`DEEPEST`] has to go. What a debug build's frames
+/// take is many times what an optimized one's do. A browser has less, and a wasm
+/// module less to put on it: `src/engine/tests/deep-equations.test.ts` holds the
+/// module to that.
+#[cfg(any(test, feature = "test-support"))]
+pub fn on_a_small_stack(test: fn()) {
+    let size = if cfg!(debug_assertions) {
+        8 << 20
+    } else {
+        1 << 20
+    };
+    let thread = std::thread::Builder::new().stack_size(size).spawn(test);
+    thread.expect("a thread").join().expect("it has the room");
+}
+
 /// Parser state holding tokenized input
 struct Parser<'input> {
     tokens: Vec<Spanned<Token<'input>>>,
     pos: usize,
+    extent: Extent,
+}
+
+/// What makes an operation of two operands.
+macro_rules! op2 {
+    ($op:expr) => {
+        |left, right, loc| Expr0::Op2($op, Box::new(left), Box::new(right), loc)
+    };
 }
 
 impl<'input> Parser<'input> {
@@ -101,7 +176,11 @@ impl<'input> Parser<'input> {
         for result in lexer {
             tokens.push(result?);
         }
-        Ok(Parser { tokens, pos: 0 })
+        Ok(Parser {
+            tokens,
+            pos: 0,
+            extent: Extent::default(),
+        })
     }
 
     /// Peek at the current token without consuming it
@@ -154,6 +233,24 @@ impl<'input> Parser<'input> {
         }
     }
 
+    /// The refusal of what is read, at the token it is at.
+    fn refuse(&self, why: &'static str) -> EquationError {
+        let end = self.eof_position();
+        let (start, end) = self.peek().map_or((end, end + 1), |t| (t.0, t.2));
+        let at = |offset: usize| u16::try_from(offset).unwrap_or(u16::MAX);
+        EquationError::detailed(ErrorCode::UnrecognizedToken, at(start), at(end), why)
+    }
+
+    /// One more level, which has the last thing read under it and one that is
+    /// `other` tall.
+    fn over(&mut self, other: u32) -> Result<(), EquationError> {
+        self.extent.over(other).map_err(|why| self.refuse(why))
+    }
+
+    fn enter(&mut self) -> Result<(), EquationError> {
+        self.extent.enter().map_err(|why| self.refuse(why))
+    }
+
     /// Check if we've consumed all tokens
     fn is_at_end(&self) -> bool {
         self.pos >= self.tokens.len()
@@ -191,12 +288,17 @@ impl<'input> Parser<'input> {
 
     /// Parse if-then-else expression
     fn parse_if(&mut self) -> Result<Expr0, EquationError> {
+        self.enter()?;
         let (lpos, _, _) = *self.expect(TokenKind::If)?;
         let cond = self.parse_expr()?;
+        let mut others = self.extent.height();
         self.expect(TokenKind::Then)?;
         let then_expr = self.parse_expr()?;
+        others = others.max(self.extent.height());
         self.expect(TokenKind::Else)?;
         let else_expr = self.parse_expr()?;
+        self.over(others)?;
+        self.extent.leave();
         let rpos = else_expr.get_loc().end as usize;
         Ok(Expr0::If(
             Box::new(cond),
@@ -206,145 +308,90 @@ impl<'input> Parser<'input> {
         ))
     }
 
+    /// Operators of one precedence, which associate to the left, between operands
+    /// that bind tighter: `make` has what each comes to, or none for a token that
+    /// is not one of them.
+    fn parse_chain(
+        &mut self,
+        operand: impl Fn(&mut Self) -> Result<Expr0, EquationError>,
+        make: impl Fn(TokenKind) -> Option<fn(Expr0, Expr0, Loc) -> Expr0>,
+    ) -> Result<Expr0, EquationError> {
+        let mut left = operand(self)?;
+        while let Some(make) = self.peek_kind().and_then(&make) {
+            self.advance();
+            let before = self.extent.height();
+            let right = operand(self)?;
+            self.over(before)?;
+            let loc = Loc::new(left.get_loc().start as usize, right.get_loc().end as usize);
+            left = make(left, right, loc);
+        }
+        Ok(left)
+    }
+
     /// Parse `||`/`or` -- the lowest-precedence binary operator.
     ///
     /// `and` binds tighter than `or` (XMILE 3.3.1; likewise Vensim and this
     /// crate's MDL reader, whose `parse_logic_and` nests inside `parse_logic_or`).
-    /// They previously shared one left-associative level here, which silently
-    /// re-grouped `a or b and c` as `(a or b) and c` -- and, because
-    /// `mdl::xmile_compat` re-emits an MDL AST unparenthesized and lets this
-    /// grammar re-establish the grouping, it corrupted a correctly-parsed MDL
-    /// equation on import.
+    /// Never put the two on one left-associative level: that silently re-groups
+    /// `a or b and c` as `(a or b) and c` -- and, because `mdl::xmile_compat`
+    /// re-emits an MDL AST unparenthesized and lets this grammar re-establish the
+    /// grouping, it corrupts a correctly-parsed MDL equation on import.
     fn parse_logical(&mut self) -> Result<Expr0, EquationError> {
-        let mut left = self.parse_logical_and()?;
-
-        loop {
-            if self.peek_kind() != Some(TokenKind::Or) {
-                break;
-            }
-            self.advance();
-            let right = self.parse_logical_and()?;
-            let loc = Loc::new(left.get_loc().start as usize, right.get_loc().end as usize);
-            left = Expr0::Op2(BinaryOp::Or, Box::new(left), Box::new(right), loc);
-        }
-
-        Ok(left)
+        self.parse_chain(Self::parse_logical_and, |kind| match kind {
+            TokenKind::Or => Some(op2!(BinaryOp::Or)),
+            _ => None,
+        })
     }
 
     /// Parse `&&`/`and`, which binds tighter than `or` and looser than equality.
     fn parse_logical_and(&mut self) -> Result<Expr0, EquationError> {
-        let mut left = self.parse_equality()?;
-
-        loop {
-            if self.peek_kind() != Some(TokenKind::And) {
-                break;
-            }
-            self.advance();
-            let right = self.parse_equality()?;
-            let loc = Loc::new(left.get_loc().start as usize, right.get_loc().end as usize);
-            left = Expr0::Op2(BinaryOp::And, Box::new(left), Box::new(right), loc);
-        }
-
-        Ok(left)
+        self.parse_chain(Self::parse_equality, |kind| match kind {
+            TokenKind::And => Some(op2!(BinaryOp::And)),
+            _ => None,
+        })
     }
 
     /// Parse equality operators (=, <>, !=)
     fn parse_equality(&mut self) -> Result<Expr0, EquationError> {
-        let mut left = self.parse_comparison()?;
-
-        loop {
-            let op = match self.peek_kind() {
-                Some(TokenKind::Eq) => BinaryOp::Eq,
-                Some(TokenKind::Neq) => BinaryOp::Neq,
-                _ => break,
-            };
-            self.advance();
-            let right = self.parse_comparison()?;
-            let loc = Loc::new(left.get_loc().start as usize, right.get_loc().end as usize);
-            left = Expr0::Op2(op, Box::new(left), Box::new(right), loc);
-        }
-
-        Ok(left)
+        self.parse_chain(Self::parse_comparison, |kind| match kind {
+            TokenKind::Eq => Some(op2!(BinaryOp::Eq)),
+            TokenKind::Neq => Some(op2!(BinaryOp::Neq)),
+            _ => None,
+        })
     }
 
     /// Parse comparison operators (<, <=, >, >=)
     fn parse_comparison(&mut self) -> Result<Expr0, EquationError> {
-        let mut left = self.parse_additive()?;
-
-        loop {
-            let op = match self.peek_kind() {
-                Some(TokenKind::Lt) => BinaryOp::Lt,
-                Some(TokenKind::Lte) => BinaryOp::Lte,
-                Some(TokenKind::Gt) => BinaryOp::Gt,
-                Some(TokenKind::Gte) => BinaryOp::Gte,
-                _ => break,
-            };
-            self.advance();
-            let right = self.parse_additive()?;
-            let loc = Loc::new(left.get_loc().start as usize, right.get_loc().end as usize);
-            left = Expr0::Op2(op, Box::new(left), Box::new(right), loc);
-        }
-
-        Ok(left)
+        self.parse_chain(Self::parse_additive, |kind| match kind {
+            TokenKind::Lt => Some(op2!(BinaryOp::Lt)),
+            TokenKind::Lte => Some(op2!(BinaryOp::Lte)),
+            TokenKind::Gt => Some(op2!(BinaryOp::Gt)),
+            TokenKind::Gte => Some(op2!(BinaryOp::Gte)),
+            _ => None,
+        })
     }
 
     /// Parse additive operators (+, -)
     fn parse_additive(&mut self) -> Result<Expr0, EquationError> {
-        let mut left = self.parse_multiplicative()?;
-
-        loop {
-            let op = match self.peek_kind() {
-                Some(TokenKind::Plus) => BinaryOp::Add,
-                Some(TokenKind::Minus) => BinaryOp::Sub,
-                _ => break,
-            };
-            self.advance();
-            let right = self.parse_multiplicative()?;
-            let loc = Loc::new(left.get_loc().start as usize, right.get_loc().end as usize);
-            left = Expr0::Op2(op, Box::new(left), Box::new(right), loc);
-        }
-
-        Ok(left)
+        self.parse_chain(Self::parse_multiplicative, |kind| match kind {
+            TokenKind::Plus => Some(op2!(BinaryOp::Add)),
+            TokenKind::Minus => Some(op2!(BinaryOp::Sub)),
+            _ => None,
+        })
     }
 
     /// Parse multiplicative operators (*, /, //, %, mod)
     fn parse_multiplicative(&mut self) -> Result<Expr0, EquationError> {
-        let mut left = self.parse_unary()?;
-
-        loop {
-            match self.peek_kind() {
-                Some(TokenKind::Mul) => {
-                    self.advance();
-                    let right = self.parse_unary()?;
-                    let loc = Loc::new(left.get_loc().start as usize, right.get_loc().end as usize);
-                    left = Expr0::Op2(BinaryOp::Mul, Box::new(left), Box::new(right), loc);
-                }
-                Some(TokenKind::Div) => {
-                    self.advance();
-                    let right = self.parse_unary()?;
-                    let loc = Loc::new(left.get_loc().start as usize, right.get_loc().end as usize);
-                    left = Expr0::Op2(BinaryOp::Div, Box::new(left), Box::new(right), loc);
-                }
-                Some(TokenKind::SafeDiv) => {
-                    self.advance();
-                    let right = self.parse_unary()?;
-                    let loc = Loc::new(left.get_loc().start as usize, right.get_loc().end as usize);
-                    left = Expr0::App(
-                        UntypedBuiltinFn("safediv".to_string(), Box::new([left, right])),
-                        loc,
-                    );
-                }
-                Some(TokenKind::Mod) => {
-                    self.advance();
-                    let right = self.parse_unary()?;
-                    let loc = Loc::new(left.get_loc().start as usize, right.get_loc().end as usize);
-                    left = Expr0::Op2(BinaryOp::Mod, Box::new(left), Box::new(right), loc);
-                }
-                _ => break,
-            }
-        }
-
-        Ok(left)
+        self.parse_chain(Self::parse_unary, |kind| match kind {
+            TokenKind::Mul => Some(op2!(BinaryOp::Mul)),
+            TokenKind::Div => Some(op2!(BinaryOp::Div)),
+            TokenKind::Mod => Some(op2!(BinaryOp::Mod)),
+            TokenKind::SafeDiv => Some(|left, right, loc| {
+                let args = Box::new([left, right]);
+                Expr0::App(UntypedBuiltinFn("safediv".to_string(), args), loc)
+            }),
+            _ => None,
+        })
     }
 
     /// The unary operator a token introduces, if any.
@@ -375,11 +422,17 @@ impl<'input> Parser<'input> {
     /// (`test/test-models/tests/exponentiation/output.tab`: `associativity` is
     /// `-4`), so `(-2) ^ 2` needs explicit parentheses to mean `4`.
     fn parse_unary(&mut self) -> Result<Expr0, EquationError> {
+        // Whatever is inside something, but an `if`, comes by here.
+        self.enter()?;
         let Some(op) = self.peek_unary_op() else {
-            return self.parse_exponentiation();
+            let expr = self.parse_exponentiation()?;
+            self.extent.leave();
+            return Ok(expr);
         };
         let (lpos, _, _) = *self.advance().unwrap();
         let operand = self.parse_unary()?;
+        self.over(0)?;
+        self.extent.leave();
         let rpos = operand.get_loc().end as usize;
         Ok(Expr0::Op1(op, Box::new(operand), Loc::new(lpos, rpos)))
     }
@@ -411,7 +464,9 @@ impl<'input> Parser<'input> {
             return Ok(base);
         }
         self.advance();
+        let before = self.extent.height();
         let exponent = self.parse_unary()?;
+        self.over(before)?;
         let loc = Loc::new(
             base.get_loc().start as usize,
             exponent.get_loc().end as usize,
@@ -523,6 +578,7 @@ impl<'input> Parser<'input> {
         while self.peek_kind() == Some(TokenKind::Apostrophe) {
             let (_, _, rpos) = *self.advance().unwrap();
             let lpos = expr.get_loc().start as usize;
+            self.over(0)?;
             expr = Expr0::Op1(UnaryOp::Transpose, Box::new(expr), Loc::new(lpos, rpos));
         }
 
@@ -555,6 +611,7 @@ impl<'input> Parser<'input> {
 
     /// Parse an atomic expression (number, identifier, parenthesized expression)
     fn parse_atom(&mut self) -> Result<Expr0, EquationError> {
+        self.extent.leaf();
         match self.peek_kind() {
             Some(TokenKind::Num) => {
                 let (lpos, tok, rpos) = *self.advance().unwrap();
@@ -619,6 +676,8 @@ impl<'input> Parser<'input> {
     /// Parse comma-separated expressions (for function arguments)
     fn parse_comma_separated_exprs(&mut self) -> Result<Box<[Expr0]>, EquationError> {
         let mut exprs = Vec::new();
+        let mut others = 0;
+        self.extent.leaf();
 
         // Handle empty list
         if self.peek_kind() == Some(TokenKind::RParen) {
@@ -637,8 +696,10 @@ impl<'input> Parser<'input> {
                 break;
             }
 
+            others = others.max(self.extent.height());
             exprs.push(self.parse_expr()?);
         }
+        self.over(others)?;
 
         // The list is complete: shrink to exactly what it holds (see
         // `UntypedBuiltinFn`).
@@ -648,6 +709,8 @@ impl<'input> Parser<'input> {
     /// Parse comma-separated index expressions (for subscripts)
     fn parse_index_exprs(&mut self) -> Result<Box<[IndexExpr0]>, EquationError> {
         let mut indices = Vec::new();
+        let mut others = 0;
+        self.extent.leaf();
 
         // Handle empty list
         if self.peek_kind() == Some(TokenKind::RBracket) {
@@ -666,8 +729,10 @@ impl<'input> Parser<'input> {
                 break;
             }
 
+            others = others.max(self.extent.height());
             indices.push(self.parse_index_expr()?);
         }
+        self.over(others)?;
 
         Ok(indices.into_boxed_slice())
     }
@@ -778,7 +843,9 @@ impl<'input> Parser<'input> {
                 if self.peek_kind() == Some(TokenKind::Colon) {
                     self.advance(); // consume ':'
 
+                    let before = self.extent.height();
                     let right = self.parse_expr()?;
+                    self.over(before)?;
 
                     let lpos = left.get_loc().start as usize;
                     let rpos = right.get_loc().end as usize;
@@ -796,32 +863,14 @@ impl<'input> Parser<'input> {
     }
 }
 
-/// Whether `input` contains no tokens at all.
-///
-/// This is exactly the condition on which [`parse`] returns `Ok(None)` rather
-/// than an expression -- `parse_equation`'s `is_at_end()` early return -- and
-/// it lives here so the two cannot drift apart. It is a LEX, not a parse: no
-/// AST is built and nothing is resolved.
-///
-/// A caller uses it to answer "would this equation have produced an `Ast`?"
-/// without paying for one. Note the asymmetry it deliberately keeps: an input
-/// whose first token is a lexical ERROR is reported as having tokens, because
-/// `parse` answers `Err` for it and not `Ok(None)`.
-pub fn is_token_free(input: &str, lexer_type: LexerType) -> bool {
-    Lexer::new(input, lexer_type).next().is_none()
-}
-
 /// Parse an equation string into an AST.
 ///
 /// Returns:
 /// - `Ok(Some(expr))` for valid equations
 /// - `Ok(None)` for empty or comment-only input
 /// - `Err(error)` for parse errors
-pub(crate) fn parse(
-    input: &str,
-    lexer_type: LexerType,
-) -> Result<Option<Expr0>, Vec<EquationError>> {
-    let lexer = Lexer::new(input, lexer_type);
+pub(crate) fn parse(input: &str) -> Result<Option<Expr0>, Vec<EquationError>> {
+    let lexer = Lexer::new(input);
     let mut parser = match Parser::new(lexer) {
         Ok(p) => p,
         Err(e) => return Err(vec![e]),

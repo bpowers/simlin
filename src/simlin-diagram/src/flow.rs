@@ -8,8 +8,7 @@ use crate::arrowhead::{
     ArrowheadGeometry, ArrowheadType, arrowhead_geometry, render_arrowhead_geometry,
 };
 use crate::common::{
-    Circle, Frame, Point, Rect, arrayed_offsets, display_name, js_format_number, merge_bounds,
-    svg_circle,
+    Circle, Frame, Point, Rect, arrayed_offsets, display_name, merge_bounds, svg_circle, svg_number,
 };
 use crate::constants::*;
 use crate::label::{LabelProps, label_bounds, render_label};
@@ -33,9 +32,8 @@ pub struct FlowGeometry {
     /// The valve circles, back to front.
     pub valves: Vec<Circle>,
     pub label: LabelProps,
-    /// The box the web canvas draws the flow's sparkline in (`Flow.tsx`):
-    /// the valve's inner square. The static SVG has no simulation results
-    /// and draws no sparkline.
+    /// The box the flow's results are drawn in: the valve's inner square. The
+    /// SVG has no simulation results and draws none.
     pub sparkline: Frame,
 }
 
@@ -60,8 +58,8 @@ pub fn flow_geometry(
 
     // If sink is a Cloud, pull the last point back by CLOUD_RADIUS along the
     // final segment's direction so the arrowhead lands on the cloud's edge.
-    // The retraction follows the segment's unit vector (matching the
-    // TypeScript renderer): independent per-axis shifts would over-retract a
+    // The retraction follows the segment's unit vector: independent per-axis
+    // shifts would over-retract a
     // diagonal segment by sqrt(2)*CLOUD_RADIUS. A zero-length final segment
     // is left unchanged.
     if let ViewElement::Cloud(_) = sink {
@@ -82,8 +80,7 @@ pub fn flow_geometry(
     let tip = pts[last_idx];
 
     // Walk back past coincident points: a degenerate (zero-length) final
-    // segment must not read as "pointing right" via atan2(0, 0) == 0
-    // (matches the TypeScript renderer).
+    // segment must not read as "pointing right" via atan2(0, 0) == 0.
     let mut theta_opt: Option<f64> = None;
     for i in (0..last_idx).rev() {
         let p = pts[i];
@@ -161,8 +158,8 @@ pub(crate) fn render_flow(
         spath.push_str(&format!(
             "{}{},{}",
             prefix,
-            js_format_number(p.x),
-            js_format_number(p.y)
+            svg_number(p.x),
+            svg_number(p.y)
         ));
     }
 

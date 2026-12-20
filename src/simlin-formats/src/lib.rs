@@ -14,6 +14,8 @@
 // track this crate's.
 pub use buffa;
 
+#[cfg(test)]
+mod comma_name_tests;
 pub mod compat;
 pub mod data_provider;
 pub mod element_equations;

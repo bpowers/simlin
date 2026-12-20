@@ -99,7 +99,7 @@ fn what_a_reference_reads() {
             // A number for a subscript, a fraction of one, and one below the
             // first.
             ("y = x[2] * 100 + x[2.9] * 10 + x[0]", "y", &[221.0]),
-            ("y = x[b] + b", "y", &[4.0]),
+            ("y = x[b] + D.b", "y", &[4.0]),
             ("y = R.q * 10 + D.c", "y", &[23.0]),
             // By the place of the equation's dimension, or by the number where
             // it has none of that place.
@@ -107,6 +107,14 @@ fn what_a_reference_reads() {
             ("y[R,D] = m[@2,@1]", "y[q,b]", &[22.0]),
             ("y = x[@3]", "y", &[4.0]),
             ("y[R,D] = m'", "y[q,c]", &[42.0]),
+            // Of a square one each number changes places with one of the same
+            // dimension.
+            (
+                "dim N = 2\nsquare[N,N] = 0\nsquare[1,2] = 5\nsquare[2,1] = 7\ny[N,N] = square'",
+                "y[1,2]",
+                &[7.0],
+            ),
+            ("y[D] = x[D + 0.5]", "y[b]", &[2.0]),
             // A dimension's name is the place along it, whichever of the
             // equation's it is read by.
             (
@@ -124,12 +132,18 @@ fn what_a_reference_reads() {
                 "y[b]",
                 &[20.0],
             ),
-            ("dim M = v w\nmap M -> D: v=c\ny[M] = D", "y[v]", &[3.0]),
-            ("dim M = v w\nmap M -> D: v=c\ny[M] = D", "y[w]", &[NAN]),
+            (
+                "dim Mini = v w\nmap Mini -> D: v=c\ny[Mini] = D",
+                "y[v]",
+                &[3.0],
+            ),
+            (
+                "dim Mini = v w\nmap Mini -> D: v=c\ny[Mini] = D",
+                "y[w]",
+                &[NAN],
+            ),
             ("y[D] = x[IF D = 1 THEN 3 ELSE D - 1]", "y[a]", &[4.0]),
             ("y[D] = x[IF D = 1 THEN 3 ELSE D - 1]", "y[c]", &[2.0]),
-            // A variable may have a dimension's name.
-            ("R = 2\ny = x[R]", "y", &[2.0]),
             ("dim P = b c\ny[P] = x[*:P]", "y[c]", &[4.0]),
             // As a value a part's element counts in the part, or in the whole
             // where the part is declared to be of one; in a subscript that one
@@ -266,6 +280,12 @@ fn reductions() {
                 "y[a]",
                 &[NAN],
             ),
+            // A table for one element, and one for all the others.
+            (
+                "dim N = 3\ntable t[R,N] = (0,0) (10,100)\ntable t[p,1] = (0,0) (10,50)\ny[R,N] = LOOKUP(t, 5)",
+                "y[q,3]",
+                &[50.0],
+            ),
             // An element with an equation of its own, and the rest.
             ("y[D] = x[D] * 10\ny[b] = 5", "y[b]", &[5.0]),
             ("y[D] = x[D] * 10\ny[b] = 5", "y[c]", &[40.0]),
@@ -275,6 +295,82 @@ fn reductions() {
             ("y[a] = 7\ny[a,b] = 5", "y[b]", &[0.0]),
         ],
     );
+}
+
+/// The table to look up in can be picked as the model runs, by what picks an
+/// element of any array: it gives what the values of all the tables, were they a
+/// variable, would give by that index, before the first and past the last too.
+#[test]
+fn a_table_is_picked_as_an_element_is() {
+    let head = "dim D = a b c\ndim E = p q\nrun 0 to 5 by 0.5 save 0.5\ni = TIME - 1\nj = 1 + INT(TIME) MOD 2\nx[D] = D / 4\nz = TIME / 6\nk[D] = 4 - D\ntable t[a] = (0,1) (1,2)\ntable t[b] = (0,5) (1,9)\ntable t[c] = (0,3) (0.5,30) (1,3)\ntable w[a,p] = (0,1) (1,2)\ntable w[a,q] = (0,10) (1,20)\ntable w[b,p] = (0,3) (1,4)\ntable w[b,q] = (0,30) (1,40)\ntable w[c,p] = (0,5) (1,6)\ntable w[c,q] = (0,50) (1,60)\none[D] = (0,1) (1,3)\nall[D,E] = (0,1) (1,3)";
+    for (picked, named) in [
+        ("y = LOOKUP(t[i], z)", "u[D] = LOOKUP(t[D], z)\ny = u[i]"),
+        ("y = LOOKUP(one[i], z)", "u[D] = LOOKUP(one, z)\ny = u[i]"),
+        (
+            "v[D] = LOOKUP(all[D - 1,j], z)\ny = v[b] + (IF v[a] > 0 THEN 100 ELSE 0)",
+            "u[E] = LOOKUP(one, z)\ny = u[j]",
+        ),
+        // An element's name is the element, whatever else has it.
+        ("b = 3\ny = LOOKUP(t[b], z)", "y = LOOKUP(t[D.b], z)"),
+        // Along one dimension, the other or both.
+        (
+            "y = LOOKUP(w[b,j], z)",
+            "u[E] = LOOKUP(w[b,E], z)\ny = u[j]",
+        ),
+        (
+            "y = LOOKUP(w[i,q], z)",
+            "u[D] = LOOKUP(w[D,q], z)\ny = u[i]",
+        ),
+        (
+            "y = LOOKUP(w[i,j], z)",
+            "u[D,E] = LOOKUP(w[D,E], z)\ny = u[i,j]",
+        ),
+        // For each element of an equation, by what each has.
+        (
+            "v[D] = LOOKUP(w[D,j], x[D])\ny = v[b]",
+            "u[D,E] = LOOKUP(w[D,E], x[D])\nv[D] = u[D,j]\ny = v[b]",
+        ),
+        (
+            "v[D] = LOOKUP(t[k[D]], x[D] + z)\ny = v[a]",
+            "y = LOOKUP(t[c], x[a] + z)",
+        ),
+        // In a reduction, and with one in what is looked up.
+        (
+            "y = SUM(LOOKUP(w[*,j], x[*]))",
+            "u[D,E] = LOOKUP(w[D,E], x[D])\ny = SUM(u[*,j])",
+        ),
+        (
+            "y = SUM(LOOKUP(t[k[*]], x[*]))",
+            "y = LOOKUP(t[c], x[a]) + LOOKUP(t[b], x[b]) + LOOKUP(t[a], x[c])",
+        ),
+        (
+            "y = LOOKUP(t[j], SUM(x[*]) / 2) + PREVIOUS(LOOKUP(t[j], z), 7)",
+            "u[D] = LOOKUP(t[D], SUM(x[*]) / 2)\no[D] = LOOKUP(t[D], z)\ny = u[j] + PREVIOUS(o[j], 7)",
+        ),
+        (
+            "y = LOOKUP_EXTRAPOLATE(t[j], 2 + z) + LOOKUP_FORWARD(t[j], z)",
+            "u[D] = LOOKUP_EXTRAPOLATE(t[D], 2 + z)\no[D] = LOOKUP_FORWARD(t[D], z)\ny = u[j] + o[j]",
+        ),
+    ] {
+        let run = |text: &str, compile: &dyn Fn(&str) -> Result<_, Vec<Finding>>| {
+            let text = format!("{head}\n{text}");
+            let (compiled, specs) = compile(&text).unwrap_or_else(|f| panic!("{text}\n{f:?}"));
+            let mut run = Run::new(compiled, specs).unwrap();
+            run.to_end().unwrap();
+            let bits = series(&run, "y").into_iter();
+            bits.map(|v| if v.is_nan() { 0 } else { v.to_bits() })
+                .collect::<Vec<_>>()
+        };
+        let named = run(named, &|text| compile(text, Limits::default()));
+        for limits in [Limits::default(), in_loops(), in_parts()] {
+            assert_eq!(
+                run(picked, &|text| compile(text, limits)),
+                named,
+                "{picked}"
+            );
+        }
+        assert_eq!(run(picked, &compile_alone), named, "{picked}");
+    }
 }
 
 #[test]
@@ -287,6 +383,12 @@ fn functions_that_give_arrays() {
             (
                 "y[D] = VECTOR SORT ORDER(IF D = 1 THEN 0/0 ELSE x[D], 1)",
                 "y[c]",
+                &[0.0],
+            ),
+            // What is no number is after all that are, whichever way they go.
+            (
+                "y[D] = VECTOR SORT ORDER(IF D = 2 THEN 0/0 ELSE x[D], -1)",
+                "y[b]",
                 &[0.0],
             ),
             ("y[D] = RANK(x[D], -1)", "y[a]", &[3.0]),
@@ -343,11 +445,49 @@ fn functions_that_give_arrays() {
     assert!([u, v, w].iter().all(|x| x.fract() == 0.0));
 }
 
+/// Two who ask for 10 each, where there is 10: by two like curves the price is where
+/// one is as far above half of its request as the other is below.
+#[test]
+fn an_allocation_by_the_width_and_the_elasticity_of_a_curve() {
+    let text = |kind: u32, priorities: [f64; 2], width: f64, extra: f64| {
+        let [u, v] = priorities;
+        format!(
+            "dim B = u v\ndim T = 4\nr[B] = 10\np[u,T.1] = {kind}\np[u,T.2] = {u}\np[u,T.3] = {width}\np[u,T.4] = {extra}\n\
+             p[v,T.1] = {kind}\np[v,T.2] = {v}\np[v,T.3] = {width}\np[v,T.4] = {extra}\n\
+             y[B] = ALLOCATE AVAILABLE(r[B], p[B,1], 10)"
+        )
+    };
+    // Exponential, of width 2: at the price 2, which is 1 from each priority.
+    let exponential = text(4, [1.0, 3.0], 2.0, 0.0);
+    let below = 5.0 * f64::exp(-0.5);
+    // Of an elasticity of 1: at the price 0.5, where 0.25 / 0.5 is one over 1 / 0.5.
+    let elastic = text(5, [0.25, 1.0], 1.0, 1.0);
+    let nothing = text(5, [0.0, 1.0], 1.0, 1.0).replace(", 10)", ", 5)");
+    // A fixed quantity in whole numbers is what is whole of it, or nothing.
+    let fixed = "dim B = u v\ndim T = 4\nr[u] = 2.5\nr[v] = 10\n\
+                 p[B,T] = IF T = 1 THEN 10 ELSE IF T = 2 THEN 9 - 4 * B ELSE IF T = 3 THEN 1 ELSE 0\n\
+                 y[B] = ALLOCATE AVAILABLE(r[B], p[B,1], 5)";
+    check(&[
+        (&exponential, "y[u]", &[below]),
+        (&exponential, "y[v]", &[10.0 - below]),
+        (&elastic, "y[u]", &[10.0 / 3.0]),
+        (&elastic, "y[v]", &[20.0 / 3.0]),
+        (fixed, "y[u]", &[2.0]),
+        (fixed, "y[v]", &[0.0]),
+        // The part of it that is no whole one needs nothing.
+        (&fixed.replace(", 5)", ", 2.2)"), "y[u]", &[2.0]),
+        // One of no priority gets nothing while there is a price.
+        (&nothing, "y[u]", &[0.0]),
+        (&nothing, "y[v]", &[5.0]),
+    ]);
+}
+
 /// An argument of an array function means what a variable that holds it would:
 /// everything in it moves with the element.
 #[test]
 fn an_argument_is_what_a_variable_of_it_would_be() {
-    let head = "dim D = a b c\ndim P = b c of D\ndim E = p q\ndim F = c a b\nmap F -> D: c=c a=a b=b\nx[a] = 30\nx[b] = 20\nx[c] = 11\ns[D] = x[D] * 10\nw[F] = x[F]\nm[D,E] = IF E = 1 THEN x[D] ELSE x[D] * D\npr[D] = 4 - D";
+    let head = "dim D = a b c\ndim P = b c of D\ndim E = p q\ndim F = c a b\nmap F -> D: c=c a=a b=b\nx[a] = 30\nx[b] = 20\nx[c] = 11\ns[D] = x[D] * 10\nw[F] = x[F]\nm[D,E] = IF E = 1 THEN x[D] ELSE x[D] * D\npr[D] = 4 - D\n\
+        dim Big = d e f h\ndim Few = d e f of Big\nmap Few -> D:\ndim Turned = d f e\nmap Turned -> D: d=b f=a e=c\ndim Same = b c a\nu[Few] = 20 + 5 * SIN(Few * 2)\nv[Big] = 20 + 5 * SIN(Big * 3)\no[Same] = 20 + 5 * SIN(Same * 4)";
     let functions = [
         "VECTOR SORT ORDER(#, 1)",
         "RANK(#, 1)",
@@ -367,6 +507,28 @@ fn an_argument_is_what_a_variable_of_it_would_be() {
         "x[D] * PREVIOUS(D, D)",
         "x[D - 1] * D",
         "m[D,q]",
+        // A star goes with the equation's element, of whichever dimension it is.
+        "x[*]",
+        "x[*] * D",
+        "x[1:3]",
+        "w[*]",
+        "w[1:3]",
+        "w[*] * D",
+        "x[D] * w[*]",
+        "w[*] * x[*]",
+        "x[*] * w",
+        "m[*,q]",
+        "SUM(m)",
+        "u[*]",
+        "u[*] * D",
+        "x[*] * u[*] * w[F]",
+        "u[*:Turned]",
+        "v[*:Few]",
+        "v[*:Few] * x[*]",
+        // One that only has the same elements, in another order.
+        "o[*]",
+        "o[*] * D",
+        "x[D] * o[*]",
     ] {
         for function in functions {
             let run = |inside: &str| {
@@ -425,6 +587,17 @@ fn an_argument_is_what_a_variable_of_it_would_be() {
                 &[1.0],
             ),
             ("y[E,D] = VECTOR SORT ORDER(m[D,E], 1)", "y[p,a]", &[0.0]),
+            // Numbered dimensions of one length go together.
+            (
+                "dim N = 3\ndim Oth = 3\nl[Oth] = SIN(Oth * 2)\ny[N] = RANK(l[*], 1)",
+                "y[1]",
+                &[3.0],
+            ),
+            (
+                "dim N = 3\ndim Oth = 3\nl[Oth,N] = SIN(5 * Oth + 7 * N)\ny[N,Oth] = RANK(l[*,*], 1)",
+                "y[3,3]",
+                &[1.0],
+            ),
         ],
     );
     refuse_with(
@@ -445,6 +618,28 @@ fn an_argument_is_what_a_variable_of_it_would_be() {
                 "y[P] = ALLOCATE BY PRIORITY(x[P], pr, 2, 1, 50)",
                 Dimensions,
                 "the priorities are over more than the requests",
+            ),
+            // A part has no element for each of the equation's.
+            (
+                "y[D] = RANK(x[1:2], 1)",
+                Dimensions,
+                "3 elements of 'd' and 2: give each as many",
+            ),
+            (
+                "y[D] = RANK(w[1:2], 1)",
+                Dimensions,
+                "3 elements of 'f' and 2: give each as many",
+            ),
+            // A line for each element of another dimension is no one number.
+            (
+                "l[D,F] = D * F\ny[D] = RANK(l[*,*], 1)",
+                Dimensions,
+                "an array over 'f' where one value belongs",
+            ),
+            (
+                "l[D,F] = D * F\ny[F] = RANK(l[*,*], 1)",
+                Dimensions,
+                "an array over 'd' where one value belongs",
             ),
         ],
     );
@@ -662,9 +857,9 @@ fn a_map_in_a_reduction_is_a_variable_first() {
 
 /// A reduction of one array over a range whose ends the model works out (XMILE
 /// 1.0, section 3.7.1.2, which does not say what an end outside the dimension
-/// or a range of nothing is). It is what the bytecode VM gives: an end is cut to
-/// a whole number and to the dimension, one that is no number is before the
-/// first, and of nothing the sum and the size are 0 and the rest no number.
+/// or a range of nothing is). The rules are Simlin's own: an end is cut to a whole
+/// number and to the dimension, one that is no number is before the first, and of
+/// nothing the sum and the size are 0 and the rest no number.
 #[test]
 fn a_range_whose_ends_move() {
     let head = "dim D = a b c e\nx[a] = 10\nx[b] = 20\nx[c] = 40\nx[e] = 80";
@@ -783,6 +978,9 @@ fn a_part_by_a_second_name() {
     let head =
         "dim N = 5\ndim P = 3 of N\ndim E = p q\nx[E,N] = E * 10 + N + TIME * 0\ny[E,P] = x[E,P]";
     check(&[(head, "y[q,1]", &[21.0]), (head, "y[q,3]", &[23.0])]);
+    let both = "dim N = 5\ndim P = 3 of N\ndim M = 4\ndim Q = 2 of M\n\
+                x[N,M] = N * 10 + M + TIME * 0\ny[P,Q] = x[P,Q]";
+    check(&[(both, "y[2,1]", &[21.0]), (both, "y[3,2]", &[32.0])]);
 }
 
 /// What an allocation is: nobody gets more than was asked for, together they get
@@ -1036,7 +1234,7 @@ fn a_row_for_each_element_of_the_other_dimensions() {
 /// the same names, or that they are mapped to, in whichever order.
 #[test]
 fn a_priority_goes_with_the_request_of_its_name() {
-    let head = "dim Farm = f1 f2 f3\ndim Order = f3 f1 f2\ndim Again = f1 f2 f3\ndim Owner = o1 o2 o3\ndim Turned = u1 u2 u3\ndim Other = f1 f2 g\nmap Owner -> Farm:\nmap Turned -> Farm: u1=f3 u2=f2 u3=f1\ndim Row = 3\ndim Col = 3\ndemand[Farm] = 10\nwant[Row,Col] = 10\nturned[Col,Row] = Col * 10 + Row";
+    let head = "dim Farm = f1 f2 f3\ndim Order = f3 f1 f2\ndim Again = f1 f2 f3\ndim Owner = o1 o2 o3\ndim Turned = u1 u2 u3\ndim Other = f1 f2 g\nmap Owner -> Farm:\nmap Turned -> Farm: u1=f3 u2=f2 u3=f1\ndim Row = 3\ndim Col = 3\ndemand[Farm] = 10\nwant[Row,Col] = 10\nflipped[Col,Row] = Col * 10 + Row";
     for (over, element) in [
         ("Farm", "f1"),
         ("Again", "f1"),
@@ -1051,13 +1249,18 @@ fn a_priority_goes_with_the_request_of_its_name() {
             );
             check_with(head, &[(&text, "y[f1]", &[10.0]), (&text, "y[f3]", &[0.0])]);
         }
+        // In a reduction too: a stock of 10 is all given to `f1`, who has 100 of it.
+        let text = format!(
+            "prio[{over}] = IF {over} = {over}.{element} THEN 9 ELSE 1\nworth[Farm] = IF Farm = 1 THEN 100 ELSE 1\ny = SUM(ALLOCATE BY PRIORITY(demand[*] * worth[*] / worth[*], prio[*], 0, 1, 10) * worth[*])"
+        );
+        check_with(head, &[(&text, "y", &[1000.0])]);
     }
     check_with(
         head,
         &[
             // The same dimensions in another order are not another's.
             (
-                "y[Row,Col] = ALLOCATE BY PRIORITY(want[*,*], turned[*,*], 0, 1, 10)",
+                "y[Row,Col] = ALLOCATE BY PRIORITY(want[*,*], flipped[*,*], 0, 1, 10)",
                 "y[2,3]",
                 &[10.0],
             ),
@@ -1074,7 +1277,7 @@ fn a_priority_goes_with_the_request_of_its_name() {
                 &[5.0],
             ),
             (
-                "dim Kind = kind priority width extra\npp[Order,Kind] = IF Kind = 2 THEN IF Order = 2 THEN 9 ELSE 1 ELSE 1\ny[Farm] = ALLOCATE AVAILABLE(demand[Farm], pp[Order,kind], 10)",
+                "dim Kind = curve priority width extra\npp[Order,Kind] = IF Kind = 2 THEN IF Order = 2 THEN 9 ELSE 1 ELSE 1\ny[Farm] = ALLOCATE AVAILABLE(demand[Farm], pp[Order,curve], 10)",
                 "y[f1]",
                 &[10.0],
             ),
@@ -1090,70 +1293,66 @@ fn a_priority_goes_with_the_request_of_its_name() {
     );
 }
 
-/// What an argument is sorted along: the last dimension of the widest array in
-/// it, or of all of them in the order they are written where none has the
-/// others' dimensions.
+/// What an argument is sorted along: the last dimension of the array in it that has all
+/// the others'. Where none has, or two have and end with different ones, only the order
+/// of writing would say, and it is refused.
 #[test]
-fn a_sort_is_along_the_last_dimension_that_is_written() {
-    let head = "dim A = p q\ndim B = u v w\na[p] = 1\na[q] = 2\nb[u] = 30\nb[v] = 10\nb[w] = 20\nm[A,B] = b[B] * a[A]\ns[A,A] = 5\ns[p,q] = 3\ns[q,p] = 7";
+fn a_sort_is_along_the_last_dimension_that_an_array_says() {
+    let head = "dim I = p q\ndim J = u v w\na[p] = 1\na[q] = 2\nb[u] = 30\nb[v] = 10\nb[w] = 20\nm[I,J] = b[J] * a[I]\nt[J,I] = m[I,J]\ns[I,I] = 5\ns[p,q] = 3\ns[q,p] = 7";
+    let [over_b, over_a] = [("y[q,v]", 2.0), ("y[q,v]", 1.0)];
+    for (argument, (name, is)) in [
+        ("a[I] + m[I,J]", over_b),
+        ("m[I,J] + a[I]", over_b),
+        ("b[J] + m[I,J]", over_b),
+        ("m[I,J] * a[*]", over_b),
+        ("m[*,*] + b[*] * a[*]", over_b),
+        ("m[I,J] + I * J", over_b),
+        ("m[I,J] * m[I,J]", over_b),
+        ("m[I,J] + t[u,I]", over_b),
+        ("a[I] + t[J,I]", over_a),
+        ("t[J,I] + b[J]", over_a),
+        ("m'", over_a),
+    ] {
+        let equation = format!("y[I,J] = VECTOR SORT ORDER({argument}, 1)");
+        check_with(head, &[(&equation, name, &[is])]);
+    }
     check_with(
         head,
         &[
-            (
-                "y[A,B] = VECTOR SORT ORDER(a[A] + b[B], 1)",
-                "y[q,u]",
-                &[1.0],
-            ),
-            (
-                "y[A,B] = VECTOR SORT ORDER(a[A] + b[B], 1)",
-                "y[q,v]",
-                &[2.0],
-            ),
-            (
-                "y[A,B] = VECTOR SORT ORDER(b[B] + a[A], 1)",
-                "y[p,v]",
-                &[0.0],
-            ),
-            (
-                "y[A,B] = VECTOR SORT ORDER(b[B] + a[A], 1)",
-                "y[q,v]",
-                &[1.0],
-            ),
-            (
-                "y[A,B] = VECTOR SORT ORDER(a[A] + m[A,B], 1)",
-                "y[q,v]",
-                &[2.0],
-            ),
-            (
-                "y[A,B] = VECTOR SORT ORDER(b[B] + m[A,B], 1)",
-                "y[q,v]",
-                &[2.0],
-            ),
-            (
-                "y[A,B] = VECTOR SORT ORDER(a[*] + b[*], 1)",
-                "y[q,v]",
-                &[2.0],
-            ),
-            (
-                "y[A,B] = VECTOR SORT ORDER(b[*] + a[*], 1)",
-                "y[q,v]",
-                &[1.0],
-            ),
-            (
-                "y[A,B] = VECTOR SORT ORDER(a[A] + b[*], 1)",
-                "y[q,v]",
-                &[2.0],
-            ),
-            (
-                "y[A,B] = VECTOR SORT ORDER(b[*] + a[A], 1)",
-                "y[q,v]",
-                &[1.0],
-            ),
             // The rows are 5 3 and 7 5, and the columns 5 7 and 3 5.
-            ("y[A,A] = VECTOR SORT ORDER(s[A,A], 1)", "y[p,q]", &[0.0]),
-            ("y[A,A] = VECTOR SORT ORDER(s[A,A], 1)", "y[p,p]", &[1.0]),
-            ("y[A,A] = VECTOR SORT ORDER(s[A,A], 1)", "y[q,p]", &[1.0]),
+            ("y[I,I] = VECTOR SORT ORDER(s[I,I], 1)", "y[p,q]", &[0.0]),
+            ("y[I,I] = VECTOR SORT ORDER(s[I,I], 1)", "y[p,p]", &[1.0]),
+            ("y[I,I] = VECTOR SORT ORDER(s[I,I], 1)", "y[q,p]", &[1.0]),
         ],
+    );
+    let says = "and only the order of writing says which it goes along";
+    for argument in [
+        "a[I] + b[J]",
+        "b[J] + a[I]",
+        "a[*] * b[*]",
+        "b * a",
+        "a[I] * J",
+        "IF a[I] > 1 THEN b[J] ELSE 0",
+        "m[I,J] + t[J,I]",
+        "t[J,I] + m[I,J]",
+    ] {
+        for function in [
+            "VECTOR SORT ORDER(#, 1)",
+            "RANK(#, 1)",
+            "ALLOCATE BY PRIORITY(#, #, 1, 1, 9)",
+        ] {
+            let equation = format!("y[I,J] = {}", function.replace('#', argument));
+            refuse_with(head, &[(&equation, FindingKind::Dimensions, says)]);
+        }
+    }
+    // In a sum the star is the sum's, and still another dimension than the equation's.
+    for line in ["b[*] * a[I]", "a[I] * b[*]"] {
+        let equation = format!("y[I] = SUM(RANK({line}, 1))");
+        refuse_with(head, &[(&equation, FindingKind::Dimensions, says)]);
+    }
+    check_with(
+        head,
+        &[("y[I] = SUM(RANK(b[*] * SUM(a[*]), 1))", "y[p]", &[6.0])],
     );
 }
 
@@ -1276,7 +1475,7 @@ fn two_dimensions_in_a_sum_are_two() {
 /// a mapping, or not at all.
 #[test]
 fn dimensions_that_have_nothing_to_do_with_each_other() {
-    let head = "dim D = a b c\ndim E = p q r\ndim F = c a b\ndim G = a b\ndim N = 5\ndim M = 3\ndim K = 2 of N\nx[D] = D * 10\nz[E] = E\nn[N] = N * 10";
+    let head = "dim D = a b c\ndim E = p q r\ndim F = c a b\ndim G = a b\ndim N = 5\ndim M = 3\ndim K = 2 of N\nx[D] = D * 10\nz[E] = E\nnum[N] = N * 10";
     refuse_with(
         head,
         &[
@@ -1307,7 +1506,7 @@ fn dimensions_that_have_nothing_to_do_with_each_other() {
             ),
             // Numbers are not names.
             ("y[M] = x[M]", Dimensions, "has no element for '1'"),
-            ("y[D] = n[D]", Dimensions, "has no element for 'a'"),
+            ("y[D] = num[D]", Dimensions, "has no element for 'a'"),
             (
                 "y[G] = x",
                 Dimensions,
@@ -1337,19 +1536,52 @@ fn dimensions_that_have_nothing_to_do_with_each_other() {
             ("y[F] = x[F]", "y[c]", &[30.0]),
             ("stock y[F] = 0 + x", "y[b]", &[0.0, 20.0, 40.0]),
             ("y[G] = x[G]", "y[b]", &[20.0]),
-            ("y[K] = n[K] + SUM(n[*:K])", "y[2]", &[50.0]),
-            ("y = SUM(n[*:M])", "y", &[60.0]),
+            ("y[K] = num[K] + SUM(num[*:K])", "y[2]", &[50.0]),
+            ("y = SUM(num[*:M])", "y", &[60.0]),
             // What the text says to read by place is.
             ("y[E] = x[E + 0]", "y[q]", &[20.0]),
-            ("y[E] = n[2:4]", "y[r]", &[40.0]),
-            ("y[E] = n[2:3]", "y[r]", &[NAN]),
-            ("y[E] = n[1:5]", "y[r]", &[30.0]),
+            ("y[E] = num[2:4]", "y[r]", &[40.0]),
+            ("y[E] = num[2:3]", "y[r]", &[NAN]),
+            ("y[E] = num[1:5]", "y[r]", &[30.0]),
             // Of a range of its own dimension, an equation reads the element of
             // its own that the range has.
-            ("y[N] = n[2:4]", "y[1]", &[NAN]),
-            ("y[N] = n[2:4]", "y[3]", &[30.0]),
+            ("y[N] = num[2:4]", "y[1]", &[NAN]),
+            ("y[N] = num[2:4]", "y[3]", &[30.0]),
         ],
     );
+}
+
+/// A range beside a dimension that has just its elements is read by their names, and
+/// beside one that has others and none of the same names by the order. One that has
+/// some of the names at other places can mean either, and is refused.
+#[test]
+fn a_range_has_one_reading_or_is_refused() {
+    let head = "dim D = a b c\ndim P = a b of D\ndim T = b c of D\ndim U = b c\ndim R = b a\n\
+        dim Q = q r\ndim E = e1 e2 e3\nmap E -> D: e1=a e2=b e3=c\n\
+        x[D.a] = 29\nx[D.b] = 11\nx[D.c] = 20\nw[E.e1] = 30\nw[E.e2] = 10\nw[E.e3] = 20\n";
+    for (equation, first, second) in [
+        ("y[P] = x[a:b]", ("y[a]", 29.0), ("y[b]", 11.0)),
+        ("y[R] = x[a:b]", ("y[a]", 29.0), ("y[b]", 11.0)),
+        ("y[T] = x[b:c]", ("y[b]", 11.0), ("y[c]", 20.0)),
+        ("y[T] = w[e2:e3]", ("y[b]", 10.0), ("y[c]", 20.0)),
+        ("y[Q] = x[a:b]", ("y[q]", 29.0), ("y[r]", 11.0)),
+        ("y[D] = x[b:c]", ("y[a]", NAN), ("y[b]", 11.0)),
+        ("y[R] = RANK(w[e1:e2], 1)", ("y[a]", 2.0), ("y[b]", 1.0)),
+    ] {
+        let text = format!("{head}{equation}");
+        check(&[(&text, first.0, &[first.1]), (&text, second.0, &[second.1])]);
+    }
+    for equation in [
+        "y[T] = x[a:b]",
+        "y[U] = x[a:b]",
+        "y[T] = w[e1:e2]",
+        "y[T] = RANK(w[e1:e2], 1)",
+        "y[T] = VECTOR ELM MAP(w[e1], x[a:b])",
+    ] {
+        let of = if equation.contains("[U]") { 'u' } else { 't' };
+        let says = format!("has other elements by the names of '{of}' than by their order");
+        refuse(&[(&format!("{head}{equation}"), FindingKind::Dimensions, &says)]);
+    }
 }
 
 /// Two reductions of one number over different dimensions are two values.

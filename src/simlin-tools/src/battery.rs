@@ -97,8 +97,9 @@ use simlin_base::ast::{BinaryOp, Expr0, IndexExpr0, Literal, UnaryOp};
 use simlin_base::builtins::UntypedBuiltinFn;
 use simlin_base::common::{Canonical, Ident};
 use simlin_base::datamodel::{self, Equation, UnitMap, Variable};
-use simlin_base::lexer::LexerType;
 use simlin_base::results::Results;
+use simlin_engine::DiagnosticCategory;
+use simlin_engine::units::UnitReader;
 
 use super::behavior::{
     BehaviorMode, Damping, Direction, ModeKind, Shape, magnitude, residue_bound, shape_at,
@@ -114,16 +115,13 @@ use super::series::{
     scale_in_run,
 };
 use super::variables::NotFound;
-use super::{
-    DiagnosticCategoryName, ResolvedModel, Session, ToolError, Workspace, names, resolve_model,
-};
+use super::{DiagnosticCategoryName, Session, ToolError, Workspace, names, resolve_model};
 
 /// The most targets and recorded variables a call names.
 pub(crate) const MAX_TARGETS: usize = 12;
 
 /// The most constants a disturbance test steps by default, those that reach
-/// the most stocks first: each is a loop analysis, which compiles under the
-/// LTM overlay.
+/// the most stocks first: each is a loop analysis.
 pub(crate) const MAX_DEFAULT_DISTURBANCES: usize = 3;
 
 /// A stock's estimated integration error, as a fraction of its scale, up to
@@ -192,7 +190,7 @@ pub(crate) const MATERIAL_CHANGE: f64 = 0.05;
 const CONVERSION_TOLERANCE: f64 = 1e-6;
 
 /// The stdlib input port a delay's, a smooth's or a trend's time is wired to
-/// (`module_functions::stdlib_args`).
+/// (`builtins::stdlib_args`).
 const TIME_PORT: &str = "delay_time";
 
 /// The units of time a constant's units may be, besides the model's own,
@@ -728,11 +726,11 @@ struct Reading<'m> {
 }
 
 impl<'m> Reading<'m> {
-    fn of(ws: &Workspace<'_>, resolved: &ResolvedModel<'m>, base: &Run) -> Reading<'m> {
-        let graph = Graph::of(ws.db, resolved);
-        let units = Units::of(ws, resolved);
-        let parsed = Parsed::of(resolved.model);
-        let roles = Roles::of(resolved.model, &graph, &units, &parsed, base);
+    fn of(ws: &Workspace<'_>, model: &'m datamodel::Model, base: &Run) -> Reading<'m> {
+        let graph = Graph::of(ws.project, model);
+        let units = Units::of(ws.project, model);
+        let parsed = Parsed::of(model);
+        let roles = Roles::of(model, &graph, &units, &parsed, base);
         Reading {
             graph,
             parsed,
@@ -746,7 +744,7 @@ impl<'m> Reading<'m> {
 pub(crate) fn recheck(
     session: &mut Session,
     ws: &mut Workspace<'_>,
-    resolved: &ResolvedModel<'_>,
+    model: &datamodel::Model,
     id: &str,
 ) -> Result<Outcome, String> {
     let Some(record) = session.checks.checks.get(id) else {
@@ -758,7 +756,6 @@ pub(crate) fn recheck(
         return Ok(record.outcome);
     }
     let (key, record_names, given) = (record.key.clone(), record.record.clone(), record.given);
-    let model = resolved.model;
     let target = key
         .variable
         .as_deref()
@@ -787,12 +784,12 @@ pub(crate) fn recheck(
         .iter()
         .map(|name| (name.clone(), given))
         .collect();
-    let reading = Reading::of(ws, resolved, &base);
+    let reading = Reading::of(ws, model, &base);
     // A check that stopped for other work answers with the stop's words;
     // the verifier stops at the next citation, while the work still waits.
     let stopped = |err: ToolError| err.error;
     let checks = match key.test {
-        TestName::Units => vec![units_check(&mut session.evidence, ws, resolved)],
+        TestName::Units => vec![units_check(&mut session.evidence, ws, model)],
         TestName::ExtremeConditions => {
             extreme_conditions(ws, model, &base, &reading, &targets, &given)
                 .map_err(stopped)?
@@ -808,7 +805,7 @@ pub(crate) fn recheck(
             &mut session.runs,
             &mut session.evidence,
             ws,
-            resolved,
+            model,
             &base,
             &targets,
             &record,
@@ -818,7 +815,7 @@ pub(crate) fn recheck(
             &mut session.runs,
             &mut session.evidence,
             ws,
-            resolved,
+            model,
             &base,
             &reading.roles,
             &targets,
@@ -958,7 +955,7 @@ fn nothing_read(model: &datamodel::Model) -> String {
 }
 
 /// Whether the model declares units on any variable. Unit checking is opt-in
-/// by declaring them (`db::units::check_model_units`), so a model that
+/// by declaring them (`simlin_engine::units::check`), so a model that
 /// declares none has no unit diagnostics from its equations, whatever they
 /// are; a broken unit definition is the project's and is reported anyway.
 fn declares_units(model: &datamodel::Model) -> bool {
@@ -1009,8 +1006,7 @@ pub(crate) fn run_tests(
             )));
         }
     }
-    let resolved = resolve_model(ws.project, ws.db, &session.model_name)?;
-    let model = resolved.model;
+    let model = resolve_model(ws.project, &session.model_name)?;
     let mut not_found = Vec::new();
     let targets = resolve_all(model, &input.targets, &mut not_found);
     let record = if input.record.is_empty() {
@@ -1068,7 +1064,7 @@ pub(crate) fn run_tests(
         Err(err) if err.is_interrupted() => return Err(err),
         current => current
             .map(|base| {
-                let reading = Reading::of(ws, &resolved, &base);
+                let reading = Reading::of(ws, model, &base);
                 (base, reading)
             })
             .map_err(|err| err.error),
@@ -1081,7 +1077,7 @@ pub(crate) fn run_tests(
             // A unit definition is the project's: one that is broken is
             // an error whether or not a variable declares units.
             (TestName::Units, _) => {
-                let check = units_check(&mut session.evidence, ws, &resolved);
+                let check = units_check(&mut session.evidence, ws, model);
                 if check.result.diagnostics.is_empty() && !declares_units(model) {
                     Err(
                         "the model declares no units, so there is nothing to check: units are \
@@ -1133,7 +1129,7 @@ pub(crate) fn run_tests(
                 &mut session.runs,
                 &mut session.evidence,
                 ws,
-                &resolved,
+                model,
                 base,
                 &targets,
                 &record,
@@ -1160,7 +1156,7 @@ pub(crate) fn run_tests(
                     &mut session.runs,
                     &mut session.evidence,
                     ws,
-                    &resolved,
+                    model,
                     base,
                     &reading.roles,
                     &targets,
@@ -1494,18 +1490,15 @@ struct Read {
 }
 
 impl Graph {
-    fn of(db: &simlin_engine::db::SimlinDb, resolved: &ResolvedModel<'_>) -> Graph {
+    fn of(project: &datamodel::Project, model: &datamodel::Model) -> Graph {
         let mut readers: HashMap<String, Vec<Read>> = HashMap::new();
-        for read in
-            crate::model_reads::model_reads(db, resolved.source_model, resolved.source_project)
-        {
+        for read in crate::model_reads::model_reads(project, model) {
             readers.entry(read.from).or_default().push(Read {
                 reader: read.to,
                 start_only: read.start_only,
             });
         }
-        let stocks = resolved
-            .model
+        let stocks = model
             .variables
             .iter()
             .filter(|v| matches!(v, Variable::Stock(_)))
@@ -1575,12 +1568,12 @@ impl Graph {
 /// The units of a model's variables, as the project's unit definitions read
 /// them.
 struct Units {
-    ctx: simlin_engine::units::Context,
+    declared: UnitReader,
     /// Each unit of time a constant's units may be: the model's own time
     /// units, and the units of time the engine knows.
     time: Vec<UnitMap>,
-    /// The model's own unit of time, as the unit pass reads it
-    /// (`units_check::model_time_units`): the one DT is in.
+    /// The model's own unit of time, as the unit check reads it: the one DT is
+    /// in.
     model_time: UnitMap,
     /// The units of time the engine knows, each with its length in seconds.
     seconds: Vec<(UnitMap, f64)>,
@@ -1590,38 +1583,28 @@ struct Units {
 }
 
 impl Units {
-    fn of(ws: &Workspace<'_>, resolved: &ResolvedModel<'_>) -> Units {
-        let ctx = simlin_engine::db::project_units_context(ws.db, resolved.source_project).clone();
+    fn of(project: &datamodel::Project, model: &datamodel::Model) -> Units {
+        let declared = UnitReader::new(project);
         let seconds: Vec<(UnitMap, f64)> = TIME_UNITS
             .iter()
-            .map(|&(unit, seconds)| (ctx.resolve_name(unit), seconds))
+            .map(|&(unit, seconds)| (declared.named(unit), seconds))
             .collect();
         let mut time: Vec<UnitMap> = seconds.iter().map(|(unit, _)| unit.clone()).collect();
-        let model_time = simlin_engine::units_check::model_time_units(&ctx);
+        let model_time = declared.time();
         // A clock declared dimensionless is no unit a constant can be in.
         if !model_time.is_empty() && !time.contains(&model_time) {
             time.push(model_time.clone());
         }
-        let model_name = simlin_base::canonicalize(&resolved.model.name).into_owned();
-        let warned = simlin_engine::db::collect_all_diagnostics(
-            ws.db,
-            resolved.source_project,
-            simlin_engine::db::LtmOverlay::Off,
-        )
-        .into_iter()
-        .filter(|d| {
-            simlin_base::canonicalize(&d.model) == model_name
-                && matches!(
-                    d.category(),
-                    simlin_engine::db::DiagnosticCategory::UnitConsistency
-                        | simlin_engine::db::DiagnosticCategory::UnitInference
-                )
-        })
-        .filter_map(|d| d.owner.or(d.variable))
-        .map(|name| simlin_base::canonicalize(&name).into_owned())
-        .collect();
+        let model_name = simlin_base::canonicalize(&model.name).into_owned();
+        let warned = simlin_engine::units::check(project)
+            .into_iter()
+            .filter(|d| simlin_base::canonicalize(&d.model) == model_name)
+            .filter(|d| d.category() == DiagnosticCategory::UnitConsistency)
+            .filter_map(|d| d.variable)
+            .map(|name| simlin_base::canonicalize(&name).into_owned())
+            .collect();
         Units {
-            ctx,
+            declared,
             time,
             model_time,
             seconds,
@@ -1662,13 +1645,7 @@ impl Units {
 
     /// A variable's units, when it declares units that parse.
     fn of_variable(&self, var: &Variable) -> Option<UnitMap> {
-        let units = var.get_units()?;
-        if units.trim().is_empty() {
-            return None;
-        }
-        simlin_engine::units::parse_units(&self.ctx, Some(units))
-            .ok()
-            .flatten()
+        self.declared.read(var.get_units()?)
     }
 
     fn is_time(&self, units: &UnitMap) -> bool {
@@ -1692,11 +1669,11 @@ impl Units {
     /// with a trailing `s` or without.
     fn readings(&self, name: &str) -> Vec<(f64, UnitMap)> {
         let resolve = |text: &str| -> Vec<UnitMap> {
-            let mut maps = vec![self.ctx.resolve_name(text)];
+            let mut maps = vec![self.declared.named(text)];
             if let Some(singular) = text.strip_suffix('s')
                 && !singular.is_empty()
             {
-                maps.push(self.ctx.resolve_name(singular));
+                maps.push(self.declared.named(singular));
             }
             maps
         };
@@ -1741,7 +1718,7 @@ impl<'m> Parsed<'m> {
             };
             let parsed: Vec<Expr0> = texts
                 .into_iter()
-                .filter_map(|text| Expr0::new(text, LexerType::Equation).ok().flatten())
+                .filter_map(|text| Expr0::new(text).ok().flatten())
                 .map(|expr| normalized(&expr))
                 .collect();
             equations.insert(
@@ -2160,7 +2137,7 @@ fn points_in_time(parsed: &Parsed<'_>) -> HashSet<String> {
             Expr0::App(UntypedBuiltinFn(name, args), _) => {
                 // The arguments that are times: STEP(height, time),
                 // RAMP(slope, start, end), PULSE(volume, first, interval),
-                // as `vm::step`, `vm::ramp` and `vm::pulse` read them.
+                // as XMILE 1.0 section 3.5.4 has them.
                 let times: &[usize] = match builtin_called(name) {
                     Some("step") | Some("pulse") => &[1],
                     Some("ramp") => &[1, 2],
@@ -2392,7 +2369,7 @@ fn is_unit_conversion(canonical: &str, declared: &UnitMap, values: &[f64], units
     let named = |unit: &str| {
         let singular = |text: &str| text.strip_suffix('s').unwrap_or(text).to_string();
         let is_unit = |text: &str| {
-            let map = units.ctx.resolve_name(text);
+            let map = units.declared.named(text);
             map.map.len() == 1 && map.map.get(unit) == Some(&1)
         };
         words.iter().any(|word| {
@@ -2863,14 +2840,12 @@ fn note_stages(found: &mut HashMap<String, TimeConstant>, name: &str, stages: f6
 /// for any other function.
 ///
 /// The engine's own tables say which: a stdlib module-function's time is the
-/// argument wired to the [`TIME_PORT`] port (`module_functions::stdlib_args`),
-/// and its stages are its model's stocks. The aliases the engine rewrites to
-/// one of those (`builtins::is_stdlib_module_function` without a descriptor:
-/// `DELAY`, `DELAYN`, `SMTHN`) take `(input, time, order, initial)`, as
-/// `builtins_visitor::rewrite_alias_module_call` reads them; `DELAY` has no
-/// order and is first order there.
+/// argument wired to the [`TIME_PORT`] port (`builtins::stdlib_args`),
+/// and its stages are its model's stocks. `DELAYN` and `SMTHN` take
+/// `(input, time, order, initial)`. `DELAY` spreads nothing: it gives what went in
+/// that time ago.
 fn time_argument(function: &str, args: &[Expr0]) -> Option<(usize, f64)> {
-    if let Some(ports) = simlin_base::module_functions::stdlib_args(function) {
+    if let Some(ports) = simlin_base::builtins::stdlib_args(function) {
         let index = ports.iter().position(|port| *port == TIME_PORT)?;
         let stages = simlin_base::stdlib::get(function).map_or(1, |model| {
             model
@@ -2881,13 +2856,10 @@ fn time_argument(function: &str, args: &[Expr0]) -> Option<(usize, f64)> {
         });
         return Some((index, stages.max(1) as f64));
     }
-    if !simlin_base::builtins::is_stdlib_module_function(function) {
+    if !matches!(function, "delayn" | "smthn") {
         return None;
     }
-    let order = match function {
-        "delay" => None,
-        _ => args.get(2).and_then(number).filter(|order| *order >= 1.0),
-    };
+    let order = args.get(2).and_then(number).filter(|order| *order >= 1.0);
     Some((1, order.unwrap_or(1.0)))
 }
 
@@ -2946,17 +2918,15 @@ fn reads_any(expr: &Expr0, names: &HashSet<String>) -> bool {
 }
 
 /// The units check: the engine's unit diagnostics, by id.
-fn units_check(evidence: &mut Evidence, ws: &Workspace<'_>, resolved: &ResolvedModel<'_>) -> Check {
+fn units_check(evidence: &mut Evidence, ws: &Workspace<'_>, model: &datamodel::Model) -> Check {
     let mut check = Check::new(TestName::Units, None, None);
     check.result.diagnostics = evidence
-        .report_diagnostics(ws, resolved)
+        .report_diagnostics(ws, model)
         .into_iter()
         .filter(|d| {
             matches!(
                 d.category,
-                DiagnosticCategoryName::UnitDefinition
-                    | DiagnosticCategoryName::UnitConsistency
-                    | DiagnosticCategoryName::UnitInference
+                DiagnosticCategoryName::UnitDefinition | DiagnosticCategoryName::UnitConsistency
             )
         })
         .map(|d| d.id)
@@ -3114,8 +3084,8 @@ fn extreme_conditions(
                     };
                     ws.yield_point()?;
                     match runs::execute(ws, model, &finer) {
-                        Ok(results) => {
-                            problems = watched.problems(model, &finer, &results);
+                        Ok(ran) => {
+                            problems = watched.problems(model, &finer, &ran.results);
                             if problems.is_empty() {
                                 artifacts += 1;
                             }
@@ -3571,7 +3541,7 @@ fn integration_error(
         };
         ws.yield_point()?;
         match runs::execute(ws, model, &plan) {
-            Ok(results) => Ok(Ok(Run::new(String::new(), 0, 0, plan, results))),
+            Ok(ran) => Ok(Ok(Run::new(String::new(), 0, 0, plan, ran))),
             Err(RunFailure::Stopped) => Err(ToolError::interrupted()),
             Err(RunFailure::Failed(reason)) => Ok(Err(reason)),
         }
@@ -4164,7 +4134,14 @@ fn sensitivity(
     }
     let plans: Vec<RunPlan> = planned.iter().map(|(_, plan)| plan.clone()).collect();
     let responded = runs::execute_values(ws, model, &plans, |plan, results| {
-        let run = Run::new(String::new(), 0, 0, plan.clone(), results);
+        let made = None;
+        let run = Run::new(
+            String::new(),
+            0,
+            0,
+            plan.clone(),
+            runs::Ran { results, made },
+        );
         responses(&run, base, model, record)
     })?;
     for ((mut check, _), responded) in planned.into_iter().zip(responded) {
@@ -4190,12 +4167,11 @@ fn loop_knockout(
     runs: &mut RunStore,
     evidence: &mut Evidence,
     ws: &mut Workspace<'_>,
-    resolved: &ResolvedModel<'_>,
+    model: &datamodel::Model,
     base: &Run,
     targets: &[&Variable],
     record: &[&Variable],
 ) -> Result<Vec<Check>, ToolError> {
-    let model = resolved.model;
     let key = runs.key(ws);
     targets
         .iter()
@@ -4248,14 +4224,14 @@ fn loop_knockout(
                 ..RunPlan::default()
             };
             ws.yield_point()?;
-            let results = match runs::execute(ws, model, &plan) {
-                Ok(results) => results,
+            let ran = match runs::execute(ws, model, &plan) {
+                Ok(ran) => ran,
                 Err(RunFailure::Stopped) => return Err(ToolError::interrupted()),
                 Err(RunFailure::Failed(reason)) => {
                     return Ok(check.not_run(format!("the check's run fails: {reason}")));
                 }
             };
-            let run = std::sync::Arc::new(Run::new(String::new(), ws.revision, key, plan, results));
+            let run = std::sync::Arc::new(Run::new(String::new(), ws.revision, key, plan, ran));
             let mut check = check;
             check.result.value = scalar.then(|| round(held[0].1));
             let found = responses(&run, base, model, record);
@@ -4266,7 +4242,7 @@ fn loop_knockout(
             } else {
                 Outcome::Observed
             };
-            match analysis_of(runs, ws, model, resolved.source_model, &run) {
+            match analysis_of(runs, ws, model, &run) {
                 Ok(analysis) => {
                     let (links, loops) = cut_of(evidence, &analysis, model);
                     check.result.cut_links = links;
@@ -4287,13 +4263,12 @@ fn disturbance(
     runs: &mut RunStore,
     evidence: &mut Evidence,
     ws: &mut Workspace<'_>,
-    resolved: &ResolvedModel<'_>,
+    model: &datamodel::Model,
     base: &Run,
     roles: &Roles,
     targets: &[&Variable],
     record: &[&Variable],
 ) -> Result<Vec<Check>, ToolError> {
-    let model = resolved.model;
     let key = runs.key(ws);
     let specs = &base.results.specs;
     let at = base.times()[base.row_at(specs.start + (specs.stop - specs.start) / 10.0)];
@@ -4317,14 +4292,14 @@ fn disturbance(
                 Err(reason) => return Ok(check.not_run(reason)),
             };
             ws.yield_point()?;
-            let results = match runs::execute(ws, model, &plan) {
-                Ok(results) => results,
+            let ran = match runs::execute(ws, model, &plan) {
+                Ok(ran) => ran,
                 Err(RunFailure::Stopped) => return Err(ToolError::interrupted()),
                 Err(RunFailure::Failed(reason)) => {
                     return Ok(check.not_run(format!("the check's run fails: {reason}")));
                 }
             };
-            let run = std::sync::Arc::new(Run::new(String::new(), ws.revision, key, plan, results));
+            let run = std::sync::Arc::new(Run::new(String::new(), ws.revision, key, plan, ran));
             check.result.value = value;
             let found = responses(&run, base, model, record);
             check.result.more_changes = found.more_changes;
@@ -4334,7 +4309,7 @@ fn disturbance(
             } else {
                 Outcome::Observed
             };
-            match analysis_of(runs, ws, model, resolved.source_model, &run) {
+            match analysis_of(runs, ws, model, &run) {
                 Ok(analysis) => {
                     check.result.loops = leaders_after(evidence, &analysis, at, MAX_DETAILS);
                 }

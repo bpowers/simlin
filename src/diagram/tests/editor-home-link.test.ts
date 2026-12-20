@@ -16,13 +16,6 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { ProjectController, type ProjectSnapshot } from '../project-controller';
 
-// The canvas is not under test; keep jsdom off SVG geometry.
-rs.mock('../drawing/Canvas', () => ({
-  __esModule: true,
-  Canvas: () => null,
-  inCreationUid: -2,
-}));
-
 import { Editor, type EditorProps } from '../Editor';
 
 function makeSnapshot(): ProjectSnapshot {
@@ -40,7 +33,6 @@ function makeSnapshot(): ProjectSnapshot {
       simSpecs: { start: 0, stop: 100, dt: { isReciprocal: false, value: 1 }, timeUnits: 'years' },
     },
     modelName: 'main',
-    projectVersion: 1,
     serverVersion: 1,
     status: 'ok',
     cachedErrors: {
@@ -64,7 +56,6 @@ function makeProps(overrides: Partial<EditorProps> = {}): EditorProps {
     initialProjectJson: '{}',
     initialProjectVersion: 1,
     name: 'test-project',
-    embedded: false,
     readOnlyMode: false,
     onSave: async () => 1,
     ...overrides,

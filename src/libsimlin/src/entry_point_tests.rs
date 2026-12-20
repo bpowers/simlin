@@ -17,24 +17,19 @@
 //! (a simulation, a gesture, a results table) is the reason's claim.
 //!
 //! What a row declares is observed, not trusted: the footprint from the lock
-//! events the call makes on its own thread (`lock_order::trace`), which also
-//! say whether it works on the database while it holds the contents; what it
-//! writes from the revision, the hit index and a copy that shares the
-//! datamodel. From those two columns follow whether it builds a database on
-//! a project that has none, whether it counts itself while it waits for the
-//! database, and whether the database it leaves answers as one built from
-//! the contents it leaves.
+//! events the call makes on its own thread (`lock_order::trace`), and what it
+//! writes from the revision, the hit index, a copy that shares the datamodel, and
+//! whether what is asked after it, of the model's loops too, is answered from the
+//! contents it leaves.
 //!
-//! `database_tests.rs` and `contents_tests.rs` hold the rules that are about
-//! one entry point rather than a column of the table.
+//! `contents_tests.rs` holds the rules that are about one entry point rather than
+//! a column of the table.
 
 use std::cell::RefCell;
 use std::ffi::{CStr, CString};
 use std::ptr;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Duration;
 
 use serde_json::{json, Value};
 use simlin_edit::editing::{self, Point};
@@ -263,13 +258,15 @@ unsafe fn fresh_hits(proj: *mut SimlinProject) -> Vec<Hit> {
         .collect()
 }
 
-/// What the project's DATABASE answers, through entry points that read it:
-/// every series of `main`'s run, each variable's equation as the database
-/// parsed it, and whether there are diagnostics.
-unsafe fn database_answers(proj: *mut SimlinProject) -> String {
+/// What the project answers of its model, its loops too: every series of `main`'s run with their scores, its links, and what
+/// there is to say of it.
+unsafe fn answers(proj: *mut SimlinProject) -> String {
     let model = main_model(proj);
     let mut err = ptr::null_mut();
-    let sim = simlin_sim_new(model, false, &mut err);
+    let links = simlin_model_get_links(model, &mut err);
+    expect_no_error(err, "reading the links");
+    let mut out = format!("links: {:?}\n", link_pairs(links));
+    let sim = simlin_sim_new(model, &mut err);
     expect_no_error(err, "creating a simulation");
     simlin_sim_run_to_end(sim, &mut err);
     expect_no_error(err, "running the simulation");
@@ -286,7 +283,6 @@ unsafe fn database_answers(proj: *mut SimlinProject) -> String {
         .map(|n| take_string(n))
         .collect();
     names.sort();
-    let mut out = String::new();
     for name in names {
         let c_name = CString::new(name.as_str()).unwrap();
         let mut values = vec![0.0; 11];
@@ -300,15 +296,13 @@ unsafe fn database_answers(proj: *mut SimlinProject) -> String {
             &mut err,
         );
         expect_no_error(err, "reading a series");
-        let latex = take_string(simlin_model_get_latex_equation(
-            model,
-            c_name.as_ptr(),
-            &mut err,
-        ));
-        expect_no_error(err, "rendering an equation");
-        out += &format!("{name}: {:?} = {latex}\n", &values[..written]);
+        out += &format!("{name}: {:?}\n", &values[..written]);
     }
     simlin_sim_unref(sim);
+    for name in ["births", "rate"] {
+        let reads = incoming(model, name, &|call| call());
+        out += &format!("{name} reads {reads}\n");
+    }
     let errors = simlin_project_get_errors(proj, &mut err);
     expect_no_error(err, "reading the diagnostics");
     out += &format!("diagnostics: {:?}\n", take_error(errors));
@@ -316,113 +310,39 @@ unsafe fn database_answers(proj: *mut SimlinProject) -> String {
     out
 }
 
-/// What the database of a project opened fresh from `proj`'s contents
-/// answers.
-unsafe fn fresh_database_answers(proj: *mut SimlinProject) -> String {
+/// What a project opened fresh from `proj`'s contents answers.
+unsafe fn fresh_answers(proj: *mut SimlinProject) -> String {
     let (mut buf, mut len, mut err) = (ptr::null_mut(), 0, ptr::null_mut());
     simlin_project_serialize_protobuf(proj, &mut buf, &mut len, &mut err);
     expect_no_error(err, "serializing the project");
     let fresh = simlin_project_open_protobuf(buf, len, &mut err);
     expect_no_error(err, "opening the serialized project");
     simlin_free(buf);
-    let answers = database_answers(fresh);
+    let answers = answers(fresh);
     simlin_project_unref(fresh);
     answers
 }
 
 // ── a row's columns ────────────────────────────────────────────────────
 
-/// How an entry point takes the project's database.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Db {
-    /// Not at all.
-    None,
-    /// Alone, once it exists (`SimlinProject::lock_db`): the first query on a
-    /// project takes the contents to build it.
-    Alone,
-    /// With the contents, which it releases before it works on it
-    /// (`SimlinProject::lock_contents_and_db`).
-    Reader,
-    /// As a tool session's entry point takes it: a reader whose wait is not
-    /// counted, and is made with the contents released.
-    #[cfg_attr(
-        not(feature = "agent_tools"),
-        expect(dead_code, reason = "the tool session's rows are behind the feature")
-    )]
-    Call,
-    /// Under the contents lock for the whole of its work, building it when
-    /// there is none (`SimlinProject::lock_db_with`).
-    Writer,
-    /// Under the contents lock when one exists, building none
-    /// (`SimlinProject::built_db`).
-    WhenBuilt,
-}
-
-impl Db {
-    /// Whether the entry point builds a database on a project with none.
-    pub(crate) fn builds(self) -> bool {
-        match self {
-            Db::Alone | Db::Reader | Db::Call | Db::Writer => true,
-            Db::None | Db::WhenBuilt => false,
-        }
-    }
-
-    /// Whether the entry point counts itself while it waits for the database,
-    /// so that a tool call holding it stops.
-    fn counted(self) -> bool {
-        match self {
-            Db::Alone | Db::Reader | Db::Writer | Db::WhenBuilt => true,
-            Db::None | Db::Call => false,
-        }
-    }
-
-    /// What its lock events show on a project whose database exists.
-    fn shape(self) -> DbShape {
-        match self {
-            Db::None => DbShape::Untaken,
-            Db::Alone => DbShape::Alone,
-            Db::Reader | Db::Call => DbShape::ContentsReleased,
-            Db::Writer | Db::WhenBuilt => DbShape::UnderContents,
-        }
-    }
-}
-
 /// The locks an entry point takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Footprint {
     pub session: bool,
     pub contents: bool,
-    pub db: Db,
 }
 
 /// No project lock: a reference count, a name read off the handle.
 const NO_LOCK: Footprint = Footprint {
     session: false,
     contents: false,
-    db: Db::None,
 };
 
 /// The contents alone.
 const CONTENTS: Footprint = Footprint {
     session: false,
     contents: true,
-    db: Db::None,
 };
-
-/// The database alone, once it exists.
-const DB_ALONE: Footprint = Footprint {
-    session: false,
-    contents: false,
-    db: Db::Alone,
-};
-
-const fn with_db(db: Db) -> Footprint {
-    Footprint {
-        session: false,
-        contents: true,
-        db,
-    }
-}
 
 #[cfg(feature = "agent_tools")]
 const fn session(locks: Footprint) -> Footprint {
@@ -685,6 +605,17 @@ unsafe fn run_is_simulatable(call: &Call) -> String {
     let simulatable =
         call.entry(|| simlin_project_is_simulatable(call.proj, name.as_ptr(), &mut err));
     format!("{simulatable} / {:?}", take_error(err))
+}
+
+/// Of a project whose loops were asked for, what the analysis of them has to
+/// say too.
+unsafe fn run_get_errors_after_loops(call: &Call) -> String {
+    let sim = run_sim(call.model);
+    let mut err = ptr::null_mut();
+    simlin_free_loops(simlin_analyze_get_loops_runtime(sim, 0, &mut err));
+    expect_no_error(err, "the loops of a run");
+    simlin_sim_unref(sim);
+    run_get_errors(call)
 }
 
 unsafe fn run_get_errors(call: &Call) -> String {
@@ -987,13 +918,22 @@ unsafe fn run_sim_specs_json(call: &Call) -> String {
 }
 
 unsafe fn run_incoming_links(call: &Call) -> String {
-    let births = CString::new("births").unwrap();
+    incoming(call.model, "births", &|entry| call.entry(entry))
+}
+
+/// The variables that the one named `name` reads, asked for inside `around`.
+unsafe fn incoming(
+    model: *mut SimlinModel,
+    name: &str,
+    around: &dyn Fn(&mut dyn FnMut()),
+) -> String {
+    let name = CString::new(name).unwrap();
     let mut names = vec![ptr::null_mut(); 8];
     let (mut written, mut err) = (0, ptr::null_mut());
-    call.entry(|| {
+    around(&mut || {
         simlin_model_get_incoming_links(
-            call.model,
-            births.as_ptr(),
+            model,
+            name.as_ptr(),
             names.as_mut_ptr(),
             names.len(),
             &mut written,
@@ -1009,14 +949,14 @@ unsafe fn run_incoming_links(call: &Call) -> String {
 }
 
 /// The links as sorted `(from, to)` pairs, freeing them.
-unsafe fn link_pairs(links: *mut SimlinLinks) -> Vec<(String, String)> {
+pub(crate) unsafe fn link_pairs(links: *mut SimlinLinks) -> Vec<(String, String)> {
     if links.is_null() {
         return Vec::new();
     }
-    let list = std::slice::from_raw_parts((*links).links, (*links).count);
-    let mut pairs: Vec<(String, String)> = list
-        .iter()
-        .map(|l| {
+    // A model with no link has no array of them.
+    let mut pairs: Vec<(String, String)> = (0..(*links).count)
+        .map(|i| {
+            let l = &*(*links).links.add(i);
             (
                 CStr::from_ptr(l.from).to_string_lossy().into_owned(),
                 CStr::from_ptr(l.to).to_string_lossy().into_owned(),
@@ -1063,57 +1003,9 @@ unsafe fn run_latex_equation(call: &Call) -> String {
     format!("{} / {:?}", take_string(latex), take_error(err))
 }
 
-/// The model compiled to wasm: the blob and its layout.
-unsafe fn compiled_to_wasm(
-    model: *mut SimlinModel,
-    ltm: bool,
-    err: &mut *mut SimlinError,
-) -> (Vec<u8>, Vec<u8>) {
-    let (mut wasm, mut wasm_len) = (ptr::null_mut(), 0);
-    let (mut layout, mut layout_len) = (ptr::null_mut(), 0);
-    simlin_model_compile_to_wasm(
-        model,
-        ltm,
-        false,
-        &mut wasm,
-        &mut wasm_len,
-        &mut layout,
-        &mut layout_len,
-        err,
-    );
-    (take_bytes(wasm, wasm_len), take_bytes(layout, layout_len))
-}
-
-unsafe fn run_compile_to_wasm(call: &Call) -> String {
-    let mut err = ptr::null_mut();
-    let (wasm, layout) = call.entry(|| compiled_to_wasm(call.model, false, &mut err));
-    // The layout's name map is compared as a map: its entries come out in
-    // the order of the compiled program's offset map, a `HashMap`, which
-    // differs between two databases.
-    let layout = simlin_wasmgen::WasmLayout::deserialize(&layout).map(|layout| {
-        let mut names = layout.var_offsets;
-        names.sort();
-        (
-            layout.n_slots,
-            layout.n_chunks,
-            layout.results_offset,
-            names,
-        )
-    });
-    format!("{wasm:?} {layout:?} / {:?}", take_error(err))
-}
-
 unsafe fn run_sim_new(call: &Call) -> String {
-    run_sim_new_asking(call, false)
-}
-
-unsafe fn run_sim_new_with_loops(call: &Call) -> String {
-    run_sim_new_asking(call, true)
-}
-
-unsafe fn run_sim_new_asking(call: &Call, loops: bool) -> String {
     let mut err = ptr::null_mut();
-    let sim = call.entry(|| simlin_sim_new(call.model, loops, &mut err));
+    let sim = call.entry(|| simlin_sim_new(call.model, &mut err));
     expect_no_error(err, "creating a simulation");
     simlin_sim_run_to_end(sim, &mut err);
     expect_no_error(err, "running the simulation");
@@ -1138,79 +1030,11 @@ unsafe fn run_structural_loops(call: &Call) -> String {
     format!("{:?} / {:?}", loop_ids(loops), take_error(err))
 }
 
-unsafe fn run_discover_loops(call: &Call) -> String {
-    let mut err = ptr::null_mut();
-    let result = call.entry(|| simlin_analyze_discover_loops(call.model, 0, &mut err));
-    let count = if result.is_null() {
-        None
-    } else {
-        let count = (*result).loop_count;
-        simlin_free_discovery_result(result);
-        Some(count)
-    };
-    format!("{count:?} / {:?}", take_error(err))
-}
-
-/// A wasm layout of the fixture compiled under LTM, and a slab of zeros its
-/// size: what the from-wasm analyses read. Compiled on a project of its own,
-/// so the row's project is as it was when its entry point runs.
-unsafe fn wasm_results() -> (Vec<u8>, Vec<u8>) {
-    let other = open(true);
-    let model = main_model(other);
-    let mut err = ptr::null_mut();
-    let (_, layout) = compiled_to_wasm(model, true, &mut err);
-    expect_no_error(err, "compiling to wasm");
-    simlin_model_unref(model);
-    simlin_project_unref(other);
-    let parsed = simlin_wasmgen::WasmLayout::deserialize(&layout).expect("a wasm layout");
-    let slab = vec![0u8; parsed.n_chunks * parsed.n_slots * 8];
-    (slab, layout)
-}
-
-unsafe fn run_links_from_wasm(call: &Call) -> String {
-    let (slab, layout) = wasm_results();
-    let mut err = ptr::null_mut();
-    let links = call.entry(|| {
-        simlin_analyze_links_from_wasm_results(
-            call.model,
-            slab.as_ptr(),
-            slab.len(),
-            layout.as_ptr(),
-            layout.len(),
-            false,
-            &mut err,
-        )
-    });
-    format!("{:?} / {:?}", link_pairs(links), take_error(err))
-}
-
-unsafe fn run_rel_loop_score_from_wasm(call: &Call) -> String {
-    let (slab, layout) = wasm_results();
-    let loop_id = CString::new("r1").unwrap();
-    let mut scores = vec![0.0; 11];
-    let (mut written, mut err) = (0, ptr::null_mut());
-    call.entry(|| {
-        simlin_analyze_rel_loop_score_from_wasm_results(
-            call.model,
-            slab.as_ptr(),
-            slab.len(),
-            layout.as_ptr(),
-            layout.len(),
-            loop_id.as_ptr(),
-            scores.as_mut_ptr(),
-            scores.len(),
-            &mut written,
-            &mut err,
-        )
-    });
-    format!("{written} / {:?}", take_error(err))
-}
-
-/// A simulation of `main` under LTM, run to its end: what the analyses of a
+/// A simulation of `main`, run to its end: what the analyses of a
 /// run read.
 unsafe fn run_sim(model: *mut SimlinModel) -> *mut SimlinSim {
     let mut err = ptr::null_mut();
-    let sim = simlin_sim_new(model, true, &mut err);
+    let sim = simlin_sim_new(model, &mut err);
     expect_no_error(err, "creating a simulation");
     simlin_sim_run_to_end(sim, &mut err);
     expect_no_error(err, "running the simulation");
@@ -1220,7 +1044,7 @@ unsafe fn run_sim(model: *mut SimlinModel) -> *mut SimlinSim {
 unsafe fn run_loops_runtime(call: &Call) -> String {
     let sim = run_sim(call.model);
     let mut err = ptr::null_mut();
-    let loops = call.entry(|| simlin_analyze_get_loops_runtime(sim, &mut err));
+    let loops = call.entry(|| simlin_analyze_get_loops_runtime(sim, 0, &mut err));
     simlin_sim_unref(sim);
     format!("{:?} / {:?}", loop_ids(loops), take_error(err))
 }
@@ -1228,7 +1052,7 @@ unsafe fn run_loops_runtime(call: &Call) -> String {
 unsafe fn run_sim_links(call: &Call) -> String {
     let sim = run_sim(call.model);
     let mut err = ptr::null_mut();
-    let links = call.entry(|| simlin_analyze_get_links(sim, false, &mut err));
+    let links = call.entry(|| simlin_analyze_get_links(sim, &mut err));
     simlin_sim_unref(sim);
     format!("{:?} / {:?}", link_pairs(links), take_error(err))
 }
@@ -1372,6 +1196,18 @@ mod tool_rows {
         format!("{refused} {output}")
     }
 
+    /// A loop is named only when the analysis of loops has it.
+    pub(super) unsafe fn run_call_that_names_a_loop(call: &Call) -> String {
+        let session = read_session(call.model);
+        let edit = json!({"summary": "a name for the growth", "operations": [
+            {"op": "name_loop", "variables": ["population", "births"], "name": "growth"}
+        ]});
+        let (refused, output) = call.entry(|| tool_call(session, "edit_model", &edit.to_string()));
+        simlin_tool_session_unref(session);
+        assert!(!refused, "the loop is named: {output}");
+        format!("{refused} {output}")
+    }
+
     /// A tool that edits makes its edit in the call, when its gate passes.
     pub(super) unsafe fn run_call_that_edits(call: &Call) -> String {
         let session = read_session(call.model);
@@ -1381,8 +1217,7 @@ mod tool_rows {
         format!("{refused} {output}")
     }
 
-    /// An edit the gate refuses stages on the database, restores it, and
-    /// changes nothing.
+    /// An edit the gate refuses changes nothing.
     pub(super) unsafe fn run_call_whose_edit_is_refused(call: &Call) -> String {
         let session = read_session(call.model);
         let (refused, output) = call.entry(|| tool_call(session, "edit_model", &a_refused_edit()));
@@ -1454,8 +1289,7 @@ mod tool_rows {
         )
     }
 
-    /// A run an experiment made, which the session keeps: read with no
-    /// database.
+    /// A run an experiment made, which the session keeps.
     pub(super) unsafe fn run_get_kept_run(call: &Call) -> String {
         let session = read_session(call.model);
         let (refused, made) = tool_call(
@@ -1553,7 +1387,7 @@ pub(crate) const ALL: &[EntryPoint] = &[
     row(
         "simlin_project_add_model",
         "",
-        with_db(Db::WhenBuilt),
+        CONTENTS,
         Writes::Project,
         run_add_model,
     ),
@@ -1574,7 +1408,7 @@ pub(crate) const ALL: &[EntryPoint] = &[
     row(
         "simlin_project_replace_contents",
         "another project's contents",
-        with_db(Db::WhenBuilt),
+        CONTENTS,
         Writes::Model,
         run_replace_contents,
     ),
@@ -1595,9 +1429,16 @@ pub(crate) const ALL: &[EntryPoint] = &[
     row(
         "simlin_project_get_errors",
         "",
-        with_db(Db::Reader),
+        CONTENTS,
         Writes::Nothing,
         run_get_errors,
+    ),
+    row(
+        "simlin_project_get_errors",
+        "once loops were asked for",
+        CONTENTS,
+        Writes::Nothing,
+        run_get_errors_after_loops,
     ),
     row(
         "simlin_project_apply_patch",
@@ -1609,21 +1450,21 @@ pub(crate) const ALL: &[EntryPoint] = &[
     row(
         "simlin_project_apply_patch",
         "an edit that validates",
-        with_db(Db::Writer),
+        CONTENTS,
         Writes::Model,
         run_equation_patch,
     ),
     row(
         "simlin_project_apply_patch",
         "a dry run",
-        with_db(Db::Writer),
+        CONTENTS,
         Writes::Nothing,
         run_dry_run_patch,
     ),
     row(
         "simlin_project_apply_patch",
         "a rejected edit",
-        with_db(Db::Writer),
+        CONTENTS,
         Writes::Nothing,
         run_rejected_patch,
     ),
@@ -1651,21 +1492,21 @@ pub(crate) const ALL: &[EntryPoint] = &[
     row(
         "simlin_project_apply_patch_reporting",
         "a rename",
-        with_db(Db::Writer),
+        CONTENTS,
         Writes::Model,
         run_renaming_patch,
     ),
     row(
         "simlin_project_apply_patch_reporting",
         "a rejected edit",
-        with_db(Db::Writer),
+        CONTENTS,
         Writes::Nothing,
         run_rejected_renaming_patch,
     ),
     row(
         "simlin_project_diagram_sync",
         "",
-        with_db(Db::Writer),
+        CONTENTS,
         Writes::Diagram,
         run_diagram_sync,
     ),
@@ -1721,7 +1562,7 @@ pub(crate) const ALL: &[EntryPoint] = &[
     viewless(row(
         "simlin_project_render_svg",
         "a model with no view",
-        with_db(Db::Reader),
+        CONTENTS,
         Writes::Nothing,
         run_render_svg,
     )),
@@ -1735,7 +1576,7 @@ pub(crate) const ALL: &[EntryPoint] = &[
     viewless(row(
         "simlin_project_render_scene",
         "a model with no view",
-        with_db(Db::Reader),
+        CONTENTS,
         Writes::Nothing,
         run_render_scene,
     )),
@@ -1799,21 +1640,21 @@ pub(crate) const ALL: &[EntryPoint] = &[
     row(
         "simlin_model_get_incoming_links",
         "",
-        DB_ALONE,
+        CONTENTS,
         Writes::Nothing,
         run_incoming_links,
     ),
     row(
         "simlin_model_get_links",
         "",
-        DB_ALONE,
+        CONTENTS,
         Writes::Nothing,
         run_model_links,
     ),
     row(
         "simlin_model_get_latex_equation",
         "",
-        DB_ALONE,
+        CONTENTS,
         Writes::Nothing,
         run_latex_equation,
     ),
@@ -1824,60 +1665,25 @@ pub(crate) const ALL: &[EntryPoint] = &[
         Writes::Nothing,
         run_equation,
     ),
-    row(
-        "simlin_model_compile_to_wasm",
-        "",
-        with_db(Db::Reader),
-        Writes::Nothing,
-        run_compile_to_wasm,
-    ),
     row("simlin_sim_new", "", CONTENTS, Writes::Nothing, run_sim_new),
-    row(
-        "simlin_sim_new",
-        "with loops asked for",
-        with_db(Db::Reader),
-        Writes::Nothing,
-        run_sim_new_with_loops,
-    ),
     row(
         "simlin_analyze_get_loops",
         "",
-        DB_ALONE,
+        CONTENTS,
         Writes::Nothing,
         run_structural_loops,
     ),
     row(
-        "simlin_analyze_discover_loops",
-        "",
-        with_db(Db::Reader),
-        Writes::Nothing,
-        run_discover_loops,
-    ),
-    row(
-        "simlin_analyze_links_from_wasm_results",
-        "",
-        DB_ALONE,
-        Writes::Nothing,
-        run_links_from_wasm,
-    ),
-    row(
-        "simlin_analyze_rel_loop_score_from_wasm_results",
-        "",
-        DB_ALONE,
-        Writes::Nothing,
-        run_rel_loop_score_from_wasm,
-    ),
-    row(
         "simlin_analyze_get_loops_runtime",
         "",
-        DB_ALONE,
+        NO_LOCK,
         Writes::Nothing,
         run_loops_runtime,
     ),
     row(
         "simlin_analyze_get_links",
         "",
-        DB_ALONE,
+        NO_LOCK,
         Writes::Nothing,
         run_sim_links,
     ),
@@ -1951,7 +1757,7 @@ pub(crate) const ALL: &[EntryPoint] = &[
     row(
         "simlin_tool_session_call",
         "a tool that reads",
-        session(with_db(Db::Call)),
+        session(CONTENTS),
         Writes::Nothing,
         run_call,
     ),
@@ -1959,15 +1765,23 @@ pub(crate) const ALL: &[EntryPoint] = &[
     row(
         "simlin_tool_session_call",
         "a tool that edits",
-        session(with_db(Db::Writer)),
+        session(CONTENTS),
         Writes::Model,
         run_call_that_edits,
     ),
     #[cfg(feature = "agent_tools")]
     row(
         "simlin_tool_session_call",
+        "an edit that names a loop",
+        session(CONTENTS),
+        Writes::Project,
+        run_call_that_names_a_loop,
+    ),
+    #[cfg(feature = "agent_tools")]
+    row(
+        "simlin_tool_session_call",
         "an edit its gate refuses",
-        session(with_db(Db::Writer)),
+        session(CONTENTS),
         Writes::Nothing,
         run_call_whose_edit_is_refused,
     ),
@@ -1999,7 +1813,7 @@ pub(crate) const ALL: &[EntryPoint] = &[
     row(
         "simlin_tool_session_get_run",
         "a run it must make",
-        session(with_db(Db::Call)),
+        session(CONTENTS),
         Writes::Nothing,
         run_get_run,
     ),
@@ -2104,30 +1918,18 @@ const PROJECT_HANDLES: [&str; 3] = ["SimlinProject", "SimlinModel", "SimlinToolS
 /// claim, which no test observes.
 const REACHES_NO_PROJECT: &[(&str, &str)] = &[
     ("simlin_free_loops", "frees a loop list it is handed"),
-    (
-        "simlin_free_discovery_result",
-        "frees a discovery result it is handed",
-    ),
     ("simlin_free_links", "frees a link list it is handed"),
     (
-        "simlin_sim_get_ltm_mode",
-        "reads the mode the simulation captured when it was made",
-    ),
-    (
         "simlin_analyze_get_relative_loop_score",
-        "reads the simulation's results and its own LTM snapshot",
-    ),
-    (
-        "simlin_analyze_get_rel_loop_score",
-        "reads the simulation's results and its own LTM snapshot",
+        "reads what the simulation was made from",
     ),
     (
         "simlin_analyze_get_loop_score",
-        "reads the simulation's results and its own LTM snapshot",
+        "reads what the simulation was made from",
     ),
     (
         "simlin_analyze_get_loop_element_count",
-        "reads the simulation's own LTM snapshot",
+        "reads what the simulation was made from",
     ),
     (
         "simlin_gesture_frame",
@@ -2393,97 +2195,25 @@ fn the_scan_reports_an_entry_point_however_it_is_added() {
     // A function said to reach no project that comes to be handed one is
     // refuted, whatever its reason says.
     let handed = header.replace(
-        "simlin_sim_get_ltm_mode(SimlinSim *sim,",
-        "simlin_sim_get_ltm_mode(SimlinModel *model,",
+        "simlin_sim_get_stepcount(SimlinSim *sim,",
+        "simlin_sim_get_stepcount(SimlinModel *model,",
     );
     assert_ne!(handed, header, "the fixture rewrites the declaration");
-    assert_eq!(handed_a_project(&handed), ["simlin_sim_get_ltm_mode"]);
+    assert_eq!(handed_a_project(&handed), ["simlin_sim_get_stepcount"]);
 }
 
 // ── a row's footprint is what the entry point does ─────────────────────
 
-/// How a call's lock events show it took the database.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DbShape {
-    Untaken,
-    /// Taken with the contents not held.
-    Alone,
-    /// Taken under the contents, which were released before the database was
-    /// used and before it was released.
-    ContentsReleased,
-    /// Used, or released, while the contents were held.
-    UnderContents,
+/// What a call's lock events show it took: a tool session, and the contents. A
+/// simulation's own state is no project lock, and is left out.
+fn observed(events: &[Event]) -> (bool, bool) {
+    let took = |rank| events.contains(&Event::Acquire(rank));
+    (took(Rank::Session), took(Rank::Contents))
 }
 
-/// What a call's lock events show it took: a tool session, the contents, and
-/// the database in which shape. A simulation's own state is no project lock,
-/// and is left out.
-fn observed(events: &[Event]) -> Result<(bool, bool, DbShape), String> {
-    /// One holding of the database, from its acquisition to its release.
-    enum Held {
-        /// Taken under the contents, and so far neither used nor outlived by
-        /// them: a reader's or a writer's, not yet told apart.
-        UnderContentsSoFar,
-        Shown(DbShape),
-    }
-    let (mut session, mut contents) = (false, false);
-    let mut shapes: Vec<DbShape> = Vec::new();
-    let (mut contents_held, mut held): (bool, Option<Held>) = (false, None);
-    for &event in events {
-        match event {
-            Event::Acquire(Rank::Session) => session = true,
-            Event::Acquire(Rank::Contents) => {
-                contents = true;
-                contents_held = true;
-            }
-            Event::Release(Rank::Contents) => {
-                contents_held = false;
-                // Released with the database held and unused: a reader.
-                if matches!(held, Some(Held::UnderContentsSoFar)) {
-                    held = Some(Held::Shown(DbShape::ContentsReleased));
-                }
-            }
-            Event::Acquire(Rank::Database) => {
-                held = Some(if contents_held {
-                    Held::UnderContentsSoFar
-                } else {
-                    Held::Shown(DbShape::Alone)
-                });
-            }
-            Event::UseDatabase => {
-                if contents_held && held.is_some() {
-                    held = Some(Held::Shown(DbShape::UnderContents));
-                }
-            }
-            Event::Release(Rank::Database) => shapes.push(match held.take() {
-                // Released with the contents still held.
-                Some(Held::UnderContentsSoFar) => DbShape::UnderContents,
-                Some(Held::Shown(shape)) => shape,
-                None => return Err("released a database it did not take".to_string()),
-            }),
-            Event::Release(Rank::Session)
-            | Event::Acquire(Rank::SimState)
-            | Event::Release(Rank::SimState) => {}
-        }
-    }
-    let shape = match shapes.split_first() {
-        None => DbShape::Untaken,
-        Some((first, rest)) if rest.iter().all(|shape| shape == first) => *first,
-        Some(_) => {
-            return Err(format!(
-                "took the database in more than one way: {shapes:?}"
-            ))
-        }
-    };
-    Ok((session, contents, shape))
-}
-
-/// The row run on a project with a database, a copy that shares its
-/// datamodel, and a warm hit index: what the entry point did with the locks,
-/// and what it left.
+/// The row run on a project with a copy that shares its datamodel and a warm hit
+/// index: what the entry point did with the locks, and what it left.
 struct Observation {
-    /// What the row answered.
-    answer: String,
     events: Vec<Event>,
     /// The revision before and after the entry point itself.
     revision: (u64, u64),
@@ -2497,16 +2227,15 @@ struct Observation {
     /// before and after, and what an index of the datamodel as it is left
     /// answers.
     hits: Option<(Vec<Hit>, Vec<Hit>, Vec<Hit>)>,
-    /// What the database answers before and after, and what one built from
-    /// the contents as they are left answers.
-    database: Option<(String, String, String)>,
+    /// What the project answers before and after, and what one opened from the
+    /// contents as they are left answers.
+    answers: Option<(String, String, String)>,
 }
 
 unsafe fn observe(entry: &EntryPoint) -> Observation {
     let proj = open(!entry.viewless);
     let copy = copy_of(proj);
     let model = main_model(proj);
-    drop((*proj).lock_db());
     let writes = entry.writes != Writes::Nothing;
     if !entry.viewless {
         // Warms the index.
@@ -2514,12 +2243,12 @@ unsafe fn observe(entry: &EntryPoint) -> Observation {
         assert!(has_index(proj), "the hit test caches its index");
     }
     let hits_before = (writes && !entry.viewless).then(|| hits(model));
-    let database_before = writes.then(|| database_answers(proj));
+    let answers_before = writes.then(|| answers(proj));
     let before = datamodel_of(proj);
 
     let events = RefCell::new(Vec::new());
     let revisions = RefCell::new((0, 0));
-    let answer = entry.run_on(proj, &|call| {
+    entry.run_on(proj, &|call| {
         let at = revision(proj);
         let ((), traced) = lock_order::trace::of(&mut *call);
         *events.borrow_mut() = traced;
@@ -2527,7 +2256,6 @@ unsafe fn observe(entry: &EntryPoint) -> Observation {
     });
 
     let observation = Observation {
-        answer,
         events: events.into_inner(),
         revision: revisions.into_inner(),
         kept_index: (!entry.viewless).then(|| has_index(proj)),
@@ -2535,8 +2263,7 @@ unsafe fn observe(entry: &EntryPoint) -> Observation {
         changed_the_copy: *datamodel_of(copy) != *before,
         changed_itself: *datamodel_of(proj) != *before,
         hits: hits_before.map(|before| (before, hits(model), fresh_hits(proj))),
-        database: database_before
-            .map(|before| (before, database_answers(proj), fresh_database_answers(proj))),
+        answers: answers_before.map(|before| (before, answers(proj), fresh_answers(proj))),
     };
     simlin_model_unref(model);
     simlin_project_unref(copy);
@@ -2551,11 +2278,10 @@ fn observations() -> &'static [Observation] {
     OBSERVED.get_or_init(|| ALL.iter().map(|entry| unsafe { observe(entry) }).collect())
 }
 
-/// The rules every row is held to, on a project whose database exists: the
-/// locks it takes are the ones it declares, taken in the shape it declares;
+/// The rules every row is held to: the locks it takes are the ones it declares;
 /// it changes the contents exactly when it declares it does, and a change
 /// advances the revision, drops the hit index, leaves a copy that shared the
-/// datamodel as it was, and leaves a database that answers as one built from
+/// datamodel as it was, and leaves a project that answers as one opened from
 /// the contents; a read keeps the revision, the index and the sharing.
 #[test]
 fn an_entry_point_takes_the_locks_and_makes_the_changes_its_row_declares() {
@@ -2563,21 +2289,13 @@ fn an_entry_point_takes_the_locks_and_makes_the_changes_its_row_declares() {
     for (entry, seen) in ALL.iter().zip(observations()) {
         let mut fail = |what: String| failures.push(format!("{entry:?}: {what}"));
 
-        match observed(&seen.events) {
-            Err(why) => fail(format!("{why}: {:?}", seen.events)),
-            Ok(took) => {
-                let declared = (
-                    entry.locks.session,
-                    entry.locks.contents,
-                    entry.locks.db.shape(),
-                );
-                if took != declared {
-                    fail(format!(
-                        "took (session, contents, database) = {took:?}, and its row declares {declared:?}: {:?}",
-                        seen.events
-                    ));
-                }
-            }
+        let took = observed(&seen.events);
+        let declared = (entry.locks.session, entry.locks.contents);
+        if took != declared {
+            fail(format!(
+                "took (session, contents) = {took:?}, and its row declares {declared:?}: {:?}",
+                seen.events
+            ));
         }
 
         let writes = entry.writes != Writes::Nothing;
@@ -2627,13 +2345,13 @@ fn an_entry_point_takes_the_locks_and_makes_the_changes_its_row_declares() {
                 ));
             }
         }
-        if let Some((before, after, fresh)) = &seen.database {
+        if let Some((before, after, fresh)) = &seen.answers {
             if after != fresh {
                 fail(format!(
-                    "its database answers\n{after}where one built from its contents answers\n{fresh}"
+                    "it answers\n{after}where one opened from its contents answers\n{fresh}"
                 ));
             }
-            // What makes the row able to catch a stale database at all.
+            // What makes the row able to catch a stale answer at all.
             if (entry.writes == Writes::Model) == (fresh == before) {
                 fail(format!(
                     "changed what the model simulates: {}, and its row declares {:?}",
@@ -2641,67 +2359,6 @@ fn an_entry_point_takes_the_locks_and_makes_the_changes_its_row_declares() {
                     entry.writes
                 ));
             }
-        }
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-/// The rows whose entry point never meets a project without a database: it
-/// is handed a simulation, which `simlin_sim_new` compiled, edits on a
-/// session that has read the model, as an edit requires, or reads a run the
-/// session made.
-const PREPARED_WITH_A_DATABASE: [(&str, &str); 5] = [
-    ("simlin_analyze_get_loops_runtime", ""),
-    ("simlin_analyze_get_links", ""),
-    ("simlin_tool_session_call", "a tool that edits"),
-    ("simlin_tool_session_call", "an edit its gate refuses"),
-    ("simlin_tool_session_get_run", "a run it keeps"),
-];
-
-/// A project builds its database the first time an entry point that queries
-/// it runs, and never before: an entry point that takes the database builds
-/// one on a project with none and answers as on a project that has one, and
-/// every other entry point builds nothing. A row that waits on a lock it
-/// holds is refused by the lock order rather than left waiting.
-#[test]
-fn an_entry_point_builds_a_database_exactly_when_it_queries_one() {
-    let mut failures = Vec::new();
-    for (entry, built) in ALL.iter().zip(observations()) {
-        unsafe {
-            // What a project whose database existed before the row ran
-            // answered.
-            let expected = entry.locks.db.builds().then_some(&built.answer);
-
-            let fresh = open(!entry.viewless);
-            if (*fresh).has_db() {
-                failures.push(format!("{entry:?}: opening built a database"));
-            }
-            let built_at_entry = std::cell::Cell::new(false);
-            let answer = entry.run_on(fresh, &|call| {
-                built_at_entry.set((*fresh).has_db());
-                call();
-            });
-            if built_at_entry.get() != PREPARED_WITH_A_DATABASE.contains(&(entry.name, entry.case))
-            {
-                failures.push(format!(
-                    "{entry:?}: its runner built the database before the entry point: {}",
-                    built_at_entry.get()
-                ));
-            }
-            if !built_at_entry.get() && (*fresh).has_db() != entry.locks.db.builds() {
-                failures.push(format!(
-                    "{entry:?}: built a database: {}, and its row declares {:?}",
-                    (*fresh).has_db(),
-                    entry.locks.db
-                ));
-            }
-            match expected {
-                Some(expected) if &answer != expected => failures.push(format!(
-                    "{entry:?} answered {answer} on a project with no database, {expected} on one built at open"
-                )),
-                _ => {}
-            }
-            simlin_project_unref(fresh);
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
@@ -2740,131 +2397,6 @@ fn an_edit_of_a_copy_leaves_the_original_as_it_was() {
             }
             simlin_project_unref(copy);
             simlin_project_unref(original);
-        }
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-/// Every entry point of the person's that takes the database counts itself
-/// while it waits for it, so a tool call that holds it stops: each row, run
-/// against a database another thread holds, is seen waiting. A tool
-/// session's own entry points wait uncounted (two calls that stopped for
-/// each other would never finish), which `tests_concurrency.rs` pins.
-#[test]
-fn an_entry_point_that_waits_for_the_database_is_counted_while_it_waits() {
-    let mut failures = Vec::new();
-    for entry in ALL.iter().filter(|entry| entry.locks.db.counted()) {
-        // A row that fails spends the whole positive wait, so the first one
-        // ends the test rather than each later row spending it again.
-        if !failures.is_empty() {
-            break;
-        }
-        unsafe {
-            let proj = open(!entry.viewless);
-            drop((*proj).lock_db());
-            let proj_addr = proj as usize;
-            let (at_entry_tx, at_entry_rx) = mpsc::channel::<()>();
-            let (held_tx, held_rx) = mpsc::channel::<()>();
-            let waiter = thread::spawn(move || {
-                let proj = proj_addr as *mut SimlinProject;
-                entry.run_on(proj, &|call| {
-                    // The database is taken by the test only now, so the
-                    // runner's preparation is not what waits.
-                    let _ = at_entry_tx.send(());
-                    let _ = held_rx.recv_timeout(POSITIVE_WAIT);
-                    call();
-                });
-            });
-            let reached = at_entry_rx.recv_timeout(POSITIVE_WAIT).is_ok();
-            let held = (*proj).lock_db();
-            let _ = held_tx.send(());
-            let deadline = Instant::now() + POSITIVE_WAIT;
-            while reached && !(*proj).is_waited_on() && Instant::now() < deadline {
-                thread::yield_now();
-            }
-            if !(*proj).is_waited_on() {
-                failures.push(format!("{entry:?} waits for the database uncounted"));
-            }
-            drop(held);
-            waiter.join().expect("the entry point returns");
-            if (*proj).is_waited_on() {
-                failures.push(format!("{entry:?} is counted after it has the database"));
-            }
-            simlin_project_unref(proj);
-        }
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-/// An entry point that reads the contents and the database releases the
-/// datamodel before it works: with each such row held inside its database
-/// section, a revision read and a hit test from another thread answer, as
-/// hover must while a simulation compiles.
-#[test]
-fn a_reader_of_the_database_leaves_the_datamodel_to_others_while_it_works() {
-    let mut failures = Vec::new();
-    for entry in ALL.iter().filter(|entry| entry.locks.db == Db::Reader) {
-        // A row that fails spends the whole positive wait, so the first one
-        // ends the test rather than each later row spending it again.
-        if !failures.is_empty() {
-            break;
-        }
-        unsafe {
-            let proj = open(!entry.viewless);
-            let proj_addr = proj as usize;
-            let (entered_tx, entered_rx) = mpsc::channel::<()>();
-            let release = Arc::new(AtomicBool::new(false));
-            let armed = Arc::new(AtomicBool::new(false));
-            let (release_in_hook, armed_in_hook) = (Arc::clone(&release), Arc::clone(&armed));
-            let _hook = install_db_section_test_hook(Arc::new(move |project: &SimlinProject| {
-                if project as *const SimlinProject as usize == proj_addr
-                    && armed_in_hook.swap(false, Ordering::SeqCst)
-                {
-                    let _ = entered_tx.send(());
-                    let deadline = Instant::now() + POSITIVE_WAIT;
-                    while !release_in_hook.load(Ordering::Acquire) && Instant::now() < deadline {
-                        thread::yield_now();
-                    }
-                }
-            }));
-            let armed_at_entry = Arc::clone(&armed);
-            let reader = thread::spawn(move || {
-                let proj = proj_addr as *mut SimlinProject;
-                entry.run_on(proj, &|call| {
-                    armed_at_entry.store(true, Ordering::SeqCst);
-                    call();
-                });
-            });
-            if entered_rx.recv_timeout(POSITIVE_WAIT).is_err() {
-                failures.push(format!("{entry:?} never reached its database section"));
-            } else {
-                let (answered_tx, answered_rx) = mpsc::channel::<()>();
-                let other = thread::spawn(move || {
-                    let proj = proj_addr as *mut SimlinProject;
-                    revision(proj);
-                    let model = main_model(proj);
-                    let (mut hit, mut uid, mut part) = (false, 0, SimlinHitPart::Body);
-                    let mut err = ptr::null_mut();
-                    // A model with no view reports that; what matters is that
-                    // the hit test returns.
-                    simlin_model_hit_test(
-                        model, 0.0, 0.0, 1.0, &mut hit, &mut uid, &mut part, &mut err,
-                    );
-                    take_error(err);
-                    simlin_model_unref(model);
-                    let _ = answered_tx.send(());
-                });
-                if answered_rx.recv_timeout(POSITIVE_WAIT).is_err() {
-                    failures.push(format!(
-                        "{entry:?} kept a revision read and a hit test waiting while it worked"
-                    ));
-                }
-                release.store(true, Ordering::Release);
-                other.join().expect("the other thread returns");
-            }
-            release.store(true, Ordering::Release);
-            reader.join().expect("the entry point returns");
-            simlin_project_unref(proj);
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

@@ -21,7 +21,7 @@ For product design context (users, brand, design principles; the website has its
 
 ## Model embedding
 
-The homepage embeds a live model via `@simlin/diagram`'s `StaticDiagram` with `projectJson` + `simulate`: the WASM engine opens the native-JSON model in the browser, runs the base case, and attaches the results as sparklines.
+The homepage embeds a live model via `@simlin/diagram`'s `StaticDiagram`: the WASM engine opens the native-JSON model in the browser, says what to draw, runs the base case, and the picture is painted with the results in it.
 No precomputed series data is checked in; edit `theme/population.json` to change the model.
 
 ## Gotchas

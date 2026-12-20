@@ -71,16 +71,16 @@ describe('what a worker is asked after an edit', () => {
     await project.dispose();
   });
 
-  it.each(['vm', 'wasm'] as const)('a %s run comes back in one buffer that is not copied', async (engine) => {
+  it('a run comes back in one buffer that is not copied', async () => {
     sent.length = 0;
-    const run = await model.run({}, { engine });
+    const run = await model.run();
     // What a run lets go of afterwards is not waited for.
     const asked = sent.filter((m) => m.type !== 'simDispose');
     expect(asked.map((m) => m.type)).toEqual(['simNew', 'simRunToEnd', 'simGetResults']);
     expect(asked[2].transferred.length).toBe(1);
 
     const directModel = direct.projectGetModel(direct.projectOpenXmile(readFileSync(TEACUP)), null);
-    const sim = direct.simNew(directModel, false, engine);
+    const sim = direct.simNew(directModel);
     direct.simRunToEnd(sim);
     const names = direct.simGetVarNames(sim);
     expect(run.varNames).toEqual(names);
@@ -93,8 +93,8 @@ describe('what a worker is asked after an edit', () => {
     expect(run.time).toEqual(run.getSeries('time'));
   });
 
-  it('a run part of the way has the steps it has taken, or says that it has none to give', async () => {
-    const sim = await model.simulate({}, { engine: 'wasm' });
+  it('a run part of the way has the steps it has taken', async () => {
+    const sim = await model.simulate();
     await sim.runTo(5);
     const run = await sim.getRun();
     expect(run.stepCount).toBe(await sim.getStepCount());
@@ -102,11 +102,36 @@ describe('what a worker is asked after an edit', () => {
     expect(run.time.length).toBe(run.stepCount);
     expect(run.time[run.stepCount - 1]).toBeLessThanOrEqual(5);
     await sim.dispose();
+  });
 
-    const unfinished = await model.simulate();
-    await unfinished.runTo(5);
-    await expect(unfinished.getRun()).rejects.toThrow('simulation has no results');
-    await unfinished.dispose();
+  it('one that has taken no step says that it has none to give', async () => {
+    const sim = await model.simulate();
+    await expect(sim.getRun()).rejects.toThrow('simulation has no results');
+    await sim.dispose();
+  });
+
+  it('the loops and links of a run are what they are without a worker', async () => {
+    const file = join(__dirname, '..', '..', '..', 'test', 'logistic_growth_ltm', 'logistic_growth.stmx');
+    const there = await backend.projectGetModel(await backend.projectOpenXmile(readFileSync(file)), null);
+    const here = direct.projectGetModel(direct.projectOpenXmile(readFileSync(file)), null);
+    const sims = { there: await backend.simNew(there), here: direct.simNew(here) };
+    await backend.simRunToEnd(sims.there);
+    direct.simRunToEnd(sims.here);
+    const loops = await backend.simGetLoops(sims.there);
+    expect(loops.loops.map((l) => l.id)).toEqual(['b2', 'r1']);
+    expect(loops).toEqual(direct.simGetLoops(sims.here));
+    const links = await backend.simGetLinks(sims.there);
+    expect(links.some((l) => l.score !== undefined)).toBe(true);
+    expect(links).toEqual(direct.simGetLinks(sims.here));
+  });
+
+  it('a scene comes in one buffer that is not copied', async () => {
+    sent.length = 0;
+    const scene = await project.renderScene('main');
+    expect(sent.map(({ type, transferred }) => [type, transferred.length])).toEqual([['projectRenderScene', 1]]);
+    const bytes = direct.projectRenderScene(direct.projectOpenXmile(readFileSync(TEACUP)), 'main');
+    expect(scene).toEqual(JSON.parse(new TextDecoder().decode(bytes)));
+    expect(scene.elements.map(({ kind }) => kind)).toContain('stock');
   });
 
   it('what each of several variables depends on comes in one message', async () => {

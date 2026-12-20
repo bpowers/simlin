@@ -26,8 +26,7 @@
 //! - `apply-equation` and `sim-new`: an equation edit, which validates through a
 //!   compile, and the simulation a host creates after it. The edit holds the
 //!   datamodel lock throughout, so it is how long a hit test or a press from
-//!   another thread waits meanwhile; the simulation holds it only until it has
-//!   the database, and compiles with it released;
+//!   another thread waits meanwhile; the simulation compiles with it released;
 //! - `hover-landing`: hit tests one display frame apart while another thread
 //!   lands an equation edit every `LANDING_PERIOD` the way a host lands an edit
 //!   (apply, then simulate, then fetch diagnostics; the apply holds the
@@ -512,7 +511,7 @@ fn main() {
                     timed(&mut applies, || {
                         apply(project, &patch, "applying an equation edit")
                     });
-                    let sim = timed(&mut sims, || simlin_sim_new(model, false, &mut err));
+                    let sim = timed(&mut sims, || simlin_sim_new(model, &mut err));
                     check(err, "creating a simulation");
                     simlin_sim_unref(sim);
                 }
@@ -540,7 +539,7 @@ fn main() {
                                 "landing an equation edit",
                             );
                             let mut err = ptr::null_mut();
-                            let sim = simlin_sim_new(model, false, &mut err);
+                            let sim = simlin_sim_new(model, &mut err);
                             check(err, "simulating a landed edit");
                             simlin_sim_unref(sim);
                             let errors = simlin_project_get_errors(project, &mut err);

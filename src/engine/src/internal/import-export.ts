@@ -134,8 +134,26 @@ export function simlin_project_serialize_xmile(project: SimlinProjectPtr): Uint8
  * @returns SVG data as UTF-8 bytes
  */
 export function simlin_project_render_svg(project: SimlinProjectPtr, modelName: string): Uint8Array {
+  return renderModel('simlin_project_render_svg', project, modelName);
+}
+
+/**
+ * Render a project model's diagram as a display list.
+ * @param project Project pointer
+ * @param modelName Model name
+ * @returns The scene as UTF-8 JSON (`Scene` of ../scene)
+ */
+export function simlin_project_render_scene(project: SimlinProjectPtr, modelName: string): Uint8Array {
+  return renderModel('simlin_project_render_scene', project, modelName);
+}
+
+function renderModel(
+  render: 'simlin_project_render_svg' | 'simlin_project_render_scene',
+  project: SimlinProjectPtr,
+  modelName: string,
+): Uint8Array {
   const exports = getExports();
-  const renderFn = exports.simlin_project_render_svg as (
+  const renderFn = exports[render] as (
     proj: number,
     name: number,
     outBuf: number,

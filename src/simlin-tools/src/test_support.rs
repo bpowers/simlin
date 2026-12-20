@@ -2,33 +2,27 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
-//! What the tools' tests share: a host's side of a call (a project, the db
-//! synced to it the way every host syncs one, a revision) and the fixtures.
+//! What the tools' tests share: a host's side of a call (a project and its
+//! revision) and the fixtures.
 
 use serde_json::Value;
 
 use simlin_base::datamodel::{self, Project};
-use simlin_engine::db::SimlinDb;
 use simlin_engine::test_common::TestProject;
 
 use super::{Session, ToolOutput, Workspace};
 
-/// A project as a host holds one for tool calls: the datamodel, a db synced to
-/// it with `SimlinDb::sync` (what libsimlin's open functions do), and the
-/// revision the host would report.
+/// A project as a host holds one for tool calls: the datamodel, and the revision
+/// the host would report.
 pub(crate) struct Host {
     pub project: Project,
-    pub db: SimlinDb,
     pub revision: u64,
 }
 
 impl Host {
     pub fn new(project: Project) -> Host {
-        let mut db = SimlinDb::default();
-        db.sync(&project);
         Host {
             project,
-            db,
             revision: 0,
         }
     }
@@ -37,17 +31,16 @@ impl Host {
         Host::new(project.build_datamodel())
     }
 
-    /// Replace the project, re-sync the db incrementally and advance the
-    /// revision: what a host does when an edit lands.
+    /// Replace the project and advance the revision: what a host does when an
+    /// edit lands.
     pub fn edit(&mut self, change: impl FnOnce(&mut Project)) {
         change(&mut self.project);
-        self.db.sync(&self.project);
         self.revision += 1;
     }
 
     /// Call a tool as a host does: with the project's contents held for the
     /// call, and an edit the call made (`ToolOutput::edited`) made the
-    /// project's contents in one edit, the db synced to it.
+    /// project's contents in one edit.
     pub fn call_raw(&mut self, session: &mut Session, tool: &str, input: &str) -> ToolOutput {
         let output = session
             .call(self.workspace(), tool, input)
@@ -89,7 +82,6 @@ impl Host {
     ) -> ToolOutput {
         let ws = Workspace {
             project: &self.project,
-            db: &mut self.db,
             revision: self.revision,
             waiting: Some(waiting),
             cancelled: None,
@@ -141,7 +133,6 @@ impl Host {
     pub fn workspace(&mut self) -> Workspace<'_> {
         Workspace {
             project: &self.project,
-            db: &mut self.db,
             revision: self.revision,
             waiting: None,
             cancelled: None,
@@ -153,7 +144,7 @@ impl Host {
 /// test can make an edit that changes only the diagram.
 pub(crate) fn with_diagram(mut project: Project) -> Project {
     let name = project.models[0].name.clone();
-    let view = simlin_layout::generate_layout(&project, &name, None).expect("the model lays out");
+    let view = simlin_layout::generate_layout(&project, &name).expect("the model lays out");
     project.models[0].views = vec![datamodel::View::StockFlow(view)];
     project
 }

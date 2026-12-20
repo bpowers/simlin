@@ -4,7 +4,7 @@
 
 use crate::common::{
     Circle, Frame, Point, Rect, arrayed_offsets, display_name, escape_xml_attr, escape_xml_text,
-    js_format_number, svg_circle,
+    svg_circle, svg_number,
 };
 use crate::constants::*;
 use crate::label::{LabelProps, element_with_label_bounds, render_label};
@@ -27,7 +27,7 @@ pub struct AuxGeometry {
     /// The circles, back to front.
     pub circles: Vec<Circle>,
     pub label: LabelProps,
-    /// The box the web canvas draws the sparkline in (`Auxiliary.tsx`).
+    /// The box the variable's results are drawn in.
     pub sparkline: Frame,
 }
 
@@ -101,8 +101,8 @@ pub struct StockGeometry {
     /// The rectangles, back to front.
     pub rects: Vec<Frame>,
     pub label: LabelProps,
-    /// The box the web canvas draws the sparkline in (`Stock.tsx`): the
-    /// rectangle inset by one unit.
+    /// The box the stock's results are drawn in: the rectangle inset by one
+    /// unit.
     pub sparkline: Frame,
 }
 
@@ -145,10 +145,10 @@ pub(crate) fn render_stock(element: &view_element::Stock, is_arrayed: bool) -> S
     for rect in &g.rects {
         svg.push_str(&format!(
             "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"></rect>",
-            js_format_number(rect.x),
-            js_format_number(rect.y),
-            js_format_number(rect.width),
-            js_format_number(rect.height)
+            svg_number(rect.x),
+            svg_number(rect.y),
+            svg_number(rect.width),
+            svg_number(rect.height)
         ));
     }
     svg.push_str(&render_label(&g.label));
@@ -220,12 +220,12 @@ pub(crate) fn render_module(element: &view_element::Module) -> String {
     svg.push_str("<g class=\"simlin-module\">");
     svg.push_str(&format!(
         "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"{}\" ry=\"{}\"></rect>",
-        js_format_number(g.rect.x),
-        js_format_number(g.rect.y),
-        js_format_number(g.rect.width),
-        js_format_number(g.rect.height),
-        js_format_number(g.corner_radius),
-        js_format_number(g.corner_radius)
+        svg_number(g.rect.x),
+        svg_number(g.rect.y),
+        svg_number(g.rect.width),
+        svg_number(g.rect.height),
+        svg_number(g.corner_radius),
+        svg_number(g.corner_radius)
     ));
     svg.push_str(&render_label(&g.label));
     svg.push_str("</g>");
@@ -247,8 +247,7 @@ pub(crate) fn module_shape_bounds(element: &view_element::Module) -> Rect {
     }
 }
 
-/// The module's drawn extent: its shape and its label, as the TS Canvas's
-/// `moduleBounds` measures it.
+/// The module's drawn extent: its shape and its label.
 pub(crate) fn module_bounds(element: &view_element::Module) -> Rect {
     element_with_label_bounds(
         module_shape_bounds(element),
@@ -292,10 +291,10 @@ pub(crate) fn render_cloud(element: &view_element::Cloud) -> String {
 
     let transform = format!(
         "matrix({}, 0, 0, {}, {}, {})",
-        js_format_number(t.scale),
-        js_format_number(t.scale),
-        js_format_number(t.tx),
-        js_format_number(t.ty)
+        svg_number(t.scale),
+        svg_number(t.scale),
+        svg_number(t.tx),
+        svg_number(t.ty)
     );
 
     format!(
@@ -324,8 +323,7 @@ pub fn cloud_bounds(element: &view_element::Cloud) -> Rect {
 pub struct AliasGeometry {
     pub circle: Circle,
     pub label: LabelProps,
-    /// The box the web canvas draws the aliased variable's sparkline in
-    /// (`Alias.tsx`).
+    /// The box the aliased variable's results are drawn in.
     pub sparkline: Frame,
 }
 
@@ -350,8 +348,7 @@ pub fn alias_geometry(element: &view_element::Alias, alias_of_name: Option<&str>
     }
 }
 
-/// The alias's drawn extent: its circle and its label, as the TS Canvas's
-/// `aliasBounds` measures it.
+/// The alias's drawn extent: its circle and its label.
 pub(crate) fn alias_bounds(element: &view_element::Alias, alias_of_name: Option<&str>) -> Rect {
     let g = alias_geometry(element, alias_of_name);
     let circle = Rect {
@@ -414,17 +411,17 @@ pub(crate) fn render_group(element: &view_element::Group) -> String {
     svg.push_str("<g class=\"simlin-group\">");
     svg.push_str(&format!(
         "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"{}\" ry=\"{}\"></rect>",
-        js_format_number(g.rect.x),
-        js_format_number(g.rect.y),
-        js_format_number(g.rect.width),
-        js_format_number(g.rect.height),
-        js_format_number(g.corner_radius),
-        js_format_number(g.corner_radius)
+        svg_number(g.rect.x),
+        svg_number(g.rect.y),
+        svg_number(g.rect.width),
+        svg_number(g.rect.height),
+        svg_number(g.corner_radius),
+        svg_number(g.corner_radius)
     ));
     svg.push_str(&format!(
         "<text x=\"{}\" y=\"{}\" dominant-baseline=\"hanging\">",
-        js_format_number(g.label_anchor.x),
-        js_format_number(g.label_anchor.y)
+        svg_number(g.label_anchor.x),
+        svg_number(g.label_anchor.y)
     ));
     svg.push_str(&escape_xml_text(&g.label_text));
     svg.push_str("</text>");

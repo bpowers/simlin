@@ -380,7 +380,7 @@ fn an_elements_table_under_an_except_default_reads_the_default() {
 
 fn run_project(project: &datamodel::Project) -> std::collections::HashMap<String, Vec<f64>> {
     TestProject::from_datamodel(project.clone())
-        .run_vm()
+        .simulate()
         .expect("the model runs")
 }
 

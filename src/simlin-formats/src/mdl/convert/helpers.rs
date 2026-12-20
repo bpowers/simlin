@@ -44,66 +44,6 @@ pub(super) fn macro_param_ident(expr: &Expr<'_>) -> Option<String> {
     }
 }
 
-/// Recursively rewrite Vensim `$`-suffixed *time* references in a macro body
-/// expression to canonical engine time idents.
-///
-/// `Time$`, `TIME STEP$`, `INITIAL TIME$`, `FINAL TIME$` (and `DT$`) are
-/// Vensim's escape, valid only inside a macro body, for reaching the caller's
-/// global time variables. After lexing such a reference is an `Expr::Var`
-/// whose name *includes* the trailing `$`. The engine already resolves the
-/// bare canonical time idents inside a module body at any nesting depth (they
-/// are zero-arity builtins), so the only work is this front-end name
-/// translation; it runs *before* the body equation is formatted.
-///
-/// Scope: only `$`-*time* is translated. A `$`-suffixed reference to a
-/// non-time variable is left untouched (out of Phase 2 scope), as is a bare
-/// `time`/`time step` without the `$` (an ordinary name the engine resolves
-/// itself). The match is on the name lowercased and space-normalized with the
-/// trailing `$` stripped. Recurses through `Op1`/`Op2`/`Paren` and the args
-/// *and* `output_bindings` of `App` so a nested `$`-time reference is caught.
-pub(super) fn rewrite_dollar_time(expr: &mut Expr<'_>) {
-    match expr {
-        Expr::Var(name, _subscripts, _) => {
-            if let Some(canonical) = canonical_dollar_time(name) {
-                *name = std::borrow::Cow::Borrowed(canonical);
-            }
-        }
-        Expr::Op1(_, inner, _) | Expr::Paren(inner, _) => rewrite_dollar_time(inner),
-        Expr::Op2(_, left, right, _) => {
-            rewrite_dollar_time(left);
-            rewrite_dollar_time(right);
-        }
-        Expr::App(_, _, args, _, output_bindings, _) => {
-            for arg in args.iter_mut() {
-                rewrite_dollar_time(arg);
-            }
-            for binding in output_bindings.iter_mut() {
-                rewrite_dollar_time(binding);
-            }
-        }
-        Expr::Const(_, _) | Expr::Literal(_, _) | Expr::Na(_) => {}
-    }
-}
-
-/// If `name` is a Vensim `$`-suffixed time reference, return the canonical
-/// engine ident it maps to; otherwise `None`.
-fn canonical_dollar_time(name: &str) -> Option<&'static str> {
-    let stripped = name.strip_suffix('$')?;
-    if eq_lower_space(stripped, "time") {
-        Some("time")
-    } else if eq_lower_space(stripped, "time step") {
-        Some("time_step")
-    } else if eq_lower_space(stripped, "initial time") {
-        Some("initial_time")
-    } else if eq_lower_space(stripped, "final time") {
-        Some("final_time")
-    } else if eq_lower_space(stripped, "dt") {
-        Some("dt")
-    } else {
-        None
-    }
-}
-
 /// Get the name from an equation's LHS.
 pub(super) fn get_equation_name(eq: &MdlEquation<'_>) -> Option<String> {
     match eq {
@@ -165,9 +105,12 @@ const MAX_ELEMENTS: usize = 1 << 22;
 
 /// Compute the Cartesian product of multiple vectors in row-major order.
 ///
-/// For example: `[[a, b], [1, 2]]` produces `["a,1", "a,2", "b,1", "b,2"]`
-/// (first dimension varies slowest).
-pub(super) fn cartesian_product(dim_elements: &[Vec<String>]) -> Result<Vec<String>, ConvertError> {
+/// For example: `[[a, b], [1, 2]]` produces `[[a, 1], [a, 2], [b, 1], [b, 2]]`
+/// (first dimension varies slowest). An element is one name for each dimension,
+/// never these joined: a name in quotes can have a comma in it.
+pub(super) fn cartesian_product(
+    dim_elements: &[Vec<String>],
+) -> Result<Vec<Vec<String>>, ConvertError> {
     if dim_elements.is_empty() {
         return Ok(vec![]);
     }
@@ -177,31 +120,21 @@ pub(super) fn cartesian_product(dim_elements: &[Vec<String>]) -> Result<Vec<Stri
     if count.is_none_or(|n| n > MAX_ELEMENTS) {
         return Err(too_many());
     }
-    if dim_elements.len() == 1 {
-        return Ok(dim_elements[0].clone());
-    }
 
-    // Start with the first dimension
-    let mut result: Vec<Vec<&str>> = dim_elements[0].iter().map(|e| vec![e.as_str()]).collect();
-
-    // Multiply in each subsequent dimension
-    for dim in &dim_elements[1..] {
-        let mut new_result = Vec::with_capacity(result.len() * dim.len());
+    let mut result: Vec<Vec<String>> = vec![Vec::new()];
+    for dim in dim_elements {
+        let mut longer = Vec::with_capacity(result.len() * dim.len());
         for prefix in &result {
             for elem in dim {
-                let mut new_combo = prefix.clone();
-                new_combo.push(elem.as_str());
-                new_result.push(new_combo);
+                let mut combo = Vec::with_capacity(dim_elements.len());
+                combo.extend_from_slice(prefix);
+                combo.push(elem.clone());
+                longer.push(combo);
             }
         }
-        result = new_result;
+        result = longer;
     }
-
-    // Join each combination into a comma-separated string, in the source's
-    // spelling: every consumer re-keys a stored subscript through
-    // `CanonicalElementName::from_subscript`, so the reader owes it only a
-    // subscript that names its element under that rule.
-    Ok(result.into_iter().map(|combo| combo.join(",")).collect())
+    Ok(result)
 }
 
 fn too_many() -> ConvertError {
@@ -296,7 +229,6 @@ pub(super) fn extract_metadata(equations: &[FullEquation<'_>]) -> (String, Optio
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mdl::ast::Loc;
 
     #[test]
     fn test_expand_range() {
@@ -341,132 +273,5 @@ mod tests {
         // Scientific notation for very large/small
         assert!(format_number(1e10).contains('e'));
         assert!(format_number(1e-10).contains('e'));
-    }
-
-    fn var(name: &str) -> Expr<'static> {
-        Expr::Var(
-            std::borrow::Cow::Owned(name.to_string()),
-            vec![],
-            Loc::new(0, 0),
-        )
-    }
-
-    fn var_name(expr: &Expr<'_>) -> String {
-        match expr {
-            Expr::Var(n, _, _) => n.to_string(),
-            other => panic!("expected Var, got {:?}", other),
-        }
-    }
-
-    #[test]
-    fn test_rewrite_dollar_time_scalar_refs() {
-        let mut e = var("Time$");
-        rewrite_dollar_time(&mut e);
-        assert_eq!(var_name(&e), "time");
-
-        let mut e = var("TIME STEP$");
-        rewrite_dollar_time(&mut e);
-        assert_eq!(var_name(&e), "time_step");
-
-        let mut e = var("Initial Time$");
-        rewrite_dollar_time(&mut e);
-        assert_eq!(var_name(&e), "initial_time");
-
-        let mut e = var("FINAL TIME$");
-        rewrite_dollar_time(&mut e);
-        assert_eq!(var_name(&e), "final_time");
-
-        let mut e = var("dt$");
-        rewrite_dollar_time(&mut e);
-        assert_eq!(var_name(&e), "dt");
-    }
-
-    #[test]
-    fn test_rewrite_dollar_time_leaves_non_time_untouched() {
-        // A non-time `$`-suffixed reference is out of Phase 2 scope.
-        let mut e = var("foo$");
-        rewrite_dollar_time(&mut e);
-        assert_eq!(var_name(&e), "foo$");
-
-        // An ordinary (no `$`) reference is untouched.
-        let mut e = var("input");
-        rewrite_dollar_time(&mut e);
-        assert_eq!(var_name(&e), "input");
-
-        // `time` without the `$` escape is an ordinary variable name here and
-        // must not be rewritten (the engine resolves the bare builtin itself).
-        let mut e = var("time");
-        rewrite_dollar_time(&mut e);
-        assert_eq!(var_name(&e), "time");
-    }
-
-    #[test]
-    fn test_rewrite_dollar_time_recurses_nested() {
-        // Shape: c + MYMACRO(Time$, x)
-        let app = Expr::App(
-            std::borrow::Cow::Borrowed("MYMACRO"),
-            vec![],
-            vec![var("Time$"), var("x")],
-            CallKind::Symbol,
-            vec![],
-            Loc::new(0, 0),
-        );
-        let mut e = Expr::Op2(
-            crate::mdl::ast::BinaryOp::Add,
-            Box::new(var("c")),
-            Box::new(app),
-            Loc::new(0, 0),
-        );
-
-        rewrite_dollar_time(&mut e);
-
-        let (left, right) = match &e {
-            Expr::Op2(_, l, r, _) => (l.as_ref(), r.as_ref()),
-            other => panic!("expected Op2, got {:?}", other),
-        };
-        assert_eq!(var_name(left), "c");
-        match right {
-            Expr::App(_, _, args, _, _, _) => {
-                assert_eq!(var_name(&args[0]), "time");
-                assert_eq!(var_name(&args[1]), "x");
-            }
-            other => panic!("expected App, got {:?}", other),
-        }
-    }
-
-    #[test]
-    fn test_rewrite_dollar_time_recurses_op1_paren_and_output_bindings() {
-        // -(Time$) inside a Paren, plus an App output binding.
-        let mut e = Expr::Op1(
-            crate::mdl::ast::UnaryOp::Negative,
-            Box::new(Expr::Paren(Box::new(var("TIME STEP$")), Loc::new(0, 0))),
-            Loc::new(0, 0),
-        );
-        rewrite_dollar_time(&mut e);
-        let inner = match &e {
-            Expr::Op1(_, b, _) => match b.as_ref() {
-                Expr::Paren(p, _) => p.as_ref(),
-                other => panic!("expected Paren, got {:?}", other),
-            },
-            other => panic!("expected Op1, got {:?}", other),
-        };
-        assert_eq!(var_name(inner), "time_step");
-
-        // Output bindings of an App must also be rewritten.
-        let mut app = Expr::App(
-            std::borrow::Cow::Borrowed("add3"),
-            vec![],
-            vec![var("a")],
-            CallKind::Symbol,
-            vec![var("Final Time$")],
-            Loc::new(0, 0),
-        );
-        rewrite_dollar_time(&mut app);
-        match &app {
-            Expr::App(_, _, _, _, bindings, _) => {
-                assert_eq!(var_name(&bindings[0]), "final_time");
-            }
-            other => panic!("expected App, got {:?}", other),
-        }
     }
 }

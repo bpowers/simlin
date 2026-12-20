@@ -63,15 +63,14 @@ This notebook follows the path a practitioner would actually take:
 
 1. **Load and explore** the model: structure, diagram, baseline behavior.
 2. **Discover** the feedback loops that drive that behavior (`model.analyze()`).
-3. **Pin and track** the nine textbook climate feedback loops by name, and watch dominance shift
+3. **Name and track** the nine textbook climate feedback loops, and watch dominance shift
    from the planet's balancing machinery to the reinforcing carbon-climate feedbacks over the
    21st century.
 4. **Interrogate the jagged parts** of that story -- the dominance chart has abrupt transitions,
    and we run them to ground: are they sampling artifacts, model structure, or an LTM bug?
 5. **Test dominance against leverage** with a counterfactual run -- and find the two are very
    different things, exactly as the LTM papers warn.
-6. Close with an **experience report**: what this exercise revealed about the API and the
-   implementation (several pieces of which were fixed in the engine as this notebook was written).
+6. Close with **what to take from it** to a model of your own.
 """)
 
 # ============================================================================
@@ -215,31 +214,23 @@ back everywhere else. Every feedback loop we analyze below is visible in these t
 md("""
 ## 3. The baseline run
 
-`model.run()` simulates and -- by default -- asks for loop analysis. On a model this size, that
-request does something worth paying attention to:
+`model.run()` simulates. A run has its feedback loops when you ask for them, and one that you
+never ask costs no more than its time series:
 """)
 
 code("""
-with warnings.catch_warnings(record=True) as caught:
-    warnings.simplefilter("always")
-    run = model.run()
+run = model.run()
 
-for w in caught:
-    print(f"{w.category.__name__}:\\n  {w.message}\\n")
-
-print(f"ltm_mode: {run.ltm_mode!r}")
-print(f"loops reported: {len(run.loops)}")
 print(f"results: {run.results.shape[0]} timesteps x {run.results.shape[1]} series")
+print(f"loops: {len(run.loops)} of {run.analysis.total}")
 """)
 
 md("""
-Two modes, chosen automatically. For small models the engine **exhaustively enumerates** every
-feedback loop (Johnson's algorithm) and scores each one. C-LEARN's causal graph has a
-strongly-connected component far past the enumeration gate (loop counts in graphs like this grow
-toward factorial -- Urban Dynamics has 43 *million* loops), so the engine auto-switches to
-**discovery mode**: no pre-enumerated loop list, and `run.loops` contains only loops you
-explicitly ask for (next two sections). The `RuntimeWarning` says this happened and what to do
-about it; `run.ltm_mode` makes it checkable in code.
+Loops That Matter works from the run itself: each link of the model is scored by working its
+equation out again with that one input moved, and a loop's score is the product of its links'. So
+the loops are the ones that did something in *this* run, however many the diagram could have --
+which for a graph as connected as C-LEARN's is more than anyone could list (Urban Dynamics has 43
+*million*). `run.analysis` says how many there are and whether any was left out.
 
 What does business-as-usual project? The `scenario` dimension runs three climate sensitivities in
 parallel; `deterministic` is the central case (3°C per CO2 doubling).
@@ -272,102 +263,101 @@ print(f"2100: {results['temperature_change_from_preindustrial[deterministic]'].i
 md("""
 ## 4. Which loops matter? Ask the engine
 
-In discovery mode the engine finds loops after the run from the recorded link scores: it
-enumerates every elementary cycle whose links are simultaneously non-zero at some saved
-timestep (falling back to a bounded shortest-path search when that universe is too large, and
-reporting which via `enumeration_complete`), so the loops that are actually *doing something*
-at each instant are all candidates. `model.analyze()` is the explicit, timeout-guarded entry
-point.
-
-Two things come back: the discovered loops, and the **cycle partitions** they live in -- groups of
-stocks connected by feedback, the unit within which loop shares are normalized and therefore
+`model.analyze()` is `run.analysis` of the base case, with a limit on the time to look for loops if
+you want one. Two things come back: the loops, and the **cycle partitions** they live in -- groups
+of stocks connected by feedback, the unit within which loop shares are normalized and therefore
 comparable. Start with the partitions, because they are the map of the model's feedback anatomy:
 """)
 
 code("""
 analysis = model.analyze(timeout=120.0)
 
-print(f"discovered {len(analysis.loops)} loops across {len(analysis.partitions)} cycle "
-      f"partitions (truncated by timeout: {analysis.truncated})\\n")
+print(f"{len(analysis.loops)} of {analysis.total} loops in {len(analysis.partitions)} cycle "
+      f"partitions\\n")
 
 print(f"{'part':>4} {'loops':>6} {'stocks':>7}   members")
-for idx, part in enumerate(analysis.partitions[:6]):
+for idx, part in enumerate(analysis.partitions):
     members = ", ".join(part.stocks[:3])
     if len(part.stocks) > 3:
         members += f", ... ({len(part.stocks)} total)"
     print(f"{idx:>4} {part.loop_count:>6} {len(part.stocks):>7}   {members}")
-print("   ... and "
-      f"{sum(1 for p in analysis.partitions if p.loop_count == 1)} single-loop partitions")
 """)
 
 md("""
-The partitioning splits C-LEARN's feedback structure cleanly in two: **three giant components**
-(the coupled carbon-cycle + energy-balance core -- 15 stocks, ~47 competing loops each, one copy
-per element of the `scenario` sensitivity dimension) and a dozen **isolated single-stock
-partitions**, one per minor greenhouse gas (each HFC stock decaying through its own little uptake
-loop, connected to nothing).
+C-LEARN runs three climate sensitivities in parallel, its `scenario` dimension, so every loop of its
+climate is there three times over. Loops that the elements of an array have alike are **one entry**
+here, and its `elements` has each by itself, with a score of its own. So the table is short: one
+partition holds the coupled carbon-cycle and energy-balance core, 15 stocks for each scenario with
+all the loops that compete there, and the rest are **isolated stocks**, one for each minor
+greenhouse gas, draining through its own uptake and connected to nothing.
 
-That split matters for reading the loop ranking. A loop *alone* in its partition always scores
-exactly ±1 -- it trivially explains 100% of whatever its one-stock subsystem does, which carries
-zero information. The engine therefore ranks **competitive loops first** (ordered by their mean
-share of partition activity) and sends the trivially-isolated loops to the bottom of the list:
+That split matters for reading the loop ranking. A loop *alone* among its stocks always scores
+exactly ±1 while it acts -- it trivially explains 100% of whatever its one-stock subsystem does,
+which carries zero information. The engine therefore ranks **competitive loops first** (ordered by
+their mean share of partition activity) and sends the trivially-isolated loops to the bottom of the
+list:
 """)
 
 code("""
-print(f"{'rank':>4} {'id':>5} {'pol':>4} {'part':>5} {'mean |rel score|':>17}   path")
-for rank, loop in enumerate(analysis.loops[:12], 1):
-    imp = loop.average_importance()
-    path = " -> ".join(v.split("[")[0] for v in loop.variables[:3])
-    if len(loop.variables) > 3:
-        path += " -> ..."
-    print(f"{rank:>4} {loop.id:>5} {str(loop.polarity):>4} {str(loop.partition):>5} "
-          f"{imp:>17.3f}   {path}")
+print(f"{'rank':>4} {'id':>5} {'pol':>4} {'part':>5} {'of':>3} {'mean |rel score|':>17}   path")
 
-print("    ...")
-for rank, loop in list(enumerate(analysis.loops, 1))[-3:]:
-    imp = loop.average_importance()
-    path = " -> ".join(v.split("[")[0] for v in loop.variables[:2])
+
+def show(rank, loop):
+    path = " -> ".join(loop.variables[:3]) + (" -> ..." if len(loop.variables) > 3 else "")
     print(f"{rank:>4} {loop.id:>5} {str(loop.polarity):>4} {str(loop.partition):>5} "
-          f"{imp:>17.3f}   {path}")
+          f"{loop.loop_count:>3} {loop.average_importance():>17.3f}   {path}")
+
+
+ranked = list(enumerate(analysis.loops, 1))
+for rank, loop in ranked[:12]:
+    show(rank, loop)
+print("    ...")
+for rank, loop in ranked[-4:]:
+    show(rank, loop)
+
+print("\\nthe first of them, scenario by scenario:")
+for loop in analysis.loops[0].elements:
+    print(f"  {loop.id}: {loop.average_importance():.3f}")
 """)
 
 md("""
 A loop's **relative loop score** at an instant is its share of all loop activity in its cycle
 partition, signed by polarity: `+` reinforcing, `-` balancing. The ranking above is mean
 |relative score| among loops that face competition; the `part` column says which subsystem each
-loop belongs to (`loop.partition` indexes `analysis.partitions`).
+loop belongs to (`loop.partition` indexes `analysis.partitions`), and `of` how many loops, one for
+each element, the entry stands for. The scenarios do not feed each other, so the share of an entry
+is the mean of theirs.
 
-The top of the list is the **coupled carbon-climate core**, three times over -- once per scenario
-element, ranks interleaved because the three copies are near-identical: ocean carbon buffering
+The top of the list is the **coupled carbon-climate core**: ocean carbon buffering
 (`c_in_mixed_layer -> flux_atm_to_ocean`), the CO2-forcing-temperature loops through
-`c_in_atmosphere`, the biomass revolving door. A ~20% share in a 47-loop partition is a loop that
-genuinely matters. Discovery found that core without being told anything about climate.
+`c_in_atmosphere`, the biomass revolving door. A 20% share among some fifty loops is a loop that
+genuinely matters. The engine found that core without being told anything about climate.
 
 The bottom of the list is the parade of two-variable gas-uptake loops (`pfc -> pfc_uptake`,
-`sf6 -> sf6_uptake`): each scores a "perfect" share of its own isolated partition, which is
-precisely why they are ranked last -- a 100% share with no competitors is a tautology, not a
-finding. (They remain in the list, and their partitions in `analysis.partitions`, because an
-isolated subsystem can still be worth *tracking* -- just not at the top of a dominance ranking.)
+`sf6 -> sf6_uptake`): each has all of its own isolated partition, which is precisely why they are
+ranked last -- a 100% share with no competitors is a tautology, not a finding. (They remain in the
+list because an isolated subsystem can still be worth *tracking* -- just not at the top of a
+dominance ranking.)
 """)
 
 # ============================================================================
-# 5. Pinning the climate loops
+# 5. Naming the climate loops
 # ============================================================================
 
 md("""
-## 5. Pinning the loops that matter
+## 5. Naming the loops that matter
 
-Discovery's loop list is parameterization-dependent (run a different scenario, find different
-loops) and its machine ids (`b23`, `r16`) say nothing. The LTM papers' answer is the `LOOPSCORE`
-builtin: let the modeler *name a loop up front* and guarantee it gets scored. Simlin implements
-this as **loop pinning** -- `set_loop_name` takes the loop's member variables (order-free; the
-engine recovers the cycle from the causal graph) and a human name.
+A list of loops is of one run (run a different scenario, and others act), and ids like `b23` or
+`r16` say nothing. The LTM papers' answer is the `LOOPSCORE` builtin: let the modeler *name a loop*
+and ask for its score. Here that is `set_loop_name`, which takes the loop's member variables in any
+order and a human name. A loop with a name is listed by it wherever loops are, however little it
+did.
 
 Here are C-LEARN's nine textbook climate feedbacks. To be clear about provenance: this list is
 **curated from domain knowledge, not copied from the discovery output** -- it is what a climate
 modeler would write down after reading the carbon-cycle and climate sector diagrams in section 2
 (each loop below traces a visible cycle there). Whether the structure-blind discovery search
-agrees with the domain expert is checked, not assumed, right after we pin them.
+agrees with the domain expert is checked, not assumed, right after we name them.
 """)
 
 code("""
@@ -400,99 +390,72 @@ with model.edit() as (current, patch):
     for name, variables in CLIMATE_LOOPS.items():
         patch.set_loop_name(name, variables)
 
-for loop in model.loops:
-    label = f' "{loop.name}"' if getattr(loop, "name", None) else ""
-    print(f"  {loop.id}{label}: " + " -> ".join(loop.variables))
+run = model.run()
+named = {loop.name: loop for loop in run.loops if loop.name}
+for name, loop in named.items():
+    print(f'  {loop.id} "{name}": ' + " -> ".join(loop.variables))
     print()
 """)
 
 md("""
-The engine validated each variable set against the causal graph, recovered the cycle ordering, and
--- because every one of these variables is arrayed over the 3-element `scenario` dimension --
-instantiated each pin **per element** (three score slots per loop, queryable by subscript).
+A name is of a loop by its variables as a set; the engine has the order from the equations, and
+because every one of these variables is arrayed over `scenario`, each named entry has a loop for
+each scenario in it.
 
 ### Does the expert's list agree with the machine's?
 
-Cross-reference each pinned variable set against section 4's discovered loops (comparing
-subscript-stripped variable sets):
+Cross-reference each named variable set against section 4's loops, which were found before anything
+had a name:
 """)
 
 code("""
-def base_vars(loop):
-    return frozenset(v.split("[")[0] for v in loop.variables)
-
-
-def elem_of(loop):
-    for v in loop.variables:
-        if "[" in v:
-            return v.split("[")[1].rstrip("]")
-    return "scalar"
-
-
 for name, variables in CLIMATE_LOOPS.items():
-    matches = [
-        (rank, loop) for rank, loop in enumerate(analysis.loops, 1)
-        if base_vars(loop) == frozenset(variables)
-    ]
+    matches = [(rank, loop) for rank, loop in enumerate(analysis.loops, 1)
+               if frozenset(loop.variables) == frozenset(variables)]
     if matches:
-        found = ", ".join(f"#{rank} {loop.id} [{elem_of(loop)}]" for rank, loop in matches)
-        print(f"  {name}:\\n      discovered as {found}")
+        found = ", ".join(f"#{rank} {loop.id}, for {loop.loop_count} scenarios"
+                          for rank, loop in matches)
+        print(f"  {name}:\\n      {found}")
     else:
-        print(f"  {name}:\\n      NOT in the discovery results")
+        print(f"  {name}:\\n      did nothing in this run")
 """)
 
 md("""
 Two findings, both worth dwelling on:
 
-* **Every active loop on the expert's list was discovered exactly** -- same variable set, found
-  *three separate times* (once per scenario element), ranked among 153 loops. The domain expert
-  and the structure-blind behavior-driven discovery converge on the same eight cycles, which is about
-  as strong a cross-validation as an analysis method can offer. (The converse does not hold:
-  discovery also surfaced loops the curated list ignores -- the per-gas uptake loops, deep-ocean
-  carbon chains, sub-loops of the core -- which is what discovery is *for*.)
-* **Permafrost carbon release is absent from discovery -- necessarily.** Discovery only
-  considers links whose score is non-zero at some saved timestep, and (as the next cell shows)
-  the permafrost flux never moves in this scenario, so no cycle through it is ever active. A dormant loop
-  is structurally invisible to behavior-driven discovery; **pinning is the only way to put one
-  under observation**. Discovery and pinning are complements, not alternatives -- precisely the
-  papers' argument for shipping `LOOPSCORE` alongside discovery.
+* **Every active loop on the expert's list was found exactly** -- same variable set, in every
+  scenario. The domain expert and the structure-blind search converge on the same eight cycles,
+  which is about as strong a cross-validation as an analysis method can offer. (The converse does
+  not hold: the search also surfaced loops the curated list ignores -- the per-gas uptake loops,
+  deep-ocean carbon chains, sub-loops of the core -- which is what it is *for*.)
+* **Permafrost carbon release did nothing, and that is structural truth.** C-LEARN v77 ships with
+  the permafrost module switched off: `sensitivity_of_methane_emissions_to_permafrost_and_clathrate`
+  is the literal constant `0`, and it multiplies `flux_c_from_permafrost_release`, so the flux is
+  identically 0.0 and every link score through it is exactly 0 at every timestep. LTM cleanly
+  distinguishes "structurally present but inactive" from "active but small"; a dominance method that
+  couldn't represent *zero* would have you chasing ghosts. Under a scenario that enables the module
+  the loop will be there, under the name it has now.
 
-Now simulate with LTM instrumentation and pull each pinned loop's score series:
+From here on we follow one scenario, the central one:
 """)
 
 code("""
-sim = model.simulate(enable_ltm=True)
-sim.run_to_end()
-ltm_run = sim.get_run()
-time_years = sim.get_series("time")
+def of_scenario(loop, scenario="deterministic"):
+    return next(one for one in loop.elements if scenario in one.id)
 
-print(f"ltm mode: {sim.get_ltm_mode()}; "
-      f"{sim.get_loop_element_count('pin1')} scenario slots per pinned loop\\n")
 
-for loop in ltm_run.loops:
-    rel = sim.get_relative_loop_score(loop.id, element="deterministic")
-    finite = rel[np.isfinite(rel)]
-    label = getattr(loop, "name", None) or loop.id
-    print(f"  {loop.id} ({loop.polarity}) {label}: "
-          f"mean |share| {np.abs(finite).mean():.1%}, peak {np.abs(finite).max():.1%}")
+tracked = {name: of_scenario(loop) for name, loop in named.items()}
+for name, loop in tracked.items():
+    print(f"  {name} ({loop.polarity}): mean |share| {loop.average_importance():.1%}, "
+          f"peak {loop.max_importance():.1%}")
 """)
 
 md("""
-Two things worth noticing before the headline chart:
-
-* **Runtime polarity classification works through the data.** Statically, most of these loops
-  pass through lookup tables whose monotonicity the engine cannot always prove, so several
-  classify as `U` (unknown) from structure alone. The polarity shown above is reclassified from
-  the *runtime* score signs: the heat-radiation and carbon-uptake loops come out balancing (`B`),
-  the recycling and sink-weakening loops reinforcing (`R`), exactly as the physics says.
-* **Permafrost scores flat zero, and that zero is structural truth.** C-LEARN v77 ships with the
-  permafrost module switched off: `sensitivity_of_methane_emissions_to_permafrost_and_clathrate`
-  is the literal constant `0`, and it multiplies `flux_c_from_permafrost_release` -- so the flux
-  is identically 0.0, the loop transmits nothing, and every LTM link score through it is exactly
-  0 at every timestep (a link whose variable never changes has score 0 by definition). LTM
-  cleanly distinguishes "structurally present but inactive" from "active but small"; a dominance
-  method that couldn't represent *zero* would have you chasing ghosts. The loop stays in the
-  pinned set as a tripwire: under a scenario that enables the module, it will start scoring.
+**Polarity comes from the run.** Most of these loops pass through lookup tables and products whose
+sign nothing in the equations settles, so without a run (`model.loops`) they are `U`,
+undetermined. The polarity above is what each loop's score showed: the heat-radiation and
+carbon-uptake loops come out balancing (`B`), the recycling and sink-weakening loops reinforcing
+(`R`), exactly as the physics says.
 """)
 
 # ============================================================================
@@ -502,33 +465,35 @@ Two things worth noticing before the headline chart:
 md("""
 ## 6. A century of shifting dominance
 
-The pinned loops' relative scores are normalized within their shared cycle partition, so at each
-instant these nine |scores| (plus any other activity in the partition) sum to 1: a true
-share-of-activity decomposition. We plot the deterministic scenario -- the behavior being
-explained on top, the loop shares below. Loops that are never active are left off the chart (and
-called out below it): drawing a permanently-zero band would only add legend noise.
+A loop's relative score is its share of what *all* the loops of its partition do, and there are some
+fifty in each scenario: the eight named ones are a part of that. To see how they trade places we
+measure them against each other, each one's score over the sum of the sizes of all eight. We plot
+the deterministic scenario -- the behavior being explained on top, the loops below.
 """)
 
 code("""
-pin_names = {loop.id: (getattr(loop, "name", None) or loop.id) for loop in ltm_run.loops}
+time_years = run.results.index.to_numpy()
 
-rel = {pid: sim.get_relative_loop_score(pid, element="deterministic") for pid in pin_names}
-shares = pd.DataFrame(rel, index=pd.Index(time_years, name="year")).fillna(0.0)
 
-# Split the ACTIVE loops by polarity for the stacked chart; an |score| that
-# never leaves zero means the loop transmitted nothing all run.
-active = [p for p in shares if shares[p].abs().max() > 0]
-inactive = [p for p in shares if p not in active]
-balancing = [p for p in active if shares[p].mean() < 0]
-reinforcing = [p for p in active if shares[p].mean() >= 0]
+def shares_of(loops, years):
+    series = {name: loop.behavior_time_series for name, loop in loops.items()}
+    of_all = pd.DataFrame(series, index=pd.Index(years, name="year"))
+    return of_all.div(of_all.abs().sum(axis=1), axis=0).fillna(0.0), of_all.abs().sum(axis=1)
+
+
+shares, together = shares_of(tracked, time_years)
+print(f"together they are {together.loc[1950:2090].median():.0%} of their partition's activity "
+      "in the median year from 1950 to 2090")
+balancing = [name for name in shares if shares[name].mean() < 0]
+reinforcing = [name for name in shares if shares[name].mean() >= 0]
 
 fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(10.5, 8), sharex=True,
                                gridspec_kw={"height_ratios": [1, 1.6]})
 
-ax1.plot(time_years, sim.get_series("temperature_change_from_preindustrial[deterministic]"),
+ax1.plot(time_years, run.results["temperature_change_from_preindustrial[deterministic]"],
          color="#c62828", lw=2)
 ax1b = ax1.twinx()
-ax1b.plot(time_years, sim.get_series("atm_conc_co2[deterministic]"), color="#1976d2", lw=2)
+ax1b.plot(time_years, run.results["atm_conc_co2[deterministic]"], color="#1976d2", lw=2)
 ax1.set_ylabel("temp change (°C)", color="#c62828")
 ax1b.set_ylabel("CO2 (ppm)", color="#1976d2")
 ax1b.grid(False)
@@ -542,22 +507,16 @@ mask = (time_years >= 1900) & (time_years <= 2090)
 ax2.stackplot(
     time_years[mask],
     [shares[p].abs().values[mask] for p in balancing + reinforcing],
-    labels=[f"{pin_names[p]} (B)" for p in balancing]
-           + [f"{pin_names[p]} (R)" for p in reinforcing],
+    labels=[f"{name} (B)" for name in balancing] + [f"{name} (R)" for name in reinforcing],
     colors=list(blues) + list(reds), alpha=0.9,
 )
 ax2.set_xlim(1900, 2090)
 ax2.set_ylim(0, 1)
 ax2.set_xlabel("year")
-ax2.set_ylabel("share of feedback activity")
+ax2.set_ylabel("share of what the named loops do")
 ax2.set_title("... and the loops driving it: balancing (blue) loses ground to reinforcing (red)")
 ax2.legend(loc="upper left", fontsize=7.5, ncol=2, framealpha=0.95)
 fig.tight_layout()
-
-print(f"{len(active)} of {len(shares.columns)} pinned loops drawn; not drawn (relative score "
-      "exactly 0 for the entire run):")
-for p in inactive:
-    print(f"  {pin_names[p]}")
 """)
 
 code("""
@@ -566,10 +525,9 @@ def decade_median(start: int) -> pd.Series:
     return shares.abs().loc[start:start + 9].median()
 
 decades = pd.DataFrame({f"{y}s": decade_median(y) for y in (1950, 2000, 2050, 2080)})
-decades.index = [pin_names[p] for p in decades.index]
 decades = decades.sort_values("2080s", ascending=False)
 
-print("decade-median share of feedback activity:\\n")
+print("decade-median share of what the named loops do:\\n")
 print(decades.round(3).to_string())
 
 GROUPS = {
@@ -589,7 +547,7 @@ md("""
 balancing-vs-reinforcing split:
 
 * The **carbon-sink balancing loops** (ocean carbon uptake, CO2 fertilization) erode relentlessly:
-  roughly half of all feedback activity in the 1950s, ~5% by mid-century, ~1% by the 2080s. The
+  roughly half of what the named loops do in the 1950s, ~5% by mid-century, ~1% by the 2080s. The
   sinks never stop absorbing carbon -- but their grip on the system's *dynamics* collapses.
 * Their mirror image, the **sink-weakening reinforcing loops** ("warming weakens ocean uptake" /
   "... land uptake"), climb from ~1% to ~30%: the textbook carbon-climate feedback -- a warmer
@@ -601,7 +559,6 @@ balancing-vs-reinforcing split:
 * The **heat-balance loops** (feedback cooling, deep-ocean heat uptake) wax and wane with how hard
   radiative forcing is *accelerating*: prominent mid-century when emissions growth is steepest,
   receding later. Balancing strength tracks the push it must answer.
-* **Permafrost stays at exactly zero** (switched off in BAU), so it never clutters the story.
 
 A modeler who suspected "the carbon sinks weaken as the planet warms" can now point at a
 quantified, time-resolved decomposition instead of an intuition. That is what *debug your
@@ -639,12 +596,11 @@ with model_dt.edit() as (current, patch):
     for name, variables in CLIMATE_LOOPS.items():
         patch.set_loop_name(name, variables)
 
-sim_dt = model_dt.simulate(enable_ltm=True)
-sim_dt.run_to_end()
-t_dt = sim_dt.get_series("time")
+run_dt = model_dt.run()
+t_dt = run_dt.results.index.to_numpy()
 
-rel_dt = {pid: sim_dt.get_relative_loop_score(pid, element="deterministic") for pid in pin_names}
-shares_dt = pd.DataFrame(rel_dt, index=pd.Index(t_dt, name="year")).fillna(0.0)
+tracked_dt = {loop.name: of_scenario(loop) for loop in run_dt.loops if loop.name}
+shares_dt, _ = shares_of(tracked_dt, t_dt)
 
 fig, axes = plt.subplots(2, 1, figsize=(10.5, 6.5), sharex=True)
 for ax, (df, t, label) in zip(axes, [
@@ -662,37 +618,33 @@ fig.tight_layout()
 """)
 
 md("""
-Same steps, same spikes, at 4x the sampling rate. **Not a sampling artifact.** (This rerun also
-exercised `set_sim_specs(save_step=...)`, which turned up a real API bug on the way -- see the
-experience report.)
+Same steps, same spikes, at 4x the sampling rate. **Not a sampling artifact.**
 
 ### Hypothesis 2: model structure
 
-Look at the *raw* (un-normalized) pinned-loop scores around the steps. The LTM flow-to-stock link
+Look at the *raw* (un-normalized) scores of the named loops around the steps. The LTM flow-to-stock link
 score divides the change in each flow by the **acceleration** of the stock it feeds (the corrected
 formula in Schoenberg, Hayward & Eberlein 2023) -- so if something kinks the second derivative of
 the major stocks, every loop score through them will jump in unison.
 """)
 
 code("""
-SEP = "\\u205a"
 fig, ax = plt.subplots(figsize=(10.5, 4.5))
-for pid, name in pin_names.items():
-    raw = sim_dt.get_series(f"${SEP}ltm{SEP}loop_score{SEP}{pid}")
-    m = (t_dt >= 2012) & (t_dt <= 2060)
-    ax.plot(t_dt[m], raw[m], label=name, lw=1.2)
+m = (t_dt >= 2012) & (t_dt <= 2060)
+for name, loop in tracked_dt.items():
+    ax.plot(t_dt[m], loop.score[m], label=name, lw=1.2)
 ax.set_yscale("symlog", linthresh=0.01)
-for knee in (2021, 2026, 2031, 2041, 2051):
+for knee in (2020, 2025, 2030, 2040, 2050):
     ax.axvline(knee, color="gray", lw=0.7, ls=":")
 ax.legend(fontsize=7, ncol=2, loc="lower right")
-ax.set_title("raw pinned-loop scores, dt sampling: every loop jumps at the same years")
+ax.set_title("raw loop scores, dt sampling: every loop jumps at the same years")
 ax.set_xlabel("year")
 fig.tight_layout()
 """)
 
 md("""
-Every loop's raw score steps at the *same* years (dotted lines): 2021, 2026, 2031, 2041, 2051 --
-one year after each half-decade or decade boundary. That is not loop dynamics; that is an input.
+Every loop's raw score steps at the *same* times (dotted lines): 2020, 2025, 2030, 2040, 2050 --
+one step after a half-decade or decade boundary. That is not loop dynamics; that is an input.
 
 C-LEARN's business-as-usual emissions are exogenous **reference-scenario lookup tables over time**
 (`RS CO2 FF[region]`: yearly points, 1850-2100). Second-difference the global emissions input and
@@ -700,9 +652,9 @@ the smoking gun appears:
 """)
 
 code("""
-em = sim_dt.get_series("global_co2_ff_emissions")
+em = run_dt.results["global_co2_ff_emissions"].to_numpy()
 d2_em = np.diff(em, n=2)
-catm_dt = sim_dt.get_series("c_in_atmosphere[deterministic]")
+catm_dt = run_dt.results["c_in_atmosphere[deterministic]"].to_numpy()
 d2_catm = np.diff(catm_dt, n=2)
 
 fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(10.5, 6), sharex=True)
@@ -715,7 +667,7 @@ ax2.set_ylabel("d²(C in atmosphere)/dt²")
 ax2.set_title("... so stock accelerations are near-constant within a segment and jump at the knees")
 ax2.set_xlabel("year")
 for ax in (ax1, ax2):
-    for knee in (2021, 2026, 2031, 2041, 2051):
+    for knee in (2020, 2025, 2030, 2040, 2050):
         ax.axvline(knee, color="gray", lw=0.7, ls=":")
 fig.tight_layout()
 """)
@@ -755,17 +707,15 @@ which is exactly why the method tells you to interpret relative, not raw, scores
 md("""
 ## 8. Dominance is not leverage
 
-By the 2080s the two sink-weakening loops carry roughly 30% of all feedback activity. Does that
+By the 2080s the two sink-weakening loops are roughly a third of what the named loops do. Does that
 mean they cause a third of the warming? Easy to check -- the model has a master gain on
 exactly that feedback (`sensitivity_of_c_uptake_to_temperature`, default 1). Zero it and the
 loops are severed:
 """)
 
 code("""
-base = model.run(analyze_loops=False)
-no_feedback = model.run(
-    overrides={"sensitivity_of_c_uptake_to_temperature": 0.0}, analyze_loops=False
-)
+base = model.base_case
+no_feedback = model.run(overrides={"sensitivity_of_c_uptake_to_temperature": 0.0})
 
 tvar = "temperature_change_from_preindustrial[deterministic]"
 fig, ax = plt.subplots()
@@ -784,8 +734,8 @@ for year in (2050, 2100):
 """)
 
 md("""
-Severing loops that carry ~30% of late-century *feedback activity* changes 2100 warming by only
-~0.15 °C of ~4.5 °C. No contradiction -- two different questions:
+Severing loops that loom so large late in the century changes 2100 warming by only ~0.15 °C of
+~4.5 °C. No contradiction -- two different questions:
 
 * **Dominance** asks: *of the change that is happening, which loops transmit it?* In a model where
   exogenous emissions do most of the pushing, even the dominant loops are passing along an
@@ -795,7 +745,7 @@ Severing loops that carry ~30% of late-century *feedback activity* changes 2100 
   question, and the LTM papers are explicit that the method does not answer it ("identifies which
   loops dominate, but not where to intervene").
 
-LTM told us where to *look*; the override run told us what it was *worth*. The pairing -- pin,
+LTM told us where to *look*; the override run told us what it was *worth*. The pairing -- name,
 analyze, then perturb -- is the real workflow, and having both two lines apart in one API is what
 makes it usable.
 """)
@@ -816,121 +766,53 @@ by it, restricted to targets fed by more than one scored input (single-input lin
 """)
 
 code("""
-from collections import Counter
-
-links = sim.get_links()
-scored = [ln for ln in links if ln.has_score()]
-
-fan_in = Counter(ln.to_var for ln in scored)
-competitive = [ln for ln in scored if fan_in[ln.to_var] > 1]
+with model.simulate() as sim:
+    sim.run_to_end()
+    links = sim.get_links()
+acting = [ln for ln in links if ln.average_relative_score()]
+competitive = [ln for ln in acting if ln.scored_input_count > 1]
 ranked = sorted(competitive, key=lambda ln: -abs(ln.average_relative_score() or 0.0))
 
-print(f"{len(links)} links, {len(scored)} scored, {len(competitive)} into multi-input targets\\n")
+print(f"{len(links)} links, {len(acting)} that did something, {len(competitive)} of them into a "
+      "variable that several act on\\n")
 print("strongest competitive links (mean relative score):")
 for ln in ranked[:10]:
     print(f"  {ln.average_relative_score():+.2f}  {ln}")
 """)
 
 md("""
-The carbon-cycle and forcing junctions dominate, as the loop analysis predicts -- and the polarity
-column (`+`/`-`/`?`) shows where static analysis gave up (`?`, mostly lookup tables) while the
-runtime scores still resolve the sign.
+The polarity column (`+`/`-`/`?`) is what each link showed in this run, `?` for one that went both
+ways or whose elements disagree. `model.get_links()` has the same links without a run, with a sign
+only where the target's equation settles it.
 """)
 
 # ============================================================================
-# 10. Experience report
+# 10. What to take from it
 # ============================================================================
 
 md("""
-## 10. Experience report
+## 10. What to take from it
 
-This notebook doubled as a stress test of the LTM implementation and the pysimlin API -- the point
-was to *follow the real path* (load, explore, run, pin, analyze, question, perturb) and write down
-everything that resisted. Verdict up front: **the method works on a production-scale model, the
-auto-switch and pinning workflows are the right shape, and the rough edges found this session were
-specific and fixable -- several were fixed in the engine while this notebook was being written.**
+* **Start from the partitions.** A share is of one cycle partition, so loops of two partitions do
+  not compare, and a loop alone in its own says nothing by its share.
+* **Look first, then name.** The ranking finds the loops of a run without being told anything about
+  the subject; names are for the questions you bring ("track *ocean carbon uptake*"), and stay with
+  a loop from run to run.
+* **Read trends, not instants.** On a model that data drives, instantaneous shares are as rough as
+  the data (section 7). Medians over a decade tell the story; `run.dominant_periods` has the change
+  of leaders step by step, and follows the data as closely.
+* **Zero means nothing happened.** A loop that is switched off scores exactly 0, and is not a small
+  one.
+* **Dominance is not leverage.** LTM says where to look; a run with the loop cut says what it was
+  worth (section 8).
+* **Ask whether the list is whole.** Of C-LEARN's loops all are listed. A denser model (World3 has
+  150,000 that act) lists some 200, and `run.analysis.total` says of how many.
 
-### What worked well
-
-* **Vensim import and simulation**: a 53,000-line production `.mdl` loads in well under a second,
-  simulates correctly, renders its diagram, and exposes structure (equations, links, polarities,
-  sector groups) through a clean Python API.
-* **The auto-switch between exhaustive and discovery mode makes sense.** Exhaustive enumeration is
-  simply not on the table for a graph with C-LEARN's connectivity, and the engine (a) detects that
-  itself, (b) *tells you* via a `RuntimeWarning` plus `run.ltm_mode`, and (c) hands you the two
-  tools that work at scale -- `analyze()` for breadth, pins for depth. The failure mode this
-  design avoids (silently returning an empty loop list) is exactly the kind of thing that erodes
-  trust in analysis tooling.
-* **Pinning is the right interaction model for big models** -- the papers were right to insist on
-  it (`LOOPSCORE`): discovery is behavior-driven and scenario-dependent, while the questions a
-  practitioner brings ("track *ocean carbon uptake*") are stable. Declaring loops by variable set
-  and getting back named, per-scenario-element score series is exactly the workflow the original
-  papers sketch, and it held up against a real model. Nothing further to add here: pinning
-  *loops* is implemented; pinning *paths* is the one gap (below).
-* **Honest zeros and honest polarity**: the switched-off permafrost loop scores exactly 0; loops
-  that static analysis can only call `U` are correctly reclassified from runtime scores.
-* **Performance is a non-issue at this scale**: LTM-instrumented compile+run takes seconds, and
-  the full discovery sweep over 251 timesteps is sub-second on top of it.
-
-### What this exercise fixed (engine/API commits made alongside this notebook)
-
-* **Vanishing diagnostics (engine, salsa accumulators).** Project diagnostics were collected via
-  salsa accumulators, whose values are not replayed for queries that are validated-but-not-
-  re-executed after an unrelated input change. Net effect: `project.get_errors()` returned 14 unit
-  warnings on freshly-loaded C-LEARN, then `[]` after any unrelated patch -- and worse, the patch
-  validator's before/after warning comparison would misfire and **reject valid edits** ("patch
-  introduces unit warning ... which previously had none", order-dependent).
-* **Accepted patches that raised anyway (pysimlin).** The Python layer treated *any* collected
-  diagnostics as failure, so on a model with pre-existing unit warnings (i.e. most real Vensim
-  imports) `set_sim_specs(save_step=0.25)` raised "Patch produced validation errors" -- *after
-  committing the patch*. Rejection (an engine decision) and informational diagnostics are now
-  distinct, and rejections carry their details on the exception.
-* **Pinned-loop names were unrecoverable (FFI + pysimlin).** You named loops at pin time but got
-  back only `pin1`...`pin9`, in patch order. The name now rides through the C ABI onto
-  `Loop.name` everywhere loops are surfaced.
-* **Discovery importance was raw and unrankable (engine + FFI).** `analyze()` returned loops whose
-  importance series were raw loop scores -- unbounded, incomparable across cycle partitions (an
-  isolated HFC-uptake loop showed "importance 72", the climate core "17,000"), and inconsistent
-  with both the engine's own ranking and the pinned-loop path. The importance series is now the
-  signed *relative* loop score in [-1, 1], and dominant periods are computed from it.
-* **Singleton-partition loops pinned the top of discovery rankings (engine + FFI + pysimlin).**
-  A loop alone in its cycle partition scores exactly ±1.0 at every active step *by construction*
-  -- its own |score| is the whole normalization denominator -- so an earlier draft of section 4
-  opened with a parade of trivially-"dominant" two-variable gas-uptake loops while the
-  carbon-climate core was buried below them. Discovery now ranks **competitive loops first**
-  (loops that share a partition with at least one other discovered loop, ordered by mean
-  |relative score|) and sends the zero-information isolated loops to the bottom; cycle partitions
-  themselves became first-class API (`analysis.partitions`, `loop.partition`) so callers can
-  group loops by feedback subsystem -- the section 4 anatomy table.
-
-### Observations for future work
-
-* **Windowed/smoothed dominance as a first-class view.** Section 7's lesson generalizes: on
-  data-driven models, instantaneous shares are noisy, and per-timestep "dominant period" labels
-  flicker (C-LEARN produces ~110 mostly one-year periods). The papers' own loop-inclusion
-  threshold uses time-averaged magnitudes; an API-level windowed share (or a min-duration
-  parameter on dominant periods) would make the default output match how it has to be read.
-* **`PATHSCORE` remains the one missing piece of the papers' toolkit.** Link scores compose along
-  paths (section 9 builds products by hand); a `get_path_score(["a", "b", "c"])` helper would
-  round out parity with the Stella builtins.
-* **Arrayed pins default to an argmax-abs aggregate across elements** in
-  `get_relative_loop_score(id)` and `run.loops`. Documented, and per-element access works
-  (`element="deterministic"`), but summed |shares| only equal 1 *per element*, so the aggregate
-  trips up exactly the share-of-activity charts the scores exist for. Per-element expansion in
-  `run.loops` would be less surprising.
-* **Static lookup-table polarity** is `?` for many physically-monotone curves; better
-  monotonicity classification would shrink the `U` loop population (runtime reclassification
-  currently papers over it, but only after a simulation).
-
-### The bottom line
-
-The promise of LTM -- *which feedback structure is driving behavior, when, and by how much* --
-held up on a real climate-policy model: the engine found the carbon-climate core unprompted,
-tracked nine named loops through 250 years, exposed dominance shifting from the planet's balancing
-machinery to the reinforcing sink-weakening feedbacks, and explained its own jagged edges down to
-the knees in the input data. And the exercise of *writing it down as a notebook* surfaced four
-real defects in a day -- which is the strongest argument for keeping an experience-report notebook
-in the loop for every analysis feature.
+The promise of LTM -- *which feedback structure is driving behavior, when, and by how much* -- holds
+up on a real climate-policy model: the engine found the carbon-climate core unprompted, tracked the
+named loops through 250 years, exposed dominance shifting from the planet's balancing machinery to
+the reinforcing sink-weakening feedbacks, and explained its own jagged edges down to the knees in
+the input data.
 """)
 
 nb["cells"] = cells

@@ -5,7 +5,7 @@
 //! The crate's lock order, stated once and checked where a lock is taken.
 //!
 //! A thread takes the crate's locks in one order -- a tool session, then a
-//! project's contents, then its database, then a simulation's state
+//! project's contents, then a simulation's state
 //! ([`Rank`]) -- and never two of one rank, so no two threads can each wait
 //! for a lock the other holds. Every such lock is an [`OrderedMutex`], whose
 //! `lock` and `try_lock` check the order against what the calling thread
@@ -25,8 +25,6 @@ pub enum Rank {
     Session,
     /// A project's contents (`SimlinProject::datamodel`).
     Contents,
-    /// A project's salsa database.
-    Database,
     /// A simulation's state (`SimlinSim::state`).
     SimState,
 }
@@ -117,7 +115,7 @@ mod tracking {
                 assert!(
                     last < rank,
                     "lock order violation: taking a {rank:?} lock while holding a {last:?} lock \
-                     (the order is Session, Contents, Database, SimState, one of each)"
+                     (the order is Session, Contents, SimState, one of each)"
                 );
             }
             held.push(rank);
@@ -160,14 +158,11 @@ pub(crate) enum Event {
     /// The thread took a lock, or began to wait for it.
     Acquire(Rank),
     Release(Rank),
-    /// The thread used the project's database through its lock.
-    UseDatabase,
 }
 
 /// A thread's record of its lock events over a traced call: how a test reads
-/// which locks an entry point takes, in what order, and whether it works on
-/// the database while it holds the contents -- from the call itself, on one
-/// thread, with no timing.
+/// which locks an entry point takes, and in what order, from the call itself, on
+/// one thread, with no timing.
 #[cfg(test)]
 pub(crate) mod trace {
     use super::Event;
@@ -180,10 +175,7 @@ pub(crate) mod trace {
     pub(crate) fn record(event: Event) {
         TRACE.with(|trace| {
             if let Some(events) = trace.borrow_mut().as_mut() {
-                // A run of uses reads as one.
-                if event != Event::UseDatabase || events.last() != Some(&event) {
-                    events.push(event);
-                }
+                events.push(event);
             }
         });
     }
@@ -215,12 +207,7 @@ mod tests {
     /// for it.
     #[test]
     fn a_lock_is_taken_only_after_the_ranks_before_it() {
-        const ALL: [Rank; 4] = [
-            Rank::Session,
-            Rank::Contents,
-            Rank::Database,
-            Rank::SimState,
-        ];
+        const ALL: [Rank; 3] = [Rank::Session, Rank::Contents, Rank::SimState];
         for first in ALL {
             for second in ALL {
                 let message = panics(move || {
@@ -247,11 +234,14 @@ mod tests {
         drop(contents.lock().unwrap());
         drop(contents.lock().unwrap());
 
-        let database = OrderedMutex::new(Rank::Database, ());
-        let held = database.lock().unwrap();
+        let sim_state = OrderedMutex::new(Rank::SimState, ());
+        let held = sim_state.lock().unwrap();
         std::thread::scope(|scope| {
             scope.spawn(|| {
-                assert!(matches!(database.try_lock(), Err(TryLockError::WouldBlock)));
+                assert!(matches!(
+                    sim_state.try_lock(),
+                    Err(TryLockError::WouldBlock)
+                ));
                 // Had the failed try stayed counted, this would be refused.
                 drop(contents.lock().unwrap());
             });
@@ -262,13 +252,13 @@ mod tests {
     /// The trace a test reads: each acquisition and release, in order.
     #[test]
     fn a_trace_lists_what_the_thread_took_and_released() {
-        let (contents, database) = (
+        let (contents, sim_state) = (
             OrderedMutex::new(Rank::Contents, ()),
-            OrderedMutex::new(Rank::Database, ()),
+            OrderedMutex::new(Rank::SimState, ()),
         );
         let ((), events) = trace::of(|| {
             let c = contents.lock().unwrap();
-            let d = database.lock().unwrap();
+            let d = sim_state.lock().unwrap();
             drop(c);
             drop(d);
         });
@@ -276,9 +266,9 @@ mod tests {
             events,
             [
                 Event::Acquire(Rank::Contents),
-                Event::Acquire(Rank::Database),
+                Event::Acquire(Rank::SimState),
                 Event::Release(Rank::Contents),
-                Event::Release(Rank::Database),
+                Event::Release(Rank::SimState),
             ]
         );
     }

@@ -951,13 +951,13 @@ mod tests {
         // Simulate original
         let model1 = crate::systems::parse(input).unwrap();
         let project1 = crate::systems::translate::translate(&model1, 5).unwrap();
-        let results1 = simlin_engine::test_common::run_as_a_host_does(&project1, "main").unwrap();
+        let results1 = simlin_engine::test_common::simulate(&project1, "main").unwrap();
 
         // Round-trip and simulate
         let written = project_to_systems(&project1).unwrap();
         let model2 = crate::systems::parse(&written).unwrap();
         let project2 = crate::systems::translate::translate(&model2, 5).unwrap();
-        let results2 = simlin_engine::test_common::run_as_a_host_does(&project2, "main").unwrap();
+        let results2 = simlin_engine::test_common::simulate(&project2, "main").unwrap();
 
         // Compare stock values at each timestep
         for stock in &["a", "b", "x", "y", "z"] {

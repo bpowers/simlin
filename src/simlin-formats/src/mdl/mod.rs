@@ -100,7 +100,7 @@ pub fn project_to_mdl(project: &Project) -> Result<String> {
 ///   - groups: a multi-word group name (the reader truncates the banner at the
 ///     first whitespace) and a group's documentation (dropped on re-import);
 ///   - `loop_metadata`: every entry (named loop, described unnamed loop,
-///     hidden-loop marker, unnamed LTM pin) -- MDL has no construct for any of
+///     hidden-loop marker, unnamed pinned loop) -- MDL has no construct for any of
 ///     it (`warn_dropped_loop_metadata`).
 ///
 ///   Each names the affected variable, dimension, group, or loop.
@@ -349,7 +349,6 @@ outflow = 5
     #[test]
     fn stacked_unary_minus_imports_reparses_compiles_and_simulates() {
         use simlin_base::datamodel::{Equation, Variable};
-        use simlin_base::lexer::LexerType;
 
         let mdl = "x = - -3
 ~ Dmnl
@@ -372,15 +371,12 @@ outflow = 5
 
         // The invariant every stored datamodel equation must satisfy.
         assert!(
-            matches!(
-                simlin_base::ast::Expr0::new(eqn, LexerType::Equation),
-                Ok(Some(_))
-            ),
+            matches!(simlin_base::ast::Expr0::new(eqn), Ok(Some(_))),
             "the importer's own output must re-parse: {eqn:?}"
         );
 
         let main = project.models[0].name.clone();
-        let run = simlin_engine::test_common::run_as_a_host_does(&project, &main)
+        let run = simlin_engine::test_common::simulate(&project, &main)
             .expect("the imported project must run");
         let series = simlin_engine::test_common::collect_results(&run);
         let x_series = series.get("x").expect("x should have a saved series");
@@ -417,7 +413,7 @@ z = 0 :OR: 1 :AND: 0
         let project = parse_mdl(mdl).expect("MDL with :OR:/:AND: must import");
 
         let main = project.models[0].name.clone();
-        let run = simlin_engine::test_common::run_as_a_host_does(&project, &main)
+        let run = simlin_engine::test_common::simulate(&project, &main)
             .expect("the imported project must run");
         let series = simlin_engine::test_common::collect_results(&run);
 

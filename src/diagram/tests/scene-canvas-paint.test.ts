@@ -5,9 +5,9 @@
 /**
  * What the painter puts on the canvas for a real scene, read from the calls it
  * makes: the colour and width of each paint, plain, selected and as a drop
- * target, held to the stylesheets of the SVG canvas; results, warnings, the
- * name under its editor; and that what is out of sight is left out. How it
- * looks is held to the SVG canvas pixel by pixel in the app's browser tests.
+ * target; results, warnings, the name under its editor; and that what is out of
+ * sight is left out. How it looks is held to the engine's own picture in the
+ * app's browser tests.
  */
 
 import { describe, it, expect, beforeAll, afterAll, rs } from '@rstest/core';
@@ -20,7 +20,7 @@ import { Project } from '@simlin/engine';
 import { DiagramDocument } from '@simlin/engine/diagram-document';
 import type { Scene, SceneElement, ScenePaint } from '@simlin/engine/scene';
 
-import { paint, type Marks } from '../scene-canvas/paint';
+import { paint, warningAt, type Marks } from '../scene-canvas/paint';
 import { Picture } from '../scene-canvas/picture';
 import type { DiagramTheme } from '../scene-canvas/theme';
 import { loadEngine } from './support/engine';
@@ -109,9 +109,8 @@ describe('paint', () => {
     return { fill: fill?.style, stroke: stroke?.style, width: stroke?.width, dash: stroke?.dash };
   };
 
-  // A row for every paint of the contract, as the SVG canvas's stylesheets have
-  // them (`drawing/*.module.css`): plain, selected, and as a drop target, where
-  // undefined is a shape that does not say whether a drop is allowed.
+  // A row for every paint of the contract (docs/design/diagram-scene.md): plain,
+  // selected, and whether it says when a drop on it is allowed.
   const [outline, dashed] = [{ fill: 'white', dash: [] }, [2, 2]];
   const rows: Record<ScenePaint, readonly [object, object, boolean]> = {
     stock: [{ ...outline, stroke: 'black', width: 1 }, { ...outline, stroke: 'selected', width: 1 }, true],
@@ -191,11 +190,9 @@ describe('paint', () => {
     expect(text(painted([stock], { naming: stock.uid }))).toEqual([]);
   });
 
-  it('writes in the fonts the SVG canvas does, which matter where Roboto is missing', () => {
-    const css = fs.readFileSync(path.join(__dirname, '..', 'drawing', 'Canvas.module.css'), 'utf8');
-    const [, family] = /\.canvas text \{[^}]*font-family: ([^;]+);/.exec(css)!;
+  it('writes in the light Roboto, and in other fonts where that is missing', () => {
     const { font } = painted([named('fish_stock')]).find(({ op }) => op === 'fillText')!;
-    expect(font.replace(/'/g, '"')).toBe(`300 12px ${family}`);
+    expect(font.replace(/'/g, '"')).toBe('300 12px "Roboto", "Open Sans", "Arial", sans-serif');
   });
 
   const time = Float64Array.from({ length: 10 }, (_, i) => i);
@@ -245,6 +242,16 @@ describe('paint', () => {
       expect(dot(element).map(({ op }) => op)).toEqual(['fill']);
     }
     expect(dot(first('link'))).toEqual([]);
+    // Of an arrayed variable's three copies, on the one where the variable is, whichever that is painted.
+    const { left, right } = arrayed.bounds;
+    const copies = arrayed.shapes.filter((shape) => shape.type === 'circle' || shape.type === 'rect');
+    expect(copies).toHaveLength(3);
+    const on = warningAt(arrayed)!;
+    const alone = warningAt({ ...arrayed, shapes: [copies[1]] })!;
+    expect(on).toEqual(alone);
+    expect([copies[0], copies[2]].map((shape) => warningAt({ ...arrayed, shapes: [shape] }))).not.toContainEqual(on);
+    expect(on.x).toBeGreaterThan(left);
+    expect(on.x).toBeLessThan(right);
     expect(painted([first('stock')]).some(({ style }) => style === 'warning')).toBe(false);
   });
 

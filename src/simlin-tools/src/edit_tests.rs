@@ -140,7 +140,7 @@ fn the_gate_refuses_an_edit_that_adds_an_error_and_tolerates_one_the_model_had()
         json!({
             "severity": "error", "category": "equation", "code": "unknown_dependency",
             "variable": "coverage",
-            "reason": "'nothing_here' is not a variable of model 'main', at `nothing_here` in \
+            "reason": "there is no variable named 'nothing_here', at `nothing_here` in \
                        `nothing_here * 2`"
         })
     );
@@ -1729,9 +1729,8 @@ fn an_error_in_an_equation_the_edit_writes_is_refused() {
     assert!(output.get("diagnostics").is_none(), "{output}");
 }
 
-/// The engine reports one error of an arrayed equation, its first failing
-/// element's, so an element that failed already hides one the edit breaks:
-/// the gate looks at the elements the edit wrote on their own.
+/// An element that failed already is no excuse for one the edit breaks, and one
+/// the edit writes well is not refused for it.
 #[test]
 fn an_element_the_edit_breaks_is_refused_behind_one_broken_already() {
     let project = TestProject::new("regions")
@@ -1756,8 +1755,7 @@ fn an_element_the_edit_breaks_is_refused_behind_one_broken_already() {
     let output = refused(&mut host, &mut session, set("south", "nowhere_else"));
     let note = output["error"].as_str().unwrap();
     assert!(
-        note.contains("It leaves an error in an equation it writes")
-            && note.contains("'nowhere_else'"),
+        note.contains("It adds an error (rate:") && note.contains("'nowhere_else'"),
         "{note}"
     );
     // An element with no arm of its own, the default covering it.
@@ -2188,8 +2186,8 @@ fn two_loops() -> TestProject {
 }
 
 /// A loop is named only when its variables are one feedback loop of the
-/// model as the edit leaves it. The engine reads a named loop's variables as
-/// a set (`db::model_pinned_loops`), so any order names it; what is no loop
+/// model as the edit leaves it. A named loop's variables are read as a set, so
+/// any order names it; what is no loop
 /// is refused naming the link it lacks, before the gate, as an operation that
 /// cannot apply is.
 #[test]
@@ -2214,7 +2212,7 @@ fn a_named_loop_is_one_feedback_loop_of_the_model() {
         (json!(["spare"]), Refused("at least two variables")),
         (
             json!(["Level", "filling", "gap", "B", "fb"]),
-            Refused("are no feedback loop the engine scores"),
+            Refused("are no one feedback loop through them all"),
         ),
     ];
     for (variables, comes) in rows {
@@ -2889,23 +2887,19 @@ fn a_value_not_a_number_is_judged_against_the_run_before_the_edit() {
 }
 
 /// Whether a warning of each category refuses an edit as a model's first:
-/// the unit categories do, the others are listed. A match a new category
+/// one about units does, the others are listed. A match a new category
 /// breaks says which is which.
 #[test]
-fn a_first_warning_of_each_unit_category_refuses_the_edit() {
+fn a_first_warning_about_units_refuses_the_edit() {
     let refuses = |category: DiagnosticCategoryName| match category {
-        DiagnosticCategoryName::UnitDefinition
-        | DiagnosticCategoryName::UnitConsistency
-        | DiagnosticCategoryName::UnitInference => true,
-        DiagnosticCategoryName::Model => false,
-        // No warning of these categories exists: the engine's equation and
-        // assembly diagnostics are errors, and a value that is not a number
-        // is the gate's own, an error.
-        DiagnosticCategoryName::Equation
-        | DiagnosticCategoryName::Assembly
-        | DiagnosticCategoryName::Value => false,
+        DiagnosticCategoryName::UnitConsistency => true,
+        DiagnosticCategoryName::Equation | DiagnosticCategoryName::Model => false,
+        // No warning of these categories exists: a text that is no units is an
+        // error, and a value that is not a number is the gate's own, an error.
+        DiagnosticCategoryName::UnitDefinition | DiagnosticCategoryName::Value => false,
     };
-    // (the category, an edit that gives the unit-clean model a warning of it)
+    // (the category, an edit that gives the unit-clean model a warning of it):
+    // of an equation, of a flow, and of a flow into a stock that says no units.
     let rows = [
         (
             DiagnosticCategoryName::UnitConsistency,
@@ -2913,20 +2907,25 @@ fn a_first_warning_of_each_unit_category_refuses_the_edit() {
                     "equation": "MIN(orders, Inventory)"}]),
         ),
         (
-            DiagnosticCategoryName::UnitDefinition,
+            DiagnosticCategoryName::UnitConsistency,
             json!([{"op": "add_stock", "name": "Shipped", "initial": "0", "units": "gadget"},
                    {"op": "connect_flow", "flow": "shipments", "from": "Inventory",
                     "to": "Shipped"}]),
         ),
         (
-            DiagnosticCategoryName::UnitInference,
+            DiagnosticCategoryName::UnitConsistency,
             json!([{"op": "add_stock", "name": "Shipped", "initial": "coverage"},
                    {"op": "connect_flow", "flow": "shipments", "from": "Inventory",
                     "to": "Shipped"}]),
         ),
         (
-            DiagnosticCategoryName::Model,
+            DiagnosticCategoryName::Equation,
             json!([{"op": "add_variable", "name": "placeholder", "equation": "NaN"}]),
+        ),
+        // A save step that is no whole number of time steps.
+        (
+            DiagnosticCategoryName::Model,
+            json!([{"op": "set_sim_specs", "dt": 0.375}]),
         ),
     ];
     // A placeholder's value is not a number, which the values rule would
@@ -2935,7 +2934,8 @@ fn a_first_warning_of_each_unit_category_refuses_the_edit() {
         values: false,
         ..GatePolicy::AGENT_EDIT
     };
-    let project = inventory().build_datamodel();
+    let mut project = inventory().build_datamodel();
+    project.sim_specs.save_step = Some(datamodel::Dt::Dt(1.0));
     for (category, ops) in rows {
         let (refusal, listed) = refusal_under(&project, ops.clone(), &policy);
         assert!(

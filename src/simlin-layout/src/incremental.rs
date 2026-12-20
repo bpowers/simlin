@@ -22,7 +22,7 @@ use super::metadata::ComputedMetadata;
 use super::scene::{Kind, rect_around};
 use super::state::{LayoutState, NewElements};
 use super::text::default_wrapping;
-use super::{compose, compute_dependency_metadata, generate_best_layout, insert};
+use super::{compose, compute_metadata, generate_best_layout, insert};
 
 /// The seed placements are searched from.
 const SEED: u64 = 42;
@@ -390,7 +390,7 @@ pub(crate) fn diff_clouds(state: &mut LayoutState, metadata: &ComputedMetadata) 
 ///
 /// The view box is copied verbatim, never recomputed from the elements: the
 /// editor stores its viewport there (the pan offset and the canvas size it
-/// was last shown at, `Canvas.tsx` `getCanvasOffset`), and an incremental
+/// was last shown at), and an incremental
 /// pass runs after every kernel/MCP edit of a diagram someone is looking
 /// at -- re-boxing it to the content bounds snaps their pan back and, when
 /// the size no longer matches the canvas, triggers the editor's
@@ -1176,13 +1176,9 @@ pub fn incremental_layout(
     project: &datamodel::Project,
     model_name: &str,
     patch: &simlin_base::project_patch::ModelPatch,
-    db_state: Option<(
-        &simlin_engine::db::SimlinDb,
-        simlin_engine::db::SourceProject,
-    )>,
 ) -> Result<datamodel::StockFlow, String> {
     if old_view.elements.is_empty() {
-        return generate_best_layout(project, model_name, db_state);
+        return generate_best_layout(project, model_name);
     }
 
     // View-only patches (UpsertView/DeleteView) don't affect model variables,
@@ -1202,8 +1198,7 @@ pub fn incremental_layout(
 
     let not_found = || format!("model '{}' not found in project", model_name);
     let model = project.get_model(model_name).ok_or_else(not_found)?;
-    let metadata =
-        compute_dependency_metadata(project, model_name, db_state).ok_or_else(not_found)?;
+    let metadata = compute_metadata(project, model_name).ok_or_else(not_found)?;
 
     let sane;
     let old_view = match sanitized(old_view) {

@@ -15,7 +15,7 @@ cargo bench -p simlin-tests --bench array_ops
 
 # Run a specific benchmark group within a suite
 cargo bench -p simlin-tests --bench compiler -- parse_mdl
-cargo bench -p simlin-tests --bench compiler -- bytecode_compile/clearn
+cargo bench -p simlin-tests --bench compiler -- compile/clearn
 ```
 
 Criterion saves results in `target/criterion/` and generates HTML reports in `target/criterion/<group>/report/index.html`.
@@ -24,77 +24,75 @@ Criterion saves results in `target/criterion/` and generates HTML reports in `ta
 
 | Suite        | File                    | What it measures                                                  |
 | ------------ | ----------------------- | ----------------------------------------------------------------- |
-| `compiler`   | `benches/compiler.rs`   | End-to-end compiler pipeline on real models (WRLD3, C-LEARN)      |
-| `simulation` | `benches/simulation.rs` | VM execution, slider interaction, compilation of synthetic models |
+| `compiler`   | `benches/compiler.rs`   | Opening, compiling and analyzing real models (WRLD3, C-LEARN)     |
+| `simulation` | `benches/simulation.rs` | Runs, slider interaction, compilation of synthetic models         |
 | `array_ops`  | `benches/array_ops.rs`  | Array sum, element-wise add, broadcasting, multi-ref              |
 
 ### compiler benchmarks
 
-The `compiler` suite measures each stage of the compilation pipeline independently using large, real-world models checked in under `test/`:
+The `compiler` suite measures what a host does with a model, on large, real-world models checked in under `test/`:
 
 - **`parse_mdl`** — MDL text to `datamodel::Project` (lexing, parsing, conversion)
-- **`project_build`** — `datamodel::Project` to engine `Project` (unit inference, dependency resolution, topological sort)
-- **`bytecode_compile`** — engine `Project` to `CompiledSimulation` (bytecode generation)
-- **`full_pipeline`** — all stages end-to-end
+- **`compile`** — `datamodel::Project` to a `Simulation`, which runs are made from
+- **`loops`** — a run and its feedback loops
+- **`full_pipeline`** — MDL text to a `Simulation`
 
 Models used:
 
 - `wrld3` — World3 model (151 KB, ~3,800 lines), a classic system dynamics model
 - `clearn` — C-LEARN climate model (1.4 MB, ~53,000 lines), a stress test for the compiler
 
-C-LEARN currently uses builtins that are not yet implemented in the bytecode compiler, so it is automatically skipped for `bytecode_compile` and `full_pipeline`.
-It still participates in `parse_mdl` and `project_build`, which are the most allocation-heavy stages.
+## Measuring a change
 
-## Node VM-vs-wasm eval benchmark
+Each way of measuring answers one question, and none stands in for another.
 
-`@simlin/engine` can run a model on two backends: the libsimlin VM or a compiled WebAssembly blob.
-This benchmark compares their **simulation (eval) time** through the public `Model.simulate({}, { engine, enableLtm })` API, on fishbanks, WORLD3, and C-LEARN.
+| Question | How |
+|---|---|
+| Is the work that was to go gone? | `valgrind --tool=callgrind`, which counts instructions by function and by line, the same every time |
+| How much work went? | `perf stat -e instructions`, which two builds of one source give within about 0.1% |
+| Is it faster? | wall clock, the two builds by turns |
 
-It is an [rstest](https://rstest.rs/) test gated behind `RUN_BENCH` so it stays out of the default `pnpm test` (a full C-LEARN run on both engines exceeds the per-test time budget):
+- `scripts/perf-ab.py` runs two builds of `src/simlin-tests/examples/clearn_profile.rs` by turns and compares the medians of each stage (reading a file, compiling, running, loops with `--loops`); `--perf` counts instructions as well.
+  Which of two builds the machine likes better is luck of up to 4% in time, so a smaller difference is no result.
+- Give the same build as both sides in the same session: what that shows is the noise of the session, and a difference that is not well beyond it is no result either.
+- A busy machine is a reason to wait and not to average more: look at the load first, and pin with `taskset`.
+- Say beforehand what the change should do to each number, and what would show that it did not work.
+- A shortcut has a cost of its own, which every input pays that it does not help: weigh the work it saves against that, and not how often it applies.
+- Say of a number which measure it is of: "1.5% of instructions" and "1.5% of the time" are different claims.
+
+What the native programs link for an allocator, mimalloc, is worth a fifth of the time to open a large Vensim file and to find loops, and less of a run; `clearn_profile` runs on it for that reason.
+
+## Node benchmark of runs
+
+`src/engine/bench/runs.mjs` times the runs of a model through `DirectBackend`, interpreted and by generated code ([engine](/src/engine/CLAUDE.md#generated-code)): the first after an edit of an equation or of a number, and two more with other numbers.
 
 ```bash
-# Run all three models on both engines
-RUN_BENCH=1 pnpm -C src/engine exec rstest run backend-bench
+env -u DISABLE_WASM_OPT bash src/engine/build.sh
 
-# Subset the models (comma-separated: fishbanks, wrld3, clearn)
-RUN_BENCH=1 BENCH_MODELS=fishbanks,wrld3 pnpm -C src/engine exec rstest run backend-bench
+# C-LEARN and World3 are the default models
+node src/engine/bench/runs.mjs
 
-# Exercise Node/V8 acceptance and numerical parity on a large LTM model
-RUN_BENCH=1 BENCH_MODELS=clearn BENCH_LTM=on pnpm -C src/engine exec rstest run backend-bench
-
-# Compare both LTM settings (off is the default; choices: off, on, both)
-RUN_BENCH=1 BENCH_LTM=both pnpm -C src/engine exec rstest run backend-bench
+# On one processor, which V8 then compiles on too
+taskset -c 0 node src/engine/bench/runs.mjs path/to/model.mdl
 ```
 
-Use the system Node v24 and build shipping artifacts with
-`env -u DISABLE_WASM_OPT bash src/engine/build.sh` before measuring performance.
-Pre-commit stages a faster gate build whose timings do not represent shipping.
-The benchmark runs native Node/V8; it does not establish browser UI latency.
+Pre-commit stages a faster gate build, whose timings do not represent what ships.
+A run by generated code after an edit of an equation has the making of what the edit changed in it.
 
-It prints a markdown table of the warm **median** eval time per engine and LTM setting plus the VM/wasm ratio.
+`src/engine/bench/pays.mjs` is where generated code pays: the first runs of a model of any number of equations, for any number of steps, against interpreting them.
+The rule for when it is made (`pays` in `src/simlin-compiler/src/wasm/mod.rs`) rests on it; run it for sizes on both sides of the rule, with all processors and with one, before changing that.
 
-What it measures, and what it deliberately excludes:
-
-- **Eval only.** The `Sim` for each `(model, engine)` is built once in untimed setup; for wasm that one-time cost is the blob compile and instantiate.
-  Each measured iteration is a `reset()` (also untimed) followed by a timed `runToEnd()`.
-  Result extraction (`getRun`/`getSeries`) is not timed.
-- **Median over an explicit warmup.** A discard-only warmup runs first, then the harness collects timings adaptively (until a max iteration count or a per-model wall-clock budget) and reports the median.
-  The pure stats/harness lives in `src/engine/tests/bench-stats.ts` and is always-on unit-tested.
-- **Cross-checked before trusted.** Before timing, the benchmark runs each model and selected LTM setting on both engines and compares every public variable series within the engine's tolerance.
-  A generated module that V8 rejects fails the test.
-  This checks public trajectories; link-score analysis has separate tests.
-
-Absolute numbers include the async public-API overhead, so the VM/wasm ratio is the figure to compare across runs.
-
-The Rust counterpart is `src/simlin-tests/examples/backend_bench.rs`, which uses the same eval-vs-eval methodology and median statistic against the lower-level `Vm`/wasm interfaces.
+```bash
+node src/engine/bench/pays.mjs 5000 1000
+taskset -c 0 node src/engine/bench/pays.mjs path/to/model.mdl 400
+```
 
 Results are reported in the PR or chat, not committed: the harness is regenerable, but checked-in numbers go stale and mislead.
-Do not add a results file.
 
 ## Node allocator benchmark for the wasm bundle
 
-`src/engine/bench/clearn-alloc.mjs` compares two or more builds of the libsimlin wasm bundle on the full public-API pipeline for C-LEARN v77 -- `Project.openVensim` (parse + salsa sync), `Model.simulate` (the salsa compile plus `Vm::new`), `Sim.runToEnd`, every series, the LTM link scores, and dispose -- and prints median and min per stage plus the peak `memory.size`.
-It exists to compare **global allocators**: the compile stage makes tens of millions of small, short-lived allocations on this model, so the allocator the bundle links (`src/libsimlin/src/lib.rs`) is a first-order term in its time, and a synthetic allocation loop would not show how that plays out on the real allocation mix.
+`src/engine/bench/clearn-alloc.mjs` compares two or more builds of the libsimlin wasm bundle on the full public-API pipeline for C-LEARN v77 -- `Project.openVensim`, `Model.simulate` (the compile), `Sim.runToEnd`, every series, the link scores, and dispose -- and prints median and min per stage plus the peak `memory.size`.
+It exists to compare builds: **global allocators** (`src/libsimlin/src/lib.rs`), which opening a large file rests on and a synthetic allocation loop would not show, and the profiles that the module is built with (the workspace's `Cargo.toml`).
 
 ```bash
 # Build the bundle to compare against on its branch and copy it out of
@@ -103,8 +101,8 @@ node --expose-gc src/engine/bench/clearn-alloc.mjs \
     dlmalloc=/path/to/main/libsimlin-browser.wasm \
     wasmalloc=src/engine/core/libsimlin-browser.wasm
 
-# LTM off only, 20 iterations, exact memory.grow counts (needs wasm-tools on PATH)
-node --expose-gc src/engine/bench/clearn-alloc.mjs --ltm off --iters 20 --count-grows \
+# 20 iterations, exact memory.grow counts (needs wasm-tools on PATH)
+node --expose-gc src/engine/bench/clearn-alloc.mjs --iters 20 --count-grows \
     a=/path/to/a.wasm b=/path/to/b.wasm
 ```
 
@@ -168,7 +166,7 @@ cargo run --release -p simlin --example memory_census -- "test/xmutil_test_model
 /usr/bin/time -v target/release/examples/memory_census test/metasd/WRLD3-03/wrld3-03.mdl --workload undo --edits 50
 ```
 
-The workloads are `open`, `simulate` (compile, run and read the series a diagram's sparklines draw), `diagnostics`, `loops` (structural loops, a Loops That Matter run and its links, loop discovery), `undo` (`--edits` edits landed the way a host lands them, each copied for the undo history, then all undone; `--edit` picks what each changes: `equation`, the default, for the first constant's equation, `last-equation` for the last constant's, `move` for an aux nudged by a unit, and `rename` for the last constant renamed and back, and `synced-equation` for the first constant's equation followed by a diagram sync, since a copy that shares what its edit leaves alone costs only what the edit reaches) and `draft` (an equation draft previewed on a scratch copy).
+The workloads are `open`, `simulate` (compile, run and read the series a diagram's sparklines draw), `diagnostics`, `loops` (the model's loops, a run with its links, and its loops), `undo` (`--edits` edits landed the way a host lands them, each copied for the undo history, then all undone; `--edit` picks what each changes: `equation`, the default, for the first constant's equation, `last-equation` for the last constant's, `move` for an aux nudged by a unit, and `rename` for the last constant renamed and back, and `synced-equation` for the first constant's equation followed by a diagram sync, since a copy that shares what its edit leaves alone costs only what the edit reaches) and `draft` (an equation draft previewed on a scratch copy).
 The live count covers the heap alone: the allocator's own retention and anything outside the heap show only in the process's peak.
 Like the other harnesses, its results belong in the PR or chat, never in a committed file.
 

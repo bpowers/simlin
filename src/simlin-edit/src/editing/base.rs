@@ -284,7 +284,7 @@ impl BaseView {
     /// The element a dragged link ends on at `p`: an aux (its circle), a flow
     /// (its valve) or a module (its body) containing `p`, the first in view
     /// order, else the nearest within `slop`. Stocks and aliases are not link
-    /// targets, the web editor's rule.
+    /// targets.
     pub(crate) fn link_target_under(&self, p: Point, slop: f64) -> Option<&ViewElement> {
         let mut nearest: Option<(&ViewElement, f64)> = None;
         for element in &self.elements {

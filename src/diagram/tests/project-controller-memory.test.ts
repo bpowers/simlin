@@ -71,17 +71,23 @@ describeWithEngine('engine memory while a project is edited', () => {
 
     // The first edits grow the memory to what one edit and one undo need.
     await session(20, 6);
-    const before = getMemory().buffer.byteLength;
     const seriesBefore = controller.getSnapshot().data;
     // Many edits and no undo between them, which opens the project anew and lets
     // go of everything the edits left.
-    await session(40, 60);
+    const grownBy = async (edits: number): Promise<number> => {
+      const before = getMemory().buffer.byteLength;
+      await session(40, edits);
+      return getMemory().buffer.byteLength - before;
+    };
+    const grown = [await grownBy(60), await grownBy(60)];
     // Each edit really ran the model.
     expect(controller.getSnapshot().data).not.toBe(seriesBefore);
     expect(errors).toEqual([]);
-    // Less than one kept simulation, whose results are over 1 MiB, and less than
-    // 20 KiB for each edit.
-    expect(getMemory().buffer.byteLength - before).toBeLessThan(1024 * 1024);
+    // The allocator grows the memory by an eighth of it at a time (wasmalloc's
+    // slices.rs), which is some 1 MiB here. One such step says nothing: it comes
+    // wherever the last one happened to be full. Edits that each keep 20 KiB need one
+    // in both rounds.
+    expect(Math.min(...grown)).toBe(0);
 
     await controller.dispose();
   }, 60_000);

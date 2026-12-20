@@ -34,11 +34,11 @@ use std::io::BufReader;
 
 use simlin_base::Results;
 use simlin_base::datamodel::Project;
-use simlin_engine::simulation::Simulation;
+use simlin_engine::Simulation;
 use simlin_formats::buffa::Message;
 use simlin_save_check::{ChangeKind, SaveFormat, check_save, column_variable};
 
-use crate::test_helpers::corpus;
+use crate::corpus::corpus;
 
 use Cause::{Defect, Format};
 use SaveFormat::{Json, Mdl, Protobuf, Xmile};
@@ -106,7 +106,7 @@ const RECIPROCAL_DT: Cause =
 const UNREADABLE: Cause = Format("MDL has no form for one of its equations");
 const SHARED_FLOW: Cause =
     Defect("a flow two stocks share reads back as an auxiliary beside a net flow of each stock");
-const MACRO_INPUT: Cause = Defect("a macro input with no equation is written back as `0`");
+const MACRO_INPUT: Cause = Defect("a macro input's own equation is written back as `0`");
 const UNPARSED_EQUATION: Cause =
     Defect("an equation that does not parse is written as another equation");
 const TABLE_INPUT: Cause = Format(
@@ -135,11 +135,13 @@ const EXPECTED: &[Expected] = &[
     row("test/arrays1/arrays.stmx", Xmile, Mdl, Refused, UNREADABLE),
     row("test/conveyors/arrayed_conveyor.xmile", Xmile, Mdl, ResultsChange, SPECIAL_STOCK),
     row("test/conveyors/conveyor_containers.xmile", Xmile, Mdl, Refused, UNREADABLE),
-    row("test/conveyors/covid19_severity.stmx", Xmile, Mdl, Definition, NON_NEGATIVE),
+    row("test/conveyors/covid19_severity.stmx", Xmile, Mdl, ResultsChange, SPECIAL_STOCK),
+    row("test/conveyors/depreciate.stmx", Xmile, Mdl, ResultsChange, SPECIAL_STOCK),
+    row("test/conveyors/depreciate.stmx", Xmile, Xmile, Definition, MACRO_INPUT),
     row("test/conveyors/discrete_conveyor.xmile", Xmile, Mdl, ResultsChange, SPECIAL_STOCK),
     row("test/conveyors/leaky_conveyor.xmile", Xmile, Mdl, ResultsChange, SPECIAL_STOCK),
     row("test/conveyors/minimal_conveyor.xmile", Xmile, Mdl, ResultsChange, SPECIAL_STOCK),
-    row("test/conveyors/queue_coupled_conveyor.xmile", Xmile, Mdl, ResultsChange, SPECIAL_STOCK),
+    row("test/conveyors/queue_coupled_conveyor.xmile", Xmile, Mdl, Definition, SPECIAL_STOCK),
     row("test/conveyors/sir_social_distancing_mixnot.stmx", Xmile, Mdl, Refused, ONE_MODEL),
     row("test/ltm_dynamic_range_unsupported/model.stmx", Xmile, Mdl, Refused, UNREADABLE),
     row("test/modules2/modules2.xmile", Xmile, Mdl, Refused, ONE_MODEL),
@@ -213,7 +215,7 @@ fn main_model(project: &Project) -> Option<&simlin_base::datamodel::Model> {
 /// The run of [`main_model`] as a host makes it.
 fn simulate(project: &Project) -> Option<Results> {
     let main = main_model(project)?;
-    let simulation = Simulation::compile_alone(project, &main.name).ok()?;
+    let simulation = Simulation::compile(project, &main.name).ok()?;
     let mut run = simulation.run().ok()?;
     run.run_to_end().ok()?;
     Some(run.into_results())
@@ -421,7 +423,7 @@ fn failures(files: &[String], swept: &[Swept]) -> Vec<String> {
 /// The number of saves the whole corpus makes: every file that opens, in
 /// every target format. A file added to the corpus moves it; a reader that
 /// stops opening files moves it too, which is what it is asserted for.
-const CORPUS_SAVES: usize = 1936;
+const CORPUS_SAVES: usize = 1940;
 
 /// Every corpus model, C-LEARN included, saved in every format.
 #[test]

@@ -13,7 +13,7 @@
  */
 
 import { ErrorDetail, SimlinJsonFormat } from './internal/types';
-import { Loop, Link } from './types';
+import { Link, LoopList } from './types';
 import { JsonProjectPatch } from './json-types';
 import { WasmConfig, WasmSourceProvider } from '@simlin/engine/internal/wasm';
 
@@ -22,13 +22,6 @@ export type Handle = number;
 export type ProjectHandle = Handle & { __brand: 'project' };
 export type ModelHandle = Handle & { __brand: 'model' };
 export type SimHandle = Handle & { __brand: 'sim' };
-
-/**
- * Which execution backend a `Sim` runs on: the bytecode VM (the default) or the
- * per-model WebAssembly blob. The wasm engine is for fast repeated re-runs
- * (interactive scrubbing); it does not support LTM or `getLinks`.
- */
-export type SimEngine = 'vm' | 'wasm';
 
 /**
  * Every series of a simulation at once: the values of each variable of
@@ -75,6 +68,7 @@ export interface EngineBackend {
   ): MaybePromise<Uint8Array>;
   projectSerializeXmile(handle: ProjectHandle): MaybePromise<Uint8Array>;
   projectRenderSvg(handle: ProjectHandle, modelName: string): MaybePromise<Uint8Array>;
+  projectRenderScene(handle: ProjectHandle, modelName: string): MaybePromise<Uint8Array>;
   projectRenderPng(handle: ProjectHandle, modelName: string, width: number, height: number): MaybePromise<Uint8Array>;
   projectGetErrors(handle: ProjectHandle): MaybePromise<ErrorDetail[]>;
   projectApplyPatch(
@@ -91,14 +85,14 @@ export interface EngineBackend {
   /** `modelGetIncomingLinks` of each name, and null for one it has no answer for. */
   modelGetIncomingLinksOf(handle: ModelHandle, varNames: readonly string[]): MaybePromise<(string[] | null)[]>;
   modelGetLinks(handle: ModelHandle): MaybePromise<Link[]>;
-  modelGetLoops(handle: ModelHandle): MaybePromise<Loop[]>;
+  modelGetLoops(handle: ModelHandle): MaybePromise<LoopList>;
   modelGetLatexEquation(handle: ModelHandle, ident: string): MaybePromise<string | null>;
   modelGetVarJson(handle: ModelHandle, varName: string): MaybePromise<Uint8Array>;
   modelGetVarNames(handle: ModelHandle, typeMask?: number, filter?: string | null): MaybePromise<string[]>;
   modelGetSimSpecsJson(handle: ModelHandle): MaybePromise<Uint8Array>;
 
   // Sim operations
-  simNew(modelHandle: ModelHandle, enableLtm: boolean, engine?: SimEngine): MaybePromise<SimHandle>;
+  simNew(modelHandle: ModelHandle): MaybePromise<SimHandle>;
   simDispose(handle: SimHandle): MaybePromise<void>;
   simRunTo(handle: SimHandle, time: number): MaybePromise<void>;
   simRunToEnd(handle: SimHandle): MaybePromise<void>;
@@ -111,4 +105,6 @@ export interface EngineBackend {
   simGetVarNames(handle: SimHandle): MaybePromise<string[]>;
   simGetResults(handle: SimHandle): MaybePromise<SimResults>;
   simGetLinks(handle: SimHandle): MaybePromise<Link[]>;
+  /** The loops of what was run so far. */
+  simGetLoops(handle: SimHandle): MaybePromise<LoopList>;
 }

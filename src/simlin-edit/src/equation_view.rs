@@ -17,8 +17,7 @@
 //! makes of it, and nothing is resolved but what a host needs to draw a
 //! reference: whether the model has the variable and how the model spells it,
 //! and what each index inside brackets names on the axis it indexes (an
-//! element first, then a dimension, the compiler's precedence,
-//! `dimensions::resolve_axis_index_name`). Where the grouping rule every
+//! element first, then a dimension, the compiler's precedence). Where the grouping rule every
 //! printer applies (`ast::needs_parens`) puts parentheses, the tree has a
 //! `group` node, so a host needs no precedence table of its own.
 //!
@@ -31,7 +30,6 @@ use simlin_base::ast::{self, Expr0, IndexExpr0, NodeShape};
 use simlin_base::builtins::Loc;
 use simlin_base::common::{CanonicalElementName, canonicalize};
 use simlin_base::datamodel::{self, Equation};
-use simlin_base::lexer::LexerType;
 
 /// One variable's equations.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -391,7 +389,7 @@ impl Scope<'_> {
     }
 
     fn text(&self, text: &str) -> EquationText {
-        match Expr0::new(text, LexerType::Equation) {
+        match Expr0::new(text) {
             Ok(tree) => EquationText {
                 text: text.to_string(),
                 tree: tree.map(|expr| self.node(&expr)),
@@ -555,7 +553,7 @@ impl Scope<'_> {
             },
             IndexExpr0::Expr(Expr0::Var(name, loc)) => {
                 // An element of the axis first, then a dimension: the
-                // compiler's precedence (`dimensions::resolve_axis_index_name`).
+                // compiler's precedence.
                 if let Some(axis) = axis
                     && let Some(element) = element_of(axis, name.as_str())
                 {

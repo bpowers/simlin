@@ -12,7 +12,7 @@ use crate::path::{OP_CLOSE, OP_CUBIC, OP_LINE, OP_MOVE};
 use simlin_base::datamodel::{View, ViewElement};
 
 /// How far a scene number may sit from its printed SVG twin. The SVG quantizes
-/// every coordinate to six decimals (`js_format_number`), which moves a number
+/// every coordinate to six decimals (`svg_number`), which moves a number
 /// by at most 5e-7, and a point rebuilt from printed numbers (an arc from a
 /// quantized radius, the cloud outline under a quantized scale) by a few times
 /// that.
@@ -108,7 +108,7 @@ pub(super) fn tags_of<'a>(tags: &'a [Tag], name: &str, class: &str) -> Vec<&'a T
 }
 
 /// Every number in an SVG path, transform or viewBox, in order.
-/// `js_format_number` prints no exponents, so digits, the point and the sign
+/// `svg_number` prints no exponents, so digits, the point and the sign
 /// are a number's only characters.
 pub(super) fn numbers(text: &str) -> Vec<f64> {
     text.split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
@@ -267,7 +267,9 @@ pub fn assert_scene_draws_the_svg(scene: &Scene, svg: &str, context: &str) {
         .iter()
         .filter_map(|t| match (t.name.as_str(), t.class()) {
             ("g", "simlin-group") => Some(SceneElementKind::Group),
-            ("path", "simlin-connector-bg") => Some(SceneElementKind::Link),
+            ("path", "simlin-connector" | "simlin-connector simlin-connector-dashed") => {
+                Some(SceneElementKind::Link)
+            }
             ("g", "simlin-flow") => Some(SceneElementKind::Flow),
             ("g", "simlin-stock") => Some(SceneElementKind::Stock),
             ("path", "simlin-cloud") => Some(SceneElementKind::Cloud),

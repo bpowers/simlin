@@ -10,37 +10,22 @@
 //
 // For each, the variable must be found from its diagram element (the Editor
 // shows its results and its errors there), and a rename must reach the engine
-// and leave the model running. The Canvas is mocked, and renames through the
-// call the Canvas makes; canvas-gestures-elements.test.tsx covers that call.
-// Editing the fields of such a variable is a row of
+// and leave the model running. Editing the fields of such a variable is a row of
 // editor-panel-edits-engine.test.ts.
 
-import { it, expect, beforeAll, afterEach, rs } from '@rstest/core';
+import { it, expect, beforeAll, afterEach } from '@rstest/core';
 
 import * as fs from 'fs';
 import * as path from 'path';
 
-import * as React from 'react';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act } from '@testing-library/react';
 
 import { isNamedViewElement, type NamedViewElement, type Variable } from '@simlin/core/datamodel';
+import type { JsonProject } from '@simlin/engine';
 
-import type { CanvasProps } from '../drawing/Canvas';
-import { displayName, sanitizeLabelInput, searchableName } from '../drawing/common';
-import { ProjectController } from '../project-controller';
+import { searchableName } from '../names';
 import { describeWithEngine, loadEngine, type EngineModule, type EngineProject } from './support/engine';
-
-let canvasProps: CanvasProps | undefined;
-rs.mock('../drawing/Canvas', () => ({
-  __esModule: true,
-  Canvas: (p: CanvasProps) => {
-    canvasProps = p;
-    return null;
-  },
-  inCreationUid: -2,
-}));
-
-import { Editor, type EditorProps } from '../Editor';
+import { Person } from './support/person';
 
 const MODELS = path.join(__dirname, '..', '..', '..', 'test');
 const model = (file: string): Uint8Array => fs.readFileSync(path.join(MODELS, file));
@@ -66,6 +51,8 @@ const ROWS: ReadonlyArray<{
   open: (engine: EngineModule) => Promise<EngineProject>;
   // The variable's name to the engine, before and after the rename.
   known: string;
+  /** What its editor shows. */
+  shown: string;
   typed: string;
   renamed: string;
 }> = [
@@ -73,6 +60,7 @@ const ROWS: ReadonlyArray<{
     what: 'a period, in a Vensim model',
     open: (e) => e.Project.openVensim(model('xmutil_test_models/C-LEARN v77 for Vensim.mdl')),
     known: 'goal_1\u{2024}5_for_temperature',
+    shown: 'Goal 1.5 for Temperature',
     typed: '"Goal 2.5 for Temperature"',
     renamed: 'goal_2\u{2024}5_for_temperature',
   },
@@ -80,6 +68,7 @@ const ROWS: ReadonlyArray<{
     what: 'a period, renamed to a name typed without quotes',
     open: (e) => e.Project.openVensim(model('xmutil_test_models/C-LEARN v77 for Vensim.mdl')),
     known: 'goal_1\u{2024}5_for_temperature',
+    shown: 'Goal 1.5 for Temperature',
     typed: 'Goal 2.5 for Temperature',
     renamed: 'goal_2\u{2024}5_for_temperature',
   },
@@ -87,6 +76,7 @@ const ROWS: ReadonlyArray<{
     what: 'a line break, in a Stella model',
     open: (e) => e.Project.open(model('test-models/tests/special_characters_xmile/test_special_variable_names.stmx')),
     known: 'stock_with_newline_character',
+    shown: 'Stock with\nNewline Character',
     typed: 'Stock 2',
     renamed: 'stock_2',
   },
@@ -94,6 +84,7 @@ const ROWS: ReadonlyArray<{
     what: 'a line break, in a Vensim model',
     open: (e) => e.Project.openVensim(VENSIM_LINE_BREAK),
     known: 'aux_with___newline_character',
+    shown: 'Aux with \n Newline Character',
     typed: 'Aux 2',
     renamed: 'aux_2',
   },
@@ -117,6 +108,7 @@ const ROWS: ReadonlyArray<{
         }),
       ),
     known: 'gap__here',
+    shown: 'gap  here',
     typed: 'gap',
     renamed: 'gap',
   },
@@ -128,105 +120,76 @@ describeWithEngine('names at the corners of the rule, in the Editor', () => {
     engine = await loadEngine();
   });
 
-  afterEach(async () => {
-    cleanup();
-    rs.restoreAllMocks();
-    canvasProps = undefined;
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
+  afterEach(() => Person.leave());
 
-  for (const { what, open, known, typed, renamed } of ROWS) {
+  for (const { what, open, known, shown, typed, renamed } of ROWS) {
     it(
       what,
       async () => {
         const project = await open(engine);
         const data = await project.serializeProtobuf();
         await project.dispose();
-
-        const controllers: ProjectController[] = [];
-        const openInitial = ProjectController.prototype.openInitialProject;
-        rs.spyOn(ProjectController.prototype, 'openInitialProject').mockImplementation(function (
-          this: ProjectController,
-        ) {
-          controllers.push(this);
-          return openInitial.call(this);
+        const p = await Person.open({} as JsonProject, {
+          inputFormat: 'protobuf',
+          initialProjectBinary: data,
+          onSave: async () => 1,
         });
-        act(() => {
-          render(
-            React.createElement(Editor, {
-              inputFormat: 'protobuf',
-              initialProjectBinary: data,
-              initialProjectVersion: 1,
-              name: 'names',
-              onSave: async () => 1,
-            } as EditorProps),
-          );
-        });
-        const controller = controllers[0];
-        const settle = async (): Promise<void> => {
-          for (let i = 0; i < 3; i++) {
-            await act(async () => {
-              await controller.whenIdle();
-              await new Promise((resolve) => setTimeout(resolve, 0));
-            });
-          }
-        };
+        await p.settled();
         const knownNames = async (): Promise<readonly string[]> =>
-          (await controller.query(async (e) =>
+          (await p.controller.query(async (e) =>
             (await (e as unknown as EngineProject).getModel('main')).getVarNames(),
           ))!;
-        // What the Canvas draws: an element, and the variable it finds for it.
         const drawn = (ident: string): { element: NamedViewElement; variable: Variable | undefined } => {
-          const element = canvasProps!.view.elements.filter(isNamedViewElement).find((el) => el.ident === ident);
+          const element = p.controller
+            .getView()!
+            .elements.filter(isNamedViewElement)
+            .find((el) => el.ident === ident);
           expect(element, `an element for ${ident}`).toBeDefined();
-          return { element: element!, variable: canvasProps!.model.variables.get(element!.ident) };
+          return { element: element!, variable: p.controller.getModel()!.variables.get(element!.ident) };
         };
-        await settle();
-        const simulates = controller.getSnapshot().status;
-
+        const { status } = p.controller.getSnapshot();
+        expect(status).toBe('ok');
         expect(await knownNames()).toContain(known);
         const before = drawn(known);
         expect(before.variable?.data?.length).toBeGreaterThan(0);
 
-        // Opening the label and closing it as it was changes nothing: no edit, so
-        // nothing to undo.
-        const label = displayName(before.element.name);
-        expect(label).not.toContain('"');
-        const shown = canvasProps!.view;
-        let refusal: unknown;
-        act(() => {
-          refusal = canvasProps!.onRenameVariable(before.element.name, sanitizeLabelInput(label));
-        });
-        await settle();
-        expect(refusal).toBeUndefined();
-        expect(canvasProps!.view).toBe(shown);
-        expect(controller.canUndo()).toBe(false);
-
-        // The search box offers the name without its quotes, and finds it by that.
+        // The search box offers the name without its quotes, and finds it by that,
+        // in the middle of the window.
         const offered = searchableName(before.element.name);
         expect(offered).not.toContain('"');
-        act(() => {
-          fireEvent.change(screen.getByRole('combobox'), { target: { value: offered } });
-        });
-        act(() => {
-          fireEvent.click(screen.getAllByRole('option').find((option) => option.textContent === offered)!);
-        });
-        expect([...canvasProps!.selection]).toEqual([before.element.uid]);
+        p.search(offered);
+        expect(p.selections).toEqual([[known]]);
+        await p.settled();
 
-        act(() => {
-          refusal = canvasProps!.onRenameVariable(before.element.name, typed);
-        });
-        await settle();
-        expect(refusal).toBeUndefined();
+        // Opening the label and closing it as it was changes nothing: no edit, so
+        // nothing to undo.
+        const rename = (): void => {
+          const { x, y, zoom } = p.window();
+          const at = [...p.names()].find(([, { selected }]) => selected)![1];
+          p.doubleClick({ x: (at.x + x) * zoom + 2, y: (at.y + y) * zoom - 2 });
+        };
+        rename();
+        expect(p.naming()).toBe(shown);
+        p.enter();
+        await p.settled();
+        expect(p.naming()).toBeUndefined();
+        expect(p.patches).toEqual([]);
+        expect(p.controller.canUndo()).toBe(false);
+
+        p.search(offered);
+        await p.settled();
+        rename();
+        p.name(typed);
+        await p.settled();
+        expect(p.naming()).toBeUndefined();
         expect(await knownNames()).toContain(renamed);
         expect(await knownNames()).not.toContain(known);
         expect(drawn(renamed).variable?.data?.length).toBeGreaterThan(0);
-        expect(controller.getSnapshot().status).toBe(simulates);
-        expect(simulates).toBe('ok');
+        expect(p.controller.getSnapshot().status).toBe('ok');
 
         // An equation the engine refuses marks the element it belongs to.
         await act(async () => {
-          await controller.enqueueModelEdit({
+          await p.controller.enqueueModelEdit({
             label: 'equation',
             buildPatch: () => ({
               models: [
@@ -235,7 +198,7 @@ describeWithEngine('names at the corners of the rule, in the Editor', () => {
             }),
           });
         });
-        await settle();
+        await p.settled();
         expect(drawn(renamed).variable?.errors?.length).toBeGreaterThan(0);
         expect(document.querySelectorAll('[id="client-snackbar"]')).toHaveLength(0);
       },

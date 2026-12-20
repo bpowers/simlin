@@ -20,8 +20,8 @@ describe('ErrorCode', () => {
   it("describes every code as the engine package's table does", () => {
     const codes = Object.values(ErrorCode).filter((value): value is ErrorCode => typeof value === 'number');
     expect(codes.length).toBeGreaterThan(0);
-    // One past the last code too: the fallback for a code neither table knows.
-    for (const code of [...codes, codes.length as ErrorCode]) {
+    // One of neither table too, which gets the fallback.
+    for (const code of [...codes, 1000 as ErrorCode]) {
       expect(errorCodeDescription(code)).toBe(engineErrorCodeDescription(code as unknown as EngineErrorCode));
     }
   });

@@ -23,11 +23,11 @@ mkdir -p core
 # name or its fingerprint (dynamic libraries keep stable file names), so in a
 # shared directory each build evicts the other's and cargo relinks simlin on
 # every run of this script, changed tree or not. Under the shipping profile
-# that relink is the whole-program optimization, ~50 s per artifact on a
-# 16-core desktop; the separate directories make an unchanged tree a no-op
-# and cost one extra copy of the browser build's dependency closure (bitcode
-# only, under LTO) on a clean build. Nesting them keeps both inside whatever
-# `cargo clean` and the CI caches cover.
+# that relink is the whole-program optimization, about a minute per artifact;
+# the separate directories make an unchanged tree a no-op and cost one extra
+# copy of the browser build's dependency closure (bitcode only, under LTO) on a
+# clean build. Nesting them keeps both inside whatever `cargo clean` and the CI
+# caches cover.
 #
 # The workspace target directory is RESOLVED, not assumed: `CARGO_TARGET_DIR`
 # and a cargo config's `build.target-dir` both move it, and a hardcoded
@@ -52,6 +52,11 @@ else
   WASM_PROFILE=wasm-release
 fi
 
+# Generated code for runs goes into the module's own function table, so its host
+# has to be given that and to be able to make it longer
+# (src/libsimlin/src/generated.rs).
+OPEN_TABLE=(-C link-arg=--export-table -C link-arg=--growable-table)
+
 build_wasm() {
   local out_name="$1"
   shift
@@ -73,7 +78,7 @@ build_wasm() {
   # unaffected, and the invocation is idempotent: it no-ops when nothing has
   # changed.
   cargo rustc -p simlin --lib --profile "$WASM_PROFILE" --target wasm32-unknown-unknown --crate-type cdylib \
-    --target-dir "$target_dir" "$@"
+    --target-dir "$target_dir" "$@" -- "${OPEN_TABLE[@]}"
 
   # Whether this invocation will optimize. Decided BEFORE the cache check
   # because it is part of the cache key -- see below.

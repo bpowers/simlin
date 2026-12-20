@@ -6,6 +6,7 @@
 
 use super::alike::binary_code;
 use super::{Emit, POOL, Value, strides};
+use crate::belt::{Part, Place};
 use crate::dims::NONE;
 use crate::ir::{AXES, ArrayFunction, AxisSet, Binary, Clock, ExprId, Op, Ternary, Unary, bits};
 use crate::lower::set_of;
@@ -117,6 +118,7 @@ impl Emit<'_> {
             Op::Clock(Clock::Dt) => 1,
             Op::Clock(Clock::Start) => 2,
             Op::Clock(Clock::Stop) => 3,
+            Op::Clock(Clock::Save) => 4,
             Op::Position(_) => {
                 let pool = &mut self.pool;
                 *self.positions.entry(n).or_insert_with(|| {
@@ -216,6 +218,13 @@ impl Emit<'_> {
                 d
             }
             Op::Array(f, result, args) => return self.array(f, result, exprs.args(args), want),
+            Op::Belt(part, v, access, args) => {
+                let (belts, shape) = self.belts(v, access, axes);
+                let args = self.of_belt(part, shape, exprs.args(args), axes);
+                let d = own(self);
+                self.push(Code::Belt(part), 0, n, d, belts, args, shape);
+                d
+            }
         };
         Value { at, axes }
     }
@@ -328,6 +337,58 @@ impl Emit<'_> {
         Value { at: d, axes }
     }
 
+    /// Where in `places` the arguments of what a belt of some shape is asked are:
+    /// for each, where the first element's is, and how far on the next one's.
+    fn of_belt(&mut self, part: Part, shape: u32, args: &[ExprId], axes: AxisSet) -> u32 {
+        let exprs = &self.flat.exprs;
+        let shape = &self.flat.conveyors[shape as usize].shape;
+        // Which of them stand for what they read from.
+        let mut stand = vec![false; args.len()];
+        if part == Part::Move {
+            let mut at = 3 + shape.leaks.len();
+            for place in &shape.places {
+                at += 1;
+                match place {
+                    Place::Entry | Place::Even | Place::Content => {}
+                    Place::Table => {
+                        stand[at] = true;
+                        at += 1;
+                    }
+                    Place::Source(_) => {
+                        stand[at] = true;
+                        let Op::Belt(_, from, ..) = exprs.op(args[at]) else {
+                            unreachable!("that is what its source is given by")
+                        };
+                        let from = self.flat.var(from).tables.0;
+                        at += 1 + self.flat.conveyors[from as usize].shape.leaks.len();
+                    }
+                }
+            }
+        }
+        let mut pairs = Vec::with_capacity(2 * args.len());
+        for (&x, stands) in args.iter().zip(stand) {
+            let pair = match exprs.op(x) {
+                Op::Lookup(_, v, access, _) if stands => {
+                    let mut tables = self.tables(v, access, axes);
+                    tables.resize(self.size(axes) as usize, tables[0]);
+                    let at = self.program.places.len() as u32;
+                    self.program.places.extend(tables);
+                    (at, 0)
+                }
+                Op::Belt(_, v, access, _) if stands => self.belts(v, access, axes),
+                _ => {
+                    let v = self.value(x, None);
+                    let (at, lane) = self.operand(v, axes);
+                    (at, u32::from(lane))
+                }
+            };
+            pairs.extend([pair.0, pair.1]);
+        }
+        let at = self.program.places.len() as u32;
+        self.program.places.extend(pairs);
+        at
+    }
+
     /// Roughly how many instructions an expression takes.
     pub(super) fn cost(&self, x: ExprId) -> u32 {
         if self.found(x).is_some() {
@@ -346,7 +407,7 @@ impl Emit<'_> {
                 self.cost(a) + self.cost(b) + if op == Binary::Pow { 8 } else { 1 }
             }
             Op::Ternary(_, a, b, c) => 1 + self.cost(a) + self.cost(b) + self.cost(c),
-            Op::Lookup(..) | Op::Reduce(..) | Op::Select(..) | Op::Array(..) => 4,
+            Op::Lookup(..) | Op::Reduce(..) | Op::Select(..) | Op::Array(..) | Op::Belt(..) => 4,
         }
     }
 }

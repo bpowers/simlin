@@ -97,8 +97,8 @@ fn a_number_given_part_of_the_way() {
     for _ in 0..2 {
         run.to_end().unwrap();
         assert_eq!(
-            (series(&run, "s"), series(&run, "first")),
-            (vec![3.0, 6.0, 9.0, 12.0, 15.0], vec![3.0; 5])
+            [series(&run, "s"), series(&run, "first"), series(&run, "k")],
+            [vec![3.0, 6.0, 9.0, 12.0, 15.0], vec![3.0; 5], vec![3.0; 5]]
         );
         run.reset();
     }
@@ -265,6 +265,13 @@ fn values_have_names() {
         ["y[1,a]", "y[1,b]", "y[2,a]", "y[2,b]"].map(|n| series(&run, n)[0]),
         [1.0, 10.0, 2.0, 20.0]
     );
+    // What a function makes on the way has no name that a person knows.
+    let made = ready(
+        "dim D = a b\nx[D] = D\ny[D] = RANK(x[D] + 1, 1) + PREVIOUS(x[D], 0) + DELAY(x[D], 1, 0)",
+    );
+    let names = made.compiled().values().into_iter().skip(4).map(|v| v.0);
+    let names: Vec<String> = names.collect();
+    assert_eq!(names, ["x[a]", "x[b]", "y[a]", "y[b]"]);
     let clock = "run 1 to 2 by 0.5\nFinal Time = 9\nx = \"final time\" + STOPTIME";
     let mut run = ready(clock);
     assert!(run.set(place(&run, "final_time"), 5.0) && !run.set(place(&run, "dt"), 5.0));
@@ -289,40 +296,107 @@ fn values_have_names() {
     assert_eq!((&time, &series(&run, "x")), (&vec![0.0, 1.0, 2.0], &time));
 }
 
-/// An element's name may have a comma in it, in quotes.
-#[test]
-fn an_element_with_a_comma_in_its_name() {
-    let clause = |at: &str, equation: &str| Clause {
-        at: At::Element(at.into()),
-        equation: Some(equation.into()),
+/// A variable `x` over dimensions of some names, with a number for each element that a
+/// key says, and what it comes to: each element by its name and its number.
+fn keyed(dims: &[&[&str]], keys: &[&str]) -> Result<Vec<(String, f64)>, Vec<Finding>> {
+    let mut project = text::read("").0;
+    let mut dimensions = Vec::new();
+    for (d, names) in dims.iter().enumerate() {
+        dimensions.push(format!("D{d}"));
+        project.dimensions.push(Dimension {
+            name: format!("D{d}"),
+            elements: Elements::Names(names.iter().map(|n| n.to_string()).collect()),
+            maps: vec![],
+            parent: None,
+        });
+    }
+    let clause = |(k, at): (usize, &&str)| Clause {
+        at: At::Element(at.to_string()),
+        equation: Some((k + 1).to_string()),
         initial: None,
         table: None,
     };
-    let variable = |name: &str, dimensions: Vec<String>, clauses| Variable {
-        name: name.into(),
+    project.models[0].variables.push(Variable {
+        name: "x".into(),
         kind: Kind::Value,
         dimensions,
-        clauses,
-    };
-    let mut project = text::read("").0;
-    project.dimensions.push(Dimension {
-        name: "D".into(),
-        elements: Elements::Names(vec!["\"a, b\"".into(), "c".into()]),
-        maps: vec![],
-        parent: None,
+        units: None,
+        clauses: keys.iter().enumerate().map(clause).collect(),
+        not_run: None,
     });
-    project.models[0].variables.push(variable(
-        "x",
-        vec!["D".into(), "D".into()],
-        vec![clause("\"A, b\",c", "3"), clause("c,c", "4")],
-    ));
-    let compiled = compile_within(&project, Limits::default()).unwrap();
+    let compiled = compile_within(&project, Limits::default())?;
     let mut run = Run::new(Arc::new(compiled), text::read("").1).unwrap();
     run.to_end().unwrap();
-    assert_eq!(
-        (series(&run, "x[a,_b,c]")[0], series(&run, "x[c,c]")[0]),
-        (3.0, 4.0)
+    let all = run.compiled().values().into_iter();
+    let own = all.filter(|(name, _)| name.starts_with("x["));
+    Ok(own.map(|(name, at)| (name, run.value(at))).collect())
+}
+
+/// An element's name may have a comma in it, in quotes or, as a file keeps it, not.
+#[test]
+fn an_element_with_a_comma_in_its_name() {
+    let of = |dims: &[&[&str]], keys: &[&str], want: &[(&str, f64)]| {
+        let got = keyed(dims, keys).unwrap_or_else(|f| panic!("{keys:?}: {f:?}"));
+        let got: Vec<(&str, f64)> = got.iter().map(|(n, v)| (&n[..], *v)).collect();
+        assert_eq!(got, want, "{keys:?}");
+    };
+    let one: &[&str] = &["\"a, b\"", "c"];
+    for key in ["\"a, b\"", "a, b", "a,_b", "A, B"] {
+        of(&[one], &["c", key], &[("x[a,_b]", 2.0), ("x[c]", 1.0)]);
+    }
+    let pair: &[&str] = &["p", "q r"];
+    for key in ["\"A, b\",q r", "a,_b,q_r", "a, b,Q R", "a,_b, q_r"] {
+        let want = [
+            ("x[a,_b,p]", 1.0),
+            ("x[a,_b,q_r]", 2.0),
+            ("x[c,p]", 3.0),
+            ("x[c,q_r]", 4.0),
+        ];
+        of(&[one, pair], &["a,_b,p", key, "c,p", "c,q_r"], &want);
+    }
+    // In the last, in both, and as three pieces.
+    of(
+        &[&["p"], &["a,b,c", "a"]],
+        &["p,A,B,C", "p,a"],
+        &[("x[p,a,b,c]", 1.0), ("x[p,a]", 2.0)],
     );
+    of(
+        &[&["p,q", "p"], &["a,b", "b"]],
+        &["p,q,a,b", "p,a,b", "p,q,b", "p,b"],
+        &[
+            ("x[p,q,a,b]", 1.0),
+            ("x[p,q,b]", 3.0),
+            ("x[p,a,b]", 2.0),
+            ("x[p,b]", 4.0),
+        ],
+    );
+    // One dimension has the name whole, and the other lacks what would be left.
+    of(
+        &[&["a,b", "a"], &["c", "d"]],
+        &["a,b,c", "a,b,d", "a,c", "a,d"],
+        &[
+            ("x[a,b,c]", 1.0),
+            ("x[a,b,d]", 2.0),
+            ("x[a,c]", 3.0),
+            ("x[a,d]", 4.0),
+        ],
+    );
+}
+
+/// What can be two elements is neither.
+#[test]
+fn a_name_with_a_comma_that_can_be_two_elements_is_refused() {
+    let dims: &[&[&str]] = &[&["a,b", "a"], &["c", "b,c"]];
+    let wrong = keyed(dims, &["a,b,c", "a,c"]).unwrap_err();
+    let told: Vec<_> = wrong.iter().map(|f| (f.kind, &f.message[..])).collect();
+    let says = "'a,b,c' can be two elements, 'a' and 'b,c', or 'a,b' and 'c': \
+                give one of them a name without a comma";
+    assert_eq!(told, [(FindingKind::Subscript, says)]);
+    assert_eq!(wrong[0].variable.as_deref(), Some("x"));
+    // With its quotes there is only one that it can be.
+    let quoted = keyed(dims, &["\"a,b\",c", "a,\"b,c\"", "a,c", "\"a,b\",\"b,c\""]).unwrap();
+    let numbers: Vec<f64> = quoted.iter().map(|x| x.1).collect();
+    assert_eq!(numbers, [1.0, 4.0, 3.0, 2.0]);
 }
 
 /// A run that is given a number at every step keeps what that changes, and not
@@ -330,9 +404,9 @@ fn an_element_with_a_comma_in_its_name() {
 #[test]
 fn numbers_given_at_every_step_keep_what_changed() {
     let text = "run 0 to 9 by 1\ndim D = 50\nstill[D] = 7\nk = 1\nonce = k * 10\nstock s = 0 + k";
-    // Six in each of ten rows, the clock's five and the stock; and of the past, by the last time that is
+    // Seven in each of ten rows, the clock's six and the stock; and of the past, by the last time that is
     // looked at, nine of `k` and eight of `once`, each with the row it is of.
-    let saved = 10 * 6 + 17 * 2;
+    let saved = 10 * 7 + 17 * 2;
     let steer = |saved: u64| {
         let limits = Limits {
             saved,
@@ -346,7 +420,7 @@ fn numbers_given_at_every_step_keep_what_changed() {
             assert!(run.set(k, f64::from(step)));
         }
         run.to_end()?;
-        Ok::<_, Finding>((
+        Ok::<_, Box<Finding>>((
             series(&run, "k"),
             series(&run, "once"),
             series(&run, "still[50]"),
@@ -359,7 +433,7 @@ fn numbers_given_at_every_step_keep_what_changed() {
     assert_eq!(wrong.kind, FindingKind::TooLarge);
     assert_eq!(
         wrong.message,
-        "with the numbers it was given on its way the run would be saving 94 numbers, and the most there can be is 93"
+        "with the numbers it was given on its way the run would be saving 104 numbers, and the most there can be is 103"
     );
 }
 
@@ -367,11 +441,11 @@ fn numbers_given_at_every_step_keep_what_changed() {
 fn a_run_there_is_no_room_for() {
     let limits = Limits {
         numbers: 2000,
-        saved: 50,
+        saved: 60,
         ..Limits::default()
     };
     let small = compile("stock s = 0 + f\nf = 1\nd = f + TIME", limits).unwrap();
-    // Eight numbers in a row: the clock's five, the stock and two values, one
+    // Nine numbers in a row: the clock's six, the stock and two values, one
     // of which never changes.
     let run = |stop: f64| {
         Run::new(
@@ -387,7 +461,7 @@ fn a_run_there_is_no_room_for() {
     assert_eq!((wrong.kind, wrong.variable), (FindingKind::TooLarge, None));
     assert_eq!(
         wrong.message,
-        "the run would be saving 56 numbers, and the most there can be is 50"
+        "the run would be saving 64 numbers, and the most there can be is 60"
     );
     let wrong = run(-1.0).unwrap_err();
     assert_eq!(

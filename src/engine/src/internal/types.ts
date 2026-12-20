@@ -21,7 +21,6 @@ export enum SimlinErrorCode {
   XmlDeserialization = 2,
   VensimConversion = 3,
   ProtobufDecode = 4,
-  InvalidToken = 5,
   UnrecognizedEof = 6,
   UnrecognizedToken = 7,
   ExtraToken = 8,
@@ -32,18 +31,13 @@ export enum SimlinErrorCode {
   BadBuiltinArgs = 13,
   EmptyEquation = 14,
   BadModuleInputDst = 15,
-  BadModuleInputSrc = 16,
   NotSimulatable = 17,
   BadTable = 18,
   BadSimSpecs = 19,
-  NoAbsoluteReferences = 20,
   CircularDependency = 21,
-  ArraysNotImplemented = 22,
-  MultiDimensionalArraysNotImplemented = 23,
   BadDimensionName = 24,
   BadModelName = 25,
   MismatchedDimensions = 26,
-  ArrayReferenceNeedsExplicitSubscripts = 27,
   DuplicateVariable = 28,
   UnknownDependency = 29,
   VariablesHaveErrors = 30,
@@ -52,17 +46,10 @@ export enum SimlinErrorCode {
   UnitMismatch = 33,
   BadOverride = 34,
   NoAppInUnits = 35,
-  NoSubscriptInUnits = 36,
-  NoIfInUnits = 37,
-  NoUnaryOpInUnits = 38,
-  BadBinaryOpInUnits = 39,
-  NoConstInUnits = 40,
   ExpectedInteger = 41,
-  ExpectedIntegerOne = 42,
   DuplicateUnit = 43,
-  ExpectedModule = 44,
-  ExpectedIdent = 45,
   Interrupted = 46,
+  RunStopped = 47,
 }
 
 // Error kind categorizing where in the project the error originates
@@ -83,7 +70,7 @@ export enum SimlinUnitErrorKind {
 }
 
 // Severity of an error detail. Error = the model cannot simulate or a value is
-// wrong; Warning = an advisory (e.g. the LTM auto-flip-to-discovery notice) that
+// wrong; Warning = an advisory (e.g. a unit mismatch) that
 // does not make the model invalid.
 export enum SimlinErrorSeverity {
   Error = 0,
@@ -112,8 +99,8 @@ export enum SimlinLinkPolarity {
 }
 
 // Loop polarity - matches SimlinLoopPolarity in simlin.h. MostlyReinforcing/
-// MostlyBalancing ("Rux"/"Bux") are the mixed-sign runtime variants surfaced
-// from discovery (GH #495).
+// MostlyBalancing ("Rux"/"Bux") are of a loop that showed both signs in a run
+// (GH #495).
 export enum SimlinLoopPolarity {
   Reinforcing = 0,
   Balancing = 1,
@@ -167,11 +154,16 @@ export interface Link {
   // [-1, 1], comparable between one target's inputs. Non-null exactly when
   // score is.
   relativeScore: Float64Array | null;
-  // The size of relativeScore's normalization group (GH #998): how many
-  // CONTRIBUTING links share this link's `to` target (itself included); 0
-  // for a link that never contributes (unscored, or an all-NaN series). A
-  // group of ONE reads exactly +/-1 by construction.
+  // How many of the links to this link's `to` target ever acted (GH #998); 0
+  // where there is no run. A group of ONE reads exactly +/-1 by construction.
   scoredInputCount: number;
+}
+
+// The links of a SimlinLinks, and which steps their scores are of: the first
+// and every so many after it.
+export interface Links {
+  links: Link[];
+  scoredEvery: number;
 }
 
 // Loop structure - matches SimlinLoop in simlin.h
@@ -180,7 +172,7 @@ export interface Loop {
   variables: string[];
   polarity: SimlinLoopPolarity;
   // Modeler-assigned loop name (via SetLoopName), or null when the loop has no
-  // assigned name. Non-null only for pinned loops.
+  // assigned name.
   name: string | null;
   // Polarity-confidence ratio in [0, 1] behind `polarity` (GH #495): 1 for a
   // clean reinforcing/balancing loop, 0 for undetermined; the structural loop
@@ -190,4 +182,23 @@ export interface Loop {
   // parent-level partition. Indices are dense, first-appearance order; not
   // stable across edits -- key on the partition stock set for durable identity.
   partition: number | null;
+  // Its score at each saved step and its share of what went on in its partition;
+  // null for a loop of a model that was not run, and for one that has no score.
+  score: Float64Array | null;
+  relativeScore: Float64Array | null;
+  // How many loops it is, and those of an array's elements by themselves.
+  loopCount: number;
+  elements: Loop[];
+  // Why it has no score in any run ("passes a leak"), or null for one that has.
+  notScored: string | null;
+}
+
+// The loops of a SimlinLoops, and what it says of them.
+export interface Loops {
+  loops: Loop[];
+  complete: boolean;
+  // How many there would be with none left out, or null where nobody counted.
+  total: number | null;
+  scoredEvery: number;
+  note: string | null;
 }

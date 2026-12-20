@@ -7,10 +7,12 @@ import { StaticDiagram } from '@simlin/diagram/StaticDiagram';
 
 import populationModel from './population.json';
 
+const project = JSON.stringify(populationModel);
+
 // The population (logistic growth) model, stored in Simlin's native JSON
 // format and simulated in the browser by the WASM engine at view time --
 // no precomputed series data. StaticDiagram renders nothing during SSG and
-// hydrates client-side once the engine load + base-case run resolve.
+// is painted once the engine has opened the model.
 export function PopulationModel(): React.ReactElement {
-  return <StaticDiagram projectJson={JSON.stringify(populationModel)} simulate={true} />;
+  return <StaticDiagram project={project} />;
 }

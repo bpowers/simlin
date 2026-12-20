@@ -8,6 +8,7 @@ use super::*;
 use crate::Session;
 use crate::test_support::{Host, inventory};
 use simlin_base::datamodel::Project;
+use simlin_engine::test_common::TestProject;
 
 fn set_equation(project: &mut Project, name: &str, equation: &str) {
     project.models[0]
@@ -40,17 +41,19 @@ fn a_parse_error_is_reported_with_the_text_it_points_at() {
     let d = on(&reported, "shipments");
     assert_eq!(d["severity"], "error");
     assert_eq!(d["category"], "equation");
-    assert_eq!(d["reason"], "at `*` in `orders * * 2`", "{d}");
+    assert_eq!(
+        d["reason"], "a value belongs here, at `*` in `orders * * 2`",
+        "{d}"
+    );
 
-    // An error at the end of the text has no span to quote, so the reason
-    // quotes the text it is at the end of.
+    // One of a text that ends too soon is at the last thing that is written.
     let mut project = inventory().build_datamodel();
     set_equation(&mut project, "shipments", "orders +");
     let mut host = Host::new(project);
     let reported = diagnostics(&mut host, &mut Session::new("main"));
     let d = on(&reported, "shipments");
     assert_eq!(d["code"], "unrecognized_eof");
-    assert_eq!(d["reason"], "in `orders +`");
+    assert_eq!(d["reason"], "at `+` in `orders +`");
 }
 
 #[test]
@@ -63,25 +66,25 @@ fn a_reason_the_engine_wrote_is_reported_with_where_it_points() {
     assert_eq!(d["code"], "unknown_dependency");
     assert_eq!(
         d["reason"],
-        "'ordrs' is not a variable of model 'main', at `ordrs` in `ordrs`"
+        "there is no variable named 'ordrs', at `ordrs` in `ordrs`"
     );
 }
 
 #[test]
 fn a_model_level_problem_gives_its_reason_and_quotes_no_equation() {
     let mut project = inventory().build_datamodel();
-    // orders -> desired_inventory -> orders, with no stock between.
-    set_equation(&mut project, "orders", "desired_inventory");
+    project.sim_specs.dt = datamodel::Dt::Dt(0.375);
+    project.sim_specs.save_step = Some(datamodel::Dt::Dt(1.0));
     let mut host = Host::new(project);
     let reported = diagnostics(&mut host, &mut Session::new("main"));
-    let cycle = reported
+    let between = reported
         .iter()
-        .find(|d| d["code"] == "circular_dependency")
-        .expect("the cycle is reported");
-    assert_eq!(cycle["category"], "model");
-    let reason = cycle["reason"].as_str().unwrap();
-    assert!(reason.contains("depends on itself"), "{cycle}");
-    assert!(!reason.contains('`'), "no equation is quoted: {cycle}");
+        .find(|d| d["code"] == "save_step_off_the_step_grid")
+        .unwrap_or_else(|| panic!("the save step is reported: {reported:?}"));
+    assert_eq!(between["category"], "model");
+    let reason = between["reason"].as_str().unwrap();
+    assert!(reason.contains("the save step 1"), "{between}");
+    assert!(!reason.contains('`'), "no equation is quoted: {between}");
 }
 
 #[test]
@@ -133,38 +136,40 @@ fn a_new_session_numbers_from_one() {
 }
 
 /// Rows alike in variable, severity, code and reason are told apart by their
-/// order: an equation that fails the same way at two places (each `PREVIOUS`
-/// argument is compiled on its own, and each names the same missing
-/// variable) reports two problems, under two ids.
+/// order: an array that fails the same way in two of its elements reports two
+/// problems, under two ids.
 #[test]
 fn rows_alike_but_for_their_place_get_ids_of_their_own() {
-    let mut project = inventory().build_datamodel();
-    set_equation(
-        &mut project,
-        "shipments",
-        "PREVIOUS(ordrs + 1) + PREVIOUS(ordrs + 2)",
-    );
-    let mut host = Host::new(project);
+    let project = |north: &str, south: &str| {
+        TestProject::new("regions")
+            .named_dimension("region", &["north", "south"])
+            .array_with_ranges("rate[region]", vec![("north", north), ("south", south)])
+            .build_datamodel()
+    };
+    let mut host = Host::new(project("ordrs + 1", "ordrs + 2"));
     let mut session = Session::new("main");
     let both = diagnostics(&mut host, &mut session);
     let alike: Vec<(&Value, &Value)> = both.iter().map(|d| (&d["id"], &d["code"])).collect();
     assert_eq!(
         alike,
         [
-            (&json!("D1"), &json!("does_not_exist")),
-            (&json!("D2"), &json!("does_not_exist"))
+            (&json!("D1"), &json!("unknown_dependency")),
+            (&json!("D2"), &json!("unknown_dependency"))
         ],
         "{both:?}"
     );
-    assert_ne!(both[0]["reason"], both[1]["reason"], "each names its place");
+    assert_eq!(
+        both[1]["reason"],
+        "there is no variable named 'ordrs', at `ordrs` in `ordrs + 2` of [south]"
+    );
 
     // One of the two fixed: the one left is the first of its kind. Both
     // back: the same two ids, and no third.
-    host.edit(|p| set_equation(p, "shipments", "PREVIOUS(orders + 1) + PREVIOUS(ordrs + 2)"));
+    host.edit(|p| *p = project("1", "ordrs + 2"));
     let one = diagnostics(&mut host, &mut session);
     assert_eq!(one.len(), 1, "{one:?}");
     assert_eq!(one[0]["id"], "D1");
-    host.edit(|p| set_equation(p, "shipments", "PREVIOUS(ordrs + 3) + PREVIOUS(ordrs + 4)"));
+    host.edit(|p| *p = project("ordrs + 3", "ordrs + 4"));
     let again = diagnostics(&mut host, &mut session);
     let ids: Vec<&Value> = again.iter().map(|d| &d["id"]).collect();
     assert_eq!(ids, [&json!("D1"), &json!("D2")], "{again:?}");
@@ -245,7 +250,7 @@ fn a_project_level_problem_is_every_models_and_another_models_is_not() {
 }
 
 #[test]
-fn unit_problems_are_warnings_filed_under_the_variable_or_under_none() {
+fn a_unit_problem_is_one_warning_filed_under_its_variable() {
     let mut project = inventory().build_datamodel();
     set_equation(&mut project, "shipments", "coverage");
     let mut host = Host::new(project);
@@ -253,11 +258,7 @@ fn unit_problems_are_warnings_filed_under_the_variable_or_under_none() {
     let consistency = on(&reported, "shipments");
     assert_eq!(consistency["severity"], "warning");
     assert_eq!(consistency["category"], "unit_consistency");
-    let inference = reported
-        .iter()
-        .find(|d| d["category"] == "unit_inference")
-        .expect("the model-wide contradiction is reported");
-    assert!(inference.get("variable").is_none(), "{inference}");
+    assert_eq!(reported.len(), 1, "{reported:?}");
 }
 
 #[test]
@@ -269,13 +270,11 @@ fn every_engine_category_has_a_name_of_its_own() {
         DiagnosticCategory::Model,
         DiagnosticCategory::UnitDefinition,
         DiagnosticCategory::UnitConsistency,
-        DiagnosticCategory::UnitInference,
-        DiagnosticCategory::Assembly,
     ]
     .into_iter()
     .map(|c| serde_json::to_string(&DiagnosticCategoryName::from(c)).unwrap())
     .collect();
-    assert_eq!(names.len(), 6);
+    assert_eq!(names.len(), 4);
 }
 
 #[test]
@@ -327,47 +326,19 @@ fn a_window_is_the_text_when_it_fits_and_marks_both_cuts_otherwise() {
 #[test]
 fn a_diagnostic_with_neither_reason_nor_span_says_what_its_code_means() {
     let model = inventory().build_datamodel().models[0].clone();
-    let diagnostic = simlin_engine::db::Diagnostic {
+    let diagnostic = simlin_engine::Diagnostic {
         model: "main".to_string(),
         variable: None,
-        owner: None,
-        severity: simlin_engine::db::DiagnosticSeverity::Error,
-        error: simlin_engine::db::DiagnosticError::Model(simlin_base::common::Error {
+        severity: simlin_engine::DiagnosticSeverity::Error,
+        error: simlin_engine::DiagnosticError::Model(simlin_base::common::Error {
             kind: simlin_base::common::ErrorKind::Model,
             code: ErrorCode::CircularDependency,
             details: None,
-            place: None,
         }),
     };
     let formatted = format_diagnostic_with_datamodel(&diagnostic, &inventory().build_datamodel());
     assert_eq!(
         reason_given(&diagnostic, &formatted, &model).as_deref(),
         Some(ErrorCode::CircularDependency.description())
-    );
-}
-
-/// An engine message that names the special-stock build's hidden variables
-/// is said with what each stands for, and every other word is kept.
-#[test]
-fn a_message_naming_a_helper_says_what_it_stands_for() {
-    assert_eq!(
-        explain_helpers("failed to compile fragments for variables: $conv$belt$len, x, $y."),
-        "failed to compile fragments for variables: the transit time of the conveyor \
-         'belt', x, $y."
-    );
-    assert_eq!(explain_helpers("no helper here"), "no helper here");
-    assert_eq!(
-        explain_helpers(
-            "implicit variable '$⁚new_var_1⁚0⁚smth1' failed; \
-             $⁚macro_output⁚0⁚expression_macro·expression_macro is not a number, $⁚x⁚2⁚arg0."
-        ),
-        "implicit variable 'the SMTH1 in 'new_var_1'' failed; the EXPRESSION_MACRO in \
-         'macro_output' is not a number, a part of the equation of 'x'."
-    );
-    // A dollar in units, and the loop scores the LTM build names, are no
-    // helper of a variable.
-    assert_eq!(
-        explain_helpers("units $/week and $⁚ltm⁚loop_score⁚r1"),
-        "units $/week and $⁚ltm⁚loop_score⁚r1"
     );
 }

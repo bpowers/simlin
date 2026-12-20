@@ -89,12 +89,6 @@ fn modules_are_one_flat_model() {
             "x",
             &[5.0],
         ),
-        // The element of a dimension, where a module has the dimension's name.
-        (
-            "dim m = p q\nmodule m = sub\nx = m.q * 10 + m.r\nmodel sub\nq = 7\nr = 1",
-            "x",
-            &[21.0],
-        ),
         // An array goes to a port over the same dimension.
         (
             "dim D = a b\nk[D] = D\nmodule m = sub p<-k\nx = SUM(m.p[*])\nmodel sub\np[D] = 0",
@@ -112,7 +106,7 @@ fn modules_are_one_flat_model() {
         (
             "module m = sub p<-x\nx = m.o\nmodel sub\np = 0\no = p + 1",
             Circle,
-            "at one time: m\u{b7}o, m\u{b7}p, x",
+            "at one time: x \u{2192} m\u{b7}o \u{2192} m\u{b7}p \u{2192} x",
         ),
         (
             "module m = nowhere",
@@ -161,12 +155,11 @@ fn functions_that_are_models() {
         (nested, "y[b]", &[34.0]),
         (tables, "y[a]", &[11.0]),
         (tables, "y[b]", &[22.0]),
-        // A parameter that is left out keeps its own equation, and
-        // `ismoduleinput` tells.
+        // A parameter is given its value, as `ismoduleinput` tells.
         (
-            "y = f(1) + f(1, 5) * 100\nmodel f(a, b) = o\na = 0\nb = 7\no = IF ISMODULEINPUT(b) THEN a + b ELSE a - b",
+            "y = f(1, 5) * 100\nmodel f(a, b) = o\na = 0\nb = 7\no = IF ISMODULEINPUT(b) THEN a + b ELSE a - b",
             "y",
-            &[594.0],
+            &[600.0],
         ),
         // In a function with a builtin's name, that name is the builtin's.
         (
@@ -188,18 +181,18 @@ fn functions_that_are_models() {
     refuse(&[
         (
             "y = f(1)\nmodel f(x) = o\nx = 0\no = f(x)",
-            FindingKind::UnknownFunction,
-            "there is no function named 'f'",
+            FindingKind::Circle,
+            "this function calls itself",
         ),
         (
             "y = f(1)\nmodel f(x) = o\nx = 0\no = g(x)\nmodel g(x) = o\nx = 0\no = f(x)",
             Circle,
-            "this function calls itself",
+            "this function calls itself: f \u{2192} g \u{2192} f",
         ),
         (
             "y = f(1, 2)\nmodel f(x) = o\nx = 0\no = x",
             Arguments,
-            "it takes 1 arguments, but 2 are given",
+            "F takes 1 argument, but 2 are given",
         ),
         (
             "y = f(1)\nmodel f(x) = q\nx = 0\no = x",
@@ -219,23 +212,27 @@ fn functions_that_are_models() {
         (
             "y = SMTHN(1, 2, 2.5)",
             Arguments,
-            "smthn's order has to be a whole number from 1 to 1000",
+            "SMTHN's order has to be a whole number from 1 to 1000",
         ),
         (
             "y = SMTHN(1, 2, TIME)",
             Unsupported,
-            "smthn's order has to be a number",
+            "SMTHN's order has to be a number",
         ),
         (
             "y = DELAYN(1, 2)",
             Arguments,
-            "delayn takes 3 or 4 arguments, but 2 are given",
+            "DELAYN takes 3 or 4 arguments, but 2 are given",
         ),
-        ("y = SMTH1()", Arguments, "smth1 is given no arguments"),
+        (
+            "y = SMTH1()",
+            Arguments,
+            "SMTH1 takes 2 or 3 arguments, but 0 are given",
+        ),
         (
             "y = SMTH1(1, 2, 3, 4)",
             Arguments,
-            "it takes 3 arguments, but 4 are given",
+            "SMTH1 takes 2 or 3 arguments, but 4 are given",
         ),
     ]);
     let chain = (0..40)

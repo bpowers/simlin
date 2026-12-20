@@ -78,23 +78,13 @@ export const ZoomBar = React.memo(function ZoomBar({ zoom: zoomProp, onChangeZoo
 
   return (
     <div className={styles.card}>
-      <IconButton
-        disabled={!zoomOutEnabled}
-        style={{ display: 'inline-block' }}
-        aria-label="Zoom Out"
-        onClick={handleZoomOut}
-      >
+      <IconButton disabled={!zoomOutEnabled} aria-label="Zoom Out" onClick={handleZoomOut}>
         <RemoveIcon />
       </IconButton>
-      <div className={styles.divider1} />
+      <div className={styles.divider} />
       <p className={styles.zoomText}>{(zoom * 100).toFixed(0)}%</p>
-      <div className={styles.divider2} />
-      <IconButton
-        disabled={!zoomInEnabled}
-        style={{ display: 'inline-block' }}
-        aria-label="Zoom In"
-        onClick={handleZoomIn}
-      >
+      <div className={styles.divider} />
+      <IconButton disabled={!zoomInEnabled} aria-label="Zoom In" onClick={handleZoomIn}>
         <AddIcon />
       </IconButton>
     </div>

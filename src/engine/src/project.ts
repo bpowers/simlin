@@ -15,6 +15,7 @@ import { SimlinJsonFormat, ErrorDetail } from './internal/types';
 import { WasmSourceProvider } from '@simlin/engine/internal/wasm';
 import { Model } from './model';
 import { JsonProjectPatch } from './json-types';
+import type { Scene } from './scene';
 
 type ProjectOpenOptions = {
   wasm?: WasmSourceProvider;
@@ -273,6 +274,17 @@ export class Project {
    */
   async renderSvgString(modelName: string): Promise<string> {
     return new TextDecoder().decode(await this.renderSvg(modelName));
+  }
+
+  /**
+   * A model's stock-and-flow diagram as a display list, to be painted by the
+   * caller (`docs/design/diagram-scene.md`). A model without one is laid out.
+   * @param modelName Model name
+   */
+  async renderScene(modelName: string): Promise<Scene> {
+    this.checkDisposed();
+    const scene = await this._backend.projectRenderScene(this._handle, modelName);
+    return JSON.parse(new TextDecoder().decode(scene)) as Scene;
   }
 
   /**

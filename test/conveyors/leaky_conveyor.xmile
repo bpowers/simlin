@@ -22,7 +22,7 @@
            Each leak drains into its own sink so the run reports every leaked
            volume as an integrable series -- conservation
            (belt + drained + seeped + spilled == integral of arriving) is then
-           visible in the checked columns, not just in a VM-vs-wasm diff. -->
+           visible in the checked columns. -->
       <stock name="belt">
         <eqn>0</eqn>
         <inflow>arriving</inflow>

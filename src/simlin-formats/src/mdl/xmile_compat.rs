@@ -43,6 +43,9 @@ pub(crate) struct SubrangeMapping {
 /// Names are in `to_lower_space` form.
 #[derive(Default)]
 pub(crate) struct NameScope {
+    /// Whether these are the names of a macro's equations: what they call `time step`
+    /// is the macro's own where it has one, and `TIME STEP$` is the model's.
+    pub(crate) is_macro_body: bool,
     /// Every name the model defines with an equation.
     pub(crate) variables: HashSet<String>,
     /// Each named element, with the dimension that owns it and the element,
@@ -50,6 +53,23 @@ pub(crate) struct NameScope {
     pub(crate) elements: HashMap<String, (String, String)>,
     /// The names of the file's macros.
     pub(crate) macros: HashSet<String>,
+}
+
+/// What an equation calls the run's clock that Vensim calls `name`, as XMILE does but for
+/// `SAVEPER`, which it has no name for and the engine reads; `DT` by that name is one
+/// where it is `escaped` as a macro's equations write what is the model's.
+fn clock_name(name: &str, escaped: bool) -> Option<&'static str> {
+    let clocks = [
+        ("time", "TIME"),
+        ("initial time", "STARTTIME"),
+        ("final time", "STOPTIME"),
+        ("time step", "DT"),
+        ("saveper", "SAVEPER"),
+        ("dt", "DT"),
+    ];
+    let known = &clocks[..if escaped { 6 } else { 5 }];
+    let named = known.iter().find(|(own, _)| eq_lower_space(name, own));
+    named.map(|(_, clock)| *clock)
 }
 
 /// The number `expr` is written as, with any sign and parentheses.
@@ -121,7 +141,8 @@ impl XmileFormatter {
     }
 
     /// A bare name that is an element and no variable, as the element's
-    /// position in its dimension, `Dimension.Element`.
+    /// position in its dimension, `Dimension.Element`, or where that is no word
+    /// in quotes as a whole, as `ast::print_ident` spells a path.
     ///
     /// Vensim reads an element's name in an expression as a number
     /// (`IF THEN ELSE(DimA = B, 1, 0)`, whose output is checked in at
@@ -136,15 +157,15 @@ impl XmileFormatter {
             return None;
         }
         let (dimension, element) = scope.elements.get(&canonical)?;
-        let dimension = space_to_underbar(dimension);
-        let element = space_to_underbar(element);
-        // A part that needs quoting has no qualified spelling; it stays the
-        // name it was.
-        if simlin_base::ast::needs_quoting(&dimension) || simlin_base::ast::needs_quoting(&element)
-        {
-            return None;
-        }
-        Some(format!("{dimension}.{element}"))
+        // The file may have either in quotes of its own.
+        let dimension = space_to_underbar(dimension.trim_matches('"'));
+        let element = space_to_underbar(element.trim_matches('"'));
+        let is_bare = |part: &str| !simlin_base::ast::needs_quoting(part);
+        Some(if is_bare(&dimension) && is_bare(&element) {
+            format!("{dimension}.{element}")
+        } else {
+            format!("\"{dimension}\u{b7}{element}\"")
+        })
     }
 
     /// True when a one-argument call of `name` is a call of a table: `name`
@@ -243,9 +264,9 @@ impl XmileFormatter {
         // the literal token `self` (issue #559).
         //
         // xmutil emits `self` for self-references (Variable::OutputComputable
-        // parity), but the engine only ever un-rewrites a *bare* `self` back
-        // to the enclosing variable inside `PREVIOUS()`/`SIZE()` arguments
-        // (`builtins_visitor.rs` `self_allowed` Var arm). A *subscripted*
+        // parity), but the engine only ever reads a *bare* `self` as the
+        // enclosing variable, inside `PREVIOUS()`/`SIZE()` arguments. A
+        // *subscripted*
         // self-reference -- `self[..]`, the C-LEARN
         // `Emissions with cumulative constraints[COP,tNext] = ... [COP,tPrev]`
         // idiom -- is an `Expr0::Subscript`, whose arm never inspects the
@@ -263,12 +284,9 @@ impl XmileFormatter {
         // conversion templates emit, e.g. `SAMPLE IF TRUE(c,in,init)` ->
         // `( IF c THEN in ELSE PREVIOUS(SELF, init) )` (see the
         // `"sample if true"` arm below) -- is deliberately UNTOUCHED: that
-        // `SELF` is always inside `PREVIOUS()`, so the still-needed
-        // `self_allowed` Var arm continues to resolve it (the SAMPLE IF
-        // TRUE MDL round-trip in `writer.rs::recognize_sample_if_true`
-        // depends on it). The scalar `x = PREVIOUS(x, 0)` control instead
-        // resolves via the ordinary `LoadPrev` path (real name, no
-        // `self` token).
+        // `SELF` is always inside `PREVIOUS()`, where the engine reads it (the
+        // SAMPLE IF TRUE MDL round-trip in
+        // `writer.rs::recognize_sample_if_true` depends on it).
         if subscripts.is_empty()
             && let Some(element) = self.element_value(name)
         {
@@ -337,22 +355,21 @@ impl XmileFormatter {
             return name.to_string();
         }
 
-        // Handle special TIME-related names without allocating
         if self.use_xmile_time_names {
-            if eq_lower_space(name, "time") {
-                return "TIME".to_string();
-            }
-            if eq_lower_space(name, "initial time") {
-                return "STARTTIME".to_string();
-            }
-            if eq_lower_space(name, "final time") {
-                return "STOPTIME".to_string();
-            }
-            if eq_lower_space(name, "time step") {
-                return "DT".to_string();
-            }
-            if eq_lower_space(name, "saveper") {
-                return "SAVEPER".to_string();
+            let is_macro_body = self.scope.as_ref().is_some_and(|scope| scope.is_macro_body);
+            let of_model = name.strip_suffix('$').filter(|_| is_macro_body);
+            // The engine has one spelling for a variable `saveper` and for the model's,
+            // so in a macro that has one the model's cannot be said, and stays as it is
+            // written, which is nothing's name.
+            let is_own = || {
+                let has_one_spelling = eq_lower_space(name, "saveper$");
+                let own = of_model.filter(|_| has_one_spelling).unwrap_or(name);
+                is_macro_body && self.declares(own)
+            };
+            if let Some(clock) = clock_name(of_model.unwrap_or(name), of_model.is_some())
+                && !is_own()
+            {
+                return clock.to_string();
             }
         }
 
@@ -364,9 +381,8 @@ impl XmileFormatter {
     /// The MDL importer writes equation text into `datamodel::Equation`, and
     /// that text is read back by *our* equation lexer -- so the quoting rule
     /// here belongs to the equation language, not to MDL, and it is
-    /// [`simlin_base::ast::needs_quoting`]: the same predicate `ast::print_ident` and
-    /// `ltm_augment::quote_ident` use. This used to be
-    /// [`quoted_space_to_underbar`], which quotes only on `.`, and that missed
+    /// [`simlin_base::ast::needs_quoting`]: the same predicate `ast::print_ident`
+    /// uses. [`quoted_space_to_underbar`] quotes only on `.`, which misses
     /// every other name our lexer cannot read bare (GH #976). Two examples from
     /// the checked-in corpus: `Marg Capital'Energy per Capital` emitted a bare
     /// `'`, which our lexer reads as the TRANSPOSE operator, and
@@ -459,8 +475,7 @@ impl XmileFormatter {
         // the same name, the rewrite silently pre-empts it: the macro body and
         // any selector arguments are discarded and the macro never runs. Vensim
         // semantics are the opposite -- a project macro shadows the like-named
-        // builtin (resolved in `builtins_visitor.rs` before alias/modulo/
-        // builtin handling), so the macro must reach that resolver intact.
+        // builtin -- so the macro must reach the compiler as a call.
         //
         // The `ramp from to` arm carried exactly this hazard and was the one
         // C-LEARN tripped; it has been removed so a `RAMP FROM TO(...)` call
@@ -547,7 +562,7 @@ impl XmileFormatter {
                 }
             }
             "quantum" => {
-                // QUANTUM(x, q) passes through as a VM builtin
+                // QUANTUM(x, q) is the engine's own builtin
                 if args.len() >= 2 {
                     return format!(
                         "QUANTUM({}, {})",
@@ -1488,6 +1503,7 @@ mod tests {
         let scoped = |variables: &[&str], macros: &[&str]| {
             let mut formatter = XmileFormatter::new();
             formatter.set_scope(NameScope {
+                is_macro_body: false,
                 variables: variables.iter().map(|v| v.to_string()).collect(),
                 elements: HashMap::new(),
                 macros: macros.iter().map(|m| m.to_string()).collect(),
@@ -2388,8 +2404,8 @@ mod tests {
     #[test]
     fn test_ramp_from_to_survives_as_macro_call() {
         // `RAMP FROM TO` is not a native builtin: a model that uses it must
-        // define a same-named `:MACRO:`, which the compile-time macro-shadows-
-        // everything precedence (`builtins_visitor.rs`) resolves. The formatter
+        // define a same-named `:MACRO:`, which the compiler takes before any
+        // builtin. The formatter
         // must therefore leave the call intact as `RAMP_FROM_TO(...)` so that
         // resolution can apply -- it must NOT rewrite it into a hardcoded
         // linear `(xfrom) + RAMP(slope, tstart, tend)` at import time (which

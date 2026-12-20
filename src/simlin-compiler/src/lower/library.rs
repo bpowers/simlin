@@ -106,7 +106,9 @@ fn variable(name: &str, equation: &str, inflows: &[&str], outflows: &[&str]) -> 
         name: name.to_string(),
         kind,
         dimensions: Vec::new(),
+        units: None,
         clauses: vec![clause],
+        not_run: None,
     }
 }
 
@@ -124,6 +126,31 @@ fn model(name: &str, parameters: &[&str], output: &str, variables: Vec<Variable>
 
 /// The most stocks a smooth or a delay may have one after another.
 pub const MOST_ORDER: u32 = 1000;
+
+/// The parameters that a call may leave out: what a function starts from, and what
+/// `NPV` multiplies by. No value that another could have by itself is one that a
+/// person meant.
+const MAY_BE_LEFT_OUT: [&str; 2] = ["initial_value", "factor"];
+
+/// The fewest arguments that a function of these takes, given its parameters.
+pub fn fewest<'a>(parameters: impl IntoIterator<Item = &'a str>) -> usize {
+    let is_needed = |p: &&str| !MAY_BE_LEFT_OUT.contains(p);
+    parameters.into_iter().take_while(is_needed).count()
+}
+
+/// Each function with the fewest and the most arguments that a call may have.
+#[cfg(test)]
+pub fn functions() -> Vec<(String, (usize, usize))> {
+    let own = LIBRARY.iter().map(|entry| entry.0);
+    let all = own.chain(["smth1", "smth3", "delay1", "delay3"]);
+    let takes = |name: &str| {
+        let call = function(name).and_then(|model| model.call);
+        let parameters = call.expect("it is called").parameters;
+        let fewest = fewest(parameters.iter().map(|p| &p[..]));
+        (name.to_string(), (fewest, parameters.len()))
+    };
+    all.map(takes).collect()
+}
 
 /// The model of a function, if it is one of these: `trend` and its like, or
 /// `smth`, `delay` or `delayn` with the order after it.
@@ -191,7 +218,10 @@ fn delay_n(name: &str, order: u32) -> Model {
     let mut variables: Vec<Variable> = rows.iter().map(|r| variable(r.0, r.1, r.2, r.3)).collect();
     // A quotient that is a whole number but for its last bit is that number.
     let steps = "int(delay_time/time_step + 0.000001)";
-    let stages = format!("init(max(1, min({order}, {steps})))");
+    // It is the 1 there that says how many has no units, and so that the delay
+    // time has those of the time step.
+    let one = "time_step/time_step";
+    let stages = format!("init(max({one}, min({order}, {steps})))");
     variables.push(variable("stages", &stages, &[], &[]));
     variables.push(variable("out_0", "0", &[], &[]));
     for k in 1..=order {

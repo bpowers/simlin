@@ -16,25 +16,21 @@ use crate::common::{expect_error_code, expect_no_error, open_project_from_datamo
 
 /// Pins `simlin_sim_set_value` semantics across the sim lifecycle:
 ///
-/// 1. Before any run: overrides a simple constant on the live VM.
-/// 2. Mid-run (after a partial `run_to`): same, plus the live VM's own
+/// 1. Before any run: overrides a simple constant on the live run.
+/// 2. Mid-run (after a partial `run_to`): same, plus the live run's own
 ///    rejection of a non-constant.
-/// 3. After `run_to_end` (the VM has been consumed into results): a constant
+/// 3. After `run_to_end` (the run has been consumed into results): a constant
 ///    override is ACCEPTED and staged -- it does not alter the saved results,
-///    but applies to the VM recreated by the next `simlin_sim_reset` (the
-///    documented contract; see also `test_libsimlin_set_value_when_vm_is_none`).
+///    but applies to the run recreated by the next `simlin_sim_reset` (the
+///    documented contract; see also `test_set_value_when_there_is_no_run`).
 ///    Non-constants still reject with BadOverride and unknown names with
-///    DoesNotExist on that no-VM path.
+///    DoesNotExist on that no-run path.
 /// 4. After reset + rerun the staged override is visible in the new results.
 ///
 /// Phases 2 and 3 are the two branches of `simlin_sim_set_value`: with a live
-/// VM it delegates to `vm.set_value`, and without one it re-derives the same
-/// verdicts from `CompiledSimulation::is_constant_offset`. Both are covered
-/// here so the pair cannot drift apart.
-///
-/// An earlier revision asserted phase 3 fails with NotSimulatable; that
-/// reflected a long-gone API and never actually ran (the fixture path was
-/// stale, so the whole test silently skipped).
+/// run it delegates to `Run::set_value`, and without one it asks the simulation
+/// (`Simulation::is_settable`). Both are covered here so the pair cannot drift
+/// apart.
 #[test]
 fn test_set_value_phases() {
     // Load the SIR project fixture. This must be a hard failure, not a skip:
@@ -60,7 +56,7 @@ fn test_set_value_phases() {
         assert!(!model.is_null());
 
         err = ptr::null_mut();
-        let sim = simlin_sim_new(model, false, &mut err as *mut *mut SimlinError);
+        let sim = simlin_sim_new(model, &mut err as *mut *mut SimlinError);
         expect_no_error(err, "sim_new");
         assert!(!sim.is_null());
 
@@ -68,7 +64,7 @@ fn test_set_value_phases() {
         let c_stock = CString::new("infectious").unwrap();
 
         // Phase 1: override before any run. get_value requires initials to
-        // have run (the VM's data buffer is unspecified before then), so run
+        // have run (before that a run has no rows), so run
         // just the initials phase before reading the override back.
         err = ptr::null_mut();
         simlin_sim_set_value(
@@ -97,9 +93,9 @@ fn test_set_value_phases() {
         expect_no_error(err, "set_value during run");
         assert_sim_value(sim, "contact_infectivity", 0.15, 1e-9);
 
-        // Still on the live VM: a stock is not a simple constant, and the
-        // rejection is `vm.set_value`'s own -- a different branch from the
-        // no-VM `compiled.is_constant_offset` gate phase 3 exercises.
+        // Still on the live run: a stock is not a simple constant, and the
+        // rejection is `Run::set_value`'s own -- a different branch from the
+        // no-run `Simulation::is_settable` gate phase 3 exercises.
         err = ptr::null_mut();
         simlin_sim_set_value(
             sim,
@@ -110,10 +106,10 @@ fn test_set_value_phases() {
         expect_error_code(
             err,
             SimlinErrorCode::BadOverride,
-            "set_value(stock) on the live VM",
+            "set_value(stock) on the live run",
         );
 
-        // Phase 3: run_to_end consumes the VM into results. A constant
+        // Phase 3: run_to_end consumes the run into results. A constant
         // override is still accepted -- staged for the next reset -- and the
         // already-saved results are untouched by the staging.
         run_to_end(sim);
@@ -127,7 +123,7 @@ fn test_set_value_phases() {
         expect_no_error(err, "set_value after run_to_end");
         assert_sim_value(sim, "contact_infectivity", 0.15, 1e-9);
 
-        // The no-VM path validates like the live-VM path: non-constants
+        // The no-run path validates like the live-run path: non-constants
         // reject with BadOverride, unknown names with DoesNotExist.
         err = ptr::null_mut();
         simlin_sim_set_value(
@@ -155,7 +151,7 @@ fn test_set_value_phases() {
             "set_value(unknown) after run_to_end",
         );
 
-        // Phase 4: reset recreates the VM with the staged override applied.
+        // Phase 4: reset recreates the run with the staged override applied.
         reset_sim(sim);
         run_to_end(sim);
         assert_sim_value(sim, "contact_infectivity", 0.05, 1e-9);
@@ -343,8 +339,7 @@ fn test_concurrent_sim_operations() {
                 let model_ptr = model_addr as *mut SimlinModel;
                 for _ in 0..5 {
                     let mut err_sim: *mut SimlinError = ptr::null_mut();
-                    let sim =
-                        simlin_sim_new(model_ptr, false, &mut err_sim as *mut *mut SimlinError);
+                    let sim = simlin_sim_new(model_ptr, &mut err_sim as *mut *mut SimlinError);
 
                     if !err_sim.is_null() {
                         simlin_error_free(err_sim);
@@ -446,8 +441,7 @@ fn test_stress_ref_counting() {
                     // Create sim on every other iteration
                     if thread_id % 2 == 0 {
                         let mut err_sim: *mut SimlinError = ptr::null_mut();
-                        let sim =
-                            simlin_sim_new(model, false, &mut err_sim as *mut *mut SimlinError);
+                        let sim = simlin_sim_new(model, &mut err_sim as *mut *mut SimlinError);
 
                         if !err_sim.is_null() {
                             simlin_error_free(err_sim);
@@ -486,7 +480,7 @@ unsafe fn create_test_sim(
     assert!(!model.is_null());
 
     err = ptr::null_mut();
-    let sim = simlin_sim_new(model, false, &mut err as *mut *mut SimlinError);
+    let sim = simlin_sim_new(model, &mut err as *mut *mut SimlinError);
     assert!(err.is_null(), "sim_new failed");
     assert!(!sim.is_null());
 
@@ -616,11 +610,11 @@ fn test_libsimlin_set_value_survives_run_to_end() {
         simlin_sim_set_value(sim, c_name.as_ptr(), 0.2, &mut err as *mut *mut SimlinError);
         assert!(err.is_null(), "set_value failed");
 
-        // run_to_end consumes the VM
+        // run_to_end consumes the run
         run_to_end(sim);
         let series_overridden = get_series_vec(sim, "population", 200);
 
-        // Reset — recreates VM from cached compiled, re-applies overrides
+        // Reset — recreates run from cached compiled, re-applies overrides
         reset_sim(sim);
         run_to_end(sim);
         let series_after_reset = get_series_vec(sim, "population", 200);
@@ -642,21 +636,21 @@ fn test_libsimlin_set_value_survives_run_to_end() {
 }
 
 #[test]
-fn test_libsimlin_set_value_when_vm_is_none() {
+fn test_set_value_when_there_is_no_run() {
     let dm = build_population_datamodel();
     unsafe {
         let (proj, model, sim) = create_test_sim(&dm);
 
-        // Consume the VM
+        // Consume the run
         run_to_end(sim);
 
-        // Set value while VM is None
+        // Set value while there is no run
         let c_name = CString::new("birth_rate").unwrap();
         let mut err: *mut SimlinError = ptr::null_mut();
         simlin_sim_set_value(sim, c_name.as_ptr(), 0.3, &mut err as *mut *mut SimlinError);
-        assert!(err.is_null(), "set_value with no VM should succeed");
+        assert!(err.is_null(), "set_value with no run should succeed");
 
-        // Reset creates a new VM with the value applied
+        // Reset creates a new run with the value applied
         reset_sim(sim);
         run_to_end(sim);
 
@@ -703,6 +697,47 @@ fn test_libsimlin_run_initials() {
         simlin_sim_unref(sim);
         simlin_model_unref(model);
         simlin_project_unref(proj);
+    }
+}
+
+/// A run has as many steps as it has saved so far: none before it is run, and all
+/// of them at its end.
+#[test]
+fn a_run_that_is_not_at_its_end_says_how_many_steps_it_has() {
+    unsafe {
+        let project = open_project_from_datamodel(&build_population_datamodel());
+        let mut err: *mut SimlinError = ptr::null_mut();
+        let model = simlin_project_get_model(project, ptr::null(), &mut err);
+        expect_no_error(err, "get_model");
+        let sim = simlin_sim_new(model, &mut err);
+        expect_no_error(err, "sim_new");
+        let mut steps = 0;
+        simlin_sim_get_stepcount(sim, &mut steps, &mut err);
+        expect_error_code(err, SimlinErrorCode::Generic, "it has not run");
+        err = ptr::null_mut();
+        let name = CString::new("time").unwrap();
+        let mut time = vec![0.0; 1_000];
+        let mut before = 0;
+        for until in [3.0, 6.0, f64::INFINITY] {
+            if until.is_finite() {
+                simlin_sim_run_to(sim, until, &mut err);
+            } else {
+                simlin_sim_run_to_end(sim, &mut err);
+            }
+            expect_no_error(err, "running it");
+            simlin_sim_get_stepcount(sim, &mut steps, &mut err);
+            expect_no_error(err, "counting its steps");
+            let mut written = 0;
+            let into = time.as_mut_ptr();
+            simlin_sim_get_series(sim, name.as_ptr(), into, 1_000, &mut written, &mut err);
+            expect_no_error(err, "reading its time");
+            assert_eq!(steps, written);
+            assert!(steps > before && time[steps - 1] <= until);
+            before = steps;
+        }
+        simlin_sim_unref(sim);
+        simlin_model_unref(model);
+        simlin_project_unref(project);
     }
 }
 
@@ -863,7 +898,7 @@ fn test_libsimlin_clear_values_restores_defaults() {
 
 /// `simlin_sim_set_value_by_offset` edits the LAST SAVED RESULTS ROW, and must
 /// apply the same simple-constant gate as `simlin_sim_set_value`: without it,
-/// any computed column (a flow, a stock, an LTM loop score) could be silently
+/// any computed column (a flow, a stock, a loop score) could be silently
 /// rewritten in the saved results where the by-name path rejects with
 /// BadOverride.
 #[test]
@@ -873,7 +908,7 @@ fn test_set_value_by_offset_gates_on_constant() {
         let (proj, model, sim) = create_test_sim(&dm);
 
         // Before any results exist the call must error (there is no row to
-        // edit; the live-VM constant-override path is simlin_sim_set_value).
+        // edit; the live-run constant-override path is simlin_sim_set_value).
         let mut err: *mut SimlinError = ptr::null_mut();
         simlin_sim_set_value_by_offset(sim, 0, 1.0, &mut err as *mut *mut SimlinError);
         assert!(!err.is_null(), "pre-run set_value_by_offset must error");
@@ -1026,7 +1061,7 @@ fn test_sim_get_var_count_and_names() {
         assert!(err.is_null());
         assert!(!model.is_null());
 
-        let sim = simlin_sim_new(model, false, &mut err);
+        let sim = simlin_sim_new(model, &mut err);
         assert!(err.is_null());
         assert!(!sim.is_null());
 
@@ -1077,8 +1112,6 @@ fn test_sim_get_var_count_and_names() {
         simlin_project_unref(proj);
     }
 }
-
-// ── Phase 7: Incremental compilation integration tests ─────────────────
 
 #[test]
 fn test_sim_lifecycle() {
@@ -1161,7 +1194,7 @@ fn test_sim_lifecycle() {
         assert_eq!((*model).ref_count.load(Ordering::SeqCst), 1);
 
         err = ptr::null_mut();
-        let sim = simlin_sim_new(model, false, &mut err as *mut *mut SimlinError);
+        let sim = simlin_sim_new(model, &mut err as *mut *mut SimlinError);
         assert!(err.is_null());
         assert!(!sim.is_null());
         // Model ref count should have increased when sim was created
@@ -1184,74 +1217,11 @@ fn test_sim_lifecycle() {
     }
 }
 
+/// A run by another method than Euler's has loops with scores, its steps' ratios at
+/// the steps that it saved, and asking for them leaves its series as they were.
 #[test]
-fn test_ltm_enabled_sim() {
-    // Create a project with a feedback loop
-    let test_project = TestProject::new("test_ltm")
-        .with_sim_time(0.0, 10.0, 1.0)
-        .stock("population", "100", &["births"], &[], None)
-        .flow("births", "population * 0.02", None);
-
-    let datamodel_project = test_project.build_datamodel();
-    let project = engine_serde::serialize(&datamodel_project).unwrap();
-
-    let buf = project.encode_to_vec();
-
-    unsafe {
-        let mut err: *mut SimlinError = ptr::null_mut();
-        let proj = simlin_project_open_protobuf(
-            buf.as_ptr(),
-            buf.len(),
-            &mut err as *mut *mut SimlinError,
-        );
-        expect_no_error(err, "project open");
-        assert!(!proj.is_null());
-
-        let mut err_get_model: *mut SimlinError = ptr::null_mut();
-        let model = simlin_project_get_model(
-            proj,
-            ptr::null(),
-            &mut err_get_model as *mut *mut SimlinError,
-        );
-        expect_no_error(err_get_model, "get_model");
-        assert!(!model.is_null());
-
-        // Create simulation with LTM enabled
-        err = ptr::null_mut();
-        let sim_ltm = simlin_sim_new(model, true, &mut err as *mut *mut SimlinError);
-        assert!(err.is_null());
-        assert!(!sim_ltm.is_null());
-
-        // Run simulation
-        err = ptr::null_mut();
-        simlin_sim_run_to_end(sim_ltm, &mut err as *mut *mut SimlinError);
-        assert!(err.is_null());
-        // Create another sim without LTM
-        err = ptr::null_mut();
-        let sim_no_ltm = simlin_sim_new(model, false, &mut err as *mut *mut SimlinError);
-        assert!(err.is_null());
-        assert!(!sim_no_ltm.is_null());
-
-        // Run this one too
-        err = ptr::null_mut();
-        simlin_sim_run_to_end(sim_no_ltm, &mut err as *mut *mut SimlinError);
-        assert!(err.is_null());
-        // Clean up
-        simlin_sim_unref(sim_ltm);
-        simlin_sim_unref(sim_no_ltm);
-        simlin_model_unref(model);
-        simlin_project_unref(proj);
-    }
-}
-
-/// Enabling LTM on a model with a non-Euler integration method compiles and
-/// runs: the scores are dt-step ratios reported at the saved steps (the
-/// engine's `ltm_integration_method` tests pin them equal to Euler's for a
-/// flow proportional to its stock, as this one is), the sim reports an LTM
-/// mode, and the overlay leaves the model's own series untouched.
-#[test]
-fn test_ltm_non_euler_sim_runs() {
-    let datamodel = TestProject::new("ltm_rk4")
+fn a_runge_kutta_run_has_loops() {
+    let datamodel = TestProject::new("rk4")
         .with_sim_time(0.0, 10.0, 1.0)
         .with_sim_method(simlin_base::datamodel::SimMethod::RungeKutta4)
         .stock("population", "100", &["births"], &[], None)
@@ -1265,29 +1235,18 @@ fn test_ltm_non_euler_sim_runs() {
         assert!(err.is_null());
         assert!(!model.is_null());
 
-        err = ptr::null_mut();
-        let sim_ltm = simlin_sim_new(model, true, &mut err as *mut *mut SimlinError);
-        assert!(err.is_null(), "an LTM + RK4 sim compiles");
-        assert!(!sim_ltm.is_null());
-        run_to_end(sim_ltm);
-        err = ptr::null_mut();
-        let mode = simlin_sim_get_ltm_mode(sim_ltm, &mut err);
-        assert!(err.is_null());
-        assert_eq!(mode, SimlinLtmMode::Exhaustive, "LTM ran under RK4");
+        let sim = simlin_sim_new(model, &mut err);
+        expect_no_error(err, "sim_new");
+        run_to_end(sim);
+        let before = get_series_vec(sim, "population", 64);
+        let loops = simlin_analyze_get_loops_runtime(sim, 0, &mut err);
+        expect_no_error(err, "its loops");
+        assert_eq!(((*loops).count, (*loops).complete), (1, true));
+        assert_eq!((*(*loops).loops).score_len, 11);
+        simlin_free_loops(loops);
+        assert_eq!(get_series_vec(sim, "population", 64), before);
 
-        err = ptr::null_mut();
-        let sim_plain = simlin_sim_new(model, false, &mut err as *mut *mut SimlinError);
-        assert!(err.is_null(), "RK4 without LTM must compile");
-        assert!(!sim_plain.is_null());
-        run_to_end(sim_plain);
-        assert_eq!(
-            get_series_vec(sim_ltm, "population", 64),
-            get_series_vec(sim_plain, "population", 64),
-            "the overlay leaves the RK4 trajectory untouched"
-        );
-
-        simlin_sim_unref(sim_ltm);
-        simlin_sim_unref(sim_plain);
+        simlin_sim_unref(sim);
         simlin_model_unref(model);
         simlin_project_unref(proj);
     }
@@ -1314,7 +1273,7 @@ fn test_mark2_mdl_simulates_through_ffi() {
         assert!(!model.is_null());
 
         err = ptr::null_mut();
-        let sim = simlin_sim_new(model, false, &mut err as *mut *mut SimlinError);
+        let sim = simlin_sim_new(model, &mut err as *mut *mut SimlinError);
         expect_no_error(err, "sim_new");
         assert!(!sim.is_null());
 
@@ -1354,7 +1313,7 @@ fn test_systems_format_module_var_get_series() {
         assert!(err.is_null());
         assert!(!model.is_null());
 
-        let sim = simlin_sim_new(model, false, &mut err);
+        let sim = simlin_sim_new(model, &mut err);
         assert!(err.is_null(), "sim creation must succeed");
         assert!(!sim.is_null());
 
@@ -1452,56 +1411,81 @@ fn test_conveyor_model_simulates_via_ffi() {
     }
 }
 
-/// End-to-end FFI proof that a queue model simulates through the production
-/// `simlin_sim_new` path (which routes queues through the unified special-stock
-/// build path). The fixture is a scalar queue -> stock with a constant inflow and
-/// an unconstrained outflow, so the queue is a faithful pass-through: `waiting`
-/// holds ~0 and `into_service` equals the constant inflow (10) every step.
+/// A run that stops on its way has a code of its own, and can be read up to there:
+/// as many rows as there are, and not as many as there were to be.
 #[test]
-fn test_queue_model_simulates_via_ffi() {
-    let xml = include_str!("../../../../test/queues/queue_drain.xmile");
+fn test_a_run_that_stops_can_be_read_up_to_there() {
+    let xml = include_str!("../../../../test/conveyors/minimal_conveyor.xmile")
+        .replace("<len>4</len>", "<len>4 - TIME</len>");
     let datamodel = simlin_formats::open_xmile(&mut std::io::BufReader::new(xml.as_bytes()))
-        .expect("parse queue_drain.xmile");
+        .expect("parse the conveyor");
     unsafe {
         let (proj, model, sim) = create_test_sim(&datamodel);
-        run_to_end(sim);
-        let waiting = get_series_vec(sim, "waiting", 4096);
-        assert!(
-            waiting.len() > 10,
-            "expected many steps, got {}",
-            waiting.len()
-        );
-        for (i, &w) in waiting.iter().enumerate() {
-            assert!(w.abs() < 1e-9, "step {i}: waiting={w} (want ~0)");
-        }
-        let into_service = get_series_vec(sim, "into_service", 4096);
-        for (i, &o) in into_service.iter().enumerate() {
+        let mut err: *mut SimlinError = ptr::null_mut();
+        let mut rows = 0;
+        simlin_sim_get_stepcount(sim, &mut rows, &mut err as *mut *mut SimlinError);
+        assert!(!err.is_null(), "it has not been run");
+        simlin_error_free(err);
+        // Part of the way there are the rows so far.
+        err = ptr::null_mut();
+        simlin_sim_run_to(sim, 2.0, &mut err as *mut *mut SimlinError);
+        assert!(err.is_null());
+        simlin_sim_get_stepcount(sim, &mut rows, &mut err as *mut *mut SimlinError);
+        assert!(err.is_null());
+        assert_eq!(rows, 9);
+        for _ in 0..2 {
+            simlin_sim_run_to_end(sim, &mut err as *mut *mut SimlinError);
+            assert_eq!(simlin_error_get_code(err), SimlinErrorCode::RunStopped);
+            let message = CStr::from_ptr(simlin_error_get_message(err))
+                .to_str()
+                .unwrap();
             assert!(
-                (o - 10.0).abs() < 1e-9,
-                "step {i}: into_service={o} (want 10)"
+                message.contains("at time 4 the transit time is 0"),
+                "{message}"
             );
+            simlin_error_free(err);
+            err = ptr::null_mut();
+            simlin_sim_get_stepcount(sim, &mut rows, &mut err as *mut *mut SimlinError);
+            assert!(err.is_null());
+            assert_eq!(rows, 17);
+            let time = get_series_vec(sim, "time", 4096);
+            assert_eq!((time.len(), time[16]), (17, 4.0));
         }
-        // reset + rerun must reproduce the run (queue side table re-seeded).
-        reset_sim(sim);
-        run_to_end(sim);
-        let waiting2 = get_series_vec(sim, "waiting", 4096);
-        assert_eq!(waiting, waiting2, "reset+rerun diverged");
         simlin_sim_unref(sim);
         simlin_model_unref(model);
         simlin_project_unref(proj);
     }
 }
 
-/// Mid-run inspection of pass-driven flows via the FFI: after a partial
-/// `simlin_sim_run_to`, `simlin_sim_get_value` reads the live VM's resting
-/// curr chunk. That chunk's #625 Flows-only re-eval used to re-execute each
-/// pass-driven flow's placeholder `AssignConstCurr 0`, so a conveyor primary
-/// outflow or queue outflow read 0 mid-run even though the saved series held
-/// the pass-computed rate. Both fixtures are at steady state, so the expected
-/// resting values are unambiguous: graduating == 250, into_service == 10.
+/// A queue is opened and saved, and not simulated: a run of a model with one
+/// gives that as its reason, and no numbers.
 #[test]
-fn test_mid_run_get_value_reads_pass_driven_rates() {
-    // Conveyor: minimal_conveyor is at steady state (init 1000 == 250 * 4).
+fn test_queue_model_says_that_it_does_not_run() {
+    let xml = include_str!("../../../../test/queues/queue_drain.xmile");
+    let datamodel = simlin_formats::open_xmile(&mut std::io::BufReader::new(xml.as_bytes()))
+        .expect("parse queue_drain.xmile");
+    unsafe {
+        let (proj, model, sim) = create_test_sim(&datamodel);
+        let mut err: *mut SimlinError = ptr::null_mut();
+        simlin_sim_run_to_end(sim, &mut err as *mut *mut SimlinError);
+        assert!(!err.is_null());
+        assert_eq!(simlin_error_get_code(err), SimlinErrorCode::NotSimulatable);
+        let message = CStr::from_ptr(simlin_error_get_message(err))
+            .to_str()
+            .unwrap();
+        assert!(message.contains("waiting"), "{message}");
+        simlin_error_free(err);
+        simlin_sim_unref(sim);
+        simlin_model_unref(model);
+        simlin_project_unref(proj);
+    }
+}
+
+/// A run that is stopped on its way is read as it stands: a conveyor's flow and
+/// what is on it, and not the empty equation that the flow has.
+/// `minimal_conveyor` is at rest (1000 = 250 * 4).
+#[test]
+fn test_mid_run_get_value_reads_what_a_conveyor_does() {
     let xml = include_str!("../../../../test/conveyors/minimal_conveyor.xmile");
     let datamodel = simlin_formats::open_xmile(&mut std::io::BufReader::new(xml.as_bytes()))
         .expect("parse minimal_conveyor.xmile");
@@ -1516,28 +1500,12 @@ fn test_mid_run_get_value_reads_pass_driven_rates() {
         simlin_model_unref(model);
         simlin_project_unref(proj);
     }
-
-    // Queue: queue_drain is a faithful pass-through (into_service == 10).
-    let xml = include_str!("../../../../test/queues/queue_drain.xmile");
-    let datamodel = simlin_formats::open_xmile(&mut std::io::BufReader::new(xml.as_bytes()))
-        .expect("parse queue_drain.xmile");
-    unsafe {
-        let (proj, model, sim) = create_test_sim(&datamodel);
-        let mut err: *mut SimlinError = ptr::null_mut();
-        simlin_sim_run_to(sim, 2.0, &mut err as *mut *mut SimlinError);
-        assert!(err.is_null(), "run_to(2.0) failed");
-        assert_sim_value(sim, "into_service", 10.0, 1e-9);
-        simlin_sim_unref(sim);
-        simlin_model_unref(model);
-        simlin_project_unref(proj);
-    }
 }
 
 /// GH #871: `simlin_sim_set_value` on a pass-driven conveyor flow must be
-/// rejected with `BadOverride` on BOTH validation paths -- the live-VM path
-/// (`Vm::set_value`) and the post-`run_to_end` path (which validates against
-/// the cached `CompiledSimulation`) -- instead of being silently accepted and
-/// then overwritten by the conveyor pass every step. Because both paths
+/// rejected with `BadOverride` on BOTH validation paths -- the live-run path
+/// and the post-`run_to_end` path (which asks what was compiled) -- instead of
+/// being silently accepted and then written over in every step. Because both paths
 /// reject, no override is ever recorded in `SimState.overrides`, so a
 /// subsequent reset cannot smuggle a stale one back in.
 #[test]
@@ -1549,7 +1517,7 @@ fn test_set_value_on_conveyor_driven_flow_rejected() {
         let (proj, model, sim) = create_test_sim(&datamodel);
         let c_name = CString::new("graduating").unwrap();
 
-        // Live-VM path.
+        // Live-run path.
         let mut err: *mut SimlinError = ptr::null_mut();
         simlin_sim_set_value(
             sim,
@@ -1575,7 +1543,7 @@ fn test_set_value_on_conveyor_driven_flow_rejected() {
             );
         }
 
-        // No-VM path: run_to_end consumed the VM, so set_value now validates
+        // No-run path: run_to_end consumed the run, so set_value now validates
         // against the cached CompiledSimulation -- it must reject identically.
         err = ptr::null_mut();
         simlin_sim_set_value(
@@ -1591,7 +1559,7 @@ fn test_set_value_on_conveyor_driven_flow_rejected() {
         assert_eq!(simlin_error_get_code(err), SimlinErrorCode::BadOverride);
         simlin_error_free(err);
 
-        // Reset recreates the VM and re-applies recorded overrides; none were
+        // Reset recreates the run and re-applies recorded overrides; none were
         // recorded, so it succeeds and a re-run reproduces the belt-driven run.
         reset_sim(sim);
         run_to_end(sim);
@@ -1604,77 +1572,12 @@ fn test_set_value_on_conveyor_driven_flow_rejected() {
     }
 }
 
-/// GH #871 (queue side): `simlin_sim_set_value` on a queue-driven outflow must
-/// be rejected with `BadOverride` on BOTH validation paths -- the live-VM path
-/// and the post-`run_to_end` path, which reads the cached queue plans -- and
-/// the run stays queue-driven (the fixture is a pass-through queue,
-/// `into_service` == the constant inflow 10). The conveyor twin is
-/// `test_set_value_on_conveyor_driven_flow_rejected`; this one is what pins
-/// that the no-VM gate consults the QUEUE plans, not only the conveyor ones.
-#[test]
-fn test_set_value_on_queue_driven_outflow_rejected() {
-    let xml = include_str!("../../../../test/queues/queue_drain.xmile");
-    let datamodel = simlin_formats::open_xmile(&mut std::io::BufReader::new(xml.as_bytes()))
-        .expect("parse queue_drain.xmile");
-    unsafe {
-        let (proj, model, sim) = create_test_sim(&datamodel);
-        let c_name = CString::new("into_service").unwrap();
-
-        let mut err: *mut SimlinError = ptr::null_mut();
-        simlin_sim_set_value(
-            sim,
-            c_name.as_ptr(),
-            999.0,
-            &mut err as *mut *mut SimlinError,
-        );
-        assert!(
-            !err.is_null(),
-            "override of a queue-driven outflow must be rejected"
-        );
-        assert_eq!(simlin_error_get_code(err), SimlinErrorCode::BadOverride);
-        simlin_error_free(err);
-
-        run_to_end(sim);
-        let into_service = get_series_vec(sim, "into_service", 4096);
-        for (i, &o) in into_service.iter().enumerate() {
-            assert!(
-                (o - 10.0).abs() < 1e-9,
-                "step {i}: into_service={o} (want 10)"
-            );
-        }
-
-        // No-VM path: run_to_end consumed the VM, so set_value now validates
-        // against the cached program and plans -- it must reject identically.
-        err = ptr::null_mut();
-        simlin_sim_set_value(
-            sim,
-            c_name.as_ptr(),
-            999.0,
-            &mut err as *mut *mut SimlinError,
-        );
-        assert!(
-            !err.is_null(),
-            "post-run override of a queue-driven outflow must be rejected"
-        );
-        assert_eq!(simlin_error_get_code(err), SimlinErrorCode::BadOverride);
-        simlin_error_free(err);
-
-        simlin_sim_unref(sim);
-        simlin_model_unref(model);
-        simlin_project_unref(proj);
-    }
-}
-
 /// End-to-end FFI proof (F12) that a stock marked as BOTH a conveyor and a queue
 /// is rejected -- loudly, naming the stock -- through the production
-/// `simlin_sim_new` path, rather than silently building both a conveyor and a
-/// queue plan over the same stock+outflow and mis-simulating. This exercises the
-/// full round-trip: the XMILE reader preserves both markers, protobuf carries them
-/// side by side, and the unified special-stock build path rejects the conflict up
-/// front. `simlin_sim_new` defers a compile error into the sim's `vm_error` (it
-/// returns a non-null sim), so the rejection surfaces on the first run. The wire
-/// error code collapses to `Generic` (the wire enum does not track the engine's
-/// growing conveyor/queue tail), so we assert on the message naming the stock.
+/// `simlin_sim_new` path. This exercises the full round-trip: the XMILE reader
+/// preserves both markers, protobuf carries them side by side, and the compiler
+/// refuses the stock. `simlin_sim_new` returns a non-null sim all the same, and the
+/// refusal surfaces on the first run, naming the stock.
 #[test]
 fn test_stock_with_both_conveyor_and_queue_rejected_via_ffi() {
     let xml = r#"<?xml version="1.0" encoding="utf-8"?>
@@ -1705,7 +1608,7 @@ fn test_stock_with_both_conveyor_and_queue_rejected_via_ffi() {
 
         // sim_new defers the compile error; it returns a non-null sim.
         err = ptr::null_mut();
-        let sim = simlin_sim_new(model, false, &mut err as *mut *mut SimlinError);
+        let sim = simlin_sim_new(model, &mut err as *mut *mut SimlinError);
         assert!(!sim.is_null(), "sim_new returns a sim (error is deferred)");
 
         // The rejection surfaces on the first run, naming the offending stock.

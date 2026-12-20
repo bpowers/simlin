@@ -54,7 +54,7 @@ fn a_model_runs_under_its_own_specs_after_a_protobuf_trip() {
 /// Setting the simulation specs changes the run, whatever the stored project
 /// holds: an editor shows and edits one set of specs, and the run a person
 /// then sees has to be under them. A model can carry specs of its own, which
-/// the run prefers (`db::assemble`); `SetSimSpecs` takes the root model's
+/// the run prefers (`simulation::Simulation::specs`); `SetSimSpecs` takes the root model's
 /// away, so the project's are what it runs under.
 #[test]
 fn setting_the_sim_specs_of_a_stored_project_changes_its_run() {

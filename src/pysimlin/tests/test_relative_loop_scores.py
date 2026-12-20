@@ -46,15 +46,13 @@ class TestCrossElementRelativeScores:
         out_loop = _loop_with_variables(
             loops, {"population", "migration_pressure", "migration_out"}
         )
-        cross = _loop_with_variables(
-            loops, {"population[nyc]", "migration_pressure[boston]", "migration_in[nyc]"}
-        )
+        cross = _loop_with_variables(loops, {"population", "migration_pressure", "migration_in"})
 
-        with cross_element_model.simulate(enable_ltm=True) as sim:
+        with cross_element_model.simulate() as sim:
             sim.run_to_end()
             assert sim.get_loop_element_count(births.id) == 2
             assert sim.get_loop_element_count(out_loop.id) == 2
-            assert sim.get_loop_element_count(cross.id) == 1
+            assert sim.get_loop_element_count(cross.id) == 2
 
             births_nyc = sim.get_relative_loop_score(births.id, element="NYC")
             births_boston = sim.get_relative_loop_score(births.id, element="Boston")
@@ -69,39 +67,28 @@ class TestCrossElementRelativeScores:
                 assert out_boston[step] == pytest.approx(0.0, abs=1e-9)
                 assert cross_series[step] == pytest.approx(1 / 6, abs=1e-9)
 
-            # The partition identity over EVERY member: each element of each
-            # loop, summed, is 1.
+            # The shares of all of a partition's loops add up to one.
             for step in STEPS:
-                total = 0.0
-                for loop in loops:
-                    n = sim.get_loop_element_count(loop.id)
-                    if n == 1:
-                        total += abs(sim.get_relative_loop_score(loop.id)[step])
-                    else:
-                        for element in ("NYC", "Boston"):
-                            total += abs(
-                                sim.get_relative_loop_score(loop.id, element=element)[step]
-                            )
+                total = sum(abs(sim.get_relative_loop_score(loop.id)[step]) for loop in loops)
                 assert total == pytest.approx(1.0, abs=1e-9)
 
-    def test_run_loops_behavior_is_the_dominant_elements_share(self, cross_element_model) -> None:
-        """``Run.loops`` carries the bare-id series: the argmax-abs across an
-        arrayed loop's elements, read from the same per-element normalization.
+    def test_run_loops_behavior_is_the_share_of_all_elements(self, cross_element_model) -> None:
+        """``Run.loops`` carries the bare-id series: what the loops of all elements
+        are together. The regions feed each other, and through no total, so there
+        are periods.
         """
-        run = cross_element_model.run(analyze_loops=True)
-        assert run.ltm_mode == "exhaustive"
+        run = cross_element_model.run()
         loops = run.loops
         births = _loop_with_variables(loops, {"population", "births"})
         out_loop = _loop_with_variables(
             loops, {"population", "migration_pressure", "migration_out"}
         )
-        cross = _loop_with_variables(
-            loops, {"population[nyc]", "migration_pressure[boston]", "migration_in[nyc]"}
-        )
+        cross = _loop_with_variables(loops, {"population", "migration_pressure", "migration_in"})
         assert births.partition == out_loop.partition == cross.partition
 
         for step in STEPS:
-            assert births.behavior_time_series[step] == pytest.approx(1 / 3, abs=1e-9)
+            assert births.behavior_time_series[step] == pytest.approx(2 / 3, abs=1e-9)
             assert out_loop.behavior_time_series[step] == pytest.approx(-1 / 6, abs=1e-9)
             assert cross.behavior_time_series[step] == pytest.approx(1 / 6, abs=1e-9)
         assert np.all(np.isfinite(births.behavior_time_series))
+        assert [period.dominant_loops for period in run.dominant_periods] == [(births.id,)]

@@ -82,7 +82,7 @@ fn an_equation_of_a_variable_that_is_gone_or_of_a_run_of_elements_is_saved() {
             "{save}"
         );
         let back = parse_mdl(&save).expect("it opens");
-        let run = |project: &Project| TestProject::from_datamodel(project.clone()).run_vm();
+        let run = |project: &Project| TestProject::from_datamodel(project.clone()).simulate();
         match (run(&project), run(&back)) {
             (Ok(was), Ok(is)) => assert_eq!(was["total"], is["total"]),
             // A model that reads all of what is no array did not run, and the

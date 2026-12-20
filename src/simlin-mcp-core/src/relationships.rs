@@ -10,16 +10,12 @@
 use std::collections::{HashMap, HashSet};
 
 use simlin_base::datamodel;
-use simlin_engine::ltm::LinkPolarity;
+use simlin_engine::loops::LinkPolarity;
 use simlin_formats::json_sdai::{Polarity, Relationship};
 
-/// Generate SD-AI relationships from pre-computed equation dependency
-/// polarities.
-///
-/// Takes the polarity map produced by `compute_link_polarities()` and the
-/// datamodel, filters out stock-flow structural edges (which the SD-AI
-/// conformance evaluator generates independently), and maps remaining
-/// equation-derived edges to `Relationship` values with computed polarity.
+/// The SD-AI relationships of a model, from the polarity of each of its links
+/// (`Compilation::links`), without those between a stock and its flows, which the
+/// SD-AI conformance evaluator generates independently.
 pub(crate) fn generate_relationships(
     polarities: &HashMap<(String, String), LinkPolarity>,
     model: &datamodel::Model,
@@ -42,7 +38,7 @@ pub(crate) fn generate_relationships(
     // evaluator generates them itself via makeRelationshipsFromStocks().
     // Identifiers are canonicalized so that mixed-case names in the datamodel
     // (e.g. stock "Population" with inflow "Births") correctly match the
-    // lowercase canonical keys produced by compute_link_polarities().
+    // canonical names that links have.
     let mut stock_flow_edges: HashSet<(String, String)> = HashSet::new();
     for var in &model.variables {
         if let datamodel::Variable::Stock(stock) = var {
@@ -65,9 +61,8 @@ pub(crate) fn generate_relationships(
     let mut relationships: Vec<Relationship> = polarities
         .iter()
         .filter(|((from, to), _)| !stock_flow_edges.contains(&(from.clone(), to.clone())))
-        // Only include edges where both endpoints are declared model
-        // variables.  This excludes simulator builtins (TIME, DT) and
-        // implicit compiler nodes ($-prefixed SMOOTH/DELAY expansions).
+        // Only include edges where both endpoints are variables of the model
+        // itself.  This excludes an output of a module.
         .filter_map(|((from, to), polarity)| {
             let authored_from = canonical_to_authored.get(from)?;
             let authored_to = canonical_to_authored.get(to)?;

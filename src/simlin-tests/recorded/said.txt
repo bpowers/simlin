@@ -1,0 +1,1118 @@
+== test/ai-information/GeneratedByAIThenEdited.stmx
+warning unit_mismatch main.adoption_fraction at 0..46: the equation computes to units 'dmnl', but the variable's specified units are 'leads/contact'
+warning unit_mismatch main.cost_of_goods_sold at 0..32: the equation computes to units 'customer*dollar/month/unit', but the variable's specified units are 'dollar/month'
+warning unit_mismatch main.customer_acquisition at 0..60: the equation computes to units 'calls/month', but the variable's specified units are 'customer/month'
+warning unit_mismatch main.new_orders at 0..20: the equation computes to units 'customer/month', but the variable's specified units are 'orders/month'
+warning unit_mismatch main.order_fulfillment at 0..47: the arguments of MIN should have the same units, but have 'orders' and 'orders/month'
+warning unit_mismatch main.potential_customers at 0..29: the terms of a difference should have the same units, but have 'people' and 'customer'
+warning unit_mismatch main.reputation_building at 0..46: the equation computes to units 'dmnl', but the variable's specified units are 'reputationpoints/month'
+warning unit_mismatch main.total_sales_calls at 0..11: the equation computes to units 'leads/month', but the variable's specified units are 'calls/month'
+warning unit_mismatch main.word_of_mouth_leads at 0..53: the equation computes to units 'leads*people/contact', but the variable's specified units are 'leads/month'
+== test/ai-information/WithModulesAndArrays.stmx
+warning bad_module_input_dst main.module_1: its connection from 'module_1·z_in_module' to '·z_in_module' has no effect: what it is from is in 'module_1' itself
+error unknown_dependency main.z_in_module at 0..8: 'module_1' is a module: name one of its variables
+== test/bobby/vdf/econ/mark2.mdl
+warning unit_mismatch main.change_in_insolvency_risk at 1..72: the equation computes to units 'dmnl', but the variable's specified units are '1/month'
+warning unit_mismatch main.defaults at 0..52: the equation computes to units 'dmnl', but the variable's specified units are '1/month'
+warning unit_mismatch main.desired_inventory at 0..43: the equation computes to units 'month', but the variable's specified units are 'dmnl'
+warning unit_mismatch main.interest_earned_from_mortgages at 0..94: the equation computes to units 'dmnl', but the variable's specified units are '$'
+warning unit_mismatch main.investments_lost_from_mortgage_defaults: this flow has units '$', but the stock 'money_in_mortgages' it fills or drains needs '1/month'
+warning unit_mismatch main.perceived_mortgage_balance at 0..114: the equation computes to units '$', but the variable's specified units are 'dmnl'
+== test/conveyors/covid19_severity.stmx
+error unit_definition_errors : units can only be multiplied and divided (in the declaration of unit 'euros per year per person': 'EUR/(person-year)')
+error unit_definition_errors : units can only be multiplied and divided (in the declaration of unit 'dollars per month per worker': 'USD/(worker-mo)')
+error unit_definition_errors : units can only be multiplied and divided (in the declaration of unit 'jobs per month per worker': 'jobs/(worker-mo)')
+== test/conveyors/queue_coupled_conveyor.xmile
+error not_simulated main.balking: a queue's overflow is opened and saved, but not simulated
+error not_simulated main.waiting: queues are opened and saved, but not simulated
+== test/metasd/FREE/FREE6/FREE6-corrected/conversion.mdl
+warning unit_mismatch main.price_coeff at 0..36: the equation computes to units 'gj/$', but the variable's specified units are 'dmnl'
+== test/metasd/FREE/FREE6/FREE6-corrected/energy_pos_loop.mdl
+warning unfilled_equation main.capacity_utilization: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.capital: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.carbon_depletion: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.carbon_energy_demand: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.carbon_energy_investment: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.carbon_energy_price: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.carbon_energy_production: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.carbon_energy_share: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.carbon_energy_technology: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.carbon_tax: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.complementary_infrastructure: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.consumption: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.cumulative_end_use_experience: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.cumulative_production_experience: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.cumulative_r_and_d_investment: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.demand: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.discards: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.economies_of_scale: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.embodied_energy_requirements: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.end_use_productivity: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.energy_requirement_discards: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.energy_requirements_investment: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.infrastructure_discards: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.infrastructure_investment: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.investment: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.marketing: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.price: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.production: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.productivity: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.r_and_d_investment: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.revenue: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.technology: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+== test/metasd/FREE/FREE6/FREE6-corrected/energy_tech_cld.mdl
+warning unfilled_equation main.aggregate_energy_price: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.carbon_depletion: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.carbon_energy_demand: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.carbon_energy_investment: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.carbon_energy_price: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.carbon_energy_production: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.carbon_energy_share: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.carbon_energy_technology: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.carbon_tax: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.energy_demand: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.noncarbon_energy_demand: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.noncarbon_energy_investment: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.noncarbon_energy_price: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.noncarbon_energy_production: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.noncarbon_energy_technology: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+== test/metasd/FREE/FREE6/FREE6-original/conversion.mdl
+warning unit_mismatch main.price_coeff at 0..36: the equation computes to units 'gj/$', but the variable's specified units are 'dmnl'
+== test/metasd/FREE/FREE6/FREE6-original/energy_pos_loop.mdl
+warning unfilled_equation main.capacity_utilization: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.capital: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.carbon_depletion: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.carbon_energy_demand: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.carbon_energy_investment: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.carbon_energy_price: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.carbon_energy_production: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.carbon_energy_share: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.carbon_energy_technology: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.carbon_tax: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.complementary_infrastructure: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.consumption: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.cumulative_end_use_experience: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.cumulative_production_experience: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.cumulative_r_and_d_investment: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.demand: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.discards: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.economies_of_scale: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.embodied_energy_requirements: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.end_use_productivity: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.energy_requirement_discards: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.energy_requirements_investment: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.infrastructure_discards: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.infrastructure_investment: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.investment: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.marketing: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.price: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.production: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.productivity: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.r_and_d_investment: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.revenue: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.technology: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+== test/metasd/FREE/FREE6/FREE6-original/energy_tech_cld.mdl
+warning unfilled_equation main.aggregate_energy_price: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.carbon_depletion: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.carbon_energy_demand: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.carbon_energy_investment: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.carbon_energy_price: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.carbon_energy_production: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.carbon_energy_share: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.carbon_energy_technology: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.carbon_tax: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.energy_demand: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.noncarbon_energy_demand: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.noncarbon_energy_investment: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.noncarbon_energy_price: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.noncarbon_energy_production: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+warning unfilled_equation main.noncarbon_energy_technology: it has no equation yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on
+== test/metasd/FREE/FREE6/FREE6-original/free 6.mdl
+warning missing_element_equation main.chg_depletion_rent[coal]: it has no equation for 'coal', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.cost_trend[coal]: it has no equation for 'coal', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.depletion_rent_correction[coal]: it has no equation for 'coal', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.indicated_depletion_rent[coal]: it has no equation for 'coal', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.initial_depletion_tax[coal]: it has no equation for 'coal', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.lr_marginal_cost_of_energy_prod[coal]: it has no equation for 'coal', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.marginal_resource_eff_energy_capital_ratio[coal]: it has no equation for 'coal', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.marginal_resource_eff_on_cost[coal]: it has no equation for 'coal', and none for the elements that are not listed, so that is 0
+warning unit_mismatch main.world_bank_population at 0..24: the equation computes to units 'millionpeople', but the variable's specified units are 'person'
+== test/metasd/bathtub-statistics/integration3.mdl
+error unknown_builtin main.measured_flow at 44..66: there is no function named 'normal'
+error unknown_builtin main.measured_stock at 46..68: there is no function named 'normal'
+error unknown_builtin main.noise at 19..41: there is no function named 'normal'
+error unknown_builtin pink_noise.pink_noise at 23..48: there is no function named 'normal'
+error unknown_builtin pink_noise.white_noise at 0..25: there is no function named 'normal'
+== test/metasd/beer-game/RealBeer4-Sterman13.mdl
+error circular_dependency main.minimum_inventory: 'minimum_inventory' depends on itself at one time: minimum_inventory → minimum_inventory
+error unknown_builtin main.order_step at 67..103: there is no function named 'normal'
+error circular_dependency main.peak_inventory: 'peak_inventory' depends on itself at one time: peak_inventory → peak_inventory
+error circular_dependency main.peak_order_rate: 'peak_order_rate' depends on itself at one time: peak_order_rate → peak_order_rate
+error unknown_builtin pink_noise.white_noise at 0..25: there is no function named 'normal'
+error circular_dependency peak.peak: 'peak' depends on itself at one time: peak → peak
+== test/metasd/covid19-us-homer/homer v8/Covid19US v8.mdl
+error empty_equation main.cumul_reported_cases_data: the variable has no equation
+error empty_equation main.mobility_reduction_data: the variable has no equation
+error empty_equation main.reported_dead_data: the variable has no equation
+error unknown_builtin main.reported_dead_frac_of_cases_data at 0..84: there is no function named 'x_if_missing'
+error empty_equation main.reported_fatalities_per_day_data: the variable has no equation
+error unknown_builtin main.reported_fatalities_ratio_to_new_cases_data at 0..112: there is no function named 'x_if_missing'
+error empty_equation main.reported_new_cases_per_day_data: the variable has no equation
+warning unit_mismatch main.residuals_reported_fatalities_per_day_macro: inside residuals_reported_fatalities_per_day_macro, as it is used here, 'dt' is inconsistent: the equation computes to units 'month', but the variable's specified units are 'time$'
+warning unit_mismatch main.residuals_reported_new_cases_per_day_macro: inside residuals_reported_new_cases_per_day_macro, as it is used here, 'dt' is inconsistent: the equation computes to units 'month', but the variable's specified units are 'time$'
+== test/metasd/critical-slowing/critical-slowing.mdl
+error unknown_builtin pink_noise.pink_noise at 23..48: there is no function named 'normal'
+error unknown_builtin pink_noise.white_noise at 0..25: there is no function named 'normal'
+== test/metasd/early-warnings-catastrophe/catastropeWarning2.mdl
+error unknown_builtin pink_noise.pink_noise at 23..48: there is no function named 'normal'
+error unknown_builtin pink_noise.white_noise at 0..25: there is no function named 'normal'
+== test/metasd/industrial-dynamics/IDch15/IDch15d.mdl
+error unknown_builtin main.nsn at 6..31: there is no function named 'normal'
+== test/metasd/interpolating-arrays/InterpolatingArrays.mdl
+error unknown_builtin main.smooth_vector_lookup_y at 6..65: there is no function named 'vector_lookup'
+error unknown_builtin main.vector_lookup_y at 0..52: there is no function named 'vector_lookup'
+== test/metasd/pink-noise/PinkNoise2010.mdl
+error unknown_builtin main.pink_noise_structure at 23..48: there is no function named 'normal'
+error unknown_builtin main.white_noise at 0..25: there is no function named 'normal'
+error unknown_builtin pink_noise.pink_noise at 23..48: there is no function named 'normal'
+error unknown_builtin pink_noise.white_noise at 0..25: there is no function named 'normal'
+== test/metasd/scientific-revolution/scirev7.mdl
+error unknown_builtin main.nsp[n10] at 40..66: there is no function named 'normal'
+error unknown_builtin main.nsp[n11] at 40..66: there is no function named 'normal'
+error unknown_builtin main.nsp[n12] at 40..66: there is no function named 'normal'
+error unknown_builtin main.nsp[n13] at 40..66: there is no function named 'normal'
+error unknown_builtin main.nsp[n14] at 40..66: there is no function named 'normal'
+error unknown_builtin main.nsp[n15] at 40..66: there is no function named 'normal'
+error unknown_builtin main.nsp[n16] at 40..66: there is no function named 'normal'
+error unknown_builtin main.nsp[n17] at 40..66: there is no function named 'normal'
+error unknown_builtin main.nsp[n18] at 40..66: there is no function named 'normal'
+error unknown_builtin main.nsp[n19] at 40..66: there is no function named 'normal'
+error unknown_builtin main.nsp[n2] at 40..66: there is no function named 'normal'
+error unknown_builtin main.nsp[n20] at 40..66: there is no function named 'normal'
+error unknown_builtin main.nsp[n21] at 40..66: there is no function named 'normal'
+error unknown_builtin main.nsp[n22] at 40..66: there is no function named 'normal'
+error unknown_builtin main.nsp[n23] at 40..66: there is no function named 'normal'
+error unknown_builtin main.nsp[n24] at 40..66: there is no function named 'normal'
+error unknown_builtin main.nsp[n25] at 40..66: there is no function named 'normal'
+error unknown_builtin main.nsp[n3] at 40..66: there is no function named 'normal'
+error unknown_builtin main.nsp[n4] at 40..66: there is no function named 'normal'
+error unknown_builtin main.nsp[n5] at 40..66: there is no function named 'normal'
+error unknown_builtin main.nsp[n6] at 40..66: there is no function named 'normal'
+error unknown_builtin main.nsp[n7] at 40..66: there is no function named 'normal'
+error unknown_builtin main.nsp[n8] at 40..66: there is no function named 'normal'
+error unknown_builtin main.nsp[n9] at 40..66: there is no function named 'normal'
+error unknown_builtin main.rnd at 0..20: there is no function named 'uniform'
+warning unit_mismatch main.dce at 0..5: the equation computes to units 'person', but the variable's specified units are 'person/year'
+== test/metasd/scientific-revolution/scirev8.mdl
+error unknown_builtin main.nsp_normal_solved_puzzles[n10] at 130..190: there is no function named 'normal'
+error unknown_builtin main.nsp_normal_solved_puzzles[n11] at 130..190: there is no function named 'normal'
+error unknown_builtin main.nsp_normal_solved_puzzles[n12] at 130..190: there is no function named 'normal'
+error unknown_builtin main.nsp_normal_solved_puzzles[n13] at 130..190: there is no function named 'normal'
+error unknown_builtin main.nsp_normal_solved_puzzles[n14] at 130..190: there is no function named 'normal'
+error unknown_builtin main.nsp_normal_solved_puzzles[n15] at 130..190: there is no function named 'normal'
+error unknown_builtin main.nsp_normal_solved_puzzles[n16] at 130..190: there is no function named 'normal'
+error unknown_builtin main.nsp_normal_solved_puzzles[n17] at 130..190: there is no function named 'normal'
+error unknown_builtin main.nsp_normal_solved_puzzles[n18] at 130..190: there is no function named 'normal'
+error unknown_builtin main.nsp_normal_solved_puzzles[n19] at 130..190: there is no function named 'normal'
+error unknown_builtin main.nsp_normal_solved_puzzles[n2] at 130..190: there is no function named 'normal'
+error unknown_builtin main.nsp_normal_solved_puzzles[n20] at 130..190: there is no function named 'normal'
+error unknown_builtin main.nsp_normal_solved_puzzles[n21] at 130..190: there is no function named 'normal'
+error unknown_builtin main.nsp_normal_solved_puzzles[n22] at 130..190: there is no function named 'normal'
+error unknown_builtin main.nsp_normal_solved_puzzles[n23] at 130..190: there is no function named 'normal'
+error unknown_builtin main.nsp_normal_solved_puzzles[n24] at 130..190: there is no function named 'normal'
+error unknown_builtin main.nsp_normal_solved_puzzles[n25] at 130..190: there is no function named 'normal'
+error unknown_builtin main.nsp_normal_solved_puzzles[n3] at 130..190: there is no function named 'normal'
+error unknown_builtin main.nsp_normal_solved_puzzles[n4] at 130..190: there is no function named 'normal'
+error unknown_builtin main.nsp_normal_solved_puzzles[n5] at 130..190: there is no function named 'normal'
+error unknown_builtin main.nsp_normal_solved_puzzles[n6] at 130..190: there is no function named 'normal'
+error unknown_builtin main.nsp_normal_solved_puzzles[n7] at 130..190: there is no function named 'normal'
+error unknown_builtin main.nsp_normal_solved_puzzles[n8] at 130..190: there is no function named 'normal'
+error unknown_builtin main.nsp_normal_solved_puzzles[n9] at 130..190: there is no function named 'normal'
+error unknown_builtin main.rnd_random_number at 0..52: there is no function named 'uniform'
+warning unit_mismatch main.dce_change_in_cumulative_effort at 0..19: the equation computes to units 'person', but the variable's specified units are 'person/year'
+== test/metasd/social-network-valuation/groupon 1.mdl
+error empty_equation main.data_cum_cust: the variable has no equation
+error empty_equation main.data_cum_repeat_cust: the variable has no equation
+warning missing_element_equation main.data_groupons_sold[qtr]: it has no equation for 'qtr', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_groupons_sold[half]: it has no equation for 'half', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_groupons_sold[qx3]: it has no equation for 'qx3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_groupons_sold[ann]: it has no equation for 'ann', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_revenue_k$[qtr]: it has no equation for 'qtr', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_revenue_k$[half]: it has no equation for 'half', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_revenue_k$[qx3]: it has no equation for 'qx3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_revenue_k$[ann]: it has no equation for 'ann', and none for the elements that are not listed, so that is 0
+error empty_equation main.data_subscribers: the variable has no equation
+warning missing_element_equation main.groupon_weight[qtr]: it has no equation for 'qtr', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.groupon_weight[half]: it has no equation for 'half', and none for the elements that are not listed, so that is 0
+== test/metasd/social-network-valuation/groupon 2.mdl
+error empty_equation main.data_cum_cust: the variable has no equation
+error empty_equation main.data_cum_repeat_cust: the variable has no equation
+warning missing_element_equation main.data_groupons_sold[qtr]: it has no equation for 'qtr', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_groupons_sold[half]: it has no equation for 'half', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_groupons_sold[qx3]: it has no equation for 'qx3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_groupons_sold[ann]: it has no equation for 'ann', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_revenue_k$[qtr]: it has no equation for 'qtr', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_revenue_k$[half]: it has no equation for 'half', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_revenue_k$[qx3]: it has no equation for 'qx3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_revenue_k$[ann]: it has no equation for 'ann', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_sg&m_cost_k$[qtr]: it has no equation for 'qtr', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_sg&m_cost_k$[half]: it has no equation for 'half', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_sg&m_cost_k$[qx3]: it has no equation for 'qx3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_sg&m_cost_k$[ann]: it has no equation for 'ann', and none for the elements that are not listed, so that is 0
+error empty_equation main.data_subscribers: the variable has no equation
+warning missing_element_equation main.groupon_weight[qtr]: it has no equation for 'qtr', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.groupon_weight[half]: it has no equation for 'half', and none for the elements that are not listed, so that is 0
+== test/metasd/social-network-valuation/groupon 3.mdl
+error empty_equation main.data_cum_cust: the variable has no equation
+error empty_equation main.data_cum_repeat_cust: the variable has no equation
+warning missing_element_equation main.data_groupons_sold[qtr]: it has no equation for 'qtr', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_groupons_sold[half]: it has no equation for 'half', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_groupons_sold[qx3]: it has no equation for 'qx3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_groupons_sold[ann]: it has no equation for 'ann', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_revenue_k$[qtr]: it has no equation for 'qtr', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_revenue_k$[half]: it has no equation for 'half', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_revenue_k$[qx3]: it has no equation for 'qx3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_revenue_k$[ann]: it has no equation for 'ann', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_sg&m_cost_k$[qtr]: it has no equation for 'qtr', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_sg&m_cost_k$[half]: it has no equation for 'half', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_sg&m_cost_k$[qx3]: it has no equation for 'qx3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_sg&m_cost_k$[ann]: it has no equation for 'ann', and none for the elements that are not listed, so that is 0
+error empty_equation main.data_subscribers: the variable has no equation
+warning missing_element_equation main.groupon_weight[qtr]: it has no equation for 'qtr', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.groupon_weight[half]: it has no equation for 'half', and none for the elements that are not listed, so that is 0
+== test/metasd/thyroid-dynamics/thyroid-2008-d.mdl
+error not_simulatable delayn.delayn at 0..37: DELAYN's order has to be a number
+error unknown_builtin pipeline.pipeline at 0..41: there is no function named 'delay_material'
+== test/metasd/wonderland/Wonderland3.mdl
+error unknown_builtin main.natural_capital at 0..151: there is no function named 'sinteg'
+== test/modules2/modules2.xmile
+warning bad_module_input_dst main.module_1: its connection from 'module_1·vervulling_basisbehoeften_effect_op_bevlogenheid_gem_sterkte' to 'ghost_module·vervulling_basisbehoeften_effect_op_bevlogenheid_gem_sterkte' has no effect: what it is from is in 'module_1' itself
+== test/modules_hares_and_foxes/modules_hares_and_foxes.stmx
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+== test/modules_with_complex_idents/modules_with_complex_idents.stmx
+warning bad_module_input_dst main.a: its connection from 'a·module/output' to 'b·ghost_of_module/output' has no effect: what it is from is in 'a' itself
+== test/queues/minimal_queue.xmile
+error not_simulated main.balk: a queue's overflow is opened and saved, but not simulated
+error not_simulated main.waiting: queues are opened and saved, but not simulated
+== test/queues/queue_drain.xmile
+error not_simulated main.waiting: queues are opened and saved, but not simulated
+== test/sdeverywhere/models/arrays_cname/arrays_cname.mdl
+warning missing_element_equation main.d[a2]: it has no equation for 'a2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.d[a3]: it has no equation for 'a3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s1i[a2]: it has no equation for 'a2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s1i[a3]: it has no equation for 'a3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2di[a1,b2]: it has no equation for 'a1,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2di[a1,b3]: it has no equation for 'a1,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2di[a2,b2]: it has no equation for 'a2,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2di[a2,b3]: it has no equation for 'a2,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2di[a3,b2]: it has no equation for 'a3,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2di[a3,b3]: it has no equation for 'a3,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2id[a2,b1]: it has no equation for 'a2,b1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2id[a2,b2]: it has no equation for 'a2,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2id[a2,b3]: it has no equation for 'a2,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2id[a3,b1]: it has no equation for 'a3,b1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2id[a3,b2]: it has no equation for 'a3,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2id[a3,b3]: it has no equation for 'a3,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2ii[a1,b2]: it has no equation for 'a1,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2ii[a1,b3]: it has no equation for 'a1,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2ii[a2,b1]: it has no equation for 'a2,b1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2ii[a2,b2]: it has no equation for 'a2,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2ii[a2,b3]: it has no equation for 'a2,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2ii[a3,b1]: it has no equation for 'a3,b1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2ii[a3,b2]: it has no equation for 'a3,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2ii[a3,b3]: it has no equation for 'a3,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3ddi[a1,b1,c2]: it has no equation for 'a1,b1,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3ddi[a1,b1,c3]: it has no equation for 'a1,b1,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3ddi[a1,b2,c2]: it has no equation for 'a1,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3ddi[a1,b2,c3]: it has no equation for 'a1,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3ddi[a1,b3,c2]: it has no equation for 'a1,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3ddi[a1,b3,c3]: it has no equation for 'a1,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3ddi[a2,b1,c2]: it has no equation for 'a2,b1,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3ddi[a2,b1,c3]: it has no equation for 'a2,b1,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3ddi[a2,b2,c2]: it has no equation for 'a2,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3ddi[a2,b2,c3]: it has no equation for 'a2,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3ddi[a2,b3,c2]: it has no equation for 'a2,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3ddi[a2,b3,c3]: it has no equation for 'a2,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3ddi[a3,b1,c2]: it has no equation for 'a3,b1,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3ddi[a3,b1,c3]: it has no equation for 'a3,b1,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3ddi[a3,b2,c2]: it has no equation for 'a3,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3ddi[a3,b2,c3]: it has no equation for 'a3,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3ddi[a3,b3,c2]: it has no equation for 'a3,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3ddi[a3,b3,c3]: it has no equation for 'a3,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3did[a1,b2,c1]: it has no equation for 'a1,b2,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3did[a1,b2,c2]: it has no equation for 'a1,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3did[a1,b2,c3]: it has no equation for 'a1,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3did[a1,b3,c1]: it has no equation for 'a1,b3,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3did[a1,b3,c2]: it has no equation for 'a1,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3did[a1,b3,c3]: it has no equation for 'a1,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3did[a2,b2,c1]: it has no equation for 'a2,b2,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3did[a2,b2,c2]: it has no equation for 'a2,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3did[a2,b2,c3]: it has no equation for 'a2,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3did[a2,b3,c1]: it has no equation for 'a2,b3,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3did[a2,b3,c2]: it has no equation for 'a2,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3did[a2,b3,c3]: it has no equation for 'a2,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3did[a3,b2,c1]: it has no equation for 'a3,b2,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3did[a3,b2,c2]: it has no equation for 'a3,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3did[a3,b2,c3]: it has no equation for 'a3,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3did[a3,b3,c1]: it has no equation for 'a3,b3,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3did[a3,b3,c2]: it has no equation for 'a3,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3did[a3,b3,c3]: it has no equation for 'a3,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a1,b1,c2]: it has no equation for 'a1,b1,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a1,b1,c3]: it has no equation for 'a1,b1,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a1,b2,c1]: it has no equation for 'a1,b2,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a1,b2,c2]: it has no equation for 'a1,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a1,b2,c3]: it has no equation for 'a1,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a1,b3,c1]: it has no equation for 'a1,b3,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a1,b3,c2]: it has no equation for 'a1,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a1,b3,c3]: it has no equation for 'a1,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a2,b1,c2]: it has no equation for 'a2,b1,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a2,b1,c3]: it has no equation for 'a2,b1,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a2,b2,c1]: it has no equation for 'a2,b2,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a2,b2,c2]: it has no equation for 'a2,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a2,b2,c3]: it has no equation for 'a2,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a2,b3,c1]: it has no equation for 'a2,b3,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a2,b3,c2]: it has no equation for 'a2,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a2,b3,c3]: it has no equation for 'a2,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a3,b1,c2]: it has no equation for 'a3,b1,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a3,b1,c3]: it has no equation for 'a3,b1,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a3,b2,c1]: it has no equation for 'a3,b2,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a3,b2,c2]: it has no equation for 'a3,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a3,b2,c3]: it has no equation for 'a3,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a3,b3,c1]: it has no equation for 'a3,b3,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a3,b3,c2]: it has no equation for 'a3,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a3,b3,c3]: it has no equation for 'a3,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idd[a2,b1,c1]: it has no equation for 'a2,b1,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idd[a2,b1,c2]: it has no equation for 'a2,b1,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idd[a2,b1,c3]: it has no equation for 'a2,b1,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idd[a2,b2,c1]: it has no equation for 'a2,b2,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idd[a2,b2,c2]: it has no equation for 'a2,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idd[a2,b2,c3]: it has no equation for 'a2,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idd[a2,b3,c1]: it has no equation for 'a2,b3,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idd[a2,b3,c2]: it has no equation for 'a2,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idd[a2,b3,c3]: it has no equation for 'a2,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idd[a3,b1,c1]: it has no equation for 'a3,b1,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idd[a3,b1,c2]: it has no equation for 'a3,b1,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idd[a3,b1,c3]: it has no equation for 'a3,b1,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idd[a3,b2,c1]: it has no equation for 'a3,b2,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idd[a3,b2,c2]: it has no equation for 'a3,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idd[a3,b2,c3]: it has no equation for 'a3,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idd[a3,b3,c1]: it has no equation for 'a3,b3,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idd[a3,b3,c2]: it has no equation for 'a3,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idd[a3,b3,c3]: it has no equation for 'a3,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a1,b1,c2]: it has no equation for 'a1,b1,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a1,b1,c3]: it has no equation for 'a1,b1,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a1,b2,c2]: it has no equation for 'a1,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a1,b2,c3]: it has no equation for 'a1,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a1,b3,c2]: it has no equation for 'a1,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a1,b3,c3]: it has no equation for 'a1,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a2,b1,c1]: it has no equation for 'a2,b1,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a2,b1,c2]: it has no equation for 'a2,b1,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a2,b1,c3]: it has no equation for 'a2,b1,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a2,b2,c1]: it has no equation for 'a2,b2,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a2,b2,c2]: it has no equation for 'a2,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a2,b2,c3]: it has no equation for 'a2,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a2,b3,c1]: it has no equation for 'a2,b3,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a2,b3,c2]: it has no equation for 'a2,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a2,b3,c3]: it has no equation for 'a2,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a3,b1,c1]: it has no equation for 'a3,b1,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a3,b1,c2]: it has no equation for 'a3,b1,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a3,b1,c3]: it has no equation for 'a3,b1,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a3,b2,c1]: it has no equation for 'a3,b2,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a3,b2,c2]: it has no equation for 'a3,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a3,b2,c3]: it has no equation for 'a3,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a3,b3,c1]: it has no equation for 'a3,b3,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a3,b3,c2]: it has no equation for 'a3,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a3,b3,c3]: it has no equation for 'a3,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a1,b2,c1]: it has no equation for 'a1,b2,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a1,b2,c2]: it has no equation for 'a1,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a1,b2,c3]: it has no equation for 'a1,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a1,b3,c1]: it has no equation for 'a1,b3,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a1,b3,c2]: it has no equation for 'a1,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a1,b3,c3]: it has no equation for 'a1,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a2,b1,c1]: it has no equation for 'a2,b1,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a2,b1,c2]: it has no equation for 'a2,b1,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a2,b1,c3]: it has no equation for 'a2,b1,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a2,b2,c1]: it has no equation for 'a2,b2,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a2,b2,c2]: it has no equation for 'a2,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a2,b2,c3]: it has no equation for 'a2,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a2,b3,c1]: it has no equation for 'a2,b3,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a2,b3,c2]: it has no equation for 'a2,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a2,b3,c3]: it has no equation for 'a2,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a3,b1,c1]: it has no equation for 'a3,b1,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a3,b1,c2]: it has no equation for 'a3,b1,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a3,b1,c3]: it has no equation for 'a3,b1,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a3,b2,c1]: it has no equation for 'a3,b2,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a3,b2,c2]: it has no equation for 'a3,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a3,b2,c3]: it has no equation for 'a3,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a3,b3,c1]: it has no equation for 'a3,b3,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a3,b3,c2]: it has no equation for 'a3,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a3,b3,c3]: it has no equation for 'a3,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a1,b1,c2]: it has no equation for 'a1,b1,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a1,b1,c3]: it has no equation for 'a1,b1,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a1,b2,c1]: it has no equation for 'a1,b2,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a1,b2,c2]: it has no equation for 'a1,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a1,b2,c3]: it has no equation for 'a1,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a1,b3,c1]: it has no equation for 'a1,b3,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a1,b3,c2]: it has no equation for 'a1,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a1,b3,c3]: it has no equation for 'a1,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a2,b1,c1]: it has no equation for 'a2,b1,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a2,b1,c2]: it has no equation for 'a2,b1,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a2,b1,c3]: it has no equation for 'a2,b1,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a2,b2,c1]: it has no equation for 'a2,b2,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a2,b2,c2]: it has no equation for 'a2,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a2,b2,c3]: it has no equation for 'a2,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a2,b3,c1]: it has no equation for 'a2,b3,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a2,b3,c2]: it has no equation for 'a2,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a2,b3,c3]: it has no equation for 'a2,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a3,b1,c1]: it has no equation for 'a3,b1,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a3,b1,c2]: it has no equation for 'a3,b1,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a3,b1,c3]: it has no equation for 'a3,b1,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a3,b2,c1]: it has no equation for 'a3,b2,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a3,b2,c2]: it has no equation for 'a3,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a3,b2,c3]: it has no equation for 'a3,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a3,b3,c1]: it has no equation for 'a3,b3,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a3,b3,c2]: it has no equation for 'a3,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a3,b3,c3]: it has no equation for 'a3,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.v[a1,b2]: it has no equation for 'a1,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.v[a1,b3]: it has no equation for 'a1,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.v[a2,b2]: it has no equation for 'a2,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.v[a2,b3]: it has no equation for 'a2,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.v[a3,b2]: it has no equation for 'a3,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.v[a3,b3]: it has no equation for 'a3,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.w[a2,b1]: it has no equation for 'a2,b1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.w[a2,b2]: it has no equation for 'a2,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.w[a2,b3]: it has no equation for 'a2,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.w[a3,b1]: it has no equation for 'a3,b1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.w[a3,b2]: it has no equation for 'a3,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.w[a3,b3]: it has no equation for 'a3,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.z[c3,a1,b1]: it has no equation for 'c3,a1,b1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.z[c3,a1,b2]: it has no equation for 'c3,a1,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.z[c3,a1,b3]: it has no equation for 'c3,a1,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.z[c3,a2,b1]: it has no equation for 'c3,a2,b1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.z[c3,a2,b2]: it has no equation for 'c3,a2,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.z[c3,a2,b3]: it has no equation for 'c3,a2,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.z[c3,a3,b1]: it has no equation for 'c3,a3,b1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.z[c3,a3,b2]: it has no equation for 'c3,a3,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.z[c3,a3,b3]: it has no equation for 'c3,a3,b3', and none for the elements that are not listed, so that is 0
+== test/sdeverywhere/models/arrays_cname/arrays_cname.xmile
+error unknown_dependency main.a at 0..12: there is no variable named 'inputa'
+error unknown_dependency main.c at 0..12: there is no variable named 'inputa'
+error unknown_dependency main.d at 0..10: there is no variable named 'inputa'
+error unknown_dependency main.e at 0..12: there is no variable named 'inputa'
+error mismatched_dimensions main.g: 'a' is an array over 'dima' where one value belongs
+warning missing_element_equation main.v[a1,b2]: it has no equation for 'a1,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.v[a1,b3]: it has no equation for 'a1,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.v[a2,b2]: it has no equation for 'a2,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.v[a2,b3]: it has no equation for 'a2,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.v[a3,b2]: it has no equation for 'a3,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.v[a3,b3]: it has no equation for 'a3,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.w[a2,b1]: it has no equation for 'a2,b1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.w[a2,b2]: it has no equation for 'a2,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.w[a2,b3]: it has no equation for 'a2,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.w[a3,b1]: it has no equation for 'a3,b1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.w[a3,b2]: it has no equation for 'a3,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.w[a3,b3]: it has no equation for 'a3,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.z[c3,a1,b1]: it has no equation for 'c3,a1,b1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.z[c3,a1,b2]: it has no equation for 'c3,a1,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.z[c3,a1,b3]: it has no equation for 'c3,a1,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.z[c3,a2,b1]: it has no equation for 'c3,a2,b1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.z[c3,a2,b2]: it has no equation for 'c3,a2,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.z[c3,a2,b3]: it has no equation for 'c3,a2,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.z[c3,a3,b1]: it has no equation for 'c3,a3,b1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.z[c3,a3,b2]: it has no equation for 'c3,a3,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.z[c3,a3,b3]: it has no equation for 'c3,a3,b3', and none for the elements that are not listed, so that is 0
+== test/sdeverywhere/models/arrays_varname/arrays_varname.mdl
+warning missing_element_equation main.d[a2]: it has no equation for 'a2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.d[a3]: it has no equation for 'a3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s1i[a2]: it has no equation for 'a2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s1i[a3]: it has no equation for 'a3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2di[a1,b2]: it has no equation for 'a1,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2di[a1,b3]: it has no equation for 'a1,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2di[a2,b2]: it has no equation for 'a2,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2di[a2,b3]: it has no equation for 'a2,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2di[a3,b2]: it has no equation for 'a3,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2di[a3,b3]: it has no equation for 'a3,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2id[a2,b1]: it has no equation for 'a2,b1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2id[a2,b2]: it has no equation for 'a2,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2id[a2,b3]: it has no equation for 'a2,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2id[a3,b1]: it has no equation for 'a3,b1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2id[a3,b2]: it has no equation for 'a3,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2id[a3,b3]: it has no equation for 'a3,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2ii[a1,b2]: it has no equation for 'a1,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2ii[a1,b3]: it has no equation for 'a1,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2ii[a2,b1]: it has no equation for 'a2,b1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2ii[a2,b2]: it has no equation for 'a2,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2ii[a2,b3]: it has no equation for 'a2,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2ii[a3,b1]: it has no equation for 'a3,b1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2ii[a3,b2]: it has no equation for 'a3,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s2ii[a3,b3]: it has no equation for 'a3,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3ddi[a1,b1,c2]: it has no equation for 'a1,b1,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3ddi[a1,b1,c3]: it has no equation for 'a1,b1,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3ddi[a1,b2,c2]: it has no equation for 'a1,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3ddi[a1,b2,c3]: it has no equation for 'a1,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3ddi[a1,b3,c2]: it has no equation for 'a1,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3ddi[a1,b3,c3]: it has no equation for 'a1,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3ddi[a2,b1,c2]: it has no equation for 'a2,b1,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3ddi[a2,b1,c3]: it has no equation for 'a2,b1,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3ddi[a2,b2,c2]: it has no equation for 'a2,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3ddi[a2,b2,c3]: it has no equation for 'a2,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3ddi[a2,b3,c2]: it has no equation for 'a2,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3ddi[a2,b3,c3]: it has no equation for 'a2,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3ddi[a3,b1,c2]: it has no equation for 'a3,b1,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3ddi[a3,b1,c3]: it has no equation for 'a3,b1,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3ddi[a3,b2,c2]: it has no equation for 'a3,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3ddi[a3,b2,c3]: it has no equation for 'a3,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3ddi[a3,b3,c2]: it has no equation for 'a3,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3ddi[a3,b3,c3]: it has no equation for 'a3,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3did[a1,b2,c1]: it has no equation for 'a1,b2,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3did[a1,b2,c2]: it has no equation for 'a1,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3did[a1,b2,c3]: it has no equation for 'a1,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3did[a1,b3,c1]: it has no equation for 'a1,b3,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3did[a1,b3,c2]: it has no equation for 'a1,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3did[a1,b3,c3]: it has no equation for 'a1,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3did[a2,b2,c1]: it has no equation for 'a2,b2,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3did[a2,b2,c2]: it has no equation for 'a2,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3did[a2,b2,c3]: it has no equation for 'a2,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3did[a2,b3,c1]: it has no equation for 'a2,b3,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3did[a2,b3,c2]: it has no equation for 'a2,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3did[a2,b3,c3]: it has no equation for 'a2,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3did[a3,b2,c1]: it has no equation for 'a3,b2,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3did[a3,b2,c2]: it has no equation for 'a3,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3did[a3,b2,c3]: it has no equation for 'a3,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3did[a3,b3,c1]: it has no equation for 'a3,b3,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3did[a3,b3,c2]: it has no equation for 'a3,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3did[a3,b3,c3]: it has no equation for 'a3,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a1,b1,c2]: it has no equation for 'a1,b1,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a1,b1,c3]: it has no equation for 'a1,b1,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a1,b2,c1]: it has no equation for 'a1,b2,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a1,b2,c2]: it has no equation for 'a1,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a1,b2,c3]: it has no equation for 'a1,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a1,b3,c1]: it has no equation for 'a1,b3,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a1,b3,c2]: it has no equation for 'a1,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a1,b3,c3]: it has no equation for 'a1,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a2,b1,c2]: it has no equation for 'a2,b1,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a2,b1,c3]: it has no equation for 'a2,b1,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a2,b2,c1]: it has no equation for 'a2,b2,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a2,b2,c2]: it has no equation for 'a2,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a2,b2,c3]: it has no equation for 'a2,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a2,b3,c1]: it has no equation for 'a2,b3,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a2,b3,c2]: it has no equation for 'a2,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a2,b3,c3]: it has no equation for 'a2,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a3,b1,c2]: it has no equation for 'a3,b1,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a3,b1,c3]: it has no equation for 'a3,b1,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a3,b2,c1]: it has no equation for 'a3,b2,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a3,b2,c2]: it has no equation for 'a3,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a3,b2,c3]: it has no equation for 'a3,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a3,b3,c1]: it has no equation for 'a3,b3,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a3,b3,c2]: it has no equation for 'a3,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3dii[a3,b3,c3]: it has no equation for 'a3,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idd[a2,b1,c1]: it has no equation for 'a2,b1,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idd[a2,b1,c2]: it has no equation for 'a2,b1,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idd[a2,b1,c3]: it has no equation for 'a2,b1,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idd[a2,b2,c1]: it has no equation for 'a2,b2,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idd[a2,b2,c2]: it has no equation for 'a2,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idd[a2,b2,c3]: it has no equation for 'a2,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idd[a2,b3,c1]: it has no equation for 'a2,b3,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idd[a2,b3,c2]: it has no equation for 'a2,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idd[a2,b3,c3]: it has no equation for 'a2,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idd[a3,b1,c1]: it has no equation for 'a3,b1,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idd[a3,b1,c2]: it has no equation for 'a3,b1,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idd[a3,b1,c3]: it has no equation for 'a3,b1,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idd[a3,b2,c1]: it has no equation for 'a3,b2,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idd[a3,b2,c2]: it has no equation for 'a3,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idd[a3,b2,c3]: it has no equation for 'a3,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idd[a3,b3,c1]: it has no equation for 'a3,b3,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idd[a3,b3,c2]: it has no equation for 'a3,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idd[a3,b3,c3]: it has no equation for 'a3,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a1,b1,c2]: it has no equation for 'a1,b1,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a1,b1,c3]: it has no equation for 'a1,b1,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a1,b2,c2]: it has no equation for 'a1,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a1,b2,c3]: it has no equation for 'a1,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a1,b3,c2]: it has no equation for 'a1,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a1,b3,c3]: it has no equation for 'a1,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a2,b1,c1]: it has no equation for 'a2,b1,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a2,b1,c2]: it has no equation for 'a2,b1,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a2,b1,c3]: it has no equation for 'a2,b1,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a2,b2,c1]: it has no equation for 'a2,b2,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a2,b2,c2]: it has no equation for 'a2,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a2,b2,c3]: it has no equation for 'a2,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a2,b3,c1]: it has no equation for 'a2,b3,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a2,b3,c2]: it has no equation for 'a2,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a2,b3,c3]: it has no equation for 'a2,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a3,b1,c1]: it has no equation for 'a3,b1,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a3,b1,c2]: it has no equation for 'a3,b1,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a3,b1,c3]: it has no equation for 'a3,b1,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a3,b2,c1]: it has no equation for 'a3,b2,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a3,b2,c2]: it has no equation for 'a3,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a3,b2,c3]: it has no equation for 'a3,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a3,b3,c1]: it has no equation for 'a3,b3,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a3,b3,c2]: it has no equation for 'a3,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3idi[a3,b3,c3]: it has no equation for 'a3,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a1,b2,c1]: it has no equation for 'a1,b2,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a1,b2,c2]: it has no equation for 'a1,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a1,b2,c3]: it has no equation for 'a1,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a1,b3,c1]: it has no equation for 'a1,b3,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a1,b3,c2]: it has no equation for 'a1,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a1,b3,c3]: it has no equation for 'a1,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a2,b1,c1]: it has no equation for 'a2,b1,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a2,b1,c2]: it has no equation for 'a2,b1,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a2,b1,c3]: it has no equation for 'a2,b1,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a2,b2,c1]: it has no equation for 'a2,b2,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a2,b2,c2]: it has no equation for 'a2,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a2,b2,c3]: it has no equation for 'a2,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a2,b3,c1]: it has no equation for 'a2,b3,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a2,b3,c2]: it has no equation for 'a2,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a2,b3,c3]: it has no equation for 'a2,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a3,b1,c1]: it has no equation for 'a3,b1,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a3,b1,c2]: it has no equation for 'a3,b1,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a3,b1,c3]: it has no equation for 'a3,b1,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a3,b2,c1]: it has no equation for 'a3,b2,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a3,b2,c2]: it has no equation for 'a3,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a3,b2,c3]: it has no equation for 'a3,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a3,b3,c1]: it has no equation for 'a3,b3,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a3,b3,c2]: it has no equation for 'a3,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iid[a3,b3,c3]: it has no equation for 'a3,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a1,b1,c2]: it has no equation for 'a1,b1,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a1,b1,c3]: it has no equation for 'a1,b1,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a1,b2,c1]: it has no equation for 'a1,b2,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a1,b2,c2]: it has no equation for 'a1,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a1,b2,c3]: it has no equation for 'a1,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a1,b3,c1]: it has no equation for 'a1,b3,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a1,b3,c2]: it has no equation for 'a1,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a1,b3,c3]: it has no equation for 'a1,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a2,b1,c1]: it has no equation for 'a2,b1,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a2,b1,c2]: it has no equation for 'a2,b1,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a2,b1,c3]: it has no equation for 'a2,b1,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a2,b2,c1]: it has no equation for 'a2,b2,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a2,b2,c2]: it has no equation for 'a2,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a2,b2,c3]: it has no equation for 'a2,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a2,b3,c1]: it has no equation for 'a2,b3,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a2,b3,c2]: it has no equation for 'a2,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a2,b3,c3]: it has no equation for 'a2,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a3,b1,c1]: it has no equation for 'a3,b1,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a3,b1,c2]: it has no equation for 'a3,b1,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a3,b1,c3]: it has no equation for 'a3,b1,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a3,b2,c1]: it has no equation for 'a3,b2,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a3,b2,c2]: it has no equation for 'a3,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a3,b2,c3]: it has no equation for 'a3,b2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a3,b3,c1]: it has no equation for 'a3,b3,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a3,b3,c2]: it has no equation for 'a3,b3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s3iii[a3,b3,c3]: it has no equation for 'a3,b3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.v[a1,b2]: it has no equation for 'a1,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.v[a1,b3]: it has no equation for 'a1,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.v[a2,b2]: it has no equation for 'a2,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.v[a2,b3]: it has no equation for 'a2,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.v[a3,b2]: it has no equation for 'a3,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.v[a3,b3]: it has no equation for 'a3,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.w[a2,b1]: it has no equation for 'a2,b1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.w[a2,b2]: it has no equation for 'a2,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.w[a2,b3]: it has no equation for 'a2,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.w[a3,b1]: it has no equation for 'a3,b1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.w[a3,b2]: it has no equation for 'a3,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.w[a3,b3]: it has no equation for 'a3,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.z[c3,a1,b1]: it has no equation for 'c3,a1,b1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.z[c3,a1,b2]: it has no equation for 'c3,a1,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.z[c3,a1,b3]: it has no equation for 'c3,a1,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.z[c3,a2,b1]: it has no equation for 'c3,a2,b1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.z[c3,a2,b2]: it has no equation for 'c3,a2,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.z[c3,a2,b3]: it has no equation for 'c3,a2,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.z[c3,a3,b1]: it has no equation for 'c3,a3,b1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.z[c3,a3,b2]: it has no equation for 'c3,a3,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.z[c3,a3,b3]: it has no equation for 'c3,a3,b3', and none for the elements that are not listed, so that is 0
+== test/sdeverywhere/models/arrays_varname/arrays_varname.xmile
+error unknown_dependency main.a at 0..12: there is no variable named 'inputa'
+error unknown_dependency main.c at 0..12: there is no variable named 'inputa'
+error unknown_dependency main.d at 0..10: there is no variable named 'inputa'
+error unknown_dependency main.e at 0..12: there is no variable named 'inputa'
+error mismatched_dimensions main.g: 'a' is an array over 'dima' where one value belongs
+warning missing_element_equation main.v[a1,b2]: it has no equation for 'a1,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.v[a1,b3]: it has no equation for 'a1,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.v[a2,b2]: it has no equation for 'a2,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.v[a2,b3]: it has no equation for 'a2,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.v[a3,b2]: it has no equation for 'a3,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.v[a3,b3]: it has no equation for 'a3,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.w[a2,b1]: it has no equation for 'a2,b1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.w[a2,b2]: it has no equation for 'a2,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.w[a2,b3]: it has no equation for 'a2,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.w[a3,b1]: it has no equation for 'a3,b1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.w[a3,b2]: it has no equation for 'a3,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.w[a3,b3]: it has no equation for 'a3,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.z[c3,a1,b1]: it has no equation for 'c3,a1,b1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.z[c3,a1,b2]: it has no equation for 'c3,a1,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.z[c3,a1,b3]: it has no equation for 'c3,a1,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.z[c3,a2,b1]: it has no equation for 'c3,a2,b1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.z[c3,a2,b2]: it has no equation for 'c3,a2,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.z[c3,a2,b3]: it has no equation for 'c3,a2,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.z[c3,a3,b1]: it has no equation for 'c3,a3,b1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.z[c3,a3,b2]: it has no equation for 'c3,a3,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.z[c3,a3,b3]: it has no equation for 'c3,a3,b3', and none for the elements that are not listed, so that is 0
+== test/sdeverywhere/models/directconst/directconst.mdl
+warning missing_element_equation main.d[d2,b1,c1]: it has no equation for 'd2,b1,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.d[d2,b1,c2]: it has no equation for 'd2,b1,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.d[d2,b2,c1]: it has no equation for 'd2,b2,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.d[d2,b2,c2]: it has no equation for 'd2,b2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.d[d2,b3,c1]: it has no equation for 'd2,b3,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.d[d2,b3,c2]: it has no equation for 'd2,b3,c2', and none for the elements that are not listed, so that is 0
+== test/sdeverywhere/models/directdata/directdata.mdl
+warning missing_element_equation main.i[a2,b1]: it has no equation for 'a2,b1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.i[a2,b2]: it has no equation for 'a2,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.j[a2,b1]: it has no equation for 'a2,b1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.j[a2,b2]: it has no equation for 'a2,b2', and none for the elements that are not listed, so that is 0
+== test/sdeverywhere/models/directlookups/directlookups.xmile
+error bad_table main.b at 7..14: 'a' has no lookup table
+== test/sdeverywhere/models/directsubs/directsubs.xmile
+error unrecognized_token main.b at 1..2: this character has no meaning here
+error mismatched_dimensions main.c at 2..6: the equation is not over the dimension 'dima'
+== test/sdeverywhere/models/except/except.mdl
+warning missing_element_equation main.d[a2,c2]: it has no equation for 'a2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.d[a2,c3]: it has no equation for 'a2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.d[a3,c2]: it has no equation for 'a3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.d[a3,c3]: it has no equation for 'a3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.except3[e2,f2,g2]: it has no equation for 'e2,f2,g2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.except4[e2,f2,g2,h2]: it has no equation for 'e2,f2,g2,h2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.f[a1,c2]: it has no equation for 'a1,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.f[a1,c3]: it has no equation for 'a1,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.f[a2,c1]: it has no equation for 'a2,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.f[a2,c2]: it has no equation for 'a2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.f[a2,c3]: it has no equation for 'a2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.f[a3,c1]: it has no equation for 'a3,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.f[a3,c2]: it has no equation for 'a3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.f[a3,c3]: it has no equation for 'a3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.h[a2]: it has no equation for 'a2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.h[a3]: it has no equation for 'a3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.o[a2]: it has no equation for 'a2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.p[a1,c1]: it has no equation for 'a1,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.q[a2,c2]: it has no equation for 'a2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.q[a3,c2]: it has no equation for 'a3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.w[a2]: it has no equation for 'a2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.w[a3]: it has no equation for 'a3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.x[a2]: it has no equation for 'a2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.x[a3]: it has no equation for 'a3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.y[a3,c3]: it has no equation for 'a3,c3', and none for the elements that are not listed, so that is 0
+== test/sdeverywhere/models/except/except.xmile
+error mismatched_dimensions main.k at 10..14: the equation is not over the dimension 'dimd'
+== test/sdeverywhere/models/except2/except2.mdl
+warning missing_element_equation main.d[a2,c2]: it has no equation for 'a2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.d[a2,c3]: it has no equation for 'a2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.d[a3,c2]: it has no equation for 'a3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.d[a3,c3]: it has no equation for 'a3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.except3[e2,f2,g2]: it has no equation for 'e2,f2,g2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.except4[e2,f2,g2,h2]: it has no equation for 'e2,f2,g2,h2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.f[a1,c2]: it has no equation for 'a1,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.f[a1,c3]: it has no equation for 'a1,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.f[a2,c1]: it has no equation for 'a2,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.f[a2,c2]: it has no equation for 'a2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.f[a2,c3]: it has no equation for 'a2,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.f[a3,c1]: it has no equation for 'a3,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.f[a3,c2]: it has no equation for 'a3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.f[a3,c3]: it has no equation for 'a3,c3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.h[a2]: it has no equation for 'a2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.h[a3]: it has no equation for 'a3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.o[a2]: it has no equation for 'a2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.p[a1,c1]: it has no equation for 'a1,c1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.q[a2,c2]: it has no equation for 'a2,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.q[a3,c2]: it has no equation for 'a3,c2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.w[a2]: it has no equation for 'a2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.w[a3]: it has no equation for 'a3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.x[a2]: it has no equation for 'a2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.x[a3]: it has no equation for 'a3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.y[a3,c3]: it has no equation for 'a3,c3', and none for the elements that are not listed, so that is 0
+== test/sdeverywhere/models/except2/except2.xmile
+error mismatched_dimensions main.k at 10..14: the equation is not over the dimension 'dimd'
+== test/sdeverywhere/models/getdata/getdata.mdl
+error bad_builtin_args main.initial_value_at_time_plus_one_year_backward at 0..69: INIT takes 1 argument, but 0 are given
+error bad_builtin_args main.initial_value_at_time_plus_one_year_forward at 0..68: INIT takes 1 argument, but 0 are given
+error bad_builtin_args main.initial_value_at_time_plus_one_year_interpolate at 0..72: INIT takes 1 argument, but 0 are given
+error bad_builtin_args main.initial_value_for_a1_at_time_plus_one_year_backward at 0..67: INIT takes 1 argument, but 0 are given
+error bad_builtin_args main.initial_value_for_a1_at_time_plus_one_year_forward at 0..66: INIT takes 1 argument, but 0 are given
+error bad_builtin_args main.initial_value_for_a1_at_time_plus_one_year_interpolate at 0..70: INIT takes 1 argument, but 0 are given
+warning missing_element_equation main.value_at_time_plus_half_year_backward[a1]: it has no equation for 'a1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.value_at_time_plus_half_year_backward[a2]: it has no equation for 'a2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.value_at_time_plus_half_year_backward[a3]: it has no equation for 'a3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.value_at_time_plus_half_year_forward[a1]: it has no equation for 'a1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.value_at_time_plus_half_year_forward[a2]: it has no equation for 'a2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.value_at_time_plus_half_year_forward[a3]: it has no equation for 'a3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.value_at_time_plus_one_year_backward[a1]: it has no equation for 'a1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.value_at_time_plus_one_year_backward[a2]: it has no equation for 'a2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.value_at_time_plus_one_year_backward[a3]: it has no equation for 'a3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.value_at_time_plus_one_year_forward[a1]: it has no equation for 'a1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.value_at_time_plus_one_year_forward[a2]: it has no equation for 'a2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.value_at_time_plus_one_year_forward[a3]: it has no equation for 'a3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.value_at_time_plus_one_year_interpolate[a1]: it has no equation for 'a1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.value_at_time_plus_one_year_interpolate[a2]: it has no equation for 'a2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.value_at_time_plus_one_year_interpolate[a3]: it has no equation for 'a3', and none for the elements that are not listed, so that is 0
+error empty_equation main.value_for_a1_at_time_minus_half_year_backward: the variable has no equation
+error empty_equation main.value_for_a1_at_time_minus_half_year_forward: the variable has no equation
+error empty_equation main.value_for_a1_at_time_minus_one_year_backward: the variable has no equation
+error empty_equation main.value_for_a1_at_time_minus_one_year_forward: the variable has no equation
+error empty_equation main.value_for_a1_at_time_minus_one_year_interpolate: the variable has no equation
+error empty_equation main.value_for_a1_at_time_plus_half_year_backward: the variable has no equation
+error empty_equation main.value_for_a1_at_time_plus_half_year_forward: the variable has no equation
+error empty_equation main.value_for_a1_at_time_plus_one_year_backward: the variable has no equation
+error empty_equation main.value_for_a1_at_time_plus_one_year_forward: the variable has no equation
+error empty_equation main.value_for_a1_at_time_plus_one_year_interpolate: the variable has no equation
+== test/sdeverywhere/models/mapping/mapping.xmile
+error mismatched_dimensions main.a at 2..6: the equation is not over the dimension 'dimb'
+error mismatched_dimensions main.d at 2..6: the equation is not over the dimension 'dimc'
+== test/sdeverywhere/models/multimap/multimap.xmile
+error mismatched_dimensions main.b at 2..6: the equation is not over the dimension 'dima'
+error mismatched_dimensions main.c at 2..6: the equation is not over the dimension 'dima'
+== test/sdeverywhere/models/prune/prune.mdl
+warning missing_element_equation main.partial[c1]: it has no equation for 'c1', and none for the elements that are not listed, so that is 0
+== test/sdeverywhere/models/smooth/smooth.mdl
+warning missing_element_equation main.s10[a2,b2]: it has no equation for 'a2,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s10[a2,b3]: it has no equation for 'a2,b3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s10[a3,b2]: it has no equation for 'a3,b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.s10[a3,b3]: it has no equation for 'a3,b3', and none for the elements that are not listed, so that is 0
+== test/sdeverywhere/models/subscript/subscript.mdl
+warning missing_element_equation main.d[a2]: it has no equation for 'a2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.d[a3]: it has no equation for 'a3', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.e[b2]: it has no equation for 'b2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.e[b3]: it has no equation for 'b3', and none for the elements that are not listed, so that is 0
+== test/sdeverywhere/models/subscript/subscript.xmile
+error mismatched_dimensions main.a at 2..6: the equation is not over the dimension 'dimb'
+error mismatched_dimensions main.s at 0..4: the equation is not over the dimension 'dimb'
+== test/test-models/samples/Lotka_Volterra/Lotka_Volterra.mdl
+warning unit_mismatch main.predator_births at 0..39: the equation computes to units 'foxes^2/fox/year', but the variable's specified units are 'foxes/year'
+warning unit_mismatch main.prey_births at 0..30: the equation computes to units 'hares^2/hare/year', but the variable's specified units are 'hares/year'
+warning unit_mismatch main.prey_deaths at 0..32: the equation computes to units 'hares^2/hare/year', but the variable's specified units are 'hares/year'
+== test/test-models/samples/Query_file/Query_file.mdl
+error unknown_builtin main.kwhperstoveperday at 0..22: there is no function named 'uniform'
+== test/test-models/samples/SIR/SIR.stmx
+warning unit_mismatch main.recovering at 0..19: the equation computes to units 'people/days', but the variable's specified units are 'people/time'
+== test/test-models/samples/SIR/SIR_legacy.stmx
+warning unit_mismatch main.recovering at 0..19: the equation computes to units 'person/day', but the variable's specified units are 'person/time'
+== test/test-models/samples/Workforce/workforce.mdl
+warning unit_mismatch main.departure at 0..24: the equation computes to units 'person', but the variable's specified units are 'person/week'
+warning unit_mismatch main.expert_task_completion at 0..54: the equation computes to units '1/week', but the variable's specified units are 'tasks/week'
+warning unit_mismatch main.expert-hours_spent_on_rookie_supervision_per_week at 0..59: the equation computes to units 'hour*person', but the variable's specified units are 'hour*person/week'
+warning unit_mismatch main.rookie_task_completion at 0..54: the equation computes to units '1/week', but the variable's specified units are 'tasks/week'
+warning unit_mismatch main.rookie-hours_on_task_per_week at 0..30: the equation computes to units 'person_hours', but the variable's specified units are 'hour*person/week'
+warning unit_mismatch main.rookie-hours_worked_per_week at 0..25: the equation computes to units 'hour*person/week', but the variable's specified units are 'person_hours'
+warning unit_mismatch main.task_completion at 0..66: the arguments of MIN should have the same units, but have 'tasks/week' and 'tasks'
+== test/test-models/samples/bpowers-hares_and_lynxes_modules/model.xmile
+warning bad_module_input_dst main.hares: its connection from 'hares·hare_density' to 'lynxes·hare_density' has no effect: what it is from is in 'hares' itself
+warning bad_module_input_dst main.lynxes: its connection from 'lynxes·lynxes' to 'hares·lynxes' has no effect: what it is from is in 'lynxes' itself
+== test/test-models/samples/display/1style.stmx
+error empty_equation main.converter_1: the variable has no equation
+error empty_equation main.converter_2: the variable has no equation
+error empty_equation main.stock_1: the variable has no equation
+== test/test-models/samples/display/multipoint-connection.stmx
+error empty_equation main.converter_1: the variable has no equation
+error empty_equation main.converter_2: the variable has no equation
+== test/test-models/samples/pendulum/Single_Pendulum.mdl
+warning save_step_off_the_step_grid : the save step 0.1 is not a whole number of time steps of 0.0078125: each saved row is the first step at or after its save time, up to one time step late
+warning unit_mismatch main.angular_component_of_gravity at 0..40: the equation computes to units 'kilograms*meters*radians/second^2', but the variable's specified units are 'kilograms*meters/second^2'
+warning unit_mismatch main.change_in_angular_position at 0..16: the equation computes to units 'kilograms*meters/kilogram/meter/second', but elsewhere in the model it has 'radians/second'
+warning unit_mismatch main.force_of_gravity at 0..46: the equation computes to units 'kilogram*meters/second^2', but the variable's specified units are 'kilograms*meters/second^2'
+warning unit_mismatch main.torque at 0..90: the terms of a difference should have the same units, but have 'kilograms*meter*meters/second^2' and 'kilograms*meters/kilogram/meter/second'
+== test/test-models/samples/teacup/teacup.stmx
+warning unit_mismatch main.heat_loss_to_room at 1..57: the equation computes to units 'degrees/minutes', but the variable's specified units are 'degrees/time'
+== test/test-models/samples/teacup/teacup_legacy.stmx
+warning unit_mismatch main.heat_loss_to_room: this flow has units 'deg/time', but the stock 'teacup_temperature' it fills or drains needs 'degrees/time'
+warning unit_mismatch main.heat_loss_to_room at 1..57: the equation computes to units 'degrees/minute', but the variable's specified units are 'deg/time'
+== test/test-models/tests/delays/test_delays.mdl
+error not_simulatable main.outputdelayn at 0..56: DELAYN's order has to be a number
+== test/test-models/tests/delays/test_delays.xmile
+error not_simulatable main.outputdelayn at 0..53: DELAYN's order has to be a number
+== test/test-models/tests/except/test_except.mdl
+warning unit_mismatch main.inventory_net_flow[s3,p5] at 0..52: the terms of a difference should have the same units, but have 'month' and 'unit'
+warning unit_mismatch main.special_giveaways at 0..41: the equation computes to units 'month*unit', but the variable's specified units are 'unit'
+== test/test-models/tests/get_data/test_get_data.mdl
+error empty_equation main.xls_data_across: the variable has no equation
+error empty_equation main.xls_data_down: the variable has no equation
+== test/test-models/tests/get_data_args_3d_xls/test_get_data_args_3d_xls.mdl
+warning missing_element_equation main.data_backward[a,row1]: it has no equation for 'a,row1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_backward[a,row2]: it has no equation for 'a,row2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_backward[b,row1]: it has no equation for 'b,row1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_backward[b,row2]: it has no equation for 'b,row2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_forward[a,row1]: it has no equation for 'a,row1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_forward[a,row2]: it has no equation for 'a,row2', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_forward[b,row1]: it has no equation for 'b,row1', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_forward[b,row2]: it has no equation for 'b,row2', and none for the elements that are not listed, so that is 0
+== test/test-models/tests/get_time_value/test_get_time_value.mdl
+error unknown_builtin main.get_time_0_dim_0 at 0..30: there is no function named 'get_time_value'
+error unknown_builtin main.get_time_0_dim_1 at 0..30: there is no function named 'get_time_value'
+error unknown_builtin main.get_time_0_dim_10 at 0..31: there is no function named 'get_time_value'
+error unknown_builtin main.get_time_0_dim_2 at 0..30: there is no function named 'get_time_value'
+error unknown_builtin main.get_time_0_dim_3 at 0..30: there is no function named 'get_time_value'
+error unknown_builtin main.get_time_0_dim_4 at 0..30: there is no function named 'get_time_value'
+error unknown_builtin main.get_time_0_dim_5 at 0..30: there is no function named 'get_time_value'
+error unknown_builtin main.get_time_0_dim_6 at 0..30: there is no function named 'get_time_value'
+error unknown_builtin main.get_time_0_dim_7 at 0..30: there is no function named 'get_time_value'
+error unknown_builtin main.get_time_0_dim_8 at 0..30: there is no function named 'get_time_value'
+error unknown_builtin main.get_time_0_dim_9 at 0..30: there is no function named 'get_time_value'
+error unknown_builtin main.get_time_1_dim_0 at 0..30: there is no function named 'get_time_value'
+error unknown_builtin main.get_time_1_dim_1 at 0..30: there is no function named 'get_time_value'
+error unknown_builtin main.get_time_1_dim_10 at 0..31: there is no function named 'get_time_value'
+error unknown_builtin main.get_time_1_dim_2 at 0..30: there is no function named 'get_time_value'
+error unknown_builtin main.get_time_1_dim_3 at 0..30: there is no function named 'get_time_value'
+error unknown_builtin main.get_time_1_dim_4 at 0..30: there is no function named 'get_time_value'
+error unknown_builtin main.get_time_1_dim_5 at 0..30: there is no function named 'get_time_value'
+error unknown_builtin main.get_time_1_dim_6 at 0..30: there is no function named 'get_time_value'
+error unknown_builtin main.get_time_1_dim_7 at 0..30: there is no function named 'get_time_value'
+error unknown_builtin main.get_time_1_dim_8 at 0..30: there is no function named 'get_time_value'
+error unknown_builtin main.get_time_1_dim_9 at 0..30: there is no function named 'get_time_value'
+== test/test-models/tests/get_time_value/test_get_time_value_simple.mdl
+error unknown_builtin main.get_time_0_dim_0 at 0..36: there is no function named 'get_time_value'
+== test/test-models/tests/get_with_missing_values_xlsx/test_get_with_missing_values_xlsx.mdl
+error empty_equation main.data_hb1: the variable has no equation
+warning missing_element_equation main.data_hb2[a]: it has no equation for 'a', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_hb2[b]: it has no equation for 'b', and none for the elements that are not listed, so that is 0
+error empty_equation main.data_hb3: the variable has no equation
+error empty_equation main.data_hb4: the variable has no equation
+error empty_equation main.data_interp1: the variable has no equation
+warning missing_element_equation main.data_interp2[a]: it has no equation for 'a', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_interp2[b]: it has no equation for 'b', and none for the elements that are not listed, so that is 0
+error empty_equation main.data_interp3: the variable has no equation
+error empty_equation main.data_interp4: the variable has no equation
+error empty_equation main.data_lf1: the variable has no equation
+warning missing_element_equation main.data_lf2[a]: it has no equation for 'a', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data_lf2[b]: it has no equation for 'b', and none for the elements that are not listed, so that is 0
+error empty_equation main.data_lf3: the variable has no equation
+error empty_equation main.data_lf4: the variable has no equation
+error empty_equation main.lookup3: the variable has no equation
+error empty_equation main.lookup4: the variable has no equation
+error bad_table main.out_lookup3 at 7..14: 'lookup3' has no lookup table
+error bad_table main.out_lookup4 at 7..14: 'lookup4' has no lookup table
+== test/test-models/tests/initial_function/test_initial.stmx
+warning unit_mismatch main.inflowa: the units of this flow and what the stock 'stocka' needs of it differ by a factor of 'month'
+== test/test-models/tests/invert_matrix/test_invert_matrix.mdl
+error unknown_builtin main.matrix_2i at 0..36: there is no function named 'invert_matrix'
+error unknown_builtin main.matrix1i at 0..33: there is no function named 'invert_matrix'
+error unknown_builtin main.matrix3i at 0..41: there is no function named 'invert_matrix'
+== test/test-models/tests/ln/test_ln.stmx
+warning unit_mismatch main.flowa: the units of this flow and what the stock 'stocka' needs of it differ by a factor of 'month'
+== test/test-models/tests/logicals/test_logicals.stmx
+error unrecognized_token main.not_output at 17..20: `then` belongs here
+warning unit_mismatch main.saveper at 0..9: the equation computes to units 'month', but the variable's specified units are 'minute'
+== test/test-models/tests/logicals/test_logicals_caseinsensitive.xmile
+warning unit_mismatch main.saveper at 0..9: the equation computes to units 'month', but the variable's specified units are 'minute'
+== test/test-models/tests/lookups/test_lookups.xmile
+error unknown_builtin main.lookup_function_call at 0..27: there is no function named 'lookup_function_table'
+warning unit_mismatch main.saveper at 0..9: the equation computes to units 'month', but the variable's specified units are 'minute'
+== test/test-models/tests/lookups/test_lookups_xpts_sep.xmile
+error unknown_builtin main.lookup_function_call at 0..27: there is no function named 'lookup_function_table'
+warning unit_mismatch main.saveper at 0..9: the equation computes to units 'month', but the variable's specified units are 'minute'
+== test/test-models/tests/lookups/test_lookups_xscale.xmile
+error unknown_builtin main.lookup_function_call at 0..27: there is no function named 'lookup_function_table'
+warning unit_mismatch main.saveper at 0..9: the equation computes to units 'month', but the variable's specified units are 'minute'
+== test/test-models/tests/lookups/test_lookups_ypts_sep.xmile
+error unknown_builtin main.lookup_function_call at 0..27: there is no function named 'lookup_function_table'
+warning unit_mismatch main.saveper at 0..9: the equation computes to units 'month', but the variable's specified units are 'minute'
+== test/test-models/tests/lookups_funcnames/test_lookups_funcnames.xmile
+error unrecognized_token main.using_the_mod_variable at 0..3: a value belongs here
+== test/test-models/tests/macro_expression/test_macro_expression.stmx
+error unrecognized_token main.macro_output at 11..16: there is more here than one expression
+== test/test-models/tests/macro_multi_expression/test_macro_multi_expression.stmx
+error unrecognized_token main.macro_output at 11..16: there is more here than one expression
+== test/test-models/tests/macro_multi_macros/test_macro_multi_macros.stmx
+error unrecognized_token main.macro_output at 11..16: there is more here than one expression
+error unrecognized_token main.second_macro_output at 7..12: there is more here than one expression
+== test/test-models/tests/macro_stock/test_macro_stock.stmx
+error unrecognized_token main.macro_output at 11..16: there is more here than one expression
+== test/test-models/tests/min_max_1arg/test_min_max_1arg.xmile
+error unrecognized_token main.var1 at 1..2: there is more here than one expression
+error mismatched_dimensions main.var_max at 9..13: the equation is not over the dimension 'dim1': write '*' for all of its elements
+error mismatched_dimensions main.var_min at 9..13: the equation is not over the dimension 'dim1': write '*' for all of its elements
+== test/test-models/tests/partial_range_definitions/test_partial_range_definitions.mdl
+warning missing_element_equation main.data[b]: it has no equation for 'b', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data[c]: it has no equation for 'c', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.data[e]: it has no equation for 'e', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.partial_call[c]: it has no equation for 'c', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.partial_call[d]: it has no equation for 'd', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.partial_call[e]: it has no equation for 'e', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.partial_call2[a]: it has no equation for 'a', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.partial_call2[b]: it has no equation for 'b', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.partial_call2[e]: it has no equation for 'e', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.partial_constants[c]: it has no equation for 'c', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.partial_constants[d]: it has no equation for 'd', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.partial_constants[e]: it has no equation for 'e', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.partial_data[b]: it has no equation for 'b', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.partial_data[c]: it has no equation for 'c', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.partial_data[e]: it has no equation for 'e', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.partial_lookup[c]: it has no equation for 'c', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.partial_lookup[d]: it has no equation for 'd', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.partial_lookup[e]: it has no equation for 'e', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.partiall_hardcoded_lookup[a]: it has no equation for 'a', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.partiall_hardcoded_lookup[b]: it has no equation for 'b', and none for the elements that are not listed, so that is 0
+warning missing_element_equation main.partiall_hardcoded_lookup[e]: it has no equation for 'e', and none for the elements that are not listed, so that is 0
+== test/test-models/tests/smaller_range/test_smaller_range.mdl
+warning missing_element_equation main.my_var[b]: it has no equation for 'b', and none for the elements that are not listed, so that is 0
+== test/test-models/tests/smooth/test_smooth.mdl
+error not_simulatable main.smooth_n_output at 0..60: SMTHN's order has to be a number
+== test/test-models/tests/smooth_and_stock/test_smooth_and_stock.mdl
+warning unit_mismatch main.smoothed_input at 0..28: the equation computes to units 'issues', but the variable's specified units are 'dmnl'
+warning unit_mismatch main.smoothed_input at 13..27: the argument 'delay_time' of smth1 has units 'meetings', but smth1 needs 'minute'
+== test/test-models/tests/smooth_and_stock/test_smooth_and_stock.stmx
+warning unit_mismatch main.saveper at 0..9: the equation computes to units 'month', but the variable's specified units are 'minute'
+== test/test-models/tests/special_characters/test_special_variable_names.mdl
+error unrecognized_token main.flow*with_a_few^arithmetic_+_characters at 17..23: there is more here than one expression
+== test/test-models/tests/subscript_aggregation/test_subscript_aggregation.xmile
+error unknown_dependency main.subscript_1d_max at 7..11: there is no variable named 'vmax'
+error unknown_dependency main.subscript_1d_min at 7..11: there is no variable named 'vmin'
+error unknown_dependency main.subscript_2d_max at 7..11: there is no variable named 'vmax'
+error unknown_dependency main.subscript_2d_min at 7..11: there is no variable named 'vmin'
+error unknown_dependency main.subscript_secondary_max at 7..11: there is no variable named 'vmax'
+error unknown_dependency main.subscript_secondary_min at 7..11: there is no variable named 'vmin'
+== test/test-models/tests/subscript_constant_call/test_subscript_constant_call.stmx
+error unrecognized_token main.subscripted_constant at 1..2: this character has no meaning here
+== test/test-models/tests/subscript_copy/test_subscript_copy.mdl
+warning unit_mismatch main.input_level_1: this flow has units 'dmnl', but the stock 'level_1' it fills or drains needs '1/month'
+== test/test-models/tests/subscript_copy/test_subscript_copy2.mdl
+warning unit_mismatch main.input_level_1: this flow has units 'dmnl', but the stock 'level_1' it fills or drains needs '1/month'
+== test/test-models/tests/subscript_mapping_simple/test_subscript_mapping_simple.mdl
+warning unit_mismatch main.input_level_1: this flow has units 'dmnl', but the stock 'level_1' it fills or drains needs '1/month'
+warning unit_mismatch main.link_level at 0..19: the equation computes to units 'dmnl', but elsewhere in the model it has '1/month'
+warning unit_mismatch main.population_net_flow: this flow has units 'person/year', but the stock 'population' it fills or drains needs 'person/month'
+== test/test-models/tests/subscript_mapping_vensim/test_subscript_mapping_vensim.mdl
+warning unit_mismatch main.population_net_flow: this flow has units 'person/year', but the stock 'population' it fills or drains needs 'person/month'
+== test/test-models/tests/subscript_mixed_assembly/test_subscript_mixed_assembly.stmx
+warning unknown_element_subscript main.mixed_assembly[a,a]: it has an equation for 'a,a', which is no element of it, so that is left out
+warning unknown_element_subscript main.mixed_assembly[a,b]: it has an equation for 'a,b', which is no element of it, so that is left out
+warning unknown_element_subscript main.mixed_assembly[a,c]: it has an equation for 'a,c', which is no element of it, so that is left out
+warning unknown_element_subscript main.mixed_assembly[b,a]: it has an equation for 'b,a', which is no element of it, so that is left out
+warning unknown_element_subscript main.mixed_assembly[b,b]: it has an equation for 'b,b', which is no element of it, so that is left out
+warning unknown_element_subscript main.mixed_assembly[b,c]: it has an equation for 'b,c', which is no element of it, so that is left out
+warning unknown_element_subscript main.mixed_assembly[c,a]: it has an equation for 'c,a', which is no element of it, so that is left out
+warning unknown_element_subscript main.mixed_assembly[c,b]: it has an equation for 'c,b', which is no element of it, so that is left out
+warning unknown_element_subscript main.mixed_assembly[c,c]: it has an equation for 'c,c', which is no element of it, so that is left out
+error unrecognized_token main.mixed_assembly[a,e] at 1..2: this character has no meaning here
+error unrecognized_token main.mixed_assembly[b,e] at 1..2: this character has no meaning here
+error unrecognized_token main.mixed_assembly[c,e] at 1..2: this character has no meaning here
+error unrecognized_token main.subset at 1..2: this character has no meaning here
+== test/test-models/tests/subscript_multiples/test_multiple_subscripts.stmx
+error unrecognized_token main.rate_a at 1..2: this character has no meaning here
+error unrecognized_token main.rate_b at 1..2: this character has no meaning here
+== test/test-models/tests/subscript_numeric_range/test_subscript_numeric_range.mdl
+warning unit_mismatch main.input_level_1: this flow has units 'dmnl', but the stock 'level_1' it fills or drains needs '1/month'
+== test/test-models/tests/subscript_subranges/test_subscript_subrange.stmx
+error unrecognized_token main.rate_a at 1..2: this character has no meaning here
+error unknown_dependency main.subrange_vals at 8..24: there is no variable named 'subrange_of_dim1'
+== test/test-models/tests/subscript_subranges_equal/test_subscript_subrange_equal.stmx
+error unrecognized_token main.rate_a at 1..2: this character has no meaning here
+error unknown_dependency main.subrange_vals at 8..24: there is no variable named 'subrange_of_dim1'
+== test/test-models/tests/subscript_updimensioning/test_subscript_updimensioning.stmx
+error unrecognized_token main.one_dim at 1..2: this character has no meaning here
+== test/test-models/tests/subscripted_flows/test_subscripted_flows.stmx
+error unrecognized_token main.rate_a at 1..2: this character has no meaning here
+error unrecognized_token main.rate_b at 1..2: this character has no meaning here
+== test/test-models/tests/subscripted_smooth/test_subscripted_smooth.mdl
+error not_simulatable main.smooth_n_output at 0..79: SMTHN's order has to be a number
+== test/test-models/tests/subscripted_trend/test_subscripted_trend.mdl
+warning unit_mismatch main.input at 0..38: the equation computes to units 'month', but the variable's specified units are 'widgets/month'
+== test/test-models/tests/subscripted_trig/test_subscripted_trig.xmile
+error unknown_dependency main.scosh1 at 7..11: there is no variable named 'cosh'
+error unknown_dependency main.scosh2 at 7..11: there is no variable named 'cosh'
+error unknown_dependency main.scosh3 at 7..11: there is no variable named 'cosh'
+error unknown_dependency main.ssinh1 at 7..11: there is no variable named 'sinh'
+error unknown_dependency main.ssinh2 at 7..11: there is no variable named 'sinh'
+error unknown_dependency main.ssinh3 at 7..11: there is no variable named 'sinh'
+error unknown_dependency main.stanh1 at 7..11: there is no variable named 'tanh'
+error unknown_dependency main.stanh2 at 7..11: there is no variable named 'tanh'
+error unknown_dependency main.stanh3 at 7..11: there is no variable named 'tanh'
+== test/test-models/tests/trend/test_trend.mdl
+warning unit_mismatch main.input at 0..38: the equation computes to units 'month', but the variable's specified units are 'widgets/month'
+== test/test-models/tests/unicode_characters/unicode_test_model.mdl
+warning unit_mismatch main.this_is_a_spanish_variable_with_ñ_ç at 0..43: the equation computes to units 'dmnl', but the variable's specified units are 'd'

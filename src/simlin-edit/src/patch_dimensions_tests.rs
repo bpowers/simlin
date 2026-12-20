@@ -30,7 +30,7 @@ fn apply(project: &Project, ops: Vec<ProjectOperation>) -> Result<Project, (Erro
 
 fn run(project: &Project) -> HashMap<String, Vec<f64>> {
     TestProject::from_datamodel(project.clone())
-        .run_vm()
+        .simulate()
         .expect("the model runs")
 }
 

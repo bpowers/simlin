@@ -234,6 +234,7 @@ If GAE no longer holds a good version, roll forward from the deployed commit ins
 
 The `frontend` job in [`.github/workflows/ci.yaml`](/.github/workflows/ci.yaml) runs the deploy assembly path on every push and PR: after the regular `pnpm build` and TypeScript tests, it runs `pnpm --filter @simlin/app run deploy:assemble`, then [`scripts/verify-deploy-build.sh`](/scripts/verify-deploy-build.sh), then `deploy:clean`, then asserts `git status` is empty.
 The verify script checks that `public/index.html` substituted the `<%= PUBLIC_URL %>` template, references a hashed `/static/js/index.<hash>.js`, that `public/static/js/sd-component.js` exists at the single-level path (the doubled-path regression caught in commit 831392fc), that `public/static/wasm/` has a WASM and that it is the slim browser artifact (no `simlin_project_render_png` export), that `src/engine/core/libsimlin.wasm` is present, non-trivial, and the full artifact (has that export -- a slim WASM there would break every server-side preview render), and that `src/server/lib/index.js` exists.
+It also checks that the embed's stylesheet has the still picture's styles, and that neither it nor the embed's script has KaTeX, by which the whole editor would have come into other people's pages.
 CI does NOT run `gcloud app deploy` -- it only proves the local artifacts the deploy uploads are well-formed.
 
 ## Rough edges

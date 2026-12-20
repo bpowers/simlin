@@ -2,9 +2,9 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
-type Ptr = number;
-type Finalizer = (ptr: Ptr) => void;
-type FinalizerRecord = { ptr: Ptr; dispose: Finalizer };
+// Lets go of what a collected object held outside the heap that is collected. A
+// record must not reach its owner, which would then never be collected.
+type FinalizerRecord = { release: () => void };
 
 interface FinalizationRegistryLike<T> {
   register(target: object, heldValue: T, unregisterToken?: object): void;
@@ -21,15 +21,15 @@ const FinalizationRegistryImpl = (globalThis as { FinalizationRegistry?: Finaliz
 const registry: FinalizationRegistryLike<FinalizerRecord> | null = FinalizationRegistryImpl
   ? new FinalizationRegistryImpl<FinalizerRecord>((held) => {
       try {
-        held.dispose(held.ptr);
+        held.release();
       } catch {
         // Best-effort cleanup only.
       }
     })
   : null;
 
-export function registerFinalizer(owner: object, ptr: Ptr, dispose: Finalizer): void {
-  registry?.register(owner, { ptr, dispose }, owner);
+export function registerFinalizer<T>(owner: object, held: T, dispose: (held: T) => void): void {
+  registry?.register(owner, { release: () => dispose(held) }, owner);
 }
 
 export function unregisterFinalizer(owner: object): void {

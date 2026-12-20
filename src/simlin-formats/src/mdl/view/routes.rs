@@ -29,8 +29,7 @@ use simlin_base::datamodel::view_element::{Cloud, FlowPoint};
 use simlin_diagram::constants::{CLOUD_RADIUS, STOCK_HEIGHT, STOCK_WIDTH};
 
 /// How far from the valve a synthesized cloud sits: the pipe half-length the
-/// engine's own layout gives a new cloud-ended flow
-/// (`layout::create_flow_view_element`).
+/// engine's own layout gives a new cloud-ended flow.
 const CLOUD_DISTANCE: f64 = 50.0;
 
 /// The editor's valve margin: the valve is kept at least this far from the
