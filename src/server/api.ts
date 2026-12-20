@@ -46,6 +46,14 @@ function refuseTooLarge(res: Response, projectId: string, err: TooLargeError): v
   res.status(413).json({ error: 'this project is too large to save' });
 }
 
+// What a client is told of a project. Not where the file it was imported from is
+// kept, which is nobody's to use; that there is one shows from its extension.
+function describeProject(project: ProjectPb): Partial<ProjectPb.AsObject> {
+  const described: Partial<ProjectPb.AsObject> = project.toObject();
+  delete described.originalFileId;
+  return described;
+}
+
 export async function updatePreview(db: Database, project: ProjectPb): Promise<PreviewPb> {
   const fileDoc = await db.file.findOne(project.getFileId());
   if (!fileDoc) {
@@ -205,7 +213,7 @@ export const apiRouter = (app: Application): Router => {
         throw err;
       }
 
-      res.status(200).json(project.toObject());
+      res.status(200).json(describeProject(project));
     } catch (error) {
       logger.error(`POST /projects (${user.getId()}, ${projectName}): ${getErrorMessage(error)}`);
       logger.error(error);
@@ -216,8 +224,7 @@ export const apiRouter = (app: Application): Router => {
   api.get('/projects', async (req: Request, res: Response): Promise<void> => {
     const user = getUser(req, res);
     const projectModels = await app.db.project.find(user.getId() + '/');
-    const projects = await Promise.all(projectModels.map((project: ProjectPb) => project.toObject()));
-    res.status(200).json(projects);
+    res.status(200).json(projectModels.map(describeProject));
   });
 
   api.get('/projects/:username/:projectName', async (req: Request, res: Response): Promise<void> => {
@@ -258,7 +265,7 @@ export const apiRouter = (app: Application): Router => {
       return;
     }
 
-    const project = projectModel.toObject();
+    const project = describeProject(projectModel);
     const jsonFile = file.getJsonContents();
     const pb = file.getProjectContents_asB64();
 

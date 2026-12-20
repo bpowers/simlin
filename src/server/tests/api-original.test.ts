@@ -76,11 +76,10 @@ describe('the file a project was imported from', () => {
         const alice = await as(server, 'alice');
         const created = await alice.create({ original: original(TEXT, extension) });
         expect(created.status).toBe(200);
-        expect(created.body).toMatchObject({ originalExtension: extension });
         expect([projects.size, files.size]).toEqual([1, 2]);
 
         const project = await alice.get('/projects/alice/climate');
-        expect(project.body).toMatchObject({ pb: PROJECT, originalExtension: extension });
+        expect(project.body).toMatchObject({ pb: PROJECT });
 
         const file = await alice.get('/projects/alice/climate/original');
         expect(file.status).toBe(200);
@@ -94,6 +93,28 @@ describe('the file a project was imported from', () => {
       });
     });
   }
+
+  it('is told of by its kind alone, wherever the project is', async () => {
+    const { harness, projects } = harnessOverFirestore();
+    await withServer(harness.app, async (server) => {
+      const alice = await as(server, 'alice');
+      const created = await alice.create({ original: original(), isPublic: true });
+      const row = projects.get('alice|climate')!;
+      expect(row.originalFileId).toMatch(/^[0-9a-f]{64}$/);
+      harness.db.project.find = async () => [(await harness.db.project.findOne('alice/climate'))!];
+      const answers = [
+        created.body,
+        ((await alice.get('/projects')).body as unknown[])[0],
+        (await alice.get('/projects/alice/climate')).body,
+        (await (await as(server, 'bob')).get('/projects/alice/climate')).body,
+        (await (await as(server, undefined)).get('/projects/alice/climate')).body,
+      ];
+      for (const answer of answers) {
+        expect(answer).toMatchObject({ id: 'alice/climate', fileId: row.fileId, originalExtension: 'stmx' });
+        expect(answer).not.toHaveProperty('originalFileId');
+      }
+    });
+  });
 
   it('stays with the project when that is saved, and goes with it', async () => {
     const { harness, files, projects } = harnessOverFirestore();
@@ -117,7 +138,8 @@ describe('the file a project was imported from', () => {
       expect(files.size).toBe(2);
       expect((await alice.get('/projects/alice/other/original')).body).toBe('other');
       // Another project of the name has nothing of the one before.
-      expect((await alice.create({})).body).toMatchObject({ originalFileId: '', originalExtension: '' });
+      expect((await alice.create({})).body).toMatchObject({ originalExtension: '' });
+      expect(projects.get('alice|climate')).toMatchObject({ originalFileId: '', originalExtension: '' });
       expect((await alice.get('/projects/alice/climate/original')).status).toBe(404);
     });
   });
@@ -147,13 +169,13 @@ describe('the file a project was imported from', () => {
   });
 
   it('fits in a row when it is a large model', async () => {
-    const { harness, files } = harnessOverFirestore();
+    const { harness, files, projects } = harnessOverFirestore();
     const clearn = fs.readFileSync(path.join(TEST, 'xmutil_test_models', 'C-LEARN v77 for Vensim.mdl'), 'utf8');
     await withServer(harness.app, async (server) => {
       const alice = await as(server, 'alice');
       const created = await alice.create({ original: original(clearn, 'mdl') });
       expect(created.body).toMatchObject({ originalExtension: 'mdl' });
-      const { originalFileId } = created.body as { originalFileId: string };
+      const { originalFileId } = projects.get('alice|climate') as { originalFileId: string };
       expect(documentSize('files', originalFileId, files.get(originalFileId)!)).toBeLessThan(330_000);
       expect((await alice.get('/projects/alice/climate/original')).body).toBe(clearn);
     });
@@ -177,14 +199,14 @@ describe('the file a project was imported from', () => {
   }
 
   it('is not there for a project that is not, that was not imported, or whose row is gone', async () => {
-    const { harness, files } = harnessOverFirestore();
+    const { harness, files, projects } = harnessOverFirestore();
     await withServer(harness.app, async (server) => {
       const alice = await as(server, 'alice');
       expect((await alice.get('/projects/alice/climate/original')).status).toBe(404);
       await alice.create({});
       expect((await alice.get('/projects/alice/climate/original')).status).toBe(404);
-      const { body } = await alice.create({ projectName: 'Gone', original: original() });
-      files.delete((body as { originalFileId: string }).originalFileId);
+      await alice.create({ projectName: 'Gone', original: original() });
+      expect(files.delete(projects.get('alice|gone')!.originalFileId as string)).toBe(true);
       expect((await alice.get('/projects/alice/gone/original')).status).toBe(404);
     });
   });
@@ -192,19 +214,20 @@ describe('the file a project was imported from', () => {
 
 describe('an import whose file cannot be kept', () => {
   it('goes well without it when the file is too large', async () => {
-    const { harness, files } = harnessOverFirestore();
+    const { harness, files, projects } = harnessOverFirestore();
     await withServer(harness.app, async (server) => {
       const alice = await as(server, 'alice');
       const created = await alice.create({ original: original(TOO_LARGE) });
       expect(created.status).toBe(200);
-      expect(created.body).toMatchObject({ id: 'alice/climate', originalFileId: '', originalExtension: '' });
+      expect(created.body).toMatchObject({ id: 'alice/climate', originalExtension: '' });
+      expect(projects.get('alice|climate')).toMatchObject({ originalFileId: '' });
       expect(files.size).toBe(1);
       expect((await alice.get('/projects/alice/climate')).body).toMatchObject({ pb: PROJECT });
     });
   });
 
   it('goes well without it when storing the file fails', async () => {
-    const { harness, files } = harnessOverFirestore();
+    const { harness, files, projects } = harnessOverFirestore();
     const { create } = harness.db.file;
     harness.db.file.create = (id, file) =>
       file.getOriginal_asU8().length > 0
@@ -214,7 +237,8 @@ describe('an import whose file cannot be kept', () => {
       const alice = await as(server, 'alice');
       const created = await alice.create({ original: original() });
       expect(created.status).toBe(200);
-      expect(created.body).toMatchObject({ originalFileId: '', originalExtension: '' });
+      expect(created.body).toMatchObject({ originalExtension: '' });
+      expect(projects.get('alice|climate')).toMatchObject({ originalFileId: '' });
       expect(files.size).toBe(1);
     });
   });
@@ -222,6 +246,7 @@ describe('an import whose file cannot be kept', () => {
   for (const { what, sent } of [
     { what: 'no text', sent: { extension: 'stmx' } },
     { what: 'a text that is none', sent: { text: 7, extension: 'stmx' } },
+    { what: 'an empty text', sent: { text: '', extension: 'stmx' } },
     { what: 'no extension', sent: { text: TEXT } },
     { what: 'an extension of no model', sent: { text: TEXT, extension: 'html' } },
     { what: 'nothing at all', sent: null },

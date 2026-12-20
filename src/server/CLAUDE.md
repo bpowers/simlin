@@ -14,7 +14,8 @@ For build/test/lint commands, see [docs/dev/commands.md](/docs/dev/commands.md).
   A rejected conditional update is a transport failure and surfaces as a 500, never a 409.
   A project created from a file (`original` in the body: its text and extension) keeps that file once, in a row of `files` that the project row names (`originalFileId`, `originalExtension`), and gives it to its owner alone, at the project's own path with "original" after it.
   It is no part of the project's contents, which travel with every save.
-  A file that cannot be kept fails no import: the answer names none, and the client tells the person
+  No answer says which row that is.
+  A file that cannot be kept fails no import: the answer gives no extension, and the client tells the person
 - `authn.ts` -- Firebase authentication middleware (login route + session wiring).
   Every POST /session failure answers the API's JSON `{error}` envelope with a user-renderable message (raw Firebase/DB detail goes only to the log); the previous plain-text `sendStatus(500)` made the client's `response.json()` throw and masked the real failure (issue #927)
 - `authz.ts` -- Authorization middleware: authentication evidence is the deserialized `req.user` via `isAuthenticated`, never the raw session shape (issue #930).

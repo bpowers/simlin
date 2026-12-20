@@ -21,7 +21,8 @@ export function validateCreateProjectBody(body: unknown): string | undefined {
     return 'projectName is required';
   }
   const { original } = body as { original?: Partial<ModelFile> | null };
-  if (original !== undefined && !(typeof original?.text === 'string' && isModelFileExtension(original.extension))) {
+  const isText = typeof original?.text === 'string' && original.text !== '';
+  if (original !== undefined && !(isText && isModelFileExtension(original?.extension))) {
     return 'original must have the text and the extension of a model file';
   }
   return undefined;
