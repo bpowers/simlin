@@ -844,6 +844,8 @@ struct Row {
     time: f64,
     values: Vec<f64>,
     states: Vec<f64>,
+    /// What comes to the end of each conveyor in the step.
+    ends: Vec<f64>,
 }
 
 impl Model {
@@ -887,6 +889,9 @@ impl Model {
                 time: run.time,
                 values: (0..variables.len()).map(|v| run.variable(v)).collect(),
                 states: run.is.clone().unwrap_or_default(),
+                ends: (0..run.conveyors.len())
+                    .map(|c| run.leaving(c).at_the_end)
+                    .collect(),
             });
             run.step((n + 1) as f64 * self.dt, self.stages);
         }
@@ -968,8 +973,8 @@ pub struct Link {
 }
 
 /// A model's variables and the links between them. What is on the way from one
-/// to another -- what a `PREVIOUS` takes and gives, the insides of a smooth -- is
-/// a node too, with a number after the variables'.
+/// to another -- what a `PREVIOUS` takes and gives, the insides of a smooth, the net
+/// flow of a conveyor -- is a node too, with a number after the variables'.
 pub struct Scored {
     pub names: Vec<String>,
     /// Whether each node is a stock.
@@ -1030,9 +1035,9 @@ pub fn scores(text: &str, given: (usize, &[(&str, f64)])) -> Scored {
         links: Vec::new(),
         clear: vec![true; rows.len()],
     };
-    // A tree over what a step had, with one of its sources moved to what the
-    // next one has.
-    let value = |tree: &Tree, row: &Row, moved: Option<(Source, &Row)>| {
+    // What a step had, with one of the sources of something moved to what the next
+    // one has.
+    let with = |row: &Row, moved: Option<(Source, &Row)>| {
         let (mut values, mut states) = (row.values.clone(), row.states.clone());
         match moved {
             Some((Source::Variable(v), next)) => values[v] = next.values[v],
@@ -1040,8 +1045,9 @@ pub fn scores(text: &str, given: (usize, &[(&str, f64)])) -> Scored {
             None => {}
         }
         let known = values.into_iter().map(Some).collect();
-        model.at(row.time, Some(states), known).tree(tree)
+        model.at(row.time, Some(states), known)
     };
+    let value = |tree: &Tree, row: &Row, moved: Option<(Source, &Row)>| with(row, moved).tree(tree);
     // Each state is its last node: `n` and its number. What it takes and what
     // flows into it are nodes of their own.
     let state = |s: usize| n + 3 * s;
@@ -1053,7 +1059,8 @@ pub fn scores(text: &str, given: (usize, &[(&str, f64)])) -> Scored {
         Source::Variable(v) => row.values[v],
         Source::State(s) => row.states[s],
     };
-    out.stocks.resize(n + 3 * model.states.len(), false);
+    let conveyor = |c: usize| state(model.states.len()) + 3 * c;
+    out.stocks.resize(conveyor(model.conveyors.len()), false);
     let steps: Vec<(&Row, &Row)> = rows.iter().zip(&rows[1..]).collect();
     let series = |f: &dyn Fn(usize, &Row, &Row) -> f64| -> Vec<f64> {
         let after = steps.iter().enumerate().map(|(t, (a, b))| f(t + 1, a, b));
@@ -1078,6 +1085,9 @@ pub fn scores(text: &str, given: (usize, &[(&str, f64)])) -> Scored {
         changes.push(rows.iter().map(|r| value(tree, r, None)).collect());
     };
     for (v, variable) in model.variables.iter().enumerate() {
+        if variable.conveyor.is_some() || variable.leaves.is_some() || variable.enters.is_some() {
+            continue;
+        }
         match (&variable.equation, variable.stock) {
             (Some(tree), _) => reads(tree, v, &mut out.links),
             (None, Some(s)) => {
@@ -1145,6 +1155,156 @@ pub fn scores(text: &str, given: (usize, &[(&str, f64)])) -> Scored {
                 }
             }
         }
+    }
+    for (c, one) in model.conveyors.iter().enumerate() {
+        // It is a stock, which its net flow changes, and what is on it moves what comes
+        // to its end by the one over the transit time.
+        let (net, mixed, end) = (conveyor(c), conveyor(c) + 1, conveyor(c) + 2);
+        out.stocks[one.of] = true;
+        // One that leaves it and comes on again changes nothing.
+        let mut flows: HashMap<usize, f64> = HashMap::new();
+        for (all, sign) in [(&one.inflows, 1.0), (&one.outflows, -1.0)] {
+            all.iter()
+                .for_each(|&f| *flows.entry(f).or_default() += sign);
+        }
+        let mut flows: Vec<(usize, f64)> = flows.into_iter().collect();
+        flows.sort_by_key(|f| f.0);
+        let net_of = |r: &Row| {
+            flows
+                .iter()
+                .map(|&(f, sign)| sign * r.values[f])
+                .sum::<f64>()
+        };
+        let time = one.time.as_ref().unwrap();
+        let mixed_of = |r: &Row, on: f64| on / value(time, r, None);
+        let is_still = |r: &Row| with(r, None).is_so(&one.arrest, false);
+        let mut add = |from: usize, to: usize, f: &dyn Fn(usize, &Row, &Row) -> f64| {
+            let score = series(f);
+            out.links.push(Link { from, to, score });
+        };
+        for &(flow, sign) in &flows {
+            add(flow, net, &|_, a, b| {
+                let source = (a.values[flow], b.values[flow]);
+                let target = (net_of(a), net_of(b));
+                score(source, target, target.0 + sign * (source.1 - source.0))
+            });
+        }
+        add(net, one.of, &|_, a, b| {
+            // One that is full takes in what it lets go, but for rounding.
+            let change = (net_of(b) - net_of(a)) * model.dt;
+            f64::from(u8::from(change.abs() > 1e-12 * b.values[one.of].abs()))
+        });
+        add(one.of, mixed, &|_, a, b| {
+            let on = (a.values[one.of], b.values[one.of]);
+            score(
+                on,
+                (mixed_of(a, on.0), mixed_of(b, on.1)),
+                mixed_of(a, on.1),
+            )
+        });
+        add(mixed, end, &|_, a, b| {
+            f64::from(u8::from(a.ends[c] != b.ends[c]))
+        });
+        let out_of = one.outflows[0];
+        add(end, out_of, &|_, a, b| {
+            let passes = a.values[out_of] - a.ends[c] / model.dt;
+            let moved = if is_still(a) {
+                0.0
+            } else {
+                b.ends[c] / model.dt + passes
+            };
+            let ends = (a.ends[c], b.ends[c]);
+            score(ends, (a.values[out_of], b.values[out_of]), moved)
+        });
+
+        // An inflow is what it asks for, as far as those that are served before it leave
+        // room and are within the limit. What others deliver is theirs.
+        let is_theirs = |f: &usize| model.variables[*f].leaves.is_some();
+        let theirs: Vec<usize> = one.inflows.iter().copied().filter(is_theirs).collect();
+        let ours: Vec<usize> = one
+            .inflows
+            .iter()
+            .copied()
+            .filter(|f| !is_theirs(f))
+            .collect();
+        let brings = |r: &Run, port: usize| {
+            let sum = |of: &[usize]| of.iter().map(|&f| r.variable(f) * model.dt).sum::<f64>();
+            let room = one.capacity.as_ref().map_or(f64::INFINITY, |x| {
+                let left = r.tree(x) - r.variable(one.of) + sum(&one.outflows) - sum(&theirs);
+                if left < r.tree(x) * 1e-12 {
+                    0.0
+                } else {
+                    left.max(0.0)
+                }
+            });
+            let limit = one.limit.as_ref();
+            let open = limit.map_or(f64::INFINITY, |x| r.tree(x).max(0.0) * model.dt);
+            let mut left = (room, open);
+            let mut of_one = 0.0;
+            for &flow in &ours[..=port] {
+                of_one = (r.own(flow) * model.dt).max(0.0).min(left.0).min(left.1);
+                left = (left.0 - of_one, left.1 - of_one);
+            }
+            of_one / model.dt
+        };
+        let mut unscored: Vec<Source> = Vec::new();
+        let mut reads = |of: &Option<Tree>| {
+            let of = of.iter();
+            of.for_each(|x| x.sources(&model.states, &mut unscored));
+        };
+        reads(&one.arrest);
+        for (port, &flow) in ours.iter().enumerate() {
+            let mut sources = Vec::new();
+            for own in &ours[..=port] {
+                let own = model.variables[*own].equation.as_ref().unwrap();
+                own.sources(&model.states, &mut sources);
+            }
+            for x in one.capacity.iter().chain(&one.limit) {
+                x.sources(&model.states, &mut sources);
+            }
+            if one.capacity.is_some() {
+                let of = [&[one.of], &one.outflows[..], &theirs[..]].concat();
+                sources.extend(of.into_iter().map(Source::Variable));
+            }
+            sources.sort_by_key(|s| node(*s));
+            sources.dedup();
+            for s in sources {
+                add(node(s), flow, &|_, a, b| {
+                    let target = (a.values[flow], b.values[flow]);
+                    let still = is_still(a);
+                    let moved = if still {
+                        0.0
+                    } else {
+                        brings(&with(a, Some((s, b))), port)
+                    };
+                    score((of(s, a), of(s, b)), target, moved)
+                });
+            }
+            unscored
+                .iter()
+                .for_each(|s| add(node(*s), flow, &|_, _, _| 0.0));
+        }
+        // There is no rule for how much leaks, nor for what changes how material rides.
+        let mut reads = |of: &Tree| of.sources(&model.states, &mut unscored);
+        reads(time);
+        one.sample.iter().for_each(&mut reads);
+        for (fraction, &leak) in one.fractions.iter().zip(&one.outflows[1..]) {
+            let own = || model.variables[leak].equation.as_ref().unwrap();
+            reads(fraction.as_ref().unwrap_or_else(own));
+        }
+        for put in &one.rules.puts {
+            if let Put::Beside(other, _) = put {
+                unscored.push(Source::Variable(model.conveyors[*other].of));
+            }
+        }
+        for (port, &flow) in one.outflows.iter().enumerate() {
+            let leaks = (port > 0).then_some(Source::Variable(one.of));
+            let of = unscored.iter().copied().chain(leaks);
+            of.for_each(|s| add(node(s), flow, &|_, _, _| 0.0));
+        }
+        changes.push(rows.iter().map(net_of).collect());
+        changes.push(rows.iter().map(|r| mixed_of(r, r.values[one.of])).collect());
+        changes.push(rows.iter().map(|r| r.ends[c]).collect());
     }
     changes.extend((0..n).map(|v| rows.iter().map(|r| r.values[v]).collect::<Vec<f64>>()));
     changes.extend((0..model.states.len()).map(|s| rows.iter().map(|r| r.states[s]).collect()));

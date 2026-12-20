@@ -427,7 +427,7 @@ impl Ready {
             for l in &self.links.links[m.links.0 as usize..m.links.1 as usize] {
                 match m.how {
                     How::Sum => *scale.entry(l.to).or_default() += size(l.from),
-                    How::Stock if self.is_stock(l.to) => stocks.push(*l),
+                    How::Stock | How::Belt if self.is_stock(l.to) => stocks.push(*l),
                     _ => {}
                 }
             }

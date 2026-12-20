@@ -186,6 +186,7 @@ The method has what a conveyor does to a change "as if it were the eventual resp
 So a conveyor is a stock like any other, which its net flow changes, and what is on it moves what leaves at its end by the one over the transit time.
 The effect has its sign and its size when what leaves does change, which can be a transit time after what caused it.
 A capacity and an inflow limit are parts of the inflows' equations, and the loops that they make are scored as any are.
+On a conveyor that is full as much comes on as leaves, so what is on it does not change and no loop acts through it.
 
 The paper has no rule for the rest: for what leaks, for what one slat holds or the least, the most and the mean of them, and for what changes the way that material rides, which is a transit time, `sample`, `arrest` and a leak's fraction.
 A loop that goes by one of these is listed, with its sign where it has one, and said to have no score (`simlin_engine::loops::LoopSummary::scored`).

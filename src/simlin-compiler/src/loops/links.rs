@@ -44,6 +44,9 @@ pub enum How {
     Sum,
     /// The target is a stock and its source its net flow.
     Stock,
+    /// The same of a conveyor. One that is full takes in what it lets go, but for
+    /// rounding, which is no change ([`super::score::MOVES`]).
+    Belt,
     /// The target is its source one step ago, or as long ago as the place this
     /// far past the target holds.
     Lag(Option<u32>),
@@ -310,13 +313,9 @@ pub fn find(within: Within, plan: impl Iterator<Item = u32>, terms: &[Terms], al
 
     for equation in conveyors.contents.iter().filter(|e| on[e.var.0 as usize]) {
         let own = p.slots[equation.var.0 as usize].at;
-        f.equation(
-            equation,
-            How::Stock,
-            None,
-            reads(flat, equation),
-            &|point| own + point,
-        );
+        f.equation(equation, How::Belt, None, reads(flat, equation), &|point| {
+            own + point
+        });
     }
 
     let ends = f.families.iter().flat_map(|(_, pairs)| pairs);

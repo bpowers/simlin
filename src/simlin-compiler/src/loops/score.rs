@@ -58,6 +58,11 @@ impl Scores {
 /// itself is the model's own time.
 const HARD: u64 = 500_000_000;
 
+/// What part of all that is on a conveyor its net flow has to change by, in a step,
+/// to be a change. What it lets in when it is full is worked out from what is on it,
+/// so the two differ by the rounding of that.
+pub const MOVES: f64 = 1e-12;
+
 /// Makes the run of a history again, as far as that goes, and scores every link
 /// at the rows it saves, or at one row in so many where the scores would be more
 /// than `most` numbers or take too long.
@@ -258,6 +263,13 @@ impl<'a> Machine<'a> {
             How::Stock => {
                 for (i, l) in numbered {
                     let acts = now[l.from as usize] != before[l.from as usize];
+                    put(i, f64::from(u8::from(acts)));
+                }
+            }
+            How::Belt => {
+                for (i, l) in numbered {
+                    let change = now[l.from as usize] - before[l.from as usize];
+                    let acts = (change * now[1]).abs() > MOVES * now[l.to as usize].abs();
                     put(i, f64::from(u8::from(acts)));
                 }
             }

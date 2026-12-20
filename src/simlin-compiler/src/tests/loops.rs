@@ -1662,6 +1662,19 @@ fn a_capacity_makes_loops_of_its_own() {
     );
 }
 
+/// A conveyor that is full takes in what it lets go. What is on it does not change but
+/// for the rounding of that, so no loop acts through it, whatever flows.
+#[test]
+fn what_is_on_a_full_conveyor_does_not_change() {
+    let text = "run 0 to 20 by 0.25\nconveyor s = 17.3, 21.9, 3.77, 40.1 + in - out | len 4 | capacity 83.07\nstock v = 1 + net\nnet = 0.1 * v\nin = 90 - v";
+    let mut run = ready(text);
+    run.to_end().unwrap();
+    let on: Vec<f64> = run.series(place(&run, "s")).collect();
+    assert!(on.iter().any(|v| *v != on[0]), "it is rounded: {on:?}");
+    let told = loops_of(&run.history());
+    assert_eq!(chains(&told), ["net v"]);
+}
+
 /// What leaves a conveyor for a stock, and comes back by it.
 #[test]
 fn a_loop_goes_through_a_conveyor_and_on() {

@@ -12,6 +12,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::many_conveyors::Maker;
 use super::reader::{Link, Scored, mark, scores};
 use super::written_out::{given, scored_as_written};
 use super::*;
@@ -303,8 +304,8 @@ fn adds_up(told: &Loops) -> Result<(), String> {
     Ok(())
 }
 
-/// Holds the loops of a model to the definition. Says how many there are, if it
-/// is one that can be held to it.
+/// Holds the loops of a random model to the definition. Says how many there are, if
+/// it is one that can be held to it.
 fn check(seed: u64) -> Option<usize> {
     let (arrays, written_out) = scored_as_written(seed)?;
     // Whether an equation is one or taken apart is nothing that shows.
@@ -322,10 +323,22 @@ fn check(seed: u64) -> Option<usize> {
         run.set(place(&run, name), *value);
     }
     run.to_end().unwrap();
+    held(seed, (&arrays, &written_out), &run, (at, given), 1e-12)
+}
+
+/// Holds the loops of a run to those of its model by the definition, given it with
+/// its arrays and without. A score below `least` may come of rounding.
+fn held(
+    seed: u64,
+    (arrays, written_out): (&str, &str),
+    run: &Run,
+    given: (usize, &[(&str, f64)]),
+    least: f64,
+) -> Option<usize> {
     let mut search = LoopSearch::of_run_untrimmed(&run.history()).unwrap();
     assert!(search.advance(u64::MAX));
     let ours = search.finish(&[]);
-    let mut scored = scores(&written_out, (at, given));
+    let mut scored = scores(written_out, given);
     // One that does not move is told by its structure.
     let theirs = by_definition(&scored).filter(|_| !ours.structure)?;
 
@@ -340,7 +353,7 @@ fn check(seed: u64) -> Option<usize> {
     // What is no number says nothing, as what does not act.
     let number = |v: f64| if v.is_nan() { 0.0 } else { v };
     let at_clear = |of: &[f64]| -> Vec<f64> { clear.iter().map(|&t| number(of[t])).collect() };
-    let some = |of: &[f64]| at_clear(of).iter().any(|s| s.abs() > 1e-12);
+    let some = |of: &[f64]| at_clear(of).iter().any(|s| s.abs() > least);
     let name = |s: &crate::loops::Step| s.name.replace(['[', ','], "_").replace(']', "");
     let mut left: Vec<usize> = (0..ours.loops.len()).collect();
     left.retain(|&i| some(&ours.loops[i].score));
@@ -412,7 +425,7 @@ fn check(seed: u64) -> Option<usize> {
         .into_iter()
         .map(|l| ((l.from, l.to), at_clear(&l.score)))
         .collect();
-    let mut theirs_of = between_variables(&scored, &run);
+    let mut theirs_of = between_variables(&scored, run);
     theirs_of.retain(|_, score| some(score));
     let either: BTreeSet<_> = ours_of.keys().chain(theirs_of.keys()).collect();
     for name in either {
@@ -468,6 +481,38 @@ fn check(seed: u64) -> Option<usize> {
         }
     }
     Some(same.len())
+}
+
+/// The same of a model with conveyors.
+fn check_conveyors(seed: u64) -> Option<usize> {
+    let text = Maker::model(seed, true);
+    let (compiled, specs) =
+        compile(&text, Limits::default()).unwrap_or_else(|f| panic!("seed {seed}: {f:?}\n{text}"));
+    let mut run = Run::new(compiled, specs).unwrap();
+    run.to_end().unwrap();
+    held(seed, (&text, &text), &run, (0, &[]), 1e-9)
+}
+
+#[test]
+fn loops_of_conveyors_are_what_the_definition_says() {
+    let found: Vec<usize> = (1..=100).filter_map(check_conveyors).collect();
+    let loops: usize = found.iter().sum();
+    assert!(
+        found.len() >= 60 && loops > 200,
+        "{} models with {loops} loops were held to the definition",
+        found.len()
+    );
+}
+
+#[test]
+#[ignore = "thousands of models; run under the gates profile"]
+fn the_loops_of_many_conveyors_are_what_the_definition_says() {
+    let found: Vec<usize> = (1..=20_000).filter_map(check_conveyors).collect();
+    println!(
+        "{} models with {} loops",
+        found.len(),
+        found.iter().sum::<usize>()
+    );
 }
 
 #[test]

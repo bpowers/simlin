@@ -15,8 +15,11 @@
 use super::written_out::{Random, reads_the_same, values};
 use super::*;
 
-struct Maker {
+pub struct Maker {
     random: Random,
+    /// Whether its loops will be asked for: then an equation can read what is on any
+    /// conveyor, and nothing that they are not held to the definition of.
+    for_loops: bool,
     dt: f64,
     text: String,
     /// What an equation can read that is known before it.
@@ -60,12 +63,12 @@ impl Maker {
             let (often, from) = (self.between(0.2, 3.0), self.between(0.0, 6.0));
             text = format!("({middle} + {by} * SIN(TIME * {often} + {from}))");
         }
-        if self.percent(30) && !self.known.is_empty() {
+        if self.percent(if self.for_loops { 70 } else { 30 }) && !self.known.is_empty() {
             let other = self.random.below(self.known.len());
             let other = &self.known[other];
             text = format!("({text} * (0.5 + {other} / (50 + ABS({other}))))");
         }
-        if self.percent(5) {
+        if self.percent(5) && !self.for_loops {
             let when = self.between(0.0, 10.0);
             text = format!("(IF ABS(TIME - {when}) < 1 THEN 0/0 ELSE {text})");
         }
@@ -202,7 +205,12 @@ impl Maker {
             ("arrest", if is_fed { 0 } else { 25 }, -1.0, 0.4),
         ] {
             if self.percent(percent) {
-                let of = self.wave(low, high);
+                let of = if option == "capacity" && self.for_loops {
+                    // What one starts with waits for this.
+                    format!("{} + tank / 9", self.between(low, high))
+                } else {
+                    self.wave(low, high)
+                };
                 let of = self.add(format!("{option}{k}"), of);
                 let holds = ["sample", "arrest"].contains(&option);
                 let holds = if holds { " > 0" } else { "" };
@@ -211,7 +219,7 @@ impl Maker {
         }
         for (option, is_so) in [
             ("exponential", is_exponential),
-            ("discrete", self.percent(35)),
+            ("discrete", self.percent(35) && !self.for_loops),
             ("ignore", self.percent(30)),
         ] {
             if is_so {
@@ -231,7 +239,7 @@ impl Maker {
         } else {
             5
         };
-        line.start = if self.percent(30) && most > 1 {
+        line.start = if self.percent(30) && most > 1 && !self.for_loops {
             let all =
                 (0..2 + self.random.below(most.min(5) - 1)).map(|_| some(self, 50.0).to_string());
             all.collect::<Vec<_>>().join(", ")
@@ -239,6 +247,9 @@ impl Maker {
             some(self, 300.0).to_string()
         };
         self.conveyors.push(line);
+        if self.for_loops {
+            return;
+        }
 
         let belt = format!("belt{k}");
         for (j, of) in [
@@ -260,9 +271,10 @@ impl Maker {
     }
 
     /// The text of a model.
-    fn model(seed: u64) -> String {
+    pub fn model(seed: u64, for_loops: bool) -> String {
         let mut m = Maker {
             random: Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1),
+            for_loops,
             dt: 1.0,
             text: String::new(),
             known: Vec::new(),
@@ -276,7 +288,13 @@ impl Maker {
         m.text += &format!("stock tank = 20 + {tank}\n");
         m.known.push("tank".into());
         let mut loose = Vec::new();
-        for k in 0..1 + m.random.below(3) {
+        let count = 1 + m.random.below(3);
+        if for_loops {
+            m.known.extend((0..count).map(|k| format!("belt{k}")));
+            m.known.push("store".into());
+            m.text += "storing = out0 - store * 0.1\nstock store = 10 + storing\n";
+        }
+        for k in 0..count {
             m.conveyor(k, &mut loose);
         }
         // What the last one lets go comes round to the first.
@@ -284,7 +302,12 @@ impl Maker {
             .options
             .iter()
             .any(|o| o.starts_with("arrest"));
-        if m.percent(30) && !is_arrested {
+        // What it brings on again itself takes up the room that it leaves, and what
+        // rounding makes of that is no loop.
+        if for_loops {
+            loose.retain(|f| !f.name.starts_with("out0") && !f.name.starts_with("leak0"));
+        }
+        if m.percent(30) && !is_arrested && !loose.is_empty() {
             let by = m.random.below(loose.len());
             let put = if loose[by].is_leak { "@source" } else { "" };
             let put = if m.percent(50) { put } else { "" };
@@ -307,7 +330,7 @@ impl Maker {
 }
 
 fn holds(seed: u64) {
-    let text = Maker::model(seed);
+    let text = Maker::model(seed, false);
     let ran = values(compile(&text, Limits::default()), (0, &[]));
     let ran = ran.unwrap_or_else(|f| panic!("seed {seed}: {f:?}\n{text}"));
     // A table is no value to compare.

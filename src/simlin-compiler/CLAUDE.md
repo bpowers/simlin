@@ -147,6 +147,7 @@ What holds there:
 - **Work is counted and not timed,** so an answer is the same on every machine; one that was cut short says so.
 
 `tests/loops_written_out.rs` holds the loops of random models to the definition: each score worked out by brute force over the model written out, by `tests/reader.rs`, and each cycle found by trying every path.
+  It does so for models with conveyors too (`many_conveyors::Maker`), a hundred in the suite and 20,000 as a gate.
 
 ## The words
 
