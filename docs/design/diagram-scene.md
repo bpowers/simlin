@@ -106,7 +106,6 @@ Every shape carries a `paint`, a semantic style key resolved by the renderer's t
   - `2` cubic Bézier to `c1x, c1y, c2x, c2y, x, y`
   - `3` close subpath (no operands)
 - Every SVG elliptical arc (connector arcs, arrowhead backs) is converted to cubic Béziers of at most 30 degrees each (so every cubic stays within 1e-6 of its circle's radius), and every SVG `transform` (the cloud's matrix, arrowhead rotation) is already applied, so a consumer never implements arcs or transforms.
-- SVG hit-area helpers (`simlin-connector-bg`, `simlin-arrowhead-bg`) are invisible and are not emitted.
 
 ## Paints
 

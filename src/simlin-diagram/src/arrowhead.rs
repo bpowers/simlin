@@ -2,7 +2,7 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
-use crate::common::{Point, escape_xml_attr, js_format_number};
+use crate::common::{Point, escape_xml_attr, svg_number};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ArrowheadType {
@@ -26,8 +26,6 @@ pub struct ArrowheadGeometry {
     pub back_start: Point,
     pub back_end: Point,
     pub back_radius: f64,
-    /// The arrowhead's size, which also sizes the SVG-only hit area.
-    pub size: f64,
     pub rotation_deg: f64,
 }
 
@@ -45,7 +43,6 @@ pub(crate) fn arrowhead_geometry(x: f64, y: f64, angle: f64, size: f64) -> Arrow
             y: y - r / 2.0,
         },
         back_radius: r * 3.0,
-        size,
         rotation_deg: angle,
     }
 }
@@ -53,32 +50,16 @@ pub(crate) fn arrowhead_geometry(x: f64, y: f64, angle: f64, size: f64) -> Arrow
 pub(crate) fn render_arrowhead_geometry(g: &ArrowheadGeometry, typ: ArrowheadType) -> String {
     let path = format!(
         "M{},{}L{},{}A{},{} 0 {},{} {},{}z",
-        js_format_number(g.tip.x),
-        js_format_number(g.tip.y),
-        js_format_number(g.back_start.x),
-        js_format_number(g.back_start.y),
-        js_format_number(g.back_radius),
-        js_format_number(g.back_radius),
+        svg_number(g.tip.x),
+        svg_number(g.tip.y),
+        svg_number(g.back_start.x),
+        svg_number(g.back_start.y),
+        svg_number(g.back_radius),
+        svg_number(g.back_radius),
         ARROWHEAD_BACK_LARGE_ARC as u8,
         ARROWHEAD_BACK_SWEEP as u8,
-        js_format_number(g.back_end.x),
-        js_format_number(g.back_end.y)
-    );
-
-    // The invisible hit area: an SVG pointer target only, never drawn, so a
-    // display list does not carry it.
-    let (x, y) = (g.tip.x, g.tip.y);
-    let bg_r = g.size * 1.5;
-    let bg_path = format!(
-        "M{},{}L{},{}A{},{} 0 0,1 {},{}z",
-        js_format_number(x + 0.5 * bg_r),
-        js_format_number(y),
-        js_format_number(x - 0.75 * bg_r),
-        js_format_number(y + bg_r / 2.0),
-        js_format_number(bg_r * 3.0),
-        js_format_number(bg_r * 3.0),
-        js_format_number(x - 0.75 * bg_r),
-        js_format_number(y - bg_r / 2.0)
+        svg_number(g.back_end.x),
+        svg_number(g.back_end.y)
     );
 
     let path_class = match typ {
@@ -88,26 +69,17 @@ pub(crate) fn render_arrowhead_geometry(g: &ArrowheadGeometry, typ: ArrowheadTyp
 
     let transform = format!(
         "rotate({},{},{})",
-        js_format_number(g.rotation_deg),
-        js_format_number(x),
-        js_format_number(y)
+        svg_number(g.rotation_deg),
+        svg_number(g.tip.x),
+        svg_number(g.tip.y)
     );
 
-    let mut svg = String::new();
-    svg.push_str("<g>");
-    svg.push_str(&format!(
-        "<path d=\"{}\" class=\"simlin-arrowhead-bg\" transform=\"{}\"></path>",
-        escape_xml_attr(&bg_path),
-        escape_xml_attr(&transform)
-    ));
-    svg.push_str(&format!(
+    format!(
         "<path d=\"{}\" class=\"{}\" transform=\"{}\"></path>",
         escape_xml_attr(&path),
         path_class,
         escape_xml_attr(&transform)
-    ));
-    svg.push_str("</g>");
-    svg
+    )
 }
 
 #[cfg(test)]
@@ -121,10 +93,7 @@ mod tests {
             ArrowheadType::Flow,
         );
         assert!(svg.contains("simlin-arrowhead-flow"));
-        assert!(svg.contains("simlin-arrowhead-bg"));
         assert!(svg.contains("rotate(0,100,200)"));
-        assert!(svg.starts_with("<g>"));
-        assert!(svg.ends_with("</g>"));
     }
 
     #[test]
@@ -135,18 +104,6 @@ mod tests {
         );
         assert!(svg.contains("simlin-arrowhead-link"));
         assert!(svg.contains("rotate(90,50,60)"));
-    }
-
-    #[test]
-    fn test_render_arrowhead_path_structure() {
-        let svg = render_arrowhead_geometry(
-            &arrowhead_geometry(10.0, 20.0, 0.0, 6.0),
-            ArrowheadType::Flow,
-        );
-        // Main path starts at x,y and creates an arrowhead shape
-        assert!(svg.contains("M10,20L"));
-        // bg path has the larger radius
-        assert!(svg.contains(&format!("M{}", js_format_number(10.0 + 0.5 * 9.0))));
     }
 
     #[test]

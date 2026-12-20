@@ -390,7 +390,7 @@ pub(crate) fn diff_clouds(state: &mut LayoutState, metadata: &ComputedMetadata) 
 ///
 /// The view box is copied verbatim, never recomputed from the elements: the
 /// editor stores its viewport there (the pan offset and the canvas size it
-/// was last shown at, `Canvas.tsx` `getCanvasOffset`), and an incremental
+/// was last shown at), and an incremental
 /// pass runs after every kernel/MCP edit of a diagram someone is looking
 /// at -- re-boxing it to the content bounds snaps their pan back and, when
 /// the size no longer matches the canvas, triggers the editor's

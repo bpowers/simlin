@@ -8,8 +8,8 @@ use crate::arrowhead::{
     ArrowheadGeometry, ArrowheadType, arrowhead_geometry, render_arrowhead_geometry,
 };
 use crate::common::{
-    Circle, Point, Rect, deg_to_rad, escape_xml_attr, is_inf, is_zero, js_format_number,
-    rad_to_deg, square,
+    Circle, Point, Rect, deg_to_rad, escape_xml_attr, is_inf, is_zero, rad_to_deg, square,
+    svg_number,
 };
 use crate::constants::*;
 use simlin_base::datamodel::ViewElement;
@@ -167,8 +167,7 @@ pub(crate) fn intersect_element_arc(
 
     match element_shape(element) {
         ElementShape::Circle { r } => {
-            // atan (not tan), mirroring both the Rect branch below and the
-            // TypeScript renderer: a tight arc between nearby elements can
+            // atan (not tan), as in the Rect branch below: a tight arc between nearby elements can
             // push r/circ.r past tan's pi/2 asymptote, where tan goes huge or
             // flips sign and swings the arrowhead to the wrong side. atan is
             // bounded and monotonic for all ratios.
@@ -333,18 +332,14 @@ fn connector_class(dashed: bool) -> &'static str {
 fn render_straight_line(g: &StraightGeometry, dashed: bool) -> String {
     let path = format!(
         "M{},{}L{},{}",
-        js_format_number(g.start.x),
-        js_format_number(g.start.y),
-        js_format_number(g.end.x),
-        js_format_number(g.end.y)
+        svg_number(g.start.x),
+        svg_number(g.start.y),
+        svg_number(g.end.x),
+        svg_number(g.end.y)
     );
 
     let mut svg = String::new();
     svg.push_str("<g>");
-    svg.push_str(&format!(
-        "<path d=\"{}\" class=\"simlin-connector-bg\"></path>",
-        escape_xml_attr(&path)
-    ));
     svg.push_str(&format!(
         "<path d=\"{}\" class=\"{}\"></path>",
         escape_xml_attr(&path),
@@ -360,9 +355,7 @@ fn render_straight_line(g: &StraightGeometry, dashed: bool) -> String {
 
 /// The exact scalars `render_arc` needs to format its SVG, plus what an arc
 /// sampler needs to reproduce the drawn curve as a polyline. All fields are
-/// raw f64 (no pre-rounding): rounding happens only at the `js_format_number`
-/// boundary in `render_arc`, so the SVG string stays byte-for-byte identical
-/// to the pre-factor-out code (and to the TypeScript renderer).
+/// raw f64: rounding happens only as `render_arc` prints them.
 #[derive(Debug, Clone, Copy)]
 pub struct ArcGeometry {
     /// SVG path start (= `from_visual`, the source element center).
@@ -573,8 +566,7 @@ pub fn connector_geometry(
     }
 }
 
-/// A connector into a stock is drawn dashed, as the web canvas's
-/// `isDashed: to.type === 'stock'` draws it.
+/// A connector into a stock is drawn dashed.
 pub(crate) fn connector_is_dashed(to: &ViewElement) -> bool {
     matches!(to, ViewElement::Stock(_))
 }
@@ -582,22 +574,18 @@ pub(crate) fn connector_is_dashed(to: &ViewElement) -> bool {
 fn render_arc(g: &ArcGeometry, dashed: bool) -> String {
     let path = format!(
         "M{},{}A{},{} 0 {},{} {},{}",
-        js_format_number(g.start.x),
-        js_format_number(g.start.y),
-        js_format_number(g.circ.r),
-        js_format_number(g.circ.r),
+        svg_number(g.start.x),
+        svg_number(g.start.y),
+        svg_number(g.circ.r),
+        svg_number(g.circ.r),
         g.sweep as u8,
         g.inv as u8,
-        js_format_number(g.arc_end.x),
-        js_format_number(g.arc_end.y)
+        svg_number(g.arc_end.x),
+        svg_number(g.arc_end.y)
     );
 
     let mut svg = String::new();
     svg.push_str("<g>");
-    svg.push_str(&format!(
-        "<path d=\"{}\" class=\"simlin-connector-bg\"></path>",
-        escape_xml_attr(&path)
-    ));
     svg.push_str(&format!(
         "<path d=\"{}\" class=\"{}\"></path>",
         escape_xml_attr(&path),
@@ -707,16 +695,10 @@ mod tests {
         assert!(svg.contains("simlin-arrowhead-link"));
     }
 
-    /// Byte-identical regression guard for the arc factor-out *and* the
-    /// cross-toolchain portability of emitted SVG coordinates. The expected
-    /// string is the OUTPUT of the coordinate-quantization helper
-    /// `common::js_format_number` (6 decimal places, trailing-zero-trimmed);
-    /// without quantization, 1-ULP f64 differences from compiler or hardware
-    /// variation would change individual bytes (e.g. `273.2050807568877` vs
-    /// `273.20508075688764`) and trip this guard on otherwise-equivalent
-    /// builds. The TypeScript renderer must format coordinates identically so
-    /// the cross-language parity at `src/diagram/tests/svg-rendering.test.ts`
-    /// (`expect(rustSvg).toBe(tsSvg)`) keeps holding.
+    /// The arc's SVG to the byte, whatever toolchain or hardware printed it:
+    /// `common::svg_number` rounds each coordinate to 6 decimal places, so the
+    /// f64s that differ by 1 ULP between builds (`273.2050807568877` and
+    /// `273.20508075688764`) print the same.
     #[test]
     fn test_render_arc_svg_byte_identical() {
         let link = view_element::Link {
@@ -730,7 +712,7 @@ mod tests {
         let to = make_aux_ve(200.0, 200.0, "b", 2);
 
         let svg = render_connector(&link, &from, &to, &not_arrayed);
-        let expected = "<g><path d=\"M100,100A273.205081,273.205081 0 0,1 200,200\" class=\"simlin-connector-bg\"></path><path d=\"M100,100A273.205081,273.205081 0 0,1 200,200\" class=\"simlin-connector\"></path><g><path d=\"M199.874164,192.284057L188.624164,196.784057A27,27 0 0,1 188.624164,187.784057z\" class=\"simlin-arrowhead-bg\" transform=\"rotate(58.113228,195.374164,192.284057)\"></path><path d=\"M195.374164,192.284057L189.374164,195.284057A18,18 0 0,1 189.374164,189.284057z\" class=\"simlin-arrowhead-link\" transform=\"rotate(58.113228,195.374164,192.284057)\"></path></g></g>";
+        let expected = "<g><path d=\"M100,100A273.205081,273.205081 0 0,1 200,200\" class=\"simlin-connector\"></path><path d=\"M195.374164,192.284057L189.374164,195.284057A18,18 0 0,1 189.374164,189.284057z\" class=\"simlin-arrowhead-link\" transform=\"rotate(58.113228,195.374164,192.284057)\"></path></g>";
         assert_eq!(svg, expected);
         assert!(svg.starts_with("<g><path d=\"M100,100A"));
     }

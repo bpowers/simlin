@@ -2,7 +2,7 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
-use crate::common::{Rect, escape_xml_attr, escape_xml_text, js_format_number, merge_bounds};
+use crate::common::{Rect, escape_xml_attr, escape_xml_text, merge_bounds, svg_number};
 use crate::constants::{
     AUX_RADIUS, LABEL_FONT_SIZE, LABEL_FONT_WEIGHT, LABEL_PADDING, LINE_SPACING,
 };
@@ -229,24 +229,21 @@ pub(crate) fn render_label(props: &LabelProps) -> String {
 
     let mut svg = String::new();
 
-    // React SSR converts textAnchor to text-anchor, textRendering to text-rendering
     svg.push_str("<g><text");
     svg.push_str(&format!(
         " x=\"{}\"",
-        escape_xml_attr(&js_format_number(layout.text_x))
+        escape_xml_attr(&svg_number(layout.text_x))
     ));
     svg.push_str(&format!(
         " y=\"{}\"",
-        escape_xml_attr(&js_format_number(layout.text_y))
+        escape_xml_attr(&svg_number(layout.text_y))
     ));
 
     // Font properties are inlined rather than relying on CSS <style> blocks alone,
     // because resvg-wasm >= 0.4 doesn't apply CSS class-based font properties to text.
-    // Single quotes (&#x27;) avoid &quot; encoding issues with React's renderToString.
-    // We use &#x27; here to match React's encoding of single quotes in attributes.
     svg.push_str(&format!(
-        " style=\"fill:#000000;font-size:{}px;font-family:&#x27;Roboto Light&#x27;, &#x27;Roboto&#x27;, &#x27;Open Sans&#x27;, &#x27;Arial&#x27;, sans-serif;font-weight:{};white-space:nowrap;text-anchor:{};filter:url(#labelBackground)\"",
-        js_format_number(LABEL_FONT_SIZE),
+        " style=\"fill:#000000;font-size:{}px;font-family:'Roboto Light', 'Roboto', 'Open Sans', 'Arial', sans-serif;font-weight:{};white-space:nowrap;text-anchor:{};filter:url(#labelBackground)\"",
+        svg_number(LABEL_FONT_SIZE),
         LABEL_FONT_WEIGHT,
         layout.align.as_str()
     ));
@@ -256,7 +253,7 @@ pub(crate) fn render_label(props: &LabelProps) -> String {
     for (line, advance) in layout.lines.iter().zip(&layout.advances) {
         svg.push_str(&format!(
             "<tspan x=\"{}\" dy=\"{}\">",
-            escape_xml_attr(&js_format_number(layout.x)),
+            escape_xml_attr(&svg_number(layout.x)),
             escape_xml_attr(&advance.svg())
         ));
         svg.push_str(&escape_xml_text(line));
