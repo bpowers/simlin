@@ -193,6 +193,8 @@ Each has one meaning in the code and its comments.
 - A **phase** is one of a program's lists of instructions, and a **part** a stretch of one that is a module by itself.
 - A **row** is what a run saves at one step.
   A **line** is what a sort, a rank or an allocation works on, along the last dimension of its argument.
+  `RANK` is Vensim's `VECTOR RANK`, which gives every element's place in its line, and not XMILE's function of that name (1.0 section 3.7.1.3), which gives the index of one element.
+  So an equation for one value that calls XMILE's is refused, as one that has an array where a value belongs.
 - An **axis** is one of an equation's own numbering, and a dimension is one of the model's: an equation can have two axes over one dimension.
   A reduction **goes through** its axes.
 

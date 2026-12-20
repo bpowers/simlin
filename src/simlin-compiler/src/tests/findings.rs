@@ -181,6 +181,12 @@ fn what_is_wrong_is_said() {
             FindingKind::Circle,
             "'a' depends on itself at one time: a \u{2192} b \u{2192} a",
         ),
+        // By way of a module, whose output comes from its input (GH #1095).
+        (
+            "a = 100 + b * 0.5\nb = m.out\nmodule m = twice in<-a\nmodel twice\nin = 0\nout = in * 2",
+            FindingKind::Circle,
+            "'a' depends on itself at one time: a \u{2192} b \u{2192} m\u{b7}out \u{2192} m\u{b7}in \u{2192} a",
+        ),
         (
             "x = x",
             FindingKind::Circle,
@@ -275,6 +281,12 @@ fn what_is_wrong_with_arrays() {
                 "y = n[1]",
                 Dimensions,
                 "'n' has no dimensions, but 1 subscript is given",
+            ),
+            // In a sum that an equation over one of them has (#781).
+            (
+                "dim E = 2\nm[D,E] = 1\ny[D] = SUM(m[D,*]) + SUM(m[*])",
+                Dimensions,
+                "'m' has 2 dimensions, but 1 subscript is given",
             ),
             ("y = x[3]", Subscript, "the dimension has 2 elements"),
             ("y = x[@3]", Subscript, "the dimension has 2 elements"),

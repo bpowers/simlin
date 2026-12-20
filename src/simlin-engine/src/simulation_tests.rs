@@ -584,6 +584,17 @@ fn an_array_of_one_element_is_named_as_a_value() {
     assert_eq!(names, ["a", "b", "c[north,r1]", "c[north,r2]"]);
 }
 
+/// A variable is over a dimension however either's name is written, and so is a
+/// subscript (GH #1018).
+#[test]
+fn a_dimension_goes_by_its_name_in_any_case() {
+    let project = TestProject::new("cases")
+        .named_dimension("Dim A", &["a1", "a2"])
+        .array_aux("x[dim_a]", "2 * Dim_A")
+        .array_aux("y[DIM A]", "x[dim_A] + 1");
+    assert_eq!(project.series("y[a2]")[0], 5.0);
+}
+
 /// The names of the values of a model with a variable of this name.
 ///
 /// What is a name, and which names are one, is decided twice: by simlin-base for

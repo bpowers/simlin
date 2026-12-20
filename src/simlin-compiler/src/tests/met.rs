@@ -324,6 +324,41 @@ fn a_stock_starts_by_what_a_module_gives() {
     check(&rows);
 }
 
+/// An initial equation can call what the equation itself calls, and each has its own
+/// state (1034).
+#[test]
+fn an_initial_equation_has_functions_of_its_own() {
+    met(
+        "a = TIME + 1\nb = 2 * TIME + 3\ndim D = p q",
+        &[
+            (
+                1034,
+                "y = PREVIOUS(b * 3, 0)\ninit y = PREVIOUS(a * 2, 7)\nstock s = y",
+                "y",
+                &[0.0, 9.0, 15.0],
+            ),
+            (
+                1034,
+                "y = PREVIOUS(b * 3, 0)\ninit y = PREVIOUS(a * 2, 7)\nstock s = y",
+                "s",
+                &[7.0],
+            ),
+            (
+                1034,
+                "y[D] = SMTH1(b * D, 2)\ninit y[D] = SMTH1(a * D, 2)\nstock s[D] = y",
+                "y[q]",
+                &[6.0, 6.0, 8.0],
+            ),
+            (
+                1034,
+                "y[D] = SMTH1(b * D, 2)\ninit y[D] = SMTH1(a * D, 2)\nstock s[D] = y",
+                "s[q]",
+                &[2.0],
+            ),
+        ],
+    );
+}
+
 /// An equation for no element is told, each with its name, and so is each element
 /// that has none (905).
 #[test]
