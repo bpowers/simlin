@@ -85,6 +85,7 @@ What holds there:
   `Flat::finding` names the variable that a person wrote, in the model they wrote it in, once however many uses that model has.
 - **Every element is as if it had been written out.**
   An array equation means its elements' equations; `tests/written_out.rs` holds random models to that, a hundred in the suite and 50,000 as a gate.
+  `tests/lined_up.rs` holds the functions that give arrays to the same with a variable for each argument, for arrays over every dimension that goes with the equation's.
   When a part of the language that arrays can have is added, add it to the generator there.
   What each is written out to is also worked out by `tests/reader.rs`, which shares no code with the crate: keep it so, and what it knows to what those texts have.
 - **What is checked is checked of each.**

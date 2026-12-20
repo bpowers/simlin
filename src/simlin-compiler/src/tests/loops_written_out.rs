@@ -44,8 +44,10 @@ fn reached(n: usize, links: &[(usize, usize)]) -> Vec<Vec<bool>> {
 }
 
 /// The links between nodes that are not `hidden`, with the strongest way at each
-/// step through the hidden ones as one for each lot of them that touch.
-fn ways(links: &[Link], stocks: &[bool], hidden: &dyn Fn(usize) -> bool) -> Vec<Link> {
+/// step through the hidden ones as one for each lot of them that touch. Of two that are
+/// as strong and go opposite ways either is the strongest, and the step is not `clear`.
+fn ways(s: &mut Scored, hidden: &dyn Fn(usize) -> bool) -> Vec<Link> {
+    let (links, stocks) = (&s.links, &s.stocks);
     let all = stocks.len();
     let active: Vec<_> = links
         .iter()
@@ -82,7 +84,10 @@ fn ways(links: &[Link], stocks: &[bool], hidden: &dyn Fn(usize) -> bool) -> Vec<
                 }
                 let key = (l.from, next.to, part(l.to));
                 let best = through.entry(key).or_insert_with(|| vec![0.0; score.len()]);
-                for (best, score) in best.iter_mut().zip(score) {
+                for ((best, score), clear) in best.iter_mut().zip(score).zip(&mut s.clear) {
+                    if acts(score) && (score + *best).abs() <= 1e-9 * score.abs() {
+                        *clear = false;
+                    }
                     if score.abs() > best.abs() {
                         *best = score;
                     }
@@ -110,8 +115,9 @@ struct Told {
 }
 
 /// Every loop by the definition, or nothing where there are too many to try.
-fn by_definition(s: &Scored) -> Option<Vec<Told>> {
-    let ways = ways(&s.links, &s.stocks, &|v| v >= s.names.len());
+fn by_definition(s: &mut Scored) -> Option<Vec<Told>> {
+    let n = s.names.len();
+    let ways = ways(s, &|v| v >= n);
     let mut found: Vec<Told> = Vec::new();
     for root in 0..s.names.len() {
         let mut todo = vec![(root, vec![root], vec![1.0; s.clear.len()])];
@@ -145,8 +151,9 @@ fn by_definition(s: &Scored) -> Option<Vec<Told>> {
 /// make of an element of the other together, by every way through the reductions
 /// of its equation, on average over the elements that any variable makes something
 /// of.
-fn between_variables(s: &Scored, run: &Run) -> BTreeMap<(String, String), Vec<f64>> {
+fn between_variables(s: &mut Scored, run: &Run) -> BTreeMap<(String, String), Vec<f64>> {
     let (n, steps) = (s.names.len(), s.clear.len());
+    let links = ways(s, &|v| v >= n);
     // What an element is written out as, and what it is an element of.
     let written = |name: &str| name.replace(['[', ','], "_").replace(']', "");
     let of: BTreeMap<String, String> = run
@@ -159,7 +166,6 @@ fn between_variables(s: &Scored, run: &Run) -> BTreeMap<(String, String), Vec<f6
         })
         .collect();
     let is_node = |v: usize| s.names[v].starts_with("node_");
-    let links = ways(&s.links, &s.stocks, &|v| v >= n);
     // By the source, and the element: the sum of what there is and of its size.
     let mut made: BTreeMap<(&String, usize), Vec<(f64, f64)>> = BTreeMap::new();
     let mut todo: Vec<(usize, usize, Vec<f64>)> = links
@@ -340,7 +346,7 @@ fn held(
     let ours = search.finish(&[]);
     let mut scored = scores(written_out, given);
     // One that does not move is told by its structure.
-    let theirs = by_definition(&scored).filter(|_| !ours.structure)?;
+    let theirs = by_definition(&mut scored).filter(|_| !ours.structure)?;
 
     // Where a change may be no more than rounding, whether it is nothing depends
     // on the order that numbers are added in.
@@ -425,7 +431,7 @@ fn held(
         .into_iter()
         .map(|l| ((l.from, l.to), at_clear(&l.score)))
         .collect();
-    let mut theirs_of = between_variables(&scored, run);
+    let mut theirs_of = between_variables(&mut scored, run);
     theirs_of.retain(|_, score| some(score));
     let either: BTreeSet<_> = ours_of.keys().chain(theirs_of.keys()).collect();
     for name in either {

@@ -11,6 +11,7 @@ mod elements;
 mod findings;
 mod issues;
 mod large;
+mod lined_up;
 mod loops;
 mod loops_written_out;
 mod many_conveyors;

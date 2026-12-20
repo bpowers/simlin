@@ -37,76 +37,92 @@ use crate::table::Mode;
 /// no more signs are known.
 const WORK: u64 = 5_000_000;
 
-/// The least and the most that a value can be.
+/// The least and the most that a value can be, and whether it can be no number: that
+/// is neither more nor less than anything, and holds as a condition. A stock is a
+/// number, or nothing would be known of what reads one.
 #[derive(Clone, Copy, PartialEq, Debug)]
-struct Range(f64, f64);
+struct Range(f64, f64, bool);
 
-const ANY: Range = Range(f64::NEG_INFINITY, f64::INFINITY);
-const TRUTH: Range = Range(0.0, 1.0);
+const ANY: Range = Range(f64::NEG_INFINITY, f64::INFINITY, false);
+const ANY_OR_NONE: Range = Range(f64::NEG_INFINITY, f64::INFINITY, true);
+const TRUTH: Range = Range(0.0, 1.0, false);
 
 impl Range {
     fn one(v: f64) -> Range {
-        Range(v, v).tidy()
+        Range::of([v])
     }
 
     /// Where an end is no number, nothing is known of it.
     fn tidy(self) -> Range {
         let or = |v: f64, other: f64| if v.is_nan() { other } else { v };
-        Range(or(self.0, ANY.0), or(self.1, ANY.1))
+        Range(or(self.0, ANY.0), or(self.1, ANY.1), self.2)
+    }
+
+    /// The same, of what is no number if something else is none.
+    fn unless(self, is_none: bool) -> Range {
+        Range(self.0, self.1, self.2 || is_none)
+    }
+
+    fn is_zero(self) -> bool {
+        self.0 == 0.0 && self.1 == 0.0
+    }
+
+    fn has(self, v: f64) -> bool {
+        self.0 <= v && v <= self.1
     }
 
     fn of(values: impl IntoIterator<Item = f64>) -> Range {
-        let mut all = Range(f64::INFINITY, f64::NEG_INFINITY);
+        let mut all = Range(f64::INFINITY, f64::NEG_INFINITY, false);
         for v in values {
             if v.is_nan() {
-                return ANY;
+                return ANY_OR_NONE;
             }
-            all = Range(all.0.min(v), all.1.max(v));
+            all = Range(all.0.min(v), all.1.max(v), false);
         }
         if all.0 > all.1 { ANY } else { all }
     }
 
     fn or(self, other: Range) -> Range {
-        Range(self.0.min(other.0), self.1.max(other.1))
+        Range(self.0.min(other.0), self.1.max(other.1), self.2 || other.2)
     }
 
     /// The value, if there is only one that it can be.
     fn known(self) -> Option<f64> {
-        (self.0 == self.1).then_some(self.0)
+        (self.0 == self.1 && !self.2).then_some(self.0)
     }
 
     /// What a function that only goes up gives.
     fn up(self, f: impl Fn(f64) -> f64) -> Range {
-        Range(f(self.0), f(self.1)).tidy()
+        Range(f(self.0), f(self.1), self.2).tidy()
     }
 
     fn negative(self) -> Range {
-        Range(-self.1, -self.0)
+        Range(-self.1, -self.0, self.2)
     }
 
     fn times(self, other: Range) -> Range {
         // Nothing times what has no bound is nothing: the bound is no value.
         let of = |a: f64, b: f64| if a == 0.0 || b == 0.0 { 0.0 } else { a * b };
-        let (Range(a, b), Range(c, d)) = (self, other);
-        Range::of([of(a, c), of(a, d), of(b, c), of(b, d)])
+        let (Range(a, b, _), Range(c, d, _)) = (self, other);
+        Range::of([of(a, c), of(a, d), of(b, c), of(b, d)]).unless(self.2 || other.2)
     }
 
     /// One over it.
     fn over(self) -> Range {
-        if self.0 < 0.0 && self.1 > 0.0 || self == Range(0.0, 0.0) {
+        if self.0 < 0.0 && self.1 > 0.0 || self.is_zero() {
             return ANY;
         }
         // A bound of zero is come to from the side that the values are on.
         let end = |v: f64, side: f64| if v == 0.0 { side } else { 1.0 / v };
-        Range(end(self.1, ANY.0), end(self.0, ANY.1))
+        Range(end(self.1, ANY.0), end(self.0, ANY.1), self.2)
     }
 
     /// The side of zero that `n` such values multiplied are on.
     fn of_many(self, n: u64) -> Range {
         if n == 0 || self.0 >= 0.0 || self.1 <= 0.0 && n.is_multiple_of(2) {
-            Range(0.0, ANY.1)
+            Range(0.0, ANY.1, self.2)
         } else if self.1 <= 0.0 {
-            Range(ANY.0, 0.0)
+            Range(ANY.0, 0.0, self.2)
         } else {
             ANY
         }
@@ -115,9 +131,9 @@ impl Range {
     /// Every number that is on the same side of zero as all of it.
     fn side(self) -> Range {
         if self.0 >= 0.0 && self.1 > 0.0 {
-            Range(0.0, ANY.1)
+            Range(0.0, ANY.1, self.2)
         } else if self.1 <= 0.0 && self.0 < 0.0 {
-            Range(ANY.0, 0.0)
+            Range(ANY.0, 0.0, self.2)
         } else {
             ANY
         }
@@ -125,10 +141,10 @@ impl Range {
 
     /// Whether it holds as a condition, if it always does or never does.
     fn holds(self) -> Option<bool> {
-        if self.0 > 0.0 && truthy(self.0) || self.1 < 0.0 && truthy(self.1) {
+        if self.is_zero() {
+            (!self.2).then_some(false)
+        } else if self.0 > 0.0 && truthy(self.0) || self.1 < 0.0 && truthy(self.1) {
             Some(true)
-        } else if self.0 == 0.0 && self.1 == 0.0 {
-            Some(false)
         } else {
             None
         }
@@ -181,7 +197,7 @@ impl Goes {
 
     /// The way it goes times something.
     fn times(self, by: Range) -> Goes {
-        if by == Range(0.0, 0.0) {
+        if by.is_zero() {
             Goes::default()
         } else if by.0 >= 0.0 {
             self
@@ -379,12 +395,13 @@ impl<'a> Walk<'a> {
             Op::Clock(Clock::Time) => self.time,
             Op::Clock(c) => Range::one(self.least[c as usize]),
             Op::Position(a) => match at[a as usize] {
-                NONE => Range(1.0, f64::from(self.axes[a as usize].len)),
+                NONE => Range(1.0, f64::from(self.axes[a as usize].len), false),
                 p => Range::one(f64::from(p) + 1.0),
             },
-            Op::PositionIn(..) => Range(1.0, ANY.1),
+            Op::PositionIn(..) => Range(1.0, ANY.1, false),
             Op::Load(v, access) => self.load(v, access, at),
-            Op::Nowhere(..) | Op::Select(..) | Op::Array(..) | Op::Belt(..) => ANY,
+            Op::Nowhere(..) | Op::Array(..) => ANY_OR_NONE,
+            Op::Select(..) | Op::Belt(..) => ANY,
             Op::Unary(op, a) => {
                 let a = self.range(a, at);
                 unary(op, a)
@@ -394,7 +411,7 @@ impl<'a> Walk<'a> {
                 binary(op, a, b)
             }
             Op::Ternary(op, a, b, c) => self.ternary(op, [a, b, c], at),
-            Op::Lookup(mode, v, access, _) => {
+            Op::Lookup(mode, v, access, x) => {
                 let mut all = Vec::new();
                 for table in self.tables(v, access, at) {
                     let table = &self.flat.tables[table as usize];
@@ -404,22 +421,43 @@ impl<'a> Walk<'a> {
                     self.work += table.y.len() as u64;
                     all.extend_from_slice(&table.y);
                 }
-                Range::of(all)
+                Range::of(all).unless(self.range(x, at).2)
             }
             Op::Reduce(reducer, along, of) => {
                 let one = self.range(of, at);
                 let n = points(self.axes, along) as f64;
                 match reducer {
-                    Reducer::Sum => one.times(Range(n, n)),
+                    Reducer::Sum => one.times(Range::one(n)),
                     Reducer::Mean | Reducer::Max | Reducer::Min => one,
                     Reducer::Product => one.of_many(points(self.axes, along)),
-                    Reducer::Stddev => Range(0.0, ANY.1),
+                    Reducer::Stddev => Range(0.0, ANY.1, one.2),
                 }
             }
         }
     }
 
     fn load(&mut self, v: VarId, access: Access, at: &At) -> Range {
+        let is_none = self.is_past_an_end(v, access, at);
+        self.element(v, access, at).unless(is_none)
+    }
+
+    /// Whether an access can be of an element that there is none of.
+    fn is_past_an_end(&mut self, v: VarId, access: Access, at: &At) -> bool {
+        let dims = &self.flat.var(v).dims;
+        let indexes = self.flat.exprs.indexes(access).iter().zip(dims);
+        let indexes: Vec<(Index, u32)> = indexes.map(|(&i, d)| (i, d.len)).collect();
+        indexes.into_iter().any(|(index, len)| match index {
+            Index::Computed(x) => {
+                let Range(least, most, is_none) = self.range(x, at);
+                is_none || least < 1.0 || most.floor() > f64::from(len)
+            }
+            Index::Map(a, m) if at[a as usize] == NONE => self.flat.dims.map(m).contains(&NONE),
+            _ => self.position(index, at) == Some(NONE),
+        })
+    }
+
+    /// What an element that there is can be.
+    fn element(&mut self, v: VarId, access: Access, at: &At) -> Range {
         if v == self.moves && self.is_known(v) {
             return self.of[v.0 as usize].side();
         }
@@ -451,9 +489,9 @@ impl<'a> Walk<'a> {
             },
             Ternary::SafeDiv => a.times(b.over()).or(c),
             Ternary::Sshape => b.or(c),
-            Ternary::Pulse => a.times(Range(0.0, ANY.1)),
+            Ternary::Pulse => a.times(Range(0.0, ANY.1, false)),
             Ternary::Ramp => a.times(lasting(binary(Binary::Sub, c, b))),
-            Ternary::Step => a.or(Range(0.0, 0.0)),
+            Ternary::Step => a.or(Range::one(0.0)),
         }
     }
 
@@ -723,7 +761,7 @@ impl<'a> Walk<'a> {
 /// What a ramp's slope is multiplied by, given how long the ramp is: one that ends
 /// before it starts goes the other way.
 fn lasting(long: Range) -> Range {
-    Range(long.0.min(0.0), ANY.1)
+    Range(long.0.min(0.0), ANY.1, long.2)
 }
 
 fn unary(op: Unary, a: Range) -> Range {
@@ -738,14 +776,16 @@ fn unary(op: Unary, a: Range) -> Range {
         },
         Unary::Abs if a.0 >= 0.0 => a,
         Unary::Abs if a.1 <= 0.0 => a.negative(),
-        Unary::Abs => Range(0.0, a.1.max(-a.0)),
-        Unary::Cosh => Range(1.0, ANY.1),
-        Unary::Cos | Unary::Sin => Range(-1.0, 1.0),
+        Unary::Abs => Range(0.0, a.1.max(-a.0), a.2),
+        Unary::Cosh => Range(1.0, ANY.1, a.2),
+        Unary::Cos | Unary::Sin => Range(-1.0, 1.0, a.2),
         Unary::Tan => ANY,
-        Unary::Arccos => Range(0.0, PI),
-        Unary::Arcsin => Range(-PI, PI),
+        Unary::Arccos => Range(0.0, PI, a.2 || a.0 < -1.0 || a.1 > 1.0),
+        Unary::Arcsin => Range(-PI, PI, a.2 || a.0 < -1.0 || a.1 > 1.0),
         // Below zero these are no numbers.
-        Unary::Sqrt | Unary::Ln | Unary::Log10 => Range(a.0.max(0.0), a.1.max(0.0)).up(f),
+        Unary::Sqrt | Unary::Ln | Unary::Log10 => {
+            Range(a.0.max(0.0), a.1.max(0.0), a.2 || a.0 < 0.0).up(f)
+        }
         Unary::Arctan
         | Unary::Exp
         | Unary::Int
@@ -759,26 +799,38 @@ fn unary(op: Unary, a: Range) -> Range {
 
 /// What a condition gives, if it is known to hold or known not to.
 fn truth(holds: bool, fails: bool) -> Range {
-    Range(f64::from(u8::from(holds)), f64::from(u8::from(!fails)))
+    Range(
+        f64::from(u8::from(holds)),
+        f64::from(u8::from(!fails)),
+        false,
+    )
 }
 
 fn binary(op: Binary, a: Range, b: Range) -> Range {
     if let (Some(a), Some(b)) = (a.known(), b.known()) {
         return Range::one(arithmetic::binary(op, a, b));
     }
+    let is_none = a.2 || b.2;
     match op {
-        Binary::Add => Range(a.0 + b.0, a.1 + b.1).tidy(),
-        Binary::Sub => Range(a.0 - b.1, a.1 - b.0).tidy(),
+        Binary::Add => Range(a.0 + b.0, a.1 + b.1, is_none).tidy(),
+        Binary::Sub => Range(a.0 - b.1, a.1 - b.0, is_none).tidy(),
         Binary::Mul => a.times(b),
-        Binary::Div => a.times(b.over()),
-        Binary::Max => Range(a.0.max(b.0), a.1.max(b.1)),
-        Binary::Min => Range(a.0.min(b.0), a.1.min(b.1)),
-        Binary::Pow if a.0 >= 0.0 => Range(0.0, ANY.1),
-        Binary::Pow | Binary::Mod | Binary::Quantum | Binary::Rem => ANY,
-        Binary::Lt => truth(a.1 < b.0, a.0 >= b.1),
-        Binary::Le => truth(a.1 <= b.0, a.0 > b.1),
-        Binary::Gt => truth(a.0 > b.1, a.1 <= b.0),
-        Binary::Ge => truth(a.0 >= b.1, a.1 < b.0),
+        Binary::Div => a.times(b.over()).unless(a.has(0.0) && b.has(0.0)),
+        Binary::Max | Binary::Min => {
+            let one = match op {
+                Binary::Max => Range(a.0.max(b.0), a.1.max(b.1), b.2),
+                _ => Range(a.0.min(b.0), a.1.min(b.1), b.2),
+            };
+            // The second where the first is no number.
+            if a.2 { one.or(b) } else { one }
+        }
+        Binary::Pow if a.0 >= 0.0 => Range(0.0, ANY.1, is_none),
+        Binary::Pow | Binary::Mod => ANY_OR_NONE,
+        Binary::Quantum | Binary::Rem => ANY.unless(is_none),
+        Binary::Lt => truth(!is_none && a.1 < b.0, a.0 >= b.1),
+        Binary::Le => truth(!is_none && a.1 <= b.0, a.0 > b.1),
+        Binary::Gt => truth(!is_none && a.0 > b.1, a.1 <= b.0),
+        Binary::Ge => truth(!is_none && a.0 >= b.1, a.1 < b.0),
         Binary::Eq | Binary::Ne => TRUTH,
         Binary::And | Binary::Or => {
             let (a, b, is_and) = (a.holds(), b.holds(), op == Binary::And);
@@ -872,7 +924,7 @@ fn by_equations(ready: &Ready, history: &History) -> Result<Vec<Goes>, Box<Findi
         let ends = least.iter_mut().zip(&mut most).zip(run.memory());
         ends.for_each(|(ends, &v)| add(ends, v));
     }
-    let time = Range(history.specs.start, history.specs.stop);
+    let time = Range(history.specs.start, history.specs.stop, false);
     let constants = ready.compiled.program().row;
     Ok(Walk::new(ready, least, most, constants, time).links())
 }
@@ -885,6 +937,6 @@ fn by_values(ready: &Ready, run: &Run) -> Vec<Goes> {
         (least, most)
     });
     let (least, most): (Vec<f64>, Vec<f64>) = ends.unzip();
-    let time = Range(least[0], most[0]);
+    let time = Range(least[0], most[0], false);
     Walk::new(ready, least, most, 0, time).links()
 }
