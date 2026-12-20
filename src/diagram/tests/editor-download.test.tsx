@@ -55,12 +55,15 @@ describeWithEngine('a download', () => {
 
   /** What the browser was given to save, by the names it was given. */
   let downloads: Map<string, Blob>;
+  let count = 0;
   beforeEach(() => {
     downloads = new Map();
+    count = 0;
     let last: Blob;
     Object.assign(window.URL, { createObjectURL: (blob: Blob) => ((last = blob), 'blob:'), revokeObjectURL: () => {} });
     rs.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
       downloads.set(this.download, last);
+      count++;
     });
   });
   afterEach(() => Person.leave());
@@ -128,6 +131,7 @@ describeWithEngine('a download', () => {
       expect(await landed).toBe(true);
       await person.controller.whenIdle();
     });
+    expect(count).toBe(1);
     const [name] = downloads.keys();
     expect(await text(name)).toBe(FILE.replace('<eqn>2</eqn>', '<eqn>a * 3</eqn>'));
     expect(screen.getByRole('button', { name: 'Download model' })).toBeDefined();
