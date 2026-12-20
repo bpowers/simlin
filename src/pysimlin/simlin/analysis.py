@@ -218,7 +218,9 @@ class Link:
         valid = self.score[~np.isnan(self.score)]
         if valid.size == 0:
             return float("nan")
-        return float(valid.max())
+        # Not `valid.max()`: numpy's types for the method need Python 3.12, and
+        # mypy checks for 3.11.
+        return float(np.max(valid))
 
 
 def links_by_target(links: Iterable[Link]) -> dict[str, tuple[Link, ...]]:

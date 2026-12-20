@@ -187,7 +187,7 @@ def _kernel_dispatch() -> Dispatch | None:
         from IPython.core.getipython import get_ipython
     except ImportError:  # pragma: no cover - IPython is an anywidget dependency
         return None
-    return dispatch_for_shell(get_ipython())  # type: ignore[no-untyped-call]
+    return dispatch_for_shell(get_ipython())
 
 
 def _describe(exc: BaseException) -> str:
