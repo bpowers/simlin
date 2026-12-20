@@ -24,14 +24,14 @@ pub type ElementName = String;
 /// Probe one with an identifier or with a `&str` of the canonical name; both find the
 /// same entry, since an identifier hashes as its string does.
 ///
-/// FxHash is not keyed, so whoever chooses the keys can make them collide, and these
-/// are names out of a model file. A model is worked on for the person who gave it, who
-/// can slow down only their own work. Do not use it for a map whose keys come from
-/// anyone else.
+/// In a release build the hash has no key of its own, so whoever chooses the names can
+/// make them collide, and these are names out of a model file. A model is worked on for
+/// the person who gave it, who can slow down only their own work. Do not use it for a
+/// map whose keys come from anyone else.
 pub type IdentMap<K, V> = std::collections::HashMap<K, V, IdentBuildHasher>;
 
-/// How [`IdentMap`] hashes: FxHash in a release build, and std's randomly keyed
-/// SipHash in a build with debug assertions.
+/// How [`IdentMap`] hashes: as std does, with a random key in a build with debug
+/// assertions and with none in a release build.
 ///
 /// What a person is given must not depend on a map's order, and the tests that hold us
 /// to that make the same thing twice and compare
@@ -46,10 +46,7 @@ pub struct IdentBuildHasher {
 }
 
 impl std::hash::BuildHasher for IdentBuildHasher {
-    #[cfg(debug_assertions)]
     type Hasher = std::hash::DefaultHasher;
-    #[cfg(not(debug_assertions))]
-    type Hasher = rustc_hash::FxHasher;
 
     #[cfg(debug_assertions)]
     fn build_hasher(&self) -> Self::Hasher {
@@ -58,7 +55,7 @@ impl std::hash::BuildHasher for IdentBuildHasher {
 
     #[cfg(not(debug_assertions))]
     fn build_hasher(&self) -> Self::Hasher {
-        rustc_hash::FxHasher::default()
+        std::hash::DefaultHasher::new()
     }
 }
 
@@ -1029,7 +1026,7 @@ mod identifier_tests {
             assert_eq!(map.get::<K>(&make("NET FLOW")), Some(&43));
             assert_eq!(map.get::<str>("net_flow"), Some(&43));
             assert_eq!(map.get::<str>("nonexistent"), None);
-            let state = rustc_hash::FxBuildHasher;
+            let state = IdentBuildHasher::default();
             assert_eq!(state.hash_one(make("Net Flow")), state.hash_one("net_flow"));
 
             let names = [

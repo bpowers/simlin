@@ -28,7 +28,7 @@ A run is made by [simlin-compiler](/src/simlin-compiler/CLAUDE.md), which reads 
   `ErrorCode`'s own `Display` is its snake_case name, for the terminal summaries.
   - `canonicalize` lowercases and normalizes a raw name; `Ident<Canonical>`, `CanonicalDimensionName`, and `CanonicalElementName` hold one, and a clone of any shares its text.
     They hash as their string does, which is what lets a map keyed by one be probed with a `&str`.
-    A map keyed by one, by a reference to one, or by a key made of them is `common::IdentMap`, never `HashMap` or the `Fx` aliases; `scripts/lint-project.sh` refuses the other spellings.
+    A map keyed by one, by a reference to one, or by a key made of them is `common::IdentMap`, never `HashMap`; `scripts/lint-project.sh` refuses the other spellings.
     Sub-model variables are addressed as `module·var` (U+00B7).
   - `CanonicalElementName::from_subscript` / `from_parts` is the one place that says what a per-element subscript names (split on commas outside quotes, each part canonicalized, joined with `,`), and every key of an element goes through it.
     Never key one side by canonicalizing the whole subscript.
