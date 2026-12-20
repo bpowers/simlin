@@ -125,6 +125,15 @@ describe('what a worker is asked after an edit', () => {
     expect(links).toEqual(direct.simGetLinks(sims.here));
   });
 
+  it('a scene comes in one buffer that is not copied', async () => {
+    sent.length = 0;
+    const scene = await project.renderScene('main');
+    expect(sent.map(({ type, transferred }) => [type, transferred.length])).toEqual([['projectRenderScene', 1]]);
+    const bytes = direct.projectRenderScene(direct.projectOpenXmile(readFileSync(TEACUP)), 'main');
+    expect(scene).toEqual(JSON.parse(new TextDecoder().decode(bytes)));
+    expect(scene.elements.map(({ kind }) => kind)).toContain('stock');
+  });
+
   it('what each of several variables depends on comes in one message', async () => {
     const names = ['teacup_temperature', 'heat_loss_to_room', 'room_temperature'];
     const oneByOne = [];

@@ -2,162 +2,137 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
-import React from 'react';
-import { renderToString } from 'react-dom/server';
-import { toUint8Array } from '@simlin/core/base64';
+import * as React from 'react';
 
 import './theme.css';
 
-import { Series } from '@simlin/core/common';
-import { at, getOrThrow } from '@simlin/core/collections';
-import { UID, ViewElement, Project, projectFromJson, projectAttachData } from '@simlin/core/datamodel';
-import { Project as EngineProject } from '@simlin/engine';
-import type { JsonProject } from '@simlin/engine';
-import { Canvas, type GestureCommit } from './drawing/Canvas';
+import type { Series } from '@simlin/core/common';
+import { groupSeriesByIdent } from '@simlin/core/datamodel';
+import { Project } from '@simlin/engine';
+import type { Scene, SceneRect } from '@simlin/engine/scene';
 
-interface DiagramProps {
-  isDarkTheme?: boolean;
-  /** Base64-encoded protobuf project bytes. */
-  projectPbBase64?: string;
-  /** Native-format JSON project text (the format Project.serializeJson emits). */
-  projectJson?: string;
-  project?: Project; // Pre-loaded project for SSR
-  data?: ReadonlyMap<string, Series>;
-  /**
-   * Run the model's base case and attach the results as series data
-   * (sparklines) once loaded. Only applies on the async engine-load path
-   * (i.e. when no pre-loaded `project` is supplied), and an explicit `data`
-   * prop takes precedence. A simulation failure degrades to rendering the
-   * diagram without data rather than rendering nothing.
-   */
-  simulate?: boolean;
+import { Contents, contentsOf } from './scene-canvas/Contents';
+import { keepPainted } from './scene-canvas/keep-painted';
+import { fitToScreen, paint, type Marks } from './scene-canvas/paint';
+import { Picture } from './scene-canvas/picture';
+import { themeOf } from './scene-canvas/theme';
+
+import styles from './StaticDiagram.module.css';
+
+type Results = ReadonlyMap<string, readonly Series[]>;
+
+/** What a diagram takes up, with some room around it, as in the engine's SVG of it. */
+function frameOf({ left, top, right, bottom }: SceneRect): { x: number; y: number; width: number; height: number } {
+  const [x, y] = [Math.floor(left) - 10, Math.floor(top) - 10];
+  return { x, y, width: Math.ceil(right - x) + 10, height: Math.ceil(bottom - y) + 10 };
+}
+
+async function resultsOf(project: Project): Promise<Results> {
+  const model = await project.mainModel();
+  const run = await model.run();
+  const time = run.getSeries('time');
+  const series = new Map(run.varNames.map((name) => [name, { name, time, values: run.getSeries(name) }]));
+  await run.dispose();
+  return groupSeriesByIdent(series);
+}
+
+export interface StaticDiagramProps {
+  /** The project as it is stored, or as `Project.serializeJson` of the engine writes it. Another one is another picture: give it a key. */
+  readonly project: Readonly<Uint8Array> | string;
 }
 
 /**
- * Convert a completed run's results into the Series map the Canvas consumes.
- * Every result variable becomes a Series sharing the run's time array.
- * @throws Error when the results contain no `time` series.
+ * The diagram of a project's main model as a still picture, with the results of
+ * a run drawn in it when there are any. It answers to nothing.
  */
-export function runResultsToSeries(results: ReadonlyMap<string, Float64Array>): ReadonlyMap<string, Series> {
-  const time = results.get('time');
-  if (!time) {
-    throw new Error('run results are missing a time series');
-  }
-  const series = new Map<string, Series>();
-  for (const [name, values] of results) {
-    series.set(name, { name, time, values });
-  }
-  return series;
-}
+export function StaticDiagram({ project }: StaticDiagramProps): React.ReactElement | null {
+  const [scene, setScene] = React.useState<Scene | 'failed' | undefined>(undefined);
+  const [results, setResults] = React.useState<Results | undefined>(undefined);
+  const box = React.useRef<HTMLDivElement>(null);
+  const canvas = React.useRef<HTMLCanvasElement>(null);
 
-export function StaticDiagram(props: DiagramProps): React.ReactElement | null {
-  const { isDarkTheme, projectPbBase64, projectJson, project: ssrProject, data, simulate } = props;
-
-  // Seed from the pre-loaded SSR project (attaching data if provided) exactly
-  // once, mirroring the old constructor's one-shot derivation. A lazy
-  // useState initializer matches the constructor-once semantics: it does not
-  // re-run when props change on subsequent renders.
-  const [project, setProject] = React.useState<Project | undefined>(() => {
-    let initial = ssrProject;
-    if (initial && data !== undefined) {
-      initial = projectAttachData(initial, data, 'main');
-    }
-    return initial;
-  });
-
-  // Async load when there is no pre-loaded project (i.e. not SSR), replacing
-  // componentDidMount. A `cancelled` flag guards the post-await setState so a
-  // StrictMode mount/unmount/mount cycle (or any unmount mid-load) does not
-  // update state on an unmounted tree.
   React.useEffect(() => {
-    if (project) {
-      return undefined;
-    }
-    let cancelled = false;
-    void (async () => {
-      const engineProject =
-        projectJson !== undefined
-          ? await EngineProject.openJson(projectJson)
-          : await EngineProject.openProtobuf(toUint8Array(projectPbBase64 ?? ''));
-      const json = JSON.parse(await engineProject.serializeJson()) as JsonProject;
-      let loaded = projectFromJson(json);
-
-      // An explicit data prop wins; otherwise simulate the base case so the
-      // embed can show results without precomputed series. A model that fails
-      // to simulate still renders as a plain diagram.
-      let attach = data;
-      if (attach === undefined && simulate) {
-        try {
-          const model = await engineProject.mainModel();
-          const run = await model.run();
-          attach = runResultsToSeries(run.results);
-        } catch (err) {
-          console.error('StaticDiagram: simulation failed, rendering without data:', err);
+    let gone = false;
+    const show = async (): Promise<void> => {
+      const opened = await (typeof project === 'string'
+        ? Project.openJson(project)
+        : Project.openProtobuf(project as Uint8Array));
+      try {
+        const drawn = await opened.renderScene('main');
+        if (gone) {
+          return;
         }
+        setScene(drawn);
+        // A model that cannot run is drawn without results.
+        const ran = (await opened.isSimulatable()) ? await resultsOf(opened) : undefined;
+        if (!gone) {
+          setResults(ran);
+        }
+      } finally {
+        await opened.dispose();
       }
-      await engineProject.dispose();
-
-      if (attach !== undefined) {
-        loaded = projectAttachData(loaded, attach, 'main');
-      }
-
-      if (!cancelled) {
-        setProject(loaded);
-      }
-    })();
-    return () => {
-      cancelled = true;
     };
-    // Intentionally empty deps: this effect mirrors componentDidMount -- the
-    // load is keyed to mount, not to prop identity. The SSR seed already
-    // covers the has-project case, and the pb/data inputs are fixed for a
-    // given mounted diagram. (The repo lint config does not enable
-    // react-hooks/exhaustive-deps, so no disable directive is needed.)
-  }, []);
+    show().catch((e: unknown) => {
+      console.error('a diagram could not be shown:', e);
+      if (!gone) {
+        setScene((before) => before ?? 'failed');
+      }
+    });
+    return () => {
+      gone = true;
+    };
+  }, [project]);
 
-  if (!project) {
+  const drawn = scene === 'failed' ? undefined : scene;
+  const frame = drawn && frameOf(drawn.contentBounds ?? { left: 0, top: 0, right: 0, bottom: 0 });
+  React.useLayoutEffect(() => {
+    if (drawn === undefined || frame === undefined) {
+      return;
+    }
+    const [holder, surface] = [box.current!, canvas.current!];
+    const ctx = surface.getContext('2d')!;
+    const picture = new Picture();
+    picture.replace(drawn);
+    const marks: Marks = {
+      selection: new Set(),
+      target: null,
+      box: undefined,
+      naming: undefined,
+      series: (ident) => results?.get(ident),
+      hasWarning: () => false,
+    };
+    const draw = (): void => {
+      const size = { width: holder.clientWidth, height: holder.clientHeight };
+      const zoom = Math.min(size.width / frame.width, size.height / frame.height);
+      if (zoom > 0) {
+        const ratio = fitToScreen(surface, size);
+        paint(ctx, picture, themeOf(holder), { x: -frame.x, y: -frame.y, zoom }, size, ratio, marks);
+      }
+    };
+    draw();
+    const observer = new ResizeObserver(draw);
+    observer.observe(holder);
+    const leaveIt = keepPainted(holder, surface, draw);
+    return () => {
+      observer.disconnect();
+      leaveIt();
+    };
+  }, [drawn, results]);
+
+  if (scene === 'failed') {
+    return (
+      <p className={styles.failed} role="alert">
+        This diagram could not be shown.
+      </p>
+    );
+  }
+  if (drawn === undefined || frame === undefined) {
     return null;
   }
-
-  const canUseDOM = !!(typeof window !== 'undefined' && window.document && window.document.createElement);
-
-  const model = getOrThrow(project.models, 'main');
-
-  const renameVariable = (_oldName: string, _newName: string): void => {};
-  const onSelection = (_selected: ReadonlySet<UID>): void => {};
-  const commitGesture = (_commit: GestureCommit): void => {};
-  const createCb = (_element: ViewElement): void => {};
-  const nullCb = (): void => {};
-
-  const canvasElement = (
-    <Canvas
-      embedded={true}
-      project={project}
-      model={model}
-      view={at(model.views, 0)}
-      selectedTool={undefined}
-      selection={new Set()}
-      onRenameVariable={renameVariable}
-      onSetSelection={onSelection}
-      onCommitGesture={commitGesture}
-      onCreateVariable={createCb}
-      onClearSelectedTool={nullCb}
-      onDeleteSelection={nullCb}
-      onShowVariableDetails={nullCb}
-      onViewBoxChange={nullCb}
-      onDrillIntoModule={nullCb}
-    />
+  return (
+    <div ref={box} className={styles.still} style={{ aspectRatio: `${frame.width} / ${frame.height}` }}>
+      <canvas ref={canvas} aria-hidden />
+      <Contents text={contentsOf(drawn.elements)} />
+    </div>
   );
-
-  // This is the only place in the app that sets data-theme, so dark mode applies
-  // ONLY to the canvas primitives rendered here (themed via theme.css). The
-  // interactive editor chrome and app shell are intentionally light-only for now.
-  const themedCanvas = <div data-theme={isDarkTheme ? 'dark' : undefined}>{canvasElement}</div>;
-
-  if (canUseDOM) {
-    return themedCanvas;
-  } else {
-    renderToString(themedCanvas);
-    return <>{themedCanvas}</>;
-  }
 }

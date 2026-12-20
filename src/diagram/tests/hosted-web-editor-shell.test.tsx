@@ -48,6 +48,16 @@ rs.mock('../Editor', () => ({
   },
 }));
 
+let shown: Readonly<Uint8Array> | string | undefined;
+
+rs.mock('../StaticDiagram', () => ({
+  __esModule: true,
+  StaticDiagram: (p: { project: Readonly<Uint8Array> | string }) => {
+    shown = p.project;
+    return null;
+  },
+}));
+
 // rs.mock is hoisted above the imports, so HostedWebEditor binds to the stub
 // Editor when it is imported here.
 import { HostedWebEditor } from '../HostedWebEditor';
@@ -71,12 +81,12 @@ async function flushDeferredLoad(): Promise<void> {
 // so <Editor> mounts and `captured` holds the wired-up handlers.
 async function renderLoaded(
   fetchImpl: (input: string, init?: RequestInit) => Promise<Response>,
-  props: { readOnlyMode?: boolean } = {},
+  props: { readOnlyMode?: boolean; embedded?: boolean } = {},
 ): Promise<void> {
   captured = undefined;
   (globalThis as unknown as { fetch: typeof fetch }).fetch = rs.fn(fetchImpl) as unknown as typeof fetch;
   await act(async () => {
-    render(<HostedWebEditor username="alice" projectName="climate" baseURL="" readOnlyMode={props.readOnlyMode} />);
+    render(<HostedWebEditor username="alice" projectName="climate" baseURL="" {...props} />);
   });
   await flushDeferredLoad();
 }
@@ -103,6 +113,13 @@ describe('HostedWebEditor shell glue', () => {
 
     expect(captured).toBeDefined();
     expect(captured!.initialProjectVersion).toBe(5);
+  });
+
+  test('shows an embed as a still picture, with no Editor', async () => {
+    cleanup();
+    await renderLoaded(async () => loadedResponse(5), { embedded: true });
+    expect(captured).toBeUndefined();
+    expect(shown).toEqual(new Uint8Array([1, 2, 3]));
   });
 
   describe('the choice of the old diagram editor', () => {

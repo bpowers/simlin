@@ -16,7 +16,6 @@ import { expect, type Page } from '@playwright/test';
 
 import { Project, ready, type JsonModel, type JsonProject } from '@simlin/engine';
 
-const build = path.resolve(__dirname, '..', 'build');
 const TYPES: Readonly<Record<string, string>> = {
   '.css': 'text/css',
   '.html': 'text/html',
@@ -45,16 +44,19 @@ export class Site {
   private constructor(
     private readonly server: http.Server,
     readonly url: string,
+    private readonly build: string,
   ) {}
 
-  static async start(): Promise<Site> {
+  /** Serves the app, or the script that embeds a diagram in someone's page. */
+  static async start(what: 'build' | 'build-component' = 'build'): Promise<Site> {
+    const build = path.resolve(__dirname, '..', what);
     if (!fs.existsSync(path.join(build, 'index.html'))) {
       throw new Error(`missing ${build}; run \`pnpm build\` first`);
     }
     await ready();
     const server = http.createServer((request, response) => site.answer(request, response));
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-    const site = new Site(server, `http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+    const site = new Site(server, `http://127.0.0.1:${(server.address() as AddressInfo).port}`, build);
     return site;
   }
 
@@ -95,8 +97,8 @@ export class Site {
       });
       return;
     }
-    const file = path.join(build, path.extname(url) === '' ? 'index.html' : url);
-    if (!file.startsWith(build) || !fs.existsSync(file)) {
+    const file = path.join(this.build, path.extname(url) === '' ? 'index.html' : url);
+    if (!file.startsWith(this.build) || !fs.existsSync(file)) {
       response.writeHead(404).end();
       return;
     }

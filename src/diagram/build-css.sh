@@ -4,9 +4,8 @@ set -euo pipefail
 # Generate per-CSS-file outputs for the @simlin/diagram build.
 #
 # - `lib/<rel>/<file>.css` is a JavaScript stub exporting an empty proxy.
-#   The Node build (consumed by scripts/debug-diagram-gen.mjs and any
-#   other non-bundler user) imports `.css` modules through the package's
-#   `./*.css` export. Without a stub the import resolves to a literal CSS
+#   The Node build (which the website renders its pages with) imports `.css`
+#   modules through the package's `./*.css` export. Without a stub the import resolves to a literal CSS
 #   file that Node cannot evaluate; the proxy makes
 #   `import styles from "./foo.css"` return an object whose every property
 #   is the empty string, so consumers fall back to whatever class names

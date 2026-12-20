@@ -150,7 +150,8 @@ A host that needs its own keys never to reach the Editor should ensure focus res
 - `arc-utils.ts` -- Arc geometry helpers (`radToDeg`, `degToRad`, arc math)
 - `keyboard-shortcuts.ts` -- Keyboard shortcut handling (`detectUndoRedo`, `isEditableElement`, `isNewlineChord`)
 - `editor-key-scope.ts` -- Pure `editorOwnsKeyEvent` (which Editor instance a document-level key event belongs to, over its `composedPath()`) plus the one page-global slot (`globalThis`, registry symbol) recording the most recently active Editor root, shared by every copy of this module on the page; see the keyboard scoping contract under Hosting Requirements
-- `StaticDiagram.tsx` -- Static (non-interactive) diagram renderer
+- `StaticDiagram.tsx` -- The diagram of a project's main model as a still picture, with the results of a run in it: what `sd-model` embeds and the website show.
+  The scene comes from the project the worker has open (`Project.renderScene`), so a page that only shows a diagram loads one engine; `scene-canvas/` paints it.
 - `unsaved-projects.ts` -- What of this page's projects the server does not have, outside any editor: a project that is left is saved while the person goes on elsewhere (`projectLeft`), the browser asks before the page is closed while there is anything and never otherwise, and what could not be saved is kept for `src/app`'s `UnsavedNotice` to show and for `HostedWebEditor` to open again (`takeBack`).
   A project is opened only once it is done being saved from the last time (`whenClosed`): the server's copy would be the one from before.
 - `project-saver.ts` -- `ProjectSaver`: saves one project, and when that does not go well looks at what the server has, because a version is only a number: the answer to a save can be lost after it was made, and a project deleted and made again under its name starts over at version 1.

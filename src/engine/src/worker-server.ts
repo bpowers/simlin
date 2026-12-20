@@ -282,6 +282,12 @@ export class WorkerServer {
         this.sendBytesWithTransfer(requestId, result);
         return;
       }
+      case 'projectRenderScene': {
+        const handle = this.getProjectHandle(request.handle);
+        const result = this.backend.projectRenderScene(handle, request.modelName);
+        this.sendBytesWithTransfer(requestId, result);
+        return;
+      }
       case 'projectRenderPng': {
         const handle = this.getProjectHandle(request.handle);
         const result = this.backend.projectRenderPng(handle, request.modelName, request.width, request.height);

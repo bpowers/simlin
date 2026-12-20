@@ -174,6 +174,23 @@ function sparklineOf(series: readonly Series[], width: number, height: number): 
   return found;
 }
 
+/**
+ * Gives a canvas a size on the page, and a pixel for each of the screen's there,
+ * so that nothing it is painted with is stretched. Returns how many pixels there
+ * are for each of the page's.
+ */
+export function fitToScreen(surface: HTMLCanvasElement, size: Size): number {
+  const ratio = window.devicePixelRatio || 1;
+  const [width, height] = [Math.round(size.width * ratio), Math.round(size.height * ratio)];
+  if (surface.width !== width || surface.height !== height) {
+    surface.width = width;
+    surface.height = height;
+  }
+  surface.style.width = `${width / ratio}px`;
+  surface.style.height = `${height / ratio}px`;
+  return ratio;
+}
+
 /** Paints what is in sight of a diagram. `ratio` is the screen's pixels for each of the page's. */
 export function paint(
   ctx: CanvasRenderingContext2D,

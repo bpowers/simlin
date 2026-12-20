@@ -59,13 +59,6 @@
   word-break: break-word;
 }
 
-/* Embedded variant of the loaded-editor wrapper: positioned (but otherwise
-   layout-neutral) so the absolutely-positioned save banner anchors to the
-   embed element instead of the host page, mirroring .centerEmbedded. */
-.embedHost {
-  position: relative;
-}
-
 /* Persistent save-failure surface (issue #928). Floats over the canvas without
    blocking editing; bottom-center belongs to the transient toast viewport, and
    a full-viewport overlay would hide the very work the user needs to keep.

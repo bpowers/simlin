@@ -28,6 +28,7 @@ import {
   SIMLIN_VARTYPE_AUX,
   SIMLIN_VARTYPE_MODULE,
 } from '../src';
+import { DiagramDocument } from '../src/diagram-document';
 import type { JsonStock, JsonFlow, JsonAuxiliary, JsonProject } from '../src/json-types';
 
 // Helper to load the WASM module
@@ -160,6 +161,19 @@ describe('High-Level API', () => {
       expect(typeof svgString).toBe('string');
       expect(svgString).toContain('<svg');
 
+      await project.dispose();
+    });
+
+    it('should render a scene, as the synchronous document does', async () => {
+      const project = await openTestProject();
+
+      const scene = await project.renderScene('main');
+      const document = DiagramDocument.open(await project.serializeProtobuf());
+      expect(scene.elements.length).toBeGreaterThan(0);
+      expect(scene).toEqual(document.scene('main'));
+      await expect(project.renderScene('no such model')).rejects.toThrow();
+
+      document.dispose();
       await project.dispose();
     });
 

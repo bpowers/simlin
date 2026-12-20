@@ -23,6 +23,7 @@ import {
 // window.location.assign is itself non-spyable).
 import * as core from './hosted-web-editor-core';
 import { ProjectSaver } from './project-saver';
+import { StaticDiagram } from './StaticDiagram';
 import { discard, projectLeft, setUnsaved, takeBack, whenClosed, type KeptProject } from './unsaved-projects';
 
 import styles from './HostedWebEditor.module.css';
@@ -402,20 +403,23 @@ export function HostedWebEditor(props: HostedWebEditorProps): React.ReactElement
     );
   };
 
-  // Embedded hosts get a positioned (but otherwise layout-neutral) wrapper so
-  // the absolutely-positioned save banner anchors to the embed element instead
-  // of escaping to the page, mirroring the .centerEmbedded rationale.
-  const classNames = embedded ? styles.embedHost : styles.bg;
+  const boundary = { resetKey: `${username}/${projectName}`, context: { project: `${username}/${projectName}` } };
+  if (embedded) {
+    return (
+      <ErrorBoundary {...boundary}>
+        <StaticDiagram project={projectBinary} />
+      </ErrorBoundary>
+    );
+  }
 
   return (
-    <div className={classNames}>
-      <ErrorBoundary resetKey={`${username}/${projectName}`} context={{ project: `${username}/${projectName}` }}>
+    <div className={styles.bg}>
+      <ErrorBoundary {...boundary}>
         <Editor
           inputFormat="protobuf"
           initialProjectBinary={projectBinary}
           initialProjectVersion={projectVersion}
           name={projectName}
-          embedded={embedded}
           initialProjectUnsaved={takenBack}
           onSave={handleSave}
           onUnsaved={readOnlyMode ? undefined : handleUnsaved}

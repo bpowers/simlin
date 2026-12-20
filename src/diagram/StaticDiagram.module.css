@@ -1,0 +1,24 @@
+/* As wide as there is room for and as high as that makes it (it is given the
+   diagram's proportions), or in a box of a set height as large as fits. The
+   colour is there to be heard changing with the theme (scene-canvas/keep-painted.ts). */
+.still {
+  width: 100%;
+  height: 100%;
+  /* So that the canvas in it does not keep it from getting smaller. */
+  overflow: hidden;
+  color: var(--color-black);
+  transition: color 1ms;
+}
+
+.still canvas {
+  display: block;
+}
+
+.failed {
+  margin: 0;
+  padding: var(--spacing-2);
+  font-family: var(--font-family-base);
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--color-text-muted);
+}
