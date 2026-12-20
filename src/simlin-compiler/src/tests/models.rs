@@ -89,12 +89,6 @@ fn modules_are_one_flat_model() {
             "x",
             &[5.0],
         ),
-        // The element of a dimension, where a module has the dimension's name.
-        (
-            "dim m = p q\nmodule m = sub\nx = m.q * 10 + m.r\nmodel sub\nq = 7\nr = 1",
-            "x",
-            &[21.0],
-        ),
         // An array goes to a port over the same dimension.
         (
             "dim D = a b\nk[D] = D\nmodule m = sub p<-k\nx = SUM(m.p[*])\nmodel sub\np[D] = 0",

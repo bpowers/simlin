@@ -973,7 +973,7 @@ fn an_allocation_by_priorities_in_another_order() {
                 r#"<aux name="demand"><dimensions><dim name="Farm"/></dimensions><eqn>10</eqn></aux>
 <aux name="want"><dimensions><dim name="Row"/><dim name="Col"/></dimensions><eqn>10</eqn></aux>
 <aux name="first"><dimensions><dim name="Col"/></dimensions><eqn>4 - Col</eqn></aux>
-<aux name="turned"><dimensions><dim name="Col"/><dim name="Row"/></dimensions><eqn>4 - Col</eqn></aux>
+<aux name="flipped"><dimensions><dim name="Col"/><dim name="Row"/></dimensions><eqn>4 - Col</eqn></aux>
 {variables}"#
             ),
             "",
@@ -1001,7 +1001,7 @@ fn an_allocation_by_priorities_in_another_order() {
         &[("t[2,1]", &[10.0; 3]), ("t[2,3]", &[0.0; 3])],
     );
     assert_computes(
-        &of("ALLOCATE_BY_PRIORITY(want[*,*], turned[*,*], 0, 1, 10)"),
+        &of("ALLOCATE_BY_PRIORITY(want[*,*], flipped[*,*], 0, 1, 10)"),
         &[("t[2,1]", &[10.0; 3]), ("t[2,3]", &[0.0; 3])],
     );
 }

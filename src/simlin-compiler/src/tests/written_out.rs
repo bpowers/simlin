@@ -1280,16 +1280,16 @@ impl Model {
             self.clock
         );
         let all: Vec<String> = (0..self.vars.len()).map(|v| self.in_arrays(v)).collect();
-        let functions = "model plus(p, q) = o\np = 0\nq = 0\no = p + q\nmodel lag(p) = o\np = 0\no = PREVIOUS(p, 2)\n";
+        let functions = "model plus(one, two) = sum\none = 0\ntwo = 0\nsum = one + two\nmodel lag(one) = was\none = 0\nwas = PREVIOUS(one, 2)\n";
         let Some(inside) = self.in_module else {
             return out + &all.concat() + functions;
         };
         // What the variable in the module reads comes to it by ports of the same
         // names, and what is outside reads it by the module's.
         let name = &self.vars[inside].name;
-        let (mut module, mut ports) = ("module m = sub".to_string(), String::new());
+        let (mut module, mut ports) = ("module inner = sub".to_string(), String::new());
         for (v, var) in self.vars.iter().enumerate().filter(|(v, _)| *v != inside) {
-            out += &all[v].replace(name, &format!("m.{name}"));
+            out += &all[v].replace(name, &format!("inner.{name}"));
             if all[inside].contains(&var.name) {
                 module += &format!(" {0}<-{0}", var.name);
                 ports += &format!("{} = 0\n", self.over(var));
@@ -1518,14 +1518,14 @@ pub fn values(
     // a second name.
     let mut values = run.compiled().values();
     let is_port = |n: &str| {
-        let name = n.strip_prefix("m\u{b7}");
+        let name = n.strip_prefix("inner\u{b7}");
         name.is_some_and(|name| values.iter().any(|v| v.0 == name))
     };
     let ports: Vec<bool> = values.iter().map(|v| is_port(&v.0)).collect();
     let mut kept = ports.iter();
     values.retain(|_| !kept.next().unwrap());
     let name = |n: &str| {
-        n.replace("m\u{b7}", "")
+        n.replace("inner\u{b7}", "")
             .replace(['[', ','], "_")
             .replace(']', "")
     };

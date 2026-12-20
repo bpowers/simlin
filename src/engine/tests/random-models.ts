@@ -238,8 +238,8 @@ class Writer {
     for (let i = 0; i < 3; i++) {
       this.add(`k${i}`, [], { equation: random.pick(['0', '1', '2', '-0.5', '0.1', '1e-17', '3']) });
     }
-    this.value('d', ['D'], () => `(D * ${random.pick(PLAIN)} + ${random.pick(PLAIN)})`);
-    this.value('e', ['E'], () => random.pick(PLAIN));
+    this.value('rows', ['D'], () => `(D * ${random.pick(PLAIN)} + ${random.pick(PLAIN)})`);
+    this.value('cols', ['E'], () => random.pick(PLAIN));
     const shapes = [[], [], ['D'], ['D'], ['E'], ['E', 'D'], ['D', 'E']];
     const hasConveyors = random.oneIn(4);
     for (let i = 0; i < 4 + random.below(5); i++) {
@@ -316,7 +316,7 @@ export function everyOperation(): string {
     graphicalFunction: { points, kind: ['continuous', 'continuous', 'extrapolate'][i] },
   }));
   auxiliaries.push({ name: 'curves', arrayedEquation: { dimensions: ['Curve'], elements: curves } });
-  auxiliaries.push({ name: 'curve', equation: '1 + TIME' });
+  auxiliaries.push({ name: 'nth', equation: '1 + TIME' });
   // Not known before the run, which would leave nothing to work out; and a number times 1
   // is the same number.
   auxiliaries.push({ name: 'unit', equation: '1 + TIME - TIME' });
@@ -328,7 +328,7 @@ export function everyOperation(): string {
       for (const table of ['continuous', 'discrete', 'extrapolate', 'one']) {
         add(`${f}(${table}, ${a} * unit)`);
       }
-      add(`${f}(curves[curve], ${a} * unit)`);
+      add(`${f}(curves[nth], ${a} * unit)`);
     }
     for (const b of [...names, ...odd.filter((n) => !n.startsWith('('))]) {
       for (const op of new Set(BINARY)) {

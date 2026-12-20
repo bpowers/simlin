@@ -1378,7 +1378,7 @@ fn a_row_that_was_not_scored_has_the_value_of_the_last_one_that_was() {
 /// of them by rounding is all that happens to the target.
 #[test]
 fn ways_that_cancel_but_for_rounding_are_no_effect() {
-    let text = "dim W = a b c\nrun 0 to 6 by 1\nstock s = 10 + f\nf = 0.3 * s\nw[W.a] = 0.1\nw[W.b] = 0.2\nw[W.c] = 0.3\ny = SUM(w[*] * s) - 0.6 * s\nz = SUM(w[*] * s) - 0.1 * s";
+    let text = "dim Way = a b c\nrun 0 to 6 by 1\nstock s = 10 + f\nf = 0.3 * s\nw[Way.a] = 0.1\nw[Way.b] = 0.2\nw[Way.c] = 0.3\ny = SUM(w[*] * s) - 0.6 * s\nz = SUM(w[*] * s) - 0.1 * s";
     let mut run = ready(text);
     run.to_end().unwrap();
     let y = series(&run, "y");

@@ -213,19 +213,12 @@ fn an_element_is_read_by_its_name() {
                 "y[s]",
                 &[20.0],
             ),
-            // A variable has the name of a dimension.
-            (
-                1050,
-                "dim O = a b\no[O] = O * 5\ny[O] = PREVIOUS(o[O])",
-                "y[b]",
-                &[0.0, 10.0],
-            ),
             // As many dimensions as the array has, one of them a part by numbers.
             (
                 0,
                 "dim X = 3\ndim Y = 3\ndim Z = 3\ndim W = 2\nc[X,Y,Z] = X * 100 + Y * 10 + Z\n\
-                 y[X,Y,W] = c[*, *, 2:3]",
-                "y[2,1,2]",
+                 some[X,Y,W] = c[*, *, 2:3]",
+                "some[2,1,2]",
                 &[213.0],
             ),
         ],

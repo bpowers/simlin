@@ -307,7 +307,7 @@ fn a_name_no_subscript_says_is_left_as_it_is_with_a_warning() {
 
 /// An array Vensim has no form of is left as the model writes it, so that the
 /// file still opens; and so is a name that is a variable's and its dimension's,
-/// which the equation reads as the number of an element.
+/// which no model runs with.
 #[test]
 fn a_transposed_array_and_a_dimensions_name_are_left_as_they_are() {
     let of_both = project().array_aux("b[b]", "b * 13");
@@ -317,10 +317,7 @@ fn a_transposed_array_and_a_dimensions_name_are_left_as_they_are() {
         let save = saved(&project);
         let written = format!("{} = {equation}", target.replace(", ", ","));
         assert_eq!(equations_of(&save, "c"), [written]);
-        let back = parse_mdl(&save).expect("the save reads");
-        if !equation.contains('\'') {
-            assert_eq!(values(&project, "c"), values(&back, "c"), "{save}");
-        }
+        parse_mdl(&save).expect("the save reads");
     }
 }
 

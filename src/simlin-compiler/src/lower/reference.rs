@@ -505,10 +505,8 @@ impl Lower<'_> {
         }
         if let Node::Name(s) = node
             && let Some(spelled) = self.flat.dims.named(s)
-            && let Some(found) =
-                self.dimension_subscript(cx, v, d, (s, spelled), read, claimed, span)?
         {
-            return Ok(found);
+            return self.dimension_subscript(cx, v, d, (s, spelled), read, claimed, span);
         }
         let x = self.in_subscript(cx, d.dim, n, read)?;
         Ok(Subscript::At(self.computed(x, d)))
@@ -534,8 +532,7 @@ impl Lower<'_> {
     }
 
     /// A dimension named for a subscript: where the equation is along it, or
-    /// all of it. `None` where it is the name of a variable too and the
-    /// equation is not over it.
+    /// all of it.
     #[expect(
         clippy::too_many_arguments,
         reason = "each is a different thing, and a struct for them would have one use"
@@ -549,11 +546,11 @@ impl Lower<'_> {
         read: Read,
         claimed: &mut Vec<usize>,
         span: Span,
-    ) -> Lowered<Option<Subscript>> {
+    ) -> Lowered<Subscript> {
         let found = self.named_by(cx, spelled, claimed);
         if read == Read::Elements && found.is_none() {
             if spelled == d.dim {
-                return Ok(Some(Subscript::Star(Star::all(d))));
+                return Ok(Subscript::Star(Star::all(d)));
             }
             // The elements of the dimension it names, in that one's order. That
             // the numbers of a sort or a rank then count along that part, and
@@ -568,23 +565,18 @@ impl Lower<'_> {
                 );
             };
             let len = self.flat.dims.len(spelled);
-            return Ok(Some(Subscript::Star(Star {
+            return Ok(Subscript::Star(Star {
                 dim: spelled,
                 len,
                 map: Some(map),
                 range: None,
-            })));
+            }));
         }
         if let Some(j) = found {
             claimed.push(j);
             let a = cx.active[j];
             let map = self.flat.dims.read(d.dim, spelled, a.dim, &self.names);
-            return Ok(Some(Subscript::At(
-                self.index_on(cx, a, map, d, v, false, span)?,
-            )));
-        }
-        if self.find(cx.scope, name).is_some() {
-            return Ok(None);
+            return Ok(Subscript::At(self.index_on(cx, a, map, d, v, false, span)?));
         }
         not_over(self.names.str(name), span)
     }

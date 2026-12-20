@@ -79,7 +79,7 @@ fn model(typed: &[(Place, &str)]) -> Project {
             .replace('>', "&gt;");
         let is_in_module = matches!(place, Place::InModule | Place::EachInModule);
         let (variables, path) = if is_in_module {
-            (&mut sub, format!("sub.{t}"))
+            (&mut sub, format!("inner.{t}"))
         } else {
             (&mut main, t.clone())
         };
@@ -134,8 +134,8 @@ fn model(typed: &[(Place, &str)]) -> Project {
 <aux name="nn">{n}<eqn>N</eqn></aux><aux name="pp">{profile}<eqn>Kind</eqn></aux>
 <aux name="i"><eqn>1 + TIME</eqn></aux><aux name="tab"><eqn>0</eqn>{table}</aux>
 <stock name="s"><eqn>5</eqn><inflow>into</inflow>{inflows}</stock><flow name="into"><eqn>0.1 * s</eqn></flow>
-<module name="sub"><connect to="sub.given" from="i"/></module>{main}</variables></model>
-<model name="sub"><variables><aux name="given" access="input"><eqn>0</eqn></aux>
+<module name="inner"><connect to="inner.given" from="i"/></module>{main}</variables></model>
+<model name="inner"><variables><aux name="given" access="input"><eqn>0</eqn></aux>
 <aux name="v">{e}<eqn>E * given</eqn></aux><aux name="w">{e}<eqn>4 - E</eqn></aux>
 <aux name="pp">{profile}<eqn>Kind</eqn></aux><aux name="out"><eqn>given * 2</eqn></aux>{sub}</variables></model></xmile>"#,
         d = over(&["D"]),

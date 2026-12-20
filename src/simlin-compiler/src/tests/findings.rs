@@ -387,6 +387,38 @@ fn what_is_wrong_with_arrays() {
     );
 }
 
+/// A variable with the name of a dimension would be the one here and the other there: an
+/// equation over the dimension reads `other` as its place along it, whatever the
+/// variable is. It is told where it is defined, of whatever kind it is and in whatever
+/// model, and of the compiler's own functions nothing is.
+#[test]
+fn a_variable_with_the_name_of_a_dimension_is_refused() {
+    let says = "'Other' is the name of a dimension too: give one of the two another name";
+    for (text, model) in [
+        ("other[Other] = 1\ny[Other] = other", "main"),
+        ("other = 1\ny = other", "main"),
+        ("\"OTHER\" = 1", "main"),
+        ("stock other = 1 + y\ny = 1", "main"),
+        ("table other = (0,1) (1,2)\ny = other(1)", "main"),
+        ("module other = sub\nmodel sub\nx = 1", "main"),
+        ("module m = sub\nmodel sub\nother = 1", "sub"),
+        ("y = f(1)\nmodel f(other) = o\nother = 0\no = other", "f"),
+    ] {
+        let found = check(&text::read(&format!("dim Other = a b\n{text}")).0).findings;
+        let told: Vec<_> = found.iter().filter(|f| f.kind == Duplicate).collect();
+        let [one] = &told[..] else {
+            panic!("{text}: {found:?}")
+        };
+        assert_eq!((&one.message[..], &one.model[..]), (says, model), "{text}");
+        let named = one.variable.as_deref().unwrap_or_default();
+        assert_eq!(crate::names::canonicalize(named), "other", "{text}");
+    }
+    // Its elements' names are another matter, and so are the names in a trend.
+    let text =
+        "dim Stock = a b\ndim Input = p q\na = 3\ny[Stock] = TREND(Stock * a, 5) + SMTH1(1, 2)";
+    super::check(&[(text, "y[a]", &[1.0])]);
+}
+
 /// A function that keeps something can be left to start where its input does, and has to
 /// be given the rest: with a time that nobody wrote it would be another function, and
 /// nothing would say so. XMILE 1.0 section 3.5.3 has the smooths, the delays and the
@@ -453,7 +485,7 @@ fn a_persons_function_takes_all_its_arguments() {
 fn an_element_of_another_dimension_is_no_subscript() {
     let of = |x: &str| {
         format!(
-            "dim Row = r1 r2 r3\ndim Column = c1 c2 c3\ndim Part = r2 r3 of Row\nv[Column] = Column\nrate[Row,Column] = 10 * Row + Column\npart[Part] = Part\nc3 = 1\nx = {x}"
+            "dim Row = r1 r2 r3\ndim Column = c1 c2 c3\ndim Part = r2 r3 of Row\nv[Column] = Column\nrate[Row,Column] = 10 * Row + Column\nsome[Part] = Part\nc3 = 1\nx = {x}"
         )
     };
     for (x, element, dimension, at) in [
@@ -464,7 +496,7 @@ fn an_element_of_another_dimension_is_no_subscript() {
         ("rate[SMTH1(c1, 1), c1]", "c1", "Row", (11, 13)),
         ("SUM(rate[c1, *])", "c1", "Row", (9, 11)),
         ("SUM(rate[1:c2, c1])", "c2", "Row", (11, 13)),
-        ("part[r1]", "r1", "Part", (5, 7)),
+        ("some[r1]", "r1", "Part", (5, 7)),
         // Each is of the innermost subscript that it is in.
         ("rate[v[r1], c1]", "r1", "Column", (7, 9)),
     ] {
@@ -501,7 +533,7 @@ fn an_element_of_another_dimension_is_no_subscript() {
 fn an_element_of_two_numbers_is_written_out_in_a_subscript() {
     let of = |equation: &str| {
         format!(
-            "dim Row = r1 r2 r3\ndim Part = r2 r3 of Row\ndim Tail = r2 r3\ndim Back = r3 r2 r1\ndim D = a b c\ndim F = b c d\ndim Odd = p-q r-s\ndim End = r-s of Odd\nv[Row] = 10 * Row\npart[Part] = 10 * Part\nback[Back] = Row.r1\nf[F] = 10 * F\nend[End] = 1\n{equation}"
+            "dim Row = r1 r2 r3\ndim Part = r2 r3 of Row\ndim Tail = r2 r3\ndim Back = r3 r2 r1\ndim D = a b c\ndim F = b c d\ndim Odd = p-q r-s\ndim End = r-s of Odd\nv[Row] = 10 * Row\nsome[Part] = 10 * Part\nturn[Back] = Row.r1\ng[F] = 10 * F\nodds[End] = 1\n{equation}"
         )
     };
     let two = |name: &str, (n, one, a): (u32, &str, &str), (m, other, b): (u32, &str, &str)| {
@@ -517,15 +549,15 @@ fn an_element_of_two_numbers_is_written_out_in_a_subscript() {
         (2, "Odd", "\"Odd\u{b7}r-s\""),
     );
     for (equation, want, at) in [
-        ("x = part[r2 + 1]", &part, (5, 7)),
-        ("x = part[MAX(1, r2)]", &part, (12, 14)),
-        ("x = SUM(part[r2:MIN(r2, 2)])", &part, (16, 18)),
-        ("x[Row] = part[IF Row = r2 THEN 1 ELSE 2]", &part, (14, 16)),
-        ("x = back[r3 + 1]", &back, (5, 7)),
-        ("x = end[\"r-s\" * 1]", &odd, (4, 9)),
+        ("x = some[r2 + 1]", &part, (5, 7)),
+        ("x = some[MAX(1, r2)]", &part, (12, 14)),
+        ("x = SUM(some[r2:MIN(r2, 2)])", &part, (16, 18)),
+        ("x[Row] = some[IF Row = r2 THEN 1 ELSE 2]", &part, (14, 16)),
+        ("x = turn[r3 + 1]", &back, (5, 7)),
+        ("x = odds[\"r-s\" * 1]", &odd, (5, 10)),
         // Of dimensions that neither is a part of the other, and of a part that
         // is not declared to be one.
-        ("x[D] = f[IF D = b THEN 1 ELSE 2]", &overlap, (9, 10)),
+        ("x[D] = g[IF D = b THEN 1 ELSE 2]", &overlap, (9, 10)),
         ("x[Tail] = v[IF Tail = r2 THEN 1 ELSE 3]", &tail, (12, 14)),
     ] {
         let found = check(&text::read(&of(equation)).0).findings;
@@ -537,23 +569,23 @@ fn an_element_of_two_numbers_is_written_out_in_a_subscript() {
         assert_eq!((span.start, span.end), at, "{equation}");
     }
     for (equation, name, want) in [
-        ("x = part[r2]", "x", 20.0),
-        ("x = SUM(part[r2:r3])", "x", 50.0),
-        ("x = part[Part.r2 + 1]", "x", 30.0),
-        ("x = part[Row.r2 - 1]", "x", 20.0),
+        ("x = some[r2]", "x", 20.0),
+        ("x = SUM(some[r2:r3])", "x", 50.0),
+        ("x = some[Part.r2 + 1]", "x", 30.0),
+        ("x = some[Row.r2 - 1]", "x", 20.0),
         (
-            "x[Row] = part[IF Row = Row.r2 THEN 1 ELSE 2]",
+            "x[Row] = some[IF Row = Row.r2 THEN 1 ELSE 2]",
             "x[r2]",
             20.0,
         ),
-        ("x[D] = f[IF D = D.b THEN 1 ELSE 2]", "x[b]", 10.0),
+        ("x[D] = g[IF D = D.b THEN 1 ELSE 2]", "x[b]", 10.0),
         // One number on both, or one that nothing here has another of.
-        ("x = part[MAX(1, v[r2] / 10 - 1)]", "x", 20.0),
+        ("x = some[MAX(1, v[r2] / 10 - 1)]", "x", 20.0),
         ("x = v[r2 + 1]", "x", 30.0),
-        ("x = f[b + 1]", "x", 20.0),
+        ("x = g[b + 1]", "x", 20.0),
         ("x[Part] = v[IF Part = r2 THEN 1 ELSE 3]", "x[r2]", 10.0),
         // A variable of the name is that.
-        ("r2 = 1\nx = part[r2 + 1]", "x", 30.0),
+        ("r2 = 1\nx = some[r2 + 1]", "x", 30.0),
     ] {
         super::check(&[(&of(equation), name, &[want])]);
     }

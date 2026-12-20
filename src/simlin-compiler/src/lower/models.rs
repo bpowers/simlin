@@ -10,7 +10,7 @@ use super::{Failed, Fault, Lower, Lowered, fault};
 use crate::dims::{DimId, NONE};
 use crate::finding::{Finding, FindingKind};
 use crate::ir::Axis;
-use crate::names::{Map, Names, Sym};
+use crate::names::{HIDDEN, Map, Names, Sym};
 use crate::parse::{NodeId, Span, parse, parse_start};
 use crate::project::{self, At, Kind, Variable};
 
@@ -84,6 +84,8 @@ impl Lower<'_> {
             call: None,
             conveyors: Conveyors::default(),
         };
+        // What the compiler calls its own is nothing that a person named.
+        let is_librarys = m.name.starts_with(HIDDEN);
         for (i, v) in m.variables.iter().enumerate() {
             let mut var = self.read_variable(v);
             // Of two that have one name the first has it, and the other is told of
@@ -91,6 +93,16 @@ impl Lower<'_> {
             let first = *model.index.entry(var.name).or_insert(i as u32) as usize;
             if first != i {
                 let message = of_one_name("variables", &m.variables[first].name, &v.name);
+                var.faults = vec![(None, Fault::of_all(FindingKind::Duplicate, message))];
+            } else if let Some(dim) = self.flat.dims.named(var.name).filter(|_| !is_librarys) {
+                // Each place that meets the name would read it its own way, one of
+                // them a number that nobody meant: the names of dimensions "must be
+                // distinct from model variables names within the whole-model" (XMILE
+                // 1.0 section 3.7.1).
+                let message = format!(
+                    "'{}' is the name of a dimension too: give one of the two another name",
+                    self.project.dimensions[dim.0 as usize].name
+                );
                 var.faults = vec![(None, Fault::of_all(FindingKind::Duplicate, message))];
             }
             model.vars.push(var);

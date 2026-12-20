@@ -997,27 +997,20 @@ fn apply_rename_variable(
     }
 
     let rename = Rename::new(project, model_index, &old_ident, &new_ident);
-    // A name a dimension has, before the rename or after it, can be the
-    // dimension or the variable wherever an equation writes it, and the
-    // compiler reads it both ways (`Reader`). XMILE 1.0 section 3.7.1 says
-    // dimension names "must be distinct from model variables names".
-    let shared_with_dimension = |name: &str| {
-        Error::new(
+    // No model runs with a variable that has a dimension's name: XMILE 1.0 section
+    // 3.7.1 says dimension names "must be distinct from model variables names". One
+    // that has such a name already is given another by a rename, wherever what is
+    // written is surely the variable (`Reader`).
+    if rename.dimensions.is_dimension_name(new_ident.as_str()) {
+        return Err(Error::new(
             ErrorKind::Model,
             ErrorCode::DuplicateVariable,
             Some(format!(
-                "cannot rename '{from}' to '{to}': '{name}' is also the name of a dimension, \
-                 so an equation that writes it may mean the dimension or the variable, and the \
-                 rename cannot tell which (XMILE requires a variable's name to differ from \
-                 every dimension's)"
+                "cannot rename '{from}' to '{to}': '{to}' is also the name of a dimension, and \
+                 an equation that writes it could mean the one or the other (XMILE requires a \
+                 variable's name to differ from every dimension's)"
             )),
-        )
-    };
-    if rename.dimensions.is_dimension_name(old_ident.as_str()) {
-        return Err(shared_with_dimension(from));
-    }
-    if rename.dimensions.is_dimension_name(new_ident.as_str()) {
-        return Err(shared_with_dimension(to));
+        ));
     }
 
     // A reference reaches the renamed variable from its own model and from
@@ -1480,10 +1473,9 @@ impl<'a> Rename<'a> {
 /// readings would be a second compiler, so it chooses none: wherever the reading
 /// decides what a respelled reference means, the rename is refused.
 ///
-/// - A variable whose name is a dimension's, before or after the rename
-///   (`apply_rename_variable`, before any text is read). XMILE 1.0 section
-///   3.7.1 says dimension names "must be distinct from model variables
-///   names", and in an equation such a name can be either.
+/// - A reference whose name before the rename is a dimension's, but for the array
+///   that a subscript is of, which is a variable. A model with such a variable
+///   does not run, and is mended by the rename where nothing else names it.
 /// - A reference alone in a subscript's brackets, or at an end of a range
 ///   there, whose name before or after the rename is an element of some
 ///   dimension (`Dimension::get_offset`, the membership test a
@@ -1495,7 +1487,7 @@ impl<'a> Rename<'a> {
 /// What is left has one reading. A name that is no dimension and no element
 /// is the variable wherever it is written, in brackets too (a dynamic index),
 /// and is respelled. A `dimension·element` written as an identifier is that
-/// element's position (`DimensionsContext::lookup`), so a rename leaves it.
+/// element's position (`DimensionsContext::lookup`), and no variable's name.
 ///
 /// `patch::rename_tests` holds the rule to the run: every rename there is
 /// refused, or leaves the model computing what it computed.
@@ -1515,13 +1507,20 @@ impl Reader<'_> {
         }
         let dimensions = &self.rename.dimensions;
         let is_identifier = site != Site::Subscripted;
-        if is_identifier && dimensions.lookup(reference.as_str()).is_some() {
-            return Ok(None);
-        }
         let Some(renamed) = self.rename.renamed(self.model, reference, ReadAs::Variable) else {
             return Ok(None);
         };
         let written = simlin_base::ast::print_ident(reference.as_str());
+        // The second is a variable of an instance that has the dimension's name.
+        if is_identifier
+            && (dimensions.is_dimension_name(reference.as_str())
+                || dimensions.lookup(reference.as_str()).is_some())
+        {
+            return Err(Ambiguity(format!(
+                "writes `{written}`, which is a dimension or an element of one too: the \
+                 rename cannot tell whether it names that or the variable there"
+            )));
+        }
         let spelled = simlin_base::ast::print_ident(renamed.as_str());
         if is_identifier && dimensions.lookup(renamed.as_str()).is_some() {
             return Err(Ambiguity(format!(
