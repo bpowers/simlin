@@ -36,6 +36,8 @@ use crate::table::Table;
 
 pub use conveyor::FlatConveyor;
 pub use equation::{pin, point};
+#[cfg(test)]
+pub use library::functions as library_functions;
 pub use notes::element_name;
 pub use reads::{Read, Reads, reads};
 

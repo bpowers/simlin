@@ -230,11 +230,15 @@ fn functions_that_are_models() {
             Arguments,
             "DELAYN takes 3 or 4 arguments, but 2 are given",
         ),
-        ("y = SMTH1()", Arguments, "SMTH1 is given no arguments"),
+        (
+            "y = SMTH1()",
+            Arguments,
+            "SMTH1 takes 2 or 3 arguments, but 0 are given",
+        ),
         (
             "y = SMTH1(1, 2, 3, 4)",
             Arguments,
-            "takes no more than 3 arguments, but 4 are given",
+            "SMTH1 takes 2 or 3 arguments, but 4 are given",
         ),
     ]);
     let chain = (0..40)

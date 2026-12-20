@@ -163,7 +163,7 @@ fn what_is_wrong_is_said() {
         (
             "x = SAFEDIV(1)",
             Arguments,
-            "SAFEDIV takes 2 to 3 arguments, but 1 is given",
+            "SAFEDIV takes 2 or 3 arguments, but 1 is given",
         ),
         (
             "x = MEAN()",
@@ -387,8 +387,32 @@ fn what_is_wrong_with_arrays() {
     );
 }
 
+/// A function that keeps something can be left to start where its input does, and has to
+/// be given the rest: with a time that nobody wrote it would be another function, and
+/// nothing would say so. XMILE 1.0 section 3.5.3 has the smooths, the delays and the
+/// trends with as many.
+#[test]
+fn a_function_of_the_librarys_is_given_all_but_its_start() {
+    let known = crate::lower::library_functions();
+    let takes = |name: &str| known.iter().find(|f| f.0 == name).unwrap().1;
+    for name in ["smth1", "smth3", "delay1", "delay3", "trend"] {
+        assert_eq!(takes(name), (2, 3), "{name}");
+    }
+    assert_eq!((takes("forcst"), takes("npv")), ((3, 3), (2, 4)));
+    for (name, (fewest, most)) in &known {
+        for given in 0..=most + 1 {
+            let call = format!("y = {name}({})", vec!["5"; given].join(", "));
+            if (*fewest..=*most).contains(&given) {
+                ready(&call);
+            } else {
+                let says = format!("{} takes {fewest}", name.to_uppercase());
+                refuse(&[(&call, Arguments, &says)]);
+            }
+        }
+    }
+}
+
 /// A function that a person wrote takes as many arguments as it has parameters.
-/// One of the library's may have fewer: it starts where its input does.
 #[test]
 fn a_persons_function_takes_all_its_arguments() {
     let of = |equation: &str| {
@@ -419,7 +443,6 @@ fn a_persons_function_takes_all_its_arguments() {
     super::check(&[
         (&of("x = mymac(1, 2)"), "x", &[3.0]),
         (&of("x = SMTH1(5, 2)"), "x", &[5.0]),
-        (&of("x = TREND(5)"), "x", &[0.0]),
     ]);
 }
 

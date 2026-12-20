@@ -5,12 +5,12 @@
 //! A model where it is used, as variables of the flat project: the one that
 //! runs, its modules, and each call of a function that is a model.
 
-use super::expression::{are_given, several};
+use super::expression::wrong_number;
 use super::models::{VarKind, unknown_variable};
 use super::reference::Read;
 use super::{
     Class, DEEPEST, Equation, Fault, Lower, Lowered, Scope, TABLE, Target, VAR, Var,
-    equation::Context, fault, set_of,
+    equation::Context, fault, library, set_of,
 };
 use crate::dims::Pairing;
 use crate::finding::FindingKind;
@@ -348,17 +348,15 @@ impl Lower<'_> {
         // project has no place for one: the value that a parameter has by itself
         // is one that the reader made up.
         let is_librarys = self.names.str(name).starts_with(HIDDEN);
-        let (given, takes) = (args.len(), parameters.len());
-        if given > takes || (given < takes && !is_librarys) {
+        let most = parameters.len();
+        let fewest = if is_librarys {
+            library::fewest(parameters.iter().map(|&p| self.names.str(p)))
+        } else {
+            most
+        };
+        if !(fewest..=most).contains(&args.len()) {
             let called = self.names.str(name).trim_start_matches(HIDDEN);
-            let message = format!(
-                "{} takes {}{}, but {given} {}",
-                called.to_uppercase(),
-                if is_librarys { "no more than " } else { "" },
-                several(takes, "argument"),
-                are_given(given)
-            );
-            return fault(FindingKind::Arguments, span, message);
+            return wrong_number(called, (fewest, most), args.len(), span);
         }
         let xs = args
             .iter()
