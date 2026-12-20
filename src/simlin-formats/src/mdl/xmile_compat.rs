@@ -43,6 +43,9 @@ pub(crate) struct SubrangeMapping {
 /// Names are in `to_lower_space` form.
 #[derive(Default)]
 pub(crate) struct NameScope {
+    /// Whether these are the names of a macro's equations: what they call `time step`
+    /// is the macro's own where it has one, and `TIME STEP$` is the model's.
+    pub(crate) is_macro_body: bool,
     /// Every name the model defines with an equation.
     pub(crate) variables: HashSet<String>,
     /// Each named element, with the dimension that owns it and the element,
@@ -50,6 +53,22 @@ pub(crate) struct NameScope {
     pub(crate) elements: HashMap<String, (String, String)>,
     /// The names of the file's macros.
     pub(crate) macros: HashSet<String>,
+}
+
+/// What XMILE calls the run's clock that Vensim calls `name`; `DT` by that name is one
+/// where it is `escaped` as a macro's equations write what is the model's.
+fn clock_name(name: &str, escaped: bool) -> Option<&'static str> {
+    let clocks = [
+        ("time", "TIME"),
+        ("initial time", "STARTTIME"),
+        ("final time", "STOPTIME"),
+        ("time step", "DT"),
+        ("saveper", "SAVEPER"),
+        ("dt", "DT"),
+    ];
+    let known = &clocks[..if escaped { 6 } else { 5 }];
+    let named = known.iter().find(|(own, _)| eq_lower_space(name, own));
+    named.map(|(_, clock)| *clock)
 }
 
 /// The number `expr` is written as, with any sign and parentheses.
@@ -335,22 +354,14 @@ impl XmileFormatter {
             return name.to_string();
         }
 
-        // Handle special TIME-related names without allocating
         if self.use_xmile_time_names {
-            if eq_lower_space(name, "time") {
-                return "TIME".to_string();
-            }
-            if eq_lower_space(name, "initial time") {
-                return "STARTTIME".to_string();
-            }
-            if eq_lower_space(name, "final time") {
-                return "STOPTIME".to_string();
-            }
-            if eq_lower_space(name, "time step") {
-                return "DT".to_string();
-            }
-            if eq_lower_space(name, "saveper") {
-                return "SAVEPER".to_string();
+            let is_macro_body = self.scope.as_ref().is_some_and(|scope| scope.is_macro_body);
+            let of_model = name.strip_suffix('$').filter(|_| is_macro_body);
+            let is_own = || is_macro_body && of_model.is_none() && self.declares(name);
+            if let Some(clock) = clock_name(of_model.unwrap_or(name), of_model.is_some())
+                && !is_own()
+            {
+                return clock.to_string();
             }
         }
 
@@ -1484,6 +1495,7 @@ mod tests {
         let scoped = |variables: &[&str], macros: &[&str]| {
             let mut formatter = XmileFormatter::new();
             formatter.set_scope(NameScope {
+                is_macro_body: false,
                 variables: variables.iter().map(|v| v.to_string()).collect(),
                 elements: HashMap::new(),
                 macros: macros.iter().map(|m| m.to_string()).collect(),

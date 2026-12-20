@@ -726,6 +726,8 @@ pub struct WriterContext {
     /// Canonical names of the project's macros: a call of one is a call
     /// Vensim reads.
     macros: HashSet<String>,
+    /// Whether the model is a macro.
+    is_macro: bool,
     /// The project's dimensions, in declared order.
     dimensions: Vec<datamodel::Dimension>,
     /// The same dimensions as the compiler resolves them, for a read across
@@ -792,6 +794,7 @@ impl WriterContext {
             indexed_dims,
             element_owners,
             macros: HashSet::new(),
+            is_macro: model.macro_spec.is_some(),
             dimensions: dimensions.to_vec(),
             dims: simlin_base::dimensions::DimensionsContext::from(dimensions),
             // As a definition is written with no view to name it;
@@ -1915,8 +1918,11 @@ impl Visitor<String> for MdlPrintVisitor<'_> {
                         return PI_LITERAL.to_owned();
                     }
                     // TIME/DT/... are bare keywords in Vensim (no parentheses).
+                    // In a macro a name is the macro's own, and the run's clock has a
+                    // `$` after it (`Time$` in C-LEARN's macros).
                     if let Some(kw) = mdl_bare_keyword(func) {
-                        return kw.to_owned();
+                        let of_run = if self.ctx.is_macro { "$" } else { "" };
+                        return format!("{kw}{of_run}");
                     }
                 }
                 // Vensim lookup calls use `table_name ( input )` syntax

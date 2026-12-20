@@ -4023,6 +4023,66 @@ TIME STEP = 1 ~~|
     }
 }
 
+/// A macro's parameter that is named like one of the run's clock names is what the call
+/// gives, and the name with a `$` is the run's own: as in the `PINK NOISE` of
+/// test/metasd/beer-game/RealBeer4-Sterman13.mdl, whose fourth is `time step`. It is so
+/// after a save in either format too.
+#[test]
+fn a_macros_parameter_named_like_the_clocks_is_its_own() {
+    let clocks = [
+        ("time step", 0.5),
+        ("initial time", 2.0),
+        ("final time", 4.0),
+        ("saveper", 0.5),
+        ("time", 3.5),
+        ("dt", 0.5),
+    ];
+    for (name, at_the_end) in clocks {
+        let written = name.to_uppercase();
+        // No equation has a name for how often a run is saved, so only its own is read.
+        let of_model = if name == "saveper" {
+            "0".to_string()
+        } else {
+            format!("{written}$")
+        };
+        let of_run = match name {
+            "dt" => "TIME STEP",
+            "saveper" => "0.5",
+            _ => &written,
+        };
+        let mdl = format!(
+            "{{UTF-8}}
+:MACRO: M(x, {name})
+M = x + {name} * 100 + twice {name} + {of_model} ~~|
+twice {name} = {written} * 2 ~~|
+:END OF MACRO:
+y = M(1, 7) ~~|
+z = {of_run} ~~|
+INITIAL TIME = 2 ~~|
+FINAL TIME = 4 ~~|
+SAVEPER = 0.5 ~~|
+TIME STEP = 0.5 ~~|
+"
+        );
+        let project = open_vensim(&mdl).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let as_xmile = simlin_formats::to_xmile(&project).unwrap();
+        let as_xmile = simlin_formats::open_xmile(&mut as_xmile.as_bytes()).unwrap();
+        let as_mdl = simlin_formats::to_mdl(&project).unwrap();
+        let as_mdl = open_vensim(&as_mdl).unwrap_or_else(|e| panic!("{name}: {e}\n{as_mdl}"));
+        for (how, project) in [("read", project), ("XMILE", as_xmile), ("MDL", as_mdl)] {
+            let results = simulated(&project);
+            // The step before the last: the clock's `time` is 3.5 there.
+            let step = results.step_count - 2;
+            let own = 1.0 + 700.0 + 14.0;
+            let of_model = if name == "saveper" { 0.0 } else { at_the_end };
+            let y = macro_test_value_at(&results, "y", step);
+            assert!((y - own - of_model).abs() < 1e-9, "{name}, {how}: y is {y}");
+            let z = macro_test_value_at(&results, "z", step);
+            assert!((z - at_the_end).abs() < 1e-9, "{name}, {how}: z is {z}");
+        }
+    }
+}
+
 /// A macro invocation nested inside a larger expression
 /// (`y = c + M(x, t)`) expands and simulates correctly.
 ///

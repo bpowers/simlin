@@ -54,8 +54,9 @@ impl<'input> ConversionContext<'input> {
             .unwrap_or_else(|| "Months".to_string());
         self.sim_specs.time_units = Some(time_units);
 
-        // The control variables are the sim specs, not variables.
-        for control in Control::ALL {
+        // The control variables are the sim specs, not variables. A macro has none:
+        // one of its parameters may be named like one, and is what the call gives.
+        for control in Control::ALL.iter().filter(|_| !self.is_macro_body) {
             if let Some(info) = self.symbols.get_mut(control.key()) {
                 info.unwanted = true;
             }

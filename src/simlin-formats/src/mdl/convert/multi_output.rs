@@ -503,8 +503,7 @@ fn subscripted_lhs_multi_output_call<'a>(eq: &'a MdlEquation<'_>) -> Option<&'a 
 /// invalid). For any other RHS root, the entire expression tree is scanned.
 /// A non-`Regular` equation has no expression RHS, so nothing to scan.
 ///
-/// The variant coverage mirrors `helpers::rewrite_dollar_time` (the Phase-2
-/// recursion precedent): `Op1`/`Paren` recurse into the inner expr,
+/// `Op1`/`Paren` recurse into the inner expr,
 /// `Op2` into both sides, `App` into every arg *and* every output binding;
 /// the leaf variants (`Var`/`Const`/`Literal`/`Na`) terminate.
 fn find_nested_multi_output_call<'a>(eq: &'a MdlEquation<'_>) -> Option<&'a str> {

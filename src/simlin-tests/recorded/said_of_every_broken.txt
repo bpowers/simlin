@@ -1662,10 +1662,10 @@ no equation: 7 7 7 #262a2483
 a name of nothing: 7 7 7 #47fa24fe
 a subscript of nothing: 7 7 7 #d5cd98f9
 no end: 7 7 6 #848f5fcb
-no equation's letter: 7 7 7 #843bbd5b
+no equation's letter: 7 7 6 #1f6e75af
 no such function: 7 7 7 #435999d4
-too few arguments: 7 7 7 #45b86cbb
-too many arguments: 7 7 6 #c0b4ff6a
+too few arguments: 7 6 7 #d67576e7
+too many arguments: 7 7 7 #5130996d
 a circle: 7 7 7 #70ea9056
 a flow of nothing: 7 #44610916
 no dimension: 6 87 49 #8cbe197f
@@ -1675,8 +1675,7 @@ a module's model is gone: 5 5 5 #1a3ea801
 two models of one name: 7 7 7 #4040ef93
 a clock that stands still: 6 6 6 #749b5520
 a clock that goes back: 6 6 6 #749b5520
-an equation cut short: 6 6 7 #66055335
-a name misspelt: 7 #4a5ed45c
+an equation cut short: 7 6 7 #dbd13522
 a letter less: 6 6 6 #749b5520
 an element's name for another: 7 7 #e56782c5
 a variable's name for another: 6 7 #4238ab58
