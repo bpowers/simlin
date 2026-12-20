@@ -240,10 +240,9 @@ impl Lower<'_> {
     /// of the reduction it is in. `claimed` are the equation's dimensions that
     /// the reference has named already.
     ///
-    /// In the arguments of an array function that gives one value a star that goes
-    /// with a dimension of the equation is where that is, of whichever dimension it
-    /// is itself: at the equation's element, or for the one that the function goes
-    /// along at an axis of the function's own ([`Lower::with_own_axis`]).
+    /// In the arguments of an array function the dimension of the equation that it
+    /// goes along is at an axis of the function's own ([`Lower::with_own_axis`]),
+    /// and there is a star that goes with that one, of whichever dimension it is.
     #[expect(
         clippy::too_many_arguments,
         reason = "each is a different thing, and a struct for them would have one use"
@@ -259,21 +258,22 @@ impl Lower<'_> {
         indexes: &mut [Index],
         span: Span,
     ) -> Lowered<()> {
-        let source: Vec<DimId> = stars.iter().map(|s| s.1.dim).collect();
-        // What an array function gives is over each of its dimensions by itself.
-        let pairs = self.pair_stars(cx, &source, claimed, self.flat.var(v).made);
+        let pairs = self.pair_stars(cx, v, stars, claimed);
         if read == Read::Each {
             return self.one_value(cx, v, dims, stars, &pairs, indexes, span);
         }
         // A range whose ends move has an axis of its own.
         let mut used: Vec<AxisId> = self.axes.inner.ranges.iter().map(|r| r.0).collect();
         let before = self.axes.inner.through.clone();
-        let lined = self.axes.inner.lined;
+        let own = cx.active.iter().enumerate().find_map(|(j, a)| match a.at {
+            Where::Axis(a) if before.contains(&a) => Some((j, a)),
+            _ => None,
+        });
+        used.extend(own.map(|own| own.1));
         for ((i, star), pair) in stars.iter().zip(&pairs) {
-            if let Some(j) = pair.filter(|_| lined) {
-                let len = self.flat.dims.len(cx.active[j].dim);
-                if star.range.is_some() && star.len != len {
-                    return self.not_as_many(len, star.dim, star.len, span);
+            if let Some((j, a)) = own.filter(|own| *pair == Some(own.0)) {
+                if star.range.is_some() && star.len != self.axes[a].len {
+                    return self.not_as_many(a, star.dim, star.len, span);
                 }
                 indexes[*i] = self.star_at(cx, v, dims[*i], star, j, true, span)?;
                 continue;
@@ -291,17 +291,18 @@ impl Lower<'_> {
             let there = before.iter().filter(|b| !used.contains(b));
             let mut there = there.filter(|b| self.axes[**b].dim == here.dim);
             if let Some(&other) = there.next() {
-                return self.not_as_many(self.axes[other].len, here.dim, here.len, span);
+                return self.not_as_many(other, here.dim, here.len, span);
             }
         }
         Ok(())
     }
 
-    /// Says that a part of a dimension is gone through beside something of more or
+    /// Says that a part of a dimension is gone through beside an axis of more or
     /// fewer elements.
-    fn not_as_many<T>(&self, other: u32, dim: DimId, len: u32, span: Span) -> Lowered<T> {
+    fn not_as_many<T>(&self, other: AxisId, dim: DimId, len: u32, span: Span) -> Lowered<T> {
         let message = format!(
-            "these are gone through together, and are {other} elements of '{}' and {len}: give each as many",
+            "these are gone through together, and are {} elements of '{}' and {len}: give each as many",
+            self.axes[other].len,
             self.names.str(self.flat.dims.name(dim)),
         );
         fault(FindingKind::Dimensions, span, message)
@@ -508,25 +509,6 @@ impl Lower<'_> {
         Ok(Subscript::At(self.computed(x, d)))
     }
 
-    /// Which of the equation's dimensions a subscript names by `spelled`: its own of
-    /// that name, else one that goes with it, sooner one that no other subscript of
-    /// the reference has `claimed`. In `x[D,D]` the first is the row and the second the
-    /// column.
-    pub fn named_by(&self, cx: &Context, spelled: DimId, claimed: &[usize]) -> Option<usize> {
-        let active = active_dims(cx);
-        let free = |i: &usize| !claimed.contains(i);
-        let exact = (0..active.len())
-            .filter(free)
-            .find(|&i| active[i] == spelled);
-        let pair = |among: Vec<usize>| {
-            let dims: Vec<DimId> = among.iter().map(|&i| active[i]).collect();
-            self.flat.dims.pair(&[spelled], &dims, Pairing::Direct)[0].map(|i| among[i])
-        };
-        exact
-            .or_else(|| pair((0..active.len()).filter(free).collect()))
-            .or_else(|| pair((0..active.len()).collect()))
-    }
-
     /// A dimension named for a subscript: where the equation is along it, or
     /// all of it. `None` where it is the name of a variable too and the
     /// equation is not over it.
@@ -544,7 +526,21 @@ impl Lower<'_> {
         claimed: &mut Vec<usize>,
         span: Span,
     ) -> Lowered<Option<Subscript>> {
-        let found = self.named_by(cx, spelled, claimed);
+        let active = active_dims(cx);
+        // The equation's own dimension of that name, else one that goes with
+        // it, sooner one that no other subscript of the reference has named: in
+        // `x[D,D]` the first is the row and the second the column.
+        let free = |i: &usize| !claimed.contains(i);
+        let exact = (0..active.len())
+            .filter(free)
+            .find(|&i| active[i] == spelled);
+        let pair = |among: Vec<usize>| {
+            let dims: Vec<DimId> = among.iter().map(|&i| active[i]).collect();
+            self.flat.dims.pair(&[spelled], &dims, Pairing::Direct)[0].map(|i| among[i])
+        };
+        let found = exact
+            .or_else(|| pair((0..active.len()).filter(free).collect()))
+            .or_else(|| pair((0..active.len()).collect()));
         if read == Read::Elements && found.is_none() {
             if spelled == d.dim {
                 return Ok(Some(Subscript::Star(Star::all(d))));
@@ -741,24 +737,25 @@ impl Lower<'_> {
     }
 
     /// Which dimension of the equation each that a reference goes through lines up
-    /// with: of those that its other subscripts have not named, if those will do or if
-    /// it is to be `apart` from them. In `x[D,*]` over `D` twice the star is the
-    /// second.
-    pub fn pair_stars(
+    /// with: of those that its other subscripts have not named, if those will do.
+    /// In `x[D,*]` over `D` twice the star is the second.
+    fn pair_stars(
         &self,
         cx: &Context,
-        source: &[DimId],
+        v: VarId,
+        stars: &[(usize, Star)],
         claimed: &[usize],
-        apart: bool,
     ) -> Vec<Option<usize>> {
+        let source: Vec<DimId> = stars.iter().map(|s| s.1.dim).collect();
         let active = active_dims(cx);
         let pair = |among: Vec<usize>| -> Vec<Option<usize>> {
             let dims: Vec<DimId> = among.iter().map(|&j| active[j]).collect();
-            let pairs = self.flat.dims.pair(source, &dims, Pairing::Full);
+            let pairs = self.flat.dims.pair(&source, &dims, Pairing::Full);
             pairs.into_iter().map(|p| p.map(|i| among[i])).collect()
         };
         let pairs = pair((0..active.len()).filter(|j| !claimed.contains(j)).collect());
-        if pairs.contains(&None) && !apart {
+        // What an array function gives is over each of its dimensions by itself.
+        if pairs.contains(&None) && !self.flat.var(v).made {
             return pair((0..active.len()).collect());
         }
         pairs
