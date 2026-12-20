@@ -674,9 +674,32 @@ fn simulate(project: &DatamodelProject, with_loops: bool) -> Ran {
     }
 }
 
-fn print_equations(project: &DatamodelProject, output: Option<PathBuf>) {
-    let output_path = output.unwrap_or_else(|| PathBuf::from("/dev/stdout"));
-    let mut output_file = File::create(&output_path).unwrap();
+/// Writes what a command makes to the file that was asked for, or else to the terminal.
+fn write_output(output: Option<PathBuf>, bytes: &[u8]) {
+    let path = output.unwrap_or_else(|| PathBuf::from("/dev/stdout"));
+    let written = File::create(&path).and_then(|mut file| file.write_all(bytes));
+    if let Err(err) = written {
+        die!("cannot write '{}': {}", path.display(), err);
+    }
+}
+
+/// A run's numbers in a file of Vensim's, Stella's or another's to compare with, or why
+/// they cannot be read.
+fn read_reference(path: &Path) -> std::result::Result<Results, String> {
+    let name = path.to_string_lossy();
+    let read = if name.ends_with(".dat") {
+        load_dat(&name)
+    } else if name.ends_with(".csv") {
+        load_csv(&name, b',')
+    } else {
+        load_csv(&name, b'\t')
+    };
+    read.map_err(|err| format!("cannot read the reference '{name}': {err}"))
+}
+
+/// The equations of every model as LaTeX.
+fn latex_of(project: &DatamodelProject) -> String {
+    let mut out = String::new();
 
     for model in &project.models {
         let model_name = &model.name;
@@ -685,12 +708,8 @@ fn print_equations(project: &DatamodelProject, output: Option<PathBuf>) {
             continue;
         }
 
-        output_file
-            .write_fmt(format_args!("% {model_name}\n"))
-            .unwrap();
-        output_file
-            .write_fmt(format_args!("\\begin{{align*}}\n"))
-            .unwrap();
+        out.push_str(&format!("% {model_name}\n"));
+        out.push_str("\\begin{align*}\n");
 
         let mut vars: Vec<(String, &datamodel::Variable)> = model
             .variables
@@ -721,11 +740,9 @@ fn print_equations(project: &DatamodelProject, output: Option<PathBuf>) {
                 None => None,
             };
             let eqn = eqn.unwrap_or_else(|| "\\varnothing".to_owned());
-            output_file
-                .write_fmt(format_args!(
-                    "\\mathrm{{{display_name}}}{subscript} & = {eqn}{continuation}\n"
-                ))
-                .unwrap();
+            out.push_str(&format!(
+                "\\mathrm{{{display_name}}}{subscript} & = {eqn}{continuation}\n"
+            ));
 
             if let Some(stock) = stock {
                 let inflows = datamodel::distinct_stock_flows(&stock.inflows).flows;
@@ -758,18 +775,15 @@ fn print_equations(project: &DatamodelProject, output: Option<PathBuf>) {
                 } else {
                     flow_eqn = format!("{flow_eqn} \\cdot ");
                 }
-                output_file
-                    .write_fmt(format_args!(
+                out.push_str(&format!(
                         "\\mathrm{{{display_name}}}(t) & = \\mathrm{{{display_name}}}(t - dt) + {flow_eqn} dt{continuation}\n"
-                    ))
-                    .unwrap();
+                    ));
             }
         }
 
-        output_file
-            .write_fmt(format_args!("\\end{{align*}}\n"))
-            .unwrap();
+        out.push_str("\\end{align*}\n");
     }
+    out
 }
 
 fn main() {
@@ -850,13 +864,11 @@ fn main() {
                 }
             };
 
-            let output_path = output.unwrap_or_else(|| PathBuf::from("/dev/stdout"));
-            let mut output_file = File::create(&output_path).unwrap();
-            output_file.write_all(&buf).unwrap();
+            write_output(output, &buf);
         }
         Command::Equations { input, output } => {
             let (project, _) = open_model(&input);
-            print_equations(&project, output);
+            write_output(output, latex_of(&project).as_bytes());
         }
         Command::Render {
             input,
@@ -867,9 +879,7 @@ fn main() {
             let (project, _) = open_model(&input);
             let buf = render_diagram(&project, &model, &to)
                 .unwrap_or_else(|err| die!("error rendering model '{}': {}", model, err));
-            let output_path = output.unwrap_or_else(|| PathBuf::from("/dev/stdout"));
-            let mut output_file = File::create(&output_path).unwrap();
-            output_file.write_all(&buf).unwrap();
+            write_output(output, &buf);
         }
         Command::Debug {
             input,
@@ -877,14 +887,7 @@ fn main() {
             ltm,
         } => {
             let (project, visible) = open_model(&input);
-            let ref_path = reference.to_string_lossy();
-            let reference_data = if ref_path.ends_with(".dat") {
-                load_dat(&ref_path).unwrap()
-            } else if ref_path.ends_with(".csv") {
-                load_csv(&ref_path, b',').unwrap()
-            } else {
-                load_csv(&ref_path, b'\t').unwrap()
-            };
+            let reference_data = read_reference(&reference).unwrap_or_else(|why| die!("{}", why));
             let Ran {
                 results, stopped, ..
             } = simulate(&project, ltm);
@@ -921,6 +924,39 @@ mod open_model_tests {
             read_model_file(&present.to_string_lossy()).unwrap(),
             b"<xmile/>"
         );
+    }
+}
+
+#[cfg(test)]
+mod reference_tests {
+    use super::*;
+
+    /// What a reference has that is no table of numbers is told with the file, and
+    /// where in it: a mistake in it is found by looking.
+    #[test]
+    fn a_reference_that_cannot_be_read_is_refused_in_a_sentence() {
+        let why = |path: &Path| read_reference(path).expect_err("it is refused");
+        let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test/test-models/tests");
+        // Its rows have fewer cells than its columns have names.
+        let told = why(&tests.join("get_data_args_3d_xls/output.tab"));
+        assert!(told.contains("output.tab': "), "{told}");
+        assert!(told.contains("12 fields"), "{told}");
+
+        let dir = tempfile::tempdir().unwrap();
+        let of = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, text).unwrap();
+            why(&path)
+        };
+        let told = of("a.csv", "Time,population\n0,1\n1,many\n");
+        assert!(told.contains("'population' is 'many' in row 2"), "{told}");
+        let told = of("a.tab", "Time\tpopulation\n0\t\n");
+        assert!(
+            told.contains("'population' is empty in the first row"),
+            "{told}"
+        );
+        assert!(why(&dir.path().join("none.csv")).contains("none.csv': "));
+        assert!(why(&dir.path().join("none.dat")).contains("none.dat': "));
     }
 }
 

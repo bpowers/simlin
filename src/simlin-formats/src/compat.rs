@@ -227,7 +227,7 @@ pub fn load_csv(file_path: &str, delimiter: u8) -> StdResult<Results, Box<dyn Er
         .delimiter(delimiter)
         .from_path(file_path)?;
 
-    let header = rdr.headers().unwrap();
+    let header = rdr.headers()?.clone();
     let offsets: IdentMap<Ident<Canonical>, usize> = header
         .iter()
         .enumerate()
@@ -258,18 +258,17 @@ pub fn load_csv(file_path: &str, delimiter: u8) -> StdResult<Results, Box<dyn Er
                 // An empty cell on the FIRST row has nothing to carry and stays
                 // a hard error.
                 let Some(prev) = step_data.last() else {
-                    return Err(format!(
-                        "{file_path}: empty value for column {i} on the first data row"
-                    )
-                    .into());
+                    let name = &header[i];
+                    return Err(format!("'{name}' is empty in the first row").into());
                 };
                 row[i] = prev[i];
                 continue;
             }
             row[i] = match f64::from_str(field) {
                 Ok(n) => n,
-                Err(err) => {
-                    return Err(Box::new(err));
+                Err(_) => {
+                    let (name, row) = (&header[i], step_count + 1);
+                    return Err(format!("'{name}' is '{field}' in row {row}").into());
                 }
             };
         }
@@ -419,14 +418,7 @@ mod tests {
         let (_dir, result) = load_tab("Time\tconstant\n0\t\n1\t7.5\n");
         let err = result.expect_err("an empty first-row cell must be an error");
         let msg = err.to_string();
-        assert!(
-            msg.contains("first data row"),
-            "the error should say which row, got: {msg}"
-        );
-        assert!(
-            msg.contains("column 1"),
-            "the error should say which column, got: {msg}"
-        );
+        assert_eq!(msg, "'constant' is empty in the first row");
     }
 
     /// A row with a different field count than the header is a corrupt file. The
