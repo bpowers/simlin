@@ -274,7 +274,7 @@ fn add_dependent_aux(
 #[test]
 fn incremental_layout_preserves_untouched_label_sides() {
     let project = project_with_module();
-    let base_view = generate_layout(&project, TEST_MODEL, None).expect("initial layout");
+    let base_view = generate_layout(&project, TEST_MODEL).expect("initial layout");
     assert_element_kinds(&base_view);
     let (patched, patch) = add_dependent_aux(&project);
 
@@ -286,7 +286,7 @@ fn incremental_layout_preserves_untouched_label_sides() {
         set_all_label_sides(&mut old_view, side);
         let before = named_geometry(&old_view);
 
-        let new_view = incremental_layout(&old_view, &patched, TEST_MODEL, &patch, None)
+        let new_view = incremental_layout(&old_view, &patched, TEST_MODEL, &patch)
             .expect("incremental layout");
         let after = named_geometry(&new_view);
 
@@ -359,7 +359,7 @@ fn delete_only_patch(
 #[test]
 fn early_return_path_preserves_untouched_label_sides() {
     let project = project_with_module();
-    let base_view = generate_layout(&project, TEST_MODEL, None).expect("initial layout");
+    let base_view = generate_layout(&project, TEST_MODEL).expect("initial layout");
     assert_element_kinds(&base_view);
 
     let cases: [(
@@ -374,7 +374,7 @@ fn early_return_path_preserves_untouched_label_sides() {
             let mut old_view = base_view.clone();
             set_all_label_sides(&mut old_view, side);
             let before = named_geometry(&old_view);
-            let new_view = incremental_layout(&old_view, patched, TEST_MODEL, patch, None)
+            let new_view = incremental_layout(&old_view, patched, TEST_MODEL, patch)
                 .expect("incremental layout");
             let after = named_geometry(&new_view);
             let survivors: Vec<&String> = patched
@@ -401,7 +401,7 @@ fn early_return_path_preserves_untouched_label_sides() {
     }
     let (_, connector_patch) = &cases[0].1;
     let connector_view =
-        incremental_layout(&base_view, &cases[0].1.0, TEST_MODEL, connector_patch, None).unwrap();
+        incremental_layout(&base_view, &cases[0].1.0, TEST_MODEL, connector_patch).unwrap();
     assert!(
         connector_view.elements.len() > base_view.elements.len(),
         "fixture: the connector-only patch really adds a link"
@@ -413,7 +413,7 @@ fn an_untouched_alias_keeps_its_label_side() {
     // An imported view draws birth_rate a second time, as an alias. Neither
     // a new aux nor a new connector is about the alias, so it comes back byte for byte, label side included.
     let project = project_with_module();
-    let mut base_view = generate_layout(&project, TEST_MODEL, None).expect("initial layout");
+    let mut base_view = generate_layout(&project, TEST_MODEL).expect("initial layout");
     let (of, x, y) = base_view
         .elements
         .iter()
@@ -458,7 +458,7 @@ fn an_untouched_alias_keeps_its_label_side() {
             if let Some(ViewElement::Alias(a)) = old_view.elements.get_mut(last) {
                 a.label_side = side;
             }
-            let new_view = incremental_layout(&old_view, patched, TEST_MODEL, patch, None)
+            let new_view = incremental_layout(&old_view, patched, TEST_MODEL, patch)
                 .expect("incremental layout");
             assert_eq!(
                 alias(&new_view),
@@ -472,7 +472,7 @@ fn an_untouched_alias_keeps_its_label_side() {
 #[test]
 fn incremental_layout_preserves_label_side_across_rename() {
     let project = test_project(simple_model());
-    let base_view = generate_layout(&project, TEST_MODEL, None).expect("initial layout");
+    let base_view = generate_layout(&project, TEST_MODEL).expect("initial layout");
 
     let mut patched = project.clone();
     let model = patched.get_model_mut(TEST_MODEL).unwrap();
@@ -500,7 +500,7 @@ fn incremental_layout_preserves_label_side_across_rename() {
     for side in ALL_SIDES {
         let mut old_view = base_view.clone();
         set_label_side(&mut old_view, "birth_rate", side);
-        let new_view = incremental_layout(&old_view, &patched, TEST_MODEL, &patch, None)
+        let new_view = incremental_layout(&old_view, &patched, TEST_MODEL, &patch)
             .expect("incremental layout");
         let after = named_geometry(&new_view);
         let before = named_geometry(&old_view);
@@ -571,13 +571,13 @@ fn add_waste_c(
 #[test]
 fn flow_whose_sibling_is_added_keeps_label_side() {
     let project = side_flow_project();
-    let base_view = generate_layout(&project, TEST_MODEL, None).expect("initial layout");
+    let base_view = generate_layout(&project, TEST_MODEL).expect("initial layout");
     let (patched, patch) = add_waste_c(&project);
 
     for side in ALL_SIDES {
         let mut old_view = base_view.clone();
         set_label_side(&mut old_view, "waste_a", side);
-        let new_view = incremental_layout(&old_view, &patched, TEST_MODEL, &patch, None)
+        let new_view = incremental_layout(&old_view, &patched, TEST_MODEL, &patch)
             .expect("incremental layout");
         // fixture: the sibling really was added (find_flow panics otherwise)
         find_flow(&new_view, "waste_b");
@@ -655,13 +655,13 @@ fn remove_chain(
 #[test]
 fn flow_whose_sibling_chain_is_removed_keeps_label_side() {
     let project = chain_and_waste_project();
-    let base_view = generate_layout(&project, TEST_MODEL, None).expect("initial layout");
+    let base_view = generate_layout(&project, TEST_MODEL).expect("initial layout");
     let (patched, patch) = remove_chain(&project);
 
     for side in ALL_SIDES {
         let mut old_view = base_view.clone();
         set_label_side(&mut old_view, "waste_flow", side);
-        let new_view = incremental_layout(&old_view, &patched, TEST_MODEL, &patch, None)
+        let new_view = incremental_layout(&old_view, &patched, TEST_MODEL, &patch)
             .expect("incremental layout");
         assert_eq!(
             find_flow(&new_view, "waste_flow"),
@@ -675,14 +675,14 @@ fn flow_whose_sibling_chain_is_removed_keeps_label_side() {
 #[test]
 fn reattached_flow_rechooses_label_side() {
     let project = chain_and_waste_project();
-    let base_view = generate_layout(&project, TEST_MODEL, None).expect("initial layout");
+    let base_view = generate_layout(&project, TEST_MODEL).expect("initial layout");
     let (patched, patch) = delete_sink_stock(&project);
 
     let mut chosen = Vec::new();
     for side in ALL_SIDES {
         let mut old_view = base_view.clone();
         set_label_side(&mut old_view, "chain_flow", side);
-        let new_view = incremental_layout(&old_view, &patched, TEST_MODEL, &patch, None)
+        let new_view = incremental_layout(&old_view, &patched, TEST_MODEL, &patch)
             .expect("incremental layout");
         let chain = find_flow(&new_view, "chain_flow");
         let sink = chain.points.last().and_then(|p| p.attached_to_uid);
@@ -705,7 +705,7 @@ fn kind_changed_element_rechooses_label_side() {
     // birth_rate (aux) becomes a stock via UpsertStock with no DeleteVariable;
     // the old aux element is rebuilt as a stock element with fresh geometry.
     let project = test_project(simple_model());
-    let base_view = generate_layout(&project, TEST_MODEL, None).expect("initial layout");
+    let base_view = generate_layout(&project, TEST_MODEL).expect("initial layout");
 
     let mut patched = project.clone();
     let model = patched.get_model_mut(TEST_MODEL).unwrap();
@@ -735,7 +735,7 @@ fn kind_changed_element_rechooses_label_side() {
     for side in ALL_SIDES {
         let mut old_view = base_view.clone();
         set_label_side(&mut old_view, "birth_rate", side);
-        let new_view = incremental_layout(&old_view, &patched, TEST_MODEL, &patch, None)
+        let new_view = incremental_layout(&old_view, &patched, TEST_MODEL, &patch)
             .expect("incremental layout");
         let stock = new_view
             .elements

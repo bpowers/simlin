@@ -6,7 +6,9 @@
 
 use super::models::VarKind;
 use super::reference::Read;
-use super::{Axes, Class, Equation, Fault, Flat, Lower, Lowered, Range, Target, set_of};
+use super::{
+    Axes, Class, Equation, Failed, Fault, Flat, Lower, Lowered, Range, Target, Text, set_of,
+};
 use crate::dims::{DimId, NONE, Pairing};
 use crate::finding::FindingKind;
 use crate::function::Function;
@@ -59,11 +61,7 @@ impl Where {
 
 /// The tree of a clause's text that holds in a phase, and whether that is its
 /// initial equation.
-type Text = (NodeId, bool);
-
-/// An equation that could not be lowered: which of the variable's texts is at
-/// fault, if one is, and the fault.
-type Failed = (Option<(usize, bool)>, Fault);
+type Tree = (NodeId, bool);
 
 impl Lower<'_> {
     /// Begins an equation of `me`: for every element of `dims`, or for one.
@@ -117,6 +115,7 @@ impl Lower<'_> {
             outer,
             x,
             written: false,
+            text: self.text,
         }
     }
 
@@ -142,19 +141,20 @@ impl Lower<'_> {
         let is_bound = s.bound.contains(&(i as u32));
         let has_own = var.class == Class::Value && !is_bound;
         let is_table = var.class == Class::Table;
-        let lowered = match self.fault_of(v) {
-            Some((Some(_), _)) if is_bound => return,
-            Some((_, wrong)) if is_table && wrong.kind == FindingKind::Table => return,
-            Some(wrong) => Err(wrong),
-            None if has_own => self.equations_of(v, model, i),
-            None => return,
+        let stops = |(text, wrong): &&Failed| {
+            !(is_bound && text.is_some() || is_table && wrong.kind == FindingKind::Table)
         };
-        if let Err((text, wrong)) = lowered {
-            self.report(v, text, wrong);
+        let faults = self.faults_of(v);
+        let mut wrong: Vec<Failed> = faults.iter().filter(stops).cloned().collect();
+        if faults.is_empty() && has_own {
+            wrong = self.equations_of(v, model, i).err().unwrap_or_default();
+        }
+        for (text, wrong) in wrong {
+            self.report(v, text, &wrong);
         }
     }
 
-    fn equations_of(&mut self, v: VarId, model: usize, i: usize) -> Result<(), Failed> {
+    fn equations_of(&mut self, v: VarId, model: usize, i: usize) -> Result<(), Vec<Failed>> {
         let var = &self.models[model].vars[i];
         let has_initial = var.clauses.iter().any(|c| c.initial.is_some());
         let stock = if let VarKind::Stock(inflows, outflows) = &var.kind {
@@ -162,16 +162,24 @@ impl Lower<'_> {
         } else {
             None
         };
-        let main = self.clauses(v, model, i, false)?;
+        let main = self.clauses(v, model, i, false);
         let (class, equations, initial) = match stock {
             Some((inflows, outflows)) => {
-                let net = self
-                    .net_flow(v, &inflows, &outflows)
-                    .map_err(|f| (None, f))?;
-                (Class::Stock, vec![net], Some(main))
+                self.text = None;
+                let net = self.net_flow(v, &inflows, &outflows);
+                let net = net.map(|n| vec![n]).map_err(|f| vec![(None, f)]);
+                (Class::Stock, net, Some(main))
             }
-            None if has_initial => (Class::Value, main, Some(self.clauses(v, model, i, true)?)),
+            None if has_initial => (Class::Value, main, Some(self.clauses(v, model, i, true))),
             None => (Class::Value, main, None),
+        };
+        let (equations, initial) = match (equations, initial.transpose()) {
+            (Ok(equations), Ok(initial)) => (equations, initial),
+            (equations, initial) => {
+                let mut wrong = equations.err().unwrap_or_default();
+                wrong.extend(initial.err().unwrap_or_default());
+                return Err(wrong);
+            }
         };
         let equations = self.keep(equations);
         let initial = initial.map_or((0, 0), |e| self.keep(e));
@@ -213,14 +221,14 @@ impl Lower<'_> {
         model: usize,
         i: usize,
         initial: bool,
-    ) -> Result<Vec<Equation>, Failed> {
+    ) -> Result<Vec<Equation>, Vec<Failed>> {
         // What holds as the run starts is the equation where nothing else is
         // said.
         let pick = |c: &super::models::Clause| match c.initial {
             Some(n) if initial => Some((n, true)),
             _ => c.equation.map(|n| (n, false)),
         };
-        let clauses: Vec<(Option<u32>, Option<Text>)> = self.models[model].vars[i]
+        let clauses: Vec<(Option<u32>, Option<Tree>)> = self.models[model].vars[i]
             .clauses
             .iter()
             .map(|c| (c.element, pick(c)))
@@ -241,20 +249,14 @@ impl Lower<'_> {
         let rest = all.and_then(|(k, c)| c.1.map(|(n, initial)| (n, (k, initial))));
         if clauses.iter().all(|c| c.0.is_none()) {
             let Some((n, text)) = rest else {
-                let message = "it has no equation".to_string();
-                return Err((
-                    None,
-                    Fault {
-                        kind: FindingKind::NoEquation,
-                        span: None,
-                        message,
-                    },
-                ));
+                let wrong = Fault::of_all(FindingKind::NoEquation, "the variable has no equation");
+                return Err(vec![(None, wrong)]);
             };
+            self.text = Some(text_of(v, text));
             let cx = self.start(scope, v, &dims, None);
             let mut x = self
                 .expression(&cx, n, Read::Each)
-                .map_err(|f| (Some(text), f))?;
+                .map_err(|f| vec![(Some(text), f)])?;
             if tables.1 > 0 {
                 let own: Vec<Index> = (0..dims.len()).map(|a| Index::Axis(a as AxisId)).collect();
                 x = self.look_up_own(v, &own, x);
@@ -282,12 +284,21 @@ impl Lower<'_> {
             }
         }
         let mut equations = Vec::with_capacity(len as usize);
+        let mut wrong: Vec<Failed> = Vec::new();
         for e in 0..len {
             let cx = self.start(scope, v, &dims, Some(e));
-            let mut x = match chosen[(e % own) as usize] {
-                Some((n, text)) => self
-                    .expression(&cx, n, Read::Each)
-                    .map_err(|f| (Some(text), f))?,
+            let of = chosen[(e % own) as usize];
+            self.text = of.map(|(_, text)| text_of(v, text));
+            let mut x = match of {
+                // What is wrong with a text is said once, whatever it is for.
+                Some((_, text)) if wrong.iter().any(|w| w.0 == Some(text)) => continue,
+                Some((n, text)) => match self.expression(&cx, n, Read::Each) {
+                    Ok(x) => x,
+                    Err(f) => {
+                        wrong.push((Some(text), f));
+                        continue;
+                    }
+                },
                 None => self.flat.exprs.number(0.0),
             };
             let table = if tables.1 == 1 { 0 } else { e };
@@ -301,7 +312,56 @@ impl Lower<'_> {
                 ..self.equation(v, Some(e), x)
             });
         }
-        Ok(equations)
+        if let Some((n, text)) = rest
+            && !chosen.iter().flatten().any(|c| c.1 == text)
+            && let Some(f) = self.wrong_anywhere(v, n, text)
+        {
+            wrong.push((Some(text), f));
+        }
+        if wrong.is_empty() {
+            Ok(equations)
+        } else {
+            Err(wrong)
+        }
+    }
+
+    /// What is wrong with the equation for the elements that have none of their
+    /// own, where each has one: it is no part of the model, but a person sees it.
+    ///
+    /// Which elements it would be for nobody says, and what it reads may have
+    /// those alone (`x[Part]` in test/test-models/tests/except_multiple). So of
+    /// its dimensions nothing is said, but of a name that nothing has, and of a
+    /// call that no function takes.
+    fn wrong_anywhere(&mut self, v: VarId, n: NodeId, text: (usize, bool)) -> Option<Box<Fault>> {
+        let var = self.flat.var(v);
+        let (scope, dims, len) = (var.scope, var.dims.clone(), var.len);
+        self.text = Some(text_of(v, text));
+        for e in 0..len {
+            let flat = &self.flat;
+            let made = (flat.vars.len(), flat.scopes.len(), flat.equations.len());
+            let (todo, hidden, size) = (self.todo.len(), self.hidden, self.size);
+            let cx = self.start(scope, v, &dims, Some(e));
+            let x = self.expression(&cx, n, Read::Each);
+            // Nothing uses what was made on the way.
+            self.flat.vars.truncate(made.0);
+            self.flat.scopes.truncate(made.1);
+            self.flat.equations.truncate(made.2);
+            self.todo.truncate(todo);
+            (self.hidden, self.size) = (hidden, size);
+            let Err(wrong) = x else {
+                return None;
+            };
+            if matches!(
+                wrong.kind,
+                FindingKind::UnknownVariable
+                    | FindingKind::UnknownFunction
+                    | FindingKind::UnknownDimension
+                    | FindingKind::Arguments
+            ) {
+                return Some(wrong);
+            }
+        }
+        None
     }
 
     /// Whether a tree has no call of a function in it. `MODULO` is an operator
@@ -351,6 +411,7 @@ impl Lower<'_> {
             outer: 0,
             x: self.flat.exprs.number(number),
             written: true,
+            text: self.text,
         };
         Some(numbers.into_iter().enumerate().map(one).collect())
     }
@@ -366,6 +427,15 @@ impl Lower<'_> {
         let shared = self.flat.var(v).tables.1 == 1;
         let access = self.flat.exprs.access(if shared { &[] } else { element });
         self.flat.exprs.push(Op::Lookup(None, v, access, x))
+    }
+}
+
+/// One of the texts of a variable: a clause, and whether its initial equation.
+fn text_of(var: VarId, (clause, initial): (usize, bool)) -> Text {
+    Text {
+        var,
+        clause: clause as u32,
+        initial,
     }
 }
 
@@ -429,5 +499,6 @@ pub fn pin(flat: &mut Flat, equation: &Equation, at: &[u32]) -> Equation {
         outer,
         x,
         written: false,
+        text: equation.text,
     }
 }

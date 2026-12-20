@@ -59,7 +59,7 @@ use schemars::JsonSchema;
 use simlin_base::datamodel::{self, Variable};
 use simlin_base::results::Results;
 use simlin_engine::db::{
-    LtmMode, LtmOverlay, SimlinDb, SourceModel, SourceProject, set_project_ltm_discovery_mode,
+    LtmMode, SimlinDb, SourceModel, SourceProject, set_project_ltm_discovery_mode,
 };
 use simlin_engine::ltm::{
     LinkPolarity, LoopPolarity, canonical_rotation, is_synthetic_node_name, strip_subscript,
@@ -72,7 +72,7 @@ use super::evidence::Evidence;
 use super::runs::{self, CURRENT, Run, RunPlan, RunStore};
 use super::series::round;
 use super::variables::LinkPolarityName;
-use super::{Session, ToolError, Workspace, is_zero, names, resolve_model};
+use super::{Session, ToolError, Workspace, is_zero, names, resolve_model, source_model};
 
 /// How long discovery may search a run for loops before it reports what it
 /// found.
@@ -545,8 +545,7 @@ pub(crate) fn analyze_loops(
     ws: &mut Workspace<'_>,
     input: AnalyzeLoopsInput,
 ) -> Result<AnalyzeLoopsOutput, ToolError> {
-    let resolved = resolve_model(ws.project, ws.db, &session.model_name)?;
-    let model = resolved.model;
+    let model = resolve_model(ws.project, &session.model_name)?;
     let name = input
         .run
         .as_deref()
@@ -594,7 +593,7 @@ pub(crate) fn analyze_loops(
                 })
         })
         .collect::<Result<Vec<(String, Vec<String>)>, ToolError>>()?;
-    let analysis = analysis_of(&mut session.runs, ws, model, resolved.source_model, &run)?;
+    let analysis = analysis_of(&mut session.runs, ws, model, &run)?;
     let budget = session.outline_budget;
     Ok(if keys.is_empty() {
         report(
@@ -781,7 +780,6 @@ pub(crate) fn analysis_of(
     runs: &mut RunStore,
     ws: &mut Workspace<'_>,
     model: &datamodel::Model,
-    source_model: SourceModel,
     run: &Arc<Run>,
 ) -> Result<Arc<LoopAnalysis>, ToolError> {
     if let Some(analysis) = run.loops.get() {
@@ -790,7 +788,7 @@ pub(crate) fn analysis_of(
     let base = if run.plan.equations.is_empty() {
         None
     } else {
-        Some(model_loops(runs, ws, model, source_model)?)
+        Some(model_loops(runs, ws, model)?)
     };
     let analysis = analyze(ws, model, &run.plan, base)?;
     Ok(run.loops.get_or_init(|| Arc::new(analysis)).clone())
@@ -966,28 +964,29 @@ fn model_loops(
     runs: &mut RunStore,
     ws: &mut Workspace<'_>,
     model: &datamodel::Model,
-    source_model: SourceModel,
 ) -> Result<Vec<AnalyzedLoop>, ToolError> {
-    let source_project = ws.db.current_source_project().ok_or_else(|| {
-        ToolError::new("the project has not been compiled; the host must sync it first")
-    })?;
     let project = ws.project;
     ws.yield_point()?;
-    let structure = with_discovery_mode(ws.db, source_project, false, |db| {
+    let (mut db, source_project) = ws.loops_db(project);
+    let source_model = source_model(&db, source_project, model).ok_or_else(|| no_model(model))?;
+    let structure = with_discovery_mode(&mut db, source_project, false, |db| {
         structural_loops(db, source_project, source_model, model, project)
     });
+    drop(db);
     if let Some(structure) = structure {
         return Ok(structure.loops);
     }
     let current = runs.current(ws, model)?;
-    Ok(analysis_of(runs, ws, model, source_model, &current)?
-        .loops
-        .clone())
+    Ok(analysis_of(runs, ws, model, &current)?.loops.clone())
 }
 
 /// Why a run's loops cannot be analyzed, as a refusal.
 fn unanalyzable(reason: impl std::fmt::Display) -> ToolError {
     ToolError::new(format!("the run's loops cannot be analyzed: {reason}"))
+}
+
+fn no_model(model: &datamodel::Model) -> ToolError {
+    unanalyzable(format!("the project has no model named '{}'", model.name))
 }
 
 /// Replay `plan` under the LTM overlay in discovery mode and analyze the
@@ -1001,55 +1000,29 @@ fn analyze(
     plan: &RunPlan,
     base: Option<Vec<AnalyzedLoop>>,
 ) -> Result<LoopAnalysis, ToolError> {
-    let source_project = ws
-        .db
-        .current_source_project()
-        .ok_or_else(|| unanalyzable("the project has not been compiled"))?;
-    let canonical = simlin_base::canonicalize(&model.name).into_owned();
-    let source_model = source_project
-        .models(ws.db)
-        .get(&canonical)
-        .copied()
-        .ok_or_else(|| unanalyzable(format!("the project has no model named '{}'", model.name)))?;
+    ws.yield_point()?;
     let replaced: Vec<&str> = plan
         .equations
         .iter()
         .map(|change| change.variable.as_str())
         .collect();
-    let read_before = inputs(ws.db, source_model, source_project, &replaced);
     let project = ws.project;
-    let (waiting, cancelled) = (ws.waiting, ws.cancelled);
-    ws.yield_point()?;
-    // The mode is an input on the project's handle, which a staged sync
-    // keeps, so the staged copy compiles in it too. It is set back when the
-    // guard drops, however the run ends.
-    let mut mode = DiscoveryMode::set(ws.db, source_project, true);
-    let mut inner = Workspace {
-        project: ws.project,
-        db: &mut mode,
-        revision: ws.revision,
-        waiting,
-        cancelled,
+    let waiting = ws.waiting;
+    let read_before = {
+        let (db, source_project) = ws.loops_db(project);
+        let model = source_model(&db, source_project, model).ok_or_else(|| no_model(model))?;
+        inputs(&db, model, source_project, &replaced)
     };
-    let outcome = runs::execute_then(
-        &mut inner,
-        model,
-        plan,
-        LtmOverlay::On,
-        |db, source_project, results| {
-            let mut analysis =
-                read_loops(db, source_project, model, project, plan, results, waiting)?;
-            if let Some(base) = base {
-                let source_model = source_project.models(db).get(&canonical).copied();
-                let read_after = source_model
-                    .map(|m| inputs(db, m, source_project, &replaced))
-                    .unwrap_or_default();
-                analysis.cut = Some(cut(read_before, &read_after, base));
-            }
-            Ok(analysis)
-        },
-    );
-    drop(mode);
+    let outcome = runs::execute_with_loops(ws, model, plan, |db, source_project, results| {
+        let mut analysis = read_loops(db, source_project, model, project, plan, results, waiting)?;
+        if let Some(base) = base {
+            let read_after = source_model(db, source_project, model)
+                .map(|m| inputs(db, m, source_project, &replaced))
+                .unwrap_or_default();
+            analysis.cut = Some(cut(read_before, &read_after, base));
+        }
+        Ok(analysis)
+    });
     let (_results, analysis) = outcome.map_err(|failure| failure.refusal(unanalyzable))?;
     analysis
 }
@@ -1097,7 +1070,7 @@ impl Drop for DiscoveryMode<'_> {
 
 /// Run `f` with the project's LTM discovery mode set to `enabled`, and set it
 /// back after.
-fn with_discovery_mode<T>(
+pub(crate) fn with_discovery_mode<T>(
     db: &mut SimlinDb,
     source_project: SourceProject,
     enabled: bool,
@@ -1127,11 +1100,7 @@ fn read_loops(
         _ => Ok(()),
     };
     let canonical = simlin_base::canonicalize(&model.name).into_owned();
-    let source_model = source_project
-        .models(db)
-        .get(&canonical)
-        .copied()
-        .ok_or_else(|| unanalyzable(format!("the project has no model named '{}'", model.name)))?;
+    let source_model = source_model(db, source_project, model).ok_or_else(|| no_model(model))?;
     yield_point()?;
     let discovery = simlin_engine::analysis::discover_run_loops(
         db,

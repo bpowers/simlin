@@ -5,6 +5,7 @@
 //! A model where it is used, as variables of the flat project: the one that
 //! runs, its modules, and each call of a function that is a model.
 
+use super::expression::{are_given, several};
 use super::models::{VarKind, unknown_variable};
 use super::reference::Read;
 use super::{
@@ -51,7 +52,8 @@ impl Lower<'_> {
             let (name, own) = (var.name, var.dims.clone());
             let is_module = matches!(var.kind, VarKind::Module(..));
             let tables = var.clauses.iter().any(|c| c.table.is_some());
-            let blank = var.clauses.iter().all(|c| self.is_blank(c.equation));
+            let blank =
+                var.garbled.is_empty() && var.clauses.iter().all(|c| self.is_blank(c.equation));
             let mut dims: Vec<Axis> = outer.iter().chain(&own).copied().collect();
             // A variable there is no room for has none, so that whatever reads
             // it can go on to be lowered.
@@ -98,7 +100,7 @@ impl Lower<'_> {
         for (v, f) in wrong {
             let large = f.kind == FindingKind::TooLarge;
             if !(large && told) {
-                self.report(v, None, f);
+                self.report(v, None, &f);
             }
             told |= large;
         }
@@ -115,18 +117,14 @@ impl Lower<'_> {
         // One axis is left to count past: the set of them all has to have a
         // next.
         if dims.len() >= AXES {
-            return Err(Fault {
-                kind: FindingKind::Unsupported,
-                span: None,
-                message: too_many_axes(),
-            });
+            return Err(Fault::of_all(FindingKind::Unsupported, too_many_axes()));
         }
         let len = points(dims, set_of(dims.len()));
         self.room(
             len.saturating_mul(each).saturating_add(VAR),
             Span::default(),
         )
-        .map_err(|f| Fault { span: None, ..f })
+        .map_err(Fault::nowhere)
     }
 
     /// A variable's tables, by the first and how many there are: one for all
@@ -178,28 +176,48 @@ impl Lower<'_> {
                 FindingKind::UnknownModel,
                 format!("there is no model named '{}'", self.names.str(target)),
             )),
-            Some(m) if path.contains(m) => {
-                Some((FindingKind::Circle, "this module contains itself".into()))
+            Some(&m) if path.contains(&m) => {
+                let way = self.way_round(&path, m);
+                // The model that runs has a word of it too, as it is what does not
+                // run. What a function makes is told of its caller anyway.
+                if path.len() > 1 && maker.is_none() {
+                    self.circle.get_or_insert_with(|| way.clone());
+                }
+                let message = format!("this module contains itself{way}");
+                Some((FindingKind::Circle, message))
             }
             Some(_) if path.len() >= DEEPEST => Some((FindingKind::Unsupported, too_deep_models())),
             Some(&m) => {
                 let prefix = format!("{}{PATH}", self.name_of(v));
+                let is_of_whole = path.len() == 1;
                 let child = self.expand(m, prefix, outer, path, maker);
                 self.flat.scopes[scope as usize].children.push((i, child));
-                None
+                let circle = if is_of_whole {
+                    self.circle.take()
+                } else {
+                    None
+                };
+                circle.map(|way| {
+                    let message = format!("a module in this one contains itself{way}");
+                    (FindingKind::Circle, message)
+                })
             }
         };
         if let Some((kind, message)) = wrong {
-            self.report(
-                v,
-                None,
-                Fault {
-                    kind,
-                    span: None,
-                    message,
-                },
-            );
+            self.report(v, None, &Fault::of_all(kind, message));
         }
+    }
+
+    /// The models from `m` on, which are used inside each other, and `m` again:
+    /// nothing for one that is in itself, which says it all.
+    fn way_round(&self, path: &[usize], m: usize) -> String {
+        let from = path.iter().position(|&p| p == m).unwrap_or(0);
+        if from + 1 == path.len() {
+            return String::new();
+        }
+        let name = |&m: &usize| self.project.models.get(m).map_or("", |m| &m.name[..]);
+        let way: Vec<&str> = path[from..].iter().chain([&m]).map(name).collect();
+        format!(": {}", way.join(" \u{2192} "))
     }
 
     /// Binds a module's ports to what is connected to them.
@@ -213,32 +231,43 @@ impl Lower<'_> {
             return;
         };
         let inputs = inputs.clone();
-        let own = format!("{}{PATH}", self.names.str(self.flat.var(v).name));
+        let module = self.names.str(self.flat.var(v).name).to_string();
+        let own = format!("{module}{PATH}");
         for (source, to) in inputs {
-            let (from, port) = (self.names.str(source), self.names.str(to));
-            // One that a person has still to fill in.
-            if from.is_empty() && port.is_empty() {
-                continue;
-            }
-            // What is inside the module gives a port of it nothing: that is a
-            // connection as its other end lists it.
-            let inside = from.starts_with(&own);
-            let port = port.strip_prefix(&own).filter(|_| !inside);
-            let port = port.map(str::to_string).map(|name| self.names.sym(&name));
+            let (from, to) = (self.names.str(source), self.names.str(to));
+            let (from, to) = (from.to_string(), to.to_string());
+            let its = format!("its connection from '{from}' to '{to}'");
             let model = self.flat.scopes[child as usize].model;
+            let port = to.strip_prefix(&own).map(|name| self.names.sym(name));
             let port = port.and_then(|name| self.models[model].index.get(&name).copied());
-            let Some(port) = port else {
-                let message = format!(
-                    "the connection from '{}' to '{}' is to no variable of the model, so nothing has its value",
-                    self.names.str(source),
-                    self.names.str(to)
-                );
-                self.warn(v, FindingKind::NoPort, message);
-                continue;
+            let nothing = match port {
+                // One that a person has still to fill in.
+                _ if from.is_empty() && to.is_empty() => continue,
+                _ if to.is_empty() => format!("its connection from '{from}' is to nothing"),
+                // It is as its other end lists it: a port has nothing of it.
+                _ if from.starts_with(&own) => {
+                    format!("{its} has no effect: what it is from is in '{module}' itself")
+                }
+                Some(port) => {
+                    if from.is_empty() {
+                        let message = format!("its connection to '{to}' is from nothing");
+                        let nothing = Fault::of_all(FindingKind::UnknownVariable, message);
+                        self.report(v, None, &nothing);
+                    } else if let Err(mut f) = self.bind(scope, child, source, port) {
+                        f.message = format!("in {its}, {}", f.message);
+                        self.report(v, None, &f.nowhere());
+                    }
+                    continue;
+                }
+                None => match to.strip_prefix(&own) {
+                    Some(name) => format!(
+                        "{its} has no effect: the model '{}' has no input '{name}'",
+                        self.project.models[model].name
+                    ),
+                    None => format!("{its} has no effect: '{to}' is not in '{module}'"),
+                },
             };
-            if let Err(f) = self.bind(scope, child, source, port) {
-                self.report(v, None, Fault { span: None, ..f });
-            }
+            self.warn(v, FindingKind::NoPort, nothing);
         }
     }
 
@@ -247,6 +276,7 @@ impl Lower<'_> {
     fn bind(&mut self, scope: u32, child: u32, source: Sym, p: u32) -> Lowered<()> {
         let port = VarId(self.flat.scopes[child as usize].first + p);
         self.flat.scopes[child as usize].bound.push(p);
+        self.text = None;
         let dims = self.flat.var(port).dims.clone();
         let cx = self.start(scope, port, &dims, None);
         let v = self.resolve(scope, source, Span::default())?;
@@ -270,7 +300,9 @@ impl Lower<'_> {
     ) -> Lowered<ExprId> {
         let path = self.flat.scopes[cx.scope as usize].path.clone();
         if path.contains(&model) {
-            return fault(FindingKind::Circle, span, "this function calls itself");
+            let way = self.way_round(&path, model);
+            let message = format!("this function calls itself{way}");
+            return fault(FindingKind::Circle, span, message);
         }
         if path.len() >= DEEPEST {
             return fault(FindingKind::Unsupported, span, too_deep_models());
@@ -278,11 +310,21 @@ impl Lower<'_> {
         let Some((parameters, output)) = self.models[model].call.clone() else {
             unreachable!("only a function is called")
         };
-        if args.len() > parameters.len() {
+        // One of the library's starts from its input where it is given nothing to
+        // start from. A person's takes what they said it does. A parameter may be
+        // left out where a file gives it a default (XMILE 1.0 section 4.8), but a
+        // project has no place for one: the value that a parameter has by itself
+        // is one that the reader made up.
+        let is_librarys = self.names.str(name).starts_with(HIDDEN);
+        let (given, takes) = (args.len(), parameters.len());
+        if given > takes || (given < takes && !is_librarys) {
+            let called = self.names.str(name).trim_start_matches(HIDDEN);
             let message = format!(
-                "it takes {} arguments, but {} are given",
-                parameters.len(),
-                args.len()
+                "{} takes {}{}, but {given} {}",
+                called.to_uppercase(),
+                if is_librarys { "no more than " } else { "" },
+                several(takes, "argument"),
+                are_given(given)
             );
             return fault(FindingKind::Arguments, span, message);
         }
@@ -305,10 +347,10 @@ impl Lower<'_> {
         let prefix = format!("{}{PATH}", self.hidden_name(cx.me, &called));
         // Expanding a model that has modules lowers what they are connected to,
         // which is not a part of this equation.
-        let around = std::mem::take(&mut self.axes);
+        let around = (std::mem::take(&mut self.axes), self.text);
         let owner = self.flat.var(cx.me).owner;
         let scope = self.expand(model, prefix, outer.clone(), path, Some(owner));
-        self.axes = around;
+        (self.axes, self.text) = around;
         let first = self.flat.scopes[scope as usize].first;
         // The parameters are over the axes used, which come first in their
         // equations.
@@ -329,6 +371,7 @@ impl Lower<'_> {
                 outer: outer.len() as u32,
                 x,
                 written: false,
+                text: self.text,
             };
             self.flat.vars[var.0 as usize].equations = self.keep(vec![e]);
         }
@@ -349,6 +392,17 @@ impl Lower<'_> {
             self.flat.scopes[var.scope as usize].prefix,
             self.names.str(var.name)
         )
+    }
+
+    /// A variable's name as an equation in a scope has it, which is the same in
+    /// each use of its model; `this` for one that nobody wrote.
+    pub fn name_in(&self, scope: u32, v: VarId) -> String {
+        let name = self.name_of(v);
+        if name.starts_with(HIDDEN) || self.flat.var(v).made {
+            return "this".to_string();
+        }
+        let prefix = &self.flat.scopes[scope as usize].prefix;
+        format!("'{}'", name.strip_prefix(&prefix[..]).unwrap_or(&name))
     }
 
     /// A name nobody has written, for what is made on the way to a variable's

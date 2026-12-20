@@ -1,7 +1,7 @@
 # simlin-compiler
 
 A system dynamics compiler that does its work in one batch, and the machine that runs what it makes.
-It depends on `unicode-xid` alone (what a letter is, in any script), has no unsafe code, and reads no files: a host gives it a project as plain data (`project.rs`) and gets back a compiled project or every finding there is.
+It depends on `unicode-xid` alone (what a letter is, in any script), has no unsafe code, and reads no files: a host gives it a project as plain data (`project.rs`) and gets back a compiled project, everything there is to say of it (`check`), and what each variable reads (`reads`).
 [simlin-engine](/src/simlin-engine/CLAUDE.md) is what the products compile and run with, and [its simulation module](/src/simlin-engine/src/simulation/mod.rs) is the one place that uses this crate.
 The root `CLAUDE.md` holds the development rules; this file is a map of where functionality lives (paths are relative to this crate's `src/`) and of the standing invariants code in this crate keeps.
 
@@ -11,6 +11,8 @@ The root `CLAUDE.md` holds the development rules; this file is a map of where fu
 - `lower/`: the project to one flat list of arrayed variables with their equations as expressions (`ir.rs`).
   - `models.rs` reads each model once; `expand.rs` makes the variables of each use of one: the model that runs, its modules, and each call of a function that is a model.
     `library.rs` has the functions that are models without a project's having them (`TREND`, `SMTHN`, ...).
+  - `notes.rs` has what is to be said of a variable as it is written, whether or not anything uses it: a flow listed twice, an equation for no element, an element without one, an equation still to be written.
+  - `reads.rs` is what reads what, as the person wrote it: before modules and functions are expanded, and of an equation that is wrong too.
   - `equation.rs` is a variable's clauses, `expression.rs` a tree, `reference.rs` which elements a reference reads, `array.rs` what has a variable made for it: `PREVIOUS`, `INIT`, `DELAY`, and the functions that give arrays.
 - `order.rs`: what is computed when, and in what order, taking apart the equations of variables whose elements wait for each other; `arrange.rs` then keeps such arrays with that dimension first.
 - `share.rs`, `emit/`: the ordered equations to a `program.rs`: values that are wanted twice are worked out once, equations for elements in one form together (`alike.rs`), and large reductions a position at a time (`large.rs`).
@@ -22,7 +24,14 @@ The root `CLAUDE.md` holds the development rules; this file is a map of where fu
 
 - **Nothing runs that is refused, and nothing runs in silence.**
   Where a meaning is not settled the answer is a refusal that says so, never a number.
-  What a model that runs has wrong all the same is one of `Compiled::warnings`: a read past the end of a dimension at every time or a lookup in an element's table without points (`lower/past_end.rs`), a table that is none and that nothing uses, a connection of a module to no port.
+  What a model that runs has wrong all the same is a warning (`FindingKind::is_warning`): a read past the end of a dimension at every time or a lookup in an element's table without points (`lower/past_end.rs`), a connection of a module to no port, and what `lower/notes.rs` has.
+- **An element's name alone has a meaning only where it can have one.**
+  In a subscript it is an element of the dimension there; in what is worked out for one it is its number, and refused where that is not the same on the whole of that dimension or on one named beside it.
+  Anywhere else it is written with its dimension, `Region.north`.
+- **All there is to say is said in one go.**
+  `check` looks at every model of a project, those that the main model does not use by themselves, and goes on past a fault: each clause of an equation is told of, and circles are looked for beside other faults.
+  A text that a person sees is looked at though no run has it: an input's own equation, and the one for all other elements where every element has its own.
+  What is not told is what only comes of another fault, so a variable that is wrong is no fault of its readers.
 - **A finding is whose it is.**
   `Flat::finding` names the variable that a person wrote, in the model they wrote it in, once however many uses that model has.
 - **Every element is as if it had been written out.**

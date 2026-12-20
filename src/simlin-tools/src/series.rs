@@ -663,8 +663,7 @@ pub(crate) fn read_behavior(
             input.runs.len()
         )));
     }
-    let resolved = resolve_model(ws.project, ws.db, &session.model_name)?;
-    let model = resolved.model;
+    let model = resolve_model(ws.project, &session.model_name)?;
     let run_names = if input.runs.is_empty() {
         vec![CURRENT.to_string()]
     } else {

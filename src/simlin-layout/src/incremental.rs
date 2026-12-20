@@ -1176,13 +1176,9 @@ pub fn incremental_layout(
     project: &datamodel::Project,
     model_name: &str,
     patch: &simlin_base::project_patch::ModelPatch,
-    db_state: Option<(
-        &simlin_engine::db::SimlinDb,
-        simlin_engine::db::SourceProject,
-    )>,
 ) -> Result<datamodel::StockFlow, String> {
     if old_view.elements.is_empty() {
-        return generate_best_layout(project, model_name, db_state);
+        return generate_best_layout(project, model_name);
     }
 
     // View-only patches (UpsertView/DeleteView) don't affect model variables,
@@ -1202,8 +1198,7 @@ pub fn incremental_layout(
 
     let not_found = || format!("model '{}' not found in project", model_name);
     let model = project.get_model(model_name).ok_or_else(not_found)?;
-    let metadata =
-        compute_dependency_metadata(project, model_name, db_state).ok_or_else(not_found)?;
+    let metadata = compute_dependency_metadata(project, model_name).ok_or_else(not_found)?;
 
     let sane;
     let old_view = match sanitized(old_view) {

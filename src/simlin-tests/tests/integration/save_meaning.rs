@@ -213,7 +213,7 @@ fn main_model(project: &Project) -> Option<&simlin_base::datamodel::Model> {
 /// The run of [`main_model`] as a host makes it.
 fn simulate(project: &Project) -> Option<Results> {
     let main = main_model(project)?;
-    let simulation = Simulation::compile_alone(project, &main.name).ok()?;
+    let simulation = Simulation::compile(project, &main.name).ok()?;
     let mut run = simulation.run().ok()?;
     run.run_to_end().ok()?;
     Some(run.into_results())

@@ -146,22 +146,15 @@ pub async fn read_model<A: ProjectAccess>(
     let model_name = resolve_model_name(&project, requested_name);
 
     let mut db = simlin_engine::db::SimlinDb::default();
-    let sync = simlin_engine::db::sync_from_datamodel(&db, &project);
-    let source_project = sync.project;
+    let source_project = db.sync(&project);
 
     // ReadModel always runs LTM loop analysis (via `analyze_model` below), so
-    // the diagnostic-collection pass runs under the LTM overlay too --
-    // otherwise the LTM-only advisories (the auto-flip-to-discovery warning,
-    // the synthetic-fragment compile-failure warnings) silently never reach
-    // the caller (GH #662). This mirrors libsimlin's
-    // `simlin_project_get_errors` for a project that simulated with LTM
-    // (GH #466).
-    let diagnostics = simlin_engine::simulation::diagnostics(
-        &db,
-        source_project,
-        &project,
-        simlin_engine::db::LtmOverlay::On,
-    );
+    // the caller hears what that has to say too (GH #662): the
+    // auto-flip-to-discovery warning, the synthetic-fragment compile-failure
+    // warnings. This mirrors libsimlin's `simlin_project_get_errors` for a
+    // project that simulated with LTM (GH #466).
+    let mut diagnostics = simlin_engine::simulation::diagnostics(&project);
+    diagnostics.extend(simlin_engine::simulation::loop_advice(&db, source_project));
 
     let (errors, model_warnings) = format_model_diagnostics(&diagnostics, &project, model_name);
     let mut warnings = opened.warnings;

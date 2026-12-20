@@ -1147,7 +1147,7 @@
                 ]
               },
               "unchecked": {
-                "description": "Set when the read is written in an equation the engine cannot compile\n(an unknown function, a wrong argument count): the reader reads it\nonce that equation compiles.",
+                "description": "Set when the read is written in a text that is no equation yet: what it\nreads for certain shows once it is one.",
                 "type": "boolean"
               }
             },

@@ -72,14 +72,12 @@ fn the_vm_runs_conveyors_queues_and_loops_and_nothing_else() {
             );
         }
     }
-    let on_bytecode = |overlay| {
-        let mut db = SimlinDb::default();
-        let source = db.sync(&ordinary);
-        let simulation = Simulation::compile(&mut db, source, &ordinary, "main", overlay);
-        simulation.expect("it compiles").bytecode().is_some()
-    };
-    assert!(!on_bytecode(LtmOverlay::Off));
-    assert!(on_bytecode(LtmOverlay::On));
+    let alone = Simulation::compile(&ordinary, "main").expect("it compiles");
+    assert!(alone.bytecode().is_none());
+    let mut db = SimlinDb::default();
+    let source = db.sync(&ordinary);
+    let with_loops = Simulation::with_loops(&mut db, source, &ordinary, "main");
+    assert!(with_loops.expect("it compiles").bytecode().is_some());
 }
 
 /// A module with one connection.
@@ -102,20 +100,17 @@ fn module(model: &str, name: &str, src: &str, dst: &str) -> datamodel::Variable 
 /// What every host shows for a project, each as its severity, its code and
 /// whose it is, and why there is no run of it if there is none.
 fn said(project: &datamodel::Project) -> (Vec<String>, Option<String>) {
-    let mut db = SimlinDb::default();
-    let source = db.sync(project);
     let compilation = Compilation::new(project, "main");
-    let checked = compilation.check(&mut db, source, project, LtmOverlay::Off);
+    let all = compilation.diagnostics(project);
     if project.default_model().is_some_and(|m| m.name == "main") {
-        let alone = diagnostics(&db, source, project, LtmOverlay::Off);
-        assert_eq!(checked.diagnostics, alone);
+        assert_eq!(all, diagnostics(project));
     }
     let one = |d: &Diagnostic| {
         let whose = d.variable.as_deref().unwrap_or_default();
         format!("{:?} {} {}.{whose}", d.severity, d.code(), d.model)
     };
-    let refused = checked.simulation.err().map(|e| e.to_string());
-    (checked.diagnostics.iter().map(one).collect(), refused)
+    let refused = compilation.simulation().err().map(|e| e.to_string());
+    (all.iter().map(one).collect(), refused)
 }
 
 /// A model that runs with a value that is no number says so, also where the
@@ -166,7 +161,7 @@ fn what_nothing_uses_stops_no_model() {
     assert_eq!(said(&connected("m\u{b7}p")), (vec![], None));
     assert_eq!(value(&connected("m\u{b7}p")), 5.0);
     for dst in ["m\u{b7}nosuch", "p", "other\u{b7}p"] {
-        let told = vec!["Warning bad_module_input_dst main.".to_string()];
+        let told = vec!["Warning bad_module_input_dst main.m".to_string()];
         assert_eq!(said(&connected(dst)), (told, None), "{dst}");
         assert_eq!(value(&connected(dst)), 2.0, "{dst}");
     }
@@ -198,6 +193,74 @@ fn what_nothing_uses_stops_no_model() {
     assert!(refused.is_some());
 }
 
+/// Where in a text a fault is, is said of the equation that a host shows: what
+/// is wrong with an initial one says so in words, and which text of an array it
+/// is in, by the element.
+#[test]
+fn a_fault_has_its_place_in_the_text_that_is_shown() {
+    let mut project = TestProject::new("p")
+        .named_dimension("D", &["d1", "d2"])
+        .aux("x", "1 + nosuch", None)
+        .array_with_ranges("a[D]", vec![("d1", "1"), ("d2", "2 * nosuch")])
+        .build_datamodel();
+    let place = |project: &datamodel::Project, name: &str| {
+        let all = diagnostics(project);
+        let mut own = all.iter().filter(|d| d.variable.as_deref() == Some(name));
+        let d = own.next().unwrap_or_else(|| panic!("{name}: {all:?}"));
+        assert!(own.next().is_none(), "{all:?}");
+        let at = d
+            .location()
+            .map(|l| (l.start, l.end))
+            .filter(|l| *l != (0, 0));
+        let element = d.element().map(str::to_string);
+        (at, element, d.reason().unwrap_or_default().to_string())
+    };
+    let why = "there is no variable named 'nosuch'";
+    assert_eq!(place(&project, "x"), (Some((4, 10)), None, why.into()));
+    let of_d2 = (Some((4, 10)), Some("d2".to_string()), why.into());
+    assert_eq!(place(&project, "a"), of_d2);
+
+    let Some(datamodel::Variable::Aux(x)) = project.models[0].get_variable_mut("x") else {
+        unreachable!("x is an auxiliary");
+    };
+    x.equation = datamodel::Equation::Scalar("1".to_string());
+    x.compat.active_initial = Some("nosuch".to_string());
+    let said = format!("in its initial equation, {why}");
+    assert_eq!(place(&project, "x"), (None, None, said));
+}
+
+/// An equation that stops too soon is told of at the last thing that is written,
+/// which a host can underline, whatever space and comments come after.
+#[test]
+fn an_equation_that_ends_too_soon_is_underlined() {
+    for text in ["1 +", "1 + ", "1 +\n", "1 + {soon}"] {
+        let project = TestProject::new("p").aux("x", text, None);
+        let all = diagnostics(&project.build_datamodel());
+        let at = all[0].location().map(|l| (l.start, l.end));
+        assert_eq!(
+            (all.len(), all[0].code(), at),
+            (1, ErrorCode::UnrecognizedEof, Some((2, 3))),
+            "{text:?}"
+        );
+    }
+}
+
+/// An equation that is still to be written is told of, but not that of an input
+/// that a module gives its value.
+#[test]
+fn an_equation_still_to_be_written_is_told_of() {
+    let mut project = TestProject::new("p")
+        .aux("x", "NaN", None)
+        .aux("port", "NaN", None)
+        .build_datamodel();
+    let Some(datamodel::Variable::Aux(port)) = project.models[0].get_variable_mut("port") else {
+        unreachable!("port is an auxiliary");
+    };
+    port.compat.can_be_module_input = true;
+    let told = vec!["Warning unfilled_equation main.x".to_string()];
+    assert_eq!(said(&project), (told, None));
+}
+
 /// What is wrong with the project itself is said as what is wrong with a
 /// variable is, beside what is said of the variables; and the run's error is a
 /// summary that names nothing that is right.
@@ -219,18 +282,26 @@ fn a_refusal_says_what_is_wrong_and_nothing_else() {
         said(&twice(ordinary("1"))),
         (
             vec![dimension.to_string()],
-            Some("two dimensions are named 'region'".to_string())
+            Some(
+                "two dimensions have one name: 'Region' and 'region' differ only in capitals, \
+                 spaces or underscores"
+                    .to_string()
+            )
         )
     );
     let (found, _) = said(&twice(ordinary("nosuch")));
-    assert_eq!(found, ["Error unknown_dependency main.z", dimension]);
+    assert_eq!(found, [dimension, "Error unknown_dependency main.z"]);
 
     let mut models = ordinary("1");
     models.models.push(models.models[0].clone());
     models.models[1].name = "Main".to_string();
     let (found, refused) = said(&models);
     assert_eq!(found, ["Error duplicate_variable ."]);
-    assert!(refused.unwrap().contains("two models are named 'Main'"));
+    assert!(
+        refused
+            .unwrap()
+            .contains("two models have one name: 'main' and 'Main'")
+    );
 
     let mut unnamed = ordinary("1");
     unnamed.models[0].name = "other".to_string();
@@ -265,6 +336,16 @@ fn a_refusal_says_what_is_wrong_and_nothing_else() {
     let of = |name| format!("{name}: there is no variable named 'nosuch'; ");
     let first: String = ["a", "b", "c"].map(of).concat();
     assert_eq!(refused, first + "and also in e, f");
+
+    // Once, however many of its elements are wrong.
+    let mut project = TestProject::new("p").named_dimension("D", &["i", "j", "k", "l"]);
+    for name in ["a", "b", "c", "e"] {
+        let each = ["i", "j", "k", "l"].map(|at| (at, "nosuch"));
+        project = project.array_with_ranges(&format!("{name}[D]"), each.to_vec());
+    }
+    let (_, refused) = said(&project.build_datamodel());
+    let first: String = ["a", "b", "c"].map(of).concat();
+    assert_eq!(refused.unwrap(), first + "and also in e");
 
     // One in another model, by which that is.
     let mut project = TestProject::new("p").build_datamodel();
@@ -308,12 +389,12 @@ fn what_is_refused_is_refused_with_its_loops() {
         .build_datamodel();
     let mut db = SimlinDb::default();
     let source = db.sync(&project);
-    let mut refused = Vec::new();
+    let mut refused = vec![
+        Simulation::compile(&project, "main").err(),
+        Simulation::with_loops(&mut db, source, &project, "main").err(),
+    ];
     for overlay in [LtmOverlay::Off, LtmOverlay::On] {
-        let simulation = Simulation::compile(&mut db, source, &project, "main", overlay);
-        refused.push(simulation.err());
-        let bytecode = bytecode(&mut db, source, &project, "main", overlay);
-        refused.push(bytecode.err());
+        refused.push(bytecode(&mut db, source, &project, "main", overlay).err());
     }
     let why = "y: the equation is not over the dimension 'a'";
     for (k, error) in refused.iter().enumerate() {

@@ -71,12 +71,9 @@ fn test_model_get_latex_equation_nonexistent_var() {
 #[test]
 fn test_model_get_latex_equation_null_for_conveyor_init_list_stock() {
     // A conveyor stock's <eqn> may be a section 7.2 explicit init list
-    // ("10, 20, 30"), which is not a scalar expression. The salsa parse path
-    // substitutes a constant placeholder so diagnostics stay clean, but a
-    // LaTeX preview of that placeholder -- with eqnloc click-to-caret ranges
-    // mapped into the placeholder text -- would be confidently wrong. The
-    // LaTeX surface must return NULL for a list-initialized conveyor stock
-    // (no preview beats a wrong one); ordinary variables keep their preview.
+    // ("10, 20, 30"), which is not a scalar expression. The LaTeX surface must
+    // return NULL for a list-initialized conveyor stock (no preview beats a
+    // wrong one); ordinary variables keep their preview.
     let xmile = r#"<?xml version="1.0" encoding="utf-8"?>
 <xmile version="1.0" xmlns="http://docs.oasis-open.org/xmile/ns/XMILE/v1.0">
   <header><name>t</name><vendor>t</vendor><product version="1.0">t</product>

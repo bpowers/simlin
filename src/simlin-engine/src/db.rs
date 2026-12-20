@@ -91,7 +91,6 @@ pub(crate) use query::{
 };
 
 mod sync;
-pub use sync::simulation_key;
 pub use sync::{
     PersistentModelState, PersistentSyncState, PersistentVariableState, SyncResult, SyncedModel,
     SyncedVariable, sync_from_datamodel, sync_from_datamodel_incremental,

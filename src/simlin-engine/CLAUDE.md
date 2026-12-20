@@ -23,19 +23,24 @@ Two compilers make a model run: [simlin-compiler](/src/simlin-compiler/CLAUDE.md
 simlin-compiler runs every model, except that the bytecode VM runs one with a conveyor or a queue and every run that is asked for its loops.
 `simulation::runs_on_bytecode` is the one place that decides it; there is no setting and no second try.
 
-- `simulation/mod.rs` is what a host simulates with: a `Compilation` (what simlin-compiler makes of a model, or what is wrong with it, which a host can keep while the contents stay the same), a `Simulation` (a model ready to run, any number of times), and a `Run` (which stops at any step, is read and given other numbers, and goes on).
+- `simulation/mod.rs` is what a host simulates with: a `Compilation` (what a model comes to and everything there is to say of its project, which a host can keep while the contents stay the same), a `Simulation` (a model ready to run, any number of times), and a `Run` (which stops at any step, is read and given other numbers, and goes on).
   Each answers alike whichever engine is behind it.
-  `build_sim` is a run in one call.
+  All of it is worked out from the contents of the project: a database is for a run with loop scores (`Simulation::with_loops`), for what the analysis of loops has to say (`loop_advice`) and for the bytecode, and the caller has it.
+  A project with a conveyor or a queue has a database made for it and dropped, for as long as the bytecode pipeline is what runs it.
 - `simulation/project.rs` gives simlin-compiler a project, and is all that knows both data models.
-- `simulation/findings.rs` makes the one list of what is wrong with a project.
-  Warnings and everything about units are the pipeline's below, and so are the words of an error that both compilers find; an error that only the bytecode compiler finds is dropped where simlin-compiler runs the model, and one that only simlin-compiler finds is added.
-  A host asks `simulation::diagnostics` or `Compilation::check`, never `collect_all_diagnostics`, which says what the bytecode compiler lacks as if the model lacked it.
+- `simulation/findings.rs` puts what simlin-compiler finds into the product's own words and codes, and adds what is of the project as a document (a save step that is no whole number of steps); `simulation/units.rs` is the one place that says where unit warnings come from.
+  A host asks `simulation::diagnostics` or `Compilation::diagnostics`, never `collect_all_diagnostics`, which says what the bytecode compiler lacks as if the model lacked it.
 - Results have the same columns from both: the clock's time first (`results::TIME_OFF`), then the variables, by name.
   The helper variables that the bytecode pipeline makes (`$⁚...`) are in its results alone.
 - What needs the bytecode itself asks for it by name, `simulation::bytecode`: the WebAssembly that simlin-wasmgen makes of it.
   A model that simlin-compiler refuses is refused there too, and with its loops: the bytecode compiler alone reads some arrays by place.
-- The two are held together by simlin-tests' `two_engines` over the corpus, by every small model that `test_common::TestProject` runs, and by `simulation/tests.rs` for what is a name.
-  Each of the first two lists what the engines differ in, and why.
+- `simulation::reads` is what each variable of a model reads, by the names its texts have, for the diagram's links, the layout and the agent tools.
+- `simulation::key` (`simulation/key.rs`) is a project as a simulation reads it, as a number: hosts compare it through libsimlin's `simlin_project_get_simulation_key` before simulating again, and the agent tools keep runs fresh by it.
+  Every type of the datamodel is destructured there without `..`, leaving out what no run reads (diagrams, notes, sectors, units, uids; a pinned loop's description; a table's y scale, and its x scale beside written x points), so a field that is added is a compile error until the key says whether it counts.
+  `simulation/key_tests.rs` takes each type's field list from a pattern that must name them all (`fields!`, `variants!`) and fails for a field or variant with no row.
+  Text is hashed as written, so a respelled equation or a case-only rename moves the key: it may call one simulation two, never two one.
+- The two engines are held together by simlin-tests' `two_engines` (what they compute) and `what_is_said` (what there is to say) over the corpus, by every small model that `test_common::TestProject` runs, and by `simulation/tests.rs` for what is a name.
+  Each of the first three lists what the engines differ in, and why.
 
 ## Compilation pipeline
 
@@ -138,9 +143,6 @@ Each stage names its owners.
 `SimlinDb` owns the salsa storage, the sync state of the last synced datamodel, the expanded (conveyor/queue) twin's sync state, and the one-shot stdlib model inputs.
 The inputs (`db/input.rs`) are `SourceProject`/`SourceModel`/`SourceVariable`, storing datamodel fields directly so invalidation is per field; `db::variable_source` is the parser's borrowed view of them.
 `db/sync.rs` maps a `datamodel::Project` onto those inputs through one extraction per input (`SourceProjectFields`, `SourceModelFields`, `SourceVariableFields`, each a `from_datamodel`) that both the fresh-sync constructor and the incremental updater read, reusing handles across syncs and setting only fields whose value changed.
-`db::simulation_key` (public: hosts compare it through libsimlin's `simlin_project_get_simulation_key` before simulating again, and the agent tools keep runs fresh by it) hashes those same extractions, and every type their fields hold, each destructured without `..`, leaving out what no run reads (units; the names and uids only a diagnostic words; a pinned loop's description; a table's y scale, and its x scale beside written x points): a field the compiler starts reading is a compile error there until the key says whether it counts, so the key cannot fall behind the sync.
-`db/simulation_key_tests.rs` takes each type's field list from a pattern that must name them all (`fields!`, `variants!`) and fails for a field or variant with no row.
-Text is hashed as written, so a respelled equation or a case-only rename moves the key: it may call one simulation two, never two one.
 A sync state remembers the variable each input was last set from (`PersistentVariableState::synced`, by its `Arc`), so a re-sync after a patch, which shares every variable the edit left alone, extracts and compares only the variables the edit replaced (`db/sync_identity_tests.rs`).
 What a pass may take from that memory is stated once, in `InputMemory`: the state must be that of the inputs' latest sync (`PersistentSyncState::is_current`; a rollback re-syncs with the state from before a staging, and compares every variable), and an input is answered for once per pass, so a second variable or a second model that shares an input (two of one canonical name) is always compared.
 The standing test of the incremental sync is that a db holds, after any sequence of syncs, staged syncs and rollbacks, what a fresh db synced to the same project holds, and so answers what it answers (`db/sync_differential_tests.rs`, over a pool of projects that varies every field the sync writes: the default suite compares the inputs, the gates every diagnostic, series and loop count too).

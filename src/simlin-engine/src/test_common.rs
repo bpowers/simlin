@@ -1039,7 +1039,7 @@ pub fn run_as_a_host_does(project: &Project, main: &str) -> simlin_base::Result<
 }
 
 fn run_of_a_host(project: &Project, main: &str) -> simlin_base::Result<Results> {
-    let mut run = crate::simulation::Simulation::compile_alone(project, main)?.run()?;
+    let mut run = crate::simulation::Simulation::compile(project, main)?.run()?;
     run.run_to_end()?;
     Ok(run.into_results())
 }

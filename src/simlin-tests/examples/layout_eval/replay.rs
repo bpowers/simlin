@@ -37,7 +37,7 @@ fn build_units<'a>(
     project: &datamodel::Project,
     model: &'a datamodel::Model,
 ) -> Result<Vec<Vec<&'a Variable>>, String> {
-    let metadata = compute_layout_metadata(project, MAIN_MODEL, None)
+    let metadata = compute_layout_metadata(project, MAIN_MODEL)
         .ok_or_else(|| "no layout metadata".to_string())?;
     let by_ident: HashMap<String, &Variable> = model
         .variables
@@ -160,9 +160,9 @@ pub fn replay(key: &str, project: &datamodel::Project, steps: usize) -> Option<R
             let start = Instant::now();
             let synced = match &view {
                 Some(old) if !old.elements.is_empty() => {
-                    incremental_layout(old, &building, MAIN_MODEL, &model_patch, None)
+                    incremental_layout(old, &building, MAIN_MODEL, &model_patch)
                 }
-                _ => generate_best_layout(&building, MAIN_MODEL, None),
+                _ => generate_best_layout(&building, MAIN_MODEL),
             }?;
             elapsed_ms += start.elapsed().as_secs_f64() * 1000.0;
             if let Some(m) = building.get_model_mut(MAIN_MODEL) {

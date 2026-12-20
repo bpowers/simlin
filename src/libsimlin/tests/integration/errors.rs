@@ -49,40 +49,30 @@ fn test_error_kind_equation_error() {
 }
 
 /// A variable that fails on its own and is also in a cycle reports its own
-/// failure: the cycle row follows the variable rows, so the first detail --
-/// the code `simlin_project_get_errors` returns -- is the member's.
+/// failure, and once that is put right the cycle.
 #[test]
 fn test_error_code_of_a_failing_cycle_member_is_its_own_failure() {
-    let datamodel = TestProject::new("cycle_member")
-        .aux("a", "b + bogus", None)
-        .aux("b", "a", None)
-        .aux("ok", "1", None)
-        .build_datamodel();
-    let proj = open_project_from_datamodel(&datamodel);
-
-    unsafe {
+    let codes = |of_a: &str| unsafe {
+        let datamodel = TestProject::new("cycle_member")
+            .aux("a", of_a, None)
+            .aux("b", "a", None)
+            .aux("ok", "1", None)
+            .build_datamodel();
+        let proj = open_project_from_datamodel(&datamodel);
         let mut err: *mut SimlinError = ptr::null_mut();
         let all_errors = simlin_project_get_errors(proj, &mut err as *mut *mut SimlinError);
         assert!(err.is_null());
         assert!(!all_errors.is_null());
-        assert_eq!(
-            simlin_error_get_code(all_errors),
-            SimlinErrorCode::UnknownDependency
-        );
         let count = simlin_error_get_detail_count(all_errors);
         let details = std::slice::from_raw_parts(simlin_error_get_details(all_errors), count);
         let codes: Vec<SimlinErrorCode> = details.iter().map(|d| d.code).collect();
-        assert!(
-            codes.starts_with(&[
-                SimlinErrorCode::UnknownDependency,
-                SimlinErrorCode::CircularDependency
-            ]),
-            "{codes:?}"
-        );
-
+        assert_eq!(simlin_error_get_code(all_errors), codes[0]);
         simlin_error_free(all_errors);
         simlin_project_unref(proj);
-    }
+        codes
+    };
+    assert_eq!(codes("b + bogus"), [SimlinErrorCode::UnknownDependency]);
+    assert_eq!(codes("b"), [SimlinErrorCode::CircularDependency]);
 }
 
 #[test]
@@ -362,7 +352,7 @@ fn test_get_errors_queue_model_reports_none() {
 
 /// F2 + F15 regression: `simlin_project_get_errors` must report NO errors for a
 /// valid conveyor model. F2 stopped the `ConveyorNotExpanded` guard error; F15
-/// stopped the phantom `empty_equation` diagnostics that the salsa diagnostic
+/// stopped the phantom `empty_equation` diagnostics that the diagnostic
 /// path emitted for each conveyor-driven outflow (the primary + leak flows carry
 /// no `<eqn>` by XMILE design). The minimal_conveyor fixture requests no LTM, so
 /// there is no LTM-degraded Warning either -- `get_errors` returns NULL.
@@ -679,7 +669,7 @@ fn test_get_errors_ltm_warning_survives_subsequent_non_ltm_sim() {
         assert!(e1.is_null());
         assert!(!ltm_sim.is_null());
 
-        // Then a non-LTM sim, which resets the salsa flag to false as before.
+        // Then a non-LTM sim.
         let mut e2: *mut SimlinError = ptr::null_mut();
         let plain_sim = simlin_sim_new(model, false, &mut e2 as *mut *mut SimlinError);
         assert!(e2.is_null());
@@ -981,7 +971,7 @@ fn test_get_errors_no_conveyor_ltm_degraded_when_ltm_not_requested() {
 /// an integer multiple of dt (docs/design/conveyors.md §4.1) and constant
 /// linear leak fractions summing above 1 (§5.1) -- must reach callers through
 /// `simlin_project_get_errors` as Warning-severity details, with NO sim
-/// created: they ride the same salsa diagnostic accumulator as the unit
+/// created: they ride the same diagnostic accumulator as the unit
 /// warnings (the special conveyor build path returns a single hard error and
 /// has no warnings channel). Transit 1.3 at dt 0.25 quantizes to 5 slats, an
 /// effective transit of 1.25; leak fractions 0.7 + 0.5 sum to 1.2. The two
@@ -1414,7 +1404,7 @@ fn a_detail_names_the_element_it_is_about() {
             })
             .collect();
         assert!(
-            rows.contains(&(Some("y".into()), Some("seattle".into()), 3, 4)),
+            rows.contains(&(Some("y".into()), Some("seattle".into()), 2, 3)),
             "the parse error in Seattle's own equation names Seattle: {rows:?}"
         );
         assert!(

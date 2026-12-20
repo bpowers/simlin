@@ -381,7 +381,7 @@ fn as_a_tool_edits_it(
     let patch: simlin_base::project_patch::ProjectPatch = patch.into();
     apply_patch(&mut tool, patch.clone()).expect("the patch lands");
     let name = tool.models[0].name.clone();
-    let laid_out = simlin_layout::incremental_layout(&before, &tool, &name, &patch.models[0], None)
+    let laid_out = simlin_layout::incremental_layout(&before, &tool, &name, &patch.models[0])
         .expect("the edit is laid out");
     tool.models[0].views[0] = View::StockFlow(laid_out);
     tool

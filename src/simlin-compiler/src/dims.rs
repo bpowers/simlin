@@ -49,12 +49,12 @@ pub struct Dims {
     all: Vec<Dim>,
     by_name: Map<Sym, DimId>,
     positions: Map<(DimId, Sym), u32>,
-    /// Where each element is on the largest dimension it is on, the first
-    /// declared of one size.
-    on_largest: Map<Sym, (DimId, u32)>,
     /// For each dimension, the largest it is a part of.
     wholes: Vec<DimId>,
     maps: Vec<Vec<u32>>,
+    /// Of the maps that subscripts were worked out to, whether each position is
+    /// before the first element.
+    before: Map<u32, Vec<bool>>,
     /// What `read` has answered.
     reads: Map<(DimId, DimId, DimId), Option<MapId>>,
 }
@@ -73,15 +73,8 @@ impl Dims {
                 ),
             };
             for (at, &e) in elements.iter().enumerate() {
-                dims.positions.entry((id, e)).or_insert(at as u32);
                 // An element this dimension has twice is where it is first.
-                if dims
-                    .on_largest
-                    .get(&e)
-                    .is_none_or(|p| p.0 != id && dims.len(p.0) < len)
-                {
-                    dims.on_largest.insert(e, (id, at as u32));
-                }
+                dims.positions.entry((id, e)).or_insert(at as u32);
             }
             dims.by_name.insert(name, id);
             dims.all.push(Dim {
@@ -164,10 +157,14 @@ impl Dims {
         self.positions.get(&(d, names.get(element)?)).copied()
     }
 
-    /// The position an element's bare name means as a value: where it is on the
-    /// largest dimension that has it.
-    pub fn element(&self, name: Sym) -> Option<u32> {
-        self.on_largest.get(&name).map(|p| p.1)
+    /// Where a named element is on a dimension, by its name alone.
+    pub fn has(&self, d: DimId, element: Sym) -> Option<u32> {
+        self.positions.get(&(d, element)).copied()
+    }
+
+    /// Whether a name is that of an element of any dimension.
+    pub fn is_element(&self, name: Sym) -> bool {
+        self.ids().any(|d| self.has(d, name).is_some())
     }
 
     /// Whether two positions on two dimensions are the same element.
@@ -237,6 +234,14 @@ impl Dims {
     pub fn numbers_of(&self, d: DimId) -> Option<DimId> {
         let of = self.get(d).parent.filter(|_| !self.is_numbered(d))?;
         (of != d && self.is_within(d, of)).then_some(of)
+    }
+
+    /// The dimension that `d` by its name gives the numbers of: its own, or those
+    /// of the one it is declared to be a part of. In a subscript for `on` that
+    /// one is counted along `on`, where that has its elements.
+    pub fn counted_on(&self, d: DimId, on: Option<DimId>) -> DimId {
+        self.numbers_of(d)
+            .map_or(d, |of| on.filter(|&on| self.is_within(d, on)).unwrap_or(of))
     }
 
     /// The largest dimension that `d` is a part of, the first declared of one
@@ -361,11 +366,35 @@ impl Dims {
 
     /// The id of a map, one for all that are alike.
     pub fn intern(&mut self, map: Vec<u32>) -> MapId {
-        let at = self.maps.iter().position(|m| *m == map).unwrap_or_else(|| {
+        self.intern_with(map, None)
+    }
+
+    /// The id of what a subscript is worked out to, with whether it is before
+    /// the first element at each position: one that reads none is that or past
+    /// the last.
+    pub fn intern_worked_out(&mut self, map: Vec<u32>, before: Vec<bool>) -> MapId {
+        let before = map.contains(&NONE).then_some(before);
+        self.intern_with(map, before)
+    }
+
+    fn intern_with(&mut self, map: Vec<u32>, before: Option<Vec<bool>>) -> MapId {
+        let alike = |(i, m): (usize, &Vec<u32>)| {
+            *m == map && self.before.get(&(i as u32)) == before.as_ref()
+        };
+        let at = self.maps.iter().enumerate().position(alike);
+        let at = at.unwrap_or_else(|| {
+            let at = self.maps.len();
             self.maps.push(map);
-            self.maps.len() - 1
+            self.before.extend(before.map(|b| (at as u32, b)));
+            at
         });
         MapId(at as u32)
+    }
+
+    /// Whether the element that a map gives at a position, where it gives none,
+    /// would be before the first one or past the last, if it is known.
+    pub fn is_before(&self, m: MapId, at: u32) -> Option<bool> {
+        self.before.get(&m.0).map(|before| before[at as usize])
     }
 
     pub fn map(&self, m: MapId) -> &[u32] {
@@ -507,8 +536,6 @@ mod tests {
             ["S", "T", "D", "O", "N"].map(&mut whole),
             ["d", "d", "d", "d", "n"]
         );
-        let c = names.sym("c");
-        assert_eq!(d.element(c), Some(2));
         let qualified = names.sym("t.c");
         assert_eq!(d.qualified(qualified, &names), Some(1));
     }

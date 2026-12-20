@@ -121,7 +121,8 @@ impl XmileFormatter {
     }
 
     /// A bare name that is an element and no variable, as the element's
-    /// position in its dimension, `Dimension.Element`.
+    /// position in its dimension, `Dimension.Element`, or where that is no word
+    /// in quotes as a whole, as `ast::print_ident` spells a path.
     ///
     /// Vensim reads an element's name in an expression as a number
     /// (`IF THEN ELSE(DimA = B, 1, 0)`, whose output is checked in at
@@ -136,15 +137,15 @@ impl XmileFormatter {
             return None;
         }
         let (dimension, element) = scope.elements.get(&canonical)?;
-        let dimension = space_to_underbar(dimension);
-        let element = space_to_underbar(element);
-        // A part that needs quoting has no qualified spelling; it stays the
-        // name it was.
-        if simlin_base::ast::needs_quoting(&dimension) || simlin_base::ast::needs_quoting(&element)
-        {
-            return None;
-        }
-        Some(format!("{dimension}.{element}"))
+        // The file may have either in quotes of its own.
+        let dimension = space_to_underbar(dimension.trim_matches('"'));
+        let element = space_to_underbar(element.trim_matches('"'));
+        let is_bare = |part: &str| !simlin_base::ast::needs_quoting(part);
+        Some(if is_bare(&dimension) && is_bare(&element) {
+            format!("{dimension}.{element}")
+        } else {
+            format!("\"{dimension}\u{b7}{element}\"")
+        })
     }
 
     /// True when a one-argument call of `name` is a call of a table: `name`

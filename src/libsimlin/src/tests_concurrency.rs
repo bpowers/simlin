@@ -119,7 +119,7 @@ fn test_patch_hook_survives_poisoning_panic() {
     use std::thread;
 
     let result = thread::spawn(|| {
-        let _guard = install_patch_test_hook(Arc::new(|_, _| {}));
+        let _guard = install_patch_test_hook(Arc::new(|_| {}));
         panic!("intentional panic while holding the patch test hook guard");
     })
     .join();
@@ -127,15 +127,14 @@ fn test_patch_hook_survives_poisoning_panic() {
 
     // Without poison recovery this second install panics on the poisoned
     // lock; with it, hook-based tests keep working after an earlier failure.
-    let _guard = install_patch_test_hook(Arc::new(|_, _| {}));
+    let _guard = install_patch_test_hook(Arc::new(|_| {}));
 }
 
-/// Regression test for issue #296: warning baseline and datamodel snapshot
-/// must be captured under one project lock scope so competing patches cannot
-/// interleave between those reads.
+/// Regression test for issue #296: a patch is decided against the contents it
+/// then replaces, so a competing patch waits for the decision.
 #[test]
 fn test_issue_296_snapshot_lock_blocks_competing_patch() {
-    use crate::patch::{PatchHookPoint, install_patch_test_hook};
+    use crate::patch::install_patch_test_hook;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
     use std::sync::mpsc;
@@ -151,10 +150,8 @@ fn test_issue_296_snapshot_lock_blocks_competing_patch() {
     let (hook_enter_tx, hook_enter_rx) = mpsc::channel::<()>();
     let release = Arc::new(AtomicBool::new(false));
     let release_for_hook = Arc::clone(&release);
-    let hook = Arc::new(move |point: PatchHookPoint, project_ref: &SimlinProject| {
-        if point == PatchHookPoint::SnapshotWhileProjectLocked
-            && (project_ref as *const SimlinProject as usize) == proj_addr
-        {
+    let hook = Arc::new(move |project_ref: &SimlinProject| {
+        if (project_ref as *const SimlinProject as usize) == proj_addr {
             hook_enter_tx
                 .send(())
                 .expect("issue #296 hook enter send should succeed");
@@ -266,145 +263,11 @@ fn test_issue_296_snapshot_lock_blocks_competing_patch() {
     }
 }
 
-/// Regression test for issue #297: a concurrent reader must never observe the
-/// db's sync state as missing (`None`) during patch validation.
-///
-/// The db now owns its own sync state (rather than a separate `sync_state`
-/// mutex), so the invariant is structural: the state is only transiently absent
-/// inside `db.sync_staged`/`db.restore`, which run under `&mut self` and thus
-/// require the db lock. Any concurrent reader takes the SAME db lock, so it can
-/// only ever observe a fully-synced db -- a reader that races a staging patch
-/// blocks until the patch decision releases the lock, then sees a consistent
-/// `Some(SourceProject)`, never a half-staged or `None` state.
-///
-/// This is a genuine CROSS-THREAD test: the patch hook holds the db lock during
-/// staging while a reader thread tries to `db.lock()` + `current_source_project`.
-/// (The reader probes `current_source_project` directly, the lowest-level form
-/// of the invariant; #298 covers the higher-level reader path through
-/// `simlin_sim_new` observing the committed value.) It would FAIL -- not merely
-/// pass vacuously -- if a reader could ever acquire the lock mid-staging and see
-/// `None`: the reader asserts `Some` while the staging thread is alive.
-#[test]
-fn test_issue_297_patch_staging_keeps_sync_state_present() {
-    use crate::patch::{PatchHookPoint, install_patch_test_hook};
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::mpsc;
-    use std::thread;
-    use std::time::Duration;
-
-    let datamodel = TestProject::new("issue_297")
-        .aux("alpha", "100", None)
-        .build_datamodel();
-    let proj = open_project_from_datamodel(&datamodel);
-    let proj_addr = proj as usize;
-
-    // The hook blocks the patching thread (holding the db lock) at the staging
-    // point until the main thread releases it, opening a deterministic window
-    // in which the reader thread is guaranteed to be contending for the lock.
-    let (hook_enter_tx, hook_enter_rx) = mpsc::channel::<()>();
-    let release = Arc::new(AtomicBool::new(false));
-    let release_for_hook = Arc::clone(&release);
-    let hook = Arc::new(move |point: PatchHookPoint, project_ref: &SimlinProject| {
-        if point == PatchHookPoint::StagedSyncWhileDbLocked
-            && (project_ref as *const SimlinProject as usize) == proj_addr
-        {
-            hook_enter_tx
-                .send(())
-                .expect("issue #297 hook enter send should succeed");
-            while !release_for_hook.load(Ordering::Acquire) {
-                std::thread::yield_now();
-            }
-        }
-    });
-    let _hook_guard = install_patch_test_hook(hook);
-
-    let patch = String::from(
-        r#"{
-            "models": [{
-                "name": "main",
-                "ops": [{
-                    "type": "upsertAux",
-                    "payload": { "aux": { "name": "alpha", "equation": "123" } }
-                }]
-            }]
-        }"#,
-    );
-
-    unsafe {
-        simlin_project_ref(proj);
-        simlin_project_ref(proj);
-    }
-
-    let writer = thread::spawn(move || unsafe {
-        let proj = proj_addr as *mut SimlinProject;
-        let mut out_error: *mut SimlinError = std::ptr::null_mut();
-        let mut collected: *mut SimlinError = std::ptr::null_mut();
-        let bytes = patch.as_bytes();
-        simlin_project_apply_patch(
-            proj,
-            bytes.as_ptr(),
-            bytes.len(),
-            true,
-            true,
-            &mut collected,
-            &mut out_error,
-        );
-        if !collected.is_null() {
-            simlin_error_free(collected);
-        }
-        assert!(out_error.is_null(), "patch should succeed");
-        simlin_project_unref(proj);
-    });
-
-    hook_enter_rx
-        .recv_timeout(POSITIVE_WAIT)
-        .expect("issue #297 hook should have been reached during staging");
-
-    // Reader races the staging patch: it must block on the db lock until the
-    // patch releases it, then observe a consistent `Some` sync state.
-    let (reader_done_tx, reader_done_rx) = mpsc::channel::<bool>();
-    let reader = thread::spawn(move || {
-        let proj_ref = unsafe { &*(proj_addr as *const SimlinProject) };
-        let db = proj_ref.lock_db();
-        let observed_some = db.current_source_project().is_some();
-        drop(db);
-        reader_done_tx
-            .send(observed_some)
-            .expect("reader result send should succeed");
-    });
-
-    // While the staging thread holds the lock, the reader cannot complete.
-    assert!(
-        reader_done_rx
-            .recv_timeout(Duration::from_millis(200))
-            .is_err(),
-        "reader should block while patch staging holds the db lock"
-    );
-
-    release.store(true, Ordering::Release);
-
-    let observed_some = reader_done_rx
-        .recv_timeout(POSITIVE_WAIT)
-        .expect("reader should complete after the patch decision releases the lock");
-    assert!(
-        observed_some,
-        "concurrent reader must observe Some(SourceProject), never a None sync state"
-    );
-
-    writer.join().expect("writer should not panic");
-    reader.join().expect("reader should not panic");
-
-    unsafe {
-        simlin_project_unref(proj);
-    }
-}
-
-/// Regression test for issue #298: readers must not observe staged DB state
-/// while patch validation is still in-flight.
+/// Regression test for issue #298: a reader never observes a patch that is still
+/// being decided.
 #[test]
 fn test_issue_298_sim_new_blocks_until_patch_decision() {
-    use crate::patch::{PatchHookPoint, install_patch_test_hook};
+    use crate::patch::install_patch_test_hook;
     use std::ffi::CString;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
@@ -421,10 +284,8 @@ fn test_issue_298_sim_new_blocks_until_patch_decision() {
     let (hook_enter_tx, hook_enter_rx) = mpsc::channel::<()>();
     let release = Arc::new(AtomicBool::new(false));
     let release_for_hook = Arc::clone(&release);
-    let hook = Arc::new(move |point: PatchHookPoint, project_ref: &SimlinProject| {
-        if point == PatchHookPoint::StagedSyncWhileDbLocked
-            && (project_ref as *const SimlinProject as usize) == proj_addr
-        {
+    let hook = Arc::new(move |project_ref: &SimlinProject| {
+        if (project_ref as *const SimlinProject as usize) == proj_addr {
             hook_enter_tx
                 .send(())
                 .expect("issue #298 hook enter send should succeed");
@@ -509,7 +370,7 @@ fn test_issue_298_sim_new_blocks_until_patch_decision() {
         reader_result_rx
             .recv_timeout(Duration::from_millis(200))
             .is_err(),
-        "sim_new reader should block while patch validation holds the db lock"
+        "sim_new reader should block while a patch is decided"
     );
 
     release.store(true, Ordering::Release);
@@ -537,7 +398,7 @@ fn test_issue_298_sim_new_blocks_until_patch_decision() {
 /// first writer's changes (lost update).
 #[test]
 fn test_concurrent_patches_no_lost_update() {
-    use crate::patch::{install_patch_test_hook, PatchHookPoint};
+    use crate::patch::install_patch_test_hook;
     use std::ffi::CString;
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     use std::sync::{mpsc, Arc};
@@ -552,15 +413,14 @@ fn test_concurrent_patches_no_lost_update() {
     let proj = open_project_from_datamodel(&datamodel);
     let proj_addr = proj as usize;
 
-    // Hook: pause only the FIRST patch call at StagedSyncWhileDbLocked.
+    // Hook: pause only the FIRST patch call while it is decided.
     // This gives Thread B a window to start its own patch.
     let (hook_enter_tx, hook_enter_rx) = mpsc::channel::<()>();
     let release = Arc::new(AtomicBool::new(false));
     let release_for_hook = Arc::clone(&release);
     let hook_count = Arc::new(AtomicU32::new(0));
-    let hook = Arc::new(move |point: PatchHookPoint, project_ref: &SimlinProject| {
-        if point == PatchHookPoint::StagedSyncWhileDbLocked
-            && (project_ref as *const SimlinProject as usize) == proj_addr
+    let hook = Arc::new(move |project_ref: &SimlinProject| {
+        if (project_ref as *const SimlinProject as usize) == proj_addr
             && hook_count.fetch_add(1, Ordering::SeqCst) == 0
         {
             let _ = hook_enter_tx.send(());
@@ -610,7 +470,7 @@ fn test_concurrent_patches_no_lost_update() {
         simlin_project_unref(proj);
     });
 
-    // Wait for Thread A to enter validation (holding db lock).
+    // Wait for Thread A to enter validation.
     hook_enter_rx
         .recv_timeout(POSITIVE_WAIT)
         .expect("Thread A should reach the hook");
@@ -714,7 +574,7 @@ fn test_concurrent_patches_no_lost_update() {
 #[cfg(feature = "agent_tools")]
 #[test]
 fn a_tool_call_holds_the_datamodel_only_while_it_takes_the_contents() {
-    use crate::install_db_section_test_hook;
+    use crate::{install_section_test_hook, Section};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc;
     use std::thread;
@@ -730,8 +590,9 @@ fn a_tool_call_holds_the_datamodel_only_while_it_takes_the_contents() {
     let (entered_tx, entered_rx) = mpsc::channel::<()>();
     let release = Arc::new(AtomicBool::new(false));
     let release_for_hook = Arc::clone(&release);
-    let _hook = install_db_section_test_hook(Arc::new(move |project: &SimlinProject| {
-        if project as *const SimlinProject as usize == proj_addr {
+    let _hook = install_section_test_hook(Arc::new(move |section, project: &SimlinProject| {
+        if section == Section::Contents
+            && project as *const SimlinProject as usize == proj_addr {
             let _ = entered_tx.send(());
             while !release_for_hook.load(Ordering::Acquire) {
                 thread::yield_now();
@@ -773,7 +634,7 @@ fn a_tool_call_holds_the_datamodel_only_while_it_takes_the_contents() {
         });
         entered_rx
             .recv_timeout(POSITIVE_WAIT)
-            .expect("the tool call reached its database-only section");
+            .expect("the tool call has its contents");
 
         let (done_tx, done_rx) = mpsc::channel::<u64>();
         let model_addr = model as usize;
@@ -807,16 +668,16 @@ fn a_tool_call_holds_the_datamodel_only_while_it_takes_the_contents() {
     }
 }
 
-/// A tool call that finds the database held -- by another session's call on
-/// the project, or a host's query that holds only the database -- waits for
-/// it with the datamodel released: a host's hit test and revision read answer
-/// meanwhile, as they do behind the first call alone. A call's wait is not
-/// counted, so one that waited with the datamodel held would keep them, and a
-/// person's edit, waiting for the whole of the other work.
+/// A tool call that finds the loops' database held -- by another session's call
+/// on the project, or a host's read of the loops -- waits for it with the
+/// datamodel released: a host's hit test and revision read answer meanwhile, as
+/// they do behind the first call alone. A call's wait is not counted, so one
+/// that waited with the datamodel held would keep them, and a person's edit,
+/// waiting for the whole of the other work.
 #[cfg(feature = "agent_tools")]
 #[test]
 fn a_tool_call_waiting_for_the_database_leaves_the_datamodel_to_others() {
-    use crate::install_db_section_test_hook;
+    use crate::{install_section_test_hook, Section};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc;
     use std::thread;
@@ -834,8 +695,9 @@ fn a_tool_call_waiting_for_the_database_leaves_the_datamodel_to_others() {
     let hold = Arc::new(AtomicBool::new(true));
     let release = Arc::new(AtomicBool::new(false));
     let (hold_in_hook, release_in_hook) = (Arc::clone(&hold), Arc::clone(&release));
-    let _hook = install_db_section_test_hook(Arc::new(move |project: &SimlinProject| {
-        if project as *const SimlinProject as usize == proj_addr
+    let _hook = install_section_test_hook(Arc::new(move |section, project: &SimlinProject| {
+        if section == Section::Database
+            && project as *const SimlinProject as usize == proj_addr
             && hold_in_hook.swap(false, Ordering::SeqCst)
         {
             let _ = entered_tx.send(());
@@ -864,21 +726,8 @@ fn a_tool_call_waiting_for_the_database_leaves_the_datamodel_to_others() {
         assert!(err.is_null());
         let call = |session_addr: usize| {
             thread::spawn(move || {
-                let name = CString::new("read_model").unwrap();
-                let (mut buf, mut len, mut is_error) = (ptr::null_mut(), 0usize, false);
-                let mut err: *mut SimlinError = ptr::null_mut();
-                crate::tools::simlin_tool_session_call(
-                    session_addr as *mut crate::tools::SimlinToolSession,
-                    name.as_ptr(),
-                    ptr::null(),
-                    0,
-                    &mut buf,
-                    &mut len,
-                    &mut is_error,
-                    &mut err,
-                );
-                assert!(err.is_null() && !is_error);
-                simlin_free(buf);
+                let (is_error, output) = analyze_loops_on(session_addr);
+                assert!(!is_error, "{output}");
             })
         };
         let answering = call(first as usize);
@@ -924,7 +773,7 @@ fn a_tool_call_waiting_for_the_database_leaves_the_datamodel_to_others() {
 }
 
 /// A host's read of a run that has to simulate stops, as a call does, for
-/// work that waits for the project, and says so with a code of its own: the
+/// work that waits for the database, and says so with a code of its own: the
 /// host tells a read that stopped from a run the session lacks, and reads it
 /// again once that work is done.
 #[cfg(feature = "agent_tools")]
@@ -964,8 +813,8 @@ fn an_interrupted_read_of_a_run_is_told_from_a_missing_one() {
             }
         };
         assert_eq!(read("missing"), Err(SimlinErrorCode::DoesNotExist));
-        // Work waiting for the project, counted as an edit that holds the
-        // datamodel while it waits for the database counts itself.
+        // Work waiting for the database, counted as a read of the loops counts
+        // itself.
         (*proj).waiting_for_db.fetch_add(1, Ordering::SeqCst);
         assert_eq!(read("current"), Err(SimlinErrorCode::Interrupted));
         (*proj).waiting_for_db.fetch_sub(1, Ordering::SeqCst);
@@ -986,7 +835,7 @@ fn an_interrupted_read_of_a_run_is_told_from_a_missing_one() {
 #[cfg(feature = "agent_tools")]
 #[test]
 fn an_edit_stops_a_reading_call_on_its_own_session() {
-    use crate::install_db_section_test_hook;
+    use crate::{install_section_test_hook, Section};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc;
     use std::thread;
@@ -1031,13 +880,14 @@ fn an_edit_stops_a_reading_call_on_its_own_session() {
         // An edit is of a model the session has read.
         call(session_addr, "read_model", "");
 
-        // The next call waits inside its database section until work waits
+        // The next call waits once it has its contents until work waits
         // for the project, or the positive wait runs out.
         let (entered_tx, entered_rx) = mpsc::channel::<()>();
         let hold = Arc::new(AtomicBool::new(true));
         let hold_in_hook = Arc::clone(&hold);
-        let _hook = install_db_section_test_hook(Arc::new(move |project: &SimlinProject| {
-            if project as *const SimlinProject as usize == proj_addr
+        let _hook = install_section_test_hook(Arc::new(move |section, project: &SimlinProject| {
+            if section == Section::Contents
+            && project as *const SimlinProject as usize == proj_addr
                 && hold_in_hook.swap(false, Ordering::SeqCst)
             {
                 let _ = entered_tx.send(());
@@ -1050,7 +900,7 @@ fn an_edit_stops_a_reading_call_on_its_own_session() {
         let reader = thread::spawn(move || call(session_addr, "read_variables", r#"{"names": ["rate"]}"#));
         entered_rx
             .recv_timeout(POSITIVE_WAIT)
-            .expect("the reading call holds the session in its database section");
+            .expect("the reading call holds the session");
         let editor = thread::spawn(move || {
             let started = std::time::Instant::now();
             let (is_error, output) = call(
@@ -1082,117 +932,29 @@ fn an_edit_stops_a_reading_call_on_its_own_session() {
     }
 }
 
-/// A tool call stops for an edit that waits for the database: the edit holds
-/// the datamodel while it waits, so every hit test waits with it, and a call
-/// that ran on would keep them waiting for the rest of its work. The call
-/// answers that it stopped and kept nothing, and the edit lands.
-#[cfg(feature = "agent_tools")]
-#[test]
-fn a_tool_call_stops_for_an_edit_that_waits_for_it() {
-    use crate::install_db_section_test_hook;
-    use std::sync::mpsc;
-    use std::thread;
-
-    let datamodel = TestProject::new("tool_yield")
-        .stock("population", "100", &["births"], &[], None)
-        .flow("births", "population * rate", None)
-        .aux("rate", "0.02", None)
-        .build_datamodel();
-    let proj = open_project_from_datamodel(&datamodel);
-    let proj_addr = proj as usize;
-
-    // Inside the call, with the database held, wait until the edit is
-    // waiting for it.
-    let (entered_tx, entered_rx) = mpsc::channel::<()>();
-    let _hook = install_db_section_test_hook(Arc::new(move |project: &SimlinProject| {
-        if project as *const SimlinProject as usize == proj_addr {
-            let _ = entered_tx.send(());
-            let deadline = std::time::Instant::now() + POSITIVE_WAIT;
-            while !project.is_waited_on() && std::time::Instant::now() < deadline {
-                thread::yield_now();
-            }
-        }
-    }));
-
-    unsafe {
-        let mut err: *mut SimlinError = ptr::null_mut();
-        let model = simlin_project_get_model(proj, ptr::null(), &mut err);
-        assert!(err.is_null());
-        let session = crate::tools::simlin_tool_session_new(model, &mut err);
-        assert!(err.is_null());
-        let session_addr = session as usize;
-        let caller = thread::spawn(move || {
-            let name = CString::new("read_model").unwrap();
-            let (mut buf, mut len, mut is_error) = (ptr::null_mut(), 0usize, false);
-            let mut err: *mut SimlinError = ptr::null_mut();
-            crate::tools::simlin_tool_session_call(
-                session_addr as *mut crate::tools::SimlinToolSession,
-                name.as_ptr(),
-                ptr::null(),
-                0,
-                &mut buf,
-                &mut len,
-                &mut is_error,
-                &mut err,
-            );
-            assert!(err.is_null());
-            let output: serde_json::Value =
-                serde_json::from_slice(std::slice::from_raw_parts(buf, len)).unwrap();
-            simlin_free(buf);
-            (is_error, output)
-        });
-        entered_rx
-            .recv_timeout(POSITIVE_WAIT)
-            .expect("the tool call reached its database-only section");
-
-        let editor = thread::spawn(move || {
-            let patch = br#"{"models": [{"name": "main", "ops": [
-                {"type": "upsertAux", "payload": {"aux": {"name": "rate", "equation": "0.03"}}}
-            ]}]}"#;
-            let (mut collected, mut err) = (ptr::null_mut(), ptr::null_mut());
-            simlin_project_apply_patch(
-                proj_addr as *mut SimlinProject,
-                patch.as_ptr(),
-                patch.len(),
-                false,
-                false,
-                &mut collected,
-                &mut err,
-            );
-            if !collected.is_null() {
-                simlin_error_free(collected);
-            }
-            assert!(err.is_null(), "the edit lands");
-        });
-
-        let (is_error, output) = caller.join().expect("the tool call finished");
-        assert!(is_error, "{output}");
-        assert_eq!(output["interrupted"], true, "{output}");
-        editor.join().expect("the edit finished");
-        let mut revision = 0;
-        simlin_project_get_revision(proj, &mut revision, &mut err);
-        assert!(err.is_null());
-        assert_eq!(revision, 1, "the edit landed");
-        assert!(!(*proj).is_waited_on(), "nothing waits once the edit is in");
-
-        crate::tools::simlin_tool_session_unref(session);
-        simlin_model_unref(model);
-        simlin_project_unref(proj);
-    }
-}
-
 /// Call `read_model` on the session at `session_addr`, as a host's thread
 /// does: whether it refused, and its output.
 #[cfg(feature = "agent_tools")]
 unsafe fn read_model_on(session_addr: usize) -> (bool, serde_json::Value) {
-    let name = CString::new("read_model").unwrap();
+    call_on(session_addr, "read_model", "")
+}
+
+/// Call `analyze_loops` on it, which takes the loops' database.
+#[cfg(feature = "agent_tools")]
+unsafe fn analyze_loops_on(session_addr: usize) -> (bool, serde_json::Value) {
+    call_on(session_addr, "analyze_loops", "{}")
+}
+
+#[cfg(feature = "agent_tools")]
+unsafe fn call_on(session_addr: usize, tool: &str, input: &str) -> (bool, serde_json::Value) {
+    let name = CString::new(tool).unwrap();
     let (mut buf, mut len, mut is_error) = (ptr::null_mut(), 0usize, false);
     let mut err: *mut SimlinError = ptr::null_mut();
     crate::tools::simlin_tool_session_call(
         session_addr as *mut crate::tools::SimlinToolSession,
         name.as_ptr(),
-        ptr::null(),
-        0,
+        input.as_ptr(),
+        input.len(),
         &mut buf,
         &mut len,
         &mut is_error,
@@ -1205,14 +967,14 @@ unsafe fn read_model_on(session_addr: usize) -> (bool, serde_json::Value) {
     (is_error, output)
 }
 
-/// A tool call stops for a query that takes the database alone -- an
-/// equation's rendering, the model's links -- as it does for an edit: the
-/// query is the person's, and holds no datamodel lock only because it reads
-/// none. Uncounted, it would wait the call's whole length.
+/// A tool call stops for a person's read of the loops -- the model's links here
+/// -- that waits for their database. Uncounted, it would wait the call's whole
+/// length.
 #[cfg(feature = "agent_tools")]
 #[test]
-fn a_tool_call_stops_for_a_query_that_waits_for_the_database_alone() {
-    use crate::install_db_section_test_hook;
+fn a_tool_call_stops_for_a_read_of_the_loops_that_waits_for_it() {
+    use crate::{install_section_test_hook, Section};
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc;
     use std::thread;
 
@@ -1223,16 +985,16 @@ fn a_tool_call_stops_for_a_query_that_waits_for_the_database_alone() {
         .build_datamodel();
     let proj = open_project_from_datamodel(&datamodel);
     let proj_addr = proj as usize;
-    unsafe {
-        // Built, so the query takes the database alone.
-        drop((*proj).lock_db());
-    }
-
-    // Inside the call, with the database held, wait until the query is
-    // waiting for it.
+    // Inside the call, once it has the database for the run it analyzes, wait
+    // until the query is waiting for it. (The call has it once before, to read
+    // the model as it is, and lets go of it.)
     let (entered_tx, entered_rx) = mpsc::channel::<()>();
-    let _hook = install_db_section_test_hook(Arc::new(move |project: &SimlinProject| {
-        if project as *const SimlinProject as usize == proj_addr {
+    let taken = AtomicUsize::new(0);
+    let _hook = install_section_test_hook(Arc::new(move |section, project: &SimlinProject| {
+        if section == Section::Database
+            && project as *const SimlinProject as usize == proj_addr
+            && taken.fetch_add(1, Ordering::SeqCst) == 1
+        {
             let _ = entered_tx.send(());
             let deadline = std::time::Instant::now() + POSITIVE_WAIT;
             while !project.is_waited_on() && std::time::Instant::now() < deadline {
@@ -1248,22 +1010,17 @@ fn a_tool_call_stops_for_a_query_that_waits_for_the_database_alone() {
         let session = crate::tools::simlin_tool_session_new(model, &mut err);
         assert!(err.is_null());
         let session_addr = session as usize;
-        let caller = thread::spawn(move || read_model_on(session_addr));
+        let caller = thread::spawn(move || analyze_loops_on(session_addr));
         entered_rx
             .recv_timeout(POSITIVE_WAIT)
-            .expect("the tool call reached its database-only section");
+            .expect("the tool call has the database");
 
         let model_addr = model as usize;
         let query = thread::spawn(move || {
-            let births = CString::new("births").unwrap();
             let mut err: *mut SimlinError = ptr::null_mut();
-            let latex = simlin_model_get_latex_equation(
-                model_addr as *mut SimlinModel,
-                births.as_ptr(),
-                &mut err,
-            );
-            assert!(err.is_null() && !latex.is_null(), "the query answers");
-            simlin_free_string(latex);
+            let links = simlin_model_get_links(model_addr as *mut SimlinModel, &mut err);
+            assert!(err.is_null() && !links.is_null(), "the query answers");
+            simlin_free_links(links);
         });
 
         let (is_error, output) = caller.join().expect("the tool call finished");
@@ -1278,14 +1035,13 @@ fn a_tool_call_stops_for_a_query_that_waits_for_the_database_alone() {
     }
 }
 
-/// An edit of the diagram alone (a drag's commit) takes the datamodel and no
-/// database: it lands while a tool call holds the database, and the call
-/// runs on, answering at the revision it began at. A diagram edit that also
-/// took the database would wait every call out, or stop it.
+/// An edit, of the diagram or of the model, needs no database: it lands while a
+/// tool call analyzes loops, and the call runs on, answering at the revision it
+/// began at.
 #[cfg(feature = "agent_tools")]
 #[test]
-fn a_diagram_edit_lands_during_a_tool_call_without_stopping_it() {
-    use crate::install_db_section_test_hook;
+fn an_edit_lands_during_an_analysis_of_loops_without_stopping_it() {
+    use crate::{install_section_test_hook, Section};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc;
     use std::thread;
@@ -1302,8 +1058,9 @@ fn a_diagram_edit_lands_during_a_tool_call_without_stopping_it() {
     let (entered_tx, entered_rx) = mpsc::channel::<()>();
     let release = Arc::new(AtomicBool::new(false));
     let release_for_hook = Arc::clone(&release);
-    let _hook = install_db_section_test_hook(Arc::new(move |project: &SimlinProject| {
-        if project as *const SimlinProject as usize == proj_addr {
+    let _hook = install_section_test_hook(Arc::new(move |section, project: &SimlinProject| {
+        if section == Section::Database
+            && project as *const SimlinProject as usize == proj_addr {
             let _ = entered_tx.send(());
             while !release_for_hook.load(Ordering::Acquire) {
                 thread::yield_now();
@@ -1326,31 +1083,28 @@ fn a_diagram_edit_lands_during_a_tool_call_without_stopping_it() {
         let session = crate::tools::simlin_tool_session_new(model, &mut err);
         assert!(err.is_null());
         let session_addr = session as usize;
-        let caller = thread::spawn(move || read_model_on(session_addr));
+        let caller = thread::spawn(move || analyze_loops_on(session_addr));
         entered_rx
             .recv_timeout(POSITIVE_WAIT)
-            .expect("the tool call reached its database-only section");
+            .expect("the tool call has the database");
 
         let (landed_tx, landed_rx) = mpsc::channel::<u64>();
         let editor = thread::spawn(move || {
             let proj = proj_addr as *mut SimlinProject;
-            let err = crate::entry_point_tests::apply_patch(
-                proj,
-                &crate::entry_point_tests::move_stock(),
-                false,
-                false,
-            );
-            assert!(err.is_null(), "the diagram edit lands");
+            let faster = serde_json::json!({"models": [{"name": "main", "ops": [
+                {"type": "setEquation", "payload": {"ident": "rate", "equation": "0.3"}}
+            ]}]});
+            for patch in [crate::entry_point_tests::move_stock(), faster] {
+                let err = crate::entry_point_tests::apply_patch(proj, &patch, false, false);
+                assert!(err.is_null(), "the edit lands");
+            }
             let _ = landed_tx.send(crate::entry_point_tests::revision(proj));
         });
         let landed_at = landed_rx
             .recv_timeout(POSITIVE_WAIT)
-            .expect("a diagram edit lands while a tool call holds the database");
-        assert_eq!(landed_at, 1);
-        assert!(
-            !(*proj).is_waited_on(),
-            "the diagram edit did not wait for the database"
-        );
+            .expect("the edits land while a tool call holds the database");
+        assert_eq!(landed_at, 2);
+        assert!(!(*proj).is_waited_on(), "no edit waited for the database");
 
         drop(release_guard);
         let (is_error, output) = caller.join().expect("the tool call finished");
@@ -1370,7 +1124,7 @@ fn a_diagram_edit_lands_during_a_tool_call_without_stopping_it() {
 #[cfg(feature = "agent_tools")]
 #[test]
 fn a_cancelled_tool_call_stops_and_a_later_call_answers() {
-    use crate::install_db_section_test_hook;
+    use crate::{install_section_test_hook, Section};
     use std::sync::atomic::{AtomicBool, Ordering};
 
     let datamodel = TestProject::new("tool_cancel")
@@ -1389,8 +1143,9 @@ fn a_cancelled_tool_call_stops_and_a_later_call_answers() {
         let proj_addr = proj as usize;
         let cancel_once = Arc::new(AtomicBool::new(true));
         let cancel_in_hook = Arc::clone(&cancel_once);
-        let _hook = install_db_section_test_hook(Arc::new(move |project: &SimlinProject| {
-            if project as *const SimlinProject as usize == proj_addr
+        let _hook = install_section_test_hook(Arc::new(move |section, project: &SimlinProject| {
+            if section == Section::Contents
+            && project as *const SimlinProject as usize == proj_addr
                 && cancel_in_hook.swap(false, Ordering::SeqCst)
             {
                 crate::tools::simlin_tool_session_cancel(
@@ -1418,12 +1173,11 @@ fn a_cancelled_tool_call_stops_and_a_later_call_answers() {
 
 /// A cancel covers a call waiting for the session as well as the one
 /// answering: a host that closes a window stops all the work it began. The
-/// waiting call answers as soon as it has the session, without waiting for
-/// the database, which another session's call may hold.
+/// waiting call answers as soon as it has the session.
 #[cfg(feature = "agent_tools")]
 #[test]
 fn a_cancel_covers_a_call_waiting_for_the_session() {
-    use crate::install_db_section_test_hook;
+    use crate::{install_section_test_hook, Section};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc;
     use std::thread;
@@ -1437,15 +1191,17 @@ fn a_cancel_covers_a_call_waiting_for_the_session() {
     let proj_addr = proj as usize;
 
     // The first call holds the session inside the hook until released. The
-    // hook runs once a call holds the database: how many do is counted.
+    // hook runs once a call has its contents: how many do is counted.
     let (entered_tx, entered_rx) = mpsc::channel::<()>();
     let hold = Arc::new(AtomicBool::new(true));
     let release = Arc::new(AtomicBool::new(false));
     let entered = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let (hold_in_hook, release_in_hook) = (Arc::clone(&hold), Arc::clone(&release));
     let entered_in_hook = Arc::clone(&entered);
-    let _hook = install_db_section_test_hook(Arc::new(move |project: &SimlinProject| {
-        if project as *const SimlinProject as usize != proj_addr {
+    let _hook = install_section_test_hook(Arc::new(move |section, project: &SimlinProject| {
+        if section != Section::Contents
+            || project as *const SimlinProject as usize != proj_addr
+        {
             return;
         }
         entered_in_hook.fetch_add(1, Ordering::SeqCst);
@@ -1493,7 +1249,7 @@ fn a_cancel_covers_a_call_waiting_for_the_session() {
         assert_eq!(
             entered.load(Ordering::SeqCst),
             1,
-            "the waiting call answered before it took the database"
+            "the waiting call answered before it took the contents"
         );
 
         let (is_error, output) = read_model_on(session_addr);
@@ -1507,12 +1263,11 @@ fn a_cancel_covers_a_call_waiting_for_the_session() {
 
 /// A call of a tool that edits, cancelled while it waits for the session, is
 /// not made: it answers as soon as it has the session, having taken no lock
-/// of the project's, whose database another session's call may hold, and
-/// leaves no one counted as waiting.
+/// of the project's, and leaves no one counted as waiting.
 #[cfg(feature = "agent_tools")]
 #[test]
 fn an_edit_cancelled_while_it_waits_for_the_session_is_not_made() {
-    use crate::install_db_section_test_hook;
+    use crate::{install_section_test_hook, Section};
     use crate::lock_order::{trace, Event, Rank};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc;
@@ -1542,8 +1297,9 @@ fn an_edit_cancelled_while_it_waits_for_the_session_is_not_made() {
         let hold = Arc::new(AtomicBool::new(true));
         let release = Arc::new(AtomicBool::new(false));
         let (hold_in_hook, release_in_hook) = (Arc::clone(&hold), Arc::clone(&release));
-        let _hook = install_db_section_test_hook(Arc::new(move |project: &SimlinProject| {
-            if project as *const SimlinProject as usize == proj_addr
+        let _hook = install_section_test_hook(Arc::new(move |section, project: &SimlinProject| {
+            if section == Section::Contents
+            && project as *const SimlinProject as usize == proj_addr
                 && hold_in_hook.swap(false, Ordering::SeqCst)
             {
                 let _ = entered_tx.send(());
@@ -1620,7 +1376,7 @@ fn an_edit_cancelled_while_it_waits_for_the_session_is_not_made() {
 /// An edit is the work other calls stop for, so it stops for none: one whose
 /// gate runs while a person's query waits for the database is made, not
 /// refused as interrupted. The waiter is the production count a waiting
-/// accessor holds (`SimlinProject::count_waiting`, what `lock_counted` takes
+/// accessor holds (`SimlinProject::count_waiting`, what `lock_db` takes
 /// while it waits), held for the length of the call; that a reading call
 /// stops for it is checked first.
 #[cfg(feature = "agent_tools")]

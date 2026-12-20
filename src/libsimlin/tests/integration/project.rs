@@ -1437,10 +1437,7 @@ fn test_error_api_no_errors() {
 }
 
 #[test]
-fn test_get_errors_repeated_calls_reuse_sync_state() {
-    // Verifies that calling simlin_project_get_errors multiple times
-    // reuses the persistent sync state rather than creating fresh
-    // salsa inputs on every call (which would cause unbounded DB growth).
+fn test_get_errors_repeated_calls_answer_alike() {
     let project =
         simlin_formats::project_io::Project {
             name: "repeated_errors".to_string(),
@@ -1499,8 +1496,6 @@ fn test_get_errors_repeated_calls_reuse_sync_state() {
         let proj = simlin_project_open_protobuf(buf.as_ptr(), buf.len(), &mut err);
         assert!(!proj.is_null());
 
-        // Call get_errors multiple times -- each should return the
-        // same result and not grow the DB.
         for _ in 0..5 {
             err = ptr::null_mut();
             let all_errors = simlin_project_get_errors(proj, &mut err as *mut *mut SimlinError);
@@ -2120,8 +2115,7 @@ fn test_replace_contents_live_model_handle_observes_new_contents() {
 
 /// `simlin_project_get_errors` on the destination reflects the replacement's
 /// diagnostics: a clean project replaced by a broken one reports the error,
-/// and replacing back clears it (the salsa db is re-synced, not just the
-/// datamodel swapped).
+/// and replacing back clears it.
 #[test]
 fn test_replace_contents_get_errors_reflects_new_contents() {
     let clean = population_project(10.0);

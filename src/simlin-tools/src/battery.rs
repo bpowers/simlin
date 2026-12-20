@@ -114,9 +114,7 @@ use super::series::{
     scale_in_run,
 };
 use super::variables::NotFound;
-use super::{
-    DiagnosticCategoryName, ResolvedModel, Session, ToolError, Workspace, names, resolve_model,
-};
+use super::{DiagnosticCategoryName, Session, ToolError, Workspace, names, resolve_model};
 
 /// The most targets and recorded variables a call names.
 pub(crate) const MAX_TARGETS: usize = 12;
@@ -728,11 +726,11 @@ struct Reading<'m> {
 }
 
 impl<'m> Reading<'m> {
-    fn of(ws: &Workspace<'_>, resolved: &ResolvedModel<'m>, base: &Run) -> Reading<'m> {
-        let graph = Graph::of(ws.db, resolved);
-        let units = Units::of(ws, resolved);
-        let parsed = Parsed::of(resolved.model);
-        let roles = Roles::of(resolved.model, &graph, &units, &parsed, base);
+    fn of(ws: &Workspace<'_>, model: &'m datamodel::Model, base: &Run) -> Reading<'m> {
+        let graph = Graph::of(ws.project, model);
+        let units = Units::of(ws.project, model);
+        let parsed = Parsed::of(model);
+        let roles = Roles::of(model, &graph, &units, &parsed, base);
         Reading {
             graph,
             parsed,
@@ -746,7 +744,7 @@ impl<'m> Reading<'m> {
 pub(crate) fn recheck(
     session: &mut Session,
     ws: &mut Workspace<'_>,
-    resolved: &ResolvedModel<'_>,
+    model: &datamodel::Model,
     id: &str,
 ) -> Result<Outcome, String> {
     let Some(record) = session.checks.checks.get(id) else {
@@ -758,7 +756,6 @@ pub(crate) fn recheck(
         return Ok(record.outcome);
     }
     let (key, record_names, given) = (record.key.clone(), record.record.clone(), record.given);
-    let model = resolved.model;
     let target = key
         .variable
         .as_deref()
@@ -787,12 +784,12 @@ pub(crate) fn recheck(
         .iter()
         .map(|name| (name.clone(), given))
         .collect();
-    let reading = Reading::of(ws, resolved, &base);
+    let reading = Reading::of(ws, model, &base);
     // A check that stopped for other work answers with the stop's words;
     // the verifier stops at the next citation, while the work still waits.
     let stopped = |err: ToolError| err.error;
     let checks = match key.test {
-        TestName::Units => vec![units_check(&mut session.evidence, ws, resolved)],
+        TestName::Units => vec![units_check(&mut session.evidence, ws, model)],
         TestName::ExtremeConditions => {
             extreme_conditions(ws, model, &base, &reading, &targets, &given)
                 .map_err(stopped)?
@@ -808,7 +805,7 @@ pub(crate) fn recheck(
             &mut session.runs,
             &mut session.evidence,
             ws,
-            resolved,
+            model,
             &base,
             &targets,
             &record,
@@ -818,7 +815,7 @@ pub(crate) fn recheck(
             &mut session.runs,
             &mut session.evidence,
             ws,
-            resolved,
+            model,
             &base,
             &reading.roles,
             &targets,
@@ -1009,8 +1006,7 @@ pub(crate) fn run_tests(
             )));
         }
     }
-    let resolved = resolve_model(ws.project, ws.db, &session.model_name)?;
-    let model = resolved.model;
+    let model = resolve_model(ws.project, &session.model_name)?;
     let mut not_found = Vec::new();
     let targets = resolve_all(model, &input.targets, &mut not_found);
     let record = if input.record.is_empty() {
@@ -1068,7 +1064,7 @@ pub(crate) fn run_tests(
         Err(err) if err.is_interrupted() => return Err(err),
         current => current
             .map(|base| {
-                let reading = Reading::of(ws, &resolved, &base);
+                let reading = Reading::of(ws, model, &base);
                 (base, reading)
             })
             .map_err(|err| err.error),
@@ -1081,7 +1077,7 @@ pub(crate) fn run_tests(
             // A unit definition is the project's: one that is broken is
             // an error whether or not a variable declares units.
             (TestName::Units, _) => {
-                let check = units_check(&mut session.evidence, ws, &resolved);
+                let check = units_check(&mut session.evidence, ws, model);
                 if check.result.diagnostics.is_empty() && !declares_units(model) {
                     Err(
                         "the model declares no units, so there is nothing to check: units are \
@@ -1133,7 +1129,7 @@ pub(crate) fn run_tests(
                 &mut session.runs,
                 &mut session.evidence,
                 ws,
-                &resolved,
+                model,
                 base,
                 &targets,
                 &record,
@@ -1160,7 +1156,7 @@ pub(crate) fn run_tests(
                     &mut session.runs,
                     &mut session.evidence,
                     ws,
-                    &resolved,
+                    model,
                     base,
                     &reading.roles,
                     &targets,
@@ -1494,18 +1490,15 @@ struct Read {
 }
 
 impl Graph {
-    fn of(db: &simlin_engine::db::SimlinDb, resolved: &ResolvedModel<'_>) -> Graph {
+    fn of(project: &datamodel::Project, model: &datamodel::Model) -> Graph {
         let mut readers: HashMap<String, Vec<Read>> = HashMap::new();
-        for read in
-            crate::model_reads::model_reads(db, resolved.source_model, resolved.source_project)
-        {
+        for read in crate::model_reads::model_reads(project, model) {
             readers.entry(read.from).or_default().push(Read {
                 reader: read.to,
                 start_only: read.start_only,
             });
         }
-        let stocks = resolved
-            .model
+        let stocks = model
             .variables
             .iter()
             .filter(|v| matches!(v, Variable::Stock(_)))
@@ -1590,8 +1583,8 @@ struct Units {
 }
 
 impl Units {
-    fn of(ws: &Workspace<'_>, resolved: &ResolvedModel<'_>) -> Units {
-        let ctx = simlin_engine::db::project_units_context(ws.db, resolved.source_project).clone();
+    fn of(project: &datamodel::Project, model: &datamodel::Model) -> Units {
+        let ctx = simlin_engine::simulation::units::context(project);
         let seconds: Vec<(UnitMap, f64)> = TIME_UNITS
             .iter()
             .map(|&(unit, seconds)| (ctx.resolve_name(unit), seconds))
@@ -1602,24 +1595,20 @@ impl Units {
         if !model_time.is_empty() && !time.contains(&model_time) {
             time.push(model_time.clone());
         }
-        let model_name = simlin_base::canonicalize(&resolved.model.name).into_owned();
-        let warned = simlin_engine::db::collect_all_diagnostics(
-            ws.db,
-            resolved.source_project,
-            simlin_engine::db::LtmOverlay::Off,
-        )
-        .into_iter()
-        .filter(|d| {
-            simlin_base::canonicalize(&d.model) == model_name
-                && matches!(
-                    d.category(),
-                    simlin_engine::db::DiagnosticCategory::UnitConsistency
-                        | simlin_engine::db::DiagnosticCategory::UnitInference
-                )
-        })
-        .filter_map(|d| d.owner.or(d.variable))
-        .map(|name| simlin_base::canonicalize(&name).into_owned())
-        .collect();
+        let model_name = simlin_base::canonicalize(&model.name).into_owned();
+        let warned = simlin_engine::simulation::units::check(project)
+            .into_iter()
+            .filter(|d| {
+                simlin_base::canonicalize(&d.model) == model_name
+                    && matches!(
+                        d.category(),
+                        simlin_engine::db::DiagnosticCategory::UnitConsistency
+                            | simlin_engine::db::DiagnosticCategory::UnitInference
+                    )
+            })
+            .filter_map(|d| d.owner.or(d.variable))
+            .map(|name| simlin_base::canonicalize(&name).into_owned())
+            .collect();
         Units {
             ctx,
             time,
@@ -2946,10 +2935,10 @@ fn reads_any(expr: &Expr0, names: &HashSet<String>) -> bool {
 }
 
 /// The units check: the engine's unit diagnostics, by id.
-fn units_check(evidence: &mut Evidence, ws: &Workspace<'_>, resolved: &ResolvedModel<'_>) -> Check {
+fn units_check(evidence: &mut Evidence, ws: &Workspace<'_>, model: &datamodel::Model) -> Check {
     let mut check = Check::new(TestName::Units, None, None);
     check.result.diagnostics = evidence
-        .report_diagnostics(ws, resolved)
+        .report_diagnostics(ws, model)
         .into_iter()
         .filter(|d| {
             matches!(
@@ -4190,12 +4179,11 @@ fn loop_knockout(
     runs: &mut RunStore,
     evidence: &mut Evidence,
     ws: &mut Workspace<'_>,
-    resolved: &ResolvedModel<'_>,
+    model: &datamodel::Model,
     base: &Run,
     targets: &[&Variable],
     record: &[&Variable],
 ) -> Result<Vec<Check>, ToolError> {
-    let model = resolved.model;
     let key = runs.key(ws);
     targets
         .iter()
@@ -4266,7 +4254,7 @@ fn loop_knockout(
             } else {
                 Outcome::Observed
             };
-            match analysis_of(runs, ws, model, resolved.source_model, &run) {
+            match analysis_of(runs, ws, model, &run) {
                 Ok(analysis) => {
                     let (links, loops) = cut_of(evidence, &analysis, model);
                     check.result.cut_links = links;
@@ -4287,13 +4275,12 @@ fn disturbance(
     runs: &mut RunStore,
     evidence: &mut Evidence,
     ws: &mut Workspace<'_>,
-    resolved: &ResolvedModel<'_>,
+    model: &datamodel::Model,
     base: &Run,
     roles: &Roles,
     targets: &[&Variable],
     record: &[&Variable],
 ) -> Result<Vec<Check>, ToolError> {
-    let model = resolved.model;
     let key = runs.key(ws);
     let specs = &base.results.specs;
     let at = base.times()[base.row_at(specs.start + (specs.stop - specs.start) / 10.0)];
@@ -4334,7 +4321,7 @@ fn disturbance(
             } else {
                 Outcome::Observed
             };
-            match analysis_of(runs, ws, model, resolved.source_model, &run) {
+            match analysis_of(runs, ws, model, &run) {
                 Ok(analysis) => {
                     check.result.loops = leaders_after(evidence, &analysis, at, MAX_DETAILS);
                 }

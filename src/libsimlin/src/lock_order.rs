@@ -25,7 +25,7 @@ pub enum Rank {
     Session,
     /// A project's contents (`SimlinProject::datamodel`).
     Contents,
-    /// A project's salsa database.
+    /// A project's database, which its loops are analyzed in.
     Database,
     /// A simulation's state (`SimlinSim::state`).
     SimState,
@@ -160,13 +160,11 @@ pub(crate) enum Event {
     /// The thread took a lock, or began to wait for it.
     Acquire(Rank),
     Release(Rank),
-    /// The thread used the project's database through its lock.
-    UseDatabase,
 }
 
 /// A thread's record of its lock events over a traced call: how a test reads
-/// which locks an entry point takes, in what order, and whether it works on
-/// the database while it holds the contents -- from the call itself, on one
+/// which locks an entry point takes, in what order, and whether it takes the
+/// database while it holds the contents -- from the call itself, on one
 /// thread, with no timing.
 #[cfg(test)]
 pub(crate) mod trace {
@@ -180,10 +178,7 @@ pub(crate) mod trace {
     pub(crate) fn record(event: Event) {
         TRACE.with(|trace| {
             if let Some(events) = trace.borrow_mut().as_mut() {
-                // A run of uses reads as one.
-                if event != Event::UseDatabase || events.last() != Some(&event) {
-                    events.push(event);
-                }
+                events.push(event);
             }
         });
     }

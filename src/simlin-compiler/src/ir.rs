@@ -172,8 +172,9 @@ pub enum Op {
     PositionIn(AxisId, MapId),
     Load(VarId, Access),
     /// A load that reads no element whatever its other indexes are, by the
-    /// variable and along which of its dimensions: not a number.
-    Nowhere(VarId, u32),
+    /// variable, along which of its dimensions, and whether it is before the
+    /// first or past the last, if that is known: not a number.
+    Nowhere(VarId, u32, Option<bool>),
     Unary(Unary, ExprId),
     Binary(Binary, ExprId, ExprId),
     Ternary(Ternary, ExprId, ExprId, ExprId),
@@ -201,6 +202,9 @@ pub struct Exprs {
     /// The text that operations pushed now come from.
     pub here: Span,
     indexes: Vec<Index>,
+    /// Of the indexes that are no element, whether each that a subscript was
+    /// worked out to is before the first, by its place in `indexes`.
+    before: Vec<(u32, bool)>,
     lists: Vec<ExprId>,
 }
 
@@ -245,6 +249,18 @@ impl Exprs {
         }
     }
 
+    /// Says of an access whose index along a dimension is no element that it is
+    /// before the first, or past the last.
+    pub fn set_before(&mut self, a: Access, dimension: usize, before: bool) {
+        self.before.push((a.at + dimension as u32, before));
+    }
+
+    /// What was said by [`Exprs::set_before`].
+    pub fn is_before(&self, a: Access, dimension: usize) -> Option<bool> {
+        let at = a.at + dimension as u32;
+        self.before.iter().rev().find(|b| b.0 == at).map(|b| b.1)
+    }
+
     pub fn list(&mut self, args: &[ExprId]) -> Args {
         let at = self.lists.len() as u32;
         self.lists.extend_from_slice(args);
@@ -277,7 +293,7 @@ impl Exprs {
         let op = if let Op::Load(v, a) = op
             && let Some(dimension) = nowhere(a)
         {
-            Op::Nowhere(v, dimension as u32)
+            Op::Nowhere(v, dimension as u32, self.is_before(a, dimension))
         } else {
             op
         };

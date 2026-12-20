@@ -7,11 +7,15 @@
 //! all that comes of it. So is a lookup in a table that has no points, where each
 //! element has its own.
 
-use super::{Equation, Flat, point};
+use super::notes::element_name;
+use super::{Equation, Flat, point, set_of};
 use crate::arithmetic::truthy;
 use crate::dims::{MapId, NONE};
-use crate::finding::{Finding, FindingKind};
-use crate::ir::{AXES, Access, AxisId, Binary, ExprId, Index, Op, Ternary, Unary, VarId, bits};
+use crate::finding::{Finding, FindingKind, Misread, Place};
+use crate::ir::{
+    AXES, Access, Axis, AxisId, Binary, ExprId, Index, Op, Ternary, Unary, VarId, bits,
+};
+use crate::names::Map;
 use crate::project::Project;
 
 /// The most positions a reference is looked at in: a hundredth of a second of
@@ -21,7 +25,7 @@ const MOST: usize = 1 << 18;
 /// A condition around a reference, and whether it must hold for that to be read.
 type Guard = (ExprId, bool);
 
-/// A finding for each reference that reads nothing, of the first element of its
+/// A finding for each reference that reads nothing and each element of its
 /// variable whose equation makes it.
 pub fn reads_of_none(flat: &Flat, project: &Project) -> Vec<Finding> {
     let mut out = Vec::new();
@@ -35,10 +39,14 @@ pub fn reads_of_none(flat: &Flat, project: &Project) -> Vec<Finding> {
                     if told.contains(&which) {
                         return;
                     }
-                    if let Some(element) = first(flat, e, &miss, guards) {
+                    let mut elements: Map<u32, ()> = Map::default();
+                    each(flat, e, &miss, guards, &mut |element, before| {
+                        if elements.insert(element, ()).is_none() {
+                            out.push(said(flat, project, (whose, e), element, &miss, before));
+                        }
+                    });
+                    if !elements.is_empty() {
                         told.push(which);
-                        let (kind, message) = said(flat, whose, element, &miss);
-                        out.push(flat.finding(project, whose, kind, None, message));
                     }
                 };
                 misses(flat, e.x, &mut Vec::new(), &mut look);
@@ -48,38 +56,72 @@ pub fn reads_of_none(flat: &Flat, project: &Project) -> Vec<Finding> {
     out
 }
 
-/// What is said of the equation for an element of `v` that reads nothing.
-fn said(flat: &Flat, v: VarId, element: u32, miss: &Miss) -> (FindingKind, String) {
-    let dims = &flat.var(v).dims;
-    let names = point(element, dims).into_iter().zip(dims);
-    let names: Vec<String> = names
-        .map(|(p, d)| flat.dims.element_name(d.dim, p, &flat.names))
-        .collect();
-    let whose = if names.is_empty() {
-        String::new()
+/// What is said of the equation for an element of a variable that reads
+/// nothing, `before` being whether what it reads is before the first element or
+/// past the last, if that is known.
+fn said(
+    flat: &Flat,
+    project: &Project,
+    (v, e): (VarId, &Equation),
+    element: u32,
+    miss: &Miss,
+    before: Option<bool>,
+) -> Finding {
+    // Of the variable whose text it is in, which may not be the one that takes
+    // the value.
+    let whose = e.text.map_or(v, |text| text.var);
+    let (var, of) = (flat.var(v), flat.var(whose));
+    let outer = flat.scopes[var.scope as usize].outer.len();
+    let element = element_name(&flat.dims, &flat.names, element, &var.dims);
+    let (own, is_own) = if v == whose {
+        let own: Vec<&str> = element.split(',').skip(outer).collect();
+        (own.join(","), var.dims.len() > outer)
     } else {
-        format!(" for '{}'", names.join(","))
+        (element.clone(), !of.dims.is_empty() && var.dims == of.dims)
+    };
+    let the_equation = if element.is_empty() {
+        "the equation".to_string()
+    } else {
+        format!("the equation for '{element}'")
     };
     // As the equation has it, which is in the same words in each use of its
     // model.
     let read = flat.name(miss.read);
-    let inside = &flat.scopes[flat.var(v).scope as usize].prefix;
+    let inside = &flat.scopes[of.scope as usize].prefix;
     let read = read.strip_prefix(&inside[..]).unwrap_or(&read);
-    let dimension = match miss.missing {
-        Missing::Element(dimension, _) => dimension,
+    let (kind, message, misread) = match miss.missing {
         Missing::Points(_) => {
             let message = format!(
-                "the equation{whose} looks something up in '{read}', which has no points there: that is not a number"
+                "{the_equation} looks something up in '{read}', which has no points there: that is not a number"
             );
-            return (FindingKind::NoPoints, message);
+            (FindingKind::NoPoints, message, None)
+        }
+        Missing::Element(along, _) => {
+            let dim = flat.dims.name(flat.var(miss.read).dims[along].dim);
+            let dimension = flat.names.str(dim).to_string();
+            let place = match before {
+                Some(true) => format!("before the first element of '{dimension}'"),
+                Some(false) => format!("past the last element of '{dimension}'"),
+                None => format!("where '{dimension}' has no element"),
+            };
+            let misread = before.map(|before_first| Misread::PastEnd {
+                dimension,
+                before_first,
+            });
+            let message = format!("{the_equation} reads '{read}' {place}, which is not a number");
+            (FindingKind::PastEnd, message, misread)
         }
     };
-    let dim = flat.dims.name(flat.var(miss.read).dims[dimension].dim);
-    let message = format!(
-        "the equation{whose} reads '{read}' where '{}' has no element, which is not a number",
-        flat.names.str(dim)
-    );
-    (FindingKind::PastEnd, message)
+    let place = e.text.map(|text| Place {
+        clause: text.clause as usize,
+        initial: text.initial,
+        span: flat.exprs.span(miss.x),
+    });
+    Finding {
+        element: is_own.then_some(own),
+        misread,
+        ..flat.finding(project, whose, kind, place, message)
+    }
 }
 
 /// A reference that reads nothing, at some elements or at all.
@@ -87,6 +129,9 @@ struct Miss {
     x: ExprId,
     read: VarId,
     missing: Missing,
+    /// Whether it is before the first element or past the last, where that is
+    /// the same wherever it is and is known.
+    before: Option<bool>,
 }
 
 /// What there is none of.
@@ -113,9 +158,14 @@ fn misses(flat: &Flat, x: ExprId, guards: &mut Vec<Guard>, look: &mut dyn FnMut(
             }
             return;
         }
-        Op::Nowhere(read, dimension) => {
-            let missing = Missing::Element(dimension as usize, None);
-            look(Miss { x, read, missing }, guards);
+        Op::Nowhere(read, dimension, before) => {
+            let miss = Miss {
+                x,
+                read,
+                missing: Missing::Element(dimension as usize, None),
+                before,
+            };
+            look(miss, guards);
         }
         op @ (Op::Load(read, access) | Op::Lookup(_, read, access, _)) => {
             for (dimension, index) in exprs.indexes(access).iter().enumerate() {
@@ -124,15 +174,25 @@ fn misses(flat: &Flat, x: ExprId, guards: &mut Vec<Guard>, look: &mut dyn FnMut(
                     Index::Map(a, m) if flat.dims.map(m).contains(&NONE) => Some((a, m)),
                     _ => continue,
                 };
-                let missing = Missing::Element(dimension, at);
-                look(Miss { x, read, missing }, guards);
+                let miss = Miss {
+                    x,
+                    read,
+                    missing: Missing::Element(dimension, at),
+                    before: exprs.is_before(access, dimension),
+                };
+                look(miss, guards);
             }
             // One table for all has points, or this is refused.
             let (from, many) = flat.var(read).tables;
             let mut own = flat.tables.iter().skip(from as usize).take(many as usize);
             if matches!(op, Op::Lookup(..)) && many > 1 && own.any(|t| t.x.is_empty()) {
-                let missing = Missing::Points(access);
-                look(Miss { x, read, missing }, guards);
+                let miss = Miss {
+                    x,
+                    read,
+                    missing: Missing::Points(access),
+                    before: None,
+                };
+                look(miss, guards);
             }
         }
         _ => {}
@@ -140,9 +200,16 @@ fn misses(flat: &Flat, x: ExprId, guards: &mut Vec<Guard>, look: &mut dyn FnMut(
     exprs.parts(x, &mut |x| misses(flat, x, guards, look));
 }
 
-/// The first element whose equation makes a read of none: at a position where
-/// it misses, among those of the axes that the conditions around it go by.
-fn first(flat: &Flat, e: &Equation, miss: &Miss, guards: &[Guard]) -> Option<u32> {
+/// Calls `f` for each element whose equation makes a read of none, and whether it
+/// is before the first element there: at the positions where it misses, among
+/// those of the axes that the conditions around it go by.
+fn each(
+    flat: &Flat,
+    e: &Equation,
+    miss: &Miss,
+    guards: &[Guard],
+    f: &mut dyn FnMut(u32, Option<bool>),
+) {
     let (at, tables) = match miss.missing {
         Missing::Element(_, at) => (at, None),
         Missing::Points(access) => (None, Some(access)),
@@ -167,6 +234,11 @@ fn first(flat: &Flat, e: &Equation, miss: &Miss, guards: &[Guard]) -> Option<u32
         }
     };
     let along: Vec<(AxisId, Vec<u32>)> = bits(axes).map(|a| (a, positions(a))).collect();
+    // The equation's own axes that it does not depend on: it is so at each.
+    let outer = &e.axes[..e.outer as usize];
+    let rest: Vec<AxisId> = bits(set_of(outer.len()) & !axes).collect();
+    let others: Vec<Axis> = rest.iter().map(|&a| outer[a as usize]).collect();
+    let points = others.iter().map(|d| d.len as usize).product::<usize>();
     let mut at = [None; AXES];
     let mut nth = vec![0; along.len()];
     for _ in 0..MOST {
@@ -176,18 +248,30 @@ fn first(flat: &Flat, e: &Equation, miss: &Miss, guards: &[Guard]) -> Option<u32
         let is_ruled_out = |&(x, must): &Guard| holds(flat, &at, x) == Some(!must);
         let has_points = tables.is_some_and(|access| has_points(flat, miss.read, access, &at));
         if !has_points && !guards.iter().any(is_ruled_out) {
-            let outer = e.axes[..e.outer as usize].iter().zip(&at);
-            let point = outer.fold(0, |n, (d, at)| n * d.len + at.unwrap_or(0));
-            // An equation is for one element or for all until they are put in
-            // order, so every point of it is an element's.
-            return Some(flat.element(e, point));
+            let before = match miss.missing {
+                Missing::Element(_, Some((a, m))) => {
+                    at[a as usize].and_then(|p| flat.dims.is_before(m, p))
+                }
+                _ => miss.before,
+            };
+            for k in 0..points.min(MOST) {
+                for (&a, p) in rest.iter().zip(point(k as u32, &others)) {
+                    at[a as usize] = Some(p);
+                }
+                let on = outer.iter().zip(&at);
+                let point = on.fold(0, |n, (d, at)| n * d.len + at.unwrap_or(0));
+                // An equation is for one element or for all until they are put
+                // in order, so every point of it is an element's.
+                f(flat.element(e, point), before);
+            }
         }
         // On along the last that has more, and those after it from the start.
-        let more = (0..along.len()).rfind(|&k| nth[k] + 1 < along[k].1.len())?;
+        let Some(more) = (0..along.len()).rfind(|&k| nth[k] + 1 < along[k].1.len()) else {
+            return;
+        };
         nth[more] += 1;
         nth[more + 1..].fill(0);
     }
-    None
 }
 
 /// Whether the table that an access picks at some positions has points. One of

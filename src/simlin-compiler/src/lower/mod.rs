@@ -20,18 +20,21 @@ mod expand;
 mod expression;
 mod library;
 mod models;
+mod notes;
 mod past_end;
+mod reads;
 mod reference;
 
 use crate::dims::Dims;
-use crate::finding::{Finding, FindingKind, Limits, Place};
+use crate::finding::{Finding, FindingKind, Limits, Misread, Place};
 use crate::ir::{Axis, AxisId, AxisSet, ExprId, Exprs, Op, VarId, points};
 use crate::names::{Map, Names, Sym};
-use crate::parse::{Ast, Span};
+use crate::parse::{Ast, Node, NodeId, Span};
 use crate::project::Project;
 use crate::table::Table;
 
 pub use equation::{pin, point};
+pub use reads::{Read, Reads, reads};
 
 /// How a variable gets its value.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -104,6 +107,15 @@ pub enum Target {
     Part(u32),
 }
 
+/// A text that a person wrote: one clause of a variable, or its initial
+/// equation.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Text {
+    pub var: VarId,
+    pub clause: u32,
+    pub initial: bool,
+}
+
 /// One equation: an expression over `axes`, the first `outer` of them the
 /// elements it gives values to.
 #[derive(Clone, Debug)]
@@ -116,6 +128,11 @@ pub struct Equation {
     /// Whether its text says no more than what is there: a number that `x` is
     /// is then one that a person wrote, and not one that a function comes to.
     pub written: bool,
+    /// The text that its operations' spans are in. It is that of the variable
+    /// it was made for, if it was made for one, and for what is given to a
+    /// function that of the variable that calls it. A stock's flows and a
+    /// module's connection have none.
+    pub text: Option<Text>,
 }
 
 impl Equation {
@@ -244,11 +261,9 @@ impl Flat {
         // it.
         let place = place.filter(|_| told == v);
         Finding {
-            kind,
-            model: model.name.clone(),
             variable: Some(variable),
             place,
-            message,
+            ..Finding::of_model(kind, &model.name, message)
         }
     }
 }
@@ -260,16 +275,49 @@ struct Fault {
     kind: FindingKind,
     span: Option<Span>,
     message: String,
+    misread: Option<Misread>,
 }
 
-type Lowered<T> = Result<T, Fault>;
+impl Fault {
+    /// One that is at no place in a text.
+    fn of_all(kind: FindingKind, message: impl Into<String>) -> Box<Fault> {
+        Box::new(Fault {
+            kind,
+            span: None,
+            message: message.into(),
+            misread: None,
+        })
+    }
+
+    /// The same at a place in a text.
+    fn at(mut self: Box<Fault>, span: Span) -> Box<Fault> {
+        self.span = Some(span);
+        self
+    }
+
+    /// The same, for a host to say in words of its own.
+    fn of(mut self: Box<Fault>, misread: Misread) -> Box<Fault> {
+        self.misread = Some(misread);
+        self
+    }
+
+    /// The same of what no text says: a stock's flow, or a connection.
+    fn nowhere(mut self: Box<Fault>) -> Box<Fault> {
+        self.span = None;
+        self
+    }
+}
+
+/// What is lowered, or why it is not: in a box, since an equation is as many
+/// calls deep as it has terms, and each has room for this.
+type Lowered<T> = Result<T, Box<Fault>>;
+
+/// What is wrong with a variable, and in which of its texts if it is in one: a
+/// clause, and whether its initial equation.
+type Failed = (Option<(usize, bool)>, Box<Fault>);
 
 fn fault<T>(kind: FindingKind, span: Span, message: impl Into<String>) -> Lowered<T> {
-    Err(Fault {
-        kind,
-        span: Some(span),
-        message: message.into(),
-    })
+    Err(Fault::of_all(kind, message).at(span))
 }
 
 /// What a variable, an operation and a table take beside the numbers they hold,
@@ -321,6 +369,11 @@ impl Inner {
     }
 }
 
+/// A project whose models are read, each once, to be made into flat lists of
+/// variables: that of the model that runs, and those of the models it does not
+/// use.
+pub struct Models<'a>(Lower<'a>);
+
 struct Lower<'a> {
     project: &'a Project,
     limits: Limits,
@@ -329,12 +382,26 @@ struct Lower<'a> {
     /// The project's models, and after them those of the module functions it
     /// calls.
     models: Vec<models::Model>,
+    /// How many tables the project's models have as they are written: the first
+    /// of any flat list's.
+    tables: usize,
     by_name: Map<Sym, usize>,
     /// The models that are called as functions.
     calls: Map<Sym, usize>,
+    /// The models whose name a later one has.
+    hides: Vec<usize>,
+    /// For each model that was made into a flat list, by itself or in another,
+    /// the variables that were given their value in every use, by index: nobody
+    /// has looked at their own texts. `None` for one that nobody has looked at.
+    given: Vec<Option<Vec<u32>>>,
     flat: Flat,
     findings: Vec<Finding>,
     axes: Axes,
+    /// The text being lowered, for the equations that are made of it.
+    text: Option<Text>,
+    /// Whether the subscript worked out last is before the first element, if it
+    /// is a number that is no element.
+    before: Option<bool>,
     /// The variables whose equations are still to be lowered.
     todo: Vec<VarId>,
     /// How many expansions have been given names.
@@ -343,47 +410,138 @@ struct Lower<'a> {
     /// is room for: then nothing more is made.
     size: u64,
     full: bool,
+    /// The way round a circle of models, till the module of the model that runs
+    /// which it is in is told of it.
+    circle: Option<String>,
 }
 
-/// Lowers a project, or says all that is wrong with it.
-pub fn lower(project: &Project, limits: Limits) -> Result<Flat, Vec<Finding>> {
-    let mut names = Names::default();
-    let dims = Dims::new(&project.dimensions, &mut names);
-    let mut l = Lower {
-        project,
-        limits,
-        names,
-        ast: Ast::default(),
-        models: Vec::new(),
-        by_name: Map::default(),
-        calls: Map::default(),
-        flat: Flat {
-            dims,
-            ..Flat::default()
-        },
-        findings: Vec::new(),
-        axes: Axes::default(),
-        todo: Vec::new(),
-        hidden: 0,
-        size: 0,
-        full: false,
-    };
-    l.check_dimensions();
-    if l.findings.is_empty() {
-        l.lower_project();
+/// A model as a flat list, and all that is wrong with it but for the order of
+/// its variables, which is looked for next. A list that something is wrong with
+/// has every variable, some of them without equations.
+pub struct Lowering {
+    pub flat: Flat,
+    pub findings: Vec<Finding>,
+    /// Whether the variables' order can be looked for: every one was lowered.
+    pub is_whole: bool,
+}
+
+impl<'a> Lower<'a> {
+    fn new(project: &'a Project, limits: Limits) -> Lower<'a> {
+        let mut names = Names::default();
+        let dims = Dims::new(&project.dimensions, &mut names);
+        let mut l = Lower {
+            project,
+            limits,
+            names,
+            ast: Ast::default(),
+            models: Vec::new(),
+            tables: 0,
+            by_name: Map::default(),
+            calls: Map::default(),
+            hides: Vec::new(),
+            given: Vec::new(),
+            flat: Flat {
+                dims,
+                ..Flat::default()
+            },
+            findings: Vec::new(),
+            axes: Axes::default(),
+            text: None,
+            before: None,
+            todo: Vec::new(),
+            hidden: 0,
+            size: 0,
+            full: false,
+            circle: None,
+        };
+        l.check_dimensions();
+        for m in &project.models {
+            l.read_model(m);
+        }
+        l.tables = l.flat.tables.len();
+        l.given = vec![None; l.models.len()];
+        for &hidden in &l.hides {
+            l.given[hidden] = Some(Vec::new());
+        }
+        l
     }
-    if !l.findings.is_empty() {
-        return Err(in_order(project, l.findings));
+}
+
+impl<'a> Models<'a> {
+    /// Reads a project's models.
+    pub fn new(project: &'a Project, limits: Limits) -> Models<'a> {
+        Models(Lower::new(project, limits))
     }
-    l.warn_of_tables();
-    let mut flat = Flat {
-        names: l.names,
-        ..l.flat
-    };
-    let mut warnings = std::mem::take(&mut flat.warnings);
-    warnings.extend(past_end::reads_of_none(&flat, project));
-    flat.warnings = in_order(project, warnings);
-    Ok(flat)
+
+    /// The model that runs, by its place among the models, or what is wrong with
+    /// the project if there is none such.
+    pub fn main(&mut self) -> Result<usize, Vec<Finding>> {
+        let l = &mut self.0;
+        let name = &l.project.main;
+        if let Some(&main) = l.by_name.get(&l.names.sym(name)) {
+            return Ok(main);
+        }
+        let message = format!("there is no model named '{name}'");
+        let mut wrong = std::mem::take(&mut l.findings);
+        wrong.push(Finding::of_model(FindingKind::UnknownModel, "", message));
+        Err(wrong)
+    }
+
+    /// What there is to know of every model as it is written.
+    pub fn notes(&mut self) -> Vec<Finding> {
+        self.0.notes()
+    }
+
+    /// The next model there is something to say of that was not looked at: one
+    /// that none of those lowered so far is or uses, or one that they do, with
+    /// the inputs that they all give a value, whose own texts are still to be
+    /// looked at.
+    pub fn next(&self) -> Option<(usize, Option<Vec<u32>>)> {
+        self.0.next()
+    }
+
+    /// Makes a model into a flat list. What is wrong with the project itself is
+    /// among what is wrong with the first.
+    pub fn lower(&mut self, main: usize) -> Lowering {
+        let l = &mut self.0;
+        l.todo.clear();
+        (l.hidden, l.size, l.full) = (0, 0, false);
+        l.expand(main, String::new(), Vec::new(), Vec::new(), None);
+        while !l.full
+            && let Some(v) = l.todo.pop()
+        {
+            l.lower_var(v);
+        }
+        if l.findings.is_empty() {
+            l.check_work();
+        }
+        l.warn_of_tables();
+        for scope in &l.flat.scopes {
+            // Those of the library come after the project's.
+            match l.given.get_mut(scope.model) {
+                Some(Some(given)) => given.retain(|i| scope.bound.contains(i)),
+                Some(given) => *given = Some(scope.bound.clone()),
+                None => {}
+            }
+        }
+        let mut flat = Flat {
+            names: std::mem::take(&mut l.names),
+            ..std::mem::take(&mut l.flat)
+        };
+        if l.next().is_some() {
+            l.names = flat.names.clone();
+            l.flat.dims = flat.dims.clone();
+            l.flat.tables = flat.tables[..l.tables].to_vec();
+        }
+        let mut warnings = std::mem::take(&mut flat.warnings);
+        warnings.extend(past_end::reads_of_none(&flat, l.project));
+        flat.warnings = in_order(l.project, warnings);
+        Lowering {
+            flat,
+            findings: std::mem::take(&mut l.findings),
+            is_whole: !l.full,
+        }
+    }
 }
 
 /// Findings in the order of the project's text, each once.
@@ -403,22 +561,45 @@ pub fn in_order(project: &Project, mut findings: Vec<Finding>) -> Vec<Finding> {
         )
     };
     findings.sort_by_key(key);
-    findings.dedup();
-    findings
+    let mut told: Vec<Finding> = Vec::with_capacity(findings.len());
+    for f in findings {
+        let same = told.iter().rev().take_while(|t| key(t) == key(&f));
+        if !same.into_iter().any(|t| *t == f) {
+            told.push(f);
+        }
+    }
+    told
 }
 
 impl Lower<'_> {
+    fn next(&self) -> Option<(usize, Option<Vec<u32>>)> {
+        if let Some(unused) = self.given.iter().position(|given| given.is_none()) {
+            return Some((unused, None));
+        }
+        let says_more = |c: &models::Clause| {
+            let number = |n: NodeId| matches!(self.ast.node(n), Node::Number(_));
+            c.initial.is_some() || c.equation.is_some_and(|n| !number(n))
+        };
+        self.given.iter().enumerate().find_map(|(m, given)| {
+            let vars = &self.models[m].vars;
+            // A stock has its flows beside its text.
+            let has_text = |&i: &u32| {
+                let var = &vars[i as usize];
+                !var.garbled.is_empty()
+                    || matches!(var.kind, models::VarKind::Stock(..))
+                    || var.clauses.iter().any(says_more)
+            };
+            let given = given.iter().flatten().copied().filter(has_text);
+            let given: Vec<u32> = given.collect();
+            (!given.is_empty()).then_some((m, Some(given)))
+        })
+    }
+
     fn check_dimensions(&mut self) {
         let most = self.limits.numbers;
         let mut seen = Map::default();
         let mut say = |kind, message: String| {
-            self.findings.push(Finding {
-                kind,
-                model: String::new(),
-                variable: None,
-                place: None,
-                message,
-            });
+            self.findings.push(Finding::of_model(kind, "", message));
         };
         for (declared, (name, len)) in self.project.dimensions.iter().zip(self.flat.dims.sizes()) {
             let name_as_written = &declared.name;
@@ -428,38 +609,10 @@ impl Lower<'_> {
                 );
                 say(FindingKind::TooLarge, text);
             }
-            if seen.insert(name, ()).is_some() {
-                say(
-                    FindingKind::Duplicate,
-                    format!("two dimensions are named '{name_as_written}'"),
-                );
+            if let Some(other) = seen.insert(name, name_as_written) {
+                let message = models::of_one_name("dimensions", other, name_as_written);
+                say(FindingKind::Duplicate, message);
             }
-        }
-    }
-
-    fn lower_project(&mut self) {
-        for m in &self.project.models {
-            self.read_model(m);
-        }
-        let Some(&main) = self.by_name.get(&self.names.sym(&self.project.main)) else {
-            let message = format!("there is no model named '{}'", self.project.main);
-            let kind = FindingKind::UnknownModel;
-            return self.findings.push(Finding {
-                kind,
-                model: String::new(),
-                variable: None,
-                place: None,
-                message,
-            });
-        };
-        self.expand(main, String::new(), Vec::new(), Vec::new(), None);
-        while !self.full
-            && let Some(v) = self.todo.pop()
-        {
-            self.lower_var(v);
-        }
-        if self.findings.is_empty() {
-            self.check_work();
         }
     }
 
@@ -517,17 +670,8 @@ impl Lower<'_> {
                 let values = points(&e.axes, (exprs.axes(x) | own) & !along);
                 total = total.saturating_add(values).saturating_add(lists);
                 if total > self.limits.numbers {
-                    let (v, span) = (e.var, exprs.span(x));
-                    let message = too_large(&self.limits);
-                    return self.report(
-                        v,
-                        None,
-                        Fault {
-                            kind: FindingKind::TooLarge,
-                            span: Some(span),
-                            message,
-                        },
-                    );
+                    let fault = Fault::of_all(FindingKind::TooLarge, too_large(&self.limits));
+                    return self.report(e.var, None, &fault);
                 }
                 exprs.parts(x, &mut |x| todo.push((x, along)));
             }
@@ -538,10 +682,10 @@ impl Lower<'_> {
     /// that is used is broken by now.
     fn warn_of_tables(&mut self) {
         for v in (0..self.flat.vars.len() as u32).map(VarId) {
-            if self.flat.var(v).class == Class::Table
-                && let Some((_, fault)) = self.fault_of(v)
-            {
-                self.warn(v, fault.kind, fault.message);
+            if self.flat.var(v).class == Class::Table {
+                for (_, fault) in self.faults_of(v).to_vec() {
+                    self.warn(v, fault.kind, fault.message);
+                }
             }
         }
     }
@@ -553,29 +697,40 @@ impl Lower<'_> {
         self.flat.warnings.push(finding);
     }
 
-    /// What is wrong with a variable as it is written, and in which of its
-    /// texts.
-    fn fault_of(&self, v: VarId) -> Option<(Option<(usize, bool)>, Fault)> {
+    /// What is wrong with a variable as it is written.
+    fn faults_of(&self, v: VarId) -> &[Failed] {
         let var = self.flat.var(v);
         let scope = &self.flat.scopes[var.scope as usize];
         let variables = &self.models[scope.model].vars;
-        variables[(v.0 - scope.first) as usize].fault.clone()
+        &variables[(v.0 - scope.first) as usize].faults
     }
 
     /// Records what is wrong with a variable, which has no value from then on.
     /// `text` is which of its texts the fault is in: a clause, and whether its
     /// initial equation.
-    fn report(&mut self, v: VarId, text: Option<(usize, bool)>, fault: Fault) {
+    fn report(&mut self, v: VarId, text: Option<(usize, bool)>, fault: &Fault) {
         self.flat.vars[v.0 as usize].class = Class::Broken;
         let place = text.zip(fault.span).map(|((clause, initial), span)| Place {
             clause,
             initial,
             span,
         });
-        self.findings.push(
-            self.flat
-                .finding(self.project, v, fault.kind, place, fault.message),
-        );
+        let finding = self
+            .flat
+            .finding(self.project, v, fault.kind, place, fault.message.clone());
+        self.findings.push(Finding {
+            misread: fault.misread.clone(),
+            ..finding
+        });
+    }
+}
+
+/// A list of things as a sentence has it.
+fn listed(all: &[String]) -> String {
+    match all {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
 }
 

@@ -4,199 +4,162 @@
 
 //! What there is to say of a project: the one list every host shows.
 //!
-//! The warnings and everything about units are the bytecode compiler's, and so
-//! are the words of an error that both compilers find. But whether an equation
-//! is in error is for the compiler that runs the model to say:
-//!
-//! - An error of the bytecode compiler's is kept if [`simlin_compiler`] finds
-//!   fault with the same variable, and dropped if it does not: then it is about
-//!   something that only the bytecode compiler lacks.
-//! - A fault that only `simlin_compiler` finds is added, and so is a warning:
-//!   the bytecode compiler gives none of a variable that it refuses.
-//! - What is wrong with a table that nothing uses stops no model, and is an
-//!   error all the same.
-//!
-//! The first is so of what `simlin_compiler` looked for. It looks for a circle
-//! when every equation can be read, and at a variable when nothing is wrong with
-//! the project itself, as two dimensions of one name are: until then the
-//! bytecode compiler's word stands.
+//! What [`simlin_compiler`] finds is said of the variable it finds it in. The
+//! rest is here: what is of the project as a document and not of what a model
+//! means, and what is wrong with its units ([`units`]).
 
-use std::cell::LazyCell;
-use std::collections::HashMap;
+use simlin_base::common::{
+    CanonicalElementName, EquationError, Error, ErrorCode, ErrorKind, MismatchedRead, ReadPast,
+};
+use simlin_base::datamodel;
+use simlin_base::results::save_step_is_on_the_step_grid;
+use simlin_compiler::{At, Finding, FindingKind, Misread, Project};
 
-use simlin_base::common::{CanonicalElementName, EquationError, Error, ErrorCode, ErrorKind};
-use simlin_base::{canonicalize, datamodel};
-use simlin_compiler::{At, Finding, FindingKind, Project};
+use crate::diagnostic::{Diagnostic, DiagnosticError, DiagnosticSeverity};
 
-use crate::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticError, DiagnosticSeverity};
-
-/// What simlin-compiler says of a model: why it refuses it, or what there is to
-/// say of it as it is.
-#[derive(Clone, Default)]
-pub struct Found {
-    pub faults: Vec<Finding>,
-    pub warnings: Vec<Finding>,
-}
-
-/// What is said of `project`, by what the bytecode compiler `told` and what
-/// simlin-compiler `found` when it compiled the model `main`.
-pub fn merge(
-    told: Vec<Diagnostic>,
+/// What is said of `project` for what simlin-compiler `found` in it, which
+/// read it as `given`.
+pub fn of_findings(
     project: &datamodel::Project,
-    main: &str,
-    found: &Found,
+    given: &Project,
+    found: &[Finding],
 ) -> Vec<Diagnostic> {
-    // As simlin-compiler reads it, for the errors there are to judge or to place.
-    let given = LazyCell::new(|| super::project::project(project, main));
-    // A model is judged by itself: one that the main model does not use is not
-    // compiled with it, and has errors all the same.
-    let mut by_model: HashMap<String, Found> = HashMap::new();
-    by_model.insert(
-        datamodel::canonical_model_name(main).into_owned(),
-        found.clone(),
-    );
-    let mut found_in = |model: &str| -> Found {
-        let compile = || {
-            let alone = Project {
-                main: model.to_string(),
-                ..given.clone()
-            };
-            match simlin_compiler::compile(&alone) {
-                Ok(compiled) => Found {
-                    warnings: compiled.warnings().to_vec(),
-                    ..Found::default()
-                },
-                Err(faults) => Found {
-                    faults,
-                    ..Found::default()
-                },
-            }
-        };
-        by_model
-            .entry(canonical(model))
-            .or_insert_with(compile)
-            .clone()
-    };
-    let mut out: Vec<Diagnostic> = told
-        .into_iter()
-        .filter(|d| {
-            let is_equations = matches!(
-                d.category(),
-                DiagnosticCategory::Equation
-                    | DiagnosticCategory::Model
-                    | DiagnosticCategory::Assembly
-            );
-            if d.severity != DiagnosticSeverity::Error || !is_equations || d.model.is_empty() {
-                return true;
-            }
-            let Found { faults, warnings } = found_in(&d.model);
-            let circles = faults.iter().any(|f| f.kind == FindingKind::Circle);
-            let is_table = |variable: &str| {
-                let is_it =
-                    |f: &Finding| f.kind == FindingKind::Table && is_about(f, &d.model, variable);
-                warnings.iter().any(is_it)
-            };
-            let looked_at_all = faults.iter().all(|f| f.variable.is_some());
-            match subject(d) {
-                _ if !looked_at_all => true,
-                Some(variable) if is_table(variable) => true,
-                _ if faults.is_empty() => false,
-                _ if d.code() == ErrorCode::CircularDependency && !circles => true,
-                Some(variable) => faults.iter().any(|f| is_about(f, &d.model, variable)),
-                None => true,
-            }
-        })
-        .collect();
-    let circle = |d: &Diagnostic| d.code() == ErrorCode::CircularDependency;
-    for f in &found.faults {
-        let is_said = |d: &Diagnostic| {
-            d.severity == DiagnosticSeverity::Error
-                && match subject(d) {
-                    _ if f.kind == FindingKind::Circle && circle(d) => true,
-                    Some(v) => is_about(f, &d.model, v),
-                    // One about the project, or a model of it.
-                    None => f.variable.is_none() && d.code() == super::code(f.kind),
-                }
-        };
-        if !out.iter().any(is_said) {
-            out.push(Diagnostic {
-                model: f.model.clone(),
-                variable: f.variable.clone(),
-                owner: None,
-                severity: DiagnosticSeverity::Error,
-                error: error(&given, f),
-            });
-        }
+    found
+        .iter()
+        .filter(|f| !(f.kind == FindingKind::Unwritten && is_input(project, f)))
+        .map(|f| of_finding(given, f))
+        .collect()
+}
+
+/// Whether a finding is about a variable that a module is to give its value:
+/// what its own equation is, nobody forgot to write.
+fn is_input(project: &datamodel::Project, f: &Finding) -> bool {
+    let model = project.get_model(&f.model);
+    let variable = f.variable.as_ref().zip(model);
+    f.model.starts_with(datamodel::STDLIB_PREFIX)
+        || variable
+            .and_then(|(name, model)| model.get_variable(name))
+            .is_some_and(|v| v.can_be_module_input())
+}
+
+fn of_finding(given: &Project, f: &Finding) -> Diagnostic {
+    Diagnostic {
+        model: f.model.clone(),
+        variable: f
+            .variable
+            .as_deref()
+            .map(|v| simlin_base::canonicalize(v).into_owned()),
+        owner: None,
+        severity: if f.kind.is_warning() {
+            DiagnosticSeverity::Warning
+        } else {
+            DiagnosticSeverity::Error
+        },
+        error: error(given, f),
     }
-    for f in &found.warnings {
-        // The bytecode compiler has one for each element, and those about how
-        // modules are connected are its model's.
-        let is_said = |d: &Diagnostic| {
-            let model = canonical(&d.model) == canonical(&f.model);
-            let about = subject(d).is_none_or(|v| is_about(f, &d.model, v));
-            d.code() == super::code(f.kind) && model && about
-        };
-        if !out.iter().any(is_said) {
-            out.push(Diagnostic {
-                model: f.model.clone(),
-                variable: f.variable.clone(),
-                owner: None,
-                severity: DiagnosticSeverity::Warning,
-                error: error(&given, f),
-            });
-        }
-    }
-    out
-}
-
-fn canonical(name: &str) -> String {
-    canonicalize(name).into_owned()
-}
-
-/// The variable a person wrote that a diagnostic is about.
-fn subject(d: &Diagnostic) -> Option<&str> {
-    d.owner.as_deref().or(d.variable.as_deref())
-}
-
-fn is_about(finding: &Finding, model: &str, variable: &str) -> bool {
-    let named = finding.variable.as_deref().map(canonical);
-    named == Some(canonical(variable)) && canonical(&finding.model) == canonical(model)
 }
 
 /// A finding as an error of its variable, at its place in the equation if it
 /// has one.
-fn error(project: &Project, finding: &Finding) -> DiagnosticError {
-    let (code, message) = (super::code(finding.kind), finding.message.clone());
-    let model = project.models.iter().find(|m| m.name == finding.model);
+fn error(given: &Project, f: &Finding) -> DiagnosticError {
+    let (code, mut message) = (super::code(f.kind), f.message.clone());
+    if f.variable.is_none() {
+        return DiagnosticError::Model(Error::new(ErrorKind::Model, code, Some(message)));
+    }
+    let model = given.models.iter().find(|m| m.name == f.model);
     let variable = model.and_then(|m| {
-        let named = |v: &&simlin_compiler::Variable| Some(&v.name) == finding.variable.as_ref();
+        let named = |v: &&simlin_compiler::Variable| Some(&v.name) == f.variable.as_ref();
         m.variables.iter().find(named)
     });
-    let clause = finding
+    let clause = f
         .place
         .zip(variable)
         .and_then(|(place, v)| v.clauses.get(place.clause));
-    let element = clause.and_then(|c| match &c.at {
+    // Whose text the place is in: an element's own, or that of all.
+    let own = clause.and_then(|c| match &c.at {
         At::Element(names) => Some(CanonicalElementName::from_subscript(names).to_string()),
         At::Rest => None,
     });
-    let at = |offset: u32| u16::try_from(offset).unwrap_or(u16::MAX);
-    match finding.place {
-        // The text of an initial equation is not the one a host shows.
-        Some(place) if !place.initial => DiagnosticError::Equation(EquationError {
-            start: at(place.span.start),
-            end: at(place.span.end),
-            code,
-            details: Some(message),
-            element,
-            read_past: None,
-            mismatched_read: None,
-        }),
-        Some(_) => DiagnosticError::Model(Error::new(
-            ErrorKind::Variable,
-            code,
-            Some(format!("in its initial equation, {message}")),
-        )),
-        None => DiagnosticError::Model(Error::new(ErrorKind::Variable, code, Some(message))),
+    let mut span = f.place.map(|p| p.span).unwrap_or_default();
+    let is_initial = f.place.is_some_and(|p| p.initial);
+    // The text of an initial equation is not the one a host shows.
+    if is_initial {
+        message = format!("in its initial equation, {message}");
+        span = simlin_compiler::Span::default();
     }
+    let at = |offset: u32| u16::try_from(offset).unwrap_or(u16::MAX);
+    let (mut read_past, mut mismatched_read) = (None, None);
+    match f.misread.clone() {
+        None => {}
+        Some(Misread::PastEnd {
+            dimension,
+            before_first,
+        }) => {
+            read_past = Some(ReadPast {
+                dimension,
+                before_first,
+            });
+        }
+        Some(Misread::Unpaired {
+            variable,
+            dimensions: unpaired,
+        }) => mismatched_read = Some(Box::new(MismatchedRead { variable, unpaired })),
+    }
+    DiagnosticError::Equation(EquationError {
+        start: at(span.start),
+        end: at(span.end),
+        code,
+        details: Some(message),
+        element: f.element.clone().or(own),
+        read_past,
+        mismatched_read,
+    })
+}
+
+/// What there is to say of when a project runs, and of when each of its models
+/// does that has specs of its own.
+pub fn of_specs(project: &datamodel::Project) -> Vec<Diagnostic> {
+    let own = project
+        .models
+        .iter()
+        .filter_map(|m| Some((m.name.as_str(), m.sim_specs.as_ref()?)));
+    let all = std::iter::once(("", &project.sim_specs)).chain(own);
+    let said = all.filter_map(|(model, specs)| {
+        Some(Diagnostic {
+            model: model.to_string(),
+            variable: None,
+            owner: None,
+            severity: DiagnosticSeverity::Warning,
+            error: save_step_between_steps(specs)?,
+        })
+    });
+    said.collect()
+}
+
+/// That a save step is not a whole number of time steps, and what the saved rows
+/// are then (`results::Specs` has the rule). Of a time step that no run can be
+/// made with, the run says so.
+fn save_step_between_steps(specs: &datamodel::SimSpecs) -> Option<DiagnosticError> {
+    let value = |dt: &datamodel::Dt| match dt {
+        datamodel::Dt::Dt(v) => *v,
+        datamodel::Dt::Reciprocal(v) => 1.0 / *v,
+    };
+    let (dt, save) = (value(&specs.dt), value(specs.save_step.as_ref()?));
+    let can_run = dt > 0.0 && dt.is_finite() && save.is_finite();
+    if !can_run || save_step_is_on_the_step_grid(dt, save) {
+        return None;
+    }
+    let rows = if save < dt {
+        "every step is saved"
+    } else {
+        "each saved row is the first step at or after its save time, up to one time step late"
+    };
+    let message =
+        format!("the save step {save} is not a whole number of time steps of {dt}: {rows}");
+    let code = ErrorCode::SaveStepOffTheStepGrid;
+    Some(DiagnosticError::Model(Error::new(
+        ErrorKind::Model,
+        code,
+        Some(message),
+    )))
 }

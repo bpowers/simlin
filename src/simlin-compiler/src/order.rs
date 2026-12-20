@@ -42,8 +42,9 @@ pub struct Plan {
 
 /// Why some variables have no order.
 pub enum Unordered {
-    /// These wait for each other at one time.
-    Circle(Vec<VarId>),
+    /// Each of these waits for the next at one time, and the last is the first;
+    /// and whether it is as the run starts and at no step after.
+    Circle(Vec<VarId>, bool),
     /// There is no room to find an order among the elements of these.
     TooLarge(Vec<VarId>),
 }
@@ -186,7 +187,12 @@ impl Order<'_> {
             } else {
                 match self.by_element(phase, &group) {
                     Ok(ordered) => equations = ordered,
-                    Err(wrong) => {
+                    Err(mut wrong) => {
+                        if let Unordered::Circle(circle, _) = &mut wrong {
+                            let first = self.least(circle.iter().map(|v| v.0));
+                            let around = way_back(first, edges, &to);
+                            *circle = around.into_iter().map(VarId).collect();
+                        }
                         self.wrong.push(wrong);
                         continue;
                     }
@@ -219,9 +225,21 @@ impl Order<'_> {
                 }
                 Ok(equations)
             }
-            Err(Unordered::Circle(_)) => self.apart(phase, group, &|_| true),
+            Err(Unordered::Circle(..)) => self.apart(phase, group, &|_| true),
             Err(too_large) => Err(too_large),
         }
+    }
+
+    /// The variable of a circle to begin with when it is told: one that a person
+    /// wrote, the least deep in models in models, by its name.
+    fn least(&self, circle: impl Iterator<Item = u32>) -> u32 {
+        let flat = &self.flat;
+        let key = |&v: &u32| {
+            let var = flat.var(VarId(v));
+            let is_not_written = !var.written || var.made;
+            (is_not_written, flat.depth(VarId(v)), flat.name(VarId(v)))
+        };
+        circle.min_by_key(key).expect("a circle is of something")
     }
 
     /// The dimensions along which an equation of the group reads the group at
@@ -364,9 +382,8 @@ impl Order<'_> {
             .iter()
             .find(|g| g.len() > 1 || to[edges(g[0])].contains(&g[0]))
         {
-            return Err(Unordered::Circle(
-                g.iter().map(|&e| equations[e as usize].var).collect(),
-            ));
+            let vars = g.iter().map(|&e| equations[e as usize].var);
+            return Err(Unordered::Circle(vars.collect(), phase == Phase::Start));
         }
         let from = self.flat.equations.len() as u32;
         self.flat
@@ -445,6 +462,37 @@ fn elements(flat: &Flat, e: &Equation, v: VarId, access: Access, f: &mut dyn FnM
         }
         found.iter().for_each(|&element| f(element));
     }
+}
+
+/// The shortest way from one of a circle back to it, along what each depends on,
+/// with it at both ends.
+fn way_back(from: u32, edges: impl Fn(u32) -> std::ops::Range<usize>, to: &[u32]) -> Vec<u32> {
+    // What each was reached from.
+    let mut reached: Map<u32, u32> = Map::default();
+    let mut next = std::collections::VecDeque::from([from]);
+    while let Some(v) = next.pop_front() {
+        for &w in &to[edges(v)] {
+            if w == from {
+                let mut way = vec![from, v];
+                let mut at = v;
+                while at != from {
+                    at = reached[&at];
+                    way.push(at);
+                }
+                way.dedup();
+                if way.len() == 1 {
+                    way.push(from);
+                }
+                way.reverse();
+                return way;
+            }
+            reached.entry(w).or_insert_with(|| {
+                next.push_back(w);
+                v
+            });
+        }
+    }
+    vec![from, from]
 }
 
 /// Groups that depend on each other, each group after those it depends on

@@ -43,43 +43,27 @@ struct LoopData {
     mode: Option<simlin_engine::db::LtmMode>,
 }
 
-/// Compiles a model for which the database is needed: one with a conveyor or a
-/// queue, a run that is asked for its loops, and one that does not compile, for
-/// what is said of it.
+/// Compiles a model for a run that is asked for its loops.
 ///
 /// The contents and the database are taken as one: a build on the markers of
 /// one revision and the inputs of another is wrong. They stay a pair for as long
 /// as the database is held, with the contents' lock released, so their readers
 /// do not wait for the compile.
-fn compile_with_db(
+fn compile_with_loops(
     project: &crate::SimlinProject,
     model_name: &str,
-    overlay: simlin_engine::db::LtmOverlay,
 ) -> (
     std::result::Result<Simulation, simlin_base::Error>,
     LoopData,
 ) {
-    let (contents, mut db) = project.lock_contents_and_db();
-    let Some(source_project) = db.current_source_project() else {
-        return (
-            Err(simlin_base::Error {
-                kind: simlin_base::ErrorKind::Simulation,
-                code: simlin_base::ErrorCode::NotSimulatable,
-                details: Some("incremental compilation: no sync state available".to_string()),
-                place: None,
-            }),
-            LoopData::default(),
-        );
-    };
-    // Latch that this project has requested LTM at least once, while holding
-    // the lock `get_errors` takes: it is what lets that ask for the overlay's
-    // diagnostics (GH #466).
-    if overlay == simlin_engine::db::LtmOverlay::On {
-        project
-            .ltm_requested
-            .store(true, std::sync::atomic::Ordering::Release);
-    }
-    let simulation = Simulation::compile(&mut db, source_project, &contents, model_name, overlay);
+    let overlay = simlin_engine::db::LtmOverlay::On;
+    // From here on what is said of the project has the advice of the analysis of
+    // loops (GH #466).
+    project
+        .ltm_requested
+        .store(true, std::sync::atomic::Ordering::Release);
+    let (contents, mut db, source_project) = project.loops_db();
+    let simulation = Simulation::with_loops(&mut db, source_project, &contents, model_name);
     // A model with a conveyor or a queue has no loop scores
     // (docs/design/conveyors.md §9.6, queues.md §10.5), and
     // `simlin_sim_get_ltm_mode` says Disabled. The request is latched above all
@@ -143,15 +127,14 @@ pub unsafe extern "C" fn simlin_sim_new(
         }
     };
     let project_ref = &*model_ref.project;
-    let overlay = simlin_engine::db::LtmOverlay::from(enable_ltm);
 
-    // An ordinary model without loops asked for compiles from the contents
-    // alone, so it waits for no one who has the database, and no one waits for
-    // it.
-    let ready = (!enable_ltm).then(|| project_ref.compilation(&model_ref.model_name).1);
-    let (simulation, loops) = match ready.as_ref().and_then(|c| c.simulation()) {
-        Some(simulation) => (Ok(simulation.clone()), LoopData::default()),
-        None => compile_with_db(project_ref, &model_ref.model_name, overlay),
+    // Without loops asked for the contents are all there is to read, so the
+    // compile waits for no one who has the database, and no one waits for it.
+    let (simulation, loops) = if enable_ltm {
+        compile_with_loops(project_ref, &model_ref.model_name)
+    } else {
+        let (_, compilation) = project_ref.compilation(&model_ref.model_name);
+        (compilation.simulation(), LoopData::default())
     };
     let (run, run_error) = match simulation.as_ref().map(Simulation::run) {
         Ok(Ok(run)) => (Some(run), None),

@@ -6,15 +6,22 @@
 //! where in its text.
 
 use super::*;
-use crate::finding::Place;
+use crate::compiled::check;
+use crate::finding::{Misread, Place};
+use crate::lower::Models;
+use crate::project::{At, Elements, Kind};
 use FindingKind::{
-    Arguments, Dimensions, Duplicate, NoEquation, NoPoints, NoPort, PastEnd, Subscript, Syntax,
-    Table, UnknownDimension, UnknownFunction, UnknownModel, UnknownVariable, Unsupported,
+    Arguments, Dimensions, Duplicate, NoElement, NoEquation, NoPoints, NoPort, PastEnd, Subscript,
+    Syntax, Table, Unfinished, UnknownDimension, UnknownFunction, UnknownModel, UnknownVariable,
+    Unsupported,
 };
 
 /// Each finding as `model.variable kind clause[initial] start..end`.
 fn told(text: &str) -> Vec<String> {
-    let found = compile(text, Limits::default()).err().unwrap_or_default();
+    shown(&compile(text, Limits::default()).err().unwrap_or_default())
+}
+
+fn shown(found: &[Finding]) -> Vec<String> {
     let place = |p: Place| {
         let (start, end) = (p.span.start, p.span.end);
         format!(
@@ -47,7 +54,7 @@ fn whose_fault_it_is_and_where() {
         ),
         (
             "dim D = a b\nx[a] = 1\nx[b] = 2 +",
-            vec!["main.x Syntax 1 3..4"],
+            vec!["main.x Unfinished 1 2..3"],
         ),
         (
             "x = 1\ninit x = 1 + f(2)",
@@ -116,57 +123,57 @@ fn what_is_wrong_is_said() {
         (
             "x = ABS(1, 2)",
             Arguments,
-            "abs takes 1 arguments, but 2 are given",
+            "ABS takes 1 argument, but 2 are given",
         ),
         (
             "x = SAFEDIV(1)",
             Arguments,
-            "safediv takes 2 to 3 arguments, but 1 are given",
+            "SAFEDIV takes 2 to 3 arguments, but 1 is given",
         ),
         (
             "x = MEAN()",
             Arguments,
-            "mean takes 1 or more arguments, but 0 are given",
+            "MEAN takes 1 or more arguments, but 0 are given",
         ),
         (
             "a = b\nb = a",
             FindingKind::Circle,
-            "these depend on each other at one time: a, b",
+            "'a' depends on itself at one time: a \u{2192} b \u{2192} a",
         ),
         // The smooth starts at what it smooths, and that at the smooth (GH #595).
         (
             "a = SMTH1(b, 1)\nb = a + 1",
             FindingKind::Circle,
-            "these depend on each other at one time: a, b",
+            "'a' depends on itself at one time: a \u{2192} b \u{2192} a",
         ),
         (
             "x = x",
             FindingKind::Circle,
-            "these depend on each other at one time: x",
+            "'x' depends on itself at one time: x \u{2192} x",
         ),
         (
             "stock s = t + f\nt = s\nf = 1",
             FindingKind::Circle,
-            "at one time: s, t",
+            "the initial value of 's' depends on itself at one time: s \u{2192} t \u{2192} s",
         ),
         ("x = 1 1", Syntax, "there is more here than one expression"),
         ("x = [1]", Syntax, "a value belongs here"),
-        ("x = {nothing}", NoEquation, "it has no equation"),
+        ("x = {nothing}", NoEquation, "the variable has no equation"),
         (
             "x = 1\nx2 = 2\nX2 = 3",
             Duplicate,
-            "two variables are named 'X2'",
+            "two variables have one name: 'x2' and 'X2'",
         ),
         // Of whatever kind the two are.
         (
             "table g = (0,1) (1,2)\ntable G = (0,5) (1,6)\nx = LOOKUP(g, 1)",
             Duplicate,
-            "two variables are named 'G'",
+            "two variables have one name: 'g' and 'G'",
         ),
         (
             "module m = sub\nmodule M = sub\nx = m.y\nmodel sub\ny = 1",
             Duplicate,
-            "two variables are named 'M'",
+            "two variables have one name: 'm' and 'M'",
         ),
         (
             "table t[Nosuch] = (0,1) (1,2)\nx = LOOKUP(t, 1)",
@@ -175,18 +182,18 @@ fn what_is_wrong_is_said() {
         ),
         (
             "table t = (0,1) (1,2) of 0 +",
-            Syntax,
+            Unfinished,
             "the equation ends unexpectedly",
         ),
         (
             "model sub\nmodel Sub",
             Duplicate,
-            "two models are named 'Sub'",
+            "two models have one name: 'sub' and 'Sub'",
         ),
         (
             "dim D = a b\ndim d = p q",
             Duplicate,
-            "two dimensions are named 'd'",
+            "two dimensions have one name: 'D' and 'd'",
         ),
         // By which of its places an element is then numbered nobody has said.
         (
@@ -226,13 +233,13 @@ fn what_is_wrong_with_arrays() {
             ),
             (
                 "y = x[p,q]",
-                Subscript,
-                "'x' has 1 dimensions, but 2 subscripts are given",
+                Dimensions,
+                "'x' has 1 dimension, but 2 subscripts are given",
             ),
             (
                 "y = n[1]",
-                Subscript,
-                "'n' has 0 dimensions, but 1 subscripts are given",
+                Dimensions,
+                "'n' has no dimensions, but 1 subscript is given",
             ),
             ("y = x[3]", Subscript, "the dimension has 2 elements"),
             ("y = x[@3]", Subscript, "the dimension has 2 elements"),
@@ -308,8 +315,8 @@ fn what_is_wrong_with_arrays() {
             ),
             (
                 "y[p] = 1\ny[D] = 1\nz[D] = y[D,D]",
-                Subscript,
-                "'y' has 1 dimensions, but 2 subscripts are given",
+                Dimensions,
+                "'y' has 1 dimension, but 2 subscripts are given",
             ),
         ],
     );
@@ -331,6 +338,243 @@ fn what_is_wrong_with_arrays() {
         (found[0].kind, &found[0].message[..]),
         (UnknownModel, "there is no model named 'other'")
     );
+}
+
+/// A function that a person wrote takes as many arguments as it has parameters.
+/// One of the library's may have fewer: it starts where its input does.
+#[test]
+fn a_persons_function_takes_all_its_arguments() {
+    let of = |equation: &str| {
+        format!(
+            "{equation}\nmodel mymac(p, q) = o\np = 3\nq = 4\no = p + q\nmodel one(p) = p\np = 0"
+        )
+    };
+    for (equation, want) in [
+        ("x = mymac(1)", "MYMAC takes 2 arguments, but 1 is given"),
+        ("x = mymac()", "MYMAC takes 2 arguments, but 0 are given"),
+        (
+            "x = mymac(1, 2, 3)",
+            "MYMAC takes 2 arguments, but 3 are given",
+        ),
+        ("x = 1 + one()", "ONE takes 1 argument, but 0 are given"),
+    ] {
+        let found = check(&text::read(&of(equation)).0).findings;
+        let of_main: Vec<_> = found.iter().filter(|f| f.model == "main").collect();
+        assert_eq!(of_main.len(), 1, "{equation}: {found:?}");
+        let one = of_main[0];
+        assert_eq!(
+            (one.kind, &one.message[..]),
+            (Arguments, want),
+            "{equation}"
+        );
+        assert!(one.place.is_some(), "{equation}");
+    }
+    super::check(&[
+        (&of("x = mymac(1, 2)"), "x", &[3.0]),
+        (&of("x = SMTH1(5, 2)"), "x", &[5.0]),
+        (&of("x = TREND(5)"), "x", &[0.0]),
+    ]);
+}
+
+/// In a subscript an element's name alone is one of the dimension at that place,
+/// however deep it is, and no other's: the number of that one would read the
+/// element that has it there.
+#[test]
+fn an_element_of_another_dimension_is_no_subscript() {
+    let of = |x: &str| {
+        format!(
+            "dim Row = r1 r2 r3\ndim Column = c1 c2 c3\ndim Part = r2 r3 of Row\nv[Column] = Column\nrate[Row,Column] = 10 * Row + Column\npart[Part] = Part\nc3 = 1\nx = {x}"
+        )
+    };
+    for (x, element, dimension, at) in [
+        ("rate[c2, c1]", "c2", "Row", (5, 7)),
+        ("rate[r2, r1]", "r1", "Column", (9, 11)),
+        ("rate[c2 + 1, c1]", "c2", "Row", (5, 7)),
+        ("rate[r1, 4 - MAX(c1, r2)]", "r2", "Column", (21, 23)),
+        ("rate[SMTH1(c1, 1), c1]", "c1", "Row", (11, 13)),
+        ("SUM(rate[c1, *])", "c1", "Row", (9, 11)),
+        ("SUM(rate[1:c2, c1])", "c2", "Row", (11, 13)),
+        ("part[r1]", "r1", "Part", (5, 7)),
+        // Each is of the innermost subscript that it is in.
+        ("rate[v[r1], c1]", "r1", "Column", (7, 9)),
+    ] {
+        let found = check(&text::read(&of(x)).0).findings;
+        let [one] = &found[..] else {
+            panic!("{x}: {found:?}")
+        };
+        let want = format!("'{element}' is not an element of '{dimension}'");
+        assert_eq!((one.kind, &one.message), (Subscript, &want), "{x}");
+        let span = one.place.unwrap().span;
+        assert_eq!((span.start, span.end), at, "{x}");
+    }
+    for (x, want) in [
+        ("rate[r2, c1]", 21.0),
+        ("rate[r1 + 1, c1]", 21.0),
+        ("rate[r1, 4 - MAX(c1, c2)]", 12.0),
+        ("rate[v[c2], c1]", 21.0),
+        // Its number on another is written out.
+        ("rate[Column.c2, c1]", 21.0),
+        ("rate[Column.c2 + 1, c1]", 31.0),
+        // A variable's name is the variable, but where the dimension has it.
+        ("rate[c3, c1]", 11.0),
+        ("rate[c3 + 1, c1]", 21.0),
+        ("rate[r1, c3]", 13.0),
+    ] {
+        super::check(&[(&of(x), "x", &[want])]);
+    }
+}
+
+/// In what is worked out for a subscript an element's name alone stands for one
+/// number. One that has another on the dimension it is a part of, or on one that
+/// is named beside it, is no number to work with till it is written out.
+#[test]
+fn an_element_of_two_numbers_is_written_out_in_a_subscript() {
+    let of = |equation: &str| {
+        format!(
+            "dim Row = r1 r2 r3\ndim Part = r2 r3 of Row\ndim Tail = r2 r3\ndim Back = r3 r2 r1\ndim D = a b c\ndim F = b c d\ndim Odd = p-q r-s\ndim End = r-s of Odd\nv[Row] = 10 * Row\npart[Part] = 10 * Part\nback[Back] = Row.r1\nf[F] = 10 * F\nend[End] = 1\n{equation}"
+        )
+    };
+    let two = |name: &str, (n, one, a): (u32, &str, &str), (m, other, b): (u32, &str, &str)| {
+        format!("'{name}' is number {n} in '{one}' and number {m} in '{other}': write {a} or {b}")
+    };
+    let part = two("r2", (1, "Part", "Part.r2"), (2, "Row", "Row.r2"));
+    let back = two("r3", (1, "Back", "Back.r3"), (3, "Row", "Row.r3"));
+    let overlap = two("b", (1, "F", "F.b"), (2, "D", "D.b"));
+    let tail = two("r2", (2, "Row", "Row.r2"), (1, "Tail", "Tail.r2"));
+    let odd = two(
+        "r-s",
+        (1, "End", "\"End\u{b7}r-s\""),
+        (2, "Odd", "\"Odd\u{b7}r-s\""),
+    );
+    for (equation, want, at) in [
+        ("x = part[r2 + 1]", &part, (5, 7)),
+        ("x = part[MAX(1, r2)]", &part, (12, 14)),
+        ("x = SUM(part[r2:MIN(r2, 2)])", &part, (16, 18)),
+        ("x[Row] = part[IF Row = r2 THEN 1 ELSE 2]", &part, (14, 16)),
+        ("x = back[r3 + 1]", &back, (5, 7)),
+        ("x = end[\"r-s\" * 1]", &odd, (4, 9)),
+        // Of dimensions that neither is a part of the other, and of a part that
+        // is not declared to be one.
+        ("x[D] = f[IF D = b THEN 1 ELSE 2]", &overlap, (9, 10)),
+        ("x[Tail] = v[IF Tail = r2 THEN 1 ELSE 3]", &tail, (12, 14)),
+    ] {
+        let found = check(&text::read(&of(equation)).0).findings;
+        let [one] = &found[..] else {
+            panic!("{equation}: {found:?}")
+        };
+        assert_eq!((one.kind, &one.message), (Subscript, want), "{equation}");
+        let span = one.place.unwrap().span;
+        assert_eq!((span.start, span.end), at, "{equation}");
+    }
+    for (equation, name, want) in [
+        ("x = part[r2]", "x", 20.0),
+        ("x = SUM(part[r2:r3])", "x", 50.0),
+        ("x = part[Part.r2 + 1]", "x", 30.0),
+        ("x = part[Row.r2 - 1]", "x", 20.0),
+        (
+            "x[Row] = part[IF Row = Row.r2 THEN 1 ELSE 2]",
+            "x[r2]",
+            20.0,
+        ),
+        ("x[D] = f[IF D = D.b THEN 1 ELSE 2]", "x[b]", 10.0),
+        // One number on both, or one that nothing here has another of.
+        ("x = part[MAX(1, v[r2] / 10 - 1)]", "x", 20.0),
+        ("x = v[r2 + 1]", "x", 30.0),
+        ("x = f[b + 1]", "x", 20.0),
+        ("x[Part] = v[IF Part = r2 THEN 1 ELSE 3]", "x[r2]", 10.0),
+        // A variable of the name is that.
+        ("r2 = 1\nx = part[r2 + 1]", "x", 30.0),
+    ] {
+        super::check(&[(&of(equation), name, &[want])]);
+    }
+}
+
+/// An element by its name alone is one in a subscript, at any depth, and nowhere
+/// else (XMILE 1.0 sections 2.1 and 3.7.1): what is a slip for a variable's name
+/// is no number.
+#[test]
+fn an_element_by_its_name_alone_is_no_value() {
+    let head = "dim Sales Region = North_East south\ndim Area = south west\ndim Odd = 1st a-b\nx[Sales Region] = 10 * Sales_Region\nmodel f(p) = p\np = 0";
+    // The equation is the main model's, which is first.
+    let of = |equation: &str| {
+        let (own, rest) = head.split_once("\nmodel").unwrap();
+        format!("{own}\n{equation}\nmodel{rest}")
+    };
+    let hint = |name: &str, how: &str| format!("there is no variable named '{name}'; {how}");
+    for (equation, want) in [
+        (
+            "y = North_East * 2",
+            hint(
+                "north_east",
+                "the element of 'Sales Region' is written Sales_Region.North_East",
+            ),
+        ),
+        (
+            "y = 1 + MAX(\"North East\", 1)",
+            hint(
+                "north_east",
+                "the element of 'Sales Region' is written Sales_Region.North_East",
+            ),
+        ),
+        (
+            "y[Area] = IF Area = south THEN 1 ELSE 0",
+            hint(
+                "south",
+                "the elements of that name are written Sales_Region.south and Area.south",
+            ),
+        ),
+        (
+            "y = SMTH1(west, 1)",
+            hint("west", "the element of 'Area' is written Area.west"),
+        ),
+        (
+            "y = f(west)",
+            hint("west", "the element of 'Area' is written Area.west"),
+        ),
+        (
+            "y = x[1] + west",
+            hint("west", "the element of 'Area' is written Area.west"),
+        ),
+        (
+            "y = \"1st\"",
+            hint("1st", "the element of 'Odd' is written Odd.1st"),
+        ),
+        (
+            "y = \"a-b\"",
+            hint("a-b", "the element of 'Odd' is written \"Odd\u{b7}a-b\""),
+        ),
+    ] {
+        let mut project = text::read(&of(equation)).0;
+        // As a person names one.
+        if let Elements::Names(names) = &mut project.dimensions[0].elements {
+            names[0] = "North East".to_string();
+        }
+        let found = check(&project).findings;
+        let [one] = &found[..] else {
+            panic!("{equation}: {found:?}")
+        };
+        assert_eq!(
+            (one.kind, &one.message),
+            (UnknownVariable, &want),
+            "{equation}"
+        );
+    }
+    for (equation, want) in [
+        ("y = x[North_East]", 10.0),
+        ("y = x[south - 1]", 10.0),
+        ("y = x[MAX(north_east, south)]", 20.0),
+        ("y = x[f(north_east)]", 10.0),
+        ("y = x[PREVIOUS(south, south)]", 20.0),
+        ("y = x[x[north_east] / 10]", 10.0),
+        ("y = SUM(x[north_east:south])", 30.0),
+        ("y = Sales_Region.south * 3", 6.0),
+        ("y = Area.south * 3", 3.0),
+        ("y = \"Odd\u{b7}a-b\" * 3 + Odd.1st", 7.0),
+        // A variable of the name is what it is.
+        ("y = west * 2\nwest = 7", 14.0),
+    ] {
+        super::check(&[(&of(equation), "y", &[want])]);
+    }
 }
 
 #[test]
@@ -474,21 +718,17 @@ fn warns(text: &str, want: &[(&str, FindingKind, &str)]) {
 fn a_read_of_no_element_is_told() {
     let head = "dim A = young adult old\ndim R = p q\nc[A] = A\nm[A,R] = A\nn = 1\n";
     let first =
-        "the equation for 'young' reads 'c' where 'a' has no element, which is not a number";
+        "the equation for 'young' reads 'c' before the first element of 'a', which is not a number";
     for (equation, want) in [
         ("d[A] = c[A - 1]", Some(first)),
         (
             "d[A] = c[A + 1]",
-            Some("the equation for 'old' reads 'c' where 'a' has no"),
+            Some("the equation for 'old' reads 'c' past the last element of 'a'"),
         ),
         ("d[A] = c[A - 1] + DELAY(TIME, 1)", Some(first)),
         (
             "d[A] = SUM(m[A - 1, *])",
-            Some("the equation for 'young' reads 'm' where 'a' has no"),
-        ),
-        (
-            "d[A,R] = m[A - 1, R]",
-            Some("the equation for 'young,p' reads 'm'"),
+            Some("the equation for 'young' reads 'm' before the first element of 'a'"),
         ),
         (
             "d[A] = c[A]\nd[adult] = c[A + 2]",
@@ -496,7 +736,7 @@ fn a_read_of_no_element_is_told() {
         ),
         (
             "d = c[2 + 2]",
-            Some("the equation reads 'c' where 'a' has no element, which is not a number"),
+            Some("the equation reads 'c' past the last element of 'a', which is not a number"),
         ),
         ("stock d[A] = c[A-1]", Some(first)),
         ("d[A] = 1\ninit d = c[A - 1]", Some(first)),
@@ -534,6 +774,16 @@ fn a_read_of_no_element_is_told() {
         let want: Vec<_> = want.iter().map(|says| ("main.d", PastEnd, *says)).collect();
         warns(&format!("{head}{equation}"), &want);
     }
+    // Of each element whose equation makes it.
+    let read =
+        |e: &str| format!("the equation for '{e}' reads 'm' before the first element of 'a'");
+    warns(
+        &format!("{head}d[A,R] = m[A - 1, R]"),
+        &[
+            ("main.d", PastEnd, &read("young,p")),
+            ("main.d", PastEnd, &read("young,q")),
+        ],
+    );
     // In a module once, however many there are.
     warns(
         "dim A = young old\nmodule m = sub\nmodule n = sub\nmodel sub\nc[A] = A\nd[A] = c[A - 1]",
@@ -546,7 +796,7 @@ fn a_read_of_no_element_is_told() {
 #[test]
 fn a_read_of_no_element_in_a_large_array_is_told() {
     let head = "dim D = 65536\ndim E = 65537\nx[D] = D\nw[E] = E\n";
-    let told = "the equation for '65536' reads 'x' where 'd' has no element";
+    let told = "the equation for '65536' reads 'x' past the last element of 'd'";
     warns(
         &format!("{head}y[D] = SUM(IF E > D THEN w[*] - x[D + 1] ELSE 0)"),
         &[("main.y", PastEnd, told)],
@@ -649,7 +899,7 @@ fn a_connection_to_no_port_is_told_and_does_nothing() {
         let text = "k = 5\nmodule m = sub p<-k\nx = m.o\nmodel sub\np = 2\no = p";
         let (mut project, specs) = text::read(text);
         let module = &mut project.models[0].variables[1];
-        let crate::project::Kind::Module { inputs, .. } = &mut module.kind else {
+        let Kind::Module { inputs, .. } = &mut module.kind else {
             unreachable!("the module is second")
         };
         inputs[0].port = to.to_string();
@@ -667,4 +917,430 @@ fn a_connection_to_no_port_is_told_and_does_nothing() {
     assert_eq!(model("m.p", "m.o"), (vec![NoPort], 2.0));
     // One that is still to be filled in.
     assert_eq!(model("", ""), (vec![], 2.0));
+}
+
+/// The equation for the elements that have none of their own is told of where
+/// each has one: a person sees it. Which of them it would be for nobody says, so
+/// it is told what is wrong whichever that is.
+#[test]
+fn an_equation_for_all_others_is_looked_at_where_there_are_none() {
+    let of = |rest: &str| {
+        format!("dim D = a b\ndim S = b of D\nk[S] = 5\nx[D] = {rest}\nx[a] = 1\nx[b] = 2")
+    };
+    for (rest, want) in [
+        ("1 + nosuch", vec!["main.x UnknownVariable 0 4..10"]),
+        ("nofunc(3)", vec!["main.x UnknownFunction 0 0..9"]),
+        ("1 + ABS(1, 2, 3)", vec!["main.x Arguments 0 4..16"]),
+        ("SMTH1(nosuch, 2)", vec!["main.x UnknownVariable 0 6..12"]),
+        ("k[D] * nosuch", vec!["main.x UnknownVariable 0 7..13"]),
+        ("SUM(k[*:Gone])", vec!["main.x UnknownDimension 0 6..12"]),
+        // Right for one of them, and for none that there is.
+        ("k[D] * 2", vec![]),
+        ("k[S] * 2", vec![]),
+        ("x[D]", vec![]),
+        ("SMTH1(TIME, 2)", vec![]),
+    ] {
+        assert_eq!(told(&of(rest)), want, "{rest}");
+    }
+    // Nothing is made of it.
+    let variables = |rest: &str| {
+        let project = text::read(&of(rest)).0;
+        let mut models = Models::new(&project, Limits::default());
+        let main = models.main().unwrap();
+        models.lower(main).flat.vars.len()
+    };
+    assert_eq!(variables("SMTH1(TIME, 2)"), variables("3"));
+}
+
+/// Which connection of a module it is that is wrong, and what is wrong with it.
+#[test]
+fn a_connection_that_is_wrong_is_named() {
+    for (from, to, want) in [
+        (
+            "nosuch",
+            "m.p",
+            "in its connection from 'nosuch' to 'm\u{b7}p', there is no variable named 'nosuch'",
+        ),
+        (
+            "n",
+            "m.p",
+            "in its connection from 'n' to 'm\u{b7}p', 'n' is a module: name one of its variables",
+        ),
+        ("", "m.p", "its connection to 'm\u{b7}p' is from nothing"),
+        ("k", "", "its connection from 'k' is to nothing"),
+        (
+            "k",
+            "m.nosuch",
+            "its connection from 'k' to 'm\u{b7}nosuch' has no effect: the model 'sub' has no input 'nosuch'",
+        ),
+        (
+            "k",
+            "p",
+            "its connection from 'k' to 'p' has no effect: 'p' is not in 'm'",
+        ),
+        (
+            "m.o",
+            "m.p",
+            "its connection from 'm\u{b7}o' to 'm\u{b7}p' has no effect: what it is from is in 'm' itself",
+        ),
+    ] {
+        let model =
+            format!("k = 5\nmodule m = sub {to}<-{from}\nmodule n = sub\nmodel sub\np = 1\no = p");
+        let mut project = text::read(&model).0;
+        let module = &mut project.models[0].variables[1];
+        let Kind::Module { inputs, .. } = &mut module.kind else {
+            unreachable!("it is a module")
+        };
+        (inputs[0].source, inputs[0].port) = (from.to_string(), to.to_string());
+        let found = check(&project).findings;
+        let said: Vec<_> = found
+            .iter()
+            .map(|f| (f.variable.as_deref(), &f.message[..]))
+            .collect();
+        assert_eq!(said, [(Some("m"), want)], "{from} to {to}");
+    }
+}
+
+/// Models that are inside each other are told of where the circle closes, by
+/// the way round it, and in the model that runs, which has no other word of it.
+#[test]
+fn models_in_a_circle_are_told_by_the_way_round() {
+    let it = "Circle: this module contains itself";
+    for (model, want) in [
+        ("module m = main", vec![format!("main.m {it}")]),
+        (
+            "module m = sub\nmodel sub\nmodule up = main",
+            vec![
+                "main.m Circle: a module in this one contains itself: main \u{2192} sub \u{2192} main".to_string(),
+                format!("sub.up {it}: main \u{2192} sub \u{2192} main"),
+            ],
+        ),
+        (
+            "module x = A\nmodule y = A\nmodel A\nmodule m = B\nmodel B\nmodule n = C\nmodel C\nmodule o = B",
+            vec![
+                "main.x Circle: a module in this one contains itself: B \u{2192} C \u{2192} B".to_string(),
+                "main.y Circle: a module in this one contains itself: B \u{2192} C \u{2192} B".to_string(),
+                format!("C.o {it}: B \u{2192} C \u{2192} B"),
+            ],
+        ),
+    ] {
+        assert_eq!(all(model), want, "{model}");
+    }
+}
+
+/// All that is said of a project, each as `told` has it with its message after.
+fn all(text: &str) -> Vec<String> {
+    let found = check(&text::read(text).0).findings;
+    let shown = shown(&found).into_iter().zip(&found);
+    shown.map(|(s, f)| format!("{s}: {}", f.message)).collect()
+}
+
+/// A model that the one that runs does not use is looked at as if it ran, and
+/// stops nothing. One that a function or a module uses is looked at there.
+#[test]
+fn a_model_that_nothing_uses_is_looked_at_too() {
+    let main =
+        "x = 1\ny = f(2)\nmodule m = used\nmodel f(p) = o\np = 0\no = p\nmodel used\nz = 1\n";
+    assert_eq!(all(main), Vec::<String>::new());
+    let draft = "model draft\na = nosuch\nb = b\nmodule n = part\nmodel part\nc = SIN()";
+    let text = format!("{main}{draft}");
+    let checked = check(&text::read(&text).0);
+    assert!(checked.compiled.is_ok());
+    let circle = "'b' depends on itself at one time: b \u{2192} b";
+    assert_eq!(
+        all(&text),
+        [
+            "draft.a UnknownVariable 0 0..6: there is no variable named 'nosuch'".to_string(),
+            format!("draft.b Circle: {circle}"),
+            "part.c Arguments 0 0..5: SIN takes 1 argument, but 0 are given".to_string(),
+        ]
+    );
+    // One whose name a later one has is not that name's model.
+    let twice = "x = 1\nmodel sub\na = nosuch\nmodel Sub\na = 1";
+    assert_eq!(
+        all(twice),
+        [
+            " Duplicate: two models have one name: 'sub' and 'Sub' differ only in capitals, spaces or underscores"
+        ]
+    );
+}
+
+/// The equation of an input that is given its value in every use is read by
+/// nothing, and is wrong all the same if it is.
+#[test]
+fn the_equation_of_an_input_is_looked_at_too() {
+    let of = |own: &str, uses: &str| {
+        let text = format!("k = 1\n{uses}\nmodel sub\np = {own}\no = p + 1");
+        let checked = check(&text::read(&text).0);
+        let found: Vec<String> = shown(&checked.findings);
+        (checked.compiled.is_ok(), found.join(", "))
+    };
+    let given = "module m = sub p<-k";
+    for (own, want) in [
+        ("0", ""),
+        ("{none}", ""),
+        ("k2 * 2", "sub.p UnknownVariable 0 0..2"),
+        ("2 +", "sub.p Unfinished 0 2..3"),
+        ("p", "sub.p Circle"),
+        // One that goes by other variables too.
+        ("o * 2", "sub.p Circle"),
+    ] {
+        assert_eq!(of(own, given), (true, want.to_string()), "{own}");
+        let twice = format!("{given}\nmodule n = sub p<-k");
+        assert_eq!(of(own, &twice), (true, want.to_string()), "{own}");
+    }
+    // Once, and where something reads it, what stops the model.
+    let not_given = format!("{given}\nmodule n = sub");
+    let want = "sub.p Unfinished 0 2..3".to_string();
+    assert_eq!(of("2 +", &not_given), (false, want));
+}
+
+/// Whatever else is wrong, each thing that is gets its word.
+#[test]
+fn everything_that_is_wrong_is_said_at_once() {
+    for (text, want) in [
+        // Each of an array's texts, and once for all the elements it is for.
+        (
+            "dim D = a b c\nx[D] = 1 + p\nx[a] = 2 +\nx[b] = 3 *",
+            vec!["main.x Unfinished 1 2..3", "main.x Unfinished 2 2..3"],
+        ),
+        (
+            "dim D = a b c\nx[D] = 1 + p\nx[a] = q",
+            vec![
+                "main.x UnknownVariable 0 4..5",
+                "main.x UnknownVariable 1 0..1",
+            ],
+        ),
+        // An initial equation beside the other.
+        (
+            "x = 1 + p\ninit x = q",
+            vec![
+                "main.x UnknownVariable 0 4..5",
+                "main.x UnknownVariable 0 initial 0..1",
+            ],
+        ),
+        // A circle beside an equation that cannot be read, and a read past the
+        // end.
+        (
+            "dim D = a b\na = b\nb = a\nc = nosuch\nv[D] = 1\nw[D] = v[D - 1]",
+            vec![
+                "main.a Circle",
+                "main.c UnknownVariable 0 0..6",
+                "main.w PastEnd 0 0..8",
+            ],
+        ),
+        // Two of one name, and what is wrong with a variable all the same.
+        (
+            "dim D = a b\ndim d = p q\nx = nosuch",
+            vec![" Duplicate", "main.x UnknownVariable 0 0..6"],
+        ),
+    ] {
+        assert_eq!(told(text), want, "{text}");
+    }
+}
+
+/// A circle is told by a shortest way around it, and by its variables' names in
+/// the model that runs. One that there is at every step is told once.
+#[test]
+fn a_circle_is_told_by_a_way_around_it() {
+    for (text, want) in [
+        (
+            "d = c\nc = b + e\ne = d + b\nb = a\na = d",
+            "'a' depends on itself at one time: a \u{2192} d \u{2192} c \u{2192} b \u{2192} a",
+        ),
+        (
+            "stock s = a + f\na = b\nb = s\nf = a",
+            "the initial value of 'a' depends on itself at one time: a \u{2192} b \u{2192} s \u{2192} a",
+        ),
+        (
+            "stock s = a + a\na = b\nb = a",
+            "'a' depends on itself at one time: a \u{2192} b \u{2192} a",
+        ),
+        (
+            "x = PREVIOUS(x, 0) + SMTH1(x, 1)",
+            "the initial value of 'x' depends on itself at one time: x \u{2192} x",
+        ),
+    ] {
+        let found = compile(text, Limits::default()).unwrap_err();
+        let said: Vec<&str> = found.iter().map(|f| &f.message[..]).collect();
+        assert_eq!(said, [want], "{text}");
+    }
+}
+
+/// What a host needs to say it in words of its own: whose element it is, where
+/// in its text, and what of the read is wrong.
+#[test]
+fn a_misread_is_told_in_parts() {
+    let head = "dim A = young adult old\ndim R = p q\nc[A] = A\nm[A,R] = A\nn = 1\n";
+    let past = |before_first| {
+        Some(Misread::PastEnd {
+            dimension: "a".into(),
+            before_first,
+        })
+    };
+    let unpaired = |variable: &str, dimensions: &[&str]| {
+        Some(Misread::Unpaired {
+            variable: variable.into(),
+            dimensions: dimensions.iter().map(|d| d.to_string()).collect(),
+        })
+    };
+    type Told<'a> = (Option<&'a str>, Option<(usize, u32, u32)>, Option<Misread>);
+    let rows: Vec<(&str, Vec<Told>)> = vec![
+        (
+            "d[A] = 1 + c[A - 1]",
+            vec![(Some("young"), Some((0, 4, 12)), past(true))],
+        ),
+        // At each element that makes it, the last here twice over.
+        (
+            "d[A] = c[A + 2]",
+            vec![
+                (Some("adult"), Some((0, 0, 8)), past(false)),
+                (Some("old"), Some((0, 0, 8)), past(false)),
+            ],
+        ),
+        ("d = c[2 - 2]", vec![(None, Some((0, 0, 8)), past(true))]),
+        (
+            "d[A] = 1\nd[old] = c[A + 1]",
+            vec![(Some("old"), Some((1, 0, 8)), past(false))],
+        ),
+        // Where one position is both before and past, by what is asked.
+        (
+            "d[A] = c[IF A = 1 THEN 0 ELSE 9]",
+            vec![
+                (Some("young"), Some((0, 0, 25)), past(true)),
+                (Some("adult"), Some((0, 0, 25)), past(false)),
+                (Some("old"), Some((0, 0, 25)), past(false)),
+            ],
+        ),
+        // In what is made of an equation on the way, and given to a function.
+        (
+            "d[A] = PREVIOUS(c[A - 1], 0)",
+            vec![(Some("young"), Some((0, 9, 17)), past(true))],
+        ),
+        (
+            "d[A] = 2 * SMTH1(c[A - 1], 1)",
+            vec![(Some("young"), Some((0, 10, 18)), past(true))],
+        ),
+        // The element of a function's argument that is over less than the
+        // equation is no element of the equation's variable.
+        (
+            "d[A,R] = R + SMTH1(c[A - 1], 1)",
+            vec![(None, Some((0, 10, 18)), past(true))],
+        ),
+        (
+            "d = 1 + c",
+            vec![(None, Some((0, 4, 5)), unpaired("c", &["a"]))],
+        ),
+        (
+            "d = m + 1",
+            vec![(None, Some((0, 0, 1)), unpaired("m", &["a", "r"]))],
+        ),
+        (
+            "d = n[1]",
+            vec![(None, Some((0, 0, 4)), unpaired("n", &[]))],
+        ),
+        ("stock d = 0 + c", vec![(None, None, unpaired("c", &["a"]))]),
+        // Too few subscripts are no dimensions to add or to take.
+        ("d = m[young]", vec![(None, Some((0, 0, 8)), None)]),
+    ];
+    for (text, want) in rows {
+        let found = check(&text::read(&format!("{head}{text}")).0).findings;
+        let one = |f: &Finding| {
+            let place = f.place.map(|p| (p.clause, p.span.start, p.span.end));
+            (f.element.clone(), place, f.misread.clone())
+        };
+        let told: Vec<_> = found.iter().map(one).collect();
+        let told: Vec<Told> = told
+            .iter()
+            .map(|(e, p, m)| (e.as_deref(), *p, m.clone()))
+            .collect();
+        assert_eq!(told, want, "{text}");
+    }
+}
+
+/// What a model has that does not stop it, whether or not anything uses the
+/// model.
+#[test]
+fn what_a_model_is_written_like_is_told() {
+    let twice = |lists: &str| format!("RepeatedFlow: it has {lists}: each flow counts once");
+    for (text, want) in [
+        (
+            "stock s = 0 + in + In + b - out - out\nin = 1\nb = 1\nout = 1",
+            vec![twice("'in' twice among its inflows, and 'out' twice among its outflows")],
+        ),
+        ("stock s = 0 + in - in\nin = 1", vec![]),
+        (
+            "dim D = a b c\nx[a] = 1\nx[b] = nosuch",
+            vec!["NoElementEquation: it has no equation for 'c', and none for the elements that are not listed, so that is 0".to_string(), "UnknownVariable 1 0..6: there is no variable named 'nosuch'".to_string()],
+        ),
+        ("dim D = a b c\nx[D] = 0\nx[a] = 1", vec![]),
+        // An equation that cannot be read is one all the same.
+        (
+            "dim D = a b\nx[a] = 1\nx[b] = 1 +",
+            vec!["Unfinished 1 2..3: the equation ends unexpectedly".to_string()],
+        ),
+        // A table of its own is what an element is.
+        ("dim D = a b\ntable t[a] = (0,1)\ntable t[b] = (0,1)", vec![]),
+        ("x = nan", vec![unwritten("")]),
+        ("x = (nan)", vec![unwritten("")]),
+        ("x = nan + 1", vec![]),
+        ("x = nan\nNaN = 3", vec![]),
+        ("dim D = a b\nx[D] = nan", vec![unwritten("")]),
+        ("dim D = a b\nx[D] = nan\nx[a] = 1", vec![unwritten(" for every element with no equation of its own")]),
+        ("dim D = a b\nx[D] = 1\nx[b] = nan", vec![unwritten(" for 'b'")]),
+        ("dim D = a b\nx[D] = 1\nx[a] = nan\nx[b] = nan", vec![unwritten("")]),
+        ("dim D = a b\nx[D] = nan\nx[a] = 1\nx[b] = 2", vec![]),
+    ] {
+        for (model, text) in [
+            ("main", text.to_string()),
+            ("other", with_dimensions_first("model other\n", text)),
+        ] {
+            let told: Vec<String> = all(&text)
+                .into_iter()
+                .map(|s| s.split_once(' ').unwrap().1.to_string())
+                .collect();
+            assert_eq!(told, want, "{text}");
+            assert!(all(&text).iter().all(|s| s.starts_with(model)), "{text}");
+        }
+    }
+    let text = "stock s = nan + f\nf = 1";
+    assert!(all(text)[0].contains("it has no initial value yet"));
+    // Of two models of one name the last is the one there is.
+    let told = all("x = 1\nmodel sub\ny = nan\nmodel Sub\ny = nan");
+    assert_eq!(told.len(), 2, "{told:?}");
+    assert!(told[1].starts_with("Sub.y Unwritten"), "{told:?}");
+}
+
+fn unwritten(what: &str) -> String {
+    format!(
+        "Unwritten: it has no equation{what} yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and nor is what is worked out from it"
+    )
+}
+
+/// The variables of a model as those of another, `head` being the line that
+/// begins it.
+fn with_dimensions_first(head: &str, text: &str) -> String {
+    let (dims, rest): (Vec<&str>, Vec<&str>) = text.lines().partition(|l| l.starts_with("dim "));
+    format!("{}\n{head}{}", dims.join("\n"), rest.join("\n"))
+}
+
+/// An equation for an element there is none of is left out, and told with the
+/// name it has.
+#[test]
+fn an_equation_for_no_element_is_told() {
+    let mut project = text::read("dim D = a b\nx[D] = 1\nx[a] = 2").0;
+    for (at, want) in [
+        ("a", vec![]),
+        ("Ab c", vec![(NoElement, Some("ab_c"), "'Ab c'")]),
+        ("a,b", vec![(NoElement, Some("a,b"), "'a,b'")]),
+    ] {
+        let clauses = &mut project.models[0].variables[0].clauses;
+        clauses[1].at = At::Element(at.into());
+        let found = check(&project).findings;
+        let told = |(f, w): (&Finding, &(FindingKind, Option<&str>, &str))| {
+            f.kind == w.0 && f.element.as_deref() == w.1 && f.message.contains(w.2)
+        };
+        assert_eq!(found.len(), want.len(), "{at}: {found:?}");
+        assert!(found.iter().zip(&want).all(told), "{at}: {found:?}");
+    }
 }

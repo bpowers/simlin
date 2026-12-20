@@ -152,7 +152,6 @@ fn kept_analysis(host: &mut Host, session: &mut Session, run: &str) -> Arc<LoopA
 /// The model's loops from structure, as the tool reads them, out of discovery
 /// mode: `None` when the structure alone does not enumerate them.
 fn structure_of(host: &mut Host, model_name: &str) -> Option<Structure> {
-    let source_project = host.db.current_source_project().unwrap();
     let model = host
         .project
         .models
@@ -160,10 +159,10 @@ fn structure_of(host: &mut Host, model_name: &str) -> Option<Structure> {
         .find(|m| m.name == model_name)
         .unwrap()
         .clone();
-    let canonical = simlin_base::canonicalize(&model.name).into_owned();
-    let source_model = *source_project.models(&host.db).get(&canonical)?;
     let project = host.project.clone();
-    with_discovery_mode(&mut host.db, source_project, false, |db| {
+    let (db, source_project) = host.loops_db();
+    let source_model = source_model(db, source_project, &model)?;
+    with_discovery_mode(db, source_project, false, |db| {
         structural_loops(db, source_project, source_model, &model, &project)
     })
 }
@@ -196,10 +195,11 @@ fn breaches(
     }
 
     let structure = structure_of(host, model_name);
-    let source_project = host.db.current_source_project().unwrap();
+    let project = host.project.clone();
+    let (db, source_project) = host.loops_db();
     let discovered = simlin_engine::analysis::analyze_model(
-        &host.project,
-        &mut host.db,
+        &project,
+        db,
         source_project,
         model_name,
         Some(DISCOVERY_BUDGET),
@@ -877,8 +877,8 @@ fn a_replaced_equation_names_the_links_and_loops_it_cut() {
 fn an_analysis_leaves_the_projects_loop_mode_as_it_found_it() {
     for prior in [false, true] {
         let mut host = Host::from_test_project(&logistic());
-        let source_project = host.db.current_source_project().unwrap();
-        simlin_engine::db::set_project_ltm_discovery_mode(&mut host.db, source_project, prior);
+        let (db, source_project) = host.loops_db();
+        simlin_engine::db::set_project_ltm_discovery_mode(db, source_project, prior);
         let mut session = Session::new("main");
         host.call(
             &mut session,
@@ -890,14 +890,16 @@ fn an_analysis_leaves_the_projects_loop_mode_as_it_found_it() {
         );
         // A staged run, with the model's loops from structure for its cut.
         analyze(&mut host, &mut session, json!({"run": "no crowding"}));
-        assert_eq!(source_project.ltm_discovery_mode(&host.db), prior);
+        let (db, source_project) = host.loops_db();
+        assert_eq!(source_project.ltm_discovery_mode(db), prior);
         // A run at rest, whose loops come from structure.
         let mut host = Host::from_test_project(&at_rest());
-        let source_project = host.db.current_source_project().unwrap();
-        simlin_engine::db::set_project_ltm_discovery_mode(&mut host.db, source_project, prior);
+        let (db, source_project) = host.loops_db();
+        simlin_engine::db::set_project_ltm_discovery_mode(db, source_project, prior);
         let mut session = Session::new("main");
         analyze(&mut host, &mut session, json!({}));
-        assert_eq!(source_project.ltm_discovery_mode(&host.db), prior);
+        let (db, source_project) = host.loops_db();
+        assert_eq!(source_project.ltm_discovery_mode(db), prior);
     }
 }
 
@@ -2534,15 +2536,16 @@ fn loops_by_id_over_the_budget_are_left_for_another_call() {
 #[test]
 fn the_discovery_mode_is_set_back_after_a_panic() {
     let mut host = Host::from_test_project(&logistic());
-    let source_project = host.db.current_source_project().unwrap();
-    let before = source_project.ltm_discovery_mode(&host.db);
+    let (db, source_project) = host.loops_db();
+    let before = source_project.ltm_discovery_mode(db);
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        with_discovery_mode(&mut host.db, source_project, !before, |_| {
+        with_discovery_mode(db, source_project, !before, |_| {
             panic!("an analysis that fails partway")
         })
     }));
     assert!(result.is_err());
-    assert_eq!(source_project.ltm_discovery_mode(&host.db), before);
+    let (db, source_project) = host.loops_db();
+    assert_eq!(source_project.ltm_discovery_mode(db), before);
 }
 
 /// A link whose sign changes over the run reads "?", as the loop it makes

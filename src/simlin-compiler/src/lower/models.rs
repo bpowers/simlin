@@ -5,7 +5,7 @@
 //! Models read once, however many uses there are of them: their equations
 //! parsed and their names looked up.
 
-use super::{Fault, Lower, Lowered, fault};
+use super::{Failed, Fault, Lower, Lowered, fault};
 use crate::dims::{DimId, NONE};
 use crate::finding::{Finding, FindingKind};
 use crate::ir::Axis;
@@ -28,9 +28,10 @@ pub struct ModelVar {
     pub kind: VarKind,
     pub dims: Vec<Axis>,
     pub clauses: Vec<Clause>,
-    /// What is wrong with it as it is written, and in which clause; said only
-    /// where the model is used.
-    pub fault: Option<(Option<(usize, bool)>, Fault)>,
+    /// What is wrong with it as it is written.
+    pub faults: Vec<Failed>,
+    /// Its texts that are no equations: a clause, and whether its initial one.
+    pub garbled: Vec<(usize, bool)>,
 }
 
 pub enum VarKind {
@@ -72,16 +73,9 @@ impl Lower<'_> {
         };
         for (i, v) in m.variables.iter().enumerate() {
             let mut var = self.read_variable(v);
-            if model.index.insert(var.name, i as u32).is_some() {
-                let message = format!("two variables are named '{}'", v.name);
-                var.fault = Some((
-                    None,
-                    Fault {
-                        kind: FindingKind::Duplicate,
-                        span: None,
-                        message,
-                    },
-                ));
+            if let Some(other) = model.index.insert(var.name, i as u32) {
+                let message = of_one_name("variables", &m.variables[other as usize].name, &v.name);
+                var.faults = vec![(None, Fault::of_all(FindingKind::Duplicate, message))];
             }
             model.vars.push(var);
         }
@@ -93,22 +87,18 @@ impl Lower<'_> {
             self.calls.insert(name, id);
         }
         self.models.push(model);
-        if self.by_name.insert(name, id).is_some() {
-            let message = format!("two models are named '{}'", m.name);
+        if let Some(other) = self.by_name.insert(name, id) {
+            let message = of_one_name("models", &self.project.models[other].name, &m.name);
             let kind = FindingKind::Duplicate;
-            self.findings.push(Finding {
-                kind,
-                model: m.name.clone(),
-                variable: None,
-                place: None,
-                message,
-            });
+            self.findings.push(Finding::of_model(kind, "", message));
+            // The one that has the name is looked at for both.
+            self.hides.push(other);
         }
         id
     }
 
     fn read_variable(&mut self, v: &Variable) -> ModelVar {
-        let mut wrong = None;
+        let mut faults = Vec::new();
         let mut dims = Vec::with_capacity(v.dimensions.len());
         for d in &v.dimensions {
             let name = self.names.sym(d);
@@ -118,10 +108,10 @@ impl Lower<'_> {
                         dim,
                         len: self.flat.dims.len(dim),
                     });
-                    let Some(wrong) = self.wrong_part(dim) else {
-                        continue;
-                    };
-                    wrong
+                    match self.wrong_part(dim) {
+                        Some(wrong) => wrong,
+                        None => continue,
+                    }
                 }
                 Some(_) => (
                     FindingKind::Dimensions,
@@ -132,23 +122,21 @@ impl Lower<'_> {
                     format!("there is no dimension named '{d}'"),
                 ),
             };
-            wrong = Some((
-                None,
-                Fault {
-                    kind,
-                    span: None,
-                    message,
-                },
-            ));
+            faults = vec![(None, Fault::of_all(kind, message))];
         }
+        // Which element a clause is for goes by the dimensions, and one that
+        // cannot be read is wrong whatever they are.
+        let of_dimensions = !faults.is_empty();
         let mut clauses = Vec::with_capacity(v.clauses.len());
+        let mut garbled = Vec::new();
         for (k, c) in v.clauses.iter().enumerate() {
             let mut clause = Clause::default();
-            let read = match self.read_clause(c, &dims, &mut clause) {
-                Ok(()) => None,
-                Err((initial, f)) => Some((Some((k, initial)), f)),
-            };
-            wrong = wrong.or(read);
+            for (initial, f) in self.read_clause(c, &dims, &mut clause) {
+                if matches!(f.kind, FindingKind::Syntax | FindingKind::Unfinished) {
+                    garbled.push((k, initial));
+                }
+                faults.extend((!of_dimensions).then_some((Some((k, initial)), f)));
+            }
             clauses.push(clause);
         }
         let kind = match &v.kind {
@@ -170,7 +158,8 @@ impl Lower<'_> {
             kind,
             dims,
             clauses,
-            fault: wrong,
+            faults,
+            garbled,
         }
     }
 
@@ -194,60 +183,57 @@ impl Lower<'_> {
         Some((kind, message))
     }
 
-    /// Reads a clause into `clause`, or says what is wrong and whether it is in
+    /// Reads a clause into `clause`, and says what is wrong and whether it is in
     /// the initial equation.
     fn read_clause(
         &mut self,
         c: &project::Clause,
         dims: &[Axis],
         clause: &mut Clause,
-    ) -> Result<(), (bool, Fault)> {
+    ) -> Vec<(bool, Box<Fault>)> {
         if let At::Element(names) = &c.at {
-            let element = self.element(names, dims);
+            let element = self.element_at(names, dims);
             clause.element = Some(element);
             if element == NONE {
-                return Ok(());
+                return Vec::new();
             }
         }
+        let mut wrong = Vec::new();
         for (text, initial) in [(&c.equation, false), (&c.initial, true)] {
             let Some(text) = text else { continue };
-            let read = parse(text, &mut self.names, &mut self.ast);
-            let read = read.map_err(|e| {
-                (
-                    initial,
-                    Fault {
-                        kind: FindingKind::Syntax,
-                        span: Some(e.span),
-                        message: e.message.into(),
-                    },
-                )
-            })?;
-            *(if initial {
-                &mut clause.initial
-            } else {
-                &mut clause.equation
-            }) = read;
+            match parse(text, &mut self.names, &mut self.ast) {
+                Ok(read) if initial => clause.initial = read,
+                Ok(read) => clause.equation = read,
+                Err(e) => {
+                    let kind = if e.is_unfinished {
+                        FindingKind::Unfinished
+                    } else {
+                        FindingKind::Syntax
+                    };
+                    wrong.push((initial, Fault::of_all(kind, e.message).at(e.span)));
+                }
+            }
         }
+        // It has its table whatever is wrong with its text, which is not for what
+        // looks something up there to say.
         if let Some(table) = &c.table {
             self.flat.tables.push(table.clone());
             clause.table = Some(self.flat.tables.len() as u32 - 1);
-            if let Some(message) = table.fault() {
-                return Err((
-                    false,
-                    Fault {
-                        kind: FindingKind::Table,
-                        span: None,
-                        message,
-                    },
-                ));
-            }
+            let of_table = |message| (false, Fault::of_all(FindingKind::Table, message));
+            wrong.extend(table.fault().map(of_table));
         }
-        Ok(())
+        wrong
+    }
+
+    /// The canonical form of an element's names with commas between.
+    pub fn canonical_element(&self, text: &str) -> String {
+        let names = between_commas(text).map(crate::names::canonicalize);
+        names.collect::<Vec<_>>().join(",")
     }
 
     /// The number of the element that names with commas between them are of, or
     /// `NONE`.
-    fn element(&mut self, text: &str, dims: &[Axis]) -> u32 {
+    fn element_at(&mut self, text: &str, dims: &[Axis]) -> u32 {
         let names: Vec<Sym> = between_commas(text).map(|n| self.names.sym(n)).collect();
         let on = |(&n, d): (&Sym, &Axis)| {
             self.flat
@@ -270,6 +256,17 @@ impl Lower<'_> {
     /// table to stand for.
     pub fn is_blank(&self, equation: Option<NodeId>) -> bool {
         equation.is_none_or(|n| self.ast.is_zero_plus_zero(n))
+    }
+}
+
+/// What is said of two that have one name.
+pub fn of_one_name(what: &str, one: &str, other: &str) -> String {
+    if one == other {
+        format!("two {what} are named '{one}'")
+    } else {
+        format!(
+            "two {what} have one name: '{one}' and '{other}' differ only in capitals, spaces or underscores"
+        )
     }
 }
 

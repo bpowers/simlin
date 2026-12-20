@@ -13,7 +13,7 @@ use simlin_base::common::ErrorCode;
 use std::ptr;
 
 use simlin_engine::errors;
-use simlin_engine::simulation::Compilation;
+use simlin_engine::simulation::{units, Compilation};
 
 pub use crate::ffi_error::ErrorDetail as ErrorDetailData;
 use crate::ffi_error::SimlinError;
@@ -23,15 +23,9 @@ use crate::{
     SimlinUnitErrorKind,
 };
 
+/// Run while a patch is decided, with the datamodel locked.
 #[cfg(test)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PatchHookPoint {
-    SnapshotWhileProjectLocked,
-    StagedSyncWhileDbLocked,
-}
-
-#[cfg(test)]
-type PatchTestHook = std::sync::Arc<dyn Fn(PatchHookPoint, &SimlinProject) + Send + Sync + 'static>;
+type PatchTestHook = std::sync::Arc<dyn Fn(&SimlinProject) + Send + Sync + 'static>;
 
 #[cfg(test)]
 static PATCH_TEST_HOOK_LOCK: std::sync::LazyLock<std::sync::Mutex<()>> =
@@ -73,10 +67,10 @@ pub(crate) fn install_patch_test_hook(hook: PatchTestHook) -> PatchTestHookGuard
 }
 
 #[cfg(test)]
-fn invoke_patch_test_hook(point: PatchHookPoint, project_ref: &SimlinProject) {
+fn invoke_patch_test_hook(project_ref: &SimlinProject) {
     let hook = lock_unpoisoned(&PATCH_TEST_HOOK).clone();
     if let Some(hook) = hook {
-        hook(point, project_ref);
+        hook(project_ref);
     }
 }
 
@@ -255,19 +249,21 @@ impl ErrorDetailBuilder {
 
 // ── error collection ───────────────────────────────────────────────────
 
-/// Every error detail of a checked project: a row for each diagnostic, and the
-/// build's own error unless a diagnostic says it.
+/// Every error detail of a project: a row for each diagnostic, and why the model
+/// does not run unless a diagnostic says it.
 ///
 /// The `datamodel` parameter enables snippet/squiggle formatting by
 /// providing variable equation text for equation and unit errors.
-pub(crate) fn error_details(
-    checked: &simlin_engine::simulation::Checked,
+pub(crate) fn error_details<'a>(
+    diagnostics: impl IntoIterator<Item = &'a simlin_engine::db::Diagnostic>,
+    refusal: Option<&simlin_base::Error>,
     datamodel: &simlin_base::datamodel::Project,
 ) -> Vec<ErrorDetailData> {
-    let diags = &checked.diagnostics;
-    let mut all_errors: Vec<ErrorDetailData> = diags
-        .iter()
+    let mut has_error = false;
+    let mut all_errors: Vec<ErrorDetailData> = diagnostics
+        .into_iter()
         .map(|d| {
+            has_error |= d.severity == simlin_engine::db::DiagnosticSeverity::Error;
             ErrorDetailBuilder::from_formatted(errors::format_diagnostic_with_datamodel(
                 d, datamodel,
             ))
@@ -280,13 +276,9 @@ pub(crate) fn error_details(
     // repeats them, as a second problem a host would list beside the real one.
     // The command line drops it for the same reason
     // (`simulation_error_is_redundant`). Any other build error is reported.
-    let explained = |error: &simlin_base::Error| {
-        error.code == ErrorCode::NotSimulatable
-            && diags
-                .iter()
-                .any(|d| d.severity == simlin_engine::db::DiagnosticSeverity::Error)
-    };
-    if let Some(error) = checked.simulation.as_ref().err().filter(|e| !explained(e)) {
+    let explained =
+        |error: &&simlin_base::Error| error.code == ErrorCode::NotSimulatable && has_error;
+    if let Some(error) = refusal.filter(|e| !explained(e)) {
         let formatted = errors::format_simulation_error("main", error);
         all_errors.push(ErrorDetailBuilder::from_formatted(formatted));
     }
@@ -297,12 +289,9 @@ pub(crate) fn error_details(
 /// The code reported for a rejected patch: the first Error-severity diagnostic,
 /// else the build's error.
 ///
-/// "First" is now deterministic. `collect_all_diagnostics` emits the
-/// project-level failures (bad unit declarations, an invalid macro set) ahead of
-/// the per-model passes, where they used to surface in whatever order the salsa
-/// accumulator DFS happened to walk. Accept/reject is unchanged -- the set of
-/// Error-severity diagnostics is the same -- but a project carrying both a
-/// project-level and a per-model error now reports the project-level code.
+/// `Compilation::diagnostics` has what is wrong with the project itself (a bad
+/// unit declaration, two dimensions of one name) ahead of what is wrong with a
+/// model of it.
 fn first_error_code(
     diagnostics: &[simlin_engine::db::Diagnostic],
     sim_error: Option<&simlin_base::Error>,
@@ -328,13 +317,7 @@ fn diagnostic_to_error_code(diagnostic: &simlin_engine::db::Diagnostic) -> Simli
 }
 
 fn is_unit_diagnostic(diagnostic: &simlin_engine::db::Diagnostic) -> bool {
-    use simlin_engine::db::DiagnosticCategory;
-    matches!(
-        diagnostic.category(),
-        DiagnosticCategory::UnitDefinition
-            | DiagnosticCategory::UnitConsistency
-            | DiagnosticCategory::UnitInference
-    )
+    units::is_of_units(diagnostic.category())
 }
 
 /// Collects models that have unit warnings as a set of model names.
@@ -409,11 +392,6 @@ pub(crate) unsafe fn apply_project_patch_internal(
         let mut staged_datamodel = (*datamodel_locked.shared()).clone();
         return match simlin_edit::apply_patch_reporting(&mut staged_datamodel, patch) {
             Ok(report) => {
-                if !view_only {
-                    if let Some(mut db) = project_ref.built_db() {
-                        db.sync(&staged_datamodel);
-                    }
-                }
                 datamodel_locked.replace(std::sync::Arc::new(staged_datamodel));
                 Some(report)
             }
@@ -427,28 +405,10 @@ pub(crate) unsafe fn apply_project_patch_internal(
         };
     }
 
-    // Snapshot the pre-patch warning baseline while holding the db lock.
-    let models_with_existing_warnings = {
-        let db_locked = project_ref.lock_db_with(&datamodel_locked);
-        if let Some(source_project) = db_locked.current_source_project() {
-            let diags = simlin_engine::db::collect_all_diagnostics(
-                &db_locked,
-                source_project,
-                simlin_engine::db::LtmOverlay::Off,
-            );
-            collect_models_with_unit_warnings(&diags)
-        } else {
-            std::collections::HashSet::new()
-        }
-    };
-
-    // The one copy an edit makes: the original stays shared (with the project
-    // and any copy of it), so a rejected or dry-run patch restores it as it
-    // was, and a committed one replaces it with the staged copy.
+    // The one copy an edit makes: the contents stay as they are (shared with any
+    // copy of the project) until a patch that is accepted replaces them.
     let original_datamodel = datamodel_locked.shared();
     let mut staged_datamodel = (*original_datamodel).clone();
-    #[cfg(test)]
-    invoke_patch_test_hook(PatchHookPoint::SnapshotWhileProjectLocked, project_ref);
 
     let report = match simlin_edit::apply_patch_reporting(&mut staged_datamodel, patch) {
         Ok(report) => report,
@@ -461,30 +421,20 @@ pub(crate) unsafe fn apply_project_patch_internal(
         }
     };
 
-    let compilation = Compilation::new(&staged_datamodel, "main");
-
-    // Hold the db lock for the entire sync-evaluate-decide cycle so that
-    // concurrent readers (simlin_sim_new, simlin_project_get_errors) never
-    // observe staged state for patches that are ultimately rejected or
-    // are dry runs. `sync_staged` stages the patched datamodel into the db's
-    // own sync state and hands back the PRE-staging handles (`prev`) so a
-    // rejected/dry-run patch can be rolled back exactly.
-    let mut db = project_ref.lock_db_with(&datamodel_locked);
-    let (staged_sp, prev) = db.sync_staged(&staged_datamodel);
-    #[cfg(test)]
-    invoke_patch_test_hook(PatchHookPoint::StagedSyncWhileDbLocked, project_ref);
-
     // Whether it compiles, and what there is to say of it. A patch is
-    // validated against the model as written (no LTM overlay): the overlay's
-    // advisories belong to `simlin_project_get_errors`, and an LTM-only
-    // rejection must never veto an edit to a model that simulates fine.
-    let overlay = simlin_engine::db::LtmOverlay::Off;
-    let checked = compilation.check(&mut db, staged_sp, &staged_datamodel, overlay);
-    let all_errors = error_details(&checked, &staged_datamodel);
+    // validated against the model as written: what the analysis of loops has to
+    // say belongs to `simlin_project_get_errors`, and must never veto an edit to
+    // a model that simulates fine.
+    let compilation = Compilation::new(&staged_datamodel, "main");
+    let diagnostics = compilation.diagnostics(&staged_datamodel);
+    let refusal = compilation.refusal();
+    let all_errors = error_details(diagnostics, refusal.as_ref(), &staged_datamodel);
+    #[cfg(test)]
+    invoke_patch_test_hook(project_ref);
 
     // Check for blocking errors (not including unit warnings, which are handled separately)
     let maybe_first_code = if !allow_errors {
-        first_error_code(&checked.diagnostics, checked.simulation.as_ref().err())
+        first_error_code(diagnostics, refusal.as_ref())
     } else {
         None
     };
@@ -492,10 +442,20 @@ pub(crate) unsafe fn apply_project_patch_internal(
     // Check for NEW unit warnings in models that were previously clean.
     // If a model already had unit warnings, further changes to it are allowed.
     let new_unit_warning = if !allow_errors && maybe_first_code.is_none() {
-        let models_with_new_warnings = collect_models_with_unit_warnings(&checked.diagnostics);
-        // Find models that now have warnings but didn't before
-        models_with_new_warnings
-            .difference(&models_with_existing_warnings)
+        let models_with_warnings = collect_models_with_unit_warnings(diagnostics);
+        // What the project has as it is matters only where there is a warning.
+        let existing = if models_with_warnings.is_empty() {
+            Default::default()
+        } else {
+            match datamodel_locked.compilation("main") {
+                Some(kept) => {
+                    collect_models_with_unit_warnings(kept.diagnostics(&original_datamodel))
+                }
+                None => collect_models_with_unit_warnings(&units::check(&original_datamodel)),
+            }
+        };
+        models_with_warnings
+            .difference(&existing)
             .next()
             .map(|model_name| {
                 (
@@ -531,22 +491,9 @@ pub(crate) unsafe fn apply_project_patch_internal(
     }
 
     if rejected || dry_run {
-        // Roll back: re-sync the ORIGINAL datamodel with the PRE-staging
-        // handles (`prev`), restoring every input's prior field values and
-        // dropping variables added during staging -- still under the db lock,
-        // so no concurrent reader can observe staged state. The restore is an
-        // input write, so it sweeps what the staging replaced; the memos the
-        // staged diagnostics and compile produced stay resident until the next
-        // entry point re-derives them for the restored state, and are freed
-        // then (the lock's drop releases whatever that entry point supersedes).
-        db.restore(&original_datamodel, prev);
         return (!rejected).then_some(report);
     }
 
-    // Commit: the staged state is already the db's current sync state from
-    // `sync_staged`, so only the canonical datamodel needs to be written. The
-    // memos the staged diagnostics and compile superseded are freed when the
-    // db lock drops (`DbLock`), inside this edit rather than the next.
     let staged = std::sync::Arc::new(staged_datamodel);
     datamodel_locked.replace(std::sync::Arc::clone(&staged));
     datamodel_locked.keep_compilation(&staged, "main", compilation);

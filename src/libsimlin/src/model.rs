@@ -7,6 +7,8 @@
 //! Functions for inspecting models: reference counting, listing variables,
 //! querying dependencies, retrieving causal links, and getting LaTeX equations.
 
+use simlin_base::ast::equation_to_latex;
+use simlin_base::datamodel::Equation;
 use simlin_base::{canonicalize, datamodel};
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
@@ -128,46 +130,33 @@ pub unsafe extern "C" fn simlin_model_compile_to_wasm(
 
     let project_ref = &*model_ref.project;
     let build = {
-        // The contents and the db synced to them, as VM creation takes them,
+        // The contents and the db with them in it, as VM creation takes them,
         // so special-stock dispatch cannot observe markers from a different
         // revision than its source inputs.
-        let (datamodel, mut db) = project_ref.lock_contents_and_db();
-        if let Some(source_project) = db.current_source_project() {
-            if ltm_enabled {
-                project_ref
-                    .ltm_requested
-                    .store(true, std::sync::atomic::Ordering::Release);
-            }
-            // Discovery is per-call, unlike the project's persistent input.
-            // Restore before inspecting the result so compilation errors cannot
-            // leak the override into VM creation, analysis, or diagnostics.
-            let prior_discovery = source_project.ltm_discovery_mode(&*db);
-            simlin_engine::db::set_project_ltm_discovery_mode(
-                &mut db,
-                source_project,
-                ltm_discovery_mode,
-            );
-            let build = simlin_engine::simulation::bytecode(
-                &mut db,
-                source_project,
-                &datamodel,
-                model_ref.model_name.as_str(),
-                simlin_engine::db::LtmOverlay::from(ltm_enabled),
-            );
-            simlin_engine::db::set_project_ltm_discovery_mode(
-                &mut db,
-                source_project,
-                prior_discovery,
-            );
-            build
-        } else {
-            Err(simlin_base::Error {
-                kind: simlin_base::ErrorKind::Simulation,
-                code: simlin_base::ErrorCode::NotSimulatable,
-                details: Some("incremental compilation: no sync state available".to_string()),
-                place: None,
-            })
+        let (datamodel, mut db, source_project) = project_ref.loops_db();
+        if ltm_enabled {
+            project_ref
+                .ltm_requested
+                .store(true, std::sync::atomic::Ordering::Release);
         }
+        // Discovery is per-call, unlike the project's persistent input.
+        // Restore before inspecting the result so compilation errors cannot
+        // leak the override into VM creation, analysis, or diagnostics.
+        let prior_discovery = source_project.ltm_discovery_mode(&*db);
+        simlin_engine::db::set_project_ltm_discovery_mode(
+            &mut db,
+            source_project,
+            ltm_discovery_mode,
+        );
+        let build = simlin_engine::simulation::bytecode(
+            &mut db,
+            source_project,
+            &datamodel,
+            model_ref.model_name.as_str(),
+            simlin_engine::db::LtmOverlay::from(ltm_enabled),
+        );
+        simlin_engine::db::set_project_ltm_discovery_mode(&mut db, source_project, prior_discovery);
+        build
     };
     // Emission reads only the immutable compiled snapshot and its side plans;
     // release the project locks before doing this independent work.
@@ -457,8 +446,9 @@ pub unsafe extern "C" fn simlin_model_get_var_names(
 }
 
 /// Gets the incoming links (dependencies) for a variable: the variables of
-/// this model it reads, itself or through the private helpers its equation
-/// synthesizes. A read of another model's variable through a module instance
+/// this model that its equations name, with the tables they look something up
+/// in, or that a module is connected to. It answers for an equation in error
+/// too, by the names it has. A read of another model's variable through a module instance
 /// (`child.output`) is not a variable of this model and is not listed --
 /// neither the composite nor the instance; a diagram draws that link to the
 /// module box (`layout::rendered_dependency_ident`), this surface lists
@@ -516,78 +506,28 @@ pub unsafe extern "C" fn simlin_model_get_incoming_links(
         }
     };
 
-    // Use salsa db for dependency lookup
-    let db_locked = (*model_ref.project).lock_db();
-    let source_project = match db_locked.current_source_project() {
-        Some(sp) => sp,
-        None => {
-            store_error(
-                out_error,
-                SimlinError::new(SimlinErrorCode::Generic).with_message("project not initialized"),
-            );
-            return;
-        }
+    let Some(reads) = (*model_ref.project).reads(&model_ref.model_name) else {
+        store_error(
+            out_error,
+            SimlinError::new(SimlinErrorCode::BadModelName)
+                .with_message(format!("model '{}' not found", model_ref.model_name)),
+        );
+        return;
     };
-
-    let canonical_model = canonicalize(&model_ref.model_name);
-    let source_model = match source_project
-        .models(&*db_locked)
-        .get(canonical_model.as_ref())
-    {
-        Some(m) => *m,
-        None => {
-            store_error(
-                out_error,
-                SimlinError::new(SimlinErrorCode::BadModelName)
-                    .with_message(format!("model '{}' not found", model_ref.model_name)),
-            );
-            return;
-        }
+    let Some(of_variable) = reads.get(var_name.as_ref()) else {
+        store_error(
+            out_error,
+            SimlinError::new(SimlinErrorCode::DoesNotExist).with_message(format!(
+                "variable '{}' does not exist in model '{}'",
+                var_name, model_ref.model_name
+            )),
+        );
+        return;
     };
-
-    let source_var = match source_model.variables(&*db_locked).get(var_name.as_ref()) {
-        Some(sv) => *sv,
-        None => {
-            store_error(
-                out_error,
-                SimlinError::new(SimlinErrorCode::DoesNotExist).with_message(format!(
-                    "variable '{}' does not exist in model '{}'",
-                    var_name, model_ref.model_name
-                )),
-            );
-            return;
-        }
-    };
-
-    // The input-agnostic dependency set: no module instance is in hand here,
-    // and this is the memo the compiler's own dependency graph reads for an
-    // uninstantiated model.
-    let empty_inputs = simlin_engine::db::ModuleInputSet::empty(&*db_locked);
-    let var_deps = simlin_engine::db::variable_direct_dependencies(
-        &*db_locked,
-        source_var,
-        source_project,
-        empty_inputs,
-    );
-    // The variables of THIS model the variable reads, in either phase and
-    // under any lag, itself and through the helpers its parse synthesized
-    // (a SMOOTH/DELAY instance's inputs are the public dependencies the
-    // expansion moved into the instance's wiring). A read of another model's
-    // variable through a module instance (`m·x`) is not a variable of this
-    // model and is listed as nothing -- neither the composite nor the
-    // instance; a diagram draws that link to the module box, this surface
-    // lists variables. A private helper name is not a variable of the model
-    // either.
-    let source_vars = source_model.variables(&*db_locked);
-    let deps: Vec<String> = std::iter::once(&var_deps.deps)
-        .chain(var_deps.implicit_vars.iter().map(|implicit| &implicit.deps))
-        .flat_map(|deps| deps.iter())
-        .filter(|dep| dep.target.is_local())
-        .map(|dep| dep.target.variable.as_str().to_string())
-        .filter(|name| source_vars.contains_key(name.as_str()))
-        .collect::<std::collections::BTreeSet<_>>()
-        .into_iter()
-        .collect();
+    // A stock's flows are its own, and no link that a diagram draws.
+    let is_link = |read: &&simlin_engine::simulation::Read| read.inside.is_none() && !read.is_flow;
+    let own = of_variable.reads.iter().filter(is_link);
+    let deps: std::collections::BTreeSet<&str> = own.map(|read| read.name.as_str()).collect();
 
     if max == 0 {
         *out_written = deps.len();
@@ -617,7 +557,7 @@ pub unsafe extern "C" fn simlin_model_get_incoming_links(
 
     let mut allocated: Vec<*mut c_char> = Vec::with_capacity(deps.len());
     for (i, dep) in deps.iter().enumerate() {
-        let c_string = match CString::new(dep.as_str()) {
+        let c_string = match CString::new(*dep) {
             Ok(s) => s,
             Err(_) => {
                 for ptr in allocated {
@@ -668,31 +608,10 @@ pub unsafe extern "C" fn simlin_model_get_links(
             return ptr::null_mut();
         }
     };
-    // Use salsa db for causal edge extraction
-    let db_locked = (*model_ref.project).lock_db();
-    let source_project = match db_locked.current_source_project() {
-        Some(sp) => sp,
-        None => {
-            store_error(
-                out_error,
-                SimlinError::new(SimlinErrorCode::Generic).with_message("project not initialized"),
-            );
-            return ptr::null_mut();
-        }
-    };
-
-    let canonical_model = canonicalize(&model_ref.model_name);
-    let source_model = match source_project
-        .models(&*db_locked)
-        .get(canonical_model.as_ref())
-    {
-        Some(m) => *m,
-        None => {
-            store_error(
-                out_error,
-                SimlinError::new(SimlinErrorCode::BadModelName)
-                    .with_message(format!("model '{}' not found", model_ref.model_name)),
-            );
+    let (db_locked, source_model, source_project) = match model_ref.in_loops_db() {
+        Ok(found) => found,
+        Err(err) => {
+            store_error(out_error, err);
             return ptr::null_mut();
         }
     };
@@ -714,7 +633,9 @@ pub unsafe extern "C" fn simlin_model_get_links(
 /// Gets the LaTeX representation of a variable's equation
 ///
 /// Returns the equation rendered as a LaTeX string, or NULL if the variable
-/// doesn't exist or doesn't have an equation (e.g., modules).
+/// doesn't exist or has no one equation to render: a module, an array with an
+/// equation for each element, or a text that is no equation, such as the list
+/// of what a conveyor starts with.
 ///
 /// # Safety
 /// - `model` must be a valid pointer to a SimlinModel
@@ -756,51 +677,19 @@ pub unsafe extern "C" fn simlin_model_get_latex_equation(
         }
     };
 
-    // Use salsa db for LaTeX rendering from parsed AST
-    let db_locked = (*model_ref.project).lock_db();
-    let source_project = match db_locked.current_source_project() {
-        Some(sp) => sp,
-        None => return ptr::null_mut(),
-    };
-
-    let canonical_model = canonicalize(&model_ref.model_name);
-    let source_model = match source_project
-        .models(&*db_locked)
-        .get(canonical_model.as_ref())
-    {
-        Some(m) => *m,
-        None => return ptr::null_mut(),
-    };
-
-    let source_var = match source_model.variables(&*db_locked).get(ident_str.as_ref()) {
-        Some(sv) => *sv,
-        None => return ptr::null_mut(),
-    };
-
-    // A conveyor stock whose <eqn> is a docs/design/conveyors.md section 7.2
-    // explicit init list ("10, 20, 30") has no scalar expression to render:
-    // the salsa parse path substitutes a constant placeholder (so diagnostics
-    // stay clean), and rendering that placeholder -- with eqnloc
-    // click-to-caret ranges mapped into the placeholder text -- would be
-    // confidently wrong. Return NULL instead (no preview beats a wrong one).
-    if source_var.compat(&*db_locked).conveyor.is_some()
-        && simlin_engine::conveyor_compile::equation_has_explicit_init_list(
-            source_var.equation(&*db_locked),
-        )
-    {
+    // Each node is wrapped in a `\\htmlData{eqnloc=…}` source range, which is what
+    // lets a click in the rendered equation find its place in the text.
+    let contents = (*model_ref.project).datamodel.lock().unwrap().shared();
+    let latex = contents
+        .get_model(&model_ref.model_name)
+        .and_then(|model| model.get_variable(&ident_str))
+        .and_then(|variable| match variable.get_equation()? {
+            Equation::Scalar(text) | Equation::ApplyToAll(_, text) => equation_to_latex(text, true),
+            Equation::Arrayed(..) => None,
+        });
+    let Some(latex) = latex else {
         return ptr::null_mut();
-    }
-
-    let parsed = simlin_engine::db::parse_source_variable(&*db_locked, source_var, source_project);
-    let ast = match parsed.variable.ast() {
-        Some(a) => a,
-        None => return ptr::null_mut(),
     };
-
-    // `to_latex_annotated` wraps each node in a `\htmlData{eqnloc=…}` source
-    // range annotation so the equation-preview UI can map a click back to a
-    // caret position; rendering it requires KaTeX's `trust` option.
-    let latex = ast.to_latex_annotated();
     match CString::new(latex) {
         Ok(s) => s.into_raw(),
         Err(_) => ptr::null_mut(),

@@ -162,7 +162,7 @@ fn the_current_run_is_run_once_per_revision() {
 }
 
 #[test]
-fn a_staged_plan_leaves_the_hosts_database_as_it_found_it() {
+fn a_plan_that_replaces_an_equation_leaves_the_model_as_it_is() {
     let mut host = Host::from_test_project(&inventory());
     let model = host.project.models[0].clone();
     let before = execute(&mut host.workspace(), &model, &RunPlan::default()).unwrap();
@@ -178,64 +178,36 @@ fn a_staged_plan_leaves_the_hosts_database_as_it_found_it() {
     assert!(changed.step_count < before.step_count);
     let after = execute(&mut host.workspace(), &model, &RunPlan::default()).unwrap();
     assert_eq!(after.data, before.data, "the model runs exactly as before");
-    assert_eq!(
-        simlin_engine::db::collect_all_diagnostics(
-            &host.db,
-            host.db.current_source_project().unwrap(),
-            LtmOverlay::Off
-        ),
-        vec![],
-        "and its diagnostics are the model's"
+    assert!(
+        host.loops.borrow().is_none(),
+        "a run without loops makes no database"
     );
 }
 
 /// A plan that changes only the run specs runs the model's own program under
-/// them: nothing is staged. A run with its loops is made from the database, so
-/// there it shows: the first runs queries, one under other specs runs none, and
-/// neither does the host's next. The run is the one a model with those specs
-/// makes, bit for bit. A plan that replaces an equation stages, and so does a
-/// spec change on a model with a conveyor, whose expansion reads the specs.
+/// them, with its loops or without. The run is the one a model with those specs
+/// makes, bit for bit. A plan that replaces an equation has a copy of the project
+/// compiled, and so has a spec change on a model with a conveyor, whose expansion
+/// reads the specs.
 #[test]
-fn a_plan_of_run_specs_alone_stages_nothing() {
-    use simlin_engine::db::exec_probe::ProbedDb;
+fn a_plan_of_run_specs_alone_runs_the_models_own_program() {
     let project = inventory().build_datamodel();
     let model = project.models[0].clone();
-    let mut probed = ProbedDb::new();
-    probed.db_mut().sync(&project);
-    let run = |probed: &mut ProbedDb, plan: &RunPlan| {
-        let mut ws = Workspace {
-            project: &project,
-            db: probed.db_mut(),
-            revision: 0,
-            waiting: None,
-            cancelled: None,
-        };
-        let (with_loops, ()) =
-            execute_then(&mut ws, &model, plan, LtmOverlay::On, |_, _, _| ()).unwrap();
-        (execute(&mut ws, &model, plan).unwrap(), with_loops)
-    };
-    let bodies = |probed: &ProbedDb| -> usize { probed.counts().values().map(|(n, _)| n).sum() };
-    probed.reset();
-    run(&mut probed, &RunPlan::default());
-    assert!(bodies(&probed) > 0, "the count is of what a run asks for");
-
-    let specs = SpecsChange {
-        stop: Some(33.0),
-        dt: Some(0.125),
-        method: Some(IntegrationMethod::Rk4),
-        ..SpecsChange::default()
-    };
-    probed.reset();
-    let (results, with_loops) = run(
-        &mut probed,
-        &RunPlan {
-            specs: specs.clone(),
-            ..RunPlan::default()
+    let mut host = Host::new(project.clone());
+    let plan = RunPlan {
+        specs: SpecsChange {
+            stop: Some(33.0),
+            dt: Some(0.125),
+            method: Some(IntegrationMethod::Rk4),
+            ..SpecsChange::default()
         },
-    );
-    assert_eq!(bodies(&probed), 0, "{:?}", probed.counts());
-    run(&mut probed, &RunPlan::default());
-    assert_eq!(bodies(&probed), 0, "the host's next run compiles nothing");
+        ..RunPlan::default()
+    };
+    let planned = planned_project(&project, &model.name, &plan).unwrap();
+    assert!(matches!(planned, Cow::Borrowed(_)));
+    let results = execute(&mut host.workspace(), &model, &plan).unwrap();
+    let (with_loops, ()) =
+        execute_with_loops(&mut host.workspace(), &model, &plan, |_, _, _| ()).unwrap();
     for results in [&results, &with_loops] {
         assert_eq!(
             (results.specs.stop, results.specs.dt, results.specs.method),
@@ -264,7 +236,7 @@ fn a_plan_of_run_specs_alone_stages_nothing() {
     };
     assert!(
         equations.stages(&project, &model.name),
-        "an equation is compiled in a staged copy"
+        "an equation is compiled in a copy"
     );
 
     let conveyor = std::fs::read_to_string(concat!(
@@ -590,30 +562,37 @@ fn a_finer_dt_saves_the_rows_the_models_own_run_does() {
     assert_eq!(times(&kept.results), refined_times);
 }
 
-/// A staged run restores the host's database however it ends, a panic
-/// included, so the project's next compile is of the project.
+/// What is left in the loops' database is nobody's to rely on: after a plan that
+/// replaces an equation, one whose analysis panicked included, the next analysis
+/// is of the model as it is.
 #[test]
-fn staging_restores_the_database_even_when_the_run_panics() {
+fn an_analysis_of_a_plan_leaves_the_next_one_its_own_model() {
     let mut host = Host::from_test_project(&inventory());
-    let project = host.project.clone();
-    let mut staged = project.clone();
-    staged.models[0]
-        .get_variable_mut("coverage")
-        .unwrap()
-        .set_scalar_equation("99");
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _staging = Staging::new(&mut host.db, &project, &staged);
-        panic!("a run that fails partway");
-    }));
-    assert!(result.is_err());
     let model = host.project.models[0].clone();
-    let results = execute(&mut host.workspace(), &model, &RunPlan::default()).unwrap();
-    let offset = results.offsets[&Ident::<Canonical>::new("coverage")];
-    assert_eq!(
-        results.iter().next().unwrap()[offset],
-        4.0,
-        "the project's own value"
-    );
+    let plan = RunPlan {
+        equations: vec![equation("coverage", "99")],
+        ..RunPlan::default()
+    };
+    let coverage = |results: &Results| {
+        let offset = results.offsets[&Ident::<Canonical>::new("coverage")];
+        results.iter().next().unwrap()[offset]
+    };
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        execute_with_loops(&mut host.workspace(), &model, &plan, |_, _, results| {
+            assert_eq!(coverage(results), 99.0);
+            panic!("an analysis that fails partway");
+        })
+    }));
+    assert!(result.is_err_and(|p| p.is::<&str>()));
+    let own = RunPlan::default();
+    let (results, mode) = execute_with_loops(&mut host.workspace(), &model, &own, |_, _, _| ())
+        .map(|(results, ())| {
+            let (db, source) = host.loops_db();
+            (results, source.ltm_discovery_mode(db))
+        })
+        .unwrap();
+    assert_eq!(coverage(&results), 4.0, "the project's own value");
+    assert!(!mode, "the mode is an analysis' own");
 }
 
 /// Specs from `start` to `stop` in steps of `dt`, saved every `save`.
@@ -795,16 +774,10 @@ fn a_run_in_slices_is_the_run_whole_and_stops_between_slices() {
         ..RunPlan::default()
     };
     let sliced = execute(&mut host.workspace(), &model, &plan).unwrap();
-    let source_project = host.db.current_source_project().unwrap();
-    let mut vm = simlin_engine::build_sim(
-        &mut host.db,
-        source_project,
-        &host.project,
-        "main",
-        LtmOverlay::Off,
-    )
-    .ok()
-    .unwrap();
+    let mut vm = Simulation::compile(&host.project, "main")
+        .and_then(|simulation| simulation.run())
+        .ok()
+        .unwrap();
     vm.run_until(7.3).ok().unwrap();
     vm.set_value(&Ident::<Canonical>::new("coverage"), 6.0)
         .ok()
@@ -829,17 +802,11 @@ fn a_run_in_slices_is_the_run_whole_and_stops_between_slices() {
 /// past the stop is the end of the run.
 #[test]
 fn a_run_takes_at_most_its_slices_however_late_it_is_asked_to_run_until() {
-    let mut host = Host::from_test_project(&inventory());
-    let source_project = host.db.current_source_project().unwrap();
-    let mut vm = simlin_engine::build_sim(
-        &mut host.db,
-        source_project,
-        &host.project,
-        "main",
-        LtmOverlay::Off,
-    )
-    .ok()
-    .unwrap();
+    let host = Host::from_test_project(&inventory());
+    let mut vm = Simulation::compile(&host.project, "main")
+        .and_then(|simulation| simulation.run())
+        .ok()
+        .unwrap();
     let asked = std::sync::atomic::AtomicUsize::new(0);
     // Other work begins to wait once the run has been asked more often than
     // it has slices.

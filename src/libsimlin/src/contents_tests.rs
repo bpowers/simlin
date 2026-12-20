@@ -80,7 +80,7 @@ fn an_edit_and_what_is_asked_after_it_are_one_compile() {
         };
         set("6 * 7");
         let made = kept().expect("the edit's compile is kept");
-        let made = made.simulation().expect("the model runs").clone();
+        let made = made.simulation().expect("the model runs");
 
         let mut err: *mut SimlinError = ptr::null_mut();
         assert!(simlin_project_get_errors(proj, &mut err).is_null());
@@ -92,18 +92,18 @@ fn an_edit_and_what_is_asked_after_it_are_one_compile() {
         let of_sim = state.simulation.as_ref().expect("the model runs");
         assert!(made.shares(of_sim), "the new simulation is the edit's");
         drop(state);
-        assert!(made.shares(kept().unwrap().simulation().unwrap()));
+        assert!(made.shares(&kept().unwrap().simulation().unwrap()));
 
         // One that was being compiled while the project changed.
         let late = Compilation::new(&before, "main");
         let mut contents = (*proj).datamodel.lock().unwrap();
         contents.keep_compilation(&before, "main", late);
-        assert!(made.shares(contents.compilation("main").unwrap().simulation().unwrap()));
+        assert!(made.shares(&contents.compilation("main").unwrap().simulation().unwrap()));
         drop(contents);
 
         set("no such thing");
         let refused = kept().expect("a refusal is kept too");
-        assert!(refused.simulation().is_none() && !refused.needs_database());
+        assert!(refused.simulation().is_err());
         simlin_sim_unref(sim);
         simlin_model_unref(model);
         simlin_project_unref(proj);
@@ -233,7 +233,7 @@ unsafe fn tap_plan(model: *mut SimlinModel, (x, y): (f64, f64), hit: Hit) -> Val
 #[test]
 fn a_hit_test_issued_while_an_edit_holds_the_datamodel_waits_and_answers_the_contents_the_edit_leaves_as_the_planners_do(
 ) {
-    use crate::patch::{install_patch_test_hook, PatchHookPoint};
+    use crate::patch::install_patch_test_hook;
     const FRESH: i32 = 10;
     let point = (400.0, 400.0);
     unsafe {
@@ -252,18 +252,16 @@ fn a_hit_test_issued_while_an_edit_holds_the_datamodel_waits_and_answers_the_con
         let (staging_tx, staging_rx) = mpsc::channel::<()>();
         let (release_tx, release_rx) = mpsc::channel::<()>();
         let release_rx = Mutex::new(release_rx);
-        let hook = Arc::new(move |at: PatchHookPoint, project: &SimlinProject| {
-            if at == PatchHookPoint::StagedSyncWhileDbLocked
-                && (project as *const SimlinProject as usize) == proj_addr
-            {
+        let hook = Arc::new(move |project: &SimlinProject| {
+            if (project as *const SimlinProject as usize) == proj_addr {
                 let _ = staging_tx.send(());
                 let _ = release_rx.lock().unwrap().recv();
             }
         });
         let _hook_guard = install_patch_test_hook(hook);
 
-        // A new named element creates its variable, so the edit validates on a
-        // staged copy, holding both project locks where the hook waits.
+        // A new named element creates its variable, so the edit is decided on a
+        // staged copy, with the datamodel held where the hook waits.
         let patch = edit_view(
             json!({"type": "aux", "uid": FRESH, "name": "fresh", "x": point.0, "y": point.1}),
         );

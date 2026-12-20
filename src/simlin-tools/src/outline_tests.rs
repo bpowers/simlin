@@ -111,7 +111,13 @@ fn a_model_that_does_not_run_says_why() {
             .dimensions
             .push(datamodel::Dimension::named(name.to_string(), elements));
     }
-    assert_eq!(reasons(twice), error("two dimensions are named 'region'"));
+    assert_eq!(
+        reasons(twice),
+        error(
+            "two dimensions have one name: 'Region' and 'region' differ only in capitals, \
+             spaces or underscores"
+        )
+    );
 
     let mut still = ordinary();
     still.sim_specs.dt = datamodel::Dt::Dt(0.0);

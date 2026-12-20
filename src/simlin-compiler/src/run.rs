@@ -162,20 +162,14 @@ fn instructions(p: &Program, phase: Phase) -> &[Instruction] {
     }
 }
 
-fn finding(kind: FindingKind, message: String) -> Finding {
-    Finding {
-        kind,
-        model: String::new(),
-        variable: None,
-        place: None,
-        message,
-    }
+fn finding(kind: FindingKind, message: String) -> Box<Finding> {
+    Box::new(Finding::of_model(kind, "", message))
 }
 
 impl Run {
     /// A run by `specs`, at its start. It is refused where no run can be made
     /// by them, or none that there is room for.
-    pub fn new(compiled: Arc<Compiled>, specs: Specs) -> Result<Run, Finding> {
+    pub fn new(compiled: Arc<Compiled>, specs: Specs) -> Result<Run, Box<Finding>> {
         let limits = compiled.limits();
         let grid = Grid::new(&specs, limits).map_err(|m| finding(FindingKind::Clock, m))?;
         let p = compiled.program();
@@ -266,7 +260,7 @@ impl Run {
     }
 
     /// Works out again what is worked out once, if a number was given since.
-    fn renew(&mut self) -> Result<(), Finding> {
+    fn renew(&mut self) -> Result<(), Box<Finding>> {
         if !self.stale {
             return Ok(());
         }
@@ -306,7 +300,7 @@ impl Run {
 
     /// Works out the initial values, and with them all the values of the first
     /// step.
-    pub fn start(&mut self) -> Result<(), Finding> {
+    pub fn start(&mut self) -> Result<(), Box<Finding>> {
         if !self.started {
             self.begin()?;
             self.look()?;
@@ -317,7 +311,7 @@ impl Run {
     /// Takes every step before step `limit`, a count of steps, and stands at
     /// the next one, its values worked out by the numbers as they are given
     /// now. A run that is over takes none and stays as it is.
-    pub fn to_step(&mut self, limit: f64) -> Result<(), Finding> {
+    pub fn to_step(&mut self, limit: f64) -> Result<(), Box<Finding>> {
         self.begin()?;
         if self.step > self.grid.last {
             return Ok(());
@@ -328,12 +322,12 @@ impl Run {
         self.look()
     }
 
-    pub fn to_end(&mut self) -> Result<(), Finding> {
+    pub fn to_end(&mut self) -> Result<(), Box<Finding>> {
         self.to_step(f64::INFINITY)
     }
 
     /// The initial values, if the run has not started.
-    fn begin(&mut self) -> Result<(), Finding> {
+    fn begin(&mut self) -> Result<(), Box<Finding>> {
         if self.started {
             return Ok(());
         }
@@ -350,7 +344,7 @@ impl Run {
         self.kept.delays.fill((Vec::new(), 0));
         self.phase(Phase::Start);
         if let Some(wrong) = self.compiled.crowded(&self.memory) {
-            return Err(wrong);
+            return Err(Box::new(wrong));
         }
         (self.started, self.stale) = (true, true);
         Ok(())
@@ -371,14 +365,14 @@ impl Run {
     }
 
     /// Works out the values at the step it stands at.
-    fn look(&mut self) -> Result<(), Finding> {
+    fn look(&mut self) -> Result<(), Box<Finding>> {
         self.renew()?;
         self.memory[0] = self.specs.start + self.step as f64 * self.specs.dt;
         self.phase(Phase::Step);
         Ok(())
     }
 
-    fn take_step(&mut self) -> Result<(), Finding> {
+    fn take_step(&mut self) -> Result<(), Box<Finding>> {
         self.look()?;
         let p = self.compiled.program();
         let (row, states, stocks, next) = (

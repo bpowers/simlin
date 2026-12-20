@@ -20,7 +20,7 @@
 //!    work it has not seen: a write to something that changed since the read
 //!    is refused, naming it. Who made a variable and its uid are not the
 //!    variable (`changes::same_record`). An edit before any read is refused.
-//! 3. **The gate.** The edited project is staged on the host's database and
+//! 3. **The gate.** The edited project is compiled, run and
 //!    judged by a [`GatePolicy`], against the project as it is ([`gate`]):
 //!    its diagnostics, every model's, by the evidence module's identity of a
 //!    problem; whether the session's model and the project's root model still
@@ -59,7 +59,6 @@ use schemars::JsonSchema;
 use simlin_base::common::CanonicalElementName;
 use simlin_base::datamodel::{self, AiState, Equation, Variable};
 use simlin_base::project_patch::{ModelOperation, ModelPatch, ProjectOperation, ProjectPatch};
-use simlin_engine::db::{LtmOverlay, SourceProject};
 use simlin_engine::simulation::diagnostics;
 // The whole layout of a model nothing draws yet. This crate's own tests make the
 // quick one: they are about what an edit does to the model and its view, and
@@ -73,7 +72,7 @@ use simlin_layout::generate_layout as lay_out_whole;
 use super::changes::{ChangedField, ReadSnapshot, changed_fields, effective_specs, same_record};
 use super::evidence::{Described, DiagnosticIdentity, describe, display_name};
 use super::outline::{IntegrationMethod, dimensions, dt_value, equation_text};
-use super::runs::{RunStore, Staging, Unbuilt, build_run};
+use super::runs::{RunStore, Unbuilt, build_run};
 use super::{
     DiagnosticCategoryName, Session, Severity, ToolError, Workspace, names,
     resolve_datamodel_model, resolve_model,
@@ -794,7 +793,7 @@ pub(crate) fn edit_model(
             )));
         }
     }
-    let model = resolve_model(ws.project, ws.db, &session.model_name)?.model;
+    let model = resolve_model(ws.project, &session.model_name)?;
     let Some(snapshot) = session.last_read.as_ref() else {
         return Err(ToolError::new(
             "read_model first: an edit is made of what you last read",
@@ -1070,15 +1069,9 @@ impl<'a> Built<'a> {
         } = self;
         if !builder.pins.is_empty() {
             ws.yield_point()?;
-            let staging = Staging::new(ws.db, ws.project, &builder.working);
+            let (db, source) = ws.loops_db(&builder.working);
             for ((name, variables), place) in builder.pins.iter().zip(&pin_operations) {
-                if let Some(why) = no_loop(
-                    staging.db,
-                    staging.source_project,
-                    &model.name,
-                    name,
-                    variables,
-                ) {
+                if let Some(why) = no_loop(&db, source, &model.name, name, variables) {
                     return Err(ToolError::new(format!(
                         "operation {place} (name_loop): {why}; analyze_loops lists the model's \
                          loops, each with an id to name it by"
@@ -2125,14 +2118,10 @@ impl<'a> Builder<'a> {
             ops: self.ops.clone(),
         };
         let laid_out = match drawn {
-            Some(drawn) => simlin_layout::incremental_layout(
-                drawn,
-                &self.working,
-                &self.model_name,
-                &patch,
-                None,
-            )?,
-            None => lay_out_whole(&self.working, &self.model_name, None)?,
+            Some(drawn) => {
+                simlin_layout::incremental_layout(drawn, &self.working, &self.model_name, &patch)?
+            }
+            None => lay_out_whole(&self.working, &self.model_name)?,
         };
         self.apply(vec![ModelOperation::UpsertView {
             index: 0,
@@ -2537,16 +2526,10 @@ struct Finding {
     described: Described,
 }
 
-/// Every diagnostic of `project`, which `db` holds as `source_project`, each
-/// described against its own model (the model named `fallback` for one that
-/// belongs to none of the project's).
-fn findings(
-    db: &simlin_engine::db::SimlinDb,
-    source_project: SourceProject,
-    project: &datamodel::Project,
-    fallback: &datamodel::Model,
-) -> Vec<Finding> {
-    diagnostics(db, source_project, project, LtmOverlay::Off)
+/// Every diagnostic of `project`, each described against its own model (the
+/// model named `fallback` for one that belongs to none of the project's).
+fn findings(project: &datamodel::Project, fallback: &datamodel::Model) -> Vec<Finding> {
+    diagnostics(project)
         .iter()
         .map(|d| {
             let canonical = simlin_base::canonicalize(&d.model);
@@ -2570,23 +2553,13 @@ enum NoRun {
     Fails(String),
 }
 
-/// The run of the model named `model_name` of `project`, which `db` holds
-/// as `source_project`.
+/// The run of the model named `model_name` of `project`.
 fn run_of(
-    db: &mut simlin_engine::db::SimlinDb,
-    source_project: SourceProject,
     project: &datamodel::Project,
     model_name: &str,
     own: &simlin_base::results::Specs,
 ) -> Result<simlin_base::Results, NoRun> {
-    match build_run(
-        db,
-        source_project,
-        project,
-        model_name,
-        LtmOverlay::Off,
-        own,
-    ) {
+    match build_run(project, model_name, own) {
         Ok(mut run) => run
             .run_to_end()
             .map(|()| run.into_results())
@@ -2602,10 +2575,11 @@ fn run_of(
 /// in `hidden` it wrote some arms of, set to `0`; `None` when there is no
 /// such arm.
 ///
-/// The engine reports one error of an arrayed equation, the first failing
-/// arm's (`ast::lower_arrayed_arms`), so an arm that failed before the edit
-/// hides one the edit breaks. With the other arms out of the way, an error
-/// the variable still has is in an arm the edit wrote.
+/// The bytecode compiler, whose errors those of a project with a conveyor or a
+/// queue are, reports one error of an arrayed equation, the first failing arm's
+/// (`ast::lower_arrayed_arms`), so an arm that failed before the edit hides one
+/// the edit breaks. With the other arms out of the way, an error the variable
+/// still has is in an arm the edit wrote.
 fn isolated(
     working: &datamodel::Project,
     model_name: &str,
@@ -2655,10 +2629,10 @@ fn isolated(
 /// elements, initials and default alike (`Variable::map_expression_texts`,
 /// its options left). `None` when no such variable has a text to set.
 ///
-/// The engine reports one error of an equation and one cycle of a model, so a
-/// variable that has an error hides others behind it. With the variables that
-/// were broken before an edit set aside, the errors the edit makes, and the
-/// ones the broken ones hid, show.
+/// What reads a variable that has an error is not looked at past the reading of
+/// it, so such a variable hides errors behind it. With the variables that were
+/// broken before an edit set aside, the errors the edit makes, and the ones the
+/// broken ones hid, show.
 fn set_aside(
     project: &datamodel::Project,
     model_name: &str,
@@ -2685,18 +2659,16 @@ fn set_aside(
     any.then_some(project)
 }
 
-/// Judge `edit` against the project as `ws` has it: stage the edited project
-/// on the host's database, compare its diagnostics with the project's own,
+/// Judge `edit` against the project as `ws` has it: compare the edited project's
+/// diagnostics with the project's own,
 /// every model's, by the evidence module's identity of a problem (the
 /// project's mapped through the edit's renames), see whether the model the
 /// edit is of and the project's root model simulate, within what a run may
 /// cost, and compare their runs' values with the runs before the edit (`base`
-/// is the run of the model the edit is of, when it simulates). The database
-/// is restored whatever it finds, a panic included (`runs::Staging`).
+/// is the run of the model the edit is of, when it simulates).
 ///
-/// The staged diagnostics and each run are units of the call's work: it
-/// stops before each when other work waits for the project, and the staging
-/// guard restores the database as it stops.
+/// The edited project's diagnostics and each run are units of the call's work:
+/// it stops before each when other work waits for the project.
 fn gate(
     ws: &mut Workspace<'_>,
     edit: &Edit<'_>,
@@ -2705,11 +2677,6 @@ fn gate(
     let session_model = edit.model.name.as_str();
     let working_model = edit.working.get_model(session_model).ok_or_else(|| {
         ToolError::new(format!("the project has no model named '{session_model}'"))
-    })?;
-    let source_project = ws.db.current_source_project().ok_or_else(|| {
-        ToolError::new(
-            "the project has not been compiled; the host must sync it before calling a tool",
-        )
     })?;
     let renamed = rename_map(edit.renames);
     let waiting = ws.waiting;
@@ -2726,19 +2693,17 @@ fn gate(
             .map(|m| simlin_base::results::Specs::from(effective_specs(project, m)))
     };
 
-    let before = findings(ws.db, source_project, ws.project, edit.model);
+    let before = findings(ws.project, edit.model);
     let root_base = match root.zip(root.and_then(|root| own(ws.project, root))) {
         Some((root, specs)) => {
             ws.yield_point()?;
-            run_of(ws.db, source_project, ws.project, root, &specs).ok()
+            run_of(ws.project, root, &specs).ok()
         }
         None => None,
     };
 
     ws.yield_point()?;
-    let staging = Staging::new(ws.db, ws.project, edit.working);
-    let staged = staging.source_project;
-    let after = findings(staging.db, staged, edit.working, working_model);
+    let after = findings(edit.working, working_model);
     let mut judged: Vec<(Option<&str>, Option<&simlin_base::Results>)> = vec![(None, base)];
     if let Some(root) = root {
         judged.push((Some(root), root_base.as_ref()));
@@ -2756,7 +2721,7 @@ fn gate(
         let Some(specs) = own(ws.project, name) else {
             continue;
         };
-        let run = run_of(staging.db, staged, edit.working, name, &specs);
+        let run = run_of(edit.working, name, &specs);
         if root.is_none() {
             simulates = run.is_ok();
         }
@@ -2791,7 +2756,6 @@ fn gate(
             error,
         });
     }
-    drop(staging);
     non_finite.sort_by(|a, b| {
         a.time
             .total_cmp(&b.time)
@@ -2825,31 +2789,24 @@ fn gate(
     let in_written_arms = match isolated(edit.working, session_model, edit.authored, &hidden) {
         Some(isolated) => {
             ws.yield_point()?;
-            let staging = Staging::new(ws.db, ws.project, &isolated);
             let isolated_model = isolated.get_model(session_model).unwrap_or(working_model);
-            findings(
-                staging.db,
-                staging.source_project,
-                &isolated,
-                isolated_model,
-            )
-            .into_iter()
-            .filter(|f| {
-                f.model == session_model
-                    && f.described.severity == Severity::Error
-                    && f.described
-                        .variable
-                        .as_ref()
-                        .is_some_and(|name| hidden.contains(name))
-            })
-            .collect()
+            findings(&isolated, isolated_model)
+                .into_iter()
+                .filter(|f| {
+                    f.model == session_model
+                        && f.described.severity == Severity::Error
+                        && f.described
+                            .variable
+                            .as_ref()
+                            .is_some_and(|name| hidden.contains(name))
+                })
+                .collect()
         }
         None => Vec::new(),
     };
 
     // The variables the model had an error in before the edit. Their errors
-    // hide others (one error per equation, one cycle per model), so the
-    // comparison is made again with them set aside: before the edit, all of
+    // hide others, so the comparison is made again with them set aside: before the edit, all of
     // them, which shows what they hid there; after it, those the edit does
     // not write, which shows what the edit writes and what it makes.
     let broken: BTreeSet<String> = before
@@ -2863,27 +2820,19 @@ fn gate(
         .filter(|name| !edit.authored.contains_key(*name))
         .cloned()
         .collect();
-    let unedited_project: &datamodel::Project = ws.project;
-    let mut aside_findings = |base: &datamodel::Project, aside: &BTreeSet<String>| {
+    let aside_findings = |base: &datamodel::Project, aside: &BTreeSet<String>| {
         let Some(project) = set_aside(base, session_model, aside) else {
             return Ok(Vec::new());
         };
         ws.yield_point()?;
-        let staging = Staging::new(ws.db, unedited_project, &project);
         let model = project.get_model(session_model).unwrap_or(working_model);
-        Ok::<_, ToolError>(findings(
-            staging.db,
-            staging.source_project,
-            &project,
-            model,
-        ))
+        Ok::<_, ToolError>(findings(&project, model))
     };
-    let unedited = unedited_project;
     let (before_aside, after_aside) = if broken.is_empty() {
         (Vec::new(), Vec::new())
     } else {
         (
-            aside_findings(unedited, &broken)?,
+            aside_findings(ws.project, &broken)?,
             aside_findings(edit.working, &unwritten_broken)?,
         )
     };

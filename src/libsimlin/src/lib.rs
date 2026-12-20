@@ -125,6 +125,7 @@ pub use simulation::*;
 #[cfg(feature = "agent_tools")]
 pub use tools::*;
 
+use contents::ModelReads;
 pub use ffi::{
     SimlinDiscoveredLoop, SimlinDiscoveryResult, SimlinDominantPeriod, SimlinJsonFormat,
     SimlinLink, SimlinLinkPolarity, SimlinLinks, SimlinLoop, SimlinLoopPolarity, SimlinLoops,
@@ -498,23 +499,18 @@ pub struct SimlinProject {
     /// borrow of the datamodel drops (`ProjectContents`). Locked before `db`
     /// when both are needed.
     pub datamodel: OrderedMutex<ProjectContents>,
-    /// The salsa database, built from the datamodel the first time an entry
-    /// point runs a query (`SimlinProject::lock_db`): a project that is only
-    /// read, written or copied, such as a host's undo snapshot or a file read
-    /// that lands in another project, never builds one. Once built it is kept
-    /// synced by every entry point that changes the datamodel.
-    ///
-    /// The database owns its own sync state (the salsa input handles from the
-    /// last sync), so incremental re-syncs are automatic: callers use
-    /// `db.sync`/`db.sync_staged`/`db.restore` and read the current
-    /// `SourceProject` via `db.current_source_project()`. There is no separate
-    /// `sync_state` mutex to keep in lockstep.
+    /// The database that the model's loops are analyzed in, made the first time
+    /// an entry point asks for loops and brought up to the contents each time one
+    /// does (`SimlinProject::loops_db`). Nothing else has a use for it: an edit,
+    /// a run without loop scores and a read of what is wrong with the model are
+    /// answered from the contents alone, and no edit brings it up to date. So
+    /// what it holds between two analyses is of some earlier contents, and no one
+    /// relies on it.
     ///
     /// Private so that the lock accessors are the only way to reach it: the
     /// [`DbLock`] they return is what releases superseded memos, and a raw
     /// lock would run queries whose garbage no entry point sweeps until an
-    /// unrelated one happens to. The `OnceLock` is also the set-once flag that
-    /// lets a query skip the datamodel lock once the database exists.
+    /// unrelated one happens to.
     db: OnceLock<OrderedMutex<simlin_engine::db::SimlinDb>>,
     /// Latches true the first time any simulation is created on this project
     /// with `enable_ltm = true`. `simlin_project_get_errors` reads it to
@@ -528,22 +524,14 @@ pub struct SimlinProject {
     /// toggle or restore is involved. An `AtomicBool` (not a mutex) because
     /// the value is set-once-and-monotone.
     pub(crate) ltm_requested: AtomicBool,
-    /// How many entry points wait for the database that a reading tool call
-    /// stops for: every one that takes it but a reading tool call itself. An
-    /// edit (`simlin_project_apply_patch`, `simlin_project_add_model`,
-    /// `simlin_project_diagram_sync`, an undo's
-    /// `simlin_project_replace_contents`, and a tool session's call of a tool
-    /// that edits, from before it waits for its session), a simulation
-    /// (`simlin_sim_new`), a read of the diagnostics
-    /// (`simlin_project_get_errors`, `simlin_project_is_simulatable`), loop
-    /// discovery, a wasm compile and a render that lays out a model with no
-    /// view hold the datamodel lock while they wait, which keeps every
-    /// datamodel reader (a hit test, a revision read) waiting with them; a
-    /// query that takes the database alone (an equation's rendering, the
-    /// model's links, its structural loops) is the person's wait itself. So a
-    /// reading tool call, which holds the database for its answer, checks
-    /// this between units of its work and stops while it is not zero
-    /// (`simlin_tools::Workspace::waiting`).
+    /// How many entry points wait for the loops' database: a simulation with
+    /// loop scores (`simlin_sim_new`), a read of the diagnostics once one was
+    /// asked for (`simlin_project_get_errors`), the model's links and loops, a
+    /// wasm compile. That is a person's wait, so a tool call that reads, which
+    /// holds the database while it analyzes loops, checks this between units of
+    /// its work and stops while it is not zero (`simlin_tools::Workspace::waiting`).
+    /// A call of a tool that edits counts from before it waits for its session,
+    /// which a call that reads holds for all of its length.
     waiting_for_db: AtomicUsize,
     pub ref_count: AtomicUsize,
 }
@@ -559,15 +547,14 @@ impl Drop for Waiting<'_> {
     }
 }
 
-/// The project's salsa database, locked.
+/// The loops' database, locked.
 ///
 /// Every entry point that runs queries locks the database through one of
 /// [`SimlinProject`]'s accessors -- the field is private and these are its
 /// only guards -- and dropping the lock releases the memos those queries
 /// superseded (`SimlinDb::release_replaced_memos`, whose rustdoc holds the
 /// salsa mechanics), so the policy has one owner and no entry point can
-/// forget it. Lock the datamodel FIRST when both are needed: the
-/// project-wide order is datamodel-then-db (`lock_order`).
+/// forget it.
 ///
 /// The release runs on every drop, read-only entry points included. When
 /// nothing was superseded it costs one exclusive salsa access -- a
@@ -580,18 +567,16 @@ impl Drop for Waiting<'_> {
 /// database, ~1,880 instructions per memo (~27 M instructions on C-LEARN
 /// plain, tens of milliseconds under LTM), re-executing nothing except the
 /// untracked-read `model_all_diagnostics`, which re-executes by design and
-/// backdates. A client fetching every variable's
-/// `simlin_model_get_latex_equation` on a 256-variable model between edits
-/// pays that once.
+/// backdates.
 ///
 /// Never gate the release on a writer-set dirty flag: it is unsound, not
 /// merely imprecise. A memo an edit superseded is replaced in whichever
 /// LATER entry point first re-executes it, not in the first one after the
-/// edit -- `simlin_project_apply_patch` (the write) -> `simlin_project_get_errors`
-/// (overlay `Off`; releases and would clear the flag) -> `simlin_sim_new`
-/// (overlay `On`; replaces the 117 MiB LTM cone with the flag clear) leaves
-/// that cone resident until the next edit, which is the one-edit-late
-/// deferral the release exists to remove. An exact gate on salsa's
+/// edit -- `simlin_model_get_links` (the write, and queries on the links alone;
+/// releases and would clear the flag) -> `simlin_sim_new` (overlay `On`;
+/// replaces the 117 MiB LTM cone with the flag clear) leaves that cone resident
+/// until the next edit, which is the one-edit-late deferral the release exists
+/// to remove. An exact gate on salsa's
 /// `WillExecute` event (the event before every body execution, and a body
 /// execution is what replaces a memo) needs an event callback registered on
 /// the storage, and with one registered salsa constructs a
@@ -604,16 +589,12 @@ pub struct DbLock<'a>(OrderedGuard<'a, simlin_engine::db::SimlinDb>);
 impl Deref for DbLock<'_> {
     type Target = simlin_engine::db::SimlinDb;
     fn deref(&self) -> &Self::Target {
-        #[cfg(test)]
-        lock_order::trace::record(lock_order::Event::UseDatabase);
         &self.0
     }
 }
 
 impl DerefMut for DbLock<'_> {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        #[cfg(test)]
-        lock_order::trace::record(lock_order::Event::UseDatabase);
         &mut self.0
     }
 }
@@ -624,55 +605,63 @@ impl Drop for DbLock<'_> {
     }
 }
 
+/// Where an entry point stands when a test's hook is run.
 #[cfg(test)]
-type DbSectionTestHook = Arc<dyn Fn(&SimlinProject) + Send + Sync + 'static>;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Section {
+    /// A tool's call that reads has the contents it answers from, and has let go
+    /// of the datamodel.
+    Contents,
+    /// It has the loops' database, a tool's call or another.
+    Database,
+}
 
 #[cfg(test)]
-static DB_SECTION_TEST_HOOK: std::sync::Mutex<Option<DbSectionTestHook>> =
-    std::sync::Mutex::new(None);
+type SectionTestHook = Arc<dyn Fn(Section, &SimlinProject) + Send + Sync + 'static>;
+
+#[cfg(test)]
+static SECTION_TEST_HOOK: std::sync::Mutex<Option<SectionTestHook>> = std::sync::Mutex::new(None);
 
 /// Held by each installed hook's guard, so tests that install one run one at
 /// a time: there is one hook for every project.
 #[cfg(test)]
-static DB_SECTION_TEST_HOOK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static SECTION_TEST_HOOK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Runs `hook` wherever an entry point holds the database with the datamodel
-/// released -- a reader after [`SimlinProject::lock_contents_and_db`], a tool
-/// call after it takes its contents -- while the guard lives: what a test of
-/// those locks waits at.
+/// Runs `hook` at each [`Section`] while the guard lives: what a test of the
+/// locks waits at.
 #[cfg(test)]
-pub(crate) fn install_db_section_test_hook(hook: DbSectionTestHook) -> DbSectionTestHookGuard {
-    let lock = DB_SECTION_TEST_HOOK_LOCK
+pub(crate) fn install_section_test_hook(hook: SectionTestHook) -> SectionTestHookGuard {
+    let lock = SECTION_TEST_HOOK_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    *DB_SECTION_TEST_HOOK
+    *SECTION_TEST_HOOK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(hook);
-    DbSectionTestHookGuard { _lock: lock }
+    SectionTestHookGuard { _lock: lock }
 }
 
 #[cfg(test)]
-pub(crate) struct DbSectionTestHookGuard {
+pub(crate) struct SectionTestHookGuard {
     _lock: std::sync::MutexGuard<'static, ()>,
 }
 
 #[cfg(test)]
-impl Drop for DbSectionTestHookGuard {
+impl Drop for SectionTestHookGuard {
     fn drop(&mut self) {
-        *DB_SECTION_TEST_HOOK
+        *SECTION_TEST_HOOK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
 }
 
 #[cfg(test)]
-pub(crate) fn invoke_db_section_test_hook(project: &SimlinProject) {
-    let hook = DB_SECTION_TEST_HOOK
+pub(crate) fn invoke_section_test_hook(section: Section, project: &SimlinProject) {
+    let hook = SECTION_TEST_HOOK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();
     if let Some(hook) = hook {
-        hook(project);
+        hook(section, project);
     }
 }
 
@@ -689,122 +678,98 @@ impl SimlinProject {
         }
     }
 
-    /// Lock the salsa database for a run of queries that read nothing of the
-    /// datamodel, from an entry point that holds no datamodel lock; see
-    /// [`DbLock`].
+    /// The contents, and the loops' database with them in it, held for as long as
+    /// the lock is: what an analysis of loops reads. The datamodel is locked only
+    /// to share the contents, so its readers and its edits wait for no analysis,
+    /// and one that lands meanwhile leaves this pair as it is.
     ///
-    /// Once the database exists this takes its lock alone, so a query never
-    /// waits on the datamodel lock. The first call builds the database from
-    /// the datamodel, which it locks first, as the project-wide order
-    /// requires, and releases once the database is built. While it waits, it
-    /// counts among the waiters a tool call stops for (`waiting_for_db`): the
-    /// query is the person's, and uncounted it would wait a call's whole
-    /// length. An entry point that holds the datamodel lock calls
-    /// [`SimlinProject::lock_db_with`] instead: this would wait on the lock
-    /// it holds. `pub` so the integration-test crate reads the database
-    /// through the same guard as every entry point.
-    pub fn lock_db(&self) -> DbLock<'_> {
-        if let Some(db) = self.db.get() {
-            return DbLock(self.lock_counted(db));
-        }
-        let contents = self.datamodel.lock().unwrap();
-        self.lock_db_with(&contents)
-    }
-
-    /// The contents and the database synced to them, for an entry point that
-    /// reads both and changes neither (a simulation's compile, a read of the
-    /// diagnostics, loop discovery): the contents shared, not copied, and the
-    /// datamodel lock released before the entry point does its work, so the
-    /// datamodel's readers (a hit test, a revision read) wait for the entry
-    /// point's own wait for the database and never for its compile.
-    ///
-    /// The pair stays consistent for as long as the database is held. It is
-    /// taken under the datamodel lock, where no edit is in flight, and every
-    /// edit that changes what the database holds needs the database's lock to
-    /// land. An edit of the diagrams alone can land meanwhile; the database
-    /// holds no diagram, and the contents returned are the ones the caller
-    /// answers from.
-    pub(crate) fn lock_contents_and_db(
+    /// While it waits for the database, the caller counts among those that a
+    /// tool call stops for (`waiting_for_db`): the analysis is the person's, and
+    /// uncounted it would wait a call's whole length. `pub` so the
+    /// integration-test crate reads the database through the same guard as every
+    /// entry point.
+    pub fn loops_db(
         &self,
-    ) -> (Arc<simlin_base::datamodel::Project>, DbLock<'_>) {
-        let contents = self.datamodel.lock().unwrap();
-        let db = self.lock_db_with(&contents);
-        let shared = contents.shared();
-        drop(contents);
+    ) -> (
+        Arc<simlin_base::datamodel::Project>,
+        DbLock<'_>,
+        simlin_engine::db::SourceProject,
+    ) {
+        let contents = self.datamodel.lock().unwrap().shared();
+        let mut db = self.lock_db();
+        let source = db.sync(&contents);
         #[cfg(test)]
-        invoke_db_section_test_hook(self);
-        (shared, db)
+        invoke_section_test_hook(Section::Database, self);
+        (contents, db, source)
     }
 
-    /// What simlin-compiler makes of the model `model_name`, and the contents it
-    /// is of: compiled once for as long as those stay the same. No one waits for
-    /// the compile, which has no lock and needs no database; two callers that
-    /// ask at one time may both compile.
+    /// The loops' database as it is, locked, for a caller that brings it up to
+    /// the contents it analyzes. While it waits, it is counted
+    /// (`waiting_for_db`).
+    pub(crate) fn lock_db(&self) -> DbLock<'_> {
+        // Never try the lock uncounted first: a call asks whether anyone waits
+        // only while it holds the database, when every other acquisition is a
+        // wait, so an uncounted attempt saves nothing and opens a window in
+        // which a waiter is not seen.
+        let _waiting = self.count_waiting();
+        self.lock_db_uncounted()
+    }
+
+    /// As [`SimlinProject::lock_db`], but never counted, for a call of a tool
+    /// that reads: two calls that stopped for each other would never finish.
+    pub(crate) fn lock_db_uncounted(&self) -> DbLock<'_> {
+        let db = self.db.get_or_init(|| {
+            OrderedMutex::new(Rank::Database, simlin_engine::db::SimlinDb::default())
+        });
+        DbLock(db.lock().unwrap())
+    }
+
+    /// What the model `model_name` comes to and what there is to say of the
+    /// project, with the contents that it is of ([`Self::compilation_of`]).
     pub(crate) fn compilation(
         &self,
         model_name: &str,
     ) -> (Arc<simlin_base::datamodel::Project>, Compilation) {
-        let contents = self.datamodel.lock().unwrap();
-        let shared = contents.shared();
-        if let Some(made) = contents.compilation(model_name) {
-            return (shared, made.clone());
+        let contents = self.datamodel.lock().unwrap().shared();
+        let made = self.compilation_of(&contents, model_name);
+        (contents, made)
+    }
+
+    /// What the model `model_name` of `contents` comes to: compiled once for as
+    /// long as they are the project's. No one waits for the compile, which has no
+    /// lock; two callers that ask at one time may both compile.
+    pub(crate) fn compilation_of(
+        &self,
+        contents: &Arc<simlin_base::datamodel::Project>,
+        model_name: &str,
+    ) -> Compilation {
+        let locked = self.datamodel.lock().unwrap();
+        let kept = locked
+            .compilation(model_name)
+            .filter(|_| locked.holds(contents))
+            .cloned();
+        drop(locked);
+        kept.unwrap_or_else(|| {
+            let made = Compilation::new(contents, model_name);
+            let mut locked = self.datamodel.lock().unwrap();
+            locked.keep_compilation(contents, model_name, made.clone());
+            made
+        })
+    }
+
+    /// What each variable of the model `model_name` reads, worked out once for as
+    /// long as the contents stay the same; `None` for a model there is none of.
+    pub(crate) fn reads(&self, model_name: &str) -> Option<ModelReads> {
+        let locked = self.datamodel.lock().unwrap();
+        if let Some(kept) = locked.reads(model_name) {
+            return Some(kept);
         }
-        drop(contents);
-        let made = Compilation::new(&shared, model_name);
-        let mut contents = self.datamodel.lock().unwrap();
-        contents.keep_compilation(&shared, model_name, made.clone());
-        drop(contents);
-        (shared, made)
-    }
-
-    /// Lock the salsa database for a run of queries, from an entry point
-    /// that holds the datamodel lock and passes the contents it locked; see
-    /// [`DbLock`]. Builds the database from those contents the first time.
-    /// While it waits, it counts among the entry points a tool call stops for
-    /// (`waiting_for_db`).
-    pub(crate) fn lock_db_with(&self, contents: &ProjectContents) -> DbLock<'_> {
-        let db = self.db_built_from(contents);
-        DbLock(self.lock_counted(db))
-    }
-
-    /// The database, locked, when one has been built: what an entry point
-    /// that changes the datamodel re-syncs. It holds the datamodel lock, so
-    /// no database can be built meanwhile, and one built later is built from
-    /// the datamodel the change leaves. While it waits, it counts among the
-    /// entry points a tool call stops for.
-    pub(crate) fn built_db(&self) -> Option<DbLock<'_>> {
-        self.db.get().map(|db| DbLock(self.lock_counted(db)))
-    }
-
-    /// Lock the salsa database for a call of a tool that reads, which holds
-    /// the datamodel lock while it takes the contents it answers from (a tool
-    /// that edits is a writer, and takes [`SimlinProject::lock_db_with`]), when
-    /// no one else
-    /// holds it: as [`SimlinProject::lock_db_with`], but never counted among
-    /// the waiters a call stops for, since two calls that stopped for each
-    /// other would never finish. `None` when someone holds it, since a call
-    /// that waited uncounted with the datamodel held would keep every
-    /// datamodel reader, and an edit, waiting for whatever holds the database:
-    /// the call waits with the datamodel released
-    /// ([`SimlinProject::wait_for_db`]) and takes its contents again.
-    #[cfg(feature = "agent_tools")]
-    pub(crate) fn try_lock_db_for_call(&self, contents: &ProjectContents) -> Option<DbLock<'_>> {
-        match self.db_built_from(contents).try_lock() {
-            Ok(db) => Some(DbLock(db)),
-            Err(std::sync::TryLockError::WouldBlock) => None,
-            // What `lock().unwrap()` does at every other lock site.
-            Err(std::sync::TryLockError::Poisoned(poisoned)) => panic!("{poisoned}"),
-        }
-    }
-
-    /// Wait until no one holds the database, holding no project lock: how a
-    /// tool call waits for another holder
-    /// ([`SimlinProject::try_lock_db_for_call`]).
-    #[cfg(feature = "agent_tools")]
-    pub(crate) fn wait_for_db(&self) {
-        if let Some(db) = self.db.get() {
-            drop(db.lock());
-        }
+        let contents = locked.shared();
+        drop(locked);
+        let reads = Arc::new(simlin_engine::simulation::reads(&contents, model_name)?);
+        let mut locked = self.datamodel.lock().unwrap();
+        locked.keep_reads(&contents, model_name, &reads);
+        Some(reads)
     }
 
     /// Whether one of the person's entry points waits for the database: what
@@ -816,43 +781,15 @@ impl SimlinProject {
             > 0
     }
 
-    /// The database, built from `contents` the first time. The caller holds
-    /// the datamodel lock `contents` came from, so every build happens under
-    /// it.
-    fn db_built_from(
-        &self,
-        contents: &ProjectContents,
-    ) -> &OrderedMutex<simlin_engine::db::SimlinDb> {
-        self.db
-            .get_or_init(|| OrderedMutex::new(Rank::Database, new_synced_db(contents)))
-    }
-
-    /// `db` locked, counted in `waiting_for_db` until it is.
-    ///
-    /// Never try the lock uncounted first: a call asks whether anyone waits
-    /// only while it holds the database, when every other acquisition is a
-    /// wait, so an uncounted attempt saves nothing and opens a window in which
-    /// a waiter is not seen.
-    fn lock_counted<'a>(
-        &self,
-        db: &'a OrderedMutex<simlin_engine::db::SimlinDb>,
-    ) -> OrderedGuard<'a, simlin_engine::db::SimlinDb> {
-        let _waiting = self.count_waiting();
-        db.lock().unwrap()
-    }
-
     /// Count the caller among the waiters a reading tool call stops for
-    /// (`waiting_for_db`) until the guard drops: what every accessor but a
-    /// reading tool call's does while it waits for the database, and what a
-    /// call of a tool that edits does from before it waits for its session,
-    /// which a reading call on that session holds for the whole call.
+    /// (`waiting_for_db`) until the guard drops.
     pub(crate) fn count_waiting(&self) -> Waiting<'_> {
         self.waiting_for_db
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Waiting(&self.waiting_for_db)
     }
 
-    /// Whether the database has been built.
+    /// Whether the database has been made.
     #[cfg(test)]
     pub(crate) fn has_db(&self) -> bool {
         self.db.get().is_some()
@@ -864,6 +801,32 @@ pub struct SimlinModel {
     pub(crate) project: *const SimlinProject,
     pub model_name: Arc<String>,
     pub ref_count: AtomicUsize,
+}
+
+impl SimlinModel {
+    /// The model in the loops' database, held until the lock drops
+    /// ([`SimlinProject::loops_db`]).
+    pub(crate) fn in_loops_db(
+        &self,
+    ) -> Result<
+        (
+            DbLock<'_>,
+            simlin_engine::db::SourceModel,
+            simlin_engine::db::SourceProject,
+        ),
+        SimlinError,
+    > {
+        // The model keeps its project alive.
+        let project = unsafe { &*self.project };
+        let (_, db, source) = project.loops_db();
+        let name = simlin_base::canonicalize(&self.model_name);
+        let model = source.models(&*db).get(name.as_ref()).copied();
+        match model {
+            Some(model) => Ok((db, model, source)),
+            None => Err(SimlinError::new(SimlinErrorCode::BadModelName)
+                .with_message(format!("model '{}' not found", self.model_name))),
+        }
+    }
 }
 
 /// Internal state for SimlinSim
@@ -958,14 +921,6 @@ pub struct SimlinResults {
 }
 
 // ── shared helpers (pub(crate)) ────────────────────────────────────────
-
-pub(crate) fn new_synced_db(
-    datamodel: &simlin_base::datamodel::Project,
-) -> simlin_engine::db::SimlinDb {
-    let mut db = simlin_engine::db::SimlinDb::default();
-    db.sync(datamodel);
-    db
-}
 
 pub(crate) fn clear_out_error(out_error: *mut *mut SimlinError) {
     if out_error.is_null() {

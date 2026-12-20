@@ -37,13 +37,11 @@ use schemars::JsonSchema;
 
 use simlin_base::common::ErrorCode;
 use simlin_base::datamodel;
-use simlin_engine::db::{
-    Diagnostic, DiagnosticCategory, DiagnosticError, DiagnosticSeverity, LtmOverlay,
-};
-use simlin_engine::errors::format_diagnostic_with_datamodel;
-use simlin_engine::simulation::{Compilation, diagnostics};
+use simlin_engine::db::{Diagnostic, DiagnosticCategory, DiagnosticError, DiagnosticSeverity};
+use simlin_engine::errors::{format_diagnostic_with_datamodel, variable_equation_text};
+use simlin_engine::simulation::Compilation;
 
-use super::{ResolvedModel, Workspace};
+use super::Workspace;
 
 /// Whether a diagnostic stops the model from simulating or only warns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -242,17 +240,19 @@ impl Evidence {
     pub(crate) fn report_diagnostics(
         &mut self,
         ws: &Workspace<'_>,
-        resolved: &ResolvedModel<'_>,
+        model: &datamodel::Model,
     ) -> Vec<DiagnosticReport> {
-        let model_name = simlin_base::canonicalize(&resolved.model.name).into_owned();
-        let mut own: Vec<Diagnostic> =
-            diagnostics(ws.db, resolved.source_project, ws.project, LtmOverlay::Off)
-                .into_iter()
-                .filter(|d| d.model.is_empty() || simlin_base::canonicalize(&d.model) == model_name)
-                .collect();
+        let model_name = simlin_base::canonicalize(&model.name).into_owned();
+        let compilation = Compilation::new(ws.project, &model_name);
+        let mut own: Vec<Diagnostic> = compilation
+            .diagnostics(ws.project)
+            .iter()
+            .filter(|d| d.model.is_empty() || simlin_base::canonicalize(&d.model) == model_name)
+            .cloned()
+            .collect();
         let is_error = |d: &Diagnostic| d.severity == DiagnosticSeverity::Error;
         if !own.iter().any(is_error)
-            && let Some(why) = Compilation::new(ws.project, &model_name).refusal()
+            && let Some(why) = compilation.refusal()
         {
             let row = Diagnostic {
                 model: String::new(),
@@ -265,13 +265,13 @@ impl Evidence {
         }
         let described: Vec<Described> = own
             .iter()
-            .map(|diagnostic| describe(diagnostic, ws.project, resolved.model))
+            .map(|diagnostic| describe(diagnostic, ws.project, model))
             .collect();
         let ids = self.diagnostic_ids(described.iter().map(Described::identity));
         described
             .into_iter()
             .zip(ids)
-            .map(|(described, id)| described.report(id, resolved.model))
+            .map(|(described, id)| described.report(id, model))
             .collect()
     }
 }
@@ -459,12 +459,7 @@ fn quoted_span(
     let var = model.get_variable(formatted.variable_name.as_deref()?)?;
     let text = match diagnostic.category() {
         DiagnosticCategory::UnitDefinition => var.get_units()?.clone(),
-        DiagnosticCategory::Equation => match var.get_equation()? {
-            datamodel::Equation::Scalar(eqn) | datamodel::Equation::ApplyToAll(_, eqn) => {
-                eqn.clone()
-            }
-            datamodel::Equation::Arrayed(..) => return None,
-        },
+        DiagnosticCategory::Equation => variable_equation_text(var, diagnostic.element())?,
         DiagnosticCategory::Model
         | DiagnosticCategory::UnitConsistency
         | DiagnosticCategory::UnitInference
@@ -479,13 +474,19 @@ fn quoted_span(
     } else {
         None
     };
-    Some(match span {
+    let quote = match span {
         Some(span) if !span.trim().is_empty() => format!(
             "at `{}` in `{}`",
             window(span, 0, span.len(), QUOTE_CHARS / 2),
             window(&text, start, end, QUOTE_CHARS)
         ),
         _ => format!("in `{}`", window(&text, 0, 0, QUOTE_CHARS)),
+    };
+    // Which of an array's equations it is.
+    let is_one_of_many = matches!(var.get_equation(), Some(datamodel::Equation::Arrayed(..)));
+    Some(match diagnostic.element() {
+        Some(element) if is_one_of_many => format!("{quote} of [{element}]"),
+        _ => quote,
     })
 }
 

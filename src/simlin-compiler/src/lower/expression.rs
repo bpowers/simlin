@@ -8,12 +8,13 @@ use super::equation::{Active, Context, Where};
 use super::fault;
 use super::models::unknown_variable;
 use super::reference::{Read, Star, not_over};
-use super::{FindingKind, Lower, Lowered, library};
+use super::{FindingKind, Lower, Lowered, library, listed};
 use crate::dims::{DimId, NONE, Pairing};
 use crate::function::Function;
 use crate::ir::{Axis, Binary, Clock, ExprId, Op, Ternary, Unary};
-use crate::names::{HIDDEN, Sym};
-use crate::parse::{Node, NodeId, Span};
+use crate::names::{HIDDEN, PATH, Sym};
+use crate::parse::{Node, NodeId, Span, is_word};
+use crate::project::Elements;
 use crate::table::Mode;
 
 impl Lower<'_> {
@@ -79,7 +80,15 @@ impl Lower<'_> {
     }
 
     /// A name standing for a value: a dimension's is where the equation is
-    /// along it.
+    /// along it, and an element's its position there.
+    ///
+    /// By its name alone an element is one of the dimension that a subscript is
+    /// for, however deep in what is worked out there, and has its number on that,
+    /// if it has no other ([`Lower::elements_have_one_number`]).
+    /// Anywhere else it has its dimension's name before it: "To use subscript
+    /// index names in other parts of equations, they MUST be prefixed with the
+    /// dimension name" (XMILE 1.0 section 3.7.1). A slip for a variable's name,
+    /// or for another element's, would be a number otherwise.
     fn name(&mut self, cx: &Context, s: Sym, read: Read, span: Span) -> Lowered<ExprId> {
         if let Some(d) = self.flat.dims.named(s) {
             let active: Vec<DimId> = cx.active.iter().map(|a| a.dim).collect();
@@ -105,7 +114,8 @@ impl Lower<'_> {
         {
             return self.reference(cx, v, None, read, Pairing::Direct, span);
         }
-        if let Some(at) = qualified.or_else(|| self.flat.dims.element(s)) {
+        let in_subscript = || cx.on.and_then(|on| self.flat.dims.has(on, s));
+        if let Some(at) = qualified.or_else(in_subscript) {
             return Ok(self.flat.exprs.number(f64::from(at) + 1.0));
         }
         // What the clock's names mean in quotes, where the model has no
@@ -116,7 +126,152 @@ impl Lower<'_> {
         if self.flat.dims.named(s).is_some() {
             return not_over(self.names.str(s), span);
         }
-        unknown_variable(&self.names, s, span)
+        if let Some(on) = cx.on.filter(|_| self.flat.dims.is_element(s)) {
+            let message = format!(
+                "'{}' is not an element of '{}'",
+                self.names.str(s),
+                self.declared(on)
+            );
+            return fault(FindingKind::Subscript, span, message);
+        }
+        let mut wrong = unknown_variable(&self.names, s, span);
+        if let Err(wrong) = &mut wrong
+            && let Some(how) = self.as_an_element(s)
+        {
+            wrong.message = format!("{}; {how}", wrong.message);
+        }
+        wrong
+    }
+
+    /// How an element's name is written where it is to be a value, for a name
+    /// that is an element's.
+    fn as_an_element(&self, s: Sym) -> Option<String> {
+        let dims = &self.flat.dims;
+        let of: Vec<DimId> = dims.ids().filter(|&d| dims.has(d, s).is_some()).collect();
+        let written: Vec<String> = of.iter().map(|&d| self.written_out(d, s)).collect();
+        match (&of[..], &written[..]) {
+            ([], _) => None,
+            ([d], [one]) => Some(format!(
+                "the element of '{}' is written {one}",
+                self.declared(*d)
+            )),
+            _ => Some(format!(
+                "the elements of that name are written {}",
+                listed(&written)
+            )),
+        }
+    }
+
+    /// A dimension's name as the project has it.
+    fn declared(&self, d: DimId) -> &str {
+        &self.project.dimensions[d.0 as usize].name
+    }
+
+    /// An element of `d` with that one's name before it, as the project has the
+    /// two and as an equation can.
+    fn written_out(&self, d: DimId, element: Sym) -> String {
+        let spelled = |name: &str| name.split_whitespace().collect::<Vec<_>>().join("_");
+        let declared = &self.project.dimensions[d.0 as usize];
+        let at = self.flat.dims.has(d, element);
+        let element = match (&declared.elements, at) {
+            (Elements::Names(names), Some(at)) => &names[at as usize],
+            _ => self.names.str(element),
+        };
+        let (dim, element) = (spelled(&declared.name), spelled(element));
+        let path = format!("{dim}.{element}");
+        if is_word(&path) {
+            path
+        } else {
+            format!("\"{dim}{PATH}{element}\"")
+        }
+    }
+
+    /// What is worked out for a subscript, or for an end of a range, on `on`.
+    pub fn in_subscript(
+        &mut self,
+        cx: &Context,
+        on: DimId,
+        n: NodeId,
+        read: Read,
+    ) -> Lowered<ExprId> {
+        self.elements_have_one_number(cx, on, n)?;
+        let inside = Context {
+            on: Some(on),
+            alone: false,
+            ..cx.clone()
+        };
+        self.expression(&inside, n, read)
+    }
+
+    /// Refuses an element by its name alone in what is worked out for a subscript
+    /// on `on`, where it has another number on the dimension that `on` is a part
+    /// of, or on one that is named beside it: in `x[IF Row = r2 THEN 1 ELSE 2]`,
+    /// with `x` over a part of `Row`, the `r2` that is asked for is `Row`'s, and
+    /// the number that of the part.
+    fn elements_have_one_number(&mut self, cx: &Context, on: DimId, n: NodeId) -> Lowered<()> {
+        let mut names = Vec::new();
+        self.names_beside(n, &mut names);
+        let mut elements = names.clone();
+        elements.retain(|&(s, _)| {
+            self.flat.dims.has(on, s).is_some() && self.find(cx.scope, s).is_none()
+        });
+        if elements.is_empty() {
+            return Ok(());
+        }
+        let dims = &self.flat.dims;
+        let named = names.iter().filter_map(|&(s, _)| dims.named(s));
+        let others: Vec<DimId> = std::iter::once(dims.whole(on))
+            .chain(named.map(|d| dims.counted_on(d, Some(on))))
+            .collect();
+        for (s, span) in elements {
+            let Some(at) = dims.has(on, s) else {
+                continue;
+            };
+            let other = others.iter().find_map(|&d| {
+                let there = dims.has(d, s)?;
+                (there != at).then_some((d, there))
+            });
+            if let Some((other, there)) = other {
+                let message = format!(
+                    "'{}' is number {} in '{}' and number {} in '{}': write {} or {}",
+                    self.names.str(s),
+                    at + 1,
+                    self.declared(on),
+                    there + 1,
+                    self.declared(other),
+                    self.written_out(on, s),
+                    self.written_out(other, s)
+                );
+                return fault(FindingKind::Subscript, span, message);
+            }
+        }
+        Ok(())
+    }
+
+    /// The names in an expression that are not in a subscript of its own, each
+    /// with its place.
+    fn names_beside(&self, n: NodeId, out: &mut Vec<(Sym, Span)>) {
+        match self.ast.node(n) {
+            Node::Name(s) => out.push((s, self.ast.span(n))),
+            Node::Negate(a) | Node::Plus(a) | Node::Not(a) | Node::Transpose(a) => {
+                self.names_beside(a, out);
+            }
+            Node::Binary(_, a, b) => {
+                self.names_beside(a, out);
+                self.names_beside(b, out);
+            }
+            Node::If(a, b, c) => [a, b, c].iter().for_each(|&n| self.names_beside(n, out)),
+            Node::Call(_, args) => {
+                let args = self.ast.list(args);
+                args.iter().for_each(|&n| self.names_beside(n, out));
+            }
+            Node::Number(_)
+            | Node::Index(..)
+            | Node::Star
+            | Node::StarOf(_)
+            | Node::Range(..)
+            | Node::Position(_) => {}
+        }
     }
 
     /// The number that the name of the dimension `d` stands for, by where `a`, a
@@ -141,10 +296,8 @@ impl Lower<'_> {
             };
             Some(m)
         };
-        let along = dims
-            .numbers_of(d)
-            .map(|of| cx.on.filter(|&on| dims.is_within(d, on)).unwrap_or(of));
-        let numbers = along.and_then(|of| dims.within(d, of));
+        let along = dims.counted_on(d, cx.on);
+        let numbers = (along != d).then(|| dims.within(d, along)).flatten();
         let map = match (on_d, numbers) {
             (Some(on_d), Some(numbers)) => {
                 let of = |&at: &u32| dims.map(numbers).get(at as usize).copied().unwrap_or(NONE);
@@ -196,15 +349,13 @@ impl Lower<'_> {
         let (fewest, most) = function.arity();
         if args.len() < fewest || args.len() > most {
             let takes = match (fewest, most) {
-                (a, b) if a == b => format!("{a}"),
-                (a, 255) => format!("{a} or more"),
-                (a, b) => format!("{a} to {b}"),
+                (a, b) if a == b => several(a, "argument"),
+                (a, 255) => format!("{a} or more arguments"),
+                (a, b) => format!("{a} to {b} arguments"),
             };
-            let message = format!(
-                "{} takes {takes} arguments, but {} are given",
-                function.name(),
-                args.len()
-            );
+            let name = function.name().to_uppercase();
+            let given = args.len();
+            let message = format!("{name} takes {takes}, but {given} {}", are_given(given));
             return fault(FindingKind::Arguments, span, message);
         }
         use Function as F;
@@ -284,9 +435,10 @@ impl Lower<'_> {
             );
         }
         let &[at] = args else {
+            let given = args.len();
             let message = format!(
-                "'{name}' is a lookup table and takes 1 argument, but {} are given",
-                args.len()
+                "'{name}' is a lookup table and takes 1 argument, but {given} {}",
+                are_given(given)
             );
             return fault(FindingKind::Arguments, span, message);
         };
@@ -346,9 +498,11 @@ impl Lower<'_> {
             // The third argument is how many stocks there are one after
             // another.
             if !(3..=4).contains(&args.len()) {
+                let given = args.len();
                 let message = format!(
-                    "{name} takes 3 or 4 arguments, but {} are given",
-                    args.len()
+                    "{} takes 3 or 4 arguments, but {given} {}",
+                    name.to_uppercase(),
+                    are_given(given)
                 );
                 return fault(FindingKind::Arguments, span, message);
             }
@@ -358,14 +512,17 @@ impl Lower<'_> {
                 return fault(
                     FindingKind::Unsupported,
                     span,
-                    format!("{name}'s order has to be a number"),
+                    format!("{}'s order has to be a number", name.to_uppercase()),
                 );
             };
             if n.fract() != 0.0 || !(1.0..=most).contains(&n) {
                 return fault(
                     FindingKind::Arguments,
                     span,
-                    format!("{name}'s order has to be a whole number from 1 to {most}"),
+                    format!(
+                        "{}'s order has to be a whole number from 1 to {most}",
+                        name.to_uppercase()
+                    ),
                 );
             }
             target = match name {
@@ -389,7 +546,7 @@ impl Lower<'_> {
             return fault(
                 FindingKind::Arguments,
                 span,
-                format!("{name} is given no arguments"),
+                format!("{} is given no arguments", name.to_uppercase()),
             );
         }
         self.instance(cx, (own, model), &given, read, span)
@@ -482,4 +639,17 @@ impl Lower<'_> {
         };
         exprs.unary(unary, arg(0))
     }
+}
+
+/// So many of a thing: `1 argument`, `2 arguments`.
+pub fn several(n: usize, what: &str) -> String {
+    match n {
+        1 => format!("1 {what}"),
+        n => format!("{n} {what}s"),
+    }
+}
+
+/// That so many are given.
+pub fn are_given(n: usize) -> &'static str {
+    if n == 1 { "is given" } else { "are given" }
 }

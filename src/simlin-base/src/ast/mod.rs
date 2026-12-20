@@ -73,26 +73,6 @@ impl Ast<Expr0> {
             }
         }
     }
-
-    /// Render the equation as LaTeX using raw identifiers (canonicalized).
-    pub fn to_latex(&self) -> String {
-        match self {
-            Ast::Scalar(expr) => latex_eqn_expr0(expr),
-            Ast::ApplyToAll(_, _expr) => "TODO(array)".to_owned(),
-            Ast::Arrayed(..) => "TODO(array)".to_owned(),
-        }
-    }
-
-    /// Render the equation as LaTeX with `\htmlData{eqnloc=…}` source-range
-    /// annotations on every node (see [`latex_eqn_expr0_annotated`]). Requires
-    /// KaTeX's `trust` option (scoped to `\htmlData`) to render.
-    pub fn to_latex_annotated(&self) -> String {
-        match self {
-            Ast::Scalar(expr) => latex_eqn_expr0_annotated(expr),
-            Ast::ApplyToAll(_, _expr) => "TODO(array)".to_owned(),
-            Ast::Arrayed(..) => "TODO(array)".to_owned(),
-        }
-    }
 }
 
 impl Ast<Expr2> {
@@ -1436,22 +1416,15 @@ pub(crate) fn latex_eqn(expr: &Expr2) -> String {
     render_latex(expr, false)
 }
 
-/// Render an Expr0 (pre-lowering) AST node as LaTeX.
+/// An equation as LaTeX, its names canonical; `None` for a text that is no
+/// equation, or is empty.
 ///
-/// Variable names are canonicalized (lowercased with underscores) to match
-/// the Expr2-based [`latex_eqn`]. This avoids needing the full lowering
-/// pipeline just for LaTeX display.
-pub(crate) fn latex_eqn_expr0(expr: &Expr0) -> String {
-    render_latex(expr, false)
-}
-
-/// Like [`latex_eqn_expr0`], but every node carries a `\htmlData` source-range
-/// annotation -- see [`render_latex`].
-///
-/// This is what the FFI's `simlin_model_get_latex_equation` returns; rendering
-/// the result requires enabling KaTeX's `trust` option, scoped to `\htmlData`.
-pub(crate) fn latex_eqn_expr0_annotated(expr: &Expr0) -> String {
-    render_latex(expr, true)
+/// `annotate` gives every node a `\htmlData{eqnloc=…}` of its place in the text,
+/// so that a click in the rendered equation finds its source. To render those
+/// takes KaTeX's `trust` option, scoped to `\htmlData`.
+pub fn equation_to_latex(text: &str, annotate: bool) -> Option<String> {
+    let expr = Expr0::new(text, crate::lexer::LexerType::Equation).ok()??;
+    Some(render_latex(&expr, annotate))
 }
 
 #[test]
@@ -1484,9 +1457,10 @@ fn test_latex_eqn_binary_op_strings() {
 
 #[test]
 fn test_latex_eqn_expr0() {
-    use crate::lexer::LexerType;
-    let render =
-        |eqn: &str| latex_eqn_expr0(&Expr0::new(eqn, LexerType::Equation).unwrap().unwrap());
+    let render = |eqn: &str| equation_to_latex(eqn, false).unwrap();
+    for text in ["", "a +", "10, 20, 30"] {
+        assert_eq!(equation_to_latex(text, false), None, "{text:?}");
+    }
 
     // the fixed operator tokens (same set as test_latex_eqn_binary_op_strings,
     // but via the Expr0 path)
@@ -1629,29 +1603,27 @@ fn test_latex_eqn() {
 
 #[test]
 fn test_latex_eqn_expr0_annotated() {
-    use crate::lexer::LexerType;
-
-    let parse = |eqn: &str| Expr0::new(eqn, LexerType::Equation).unwrap().unwrap();
+    let render = |eqn: &str| equation_to_latex(eqn, true).unwrap();
 
     // `incidents * avg` -- identifiers get `eqnloc`; the `*` operator gap " * "
     // (`[9,12)`) gets `oploc`, which the consumer trims to the `\cdot` itself.
     assert_eq!(
         "\\htmlData{eqnloc=0_15}{\\htmlData{eqnloc=0_9}{\\mathrm{incidents}} \\htmlData{oploc=9_12}{\\cdot} \\htmlData{eqnloc=12_15}{\\mathrm{avg}}}",
-        latex_eqn_expr0_annotated(&parse("incidents * avg"))
+        render("incidents * avg")
     );
 
     // `not running` -- the `\neg` glyph's `oploc` spans `[0,4)` ("not "); the
     // consumer trims that to "not" for caret placement.
     assert_eq!(
         "\\htmlData{eqnloc=0_11}{\\htmlData{oploc=0_4}{\\neg }\\htmlData{eqnloc=4_11}{\\mathrm{running}}}",
-        latex_eqn_expr0_annotated(&parse("not running"))
+        render("not running")
     );
 
     // identifier underscores are escaped as `\_` inside `\mathrm`; the `+`
     // operator gap " + " (`[3,6)`) gets `oploc`.
     assert_eq!(
         "\\htmlData{eqnloc=0_7}{\\htmlData{eqnloc=0_3}{\\mathrm{a\\_b}} \\htmlData{oploc=3_6}{+} \\htmlData{eqnloc=6_7}{\\mathrm{c}}}",
-        latex_eqn_expr0_annotated(&parse("a_b + c"))
+        render("a_b + c")
     );
 
     // function call -- each argument is itself annotated; the call's range
@@ -1659,25 +1631,25 @@ fn test_latex_eqn_expr0_annotated() {
     // trimmed.
     assert_eq!(
         "\\htmlData{eqnloc=0_9}{\\operatorname{min}(\\htmlData{eqnloc=4_5}{\\mathrm{a}}, \\htmlData{eqnloc=7_8}{\\mathrm{b}})}",
-        latex_eqn_expr0_annotated(&parse("min(a, b)"))
+        render("min(a, b)")
     );
 
     // a fixed operator (`mod` -> `\bmod`); its `oploc` spans the gap " mod "
     assert_eq!(
         "\\htmlData{eqnloc=0_7}{\\htmlData{eqnloc=0_1}{\\mathrm{a}} \\htmlData{oploc=1_6}{\\bmod} \\htmlData{eqnloc=6_7}{\\mathrm{b}}}",
-        latex_eqn_expr0_annotated(&parse("a mod b"))
+        render("a mod b")
     );
 
     // precedence parentheses are added outside the inner node's annotation;
     // the outer `*`'s `oploc` (`[6,10)` = ") * ") will be trimmed past the `)`.
     assert_eq!(
         "\\htmlData{eqnloc=1_11}{(\\htmlData{eqnloc=1_6}{\\htmlData{eqnloc=1_2}{\\mathrm{a}} \\htmlData{oploc=2_5}{+} \\htmlData{eqnloc=5_6}{\\mathrm{b}}}) \\htmlData{oploc=6_10}{\\cdot} \\htmlData{eqnloc=10_11}{\\mathrm{c}}}",
-        latex_eqn_expr0_annotated(&parse("(a + b) * c"))
+        render("(a + b) * c")
     );
 }
 
-/// All THREE LaTeX printers must group a transpose operand, not just the `Expr2`
-/// one. `latex_eqn_expr0_annotated` backs the FFI `simlin_model_get_latex_equation`,
+/// Every tier's LaTeX must group a transpose operand, annotated or not, not just
+/// `Expr2`'s. The annotated `Expr0` backs the FFI `simlin_model_get_latex_equation`,
 /// so an ungrouped operand is what a user sees rendered: `(a + b)'` displayed as
 /// `a + b^T` claims the model transposes `b` alone.
 #[test]
@@ -1689,22 +1661,22 @@ fn test_latex_printers_group_the_transpose_operand() {
     let sum = parse("(a + b)'");
     assert_eq!(
         "(\\mathrm{a} + \\mathrm{b})^T",
-        latex_eqn_expr0(&sum),
-        "latex_eqn_expr0 must parenthesize a non-atomic transpose operand"
+        render_latex(&sum, false),
+        "a non-atomic transpose operand has parentheses"
     );
     assert!(
-        latex_eqn_expr0_annotated(&sum).contains("})^T"),
-        "latex_eqn_expr0_annotated must parenthesize too, got {}",
-        latex_eqn_expr0_annotated(&sum)
+        render_latex(&sum, true).contains("})^T"),
+        "and so it has annotated, got {}",
+        render_latex(&sum, true)
     );
 
     // A transpose of a PREFIX unary is the same hazard one level down: `(-a)'`
     // rendered as `-a^T` reads as negating the transpose.
     let negated = t_op1(UnaryOp::Transpose, t_op1(UnaryOp::Negative, t_var("a")));
-    assert_eq!("(-\\mathrm{a})^T", latex_eqn_expr0(&negated));
+    assert_eq!("(-\\mathrm{a})^T", render_latex(&negated, false));
 
     // An atom needs no parens.
-    assert_eq!("\\mathrm{a}^T", latex_eqn_expr0(&parse("a'")));
+    assert_eq!("\\mathrm{a}^T", render_latex(&parse("a'"), false));
 }
 
 /// The `Expr2` LaTeX printer's transpose arm must group a prefix-unary operand,
@@ -1757,7 +1729,7 @@ fn test_latex_printers_agree_on_if_under_an_operator() {
         .unwrap();
 
     assert_eq!(
-        latex_eqn_expr0(&expr0),
+        render_latex(&expr0, false),
         latex_eqn(&sum2),
         "the two LaTeX printers must parenthesize an `If` operand identically"
     );

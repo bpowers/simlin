@@ -32,7 +32,8 @@ fn an_element_name_is_its_position_in_the_dimension_that_owns_it() {
     // Rows: an element of one dimension; an element a subrange holds too,
     // which is the position in the dimension that owns it, the largest
     // (`element_owners`; which dimension Vensim takes is unverified); and a
-    // name that is an element and a variable, which is the variable.
+    // name that is an element and a variable, which is the variable; and one
+    // that is no word, whose path is in quotes as a whole.
     let rows = [
         ("DimA: A, B, C ~~|\nx = B ~~|\n", "DimA.B"),
         (
@@ -40,6 +41,18 @@ fn an_element_name_is_its_position_in_the_dimension_that_owns_it() {
             "DimA.A2",
         ),
         ("DimA: A, B, C ~~|\nB = 4 ~~|\nx = B ~~|\n", "B"),
+        (
+            "Age: \"0-4\", \"5th\", old ~~|\nx = \"0-4\" ~~|\n",
+            "\"Age\u{b7}0-4\"",
+        ),
+        (
+            "Age: \"0-4\", \"5th\", old ~~|\nx = \"5th\" ~~|\n",
+            "\"Age\u{b7}5th\"",
+        ),
+        (
+            "Age: \"1.5\", old ~~|\nx = \"1.5\" ~~|\n",
+            "\"Age\u{b7}1.5\"",
+        ),
     ];
     for (source, equation) in rows {
         assert_eq!(equation_of(source, "x"), equation, "{source}");

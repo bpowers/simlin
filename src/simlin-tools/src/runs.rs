@@ -8,20 +8,16 @@
 //! A run is its [`RunPlan`] -- what it changed from the model -- and the
 //! results that plan produced at a revision. A plan is data: values set on
 //! constants (each from a time on, or from the start), replacement equations,
-//! and run specs. Values are VM overrides, applied without recompiling, and
-//! so are run specs: the compiled program does not depend on them, so the
-//! model's own program runs under the plan's (`Vm::with_specs`). A
-//! replacement equation stages a copy of the datamodel on the host's database
-//! (`SimlinDb::sync_staged`), compiles and runs it, and restores
-//! (`SimlinDb::restore`) exactly as a dry-run patch does, so the project is
-//! never changed and unchanged variables keep their compiled fragments. (A
-//! model with a conveyor or a queue stages a spec change too: its expansion
-//! reads the specs.)
+//! and run specs. Values are given to a run of the compiled model, and so are
+//! run specs: the program does not depend on them (`Simulation::run_under`). A
+//! replacement equation is in a copy of the project that is compiled for the run
+//! (`planned_project`), so the project is never changed. (A model with a
+//! conveyor or a queue has a spec change in a copy too: its expansion reads the
+//! specs.)
 //!
 //! A run is fresh while the model has what the run simulated: the project as
 //! a simulation reads it, without its diagrams, notes and units
-//! (`db::simulation_key`, taken from the salsa sync's own extraction of what
-//! the compiler reads). The revision alone cannot say, since a layout edit
+//! (`simulation::key`). The revision alone cannot say, since a layout edit
 //! advances it and changes no run. The current run is cached for its key, and
 //! a named run keeps the key and revision it was made at, so a reader can tell
 //! a run of the model as it was from one of the model as it is.
@@ -35,10 +31,11 @@
 //! the agent's `list_runs` does, and forgets one when the person discards it,
 //! after which no tool reads it.
 //!
-//! A run is made without the LTM overlay. Its loops are analyzed on demand by
-//! replaying its plan under the overlay ([`execute_then`], `loops`), and the
+//! A run is made without loop scores. Its loops are analyzed on demand by
+//! replaying its plan with them ([`execute_with_loops`], `loops`), and the
 //! analysis is kept with the run.
 
+use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
 
 use indexmap::IndexMap;
@@ -49,11 +46,11 @@ use serde::{Deserialize, Serialize};
 use simlin_base::common::{Canonical, Ident};
 use simlin_base::datamodel::{self, Equation, Variable};
 use simlin_base::results::{Results, written, written_count, written_rows};
-use simlin_engine::db::{DiagnosticSeverity, LtmOverlay, SimlinDb, SourceProject, simulation_key};
+use simlin_engine::db::{DiagnosticSeverity, SimlinDb, SourceProject};
 use simlin_engine::simulation::{self, Simulation, diagnostics};
 
 use super::evidence::{QUOTE_CHARS, window};
-use super::loops::LoopAnalysis;
+use super::loops::{LoopAnalysis, with_discovery_mode};
 use super::outline::IntegrationMethod;
 use super::{Session, ToolError, Workspace, resolve_model};
 
@@ -587,7 +584,7 @@ pub(crate) fn list_runs(
     ws: &Workspace<'_>,
     _input: ListRunsInput,
 ) -> Result<ListRunsOutput, ToolError> {
-    let model = resolve_model(ws.project, ws.db, &session.model_name)?.model;
+    let model = resolve_model(ws.project, &session.model_name)?;
     let mut output = ListRunsOutput {
         revision: ws.revision,
         runs: session.runs.listing(ws.project, ws.revision, Some(model)),
@@ -640,7 +637,7 @@ impl RunStore {
         match self.key {
             Some((at, key)) if at == revision => key,
             _ => {
-                let key = simulation_key(project);
+                let key = simulation::key(project);
                 self.key = Some((revision, key));
                 key
             }
@@ -841,100 +838,67 @@ pub(crate) fn execute(
     model: &datamodel::Model,
     plan: &RunPlan,
 ) -> Result<Results, RunFailure> {
-    execute_then(ws, model, plan, LtmOverlay::Off, |_, _, _| ()).map(|(results, ())| results)
+    let project = planned_project(ws.project, &model.name, plan)?;
+    let compiled = Simulation::compile(&project, &model.name);
+    simulate(compiled, ws.project, &project, model, plan, ws.waiting)
 }
 
-/// [`execute`] compiled under `overlay`, calling `after` with the database,
-/// the project the run compiled and its results while the database still
-/// holds that project: for a plan that stages, the staged copy, which an
+/// [`execute`] with the scores of the model's loops, every link's of them
+/// (`loops::with_discovery_mode`), calling `after` with the database, the
+/// project the run compiled and its results while the database holds that
+/// project: for a plan that replaces equations, a copy that has them, which an
 /// analysis of the run reads the structure of.
-///
-/// A plan that stages ([`RunPlan::stages`]) stages a copy of the datamodel,
-/// compiles it, and restores the database to the project before returning,
-/// whatever the outcome (a panic included, from [`Staging`]'s drop); `after`
-/// may change the database's inputs other than the project's contents (a
-/// mode flag), and must set them back itself.
-pub(crate) fn execute_then<T>(
+pub(crate) fn execute_with_loops<T>(
     ws: &mut Workspace<'_>,
     model: &datamodel::Model,
     plan: &RunPlan,
-    overlay: LtmOverlay,
     after: impl FnOnce(&mut SimlinDb, SourceProject, &Results) -> T,
 ) -> Result<(Results, T), RunFailure> {
-    let specs = super::changes::effective_specs(ws.project, model).clone();
-    let waiting = ws.waiting;
-    if plan.stages(ws.project, &model.name) {
-        let staged = staged_project(ws.project, &model.name, plan)?;
-        let staging = Staging::new(ws.db, ws.project, &staged);
-        let source_project = staging.source_project;
-        let results = simulate(
-            &mut *staging.db,
-            source_project,
-            &staged,
-            model,
-            &specs,
-            plan,
-            true,
-            overlay,
-            waiting,
-        )?;
-        let analysis = after(&mut *staging.db, source_project, &results);
-        return Ok((results, analysis));
-    }
-    let source_project = ws
-        .db
-        .current_source_project()
-        .ok_or_else(|| "the project has not been compiled".to_string())?;
-    let results = simulate(
-        ws.db,
-        source_project,
-        ws.project,
-        model,
-        &specs,
-        plan,
-        false,
-        overlay,
-        waiting,
-    )?;
-    let analysis = after(ws.db, source_project, &results);
-    Ok((results, analysis))
+    let project = planned_project(ws.project, &model.name, plan)?;
+    let (mut db, source_project) = ws.loops_db(&project);
+    with_discovery_mode(&mut db, source_project, true, |db| {
+        let compiled = Simulation::with_loops(db, source_project, &project, &model.name);
+        let results = simulate(compiled, ws.project, &project, model, plan, ws.waiting)?;
+        let analysis = after(db, source_project, &results);
+        Ok((results, analysis))
+    })
 }
 
-/// Compile `model` in `project` (the one `source_project` holds, `staged`
-/// when it is a staged copy with `plan`'s equations and specs) under
-/// `overlay`, and run it under `plan`'s specs and values, a slice at a time.
-/// `specs` are the model's own, which `plan`'s override, and what a run's
-/// cost is held against.
-#[allow(clippy::too_many_arguments)]
-fn simulate(
-    db: &mut SimlinDb,
-    source_project: SourceProject,
-    project: &datamodel::Project,
-    model: &datamodel::Model,
-    specs: &datamodel::SimSpecs,
+/// The project that a plan's run compiles: `project` itself, unless the plan
+/// changes more than what a run is given.
+fn planned_project<'p>(
+    project: &'p datamodel::Project,
+    model_name: &str,
     plan: &RunPlan,
-    staged: bool,
-    overlay: LtmOverlay,
+) -> Result<Cow<'p, datamodel::Project>, String> {
+    if plan.stages(project, model_name) {
+        staged_project(project, model_name, plan).map(Cow::Owned)
+    } else {
+        Ok(Cow::Borrowed(project))
+    }
+}
+
+/// Run `model` as it was `compiled` in `planned`, the project `plan` makes of
+/// `project`, under `plan`'s specs and values, a slice at a time. What the run
+/// costs is held against the model's own specs.
+fn simulate(
+    compiled: simlin_base::Result<Simulation>,
+    project: &datamodel::Project,
+    planned: &datamodel::Project,
+    model: &datamodel::Model,
+    plan: &RunPlan,
     waiting: Option<&(dyn Fn() -> bool + Sync)>,
 ) -> Result<Results, RunFailure> {
+    let specs = super::changes::effective_specs(project, model);
     let own = simlin_base::results::Specs::from(specs);
     let run = simlin_base::results::Specs::from(&plan.specs.applied_to(specs));
     // Specs a plan changed are an agent's; the model's own run as they are.
     if let Some(reason) = no_run(&run).filter(|_| !plan.specs.is_empty()) {
         return Err(RunFailure::from(format!("under its specs, {reason}")));
     }
-    let run = build_run_under(
-        db,
-        source_project,
-        project,
-        &model.name,
-        overlay,
-        &own,
-        Some(run),
-    )
-    .map_err(|err| match err {
-        Unbuilt::Compile(err) if staged => {
-            refusal_reason(db, source_project, project, &model.name, &err)
+    let run = run_under(compiled, &own, Some(run)).map_err(|err| match err {
+        Unbuilt::Compile(err) if !std::ptr::eq(project, planned) => {
+            refusal_reason(planned, &model.name, &err)
         }
         Unbuilt::Compile(err) => describe(&err),
         Unbuilt::Cost(reason) => reason,
@@ -960,19 +924,7 @@ pub(crate) fn execute_values<T: Send>(
 ) -> Result<Vec<Result<T, String>>, ToolError> {
     debug_assert!(plans.iter().all(RunPlan::only_sets_values));
     ws.yield_point()?;
-    let Some(source_project) = ws.db.current_source_project() else {
-        return Ok(plans
-            .iter()
-            .map(|_| Err("the project has not been compiled".to_string()))
-            .collect());
-    };
-    let simulation = match Simulation::compile(
-        ws.db,
-        source_project,
-        ws.project,
-        &model.name,
-        LtmOverlay::Off,
-    ) {
+    let simulation = match Simulation::compile(ws.project, &model.name) {
         Ok(simulation) => simulation,
         Err(err) => return Ok(plans.iter().map(|_| Err(describe(&err))).collect()),
     };
@@ -1107,34 +1059,26 @@ pub(crate) enum Unbuilt {
     Cost(String),
 }
 
-/// A run of `model_name` in `project`, compiled on `db` (synced to it) under
-/// `overlay` -- unless it would cost more than a run may, measured against
-/// `own`, the model's own specs, before it takes room for its results.
+/// A run of `model_name` in `project`, unless it would cost more than a run may,
+/// measured against `own`, the model's own specs, before it takes room for its
+/// results.
 pub(crate) fn build_run(
-    db: &mut SimlinDb,
-    source_project: SourceProject,
     project: &datamodel::Project,
     model_name: &str,
-    overlay: LtmOverlay,
     own: &simlin_base::results::Specs,
 ) -> Result<simulation::Run, Unbuilt> {
-    build_run_under(db, source_project, project, model_name, overlay, own, None)
+    run_under(Simulation::compile(project, model_name), own, None)
 }
 
-/// [`build_run`], to run under `run` when given in place of the specs the
-/// model has: a plan's specs, on a model whose program does not depend on them
-/// ([`RunPlan::stages`] says which).
-fn build_run_under(
-    db: &mut SimlinDb,
-    source_project: SourceProject,
-    project: &datamodel::Project,
-    model_name: &str,
-    overlay: LtmOverlay,
+/// A run of what was `compiled`, under `run` when given in place of the specs
+/// the model has: a plan's specs, on a model whose program does not depend on
+/// them ([`RunPlan::stages`] says which).
+fn run_under(
+    compiled: simlin_base::Result<Simulation>,
     own: &simlin_base::results::Specs,
     run: Option<simlin_base::results::Specs>,
 ) -> Result<simulation::Run, Unbuilt> {
-    let simulation = Simulation::compile(db, source_project, project, model_name, overlay)
-        .map_err(Unbuilt::Compile)?;
+    let simulation = compiled.map_err(Unbuilt::Compile)?;
     // One that takes no other specs runs under its own; a plan that changes
     // them staged a copy that has them.
     let run = run
@@ -1284,40 +1228,6 @@ fn three_digits(x: f64, whole: fn(f64) -> f64) -> f64 {
     format!("{digits}e{last}").parse().unwrap_or(x)
 }
 
-/// The host's database staged on a copy of its project, for a run that
-/// changes what compiles; restored to the project when dropped, whatever the
-/// run did, a panic included.
-pub(crate) struct Staging<'a> {
-    pub(crate) db: &'a mut SimlinDb,
-    project: &'a datamodel::Project,
-    prev: Option<Option<simlin_engine::db::PersistentSyncState>>,
-    pub(crate) source_project: SourceProject,
-}
-
-impl<'a> Staging<'a> {
-    pub(crate) fn new(
-        db: &'a mut SimlinDb,
-        project: &'a datamodel::Project,
-        staged: &datamodel::Project,
-    ) -> Staging<'a> {
-        let (source_project, prev) = db.sync_staged(staged);
-        Staging {
-            db,
-            project,
-            prev: Some(prev),
-            source_project,
-        }
-    }
-}
-
-impl Drop for Staging<'_> {
-    fn drop(&mut self) {
-        if let Some(prev) = self.prev.take() {
-            self.db.restore(self.project, prev);
-        }
-    }
-}
-
 /// `project` with `plan`'s equations and specs applied to `model_name`.
 fn staged_project(
     project: &datamodel::Project,
@@ -1418,14 +1328,12 @@ pub(crate) fn has_table(var: &Variable) -> bool {
 /// Why a staged plan does not compile: the errors the staged model's
 /// diagnostics report, else the build's own error.
 fn refusal_reason(
-    db: &SimlinDb,
-    source_project: SourceProject,
     project: &datamodel::Project,
     model_name: &str,
     err: &simlin_base::common::Error,
 ) -> String {
     let model = simlin_base::canonicalize(model_name);
-    let reasons: Vec<String> = diagnostics(db, source_project, project, LtmOverlay::Off)
+    let reasons: Vec<String> = diagnostics(project)
         .iter()
         .filter(|d| {
             d.severity == DiagnosticSeverity::Error

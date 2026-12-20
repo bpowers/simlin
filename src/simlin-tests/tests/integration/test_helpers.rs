@@ -94,7 +94,7 @@ pub fn simulated(project: &datamodel::Project) -> Results {
 
 /// [`simulated`], or why there is no run of it.
 pub fn try_simulated(project: &datamodel::Project) -> simlin_base::Result<Results> {
-    let mut run = Simulation::compile_alone(project, "main")?.run()?;
+    let mut run = Simulation::compile(project, "main")?.run()?;
     run.run_to_end()?;
     Ok(run.into_results())
 }

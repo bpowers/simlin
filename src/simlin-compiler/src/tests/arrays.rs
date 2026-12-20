@@ -99,7 +99,7 @@ fn what_a_reference_reads() {
             // A number for a subscript, a fraction of one, and one below the
             // first.
             ("y = x[2] * 100 + x[2.9] * 10 + x[0]", "y", &[221.0]),
-            ("y = x[b] + b", "y", &[4.0]),
+            ("y = x[b] + D.b", "y", &[4.0]),
             ("y = R.q * 10 + D.c", "y", &[23.0]),
             // By the place of the equation's dimension, or by the number where
             // it has none of that place.

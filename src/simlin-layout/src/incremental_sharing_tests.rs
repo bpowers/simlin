@@ -60,8 +60,8 @@ fn a_layout_sync_shares_every_element_it_leaves_in_place() {
     let old = old.clone();
     // The layout lays every element out afresh, as a host's diagram sync
     // does after each edit.
-    let synced = super::incremental_layout(&old, &copy, "main", &patch.models[0], None)
-        .expect("the layout syncs");
+    let synced =
+        super::incremental_layout(&old, &copy, "main", &patch.models[0]).expect("the layout syncs");
     copy.models[0].views[0] = View::StockFlow(synced);
 
     let moved = changed_by(
