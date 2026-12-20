@@ -14,6 +14,7 @@ use super::score::{self, Saved, Scores};
 use super::search::{Ask, Search};
 use super::settled::{self, Seen};
 use super::split::Role;
+use crate::dims::NONE;
 use crate::finding::Finding;
 use crate::function::Function;
 use crate::ir::{ArrayFunction, Op, VarId};
@@ -81,6 +82,10 @@ pub struct Loop {
     /// Whether any other loop is in its group; alone, its share is one whatever
     /// it does.
     pub competes: bool,
+    /// Whether there is a rule for its score. A loop that has none
+    /// ([`super::conveyors`]) is never among those of a run, and is one of the
+    /// structure.
+    pub scored: bool,
 }
 
 /// Loops through the same variables by the same ways, whatever the elements:
@@ -109,6 +114,8 @@ pub struct Family {
     pub mean: f64,
     /// Their scores together, which in several groups is the mean too.
     pub score: Vec<f64>,
+    /// Whether there is a rule for their scores ([`Loop::scored`]).
+    pub scored: bool,
 }
 
 /// Variables that all feed each other, whose loops compete.
@@ -156,6 +163,8 @@ pub struct Loops {
     /// strongest at each row, as far as they were found by following the
     /// strongest links there, and shares are of those that were seen.
     pub complete: bool,
+    /// Whether there may be loops besides that have no score.
+    pub unscored: bool,
 }
 
 /// A search for loops, to be gone on with until it is done, or to stop at any
@@ -165,7 +174,13 @@ pub struct LoopSearch {
     search: Search,
     saved: Saved,
     structure: bool,
+    /// Every step of the ways that have scores, where some have none.
+    scored: Option<HashSet<Hop>>,
 }
+
+/// A step of a loop: its ends, and the variable that it goes through if nobody sees
+/// that.
+type Hop = (u32, u32, u32);
 
 impl LoopSearch {
     /// Begins to look for the loops of a run. One in which no stock moves has
@@ -202,6 +217,7 @@ impl LoopSearch {
             ready,
             saved: scores.saved,
             structure: false,
+            scored: None,
         })
     }
 
@@ -232,6 +248,10 @@ impl LoopSearch {
         let ask = Ask::of_structure();
         Ok(LoopSearch {
             search: Search::new(ready.edges(&scores), &nodes, ask),
+            scored: ready
+                .links
+                .has_unscored()
+                .then(|| ready.scored(&scores, &nodes)),
             ready,
             saved,
             structure: true,
@@ -262,9 +282,10 @@ impl LoopSearch {
             search,
             saved,
             structure,
+            scored,
         } = self;
         let found = search.finish(&ready.variables(kept));
-        ready.report(found, saved, structure)
+        ready.report(found, saved, structure, scored.as_ref())
     }
 }
 
@@ -287,24 +308,53 @@ impl Ready {
 
     /// The links that acted, to search for loops.
     fn edges(&self, scores: &Scores) -> Edges {
+        self.edges_of(scores, |_| true)
+    }
+
+    /// The same of the links that are scored in some ways.
+    fn edges_of(&self, scores: &Scores, is_wanted: impl Fn(How) -> bool) -> Edges {
         let mut edges = Edges::new(scores.rows, scores.signs);
-        for (i, l) in self.links.links.iter().enumerate() {
-            if l.from != l.to {
-                let series = scores.series(i).iter().copied();
-                edges.push(l.from, l.to, Of::Link(i as u32), series);
+        for m in self.links.moves.iter().filter(|m| is_wanted(m.how)) {
+            for i in m.links.0..m.links.1 {
+                let l = &self.links.links[i as usize];
+                if l.from != l.to {
+                    let series = scores.series(i as usize).iter().copied();
+                    edges.push(l.from, l.to, Of::Link(i), series);
+                }
             }
         }
         edges
     }
 
+    /// The steps that every way with a score is made of, given what sign each link
+    /// has.
+    fn scored(&self, scores: &Scores, nodes: &[Node]) -> HashSet<Hop> {
+        let mut budget = Budget::new(Ask::of_structure().work);
+        let edges = self.edges_of(scores, |how| how != How::Unscored);
+        let (edges, _) = collapse(edges, nodes, &mut budget);
+        (0..edges.len() as u32)
+            .map(|e| self.hop(&edges, e))
+            .collect()
+    }
+
+    fn hop(&self, edges: &Edges, e: u32) -> Hop {
+        let e = e as usize;
+        let through = match edges.of[e] {
+            Of::Through(last) => self.owner[last as usize].0,
+            _ => NONE,
+        };
+        (edges.from[e], edges.to[e], through)
+    }
+
     /// Whether a variable is a node of its own though nobody wrote it: a
     /// reduction in an equation, or a function that gives an array. Without one,
-    /// what each reads and what reads it would be linked each to each.
+    /// what each reads and what reads it would be linked each to each. An option of a
+    /// conveyor is one too, so that a loop through it is not one with those beside it.
     fn is_joint(&self, v: VarId) -> bool {
         let flat = self.compiled.flat();
         let is_array = |x| matches!(flat.exprs.op(x), Op::Array(..));
         let mut equations = flat.equations(flat.var(v).equations).iter();
-        matches!(self.roles[v.0 as usize], Role::Reducer(_))
+        matches!(self.roles[v.0 as usize], Role::Reducer(_) | Role::Option(_))
             || equations.any(|e| is_array(e.x)) && !flat.is_inside(v)
     }
 
@@ -377,7 +427,7 @@ impl Ready {
             for l in &self.links.links[m.links.0 as usize..m.links.1 as usize] {
                 match m.how {
                     How::Sum => *scale.entry(l.to).or_default() += size(l.from),
-                    How::Stock => stocks.push(*l),
+                    How::Stock if self.is_stock(l.to) => stocks.push(*l),
                     _ => {}
                 }
             }
@@ -405,6 +455,7 @@ impl Ready {
         match (self.roles[v.0 as usize], self.is_written(place)) {
             (Role::Net | Role::Taken | Role::Part, _) | (_, true) => return None,
             (Role::Reducer(function), _) => return Some(function.name().into()),
+            (Role::Option(option), _) => return Some(option.name().into()),
             (Role::Model, _) => {}
         }
         let called = flat.called(v)?;
@@ -423,7 +474,21 @@ impl Ready {
         Some(function.map_or(called, |f| f.name().into()))
     }
 
-    fn report(&self, found: Found, saved: Saved, structure: bool) -> Loops {
+    fn report(
+        &self,
+        found: Found,
+        saved: Saved,
+        structure: bool,
+        scored: Option<&HashSet<Hop>>,
+    ) -> Loops {
+        let is_scored = |path: &[u32]| {
+            scored.is_none_or(|scored| {
+                let mut single = Vec::new();
+                found.edges.unfold(path, &mut single);
+                let mut hops = single.iter().map(|&e| self.hop(&found.edges, e));
+                hops.all(|hop| scored.contains(&hop))
+            })
+        };
         // Of a structure there is nothing to say of any row.
         let whole = |series: &[f64]| {
             if structure {
@@ -466,6 +531,7 @@ impl Ready {
                 share: whole(&c.share),
                 mean: c.mean,
                 competes: c.competes,
+                scored: is_scored(&c.path),
             }
         };
         let mut loops: Vec<Loop> = found.cycles.iter().map(tell).collect();
@@ -488,6 +554,7 @@ impl Ready {
                 share: whole(&f.share),
                 mean: f.mean,
                 score: whole(&f.score),
+                scored: is_scored(&f.path),
             });
         }
         for place in 0..self.owner.len() as u32 {
@@ -508,6 +575,7 @@ impl Ready {
             worth: found.worth,
             lines: found.lines.filter(|_| !self.links.cut),
             complete: found.complete && !self.links.cut,
+            unscored: self.links.has_unscored(),
         }
     }
 
@@ -643,6 +711,9 @@ pub struct Link {
     /// The same over the sum of the sizes of what every variable makes of that
     /// element: the shares of a target add up to one.
     pub share: Vec<f64>,
+    /// Whether there is a rule for its score. One that has none counts for nothing in
+    /// the shares of its target.
+    pub scored: bool,
 }
 
 /// Every link between a model's variables.
@@ -668,8 +739,18 @@ pub(crate) fn links_within(history: &History, ask: Ask) -> Result<Links, Box<Fin
     let (run, scores) = score::scores(&ready, history, ask.scores)?;
     let run = (history.step > 0).then_some((&run, None));
     let settled = settled::settled(&ready, &ready.nodes(), history, run)?;
-    let (settled, followed) = ready.made(&settled);
-    let (made, whole) = ready.made(&scores);
+    let scored = ready.links.has_unscored().then(|| {
+        let edges = ready.edges_of(&settled, |how| how != How::Unscored);
+        let (made, _) = ready.made(edges);
+        let ends = |(place, made): (u32, Made)| {
+            let to = ready.owner[place as usize].0;
+            made.into_keys().map(move |from| (from, to))
+        };
+        made.into_iter().flat_map(ends).collect::<HashSet<_>>()
+    });
+    let is_scored = |ends| scored.as_ref().is_none_or(|all| all.contains(&ends));
+    let (settled, followed) = ready.made(ready.edges(&settled));
+    let (made, whole) = ready.made(ready.edges(&scores));
     let flat = ready.compiled.flat();
     let mut links: BTreeMap<(u32, u32), Link> = BTreeMap::new();
     for (place, made) in settled {
@@ -681,6 +762,7 @@ pub(crate) fn links_within(history: &History, ask: Ask) -> Result<Links, Box<Fin
                 sign: Sign::None,
                 score: vec![0.0; scores.rows],
                 share: vec![0.0; scores.rows],
+                scored: is_scored((from, to)),
             });
             let (sign, _) = settled_sign((up.iter().sum(), down.iter().sum()));
             link.sign = link.sign.with(sign);
@@ -765,10 +847,10 @@ impl Ready {
     /// A variable makes what it does by all the ways there are: read as it is, and
     /// in each total that the equation has. Of the ways through a function the
     /// strongest counts, as in a loop.
-    fn made(&self, scores: &Scores) -> (Vec<(u32, Made)>, bool) {
+    fn made(&self, edges: Edges) -> (Vec<(u32, Made)>, bool) {
         let nodes = self.nodes();
         let mut budget = Budget::new(Ask::default().work);
-        let (edges, whole) = collapse(self.edges(scores), &nodes, &mut budget);
+        let (edges, whole) = collapse(edges, &nodes, &mut budget);
         let into = By::new(nodes.len(), edges.ends().map(|(from, to)| (to, from)));
         let mut totals: Map<u32, Made> = Map::default();
         let shown = (0..nodes.len() as u32).filter(|&p| nodes[p as usize].shown);

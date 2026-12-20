@@ -104,6 +104,9 @@ pub struct FlatConveyor {
     /// What leaves at its end if what another conveyor leaks onto it comes a step
     /// late; nothing if none of that comes at once.
     pub late: Vec<super::Equation>,
+    /// What its loops are scored by, over its dimensions: its net flow, and what
+    /// would leave at its end if what is on it were mixed. No run works them out.
+    pub for_loops: [super::Equation; 2],
 }
 
 /// What has been made so far for the conveyors of a flat project.
@@ -657,10 +660,12 @@ impl Lower<'_> {
             outflows: c.outflows.iter().map(|f| at(f.0)).collect(),
             fractions,
             late: Vec::new(),
+            for_loops: [(); 2].map(|()| self.equation(v, None, 0)),
         };
         self.flat.vars[belt.0 as usize].tables.0 = self.flat.conveyors.len() as u32;
         let number = self.flat.conveyors.len();
         self.flat.conveyors.push(made.clone());
+        self.flat.conveyors[number].for_loops = self.for_loops(&made).map_err(one)?;
         let start = self.at_most_full(&made, model, i, start).map_err(one)?;
 
         // It is what is on its belt. As the run starts it is its own equation, and
@@ -971,6 +976,24 @@ impl Lower<'_> {
         Ok(self.keep(equations))
     }
 
+    fn for_loops(&mut self, c: &FlatConveyor) -> Lowered<[super::Equation; 2]> {
+        let inflows = c.inflows.iter().map(|&v| Sum::Of(v)).reduce(|a, b| a + b);
+        let outflows = c.outflows.iter().map(|&v| Sum::Of(v));
+        let net = outflows.fold(inflows.unwrap_or(Sum::Number(0.0)), |net, out| net - out);
+        // A time is above 0, or there is no run: said here, it settles that more on it
+        // is more that leaves.
+        let mixed = Sum::Of(c.var) / Sum::Of(c.transit_time).or_none();
+        let var = self.flat.var(c.var);
+        let (scope, dims) = (var.scope, var.dims.clone());
+        let mut one = |sum: Sum| -> Lowered<super::Equation> {
+            self.text = None;
+            let cx = self.start(scope, c.var, &dims, None);
+            let x = self.sum(&cx, &sum)?;
+            Ok(self.equation(c.var, None, x))
+        };
+        Ok([one(net)?, one(mixed)?])
+    }
+
     /// What leaves by each outflow, which the belt says. What leaks from the last
     /// slat of another conveyor beside this one leaves here with the rest of it. Gives
     /// what leaves at the end without that, if there is any.
@@ -1053,13 +1076,13 @@ impl Lower<'_> {
             // What leaves in this step makes room in it, leaks too: "inflow volume =
             // MIN((Capacity - Conveyor)/DT + total outflow volume, explicit inflow
             // volume)" (isee's help, "Flow prioritization").
-            let mut held = Sum::Of(c.belt);
+            let mut held = Sum::Of(c.var);
             for &flow in &c.outflows {
-                held = held - Sum::Of(self.moved(flow)?);
+                held = held - Sum::Of(flow) * DT;
             }
             let mut left = Sum::Of(capacity) - held;
             for &flow in &theirs {
-                left = left - Sum::Of(self.moved(flow)?);
+                left = left - Sum::Of(flow) * DT;
             }
             // On one that is full there is none, and not what rounding leaves, or a
             // speck of material would hold a place on it.

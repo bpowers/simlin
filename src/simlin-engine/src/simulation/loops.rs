@@ -1389,6 +1389,7 @@ fn of_structure(detected: &crate::db::DetectedLoopsResult) -> LoopAnalysis {
             share: Vec::new(),
             mean: 0.0,
             score: Vec::new(),
+            scored: false,
         }
     };
     let group = |(i, p): (usize, &crate::ltm_finding::DiscoveredPartition)| Group {
@@ -1414,6 +1415,7 @@ fn of_structure(detected: &crate::db::DetectedLoopsResult) -> LoopAnalysis {
             worth: detected.loops.len(),
             lines: None,
             complete: false,
+            unscored: true,
         },
     };
     LoopAnalysis {

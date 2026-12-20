@@ -257,6 +257,7 @@ impl<'a> Machine<'a> {
                     put(i, f64::from(u8::from(acts)));
                 }
             }
+            How::Unscored => {}
             How::Lag(time) => {
                 for (i, l) in numbered {
                     // Until the first value taken comes out, the target holds
