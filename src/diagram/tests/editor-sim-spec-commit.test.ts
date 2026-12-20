@@ -38,12 +38,6 @@ rs.mock('../ModelPropertiesDrawer', () => ({
   },
 }));
 
-rs.mock('../drawing/Canvas', () => ({
-  __esModule: true,
-  Canvas: () => null,
-  inCreationUid: -2,
-}));
-
 import { Editor, type EditorProps } from '../Editor';
 
 function makeSnapshot(stop = 100): ProjectSnapshot {

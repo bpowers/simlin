@@ -3,7 +3,8 @@
 // Version 2.0, that can be found in the LICENSE file.
 
 /**
- * The in-page DOM probe the diagram-editing journeys read the canvas through:
+ * The in-page DOM probe the diagram-editing journeys read the old diagram
+ * editor's canvas through, which it turns on:
  * flow paths, valves, arrowheads, clouds, stock rects and links of the Editor
  * mounted in `#cell1`, model-to-client coordinate mapping, hit testing, and a
  * settle point. Everything reads rendered SVG, never Editor internals.
@@ -53,6 +54,7 @@ export interface CloudProbe {
  * over anything.
  */
 export function installProbe(cloudWidth: number): void {
+  window.localStorage.setItem('simlin.oldDiagramEditor', 'on');
   const canvas = (): SVGSVGElement => {
     const svg = document.querySelector('#cell1 svg.simlin-canvas');
     if (!(svg instanceof SVGSVGElement)) {

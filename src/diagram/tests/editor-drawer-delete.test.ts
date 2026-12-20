@@ -35,9 +35,7 @@ rs.mock('../ModelPropertiesDrawer', () => ({
   },
 }));
 
-// Canvas mounts a ResizeObserver and reads SVG geometry that jsdom lacks; this
-// test exercises only the drawer wiring, so stub Canvas to a null renderer.
-// (inCreationUid is re-exported so the Editor's import keeps resolving.)
+// An embed's picture mounts a ResizeObserver, which jsdom lacks.
 rs.mock('../drawing/Canvas', () => ({
   __esModule: true,
   Canvas: () => null,

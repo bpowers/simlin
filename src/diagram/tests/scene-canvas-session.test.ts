@@ -147,6 +147,7 @@ describe('DiagramSession', () => {
         submit: (edit) => controller.enqueueEnginePatch(edit),
         onError: (message) => errors.push(message),
         onLost: () => lost++,
+        onUnsent: () => {},
       },
       controller.getSnapshot().committed!,
       'main',
@@ -611,7 +612,7 @@ describe('DiagramSession', () => {
     const sitting = (): void => {
       for (let i = 0; i < 40; i++) {
         const session = new DiagramSession(
-          { submit: () => Promise.resolve(true), onError: () => {}, onLost: () => {} },
+          { submit: () => Promise.resolve(true), onError: () => {}, onLost: () => {}, onUnsent: () => {} },
           committedBytes,
           'main',
         );

@@ -510,7 +510,10 @@ export class Hand {
           this.tap(act);
         } else if (act.drags) {
           const { x, y } = this.toModel({ x: e.clientX, y: e.clientY });
-          this.apply(this.session.release(x, y));
+          const outcome = this.session.release(x, y);
+          if (outcome?.commit !== 'none') {
+            this.apply(outcome);
+          }
         }
     }
     if (this.session.naming === undefined) {
@@ -573,9 +576,13 @@ export class Hand {
     }
   }
 
-  /** Passes on what a tap or a drag came to. */
+  /**
+   * Passes on what a tap or a drag came to. A tap that changes nothing of the
+   * selection still means something: it opens the details of what is selected
+   * already, and one on nothing closes what is open.
+   */
   private apply(outcome: Outcome | undefined): void {
-    if (outcome === undefined || outcome.commit === 'none') {
+    if (outcome === undefined) {
       return;
     }
     if (outcome.handoff !== null) {

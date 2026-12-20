@@ -32,8 +32,8 @@ interface CapturedEditorProps {
   onDeleteProject?: () => Promise<void>;
   readOnlyMode?: boolean;
   initialProjectVersion: number;
-  newDiagramEditor?: boolean;
-  onNewDiagramEditorChange?: (on: boolean) => void;
+  oldDiagramEditor?: boolean;
+  onOldDiagramEditorChange?: (on: boolean) => void;
 }
 
 let captured: CapturedEditorProps | undefined;
@@ -105,7 +105,7 @@ describe('HostedWebEditor shell glue', () => {
     expect(captured!.initialProjectVersion).toBe(5);
   });
 
-  describe('the choice of the new diagram editor', () => {
+  describe('the choice of the old diagram editor', () => {
     const loaded = async (): Promise<void> => {
       cleanup();
       await renderLoaded(async () => loadedResponse(5));
@@ -113,15 +113,17 @@ describe('HostedWebEditor shell glue', () => {
     afterEach(() => window.localStorage.clear());
 
     test('is off to begin with, holds at once, and is remembered in the browser', async () => {
+      // What someone's browser remembers who tried the new one while it was a choice.
+      window.localStorage.setItem('simlin.newDiagramEditor', 'on');
       await loaded();
-      expect(captured!.newDiagramEditor).toBe(false);
-      act(() => captured!.onNewDiagramEditorChange!(true));
-      expect(captured!.newDiagramEditor).toBe(true);
+      expect(captured!.oldDiagramEditor).toBe(false);
+      act(() => captured!.onOldDiagramEditorChange!(true));
+      expect(captured!.oldDiagramEditor).toBe(true);
       await loaded();
-      expect(captured!.newDiagramEditor).toBe(true);
-      act(() => captured!.onNewDiagramEditorChange!(false));
+      expect(captured!.oldDiagramEditor).toBe(true);
+      act(() => captured!.onOldDiagramEditorChange!(false));
       await loaded();
-      expect(captured!.newDiagramEditor).toBe(false);
+      expect(captured!.oldDiagramEditor).toBe(false);
     });
 
     test('holds for the page when the browser refuses to remember', async () => {
@@ -131,9 +133,9 @@ describe('HostedWebEditor shell glue', () => {
         });
       }
       await loaded();
-      expect(captured!.newDiagramEditor).toBe(false);
-      act(() => captured!.onNewDiagramEditorChange!(true));
-      expect(captured!.newDiagramEditor).toBe(true);
+      expect(captured!.oldDiagramEditor).toBe(false);
+      act(() => captured!.onOldDiagramEditorChange!(true));
+      expect(captured!.oldDiagramEditor).toBe(true);
     });
   });
 

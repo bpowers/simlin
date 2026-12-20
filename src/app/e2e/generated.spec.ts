@@ -75,7 +75,7 @@ for (const refuses of [false, true]) {
         },
       });`;
     await watchResults(page);
-    await site.open(page, 'clearn', true);
+    await site.open(page, 'clearn');
     const values = () => page.evaluate(() => (window as Watching).lastValues);
     await expect.poll(async () => (await values())?.length, { timeout: 30_000 }).toBe(expected.length);
     expect(await values()).toEqual(expected);

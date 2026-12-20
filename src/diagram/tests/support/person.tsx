@@ -27,6 +27,7 @@ import type { Picture } from '../../scene-canvas/picture';
 import { DiagramSession } from '../../scene-canvas/session';
 import { installCanvasPolyfills, installFakeClock, triggerResize, type FakeClock } from '../canvas-gesture-harness';
 import { recordedContext, RecordedPath, type RecordedContext } from './recorded-context';
+import { installWaits } from './waits';
 
 export type CanvasKind = 'svg' | 'scene';
 
@@ -80,6 +81,7 @@ export class Person {
   readonly controller: ProjectController;
   readonly root: HTMLElement;
   readonly clock: FakeClock;
+  private readonly waits: ReturnType<typeof installWaits>;
   /** While set, the engine takes no edit. */
   private waiting: Promise<void> | undefined;
   private refusals = 0;
@@ -95,6 +97,7 @@ export class Person {
   private constructor(
     public canvas: CanvasKind,
     parts: Pick<Person, 'controller' | 'root' | 'clock'> & {
+      waits: ReturnType<typeof installWaits>;
       painted: RecordedContext;
       rerender: (over: Partial<EditorProps>) => void;
     },
@@ -102,6 +105,7 @@ export class Person {
     this.controller = parts.controller;
     this.root = parts.root;
     this.clock = parts.clock;
+    this.waits = parts.waits;
     this.painted = parts.painted;
     this.rerender = parts.rerender;
   }
@@ -125,6 +129,7 @@ export class Person {
     tokens.textContent = `.simlin-canvas { ${TOKENS.map((name) => `--color-${name}: ${name};`).join(' ')} }`;
     document.head.append(tokens);
     const clock = installFakeClock();
+    const waits = installWaits();
 
     let controller: ProjectController | undefined;
     const openProject = ProjectController.prototype.openInitialProject;
@@ -143,7 +148,7 @@ export class Person {
         initialProjectVersion: 1,
         name: 'test',
         moduleCreationEnabled: true,
-        newDiagramEditor: canvas === 'scene',
+        oldDiagramEditor: canvas === 'svg',
         onSave: (saved: { data: string }, version: number) => {
           person?.saves.push(JSON.parse(saved.data) as JsonProject);
           return Promise.resolve(version + 1);
@@ -180,6 +185,7 @@ export class Person {
       controller: controller!,
       root: result.container,
       clock,
+      waits,
       painted,
       rerender: (more) => act(() => result.rerender(<Editor {...props(more)} />)),
     });
@@ -332,6 +338,13 @@ export class Person {
     return this.canvas === 'svg'
       ? this.root.querySelectorAll('svg.simlin-canvas .simlin-sparkline-line').length
       : this.painted.marks().filter(({ op, style }) => op === 'stroke' && style === '#2299dd').length;
+  }
+
+  /** Nothing is done for as long as it takes the editor to notice, after which the window is told of. */
+  rest(): void {
+    this.clock.tick(250);
+    act(() => this.waits.pass(250));
+    this.frame();
   }
 
   /** How often the painted canvas was painted. */
@@ -613,7 +626,7 @@ export class Person {
 
   /** Turns the new diagram editor on or off, and waits until it is there. */
   async turn(canvas: CanvasKind): Promise<void> {
-    this.rerender({ newDiagramEditor: canvas === 'scene' });
+    this.rerender({ oldDiagramEditor: canvas === 'svg' });
     this.canvas = canvas;
     if (canvas === 'svg') {
       this.session = undefined;
@@ -623,7 +636,7 @@ export class Person {
 
   /** Turns the new diagram editor on while an edit is on its way, and gives it all the time it could want. */
   async ask(): Promise<void> {
-    this.rerender({ newDiagramEditor: true });
+    this.rerender({ oldDiagramEditor: false });
     await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
     this.frame();
   }

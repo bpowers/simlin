@@ -125,14 +125,16 @@ function withOutputs<T>(
   }
 }
 
-/** The JSON a call left in a buffer that is ours to free. */
-function ownJson<T>(_result: number, at: number, length: number): T {
+/** The text a call left in a buffer that is ours to free. */
+function ownText(_result: number, at: number, length: number): string {
   try {
-    return JSON.parse(decoder.decode(new Uint8Array(getMemory().buffer, at, length))) as T;
+    return decoder.decode(new Uint8Array(getMemory().buffer, at, length));
   } finally {
     free(at);
   }
 }
+
+const ownJson = <T>(result: number, at: number, length: number): T => JSON.parse(ownText(result, at, length)) as T;
 
 function withUids<T>(uids: readonly number[], call: (at: number, count: number) => T): T {
   const at = copyToWasm(new Uint8Array(Int32Array.from(uids).buffer));
@@ -265,13 +267,19 @@ export class DiagramDocument {
 
   /** A model's diagram. A model without one is laid out to be drawn, and cannot be edited. */
   scene(modelName: string): Scene {
+    return this.rendered('simlin_project_render_scene', modelName, ownJson<Scene>);
+  }
+
+  /** The engine's own picture of the same, as an SVG document: what a file or paper gets. */
+  svg(modelName: string): string {
+    return this.rendered('simlin_project_render_svg', modelName, ownText);
+  }
+
+  private rendered<T>(call: string, modelName: string, read: (r: number, at: number, length: number) => T): T {
     const { project } = this.holding(modelName);
     const name = stringToWasm(modelName);
     try {
-      return withOutputs(
-        (buffer, length, error) => engine('simlin_project_render_scene')(project, name, buffer, length, error),
-        ownJson<Scene>,
-      );
+      return withOutputs((buffer, length, error) => engine(call)(project, name, buffer, length, error), read);
     } finally {
       free(name);
     }

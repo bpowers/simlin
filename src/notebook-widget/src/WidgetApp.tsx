@@ -14,6 +14,7 @@ import * as React from 'react';
 
 import { Editor } from '@simlin/diagram/Editor';
 import type { JsonProjectData } from '@simlin/diagram/Editor';
+import { useOldDiagramEditor } from '@simlin/diagram/diagram-editor-choice';
 
 import type { AnyModel } from './anywidget-model';
 import styles from './widget.module.css';
@@ -187,6 +188,7 @@ export function WidgetApp({ model, name }: { model: AnyModel; name: string }): R
     generation: 0,
   }));
   const [notice, setNotice] = React.useState<Notice | null>(null);
+  const [oldDiagramEditor, setOldDiagramEditor] = useOldDiagramEditor();
   const [hostTheme, setHostTheme] = React.useState<HostThemeSignals>(readHostThemeSignals);
   // The wrapper element, once mounted: it is the Editor's portalContainer, so
   // the drawer/dialogs/menus/listbox render INSIDE the widget box (where the
@@ -521,6 +523,8 @@ export function WidgetApp({ model, name }: { model: AnyModel; name: string }): R
           onViewportChange={handleViewportChange}
           initialViewport={seed.initialViewport}
           onReload={handleReload}
+          oldDiagramEditor={oldDiagramEditor}
+          onOldDiagramEditorChange={setOldDiagramEditor}
           portalContainer={wrapper}
           // The notebook page has no "/" to go home to; the drawer's Exit
           // link would pushState the notebook page away.

@@ -226,28 +226,3 @@ export function reloadPage(): void {
 export function openSignInPage(url: string): void {
   window.open(url, '_blank', 'noopener');
 }
-
-const NEW_DIAGRAM_EDITOR = 'simlin.newDiagramEditor';
-
-/** Whether the person using this browser chose the new diagram editor. */
-export function choseNewDiagramEditor(): boolean {
-  try {
-    return window.localStorage.getItem(NEW_DIAGRAM_EDITOR) === 'on';
-  } catch {
-    // A browser can refuse storage altogether.
-    return false;
-  }
-}
-
-/** Remembers the choice in this browser, where it can. */
-export function rememberNewDiagramEditor(on: boolean): void {
-  try {
-    if (on) {
-      window.localStorage.setItem(NEW_DIAGRAM_EDITOR, 'on');
-    } else {
-      window.localStorage.removeItem(NEW_DIAGRAM_EDITOR);
-    }
-  } catch {
-    // It holds for this page.
-  }
-}

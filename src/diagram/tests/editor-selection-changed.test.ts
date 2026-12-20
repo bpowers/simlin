@@ -99,6 +99,7 @@ function makeProps(onSelectionChanged?: (idents: string[]) => void): EditorProps
     inputFormat: 'json',
     initialProjectJson: projectJson,
     initialProjectVersion: 1,
+    oldDiagramEditor: true,
     name: 'test',
     onSave: async () => 1,
     onSelectionChanged,

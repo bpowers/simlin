@@ -140,3 +140,14 @@
   justify-content: flex-end;
   margin-top: var(--spacing-1);
 }
+
+/* Paper has a ground of its own, and nothing to be done on it. */
+@media print {
+  .bg {
+    background: none;
+  }
+
+  .saveBanner {
+    display: none;
+  }
+}

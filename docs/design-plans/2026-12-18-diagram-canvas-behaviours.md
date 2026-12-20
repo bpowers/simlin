@@ -2,10 +2,10 @@
 
 ## Why
 
-The web editor has two canvases behind one contract (`CanvasProps` in `src/diagram/drawing/Canvas.tsx`): the SVG one, whose geometry, hit testing and gestures are TypeScript, and one painted from the engine's scene, whose are `simlin-diagram` and `simlin-edit`.
+The web editor has two canvases behind one contract (`CanvasProps` in `src/diagram/drawing/Canvas.tsx`): the one everybody gets, painted from the engine's scene, whose geometry, hit testing and gestures are `simlin-diagram`'s and `simlin-edit`'s, and the SVG one, whose are TypeScript, for whoever goes back to it in the menu.
 This is the list of what a person can see or do on the SVG canvas, so that nothing of it is lost by accident.
 Each entry says what happens, then where the SVG canvas is tested for it.
-The entries from P1 to R1 that `src/diagram/tests/diagram-behaviours.test.tsx` names are done there on both canvases, by the same hands; what only the painted one has is in `scene-canvas-editor.test.tsx`, what it paints in `scene-canvas-paint.test.ts`, and how it looks and feels in a browser in `src/app/e2e/new-diagram-editor.spec.ts`.
+The entries from P1 to R1 that `src/diagram/tests/diagram-behaviours.test.tsx` names are done there on both canvases, by the same hands; what only the painted one has is in `scene-canvas-editor.test.tsx`, what it paints in `scene-canvas-paint.test.ts`, and how it looks and feels in a browser in `src/app/e2e/diagram-editor.spec.ts`, in Chromium, Firefox and WebKit.
 Test files are in `src/diagram/tests/` unless another directory is named; "no test" means that a search found none.
 The last section lists where the engine's rules differ on purpose.
 
@@ -43,6 +43,12 @@ The rules behind the entries are in `2026-09-10-diagram-editing-core.md` (invari
   Tested: `svg-rendering.test.ts`, `static-diagram.test.tsx`, `canvas-label-theme.test.tsx`, `canvas-gestures-offscreen.test.tsx`.
 - **D14. The pointer** becomes a hand over the source end of a flow.
   Tested: no test.
+- **D15. A painted diagram is painted again** when the browser took back what was painted, when the page is seen again, and when it is on another screen, as fine as that is; an SVG is the browser's to keep.
+  Tested: `scene-canvas-editor.test.tsx`.
+- **D16. On paper** there is the diagram alone, without the buttons and panels: what the window shows of it, in its own shape, as fine as the printer, with its results and warnings, in the light theme's colours.
+  Tested: `scene-canvas-editor.test.tsx`; the paper itself, `src/app/e2e/diagram-editor.spec.ts`, in Chromium, which alone prints for a test.
+- **D17. While it loads** for more than a second, the editor says so in the diagram's place.
+  Tested: `scene-canvas-editor.test.tsx`, `src/app/e2e/diagram-editor.spec.ts`.
 
 ## Pressing
 

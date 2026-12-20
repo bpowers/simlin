@@ -28,13 +28,6 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { ProjectController, type ProjectSnapshot } from '../project-controller';
 
-// The canvas is not under test (jsdom has no SVG geometry); a marker stands in.
-rs.mock('../drawing/Canvas', () => ({
-  __esModule: true,
-  Canvas: () => null,
-  inCreationUid: -2,
-}));
-
 import { Editor, type EditorProps } from '../Editor';
 
 const diagramDir = path.join(__dirname, '..');

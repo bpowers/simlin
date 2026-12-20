@@ -135,6 +135,7 @@ async function mount(): Promise<Mounted> {
         inputFormat: 'json',
         initialProjectJson: projectJson(),
         initialProjectVersion: 1,
+        oldDiagramEditor: true,
         name: 'gestures',
         onSave: async () => 1,
       } as EditorProps),

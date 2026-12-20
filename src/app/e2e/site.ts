@@ -39,6 +39,8 @@ export class Site {
   saves = 0;
   /** A script that the engine's worker runs before its own. */
   beforeWorker = '';
+  /** How long the engine is on its way to the page, in ms, each time it is asked for. */
+  line = 0;
 
   private constructor(
     private readonly server: http.Server,
@@ -102,7 +104,7 @@ export class Site {
     if (request.headers['sec-fetch-dest'] === 'worker') {
       response.write(`{${this.beforeWorker}}\n`);
     }
-    fs.createReadStream(file).pipe(response);
+    setTimeout(() => fs.createReadStream(file).pipe(response), path.extname(url) === '.wasm' ? this.line : 0);
   }
 
   /** Keeps a project of one model under a name. */
@@ -132,7 +134,7 @@ export class Site {
   }
 
   /** Opens a project in the app, and lets nothing go out to anywhere else. */
-  async open(page: Page, name: string, newDiagramEditor: boolean): Promise<void> {
+  async open(page: Page, name: string, { oldDiagramEditor = false } = {}): Promise<void> {
     await page.route('**', (route) =>
       /^(data|blob):/.test(route.request().url()) || route.request().url().startsWith(this.url)
         ? route.continue()
@@ -140,7 +142,7 @@ export class Site {
     );
     await page.addInitScript((on) => {
       if (on) {
-        window.localStorage.setItem('simlin.newDiagramEditor', 'on');
+        window.localStorage.setItem('simlin.oldDiagramEditor', 'on');
       }
       const hold = ((window as unknown as HeldWindow).heldWorker = { delay: 0, refuse: 0 });
       const post = Worker.prototype.postMessage;
@@ -160,9 +162,9 @@ export class Site {
           setTimeout(() => post.call(this, message, transfer ?? []), hold.delay);
         }
       } as typeof post;
-    }, newDiagramEditor);
+    }, oldDiagramEditor);
     await page.goto(`${this.url}/me/${name}`);
-    await expect(page.locator(newDiagramEditor ? '.simlin-canvas canvas' : 'svg.simlin-canvas')).toBeVisible({
+    await expect(page.locator(oldDiagramEditor ? 'svg.simlin-canvas' : '.simlin-canvas canvas')).toBeVisible({
       timeout: 60_000,
     });
   }

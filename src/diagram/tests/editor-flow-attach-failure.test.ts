@@ -48,6 +48,7 @@ function makeProps(overrides: Partial<EditorProps> = {}): EditorProps {
     inputFormat: 'json',
     initialProjectJson: validProjectJson(),
     initialProjectVersion: 1,
+    oldDiagramEditor: true,
     name: 'test-project',
     onSave: async () => 1,
     ...overrides,

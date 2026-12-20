@@ -76,3 +76,37 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+/* The diagram as it goes on paper, there only while the page is printed. */
+.paper {
+  display: none;
+}
+
+@media print {
+  .paper,
+  .paper svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  .paper:not(:empty) + canvas,
+  .overlay {
+    display: none;
+  }
+
+  /* When there is no such picture, what was painted keeps its shape. */
+  .canvas canvas {
+    object-fit: contain;
+    object-position: top;
+  }
+
+  /* A filter would make a picture of the words. */
+  .paper text {
+    filter: none !important;
+    paint-order: stroke;
+    stroke: white;
+    stroke-width: 3px;
+    stroke-linejoin: round;
+  }
+}

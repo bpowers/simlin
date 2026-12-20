@@ -313,11 +313,11 @@ jobs:
       - name: Run TypeScript tests
         run: pnpm test
 
-      # Through the app as it was just built, in a real browser: what jsdom
+      # Through the app as it was just built, in real browsers: what jsdom
       # cannot show is what lies over what, how it looks, and fingers.
       # The version pinned by the root package.json's @playwright/test.
-      - name: Install Playwright chromium
-        run: pnpm exec playwright install --with-deps chromium
+      - name: Install Playwright's browsers
+        run: pnpm exec playwright install --with-deps chromium firefox webkit
 
       - name: Run the app's browser journeys
         run: pnpm --filter @simlin/app run test:e2e

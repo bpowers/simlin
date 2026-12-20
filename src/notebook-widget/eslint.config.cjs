@@ -16,6 +16,7 @@ if (baseConfig) {
       WebAssembly: 'readonly',
       HTMLElement: 'readonly',
       Element: 'readonly',
+      HTMLCanvasElement: 'readonly',
       HTMLDivElement: 'readonly',
       AbortController: 'readonly',
       AbortSignal: 'readonly',

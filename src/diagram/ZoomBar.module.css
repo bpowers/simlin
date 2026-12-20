@@ -8,36 +8,17 @@
   box-shadow: var(--shadow-2);
 }
 
-.divider1 {
-  display: inline-block;
-  top: 0;
-  left: 0;
-  margin-right: 6px;
-  margin-top: 12px;
+.divider {
   height: 16px;
-  border-left-width: 1px;
-  border-left-style: solid;
-  border-color: var(--color-divider);
-}
-
-.divider2 {
-  display: inline-block;
-  top: 0;
-  left: 0;
-  margin-left: 8px;
-  margin-top: 12px;
-  height: 16px;
-  border-left-width: 1px;
-  border-left-style: solid;
-  border-color: var(--color-divider);
+  border-left: 1px solid var(--color-divider);
 }
 
 .zoomText {
-  width: 21px;
+  width: 27px;
+  margin: 0 4px;
   font-size: 0.6rem;
+  /* As high as its figures, so that they are in the middle of the row. */
+  line-height: 1;
   color: var(--color-text-light);
   text-align: center;
-  display: inline-block;
-  vertical-align: 4px;
-  margin: 0;
 }

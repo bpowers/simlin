@@ -3,8 +3,8 @@
 // Version 2.0, that can be found in the LICENSE file.
 
 /**
- * Diagram-editing journey in a real browser: the built widget bundle mounts
- * the real Editor over the real engine wasm (the static harness, see
+ * Diagram-editing journey in a real browser, on the old diagram editor (the
+ * new one's are in src/app/e2e): the built widget bundle mounts the real Editor over the real engine wasm (the static harness, see
  * support.ts), and Playwright drives the canvas with real pointer and key
  * events through the gestures the diagram-editing core owns
  * (docs/design-plans/2026-09-10-diagram-editing-core.md). Every step reads the
