@@ -59,41 +59,59 @@ fn short(v: f64) -> String {
     }
 }
 
-/// Whether two lines say the same: each word is the same, or both are numbers
-/// that are near for the largest in the line. The last bits of a power or a sine
-/// are another on another machine.
-fn is_same(was: &str, now: &str) -> bool {
+/// How far a number can be from what was recorded, of its size, that is the same but
+/// for the last digit that is recorded.
+const NEAR: f64 = 1.1e-6;
+
+/// The last bit of a power, an exponential, a logarithm or a sine is another on
+/// another machine, and these are the models that carry it into the digits that are
+/// recorded, each with how far. They were found by moving every such result by a last
+/// bit, up or down by chance, in many runs of all of the models: this one was off by
+/// 8.3e-6 at most. The words, the loops and their order were always the same, and
+/// have to be: where they are not, it is the engine that lets rounding decide.
+const SENSITIVE: [(&str, f64); 1] = [("test/metasd/FREE/FREE6/FREE6-original/free 6.mdl", 2e-5)];
+
+/// How near a number has to be to what was recorded.
+#[derive(Clone, Copy)]
+struct Near {
+    of_size: f64,
+    /// Whether the numbers of a line are of one thing. What is left where large ones
+    /// cancel is then as near as those are.
+    of_line: bool,
+}
+
+/// Whether two lines say the same: each word is the same, or both are numbers that
+/// are near each other.
+fn is_same(was: &str, now: &str, near: Near) -> bool {
     let words = |line: &str| -> Vec<(String, Option<f64>)> {
-        let parts = line.split([' ', '(', ')', ',']);
-        parts
-            .map(|w| {
-                (
-                    w.to_string(),
-                    w.parse().ok().filter(|v: &f64| v.is_finite()),
-                )
-            })
-            .collect()
+        let parts = line.split([' ', '(', ')', ',', ':']);
+        let number = |w: &str| w.parse().ok().filter(|v: &f64| v.is_finite());
+        parts.map(|w| (w.to_string(), number(w))).collect()
     };
     let (was, now) = (words(was), words(now));
-    let sizes = was.iter().chain(&now).filter_map(|w| w.1);
-    let near = 1e-12 + 2e-6 * sizes.fold(0.0, |m, v| f64::max(m, v.abs()));
+    let sizes = was.iter().chain(&now).filter_map(|w| w.1.map(f64::abs));
+    let largest = sizes.fold(0.0, f64::max);
     let is_near = |a: &(String, Option<f64>), b: &(String, Option<f64>)| match (a.1, b.1) {
-        (Some(a), Some(b)) => (a - b).abs() <= near,
+        (Some(a), Some(b)) => {
+            let own = a.abs().max(b.abs());
+            let size = if near.of_line { largest } else { own };
+            (a - b).abs() <= 1e-12 + near.of_size * size
+        }
         _ => a.0 == b.0,
     };
     was.len() == now.len() && was.iter().zip(&now).all(|(a, b)| is_near(a, b))
 }
 
 /// The lines of two sections that are not in both, but for how many there are.
-fn difference(was: &[&str], now: &[&str]) -> Option<String> {
-    let same = was.iter().zip(now).take_while(|(a, b)| is_same(a, b));
+fn difference(was: &[&str], now: &[&str], near: Near) -> Option<String> {
+    let same = was.iter().zip(now).take_while(|(a, b)| is_same(a, b, near));
     let from = same.count();
     let (was, now) = (&was[from..], &now[from..]);
     if was.is_empty() && now.is_empty() {
         return None;
     }
     let same = was.iter().rev().zip(now.iter().rev());
-    let end = same.take_while(|(a, b)| is_same(a, b)).count();
+    let end = same.take_while(|(a, b)| is_same(a, b, near)).count();
     let some = |what: &str, lines: &[&str]| {
         let mut text = String::new();
         for line in lines.iter().take(5) {
@@ -129,10 +147,15 @@ pub fn hold(name: &str, sections: &[(String, Vec<String>)], all: bool) {
         }
     }
     let mut wrong = Vec::new();
-    for (name, now) in sections {
-        let was = recorded.remove(&name[..]).unwrap_or_default();
+    for (section, now) in sections {
+        let was = recorded.remove(&section[..]).unwrap_or_default();
         let now: Vec<&str> = now.iter().flat_map(|l| l.lines()).collect();
-        wrong.extend(difference(&was, &now).map(|what| format!("{name}{what}")));
+        let sensitive = SENSITIVE.iter().find(|s| s.0 == section);
+        let near = Near {
+            of_size: sensitive.map_or(NEAR, |s| s.1),
+            of_line: !matches!(name, "loops.txt" | "links.txt"),
+        };
+        wrong.extend(difference(&was, &now, near).map(|what| format!("{section}{what}")));
     }
     if all {
         let gone = recorded.keys();
