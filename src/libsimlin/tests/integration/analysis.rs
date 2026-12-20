@@ -718,7 +718,7 @@ fn test_analyze_get_links() {
         expect_no_error(err, "project open");
         assert!(!proj.is_null());
 
-        // Test without LTM enabled - should get structural links only
+        // Before a run there are the links of the structure
         let mut err_get_model: *mut SimlinError = ptr::null_mut();
         let model = simlin_project_get_model(
             proj,
@@ -766,9 +766,8 @@ fn test_analyze_get_links() {
                 found_births_to_pop = true;
             }
 
-            // Without LTM, scores should be null
-            assert!(link.score.is_null(), "Score should be null without LTM");
-            assert_eq!(link.score_len, 0, "Score length should be 0 without LTM");
+            assert!(link.score.is_null(), "there is no score before a run");
+            assert_eq!(link.score_len, 0);
         }
 
         assert!(
@@ -780,29 +779,28 @@ fn test_analyze_get_links() {
 
         simlin_free_links(links);
 
-        // Now test with LTM enabled
-        // Create new sim with LTM enabled
-        let mut err_get_model_ltm: *mut SimlinError = ptr::null_mut();
-        let model_ltm = simlin_project_get_model(
+        // And after one they have scores.
+        let mut err_get_model_run: *mut SimlinError = ptr::null_mut();
+        let model_run = simlin_project_get_model(
             proj,
             ptr::null(),
-            &mut err_get_model_ltm as *mut *mut SimlinError,
+            &mut err_get_model_run as *mut *mut SimlinError,
         );
-        expect_no_error(err_get_model_ltm, "get_model");
-        assert!(!model_ltm.is_null());
+        expect_no_error(err_get_model_run, "get_model");
+        assert!(!model_run.is_null());
         err = ptr::null_mut();
-        let sim_ltm = simlin_sim_new(model_ltm, &mut err as *mut *mut SimlinError);
+        let sim_run = simlin_sim_new(model_run, &mut err as *mut *mut SimlinError);
         assert!(err.is_null());
-        assert!(!sim_ltm.is_null());
+        assert!(!sim_run.is_null());
 
         // Run simulation to generate score data
         err = ptr::null_mut();
-        simlin_sim_run_to_end(sim_ltm, &mut err as *mut *mut SimlinError);
+        simlin_sim_run_to_end(sim_run, &mut err as *mut *mut SimlinError);
         assert!(err.is_null());
         // Get links with scores
         err = ptr::null_mut();
         let links_with_scores =
-            simlin_analyze_get_links(sim_ltm, &mut err as *mut *mut SimlinError);
+            simlin_analyze_get_links(sim_run, &mut err as *mut *mut SimlinError);
         assert!(err.is_null());
         assert!(!links_with_scores.is_null());
         assert!((*links_with_scores).count > 0);
@@ -861,9 +859,9 @@ fn test_analyze_get_links() {
 
         // Clean up
         simlin_sim_unref(sim);
-        simlin_sim_unref(sim_ltm);
+        simlin_sim_unref(sim_run);
         simlin_model_unref(model);
-        simlin_model_unref(model_ltm);
+        simlin_model_unref(model_run);
         simlin_project_unref(proj);
     }
 }
@@ -970,7 +968,7 @@ fn test_link_scored_input_count_reports_group_size() {
 /// comparability.
 ///
 /// This drives a predator-prey model (two stocks, two scored inputs each)
-/// through the VM FFI and asserts the two load-bearing properties of the
+/// through the C interface and asserts the two load-bearing properties of the
 /// relative score:
 ///
 /// 1. **Per-target normalization**: at every step, the relative magnitudes of
@@ -1161,6 +1159,7 @@ fn test_analyze_get_links_null_safety() {
         let mut err: *mut SimlinError = ptr::null_mut();
         let links = simlin_analyze_get_links(ptr::null_mut(), &mut err as *mut *mut SimlinError);
         assert!(links.is_null());
+        expect_error_code(err, SimlinErrorCode::Generic, "no simulation");
 
         // Test free with null (should not crash)
         simlin_free_links(ptr::null_mut());
@@ -1185,8 +1184,6 @@ fn test_analyze_get_relative_loop_score_renamed() {
         let proj = simlin_project_open_protobuf(buf.as_ptr(), buf.len(), &mut err);
         assert!(!proj.is_null());
 
-        // Create simulation with LTM enabled
-
         let mut err_get_model: *mut SimlinError = ptr::null_mut();
         let model = simlin_project_get_model(
             proj,
@@ -1196,7 +1193,7 @@ fn test_analyze_get_relative_loop_score_renamed() {
         expect_no_error(err_get_model, "get_model");
         assert!(!model.is_null());
         err = ptr::null_mut();
-        let sim = simlin_sim_new(model, &mut err as *mut *mut SimlinError); // Enable LTM for relative loop scores
+        let sim = simlin_sim_new(model, &mut err as *mut *mut SimlinError);
         assert!(err.is_null());
         assert!(!sim.is_null());
 
@@ -1262,7 +1259,7 @@ fn test_analyze_get_relative_loop_score_renamed() {
 
 /// Helper: build a two-loops-in-one-partition project
 /// (reinforcing births + balancing deaths on a shared population
-/// stock) and run it with LTM enabled.  Returns an open sim, ready
+/// stock) and run it.  Returns an open sim, ready
 /// for `simlin_analyze_get_relative_loop_score` calls.
 unsafe fn setup_two_loop_sim() -> (*mut SimlinProject, *mut SimlinModel, *mut SimlinSim) {
     let test_project = TestProject::new("two_loop_partition")
@@ -1451,7 +1448,7 @@ fn loops_through_modules_compete_with_those_inside_them() {
     let buf = engine_serde::serialize(&p).unwrap().encode_to_vec();
 
     unsafe {
-        let (proj, model, sim) = open_arrayed_sim_with_ltm(&buf);
+        let (proj, model, sim) = run_arrayed_sim(&buf);
         let mut err: *mut SimlinError = ptr::null_mut();
         let loops = simlin_analyze_get_loops_runtime(sim, 0, &mut err);
         assert!(err.is_null());
@@ -1537,14 +1534,8 @@ fn test_rel_loop_score_cache_invalidated_on_reset() {
 
 /// `simlin_analyze_get_relative_loop_score` must keep working against
 /// results produced before a patch, even when the patch restructures
-/// the project's loops.  The relative-score query reads the
-/// `loop_partitions` snapshot captured on SimState at `sim_new` time,
-/// so it is bound to the loop grouping the VM actually ran under.
-/// Without the snapshot, the FFI would re-query
-/// `model_ltm_variables` against the current DB -- which may have
-/// different loop IDs (or none at all) after a rename / delete /
-/// structural change -- and return `DoesNotExist` for IDs whose
-/// series are still present in `state.results`.
+/// the project's loops: they are worked out from what the simulation was made
+/// from, and never from the project as it is now, which may have other loops.
 #[test]
 fn test_rel_loop_score_survives_post_sim_rename() {
     unsafe {
@@ -1562,10 +1553,7 @@ fn test_rel_loop_score_survives_post_sim_rename() {
         let before = get_rel_score(sim, &id);
         simlin_free_loops(loops);
 
-        // Rename a variable that participates in both loops.  This
-        // causes model_ltm_variables to re-run on the renamed
-        // project; the snapshot on SimState is what keeps the
-        // post-sim query answerable against the pre-patch results.
+        // Rename a variable that both loops go through.
         let patch_json = br#"{
             "models": [
                 {
@@ -1593,14 +1581,10 @@ fn test_rel_loop_score_survives_post_sim_rename() {
         assert!(err.is_null(), "renameVariable patch must apply cleanly");
         assert!(collected.is_null());
 
-        // The snapshot on SimState still carries the compilation-era
-        // partition for this loop, so the query must succeed and
-        // return the same series (the VM's results have not changed).
         let after = get_rel_score(sim, &id);
         assert_eq!(
             before, after,
-            "rel_loop_score must read from the sim-time partition snapshot, \
-             not the patched project's current loop mapping"
+            "the loops are those of the run, and not of the patched project"
         );
 
         simlin_sim_unref(sim);
@@ -1709,9 +1693,7 @@ fn build_arrayed_test_sim_protobuf() -> Vec<u8> {
     project.encode_to_vec()
 }
 
-unsafe fn open_arrayed_sim_with_ltm(
-    buf: &[u8],
-) -> (*mut SimlinProject, *mut SimlinModel, *mut SimlinSim) {
+unsafe fn run_arrayed_sim(buf: &[u8]) -> (*mut SimlinProject, *mut SimlinModel, *mut SimlinSim) {
     let mut err: *mut SimlinError = ptr::null_mut();
     let proj = simlin_project_open_protobuf(buf.as_ptr(), buf.len(), &mut err);
     assert!(err.is_null());
@@ -1774,7 +1756,7 @@ unsafe fn read_relative_loop_series(
 fn test_arrayed_bare_id_returns_argmax_abs_not_slot_zero() {
     let buf = build_arrayed_test_sim_protobuf();
     unsafe {
-        let (proj, model, sim) = open_arrayed_sim_with_ltm(&buf);
+        let (proj, model, sim) = run_arrayed_sim(&buf);
 
         // Discover the loop id.
         let mut err: *mut SimlinError = ptr::null_mut();
@@ -1841,7 +1823,7 @@ fn test_arrayed_bare_id_returns_argmax_abs_not_slot_zero() {
 fn test_arrayed_case_insensitive_subscript() {
     let buf = build_arrayed_test_sim_protobuf();
     unsafe {
-        let (proj, model, sim) = open_arrayed_sim_with_ltm(&buf);
+        let (proj, model, sim) = run_arrayed_sim(&buf);
 
         let mut err: *mut SimlinError = ptr::null_mut();
         let loops = simlin_analyze_get_loops(model, &mut err);
@@ -1939,7 +1921,7 @@ fn test_raw_loop_score_per_element_access() {
     let project = engine_serde::serialize(&datamodel_project).unwrap();
     let buf = project.encode_to_vec();
     unsafe {
-        let (proj, model, sim) = open_arrayed_sim_with_ltm(&buf);
+        let (proj, model, sim) = run_arrayed_sim(&buf);
 
         let mut err: *mut SimlinError = ptr::null_mut();
         let loops = simlin_analyze_get_loops(model, &mut err);
@@ -2023,7 +2005,7 @@ fn test_raw_loop_score_per_element_access() {
 fn test_arrayed_errors_for_bad_subscripts() {
     let buf = build_arrayed_test_sim_protobuf();
     unsafe {
-        let (proj, model, sim) = open_arrayed_sim_with_ltm(&buf);
+        let (proj, model, sim) = run_arrayed_sim(&buf);
 
         let mut err: *mut SimlinError = ptr::null_mut();
         let loops = simlin_analyze_get_loops(model, &mut err);
@@ -2067,7 +2049,7 @@ fn test_get_loop_element_count_arrayed_vs_scalar() {
     // Arrayed: element_count == n_elements.
     let buf = build_arrayed_test_sim_protobuf();
     unsafe {
-        let (proj, model, sim) = open_arrayed_sim_with_ltm(&buf);
+        let (proj, model, sim) = run_arrayed_sim(&buf);
         let mut err: *mut SimlinError = ptr::null_mut();
         let loops = simlin_analyze_get_loops(model, &mut err);
         assert!(err.is_null());
@@ -2171,7 +2153,7 @@ fn test_two_a2a_subsystems_per_slot_rel_score_round_trips() {
     let buf = pb.encode_to_vec();
 
     unsafe {
-        let (proj, model, sim) = open_arrayed_sim_with_ltm(&buf);
+        let (proj, model, sim) = run_arrayed_sim(&buf);
 
         let mut err: *mut SimlinError = ptr::null_mut();
         let loops = simlin_analyze_get_loops(model, &mut err);
@@ -2600,7 +2582,7 @@ fn build_named_loop_protobuf() -> Vec<u8> {
 fn a_named_loop_has_its_name_and_its_scores() {
     let buf = build_named_loop_protobuf();
     unsafe {
-        let (proj, model, sim) = open_arrayed_sim_with_ltm(&buf);
+        let (proj, model, sim) = run_arrayed_sim(&buf);
         let mut err: *mut SimlinError = ptr::null_mut();
         let mut ids = Vec::new();
         for loops in [
@@ -2729,7 +2711,7 @@ fn loop_name_round_trips_through_set_loop_name_patch() {
 
 /// Build a logistic-growth project whose single feedback loop genuinely
 /// flips polarity over the run, open it, and return `(project, model, sim)`
-/// with the sim run to completion under LTM.
+/// with the sim run to completion.
 ///
 /// The stock's net flow is `r * stock * (1 - stock / K)`: the loop
 /// `stock -> net -> stock` is REINFORCING while `stock < K/2` (the
@@ -3135,7 +3117,7 @@ fn an_arrays_loops_are_one_with_a_loop_for_each_element() {
     let buf = project.encode_to_vec();
 
     unsafe {
-        let (proj, model, sim) = open_arrayed_sim_with_ltm(&buf);
+        let (proj, model, sim) = run_arrayed_sim(&buf);
         let mut err: *mut SimlinError = ptr::null_mut();
         let told = |loops: &[ToldLoop]| -> Vec<(String, Vec<String>)> {
             let all = loops.iter().map(|l| (l.id.clone(), l.variables.clone()));
@@ -3217,7 +3199,7 @@ fn a_simulation_keeps_its_loops_when_the_project_is_edited() {
     let buf = project.encode_to_vec();
 
     unsafe {
-        let (proj, model, sim) = open_arrayed_sim_with_ltm(&buf);
+        let (proj, model, sim) = run_arrayed_sim(&buf);
         let mut err: *mut SimlinError = ptr::null_mut();
 
         // Identify the two loops by their member variables rather than by
@@ -3390,7 +3372,7 @@ fn test_cross_element_rel_scores_share_one_partition_denominator_via_ffi() {
     let buf = pb.encode_to_vec();
 
     unsafe {
-        let (proj, model, sim) = open_arrayed_sim_with_ltm(&buf);
+        let (proj, model, sim) = run_arrayed_sim(&buf);
 
         let mut err: *mut SimlinError = ptr::null_mut();
         let loops = simlin_analyze_get_loops(model, &mut err);

@@ -531,7 +531,7 @@ fn test_project_json_open_invalid_json() {
         );
 
         assert!(proj.is_null(), "expected null project for invalid JSON");
-        // assert_ne!(err, simlin_base::ErrorCode::NoError as c_int);  // Obsolete assertion from old API
+        expect_error_code(err, SimlinErrorCode::Generic, "text that is not JSON");
     }
 }
 
@@ -543,7 +543,7 @@ fn test_project_json_open_null_input() {
             simlin_project_open_json(ptr::null(), 0, SimlinJsonFormat::Native as u32, &mut err);
 
         assert!(proj.is_null());
-        // assert_eq!(err, simlin_base::ErrorCode::Generic as c_int);  // Obsolete assertion from old API
+        expect_error_code(err, SimlinErrorCode::Generic, "no text");
     }
 }
 
@@ -673,7 +673,7 @@ fn test_project_json_open_sdai_invalid() {
             proj.is_null(),
             "expected null project for invalid SDAI JSON"
         );
-        // assert_ne!(err, simlin_base::ErrorCode::NoError as c_int);  // Obsolete assertion from old API
+        expect_error_code(err, SimlinErrorCode::Generic, "a type that there is not");
     }
 }
 
@@ -793,6 +793,7 @@ fn test_is_simulatable_null_project() {
             &mut err as *mut *mut SimlinError,
         );
         assert!(!is_sim, "null project should not be simulatable");
+        expect_error_code(err, SimlinErrorCode::Generic, "no project");
     }
 }
 
@@ -1512,9 +1513,9 @@ fn test_error_api_null_safety() {
         let mut err: *mut SimlinError = ptr::null_mut();
         let errors = simlin_project_get_errors(ptr::null_mut(), &mut err as *mut *mut SimlinError);
         assert!(errors.is_null());
+        expect_error_code(err, SimlinErrorCode::Generic, "no project");
 
         // Test free functions with null (should not crash)
-        simlin_error_free(ptr::null_mut());
         simlin_error_free(ptr::null_mut());
     }
 }
