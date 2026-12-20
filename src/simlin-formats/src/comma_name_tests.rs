@@ -172,6 +172,39 @@ fn an_equation_for_all_others_and_a_stock() {
     );
 }
 
+/// The attribute "lists comma-separated indices in dimension order" (XMILE 1.0 section
+/// 4.1), so a name with a comma in it is in quotes there for any tool that reads it, as
+/// a name that is not plain "MUST be" (section 3.2.2.1), and no other name is.
+#[test]
+fn xmile_has_the_name_in_quotes() {
+    let source = format!(
+        "{{UTF-8}}\n{DIMENSIONS}one dim[\"Pine, short\"] = 7 ~~|\none dim[oak] = 2 ~~|\n\
+         two[\"Pine, short\", \"a,b,c\"] = 1 ~~|\ntwo[\"Pine, short\", sawn] = 2 ~~|\n\
+         two[\"Pine, short\", \"planed, twice\"] = 3 ~~|\ntwo[oak, \"a,b,c\"] = 4 ~~|\n\
+         two[oak, sawn] = 5 ~~|\ntwo[oak, \"planed, twice\"] = 6 ~~|\n{CONTROL}"
+    );
+    let xmile = crate::to_xmile(&parse_mdl(&source).expect("it opens")).expect("it saves");
+    let subscripts = xmile.split("<element subscript=\"").skip(1);
+    let mut subscripts: Vec<String> = subscripts
+        .map(|rest| rest.split('"').next().unwrap().replace("&quot;", "\""))
+        .collect();
+    subscripts.sort();
+    assert_eq!(
+        subscripts,
+        [
+            "\"pine,_short\"",
+            "\"pine,_short\",\"a,b,c\"",
+            "\"pine,_short\",\"planed,_twice\"",
+            "\"pine,_short\",sawn",
+            "oak",
+            "oak,\"a,b,c\"",
+            "oak,\"planed,_twice\"",
+            "oak,sawn",
+        ],
+        "{xmile}"
+    );
+}
+
 /// Two elements that are stored under one key: nobody can say which an equation is
 /// for, so the model does not run and is not saved.
 #[test]

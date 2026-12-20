@@ -2,9 +2,13 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
-//! The names a file declares its variables by.
+//! The names a file declares its variables by, and those of the elements that its
+//! equations are for.
 
-use simlin_base::datamodel::{NameRole, Project};
+use std::collections::HashMap;
+
+use simlin_base::common::{CanonicalElementName, canonicalize};
+use simlin_base::datamodel::{Dimension, DimensionElements, Equation, NameRole, Project, Variable};
 
 /// How the engine marks a period that is part of a name rather than between a
 /// module and its variable (`simlin_base::common`'s `LITERAL_PERIOD_SENTINEL`).
@@ -52,6 +56,72 @@ pub(crate) fn path_in_a_file(path: &str) -> String {
         .map(|name| with_its_periods(name).unwrap_or_else(|| name.to_string()))
         .collect();
     written.join(".")
+}
+
+/// Puts each element's name that has a comma in it in quotes, in the keys of the
+/// arrays' equations.
+///
+/// A file of XMILE has such a key as an `<element>`'s `subscript`, which "lists
+/// comma-separated indices in dimension order" (XMILE 1.0 section 4.1), and a name that
+/// is not plain "MUST be enclosed within quotation marks" (section 3.2.2.1). A project
+/// stores the key without them, which this reader tells apart by the dimensions
+/// ([`CanonicalElementName::readings`]) and another tool would take for more indices.
+/// A key that can be two elements is left as it is.
+pub(crate) fn quote_elements_with_commas(project: &mut Project) {
+    let canonical = |dimension: &Dimension| {
+        let mut dimension = dimension.clone();
+        if let DimensionElements::Named(elements) = &mut dimension.elements {
+            let names = elements.iter_mut();
+            names.for_each(|name| *name = canonicalize(name).into_owned());
+        }
+        (canonicalize(&dimension.name).into_owned(), dimension)
+    };
+    let dimensions: HashMap<String, Dimension> = project.dimensions.iter().map(canonical).collect();
+    let has_more = |key: &str, dims: &[String]| key.split(',').count() > dims.len();
+    for model in &mut project.models {
+        let needs = |variable: &Variable| match variable.get_equation() {
+            Some(Equation::Arrayed(dims, elements, _, _)) => {
+                elements.iter().any(|(key, ..)| has_more(key, dims))
+            }
+            _ => false,
+        };
+        model.variables.edit_where(needs, |variable| {
+            let equation = match variable {
+                Variable::Stock(stock) => &mut stock.equation,
+                Variable::Flow(flow) => &mut flow.equation,
+                Variable::Aux(aux) => &mut aux.equation,
+                Variable::Module(_) => return,
+            };
+            let Equation::Arrayed(dims, elements, _, _) = equation else {
+                return;
+            };
+            let own = dims
+                .iter()
+                .map(|d| dimensions.get(canonicalize(d).as_ref()));
+            let own: Vec<Option<&Dimension>> = own.collect();
+            let is_element = |at: usize, name: &str| {
+                own[at].is_some_and(|dimension| dimension.get_offset(name).is_some())
+            };
+            for (key, ..) in elements.iter_mut().filter(|(key, ..)| has_more(key, dims)) {
+                let key_of = CanonicalElementName::from_subscript(key);
+                if let [names] = &key_of.readings(dims.len(), is_element)[..] {
+                    *key = names
+                        .iter()
+                        .map(in_quotes_with_a_comma)
+                        .collect::<Vec<_>>()
+                        .join(",");
+                }
+            }
+        });
+    }
+}
+
+fn in_quotes_with_a_comma(name: &String) -> String {
+    if name.contains(',') {
+        format!("\"{name}\"")
+    } else {
+        name.clone()
+    }
 }
 
 #[cfg(test)]
