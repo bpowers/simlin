@@ -5,11 +5,10 @@
 
 // Allocator A/B benchmark for the libsimlin wasm bundle, on the heaviest model
 // we have (C-LEARN v77, ~53k MDL lines). It drives the public @simlin/engine
-// API exactly as the app does -- Project.openVensim (parse + salsa sync),
-// Model.simulate (salsa compile + Vm::new), Sim.runToEnd, then every series
-// and the link scores -- and times each stage per bundle. The
-// compile stage is the allocator-bound one (tens of millions of small,
-// short-lived allocations on this model), which is why bundles built with
+// API exactly as the app does -- Project.openVensim, Model.simulate (the
+// compile), Sim.runToEnd, then every series and the link scores -- and times
+// each stage per bundle. Opening the file is what an allocator matters to (many
+// small things that are made and dropped), which is why bundles built with
 // different global allocators are compared here rather than on a synthetic
 // allocation loop.
 //
