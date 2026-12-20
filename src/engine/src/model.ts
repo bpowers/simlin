@@ -10,7 +10,7 @@
  * Sim instances.
  */
 
-import { EngineBackend, ModelHandle, SimEngine } from './backend';
+import { EngineBackend, ModelHandle } from './backend';
 import { canonicalizeIdent } from './internal/canonicalize';
 import { SimlinErrorSeverity } from './internal/types';
 import { Stock, Flow, Aux, Module, Variable, TimeSpec, Link, LoopList, ModelIssue, GraphicalFunction } from './types';
@@ -422,13 +422,11 @@ export class Model {
   /**
    * Create low-level simulation for step-by-step execution.
    * @param overrides Variable value overrides
-   * @param options Simulation options. `engine` selects the execution backend
-   *   ('vm', the default, or 'wasm' for fast repeated re-runs).
    * @returns Sim instance for step-by-step execution
    */
-  async simulate(overrides: Record<string, number> = {}, options: { engine?: SimEngine } = {}): Promise<Sim> {
+  async simulate(overrides: Record<string, number> = {}): Promise<Sim> {
     this.checkDisposed();
-    return Sim.create(this, overrides, options.engine);
+    return Sim.create(this, overrides);
   }
 
   /**
@@ -438,12 +436,10 @@ export class Model {
    * dispose it when it has no more to say (`Run.dispose`).
    *
    * @param overrides Override values for any model variables
-   * @param options Run options. `engine` selects the execution backend ('vm',
-   *   the default, or 'wasm').
    * @returns Run object with results and analysis
    */
-  async run(overrides: Record<string, number> = {}, options: { engine?: SimEngine } = {}): Promise<Run> {
-    const sim = await this.simulate(overrides, options);
+  async run(overrides: Record<string, number> = {}): Promise<Run> {
+    const sim = await this.simulate(overrides);
     try {
       await sim.runToEnd();
       return await sim.getRun(true);

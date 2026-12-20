@@ -50,15 +50,13 @@ async function ask(equation) {
       throw error;
     }
   };
-  for (const options of [{}, { engine: 'wasm' }]) {
-    const all = async () => {
-      const run = await model.run({}, options);
-      await run.loops();
-      await run.links();
-      await run.dispose();
-    };
-    await all().catch(isRefused);
-  }
+  const all = async () => {
+    const run = await model.run();
+    await run.loops();
+    await run.links();
+    await run.dispose();
+  };
+  await all().catch(isRefused);
   await model.loops().catch(isRefused);
   await model.getLinks().catch(isRefused);
   await model.getLatexEquation('x').catch(isRefused);

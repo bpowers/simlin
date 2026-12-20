@@ -1627,8 +1627,8 @@ type AxisRule<'r> = dyn Fn(&Axis<'_>, &Axis<'_>) -> Option<AxisMatch> + 'r;
 ///
 /// # Where this is NOT the matcher
 ///
-/// [`match_dimensions_two_pass`] is the RUNTIME broadcast matcher, shared by
-/// the VM's `LoadIterViewAt` and the wasm backend's `ViewDesc`. It pairs
+/// [`match_dimensions_two_pass`] is the RUNTIME broadcast matcher of the VM's
+/// `LoadIterViewAt`. It pairs
 /// `dim_id`s rather than dimensions and runs where no `DimensionsContext`
 /// exists, so it cannot consult a declared mapping or a subdimension relation
 /// and deliberately states a weaker rule (id, then size). Do not fold the two

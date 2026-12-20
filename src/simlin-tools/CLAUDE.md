@@ -1,7 +1,7 @@
 # simlin-tools
 
 The agent tool surface: a session per model that answers an agent's tool calls with JSON.
-It is built on every other engine crate but the wasm backend, and libsimlin's `agent_tools` feature is what depends on it.
+It is built on every other engine crate, and libsimlin's `agent_tools` feature is what depends on it.
 The root `CLAUDE.md` holds the development rules; this file is a map of where functionality lives (paths are relative to this crate's `src/`) and of the standing invariants code in this crate keeps.
 
 ## Agent tools

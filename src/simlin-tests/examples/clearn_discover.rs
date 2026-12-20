@@ -67,9 +67,8 @@ fn main() {
     let canonical_name = canonicalize(root_name).into_owned();
 
     // Decompose the analyze_model pipeline so we can see whether the cost is in
-    // the LTM *simulation* (which the wasm backend could accelerate) or in
-    // *discovery* (pure Rust graph search over the recorded scores,
-    // wasm-agnostic).
+    // the LTM *simulation* or in *discovery* (a graph search over the recorded
+    // scores).
     source_project.set_ltm_discovery_mode(&mut db).to(true);
 
     let compiled = phase("compile (salsa, +LTM)", || {

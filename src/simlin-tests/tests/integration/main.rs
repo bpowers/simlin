@@ -61,7 +61,6 @@ mod save_meaning;
 mod simulate;
 mod simulate_ltm;
 mod simulate_ltm_pinned;
-mod simulate_ltm_wasm;
 mod simulate_systems;
 mod stored_projects;
 mod systems_roundtrip;

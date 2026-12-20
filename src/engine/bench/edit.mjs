@@ -114,7 +114,7 @@ async function edit(instance) {
   return { ms, last: run.getSeries('time').length, series: run.varNames.length };
 }
 
-/** Upper-middle element of the sorted samples, matching tests/bench-stats.ts. */
+/** Upper-middle element of the sorted samples. */
 function median(xs) {
   const sorted = [...xs].sort((a, b) => a - b);
   return sorted[sorted.length >> 1];

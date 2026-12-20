@@ -35,7 +35,7 @@
 //! saying so. [`super::NoAxisRelations`] is rowed by the named tests below.
 //!
 //! `dimensions::match_dimensions_two_pass` is NOT in the table: it is the
-//! runtime broadcast matcher (VM `LoadIterViewAt`, wasm `ViewDesc`), pairs
+//! runtime broadcast matcher (VM `LoadIterViewAt`), pairs
 //! `dim_id`s where no `DimensionsContext` exists, and states a deliberately
 //! weaker rule. [`super::match_axes_partial`]'s rustdoc records why the two
 //! stay apart.

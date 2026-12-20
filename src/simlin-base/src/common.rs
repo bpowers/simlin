@@ -538,11 +538,11 @@ pub enum ErrorCode {
     /// (docs/design/conveyors.md).
     ConveyorDrivenFlowRead,
     /// A conveyor stock reached the ordinary compile path without being expanded
-    /// by the special-stock build path. An INTERNAL invariant guard, not a
-    /// backend or model limitation: every backend (the bytecode VM and wasmgen
-    /// alike) routes a conveyor model through `queue_compile::compile_sim`, which
-    /// expands it. Any other path would integrate the belt as a plain stock and
-    /// silently mis-simulate, so it is rejected (docs/design/conveyors.md).
+    /// by the special-stock build path. An INTERNAL invariant guard, not a model
+    /// limitation: a conveyor model is routed through
+    /// `queue_compile::compile_sim`, which expands it. Any other path would integrate
+    /// the belt as a plain stock and silently mis-simulate, so it is rejected
+    /// (docs/design/conveyors.md).
     ConveyorNotExpanded,
     /// A conveyor inflow requests an `isee:spreadflow` placement whose runtime
     /// wiring is not yet available (`dist` needs the distribution graphical
@@ -559,7 +559,7 @@ pub enum ErrorCode {
     /// be lowered. The supported forms -- `SUM`/`MIN`/`MAX`/`MEAN`/`STDDEV`/`SIZE`
     /// over a single belt, and `conv[j]` for a compile-time-constant slat index --
     /// are rewritten to synthesized hidden stocks the passes publish at step
-    /// start, on both backends. What stays rejected is a reducer over an
+    /// start. What stays rejected is a reducer over an
     /// EXPRESSION involving the belt, a dynamic slat index, a range/wildcard over
     /// slats, and a bare arrayed-conveyor reducer other than `SUM`: the belt lives
     /// in a side table with a runtime-dynamic length, not in the fixed-dimension
@@ -568,9 +568,8 @@ pub enum ErrorCode {
     /// (docs/design/conveyors.md).
     ConveyorContainerAccessUnsupported,
     /// A queue stock reached the ordinary compile path without being expanded by
-    /// the special-stock build path. An INTERNAL invariant guard on every backend,
-    /// which all route a queue model through `queue_compile::compile_sim`; any
-    /// other path would integrate the FIFO as a plain stock and silently
+    /// the special-stock build path. An INTERNAL invariant guard: a queue model is
+    /// routed through `queue_compile::compile_sim`; any other path would integrate the FIFO as a plain stock and silently
     /// mis-simulate, so it is rejected (mirrors [`ConveyorNotExpanded`],
     /// docs/design/queues.md).
     QueueNotExpanded,

@@ -470,8 +470,7 @@ fn each_class_is_told_from_the_others() {
     }
 }
 
-/// An allocation Vensim solves by trying, held to its answers here too, on the
-/// wasm backend as on the VM.
+/// An allocation Vensim solves by trying, held to its answers here too.
 #[test]
 fn an_allocation_is_vensims_within_what_its_solver_leaves() {
     let (path, _) = SOLVED_BY_VENSIM[0];
@@ -479,12 +478,6 @@ fn an_allocation_is_vensims_within_what_its_solver_leaves() {
     let output = vensim_output(&file, true).expect("the model has Vensim output");
     let (class, detail, _) = classify(path, &output);
     assert_eq!(class, Class::Matches, "{detail}");
-
-    let text = fs::read_to_string(&file).expect("the model reads");
-    let project = simlin_formats::open_vensim(&text).expect("the model imports");
-    let vm = crate::test_helpers::vm_results_for_special(&project, "main");
-    let outcome = crate::test_helpers::ensure_wasm_matches(&project, "main", &vm, &[]);
-    assert!(matches!(outcome, crate::test_helpers::WasmRunOutcome::Ran));
 }
 
 #[test]

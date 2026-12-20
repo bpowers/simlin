@@ -52,9 +52,9 @@ fn as_conveyor(v: &mut datamodel::Variable) {
     }
 }
 
-/// simlin-compiler runs a conveyor wherever it is, and no blob is made of one.
+/// simlin-compiler runs a conveyor wherever it is, and the bytecode VM does not.
 #[test]
-fn a_model_with_a_conveyor_runs_and_is_not_made_into_wasm() {
+fn a_model_with_a_conveyor_runs_and_not_as_bytecode() {
     for in_module in [false, true] {
         let project = marked(as_conveyor, in_module);
         let simulation = Simulation::compile(&project, "main").expect("it runs");
@@ -67,16 +67,18 @@ fn a_model_with_a_conveyor_runs_and_is_not_made_into_wasm() {
         assert_eq!(run.series(&Ident::new(name)).unwrap(), [1.0, 1.0]);
         let mut db = SimlinDb::default();
         let source = db.sync(&project);
-        let refused = bytecode(&mut db, source, &project, "main", LtmOverlay::Off).unwrap_err();
+        let on_bytecode =
+            Simulation::on_bytecode(&mut db, source, &project, "main", LtmOverlay::Off);
         assert_eq!(
-            refused.details.as_deref(),
-            Some("a model with a conveyor cannot be made into WebAssembly yet")
+            on_bytecode.unwrap_err().details.as_deref(),
+            Some("the bytecode compiler does not have what conveyors do")
         );
     }
     let ordinary = marked(|_| {}, false);
     let mut db = SimlinDb::default();
     let source = db.sync(&ordinary);
-    assert!(bytecode(&mut db, source, &ordinary, "main", LtmOverlay::Off).is_ok());
+    let on_bytecode = Simulation::on_bytecode(&mut db, source, &ordinary, "main", LtmOverlay::Off);
+    assert!(on_bytecode.unwrap().bytecode().is_some());
 }
 
 /// A queue is told of where it is, and that is all there is to say of it: its
@@ -516,9 +518,9 @@ fn a_refusal_says_what_is_wrong_and_nothing_else() {
     );
 }
 
-/// What is refused is refused whatever is asked of it: a run, its loops, or the
-/// bytecode that WebAssembly is made of. The bytecode compiler alone would read
-/// `x[A]` here by place.
+/// What is refused is refused whatever is asked of it: a run, its loops, or a run
+/// of it on the bytecode VM. The bytecode compiler alone would read `x[A]` here by
+/// place.
 #[test]
 fn what_is_refused_is_refused_whatever_is_asked_of_it() {
     let project = TestProject::new("p")
@@ -535,7 +537,7 @@ fn what_is_refused_is_refused_whatever_is_asked_of_it() {
         compilation.loops().err(),
     ];
     for overlay in [LtmOverlay::Off, LtmOverlay::On] {
-        let bytecode = bytecode(&mut db, source, &project, "main", overlay);
+        let bytecode = Simulation::on_bytecode(&mut db, source, &project, "main", overlay);
         refused.push(bytecode.err());
     }
     let why = "y: the equation is not over the dimension 'a'";

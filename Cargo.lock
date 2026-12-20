@@ -362,16 +362,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "checked"
-version = "0.2.0"
-source = "git+https://github.com/DLR-FT/wasm-interpreter.git?rev=64cedbba603edfd64cbb6b5a19f5fa34530bb03a#64cedbba603edfd64cbb6b5a19f5fa34530bb03a"
-dependencies = [
- "interop",
- "linker",
- "wasm-interpreter",
-]
-
-[[package]]
 name = "ciborium"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1251,14 +1241,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "interop"
-version = "0.2.0"
-source = "git+https://github.com/DLR-FT/wasm-interpreter.git?rev=64cedbba603edfd64cbb6b5a19f5fa34530bb03a#64cedbba603edfd64cbb6b5a19f5fa34530bb03a"
-dependencies = [
- "wasm-interpreter",
-]
-
-[[package]]
 name = "intrusive-collections"
 version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1394,22 +1376,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
-name = "leb128fmt"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09edd9e8b54e49e587e4f6295a7d29c3ea94d469cb40ab8ca70b288248a81db2"
-
-[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
-
-[[package]]
-name = "libm"
-version = "0.2.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ec2a862134d2a7d32d7983ddcdd1c4923530833c9f2ea1a44fc5fa473989058"
 
 [[package]]
 name = "libmimalloc-sys"
@@ -1418,14 +1388,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6a45a52f43e1c16f667ccfe4dd8c85b7f7c204fd5e3bf46c5b0db9a5c3c0b8e9"
 dependencies = [
  "cc",
-]
-
-[[package]]
-name = "linker"
-version = "0.2.0"
-source = "git+https://github.com/DLR-FT/wasm-interpreter.git?rev=64cedbba603edfd64cbb6b5a19f5fa34530bb03a#64cedbba603edfd64cbb6b5a19f5fa34530bb03a"
-dependencies = [
- "wasm-interpreter",
 ]
 
 [[package]]
@@ -1454,11 +1416,6 @@ name = "log"
 version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
-
-[[package]]
-name = "log_wrapper"
-version = "0.1.0"
-source = "git+https://github.com/DLR-FT/wasm-interpreter.git?rev=64cedbba603edfd64cbb6b5a19f5fa34530bb03a#64cedbba603edfd64cbb6b5a19f5fa34530bb03a"
 
 [[package]]
 name = "memchr"
@@ -2290,7 +2247,6 @@ name = "simlin"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "checked",
  "mimalloc",
  "serde",
  "serde_json",
@@ -2303,8 +2259,6 @@ dependencies = [
  "simlin-layout",
  "simlin-save-check",
  "simlin-tools",
- "simlin-wasmgen",
- "wasm-interpreter",
  "wasmalloc",
 ]
 
@@ -2473,7 +2427,6 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "buffa",
- "checked",
  "criterion",
  "csv",
  "ed25519-dalek",
@@ -2491,9 +2444,7 @@ dependencies = [
  "simlin-formats",
  "simlin-layout",
  "simlin-save-check",
- "simlin-wasmgen",
  "tempfile",
- "wasm-interpreter",
 ]
 
 [[package]]
@@ -2513,21 +2464,6 @@ dependencies = [
  "simlin-formats",
  "simlin-layout",
  "simlin-save-check",
-]
-
-[[package]]
-name = "simlin-wasmgen"
-version = "0.1.0"
-dependencies = [
- "checked",
- "proptest",
- "rand 0.9.5",
- "simlin-base",
- "simlin-engine",
- "simlin-formats",
- "smallvec",
- "wasm-encoder",
- "wasm-interpreter",
 ]
 
 [[package]]
@@ -3102,24 +3038,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
 dependencies = [
  "unicode-ident",
-]
-
-[[package]]
-name = "wasm-encoder"
-version = "0.244.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "990065f2fe63003fe337b932cfb5e3b80e0b4d0f5ff650e6985b1048f62c8319"
-dependencies = [
- "leb128fmt",
-]
-
-[[package]]
-name = "wasm-interpreter"
-version = "0.2.0"
-source = "git+https://github.com/DLR-FT/wasm-interpreter.git?rev=64cedbba603edfd64cbb6b5a19f5fa34530bb03a#64cedbba603edfd64cbb6b5a19f5fa34530bb03a"
-dependencies = [
- "libm",
- "log_wrapper",
 ]
 
 [[package]]

@@ -16,7 +16,6 @@ members = [
     "src/simlin-save-check",
     "src/simlin-tests",
     "src/simlin-tools",
-    "src/simlin-wasmgen",
 ]
 
 # Release builds optimize for speed (opt-level = 3) on every target. The wasm32
@@ -105,8 +104,6 @@ strip = false
 # slowdown is 10-30x:
 #   - serde_json: the VDF parity harness decodes a multi-megabyte
 #     --extract-json payload (with float_roundtrip) on every `cargo test`.
-#   - wasm-interpreter/checked: every wasmgen parity test executes an emitted
-#     blob under this pure-Rust interpreter.
 #   - the resvg rasterization stack: simlin-diagram's `render_png` tests rasterize
 #     a diagram through resvg, and unoptimized SVG filter code dominates them
 #     (~80% of the slowest one is `resvg::filter::morphology::apply`, per
@@ -131,12 +128,6 @@ strip = false
 # 58.7s, inside run-to-run noise). Pinning a WORKSPACE crate is a different
 # trade, made for one (simlin-layout, below) and otherwise not.
 [profile.dev.package.serde_json]
-opt-level = 3
-
-[profile.dev.package.wasm-interpreter]
-opt-level = 3
-
-[profile.dev.package.checked]
 opt-level = 3
 
 [profile.dev.package.resvg]

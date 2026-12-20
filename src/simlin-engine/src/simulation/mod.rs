@@ -9,11 +9,10 @@
 //! bytecode VM runs none for a host.
 //!
 //! There is no setting and no second try: a model that simlin-compiler refuses
-//! is refused, for WebAssembly too. A caller that needs the bytecode itself asks
-//! for it by its own name ([`bytecode`]): the code generator that makes
-//! WebAssembly of it, which is all that has a use for a database, and which has
-//! none of a model with a conveyor. Everything else is in the contents of the
-//! project alone.
+//! is refused. All of it is in the contents of the project alone.
+//!
+//! Where a host is WebAssembly it can have code of a model's equations work out
+//! the steps of a run ([`wasm`]), which gives the same numbers in less time.
 //!
 //! A run is made in one way whether anyone will ask for its loops or not, and
 //! [`loops`] works them out when they are asked for.
@@ -53,26 +52,6 @@ fn has_conveyor(project: &datamodel::Project) -> bool {
     };
     let mut models = project.models.iter();
     models.any(|m| m.variables.iter().any(is_one))
-}
-
-/// The bytecode of the model `main` of a project, which `db` holds as `source`,
-/// with loop scores if `overlay` asks for them; or why there is none, which is
-/// simlin-compiler's to say where it can run the model.
-pub fn bytecode(
-    db: &mut SimlinDb,
-    source: SourceProject,
-    project: &datamodel::Project,
-    main: &str,
-    overlay: LtmOverlay,
-) -> Result<SimBuild> {
-    Simulation::compile(project, main)?;
-    // The bytecode compiler has other rules for some conveyors than the ones that
-    // a run goes by (`docs/design/conveyors.md`), and its numbers would differ.
-    if has_conveyor(project) {
-        let message = "a model with a conveyor cannot be made into WebAssembly yet".to_string();
-        return sim_err!(NotSimulatable, message);
-    }
-    crate::queue_compile::compile_sim(db, source, project, main, overlay)
 }
 
 /// A model that is ready to run, any number of times. A clone shares it.
@@ -258,7 +237,14 @@ impl Simulation {
         main: &str,
         overlay: LtmOverlay,
     ) -> Result<Simulation> {
-        bytecode(db, source, project, main, overlay).map(Self::of_bytecode)
+        Simulation::compile(project, main)?;
+        // It has other rules for some conveyors than the ones that a run goes by
+        // (`docs/design/conveyors.md`), and its numbers would differ.
+        if has_conveyor(project) {
+            let message = "the bytecode compiler does not have what conveyors do".to_string();
+            return sim_err!(NotSimulatable, message);
+        }
+        crate::queue_compile::compile_sim(db, source, project, main, overlay).map(Self::of_bytecode)
     }
 
     fn of_bytecode(build: SimBuild) -> Simulation {

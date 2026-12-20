@@ -310,6 +310,83 @@ describe('DirectBackend', () => {
     });
   });
 
+  describe('a run', () => {
+    const opened: ProjectHandle[] = [];
+    afterAll(() => opened.forEach((project) => backend.projectDispose(project)));
+
+    function simulate(model: object, dimensions: object[] = []): SimHandle {
+      const project = { name: 'p', simSpecs: { startTime: 0, endTime: 4, dt: '1' }, dimensions, models: [model] };
+      opened.push(backend.projectOpenJson(new TextEncoder().encode(JSON.stringify(project)), SimlinJsonFormat.Native));
+      return backend.simNew(backend.projectGetModel(opened[opened.length - 1], null));
+    }
+
+    it('is read by the names of elements as they are written', () => {
+      const sim = simulate(
+        {
+          name: 'main',
+          auxiliaries: [
+            {
+              name: 'Source',
+              arrayedEquation: {
+                dimensions: ['City'],
+                elements: [
+                  { subscript: 'Boston', equation: '1 + TIME' },
+                  { subscript: 'LA', equation: '2 * TIME' },
+                ],
+              },
+            },
+          ],
+        },
+        [{ name: 'City', elements: ['Boston', 'LA'] }],
+      );
+      backend.simRunToEnd(sim);
+      expect(backend.simGetVarNames(sim).filter((name) => name.includes('['))).toEqual([
+        'source[boston]',
+        'source[la]',
+      ]);
+      expect([...backend.simGetSeries(sim, 'Source[Boston]')]).toEqual([1, 2, 3, 4, 5]);
+      expect([...backend.simGetSeries(sim, 'Source[LA]')]).toEqual([0, 2, 4, 6, 8]);
+      expect(() => backend.simGetSeries(sim, 'Source[Rome]')).toThrow();
+    });
+
+    it('that is over stays as it is, and has no rows once it is reset', () => {
+      const sim = simulate({ name: 'main', auxiliaries: [{ name: 'x', equation: 'TIME * 2' }] });
+      const refused = () => backend.simGetSeries(sim, 'x');
+      expect(refused).toThrow('run the simulation first');
+      const past = () => backend.simRunTo(sim, 1e9);
+      const toTheEnd = () => backend.simRunToEnd(sim);
+      for (const run of [past, past, toTheEnd, toTheEnd]) {
+        run();
+        expect([...backend.simGetSeries(sim, 'x')]).toEqual([0, 2, 4, 6, 8]);
+      }
+      backend.simReset(sim);
+      expect(refused).toThrow('run the simulation first');
+    });
+
+    it('that cannot go on says why, however often it is asked', () => {
+      const sim = simulate({
+        name: 'main',
+        stocks: [
+          {
+            name: 'belt',
+            initialEquation: '0',
+            inflows: ['in'],
+            outflows: ['out'],
+            compat: { conveyor: { transitTime: '0 * TIME' } },
+          },
+        ],
+        flows: [
+          { name: 'in', equation: '10' },
+          { name: 'out', equation: '' },
+        ],
+      });
+      for (const again of [() => {}, () => {}, () => backend.simReset(sim)]) {
+        again();
+        expect(() => backend.simRunToEnd(sim)).toThrow(/transit time/);
+      }
+    });
+  });
+
   describe('disposal semantics', () => {
     it('should allow double-dispose of project (idempotent)', () => {
       const handle = backend.projectOpenXmile(loadTestXmile());

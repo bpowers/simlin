@@ -2,13 +2,11 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
-//! What an array equation computes: in a host's run, on the bytecode VM and in
-//! generated wasm.
+//! What an array equation computes, in a host's run and on the bytecode VM.
 //!
 //! Each model is the text of a file a person could open, read by the XMILE or
 //! the Vensim reader, and each expected value is worked out by hand or read off
-//! Vensim's own output. That the VM and the wasm agree proves nothing about
-//! either, since the wasm lowering mirrors the VM opcode for opcode.
+//! Vensim's own output.
 //!
 //! What the bytecode compiler refuses, a host can run or refuse too, and each
 //! row says which.
@@ -23,7 +21,7 @@ use simlin_engine::db::{
     sync_from_datamodel_incremental,
 };
 
-use crate::test_helpers::{try_simulated, vm_results_for_special, wasm_results_for_special};
+use crate::test_helpers::{try_simulated, vm_results_for_special};
 
 /// An XMILE file from time 0 to 2 by 1 over `dimensions`, whose main model
 /// holds `variables` and which `models` (further `<model>`s) follow.
@@ -65,22 +63,12 @@ fn assert_a_host_computes(project: &Project, expected: &[(&str, &[f64])]) {
     assert_holds("a host", &host, expected);
 }
 
-/// Run `project` as a host does and on both backends, and hold each named series
+/// Run `project` as a host does and on the bytecode VM, and hold each named series
 /// to its values, one per saved step. A not-a-number is expected as one.
 fn assert_computes(project: &Project, expected: &[(&str, &[f64])]) {
     assert_a_host_computes(project, expected);
     let vm = vm_results_for_special(project, "main");
-    let wasm =
-        wasm_results_for_special(project, "main").expect("the wasm backend lowers the model");
     assert_holds("vm", &vm, expected);
-    assert_holds("wasm", &wasm, expected);
-}
-
-/// [`assert_computes`] for a model the wasm backend refuses.
-fn assert_computes_but_in_wasm(project: &Project, expected: &[(&str, &[f64])]) {
-    assert_a_host_computes(project, expected);
-    assert_holds("vm", &vm_results_for_special(project, "main"), expected);
-    assert!(wasm_results_for_special(project, "main").is_err());
 }
 
 fn assert_holds(backend: &str, results: &Results, expected: &[(&str, &[f64])]) {
@@ -423,17 +411,15 @@ fn a_scalar_sum_of_a_moving_row() {
     );
 }
 
-/// Part of a dimension, or a range whose end moves, is summed as far as it
-/// goes. The wasm backend works out every element's place before the run, and
-/// refuses both.
+/// Part of a dimension, or a range whose end moves, is summed as far as it goes.
 #[test]
 fn part_of_a_dimension_beside_a_computed_index_is_summed_as_far_as_it_goes() {
-    assert_computes_but_in_wasm(
+    assert_computes(
         &over_e_and_d(&aux_t("D", "SUM(m[*:Late, i])")),
         &[("t[b]", &[52.0, 54.0, 56.0])],
     );
     for (dims, t) in [("D", "t[b]"), ("", "t")] {
-        assert_computes_but_in_wasm(
+        assert_computes(
             &over_e_and_d(&aux_t(dims, "SUM(k[1:i])")),
             &[(t, &[3.0, 5.0, 6.0])],
         );
@@ -796,7 +782,7 @@ total = SUM(number[Later!]) ~~|",
     let mut edited = vensim.clone();
     let range = later("summed", "SUM(x[1:Later])");
     edited.models[0].variables.push(range);
-    assert_computes_but_in_wasm(&edited, &[("summed[old]", &[60.0; 3])]);
+    assert_computes(&edited, &[("summed[old]", &[60.0; 3])]);
 
     let xmile = over_e(
         r#"<aux name="number"><dimensions><dim name="Late"/></dimensions><eqn>Late</eqn></aux>
@@ -1246,9 +1232,8 @@ m[R, D] = 1, 2, 3; 10, 20, 30; ~~|\n"
     }
     let project = mdl(&equations);
     let vm = vm_results_for_special(&project, "main");
-    let wasm = wasm_results_for_special(&project, "main").expect("wasm lowers the model");
     let host = try_simulated(&project).expect("a host runs the model");
-    for results in [&host, &vm, &wasm] {
+    for results in [&host, &vm] {
         for (function, i, args, sum) in &names {
             let of =
                 |how: &str| series(results, &format!("{}_{how}_{i}", function.to_lowercase()))[0];

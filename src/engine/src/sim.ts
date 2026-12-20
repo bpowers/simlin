@@ -10,7 +10,7 @@
  * For batch analysis, use Model.run() instead.
  */
 
-import { EngineBackend, SimHandle, SimEngine } from './backend';
+import { EngineBackend, SimHandle } from './backend';
 import { Link, LoopList } from './types';
 import { Model } from './model';
 import { Run } from './run';
@@ -42,12 +42,12 @@ export class Sim {
    * Create a Sim from a Model.
    * This is internal - use Model.simulate() instead.
    */
-  static async create(model: Model, overrides: Record<string, number> = {}, engine: SimEngine = 'vm'): Promise<Sim> {
+  static async create(model: Model, overrides: Record<string, number> = {}): Promise<Sim> {
     if (model.project === null) {
       throw new Error('Model is not attached to a Project');
     }
     const backend = model.project.backend;
-    const handle = await backend.simNew(model.handle, engine);
+    const handle = await backend.simNew(model.handle);
     const sim = new Sim(handle, model, overrides);
 
     try {

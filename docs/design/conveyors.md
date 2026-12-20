@@ -237,4 +237,3 @@ A person with Stella could settle them with a small model each.
 The older engine's conveyors (`src/simlin-engine/src/conveyor*.rs`) run no model for a host.
 `src/simlin-tests/tests/integration/conveyors.rs` compares random models on both, and its `Cause` lists what they differ by, each with why.
 It also refuses what this does not: a conveyor in a module, an equation that reads what leaves one, and inflows to a limit that something else reads.
-Generated WebAssembly is made of that engine's bytecode, so a model with a conveyor is not made into WebAssembly.

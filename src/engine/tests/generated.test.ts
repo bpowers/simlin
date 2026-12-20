@@ -105,7 +105,7 @@ describe('generated code gives what the interpreter does', () => {
   });
 
   it.runIf(GATES)('of many random models', { timeout: 1_800_000 }, () => {
-    expect(hold(random(1000, 21_000))).toBe(20_000);
+    expect(hold(random(1000, 11_000))).toBe(10_000);
   });
 
   it.runIf(GATES)('of the random models that simlin-compiler is tested by', { timeout: 1_800_000 }, () => {

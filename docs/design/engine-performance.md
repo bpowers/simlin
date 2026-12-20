@@ -446,7 +446,7 @@ execution copy unless noted:
 | `LoadPrevConst` | `LoadConstant; LoadPrev` (the `PREVIOUS` fallback) |
 | `ApplyTerConst` | a 3-arity builtin's literal trailing operand |
 | `SubVarPrev` / `BinStackPrev` | the `v - PREVIOUS(v)` delta, 4->1 and 3->1 |
-| `LookupDirect` (codegen, so it reaches wasmgen) | a lookup's constant element offset |
+| `LookupDirect` (codegen) | a lookup's constant element offset |
 
 `SetCond; If` is safe to fuse because codegen is the sole producer of both and
 emits them together, so the pair is adjacent by construction rather than by
@@ -456,7 +456,7 @@ Two rules this family established.
 **A fusion may live in the symbolic layer
 iff the fused opcode has a `SymbolicOpcode` form**, because `CompiledSimulation`
 must stay the pure resolution of the cached symbolic fragments; the rest are
-Vm-local and never reach wasmgen.
+Vm-local.
 And **score a helper-variable idea against
 the post-fusion stream**: hoisting a repeated subexpression into a shared aux
 replaces each use with a `LoadVar` — one dispatch, exactly what a fused opcode
@@ -494,8 +494,7 @@ subtrees at compile time, computing results with the VM's own
 `eval_op2`/`is_truthy` so folds are bit-identical by construction.
 Only
 IEEE-exact ops fold; `^` (libm `powf`) and transcendental builtins stay
-runtime so compiled artifacts (and the wasm blob) remain platform-
-deterministic.
+runtime so compiled artifacts remain platform-deterministic.
 Folding also cascades into deeper 3-address fusion
 (`BinVarConst` 726 -> 1034).
 WORLD3 has no foldable sites (unchanged).
@@ -1209,7 +1208,7 @@ a data verdict in round 3 (2026-06-04):
 - **Lazy `If` (#711) — measured NO-GO.** `SetCond`/`If` evaluate BOTH
   branches every evaluation; skipping the untaken branch needs forward jumps
   (codegen + stack-depth join validation + peephole/fusion jump maps +
-  symbolic layer + wasmgen).
+  symbolic layer).
   A census (temporary VM dispatch counters + a
   stack-effect branch-span reconstruction over the fused stream) measured
   C-LEARN at exactly **30,524 executed dispatches/step**, of which lazy-If
@@ -1263,7 +1262,7 @@ a data verdict in round 3 (2026-06-04):
   across multiple interleaved rounds before believing it.
   Stage B2 (run the
   invariant prefix once per `run_to`; snapshot + copy-forward into each saved
-  chunk; re-run after `set_value`; wasmgen keeps the single reordered program)
+  chunk; re-run after `set_value`)
   was implemented, gate-green — and did NOT clear the keep bar: see negative
   result #3 above (preserved on `experiment-712-b2-execution`).
 - **Lookup last-segment memo** (#602) — implemented, then reverted: see

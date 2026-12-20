@@ -105,14 +105,6 @@ Do not add a re-export shim for that surface -- a second spelling of the same ty
   - `simlin_model_get_dependencies()`, `simlin_model_get_links()`, `simlin_model_get_equations()`
   - `simlin_model_get_equation(model, ident, out_buffer, out_len, out_error)` - A variable's equations as JSON (`simlin_edit::equation_view::variable_equation`): the equation every element follows and a cell per element, each text with its parse tree, read from the shared contents; what a native host draws an equation from, where the web app's KaTeX preview reads `simlin_model_get_latex_equation`.
     Its header says spans are UTF-8 byte offsets, for hosts whose strings are UTF-16
-  - `simlin_model_compile_to_wasm(model, out_wasm, out_wasm_len, out_layout, out_layout_len, out_error)` - Compile the model to a self-contained wasm module (engine `wasmgen` backend, an alternative to the VM for fast repeated re-simulation).
-    Returns two malloc'd buffers, each freed with `simlin_free`: the wasm blob and a serialized `WasmLayout` (length-prefixed, little-endian: geometry `n_slots`/`n_chunks`/`results_offset` then a canonical-name -> slot-offset map a host strides the results region with).
-    Every blob also exports `get_error() -> i64`, the engine's runtime error channel (GH #921): a host that DRIVES a blob must poll it after each `run`/`run_to`/`run_initials`, since a wasm export cannot return a `Result`. libsimlin itself never runs the blob (it only compiles one), so nothing here polls it; `simlin_wasmgen::{decode_error_word, reconstruct_error}` are the unpacker and the VM-identical message rebuilder for hosts that do.
-    A CONVEYOR model can raise (a non-positive or out-of-bound transit); a queue-only or ordinary model never does, and its blob elides the guards entirely.
-    It takes the contents alone, has the bytecode compiler make the program that the wasm is generated from -- no `SimlinSim` required -- and stores a `SimlinError` on any compile/codegen failure.
-    Everything is made anew by each call, so a host keeps the module for as long as the model is the same.
-    The loops of a blob's run are had from the rows it saves (`src/analysis.rs`).
-    A model with a conveyor or a queue is refused with a `SimlinError`: the bytecode that the blob is made of has other rules for conveyors than a run goes by, and queues are not simulated.
 
 ### Standalone results (VDF import)
 
@@ -151,7 +143,6 @@ Do not add a re-export shim for that surface -- a second spelling of the same ty
   - `simlin_analyze_get_relative_loop_score`, `simlin_analyze_get_loop_score`, `simlin_analyze_get_loop_element_count` - one loop, by its id: `r1`, or `r1[Boston]` for the one of an element; the number says which, whatever the letter.
     The share says nothing of a loop alone in its partition (it is one whatever the loop does); the score does.
   - `simlin_analyze_get_links(sim)`, and `simlin_model_get_links(model)` without a run - the links between the model's variables; one through a `SMTH1`, a macro or a sum inside an equation is one link.
-  - `simlin_analyze_links_from_wasm_results` and `simlin_analyze_loops_from_wasm_results` - the same of a run that a wasm module made: the run is made again from the rows it saved (`Simulation::made_again`), and refused where they cannot say when a value was set, or where it does not come to the same rows.
   - A loop or a link that the method has no rule for, as one by what leaks from a conveyor, is listed with a NULL `score` and `relative_score`, after those that acted; a loop says why (`not_scored`), and `SimlinLoops.note` that the shares are of the others alone; to ask for its score by its id is an error that says the same.
 
 ### Layout
@@ -252,12 +243,6 @@ Integration tests live in the single consolidated `tests/integration` harness (o
 - **`tests/integration/patch.rs`** - JSON patch application, error collection, unit warnings, XMILE patches
 - **`tests/integration/incremental.rs`** - Incremental compilation path (patch-then-sim, snapshot isolation)
 - **`tests/integration/analysis.rs`** - Causal analysis: incoming links, loop detection, loop scores, and the loops of a simulation whose project was edited after it was made
-- **`tests/integration/wasm/compile.rs`** - `simlin_model_compile_to_wasm`: a module is of the model as a patch left it, and a compile and a codegen error are errors.
-- **`tests/integration/wasm.rs`** - `simlin_model_compile_to_wasm`: validates and executes the returned blob under the DLR-FT interpreter (a libsimlin dev-dependency), parses the returned layout per its documented wire format, and checks the strided series against the VM via `simlin_sim_get_series`; also asserts a graceful `SimlinError` (no panic) for an unsupported model.
-  `compile_to_wasm_blob_supports_resumable_run` further drives the FFI-compiled blob's resumable ABI (`run_initials`/`run_to`/`set_value`/`reset`, the additive exports) against a VM oracle driven identically through `simlin_sim_run_to`/`simlin_sim_set_value`/`simlin_sim_run_to_end`, confirming the resumable surface survives the FFI compile path and the export set grew purely additively.
-  `compile_to_wasm_unsupported_model_surfaces_error` compiles a model that the wasm backend cannot lower and asserts the `SimlinError` reaches the caller.
-  `compile_to_wasm_refuses_a_conveyor_and_a_queue` asserts that neither is made into a module, and says which it is.
-  The from-wasm analysis twins are covered by `links_from_wasm_match_vm` and `loops_from_wasm_match_a_simulations`: each runs a blob under the interpreter and asserts that what the twin says of its rows is what a simulation's own functions say of the same run
 - **`tests/integration/rendering.rs`** - SVG, scene, and PNG diagram rendering: each entry point's NULL, model-name, and missing-model refusals, the transient layout of a viewless model, and the scene's `contentBounds` agreeing with the SVG viewBox of the same project
 - **`tests/integration/results.rs`** - Standalone results FFI via VDF import: run-file and dataset-file opens with pinned series values (fixtures under `/test/bobby/vdf/`), canonical + display-name series lookup, sorted name listing, malformed-input rejection (empty/garbage/truncated/NULL) without crashing, refcounting, and NULL-handle errors
 - **`tests/integration/diagram.rs`** - Diagram layout sync
