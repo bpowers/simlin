@@ -52,9 +52,8 @@ class LoopPolarity(IntEnum):
       runtime scores with neither polarity dominant
 
     Classification of a runtime score series -- including the confidence
-    cutoff separating Rux/Bux from U -- happens engine-side in
-    `LoopPolarity::from_runtime_scores` / `POLARITY_CONFIDENCE_THRESHOLD`
-    (`src/simlin-engine/src/ltm/types.rs`); Python only carries the label
+    cutoff separating Rux/Bux from U -- happens engine-side (`sign` in
+    `src/simlin-compiler/src/loops/report.rs`); Python only carries the label
     and the confidence the engine computed, so there is no second
     implementation to drift.
 

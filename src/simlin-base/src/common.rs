@@ -457,10 +457,6 @@ impl Error {
         }
     }
 
-    pub fn get_details(&self) -> Option<String> {
-        self.details.clone()
-    }
-
     /// What went wrong, in plain words: the raising site's reason, or the
     /// code's description when the site wrote none.
     pub fn reason(&self) -> &str {

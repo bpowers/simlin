@@ -54,8 +54,6 @@ proptest = "1.5"
 # To decode the PNGs the diagram tests render.
 resvg = { version = "0.50", default-features = false }
 tempfile = "3"
-base64 = "0.22"
-ed25519-dalek = "3"
 
 [[example]]
 name = "clearn_profile"

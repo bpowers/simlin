@@ -20,7 +20,7 @@ layout_eval = ["simlin-edit/invariants"]
 simlin-base = { version = "0.1", path = "../simlin-base" }
 simlin-diagram = { version = "0.1", path = "../simlin-diagram" }
 simlin-edit = { version = "0.1", path = "../simlin-edit" }
-simlin-engine = { version = "0.1", path = "../simlin-engine", default-features = false }
+simlin-engine = { version = "0.1", path = "../simlin-engine" }
 serde = { version = "1", features = ["derive"] }
 rand = { version = "0.9", default-features = false, features = ["std_rng"] }
 

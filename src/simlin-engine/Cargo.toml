@@ -9,8 +9,6 @@ edition = "2024"
 crate-type = ["rlib"]
 
 [features]
-default = ["ai_info"]
-ai_info = ["dep:ed25519", "dep:base64"]
 # Compiles in what OTHER crates' tests use: `test_common` (the `TestProject`
 # model builder) and `testutils`. Those tests build against this crate as an
 # external dependency, where `cfg(test)` items do not exist. Un-gated, they would
@@ -21,8 +19,6 @@ test-support = []
 [dependencies]
 simlin-base = { version = "0.1", path = "../simlin-base" }
 simlin-compiler = { version = "0.1", path = "../simlin-compiler" }
-ed25519 = { version = "3", optional = true }
-base64 = { version = "0.22", optional = true }
 
 [dev-dependencies]
 simlin-base = { path = "../simlin-base", features = ["test-support"] }

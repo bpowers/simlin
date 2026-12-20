@@ -458,13 +458,12 @@ fn test_get_incoming_links_lists_variables_of_the_model_not_module_reads() {
 
 #[test]
 fn test_get_incoming_links_with_private_variables() {
-    // Test that private variables (starting with $⁚) are not exposed in incoming links
-    // Create a model with a SMOOTH function which internally creates private variables
+    // What a function keeps for itself is not among the incoming links.
     let test_project = TestProject::new("test")
         .with_sim_time(0.0, 10.0, 1.0)
         .aux("input", "10", None)
         .aux("smooth_time", "3", None)
-        // SMTH1 creates internal private variables like $⁚smoothed⁚0⁚smth1⁚output
+        // SMTH1 keeps a stock of its own.
         .aux("smoothed", "SMTH1(input, smooth_time)", None)
         // A variable that depends on the smoothed output
         .aux("result", "smoothed * 2", None);
@@ -494,7 +493,7 @@ fn test_get_incoming_links_with_private_variables() {
 
         // Test getting incoming links for 'smoothed' variable
         // It should show 'input' and 'smooth_time' as dependencies,
-        // but NOT any private variables like $⁚smoothed⁚0⁚smooth⁚output
+        // but not what SMTH1 keeps.
         let smoothed_name = CString::new("smoothed").unwrap();
         let mut count: usize = 0;
         err = ptr::null_mut();
@@ -1896,9 +1895,7 @@ unsafe fn read_raw_loop_series(
 /// fixture each element sits in its own single-loop partition, so the
 /// RELATIVE score degenerates to ±1 (a group of one) while the RAW series
 /// carries the informative magnitudes -- and Boston's 4x birth rate gives
-/// its raw slot a strictly larger magnitude than NYC's.  Before this
-/// accessor the only raw read (`simlin_sim_get_series` on the synthetic
-/// name) resolved to element 0 (NYC) regardless of which element dominated.
+/// its raw slot a strictly larger magnitude than NYC's.
 #[test]
 fn test_raw_loop_score_per_element_access() {
     // Two flows per element so the per-element RAW loop scores genuinely
@@ -2403,10 +2400,8 @@ fn loops_that_are_not_all_say_so() {
     }
 }
 
-/// Build a SMTH1-in-feedback-loop protobuf (mirrors the engine's
-/// `smooth_polarity` fixture). SMTH1 expands to a stdlib module, so the causal
-/// graph gains a `$⁚smoothed_level⁚0⁚smth1` synthetic node and a synthetic arg
-/// helper -- exactly the macro/module internals Task B collapses.
+/// Build a protobuf of a goal that is sought through a `SMTH1`, which keeps a stock of
+/// its own that nobody wrote.
 fn build_smooth_feedback_protobuf() -> Vec<u8> {
     let test_project = TestProject::new("smooth_feedback")
         .with_sim_time(0.0, 10.0, 1.0)

@@ -714,7 +714,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
       // EngineProject handle -- the Editor mounts/unmounts on every wouter
       // route change in src/app and on kernel-originated remounts in the
       // notebook widget; without this every unmount leaks ~several MB of WASM
-      // linear memory plus salsa caches), and revoke the snapshot URL.
+      // linear memory), and revoke the snapshot URL.
       // dispose() is best-effort and latches the controller's `disposed` flag
       // so any in-flight open/undo releases its own engine. Symmetric with the
       // setup above so a StrictMode mount/unmount/mount cycle builds a fresh

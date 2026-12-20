@@ -117,11 +117,6 @@ impl UnitMap {
 
         self
     }
-
-    #[allow(dead_code)]
-    pub fn pretty_print(&self) -> String {
-        format!("{self}")
-    }
 }
 
 impl std::ops::Div for UnitMap {
@@ -607,38 +602,6 @@ pub fn distinct_stock_flows(flows: &[String]) -> DistinctFlows {
     result
 }
 
-impl Project {
-    /// The project with every stock's inflow and outflow lists replaced by
-    /// their sets ([`distinct_stock_flows`]), borrowed when no list repeats a
-    /// flow. For a reader that walks the datamodel's lists wholesale, taken
-    /// before any of it reads them.
-    pub fn with_distinct_stock_flows(&self) -> std::borrow::Cow<'_, Project> {
-        let repeats = |flows: &[String]| !distinct_stock_flows(flows).repeated.is_empty();
-        let any_repeat = self.models.iter().any(|m| {
-            m.variables.iter().any(|v| match v {
-                Variable::Stock(s) => repeats(&s.inflows) || repeats(&s.outflows),
-                _ => false,
-            })
-        });
-        if !any_repeat {
-            return std::borrow::Cow::Borrowed(self);
-        }
-        let mut project = self.clone();
-        for model in &mut project.models {
-            model.variables.edit_where(
-                |v| matches!(v, Variable::Stock(s) if repeats(&s.inflows) || repeats(&s.outflows)),
-                |v| {
-                    if let Variable::Stock(s) = v {
-                        s.inflows = distinct_stock_flows(&s.inflows).flows;
-                        s.outflows = distinct_stock_flows(&s.outflows).flows;
-                    }
-                },
-            );
-        }
-        std::borrow::Cow::Owned(project)
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Flow {
     pub ident: String,
@@ -769,6 +732,7 @@ impl Variable {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_documentation(&mut self, doc: &str) {
         match self {
             Variable::Stock(stock) => doc.clone_into(&mut stock.documentation),
@@ -778,6 +742,7 @@ impl Variable {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_graphical_function(&mut self, gf: Option<GraphicalFunction>) {
         match self {
             Variable::Stock(_stock) => {}
@@ -813,10 +778,6 @@ impl Variable {
             Variable::Aux(aux) => &mut aux.compat,
             Variable::Module(module) => &mut module.compat,
         }
-    }
-
-    pub fn get_visibility(&self) -> Visibility {
-        self.compat().visibility
     }
 
     pub fn can_be_module_input(&self) -> bool {
@@ -2259,11 +2220,6 @@ impl Dimension {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
-    }
-
-    /// Returns true if this is an indexed dimension (numeric indices)
-    pub fn is_indexed(&self) -> bool {
-        matches!(self.elements, DimensionElements::Indexed(_))
     }
 }
 

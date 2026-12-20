@@ -95,7 +95,7 @@ Do not add a re-export shim for that surface -- a second spelling of the same ty
     It is compiled from the contents alone, or taken from the compile that is kept with them, so it waits for no one and no one waits for it.
   - `simlin_sim_{ref,unref}()` - Reference counting
   - `simlin_sim_run_to()`, `simlin_sim_run_to_end()`, `simlin_sim_reset()`
-  - `simlin_sim_get_value()`, `simlin_sim_set_value()`, `simlin_sim_get_series()`, `simlin_sim_get_initial_value()`
+  - `simlin_sim_get_value()`, `simlin_sim_set_value()`, `simlin_sim_get_series()`, `simlin_sim_get_var_names()`
   - `simlin_sim_set_value_by_offset()` - Edits the LAST SAVED RESULTS ROW for a simple-constant offset (post-`run_to_end` only; does not stage an override for reset).
     Gated on `SimState::is_settable` (`Simulation::is_settable`), the same gate `simlin_sim_set_value` validates against -- computed columns and conveyor/queue pass-written flows (GH #871) reject with `BadOverride`
 
@@ -103,7 +103,7 @@ Do not add a re-export shim for that surface -- a second spelling of the same ty
 
 - **`src/model.rs`** - Inspect model structure:
   - `simlin_model_{ref,unref}()`, `simlin_model_get_var_count()`, `simlin_model_get_var_names()`
-  - `simlin_model_get_dependencies()`, `simlin_model_get_links()`, `simlin_model_get_equations()`
+  - `simlin_model_get_incoming_links()`, `simlin_model_get_links()`, `simlin_model_get_var_json()`
   - `simlin_model_get_equation(model, ident, out_buffer, out_len, out_error)` - A variable's equations as JSON (`simlin_edit::equation_view::variable_equation`): the equation every element follows and a cell per element, each text with its parse tree, read from the shared contents; what a native host draws an equation from, where the web app's KaTeX preview reads `simlin_model_get_latex_equation`.
     Its header says spans are UTF-8 byte offsets, for hosts whose strings are UTF-16
 
@@ -241,7 +241,7 @@ Integration tests live in the single consolidated `tests/integration` harness (o
 - **`tests/integration/simulation.rs`** - Simulation lifecycle: create, run, set/get values, reset, concurrency
 - **`tests/integration/model.rs`** - Model queries: var count/names/JSON, LaTeX equations, sim specs, links
 - **`tests/integration/patch.rs`** - JSON patch application, error collection, unit warnings, XMILE patches
-- **`tests/integration/incremental.rs`** - Incremental compilation path (patch-then-sim, snapshot isolation)
+- **`tests/integration/incremental.rs`** - A simulation made after patches is of the patched model, and one made before keeps the contents it was made of
 - **`tests/integration/analysis.rs`** - Causal analysis: incoming links, loop detection, loop scores, and the loops of a simulation whose project was edited after it was made
 - **`tests/integration/rendering.rs`** - SVG, scene, and PNG diagram rendering: each entry point's NULL, model-name, and missing-model refusals, the transient layout of a viewless model, and the scene's `contentBounds` agreeing with the SVG viewBox of the same project
 - **`tests/integration/results.rs`** - Standalone results FFI via VDF import: run-file and dataset-file opens with pinned series values (fixtures under `/test/bobby/vdf/`), canonical + display-name series lookup, sorted name listing, malformed-input rejection (empty/garbage/truncated/NULL) without crashing, refcounting, and NULL-handle errors

@@ -397,34 +397,27 @@ Each entry has a description, component, severity, and measurement command.
 ### 60. No CI feature matrix for the engine crates' lib-only configurations
 
 - **Component**: build / CI (`scripts/pre-commit`, `.github/workflows/`, the `Cargo.toml` of each engine crate)
-- **Severity**: low (was medium; the dev-target half of this is now structurally impossible — see below)
+- **Severity**: low
 - **Description**: Neither the pre-commit hook nor CI exercises a Cargo **feature matrix** for the engine crates, so feature-gating bugs in a **library** are invisible to the canonical gate.
-  The features: simlin-formats `schema` (default), `file_io`, `ext_data`; simlin-diagram `png_render`; simlin-edit `schema`, `invariants`; simlin-engine `ai_info` (default); simlin-layout `layout_eval`; simlin-tools `schema` (default); and each one's `test-support`.
+  The features: simlin-formats `schema` (default), `file_io`, `ext_data`; simlin-diagram `png_render`; simlin-edit `schema`, `invariants`; simlin-layout `layout_eval`; simlin-tools `schema` (default); and each one's `test-support`.
 
-  **Historical failure (no longer reachable).** During Phase 7c of the Vensim macro epic a subagent added `src/simlin-engine/tests/metasd_macros.rs` (which calls the `file_io`-gated `load_dat`/`load_csv`) WITHOUT the mirroring `required-features = ["file_io"]` entry.
-  That broke `cargo build -p simlin-engine --all-targets` whenever `file_io` was *not* enabled (`error[E0425]`, `load_dat`/`load_csv` configured out), and survived multiple commits because the workspace build pulls `file_io` into scope via cross-crate feature unification (`simlin-cli` requests `simlin-engine/file_io`).
-  The Cargo.toml fix landed in `7cba4ad2`.
-  The underlying hazard (GH #925) is gone: what `file_io` gates is `cfg(any(test, feature = "file_io"))`, and the integration tests, benches and examples are the `simlin-tests` package, whose edge onto simlin-formats asks for `file_io`.
-  A dev target can no longer break under a missing `file_io` — that entire failure class is gone, and the `#[cfg]`/`required-features` bookkeeping it demanded is gone with it.
-
-  **What remains.** The gap narrows to **lib-only** configurations: nothing gates `cargo check -p <crate> --lib --no-default-features` for the engine crates (or other non-default lib feature subsets), where a `#[cfg(feature = ...)]` mistake in `src/` can still break the build.
+  A dev target does not break where `file_io` is off (GH #925): what it gates is `cfg(any(test, feature = "file_io"))`, and the integration tests, benches and examples are the `simlin-tests` package, whose edge onto simlin-formats asks for it.
+  The gap is **lib-only** configurations: nothing gates `cargo check -p <crate> --lib --no-default-features` for the engine crates (or other non-default lib feature subsets), where a `#[cfg(feature = ...)]` mistake in `src/` can still break the build.
   In practice this is caught indirectly by the pre-commit WASM build (src/engine/build.sh's `cargo rustc -p simlin --lib --release --target wasm32-unknown-unknown --crate-type cdylib --no-default-features`, which compiles the engine crates with `file_io`/`schema`/`png_render` off), but that is one point sample, not a matrix, and it is a *release* build of a different crate.
   A workspace `--all-targets` build unifies the features its targets ask for, so it never type-checks the lib with `file_io` off — a matrix step must be `--lib`-scoped to test anything.
 - **Suspected fix**: Add a lib-scoped feature-matrix check to the pre-commit hook and/or CI: at minimum `cargo check --lib --no-default-features` and `cargo check --lib --all-features` of the engine crates.
   Optionally `cargo hack --feature-powerset --lib` (bounded).
   Keep within the documented test-time budget ([docs/dev/rust.md#test-time-budgets](dev/rust.md)) — a couple of representative lib configurations, not the full powerset, is the pragmatic choice given the 4-minute workspace cap.
-- **Secondary note** (workflow, not a separate item): the original break propagated because multi-agent plan execution structurally trusts the inherited baseline — each subagent verified only its own delta, and several built *with* `file_io` and concluded the base was clean.
-  Subagents should verify the exact configuration they will later claim green BEFORE starting, and STOP if the inherited baseline is already broken.
 - **Owner**: unassigned
 - **Last reviewed**: 2026-07-10
 
 ### 61. CLAUDE.md files decaying from orientation docs into append-only changelogs
 
-- **Component**: docs / process (`src/simlin-engine/CLAUDE.md`; the `project-claude-librarian` / `maintaining-project-context` skill)
-- **Severity**: RESOLVED (the documentation commit that closes the `compiler-unification-v2` branch, `doc: engine map, ledger and evergreen design docs`)
-- **Description**: `src/simlin-engine/CLAUDE.md` is a scannable map -- one bullet per pipeline stage and per `db/` file, each under about 120 words, with the standing invariants and the test that pins each -- and carries no "Last updated" stamp (`scripts/check-docs.py` refuses one) and no history (the root `CLAUDE.md`'s comment standards: documentation is evergreen, never a changelog).
+- **Component**: docs / process (every `CLAUDE.md`; the `project-claude-librarian` / `maintaining-project-context` skill)
+- **Severity**: RESOLVED
+- **Description**: a crate's CLAUDE.md is a scannable map with the standing invariants and the test that pins each, and carries no "Last updated" stamp (`scripts/check-docs.py` refuses one) and no history (the root `CLAUDE.md`'s comment standards: documentation is evergreen, never a changelog).
   The standing rule that keeps it so: a per-delta update to a CLAUDE.md rewrites the surrounding bullet as if the code had always been this way; it never appends a paragraph narrating the change, and a bullet that grows past a screen is split, not extended.
-  An epic's history lives in its design plan (`docs/design-plans/`), which is where the compiler-unification plan's ledger and divergence lists are.
+  An epic's history lives in its design plan (`docs/design-plans/`).
 - **Owner**: unassigned
 - **Last reviewed**: 2026-09-03
 

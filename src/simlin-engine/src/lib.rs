@@ -13,8 +13,6 @@
 
 #![forbid(unsafe_code)]
 
-#[cfg(feature = "ai_info")]
-pub mod ai_info;
 #[cfg(test)]
 mod canonical_value_tests;
 mod diagnostic;

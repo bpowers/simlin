@@ -148,8 +148,7 @@ fn model(typed: &[(Place, &str)]) -> Project {
 /// The words of what a build says of a model it refuses, which names every
 /// variable that does not compile, in itself or in the name of a part of it.
 fn words_of(refusal: &simlin_base::Error) -> Vec<String> {
-    let details = refusal.get_details().unwrap_or_default();
-    let words = details.split(|c: char| !c.is_alphanumeric());
+    let words = refusal.reason().split(|c: char| !c.is_alphanumeric());
     words.map(str::to_string).collect()
 }
 

@@ -2912,6 +2912,30 @@ mod options_tests {
     use super::*;
     use std::io::BufReader;
 
+    /// What Stella writes of how much of a model an AI made, in a file of its own.
+    #[test]
+    fn what_a_file_says_of_ai_is_read() {
+        let text = include_str!("../../../../test/ai-information/PureHumanModel.stmx");
+        let project = crate::open_xmile(&mut BufReader::new(text.as_bytes())).unwrap();
+        let said = project.ai_information.unwrap();
+        let status = said.status;
+        assert_eq!(
+            (&status.key_url[..], &status.algorithm[..]),
+            ("https://iseesystems.com/keys/stella01.txt", "ed25519")
+        );
+        assert!(status.signature.starts_with("hnBrID6G4q9c"));
+        assert_eq!(
+            (&status.tags["uses"][..], &status.tags["sampling"][..]),
+            ("false", "1")
+        );
+        assert!(
+            said.testing
+                .unwrap()
+                .signed_message_body
+                .ends_with("price=50")
+        );
+    }
+
     /// Wrap an `<options>` block in a minimal, valid XMILE document with a
     /// conveyor stock (so the writer's re-canonicalized header is non-empty
     /// and observable).

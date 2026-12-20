@@ -1113,8 +1113,6 @@ fn test_sim_get_var_count_and_names() {
     }
 }
 
-// ── Phase 7: Incremental compilation integration tests ─────────────────
-
 #[test]
 fn test_sim_lifecycle() {
     // Create a minimal valid protobuf project

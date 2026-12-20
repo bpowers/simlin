@@ -293,9 +293,8 @@ pub unsafe extern "C" fn simlin_model_get_var_names(
 /// in, or that a module is connected to. It answers for an equation in error
 /// too, by the names it has. A read of another model's variable through a module instance
 /// (`child.output`) is not a variable of this model and is not listed --
-/// neither the composite nor the instance; a diagram draws that link to the
-/// module box (`layout::rendered_dependency_ident`), this surface lists
-/// variables.
+/// neither the composite nor the instance: a diagram draws that link to the
+/// module's box, and this lists variables.
 ///
 /// # Safety
 /// - `model` must be a valid pointer to a SimlinModel

@@ -85,4 +85,4 @@ There is no mode, and no list of loops that a host has to choose between because
 
 ## Cargo features
 
-`ai_info` (the signature that Stella puts in a file) and `test-support`.
+`test-support` alone.
