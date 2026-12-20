@@ -203,7 +203,6 @@ fn model(m: &Model) -> String {
 /// A project as a file of Simlin's own (`simlin_formats::json`).
 fn project(project: &Project, specs: &Specs) -> String {
     let dimensions = project.dimensions.iter().map(|d| {
-        assert!(d.maps.is_empty(), "none is mapped");
         let elements = match &d.elements {
             Elements::Count(n) => format!(r#""size":{n}"#),
             Elements::Names(names) => format!(r#""elements":{}"#, texts(names)),
@@ -213,7 +212,22 @@ fn project(project: &Project, specs: &Specs) -> String {
             .as_deref()
             .map(|p| format!(r#","parent":{}"#, quoted(p)));
         let parent = parent.unwrap_or_default();
-        format!(r#"{{"name":{},{elements}{parent}}}"#, quoted(&d.name))
+        let maps = d.maps.iter().map(|m| {
+            let pair = |(source, target): &(String, String)| {
+                format!(
+                    r#"{{"source":{},"target":{}}}"#,
+                    quoted(source),
+                    quoted(target)
+                )
+            };
+            let pairs = list(m.pairs.iter().map(pair));
+            format!(r#"{{"target":{},"elementMap":{pairs}}}"#, quoted(&m.target))
+        });
+        let maps = list(maps);
+        format!(
+            r#"{{"name":{},{elements}{parent},"mappings":{maps}}}"#,
+            quoted(&d.name)
+        )
     });
     let method = match specs.method {
         Method::Euler => "euler",
