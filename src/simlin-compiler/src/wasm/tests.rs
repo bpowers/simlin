@@ -33,7 +33,7 @@ fn compiled(model: &str) -> Arc<Compiled> {
 
 /// The code of a model, and how many modules had to be made for it.
 fn made(compiled: &Arc<Compiled>, before: Option<&Generated>) -> (Generated, usize) {
-    let mut unmade = Unmade::new(compiled, before).unwrap();
+    let mut unmade = Unmade::new(compiled, before);
     let mut count = 0;
     while unmade.next().is_some() {
         unmade.made(Box::new(Interpreter(0, Arc::default())));
@@ -57,9 +57,24 @@ fn chain(change: &dyn Fn(usize) -> Option<&'static str>) -> String {
     model
 }
 
-/// A program that the reader does not know gets no code, and nobody would hear of it.
+/// Makes the code of each model that runs, as it is and with its arrays gone through and
+/// taken apart, and says how many there were. What the reader takes instructions to be it
+/// asserts as it goes: that nothing is written after it was read, above all.
+fn read(models: impl Iterator<Item = String>) -> usize {
+    let mut count = 0;
+    for model in models {
+        for limits in [Limits::default(), in_loops(), in_parts()] {
+            if let Ok((compiled, _)) = compile_text(&model, limits) {
+                made(&compiled, None);
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
 #[test]
-fn every_program_has_code() {
+fn instructions_are_what_they_are_read_as() {
     let mut models: Vec<String> = (1..=100).map(written_out::arrays).collect();
     for reducer in ["SUM", "MEAN", "MIN", "MAX", "PROD", "STDDEV"] {
         let head = "dim D = 3\ndim E = 4\nx[D] = D * TIME\nw[E] = E + TIME\n";
@@ -67,16 +82,15 @@ fn every_program_has_code() {
         models.push(format!("{head}y = {all}\nz = 2 + {all} / 3 + {all}"));
         models.push(format!("{head}y[D] = {reducer}(x[D] * w[*]) + D"));
     }
-    let mut count = 0;
-    for model in &models {
-        for limits in [Limits::default(), in_loops(), in_parts()] {
-            if let Ok((compiled, _)) = compile_text(model, limits) {
-                assert!(Unmade::new(&compiled, None).is_some(), "{model}");
-                count += 1;
-            }
-        }
-    }
+    let count = read(models.into_iter());
     assert!(count > 150, "{count}");
+}
+
+#[test]
+#[ignore = "thousands of models; run under the gates profile"]
+fn many_instructions_are_what_they_are_read_as() {
+    let count = read((1..=20_000).map(written_out::arrays));
+    assert!(count > 30_000, "{count}");
 }
 
 #[test]
@@ -204,7 +218,7 @@ fn code_is_not_for_a_run_with_another_action() {
     let all = compiled(model);
     let (values, calls) = (all.values(), Arc::new(AtomicU32::new(0)));
     let place = |name: &str| values.iter().find(|v| v.0 == name).unwrap().1;
-    let mut unmade = Unmade::new(&all, None).unwrap();
+    let mut unmade = Unmade::new(&all, None);
     while unmade.next().is_some() {
         let count = all.program().step.len() as u32;
         unmade.made(Box::new(Interpreter(count, calls.clone())));

@@ -216,9 +216,6 @@ pub struct Reader<'a, 'k> {
     arms: u32,
     /// Searches by what was sought and in which grid.
     found: Map<(Id, u32), Id>,
-    /// Whether the instructions are not as the compiler makes them, so that what
-    /// is here does not mean what they do.
-    is_odd: bool,
 }
 
 impl<'a, 'k> Reader<'a, 'k> {
@@ -248,17 +245,15 @@ impl<'a, 'k> Reader<'a, 'k> {
             before: Vec::new(),
             arms: 0,
             found: Map::default(),
-            is_odd: false,
         }
     }
 
     /// What the instructions from `from` on do, up to where a part of about `size`
-    /// operations ends, and where that is; or nothing if they are not what this
-    /// knows.
-    pub fn part(&mut self, from: u32, size: usize) -> Option<(Part, u32)> {
+    /// operations ends, and where that is.
+    pub fn part(&mut self, from: u32, size: usize) -> (Part, u32) {
         let mut at = from;
         self.from = from;
-        while (at as usize) < self.code.len() && !self.is_odd {
+        while (at as usize) < self.code.len() {
             if self.starts.binary_search(&at).is_ok() {
                 self.forget_temporaries();
                 if self.is_end(size) {
@@ -268,8 +263,7 @@ impl<'a, 'k> Reader<'a, 'k> {
             at = self.instruction(at);
         }
         self.forget_all();
-        let part = std::mem::take(&mut self.part);
-        (!self.is_odd).then_some((part, at))
+        (std::mem::take(&mut self.part), at)
     }
 
     /// Whether the part ends before an equation. Some equations are where one can,
@@ -339,8 +333,10 @@ impl<'a, 'k> Reader<'a, 'k> {
         // has to stay as it is for as long as that can be. An equation writes what it
         // does not read, and whatever it reads comes before; and what an instruction
         // reads itself, to put something else there, nothing else wants.
-        self.is_odd |=
-            old < self.instruction_from && self.part.values[old as usize] == Value::At(place);
+        debug_assert!(
+            old >= self.instruction_from || self.part.values[old as usize] != Value::At(place),
+            "place {place} is written after it was read"
+        );
         if self.arms > 0 {
             self.before.push((place, old));
         }
@@ -386,11 +382,7 @@ impl<'a, 'k> Reader<'a, 'k> {
             Code::Skip | Code::SkipZero => self.end_of_choice(at),
             _ => at + 1,
         };
-        // A jump is a part of a choice.
-        self.is_odd |= i.code == Code::Jump;
-        if self.is_odd {
-            return end;
-        }
+        debug_assert!(i.code != Code::Jump, "a jump is a part of a choice");
         if (at..end).all(|at| self.is_plain(at)) {
             self.plain(at);
         } else {
@@ -404,8 +396,8 @@ impl<'a, 'k> Reader<'a, 'k> {
     fn end_of_choice(&mut self, at: u32) -> u32 {
         let otherwise = self.code[at as usize].d;
         let jump = self.code[otherwise as usize - 1];
-        self.is_odd |= jump.code != Code::Jump || jump.d < otherwise;
-        jump.d.max(at + 1)
+        debug_assert!(jump.code == Code::Jump && jump.d >= otherwise);
+        jump.d
     }
 
     /// Whether an instruction is worked out here, an element at a time.

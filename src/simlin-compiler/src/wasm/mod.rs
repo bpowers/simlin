@@ -239,8 +239,8 @@ type Bytes = Vec<u8>;
 
 impl Unmade {
     /// The modules of a project, with those that it has in common with what was made
-    /// `before`; or none if the project has something that this does not know.
-    pub fn new(compiled: &Arc<Compiled>, before: Option<&Generated>) -> Option<Unmade> {
+    /// `before`.
+    pub fn new(compiled: &Arc<Compiled>, before: Option<&Generated>) -> Unmade {
         let program = compiled.program();
         let code = PHASES.map(|phase| instructions(program, phase));
         let curves = Curves::new(program, &code);
@@ -255,7 +255,7 @@ impl Unmade {
             let mut reader = Reader::new(program, (code, starts), &mut known, &curves);
             let mut from = 0;
             while (from as usize) < code.len() {
-                let (part, end) = reader.part(from, SIZE)?;
+                let (part, end) = reader.part(from, SIZE);
                 let bytes = write::write(&part, &mut ranges);
                 let made = before.iter().find(|made| made.bytes == bytes);
                 parts.push(Part {
@@ -266,7 +266,7 @@ impl Unmade {
                 from = end;
             }
         }
-        Some(Unmade {
+        Unmade {
             parts,
             rest: Generated {
                 parts: Vec::new(),
@@ -275,7 +275,7 @@ impl Unmade {
                 of: Arc::downgrade(compiled),
                 program: program.clone(),
             },
-        })
+        }
     }
 
     /// The bytes of the next module that the host has to make, if there is one.

@@ -79,10 +79,8 @@ pub unsafe extern "C" fn simlin_generated_begin(sim: *mut SimlinSim, always: boo
     if !always && !wasm::is_worth_it(run) {
         return false;
     }
-    let unmade = Unmade::new(run.compiled(), kept.as_deref());
-    let is_some = unmade.is_some();
-    *UNMADE.lock().unwrap() = unmade;
-    is_some
+    *UNMADE.lock().unwrap() = Some(Unmade::new(run.compiled(), kept.as_deref()));
+    true
 }
 
 /// The bytes of the next module that the host is to make, which are there until it

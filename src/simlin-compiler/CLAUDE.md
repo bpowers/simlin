@@ -169,7 +169,7 @@ What holds there:
 - **What is not known goes to the interpreter,** a stretch of instructions at a time: what is rare, and what works on more than 64 elements, which its loops do as fast.
   Before one all that is known is in memory and after it nothing is, so a new instruction needs only a line in `values::elements`.
 - **An equation does not read what it writes, and temporaries end with it** (`Program::starts`).
-  A value that is in memory is read when it is wanted, which is right for that reason alone; a program that breaks it gets no code (`Reader::is_odd`).
+  A value that is in memory is read when it is wanted, which is right for that reason alone; the reader asserts it in tests (`Reader::write`), over random models of every kind, so an instruction that is added has to be in one.
 - **A module depends on its own equations and where their variables are, and on nothing else.**
   So an edit makes a few modules anew, and what the host's engine compiled the others to stays as fast as it was.
   That is why what is kept comes before the constants in memory, why an instruction is counted from its module's first, and why the place of a variable says where a module can end.
