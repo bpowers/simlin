@@ -39,7 +39,7 @@ schemars = { version = "1.2.3", features = ["preserve_order"], optional = true }
 # compat dependencies
 quick-xml = { version = "0.41", features = [ "serialize", "overlapped-lists" ] }
 csv = { version = "1", optional = true }
-calamine = { version = "0.33", optional = true }
+calamine = { version = "0.40", optional = true }
 proptest = { version = "1.5", optional = true }
 unicode-xid = "0.2"
 
