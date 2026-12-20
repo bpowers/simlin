@@ -161,7 +161,10 @@ fn a_stored_project_reads_as_it_did() {
 #[test]
 fn the_stored_projects_are_the_bytes_that_were_checked_in() {
     for stored in &STORED {
-        let digest = format!("{:x}", Sha256::digest(bytes_of(stored)));
+        let digest: String = Sha256::digest(bytes_of(stored))
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
         assert_eq!(
             digest, stored.sha256,
             "{} is not the file that was checked in: a stored project is never rewritten",

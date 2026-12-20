@@ -71,7 +71,11 @@ mod stdlib_freshness_tests {
             hasher.update(file_stem.as_bytes());
             hasher.update(fs::read(&path).expect("failed to read stmx file"));
         }
-        let current_hash = format!("{:x}", hasher.finalize());
+        let current_hash: String = hasher
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
 
         assert_eq!(
             recorded_hash, current_hash,
