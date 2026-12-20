@@ -10,6 +10,11 @@
   transition: color 1ms;
 }
 
+/* As high as a browser makes a picture that says nothing of its size. */
+.empty {
+  height: 150px;
+}
+
 .still canvas {
   display: block;
 }

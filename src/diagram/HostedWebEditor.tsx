@@ -405,7 +405,9 @@ export function HostedWebEditor(props: HostedWebEditorProps): React.ReactElement
   if (embedded) {
     return (
       <ErrorBoundary {...boundary}>
-        <StaticDiagram project={projectBinary} />
+        <div className={styles.embed}>
+          <StaticDiagram project={projectBinary} />
+        </div>
       </ErrorBoundary>
     );
   }

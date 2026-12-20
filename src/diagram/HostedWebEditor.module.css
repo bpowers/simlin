@@ -59,6 +59,21 @@
   word-break: break-word;
 }
 
+/* A diagram in someone else's page. It stands there as a picture on a line of
+   text, with the room of the line under it. The text is set here, so that the
+   height is not the page's to change: pages are laid out around it. */
+.embed {
+  overflow: hidden;
+  font-family: var(--font-family-base);
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
+.embed > div {
+  display: inline-block;
+  vertical-align: baseline;
+}
+
 /* Persistent save-failure surface (issue #928). Floats over the canvas without
    blocking editing; bottom-center belongs to the transient toast viewport, and
    a full-viewport overlay would hide the very work the user needs to keep.

@@ -14,6 +14,7 @@ test.beforeAll(async () => {
   site = await Site.start('build-component');
   await site.keepFile('fishbanks', 'default_projects/fishbanks/model.xmile');
   await site.keepFile('population', 'default_projects/population/model.xmile');
+  await site.keep('empty', { views: [{ elements: [] }] });
 });
 test.afterAll(async () => {
   await site.stop();
@@ -103,6 +104,22 @@ test('goes on paper whole, as wide as there is room', async ({ page, browserName
   }
   // On the screen it is as it was.
   await expect.poll(async () => (await canvas.boundingBox())!.width).toBeCloseTo(1280, 0);
+});
+
+test('takes up what it always has: the page is laid out around it', async ({ page }) => {
+  await embed(page, 'width: 700px', ['fishbanks', 'empty']);
+  const heights = (): Promise<number[]> =>
+    page.locator('sd-model').evaluateAll((all) => all.map((el) => el.getBoundingClientRect().height));
+  const { height: drawn } = (await page.locator('canvas').first().boundingBox())!;
+  // Each stands on a line of text of its own, with the room under it that the line has.
+  const [full, empty] = await heights();
+  expect(full - drawn).toBeGreaterThan(4);
+  expect(full - drawn).toBeLessThan(8);
+  // Nothing drawn is as high as a browser makes a picture without a size.
+  expect(Math.abs(empty - 150 - (full - drawn))).toBeLessThan(1);
+  // Whatever the page's own text is like.
+  await page.addStyleTag({ content: 'body { font-size: 40px; line-height: 3 }' });
+  expect(await heights()).toEqual([full, empty]);
 });
 
 test('several on one page are drawn by one engine, each with its results', async ({ page }) => {

@@ -3,6 +3,7 @@
 // Version 2.0, that can be found in the LICENSE file.
 
 import * as React from 'react';
+import clsx from 'clsx';
 
 import './theme.css';
 
@@ -87,7 +88,7 @@ export function StaticDiagram({ project }: StaticDiagramProps): React.ReactEleme
   }, [project]);
 
   const drawn = scene === 'failed' ? undefined : scene;
-  const frame = drawn && frameOf(drawn.contentBounds ?? { left: 0, top: 0, right: 0, bottom: 0 });
+  const frame = drawn?.contentBounds ? frameOf(drawn.contentBounds) : undefined;
   React.useLayoutEffect(() => {
     if (drawn === undefined || frame === undefined) {
       return;
@@ -135,11 +136,15 @@ export function StaticDiagram({ project }: StaticDiagramProps): React.ReactEleme
       </p>
     );
   }
-  if (drawn === undefined || frame === undefined) {
+  if (drawn === undefined) {
     return null;
   }
   return (
-    <div ref={box} className={styles.still} style={{ aspectRatio: `${frame.width} / ${frame.height}` }}>
+    <div
+      ref={box}
+      className={clsx(styles.still, frame === undefined && styles.empty)}
+      style={frame && { aspectRatio: `${frame.width} / ${frame.height}` }}
+    >
       <canvas ref={canvas} aria-hidden />
       <Contents text={contentsOf(drawn.elements)} />
     </div>
