@@ -270,6 +270,15 @@ export function everyOperation(): string {
     auxiliaries.push({ name: kind, equation: '', graphicalFunction: { points, kind } });
   }
   auxiliaries.push({ name: 'one', equation: '', graphicalFunction: { points: [[1, 7]], kind: 'continuous' } });
+  // Tables of an array, for one to be picked as the model runs, and none past the last.
+  const tables = [points, [[2, 1]], points.map(([x, y]) => [x / 2, -y])];
+  const curves = tables.map((points, i) => ({
+    subscript: String(i + 1),
+    equation: '',
+    graphicalFunction: { points, kind: ['continuous', 'continuous', 'extrapolate'][i] },
+  }));
+  auxiliaries.push({ name: 'curves', arrayedEquation: { dimensions: ['Curve'], elements: curves } });
+  auxiliaries.push({ name: 'curve', equation: '1 + TIME' });
   // Not known before the run, which would leave nothing to work out; and a number times 1
   // is the same number.
   auxiliaries.push({ name: 'unit', equation: '1 + TIME - TIME' });
@@ -281,6 +290,7 @@ export function everyOperation(): string {
       for (const table of ['continuous', 'discrete', 'extrapolate', 'one']) {
         add(`${f}(${table}, ${a} * unit)`);
       }
+      add(`${f}(curves[curve], ${a} * unit)`);
     }
     for (const b of [...names, ...odd.filter((n) => !n.startsWith('('))]) {
       for (const op of new Set(BINARY)) {
@@ -312,7 +322,10 @@ export function everyOperation(): string {
   return JSON.stringify({
     name: 'operations',
     simSpecs: { startTime: 0, endTime: 3, dt: '1' },
-    dimensions: [{ name: 'Odd', size: odd.length }],
+    dimensions: [
+      { name: 'Odd', size: odd.length },
+      { name: 'Curve', size: 3 },
+    ],
     models: [{ name: 'main', stocks: [], auxiliaries }],
   });
 }
