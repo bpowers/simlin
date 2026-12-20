@@ -350,8 +350,17 @@ impl Run<'_> {
             0 => 0.0,
             1 => 1.0,
             2 => -1.0,
-            // In any order among themselves.
-            way => ((way * 7919 + c as u64 * 104_729) % 1009) as f64 / 504.5 - 1.0,
+            // In any order among themselves, and in another as the run starts: what a
+            // conveyor starts with is no sum yet.
+            way => {
+                let starts = u64::from(self.is.is_none());
+                let mix = |x: u64| {
+                    let x = x.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+                    x ^ x >> 32
+                };
+                let mixed = mix(mix(way << 16 | (c as u64) << 1 | starts));
+                (mixed % 1009) as f64 / 504.5 - 1.0
+            }
         };
         1.0 + part * 1e-12
     }

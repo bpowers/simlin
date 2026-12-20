@@ -48,12 +48,15 @@ enum Dim {
     P,
     /// The elements of `D` in another order.
     F,
-    /// Of numbered elements, and a part of it.
+    /// Of other elements, each mapped to one of `D`.
+    G,
+    /// Of numbered elements, another of as many, and a part of the first.
     N,
+    O,
     M,
 }
 
-use Dim::{D, E, F, M, N, P};
+use Dim::{D, E, F, G, M, N, O, P};
 
 impl Dim {
     fn elements(self) -> &'static [Element] {
@@ -62,7 +65,8 @@ impl Dim {
             E => &["p", "q"],
             P => &["b", "c"],
             F => &["c", "a", "b"],
-            N => &["1", "2", "3"],
+            G => &["i", "j", "k"],
+            N | O => &["1", "2", "3"],
             M => &["1", "2"],
         }
     }
@@ -77,6 +81,24 @@ impl Dim {
         self.elements().iter().all(|e| other.elements().contains(e))
     }
 
+    /// The element of this one of the equation's that a star over another dimension
+    /// is lined up with at `e`: that of its name, or that it is mapped to.
+    fn lined_up(self, other: Dim, e: Element) -> Option<Element> {
+        const MAPPED: [(Element, Element); 3] = [("i", "b"), ("j", "c"), ("k", "a")];
+        let element = match (self, other) {
+            (D | P | F, G) => MAPPED.iter().find(|m| m.1 == e)?.0,
+            (G, D) => MAPPED.iter().find(|m| m.0 == e)?.1,
+            (D | F, D | F) | (N | O, N | O) => e,
+            _ if self == other => e,
+            _ => return None,
+        };
+        Some(element)
+    }
+
+    fn goes_with(self, other: Dim) -> bool {
+        self.lined_up(other, self.elements()[0]).is_some()
+    }
+
     fn next(self, e: Element, by: i32) -> Option<Element> {
         let at = self.place(e).checked_add_signed(by as isize)?;
         self.elements().get(at).copied()
@@ -88,6 +110,9 @@ impl Dim {
 enum Ix {
     /// By an axis of the equation.
     Own(usize),
+    /// A star where one value belongs, over a dimension that goes with an axis of
+    /// the equation: at the element that goes with the equation's.
+    Lined(usize, Dim),
     Beside(usize, i32),
     /// Each, in a reduction.
     Each(Dim),
@@ -121,6 +146,8 @@ enum X {
     /// `RANK` of an expression along the equation's last dimension, or in a
     /// reduction of a read along the last that it goes through.
     Rank(Box<X>, Option<Dim>),
+    /// `VECTOR SORT ORDER` of an expression along the equation's last dimension.
+    Sort(Box<X>),
 }
 
 fn two(op: &'static str, a: X, b: X) -> X {
@@ -195,12 +222,7 @@ fn points(dims: &[Dim]) -> Vec<Vec<Element>> {
 /// The dimensions a reduction of `x` goes along, in the order they are met.
 fn along(x: &X, out: &mut Vec<Dim>) {
     match x {
-        X::Text(_)
-        | X::Place(_)
-        | X::Reduce(..)
-        | X::Ranged(..)
-        | X::Select(_)
-        | X::Rank(_, None) => {}
+        X::Text(_) | X::Place(_) | X::Reduce(..) | X::Ranged(..) | X::Select(_) | X::Sort(_) => {}
         X::Read(_, ix) | X::Offset(_, ix, _) | X::Slat(_, ix, _) => {
             for i in ix {
                 match i {
@@ -213,7 +235,7 @@ fn along(x: &X, out: &mut Vec<Dim>) {
                 along(by, out);
             }
         }
-        X::Rank(x, Some(_)) => along(x, out),
+        X::Rank(x, _) => along(x, out),
         X::Two(_, xs) => xs.iter().for_each(|x| along(x, out)),
         X::If(xs) => xs.iter().for_each(|x| along(x, out)),
         X::Call(_, x, _) => along(x, out),
@@ -252,7 +274,7 @@ impl Model {
         };
         add(&mut m, "k".into(), &[]);
         add(&mut m, "c".into(), &[D]);
-        let shapes: [&[Dim]; 16] = [
+        let shapes: [&[Dim]; 19] = [
             &[],
             &[],
             &[],
@@ -262,11 +284,14 @@ impl Model {
             &[E],
             &[P],
             &[F],
+            &[G],
             &[N],
+            &[O],
             &[M],
             &[D, E],
             &[E, D],
             &[E, D],
+            &[E, G],
             &[E, N],
             &[E, M],
         ];
@@ -464,25 +489,39 @@ impl Model {
                 vec![X::If(Box::new([X::Place(k), start, by, first]))]
             }
             5 if self.for_loops || self.random.one_in(2) => {
-                let by = X::Call("INT", Box::new(self.cell(1, 0)), "");
+                let by = if self.random.one_in(2) {
+                    self.cell(1, 0)
+                } else {
+                    self.read(v, false)
+                };
+                let by = X::Call("INT", Box::new(by), "");
                 let by = self.near(by);
                 vec![self.offset(v, false, by)]
             }
             5 => vec![self.ranged(v)],
-            6 => match self.vars.iter().position(|w| w.dims == dims) {
+            6 => match self.that_goes_with(v, &dims) {
                 // Of something that is not the same for every element, and has
-                // the equation's dimensions in their order.
-                Some(w) if w < v => {
-                    let mut ix: Vec<Ix> = (0..dims.len()).map(Ix::Own).collect();
-                    // What a star goes along is the same row.
-                    if self.random.one_in(3) {
-                        ix[dims.len() - 1] = Ix::Each(dims[dims.len() - 1]);
-                    }
+                // the equation's dimensions in their order, or others that go with
+                // them.
+                Some(w) => {
+                    let over = self.vars[w].dims.clone();
+                    let ix = over.iter().enumerate().map(|(axis, d)| {
+                        if dims[axis] == *d && !self.random.one_in(3) {
+                            Ix::Own(axis)
+                        } else {
+                            Ix::Lined(axis, *d)
+                        }
+                    });
+                    let ix = ix.collect();
                     let own = self.called(X::Read(w, ix));
+                    if !self.for_loops && self.random.one_in(3) {
+                        let more = self.expression(v, 0, false);
+                        return vec![X::Sort(Box::new(two("+", own, more)))];
+                    }
                     let more = self.expression(v, deep - 1, false);
                     vec![X::Rank(Box::new(two("+", own, more)), None)]
                 }
-                _ => vec![self.expression(v, deep, false)],
+                None => vec![self.expression(v, deep, false)],
             },
             _ => vec![self.expression(v, deep, false)],
         }
@@ -536,6 +575,16 @@ impl Model {
         }
     }
 
+    /// A variable before `me` each of whose dimensions goes with one of these.
+    fn that_goes_with(&mut self, me: usize, dims: &[Dim]) -> Option<usize> {
+        let goes = |w: &usize| {
+            let own = &self.vars[*w].dims;
+            own.len() == dims.len() && dims.iter().zip(own).all(|(d, own)| d.goes_with(*own))
+        };
+        let all: Vec<usize> = (0..me).filter(goes).collect();
+        (!all.is_empty()).then(|| self.random.pick(&all))
+    }
+
     /// The ranks of a variable of the equation's dimensions, where there is one,
     /// at the equation's element.
     fn own_row(&mut self, me: usize) -> X {
@@ -548,6 +597,18 @@ impl Model {
         X::Rank(Box::new(row), None)
     }
 
+    /// Whether what is read has nothing to do with the last dimension of the equation
+    /// of `me`, by that dimension's name.
+    fn is_beside(&self, me: usize, read: &X) -> bool {
+        let dims = &self.vars[me].dims;
+        let last = dims.len() - 1;
+        matches!(read, X::Read(_, ix) if ix.iter().all(|i| match i {
+            Ix::Own(a) | Ix::Beside(a, _) => *a != last,
+            Ix::Each(d) => *d != dims[last],
+            _ => true,
+        }))
+    }
+
     /// A map by some offsets from the element that a read of a variable finds,
     /// which is the same at every time.
     fn offset(&mut self, me: usize, reduced: bool, by: X) -> X {
@@ -555,7 +616,7 @@ impl Model {
             unreachable!("a read is one");
         };
         for (i, d) in ix.iter_mut().zip(self.vars[v].dims.clone()) {
-            if let Ix::Found(_) = i {
+            if let Ix::Found(_) | Ix::Lined(..) = i {
                 *i = Ix::At(self.random.pick(d.elements()));
             }
         }
@@ -633,6 +694,7 @@ impl Model {
         for d in self.vars[v].dims.clone() {
             let own: Vec<usize> = (0..over.len()).filter(|&a| over[a].is_in(d)).collect();
             let same = own.iter().copied().find(|&a| over[a] == d);
+            let lined = (0..over.len()).find(|&a| !reduced && over[a].goes_with(d));
             ix.push(match self.random.below(10) {
                 0..=4 if reduced => Ix::Each(match d {
                     D if self.random.one_in(3) => P,
@@ -649,7 +711,9 @@ impl Model {
                     ];
                     Ix::Found(Box::new(by[self.random.below(2)].clone()))
                 }
+                7 if let Some(a) = lined => Ix::Lined(a, d),
                 0..=8 if !own.is_empty() => Ix::Own(self.random.pick(&own)),
+                0..=8 if let Some(a) = lined => Ix::Lined(a, d),
                 _ => Ix::At(self.random.pick(d.elements())),
             });
         }
@@ -731,7 +795,16 @@ impl Model {
                         // that may be over the same one.
                         let row = self.own_row(me);
                         let each = self.read(me, true);
-                        two(self.random.pick(&["+", "*"]), each, row)
+                        let op = self.random.pick(&["+", "*"]);
+                        match row {
+                            // In the line too a star is the reduction's.
+                            X::Rank(own, None)
+                                if self.random.one_in(2) && self.is_beside(me, &each) =>
+                            {
+                                X::Rank(Box::new(two(op, each, *own)), None)
+                            }
+                            row => two(op, each, row),
+                        }
                     }
                     1 => {
                         let x = self.read(me, true);
@@ -808,7 +881,18 @@ impl Model {
                         .collect();
                     match self.elements(&known, over, at) {
                         Some(_) => self.found(*v, ix, over, at, &mut Vec::new()),
-                        None => self.none(),
+                        // With where that is: a reduction of it is another at each
+                        // element, though each is of nothing.
+                        None => {
+                            let own = known.iter().filter_map(|i| match i {
+                                Ix::Own(a) | Ix::Lined(a, _) | Ix::Beside(a, _) => Some(*a),
+                                _ => None,
+                            });
+                            own.fold(self.none(), |none, a| {
+                                let number = self.number_of(over[a], at.own[a]);
+                                format!("({none} + {number})")
+                            })
+                        }
                     }
                 }
             },
@@ -936,49 +1020,79 @@ impl Model {
                 let Some(at) = at else {
                     return format!("RANK({}, 1)", go(x));
                 };
-                // The row is of those that differ in the last dimension alone.
-                let d = reduced.unwrap_or_else(|| over[over.len() - 1]);
-                let place = |p: &Point| match reduced {
-                    Some(d) => p.each.iter().find(|e| e.0 == *d).map(|e| e.1),
-                    None => p.own.last().copied(),
+                self.node(self.ranked(x, *reduced, over, at))
+            }
+            X::Sort(x) => {
+                let Some(at) = at else {
+                    return format!("VECTOR SORT ORDER({}, 1)", go(x));
                 };
-                let me = place(at).expect("it is at an element");
-                let one = |e: Element| {
-                    let mut at = at.clone();
-                    at.each.retain(|p| p.0 != d);
-                    at.each.push((d, e));
-                    if reduced.is_none() {
-                        *at.own.last_mut().expect("it has a dimension") = e;
-                    }
-                    self.text(x, over, Some(&at))
+                // The number, from 0 on, of the one whose rank is this element's own
+                // place.
+                let d = over[over.len() - 1];
+                let place = d.place(at.own[at.own.len() - 1]) + 1;
+                let one = |(n, e): (usize, &Element)| {
+                    let mut there = at.clone();
+                    *there.own.last_mut().expect("it has a dimension") = e;
+                    let rank = self.ranked(x, None, over, &there);
+                    format!("(IF {rank} = {place} THEN {n} ELSE 0)")
                 };
-                let mine = one(me);
-                let others = d.elements().iter().filter(|e| **e != me);
-                let before = others.map(|e| {
-                    // Of two that are equal the one that is listed first is,
-                    // and what is no number comes last.
-                    let (other, listed) = (one(e), d.place(e) < d.place(me));
-                    let (sign, last) = if listed {
-                        ("<=", "1".into())
-                    } else {
-                        ("<", format!("({other} <> (0/0))"))
-                    };
-                    format!(" + (IF {mine} = (0/0) THEN {last} ELSE ({other} {sign} {mine}))")
-                });
-                let rank = format!("(1{})", before.collect::<String>());
-                // A row with no number in it has no order.
-                let numbers = d
-                    .elements()
-                    .iter()
-                    .map(|e| format!("({} <> (0/0))", one(e)));
-                let numbers: Vec<String> = numbers.collect();
-                self.node(format!(
-                    "(IF {} > {zero} THEN {rank} ELSE {})",
-                    numbers.join(" + "),
+                let all: Vec<String> = d.elements().iter().enumerate().map(one).collect();
+                let rank = self.ranked(x, None, over, at);
+                format!(
+                    "(IF {rank} <> (0/0) THEN {} ELSE {})",
+                    all.join(" + "),
                     self.none()
-                ))
+                )
             }
         }
+    }
+
+    /// The rank of `x` at a point, along the equation's last dimension or one of a
+    /// reduction's.
+    fn ranked(&self, x: &X, reduced: Option<Dim>, over: &[Dim], at: &Point) -> String {
+        let zero = self.zero;
+        // The row is of those that differ in the last dimension alone.
+        let d = reduced.unwrap_or_else(|| over[over.len() - 1]);
+        let place = |p: &Point| match reduced {
+            Some(d) => p.each.iter().find(|e| e.0 == d).map(|e| e.1),
+            None => p.own.last().copied(),
+        };
+        let me = place(at).expect("it is at an element");
+        let one = |e: Element| {
+            let mut at = at.clone();
+            if reduced.is_some() {
+                at.each.retain(|p| p.0 != d);
+                at.each.push((d, e));
+            } else {
+                *at.own.last_mut().expect("it has a dimension") = e;
+            }
+            self.text(x, over, Some(&at))
+        };
+        let mine = one(me);
+        let others = d.elements().iter().filter(|e| **e != me);
+        let before = others.map(|e| {
+            // Of two that are equal the one that is listed first is,
+            // and what is no number comes last.
+            let (other, listed) = (one(e), d.place(e) < d.place(me));
+            let (sign, last) = if listed {
+                ("<=", "1".into())
+            } else {
+                ("<", format!("({other} <> (0/0))"))
+            };
+            format!(" + (IF {mine} = (0/0) THEN {last} ELSE ({other} {sign} {mine}))")
+        });
+        let rank = format!("(1{})", before.collect::<String>());
+        // A row with no number in it has no order.
+        let numbers = d
+            .elements()
+            .iter()
+            .map(|e| format!("({} <> (0/0))", one(e)));
+        let numbers: Vec<String> = numbers.collect();
+        format!(
+            "(IF {} > {zero} THEN {rank} ELSE {})",
+            numbers.join(" + "),
+            self.none()
+        )
     }
 
     /// A reduction of `x` at a point.
@@ -1047,6 +1161,7 @@ impl Model {
     fn reference(&self, v: usize, ix: &[Ix], over: &[Dim]) -> String {
         let index = |i: &Ix, d: Dim| match i {
             Ix::Own(a) => format!("{:?}", over[*a]),
+            Ix::Lined(..) => "*".into(),
             Ix::Beside(a, by) => format!("{:?} + {by}", over[*a]),
             Ix::Each(e) if *e == d => "*".into(),
             Ix::Each(e) => format!("*:{e:?}"),
@@ -1063,6 +1178,7 @@ impl Model {
     fn elements(&self, ix: &[Ix], over: &[Dim], at: &Point) -> Option<Vec<Element>> {
         let one = |i: &Ix| match i {
             Ix::Own(a) => Some(at.own[*a]),
+            Ix::Lined(a, d) => over[*a].lined_up(*d, at.own[*a]),
             Ix::Beside(a, by) => over[*a].next(at.own[*a], *by),
             Ix::Each(e) => at.each.iter().find(|p| p.0 == *e).map(|p| p.1),
             Ix::At(e) => Some(*e),
@@ -1105,6 +1221,7 @@ impl Model {
         let d = var.dims[known.len()];
         let element = match i {
             Ix::Own(a) => Some(at.own[*a]),
+            Ix::Lined(a, d) => over[*a].lined_up(*d, at.own[*a]),
             Ix::Beside(a, by) => over[*a].next(at.own[*a], *by),
             Ix::Each(e) => at.each.iter().find(|p| p.0 == *e).map(|p| p.1),
             Ix::At(e) => Some(*e),
@@ -1150,7 +1267,7 @@ impl Model {
     fn arrays(&self) -> String {
         let of = if self.of_whole { " of D" } else { "" };
         let mut out = format!(
-            "{}\ndim D = a b c\ndim E = p q\ndim P = b c{of}\ndim F = c a b\ndim N = 3\ndim M = 2 of N\n",
+            "{}\ndim D = a b c\ndim E = p q\ndim P = b c{of}\ndim F = c a b\ndim G = i j k\nmap G -> D: i=b j=c k=a\ndim N = 3\ndim O = 3\ndim M = 2 of N\n",
             self.clock
         );
         let all: Vec<String> = (0..self.vars.len()).map(|v| self.in_arrays(v)).collect();
@@ -1301,7 +1418,7 @@ impl X {
             X::Read(_, ix) | X::Slat(_, ix, _) => found(ix, f),
             X::Two(_, xs) | X::Select(xs) => xs.iter().for_each(|x| x.each(f)),
             X::If(xs) => xs.iter().for_each(|x| x.each(f)),
-            X::Call(_, x, _) | X::Reduce(_, x) | X::Rank(x, _) => x.each(f),
+            X::Call(_, x, _) | X::Reduce(_, x) | X::Rank(x, _) | X::Sort(x) => x.each(f),
             X::Ranged(_, _, ix, _, ends) => {
                 found(ix, f);
                 ends.iter().for_each(|x| x.each(f));
@@ -1318,9 +1435,9 @@ impl X {
         self.each(&mut |x| {
             depends |= match x {
                 X::Place(a) => *a == axis,
-                X::Read(_, ix) => ix
-                    .iter()
-                    .any(|i| matches!(i, Ix::Own(a) | Ix::Beside(a, _) if *a == axis)),
+                X::Read(_, ix) => ix.iter().any(
+                    |i| matches!(i, Ix::Own(a) | Ix::Beside(a, _) | Ix::Lined(a, _) if *a == axis),
+                ),
                 _ => false,
             }
         });
@@ -1336,7 +1453,7 @@ impl X {
         let mut fits = true;
         self.each(&mut |x| {
             fits &= match x {
-                X::Two("plus", _) | X::Call("lag", ..) | X::Ranged(..) => false,
+                X::Two("plus", _) | X::Call("lag", ..) | X::Ranged(..) | X::Sort(_) => false,
                 X::Reduce(_, inner) | X::Rank(inner, _) => {
                     let mut without = true;
                     inner.each(&mut |x| without &= !has_state(x));
@@ -1447,7 +1564,9 @@ pub fn reads_the_same(
     let Some(difference) = by(0) else {
         return Ok(());
     };
-    let is_another = (1..40).any(|way| by(way).is_none());
+    // Six conveyors that are each on an edge, as the run starts and after, can be so in
+    // 4096 ways.
+    let is_another = (1..50_000).any(|way| by(way).is_none());
     if is_another { Ok(()) } else { Err(difference) }
 }
 

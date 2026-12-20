@@ -452,6 +452,10 @@ struct Inner {
     /// The axes of the requests, while an allocation's priorities are lowered: a
     /// dimension of those goes with the one of these that has its elements.
     partners: AxisSet,
+    /// Whether what it goes through is lined up with the dimensions of the equation:
+    /// for an array function where one value belongs, whose stars are where they
+    /// would be in a variable over what the equation is over.
+    lined: bool,
 }
 
 impl Inner {
