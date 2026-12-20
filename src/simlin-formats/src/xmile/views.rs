@@ -39,6 +39,7 @@ pub mod view_element {
     use std::collections::HashMap;
 
     use super::super::datamodel;
+    use crate::written_names::reference;
     use crate::xmile::{
         ToXml, XmlWriter, write_tag, write_tag_end, write_tag_start, write_tag_start_with_attrs,
         write_tag_text, write_tag_with_attrs,
@@ -667,7 +668,7 @@ pub mod view_element {
             write_tag_start(writer, "from")?;
             match self.from {
                 LinkEnd::Named(ref name) => {
-                    write_tag_text(writer, name)?;
+                    write_tag_text(writer, &reference(name))?;
                 }
                 LinkEnd::Alias(ref uid) => {
                     let uid = format!("{}", uid.uid);
@@ -680,7 +681,7 @@ pub mod view_element {
             write_tag_start(writer, "to")?;
             match self.to {
                 LinkEnd::Named(ref name) => {
-                    write_tag_text(writer, name)?;
+                    write_tag_text(writer, &reference(name))?;
                 }
                 LinkEnd::Alias(ref uid) => {
                     let uid = format!("{}", uid.uid);
@@ -1302,7 +1303,7 @@ pub mod view_element {
             }
             write_tag_start_with_attrs(writer, "alias", &attrs)?;
 
-            write_tag(writer, "of", self.of.as_str())?;
+            write_tag(writer, "of", &reference(&self.of))?;
 
             write_tag_end(writer, "alias")
         }

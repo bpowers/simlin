@@ -1483,7 +1483,7 @@ impl<'a> fmt::Display for CanonicalStr<'a> {
 /// Replace whitespace sequences with underscores.
 /// Handles: literal `\n` and `\r` (two-character sequences), actual newlines/carriage returns,
 /// tabs, spaces, and non-breaking spaces (U+00A0). Consecutive matches become a single underscore.
-fn replace_whitespace_with_underscore(s: &str) -> String {
+pub fn replace_whitespace_with_underscore(s: &str) -> String {
     let mut result = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
     let mut in_whitespace = false;
