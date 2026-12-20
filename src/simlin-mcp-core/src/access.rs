@@ -29,7 +29,8 @@ use crate::types::{ErrorOutput, SourceFormat};
 /// always returns `0`; an implementation that holds shared state returns a
 /// monotonically increasing version, which callers pass back to `save` for
 /// optimistic locking.  `warnings` says what the store holds that the project
-/// does not keep; the tools put it in their answers.
+/// runs otherwise than, or that a save would leave out; the tools put it in
+/// their answers.
 pub struct OpenedProject {
     pub project: simlin_base::datamodel::Project,
     pub source_format: SourceFormat,
@@ -40,13 +41,12 @@ pub struct OpenedProject {
 /// Result of a successful [`ProjectAccess::save`].
 ///
 /// `version` is the new post-write optimistic-lock token (always `0` for
-/// stateless impls).  `warnings` carries non-fatal diagnostics raised while
-/// serialising the project for its on-disk format -- today the MDL writer's
-/// lossiness warnings (a construct Vensim cannot express was written in its
-/// closest representable form).  The write has succeeded whenever `save`
-/// returns `Ok`; a serialisation problem that would corrupt the file is an
-/// `Err`, never a warning.  Formats with a lossless writer return an empty
-/// list.
+/// stateless impls).  `warnings` says what became of the file: a construct
+/// Vensim cannot express that was written in its closest representable form, a
+/// name in a part of an XMILE file nothing here reads that no variable has any
+/// more, a file that was written anew and what that left out.  The write has
+/// succeeded whenever `save` returns `Ok`; a serialisation problem that would
+/// corrupt the file is an `Err`, never a warning.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SaveOutcome {
     pub version: u64,
@@ -77,6 +77,17 @@ pub trait ProjectAccess: Send + Sync + 'static {
         format: SourceFormat,
         expected_version: Option<u64>,
     ) -> impl Future<Output = Result<SaveOutcome, AccessError>> + Send;
+
+    /// What [`save`] would say of the project, or the error it would fail with,
+    /// with nothing written.
+    ///
+    /// [`save`]: ProjectAccess::save
+    fn preview(
+        &self,
+        abs_path: &Path,
+        project: &simlin_base::datamodel::Project,
+        format: SourceFormat,
+    ) -> impl Future<Output = Result<Vec<ErrorOutput>, AccessError>> + Send;
 
     fn create(
         &self,

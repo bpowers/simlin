@@ -117,9 +117,11 @@ impl<A: ProjectAccess> SimlinMcpServer<A> {
             it: conveyor, queue, leak and spread-flow options, ACTIVE INITIAL, \
             non-negative, and module input and public flags. An upsert that cannot keep \
             one (another kind of variable, say) reports it in the result's warnings. \
-            The file is rewritten in place in its own format (XMILE, Vensim .mdl, \
-            or Simlin JSON); constructs Vensim cannot express are written in \
-            their closest form and reported in the result's warnings."
+            The edit is saved in the file, in its own format. An XMILE or Stella \
+            file changes only where the edit changes it: interface pages, styles \
+            and comments stay. A Vensim .mdl or Simlin JSON file is written anew; \
+            constructs Vensim cannot express are written in their closest form. \
+            The result's warnings say what became of the file otherwise."
     )]
     async fn edit_model(
         &self,

@@ -45,9 +45,9 @@ npx @simlin/mcp@latest
 
 | Format                  | Extensions                | Read | Edit |
 |-------------------------|---------------------------|------|------|
-| XMILE                   | `.stmx`, `.xmile`, `.xml` | Yes | Yes |
+| XMILE                   | `.stmx`, `.xmile`, `.xml` | Yes | Yes (only what is edited changes; interface pages, styles and comments stay) |
 | JSON (Simlin and SD-AI) | `.sd.json`, `.json`       | Yes | Yes |
-| Vensim                  | `.mdl`                    | Yes | Yes (rewritten in place; constructs Vensim cannot express are reported as warnings) |
+| Vensim                  | `.mdl`                    | Yes | Yes (written anew in place; constructs Vensim cannot express are reported as warnings) |
 
 ## Skill resources
 

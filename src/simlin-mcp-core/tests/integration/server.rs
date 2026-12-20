@@ -20,7 +20,7 @@ use simlin_base::datamodel;
 use simlin_mcp_core::access::{OpenedProject, ProjectAccess, SaveOutcome};
 use simlin_mcp_core::errors::AccessError;
 use simlin_mcp_core::server::{ResourceContent, SimlinMcpServer};
-use simlin_mcp_core::types::SourceFormat;
+use simlin_mcp_core::types::{ErrorOutput, SourceFormat};
 
 /// Stub access impl for handler-surface tests; tools are never invoked
 /// from these tests so every method can be `unreachable!()`.
@@ -38,6 +38,15 @@ impl ProjectAccess for MockAccess {
         _format: SourceFormat,
         _expected_version: Option<u64>,
     ) -> Result<SaveOutcome, AccessError> {
+        unreachable!("server tests do not invoke tools")
+    }
+
+    async fn preview(
+        &self,
+        _abs_path: &Path,
+        _project: &datamodel::Project,
+        _format: SourceFormat,
+    ) -> Result<Vec<ErrorOutput>, AccessError> {
         unreachable!("server tests do not invoke tools")
     }
 
