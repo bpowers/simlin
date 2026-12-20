@@ -97,8 +97,43 @@ fn whose_fault_it_is_and_where() {
             "a = f(1) + f(2)\nmodel f(p) = o\np = 0\no = q * p\nq = o",
             vec!["f.o Circle"],
         ),
+        // One that goes through another function too can be undone in the first.
+        (
+            "a = f(1)\nmodel f(p) = o\np = 0\no = g(o)\nmodel g(p) = o\np = 0\no = p",
+            vec!["f.o Circle"],
+        ),
+        // Two variables that there is no variable of each are two faults, and one in
+        // an equation for the elements that are not listed is one.
+        (
+            "module m = nosuch\nmodule n = nope",
+            vec!["main.m UnknownModel", "main.n UnknownModel"],
+        ),
+        (
+            "dim D = a b c\nx[a] = 1\nx[D] = nosuch",
+            vec!["main.x UnknownVariable 1 0..6"],
+        ),
     ] {
         assert_eq!(told(text), want, "{text}");
+    }
+}
+
+/// What an input would be if nothing gave it a value stops no run, and is looked at in
+/// each input that a module has and in each of its elements.
+#[test]
+fn an_input_that_is_given_is_looked_at_by_itself() {
+    for (text, want) in [
+        (
+            "k = 1\nmodule m = sub p<-k q<-k\ny = m.o\nmodel sub\np = 1 + 1\nq = nosuch\no = p + q",
+            "sub.q UnknownVariable 0 0..6: there is no variable named 'nosuch'",
+        ),
+        (
+            "dim D = a b\nk[D] = 1\nmodule m = sub p<-k\ny = m.o\nmodel sub\np[a] = 1\n\
+             p[b] = nosuch\no = p[b]",
+            "sub.p UnknownVariable 1 0..6: there is no variable named 'nosuch'",
+        ),
+    ] {
+        assert!(compile(text, Limits::default()).is_ok(), "{text}");
+        assert_eq!(all(text), [want], "{text}");
     }
 }
 
@@ -128,7 +163,7 @@ fn what_is_wrong_is_said() {
         (
             "x = SAFEDIV(1)",
             Arguments,
-            "SAFEDIV takes 2 to 3 arguments, but 1 is given",
+            "SAFEDIV takes 2 or 3 arguments, but 1 is given",
         ),
         (
             "x = MEAN()",
@@ -145,6 +180,12 @@ fn what_is_wrong_is_said() {
             "a = SMTH1(b, 1)\nb = a + 1",
             FindingKind::Circle,
             "'a' depends on itself at one time: a \u{2192} b \u{2192} a",
+        ),
+        // By way of a module, whose output comes from its input (GH #1095).
+        (
+            "a = 100 + b * 0.5\nb = m.out\nmodule m = twice in<-a\nmodel twice\nin = 0\nout = in * 2",
+            FindingKind::Circle,
+            "'a' depends on itself at one time: a \u{2192} b \u{2192} m\u{b7}out \u{2192} m\u{b7}in \u{2192} a",
         ),
         (
             "x = x",
@@ -240,6 +281,12 @@ fn what_is_wrong_with_arrays() {
                 "y = n[1]",
                 Dimensions,
                 "'n' has no dimensions, but 1 subscript is given",
+            ),
+            // In a sum that an equation over one of them has (#781).
+            (
+                "dim E = 2\nm[D,E] = 1\ny[D] = SUM(m[D,*]) + SUM(m[*])",
+                Dimensions,
+                "'m' has 2 dimensions, but 1 subscript is given",
             ),
             ("y = x[3]", Subscript, "the dimension has 2 elements"),
             ("y = x[@3]", Subscript, "the dimension has 2 elements"),
@@ -340,8 +387,146 @@ fn what_is_wrong_with_arrays() {
     );
 }
 
+/// What helps is said with a circle: a smooth or a delay that starts where its input does
+/// is to be given a start, and where an element is worked out as the model runs there
+/// may be no circle at all.
+#[test]
+fn a_circle_is_told_with_what_helps() {
+    let start = |kind: &str| {
+        format!(
+            "starts where its input does: give it a value to start from as its last argument|the {kind} "
+        )
+    };
+    let nothing = String::new();
+    for (function, helps) in [
+        ("SMTH1(b, 3)", start("smooth")),
+        ("SMTH3(b, 3)", start("smooth")),
+        ("SMTHN(b, 3, 2)", start("smooth")),
+        ("DELAY1(b, 3)", start("delay")),
+        ("DELAYN(b, 3, 2)", start("delay")),
+        ("DELAY(b, 3)", start("delay")),
+        // It starts from what it is given, or from what is no argument of it.
+        ("SMTH1(1, 3, b)", nothing.clone()),
+        ("DELAY(1, 3, b)", nothing.clone()),
+        ("TREND(b, 3)", nothing.clone()),
+        ("INIT(b)", nothing),
+    ] {
+        let text = format!("a = {function}\nb = 100 - a * 0.5");
+        let found = check(&text::read(&text).0).findings;
+        let [one] = &found[..] else {
+            panic!("{function}: {found:?}")
+        };
+        let circle = "'a' depends on itself at one time: a \u{2192} b \u{2192} a";
+        let (_, rest) = one.message.split_once(circle).unwrap_or_else(|| {
+            panic!("{function}: {}", one.message);
+        });
+        assert_eq!(rest.is_empty(), helps.is_empty(), "{function}: {rest}");
+        assert!(
+            helps.split('|').all(|h| rest.contains(h)),
+            "{function}: {rest}"
+        );
+    }
+    ready("a = SMTH1(b, 3, 10)\nb = 100 - a * 0.5");
+
+    let head = "dim T = a b c\nidx[T] = T - 1\n";
+    let says = |whose: &str| {
+        format!(
+            "at an element that is worked out as the model runs, so {whose} elements cannot be put in an order: "
+        )
+    };
+    for (rest, want) in [
+        (
+            "x[T] = IF T = 1 THEN 1 ELSE x[idx[T]] + 1",
+            format!("'x' reads itself {}x \u{2192} x", says("its")),
+        ),
+        (
+            "x[T] = IF T = 1 THEN 1 ELSE y[idx[T]] + 1\ny[T] = x[T] * 2",
+            format!("'x' reads 'y' {}x \u{2192} y \u{2192} x", says("their")),
+        ),
+    ] {
+        let found = check(&text::read(&format!("{head}{rest}")).0).findings;
+        assert_eq!((found.len(), &found[0].message), (1, &want), "{rest}");
+    }
+    // One that waits for itself whatever is worked out.
+    let found = check(&text::read("dim T = a b\nx[T] = x[T] + 1").0).findings;
+    assert!(
+        found[0]
+            .message
+            .starts_with("'x' depends on itself at one time")
+    );
+    // Two functions that call each other say so, and so does one that calls itself.
+    for (text, want) in [
+        (
+            "y = f(1)\nmodel f(p) = f\np = 0\nf = f(p) + 1",
+            "this function calls itself",
+        ),
+        (
+            "y = f(1)\nmodel f(p) = o\np = 0\no = f(p) + 1",
+            "this function calls itself",
+        ),
+    ] {
+        refuse(&[(text, FindingKind::Circle, want)]);
+    }
+}
+
+/// A variable with the name of a dimension would be the one here and the other there: an
+/// equation over the dimension reads `other` as its place along it, whatever the
+/// variable is. It is told where it is defined, of whatever kind it is and in whatever
+/// model, and of the compiler's own functions nothing is.
+#[test]
+fn a_variable_with_the_name_of_a_dimension_is_refused() {
+    let says = "'Other' is the name of a dimension too: give one of the two another name";
+    for (text, model) in [
+        ("other[Other] = 1\ny[Other] = other", "main"),
+        ("other = 1\ny = other", "main"),
+        ("\"OTHER\" = 1", "main"),
+        ("stock other = 1 + y\ny = 1", "main"),
+        ("table other = (0,1) (1,2)\ny = other(1)", "main"),
+        ("module other = sub\nmodel sub\nx = 1", "main"),
+        ("module m = sub\nmodel sub\nother = 1", "sub"),
+        ("y = f(1)\nmodel f(other) = o\nother = 0\no = other", "f"),
+    ] {
+        let found = check(&text::read(&format!("dim Other = a b\n{text}")).0).findings;
+        let told: Vec<_> = found.iter().filter(|f| f.kind == Duplicate).collect();
+        let [one] = &told[..] else {
+            panic!("{text}: {found:?}")
+        };
+        assert_eq!((&one.message[..], &one.model[..]), (says, model), "{text}");
+        let named = one.variable.as_deref().unwrap_or_default();
+        assert_eq!(crate::names::canonicalize(named), "other", "{text}");
+    }
+    // Its elements' names are another matter, and so are the names in a trend.
+    let text =
+        "dim Stock = a b\ndim Input = p q\na = 3\ny[Stock] = TREND(Stock * a, 5) + SMTH1(1, 2)";
+    super::check(&[(text, "y[a]", &[1.0])]);
+}
+
+/// A function that keeps something can be left to start where its input does, and has to
+/// be given the rest: with a time that nobody wrote it would be another function, and
+/// nothing would say so. XMILE 1.0 section 3.5.3 has the smooths, the delays and the
+/// trends with as many.
+#[test]
+fn a_function_of_the_librarys_is_given_all_but_its_start() {
+    let known = crate::lower::library_functions();
+    let takes = |name: &str| known.iter().find(|f| f.0 == name).unwrap().1;
+    for name in ["smth1", "smth3", "delay1", "delay3", "trend"] {
+        assert_eq!(takes(name), (2, 3), "{name}");
+    }
+    assert_eq!((takes("forcst"), takes("npv")), ((3, 3), (2, 4)));
+    for (name, (fewest, most)) in &known {
+        for given in 0..=most + 1 {
+            let call = format!("y = {name}({})", vec!["5"; given].join(", "));
+            if (*fewest..=*most).contains(&given) {
+                ready(&call);
+            } else {
+                let says = format!("{} takes {fewest}", name.to_uppercase());
+                refuse(&[(&call, Arguments, &says)]);
+            }
+        }
+    }
+}
+
 /// A function that a person wrote takes as many arguments as it has parameters.
-/// One of the library's may have fewer: it starts where its input does.
 #[test]
 fn a_persons_function_takes_all_its_arguments() {
     let of = |equation: &str| {
@@ -372,7 +557,6 @@ fn a_persons_function_takes_all_its_arguments() {
     super::check(&[
         (&of("x = mymac(1, 2)"), "x", &[3.0]),
         (&of("x = SMTH1(5, 2)"), "x", &[5.0]),
-        (&of("x = TREND(5)"), "x", &[0.0]),
     ]);
 }
 
@@ -383,7 +567,7 @@ fn a_persons_function_takes_all_its_arguments() {
 fn an_element_of_another_dimension_is_no_subscript() {
     let of = |x: &str| {
         format!(
-            "dim Row = r1 r2 r3\ndim Column = c1 c2 c3\ndim Part = r2 r3 of Row\nv[Column] = Column\nrate[Row,Column] = 10 * Row + Column\npart[Part] = Part\nc3 = 1\nx = {x}"
+            "dim Row = r1 r2 r3\ndim Column = c1 c2 c3\ndim Part = r2 r3 of Row\nv[Column] = Column\nrate[Row,Column] = 10 * Row + Column\nsome[Part] = Part\nc3 = 1\nx = {x}"
         )
     };
     for (x, element, dimension, at) in [
@@ -394,7 +578,7 @@ fn an_element_of_another_dimension_is_no_subscript() {
         ("rate[SMTH1(c1, 1), c1]", "c1", "Row", (11, 13)),
         ("SUM(rate[c1, *])", "c1", "Row", (9, 11)),
         ("SUM(rate[1:c2, c1])", "c2", "Row", (11, 13)),
-        ("part[r1]", "r1", "Part", (5, 7)),
+        ("some[r1]", "r1", "Part", (5, 7)),
         // Each is of the innermost subscript that it is in.
         ("rate[v[r1], c1]", "r1", "Column", (7, 9)),
     ] {
@@ -431,7 +615,7 @@ fn an_element_of_another_dimension_is_no_subscript() {
 fn an_element_of_two_numbers_is_written_out_in_a_subscript() {
     let of = |equation: &str| {
         format!(
-            "dim Row = r1 r2 r3\ndim Part = r2 r3 of Row\ndim Tail = r2 r3\ndim Back = r3 r2 r1\ndim D = a b c\ndim F = b c d\ndim Odd = p-q r-s\ndim End = r-s of Odd\nv[Row] = 10 * Row\npart[Part] = 10 * Part\nback[Back] = Row.r1\nf[F] = 10 * F\nend[End] = 1\n{equation}"
+            "dim Row = r1 r2 r3\ndim Part = r2 r3 of Row\ndim Tail = r2 r3\ndim Back = r3 r2 r1\ndim D = a b c\ndim F = b c d\ndim Odd = p-q r-s\ndim End = r-s of Odd\nv[Row] = 10 * Row\nsome[Part] = 10 * Part\nturn[Back] = Row.r1\ng[F] = 10 * F\nodds[End] = 1\n{equation}"
         )
     };
     let two = |name: &str, (n, one, a): (u32, &str, &str), (m, other, b): (u32, &str, &str)| {
@@ -447,15 +631,15 @@ fn an_element_of_two_numbers_is_written_out_in_a_subscript() {
         (2, "Odd", "\"Odd\u{b7}r-s\""),
     );
     for (equation, want, at) in [
-        ("x = part[r2 + 1]", &part, (5, 7)),
-        ("x = part[MAX(1, r2)]", &part, (12, 14)),
-        ("x = SUM(part[r2:MIN(r2, 2)])", &part, (16, 18)),
-        ("x[Row] = part[IF Row = r2 THEN 1 ELSE 2]", &part, (14, 16)),
-        ("x = back[r3 + 1]", &back, (5, 7)),
-        ("x = end[\"r-s\" * 1]", &odd, (4, 9)),
+        ("x = some[r2 + 1]", &part, (5, 7)),
+        ("x = some[MAX(1, r2)]", &part, (12, 14)),
+        ("x = SUM(some[r2:MIN(r2, 2)])", &part, (16, 18)),
+        ("x[Row] = some[IF Row = r2 THEN 1 ELSE 2]", &part, (14, 16)),
+        ("x = turn[r3 + 1]", &back, (5, 7)),
+        ("x = odds[\"r-s\" * 1]", &odd, (5, 10)),
         // Of dimensions that neither is a part of the other, and of a part that
         // is not declared to be one.
-        ("x[D] = f[IF D = b THEN 1 ELSE 2]", &overlap, (9, 10)),
+        ("x[D] = g[IF D = b THEN 1 ELSE 2]", &overlap, (9, 10)),
         ("x[Tail] = v[IF Tail = r2 THEN 1 ELSE 3]", &tail, (12, 14)),
     ] {
         let found = check(&text::read(&of(equation)).0).findings;
@@ -467,23 +651,23 @@ fn an_element_of_two_numbers_is_written_out_in_a_subscript() {
         assert_eq!((span.start, span.end), at, "{equation}");
     }
     for (equation, name, want) in [
-        ("x = part[r2]", "x", 20.0),
-        ("x = SUM(part[r2:r3])", "x", 50.0),
-        ("x = part[Part.r2 + 1]", "x", 30.0),
-        ("x = part[Row.r2 - 1]", "x", 20.0),
+        ("x = some[r2]", "x", 20.0),
+        ("x = SUM(some[r2:r3])", "x", 50.0),
+        ("x = some[Part.r2 + 1]", "x", 30.0),
+        ("x = some[Row.r2 - 1]", "x", 20.0),
         (
-            "x[Row] = part[IF Row = Row.r2 THEN 1 ELSE 2]",
+            "x[Row] = some[IF Row = Row.r2 THEN 1 ELSE 2]",
             "x[r2]",
             20.0,
         ),
-        ("x[D] = f[IF D = D.b THEN 1 ELSE 2]", "x[b]", 10.0),
+        ("x[D] = g[IF D = D.b THEN 1 ELSE 2]", "x[b]", 10.0),
         // One number on both, or one that nothing here has another of.
-        ("x = part[MAX(1, v[r2] / 10 - 1)]", "x", 20.0),
+        ("x = some[MAX(1, v[r2] / 10 - 1)]", "x", 20.0),
         ("x = v[r2 + 1]", "x", 30.0),
-        ("x = f[b + 1]", "x", 20.0),
+        ("x = g[b + 1]", "x", 20.0),
         ("x[Part] = v[IF Part = r2 THEN 1 ELSE 3]", "x[r2]", 10.0),
         // A variable of the name is that.
-        ("r2 = 1\nx = part[r2 + 1]", "x", 30.0),
+        ("r2 = 1\nx = some[r2 + 1]", "x", 30.0),
     ] {
         super::check(&[(&of(equation), name, &[want])]);
     }
@@ -1158,7 +1342,7 @@ fn a_circle_is_told_by_a_way_around_it() {
             "'a' depends on itself at one time: a \u{2192} b \u{2192} a",
         ),
         (
-            "x = PREVIOUS(x, 0) + SMTH1(x, 1)",
+            "x = PREVIOUS(x, 0) + SMTH1(x, 1, x)",
             "the initial value of 'x' depends on itself at one time: x \u{2192} x",
         ),
     ] {
@@ -1314,7 +1498,7 @@ fn what_a_model_is_written_like_is_told() {
 
 fn unwritten(what: &str) -> String {
     format!(
-        "Unwritten: it has no equation{what} yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and nor is what is worked out from it"
+        "Unwritten: it has no equation{what} yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on"
     )
 }
 

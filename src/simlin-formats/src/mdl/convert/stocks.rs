@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use simlin_base::builtins::ArgKind;
 use simlin_base::common::{CanonicalDimensionName, CanonicalElementName};
 use simlin_base::datamodel::{Equation, GraphicalFunction};
-use simlin_base::dimensions::{Dimension, match_axes};
+use simlin_base::dimensions::{Dimension, Pairing};
 
 use super::ConversionContext;
 use super::control::Control;
@@ -54,8 +54,9 @@ impl<'input> ConversionContext<'input> {
             .unwrap_or_else(|| "Months".to_string());
         self.sim_specs.time_units = Some(time_units);
 
-        // The control variables are the sim specs, not variables.
-        for control in Control::ALL {
+        // The control variables are the sim specs, not variables. A macro has none:
+        // one of its parameters may be named like one, and is what the call gives.
+        for control in Control::ALL.iter().filter(|_| !self.is_macro_body) {
             if let Some(info) = self.symbols.get_mut(control.key()) {
                 info.unwanted = true;
             }
@@ -388,7 +389,7 @@ impl<'input> ConversionContext<'input> {
         let element = CanonicalElementName::from_raw;
         // What the engine takes for a stock's flow is one whose every axis pairs
         // with one of the stock's.
-        if match_axes(&source, &over, dims).is_none() {
+        if dims.pair(&source, &over, Pairing::Flow).contains(&None) {
             return false;
         }
         // A dimension's name reads the element the flow's name alone does,
@@ -464,7 +465,7 @@ impl<'input> ConversionContext<'input> {
 
         // Expand LHS subscripts to get dimensions and element keys
         let mut all_defined: Vec<DefinedElements> = Vec::new();
-        let mut element_rates: HashMap<String, String> = HashMap::new();
+        let mut element_rates: HashMap<Vec<String>, String> = HashMap::new();
 
         for eq in stock_equations {
             let lhs = match get_lhs(&eq.equation) {
@@ -499,8 +500,7 @@ impl<'input> ConversionContext<'input> {
             // slice of it, else `<stock>_net_flow` is MismatchedDimensions
             // (#559; C-LEARN's `c_in_deep_ocean_net_flow`).
             for key in &defined.keys {
-                let element_parts: Vec<&str> = key.split(',').collect();
-                let ctx = self.build_element_context(&defined.subscripts, &element_parts);
+                let ctx = self.build_element_context(&defined.subscripts, key);
                 let rate = self.formatter.format_expr_with_context(rate_expr, &ctx);
                 element_rates.insert(key.clone(), rate);
             }

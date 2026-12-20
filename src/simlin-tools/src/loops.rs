@@ -11,7 +11,7 @@
 //! The answer is bounded. Loops compete only within a cycle partition (the
 //! stocks feedback connects), so it is given partition by partition: the
 //! partition's stocks; a dominance timeline, the run cut where the lead
-//! changes (`simlin_engine::ltm_dominance::leader_timeline`), each span naming the
+//! changes (`dominance::leader_timeline`), each span naming the
 //! loop that led it and its rivals, with their shares of the partition's loop
 //! activity; and the partition's loops, every one the timeline names and the
 //! most important others. A loop is reported with its session id, its polarity
@@ -56,12 +56,10 @@ use serde::{Deserialize, Serialize};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 
+use super::dominance::{LEAD_TIE, MeanShares, leader_by_step, leader_timeline, strongest};
 use simlin_base::datamodel::{self, Variable};
+use simlin_engine::Compilation;
 use simlin_engine::loops::{self as engine, LedIn, LinkPolarity, LoopPolarity, StepSign};
-use simlin_engine::ltm_dominance::{
-    LEAD_TIE, MeanShares, leader_by_step, leader_timeline, strongest,
-};
-use simlin_engine::simulation::Compilation;
 
 use super::evidence::{Evidence, of_element};
 use super::runs::{self, CURRENT, Run, RunStore};

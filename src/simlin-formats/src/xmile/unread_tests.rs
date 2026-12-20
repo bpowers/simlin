@@ -774,17 +774,10 @@ fn an_unknown_graphical_function_type_is_reported_wherever_the_reader_reads_one(
 /// Where `x' = x`, from 1, is after one step of 1: what tells the methods
 /// apart in what a person sees.
 fn after_one_step(file: &str) -> f64 {
-    use simlin_engine::db::{
-        LtmOverlay, SimlinDb, compile_project_incremental, sync_from_datamodel_incremental,
-    };
+    use simlin_engine::test_common::{collect_results, simulate};
     let project = project_from_reader(&mut file.as_bytes()).expect("the file opens");
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, &project, None);
-    let compiled = compile_project_incremental(&db, sync.project, "main", LtmOverlay::Off)
-        .expect("the model compiles");
-    let mut vm = simlin_engine::Vm::new(compiled).expect("the VM builds");
-    vm.run_to_end().expect("the model runs");
-    let series = simlin_engine::test_common::collect_results(&vm.into_results());
+    let run = simulate(&project, "main").expect("the model runs");
+    let series = collect_results(&run);
     *series["x"].last().expect("the run saves its end")
 }
 

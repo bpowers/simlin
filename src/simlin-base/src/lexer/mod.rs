@@ -16,12 +16,6 @@ use crate::common::{EquationError, ErrorCode};
 #[cfg(test)]
 mod test;
 
-#[derive(Debug, Clone, Copy, Eq, PartialEq)]
-pub enum LexerType {
-    Equation,
-    Units,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Token<'input> {
     If,
@@ -66,7 +60,6 @@ pub struct Lexer<'input> {
     text: &'input str,
     chars: CharIndices<'input>,
     lookahead: Option<(usize, char)>,
-    is_units: bool,
 }
 
 const KEYWORDS: &[(&str, Token<'static>)] = &[
@@ -106,12 +99,11 @@ pub fn is_reserved_word(word: &str) -> bool {
 }
 
 impl<'input> Lexer<'input> {
-    pub fn new(input: &'input str, lexer_type: LexerType) -> Self {
+    pub fn new(input: &'input str) -> Self {
         let mut t = Lexer {
             text: input,
             chars: input.char_indices(),
             lookahead: None,
-            is_units: matches!(lexer_type, LexerType::Units),
         };
         t.bump();
         t
@@ -128,8 +120,7 @@ impl<'input> Lexer<'input> {
     }
 
     fn word(&mut self, idx0: usize) -> Spanned<&'input str> {
-        let is_units = self.is_units;
-        match self.take_while(|c| is_identifier_continue(c, is_units)) {
+        match self.take_while(is_identifier_continue) {
             Some(end) => (idx0, &self.text[idx0..end], end),
             None => (idx0, &self.text[idx0..], self.text.len()),
         }
@@ -289,9 +280,7 @@ impl<'input> Iterator for Lexer<'input> {
                 Some((i, '\'')) => self.consume(i, Apostrophe, 1),
                 Some((i, '@')) => self.consume(i, At, 1),
                 Some((i, '"')) => Some(self.quoted_identifier(i)),
-                Some((i, c)) if is_identifier_start(c, self.is_units) => {
-                    Some(Ok(self.identifierish(i)))
-                }
+                Some((i, c)) if is_identifier_start(c) => Some(Ok(self.identifierish(i))),
                 Some((i, c)) if is_number_start(c) => Some(Ok(self.number(i))),
                 Some((_, c)) if c.is_whitespace() => {
                     self.bump();
@@ -319,12 +308,12 @@ fn is_digit(c: char) -> bool {
     c.is_ascii_digit()
 }
 
-fn is_identifier_start(c: char, is_units: bool) -> bool {
-    UnicodeXID::is_xid_start(c) || c == '_' || (is_units && c == '$')
+fn is_identifier_start(c: char) -> bool {
+    UnicodeXID::is_xid_start(c) || c == '_'
 }
 
-fn is_identifier_continue(c: char, is_units: bool) -> bool {
-    UnicodeXID::is_xid_continue(c) || c == '.' || (is_units && c == '$')
+fn is_identifier_continue(c: char) -> bool {
+    UnicodeXID::is_xid_continue(c) || c == '.'
 }
 
 /// Scan a numeric literal and return the number of bytes consumed.

@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use simlin_base::datamodel;
 use simlin_engine::loops::{LinkPolarity, ModelLink, links_of};
-use simlin_engine::simulation::{Compilation, ConveyorOption};
+use simlin_engine::{Compilation, ConveyorOption};
 
 use super::runs::Run;
 
@@ -45,7 +45,7 @@ pub(crate) struct ModelRead {
 /// "nothing reads this constant" is false of them.
 ///
 /// What a variable's texts name, a stock's flows and what a module is connected
-/// to are the compiler's to say (`simulation::reads`). A name the model
+/// to are the compiler's to say (`simlin_engine::reads`). A name the model
 /// does not have (an equation's misspelling, a flow a stock lists that is gone)
 /// is the reader's error, which its diagnostics report, not a read of anything.
 ///
@@ -55,7 +55,7 @@ pub(crate) fn model_reads(
     project: &datamodel::Project,
     model: &datamodel::Model,
 ) -> Vec<ModelRead> {
-    let reads = simlin_engine::simulation::reads(project, &model.name).unwrap_or_default();
+    let reads = simlin_engine::reads(project, &model.name).unwrap_or_default();
     let mut pairs: BTreeMap<(String, String), ModelRead> = BTreeMap::new();
     let mut note = |read: ModelRead| {
         let is_there = reads.contains_key(&read.from);

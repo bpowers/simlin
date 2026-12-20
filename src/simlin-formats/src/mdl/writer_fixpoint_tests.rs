@@ -1004,9 +1004,7 @@ fn a_model_with_no_time_unit_keeps_its_unit_check() {
     // `time`. The save names that unit, so the model it reads back as passes
     // the check the model passed.
     let unit_errors = |project: &datamodel::Project| {
-        let mut db = simlin_engine::db::SimlinDb::default();
-        let source = db.sync(project);
-        simlin_engine::db::collect_all_diagnostics(&db, source, simlin_engine::db::LtmOverlay::Off)
+        simlin_engine::diagnostics(project)
             .iter()
             .map(|d| format!("{:?}: {:?}", d.variable, d.reason()))
             .collect::<Vec<_>>()

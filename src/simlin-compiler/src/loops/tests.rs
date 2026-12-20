@@ -311,7 +311,7 @@ fn families_that_are_too_many_to_add_up_are_of_the_loops_told() {
 #[test]
 fn who_leads_and_when() {
     type Want = (usize, usize, &'static [usize], f64);
-    let rows: [(&[&[f64]], &[Want]); 8] = [
+    let rows: [(&[&[f64]], &[Want]); 9] = [
         // Nothing goes on at the start.
         (&[&[0.0, 1.0, 1.0]], &[(1, 2, &[0], 1.0)]),
         // One is enough where it is half, and as many as it takes where not.
@@ -339,6 +339,8 @@ fn who_leads_and_when() {
             &[&[0.5, 0.5 - 1e-13], &[0.5, 0.5 + 1e-13]],
             &[(0, 1, &[0], 0.5)],
         ),
+        // Half is enough.
+        (&[&[0.5, 0.5]], &[(0, 1, &[0], 0.5)]),
         // Nobody leads where all that is told is less than half, and what comes
         // after begins again.
         (&[&[0.6, 0.2, 0.6]], &[(0, 0, &[0], 0.6), (2, 2, &[0], 0.6)]),

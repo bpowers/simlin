@@ -199,6 +199,8 @@ struct Model {
     of_whole: bool,
     /// The variable that is in a module.
     in_module: Option<usize>,
+    /// Whether what is made now is part of a line that a function sorts or ranks.
+    in_line: bool,
     /// Reductions that are to be variables of their own, by what they are
     /// written out as, and their names.
     nodes: Option<RefCell<Vec<(String, String)>>>,
@@ -259,6 +261,7 @@ impl Model {
             zero: "0",
             of_whole,
             in_module: None,
+            in_line: false,
             nodes: for_loops.then(RefCell::default),
             for_loops,
         };
@@ -514,12 +517,16 @@ impl Model {
                     });
                     let ix = ix.collect();
                     let own = self.called(X::Read(w, ix));
-                    if !self.for_loops && self.random.one_in(3) {
-                        let more = self.expression(v, 0, false);
-                        return vec![X::Sort(Box::new(two("+", own, more)))];
-                    }
-                    let more = self.expression(v, deep - 1, false);
-                    vec![X::Rank(Box::new(two("+", own, more)), None)]
+                    let is_sorted = !self.for_loops && self.random.one_in(3);
+                    self.in_line = true;
+                    let more = self.expression(v, if is_sorted { 0 } else { deep - 1 }, false);
+                    self.in_line = false;
+                    let line = Box::new(two("+", own, more));
+                    vec![if is_sorted {
+                        X::Sort(line)
+                    } else {
+                        X::Rank(line, None)
+                    }]
                 }
                 None => vec![self.expression(v, deep, false)],
             },
@@ -575,11 +582,15 @@ impl Model {
         }
     }
 
-    /// A variable before `me` each of whose dimensions goes with one of these.
+    /// A variable before `me` each of whose dimensions goes with one of these, the last
+    /// with as many elements: a line is along that one.
     fn that_goes_with(&mut self, me: usize, dims: &[Dim]) -> Option<usize> {
         let goes = |w: &usize| {
             let own = &self.vars[*w].dims;
-            own.len() == dims.len() && dims.iter().zip(own).all(|(d, own)| d.goes_with(*own))
+            let len = |dims: &[Dim]| dims.last().map(|d| d.elements().len());
+            own.len() == dims.len()
+                && len(own) == len(dims)
+                && dims.iter().zip(own).all(|(d, own)| d.goes_with(*own))
         };
         let all: Vec<usize> = (0..me).filter(goes).collect();
         (!all.is_empty()).then(|| self.random.pick(&all))
@@ -595,18 +606,6 @@ impl Model {
         };
         let row = self.called(X::Read(w, (0..dims.len()).map(Ix::Own).collect()));
         X::Rank(Box::new(row), None)
-    }
-
-    /// Whether what is read has nothing to do with the last dimension of the equation
-    /// of `me`, by that dimension's name.
-    fn is_beside(&self, me: usize, read: &X) -> bool {
-        let dims = &self.vars[me].dims;
-        let last = dims.len() - 1;
-        matches!(read, X::Read(_, ix) if ix.iter().all(|i| match i {
-            Ix::Own(a) | Ix::Beside(a, _) => *a != last,
-            Ix::Each(d) => *d != dims[last],
-            _ => true,
-        }))
     }
 
     /// A map by some offsets from the element that a read of a variable finds,
@@ -694,7 +693,12 @@ impl Model {
         for d in self.vars[v].dims.clone() {
             let own: Vec<usize> = (0..over.len()).filter(|&a| over[a].is_in(d)).collect();
             let same = own.iter().copied().find(|&a| over[a] == d);
-            let lined = (0..over.len()).find(|&a| !reduced && over[a].goes_with(d));
+            // Beside a line there is as much of it as there is of the line.
+            let fits = |a: usize| {
+                let is_line = self.in_line && a + 1 == over.len();
+                !is_line || over[a].elements().len() == d.elements().len()
+            };
+            let lined = (0..over.len()).find(|&a| !reduced && over[a].goes_with(d) && fits(a));
             ix.push(match self.random.below(10) {
                 0..=4 if reduced => Ix::Each(match d {
                     D if self.random.one_in(3) => P,
@@ -716,6 +720,19 @@ impl Model {
                 0..=8 if let Some(a) = lined => Ix::Lined(a, d),
                 _ => Ix::At(self.random.pick(d.elements())),
             });
+        }
+        // Only the last dimension of the equation is the last of something in a line of
+        // it, or it would not be clear what the line is along.
+        let axis = |i: &Ix| match i {
+            Ix::Own(a) | Ix::Lined(a, _) | Ix::Beside(a, _) => Some(*a),
+            _ => None,
+        };
+        let last = ix.iter().rposition(|i| axis(i).is_some());
+        for at in 0..last.filter(|_| self.in_line).unwrap_or(0) {
+            if axis(&ix[at]) == over.len().checked_sub(1) {
+                let d = self.vars[v].dims[at];
+                ix[at] = Ix::At(self.random.pick(d.elements()));
+            }
         }
         X::Read(v, ix)
     }
@@ -796,15 +813,7 @@ impl Model {
                         let row = self.own_row(me);
                         let each = self.read(me, true);
                         let op = self.random.pick(&["+", "*"]);
-                        match row {
-                            // In the line too a star is the reduction's.
-                            X::Rank(own, None)
-                                if self.random.one_in(2) && self.is_beside(me, &each) =>
-                            {
-                                X::Rank(Box::new(two(op, each, *own)), None)
-                            }
-                            row => two(op, each, row),
-                        }
+                        two(op, each, row)
                     }
                     1 => {
                         let x = self.read(me, true);
@@ -1271,16 +1280,16 @@ impl Model {
             self.clock
         );
         let all: Vec<String> = (0..self.vars.len()).map(|v| self.in_arrays(v)).collect();
-        let functions = "model plus(p, q) = o\np = 0\nq = 0\no = p + q\nmodel lag(p) = o\np = 0\no = PREVIOUS(p, 2)\n";
+        let functions = "model plus(one, two) = sum\none = 0\ntwo = 0\nsum = one + two\nmodel lag(one) = was\none = 0\nwas = PREVIOUS(one, 2)\n";
         let Some(inside) = self.in_module else {
             return out + &all.concat() + functions;
         };
         // What the variable in the module reads comes to it by ports of the same
         // names, and what is outside reads it by the module's.
         let name = &self.vars[inside].name;
-        let (mut module, mut ports) = ("module m = sub".to_string(), String::new());
+        let (mut module, mut ports) = ("module inner = sub".to_string(), String::new());
         for (v, var) in self.vars.iter().enumerate().filter(|(v, _)| *v != inside) {
-            out += &all[v].replace(name, &format!("m.{name}"));
+            out += &all[v].replace(name, &format!("inner.{name}"));
             if all[inside].contains(&var.name) {
                 module += &format!(" {0}<-{0}", var.name);
                 ports += &format!("{} = 0\n", self.over(var));
@@ -1509,14 +1518,14 @@ pub fn values(
     // a second name.
     let mut values = run.compiled().values();
     let is_port = |n: &str| {
-        let name = n.strip_prefix("m\u{b7}");
+        let name = n.strip_prefix("inner\u{b7}");
         name.is_some_and(|name| values.iter().any(|v| v.0 == name))
     };
     let ports: Vec<bool> = values.iter().map(|v| is_port(&v.0)).collect();
     let mut kept = ports.iter();
     values.retain(|_| !kept.next().unwrap());
     let name = |n: &str| {
-        n.replace("m\u{b7}", "")
+        n.replace("inner\u{b7}", "")
             .replace(['[', ','], "_")
             .replace(']', "")
     };

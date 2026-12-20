@@ -541,12 +541,11 @@ fn test_ac3_4_snapshot_isolation() {
     }
 }
 
-/// When incremental compilation fails (e.g., model references an undefined
-/// variable), the actual error must be preserved and surfaced when the
-/// caller tries to run the simulation.  Previously the error was dropped,
-/// resulting in a generic "not initialised" message.
+/// Where a model does not compile (it reads a variable there is none of), what is
+/// wrong is said when the caller tries to run the simulation, and not only that there
+/// is none.
 #[test]
-fn test_incremental_compile_error_preserved_in_sim() {
+fn test_compile_error_preserved_in_sim() {
     use simlin_base::datamodel;
 
     let project = datamodel::Project {
@@ -669,12 +668,11 @@ fn test_ac2_1_patch_syntax_error_rejected() {
         );
         let code = simlin_error_get_code(out_error);
         // Syntax errors produce equation-level error codes (e.g.
-        // UnrecognizedToken, InvalidToken, etc.)
+        // UnrecognizedToken, etc.)
         assert!(
             matches!(
                 code,
                 SimlinErrorCode::UnrecognizedToken
-                    | SimlinErrorCode::InvalidToken
                     | SimlinErrorCode::ExtraToken
                     | SimlinErrorCode::UnrecognizedEof
             ),
@@ -808,10 +806,7 @@ fn test_ac2_1_patch_circular_dependency_rejected() {
 
 // AC7.2 test (incremental layout via patch_json) lives in tests/diagram.rs
 
-/// AC2.1: Valid equation patch is accepted and produces correct simulation
-/// results using the incremental compilation path. Verifies that the
-/// value change flows through the incremental pipeline to affect
-/// simulation output.
+/// A valid patch of an equation is accepted, and the next run has what it changes.
 #[test]
 fn test_ac2_1_valid_patch_accepted_and_simulatable() {
     let datamodel = TestProject::new("ac2_valid")

@@ -7,7 +7,7 @@
 //! all that comes of it. So is a lookup in a table that has no points, where each
 //! element has its own.
 
-use super::notes::element_name;
+use super::notes::element_names;
 use super::{Equation, Flat, Var, point, set_of};
 use crate::arithmetic::truthy;
 use crate::dims::{MapId, NONE};
@@ -87,9 +87,10 @@ fn said(
     let (var, of) = (flat.var(v), flat.var(whose));
     let outer = flat.scopes[var.scope as usize].outer.len();
     let dims = both(var, of);
-    let element = element_name(&flat.dims, &flat.names, element, dims);
+    let names = element_names(&flat.dims, &flat.names, element, dims);
+    let element = names.join(",");
     let (own, is_own) = if v == whose {
-        let own: Vec<&str> = element.split(',').skip(outer).collect();
+        let own = names.get(outer..).unwrap_or_default();
         (own.join(","), var.dims.len() > outer)
     } else {
         (

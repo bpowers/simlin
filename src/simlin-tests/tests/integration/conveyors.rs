@@ -3,21 +3,24 @@
 // Version 2.0, that can be found in the LICENSE file.
 
 //! Conveyors, by what is known of them from outside: the three real models that
-//! have any, and random models held to what must be so of every conveyor and to
-//! the bytecode VM, which has other rules in the few cases that [`Cause`] lists.
+//! have any, and random models held to what must be so of every conveyor and to what
+//! they gave when they were last recorded.
 //!
 //! What each rule is, and what it is from, is in simlin-compiler's `belt.rs` and
 //! `lower/conveyor.rs`; `docs/design/conveyors.md` has them in prose.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use simlin_base::Results;
 use simlin_base::common::Ident;
 use simlin_base::datamodel::{self, Project};
-use simlin_engine::simulation::Simulation;
+use simlin_engine::Simulation;
+
+use crate::digits::in_short;
+use crate::recorded::hold;
 
 fn open(path: &str) -> Project {
-    crate::two_engines::open(path).unwrap_or_else(|| panic!("{path} opens"))
+    crate::corpus::open(path).unwrap_or_else(|| panic!("{path} opens"))
 }
 
 fn of_xmile(text: &str) -> Project {
@@ -30,15 +33,6 @@ fn run(project: &Project) -> Result<Results, String> {
     let mut run = simulation.run().map_err(|e| e.to_string())?;
     run.run_to_end().map_err(|e| e.to_string())?;
     Ok(run.into_results())
-}
-
-/// The same on the bytecode VM.
-fn run_on_the_vm(project: &Project) -> Result<Results, String> {
-    let main = project.default_model().map_or("main", |m| &m.name);
-    let vm = simlin_engine::queue_compile::build_vm(project, main);
-    let mut vm = vm.map_err(|e| e.to_string())?;
-    vm.run_to_end().map_err(|e| e.to_string())?;
-    Ok(vm.into_results())
 }
 
 fn series(results: &Results, name: &str) -> Vec<f64> {
@@ -60,14 +54,6 @@ fn elements(results: &Results, name: &str) -> Vec<String> {
     names
 }
 
-/// The furthest that some values are from others, as a part of the largest.
-fn apart(a: &[f64], b: &[f64]) -> f64 {
-    assert_eq!(a.len(), b.len());
-    let most = a.iter().chain(b).fold(1e-3, |m, v| f64::max(m, v.abs()));
-    let off = a.iter().zip(b).map(|(a, b)| (a - b).abs());
-    off.fold(0.0, f64::max) / most
-}
-
 /// The run that is recorded beside it, all of its rows. The conveyor is in a macro,
 /// all of what is on it leaks, and an equation reads the leak.
 #[test]
@@ -85,7 +71,7 @@ fn depreciation_is_as_it_was_recorded() {
 #[test]
 fn a_model_that_reads_places_on_a_conveyor_has_nothing_wrong() {
     let project = open("test/conveyors/conveyor_containers.xmile");
-    let told = simlin_engine::simulation::diagnostics(&project);
+    let told = simlin_engine::diagnostics(&project);
     assert!(told.is_empty(), "{told:?}");
     let results = run(&project).unwrap();
     let slats = ["exit_slat", "second_slat"].map(|name| series(&results, name));
@@ -193,48 +179,6 @@ impl Random {
     }
 }
 
-/// Why the two engines may differ, and which is right. isee's pages are those that
-/// `belt.rs` cites.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Cause {
-    /// The leaks can take all that is on a slat. The VM has the leak of what is
-    /// used up go on taking from whatever lands there next, or leaves 1e-14 that
-    /// later material follows.
-    EmptiedSlat,
-    /// A linear leak on a part of a belt whose length changes. isee: where that is
-    /// goes by "the transit time when the material entered"; the VM goes by the
-    /// belt as it is.
-    ZoneOfChangingBelt,
-    /// A leak whose zone is too narrow for the middle of any slat, which the VM has
-    /// leak nothing and say nothing.
-    NarrowZone,
-    /// A slat whose middle is where a leak's zone ends, which the VM has in it, and in
-    /// the zone that begins there too: by isee's example a slat is in one of the two.
-    EndOfAZone,
-    /// A discrete belt, where parts add up to a whole unit but for their last bit: the
-    /// VM waits for another step.
-    PartsOfAUnit,
-    /// More than the capacity to start with. isee: "the initial value will be
-    /// decreased to match the capacity"; the VM lets nothing in until it is.
-    MoreThanTheCapacity,
-    /// An exponential leak's fraction above 1. isee: "numbers outside this range will
-    /// be forced to the nearest endpoint"; the VM takes it for a rate.
-    FractionAboveOne,
-    /// A leak that is put where it was on another belt, where two slats are as
-    /// near. Both mean the one nearer the exit; the VM lets rounding pick.
-    Mirrored,
-    /// Spread as what is there, on a belt that gets shorter with a linear leak.
-    /// What is put past where material enters leaks the same in all, over another
-    /// time; which is right nobody says.
-    SpreadPastTheEntry,
-    /// A discrete belt that starts with a total and has a linear leak: whether what
-    /// is drawn together leaks as one or as what it was. Nobody says.
-    DrawnTogether,
-    /// A leak of whole units from an exponential belt, which the VM has as one of
-    /// any amount.
-    WholeUnitsOfAnExponential,
-}
-
 /// A random model around one to three conveyors, as XMILE.
 struct Maker {
     random: Random,
@@ -244,7 +188,6 @@ struct Maker {
     /// The stocks there are so far, which any equation may read.
     stocks: Vec<String>,
     conveyors: Vec<Belt>,
-    causes: BTreeSet<Cause>,
 }
 
 /// What the checks have to know of a conveyor.
@@ -252,10 +195,6 @@ struct Belt {
     name: String,
     inflows: Vec<String>,
     outflows: Vec<String>,
-    /// For each leak a variable that is its fraction.
-    fractions: Vec<String>,
-    is_exponential: bool,
-    has_capacity: bool,
 }
 
 /// An inflow of a conveyor, while it is made.
@@ -368,7 +307,6 @@ impl Maker {
         }
 
         let (varies, slats) = (self.random.chance(0.3), 1 + self.random.below(12));
-        let has_linear_leak = leaks > 0 && !is_exponential;
         let dt = self.dt;
         // A list has a number for a unit of time, and no more than there are.
         let time = ((slats as f64 * dt - 1e-9).ceil() as usize).min(5);
@@ -395,9 +333,6 @@ impl Maker {
             name: format!("belt{k}"),
             inflows: Vec::new(),
             outflows: vec![format!("out{k}")],
-            fractions: Vec::new(),
-            is_exponential,
-            has_capacity: false,
         };
         for (n, (f, body)) in inflows.into_iter().enumerate() {
             let mut more = String::new();
@@ -406,12 +341,7 @@ impl Maker {
             let can_mirror = f.is_from_another && f.is_leak;
             match self.random.below(if can_mirror { 8 } else { 6 }) {
                 3 => spread("even"),
-                4 => {
-                    spread("dest");
-                    if varies && has_linear_leak {
-                        self.causes.insert(Cause::SpreadPastTheEntry);
-                    }
-                }
+                4 => spread("dest"),
                 5 => {
                     spread("dist");
                     by = format!("<isee:distrib_eq>profile{k}_{n}</isee:distrib_eq>");
@@ -419,14 +349,10 @@ impl Maker {
                     let y: Vec<String> = (0..points)
                         .map(|_| self.random.between(-0.3, 1.0).to_string())
                         .collect();
-                    // Written by either end of the belt ([`Maker::project`]).
                     let table = format!("PROFILE({})", y.join(","));
                     self.add("aux", &format!("profile{k}_{n}"), "", &table);
                 }
-                6 | 7 => {
-                    spread("source");
-                    self.causes.insert(Cause::Mirrored);
-                }
+                6 | 7 => spread("source"),
                 _ => {}
             }
             self.add("flow", &f.name, &more, &format!("{body}{by}"));
@@ -448,32 +374,13 @@ impl Maker {
             };
             if self.random.chance(0.15) {
                 body += "<leak_integers/>";
-                self.causes.insert(if is_exponential {
-                    Cause::WholeUnitsOfAnExponential
-                } else {
-                    // Units come off the slats nearest the exit, whatever is there.
-                    Cause::EmptiedSlat
-                });
             }
             if self.random.chance(0.4) {
                 let from = self.random.between(0.0, 0.9);
                 let to = self.random.between(from, 1.0);
                 body = format!("{body}ZONE({from},{to})");
-                let lengths = if varies { 1..=16 } else { slats..=slats };
-                let middles = |n: usize| (0..n).map(move |i| (i as f64 + 0.5) / n as f64);
-                let has_a_slat = |n: usize| middles(n).any(|m| from <= m && m < to);
-                if !lengths.clone().all(has_a_slat) {
-                    self.causes.insert(Cause::NarrowZone);
-                }
-                if lengths.clone().any(|n| middles(n).any(|m| m == to)) {
-                    self.causes.insert(Cause::EndOfAZone);
-                }
-                if varies && !is_exponential {
-                    self.causes.insert(Cause::ZoneOfChangingBelt);
-                }
             }
             belt.outflows.push(name.clone());
-            belt.fractions.push(fraction);
             loose.push((name, body, true));
         }
 
@@ -482,7 +389,6 @@ impl Maker {
             name.map_or(String::new(), |n| format!("<{tag}>{n}{holds}</{tag}>"))
         };
         let capacity = self.option(0.35, format!("cap{k}"), 5.0, 400.0);
-        belt.has_capacity = capacity.is_some();
         options += &tag("capacity", capacity, "");
         options += &tag(
             "in_limit",
@@ -503,25 +409,17 @@ impl Maker {
         }
         let start = if is_list {
             let n = 2 + self.random.below(time - 1);
-            if is_discrete {
-                self.causes.insert(Cause::PartsOfAUnit);
-            }
             let all: Vec<String> = (0..n)
                 .map(|_| self.random.between(0.0, 50.0).to_string())
                 .collect();
             format!("{end}<eqn>{}</eqn>", all.join(", "))
         } else {
-            if is_discrete && has_linear_leak && dt < 1.0 {
-                self.causes.insert(Cause::DrawnTogether);
-            } else if is_discrete {
-                self.causes.insert(Cause::PartsOfAUnit);
-            }
             self.body(|r| match r.chance(0.3) {
                 true => "0".to_string(),
                 false => r.between(1.0, 300.0).to_string(),
             })
         };
-        // The VM takes a list only where the time is a number.
+        // A list says what is on each slat, so the ride is of one length.
         let length = if is_list {
             (slats as f64 * dt).to_string()
         } else {
@@ -565,7 +463,6 @@ impl Maker {
             text: String::new(),
             stocks: Vec::new(),
             conveyors: Vec::new(),
-            causes: BTreeSet::new(),
         };
         let start = m.wave(5.0, 60.0);
         m.tank("tank", &start, None);
@@ -581,9 +478,8 @@ impl Maker {
         m
     }
 
-    /// The model, its profiles written with 0 at the exit, or as the VM reads them
-    /// with 0 at the entry. `more` is what else is in it, by its variables' text.
-    fn project(&self, is_for_the_vm: bool, more: &str) -> Project {
+    /// The model. `more` is what else is in it, by its variables' text.
+    fn project(&self, more: &str) -> Project {
         let mut text = String::new();
         for line in self.text.lines() {
             // An attribute of the flow, where its zone was put down.
@@ -596,17 +492,11 @@ impl Maker {
                 }
                 None => line.to_string(),
             };
+            // A table, which has its points where a profile was put down.
             let line = match line.split_once("PROFILE(") {
                 Some((before, after)) => {
-                    let (points, after) = after.split_once(')').unwrap();
-                    let mut y: Vec<&str> = points.split(',').collect();
-                    if is_for_the_vm {
-                        y.reverse();
-                    }
-                    format!(
-                        "{before}<eqn>0+0</eqn><gf><xscale min=\"0\" max=\"1\"/><ypts>{}</ypts></gf>{after}",
-                        y.join(",")
-                    )
+                    let table = "<eqn>0+0</eqn><gf><xscale min=\"0\" max=\"1\"/><ypts>";
+                    format!("{before}{table}{}", after.replacen(')', "</ypts></gf>", 1))
                 }
                 None => line,
             };
@@ -624,40 +514,6 @@ impl Maker {
 {text}{more}</variables></model></xmile>",
             self.dt
         ))
-    }
-
-    /// The causes that only a run shows.
-    fn find_causes(&mut self, results: &Results) {
-        let ends: &[&str] = if self.is_arrayed {
-            &["[a]", "[b]", "[c]"]
-        } else {
-            &[""]
-        };
-        for belt in &self.conveyors {
-            for end in ends {
-                let of = |name: &String| series(results, &format!("{name}{end}"));
-                let fractions: Vec<Vec<f64>> = belt.fractions.iter().map(of).collect();
-                let held = of(&belt.name);
-                if belt.has_capacity {
-                    let k = belt.name.trim_start_matches("belt");
-                    let most = series(results, &format!("cap{k}{end}"))[0];
-                    if held[0] >= most.max(0.0) * (1.0 - 1e-9) {
-                        self.causes.insert(Cause::MoreThanTheCapacity);
-                    }
-                }
-                let is_above = |f: &Vec<f64>| f.iter().any(|f| *f > 1.0);
-                if belt.is_exponential && fractions.iter().any(is_above) {
-                    self.causes.insert(Cause::FractionAboveOne);
-                }
-                for i in 0..held.len() {
-                    let scale = if belt.is_exponential { self.dt } else { 1.0 };
-                    let all: f64 = fractions.iter().map(|f| f[i].max(0.0) * scale).sum();
-                    if all >= 1.0 {
-                        self.causes.insert(Cause::EmptiedSlat);
-                    }
-                }
-            }
-        }
     }
 
     /// What must be so of every conveyor: what is on it goes up by what enters and
@@ -703,7 +559,7 @@ impl Maker {
                     &format!("<aux name=\"{first}{name}\">{dimension}<eqn>{name}*2</eqn></aux>\n");
             }
         }
-        let read = run(&self.project(false, &readers)).unwrap();
+        let read = run(&self.project(&readers)).unwrap();
         for name in self.moving() {
             for element in elements(results, name) {
                 let alone = series(results, &element);
@@ -718,94 +574,33 @@ impl Maker {
     }
 }
 
-/// How the engines compared, by the causes that a model has.
-type Tally = BTreeMap<Vec<Cause>, [usize; 2]>;
-
-/// Checks the model of a seed, and says which causes it has and whether the two
-/// engines agree on it.
-fn check(seed: u64) -> (Vec<Cause>, Option<String>) {
-    let mut m = Maker::new(seed);
-    let new = run(&m.project(false, "")).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
-    m.hold(&new, &format!("seed {seed}"));
-    m.hold_readers(&new, seed);
-    m.find_causes(&new);
-    let old = run_on_the_vm(&m.project(true, "")).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
-    let mut names: Vec<_> = new
-        .offsets
-        .keys()
-        .filter(|n| old.offsets.contains_key(*n))
-        .collect();
-    names.sort();
-    assert!(names.len() > m.conveyors.len() * 3, "seed {seed}");
-    let differ = names.into_iter().find_map(|name| {
-        let (a, b) = (series(&old, name.as_str()), series(&new, name.as_str()));
-        let is_number = |(a, b): (&f64, &f64)| a.is_nan() == b.is_nan();
-        let same = a.iter().zip(&b).all(is_number)
-            && apart(
-                &a.iter()
-                    .map(|v| if v.is_nan() { 0.0 } else { *v })
-                    .collect::<Vec<_>>(),
-                &b.iter()
-                    .map(|v| if v.is_nan() { 0.0 } else { *v })
-                    .collect::<Vec<_>>(),
-            ) < 1e-11;
-        let at = || a.iter().zip(&b).position(|(a, b)| (a - b).abs() > 1e-9);
-        (!same).then(|| format!("{name} at {:?}", at()))
-    });
-    (m.causes.into_iter().collect(), differ)
-}
-
-/// Checks the models of some seeds. Where the two engines differ a model has a
-/// cause, and each cause does make some differ: one that no longer does goes from
-/// the list.
-fn sweep(seeds: std::ops::RangeInclusive<u64>) -> Tally {
-    let mut tally = Tally::new();
-    for seed in seeds {
-        let (causes, differ) = check(seed);
-        let is_explained = !causes.is_empty() || differ.is_none();
-        assert!(
-            is_explained,
-            "seed {seed}: nothing should differ, and {differ:?} does"
-        );
-        tally.entry(causes).or_default()[usize::from(differ.is_some())] += 1;
-    }
-    tally
+/// What a conveyor and its flows do in random models that are written as a file is:
+/// simlin-compiler's own random models have the rules, and this has what a file says
+/// them by.
+#[test]
+fn random_conveyors_give_what_is_recorded() {
+    let section = |seed: u64| {
+        let made = Maker::new(seed);
+        let results = run(&made.project("")).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
+        let of = made.moving().flat_map(|name| elements(&results, name));
+        let of: BTreeSet<String> = of.collect();
+        let line = |name: &String| {
+            format!(
+                "{name} {}",
+                in_short(series(&results, name).iter().copied())
+            )
+        };
+        (format!("seed {seed}"), of.iter().map(line).collect())
+    };
+    hold("conveyors.txt", true, &|| (1..=60).map(section).collect());
 }
 
 #[test]
 fn random_conveyors_keep_what_they_are_given() {
-    let tally = sweep(1..=100);
-    let same: usize = tally.values().map(|[same, _]| same).sum();
-    // Many are the same though they have a cause.
-    assert!(same > 20, "{same} of {tally:?}");
-}
-
-#[test]
-#[ignore = "tens of thousands of models on two engines; run under the gates profile"]
-fn many_random_conveyors_are_what_both_engines_make_of_them() {
-    let tally = sweep(1..=20_000);
-    let alone = tally.iter().filter(|(causes, _)| causes.len() < 2);
-    for (causes, [same, differ]) in alone {
-        println!("{same:7} same, {differ:6} not: {causes:?}");
-    }
-    use Cause::*;
-    for cause in [
-        EmptiedSlat,
-        ZoneOfChangingBelt,
-        NarrowZone,
-        EndOfAZone,
-        PartsOfAUnit,
-        MoreThanTheCapacity,
-        FractionAboveOne,
-        Mirrored,
-        SpreadPastTheEntry,
-        DrawnTogether,
-        WholeUnitsOfAnExponential,
-    ] {
-        let alone = tally.get(&vec![cause]).copied().unwrap_or_default();
-        assert!(
-            alone[1] > 0,
-            "{cause:?} alone makes no difference: {alone:?}"
-        );
+    for seed in 1..=100 {
+        let m = Maker::new(seed);
+        let results = run(&m.project("")).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
+        m.hold(&results, &format!("seed {seed}"));
+        m.hold_readers(&results, seed);
     }
 }

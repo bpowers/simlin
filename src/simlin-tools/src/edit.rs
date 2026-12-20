@@ -59,7 +59,7 @@ use schemars::JsonSchema;
 use simlin_base::common::CanonicalElementName;
 use simlin_base::datamodel::{self, AiState, Equation, Variable};
 use simlin_base::project_patch::{ModelOperation, ModelPatch, ProjectOperation, ProjectPatch};
-use simlin_engine::simulation::{Compilation, diagnostics};
+use simlin_engine::{Compilation, diagnostics};
 // The whole layout of a model nothing draws yet. This crate's own tests make the
 // quick one: they are about what an edit does to the model and its view, and
 // the thorough search would be more than half of what running them takes.
@@ -1157,7 +1157,7 @@ fn no_loop(project: &datamodel::Project, model_name: &str, variables: &[String])
         Err(err) => {
             return Some(format!(
                 "the loops of a model that does not compile are not known ({})",
-                super::evidence::explain_helpers(err.reason())
+                err.reason()
             ));
         }
     };
@@ -1438,9 +1438,7 @@ impl<'a> Builder<'a> {
         let words = canonical.chars().all(|c| c.is_alphanumeric() || c == '_');
         let reads_as_itself = matches!(
             simlin_base::ast::Expr0::new(
-                &simlin_base::ast::print_ident(&canonical),
-                simlin_base::lexer::LexerType::Equation
-            ),
+                &simlin_base::ast::print_ident(&canonical)),
             Ok(Some(simlin_base::ast::Expr0::Var(ref raw, _)))
                 if raw.canonicalize().as_str() == canonical
         );
@@ -2478,9 +2476,7 @@ impl Gate {
 fn is_unit(category: DiagnosticCategoryName) -> bool {
     matches!(
         category,
-        DiagnosticCategoryName::UnitDefinition
-            | DiagnosticCategoryName::UnitConsistency
-            | DiagnosticCategoryName::UnitInference
+        DiagnosticCategoryName::UnitDefinition | DiagnosticCategoryName::UnitConsistency
     )
 }
 
@@ -2543,10 +2539,8 @@ fn run_of(
         Ok(mut run) => run
             .run_to_end()
             .map(|()| run.into_results())
-            .map_err(|err| NoRun::Fails(super::evidence::explain_helpers(err.reason()))),
-        Err(Unbuilt::Compile(err)) => {
-            Err(NoRun::Fails(super::evidence::explain_helpers(err.reason())))
-        }
+            .map_err(|err| NoRun::Fails(err.reason().to_string())),
+        Err(Unbuilt::Compile(err)) => Err(NoRun::Fails(err.reason().to_string())),
         Err(Unbuilt::Cost(reason)) => Err(NoRun::Cost(reason)),
     }
 }
@@ -3178,7 +3172,7 @@ fn newly_non_finite(
         let variable = if owner == key {
             key
         } else {
-            simlin_engine::ltm::strip_subscript(key)
+            key.rsplit_once('[').map_or(key, |(variable, _)| variable)
         };
         let subscript = &key[variable.len()..];
         // A variable of another model reads, in this run, as the last segment

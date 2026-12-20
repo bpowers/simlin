@@ -107,6 +107,8 @@ fn what_a_variable_reads() {
         ("x = a + b *", "?, ?a, ?b"),
         ("x = a + (b $ c", "?, ?a, ?b, ?c"),
         ("x = MAX(a, v[p] +", "?, ?a, ?v"),
+        ("x = a + q *", "?, ?a, ?q"),
+        ("x = v[c] *", "?, ?v, ?c"),
         ("x = \"a\" m.out {b", "?, ?a, ?m.out"),
         ("x = \"a + b", "?, ?a, ?b"),
         ("x = a\ninit x = b +", "?, a, ?b@start"),
@@ -151,6 +153,9 @@ fn a_variable_with_the_name_of_a_dimension() {
         ("x = SUM(v[*] * D)", "v"),
         ("x = v[D]", "v, d"),
         ("x[D] = v[D]", "v"),
+        ("x = ALLOCATE BY PRIORITY(v[*], D, 3, 1, 4)", "v"),
+        ("x = ALLOCATE BY PRIORITY(v[*], v[*], D, 1, 4)", "v, d"),
+        ("x = v[D] + D *", "?, ?v, ?d"),
     ] {
         let model = format!("dim D = p q\n{equation}{rest}");
         assert_eq!(of_first(&model), want, "{equation}");

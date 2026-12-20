@@ -36,6 +36,8 @@ use crate::table::Table;
 
 pub use conveyor::FlatConveyor;
 pub use equation::{pin, point};
+#[cfg(test)]
+pub use library::functions as library_functions;
 pub use notes::element_name;
 pub use reads::{Read, Reads, reads};
 
@@ -830,7 +832,7 @@ impl Lower<'_> {
 }
 
 /// A list of things as a sentence has it.
-fn listed(all: &[String]) -> String {
+pub fn listed(all: &[String]) -> String {
     match all {
         [] => String::new(),
         [one] => one.clone(),

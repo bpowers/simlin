@@ -57,7 +57,7 @@ fn a_copy_outlives_the_project_it_was_copied_from() {
 /// Keeps a compile of the model in the contents, as an entry point does.
 fn compile(contents: &mut ProjectContents, name: &str) {
     let datamodel = contents.shared();
-    let made = simlin_engine::simulation::Compilation::new(&datamodel, name);
+    let made = simlin_engine::Compilation::new(&datamodel, name);
     contents.keep_compilation(&datamodel, name, made);
 }
 

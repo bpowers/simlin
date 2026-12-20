@@ -272,11 +272,11 @@ pub async fn edit_model<A: ProjectAccess>(
     // while introducing a different one are still rejected even though
     // the count stayed the same.
     let pre_edit_error_keys: std::collections::HashSet<_> = {
-        let all_diags = simlin_engine::simulation::diagnostics(&project);
+        let all_diags = simlin_engine::diagnostics(&project);
         simlin_engine::errors::collect_formatted_errors(
             all_diags
                 .iter()
-                .filter(|d| matches!(d.severity, simlin_engine::db::DiagnosticSeverity::Error)),
+                .filter(|d| matches!(d.severity, simlin_engine::DiagnosticSeverity::Error)),
             &project,
         )
         .errors
@@ -312,12 +312,12 @@ pub async fn edit_model<A: ProjectAccess>(
     };
 
     // The loops of a run are a part of the answer, so a name that is of none is told of.
-    let mut all_diagnostics = simlin_engine::simulation::diagnostics(&project);
-    all_diagnostics.extend(simlin_engine::simulation::loop_advice(&project));
+    let mut all_diagnostics = simlin_engine::diagnostics(&project);
+    all_diagnostics.extend(simlin_engine::loop_advice(&project));
     let post_formatted = simlin_engine::errors::collect_formatted_errors(
         all_diagnostics
             .iter()
-            .filter(|d| matches!(d.severity, simlin_engine::db::DiagnosticSeverity::Error)),
+            .filter(|d| matches!(d.severity, simlin_engine::DiagnosticSeverity::Error)),
         &project,
     );
     let post_edit_model_errors: Vec<_> = post_formatted
@@ -333,7 +333,7 @@ pub async fn edit_model<A: ProjectAccess>(
         simlin_engine::errors::collect_formatted_errors(
             all_diagnostics
                 .iter()
-                .filter(|d| matches!(d.severity, simlin_engine::db::DiagnosticSeverity::Warning)),
+                .filter(|d| matches!(d.severity, simlin_engine::DiagnosticSeverity::Warning)),
             &project,
         )
         .errors

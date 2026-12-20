@@ -4,19 +4,15 @@
 
 use super::ErrorCode::*;
 use super::Token::*;
-use super::{EquationError, ErrorCode, Lexer, LexerType, Token};
-
-fn test(input: &str, expected: Vec<(&str, Token)>) {
-    test_inner(input, expected, LexerType::Equation)
-}
+use super::{EquationError, ErrorCode, Lexer, Token};
 
 // straight from LALRPOP
-fn test_inner(input: &str, expected: Vec<(&str, Token)>, lexer_type: LexerType) {
+fn test(input: &str, expected: Vec<(&str, Token)>) {
     // use $ to signal EOL because it can be replaced with a single space
     // for spans, and because it applies also to r#XXX# style strings:
     // let input = input.replace("$", "\n");
 
-    let tokenizer = Lexer::new(input, lexer_type);
+    let tokenizer = Lexer::new(input);
     let len = expected.len();
     for (token, (expected_span, expected_tok)) in tokenizer.zip(expected) {
         let expected_start = expected_span.find('~').unwrap();
@@ -24,20 +20,16 @@ fn test_inner(input: &str, expected: Vec<(&str, Token)>, lexer_type: LexerType) 
         assert_eq!(Ok((expected_start, expected_tok, expected_end)), token);
     }
 
-    let mut tokenizer = Lexer::new(input, lexer_type);
+    let mut tokenizer = Lexer::new(input);
     assert_eq!(None, tokenizer.nth(len));
 }
 
 fn test_err(input: &str, expected: (&str, ErrorCode)) {
-    test_err_inner(input, expected, LexerType::Equation)
-}
-
-fn test_err_inner(input: &str, expected: (&str, ErrorCode), lexer_type: LexerType) {
     // use $ to signal EOL because it can be replaced with a single space
     // for spans, and because it applies also to r#XXX# style strings:
     // let input = input.replace("$", "\n");
 
-    let tokenizer = Lexer::new(input, lexer_type);
+    let tokenizer = Lexer::new(input);
     let token = tokenizer.into_iter().last().unwrap();
     let (expected_span, expected_code) = expected;
     let expected_start = expected_span.find('~').unwrap();
@@ -116,12 +108,7 @@ fn idents() {
 }
 
 #[test]
-fn dollar_idents() {
-    test_inner(
-        "$oh.no",
-        vec![("~~~~~~", Ident("$oh.no"))],
-        LexerType::Units,
-    );
+fn a_dollar_begins_no_name() {
     test_err("$", ("~", UnrecognizedToken));
 }
 
@@ -294,7 +281,7 @@ mod reserved_word_tests {
                     is_reserved_word(&spelling),
                     "`{spelling}` must be reserved: the lexer resolves it to a keyword"
                 );
-                let mut lexer = Lexer::new(&spelling, LexerType::Equation);
+                let mut lexer = Lexer::new(&spelling);
                 let token = lexer.next().expect("one token").expect("lexes");
                 assert!(
                     !matches!(token.1, Token::Ident(_)),
@@ -316,27 +303,11 @@ mod reserved_word_tests {
             "a", "iff", "ifx", "notes", "modulo", "_if", "if2", "band", "\u{130}F",
         ] {
             assert!(!is_reserved_word(word), "`{word}` must not be reserved");
-            let mut lexer = Lexer::new(word, LexerType::Equation);
+            let mut lexer = Lexer::new(word);
             assert_eq!(
                 Some(Ok((0, Token::Ident(word), word.len()))),
                 lexer.next(),
                 "`{word}` must lex as a whole identifier"
-            );
-        }
-    }
-
-    /// The units lexer shares this keyword table -- only the identifier
-    /// character classes differ (units additionally admit `$`). Pinned because
-    /// `ast::needs_quoting` documents itself as an EQUATION-language predicate
-    /// on the strength of it.
-    #[test]
-    fn the_units_lexer_shares_the_keyword_table() {
-        for (keyword, _) in KEYWORDS {
-            let mut lexer = Lexer::new(keyword, LexerType::Units);
-            let token = lexer.next().expect("one token").expect("lexes");
-            assert!(
-                !matches!(token.1, Token::Ident(_)),
-                "`{keyword}` must be a keyword in units mode too"
             );
         }
     }

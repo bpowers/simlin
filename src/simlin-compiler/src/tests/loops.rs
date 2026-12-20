@@ -96,6 +96,45 @@ fn a_flow_scores_its_part_of_the_net_flow() {
     assert_eq!(link(text, "s", "in").score, [0.0; 6]);
 }
 
+/// Two models of Schoenberg, Davidsen and Eberlein (2020). Where a tenth is born and a
+/// twentieth dies the one loop is two thirds of what goes on and the other a third
+/// (figure 5). And yeast grows until the alcohol that it makes turns its growth round
+/// (the yeast alcohol model), so that loop has no sign of its own: it was of one for
+/// 147 steps of 200 and nearly all that it did.
+#[test]
+fn published_models_have_their_published_loops() {
+    let told = loops("run 0 to 10 by 1\nstock a = 100 + b - d\nb = 0.1 * a\nd = a / 20");
+    let share = |chain: &str| {
+        let is_it = |l: &&crate::loops::Loop| l.chain.iter().any(|s| s.name == chain);
+        told.loops.iter().find(is_it).unwrap().share[1..].to_vec()
+    };
+    near(&share("b"), &[2.0 / 3.0; 10]);
+    near(&share("d"), &[-1.0 / 3.0; 10]);
+
+    let yeast = "run 0 to 100 by 0.5\nstock c = 1 + b - d\nstock a = 0 + made\n\
+                 b = c * (1.1 - 0.1 * a) / 16\nd = c * EXP(a - 11) / 30\nmade = 0.01 * c";
+    let told = loops(yeast);
+    let growth = told
+        .loops
+        .iter()
+        .find(|l| l.chain.iter().map(|s| &s.name[..]).eq(["b", "c"]));
+    let growth = growth.expect("yeast makes yeast");
+    let steps = |up: bool| {
+        growth
+            .share
+            .iter()
+            .filter(|s| **s != 0.0 && (**s > 0.0) == up)
+            .count()
+    };
+    assert_eq!((steps(true), steps(false)), (147, 53));
+    assert_eq!(growth.sign, Sign::Mixed);
+    assert!(
+        (growth.confidence - 0.967).abs() < 2e-3,
+        "{}",
+        growth.confidence
+    );
+}
+
 /// A flow that stands still makes no change, alone or beside another, and one that
 /// goes in and out again makes none however it moves.
 #[test]
@@ -707,9 +746,14 @@ fn a_sign_is_known_without_a_run_where_the_equations_settle_it() {
         ("s * (two / (0 - EXP(other)))", down),
         ("s * (two / other)", none),
         ("s * (two / MIN(other, half))", none),
+        ("s * (two / (half * SIN(other)))", none),
+        ("two / (0 - EXP(s))", up),
         ("s * ABS(other)", up),
         ("s * ABS(MIN(other, 1))", up),
         ("s * (ABS(other) - half)", none),
+        ("s * (2 - ABS(MIN(MAX(other, 0 - 3), 1)))", none),
+        ("s * (SQRT(EXP(other)) - half)", none),
+        ("s * (1 - SQRT(MIN(EXP(other), 4)))", none),
         ("s * MIN(other, 1)", none),
         ("s * MAX(other, half)", up),
         // A gap that is closed in a constant time, and in one that changes.
@@ -796,6 +840,7 @@ fn a_sign_is_known_without_a_run_where_the_equations_settle_it() {
         ("PROD(0 - EXP(s) * pair[*])", up),
         ("s * PROD(0 - EXP(other) * many[*])", down),
         ("s * PROD(0 - EXP(other) * pair[*])", up),
+        ("s * PROD(SIN(other) / many[*])", none),
         ("STDDEV(s * many[*])", none),
         ("many[INT(s)]", none),
         ("many[INT(other)] * s", up),
@@ -1036,14 +1081,35 @@ fn a_run_that_overflows_is_not_at_rest() {
 /// movement.
 #[test]
 fn a_run_that_moves_by_rounding_is_at_rest() {
-    let history = history(
-        "run 0 to 20 by 1\nstock s = 7.7 + in - out\nin = 0.1 * s\nout = 0.7 * s - 0.6 * s",
-    );
-    let links = links(&history).unwrap().links;
-    let moves = |l: &&Link| l.to == "in" && l.score.iter().any(|s| *s != 0.0);
-    assert!(links.iter().any(|l| moves(&l)), "it does not even move");
-    assert!(loops_of(&history).structure);
+    let mut run =
+        ready("run 0 to 20 by 1\nstock s = 7.7 + in - out\nin = 0.1 * s\nout = 0.7 * s - 0.6 * s");
+    run.to_end().unwrap();
+    let moves = series(&run, "s").windows(2).any(|w| w[0] != w[1]);
+    assert!(moves, "it does not even move");
+    assert!(loops_of(&run.history()).structure);
     assert!(!loops("run 0 to 20 by 1\nstock s = 7.7 + in\nin = 1e-9 * s").structure);
+    // It is by the size of what flows, where that is more than what there is: a
+    // billionth is much of 1, and nothing where millions come and go.
+    let through = |by: &str| {
+        format!(
+            "run 0 to 20 by 1\nstock s = 1 + a + b - c\na = 1e7 * s / 3\nb = 1e7 * s / 13{by}\nc = 1e7 * s * 16 / 39"
+        )
+    };
+    assert!(loops(&through("")).structure);
+    assert!(!loops(&through(" + s / 100")).structure);
+}
+
+/// A step on the way round has the sign of what the run showed, and one that turned
+/// has both.
+#[test]
+fn a_step_that_turns_has_no_one_sign() {
+    let told = loops("run 0 to 40 by 1\nstock s = 1 + f\nf = 0.1 * s * (6 - s)");
+    let steps: Vec<(&str, Sign)> = told.loops[0]
+        .chain
+        .iter()
+        .map(|step| (&step.name[..], step.sign))
+        .collect();
+    assert_eq!(steps, [("f", Sign::Plus), ("s", Sign::Mixed)]);
 }
 
 /// Links that there are too many of to lay out are left out, and with them their
@@ -1312,7 +1378,7 @@ fn a_row_that_was_not_scored_has_the_value_of_the_last_one_that_was() {
 /// of them by rounding is all that happens to the target.
 #[test]
 fn ways_that_cancel_but_for_rounding_are_no_effect() {
-    let text = "dim W = a b c\nrun 0 to 6 by 1\nstock s = 10 + f\nf = 0.3 * s\nw[W.a] = 0.1\nw[W.b] = 0.2\nw[W.c] = 0.3\ny = SUM(w[*] * s) - 0.6 * s\nz = SUM(w[*] * s) - 0.1 * s";
+    let text = "dim Way = a b c\nrun 0 to 6 by 1\nstock s = 10 + f\nf = 0.3 * s\nw[Way.a] = 0.1\nw[Way.b] = 0.2\nw[Way.c] = 0.3\ny = SUM(w[*] * s) - 0.6 * s\nz = SUM(w[*] * s) - 0.1 * s";
     let mut run = ready(text);
     run.to_end().unwrap();
     let y = series(&run, "y");
@@ -1331,6 +1397,35 @@ fn ways_that_cancel_but_for_rounding_are_no_effect() {
     );
     assert_eq!(of("y").sign, Sign::Mixed);
     near(&of("z").share[1..], &[1.0; 6]);
+}
+
+/// What stays the same but for rounding does not change, whatever moves the parts of
+/// it: a total of stocks that flow into each other, and Vensim's own example of
+/// `ACTIVE INITIAL` (test/sdeverywhere/models/active_initial), where what is wanted is
+/// what is made however much there is of it.
+#[test]
+fn a_total_that_moves_by_rounding_is_no_effect() {
+    let text = "run 0 to 40 by 1\nstock a = 1 - f\nstock b = 0.1 + f\nf = 0.07 * a\n\
+        total = a + b\nout = total * 3";
+    let moves = |text: &str, name: &str, from: usize| {
+        let mut run = ready(text);
+        run.to_end().unwrap();
+        series(&run, name)[from..].windows(2).any(|w| w[0] != w[1])
+    };
+    assert!(moves(text, "total", 0), "it is no longer an example");
+    for (from, to) in [("a", "total"), ("b", "total"), ("total", "out")] {
+        assert_eq!(link(text, from, to).score, vec![0.0; 41], "{from} -> {to}");
+    }
+    assert!(link(text, "f", "a").score[2..].iter().all(|s| *s != 0.0));
+
+    let text = "run 0 to 100 by 1\nstock capacity = target + rate\n\
+        rate = (target - capacity) / 10\ntarget = capacity * use ^ 1\ninit target = 100\n\
+        use = made / capacity\nmade = IF TIME >= 10 THEN 200 ELSE 100";
+    assert!(moves(text, "target", 11), "it is no longer an example");
+    let told = loops(text);
+    let direct = |l: &&Loop| l.chain.len() == 2;
+    let share = &told.loops.iter().find(direct).unwrap().share;
+    near(&share[12..], &[-1.0; 89]);
 }
 
 /// An equation too long to be worked out in one go is taken apart into variables

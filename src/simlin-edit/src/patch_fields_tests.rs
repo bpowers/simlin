@@ -78,7 +78,7 @@ fn set_dimensions(ident: &str, dims: &[&str], keep: Option<&[&str]>) -> ModelOpe
 
 fn values(project: datamodel::Project, ident: &str, elements: &[&str]) -> Vec<f64> {
     let results = TestProject::from_datamodel(project)
-        .run_vm()
+        .simulate()
         .expect("the model runs");
     elements
         .iter()
@@ -391,7 +391,7 @@ fn a_scalar_kept_from_an_element_with_a_lookup_alone() {
         equation(&scalar, "d"),
         Equation::Scalar("c[Young] * 3".to_string())
     );
-    let results = TestProject::from_datamodel(scalar).run_vm().unwrap();
+    let results = TestProject::from_datamodel(scalar).simulate().unwrap();
     assert_eq!(results["d"].last(), before.last());
 }
 

@@ -5,8 +5,8 @@
 // One equation that is nested too deeply must not break the engine: a stack that
 // overflows in a wasm module leaves its memory as it was in the middle of a call,
 // and nothing works after that. The parsers have limits, and these hold only as
-// long as all that is done with an equation fits: in the module's own stack, whose
-// size build.sh sets, and in the browser's, which nobody here can.
+// long as all that is done with an equation fits: in the module's own stack, of
+// which there is a megabyte, and in the browser's.
 
 import { execFileSync } from 'node:child_process';
 import * as path from 'node:path';

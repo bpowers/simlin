@@ -25,6 +25,11 @@ const UNIT: u64 = 2_000_000;
 /// How many words are copied in the time that one number is read.
 const COPIED: usize = 4;
 
+/// How much stronger a way has to be than the one that was found first. Elements that
+/// do the same are as strong as each other but for rounding, which is not what picks
+/// the loops that are told.
+const STRONGER: f64 = 1.0 + 1e-9;
+
 pub struct Strong {
     /// Edges by the node they leave.
     out: Vec<Vec<u32>>,
@@ -113,14 +118,14 @@ impl Strong {
                     }
                     if to == node {
                         match back.iter_mut().find(|b| b.0 == e) {
-                            Some(b) if b.1 >= all => {}
+                            Some(b) if all <= b.1 * STRONGER => {}
                             Some(b) => *b = (e, all, steps),
                             None => back.push((e, all, steps)),
                         }
                         continue;
                     }
                     let (word, bit) = (to / 64, 1u64 << (to % 64));
-                    if all <= next_size[to] || on[passed.start + word] & bit != 0 {
+                    if all <= next_size[to] * STRONGER || on[passed.start + word] & bit != 0 {
                         continue;
                     }
                     if next_size[to] == 0.0 {
@@ -161,6 +166,37 @@ impl Strong {
 mod tests {
     use super::super::edges::Of;
     use super::*;
+
+    /// Of two ways that are as strong but for rounding the first is found, whichever
+    /// of them the rounding makes the larger.
+    #[test]
+    fn rounding_picks_no_way() {
+        let found = |second: f64| {
+            // From 0 to 3 by 1 and by 2, and straight back.
+            let mut edges = Edges::new(2, false);
+            let mut out = vec![Vec::new(); 4];
+            let ends = [
+                (0, 1, 0.3),
+                (0, 2, 0.3),
+                (1, 3, 0.7),
+                (2, 3, second),
+                (3, 0, 1.0),
+            ];
+            for (from, to, score) in ends {
+                let e = edges.push(from, to, Of::Link(0), [0.0, score].into_iter());
+                out[from as usize].extend(e);
+            }
+            let mut strong = Strong::new(out, &|v| if v == 0 { 2 } else { 1 }, 2);
+            assert!(strong.look(&edges, &mut Budget::new(u64::MAX)));
+            strong.found
+        };
+        let first = found(0.7);
+        assert_eq!(first.len(), 1);
+        for nearly in [0.7f64.next_up(), 0.7f64.next_down()] {
+            assert_eq!(found(nearly), first);
+        }
+        assert_ne!(found(0.7001), first);
+    }
 
     /// To look at one row is about as much work whatever the size of the model, all
     /// that is copied counted: that is what a search is stopped by.

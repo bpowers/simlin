@@ -11,7 +11,8 @@ use simlin_engine::test_common::TestProject;
 
 /// Simulate `project` and return the saved times and `variable`'s series.
 fn simulate(project: TestProject, variable: &str) -> (Vec<f64>, Vec<f64>) {
-    let results = project.run_vm_expecting_success();
+    let results = project.simulate();
+    let results = results.unwrap_or_else(|why| panic!("{why}"));
     (results["time"].clone(), results[variable].clone())
 }
 
@@ -855,7 +856,7 @@ fn corpus_run(path: &str) -> simlin_base::results::Results {
         simlin_formats::compat::open_xmile(&mut std::io::BufReader::new(contents.as_bytes()))
     }
     .expect("the model opens");
-    let compiled = simlin_engine::simulation::Simulation::compile(&project, "main");
+    let compiled = simlin_engine::Simulation::compile(&project, "main");
     let Ok(mut run) = compiled.and_then(|simulation| simulation.run()) else {
         panic!("{path} compiles");
     };

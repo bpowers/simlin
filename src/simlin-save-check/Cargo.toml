@@ -11,11 +11,11 @@ crate-type = ["rlib"]
 
 [dependencies]
 simlin-base = { version = "0.1", path = "../simlin-base" }
-simlin-engine = { version = "0.1", path = "../simlin-engine", default-features = false }
+simlin-engine = { version = "0.1", path = "../simlin-engine" }
 simlin-formats = { version = "0.1", path = "../simlin-formats", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [dev-dependencies]
-simlin-engine = { path = "../simlin-engine", default-features = false, features = ["test-support"] }
+simlin-engine = { path = "../simlin-engine", features = ["test-support"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }

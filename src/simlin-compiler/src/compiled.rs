@@ -266,6 +266,55 @@ fn asked_numbers(flat: &Flat, program: &Program) -> Map<u32, u32> {
     asked
 }
 
+/// The variables of a circle one of which reads the next at an element that is worked
+/// out as the model runs. Which of the elements waits for which is then not known, and
+/// though none may wait for itself there is no order to give them.
+fn reads_a_moving_element(flat: &Flat, circle: &[VarId]) -> Option<(VarId, VarId)> {
+    let next = circle.iter().cycle().skip(1);
+    let mut pairs = circle.iter().copied().zip(next.copied());
+    pairs.find(|&(v, next)| {
+        let var = flat.var(v);
+        let all = flat.equations(var.equations).iter();
+        let all = all.chain(flat.equations(var.initial));
+        let mut is_so = false;
+        all.for_each(|e| {
+            flat.exprs.reads(e.x, &mut |of, access| {
+                is_so |= of == next && flat.exprs.is_computed(access);
+            });
+        });
+        is_so
+    })
+}
+
+/// What a circle of initial values goes through that would start elsewhere if it was
+/// given where: a smooth or a delay that starts where its input does.
+fn starts_from_its_input(project: &Project, flat: &Flat, circle: &[VarId]) -> Option<&'static str> {
+    circle.iter().find_map(|&v| {
+        let var = flat.var(v);
+        if var.class == Class::Delayed {
+            let read = |of| {
+                let mut read = Vec::new();
+                let all = flat.equations(of).iter();
+                all.for_each(|e| flat.exprs.reads(e.x, &mut |v, _| read.push(v)));
+                read
+            };
+            return (read(var.initial) == read(var.equations)).then_some("delay");
+        }
+        let scope = &flat.scopes[var.scope as usize];
+        // The compiler's own functions come after the project's models.
+        if scope.model < project.models.len() {
+            return None;
+        }
+        let path = scope.prefix.trim_end_matches(PATH);
+        let function = path.rsplit(PATH).next()?;
+        let name = |i: &u32| flat.names.str(flat.var(VarId(scope.first + i)).name);
+        let is_given = scope.bound.iter().any(|i| name(i) == "initial_value");
+        let kinds = [("smth", "smooth"), ("delay", "delay")];
+        let kind = kinds.iter().find(|k| function.starts_with(k.0))?;
+        (!is_given).then_some(kind.1)
+    })
+}
+
 /// What is said of variables that have no order: whose equations a person has
 /// to look at, and what those are.
 fn unordered(
@@ -279,6 +328,8 @@ fn unordered(
         Unordered::Circle(vars, at_start) => (FindingKind::Circle, vars, at_start),
         Unordered::TooLarge(vars) => (FindingKind::TooLarge, vars, false),
     };
+    let moving = reads_a_moving_element(flat, &vars);
+    let start = starts_from_its_input(project, flat, &vars).filter(|_| at_start);
     let mut told: Vec<VarId> = vars.iter().map(|&v| flat.in_text(project, v)).collect();
     // A circle that leaves a function goes through the equation that calls it,
     // and that is where it can be undone. One that does not is of the
@@ -312,11 +363,27 @@ fn unordered(
         } else {
             ""
         };
-        format!(
-            "{of}'{}' depends on itself at one time: {}",
-            name(first),
-            way.join(" \u{2192} ")
-        )
+        let way = way.join(" \u{2192} ");
+        if let Some((v, next)) = moving {
+            let [v, next] = [v, next].map(|v| name(flat.in_text(project, v)));
+            let (what, whose) = if v == next {
+                ("itself".into(), "its")
+            } else {
+                (format!("'{next}'"), "their")
+            };
+            format!(
+                "'{v}' reads {what} at an element that is worked out as the model runs, so {whose} elements cannot be put in an order: {way}"
+            )
+        } else {
+            let start = start.map(|kind| {
+                format!("; the {kind} starts where its input does: give it a value to start from as its last argument")
+            });
+            format!(
+                "{of}'{}' depends on itself at one time: {way}{}",
+                name(first),
+                start.unwrap_or_default()
+            )
+        }
     } else {
         too_large(limits)
     };

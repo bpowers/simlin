@@ -118,7 +118,7 @@ jobs:
 
       # The same invocation scripts/pre-commit runs. Without `--all-targets`
       # no test, example or bench is linted, and without `--all-features` no
-      # code behind `ext_data` or `ltm_bench` is even compiled, so
+      # code behind `ext_data` or `instruments` is even compiled, so
       # a change that never went through the hook would be held to less here
       # than a local commit is.
       - name: Lint with Clippy

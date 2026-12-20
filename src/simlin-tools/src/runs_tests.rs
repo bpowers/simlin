@@ -773,16 +773,16 @@ fn a_run_in_slices_is_the_run_whole_and_stops_between_slices() {
     let sliced = execute(&mut host.workspace(), &model, &plan)
         .unwrap()
         .results;
-    let mut vm = Simulation::compile(&host.project, "main")
+    let mut run = Simulation::compile(&host.project, "main")
         .and_then(|simulation| simulation.run())
         .ok()
         .unwrap();
-    vm.run_until(7.3).ok().unwrap();
-    vm.set_value(&Ident::<Canonical>::new("coverage"), 6.0)
+    run.run_until(7.3).ok().unwrap();
+    run.set_value(&Ident::<Canonical>::new("coverage"), 6.0)
         .ok()
         .unwrap();
-    vm.run_to_end().ok().unwrap();
-    let whole = vm.into_results();
+    run.run_to_end().ok().unwrap();
+    let whole = run.into_results();
     assert_eq!(sliced.data, whole.data, "bit for bit");
 
     let waiting = || true;
@@ -802,7 +802,7 @@ fn a_run_in_slices_is_the_run_whole_and_stops_between_slices() {
 #[test]
 fn a_run_takes_at_most_its_slices_however_late_it_is_asked_to_run_until() {
     let host = Host::from_test_project(&inventory());
-    let mut vm = Simulation::compile(&host.project, "main")
+    let mut run = Simulation::compile(&host.project, "main")
         .and_then(|simulation| simulation.run())
         .ok()
         .unwrap();
@@ -810,14 +810,14 @@ fn a_run_takes_at_most_its_slices_however_late_it_is_asked_to_run_until() {
     // Other work begins to wait once the run has been asked more often than
     // it has slices.
     let waiting = || asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > RUN_SLICES as usize;
-    let specs = vm.specs().clone();
+    let specs = run.specs().clone();
     let mut slices = Slices {
         at: 0.0,
         slice: (specs.final_step() as f64 / RUN_SLICES).max(1.0),
         waiting: Some(&waiting),
     };
     assert!(
-        slices.run_until(&mut vm, 1e300).is_ok(),
+        slices.run_until(&mut run, 1e300).is_ok(),
         "it ends without being stopped"
     );
     assert!(asked.into_inner() <= RUN_SLICES as usize);

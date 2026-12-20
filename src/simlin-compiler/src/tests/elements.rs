@@ -98,7 +98,7 @@ fn each_element_waits_for_the_one_before() {
         (
             "dim D = a b c\ny[a] = 1\ny[b] = y[TIME + 1]",
             Circle,
-            "'y' depends on itself at one time: y \u{2192} y",
+            "'y' reads itself at an element that is worked out as the model runs",
         ),
         (
             "dim D = a b c\ny[D] = 1 + SUM(y[*])",
@@ -410,8 +410,7 @@ fn a_row_stays_a_row_where_its_elements_wait() {
 /// Whether a value is needed as the run starts is asked of a variable and not of
 /// each of its elements. So a circle at the start among elements that nothing
 /// needs then is refused where another element of the same variable is needed,
-/// though the model could run. The bytecode compiler refuses it too, and also
-/// where no element is needed. It has been seen in random models alone.
+/// though the model could run. It has been seen in random models alone.
 #[test]
 fn a_circle_at_the_start_that_nothing_needs() {
     let head = "dim D = a b\nx[D] = 1\ninit x = IF D = 1 THEN 2 ELSE z[D]\nz[D] = x[D]";

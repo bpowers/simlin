@@ -342,13 +342,9 @@ fn every_scenario_writes_equations_that_read_names_needing_quotes() {
     // deleting a parameter leaves its readers with an unknown dependency, which
     // is the edit, not a spelling. Every kind must apply, so every arm of
     // `build_scenario` is covered.
-    use simlin_engine::db::{
-        DiagnosticSeverity, LtmOverlay, SimlinDb, collect_all_diagnostics, sync_from_datamodel,
-    };
+    use simlin_engine::DiagnosticSeverity;
     let errors = |project: &datamodel::Project, only: Option<&BTreeSet<String>>| -> Vec<String> {
-        let db = SimlinDb::default();
-        let sync = sync_from_datamodel(&db, project);
-        collect_all_diagnostics(&db, sync.project, LtmOverlay::Off)
+        simlin_engine::diagnostics(project)
             .iter()
             .filter(|d| d.severity == DiagnosticSeverity::Error)
             .filter(|d| {

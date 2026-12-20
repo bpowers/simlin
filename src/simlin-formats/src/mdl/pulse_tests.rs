@@ -22,8 +22,7 @@ fn model(p: &str, dt: &str, stop: f64) -> String {
 
 /// The saved steps (by index) at which `p` is 1; every other step must be 0.
 fn on_steps(project: &Project) -> Vec<usize> {
-    let run =
-        simlin_engine::test_common::run_as_a_host_does(project, "main").expect("the model runs");
+    let run = simlin_engine::test_common::simulate(project, "main").expect("the model runs");
     let series = simlin_engine::test_common::collect_results(&run);
     let p = series.get("p").expect("p is saved");
     assert!(

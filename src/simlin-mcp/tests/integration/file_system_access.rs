@@ -263,7 +263,7 @@ async fn save_xmile_to_xmile_extension_works() {
 /// the post-save model's equation dependencies rather than carrying over
 /// whatever the source file held (`fs_access::serialize_project`'s
 /// `SdaiJson` arm). This is the one branch on the save path with real logic
-/// behind it -- a link-polarity analysis through the salsa db -- and the
+/// behind it -- the polarities of the model's links -- and the
 /// fixture below deliberately arrives with NO `relationships` key at all, so
 /// a save that merely copied the input through would write nothing here.
 #[tokio::test]

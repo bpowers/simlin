@@ -7,10 +7,11 @@ use std::collections::{HashMap, HashSet};
 use simlin_base::ast::{Expr0, IndexExpr0, print_eqn};
 use simlin_base::builtins::{Loc, UntypedBuiltinFn};
 use simlin_base::canonicalize;
-use simlin_base::common::{Canonical, Error, ErrorCode, ErrorKind, Ident, RawIdent, Result};
+use simlin_base::common::{
+    Canonical, CanonicalElementName, Error, ErrorCode, ErrorKind, Ident, RawIdent, Result,
+};
 use simlin_base::datamodel::{self, NameRole, Variable};
 use simlin_base::dimensions::DimensionsContext;
-use simlin_base::lexer::LexerType;
 use simlin_base::project_patch::{ModelOperation, ProjectOperation, ProjectPatch};
 
 /// Whether applying the patch to `project` changes only views: no project-level
@@ -487,8 +488,8 @@ fn canonicalize_ident(ident: &mut String) {
 // datamodel ident fields hold the human-facing display name (casing, spaces,
 // XMILE `\n` line breaks -- see the module comment in serde.rs and the XMILE
 // reader, which stores `name` attributes verbatim), and every consumer
-// canonicalizes at lookup time (`Model::get_variable`, `db/sync.rs`,
-// `layout/mod.rs`, ...). Canonicalizing in place destroyed the display name
+// canonicalizes at lookup time (`Model::get_variable`, the compiler,
+// the layout, ...). Canonicalizing in place destroyed the display name
 // on every upsert (GH #890). REFERENCE lists (stock inflows/outflows, module
 // `src`/`dst`) ARE canonicalized, mirroring the XMILE reader's convention for
 // those fields.
@@ -636,8 +637,7 @@ fn apply_add_model(project: &mut datamodel::Project, name: String) -> Result<()>
     // A model's name is stored as written, and a patch addresses it so, but
     // the engine knows every model by its canonical name, the empty name
     // being `main`: a project with two models of one such name is one it
-    // refuses to compile (`db::diagnostic::project_duplicate_models`). So a
-    // name is taken when the name it is known by is.
+    // refuses to compile. So a name is taken when the name it is known by is.
     let known_as = datamodel::canonical_model_name(&name);
     if let Some(taken) = project
         .models
@@ -660,9 +660,8 @@ fn apply_add_model(project: &mut datamodel::Project, name: String) -> Result<()>
         ));
     }
     // The stdlib's models are named under a prefix of their own, and a
-    // project model of such a name stands in the stdlib model's place
-    // (`db::sync`): an empty one would answer every call of that builtin. The
-    // one way a project holds a stdlib model is the stdlib's own definition,
+    // project model of such a name stands in the stdlib model's place: an empty
+    // one would be what every module of that model is. The one way a project holds a stdlib model is the stdlib's own definition,
     // which `Project::ensure_referenced_stdlib_models` adds.
     if known_as.starts_with(datamodel::STDLIB_PREFIX) {
         return Err(Error::new(
@@ -845,7 +844,7 @@ fn apply_delete_variable(model: &mut datamodel::Model, ident_str: &str) -> Resul
     // reader stores), `self·name`, and a port of a deleted module instance
     // (`name·output`, `name·input`). A path starts at its first segment only
     // when that segment is a module instance; otherwise the whole spelling is
-    // one local name, as `db::DepScope::resolve` reads it, so `x·foo` beside
+    // one local name, as the compiler reads it, so `x·foo` beside
     // an auxiliary `x` starts at the variable named `x.foo`, never at `x`.
     let starts_at_deleted = |end: &str| {
         let end = canonicalize(end);
@@ -889,7 +888,7 @@ const MODULE_SEPARATOR: char = '\u{00B7}';
 /// The prefix names no variable: `self·` is the model itself (a module's port
 /// is spelled `self·port`), and a bare `·` is XMILE's parent-scope spelling
 /// `.x`, which the reader stores canonicalized and every consumer reads as the
-/// bare name (`db::DepScope::resolve`). The path's first segment is a variable
+/// bare name. The path's first segment is a variable
 /// of the model, and each later one a variable of the model the segment before
 /// it instantiates.
 fn split_scope_prefix(reference: &str) -> (&str, &str) {
@@ -998,27 +997,20 @@ fn apply_rename_variable(
     }
 
     let rename = Rename::new(project, model_index, &old_ident, &new_ident);
-    // A name a dimension has, before the rename or after it, can be the
-    // dimension or the variable wherever an equation writes it, and the
-    // compiler reads it both ways (`Reader`). XMILE 1.0 section 3.7.1 says
-    // dimension names "must be distinct from model variables names".
-    let shared_with_dimension = |name: &str| {
-        Error::new(
+    // No model runs with a variable that has a dimension's name: XMILE 1.0 section
+    // 3.7.1 says dimension names "must be distinct from model variables names". One
+    // that has such a name already is given another by a rename, wherever what is
+    // written is surely the variable (`Reader`).
+    if rename.dimensions.is_dimension_name(new_ident.as_str()) {
+        return Err(Error::new(
             ErrorKind::Model,
             ErrorCode::DuplicateVariable,
             Some(format!(
-                "cannot rename '{from}' to '{to}': '{name}' is also the name of a dimension, \
-                 so an equation that writes it may mean the dimension or the variable, and the \
-                 rename cannot tell which (XMILE requires a variable's name to differ from \
-                 every dimension's)"
+                "cannot rename '{from}' to '{to}': '{to}' is also the name of a dimension, and \
+                 an equation that writes it could mean the one or the other (XMILE requires a \
+                 variable's name to differ from every dimension's)"
             )),
-        )
-    };
-    if rename.dimensions.is_dimension_name(old_ident.as_str()) {
-        return Err(shared_with_dimension(from));
-    }
-    if rename.dimensions.is_dimension_name(new_ident.as_str()) {
-        return Err(shared_with_dimension(to));
+        ));
     }
 
     // A reference reaches the renamed variable from its own model and from
@@ -1136,13 +1128,11 @@ enum Target<'r> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ReadAs {
     /// As a variable: a reference in an equation, a module reference's `src`,
-    /// a stock's flow. It is resolved as `db::DepScope::resolve` resolves it,
-    /// so a hop through an instance of a model nothing holds fails, and the
+    /// a stock's flow. It is resolved as the compiler resolves it, so a hop through an instance of a model nothing holds fails, and the
     /// spelling is one local name.
     Variable,
     /// As a module reference's `dst`: a port, through the instance the
-    /// spelling starts at (`db::assemble::port_of`), whatever model that
-    /// instance instantiates, so the wiring follows a renamed instance even
+    /// spelling starts at, whatever model that instance instantiates, so the wiring follows a renamed instance even
     /// before its model is in the project.
     Port,
 }
@@ -1270,14 +1260,15 @@ impl<'a> Rename<'a> {
 
     /// The first dimension of the project, in declaration order, that has an
     /// element named `name`: the membership test the compiler resolves a
-    /// subscript's index against (`Dimension::canonical_element`).
+    /// subscript's index against (`Dimension::get_offset`).
     fn dimension_with_element(&self, name: &str) -> Option<&str> {
+        let element = CanonicalElementName::from_raw(name);
         self.dimension_names
             .iter()
             .find(|dimension| {
                 self.dimensions
                     .get_by_raw_name(dimension)
-                    .is_some_and(|dimension| dimension.canonical_element(name).is_some())
+                    .is_some_and(|dimension| dimension.get_offset(&element).is_some())
             })
             .map(String::as_str)
     }
@@ -1308,8 +1299,7 @@ impl<'a> Rename<'a> {
 
     /// Where `path`, a canonical spelling written in the model at index
     /// `model` with its scope prefix taken off, leads when read as `read_as`
-    /// says. Read as a variable it is `db::DepScope::resolve` on the
-    /// datamodel: each segment but the last must be a module instance of the
+    /// says. Read as a variable it is what the compiler takes it for: each segment but the last must be a module instance of the
     /// model the segment before it instantiates, and the last is a variable
     /// of the model the last instance instantiates. A spelling that fails a
     /// hop is one local name, the whole of it: `x·foo` beside an auxiliary
@@ -1455,8 +1445,8 @@ impl<'a> Rename<'a> {
                 .renamed(model, &Ident::new(name), ReadAs::Port)
                 .map(|renamed| renamed.as_str().to_string()),
             // Names of the model's own variables, which their readers
-            // canonicalize: the distribution's by `conveyor_compile`, a
-            // macro's by the registry, a group's by the patch operations.
+            // canonicalize: the distribution's and a macro's by the
+            // compiler, a group's by the patch operations.
             NameRole::Distribution
             | NameRole::MacroParameter
             | NameRole::MacroOutput
@@ -1475,27 +1465,20 @@ impl<'a> Rename<'a> {
 /// written in them are references to the renamed variable, and where the
 /// rename cannot tell.
 ///
-/// The compiler has no single statement of what an identifier inside a
-/// subscript's brackets names. The dependency walk skips one that is a
-/// dimension or an element of any dimension
-/// (`variable::ClassifyVisitor::is_dimension_or_element`). A static subscript
-/// reads an element of the axis it indexes (`compiler::subscript`, through
-/// `dimensions::resolve_axis_index_name`), and a range reads its ends as
-/// elements only when both are elements of the axis, as variables otherwise.
-/// A dimension's name is the active axis's element where an axis supplies it,
-/// and the like-named variable where none does
-/// (`compiler::Context::lower_from_expr3`). A rename that chose among those
-/// readings would be a resolver of its own replaying a rule that is not one,
-/// so it chooses none: wherever the reading decides what a respelled
-/// reference means, the rename is refused.
+/// What an identifier inside a subscript's brackets names depends on where it
+/// stands. The compiler takes it for an element of the dimension it indexes
+/// where that has one, then for the equation's own place on a dimension of that
+/// name where the equation is over one, and else for the variable; and a range's
+/// ends for elements only where both are. A rename that chose among those
+/// readings would be a second compiler, so it chooses none: wherever the reading
+/// decides what a respelled reference means, the rename is refused.
 ///
-/// - A variable whose name is a dimension's, before or after the rename
-///   (`apply_rename_variable`, before any text is read). XMILE 1.0 section
-///   3.7.1 says dimension names "must be distinct from model variables
-///   names", and in an equation such a name can be either.
+/// - A reference whose name before the rename is a dimension's, but for the array
+///   that a subscript is of, which is a variable. A model with such a variable
+///   does not run, and is mended by the rename where nothing else names it.
 /// - A reference alone in a subscript's brackets, or at an end of a range
 ///   there, whose name before or after the rename is an element of some
-///   dimension (`Dimension::canonical_element`, the membership test a
+///   dimension (`Dimension::get_offset`, the membership test a
 ///   subscript is resolved by). XMILE 1.0 section 2.1 lets element names be
 ///   the same as variable names.
 /// - A reference whose new spelling is a `dimension·element`, which the
@@ -1504,9 +1487,7 @@ impl<'a> Rename<'a> {
 /// What is left has one reading. A name that is no dimension and no element
 /// is the variable wherever it is written, in brackets too (a dynamic index),
 /// and is respelled. A `dimension·element` written as an identifier is that
-/// element's position (`Expr1::constify_dimensions` over
-/// `DimensionsContext::lookup`, which this asks rather than restates), so a
-/// rename leaves it.
+/// element's position (`DimensionsContext::lookup`), and no variable's name.
 ///
 /// `patch::rename_tests` holds the rule to the run: every rename there is
 /// refused, or leaves the model computing what it computed.
@@ -1526,13 +1507,20 @@ impl Reader<'_> {
         }
         let dimensions = &self.rename.dimensions;
         let is_identifier = site != Site::Subscripted;
-        if is_identifier && dimensions.lookup(reference.as_str()).is_some() {
-            return Ok(None);
-        }
         let Some(renamed) = self.rename.renamed(self.model, reference, ReadAs::Variable) else {
             return Ok(None);
         };
         let written = simlin_base::ast::print_ident(reference.as_str());
+        // The second is a variable of an instance that has the dimension's name.
+        if is_identifier
+            && (dimensions.is_dimension_name(reference.as_str())
+                || dimensions.lookup(reference.as_str()).is_some())
+        {
+            return Err(Ambiguity(format!(
+                "writes `{written}`, which is a dimension or an element of one too: the \
+                 rename cannot tell whether it names that or the variable there"
+            )));
+        }
         let spelled = simlin_base::ast::print_ident(renamed.as_str());
         if is_identifier && dimensions.lookup(renamed.as_str()).is_some() {
             return Err(Ambiguity(format!(
@@ -1607,7 +1595,7 @@ pub(crate) fn respelled_text(
     renamed: &Respelling<'_>,
     spell: &dyn Fn(&Ident<Canonical>) -> String,
 ) -> std::result::Result<Option<String>, Ambiguity> {
-    let Ok(Some(expr)) = Expr0::new(text, LexerType::Equation) else {
+    let Ok(Some(expr)) = Expr0::new(text) else {
         return Ok(None);
     };
     let mut walk = Walk {
@@ -1645,7 +1633,7 @@ pub(crate) fn respelled_text(
 /// to respell nothing. `None` for a text that does not parse, whose
 /// references no reader can know; an empty text writes none.
 pub fn text_references(text: &str) -> Option<Vec<(Site, Ident<Canonical>)>> {
-    let expr = match Expr0::new(text, LexerType::Equation) {
+    let expr = match Expr0::new(text) {
         Ok(Some(expr)) => expr,
         Ok(None) => return Some(Vec::new()),
         Err(_) => return None,
@@ -2012,45 +2000,6 @@ mod tests {
         assert_eq!(project.sim_specs.time_units, Some("days".to_string()));
     }
 
-    /// A lowered expression turned back into a parsed one names each variable
-    /// as itself, a name with a literal period in it included: the link scores
-    /// LTM generates from one are the scores of the same model under a plain
-    /// name, with nothing declined.
-    #[test]
-    fn a_lowered_expression_names_a_variable_with_a_period_as_itself() {
-        use simlin_engine::db::{LtmOverlay, SimlinDb, collect_all_diagnostics};
-
-        let link_score = |rate: &str| {
-            let project = TestProject::new("period")
-                .aux(rate, "0.1", None)
-                .aux("cap", "100", None)
-                .flow(
-                    "inflow",
-                    &format!("level * {rate} * (1 - level / cap)"),
-                    None,
-                )
-                .stock("level", "10", &["inflow"], &[], None)
-                .build_datamodel();
-            let mut db = SimlinDb::default();
-            let source = db.sync(&project);
-            let rows: Vec<String> = collect_all_diagnostics(&db, source, LtmOverlay::On)
-                .iter()
-                .map(|d| format!("{:?}: {:?}", d.variable, d.reason()))
-                .collect();
-            assert!(rows.is_empty(), "{rate}: {rows:#?}");
-            let compiled =
-                simlin_engine::db::compile_project_incremental(&db, source, "main", LtmOverlay::On)
-                    .expect("the model compiles under LTM");
-            let mut vm = simlin_engine::Vm::new((*compiled).clone()).expect("a vm");
-            vm.run_to_end().expect("it runs");
-            let results = simlin_engine::test_common::collect_results(&vm.into_results());
-            results["$\u{205A}ltm\u{205A}link_score\u{205A}level\u{2192}inflow"].clone()
-        };
-        let plain = link_score("rate_x");
-        assert!(plain.iter().any(|score| *score != 0.0), "{plain:?}");
-        assert_eq!(link_score("\"rate.x\""), plain);
-    }
-
     /// The specs an edit sets are the specs the root model runs under, whether
     /// or not the model carried specs of its own, which override the
     /// project's, and whatever the root is called. Another model's own specs
@@ -2066,8 +2015,7 @@ mod tests {
             time_units: None,
         };
         let last_time = |project: &datamodel::Project, model: &str| {
-            let run =
-                simlin_engine::test_common::run_as_a_host_does(project, model).expect("it runs");
+            let run = simlin_engine::test_common::simulate(project, model).expect("it runs");
             let results = simlin_engine::test_common::collect_results(&run);
             results["time"].last().copied()
         };
@@ -3526,7 +3474,7 @@ mod tests {
     }
 
     fn reader_value(project: &datamodel::Project) -> f64 {
-        let series = TestProject::from_datamodel(project.clone()).vm_result("reader");
+        let series = TestProject::from_datamodel(project.clone()).series("reader");
         *series.last().expect("reader produced no samples")
     }
 
@@ -3570,7 +3518,10 @@ mod tests {
 
         // The project must still compile and simulate (the module is now
         // unwired, so its input falls back to the port default of 0).
-        TestProject::from_datamodel(project.clone()).assert_compiles_incremental();
+        assert_eq!(
+            TestProject::from_datamodel(project.clone()).error_diagnostics(),
+            []
+        );
         assert!((reader_value(&project) - 0.0).abs() < 1e-6);
     }
 
@@ -3711,14 +3662,12 @@ mod tests {
 
         // The input must still resolve (the engine strips the new prefix and
         // wires local_input into the child port), so the project still compiles.
-        TestProject::from_datamodel(project).assert_compiles_incremental();
+        assert_eq!(TestProject::from_datamodel(project).error_diagnostics(), []);
     }
 
-    /// `canonicalize_module` canonicalized only the module ident, leaving the
-    /// reference endpoints verbatim -- so a non-canonical `src`/`dst` arriving
-    /// via the FFI `apply_patch` (pysimlin `upsert_module`) disagreed with the
-    /// canonical idents every UI/engine consumer compares against. Mirror
-    /// `canonicalize_stock`'s inflow/outflow canonicalization.
+    /// A non-canonical `src`/`dst` arriving by a patch (pysimlin's
+    /// `upsert_module`) is stored canonical, as a stock's inflows and outflows are:
+    /// every consumer compares it with canonical idents.
     #[test]
     fn upsert_module_canonicalizes_references() {
         let mut project = TestProject::new("test").build_datamodel();
@@ -4600,9 +4549,8 @@ mod tests {
         // deserialized project carrying `deleted: true`). Re-naming the same
         // variable set via SetLoopName means "name/pin this loop" and must REVIVE
         // the entry (clear `deleted`); otherwise the consumers that filter out
-        // deleted entries -- pinned-loop scoring (`pinned_loops_from_datamodel`)
-        // and the loop-name display (`build_uid_to_loop_name`) -- silently ignore
-        // it, so the user's re-pin has no effect.
+        // deleted entries (the loops that are always told, and the names of loops)
+        // silently ignore it, so the user's re-pin has no effect.
         let mut project = TestProject::new("test")
             .aux("x", "1", None)
             .aux("y", "x", None)

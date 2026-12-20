@@ -517,7 +517,7 @@ pub struct LoopsOutput {
 impl LoopsOutput {
     /// Runs the model `name` of a project and finds the loops of the run.
     pub fn of(project: &datamodel::Project, name: &str) -> LoopsOutput {
-        let compilation = simlin_engine::simulation::Compilation::new(project, name);
+        let compilation = simlin_engine::Compilation::new(project, name);
         simlin_engine::loops::analyze(&compilation, None).into()
     }
 }
@@ -611,7 +611,7 @@ mod tests {
     /// knows, and which steps were scored.
     #[test]
     fn an_answer_says_what_loops_it_leaves_out() {
-        use simlin_engine::simulation::Simulation;
+        use simlin_engine::Simulation;
         use simlin_engine::test_common::TestProject;
         // Stocks that all feed each other, 125,656 loops of nine and ten times that
         // of ten.
@@ -632,8 +632,7 @@ mod tests {
             let simulation = Simulation::compile(project, "main").expect("it compiles");
             let mut run = simulation.run().expect("it runs");
             run.run_to_end().expect("it runs");
-            let history = run.history().expect("it has one");
-            let loops = simulation.loops_of(&history, &mut || goes_on);
+            let loops = simulation.loops_of(&run.history(), &mut || goes_on);
             loops.expect("its loops")
         };
         let on_the_wire = |loops: LoopsOutput| {
@@ -1028,7 +1027,7 @@ mod tests {
     #[test]
     fn error_output_from_formatted_error() {
         use simlin_base::common::ErrorCode;
-        use simlin_engine::db::DiagnosticSeverity;
+        use simlin_engine::DiagnosticSeverity;
         use simlin_engine::errors::{FormattedError, FormattedErrorKind};
 
         let fe = FormattedError {
@@ -1068,13 +1067,12 @@ mod tests {
     #[test]
     fn error_code_strings_are_the_display_impl() {
         use simlin_base::common::ErrorCode;
-        use simlin_engine::db::DiagnosticSeverity;
+        use simlin_engine::DiagnosticSeverity;
         use simlin_engine::errors::{FormattedError, FormattedErrorKind};
 
         let cases: Vec<(ErrorCode, &str)> = vec![
             (ErrorCode::NoError, "no_error"),
             (ErrorCode::DoesNotExist, "does_not_exist"),
-            (ErrorCode::InvalidToken, "invalid_token"),
             (ErrorCode::UnrecognizedEof, "unrecognized_eof"),
             (ErrorCode::UnrecognizedToken, "unrecognized_token"),
             (ErrorCode::ExtraToken, "extra_token"),
@@ -1085,7 +1083,6 @@ mod tests {
             (ErrorCode::CircularDependency, "circular_dependency"),
             (ErrorCode::DuplicateVariable, "duplicate_variable"),
             (ErrorCode::UnknownDependency, "unknown_dependency"),
-            (ErrorCode::VariablesHaveErrors, "variables_have_errors"),
             (ErrorCode::UnitMismatch, "unit_mismatch"),
             (ErrorCode::Generic, "generic"),
         ];

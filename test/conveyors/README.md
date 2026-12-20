@@ -3,15 +3,8 @@
 Models that exercise XMILE conveyor stocks, per
 [docs/design/conveyors.md](/docs/design/conveyors.md).
 
-Two engines read them, and what holds each to what is known is in `src/simlin-tests/tests/integration`:
-
-- simlin-compiler, which every host runs a model with, runs all of them but `queue_coupled_conveyor.xmile`: it has a queue, and queues are opened and saved but not simulated.
-  `two_engines.rs` compares it with the bytecode VM, column for column, and `conveyors.rs` holds the three real models to what is known of their numbers from outside.
-- The bytecode VM and generated WebAssembly run all but the three real models.
-  `simulate_special_path` in `simulate.rs` compares those two, and each model with what it is after a round trip through each format.
-
-**Every model file in this directory is accounted for by name** in `simulate.rs`: `CONVEYOR_CORPUS_FIXTURES` gives each a test, and `BLOCKED_CONVEYOR_FIXTURES` has the reason why the bytecode VM refuses one.
-`conveyor_fixture_directory_is_fully_accounted_for` fails for a model file that is in neither.
+simlin-compiler runs all of them but `queue_coupled_conveyor.xmile`: it has a queue, and queues are opened and saved but not simulated.
+What each comes to is recorded (`src/simlin-tests/recorded`), `conveyors.rs` in `src/simlin-tests/tests/integration` holds the three real models to what is known of their numbers from outside, and `save_meaning.rs` there says what each keeps in a save.
 
 Only `depreciate` has numbers from outside, `depreciate.csv`.
 
@@ -28,7 +21,6 @@ Only `depreciate` has numbers from outside, `depreciate.csv`.
 | `depreciate.stmx` | climateinteractive/SDEverywhere | MIT | a conveyor in a module, filled along its whole length (`isee:spreadflow="even"`) |
 | `sir_social_distancing_mixnot.stmx` | peterhovmand/COVID-19-SD-generic-structures | CC BY 4.0 | conveyors in modules, a transit time that is a variable, an inflow spread by a table (`isee:spreadflow="dist"`). `dt = 1/4`, Days, 0–100. |
 | `covid19_severity.stmx` | peterhovmand/COVID-19-SD-generic-structures | CC BY 4.0 | transit time + leakage (`<leak/>` flows) + arrayed conveyors (`Severity` dim) + `exponential_leak="true"` |
-| `reference_prototype.py` | this repo | project | Not a model: what the bytecode VM's conveyors do in each time step, in plain Python. `python3 test/conveyors/reference_prototype.py` prints worked examples and asserts what holds of each. |
 
 ## Provenance and attribution
 

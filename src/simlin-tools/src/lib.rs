@@ -53,6 +53,7 @@ mod battery;
 mod behavior;
 mod catalog;
 mod changes;
+mod dominance;
 mod edit;
 mod evidence;
 mod experiment;
@@ -704,7 +705,7 @@ impl ToolOutput {
 
 /// The datamodel model a session's name names: the model of that name, or for
 /// `"main"` the project's first model when none is called that -- the rule
-/// `analysis::analyze_model` and the MCP tools apply.
+/// the MCP tools apply.
 pub(crate) fn resolve_datamodel_model<'a>(
     project: &'a datamodel::Project,
     name: &str,

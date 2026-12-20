@@ -9,7 +9,7 @@
 //! and time series from simulation results.
 
 use simlin_base::common::Ident;
-use simlin_engine::simulation::Simulation;
+use simlin_engine::Simulation;
 use std::collections::HashMap;
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_double};
@@ -24,8 +24,8 @@ use crate::{
     store_ffi_error, SimState, SimlinErrorCode, SimlinModel, SimlinSim,
 };
 
-/// Internal/instrumentation variables (e.g. LTM `$time`, `$dt`) start
-/// with `$` and should not be visible to callers.
+/// A variable whose name begins with `$` is an internal one, which callers do not
+/// see.
 fn is_internal_var(name: &str) -> bool {
     name.starts_with('$')
 }
@@ -155,7 +155,7 @@ pub unsafe extern "C" fn simlin_sim_run_to_end(
     if let Some(mut run) = state.run.take() {
         match run.run_to_end() {
             Ok(_) => {
-                state.history = run.history();
+                state.history = Some(run.history());
                 state.results = Some(run.into_results());
             }
             Err(err) => {
@@ -434,7 +434,6 @@ pub unsafe extern "C" fn simlin_sim_set_value(
                         "cannot set value of '{}': not a simple constant",
                         canon_name
                     )),
-                    place: None,
                 };
                 store_ffi_error(out_error, ffi_error_from_engine(&err));
                 return;
@@ -524,7 +523,6 @@ pub unsafe extern "C" fn simlin_sim_set_value_by_offset(
                     "cannot set value of offset {}: not a simple constant",
                     offset
                 )),
-                place: None,
             };
             store_ffi_error(out_error, ffi_error_from_engine(&err));
             return;

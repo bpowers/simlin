@@ -101,7 +101,17 @@ pub fn ramp(time: f64, slope: f64, start: f64, end: f64) -> f64 {
 
 /// `SSHAPE`: an S from `bottom` to `top` as `x` goes from 0 to 1.
 pub fn sshape(x: f64, bottom: f64, top: f64) -> f64 {
-    bottom + (top - bottom) / (1.0 + (-4.0 * (2.0 * x - 1.0)).exp())
+    bottom + (top - bottom) / (1.0 + from_library((-4.0 * (2.0 * x - 1.0)).exp()))
+}
+
+/// What the machine's maths library gives, whose last bit is another on another machine:
+/// everything that is one of its functions goes through here, for tests to ask what of
+/// an answer that bit decides ([`crate::shaken`]).
+#[inline(always)]
+pub fn from_library(v: f64) -> f64 {
+    #[cfg(feature = "shaken")]
+    let v = crate::shaken::shaken(v);
+    v
 }
 
 /// What an operation gives for two values.
@@ -139,9 +149,11 @@ pub fn binary(op: Binary, l: f64, r: f64) -> f64 {
         // Most of the powers that models have are squares. This is the nearest number to
         // one; glibc's `pow` gives its neighbour for one in some 1,600.
         Binary::Pow if r == 2.0 => l * l,
-        Binary::Pow => l.powf(r),
+        Binary::Pow => from_library(l.powf(r)),
         Binary::Mod => modulo(l, r),
         Binary::Quantum => quantum(l, r),
+        // Vensim's MODULO, which has the sign of what is divided: -9.9 and 3 give -0.9
+        // in test/test-models/tests/rounding. XMILE's `mod` has the other.
         Binary::Rem => l - quantum(l, r),
     }
 }
@@ -158,15 +170,19 @@ pub fn unary(op: Unary, a: f64) -> f64 {
             }
         }
         Unary::Abs => a.abs(),
-        Unary::Arccos => a.acos(),
-        Unary::Arcsin => a.asin(),
-        Unary::Arctan => a.atan(),
-        Unary::Cos => a.cos(),
-        Unary::Cosh => a.cosh(),
-        Unary::Exp => a.exp(),
+        Unary::Arccos => from_library(a.acos()),
+        Unary::Arcsin => from_library(a.asin()),
+        Unary::Arctan => from_library(a.atan()),
+        Unary::Cos => from_library(a.cos()),
+        Unary::Cosh => from_library(a.cosh()),
+        Unary::Exp => from_library(a.exp()),
+        // XMILE 1.0 asks for the floor (note 7). Vensim's INTEGER is `Trunc`: of -9.9
+        // it is -9 in test/test-models/tests/rounding.
         Unary::Int => a.floor(),
-        Unary::Ln => a.ln(),
-        Unary::Log10 => a.log10(),
+        Unary::Ln => from_library(a.ln()),
+        Unary::Log10 => from_library(a.log10()),
+        // A half goes to the even one, as Python has it. Stella has a ROUND too, and
+        // whether that does the same is unverified.
         Unary::Round => a.round_ties_even(),
         Unary::Sign => {
             if a > 0.0 {
@@ -177,11 +193,11 @@ pub fn unary(op: Unary, a: f64) -> f64 {
                 0.0
             }
         }
-        Unary::Sin => a.sin(),
-        Unary::Sinh => a.sinh(),
+        Unary::Sin => from_library(a.sin()),
+        Unary::Sinh => from_library(a.sinh()),
         Unary::Sqrt => a.sqrt(),
-        Unary::Tan => a.tan(),
-        Unary::Tanh => a.tanh(),
+        Unary::Tan => from_library(a.tan()),
+        Unary::Tanh => from_library(a.tanh()),
         Unary::Trunc => a.trunc(),
     }
 }

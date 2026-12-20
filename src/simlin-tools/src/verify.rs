@@ -388,7 +388,7 @@ fn check(
                 };
             };
             let parse = |text: &str| {
-                simlin_base::ast::Expr0::new(text, simlin_base::lexer::LexerType::Equation)
+                simlin_base::ast::Expr0::new(text)
                     .ok()
                     .flatten()
                     .map(|expr| normal(&expr))
@@ -540,7 +540,7 @@ fn check(
                 .get(&(from_ident, to_ident))
                 .copied()
                 .filter(|_| !link.start_only)
-                .unwrap_or(simlin_engine::ltm::LinkPolarity::Unknown);
+                .unwrap_or(simlin_engine::loops::LinkPolarity::Unknown);
             let sign = LinkPolarityName::from(sign);
             if *cited == sign {
                 return Ok(());

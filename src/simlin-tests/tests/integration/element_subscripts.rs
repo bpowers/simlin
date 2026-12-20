@@ -22,9 +22,8 @@ use std::collections::HashMap;
 
 use simlin_base::Results;
 use simlin_base::common::ErrorCode;
-use simlin_engine::db::{
-    DiagnosticError, LtmOverlay, SimlinDb, collect_all_diagnostics, sync_from_datamodel_incremental,
-};
+use simlin_engine::diagnostics;
+use simlin_engine::{Diagnostic, DiagnosticSeverity};
 use simlin_formats::json;
 
 use crate::test_helpers::simulated;
@@ -80,7 +79,7 @@ fn load(json_text: &str) -> simlin_base::datamodel::Project {
     project.into()
 }
 
-/// Simulate `project` (no LTM) and return every saved series by name.
+/// Simulate `project` and return every saved series by name.
 fn simulate(project: &simlin_base::datamodel::Project) -> (Results, HashMap<String, Vec<f64>>) {
     let results = simulated(project);
     let series: HashMap<String, Vec<f64>> = results
@@ -167,29 +166,11 @@ fn a_subscript_naming_no_element_is_reported_on_the_variable() {
             format!("{r},{a}")
         }
     }));
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, &project, None);
-    let diagnostics = collect_all_diagnostics(&db, sync.project, LtmOverlay::Off);
-    let unknown: Vec<(String, String)> = diagnostics
-        .iter()
-        .filter_map(|d| match &d.error {
-            DiagnosticError::Model(e) if e.code == ErrorCode::UnknownElementSubscript => Some((
-                d.variable.clone().unwrap_or_default(),
-                e.get_details().unwrap_or_default().to_string(),
-            )),
-            _ => None,
-        })
-        .collect();
+    let diagnostics = diagnostics(&project);
     assert_eq!(
-        unknown.len(),
-        1,
-        "one unknown-subscript diagnostic: {diagnostics:?}"
-    );
-    let (variable, message) = &unknown[0];
-    assert_eq!(variable, "pop");
-    assert!(
-        message.contains("nyc,yung"),
-        "the diagnostic names the subscript: {message}"
+        unknown_element_findings(&diagnostics),
+        [("pop".to_string(), "'nyc,yung'".to_string())],
+        "{diagnostics:?}"
     );
     // The typo also leaves the declared element `nyc,young` with no arm:
     // that is the zero consequence, and the sibling advisory names it.
@@ -201,31 +182,27 @@ fn a_subscript_naming_no_element_is_reported_on_the_variable() {
     );
 }
 
-/// Every `MissingElementEquation` advisory, one per element, as `(variable,
-/// the quoted element it names)`: the element the diagnostic carries, which
-/// its message names too.
-fn missing_element_findings(
-    diagnostics: &[simlin_engine::db::Diagnostic],
-) -> Vec<(String, String)> {
-    diagnostics
-        .iter()
-        .filter_map(|d| match &d.error {
-            DiagnosticError::Model(e) if e.code == ErrorCode::MissingElementEquation => {
-                assert_eq!(d.severity, simlin_engine::db::DiagnosticSeverity::Warning);
-                let element = d.element().expect("the warning names its element");
-                let details = e.get_details().unwrap_or_default();
-                assert!(
-                    details.contains(&format!("has no equation for '{element}'")),
-                    "the message names the element: {details}"
-                );
-                Some((
-                    d.variable.clone().unwrap_or_default(),
-                    format!("'{element}'"),
-                ))
-            }
-            _ => None,
-        })
-        .collect()
+/// The warnings of one code, each as its variable and the element it names, in quotes.
+fn told_of_elements(diagnostics: &[Diagnostic], code: ErrorCode) -> Vec<(String, String)> {
+    let of_code = diagnostics.iter().filter(|d| d.code() == code);
+    let of_code = of_code.map(|d| {
+        assert_eq!(d.severity, DiagnosticSeverity::Warning);
+        let element = format!("'{}'", d.element().expect("the warning names its element"));
+        let details = d.reason().unwrap_or_default();
+        assert!(details.contains(&element), "{details}");
+        (d.variable.clone().unwrap_or_default(), element)
+    });
+    of_code.collect()
+}
+
+/// The elements that have no equation.
+fn missing_element_findings(diagnostics: &[Diagnostic]) -> Vec<(String, String)> {
+    told_of_elements(diagnostics, ErrorCode::MissingElementEquation)
+}
+
+/// The elements that there are none of and that have an equation.
+fn unknown_element_findings(diagnostics: &[Diagnostic]) -> Vec<(String, String)> {
+    told_of_elements(diagnostics, ErrorCode::UnknownElementSubscript)
 }
 
 /// `sliced_sum` with `pop`'s `la,old` arm dropped and no default: the
@@ -238,9 +215,7 @@ fn a_declared_element_with_no_arm_is_a_warning_naming_it() {
         .replace(r#", {"subscript": "la,old", "equation": "40"}"#, "");
     assert!(!text.contains("la,old"), "the arm is dropped");
     let project = load(&text);
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, &project, None);
-    let diagnostics = collect_all_diagnostics(&db, sync.project, LtmOverlay::Off);
+    let diagnostics = diagnostics(&project);
     assert_eq!(
         missing_element_findings(&diagnostics),
         vec![("pop".to_string(), "'la,old'".to_string())],
@@ -272,9 +247,7 @@ fn an_except_default_covers_a_missing_element() {
         "the default is spliced in"
     );
     let project = load(&text);
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, &project, None);
-    let diagnostics = collect_all_diagnostics(&db, sync.project, LtmOverlay::Off);
+    let diagnostics = diagnostics(&project);
     assert!(
         missing_element_findings(&diagnostics).is_empty(),
         "{diagnostics:?}"
@@ -295,9 +268,7 @@ fn an_entry_with_an_empty_equation_is_not_an_arm() {
     );
     assert!(text.contains(r#""equation": """#), "the arm is emptied");
     let project = load(&text);
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, &project, None);
-    let diagnostics = collect_all_diagnostics(&db, sync.project, LtmOverlay::Off);
+    let diagnostics = diagnostics(&project);
     assert_eq!(
         missing_element_findings(&diagnostics),
         vec![("rate".to_string(), "'young'".to_string())],
@@ -320,9 +291,7 @@ fn an_empty_except_default_covers_nothing() {
         );
     assert!(text.contains(r#""equation": "", "hasExceptDefault": true"#));
     let project = load(&text);
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, &project, None);
-    let diagnostics = collect_all_diagnostics(&db, sync.project, LtmOverlay::Off);
+    let diagnostics = diagnostics(&project);
     assert_eq!(
         missing_element_findings(&diagnostics),
         vec![("pop".to_string(), "'la,old'".to_string())],
@@ -352,9 +321,7 @@ fn an_xmile_element_with_neither_equation_nor_gf_is_reported() {
   </variables></model>
 </xmile>"#;
     let project = simlin_formats::compat::open_xmile(&mut xmile.as_bytes()).expect("XMILE parses");
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, &project, None);
-    let diagnostics = collect_all_diagnostics(&db, sync.project, LtmOverlay::Off);
+    let diagnostics = diagnostics(&project);
     assert_eq!(
         missing_element_findings(&diagnostics),
         vec![("v".to_string(), "'b'".to_string())],
@@ -382,32 +349,15 @@ fn an_arm_for_an_element_of_another_dimension_is_only_a_warning() {
         "the extra arm is spliced in"
     );
     let project = load(&text);
-    let mut db = SimlinDb::default();
-    let sync = sync_from_datamodel_incremental(&mut db, &project, None);
-    let diagnostics = collect_all_diagnostics(&db, sync.project, LtmOverlay::Off);
+    let diagnostics = diagnostics(&project);
     assert!(
         missing_element_findings(&diagnostics).is_empty(),
         "{diagnostics:?}"
     );
-    let unused: Vec<(String, String)> = diagnostics
-        .iter()
-        .filter_map(|d| match &d.error {
-            DiagnosticError::Model(e) if e.code == ErrorCode::UnknownElementSubscript => {
-                assert_eq!(d.severity, simlin_engine::db::DiagnosticSeverity::Warning);
-                Some((
-                    d.variable.clone().unwrap_or_default(),
-                    e.get_details().unwrap_or_default().to_string(),
-                ))
-            }
-            _ => None,
-        })
-        .collect();
-    assert_eq!(unused.len(), 1, "{diagnostics:?}");
-    assert_eq!(unused[0].0, "rate");
-    assert!(
-        unused[0].1.contains("'nyc'"),
-        "names the arm: {}",
-        unused[0].1
+    assert_eq!(
+        unknown_element_findings(&diagnostics),
+        [("rate".to_string(), "'nyc'".to_string())],
+        "{diagnostics:?}"
     );
     let (_, series) = simulate(&project);
     assert!(series["rate[young]"][0] == 0.08 && series["rate[old]"][0] == 0.02);

@@ -29,7 +29,6 @@ use simlin_base::datamodel::{
     self, DimensionElements, Equation, GraphicalFunction, View, ViewElement,
 };
 use simlin_base::dimensions::Dimension;
-use simlin_base::lexer::LexerType;
 use unicode_xid::UnicodeXID;
 
 /// Replace underscores with spaces -- the reverse of `space_to_underbar()`.
@@ -462,22 +461,37 @@ fn display_name_for_ident(ident: &str, display_names: &HashMap<String, String>) 
 
 /// Arrayed element keys encode multidimensional indices as comma-separated
 /// canonical names (for example `c,a,f`). Preserve tuple structure so MDL
-/// parsers can split indices, and format each token independently: as the
-/// dimension of `dims` at its position spells the element
+/// parsers can split indices, and format each name ([`element_names`])
+/// independently: as the dimension of `dims` at its position spells the element
 /// ([`WriterContext::declared_element`]), so the modeler's spelling survives a
 /// save, and a position over an indexed dimension, which holds a number, as
 /// the name the dimension's definition gives that element
 /// ([`WriterContext::element_at`]).
 fn format_mdl_element_key(element_key: &str, dims: &[String], ctx: &WriterContext) -> String {
-    element_key
-        .split(',')
+    element_names(element_key, dims, ctx)
+        .iter()
         .enumerate()
-        .map(|(at, part)| match dims.get(at) {
-            Some(dim) => format_mdl_element(part, dim, ctx),
-            None => format_mdl_ident(part),
+        .map(|(at, name)| match dims.get(at) {
+            Some(dim) => format_mdl_element(name, dim, ctx),
+            None => format_mdl_ident(name),
         })
         .collect::<Vec<_>>()
         .join(",")
+}
+
+/// The names in the element key `key` of a variable over `dims`, one for each.
+/// A key that has more pieces than that has a name with a comma in it, which
+/// the dimensions tell ([`CanonicalElementName::readings`]); one that comes to no
+/// element of theirs is its pieces.
+fn element_names(key: &str, dims: &[String], ctx: &WriterContext) -> Vec<String> {
+    if key.split(',').count() > dims.len()
+        && let [names] = &mut ctx.readings(key, dims)[..]
+    {
+        return std::mem::take(names);
+    }
+    key.split(',')
+        .map(|piece| piece.trim().to_owned())
+        .collect()
 }
 
 /// One part of an element key, an element of `dim`, as it is written
@@ -486,6 +500,33 @@ fn format_mdl_element(part: &str, dim: &str, ctx: &WriterContext) -> String {
     ctx.indexed_element(dim, part.trim())
         .or_else(|| ctx.declared_element(dim, part))
         .unwrap_or_else(|| format_mdl_ident(part))
+}
+
+/// Refuses a save of an equation for one of two elements that nobody can tell
+/// apart: `a,b,c` where one dimension has `a,b` and `a`, and the next `c` and
+/// `b,c`.
+fn refuse_what_can_be_two_elements(model: &datamodel::Model, ctx: &WriterContext) -> Result<()> {
+    for var in &model.variables {
+        let Some(datamodel::Equation::Arrayed(dims, elements, _, _)) = var.get_equation() else {
+            continue;
+        };
+        let two = elements.iter().find_map(|(key, ..)| {
+            (key.split(',').count() > dims.len() && ctx.readings(key, dims).len() > 1)
+                .then_some(key)
+        });
+        if let Some(key) = two {
+            return Err(Error::new(
+                ErrorKind::Import,
+                ErrorCode::Generic,
+                Some(format!(
+                    "the model is not saved: '{}' has an equation for '{key}', which can be \
+                     two elements of its dimensions: give one of them a name without a comma",
+                    var.get_ident()
+                )),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The left-hand side an equation is written under: what a name in it that
@@ -550,11 +591,12 @@ pub(super) fn lhs_element(
     dims: &[String],
     ctx: &WriterContext,
 ) -> Vec<(LhsSubscript, String)> {
-    key.split(',')
+    element_names(key, dims, ctx)
+        .iter()
         .zip(dims)
         .map(|(part, dim)| {
             (
-                LhsSubscript::Element(CanonicalElementName::from_raw(part.trim())),
+                LhsSubscript::Element(CanonicalElementName::from_raw(part)),
                 format_mdl_element(part, dim, ctx),
             )
         })
@@ -684,6 +726,8 @@ pub struct WriterContext {
     /// Canonical names of the project's macros: a call of one is a call
     /// Vensim reads.
     macros: HashSet<String>,
+    /// Whether the model is a macro.
+    is_macro: bool,
     /// The project's dimensions, in declared order.
     dimensions: Vec<datamodel::Dimension>,
     /// The same dimensions as the compiler resolves them, for a read across
@@ -750,6 +794,7 @@ impl WriterContext {
             indexed_dims,
             element_owners,
             macros: HashSet::new(),
+            is_macro: model.macro_spec.is_some(),
             dimensions: dimensions.to_vec(),
             dims: simlin_base::dimensions::DimensionsContext::from(dimensions),
             // As a definition is written with no view to name it;
@@ -987,6 +1032,15 @@ impl WriterContext {
             .then_some(along.name.as_str())
     }
 
+    /// The elements of a variable over `dims` that the element key `key` can be
+    /// ([`CanonicalElementName::readings`]).
+    fn readings(&self, key: &str, dims: &[String]) -> Vec<Vec<String>> {
+        CanonicalElementName::from_subscript(key).readings(dims.len(), |at, name| {
+            self.indexed_element(&dims[at], name).is_some()
+                || self.declared_element(&dims[at], name).is_some()
+        })
+    }
+
     /// How `dim` spells its element `element` (any spelling of it), written;
     /// `None` when `dim` is not a named dimension holding it.
     fn declared_element(&self, dim: &str, element: &str) -> Option<String> {
@@ -1119,7 +1173,7 @@ fn collect_extrapolating_lookup_call_sites(
             }
         }
         for text in texts {
-            if let Ok(Some(ast)) = Expr0::new(text, LexerType::Equation) {
+            if let Ok(Some(ast)) = Expr0::new(text) {
                 collect_lookup_refs(&ast, extrapolate_lookups, &mut referenced);
             }
         }
@@ -1768,7 +1822,7 @@ impl MdlPrintVisitor<'_> {
     /// after when one is given (XMILE 1.0 section 3.5.4). Vensim's
     /// `PULSE(start, width)` is 1 from `start` for `width`
     /// (vensim.com/documentation/fn_pulse.html). So the call is written as
-    /// the comparison the engine's own `vm::pulse` makes, `first <= Time <
+    /// the comparison the engine's own PULSE makes, `first <= Time <
     /// first + TIME STEP`, on each interval. An interval that is not a
     /// number in the equation decides which at run time, as the engine does:
     /// one at or below zero is a single pulse.
@@ -1838,9 +1892,9 @@ impl Visitor<String> for MdlPrintVisitor<'_> {
                     .implied_reference(id.as_str(), self.lhs, argument, bare)
             }),
             Expr0::App(UntypedBuiltinFn(func, args), _) => {
-                // The engine reads a MODULO call as its MOD operator
-                // (`builtins_visitor`), unless the project defines a MODULO
-                // macro; a variable of that name is no function.
+                // The engine reads a MODULO call as its MOD operator unless the
+                // project defines a MODULO macro; a variable of that name is no
+                // function.
                 if func == "modulo" && args.len() == 2 && !self.ctx.macros.contains("modulo") {
                     return self.write_modulus(&args[0], &args[1]);
                 }
@@ -1864,8 +1918,11 @@ impl Visitor<String> for MdlPrintVisitor<'_> {
                         return PI_LITERAL.to_owned();
                     }
                     // TIME/DT/... are bare keywords in Vensim (no parentheses).
+                    // In a macro a name is the macro's own, and the run's clock has a
+                    // `$` after it (`Time$` in C-LEARN's macros).
                     if let Some(kw) = mdl_bare_keyword(func) {
-                        return kw.to_owned();
+                        let of_run = if self.ctx.is_macro { "$" } else { "" };
+                        return format!("{kw}{of_run}");
                     }
                 }
                 // Vensim lookup calls use `table_name ( input )` syntax
@@ -2076,7 +2133,7 @@ fn equation_to_mdl(
             .unwrap_or(xmile_eqn);
         return stripped.to_string();
     }
-    match Expr0::new(xmile_eqn, LexerType::Equation) {
+    match Expr0::new(xmile_eqn) {
         Ok(Some(ast)) => {
             if expr0_contains_transpose(&ast) {
                 warnings.push(transpose_warning(name, xmile_eqn));
@@ -2627,8 +2684,8 @@ fn warn_group_lossiness(group: &datamodel::ModelGroup, warnings: &mut Vec<Export
 /// dropped on export. Four arms, each of which a user would miss: a named
 /// loop (its name and description), an unnamed loop with a description, a
 /// hidden-loop marker (`deleted`), and an unnamed non-deleted entry -- which
-/// is not inert: `db/sync.rs` treats every non-deleted entry as an LTM
-/// pinned loop and layout uses it as a fallback, so dropping it changes
+/// is not inert: every non-deleted entry is a pinned loop, whose scores are
+/// always worked out, and layout uses it as a fallback, so dropping it changes
 /// analysis, not just labels.
 fn warn_dropped_loop_metadata(model: &datamodel::Model, warnings: &mut Vec<ExportWarning>) {
     for lm in &model.loop_metadata {
@@ -3461,8 +3518,8 @@ fn format_sketch_name(name: &str) -> String {
     format_mdl_ident(&unquoted_display(name))
 }
 
-/// Number of `type 1` pipe-connector records `write_flow_pipe_connectors`
-/// emits for `flow`, whose ends `cut` says the segment cannot draw.
+/// Number of `type 1` pipe-connector records
+/// `write_flow_pipe_connectors_with_context` emits for `flow`, whose ends `cut` says the segment cannot draw.
 ///
 /// This MUST stay in lockstep with `write_flow_pipe_connectors_with_context`:
 /// `SketchUidRemap::dense_for_segment` reserves a contiguous UID block of this
@@ -4719,8 +4776,7 @@ impl MdlWriter {
     fn write_sim_specs(&mut self, sim_specs: &datamodel::SimSpecs) {
         // The time unit is a units field like a variable's, so it goes through
         // the same choke point. A model that names no time unit is written
-        // with the name the engine checks it under
-        // (`units_check::model_time_units`): the reader gives an empty field
+        // with the name the engine checks it under: the reader gives an empty field
         // its own default and reads a bare range as dimensionless, and either
         // would be a different unit on the way back.
         let units = sim_specs
@@ -4798,6 +4854,8 @@ impl MdlWriter {
         let ctx = WriterContext::from_model(model, &project.dimensions)
             .with_macros(project)
             .with_written_names(model, &display_names);
+
+        refuse_what_can_be_two_elements(model, &ctx)?;
 
         // Reconstruct each Phase-4-materialized multi-output cluster
         // (`<lhs> = <macro>(<args> : <bindings>)`) and collect the idents

@@ -307,9 +307,8 @@ fn wilcoxon_normal_p(n: usize, w_plus_doubled: usize, tie_term: f64) -> f64 {
 /// Error function via the Abramowitz & Stegun 7.1.26 rational approximation
 /// (max absolute error ~1.5e-7) -- ample accuracy for a significance verdict.
 ///
-/// A small local copy keeps this module self-contained and independently
-/// testable (the VM-internal `simlin_base::alloc::erfc_approx`/`normal_cdf` are an
-/// implementation detail of the allocation opcodes).
+/// The compiler's own, for its allocations, is to more places than a verdict
+/// needs, and is not for others to use.
 fn erf(x: f64) -> f64 {
     // A&S 7.1.26 is stated for x >= 0; erf is odd, so reflect for x < 0.
     let sign = if x < 0.0 { -1.0 } else { 1.0 };

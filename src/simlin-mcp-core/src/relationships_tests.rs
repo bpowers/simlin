@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use super::generate_relationships;
-use simlin_engine::ltm::LinkPolarity;
+use simlin_engine::loops::LinkPolarity;
 use simlin_formats::json_sdai::Polarity;
 
 #[test]
@@ -270,9 +270,8 @@ fn test_generate_relationships_empty_model() {
 
 #[test]
 fn test_generate_relationships_filters_undeclared_variables() {
-    // Links can involve variables not present in the model: simulator builtins
-    // (TIME, DT) and what the bytecode compiler makes for a delay ($⁚-prefixed
-    // names).
+    // Links can involve variables not present in the model, such as an output of a
+    // module.
     // Only relationships where both endpoints are declared model
     // variables should appear in the output.
     use simlin_engine::testutils::{x_aux, x_model};

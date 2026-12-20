@@ -10,7 +10,7 @@ use super::{Failed, Fault, Lower, Lowered, fault};
 use crate::dims::{DimId, NONE};
 use crate::finding::{Finding, FindingKind};
 use crate::ir::Axis;
-use crate::names::{Map, Names, Sym};
+use crate::names::{HIDDEN, Map, Names, Sym};
 use crate::parse::{NodeId, Span, parse, parse_start};
 use crate::project::{self, At, Kind, Variable};
 
@@ -67,6 +67,14 @@ fn between_commas(text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
+/// The number of the element at a position on each of some dimensions.
+fn element_number(at: &[u32], dims: &[Axis]) -> u32 {
+    // Where the variable has more elements than there is a number for, using it says
+    // so.
+    let on = at.iter().zip(dims);
+    on.fold(0u32, |e, (i, d)| e.saturating_mul(d.len).saturating_add(*i))
+}
+
 impl Lower<'_> {
     /// Reads a model, and gives its index among those read.
     pub fn read_model(&mut self, m: &project::Model) -> usize {
@@ -76,6 +84,8 @@ impl Lower<'_> {
             call: None,
             conveyors: Conveyors::default(),
         };
+        // What the compiler calls its own is nothing that a person named.
+        let is_librarys = m.name.starts_with(HIDDEN);
         for (i, v) in m.variables.iter().enumerate() {
             let mut var = self.read_variable(v);
             // Of two that have one name the first has it, and the other is told of
@@ -83,6 +93,16 @@ impl Lower<'_> {
             let first = *model.index.entry(var.name).or_insert(i as u32) as usize;
             if first != i {
                 let message = of_one_name("variables", &m.variables[first].name, &v.name);
+                var.faults = vec![(None, Fault::of_all(FindingKind::Duplicate, message))];
+            } else if let Some(dim) = self.flat.dims.named(var.name).filter(|_| !is_librarys) {
+                // Each place that meets the name would read it its own way, one of
+                // them a number that nobody meant: the names of dimensions "must be
+                // distinct from model variables names within the whole-model" (XMILE
+                // 1.0 section 3.7.1).
+                let message = format!(
+                    "'{}' is the name of a dimension too: give one of the two another name",
+                    self.project.dimensions[dim.0 as usize].name
+                );
                 var.faults = vec![(None, Fault::of_all(FindingKind::Duplicate, message))];
             }
             model.vars.push(var);
@@ -207,7 +227,10 @@ impl Lower<'_> {
         clause: &mut Clause,
     ) -> Vec<(bool, Box<Fault>)> {
         if let At::Element(names) = &c.at {
-            let element = self.element_at(names, dims);
+            let element = match self.element_at(names, dims) {
+                Ok(element) => element,
+                Err(wrong) => return vec![(false, wrong)],
+            };
             clause.element = Some(element);
             if element == NONE {
                 return Vec::new();
@@ -249,23 +272,68 @@ impl Lower<'_> {
 
     /// The number of the element that names with commas between them are of, or
     /// `NONE`.
-    fn element_at(&mut self, text: &str, dims: &[Axis]) -> u32 {
-        let names: Vec<Sym> = between_commas(text).map(|n| self.names.sym(n)).collect();
-        let on = |(&n, d): (&Sym, &Axis)| {
-            self.flat
-                .dims
-                .position(d.dim, n, &self.names)
-                .unwrap_or(NONE)
-        };
-        let at: Vec<u32> = names.iter().zip(dims).map(on).collect();
-        if names.len() != dims.len() || at.contains(&NONE) {
-            return NONE;
+    fn element_at(&mut self, text: &str, dims: &[Axis]) -> Lowered<u32> {
+        let names: Vec<&str> = between_commas(text).collect();
+        if names.len() > dims.len() {
+            return self.element_of_pieces(text, &names, dims);
         }
-        // Where the variable has more elements than there is a number for,
-        // using it says so.
-        at.iter()
-            .zip(dims)
-            .fold(0u32, |e, (i, d)| e.saturating_mul(d.len).saturating_add(*i))
+        let mut at = Vec::with_capacity(dims.len());
+        for (name, d) in names.iter().zip(dims) {
+            let name = self.names.sym(name);
+            at.extend(self.flat.dims.position(d.dim, name, &self.names));
+        }
+        let is_one = at.len() == dims.len();
+        Ok(if is_one {
+            element_number(&at, dims)
+        } else {
+            NONE
+        })
+    }
+
+    /// The same of more names than there are dimensions. A name can have a comma in
+    /// it, and a file that is stored has lost the quotes around it, so they are pieces
+    /// of names, and the element is the one whose own names they make. Where that is
+    /// two elements nobody can say which is meant.
+    fn element_of_pieces(&mut self, text: &str, pieces: &[&str], dims: &[Axis]) -> Lowered<u32> {
+        // By how many pieces are used up, what those are on the dimensions so far. Two
+        // are as good as any number.
+        let mut found: Vec<Vec<Vec<u32>>> = vec![Vec::new(); pieces.len() + 1];
+        found[0].push(Vec::new());
+        for d in dims {
+            let mut next = vec![Vec::new(); pieces.len() + 1];
+            for to in 1..=pieces.len() {
+                for from in (0..to).filter(|&from| !found[from].is_empty()) {
+                    let name = self.names.sym(&pieces[from..to].join(","));
+                    let Some(p) = self.flat.dims.position(d.dim, name, &self.names) else {
+                        continue;
+                    };
+                    let so_far = found[from].iter();
+                    next[to].extend(so_far.map(|so_far| [&so_far[..], &[p]].concat()));
+                    next[to].truncate(2);
+                }
+            }
+            found = next;
+        }
+        let shown = |at: &Vec<u32>| {
+            let names = at.iter().zip(dims).map(|(&p, d)| {
+                let name = self.flat.dims.element_name(d.dim, p, &self.names);
+                format!("'{name}'")
+            });
+            names.collect::<Vec<_>>().join(" and ")
+        };
+        match &found[pieces.len()][..] {
+            [] => Ok(NONE),
+            [one] => Ok(element_number(one, dims)),
+            [one, other, ..] => Err(Fault::of_all(
+                FindingKind::Subscript,
+                format!(
+                    "'{}' can be two elements, {}, or {}: give one of them a name without a comma",
+                    self.canonical_element(text),
+                    shown(one),
+                    shown(other)
+                ),
+            )),
+        }
     }
 
     /// Nothing but its own parts is in an equation that has no more than a

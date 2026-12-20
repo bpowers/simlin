@@ -5,15 +5,16 @@
 //! Saying what is wrong: each thing once, of a variable that a person wrote and
 //! where in its text it is, with the units on both sides.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::algebra::{ANY, DIMENSIONLESS, UnitId, Units};
 use super::check::{At, Checker, Why};
 use crate::finding::{Finding, FindingKind, Place};
 use crate::ir::{Binary, ExprId, Op, Ternary, VarId};
-use crate::lower::{Class, Target, Text};
+use crate::lower::{Class, Target, Text, listed};
 use crate::names::PATH;
 use crate::parse::Span;
+use crate::project;
 
 /// Whose a false claim is.
 struct Whose {
@@ -23,6 +24,17 @@ struct Whose {
     origin: VarId,
     /// The text it is in, if it is in one.
     text: Option<Text>,
+}
+
+/// As many of some names as a person reads, and how many more there are.
+fn some(mut names: Vec<String>) -> Vec<String> {
+    const MOST: usize = 5;
+    if names.len() > MOST + 1 {
+        let more = names.len() - MOST;
+        names.truncate(MOST);
+        names.push(format!("{more} others"));
+    }
+    names
 }
 
 impl Checker<'_> {
@@ -86,8 +98,12 @@ impl Checker<'_> {
             all.push((whose.told, is_inside, once, message, place));
         }
         all.sort_by_key(|one| one.0);
-        let mut findings = Vec::new();
+        let mut findings: Vec<Finding> = Vec::new();
         let (mut told, mut told_of_functions) = (HashSet::new(), HashSet::new());
+        // Which of them is of each text, and the elements that others with the same
+        // text are for.
+        let mut of_text: HashMap<_, usize> = HashMap::new();
+        let mut alike: Vec<Vec<String>> = Vec::new();
         for (v, is_inside, once, message, place) in all {
             let var = self.flat.var(v);
             let model = self.flat.scopes[var.scope as usize].model;
@@ -95,10 +111,45 @@ impl Checker<'_> {
             let is_new = self.project.gives_units(model)
                 && told.insert((model, var.name, once))
                 && (!is_inside || told_of_functions.insert((model, message.clone())));
-            if is_new {
-                let project = self.project.project;
-                let kind = FindingKind::Units;
-                findings.push(self.flat.finding(project, v, kind, place, message));
+            if !is_new {
+                continue;
+            }
+            let project = self.project.project;
+            // Elements that have one equation have made one mistake.
+            if let Some(p) = place {
+                let first = self.flat.scopes[var.scope as usize].first;
+                let clause =
+                    &project.models[model].variables[(v.0 - first) as usize].clauses[p.clause];
+                let text = if p.initial {
+                    &clause.initial
+                } else {
+                    &clause.equation
+                };
+                let key = (
+                    v,
+                    message.clone(),
+                    p.initial,
+                    p.span.start,
+                    p.span.end,
+                    text,
+                );
+                match (of_text.get(&key), &clause.at) {
+                    (Some(&first), project::At::Element(element)) => {
+                        alike[first].push(format!("'{element}'"));
+                        continue;
+                    }
+                    _ => _ = of_text.insert(key, findings.len()),
+                }
+            }
+            alike.push(Vec::new());
+            findings.push(
+                self.flat
+                    .finding(project, v, FindingKind::Units, place, message),
+            );
+        }
+        for (finding, others) in findings.iter_mut().zip(alike) {
+            if !others.is_empty() {
+                finding.message += &format!("; and so for {}", listed(&some(others)));
             }
         }
         (self.units, findings)

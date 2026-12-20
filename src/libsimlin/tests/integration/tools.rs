@@ -683,8 +683,7 @@ fn a_loop_analysis_follows_the_project_and_leaves_its_other_analyses_as_they_wer
         let growth = &loops["partitions"][0]["loops"][0];
         assert_eq!(growth["id"], "L1");
         assert_eq!(growth["polarity"], "reinforcing");
-        // The analysis runs in discovery mode and sets the project back, so
-        // the structural surface still enumerates the model's loops.
+        // The host's own question about the model's loops is answered as before.
         assert_eq!(structural_loop_count(model), 1);
 
         // A rate of zero holds the population still: the same loop, from

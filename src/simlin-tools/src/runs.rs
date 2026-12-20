@@ -15,7 +15,7 @@
 //!
 //! A run is fresh while the model has what the run simulated: the project as
 //! a simulation reads it, without its diagrams, notes and units
-//! (`simulation::key`). The revision alone cannot say, since a layout edit
+//! (`simlin_engine::key`). The revision alone cannot say, since a layout edit
 //! advances it and changes no run. The current run is cached for its key, and
 //! a named run keeps the key and revision it was made at, so a reader can tell
 //! a run of the model as it was from one of the model as it is.
@@ -43,9 +43,9 @@ use serde::{Deserialize, Serialize};
 use simlin_base::common::{Canonical, Ident};
 use simlin_base::datamodel::{self, Equation, Variable};
 use simlin_base::results::{Results, written, written_count, written_rows};
-use simlin_engine::db::DiagnosticSeverity;
+use simlin_engine::DiagnosticSeverity;
 use simlin_engine::loops::History;
-use simlin_engine::simulation::{self, Simulation, diagnostics};
+use simlin_engine::{Simulation, diagnostics};
 
 use super::evidence::{QUOTE_CHARS, window};
 use super::loops::LoopAnalysis;
@@ -116,10 +116,8 @@ pub(crate) enum RunFailure {
 pub(crate) const MAX_REASON_CHARS: usize = 400;
 
 impl From<String> for RunFailure {
-    /// The reason as answers give it: the engine's helper names said as what
-    /// they stand for, cut to [`MAX_REASON_CHARS`].
+    /// The reason as answers give it: cut to [`MAX_REASON_CHARS`].
     fn from(reason: String) -> RunFailure {
-        let reason = super::evidence::explain_helpers(&reason);
         RunFailure::Failed(super::evidence::window(&reason, 0, 0, MAX_REASON_CHARS))
     }
 }
@@ -222,7 +220,7 @@ impl SpecsChange {
     }
 
     /// `specs` with these changes: the one statement of what a plan's specs
-    /// do to a model's, for the staged copy and for the VM alike.
+    /// do to a model's, for the staged copy and for the run alike.
     fn applied_to(&self, specs: &datamodel::SimSpecs) -> datamodel::SimSpecs {
         let mut specs = specs.clone();
         if let Some(start) = self.start {
@@ -634,7 +632,7 @@ impl RunStore {
         match self.key {
             Some((at, key)) if at == revision => key,
             _ => {
-                let key = simulation::key(project);
+                let key = simlin_engine::key(project);
                 self.key = Some((revision, key));
                 key
             }
@@ -860,7 +858,7 @@ pub(crate) fn execute(
     })?;
     let run = run_values(run, plan, ws.waiting)?;
     Ok(Ran {
-        made: run.history().map(|history| (simulation, history)),
+        made: Some((simulation, run.history())),
         results: run.into_results(),
     })
 }
@@ -947,10 +945,10 @@ pub(crate) fn execute_values<T: Send>(
 /// Take `run` to its end under `plan`'s values, a slice at a time, stopping
 /// between two when `waiting` says other work waits for the project.
 fn run_values(
-    mut run: simulation::Run,
+    mut run: simlin_engine::Run,
     plan: &RunPlan,
     waiting: Option<&(dyn Fn() -> bool + Sync)>,
-) -> Result<simulation::Run, RunFailure> {
+) -> Result<simlin_engine::Run, RunFailure> {
     // Values from the start go in before the run, so initial values read
     // them; the others at their times, in order. A value from `t` holds from
     // the first step at or after `t` (`Run::run_until` stops at it, before it
@@ -1005,7 +1003,7 @@ impl Slices<'_> {
     /// Take `run` until `time` (`Run::run_until`) a slice at a time, stopping
     /// between two slices when other work waits for the project. A run is at
     /// most `RUN_SLICES` slices, whatever its specs.
-    fn run_until(&mut self, run: &mut simulation::Run, time: f64) -> Result<(), RunFailure> {
+    fn run_until(&mut self, run: &mut simlin_engine::Run, time: f64) -> Result<(), RunFailure> {
         // No step past the run's last is taken, however late `time` is.
         let target = run
             .specs()
@@ -1039,7 +1037,7 @@ pub(crate) fn build_run(
     project: &datamodel::Project,
     model_name: &str,
     own: &simlin_base::results::Specs,
-) -> Result<simulation::Run, Unbuilt> {
+) -> Result<simlin_engine::Run, Unbuilt> {
     let built = run_under(Simulation::compile(project, model_name), own, None);
     built.map(|(run, _)| run)
 }
@@ -1050,7 +1048,7 @@ fn run_under(
     compiled: simlin_base::Result<Simulation>,
     own: &simlin_base::results::Specs,
     run: Option<simlin_base::results::Specs>,
-) -> Result<(simulation::Run, Simulation), Unbuilt> {
+) -> Result<(simlin_engine::Run, Simulation), Unbuilt> {
     let simulation = compiled.map_err(Unbuilt::Compile)?;
     let run = run.unwrap_or_else(|| simulation.specs().clone());
     if let Some(reason) = over_budget(&run, simulation.row_len(), own) {
@@ -1310,9 +1308,8 @@ fn refusal_reason(
                 && (d.model.is_empty() || simlin_base::canonicalize(&d.model) == model)
         })
         .map(|d| {
-            let variable = d.owner.as_deref().or(d.variable.as_deref());
             let reason = d.reason().unwrap_or_else(|| d.code().description());
-            match variable {
+            match &d.variable {
                 Some(variable) => format!("{variable}: {reason}"),
                 None => reason.to_string(),
             }

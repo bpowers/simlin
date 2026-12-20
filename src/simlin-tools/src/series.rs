@@ -209,12 +209,8 @@ pub(crate) fn scale_in_run(
                 .or(default.as_deref()),
             None => None,
         };
-        text.and_then(|text| {
-            simlin_base::ast::Expr0::new(text, simlin_base::lexer::LexerType::Equation)
-                .ok()
-                .flatten()
-        })
-        .map_or(0.0, |equation| scale_of_a_sum(&equation, &reaches))
+        text.and_then(|text| simlin_base::ast::Expr0::new(text).ok().flatten())
+            .map_or(0.0, |equation| scale_of_a_sum(&equation, &reaches))
     };
     match var {
         datamodel::Variable::Stock(stock) => {

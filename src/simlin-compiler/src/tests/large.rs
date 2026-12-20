@@ -58,6 +58,14 @@ fn sizes_past_what_there_is_a_number_for() {
             "has 4000000000 elements",
         ),
     ]);
+    // Once there is no room there is none for the rest, and saying so once is enough.
+    let text = "dim A = 65536\nx[A,A] = 1\ny[A,A] = 2\nz[A,A] = x[A,A]";
+    let found = compile(text, Limits::default()).unwrap_err();
+    let told: Vec<_> = found
+        .iter()
+        .map(|f| (f.kind, f.variable.as_deref()))
+        .collect();
+    assert_eq!(told, [(TooLarge, Some("x"))]);
     // Only counted, which takes no room.
     check_with(
         "dim A = 65536\ndim C = 65537\np[A] = 1\nr[C] = 1",
@@ -73,13 +81,13 @@ fn what_there_is_no_room_for() {
         numbers: 10_000,
         ..Limits::default()
     };
-    let head = "dim H = 100\ndim I = 40\nh[H] = TIME\ni[I] = TIME\n";
+    let head = "dim Hun = 100\ndim Four = 40\nh[Hun] = TIME\ni[Four] = TIME\n";
     let refuse =
         |text: &str| refuse_within(limits, &[(&format!("{head}{text}"), TooLarge, TOO_LARGE)]);
     let run = |text: &str| assert!(compile(&format!("{head}{text}"), limits).is_ok(), "{text}");
-    run("x[H,I] = TIME");
+    run("x[Hun,Four] = TIME");
     // Many that fit, but not together.
-    refuse("x[H,I] = TIME\ny[H,I] = TIME\nz[H,I] = TIME");
+    refuse("x[Hun,Four] = TIME\ny[Hun,Four] = TIME\nz[Hun,Four] = TIME");
     // Models in models twice over.
     let doubled = |n: usize| {
         (0..n)
@@ -89,32 +97,35 @@ fn what_there_is_no_room_for() {
     run(&format!("module top = m0\n{}model m4\nx = 1", doubled(4)));
     refuse(&format!("module top = m0\n{}model m20\nx = 1", doubled(20)));
     // What an equation works with on the way.
-    run("x[H] = h[H] * 2 + h[H]");
-    refuse(&format!("x[H,I] = {}", ["h[H] * i[I]"; 4].join(" + ")));
+    run("x[Hun] = h[Hun] * 2 + h[Hun]");
+    refuse(&format!(
+        "x[Hun,Four] = {}",
+        ["h[Hun] * i[Four]"; 4].join(" + ")
+    ));
     // Terms of one long equation, and the same for each element that waits for
     // another.
     let long = |n: usize| vec!["TIME"; n].join(" * ");
     run(&format!("x = {}", long(500)));
-    run(&format!("x[I] = x[I - 1] + {}", long(5)));
-    refuse(&format!("x[I] = x[I - 1] + {}", long(90)));
+    run(&format!("x[Four] = x[Four - 1] + {}", long(5)));
+    refuse(&format!("x[Four] = x[Four - 1] + {}", long(90)));
     refuse(&format!(
-        "x[H] = 1\n{}",
+        "x[Hun] = 1\n{}",
         (1..=30)
             .map(|k| format!("z{k} = {}", long(100)))
             .collect::<Vec<_>>()
             .join("\n")
     ));
     // Each may wait for any other.
-    refuse("x[H] = IF H = 1 THEN 1 ELSE x[TIME]");
+    refuse("x[Hun] = IF H = 1 THEN 1 ELSE x[TIME]");
     // Each waits for all of those before.
-    refuse("x[H,I] = IF H = 1 THEN 1 ELSE SUM(x[H - 1,*])");
+    refuse("x[Hun,Four] = IF H = 1 THEN 1 ELSE SUM(x[H - 1,*])");
 }
 
 /// 20 by 30 points, gone through at once and by place: in one order, so with
 /// the same bits.
 #[test]
 fn a_reduction_in_a_loop_gives_the_same_bits() {
-    let head = "run 0 to 1 by 1\ndim D = 20\ndim E = 30\ndim F = 3\ndim O = 1\nw[E] = E + TIME\nx[D] = D\nm[D,E] = D * 1000 + E + TIME\nn[E,D] = E * 1000 + D\nk[F] = F\no[O] = 2\n";
+    let head = "run 0 to 1 by 1\ndim D = 20\ndim E = 30\ndim F = 3\ndim O = 1\nw[E] = E + TIME\nx[D] = D\nm[D,E] = D * 1000 + E + TIME\nn[E,D] = E * 1000 + D\nk[F] = F\none[O] = 2\n";
     let rows = [
         "y = SUM(x[*] * w[*])",
         "y = SUM(1 / (x[*] + w[*] * 0.1)) - TIME * 0",
@@ -150,11 +161,11 @@ fn a_reduction_in_a_loop_gives_the_same_bits() {
         // What stays the same in the loop, and what is wanted by two equations.
         "y = SUM(EXP(-x[*]) * w[*])\nz = SUM(EXP(-x[*]) * w[*]) / 2",
         "y = SUM(EXP(-x[*] / k[2]) + w[*])",
-        "stock y = 0 + f\nf = SUM(x[*] / w[*])",
+        "stock y = 0 + in\nin = SUM(x[*] / w[*])",
         // A dimension of one element in front has only the one place to go
         // along.
-        "y = SUM(o[*] * x[*] / w[*])",
-        "y[D] = SUM(o[*] / w[*] * x)",
+        "y = SUM(one[*] * x[*] / w[*])",
+        "y[D] = SUM(one[*] / w[*] * x)",
         "y = SUM(VECTOR SELECT(k[*] > 1, k[*] * TIME, 0, 0, 0) * x[*] / w[*])",
     ];
     let bits = |text: &str, limits: Limits| {
@@ -213,7 +224,7 @@ fn a_reduction_in_a_loop_gives_the_same_bits() {
 fn every_pair_of_many_takes_little_memory() {
     for text in [
         "dim D = 5000\ndim E = 5000\nw[E] = E + TIME\nz[D] = D\nx[D] = D\ny[D] = SUM(IF w[*] > x * z THEN w[*] - x ELSE 0)\nt = SUM(ABS(x[*] - w[*] * 2 + z[*]))",
-        "dim O = 1\ndim D = 5000\ndim E = 5000\no[O] = 2\nw[E] = E + TIME\nx[D] = D\ny = SUM(o[*] * x[*] * w[*])",
+        "dim O = 1\ndim D = 5000\ndim E = 5000\none[O] = 2\nw[E] = E + TIME\nx[D] = D\ny = SUM(one[*] * x[*] * w[*])",
     ] {
         let (compiled, _) = compile(text, Limits::default()).unwrap();
         let p = compiled.program();

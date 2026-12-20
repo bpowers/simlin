@@ -10,7 +10,7 @@ mod allocate;
 use std::cell::Cell;
 use std::ops::Range;
 
-use crate::arithmetic::{binary, pulse, ramp, sshape, truthy, unary};
+use crate::arithmetic::{binary, from_library, pulse, ramp, sshape, truthy, unary};
 use crate::belt::{self, Belts, Shape};
 use crate::ir::{ArrayFunction, Binary, Reducer, Ternary};
 use crate::program::{A, B, C, Code, Instruction, NAN_AT, NOWHERE};
@@ -345,7 +345,7 @@ pub fn reduced(reducer: Reducer, xs: impl ExactSizeIterator<Item = f64> + Clone)
         Reducer::Mean => all / count,
         Reducer::Stddev => {
             let mean = all / count;
-            let squares = xs.fold(0.0, |s, x| s + (x - mean).powf(2.0));
+            let squares = xs.fold(0.0, |s, x| s + (x - mean) * (x - mean));
             (squares / count).sqrt()
         }
         _ => all,
@@ -397,7 +397,10 @@ fn select(m: &Memory, i: &Instruction, places: &[u32]) {
                 let one = |&(s, x): &(f64, f64)| if weighs { s * x } else { x };
                 reduced(reducer, picked.iter().map(one))
             }
-            None if how.round() == 5.0 => picked.iter().map(|&(s, x)| x.powf(s)).product(),
+            None if how.round() == 5.0 => picked
+                .iter()
+                .map(|&(s, x)| from_library(x.powf(s)))
+                .product(),
             None => f64::NAN,
         };
         m[(i.d + k) as usize].set(found);

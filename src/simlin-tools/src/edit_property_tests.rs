@@ -18,8 +18,8 @@ use serde_json::{Value, json};
 use crate::test_support::Host;
 use crate::{Session, ToolOutput};
 use simlin_base::datamodel::{self, Variable};
-use simlin_engine::db::DiagnosticSeverity;
-use simlin_engine::simulation::Compilation;
+use simlin_engine::Compilation;
+use simlin_engine::DiagnosticSeverity;
 use simlin_engine::test_common::TestProject;
 
 struct Rng(u64);
@@ -255,9 +255,9 @@ fn judge(project: &datamodel::Project) -> Judged {
     let mut non_finite = BTreeSet::new();
     let run = compilation.simulation().and_then(|s| s.run());
     let simulates = match run {
-        Ok(mut vm) => match vm.run_to_end() {
+        Ok(mut run) => match run.run_to_end() {
             Ok(()) => {
-                let results = vm.into_results();
+                let results = run.into_results();
                 let rows: Vec<&[f64]> = results.iter().collect();
                 for (key, &offset) in &results.offsets {
                     if key.as_str().starts_with('$') {

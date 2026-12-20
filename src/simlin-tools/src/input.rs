@@ -62,12 +62,12 @@ pub(crate) const MAX_EQUATION_DEPTH: usize = 100;
 /// bound, which [`MAX_EQUATION_DEPTH`] is measured in. A token the lexer
 /// refuses is passed over: the parser reports it.
 pub(crate) fn equation_depth(text: &str) -> usize {
-    use simlin_base::lexer::{Lexer, LexerType, Token};
+    use simlin_base::lexer::{Lexer, Token};
     let mut operators = 0;
     let mut open: Vec<usize> = Vec::new();
     let (mut at, mut deepest) = (0usize, 0usize);
     let mut previous: Option<Token<'_>> = None;
-    for token in Lexer::new(text, LexerType::Equation).flatten() {
+    for token in Lexer::new(text).flatten() {
         let (_, token, _) = token;
         match token {
             Token::If

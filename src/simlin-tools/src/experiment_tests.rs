@@ -324,7 +324,7 @@ fn a_run_of_one_row_is_read_by_every_tool() {
 }
 
 /// A run whose clock's last place is coarser than its DT is the whole run:
-/// it is taken in slices counted in steps, as the VM counts them, so it
+/// it is taken in slices counted in steps, as the engine counts them, so it
 /// ends however many of its steps share one time. Each call answers within
 /// a deadline on its own thread, so a run that never ends fails here rather
 /// than hanging the suite.

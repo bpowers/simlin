@@ -6,10 +6,9 @@ use super::*;
 use crate::ast::{BinaryOp, Expr0, IndexExpr0, UnaryOp};
 use crate::builtins::{Loc, UntypedBuiltinFn};
 use crate::common::{ErrorCode, RawIdent};
-use crate::lexer::LexerType;
 
 fn parse_eq(input: &str) -> Result<Option<Expr0>, Vec<EquationError>> {
-    parse(input, LexerType::Equation)
+    parse(input)
 }
 
 // ============================================================================
@@ -2017,7 +2016,7 @@ fn test_multiple_subscripts_with_ranges() {
 fn is_read_back(equation: Result<Option<Expr0>, Vec<EquationError>>) {
     let equation = equation.expect("it is read").expect("it is there");
     let printed = crate::ast::print_eqn(&equation);
-    let again = Expr0::new(&printed, LexerType::Equation);
+    let again = Expr0::new(&printed);
     let again = again.unwrap_or_else(|wrong| panic!("{wrong:?}: {printed}"));
     assert_eq!(again.unwrap().strip_loc(), equation.strip_loc());
 }
@@ -2043,7 +2042,7 @@ fn what_is_too_deep_is_said() {
         ] {
             let of = |n: usize| {
                 let text = format!("{}a{}", open.repeat(n), close.repeat(n));
-                Expr0::new(&text, LexerType::Equation)
+                Expr0::new(&text)
             };
             let wrong = of(100_000).expect_err("it is too deep").remove(0);
             assert_eq!(wrong.details.as_deref(), Some("this is nested too deeply"));
@@ -2062,7 +2061,7 @@ fn what_is_too_deep_is_said() {
         for operator in ["+", "-", "*", "/", "//", "mod", "and", "or", "=", "<"] {
             let of = |n: u32| {
                 let text = format!("{}a", format!("a {operator} ").repeat(n as usize));
-                Expr0::new(&text, LexerType::Equation)
+                Expr0::new(&text)
             };
             let wrong = of(100_000).expect_err("it is too tall").remove(0);
             assert_eq!(
@@ -2075,10 +2074,10 @@ fn what_is_too_deep_is_said() {
             );
         }
         let transposed = format!("a{}", "'".repeat(100_000));
-        assert!(Expr0::new(&transposed, LexerType::Equation).is_err());
+        assert!(Expr0::new(&transposed).is_err());
         // The two add up along a way to a leaf, and side by side they do not.
         let half = "a + ".repeat(TALLEST as usize / 2);
-        let nested = |text: &str| Expr0::new(text, LexerType::Equation);
+        let nested = |text: &str| Expr0::new(text);
         assert!(nested(&format!("({half}a) + {half}a")).is_err());
         assert!(nested(&format!("a + ({half}a) + f({half}a)")).is_ok());
     });

@@ -236,8 +236,7 @@ fn breaches(
             }
             (0..members.len())
                 .filter(|&i| {
-                    members[i].rel[k].abs()
-                        >= largest * (1.0 - simlin_engine::ltm_dominance::LEAD_TIE)
+                    members[i].rel[k].abs() >= largest * (1.0 - super::super::dominance::LEAD_TIE)
                 })
                 .collect()
         };
@@ -1910,7 +1909,7 @@ fn an_analysis_that_is_not_every_loop_says_so() {
         let simulation = Compilation::new(&project, "main").simulation().unwrap();
         let mut run = simulation.run().unwrap();
         run.run_to_end().unwrap();
-        let found = simulation.loops_of(&run.history().unwrap(), &mut || goes_on);
+        let found = simulation.loops_of(&run.history(), &mut || goes_on);
         kept(found.unwrap(), &project.models[0])
     };
     let told = |analysis: &LoopAnalysis| note(analysis, None, 12, &[]).unwrap_or_default();
@@ -2147,19 +2146,9 @@ fn a_model_that_does_not_simulate_is_refused_with_the_reason() {
     assert!(message.contains("does not simulate"), "{message}");
 }
 
-/// A loop's polarity is one type from a run and from structure, so the name
-/// an answer gives it is one mapping: each of the engine's polarities to its
-/// own name, none to another's.
+/// Each of the engine's polarities has its own name in an answer, none another's.
 #[test]
-fn a_loops_polarity_reads_the_same_from_a_run_and_from_structure() {
-    // The structural surface's polarity is the run's type: this line is the
-    // assertion, and it stops compiling if the two part.
-    let structural: simlin_engine::db::DetectedLoopPolarity = LoopPolarity::Undetermined;
-    assert_eq!(
-        LoopPolarityName::from(structural),
-        LoopPolarityName::Undetermined
-    );
-
+fn every_polarity_of_a_loop_has_a_name() {
     // The match is exhaustive, so a polarity the engine adds fails to
     // compile here until it has a row.
     let expected = |polarity: LoopPolarity| match polarity {
@@ -2188,7 +2177,7 @@ fn a_loops_polarity_reads_the_same_from_a_run_and_from_structure() {
 ///
 /// Run with: scripts/gates.sh --nocapture the_largest_corpus_models_loops_are_analyzed_within_bounds
 #[test]
-#[ignore = "compiles World3 and C-LEARN under the LTM overlay; run under the gates profile"]
+#[ignore = "finds the loops of World3 and C-LEARN; run under the gates profile"]
 fn the_largest_corpus_models_loops_are_analyzed_within_bounds() {
     for path in [
         "../../test/metasd/WRLD3-03/wrld3-03.mdl",
@@ -2393,7 +2382,14 @@ fn a_loop_that_no_rule_scores_is_listed_and_said_to_have_no_score() {
         .map(|step| &step["variable"])
         .collect();
     assert_eq!(through, ["Students", "leaving"]);
-    assert!(!partition["dominance"].as_array().unwrap().is_empty());
+    // Until the first of those who came in are through, as many graduate at each step,
+    // and nothing leads.
+    let spans = partition["dominance"].as_array().unwrap();
+    assert_eq!(
+        (&spans[0]["to"], &spans[0]["leaders"]),
+        (&json!(3.75), &json!([]))
+    );
+    let span = &spans[1];
     let idle = &output["inactive"]["loops"];
     assert_eq!(
         (idle.as_array().unwrap().len(), idle[0].get("notScored")),
@@ -2424,9 +2420,8 @@ fn a_loop_that_no_rule_scores_is_listed_and_said_to_have_no_score() {
         "{why}"
     );
     // One that did not lead is told of what.
-    let led = &partition["dominance"][0]["leaders"][0]["loop"];
+    let led = &span["leaders"][0]["loop"];
     let other = loops[..2].iter().find(|l| l["id"] != *led).unwrap();
-    let span = &partition["dominance"][0];
     let (holds, why) = cite(json!({
         "cites": "leads", "loop": other["id"], "from": span["from"], "to": span["to"]
     }));

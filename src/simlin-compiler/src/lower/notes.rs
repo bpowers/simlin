@@ -88,7 +88,7 @@ impl Lower<'_> {
                     _ => "no equation",
                 };
                 let message = format!(
-                    "it has {missing}{what} yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and nor is what is worked out from it"
+                    "it has {missing}{what} yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on"
                 );
                 say(FindingKind::Unwritten, None, message);
             }
@@ -205,17 +205,25 @@ impl Lower<'_> {
     }
 }
 
-/// The names of an element of a variable over some dimensions, with commas
-/// between; nothing of a variable over none.
+/// The names of an element of a variable over some dimensions, one for each.
+pub fn element_names(
+    all: &crate::dims::Dims,
+    names: &crate::names::Names,
+    at: u32,
+    dims: &[Axis],
+) -> Vec<String> {
+    let on = point(at, dims).into_iter().zip(dims);
+    on.map(|(p, d)| all.element_name(d.dim, p, names)).collect()
+}
+
+/// The same with commas between; nothing of a variable over no dimension.
 pub fn element_name(
     all: &crate::dims::Dims,
     names: &crate::names::Names,
     at: u32,
     dims: &[Axis],
 ) -> String {
-    let on = point(at, dims).into_iter().zip(dims);
-    let names: Vec<String> = on.map(|(p, d)| all.element_name(d.dim, p, names)).collect();
-    names.join(",")
+    element_names(all, names, at, dims).join(",")
 }
 
 /// How many elements an array over some dimensions has.

@@ -30,31 +30,18 @@ fn install() {
     }));
 }
 
-#[cfg(target_family = "wasm")]
-extern "C" {
-    /// The functions a module has to run as it starts, which the linker puts
-    /// together: salsa's queries list themselves in them.
-    fn __wasm_call_ctors();
-}
-
-/// Make the library ready: run what it has to run as it starts, and install the
-/// panic hook so that subsequent panics stash their message in a buffer readable
-/// via `simlin_get_panic_message()`.
+/// Make the library ready: install the panic hook so that subsequent panics stash
+/// their message in a buffer readable via `simlin_get_panic_message()`.
 ///
-/// A WASM host has to call it before any other function, once after it
-/// instantiates the module.  A native one need not.
+/// A WASM host calls it before any other function, once after it instantiates the
+/// module.  A native one need not.
 //
-// Never leave the call of the start functions out.  The linker takes a module
-// that does not make it for a program that is called once, and has every export
-// make it first: 11 ms of the thousands of calls in one edit of C-LEARN.
+// Never give the library a function that runs as a module starts (what the crates
+// `inventory` and `ctor` make).  The linker takes a module that has one for a
+// program that is called once, and has every export call it first: 11 ms of the
+// thousands of calls in one edit of C-LEARN.
 #[no_mangle]
 pub extern "C" fn simlin_init() {
-    #[cfg(target_family = "wasm")]
-    // SAFETY: the linker defines it, with no arguments, and each start function
-    // is written to be run at any time before what it registers is used.
-    unsafe {
-        __wasm_call_ctors()
-    };
     install();
 }
 

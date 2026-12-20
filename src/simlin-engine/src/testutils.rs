@@ -55,21 +55,6 @@ pub fn x_model(ident: &str, variables: Vec<datamodel::Variable>) -> datamodel::M
     }
 }
 
-pub fn x_project(
-    sim_specs: datamodel::SimSpecs,
-    models: &[datamodel::Model],
-) -> datamodel::Project {
-    datamodel::Project {
-        name: "test project".to_owned(),
-        sim_specs,
-        dimensions: vec![],
-        units: vec![],
-        models: models.to_vec(),
-        source: Default::default(),
-        ai_information: None,
-    }
-}
-
 pub fn x_module(ident: &str, refs: &[(&str, &str)], units: Option<&str>) -> datamodel::Variable {
     x_module_named(ident, ident, refs, units)
 }
@@ -110,29 +95,6 @@ pub fn x_module_named(
     })
 }
 
-/// A per-element arrayed aux over one dimension: `elements` pairs each
-/// element name with that element's equation.
-pub fn x_arrayed(ident: &str, dim: &str, elements: &[(&str, &str)]) -> datamodel::Variable {
-    datamodel::Variable::Aux(datamodel::Aux {
-        ident: ident.to_string(),
-        equation: datamodel::Equation::Arrayed(
-            vec![dim.to_string()],
-            elements
-                .iter()
-                .map(|(e, eq)| (e.to_string(), eq.to_string(), None, None))
-                .collect(),
-            None,
-            false,
-        ),
-        documentation: String::new(),
-        units: None,
-        gf: None,
-        ai_state: None,
-        uid: None,
-        compat: datamodel::Compat::default(),
-    })
-}
-
 pub fn x_flow(ident: &str, eqn: &str, units: Option<&str>) -> datamodel::Variable {
     use datamodel::{Equation, Flow, Variable};
     Variable::Flow(Flow {
@@ -145,17 +107,6 @@ pub fn x_flow(ident: &str, eqn: &str, units: Option<&str>) -> datamodel::Variabl
         uid: None,
         compat: datamodel::Compat::default(),
     })
-}
-
-pub fn sim_specs_with_units(time_units: &str) -> simlin_base::datamodel::SimSpecs {
-    simlin_base::datamodel::SimSpecs {
-        start: 0.0,
-        stop: 0.0,
-        dt: Default::default(),
-        save_step: None,
-        sim_method: Default::default(),
-        time_units: Some(time_units.to_owned()),
-    }
 }
 
 /// A minimal single-stock feedback loop project used across multiple test modules.

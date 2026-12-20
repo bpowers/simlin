@@ -6,6 +6,7 @@
 //! `ALLOCATE AVAILABLE` does.
 
 use super::Memory;
+use crate::arithmetic::from_library;
 
 /// A requester's profile: the kind of its demand curve, its priority, the
 /// curve's width, and one more number that some kinds take.
@@ -113,15 +114,15 @@ fn demand(price: f64, request: f64, &[kind, priority, width, extra]: &Profile) -
         4 => {
             let z = (price - priority) / width;
             if z > 0.0 {
-                0.5 * (-z).exp()
+                0.5 * from_library((-z).exp())
             } else {
-                1.0 - 0.5 * z.exp()
+                1.0 - 0.5 * from_library(z.exp())
             }
         }
         5 if price <= 0.0 => 1.0,
         5 if priority <= 0.0 => 0.0,
         5 => {
-            let q = (priority / price).powf(extra);
+            let q = from_library((priority / price).powf(extra));
             if q.is_infinite() { 1.0 } else { q / (1.0 + q) }
         }
         _ => step,
@@ -145,7 +146,7 @@ fn normal(x: f64) -> f64 {
             -0.284496736,
             0.254829592,
         ];
-        powers.iter().fold(0.0, |sum, p| (sum + p) * t) * (-z * z).exp()
+        powers.iter().fold(0.0, |sum, p| (sum + p) * t) * from_library((-z * z).exp())
     }
     if x.is_nan() {
         x

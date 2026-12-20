@@ -3,9 +3,9 @@
 // Version 2.0, that can be found in the LICENSE file.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
 use std::fmt;
 use std::marker::PhantomData;
+use std::sync::Arc;
 use std::{error, result};
 
 use crate::ast::Loc;
@@ -14,348 +14,31 @@ use crate::ast::Loc;
 pub type DimensionName = String;
 pub type ElementName = String;
 
-// ===== Canonical-identifier string interner =====
-//
-// A global, thread-safe, de-duplicating, *non-leaking* string interner. It
-// backs all three canonical identifier newtypes so that constructing one for a
-// string that has already been seen is a hashmap probe plus an `Arc` clone --
-// no fresh `String` allocation -- and `Clone` is an atomic refcount bump.
-//
-// Why a hand-rolled interner rather than the `internment` crate: the obvious
-// choice (`internment::ArcIntern<str>`) is backed by `dashmap`, which pulls in
-// `ahash` -> `getrandom`. `getrandom` does not build for the
-// `wasm32-unknown-unknown` target without a `wasm_js` cfg, and the engine ships
-// in the libsimlin wasm bundle (`src/engine/build.sh`). The previous engine
-// dependency graph had no `getrandom` edge, so adopting `internment` would
-// break the wasm build (which is part of the pre-commit hook and CI). This
-// std-only interner avoids that entirely while preserving the same semantics
-// (dedup, O(1) clone, refcount-reclaim on last drop, thread-safe).
-
-/// The heap-allocated, refcounted payload of one interned canonical string.
-/// Held behind an `Arc`; when the last `Arc` drops, the `Drop` impl evicts the
-/// now-dead entry from the interner so the table does not grow without bound
-/// across the lifetime of a long-running process.
-struct Interned {
-    /// The shard this entry lives in, cached so `Drop` can re-lock the right
-    /// shard in O(1) without recomputing it from the hash.
-    shard: usize,
-    s: Box<str>,
-}
-
-/// Number of shards. A power of two so the shard index is a cheap mask of the
-/// hash. The interner is a process-global (`GLOBAL` below) reachable from any
-/// thread, so sharding bounds lock contention without pulling in a
-/// concurrent-map dependency.
+/// The hash map keyed by an identifier.
 ///
-/// The concurrency it bounds is NOT compilation, which runs on one thread today
-/// (measured at 0.9996 CPUs utilized). It is `layout::generate_best_layout`'s
-/// best-of-k seed fan-out -- the engine's only rayon call site -- plus any host
-/// driving several `SimlinDb`s at once.
-const INTERNER_SHARDS: usize = 64;
-
-/// One shard: a content-keyed map from string -> weak handle. A `Weak`
-/// (not `Arc`) is stored so the entry does not itself keep the payload alive;
-/// the payload is reclaimed when the last *external* `Arc` drops.
+/// Every map whose key is an identifier (`Ident<Canonical>`, `CanonicalElementName`,
+/// `CanonicalDimensionName`), a reference to one, or a key made of them is one:
+/// `scripts/lint-project.sh` refuses the other spellings. So how they hash is decided
+/// here once.
 ///
-/// Keyed with `FxHashMap` (rustc's fixed-seed FxHash) rather than the std
-/// default SipHash: identifier strings are short and the interner is on the
-/// hottest compile path (`canonicalize`/`Ident::new` -> `intern`), so the
-/// per-shard get/insert hashing is a measurable share of compile self-time.
-/// The hasher is purely a performance detail here -- the map still de-dups by
-/// string CONTENT, so which strings share a payload is unaffected.
-type Shard = rustc_hash::FxHashMap<Box<str>, std::sync::Weak<Interned>>;
-
-/// The global interner: a fixed array of independently-locked shards.
+/// Probe one with an identifier or with a `&str` of the canonical name; both find the
+/// same entry, since an identifier hashes as its string does.
 ///
-/// Shard selection hashes the key with `FxBuildHasher` (the per-shard map
-/// rehashes the key with its own FxHash hasher). `FxBuildHasher` is a
-/// zero-size, fixed-seed unit type, so there is nothing to store: the shard
-/// chosen for a given string at insert is the same shard `hash_of` recomputes
-/// for `contains` and that `Drop` recomputes for eviction. The hasher being
-/// fixed-seed (vs the old `RandomState`'s per-process random seed) only makes
-/// shard selection deterministic across runs; dedup-by-content is unchanged.
-struct Interner {
-    shards: [std::sync::Mutex<Shard>; INTERNER_SHARDS],
-}
-
-impl Interner {
-    fn global() -> &'static Interner {
-        // `std::sync::OnceLock` (std-only) lazily initializes the global.
-        static GLOBAL: std::sync::OnceLock<Interner> = std::sync::OnceLock::new();
-        GLOBAL.get_or_init(|| Interner {
-            shards: std::array::from_fn(|_| std::sync::Mutex::new(Shard::default())),
-        })
-    }
-
-    fn hash_of(&self, s: &str) -> u64 {
-        use std::hash::BuildHasher;
-        // `FxBuildHasher` is a fixed-seed zero-size unit type, so a fresh
-        // `default()` is the same hasher every call -- shard selection stays
-        // self-consistent between insert, `contains`, and eviction.
-        rustc_hash::FxBuildHasher.hash_one(s)
-    }
-
-    /// Total number of entries currently held across all shards. Test-only:
-    /// used to assert that dropping the last handle reclaims the entry (the
-    /// non-leaking invariant). Not exact under concurrency, but the unit tests
-    /// that call it use process-unique strings on a single thread.
-    #[cfg(test)]
-    fn live_entry_count(&self) -> usize {
-        self.shards.iter().map(|m| m.lock().unwrap().len()).sum()
-    }
-
-    /// Whether a specific string currently has a live interned entry.
-    /// Test-only reclaim probe.
-    #[cfg(test)]
-    fn contains(&self, s: &str) -> bool {
-        let hash = self.hash_of(s);
-        let shard_idx = (hash as usize) & (INTERNER_SHARDS - 1);
-        let shard = self.shards[shard_idx].lock().unwrap();
-        shard.get(s).map(|w| w.upgrade().is_some()).unwrap_or(false)
-    }
-
-    /// Intern `s`: return an `Arc<Interned>` shared with any live handle for the
-    /// same content, allocating a new payload only on the first sighting.
-    fn intern(&self, s: &str) -> std::sync::Arc<Interned> {
-        let hash = self.hash_of(s);
-        let shard_idx = (hash as usize) & (INTERNER_SHARDS - 1);
-        // `.unwrap()` on the shard lock: poisoning is unreachable here and in
-        // `Drop` -- the only work done while holding a shard lock is hashmap
-        // operations and the `Box`/`Arc` allocations below, none of which can
-        // unwind (allocation failure aborts), so the `Mutex` can never be
-        // poisoned.
-        let mut shard = self.shards[shard_idx].lock().unwrap();
-
-        if let Some(weak) = shard.get(s)
-            && let Some(arc) = weak.upgrade()
-        {
-            // Live entry: share it. (If `upgrade` fails the payload is mid-drop
-            // -- its `Drop` will remove the dead weak; we fall through and
-            // replace it below, which is safe because the guard in `Drop`
-            // only removes an entry whose weak still points at the dead payload.)
-            return arc;
-        }
-
-        let arc = std::sync::Arc::new(Interned {
-            shard: shard_idx,
-            s: Box::from(s),
-        });
-        // Insert (or overwrite a dead weak) keyed by an owned copy of the
-        // string. Overwriting a dead weak here is what makes the `Drop` guard
-        // (`std::ptr::eq` on the weak target) necessary for correctness.
-        //
-        // This allocates a second `Box<str>` for the map key (the payload owns
-        // the first). It is deliberately left simple: this is the cold
-        // first-sighting path (one distinct canonical string ever reaches it
-        // once), not the hot reuse path that the `upgrade()` fast path above
-        // serves, so the extra allocation does not show up in the compile
-        // profile. Sharing one allocation would mean keying the map on an
-        // `Arc<str>` cloned from the payload, trading the allocation for a
-        // second `Arc` indirection on every access -- not worth it here.
-        shard.insert(Box::from(s), std::sync::Arc::downgrade(&arc));
-        arc
-    }
-}
-
-impl Drop for Interned {
-    fn drop(&mut self) {
-        // Reclaim the table entry for this now-dead payload. Re-lock the same
-        // shard and remove the entry *only if* its weak still refers to this
-        // payload: a concurrent `intern` of the same string after our strong
-        // count hit zero may have installed a fresh `Arc` (and overwritten the
-        // weak); we must not evict that live replacement.
-        let interner = Interner::global();
-        let mut shard = interner.shards[self.shard].lock().unwrap();
-        if let Some(weak) = shard.get(self.s.as_ref()) {
-            // `Weak::as_ptr` is stable across upgrade/downgrade and identifies
-            // the payload. If it points at `self`, this entry is ours to evict.
-            if std::ptr::eq(weak.as_ptr(), self as *const Interned) {
-                shard.remove(self.s.as_ref());
-            }
-        }
-    }
-}
-
-/// Interned, de-duplicated storage for a canonical identifier string.
-///
-/// This is the single backing store for all three canonical identifier
-/// newtypes (`Ident<Canonical>`, `CanonicalElementName`,
-/// `CanonicalDimensionName`). Constructing one for a string that has already
-/// been interned is a hashmap hit plus an atomic refcount bump -- no new
-/// `String` allocation -- and `Clone` is likewise a refcount bump, so cloning
-/// identifiers (which the compiler does constantly) is O(1). Entries are
-/// reclaimed when the last handle drops (see `Drop for Interned`), so a
-/// long-lived process that compiles many distinct models does not leak.
-///
-/// The string stored here is assumed to already be in canonical form; callers
-/// canonicalize before constructing (see `Ident::new` / `from_raw`). The
-/// `_unchecked` constructors trust the caller, matching the previous
-/// `String`-backed contract.
-///
-/// ## Trait impls (and why they are manual)
-///
-/// We implement the comparison/hash traits deliberately and let the three
-/// public newtypes simply `#[derive(...)]` (which delegates to the impls here):
-/// - `Hash` is the hash of the STRING (`self.as_str().hash()`), never of the
-///   pointer or of any other per-handle number. See "Why the hash is the
-///   string's" below.
-/// - `PartialEq`/`Eq` use `Arc` pointer equality, which is value-correct
-///   precisely because the interner de-duplicates (one payload per distinct
-///   string), and is consistent with the value-based `Hash`.
-/// - `Ord`/`PartialOrd` are **lexicographic by string content**. Many
-///   `BTreeSet`/`BTreeMap` orderings and the deterministic byte-stable runlists
-///   depend on this; a pointer-address ordering would be non-deterministic
-///   across runs.
-/// - salsa: a re-executed query's memo is backdated purely by `PartialEq`
-///   (`values_equal`), so the pointer-equality `PartialEq` above is what
-///   decides whether a downstream query sees a change.
-///
-/// ## Why the hash is the string's
-///
-/// An identifier is a handle that is equal by pointer and hashed by content.
-/// Hashing it by its pointer or by an interned id would make a lookup by a
-/// handle a few instructions cheaper, and is not done, for three reasons that
-/// hold together:
-///
-/// - **A map is probed with a `&str` as well as with a handle.** The three
-///   newtypes implement `Borrow<str>`, and `Borrow` promises that the borrowed
-///   form hashes exactly as the owner does; std's `HashMap::get` relies on it
-///   and cannot check it, so a handle hashed any other way makes every `&str`
-///   probe miss, silently. The probes are the lookups whose caller holds text
-///   and no handle -- one segment of a `module·var` name, an element name out
-///   of a subscript, a name a host passed in -- and they would otherwise have
-///   to intern first: the same hash of the same bytes, plus a shard lock, a
-///   refcount round trip, and an allocation for a name nothing declares.
-/// - **Iteration order must not depend on where a string was allocated or
-///   when it was interned.** A pointer or an interning-order id differs run to
-///   run and with whatever the process compiled before, and a release build's
-///   map order is a function of its keys' hashes (see [`IdentBuildHasher`]).
-/// - **An identifier outlives every database.** Compiled simulations, results
-///   and diagnostics carry identifiers to hosts, and tests compare them across
-///   databases; `as_str`, `Display` and the lexicographic `Ord` need no
-///   context. An id interned in a salsa database is readable only through that
-///   database and reusable once the database collects it.
-///
-/// What the content hash costs is measured, not assumed: see "Identifier
-/// hashing" in `docs/design/engine-performance.md`. If a profile ever shows
-/// handle-keyed lookups worth optimizing further, the design that keeps all
-/// three properties is a content hash computed once at interning and stored in
-/// the payload, with `Borrow<str>` replaced by a `&str` probe type whose
-/// `Hash` writes the same number -- never a pointer hash.
-#[derive(Clone)]
-pub(crate) struct CanonicalStorage(std::sync::Arc<Interned>);
-
-// By hand so an identifier prints as its canonical string rather than as the
-// interned payload.
-impl fmt::Debug for CanonicalStorage {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Debug::fmt(self.as_str(), f)
-    }
-}
-
-impl CanonicalStorage {
-    /// Intern a string that is already in canonical form. A hashmap hit plus an
-    /// `Arc` refcount bump when the string has been seen before; otherwise
-    /// allocates the backing payload once.
-    fn intern(canonical: &str) -> Self {
-        CanonicalStorage(Interner::global().intern(canonical))
-    }
-
-    /// Borrow the canonical string.
-    fn as_str(&self) -> &str {
-        &self.0.s
-    }
-}
-
-impl PartialEq for CanonicalStorage {
-    fn eq(&self, other: &Self) -> bool {
-        // De-duplication guarantees one payload per distinct string, so O(1)
-        // `Arc` pointer equality is exactly value equality. (Fast path; falls
-        // back to nothing -- distinct pointers always mean distinct strings.)
-        std::sync::Arc::ptr_eq(&self.0, &other.0)
-    }
-}
-
-impl Eq for CanonicalStorage {}
-
-impl std::hash::Hash for CanonicalStorage {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        // The string's hash, exactly as `str` hashes it, so a `&str` probe of
-        // a map finds the handle (see "Why the hash is the string's" on the
-        // type). Must NOT hash the pointer.
-        self.as_str().hash(state);
-    }
-}
-
-impl PartialOrd for CanonicalStorage {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for CanonicalStorage {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        // Lexicographic by string content: runlist determinism and BTree
-        // ordering depend on this (NOT pointer address).
-        self.as_str().cmp(other.as_str())
-    }
-}
-
-/// The engine's hash map keyed by an identifier.
-///
-/// Every map whose key is an interned identifier (`Ident<Canonical>`,
-/// `CanonicalElementName`, `CanonicalDimensionName`), a reference to one, or
-/// a key made of them (a tuple, `compiler::VarRef`, `vm::ModuleKey`) is an
-/// `IdentMap`, and every such set an [`IdentSet`]: never `HashMap`, `HashSet`
-/// or the `Fx` aliases. One spelling is what keeps the hasher a decision made
-/// once ([`IdentBuildHasher`]); `scripts/lint-project.sh` refuses the others
-/// wherever the key type is written down. The engine's working maps keyed by a
-/// canonical name held as a `String` or a `&str` (the compiler's name table,
-/// the dependency graph's) are spelled with the alias too, so that the
-/// `rustc_hash` types are named here and nowhere else in the compiler.
-///
-/// Probe one with a handle or with a `&str` of the canonical name; both find
-/// the same entry.
-///
-/// The cost, stated because it is the reason this is not every map's hasher:
-/// FxHash is not keyed, so an adversary who chooses the KEYS can force
-/// collisions, and the keys here are variable names out of a model file. Every
-/// engine entry point today compiles a model on behalf of the person who
-/// supplied it -- the CLI, the local MCP and viewer servers, pysimlin, and the
-/// browser's wasm bundle -- so a collision attack costs the attacker their own
-/// compile. Do not extend this alias to a map keyed by input from a party other
-/// than the one paying for the work.
+/// In a release build the hash has no key of its own, so whoever chooses the names can
+/// make them collide, and these are names out of a model file. A model is worked on for
+/// the person who gave it, who can slow down only their own work. Do not use it for a
+/// map whose keys come from anyone else.
 pub type IdentMap<K, V> = std::collections::HashMap<K, V, IdentBuildHasher>;
 
-/// The set twin of [`IdentMap`]: the engine's hash set of identifiers, under
-/// the same hasher and the same rule.
-pub type IdentSet<K> = std::collections::HashSet<K, IdentBuildHasher>;
-
-/// How [`IdentMap`] and [`IdentSet`] hash: FxHash in a release build, std's
-/// randomly keyed SipHash in a build with debug assertions.
+/// How [`IdentMap`] hashes: as std does, with a random key in a build with debug
+/// assertions and with none in a release build.
 ///
-/// **Release: FxHash.** Identifier lookups are the compiler's densest
-/// operation -- a name resolution per AST node, per element, per fragment --
-/// and SipHash over a short string costs several times what FxHash does. It
-/// is unkeyed, so a map's iteration order is a function of its keys and the
-/// order they were inserted in, the same in every process.
-///
-/// **Debug assertions on (tests, the `gates` profile): a fresh random key per
-/// map.** A value salsa caches must not depend on a map's iteration order
-/// (sort first), and what holds the engine to that is the determinism suites
-/// (`db::fragment_determinism_tests`, `db::diagnostic_determinism_tests`,
-/// `simlin-tests/tests/integration/build_determinism.rs`), which build the same thing
-/// repeatedly and compare. They detect an order that leaked only if the order
-/// actually differs from one build to the next, and under an unkeyed hasher it
-/// does not: `multi_table_fragment_is_stable_across_fresh_databases` passes
-/// with the sort it pins deleted. So the builds the tests run in keep the
-/// random key, and the builds users run keep the speed and an order that
-/// cannot vary even where a sort is missing.
-///
-/// A named type rather than a `cfg`-switched alias of the two std/rustc-hash
-/// states, so that `IdentMap` is one type in every build: a `HashMap::new()`
-/// or an `FxHashMap` handed where an `IdentMap` is expected is a compile
-/// error under both configurations, not under one of them.
+/// What a person is given must not depend on a map's order, and the tests that hold us
+/// to that make the same thing twice and compare
+/// (`simlin-tests/tests/integration/build_determinism.rs`). They see an order that got
+/// out only if it differs from one map to the next, which it does only under a random
+/// key. In a release build it is a function of the keys, so that it cannot vary even
+/// where a sort is missing.
 #[derive(Clone, Default)]
 pub struct IdentBuildHasher {
     #[cfg(debug_assertions)]
@@ -363,10 +46,7 @@ pub struct IdentBuildHasher {
 }
 
 impl std::hash::BuildHasher for IdentBuildHasher {
-    #[cfg(debug_assertions)]
     type Hasher = std::hash::DefaultHasher;
-    #[cfg(not(debug_assertions))]
-    type Hasher = rustc_hash::FxHasher;
 
     #[cfg(debug_assertions)]
     fn build_hasher(&self) -> Self::Hasher {
@@ -375,47 +55,22 @@ impl std::hash::BuildHasher for IdentBuildHasher {
 
     #[cfg(not(debug_assertions))]
     fn build_hasher(&self) -> Self::Hasher {
-        rustc_hash::FxHasher::default()
+        std::hash::DefaultHasher::new()
     }
 }
 
-/// A canonicalized identifier - guaranteed to be in canonical form (OLD - being replaced)
-///
-/// Canonical form means:
-/// - Lowercase
-/// - Spaces/newlines replaced with underscores
-/// - Dots outside quotes replaced with middle dot (·)
-/// - Properly handles quoted sections
-///
-/// A raw, non-canonicalized identifier as it appears in source.
+/// An identifier as it is written.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RawIdent(String);
 
-/// A canonicalized dimension name
-///
-/// Backed by interned, de-duplicated storage (see [`CanonicalStorage`]): the
-/// derived `PartialEq`/`Eq`/`Hash`/`Ord`/`PartialOrd` all delegate to that
-/// handle's manual impls (value equality + value hash + lexicographic order),
-/// so the observable behavior is identical to the old `String` backing while
-/// construction and clone avoid allocation.
+/// The name of a dimension in canonical form ([`canonicalize`]).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct CanonicalDimensionName(CanonicalStorage);
+pub struct CanonicalDimensionName(Arc<str>);
 
-/// A raw dimension name as it appears in source
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct RawDimensionName(String);
-
-/// A canonicalized element name (dimension element)
-///
-/// Backed by interned, de-duplicated storage (see [`CanonicalStorage`]); the
-/// derived trait impls delegate to that handle, matching the old `String`
-/// backing's behavior without per-construction allocation.
+/// The name of an element of a dimension in canonical form, or those of one element of
+/// several dimensions together ([`CanonicalElementName::from_parts`]).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct CanonicalElementName(CanonicalStorage);
-
-/// A raw element name as it appears in source
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct RawElementName(String);
+pub struct CanonicalElementName(Arc<str>);
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
 pub enum ErrorCode {
@@ -424,7 +79,6 @@ pub enum ErrorCode {
     XmlDeserialization,
     VensimConversion,
     ProtobufDecode,
-    InvalidToken,
     UnrecognizedEof,
     UnrecognizedToken,
     ExtraToken,
@@ -435,88 +89,21 @@ pub enum ErrorCode {
     BadBuiltinArgs,
     EmptyEquation,
     BadModuleInputDst,
-    BadModuleInputSrc,
     NotSimulatable,
     BadTable,
     BadSimSpecs,
-    /// No producer since GH #568 deleted `model.rs`'s second dependency walk,
-    /// which was the only site that raised it (on a `\·`-prefixed dependency).
-    /// The salsa dependency extraction never had an equivalent check, so this
-    /// was already unreachable from every production compile; deleting the walk
-    /// made it unreachable from every path. Kept because `ErrorCode` is mapped
-    /// to a numbered FFI enum (`src/core/errors.ts`, `src/engine/src/errors.ts`)
-    /// and removing a discriminant renumbers its successors. Reinstating the
-    /// check belongs in `db::var_fragment`'s dependency walk, not here.
-    NoAbsoluteReferences,
     CircularDependency,
-    ArraysNotImplemented,
-    MultiDimensionalArraysNotImplemented,
     BadDimensionName,
     BadModelName,
     MismatchedDimensions,
-    ArrayReferenceNeedsExplicitSubscripts,
     DuplicateVariable,
     UnknownDependency,
-    VariablesHaveErrors,
     UnitDefinitionErrors,
     Generic,
-    NoAppInUnits,
-    NoSubscriptInUnits,
-    NoIfInUnits,
-    NoUnaryOpInUnits,
-    BadBinaryOpInUnits,
-    NoConstInUnits,
     ExpectedInteger,
-    ExpectedIntegerOne,
     DuplicateUnit,
-    /// No producer, for the same reason and with the same caveat as
-    /// [`ErrorCode::NoAbsoluteReferences`]: the deleted walk raised it when a
-    /// dotted `submodel·output` dependency named a non-module variable.
-    ExpectedModule,
-    ExpectedIdent,
     UnitMismatch,
-    TodoWildcard,
-    TodoStarRange,
-    TodoRange,
-    TodoArrayBuiltin,
-    CantSubscriptScalar,
-    DimensionInScalarContext,
     BadOverride,
-    UnsupportedForSerialization,
-    // NOTE: `ErrorCode` is a pure-Rust runtime type. It is NOT part of
-    // `project_io.proto` / `project_io.gen.rs` (verified by grep: the proto
-    // has no `ErrorCode`), so it is never serialized and new variants may be
-    // appended freely. Keep additions at the END of the enum anyway, to keep
-    // the existing discriminants stable for any in-memory consumers.
-    DuplicateMacroName,
-    /// A standalone lookup-only table (a graphical function with no driving
-    /// input) was referenced bare -- without applying it to an argument. A
-    /// table has no scalar value of its own; it must be called, e.g.
-    /// `LOOKUP(my_table, x)` or `my_table(x)` (issue #606).
-    LookupReferencedWithoutArgument,
-    /// A conveyor stock has no non-leakage outflow (no outflows at all, or every
-    /// outflow is `<leak/>`-marked). A conveyor needs one primary outflow that
-    /// the belt drives (docs/design/conveyors.md).
-    ConveyorWithoutOutflow,
-    /// A conveyor is present under RK2/RK4 integration. The slat model is
-    /// defined per-DT and has no meaning under Runge-Kutta substeps, so
-    /// conveyors require Euler (docs/design/conveyors.md).
-    ConveyorNonEulerMethod,
-    /// A queue is directly upstream of a non-discrete conveyor
-    /// (docs/design/conveyors.md).
-    ConveyorQueueUpstreamNotDiscrete,
-    /// A conveyor's transit time (`<len>`) is not positive at compile time
-    /// (docs/design/conveyors.md).
-    ConveyorTransitNotPositive,
-    /// A conveyor's latched transit time implies more belt slats
-    /// (`round(transit/dt)`) than the engine will allocate. The slat count sizes
-    /// the belt `Vec`; an enormous `transit/dt` (a hostile or typo'd `<len>`)
-    /// would otherwise request an unbounded allocation -- a `usize`-saturating
-    /// count panics `vec![0.0; usize::MAX]` -> host abort under `panic = "abort"`,
-    /// and a merely-huge finite one OOMs. Rejected loudly at belt init / latch
-    /// time rather than silently saturating the belt geometry (see
-    /// `conveyor::MAX_SLATS_PER_BELT`, docs/design/conveyors.md).
-    ConveyorTransitTooLong,
     /// A conveyor's transit time is not an integer multiple of DT; the belt is
     /// DT-quantized to the nearest whole slat count. Warning-level
     /// (docs/design/conveyors.md).
@@ -527,149 +114,12 @@ pub enum ErrorCode {
     /// A leak's fraction is a number below 0 or above 1, and counts as the nearer of
     /// the two.
     ConveyorLeakFractionOutsideRange,
-    /// LTM analysis was requested on a model containing conveyors; the belt's
-    /// internal dynamics are not scored as INTEG. Warning-level
-    /// (docs/design/conveyors.md).
-    ConveyorLtmDegraded,
-    /// Another equation references a conveyor-driven flow (the primary outflow
-    /// or a leak flow) by name. The conveyor pass runs after the flows phase, so
-    /// such a reader would read the pre-pass placeholder 0 rather than the
-    /// belt-driven rate. Rejected loudly rather than silently mis-computed
-    /// (docs/design/conveyors.md).
-    ConveyorDrivenFlowRead,
-    /// A conveyor stock reached the ordinary compile path without being expanded
-    /// by the special-stock build path. An INTERNAL invariant guard, not a model
-    /// limitation: a conveyor model is routed through
-    /// `queue_compile::compile_sim`, which expands it. Any other path would integrate
-    /// the belt as a plain stock and silently mis-simulate, so it is rejected
-    /// (docs/design/conveyors.md).
-    ConveyorNotExpanded,
-    /// A conveyor inflow requests an `isee:spreadflow` placement whose runtime
-    /// wiring is not yet available (`dist` needs the distribution graphical
-    /// function evaluated per slat; `source` needs upstream-leak coupling).
-    /// Rejected loudly rather than silently placed at the entry
-    /// (docs/design/conveyors.md).
-    ConveyorSpreadflowUnsupported,
-    /// An arrayed conveyor stock (or one of its driven flows) is declared over a
-    /// dimension the project does not define, so the per-element belt layout
-    /// cannot be resolved. An internal-consistency guard on the arrayed-conveyor
-    /// expansion (docs/design/conveyors.md).
-    ConveyorArrayedDimensionUnresolved,
-    /// An equation uses a conveyor stock as a **container** in a form that cannot
-    /// be lowered. The supported forms -- `SUM`/`MIN`/`MAX`/`MEAN`/`STDDEV`/`SIZE`
-    /// over a single belt, and `conv[j]` for a compile-time-constant slat index --
-    /// are rewritten to synthesized hidden stocks the passes publish at step
-    /// start. What stays rejected is a reducer over an
-    /// EXPRESSION involving the belt, a dynamic slat index, a range/wildcard over
-    /// slats, and a bare arrayed-conveyor reducer other than `SUM`: the belt lives
-    /// in a side table with a runtime-dynamic length, not in the fixed-dimension
-    /// data buffer. Rejected loudly rather than silently mis-resolving (`SIZE` ->
-    /// 1, `MEAN` -> the belt total) or erroring opaquely
-    /// (docs/design/conveyors.md).
-    ConveyorContainerAccessUnsupported,
-    /// A queue stock reached the ordinary compile path without being expanded by
-    /// the special-stock build path. An INTERNAL invariant guard: a queue model is
-    /// routed through `queue_compile::compile_sim`; any other path would integrate the FIFO as a plain stock and silently
-    /// mis-simulate, so it is rejected (mirrors [`ConveyorNotExpanded`],
-    /// docs/design/queues.md).
-    QueueNotExpanded,
-    /// A queue is present under RK2/RK4 integration. The per-DT admit-then-serve
-    /// batch model is defined per-DT and has no meaning under Runge-Kutta
-    /// substeps, so queues require Euler (mirrors [`ConveyorNonEulerMethod`],
-    /// docs/design/queues.md).
-    QueueNonEulerMethod,
-    /// Another equation references a queue-driven outflow by name. The queue pass
-    /// runs after the flows phase, so such a reader would read the pre-pass
-    /// placeholder 0 rather than the served rate. Rejected loudly rather than
-    /// silently mis-computed (mirrors [`ConveyorDrivenFlowRead`],
-    /// docs/design/queues.md). The structural
-    /// `<inflow>`/`<outflow>` stock linkage is NOT a reference and is not caught
-    /// here: a stock fed by the driven outflow via INTEG is correct (the Stocks
-    /// phase runs after the pass).
-    QueueDrivenFlowRead,
-    /// An `<overflow/>` marker appears on a flow that is NOT a queue outflow, or on
-    /// a queue's FIRST (highest-priority) outflow. XMILE (§4.3) allows `<overflow/>`
-    /// only on a queue outflow, and never on the first one: an overflow is by
-    /// definition a lower-priority sibling that activates when a higher-priority
-    /// outflow is blocked (docs/design/queues.md). Rejected loudly at
-    /// queue-expansion time.
-    QueueOverflowNotOnQueue,
-    /// LTM (Loops That Matter) analysis was requested on a model containing a
-    /// queue. A queue is a stock with non-INTEG dynamics (a FIFO of batches),
-    /// so the flow-to-stock link score, which treats the stock's net flow as
-    /// its rate of change, and any score touching the queue may be wrong. Emitted as a
-    /// Warning naming the queue, mirroring `ConveyorLtmDegraded`
-    /// (docs/design/queues.md).
-    QueueLtmDegraded,
     /// A stock's inflow or outflow list names one flow more than once. The
     /// engine integrates each flow once (`datamodel::distinct_stock_flows`,
     /// the engine's rule, unverified against Stella and Vensim), so the
     /// simulated model is not a naive sum over the list as written. Emitted
     /// as a Warning naming the stock and the repeated flows.
     RepeatedStockFlow,
-    /// A conveyor stock is defined in a model that is NOT the main model -- a
-    /// module-referenced sub-model, or a model defined but never instantiated.
-    /// Conveyor expansion (`conveyor_compile::expand_conveyors`) rewrites only the
-    /// main model, so a conveyor anywhere else can never be expanded and would
-    /// otherwise trip the internal [`ConveyorNotExpanded`] guard with an
-    /// engine-internal message. Support for conveyors inside sub-models is a
-    /// deferred feature, not an engine bug, so it is rejected up front with the
-    /// offending stock's name and model rather than the internal invariant error.
-    /// The spec does not yet state the limitation anywhere; GH #940 tracks writing
-    /// it down, and `test/conveyors/sir_social_distancing_mixnot.stmx` is the
-    /// real-world fixture it blocks (GH #941).
-    ConveyorInSubmodelUnsupported,
-    /// A queue stock is defined in a model that is NOT the main model. Queue
-    /// simulation is currently supported only in the main model (mirrors
-    /// [`ConveyorInSubmodelUnsupported`]; undocumented in the spec, GH #940).
-    QueueInSubmodelUnsupported,
-    /// A queue outflow OTHER THAN the primary (first, highest-priority) feeds a
-    /// conveyor -- an `<overflow/>` sibling or a second ordinary outflow whose
-    /// destination is a conveyor stock. Only a queue's first outflow may feed a
-    /// conveyor (docs/design/queues.md): the combined queue-conveyor pass
-    /// couples exactly the primary, so a secondary conveyor destination is neither
-    /// discipline-guarded nor served under the batch rules. The spec sketches an
-    /// overflow-to-conveyor (§4.5) but does not define how a secondary's
-    /// redirectable budget interleaves with a (possibly distinct) second belt's
-    /// admission budget, so it is rejected loudly at coupling-detection time rather
-    /// than silently mis-accounted (which desyncs the queue FIFO / belt stock from
-    /// its side table). Fires whether the destination conveyor is discrete or
-    /// continuous, and whether the secondary is an overflow or an ordinary outflow.
-    QueueSecondaryOutflowToConveyor,
-    /// A conveyor stock has more than one NON-leak outflow. The slat model has
-    /// exactly one primary (belt-end) outflow that the belt drives, plus any
-    /// number of `<leak/>`-marked leakage flows; a second plain outflow has no
-    /// place in the model (docs/design/conveyors.md). Left unhandled it
-    /// would stay an ordinary equation-driven outflow of the expanded INTEG
-    /// stock: the Stocks phase drains the stock by that rate while the belt side
-    /// table never sheds the material, so the reported stock diverges below the
-    /// belt total permanently. Rejected loudly at conveyor-expansion time,
-    /// naming the conveyor, its primary outflow, and every extra non-leak
-    /// outflow (mark the extras with `<leak/>` if leakage was intended).
-    ConveyorMultipleNonLeakOutflows,
-    /// One stock carries BOTH a `<conveyor>` block and a `<queue/>` marker. XMILE
-    /// defines conveyors and queues as distinct stock TYPES; a stock has exactly
-    /// one type (docs/design/queues.md). The two markers are independent
-    /// optional fields the reader/proto carry side by side, and the two expansion
-    /// passes each clear only their OWN marker
-    /// (`simlin_engine::conveyor_compile::expand_conveyors` clears the conveyor block,
-    /// `simlin_engine::queue_compile::expand_queues` clears the queue marker), so a
-    /// both-marked stock would be expanded TWICE -- given both a `ConveyorPlan`
-    /// AND a `QueuePlan` over the same stock and shared outflow slot -- and the two
-    /// runtime passes would each drive the shared flow (the last writer winning
-    /// while belt and FIFO advance under different rates): silent garbage with no
-    /// diagnostic. Rejected loudly BEFORE either expansion, naming the stock.
-    StockBothConveyorAndQueue,
-    /// A conveyor stock's initial `<eqn>` is a §7.2 explicit comma-separated
-    /// init list that cannot be used as written: an entry is not a numeric
-    /// constant (the list is evaluated once at belt-init time, so only
-    /// compile-time constants are supported), or the list-initialized
-    /// conveyor's `<len>` is not a compile-time constant (the list-length
-    /// interpretation and the initial total depend on the slat count).
-    /// Rejected loudly at conveyor-expansion time rather than surfacing as
-    /// an opaque equation parse error on the stock
-    /// (docs/design/conveyors.md).
-    ConveyorInitListUnsupported,
     /// A non-apply-to-all arrayed variable has an `<element>` entry whose
     /// subscript names no declared element combination of the variable's
     /// dimensions. Every consumer of the per-element list (the compiler's
@@ -678,35 +128,6 @@ pub enum ErrorCode {
     /// key and silently DROPS an unmatched one, so a one-character typo
     /// simulates plausibly-but-wrong with no signal. Warning-level (GH #905).
     UnknownElementSubscript,
-    /// A macro-marked model's body instantiates a module (`Variable::Module`).
-    /// A cycle-safety rule, not a taste rule. `db::project_module_graph` -- the
-    /// gate every compile, diagnostic, and analysis entry point consults so a
-    /// module cycle surfaces as [`ErrorCode::CircularDependency`] rather than as
-    /// salsa's dependency-graph cycle panic -- records only EXPLICIT module
-    /// edges, because it must stay parse-free. A macro CALL is an implicit edge
-    /// it cannot see, so a macro whose body holds an explicit module targeting a
-    /// model that calls that macro closes a cycle the gate reports as absent, and
-    /// the recursive queries abort on it (fatal under `panic = "abort"`).
-    /// Rejected at `MacroRegistry::build`, which restores the invariant that
-    /// every module cycle lies in explicit edges.
-    ///
-    /// The cost is real and accepted, not zero. The shape is reachable from an
-    /// ordinary XMILE file -- the `<macro>` content model is shared with
-    /// `<model>` and the reader passes a `<module>` through unfiltered -- our own
-    /// XMILE writer round-trips it, and a project containing an ACYCLIC one
-    /// compiles and simulates correctly today. It is rejected anyway because
-    /// narrowing to only-when-cyclic would need a second reachability analysis
-    /// whose back edge (the macro call) is only discoverable by parsing every
-    /// model's equations, and because a macro is a template that has no business
-    /// instantiating a sub-model. The MDL importer cannot produce it, though not
-    /// because "Vensim macros have no modules" -- its multi-output materializer
-    /// does mint modules; the scoped macro-body context just never runs it.
-    ///
-    /// Distinct from `CircularDependency` on purpose -- the rejection covers the
-    /// acyclic case too, which is not a cycle and must not claim to be one. A
-    /// module *targeting* a macro model is unaffected; only a module *inside* one
-    /// is rejected. See `MacroRegistry::build`'s Pass 4 for the full argument.
-    MacroContainsModule,
     /// A variable's equation is nothing but the NaN literal, so the variable has
     /// no usable equation and every value it produces is NaN.
     ///
@@ -784,7 +205,6 @@ impl fmt::Display for ErrorCode {
             XmlDeserialization => "xml_deserialization",
             VensimConversion => "vensim_conversion",
             ProtobufDecode => "protobuf_decode",
-            InvalidToken => "invalid_token",
             UnrecognizedEof => "unrecognized_eof",
             UnrecognizedToken => "unrecognized_token",
             ExtraToken => "extra_token",
@@ -794,74 +214,27 @@ impl fmt::Display for ErrorCode {
             UnknownBuiltin => "unknown_builtin",
             BadBuiltinArgs => "bad_builtin_args",
             EmptyEquation => "empty_equation",
-            BadModuleInputSrc => "bad_module_input_src",
             BadModuleInputDst => "bad_module_input_dst",
             NotSimulatable => "not_simulatable",
             BadTable => "bad_table",
             BadSimSpecs => "bad_sim_specs",
-            NoAbsoluteReferences => "no_absolute_references",
             CircularDependency => "circular_dependency",
-            ArraysNotImplemented => "arrays_not_implemented",
-            MultiDimensionalArraysNotImplemented => "multi_dimensional_arrays_not_implemented",
             BadDimensionName => "bad_dimension_name",
             BadModelName => "bad_model_name",
             MismatchedDimensions => "mismatched_dimensions",
-            ArrayReferenceNeedsExplicitSubscripts => "array_reference_needs_explicit_subscripts",
             DuplicateVariable => "duplicate_variable",
             UnknownDependency => "unknown_dependency",
-            VariablesHaveErrors => "variables_have_errors",
             UnitDefinitionErrors => "unit_definition_errors",
             Generic => "generic",
-            NoAppInUnits => "no_app_in_units",
-            NoSubscriptInUnits => "no_subscript_in_units",
-            NoIfInUnits => "no_if_in_units",
-            NoUnaryOpInUnits => "no_unary_op_in_units",
-            BadBinaryOpInUnits => "bad_binary_op_in_units",
-            NoConstInUnits => "no_const_in_units",
             ExpectedInteger => "expected_integer",
-            ExpectedIntegerOne => "expected_integer_one",
             DuplicateUnit => "duplicate_unit",
-            ExpectedModule => "expected_module",
-            ExpectedIdent => "expected_ident",
             UnitMismatch => "unit_mismatch",
-            TodoWildcard => "todo_wildcard",
-            TodoStarRange => "todo_star_range",
-            TodoRange => "todo_range",
-            TodoArrayBuiltin => "todo_array_builtin",
-            CantSubscriptScalar => "cant_subscript_scalar",
-            DimensionInScalarContext => "dimension_in_scalar_context",
             BadOverride => "bad_override",
-            UnsupportedForSerialization => "unsupported_for_serialization",
-            DuplicateMacroName => "duplicate_macro_name",
-            LookupReferencedWithoutArgument => "lookup_referenced_without_argument",
-            ConveyorWithoutOutflow => "conveyor_without_outflow",
-            ConveyorNonEulerMethod => "conveyor_non_euler_method",
-            ConveyorQueueUpstreamNotDiscrete => "conveyor_queue_upstream_not_discrete",
-            ConveyorTransitNotPositive => "conveyor_transit_not_positive",
-            ConveyorTransitTooLong => "conveyor_transit_too_long",
             ConveyorTransitNotDtMultiple => "conveyor_transit_not_dt_multiple",
             ConveyorLeakFractionsExceedOne => "conveyor_leak_fractions_exceed_one",
             ConveyorLeakFractionOutsideRange => "conveyor_leak_fraction_outside_range",
-            ConveyorLtmDegraded => "conveyor_ltm_degraded",
-            ConveyorDrivenFlowRead => "conveyor_driven_flow_read",
-            ConveyorNotExpanded => "conveyor_not_expanded",
-            ConveyorSpreadflowUnsupported => "conveyor_spreadflow_unsupported",
-            ConveyorArrayedDimensionUnresolved => "conveyor_arrayed_dimension_unresolved",
-            ConveyorContainerAccessUnsupported => "conveyor_container_access_unsupported",
-            QueueNotExpanded => "queue_not_expanded",
-            QueueNonEulerMethod => "queue_non_euler_method",
-            QueueDrivenFlowRead => "queue_driven_flow_read",
-            QueueOverflowNotOnQueue => "queue_overflow_not_on_queue",
-            QueueLtmDegraded => "queue_ltm_degraded",
             RepeatedStockFlow => "repeated_stock_flow",
-            ConveyorInSubmodelUnsupported => "conveyor_in_submodel_unsupported",
-            QueueInSubmodelUnsupported => "queue_in_submodel_unsupported",
-            QueueSecondaryOutflowToConveyor => "queue_secondary_outflow_to_conveyor",
-            ConveyorMultipleNonLeakOutflows => "conveyor_multiple_non_leak_outflows",
-            StockBothConveyorAndQueue => "stock_both_conveyor_and_queue",
-            ConveyorInitListUnsupported => "conveyor_init_list_unsupported",
             UnknownElementSubscript => "unknown_element_subscript",
-            MacroContainsModule => "macro_contains_module",
             UnfilledEquation => "unfilled_equation",
             MissingElementEquation => "missing_element_equation",
             SaveStepOffTheStepGrid => "save_step_off_the_step_grid",
@@ -890,7 +263,6 @@ impl ErrorCode {
             XmlDeserialization => "the file is not a readable XMILE document",
             VensimConversion => "the Vensim model could not be converted",
             ProtobufDecode => "the project data could not be decoded",
-            InvalidToken => "the equation contains invalid input",
             UnrecognizedEof => "the equation ends unexpectedly",
             UnrecognizedToken => "the equation contains unexpected input",
             ExtraToken => "the equation continues past its end",
@@ -900,86 +272,31 @@ impl ErrorCode {
             UnknownBuiltin => "the equation calls an unknown function",
             BadBuiltinArgs => "a function is called with the wrong arguments",
             EmptyEquation => "the variable has no equation",
-            BadModuleInputSrc => "a module input's source is unknown",
             BadModuleInputDst => "a module input's destination is unknown",
             NotSimulatable => "the model has errors and cannot be simulated",
             BadTable => "the graphical function is missing or invalid",
             BadSimSpecs => "the simulation specs are invalid",
-            NoAbsoluteReferences => "absolute references are not supported",
             CircularDependency => "the equations depend on each other in a cycle",
-            ArraysNotImplemented => "arrays are not supported here",
-            MultiDimensionalArraysNotImplemented => {
-                "arrays with more than one dimension are not supported here"
-            }
             BadDimensionName => "the dimension is unknown",
             BadModelName => "the model is unknown",
             MismatchedDimensions => "the dimensions do not match",
-            ArrayReferenceNeedsExplicitSubscripts => "a reference to an array needs subscripts",
             DuplicateVariable => "the name is already in use",
             UnknownDependency => "the equation refers to an unknown variable",
-            VariablesHaveErrors => "some variables have equation errors",
             UnitDefinitionErrors => "the project's unit definitions have errors",
             Generic => "the engine reported an error",
-            NoAppInUnits => "units cannot contain a function call",
-            NoSubscriptInUnits => "units cannot contain a subscript",
-            NoIfInUnits => "units cannot contain an if-then-else",
-            NoUnaryOpInUnits => "units cannot be negated; write 1/people rather than -people",
-            BadBinaryOpInUnits => "units can only be multiplied and divided",
-            NoConstInUnits => "units cannot contain a constant",
             ExpectedInteger => "an integer is expected",
-            ExpectedIntegerOne => "the integer 1 is expected",
             DuplicateUnit => "the unit is defined more than once",
-            ExpectedModule => "a module is expected",
-            ExpectedIdent => "a name is expected",
             UnitMismatch => "the units do not match",
-            TodoWildcard => "this wildcard subscript is not supported yet",
-            TodoStarRange => "this subrange subscript is not supported yet",
-            TodoRange => "this range subscript is not supported yet",
-            TodoArrayBuiltin => "this array function is not supported yet",
-            CantSubscriptScalar => "a variable that is not an array cannot be subscripted",
-            DimensionInScalarContext => "a dimension is used where a single value is needed",
             BadOverride => "the value cannot be overridden",
-            UnsupportedForSerialization => "the project cannot be saved in this format",
-            DuplicateMacroName => "the macro name is already in use",
-            LookupReferencedWithoutArgument => "a graphical function is used without an argument",
-            ConveyorWithoutOutflow => "the conveyor has no outflow",
-            ConveyorNonEulerMethod => "conveyors require Euler integration",
-            ConveyorQueueUpstreamNotDiscrete => "a queue feeds a conveyor that is not discrete",
-            ConveyorTransitNotPositive => "the conveyor's transit time is not positive",
-            ConveyorTransitTooLong => "the conveyor's transit time needs too many time steps",
             ConveyorTransitNotDtMultiple => {
                 "the conveyor's transit time is not a whole number of time steps"
             }
             ConveyorLeakFractionsExceedOne => "the conveyor's leak fractions add up to more than 1",
             ConveyorLeakFractionOutsideRange => "the leak's fraction is not from 0 to 1",
-            ConveyorLtmDegraded => "loop analysis does not score a conveyor's internal dynamics",
-            ConveyorDrivenFlowRead => "an equation reads a flow that a conveyor drives",
-            ConveyorNotExpanded => "internal error: a conveyor was not expanded",
-            ConveyorSpreadflowUnsupported => "this conveyor inflow placement is not supported yet",
-            ConveyorArrayedDimensionUnresolved => "the arrayed conveyor's dimension is unknown",
-            ConveyorContainerAccessUnsupported => {
-                "this use of a conveyor's contents is not supported"
-            }
-            QueueNotExpanded => "internal error: a queue was not expanded",
-            QueueNonEulerMethod => "queues require Euler integration",
-            QueueDrivenFlowRead => "an equation reads a flow that a queue drives",
-            QueueOverflowNotOnQueue => {
-                "only a queue's outflows after its first can be marked as overflows"
-            }
-            QueueLtmDegraded => "loop analysis may score a queue incorrectly",
             RepeatedStockFlow => "a stock lists the same flow more than once",
-            ConveyorInSubmodelUnsupported => "conveyors are supported only in the main model",
-            QueueInSubmodelUnsupported => "queues are supported only in the main model",
-            QueueSecondaryOutflowToConveyor => "only a queue's first outflow can feed a conveyor",
-            ConveyorMultipleNonLeakOutflows => {
-                "the conveyor has more than one outflow that is not a leak"
-            }
-            StockBothConveyorAndQueue => "a stock cannot be both a conveyor and a queue",
-            ConveyorInitListUnsupported => "the conveyor's initial list cannot be used as written",
             UnknownElementSubscript => {
                 "an element equation names an element the variable does not have"
             }
-            MacroContainsModule => "a macro cannot contain a module",
             UnfilledEquation => "the equation has not been written yet",
             MissingElementEquation => "some of the variable's elements have no equation",
             SaveStepOffTheStepGrid => "the save step is not a whole number of time steps",
@@ -1026,29 +343,6 @@ pub struct MismatchedRead {
     pub unpaired: Vec<String>,
 }
 
-impl MismatchedRead {
-    /// The reason a refusal of this read gives, naming the variable and the
-    /// dimensions the reader has no element of.
-    fn reason(&self) -> String {
-        let quoted: Vec<String> = self.unpaired.iter().map(|d| format!("'{d}'")).collect();
-        match quoted.as_slice() {
-            [] => format!(
-                "'{}' is subscripted on more dimensions than it has",
-                self.variable
-            ),
-            [only] => format!(
-                "'{}' is arrayed over {only}, which the variable reading it is not",
-                self.variable
-            ),
-            [init @ .., last] => format!(
-                "'{}' is arrayed over {} and {last}, which the variable reading it is not",
-                self.variable,
-                init.join(", ")
-            ),
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct EquationError {
     pub start: u16,
@@ -1058,7 +352,7 @@ pub struct EquationError {
     /// carry it.
     ///
     /// `ErrorCode` names the CLASS of failure and `start..end` points at the
-    /// offending text, which `errors::format_equation_error` renders as a
+    /// offending text, which simlin-engine's `errors.rs` renders as a
     /// source snippet -- so a parse error needs no reason: the snippet IS the
     /// reason. A site writes `details` when the reason is NOT visible in the
     /// span: the name that did not resolve, the arity a call missed, the
@@ -1111,46 +405,6 @@ impl EquationError {
             mismatched_read: None,
         }
     }
-
-    /// The refusal of the reference at `start..end`, which reads `read`
-    /// over dimensions that disagree with the reader's.
-    pub fn mismatched_read(start: u16, end: u16, read: MismatchedRead) -> Self {
-        EquationError {
-            start,
-            end,
-            code: ErrorCode::MismatchedDimensions,
-            details: Some(read.reason()),
-            element: None,
-            read_past: None,
-            mismatched_read: Some(Box::new(read)),
-        }
-    }
-
-    /// This error, placed at `element` (see [`EquationError::element`]). An
-    /// error already placed keeps its element: the innermost site knows it.
-    pub fn in_element(mut self, element: &CanonicalElementName) -> Self {
-        if self.element.is_none() {
-            self.element = Some(element.as_str().to_string());
-        }
-        self
-    }
-
-    /// Add `context` to this error's reason: the one it carries, or, when it
-    /// carries none, what its code means, so the result is always a sentence
-    /// and never the bare context (`in units 'kg/'`).
-    ///
-    /// Composing rather than replacing is what lets an ANNOTATING layer -- the
-    /// unit-string parse, which tags every error out of one `<units>` string
-    /// with that string -- run over a producer that may or may not have written
-    /// its own reason, without either one silently winning.
-    pub fn in_context(mut self, context: impl fmt::Display) -> Self {
-        let reason = match self.details {
-            Some(reason) => reason,
-            None => self.code.description().to_owned(),
-        };
-        self.details = Some(format!("{reason} ({context})"));
-        self
-    }
 }
 
 impl fmt::Display for EquationError {
@@ -1160,29 +414,6 @@ impl fmt::Display for EquationError {
                 write!(f, "{}:{}:{} -- {details}", self.start, self.end, self.code)
             }
             None => write!(f, "{}:{}:{}", self.start, self.end, self.code),
-        }
-    }
-}
-
-impl From<Error> for EquationError {
-    /// An `Error` has no span of its own, so the result is span-less, except
-    /// for the refusal of one reference, which keeps the reference's span;
-    /// its `details` is the whole reason `Error` carries one and rides across
-    /// unchanged.
-    fn from(err: Error) -> Self {
-        let ErrorPlace { element, read } = err.place.map(|place| *place).unwrap_or_default();
-        let (start, end, mismatched_read) = match read {
-            Some((read, loc)) => (loc.start, loc.end, Some(Box::new(read))),
-            None => (0, 0, None),
-        };
-        EquationError {
-            code: err.code,
-            start,
-            end,
-            details: err.details,
-            element,
-            read_past: None,
-            mismatched_read,
         }
     }
 }
@@ -1205,32 +436,6 @@ pub struct Error {
     /// unchanged, through [`Error::reason`] and, when the error becomes a
     /// diagnostic, `FormattedError::details`.
     pub details: Option<String>,
-    /// Where in the variable the error is, when it is somewhere in
-    /// particular ([`ErrorPlace`]).
-    ///
-    /// Boxed, and `None` for most errors: every `Result` the compiler
-    /// returns carries an `Error`'s size, and its recursive walks (a long
-    /// sum is one level per term) hold many of them in each frame, so the
-    /// type stays as small as it can be.
-    pub place: Option<Box<ErrorPlace>>,
-}
-
-/// Where in a variable an [`Error`] is: what its diagnostic carries besides
-/// the variable it is reported on.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
-pub struct ErrorPlace {
-    /// The element of an arrayed variable the error is about, as its
-    /// canonical key (`CanonicalElementName::from_parts`); `None` when it is
-    /// about the variable as a whole. Carried into an `EquationError` with
-    /// the rest of the error, so a diagnostic names the element whichever
-    /// kind it is.
-    pub element: Option<String>,
-    /// For the `MismatchedDimensions` refusal of one reference, the read and
-    /// where the reference is written in the reader's equation: what
-    /// [`EquationError::mismatched_read`] and its span carry once the error
-    /// becomes a diagnostic. The span is empty for a read the reader's
-    /// equation does not spell (a stock's flow, a module's input wiring).
-    pub read: Option<(MismatchedRead, Loc)>,
 }
 
 impl From<Box<dyn std::error::Error>> for Error {
@@ -1249,48 +454,7 @@ impl Error {
             kind,
             code,
             details,
-            place: None,
         }
-    }
-
-    /// The refusal of the reference at `loc`, which reads `read` over
-    /// dimensions that disagree with the reader's.
-    pub fn refused_read(read: MismatchedRead, loc: Loc) -> Self {
-        Error {
-            kind: ErrorKind::Model,
-            code: ErrorCode::MismatchedDimensions,
-            details: Some(read.reason()),
-            place: Some(Box::new(ErrorPlace {
-                element: None,
-                read: Some((read, loc)),
-            })),
-        }
-    }
-
-    /// The element of an arrayed variable the error is about
-    /// ([`ErrorPlace::element`]).
-    pub fn element(&self) -> Option<&str> {
-        self.place.as_ref()?.element.as_deref()
-    }
-
-    /// The read a `MismatchedDimensions` refusal of one reference names, and
-    /// where the reference is written ([`ErrorPlace::read`]).
-    pub fn read(&self) -> Option<&(MismatchedRead, Loc)> {
-        self.place.as_ref()?.read.as_ref()
-    }
-
-    /// This error, placed in one element of an arrayed variable (see
-    /// [`ErrorPlace::element`]). An error already placed keeps its element.
-    pub fn in_element(mut self, element: &CanonicalElementName) -> Self {
-        let place = self.place.get_or_insert_default();
-        if place.element.is_none() {
-            place.element = Some(element.as_str().to_string());
-        }
-        self
-    }
-
-    pub fn get_details(&self) -> Option<String> {
-        self.details.clone()
     }
 
     /// What went wrong, in plain words: the raising site's reason, or the
@@ -1315,7 +479,6 @@ impl fmt::Display for Error {
 impl error::Error for Error {}
 
 pub type Result<T> = result::Result<T, Error>;
-pub type EquationResult<T> = result::Result<T, EquationError>;
 
 /// Reserved sentinel standing in for a *literal period* inside a quoted
 /// identifier in canonical form (U+2024 ONE DOT LEADER).
@@ -1347,169 +510,20 @@ fn canonical_to_source(s: &str) -> Cow<'_, str> {
     }
 }
 
-/// Returns true if the string is already in canonical form, meaning no
-/// transformations (trimming, lowercasing, quote stripping, period-to-middle-dot
-/// conversion, whitespace-to-underscore, or backslash unescaping) would change it.
+/// Whether [`canonicalize`] would leave a name as it is, trimmed as that is.
 fn is_canonical(name: &str) -> bool {
-    // Must not have leading/trailing whitespace
-    let bytes = name.as_bytes();
-    if !bytes.is_empty()
-        && (bytes[0].is_ascii_whitespace() || bytes[bytes.len() - 1].is_ascii_whitespace())
-    {
-        return false;
-    }
-
-    // ASCII fast path: avoid char iteration and Unicode to_lowercase() entirely.
-    // The vast majority of identifiers are pure ASCII, so this is the common case.
-    if name.is_ascii() {
-        let mut i = 0;
-        while i < bytes.len() {
-            let b = bytes[i];
-            match b {
-                b'"' | b'.' | b' ' | b'\n' | b'\r' | b'\t' => return false,
-                b'\\' if i + 1 < bytes.len() => {
-                    let next = bytes[i + 1];
-                    if next == b'\\' || next == b'n' || next == b'r' {
-                        return false;
-                    }
-                }
-                b if b.is_ascii_uppercase() => return false,
-                _ => {}
-            }
-            i += 1;
-        }
-        return true;
-    }
-
-    // Unicode slow path: handles non-ASCII characters like middle dots,
-    // titlecase letters, etc.
     let mut chars = name.chars().peekable();
     while let Some(c) = chars.next() {
-        match c {
-            '"' => return false,
-            '.' => return false,
-            ' ' | '\n' | '\r' | '\t' | '\u{00A0}' => return false,
-            '\\' => {
-                if let Some(&next) = chars.peek()
-                    && (next == '\\' || next == 'n' || next == 'r')
-                {
-                    return false;
-                }
-            }
-            // Reject any character that to_lowercase() would change.
-            // This covers both uppercase (Lu) and titlecase (Lt) Unicode
-            // categories -- titlecase letters like ǅ are NOT uppercase but
-            // to_lowercase() still maps them to a different character (ǆ).
-            c if changes_when_lowercased(c) => return false,
-            _ => {}
-        }
-    }
-
-    true
-}
-
-/// Whether `to_lowercase` would change `c`, i.e. Unicode's
-/// `Changes_When_Lowercased`.
-///
-/// Spelled as two `next()` calls rather than `c.to_lowercase().ne(once(c))`:
-/// the iterator-comparison form goes through the generic `Iterator::eq_by`,
-/// which does not collapse, and this predicate is on the identifier fast path.
-///
-/// The separators the ENGINE ITSELF mints are answered without consulting the
-/// Unicode case tables. They are the reason this predicate is hot at all:
-/// [`is_canonical_needing_no_trim`] decodes every non-ASCII byte and asks here,
-/// and the module separator `·` appears in every `submodel·var` ident, so on
-/// C-LEARN this was 342,138 `unicode_data::conversions::lookup` calls per
-/// compile (~1.9% of it) to re-derive that a middle dot is not an uppercase
-/// letter. Each listed character is verified against the table by
-/// `engine_separators_are_lowercase_invariant`, so the shortcut is checked
-/// rather than asserted, and anything not listed still takes the general path.
-#[inline]
-fn changes_when_lowercased(c: char) -> bool {
-    if is_engine_separator(c) {
-        return false;
-    }
-    let mut lower = c.to_lowercase();
-    lower.next() != Some(c) || lower.next().is_some()
-}
-
-/// The non-ASCII characters the engine writes into identifiers itself: the
-/// module-hierarchy separator, and the two LTM synthetic-name separators.
-///
-/// Listed here only as a fast path for [`changes_when_lowercased`]; membership
-/// carries no meaning beyond "the case tables say this character is unchanged
-/// by lowercasing, and it is common enough in our identifiers to be worth not
-/// asking them".
-#[inline]
-fn is_engine_separator(c: char) -> bool {
-    matches!(c, '\u{00B7}' | '\u{205A}' | '\u{2192}')
-}
-
-/// Per-byte "this byte alone cannot make a name non-canonical" table, the
-/// fast path's whole decision.
-///
-/// `false` for every non-ASCII byte (the Unicode rules need `char`s), for the
-/// characters [`is_canonical`] rejects outright, for ASCII uppercase, and for
-/// the backslash -- which is excluded not because it is always wrong but
-/// because deciding needs a lookahead, and a backslash in an identifier is
-/// rare enough that paying the slower check for it is free.
-///
-/// A byte table rather than a 128-bit mask, which was measured and is worse on
-/// both counts: the mask needs a range test and a variable shift per byte,
-/// where the table is one load the scan can keep in flight.
-static CANONICAL_BYTE: [bool; 256] = {
-    let mut table = [false; 256];
-    let mut b = 0usize;
-    while b < 128 {
-        table[b] = !matches!(
-            b as u8,
-            b'"' | b'.' | b' ' | b'\n' | b'\r' | b'\t' | b'\\' | b'A'..=b'Z'
-        );
-        b += 1;
-    }
-    table
-};
-
-/// Whether `name` is already canonical AND `str::trim` would not change it --
-/// [`is_canonical`] composed with "needs no trimming", decided in one pass.
-///
-/// The point of handling non-ASCII here rather than bailing to
-/// [`is_canonical`] is that a non-ASCII character costs one decode instead of
-/// demoting the WHOLE string to that function's Unicode arm: LTM's synthetic
-/// variable names are mostly ASCII with a handful of U+205A / U+2192
-/// separators, and re-canonicalizing one used to case-check every character.
-///
-/// Conservative in one direction and never the other: a character this rejects
-/// may still be canonical (any non-ASCII whitespace, say), in which case the
-/// caller's `trim` + [`is_canonical`] pair answers exactly as it always did --
-/// only slower. Nothing it ACCEPTS may be non-canonical.
-fn is_canonical_needing_no_trim(name: &str) -> bool {
-    let bytes = name.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if CANONICAL_BYTE[b as usize] {
-            i += 1;
-            continue;
-        }
-        if b < 0x80 {
-            // An ASCII byte the table rejects: uppercase, a character
-            // `is_canonical` rejects outright, or a backslash (whose verdict
-            // needs a lookahead this scan deliberately does not take).
-            return false;
-        }
-        // Non-ASCII. Only two of `is_canonical`'s Unicode rules can apply --
-        // every character it rejects by value is ASCII apart from U+00A0, and
-        // `char::is_whitespace` covers that one. Rejecting EVERY Unicode
-        // whitespace (not just U+00A0) is what makes "needs no trimming" sound:
-        // `str::trim` strips the whole White_Space property.
-        let Some(c) = name[i..].chars().next() else {
-            return false;
+        let changes = match c {
+            '"' | '.' | ' ' | '\n' | '\r' | '\t' | '\u{00A0}' => true,
+            '\\' => matches!(chars.peek(), Some('\\' | 'n' | 'r')),
+            // A title-case letter is not upper case, and has a lower case.
+            c if c.is_ascii() => c.is_ascii_uppercase(),
+            c => !c.to_lowercase().eq([c]),
         };
-        if c.is_whitespace() || changes_when_lowercased(c) {
+        if changes {
             return false;
         }
-        i += c.len_utf8();
     }
     true
 }
@@ -1523,216 +537,29 @@ fn is_canonical_needing_no_trim(name: &str) -> bool {
 /// leading/trailing whitespace but the trimmed content is already canonical.
 /// The returned `Cow` borrows from the input `&str` in all borrowed cases.
 pub fn canonicalize(name: &str) -> Cow<'_, str> {
-    // Fastest path: one scan proving the name is already canonical AND needs
-    // no trimming. This is the overwhelmingly common case -- every already-canonical
-    // identifier the compiler re-canonicalizes on its way through a map lookup
-    // or an AST lowering lands here -- and it replaces a Unicode `trim`, an
-    // `is_ascii` scan, and `is_canonical`'s own scan with a single pass.
-    if is_canonical_needing_no_trim(name) {
-        return Cow::Borrowed(name);
-    }
-
-    // Fast path: if the name is already trimmed and canonical, avoid allocation.
     let trimmed = name.trim();
     if is_canonical(trimmed) {
-        // Return the trimmed slice (which may equal the original if there was
-        // no leading/trailing whitespace).
         return Cow::Borrowed(trimmed);
     }
+    Cow::Owned(rewritten(trimmed))
+}
 
-    // Slow path: four rewrites per identifier part -- period mapping,
-    // doubled-backslash unescaping, whitespace collapse, lowercasing. Each is
-    // guarded by a cheap "is there anything to do" test and skipped by
-    // borrowing when there is not, and the last two are fused for an ASCII part
-    // so they write straight into the output. Spelling them as four
-    // unconditional `String`-returning steps cost four allocations and a
-    // two-way substring searcher per part even for a name whose only defect was
-    // its capitalization -- and this is the single hottest function in a large
-    // model's compile, reached once per identifier occurrence.
-    let mut canonicalized_name = String::with_capacity(trimmed.len());
-
+/// The canonical form of a trimmed name, whether or not it is in it already.
+fn rewritten(trimmed: &str) -> String {
+    let mut canonical = String::with_capacity(trimmed.len());
     for part in IdentifierPartIterator::new(trimmed) {
-        let bytes = part.as_bytes();
-        let quoted: bool =
-            { bytes.len() >= 2 && bytes[0] == b'"' && bytes[bytes.len() - 1] == b'"' };
-
+        let quoted = part.len() >= 2 && part.starts_with('"') && part.ends_with('"');
         let part = if quoted {
-            let inner = &part[1..bytes.len() - 1];
-            if inner.contains('.') {
-                // Literal period inside a quoted identifier. Map it to the
-                // canonical-stable sentinel rather than leaving a raw `.`:
-                // a raw `.` is rejected by `is_canonical`, so a re-canonical
-                // pass would treat the now-unquoted period as the `·`
-                // module separator and corrupt the identity (#559).
-                // `canonical_to_source` reverses this back to `.`.
-                Cow::Owned(inner.replace('.', LITERAL_PERIOD_SENTINEL_STR))
-            } else {
-                Cow::Borrowed(inner)
-            }
-        } else if part.contains('.') {
-            // Replace periods with middle dots (·) for module hierarchy separators.
-            // This allows us to distinguish between:
-            // - Module separators: model.variable -> model·variable
-            // - Literal periods in quoted names: "a.b" -> a<U+2024>b
-            Cow::Owned(part.replace('.', "·"))
+            // A period that is part of the name.
+            part[1..part.len() - 1].replace('.', LITERAL_PERIOD_SENTINEL_STR)
         } else {
-            Cow::Borrowed(part)
+            // One between a module and its variable.
+            part.replace('.', "·")
         };
-
-        // Unescape doubled backslashes. Guarded on a single-character search
-        // (which is memchr) rather than on the two-character pattern, whose
-        // searcher setup costs more than the scan: no backslash at all implies
-        // no doubled one, and a part holding a lone backslash is rare enough
-        // that letting it fall through to a no-op `replace` is free.
-        let part = if part.contains('\\') {
-            Cow::Owned(part.replace("\\\\", "\\"))
-        } else {
-            part
-        };
-
-        push_whitespace_folded_lowercase(&mut canonicalized_name, &part);
+        let part = part.replace("\\\\", "\\");
+        canonical.push_str(&replace_whitespace_with_underscore(&part).to_lowercase());
     }
-
-    Cow::Owned(canonicalized_name)
-}
-
-/// Append `part` to `out` with the last two canonicalization steps applied:
-/// [`replace_whitespace_with_underscore`], then `to_lowercase`.
-///
-/// The ASCII arm fuses the two into one pass that writes directly into `out`.
-/// That is sound for exactly two reasons, both of which fail outside ASCII:
-/// ASCII lowercasing is per-byte and context-free (`str::to_lowercase` is
-/// context-sensitive in general -- Greek capital sigma lowercases differently
-/// at the end of a word), and the only non-ASCII character the whitespace pass
-/// recognizes, U+00A0, cannot occur. The non-ASCII arm therefore keeps the two
-/// steps separate and unchanged, and skips `to_lowercase` when no character
-/// would change -- the same predicate `is_canonical` uses.
-fn push_whitespace_folded_lowercase(out: &mut String, part: &str) {
-    if part.is_ascii() {
-        let bytes = part.as_bytes();
-        let mut in_whitespace = false;
-        let mut i = 0;
-        while i < bytes.len() {
-            let b = bytes[i];
-            // A literal `\n` / `\r` escape (two characters) counts as
-            // whitespace; any other backslash passes through.
-            if b == b'\\' && matches!(bytes.get(i + 1), Some(b'n' | b'r')) {
-                i += 2;
-                if !in_whitespace {
-                    out.push('_');
-                    in_whitespace = true;
-                }
-            } else if matches!(b, b'\n' | b'\r' | b'\t' | b' ') {
-                i += 1;
-                if !in_whitespace {
-                    out.push('_');
-                    in_whitespace = true;
-                }
-            } else {
-                i += 1;
-                in_whitespace = false;
-                out.push(char::from(b.to_ascii_lowercase()));
-            }
-        }
-        return;
-    }
-
-    let replaced = replace_whitespace_with_underscore(part);
-    if replaced
-        .chars()
-        .any(|c| c.to_lowercase().ne(std::iter::once(c)))
-    {
-        out.push_str(&replaced.to_lowercase());
-    } else {
-        out.push_str(&replaced);
-    }
-}
-
-/// Group a variable-ident list by canonical form and return the colliding
-/// groups: for each canonical ident declared more than once, the canonical
-/// form plus every as-written spelling, in declaration order (GH #885).
-///
-/// [`canonicalize`] collapses case, whitespace, and underscores, so
-/// `Attrition`/`attrition` or `net flow`/`net_flow` are the SAME variable
-/// identifier -- every canonical-keyed map downstream (salsa sync, the lowered
-/// variables)
-/// silently keeps only one such twin. Callers use the returned groups to
-/// reject the model loudly instead. Group order follows the first occurrence
-/// of each colliding canonical so diagnostics are deterministic for a given
-/// declaration order.
-pub fn duplicate_variable_groups<'a, I>(idents: I) -> Vec<(String, Vec<String>)>
-where
-    I: IntoIterator<Item = &'a str>,
-{
-    duplicate_groups_by(idents, canonicalize)
-}
-
-/// [`duplicate_variable_groups`] under the name `key` gives each spelling.
-pub fn duplicate_groups_by<'a, I>(
-    idents: I,
-    key: impl Fn(&'a str) -> Cow<'a, str>,
-) -> Vec<(String, Vec<String>)>
-where
-    I: IntoIterator<Item = &'a str>,
-{
-    let mut order: Vec<String> = Vec::new();
-    let mut groups: HashMap<String, Vec<String>> = HashMap::new();
-    for ident in idents {
-        let canonical = key(ident).into_owned();
-        let entry = groups.entry(canonical.clone()).or_default();
-        if entry.is_empty() {
-            order.push(canonical);
-        }
-        entry.push(ident.to_string());
-    }
-    order
-        .into_iter()
-        .filter_map(|canonical| {
-            let spellings = groups.remove(&canonical)?;
-            (spellings.len() > 1).then_some((canonical, spellings))
-        })
-        .collect()
-}
-
-/// The user-facing message for one duplicate-canonical-ident group, shared by
-/// the hard compile error (`compile_project_incremental`,
-/// `queue_compile::build_compiled`) and the accumulated diagnostic
-/// (`model_all_diagnostics`) so every surface reports identical text.
-pub fn duplicate_variable_message(
-    model_name: &str,
-    canonical: &str,
-    spellings: &[String],
-) -> String {
-    let list = spellings
-        .iter()
-        .map(|s| format!("'{s}'"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!(
-        "variables {list} in model '{model_name}' all canonicalize to the same identifier \
-         '{canonical}' (variable names are case-, whitespace-, and underscore-insensitive); \
-         simulating would silently keep only one of them, so rename them to be distinct"
-    )
-}
-
-/// The user-facing message for one group of models known by one name
-/// (`datamodel::canonical_model_name`), shared by the hard compile error
-/// (`compile_project_incremental`) and the project-level diagnostic
-/// (`collect_all_diagnostics`) so every surface reports identical text. No
-/// patch operation renames or removes a model, so the remedy it names is the
-/// file's.
-pub fn duplicate_model_message(canonical: &str, spellings: &[String]) -> String {
-    let list = spellings
-        .iter()
-        .map(|s| format!("'{s}'"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!(
-        "models {list} are all the model '{canonical}' (model names are case-, whitespace-, \
-         and underscore-insensitive, and an unnamed model is 'main'); simulating would \
-         silently keep only one of them, so the project cannot run until all but one are \
-         renamed or removed in the file it was opened from"
-    )
+    canonical
 }
 
 /// Join variable names for a user-facing sentence: `'a'`, `'a' and 'b'`,
@@ -1760,52 +587,6 @@ fn join_quoted_names_truncates_long_lists() {
     assert_eq!(
         join_quoted_names(&["a", "b", "c", "d", "e"]),
         "'a', 'b', 'c', and 2 more"
-    );
-}
-
-#[test]
-fn test_duplicate_variable_groups() {
-    // No collisions: distinct canonicals yield no groups.
-    assert!(duplicate_variable_groups(["a", "b", "c"]).is_empty());
-    assert!(duplicate_variable_groups([]).is_empty());
-
-    // Case, whitespace, and underscore variants collide; spellings are
-    // reported in declaration order.
-    let groups = duplicate_variable_groups(["Attrition", "x", "attrition"]);
-    assert_eq!(
-        groups,
-        vec![(
-            "attrition".to_string(),
-            vec!["Attrition".to_string(), "attrition".to_string()]
-        )]
-    );
-    let groups = duplicate_variable_groups(["net flow", "net_flow"]);
-    assert_eq!(
-        groups,
-        vec![(
-            "net_flow".to_string(),
-            vec!["net flow".to_string(), "net_flow".to_string()]
-        )]
-    );
-
-    // Byte-identical twins (the shape an MDL space/underscore pair imports
-    // as) are also a collision.
-    let groups = duplicate_variable_groups(["net_flow", "net_flow"]);
-    assert_eq!(groups.len(), 1);
-    assert_eq!(groups[0].1.len(), 2);
-
-    // Multiple groups keep first-occurrence order; a three-way collision is
-    // one group with all three spellings.
-    let groups = duplicate_variable_groups(["B b", "a", "A", "b_B", "B_B"]);
-    assert_eq!(
-        groups,
-        vec![
-            (
-                "b_b".to_string(),
-                vec!["B b".to_string(), "b_B".to_string(), "B_B".to_string()]
-            ),
-            ("a".to_string(), vec!["a".to_string(), "A".to_string()]),
-        ]
     );
 }
 
@@ -1980,43 +761,6 @@ fn test_is_canonical() {
 }
 
 #[test]
-fn test_is_canonical_ascii_fast_path() {
-    // Pure ASCII canonical names -- hit the byte-level fast path
-    assert!(is_canonical("x"));
-    assert!(is_canonical("abc_def_123"));
-    assert!(is_canonical("rate"));
-    assert!(is_canonical("a\\b")); // single backslash not followed by \, n, or r
-
-    // Pure ASCII non-canonical -- fast path must still reject
-    assert!(!is_canonical("ABC"));
-    assert!(!is_canonical("camelCase"));
-    assert!(!is_canonical("a.b"));
-    assert!(!is_canonical("\"q\""));
-    assert!(!is_canonical("a\\\\b"));
-    assert!(!is_canonical("a\\nb"));
-    assert!(!is_canonical("a\\rb"));
-    assert!(!is_canonical("a b"));
-    assert!(!is_canonical("a\tb"));
-    assert!(!is_canonical("a\nb"));
-    assert!(!is_canonical("a\rb"));
-}
-
-#[test]
-fn test_is_canonical_unicode_slow_path() {
-    // Non-ASCII canonical names -- must fall through to the Unicode path
-    assert!(is_canonical("café"));
-    assert!(is_canonical("naïve"));
-    assert!(is_canonical("model·variable"));
-
-    // Non-ASCII with uppercase Unicode -- Unicode path must reject
-    assert!(!is_canonical("Ünter"));
-    // Titlecase letter (not uppercase, but to_lowercase changes it)
-    assert!(!is_canonical("ǅ"));
-    // NBSP triggers whitespace rejection
-    assert!(!is_canonical("a\u{00A0}b"));
-}
-
-#[test]
 fn test_canonicalize_tab_handling() {
     // Tabs should be treated as whitespace and replaced with underscores,
     // matching the behavior for spaces, newlines, etc.
@@ -2027,214 +771,68 @@ fn test_canonicalize_tab_handling() {
     assert_eq!("tab", &*canonicalize("\ttab\t"));
 }
 
-/// Verify that `is_canonical` and the full canonicalization slow path agree:
-/// when `is_canonical` returns true, the slow path must produce the same string.
+/// What the steps of a rewrite come to together, each of which could undo another.
+#[test]
+fn canonicalize_takes_its_steps_in_order() {
+    for (name, canonical) in [
+        // Two backslashes are one before a line break is looked for.
+        ("A\\\\nB", "a_b"),
+        ("A\\nB", "a_b"),
+        ("A\\", "a\\"),
+        // However blank it is, it is one underscore.
+        ("A \t\nB", "a_b"),
+        ("A\\n\\rB", "a_b"),
+        ("A \\n B", "a_b"),
+        ("A \\ B", "a_\\_b"),
+        ("\"A B\".C", "a_b\u{b7}c"),
+        ("Mod.\"Var Name\".Sub", "mod\u{b7}var_name\u{b7}sub"),
+        ("  Net Flow  ", "net_flow"),
+        ("A. .B", "a\u{b7}_\u{b7}b"),
+        // A title-case letter is not upper case, and has a lower case.
+        ("\u{1C5}", "\u{1C6}"),
+        ("\u{1F2}", "\u{1F3}"),
+        ("a\u{A0}b", "a_b"),
+    ] {
+        assert_eq!(canonicalize(name), canonical, "{name:?}");
+    }
+}
+
 #[cfg(test)]
 mod canonicalize_invariant_tests {
     use super::*;
     use proptest::prelude::*;
 
-    /// Force the slow path of canonicalize by bypassing the is_canonical check.
-    fn canonicalize_slow_path(name: &str) -> String {
-        let trimmed = name.trim();
-        let mut result = String::with_capacity(trimmed.len());
-        for part in super::IdentifierPartIterator::new(trimmed) {
-            let bytes = part.as_bytes();
-            let quoted = bytes.len() >= 2 && bytes[0] == b'"' && bytes[bytes.len() - 1] == b'"';
-            let part = if quoted {
-                let inner = &part[1..bytes.len() - 1];
-                if inner.contains('.') {
-                    Cow::Owned(inner.replace('.', super::LITERAL_PERIOD_SENTINEL_STR))
-                } else {
-                    Cow::Borrowed(inner)
-                }
-            } else {
-                Cow::Owned(part.replace('.', "\u{00B7}"))
-            };
-            let part = part.replace("\\\\", "\\");
-            let part = super::replace_whitespace_with_underscore(&part);
-            let part = part.to_lowercase();
-            result.push_str(&part);
-        }
-        result
-    }
-
-    /// The alphabet that actually reaches every branch of the slow path.
-    ///
-    /// `\PC{0,100}` alone does not: the branches are selected by quotes,
-    /// periods, backslashes, the two literal escapes, whitespace runs, and
-    /// characters whose lowercasing is context-sensitive or non-ASCII, and a
-    /// generator over all non-control characters produces those roughly never.
-    /// Two of these deserve naming. `Σ` is the one character for which
-    /// `str::to_lowercase` is context-sensitive (it lowercases to `ς` at the
-    /// end of a word and `σ` elsewhere), which is why the fused rewrite is
-    /// restricted to ASCII. `\u{00A0}` is the one non-ASCII character
-    /// `replace_whitespace_with_underscore` treats as whitespace, and `str::
-    /// trim` also strips it, so it exercises both the trim and the fold.
-    const SLOW_PATH_ALPHABET: &[&str] = &[
+    /// What some step has something to do with, which few names out of all there can be
+    /// have. The sigmas are told apart by whether a word ends there.
+    const PIECES: &[&str] = &[
         "a", "Z", "_", "0", ".", " ", "\t", "\n", "\r", "\\", "\"", "·", "\u{2024}", "\u{00A0}",
         "Σ", "σ", "ς", "É", "ǅ", "İ",
     ];
 
     proptest! {
+        /// A name that is left as it is is what it would be written as.
         #[test]
-        fn fast_path_agrees_with_slow_path(s in "\\PC{0,100}") {
-            let cow = canonicalize(&s);
-            let slow = canonicalize_slow_path(&s);
-            // The Cow result must always equal the slow path result
-            prop_assert_eq!(&*cow, &*slow,
-                "canonicalize fast/slow path mismatch for {:?}", s);
-            // When Cow::Borrowed, it must equal the trimmed input
-            if let Cow::Borrowed(b) = &cow {
-                prop_assert_eq!(*b, s.trim(),
-                    "Borrowed result should equal trimmed input for {:?}", s);
+        fn a_name_left_alone_is_canonical(
+            any in "\\PC{0,100}",
+            pieces in proptest::collection::vec(proptest::sample::select(PIECES), 0..24),
+        ) {
+            for name in [any, pieces.concat()] {
+                let canonical = canonicalize(&name);
+                prop_assert_eq!(&*canonical, rewritten(name.trim()), "{:?}", name);
             }
         }
-
-        /// The same differential check, driven by [`SLOW_PATH_ALPHABET`] so the
-        /// slow path's branches are reached rather than hoped for. Named
-        /// separately from the broad-alphabet property because the two catch
-        /// different things: that one covers the input space, this one covers
-        /// the code.
-        #[test]
-        fn canonicalize_agrees_with_the_unfused_reference(
-            pieces in proptest::collection::vec(
-                proptest::sample::select(SLOW_PATH_ALPHABET), 0..24)
-        ) {
-            let s: String = pieces.concat();
-            prop_assert_eq!(&*canonicalize(&s), &*canonicalize_slow_path(&s),
-                "canonicalize disagrees with the unfused reference for {:?}", s);
-        }
     }
 
-    /// A canonical name is returned BORROWED, non-ASCII separators included.
-    ///
-    /// The engine's own generated identifiers -- LTM link/loop scores, the
-    /// module separator, the literal-period sentinel -- are mostly ASCII with a
-    /// few non-ASCII separators, and they are re-canonicalized constantly on
-    /// their way through map lookups and AST lowerings. Answering "already
-    /// canonical" for them without allocating is the point of the fused scan,
-    /// and it is invisible in a correctness test: demoting them to the slow
-    /// path returns an EQUAL `Cow::Owned`, so only the discriminant shows it.
+    /// The engine's own names are canonical, and nothing is made anew of them.
     #[test]
-    fn engine_generated_names_canonicalize_without_allocating() {
-        let names = [
+    fn a_canonical_name_is_borrowed() {
+        for name in [
             "population",
-            "net_flow_2",
             "model\u{00b7}variable",
             "goal_1\u{2024}5_for_temperature",
-            "$\u{205a}ltm\u{205a}link_score\u{205a}food\u{2192}population",
-            "$\u{205a}ltm\u{205a}loop_score\u{205a}r1",
-            "$\u{205a}ltm\u{205a}agg\u{205a}3",
             "stdlib\u{205a}smth1",
-        ];
-        for name in names {
-            assert!(
-                matches!(canonicalize(name), Cow::Borrowed(_)),
-                "{name:?} is canonical and must not be re-built"
-            );
-            assert_eq!(&*canonicalize(name), &*canonicalize_slow_path(name));
-        }
-    }
-
-    /// `changes_when_lowercased` short-circuits the characters the engine
-    /// mints into identifiers itself. The shortcut is only sound because the
-    /// Unicode case tables agree, so ask them here rather than asserting it:
-    /// this is the test that reds if a future separator is added to
-    /// `is_engine_separator` that lowercasing DOES change.
-    ///
-    /// Checked against the general path (`c.to_lowercase()`) rather than
-    /// against a hardcoded `false`, which would restate the shortcut instead
-    /// of verifying it.
-    #[test]
-    fn engine_separators_are_lowercase_invariant() {
-        for c in ['\u{00B7}', '\u{205A}', '\u{2192}'] {
-            assert!(
-                is_engine_separator(c),
-                "{c:?} must be on the fast path for this test to be checking it"
-            );
-            let mut lower = c.to_lowercase();
-            assert_eq!(
-                lower.next(),
-                Some(c),
-                "{c:?} lowercases to something else; the fast path in \
-                 changes_when_lowercased is unsound for it"
-            );
-            assert_eq!(
-                lower.next(),
-                None,
-                "{c:?} lowercases to more than one character; the fast path in \
-                 changes_when_lowercased is unsound for it"
-            );
-            assert!(!changes_when_lowercased(c));
-        }
-    }
-
-    /// Hand-written cases for the interactions the fused ASCII rewrite has to
-    /// get right, each of which composes two steps whose order matters.
-    #[test]
-    fn fused_ascii_fold_matches_the_reference_on_step_interactions() {
-        let cases = [
-            // Doubled backslash collapses BEFORE the escape scan sees it, so
-            // `\\n` is a backslash followed by `n`, i.e. an escape.
-            "A\\\\nB",
-            // ...whereas a single backslash before `n` is already the escape,
-            // and a lone trailing backslash passes through.
-            "A\\nB",
-            "A\\",
-            // Whitespace runs (mixed real and escaped) collapse to one `_`.
-            "A \t\nB",
-            "A\\n\\rB",
-            "A \\n B",
-            // A backslash that is not an escape resets the run, so the
-            // whitespace on either side of it yields two underscores.
-            "A \\ B",
-            // Quoted parts keep their interior spacing rules but lose the
-            // quotes, and a period inside them is the literal-period sentinel.
-            "\"A B\".C",
-            "\"a.b\"",
-            // Mixed quoted/unquoted parts in one identifier.
-            "Mod.\"Var Name\".Sub",
-            // Leading/trailing whitespace is trimmed before anything else.
-            "  Net Flow  ",
-            // A part that is purely whitespace.
-            "A. .B",
-        ];
-        for case in cases {
-            assert_eq!(
-                &*canonicalize(case),
-                &*canonicalize_slow_path(case),
-                "canonicalize disagrees with the unfused reference for {case:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn titlecase_letters_are_lowered() {
-        // Unicode titlecase letters (General Category Lt) are not uppercase
-        // but to_lowercase() still changes them (e.g. ǅ -> ǆ).
-        // is_canonical must reject them so the slow path can lower them.
-        let titlecase_inputs = [
-            "\u{01C5}", // ǅ -> ǆ
-            "\u{01C8}", // ǈ -> ǉ
-            "\u{01CB}", // ǋ -> ǌ
-            "\u{01F2}", // ǲ -> ǳ
-        ];
-        for input in titlecase_inputs {
-            let result = canonicalize(input);
-            let slow = canonicalize_slow_path(input);
-            assert_eq!(
-                &*result, &*slow,
-                "titlecase mismatch for {:?}: fast={:?}, slow={:?}",
-                input, result, slow
-            );
-            // The slow path should have lowered it, so the result should differ
-            // from the input.
-            assert_ne!(
-                &*result, input,
-                "titlecase char {:?} should be lowered",
-                input
-            );
+        ] {
+            assert!(matches!(canonicalize(name), Cow::Borrowed(_)), "{name:?}");
         }
     }
 }
@@ -2258,26 +856,6 @@ fn test_canonical_ident() {
     // Test conversion to String (using Display trait)
     let legacy: String = canonical.to_string();
     assert_eq!(legacy, "hello_world");
-}
-
-#[test]
-fn test_canonical_dimension_name() {
-    let raw = RawDimensionName::new("Time Units".to_string());
-    let canonical = raw.canonicalize();
-    assert_eq!(canonical.as_str(), "time_units");
-
-    let canonical2 = CanonicalDimensionName::from_raw("Time Units");
-    assert_eq!(canonical, canonical2);
-}
-
-#[test]
-fn test_canonical_element_name() {
-    let raw = RawElementName::new("Element Name".to_string());
-    let canonical = raw.canonicalize();
-    assert_eq!(canonical.as_str(), "element_name");
-
-    let canonical2 = CanonicalElementName::from_raw("Element Name");
-    assert_eq!(canonical, canonical2);
 }
 
 #[test]
@@ -2426,223 +1004,48 @@ fn test_fmt_display_implementations() {
 /// - the canonicalization edge cases (idempotency, the `LITERAL_PERIOD_SENTINEL`
 ///   quoted-period idents) and source round-trip continue to hold.
 #[cfg(test)]
-mod interned_identifier_tests {
+mod identifier_tests {
     use super::*;
-    use std::collections::BTreeSet;
 
-    /// The data pointer behind a canonical `&str`. Two interned handles that
-    /// dedup to the same string share this pointer; two independent `String`
-    /// allocations of the same content do not.
-    fn data_ptr(s: &str) -> *const u8 {
-        s.as_ptr()
-    }
-
-    // ----- Constraint 2: lexicographic Ord / PartialOrd -----
-
+    /// Each kind of identifier hashes and compares as its string does, so that a map
+    /// finds one by the other, and what is sorted by one is sorted by the other.
     #[test]
-    fn ident_sort_order_matches_str_sort_order() {
-        // Deliberately includes the `·` module separator and unicode so the
-        // ordering exercises more than ASCII; the canonical forms are stable.
-        let raws = [
-            "zebra",
-            "apple",
-            "model·variable",
-            "model·alpha",
-            "café",
-            "a_b_c",
-            "Apple", // canonicalizes to "apple" -> dedups with index 1
-            "MODEL·Variable",
-        ];
-        let idents: Vec<Ident<Canonical>> = raws.iter().map(|s| Ident::new(s)).collect();
-
-        let mut by_ident = idents.clone();
-        by_ident.sort();
-
-        let mut by_str: Vec<Ident<Canonical>> = idents.clone();
-        by_str.sort_by(|a, b| a.as_str().cmp(b.as_str()));
-
-        let ident_order: Vec<&str> = by_ident.iter().map(|i| i.as_str()).collect();
-        let str_order: Vec<&str> = by_str.iter().map(|i| i.as_str()).collect();
-        assert_eq!(
-            ident_order, str_order,
-            "Ident sort order must equal &str sort order"
-        );
-
-        // And explicit pairwise lexicographic checks (independent of the sort).
-        let a = Ident::new("apple");
-        let z = Ident::new("zebra");
-        assert!(a < z);
-        assert!(z > a);
-        assert_eq!(a.cmp(&z), std::cmp::Ordering::Less);
-        assert_eq!(a.cmp(&a.clone()), std::cmp::Ordering::Equal);
-    }
-
-    #[test]
-    fn element_name_sort_order_matches_str_sort_order() {
-        let raws = ["Boston", "atlanta", "nyc", "Chicago", "denver"];
-        let names: Vec<CanonicalElementName> = raws
-            .iter()
-            .map(|s| CanonicalElementName::from_raw(s))
-            .collect();
-
-        let mut by_name = names.clone();
-        by_name.sort();
-        let mut by_str = names.clone();
-        by_str.sort_by(|a, b| a.as_str().cmp(b.as_str()));
-        assert_eq!(
-            by_name.iter().map(|n| n.as_str()).collect::<Vec<_>>(),
-            by_str.iter().map(|n| n.as_str()).collect::<Vec<_>>()
-        );
-    }
-
-    #[test]
-    fn dimension_name_sort_order_matches_str_sort_order() {
-        let raws = ["Region", "age_group", "scenario", "Cohort"];
-        let names: Vec<CanonicalDimensionName> = raws
-            .iter()
-            .map(|s| CanonicalDimensionName::from_raw(s))
-            .collect();
-
-        let mut by_name = names.clone();
-        by_name.sort();
-        let mut by_str = names.clone();
-        by_str.sort_by(|a, b| a.as_str().cmp(b.as_str()));
-        assert_eq!(
-            by_name.iter().map(|n| n.as_str()).collect::<Vec<_>>(),
-            by_str.iter().map(|n| n.as_str()).collect::<Vec<_>>()
-        );
-    }
-
-    #[test]
-    fn btreeset_of_idents_is_lexicographically_ordered() {
-        // BTreeSet ordering is the runlist-determinism-critical case.
-        let set: BTreeSet<Ident<Canonical>> = ["gamma", "alpha", "beta", "Alpha"]
-            .iter()
-            .map(|s| Ident::new(s))
-            .collect();
-        // "Alpha" dedups with "alpha", so 3 distinct elements.
-        let ordered: Vec<&str> = set.iter().map(|i| i.as_str()).collect();
-        assert_eq!(ordered, vec!["alpha", "beta", "gamma"]);
-    }
-
-    // ----- Constraint 3: value equality + de-duplication -----
-
-    #[test]
-    fn equal_inputs_are_equal_and_dedup_to_one_allocation() {
-        // Two independent constructions of an equal canonical value.
-        let a = Ident::new("Hello World");
-        let b = Ident::new("hello world"); // canonicalizes identically
-        assert_eq!(a, b, "values that canonicalize equally must be ==");
-        assert_eq!(
-            data_ptr(a.as_str()),
-            data_ptr(b.as_str()),
-            "equal interned idents must share one backing allocation"
-        );
-
-        // A distinct value must NOT share the allocation.
-        let c = Ident::new("different");
-        assert_ne!(a, c);
-        assert_ne!(data_ptr(a.as_str()), data_ptr(c.as_str()));
-    }
-
-    #[test]
-    fn clone_shares_backing_allocation() {
-        let a = Ident::new("some_variable_name");
-        let b = a.clone();
-        assert_eq!(a, b);
-        assert_eq!(
-            data_ptr(a.as_str()),
-            data_ptr(b.as_str()),
-            "Clone must be a cheap handle copy sharing the allocation, not a fresh String"
-        );
-    }
-
-    #[test]
-    fn element_and_dimension_names_dedup() {
-        let e1 = CanonicalElementName::from_raw("New York");
-        let e2 = CanonicalElementName::from_raw("new_york");
-        assert_eq!(e1, e2);
-        assert_eq!(data_ptr(e1.as_str()), data_ptr(e2.as_str()));
-
-        let d1 = CanonicalDimensionName::from_raw("Region");
-        let d2 = CanonicalDimensionName::from_raw("region");
-        assert_eq!(d1, d2);
-        assert_eq!(data_ptr(d1.as_str()), data_ptr(d2.as_str()));
-    }
-
-    #[test]
-    fn from_unchecked_paths_dedup_with_new() {
-        // The *_unchecked constructors assume canonical input; they must still
-        // route through the interner so they dedup with Ident::new.
-        let canonical = "already_canonical_ident";
-        let a = Ident::new(canonical);
-        let b = Ident::<Canonical>::from_unchecked(canonical.to_string());
-        let c = Ident::<Canonical>::from_str_unchecked(canonical);
-        assert_eq!(a, b);
-        assert_eq!(a, c);
-        assert_eq!(data_ptr(a.as_str()), data_ptr(b.as_str()));
-        assert_eq!(data_ptr(a.as_str()), data_ptr(c.as_str()));
-    }
-
-    // ----- Constraint 3: Hash consistent with Eq AND the Borrow<str> path -----
-
-    /// One row per interned identifier type: a map and a set keyed by it are
-    /// probed by an independently built handle and by the canonical `&str`,
-    /// and both find the entry. This is the `Borrow<str>` contract the
-    /// string-valued `Hash` exists for, under the hasher every identifier
-    /// map uses.
-    #[test]
-    fn ident_maps_and_sets_are_probed_by_handle_and_by_str() {
+    fn an_identifier_is_found_and_sorted_as_its_string() {
         fn check<K>(make: impl Fn(&str) -> K)
         where
-            K: std::hash::Hash + Eq + std::borrow::Borrow<str>,
+            K: std::hash::Hash + Ord + AsRef<str> + std::borrow::Borrow<str>,
         {
+            use std::hash::BuildHasher;
             let mut map: IdentMap<K, i32> = IdentMap::default();
-            map.insert(make("Population"), 42);
-            assert_eq!(map.get::<K>(&make("population")), Some(&42));
-            assert_eq!(map.get::<str>("population"), Some(&42));
+            map.insert(make("Net Flow"), 42);
+            assert_eq!(map.insert(make("net_flow"), 43), Some(42));
+            assert_eq!(map.get::<K>(&make("NET FLOW")), Some(&43));
+            assert_eq!(map.get::<str>("net_flow"), Some(&43));
             assert_eq!(map.get::<str>("nonexistent"), None);
+            let state = IdentBuildHasher::default();
+            assert_eq!(state.hash_one(make("Net Flow")), state.hash_one("net_flow"));
 
-            let set: IdentSet<K> = [make("Net Flow"), make("net_flow")].into_iter().collect();
-            assert_eq!(set.len(), 1, "one canonical name is one member");
-            assert!(set.contains::<K>(&make("NET FLOW")));
-            assert!(set.contains::<str>("net_flow"));
-            assert!(!set.contains::<str>("nonexistent"));
+            let names = [
+                "zebra",
+                "model·alpha",
+                "café",
+                "a_b_c",
+                "MODEL·Variable",
+                "Apple",
+            ];
+            let mut all: Vec<K> = names.iter().map(|name| make(name)).collect();
+            all.sort();
+            assert!(all.is_sorted_by_key(|name| name.as_ref().to_string()));
         }
         check(Ident::<Canonical>::new);
         check(CanonicalElementName::from_raw);
         check(CanonicalDimensionName::from_raw);
     }
 
-    /// The contract itself, apart from any one map: each identifier type
-    /// hashes exactly as its canonical `&str` does, under std's keyed hasher
-    /// and under an unkeyed one alike (the two a build can put behind
-    /// `IdentBuildHasher`).
-    #[test]
-    fn every_identifier_type_hashes_as_its_str() {
-        use std::hash::{BuildHasher, RandomState};
-        fn check<S: BuildHasher>(state: &S) {
-            let ident = Ident::<Canonical>::new("hello world");
-            let element = CanonicalElementName::from_raw("New York");
-            let dimension = CanonicalDimensionName::from_raw("Age Group");
-            assert_eq!(state.hash_one(&ident), state.hash_one(ident.as_str()));
-            assert_eq!(state.hash_one(&element), state.hash_one(element.as_str()));
-            assert_eq!(
-                state.hash_one(&dimension),
-                state.hash_one(dimension.as_str())
-            );
-        }
-        check(&RandomState::new());
-        check(&rustc_hash::FxBuildHasher);
-        check(&IdentBuildHasher::default());
-    }
-
     /// With debug assertions on, each map draws its own random key, so two
-    /// maps holding the same keys iterate in different orders: the property
-    /// the determinism suites need in order to see an iteration order that
-    /// reached a cached value. Without them the hasher is unkeyed and the two
-    /// orders are the same. 64 keys leave two independent random orders equal
-    /// with probability 1/64!.
+    /// maps holding the same keys iterate in different orders: what the tests need in
+    /// order to see an order that reached what a person is given. 64 keys leave two
+    /// independent random orders equal with probability 1/64!.
     #[test]
     fn ident_map_order_is_random_per_map_exactly_under_debug_assertions() {
         let order = || {
@@ -2654,192 +1057,24 @@ mod interned_identifier_tests {
         assert_eq!(order() != order(), cfg!(debug_assertions));
     }
 
-    // ----- Constraint 1: idempotency, sentinel, round-trip preserved -----
-
+    /// A name goes through its canonical form as it is, and comes back with its periods.
     #[test]
-    fn canonicalization_is_idempotent_through_idents() {
-        for raw in [
-            "Hello World",
-            "a.b",
-            "\"a.b\"",
-            "\"Goal 1.5 for Temperature\"",
-            "model.sub.variable",
-        ] {
-            let once = Ident::new(raw);
-            let twice = Ident::new(once.as_str());
-            assert_eq!(once, twice, "Ident::new not idempotent for {raw:?}");
-            assert_eq!(once.as_str(), twice.as_str());
-        }
-    }
-
-    #[test]
-    fn quoted_literal_period_sentinel_survives_through_ident() {
-        // The U+2024 sentinel must be preserved in canonical form and reverse
-        // back to a literal `.` for source output (#559).
-        let ident = Ident::new("\"a.b\"");
-        assert_eq!(ident.as_str(), "a\u{2024}b");
-        assert!(!ident.as_str().contains('.'));
-        assert!(!ident.as_str().contains('·'));
-        assert_eq!(ident.to_source_repr(), "a.b");
-
-        // Re-interning the canonical sentinel form is a no-op and dedups.
-        let again = Ident::new(ident.as_str());
-        assert_eq!(ident, again);
-        assert_eq!(data_ptr(ident.as_str()), data_ptr(again.as_str()));
-    }
-
-    #[test]
-    fn source_round_trip_via_as_str_and_to_source_repr() {
-        let cases = [
-            ("model.variable", "model·variable", "model.variable"),
+    fn a_name_is_the_same_canonical_and_as_it_is_written() {
+        for (raw, canonical, source) in [
+            (
+                "model.sub.variable",
+                "model·sub·variable",
+                "model.sub.variable",
+            ),
             ("\"a.b\"", "a\u{2024}b", "a.b"),
-            ("plain_name", "plain_name", "plain_name"),
-        ];
-        for (raw, canonical, source) in cases {
+            ("Hello World", "hello_world", "hello_world"),
+        ] {
             let ident = Ident::new(raw);
             assert_eq!(ident.as_str(), canonical);
+            assert_eq!(ident, Ident::new(canonical));
+            assert_eq!(ident, Ident::from_str_unchecked(canonical));
             assert_eq!(ident.to_source_repr(), source);
         }
-    }
-
-    // ----- Constraint 6: non-leaking (refcount reclaim) -----
-
-    #[test]
-    fn dropping_all_handles_reclaims_the_interned_entry() {
-        // Use a process-unique string so no other test/global holds a reference
-        // and the reclaim assertion is deterministic on this single thread.
-        let unique = "interner_reclaim_probe_\u{2024}_unique_value_xyz_42";
-        let interner = Interner::global();
-        assert!(!interner.contains(unique), "precondition: not yet interned");
-
-        {
-            let a = Ident::new(unique);
-            let b = Ident::new(unique);
-            assert!(interner.contains(unique), "entry must be live while held");
-            // While both live, they share the allocation.
-            assert_eq!(data_ptr(a.as_str()), data_ptr(b.as_str()));
-        }
-
-        // After both handles drop, the entry MUST be reclaimed (non-leaking).
-        assert!(
-            !interner.contains(unique),
-            "interner leaked: entry survived after all handles dropped"
-        );
-
-        // Re-interning works and is observable again.
-        let c = Ident::new(unique);
-        assert_eq!(c.as_str(), unique);
-        assert!(interner.contains(unique));
-    }
-
-    #[test]
-    fn many_distinct_strings_are_all_reclaimed_after_drop() {
-        // The global interner is shared across the whole test binary, so we
-        // can't assert an exact global count (other tests intern concurrently).
-        // Instead probe a batch of process-unique strings: all present while
-        // held, all reclaimed once dropped. `live_entry_count` is exercised
-        // here only as a coarse monotonicity sanity check.
-        let interner = Interner::global();
-        let words: Vec<String> = (0..50)
-            .map(|i| format!("batch_reclaim_probe_unique_\u{2024}_{i}"))
-            .collect();
-        for w in &words {
-            assert!(!interner.contains(w), "precondition: {w:?} not interned");
-        }
-
-        let names: Vec<Ident<Canonical>> = words.iter().map(|w| Ident::new(w)).collect();
-        let count_with_batch = interner.live_entry_count();
-        for w in &words {
-            assert!(interner.contains(w), "{w:?} must be live while held");
-        }
-        assert!(
-            count_with_batch >= 50,
-            "the batch contributes at least its own entries"
-        );
-
-        drop(names);
-        for w in &words {
-            assert!(
-                !interner.contains(w),
-                "{w:?} leaked after all handles dropped"
-            );
-        }
-    }
-
-    #[test]
-    fn concurrent_intern_and_drop_is_consistent_and_reclaims() {
-        // Stress the drop/intern race across rayon-like contention: many
-        // threads repeatedly intern and drop a small shared set of strings.
-        // Afterwards every string must be reclaimed (no live entry remains)
-        // and equality must remain pointer-shared for concurrent live handles.
-        use std::sync::Arc as StdArc;
-        use std::thread;
-
-        let interner = Interner::global();
-        let words: StdArc<Vec<String>> = StdArc::new(
-            (0..16)
-                .map(|i| format!("concurrent_interner_probe_word_{i}"))
-                .collect(),
-        );
-        // Ensure clean baseline for these specific words.
-        for w in words.iter() {
-            assert!(!interner.contains(w));
-        }
-
-        let mut handles = Vec::new();
-        for _ in 0..8 {
-            let words = StdArc::clone(&words);
-            handles.push(thread::spawn(move || {
-                for _ in 0..2000 {
-                    for w in words.iter() {
-                        let a = Ident::new(w);
-                        let b = Ident::new(w);
-                        // Concurrent live handles of equal content always share
-                        // the backing payload (dedup holds under contention).
-                        assert_eq!(a, b);
-                        assert_eq!(a.as_str(), w.as_str());
-                    }
-                }
-            }));
-        }
-        for h in handles {
-            h.join().unwrap();
-        }
-
-        // All transient handles are gone -> every word must be reclaimed.
-        for w in words.iter() {
-            assert!(
-                !interner.contains(w),
-                "word {w:?} leaked after concurrent stress"
-            );
-        }
-    }
-
-    // ----- Constraint 4: salsa backdating semantics on the handle -----
-
-    /// Salsa backdates a re-executed query's memo purely by `PartialEq`
-    /// (`values_equal`), so the handle's equality must be VALUE equality:
-    /// two independently-constructed handles for the same string compare
-    /// equal, and different strings compare unequal. The pointer fast-path
-    /// in `PartialEq` is value-correct only because the interner
-    /// de-duplicates; this pins the observable rule salsa depends on.
-    #[test]
-    fn handle_equality_is_value_equality_for_salsa_backdating() {
-        assert_eq!(
-            CanonicalStorage::intern("a_value"),
-            CanonicalStorage::intern("a_value"),
-            "separately-interned equal strings must compare equal"
-        );
-        assert_ne!(
-            CanonicalStorage::intern("a_value"),
-            CanonicalStorage::intern("another_value"),
-            "different strings must compare unequal"
-        );
-        assert_eq!(
-            Ident::<Canonical>::new("a_value"),
-            Ident::<Canonical>::new("a_value"),
-            "Ident equality must delegate to the handle's value equality"
-        );
     }
 }
 
@@ -2870,27 +1105,10 @@ impl RawIdent {
 impl CanonicalDimensionName {
     /// Create from a raw string, canonicalizing it
     pub fn from_raw(s: &str) -> Self {
-        CanonicalDimensionName(CanonicalStorage::intern(&canonicalize(s)))
+        CanonicalDimensionName(canonicalize(s).into())
     }
 
     /// Get the underlying canonical string
-    pub fn as_str(&self) -> &str {
-        self.0.as_str()
-    }
-}
-
-impl RawDimensionName {
-    /// Create a new raw dimension name
-    pub fn new(s: String) -> Self {
-        RawDimensionName(s)
-    }
-
-    /// Canonicalize this dimension name
-    pub fn canonicalize(&self) -> CanonicalDimensionName {
-        CanonicalDimensionName(CanonicalStorage::intern(&canonicalize(&self.0)))
-    }
-
-    /// Get the underlying raw string
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -2899,7 +1117,7 @@ impl RawDimensionName {
 impl CanonicalElementName {
     /// Create from a raw string, canonicalizing it
     pub fn from_raw(s: &str) -> Self {
-        CanonicalElementName(CanonicalStorage::intern(&canonicalize(s)))
+        CanonicalElementName(canonicalize(s).into())
     }
 
     /// The key of a per-element equation's subscript -- `nyc`, `nyc,young`,
@@ -2907,34 +1125,20 @@ impl CanonicalElementName {
     /// the subscript is split on the commas outside double quotes, each part
     /// trimmed and canonicalized, and the parts joined with `,`.
     ///
-    /// This is the ONE owner of what a subscript names.  Every side of the
-    /// match goes through it -- the arm keys the compiler expands
-    /// (`variable::parse_equation`), the combination keys it expands them
-    /// against (`compiler::expand_per_element`, `ast::lower_arrayed_arms`,
-    /// `variable::unfilled_arms`), the per-element graphical-function
-    /// tables, the conveyor init lists, the unknown-subscript advisory, and
-    /// every reader that stores a subscript (XMILE, JSON, protobuf) -- so
-    /// `nyc, young`, `NYC,Young` and `nyc,young` are the same element and a
-    /// spelling that matches nowhere is reported rather than dropped.
-    /// Never key one side by canonicalizing the whole string instead: that
-    /// turns the space after a comma into an underscore (`nyc,_young`), a
-    /// key no combination of canonical element names ever equals, and the
-    /// arm is silently ignored.  A quoted whole subscript (`"a1,b1"`) is
-    /// one part whose quotes `canonicalize` strips, so it keys the same
-    /// two-dimensional combination as `a1,b1`; a comma inside quotes is part
-    /// of an element name.
+    /// This is the one place that says what a subscript names, and every key of an
+    /// element goes through it, so `nyc, young`, `NYC,Young` and `nyc,young` are one
+    /// element. Never make a key by canonicalizing the whole subscript: the space after
+    /// a comma becomes an underscore (`nyc,_young`), which is no element's, and the
+    /// equation is left out without a word. A quoted whole subscript (`"a1,b1"`) is one
+    /// part whose quotes go, so it is the same element of two dimensions as `a1,b1`; a
+    /// comma inside quotes is part of an element's name.
     ///
-    /// Readers may store any spelling: the JSON, protobuf and XMILE readers
-    /// store the canonical key, the MDL reader stores the source spelling
-    /// (`mdl/convert/helpers.rs`), and every consumer re-keys through this
-    /// owner, so the datamodel invariant is only that a subscript names its
-    /// element under this rule.
-    ///
-    /// Standing limitation: the key is the parts joined with `,`, so an
-    /// element whose NAME contains a comma is indistinguishable from the
-    /// combination of its pieces -- `"ny,c"` on a one-dimensional variable
-    /// keys as `ny,c`, the same key the pair (`ny`, `c`) would have on a
-    /// two-dimensional one; `parts` splits it back the same way.
+    /// The key is the parts joined with `,` and without their quotes, so an
+    /// element whose NAME contains a comma is told from the combination of
+    /// its pieces only by the dimensions it is an element of
+    /// ([`Self::readings`]): `"ny,c"` on a one-dimensional variable keys as
+    /// `ny,c`, the same key the pair (`ny`, `c`) has on a two-dimensional
+    /// one.
     pub fn from_subscript(subscript: &str) -> Self {
         let mut parts: Vec<String> = Vec::new();
         let mut current = String::new();
@@ -2954,8 +1158,7 @@ impl CanonicalElementName {
     }
 
     /// The same key as [`Self::from_subscript`], from a subscript already
-    /// split into its parts -- one element name per dimension, as
-    /// `dimensions::SubscriptIterator` enumerates the declared combinations.
+    /// split into its parts, one element name per dimension.
     /// Each part is trimmed and canonicalized, and the parts joined with `,`.
     pub fn from_parts<S: AsRef<str>>(parts: &[S]) -> Self {
         let key = parts
@@ -2963,34 +1166,51 @@ impl CanonicalElementName {
             .map(|part| canonicalize(part.as_ref().trim()))
             .collect::<Vec<_>>()
             .join(",");
-        CanonicalElementName(CanonicalStorage::intern(&key))
+        CanonicalElementName(key.into())
     }
 
     /// The key's parts, one canonical element name per dimension: the
-    /// inverse of [`Self::from_parts`] under the comma limitation noted on
-    /// [`Self::from_subscript`].
+    /// inverse of [`Self::from_parts`] where no name has a comma in it.
     pub fn parts(&self) -> impl Iterator<Item = &str> {
         self.as_str().split(',')
     }
 
+    /// The elements of `dims` dimensions the key can be, each as its
+    /// canonical name on every one of them, where `is_element` says whether a
+    /// dimension has an element of a name. More than one is where names with
+    /// commas in them make two elements one key (`a,b` and `c`, or `a` and
+    /// `b,c`): no more than two are given, since either is a guess.
+    pub fn readings(
+        &self,
+        dims: usize,
+        is_element: impl Fn(usize, &str) -> bool,
+    ) -> Vec<Vec<String>> {
+        let pieces: Vec<&str> = self.parts().collect();
+        // By how many pieces are used up, what those are on the dimensions so
+        // far.
+        let mut found: Vec<Vec<Vec<String>>> = vec![Vec::new(); pieces.len() + 1];
+        found[0].push(Vec::new());
+        for dim in 0..dims {
+            let mut next = vec![Vec::new(); pieces.len() + 1];
+            for to in 1..=pieces.len() {
+                for from in (0..to).filter(|&from| !found[from].is_empty()) {
+                    let name = pieces[from..to].join(",");
+                    if is_element(dim, &name) {
+                        next[to].extend(found[from].iter().map(|so_far| {
+                            let mut names = so_far.clone();
+                            names.push(name.clone());
+                            names
+                        }));
+                        next[to].truncate(2);
+                    }
+                }
+            }
+            found = next;
+        }
+        found.pop().unwrap_or_default()
+    }
+
     /// Get the underlying canonical string
-    pub fn as_str(&self) -> &str {
-        self.0.as_str()
-    }
-}
-
-impl RawElementName {
-    /// Create a new raw element name
-    pub fn new(s: String) -> Self {
-        RawElementName(s)
-    }
-
-    /// Canonicalize this element name
-    pub fn canonicalize(&self) -> CanonicalElementName {
-        CanonicalElementName(CanonicalStorage::intern(&canonicalize(&self.0)))
-    }
-
-    /// Get the underlying raw string
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -3006,37 +1226,25 @@ impl fmt::Display for RawIdent {
 
 impl fmt::Display for CanonicalDimensionName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0.as_str())
-    }
-}
-
-impl fmt::Display for RawDimensionName {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0)
+        f.write_str(&self.0)
     }
 }
 
 impl fmt::Display for CanonicalElementName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0.as_str())
-    }
-}
-
-impl fmt::Display for RawElementName {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0)
+        f.write_str(&self.0)
     }
 }
 
 impl From<CanonicalDimensionName> for DimensionName {
     fn from(canonical: CanonicalDimensionName) -> Self {
-        canonical.0.as_str().to_owned()
+        canonical.0.to_string()
     }
 }
 
 impl From<CanonicalElementName> for ElementName {
     fn from(canonical: CanonicalElementName) -> Self {
-        canonical.0.as_str().to_owned()
+        canonical.0.to_string()
     }
 }
 
@@ -3050,54 +1258,24 @@ impl AsRef<str> for RawIdent {
 
 impl AsRef<str> for CanonicalDimensionName {
     fn as_ref(&self) -> &str {
-        self.0.as_str()
-    }
-}
-
-impl AsRef<str> for RawDimensionName {
-    fn as_ref(&self) -> &str {
         &self.0
     }
 }
 
 impl AsRef<str> for CanonicalElementName {
     fn as_ref(&self) -> &str {
-        self.0.as_str()
-    }
-}
-
-impl AsRef<str> for RawElementName {
-    fn as_ref(&self) -> &str {
         &self.0
     }
 }
-
-// ===== New Phantom Type-based Identifier System =====
-// This system provides zero-copy substring operations while maintaining
-// canonicalization guarantees through the type system.
 
 /// Marker type for canonical identifiers
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Canonical;
 
-/// Marker type for raw (non-canonical) identifiers
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Raw;
-
-/// An owned identifier with state tracking (canonical or raw).
-///
-/// In practice the inner string is always canonical (`Ident<Raw>` is never
-/// instantiated), so the storage is the interned [`CanonicalStorage`] handle:
-/// constructing an `Ident` for an already-seen identifier is allocation-free
-/// and `Clone` is a refcount bump. The derived `PartialEq`/`Eq`/`Hash`/`Ord`/
-/// `PartialOrd` delegate to that handle's manual impls (value equality,
-/// value-based hash consistent with `Borrow<str>`, lexicographic ordering),
-/// preserving the previous `String`-backed semantics. Salsa backdates query
-/// memos purely by `PartialEq`, so that value equality is also what decides
-/// salsa early-cutoff for any value carrying an `Ident`.
+/// An identifier in canonical form ([`canonicalize`]).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Ident<State = Canonical> {
-    inner: CanonicalStorage,
+    inner: Arc<str>,
     _phantom: PhantomData<State>,
 }
 
@@ -3164,10 +1342,7 @@ impl Ident<Canonical> {
     /// avoids allocation when the input is already canonical.
     pub fn new(s: &str) -> Self {
         Ident {
-            // `canonicalize` borrows when already canonical; the interner takes
-            // a `&str` either way, allocating the backing storage only on the
-            // first sighting of this canonical form.
-            inner: CanonicalStorage::intern(&canonicalize(s)),
+            inner: canonicalize(s).into(),
             _phantom: PhantomData,
         }
     }
@@ -3177,7 +1352,7 @@ impl Ident<Canonical> {
     /// Note: Caller must guarantee the string is already canonical
     pub fn from_unchecked(s: String) -> Self {
         Ident {
-            inner: CanonicalStorage::intern(&s),
+            inner: s.into(),
             _phantom: PhantomData,
         }
     }
@@ -3187,32 +1362,32 @@ impl Ident<Canonical> {
     /// Note: Caller must guarantee the string is already canonical
     pub fn from_str_unchecked(s: &str) -> Self {
         Ident {
-            inner: CanonicalStorage::intern(s),
+            inner: s.into(),
             _phantom: PhantomData,
         }
     }
 
     /// Get as a CanonicalStr
     pub fn as_canonical_str(&self) -> CanonicalStr<'_> {
-        CanonicalStr::from_canonical_unchecked(self.inner.as_str())
+        CanonicalStr::from_canonical_unchecked(&self.inner)
     }
 
     /// Join two canonical identifiers with a middle dot separator
     pub fn join(module: &CanonicalStr, var: &CanonicalStr) -> Self {
         Ident {
-            inner: CanonicalStorage::intern(&format!("{}·{}", module.as_str(), var.as_str())),
+            inner: format!("{}·{}", module.as_str(), var.as_str()).into(),
             _phantom: PhantomData,
         }
     }
 
     /// Get the underlying canonical string
     pub fn as_str(&self) -> &str {
-        self.inner.as_str()
+        &self.inner
     }
 
     /// Consume self and return the underlying String
     pub fn into_string(self) -> String {
-        self.inner.as_str().to_owned()
+        self.inner.to_string()
     }
 
     /// Convert canonical identifier to source code representation.
@@ -3228,42 +1403,25 @@ impl Ident<Canonical> {
     /// periods to middle dots to distinguish module separators from literal
     /// periods in quoted identifiers.
     pub fn to_source_repr(&self) -> String {
-        canonical_to_source(self.inner.as_str()).into_owned()
+        canonical_to_source(&self.inner).into_owned()
     }
 }
 
 // Implement AsRef for convenient usage
 impl AsRef<str> for Ident<Canonical> {
     fn as_ref(&self) -> &str {
-        self.inner.as_str()
+        &self.inner
     }
 }
 
-// Implement Borrow for map lookups.
-//
-// NB: this is what makes the value-based `Hash` on `CanonicalStorage`
-// mandatory -- an `IdentMap` keyed by `Ident<Canonical>` can be probed with a
-// `&str` key, which is hashed as `str` hashes; the stored key's hash
-// (delegated through the derive to `CanonicalStorage::hash`) must match it.
+// An identifier hashes as its string, which `Borrow` promises.
 impl std::borrow::Borrow<str> for Ident<Canonical> {
     fn borrow(&self) -> &str {
-        self.inner.as_str()
+        &self.inner
     }
 }
 
-// Re-tagging one canonical newtype as another, for the cases where the source
-// value's TYPE already proves the string is canonical: `Ident<Canonical>` and
-// the dimension/element names are three tags over one interned storage, so
-// there is nothing to compute and nothing to allocate -- the payload is shared
-// and the conversion is a refcount bump.
-//
-// Spelling this `CanonicalDimensionName::from_raw(ident.as_str())` instead is
-// what these exist to stop: that re-runs the whole canonicalize pass over a
-// string that is canonical by construction, then takes a shard of the global
-// interner to look up a payload the caller is already holding. On the array
-// lowering path (`Expr3::from_expr2` expanding a bare array reference into one
-// star range per declared dimension) that was measured at 6% of a C-LEARN
-// compile's total instructions.
+// One canonical name as another kind of one.
 impl From<&Ident<Canonical>> for CanonicalDimensionName {
     fn from(ident: &Ident<Canonical>) -> Self {
         CanonicalDimensionName(ident.inner.clone())
@@ -3282,22 +1440,15 @@ impl From<&CanonicalDimensionName> for CanonicalElementName {
     }
 }
 
-// The same, for the two other newtypes over `CanonicalStorage`. Probing a map
-// with a `&str` skips the global interner entirely: constructing a
-// `CanonicalDimensionName`/`CanonicalElementName` just to ask whether a key is
-// present takes a sharded mutex, allocates an `Arc` payload on first sighting,
-// and bumps/drops a refcount every time -- all to produce a value the lookup
-// discards. Sound for exactly the reason above: `CanonicalStorage::hash` hashes
-// the string content, so a `&str` probe hashes identically to the stored key.
 impl std::borrow::Borrow<str> for CanonicalDimensionName {
     fn borrow(&self) -> &str {
-        self.0.as_str()
+        &self.0
     }
 }
 
 impl std::borrow::Borrow<str> for CanonicalElementName {
     fn borrow(&self) -> &str {
-        self.0.as_str()
+        &self.0
     }
 }
 
@@ -3310,7 +1461,7 @@ impl<'a> AsRef<str> for CanonicalStr<'a> {
 // Display implementations
 impl fmt::Display for Ident<Canonical> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.inner.as_str())
+        f.write_str(&self.inner)
     }
 }
 
@@ -3589,6 +1740,32 @@ mod element_subscript_key_tests {
             "nyc,young"
         );
     }
+
+    #[test]
+    fn a_key_is_read_by_the_names_its_dimensions_have() {
+        type Row<'a> = (&'a str, &'a [&'a [&'a str]], &'a [&'a [&'a str]]);
+        let two: &[&[&str]] = &[&["a,b", "a"], &["c", "b,c"]];
+        let rows: &[Row] = &[
+            ("NYC, Young", &[&["nyc"], &["young"]], &[&["nyc", "young"]]),
+            ("NYC, Young", &[&["nyc"], &["old"]], &[]),
+            ("nyc", &[&["nyc"], &["young"]], &[]),
+            ("nyc,young", &[&["nyc"]], &[]),
+            ("nyc", &[], &[]),
+            // A comma in a name, in the first, the last and both.
+            ("\"A, b\"", &[&["a,_b", "c"]], &[&["a,_b"]]),
+            ("a,_b,c", &[&["a,_b"], &["c"]], &[&["a,_b", "c"]]),
+            ("c,a,_b", &[&["c"], &["a,_b"]], &[&["c", "a,_b"]]),
+            ("a,b,c,d", &[&["a,b"], &["c,d"]], &[&["a,b", "c,d"]]),
+            // Two elements with one key.
+            ("a,b,c", two, &[&["a", "b,c"], &["a,b", "c"]]),
+            ("a,c", two, &[&["a", "c"]]),
+        ];
+        for (key, dims, want) in rows {
+            let got = CanonicalElementName::from_subscript(key)
+                .readings(dims.len(), |dim, name| dims[dim].contains(&name));
+            assert_eq!(&got, want, "{key} of {dims:?}");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -3660,21 +1837,14 @@ mod identifier_part_iterator_tests {
 pub enum UnitError {
     /// A syntax error in a `<units>` string. The reason rides on the
     /// `EquationError` itself, like every other error this crate raises --
-    /// `ConsistencyError` and `InferenceError` carry their own only because
-    /// neither has an `EquationError` to put it on.
+    /// `ConsistencyError` carries its own only because it has no `EquationError`
+    /// to put it on.
     DefinitionError(EquationError),
     /// A dimensional inconsistency: its code, the span it was found at, the
     /// reason, and the element of an arrayed variable whose own equation the
     /// span indexes (its canonical key), `None` for an equation every element
     /// follows.
     ConsistencyError(ErrorCode, Loc, Option<String>, Option<String>),
-    /// For inference errors that may span multiple variables.
-    /// Each source is (variable_identifier, optional_location_in_that_equation).
-    InferenceError {
-        code: ErrorCode,
-        sources: Vec<(String, Option<Loc>)>,
-        details: Option<String>,
-    },
 }
 
 impl fmt::Display for UnitError {
@@ -3688,38 +1858,9 @@ impl fmt::Display for UnitError {
                     write!(f, "unit consistency:{loc}:{err}")
                 }
             }
-            UnitError::InferenceError {
-                code,
-                sources,
-                details,
-            } => {
-                // Format sources as "var@loc" or just "var" if no location
-                let sources_str = if sources.is_empty() {
-                    "unknown".to_string()
-                } else {
-                    sources
-                        .iter()
-                        .map(|(var, loc)| {
-                            if let Some(loc) = loc {
-                                format!("'{var}'@{loc}")
-                            } else {
-                                format!("'{var}'")
-                            }
-                        })
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                };
-                if let Some(details) = details {
-                    write!(f, "unit inference [{sources_str}]: {code} -- {details}")
-                } else {
-                    write!(f, "unit inference [{sources_str}]: {code}")
-                }
-            }
         }
     }
 }
-
-pub type UnitResult<T> = std::result::Result<T, UnitError>;
 
 // Macros for error creation
 
@@ -3804,74 +1945,4 @@ fn an_error_displays_as_its_reason() {
     );
     // The code's name is `ErrorCode`'s `Display`, kept for summaries.
     assert_eq!(bare.code.to_string(), "circular_dependency");
-}
-
-#[test]
-fn test_unit_error_inference_display() {
-    use crate::ast::Loc;
-
-    // Test InferenceError with no sources (edge case)
-    let err = UnitError::InferenceError {
-        code: ErrorCode::UnitMismatch,
-        sources: vec![],
-        details: None,
-    };
-    let display = format!("{err}");
-    assert!(
-        display.contains("unknown"),
-        "Empty sources should show 'unknown'"
-    );
-    assert!(display.contains("unit_mismatch"));
-
-    // Test InferenceError with single source, no location
-    let err = UnitError::InferenceError {
-        code: ErrorCode::UnitMismatch,
-        sources: vec![("my_var".to_string(), None)],
-        details: None,
-    };
-    let display = format!("{err}");
-    assert!(display.contains("'my_var'"), "Should contain variable name");
-    assert!(!display.contains("@"), "Should not have @ when no location");
-
-    // Test InferenceError with single source, with location
-    let err = UnitError::InferenceError {
-        code: ErrorCode::UnitMismatch,
-        sources: vec![("my_var".to_string(), Some(Loc::new(5, 10)))],
-        details: None,
-    };
-    let display = format!("{err}");
-    assert!(
-        display.contains("'my_var'@"),
-        "Should contain variable with @ for location"
-    );
-    assert!(
-        display.contains("5:10"),
-        "Should contain location 5:10, got: {}",
-        display
-    );
-
-    // Test InferenceError with multiple sources
-    let err = UnitError::InferenceError {
-        code: ErrorCode::UnitMismatch,
-        sources: vec![
-            ("var_a".to_string(), Some(Loc::new(0, 5))),
-            ("var_b".to_string(), None),
-        ],
-        details: Some("conflicting units".to_string()),
-    };
-    let display = format!("{err}");
-    assert!(display.contains("'var_a'@"));
-    assert!(display.contains("'var_b'"));
-    assert!(
-        display.contains(", "),
-        "Should have comma-separated sources"
-    );
-    assert!(
-        display.contains("conflicting units"),
-        "Should contain details"
-    );
-    assert!(
-        display.contains("--"),
-        "Should have -- separator for details"
-    );
 }

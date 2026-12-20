@@ -36,7 +36,6 @@ use simlin_base::ast::{Expr0, IndexExpr0, print_eqn};
 use simlin_base::builtins::UntypedBuiltinFn;
 use simlin_base::common::{CanonicalElementName, RawIdent, canonicalize};
 use simlin_base::datamodel::{self, DimensionElements, Equation, Project, Variable};
-use simlin_base::lexer::LexerType;
 
 fn canonical(name: &str) -> String {
     canonicalize(name).into_owned()
@@ -122,7 +121,7 @@ fn spelled(name: &str) -> String {
 /// text with each rewritten subscript spliced in, and the canonical form two
 /// such texts compare by. `None` for a text that does not parse.
 fn read_at(text: &str, model: &Model, axes: &[Axis], at: &[usize]) -> Option<(String, String)> {
-    let expr = Expr0::new(text, LexerType::Equation).ok()??;
+    let expr = Expr0::new(text).ok()??;
     let mut reading = Reading {
         model,
         axes,
@@ -144,7 +143,7 @@ fn read_at(text: &str, model: &Model, axes: &[Axis], at: &[usize]) -> Option<(St
     for (start, len, new) in splices {
         rewritten.replace_range(start..start + len, &new);
     }
-    let parsed = Expr0::new(&rewritten, LexerType::Equation).ok()??;
+    let parsed = Expr0::new(&rewritten).ok()??;
     Some((rewritten, print_eqn(&parsed)))
 }
 
@@ -276,15 +275,16 @@ fn axes_of(model: &Model, dims: &[String]) -> Option<Vec<Axis>> {
 
 /// The position on each of `axes` of the element `key` names.
 fn element_at(axes: &[Axis], key: &str) -> Option<Vec<usize>> {
-    let key = CanonicalElementName::from_subscript(key);
-    let parts: Vec<&str> = key.parts().collect();
-    if parts.len() != axes.len() {
+    let position = |at: usize, name: &str| axes[at].elements.iter().position(|e| e == name);
+    let readings = CanonicalElementName::from_subscript(key)
+        .readings(axes.len(), |at, name| position(at, name).is_some());
+    let [names] = &readings[..] else {
         return None;
-    }
-    parts
+    };
+    names
         .iter()
-        .zip(axes)
-        .map(|(part, axis)| axis.elements.iter().position(|e| e == part))
+        .enumerate()
+        .map(|(at, name)| position(at, name))
         .collect()
 }
 
@@ -399,11 +399,11 @@ fn is_number(text: &str) -> bool {
             _ => false,
         }
     }
-    matches!(Expr0::new(text, LexerType::Equation), Ok(Some(expr)) if number(&expr))
+    matches!(Expr0::new(text), Ok(Some(expr)) if number(&expr))
 }
 
 fn canonical_form(text: &str) -> Option<String> {
-    let expr = Expr0::new(text, LexerType::Equation).ok()??;
+    let expr = Expr0::new(text).ok()??;
     Some(print_eqn(&expr))
 }
 

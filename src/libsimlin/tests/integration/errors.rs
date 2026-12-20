@@ -277,14 +277,10 @@ fn test_get_errors_says_that_a_queue_is_not_simulated() {
     }
 }
 
-/// F2 + F15 regression: `simlin_project_get_errors` must report NO errors for a
-/// valid conveyor model. F2 stopped the `ConveyorNotExpanded` guard error; F15
-/// stopped the phantom `empty_equation` diagnostics that the diagnostic
-/// path emitted for each conveyor-driven outflow (the primary + leak flows carry
-/// no `<eqn>` by XMILE design). The minimal_conveyor fixture requests no LTM, so
-/// there is no LTM-degraded Warning either -- `get_errors` returns NULL.
+/// A valid conveyor model has nothing wrong with it: the flows out of a conveyor have
+/// no equation by XMILE's design, and are not told to lack one.
 #[test]
-fn test_get_errors_conveyor_model_has_no_not_expanded() {
+fn test_get_errors_of_a_conveyor_model_is_empty() {
     let xml = include_str!("../../../../test/conveyors/minimal_conveyor.xmile");
     let datamodel = simlin_formats::open_xmile(&mut std::io::BufReader::new(xml.as_bytes()))
         .expect("parse minimal_conveyor.xmile");

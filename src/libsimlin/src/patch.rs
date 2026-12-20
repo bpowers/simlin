@@ -13,7 +13,7 @@ use simlin_base::common::ErrorCode;
 use std::ptr;
 
 use simlin_engine::errors;
-use simlin_engine::simulation::{units, Compilation};
+use simlin_engine::{units, Compilation};
 
 pub use crate::ffi_error::ErrorDetail as ErrorDetailData;
 use crate::ffi_error::SimlinError;
@@ -201,8 +201,8 @@ impl ErrorDetailBuilder {
     ///
     /// The severity rides on the `FormattedError` itself (GH #919), so it can
     /// neither be forgotten here nor drift from the wording of `message`. A
-    /// `format_simulation_error` detail (a compile/VM-validation failure, with
-    /// no `Diagnostic` behind it) is `Error` by construction.
+    /// `format_simulation_error` detail (why there is no run, with no
+    /// `Diagnostic` behind it) is `Error` by construction.
     fn from_formatted(error: errors::FormattedError) -> ErrorDetailData {
         let severity = crate::SimlinErrorSeverity::from(error.severity);
         let kind = match error.kind {
@@ -213,14 +213,11 @@ impl ErrorDetailBuilder {
             errors::FormattedErrorKind::Simulation => SimlinErrorKind::Simulation,
         };
         let unit_error_kind = match error.category {
-            Some(simlin_engine::db::DiagnosticCategory::UnitDefinition) => {
+            Some(simlin_engine::DiagnosticCategory::UnitDefinition) => {
                 SimlinUnitErrorKind::Definition
             }
-            Some(simlin_engine::db::DiagnosticCategory::UnitConsistency) => {
+            Some(simlin_engine::DiagnosticCategory::UnitConsistency) => {
                 SimlinUnitErrorKind::Consistency
-            }
-            Some(simlin_engine::db::DiagnosticCategory::UnitInference) => {
-                SimlinUnitErrorKind::Inference
             }
             _ => SimlinUnitErrorKind::NotApplicable,
         };
@@ -255,7 +252,7 @@ impl ErrorDetailBuilder {
 /// The `datamodel` parameter enables snippet/squiggle formatting by
 /// providing variable equation text for equation and unit errors.
 pub(crate) fn error_details<'a>(
-    diagnostics: impl IntoIterator<Item = &'a simlin_engine::db::Diagnostic>,
+    diagnostics: impl IntoIterator<Item = &'a simlin_engine::Diagnostic>,
     refusal: Option<&simlin_base::Error>,
     datamodel: &simlin_base::datamodel::Project,
 ) -> Vec<ErrorDetailData> {
@@ -263,7 +260,7 @@ pub(crate) fn error_details<'a>(
     let mut all_errors: Vec<ErrorDetailData> = diagnostics
         .into_iter()
         .map(|d| {
-            has_error |= d.severity == simlin_engine::db::DiagnosticSeverity::Error;
+            has_error |= d.severity == simlin_engine::DiagnosticSeverity::Error;
             ErrorDetailBuilder::from_formatted(errors::format_diagnostic_with_datamodel(
                 d, datamodel,
             ))
@@ -298,14 +295,14 @@ pub(crate) fn error_details<'a>(
 /// unit declaration, two dimensions of one name) ahead of what is wrong with a
 /// model of it.
 fn first_error_code(
-    diagnostics: &[simlin_engine::db::Diagnostic],
+    diagnostics: &[simlin_engine::Diagnostic],
     sim_error: Option<&simlin_base::Error>,
 ) -> Option<SimlinErrorCode> {
     let mut is_only_not_simulated = false;
     for d in diagnostics {
         if d.code() == ErrorCode::NotSimulated {
             is_only_not_simulated = true;
-        } else if d.severity == simlin_engine::db::DiagnosticSeverity::Error {
+        } else if d.severity == simlin_engine::DiagnosticSeverity::Error {
             return Some(diagnostic_to_error_code(d));
         }
     }
@@ -318,7 +315,7 @@ fn first_error_code(
 /// The wire code of a diagnostic: its own code, except that every unit
 /// diagnostic reports as `UnitDefinitionErrors` (the one unit code the wire
 /// numbering had before the per-definition parse codes were added).
-fn diagnostic_to_error_code(diagnostic: &simlin_engine::db::Diagnostic) -> SimlinErrorCode {
+fn diagnostic_to_error_code(diagnostic: &simlin_engine::Diagnostic) -> SimlinErrorCode {
     if is_unit_diagnostic(diagnostic) {
         SimlinErrorCode::UnitDefinitionErrors
     } else {
@@ -326,7 +323,7 @@ fn diagnostic_to_error_code(diagnostic: &simlin_engine::db::Diagnostic) -> Simli
     }
 }
 
-fn is_unit_diagnostic(diagnostic: &simlin_engine::db::Diagnostic) -> bool {
+fn is_unit_diagnostic(diagnostic: &simlin_engine::Diagnostic) -> bool {
     units::is_of_units(diagnostic.category())
 }
 
@@ -338,12 +335,12 @@ fn is_unit_diagnostic(diagnostic: &simlin_engine::db::Diagnostic) -> bool {
 /// ensures that if a model already had unit warnings before a patch, further patches
 /// to that model are allowed (even if they don't fix the existing warnings).
 fn collect_models_with_unit_warnings(
-    diagnostics: &[simlin_engine::db::Diagnostic],
+    diagnostics: &[simlin_engine::Diagnostic],
 ) -> std::collections::HashSet<String> {
     diagnostics
         .iter()
         .filter(|d| {
-            d.severity == simlin_engine::db::DiagnosticSeverity::Warning && is_unit_diagnostic(d)
+            d.severity == simlin_engine::DiagnosticSeverity::Warning && is_unit_diagnostic(d)
         })
         .map(|d| d.model.clone())
         .collect()

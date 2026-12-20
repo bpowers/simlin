@@ -44,7 +44,7 @@ simlin-diagram = { version = "0.1", path = "../simlin-diagram" }
 simlin-edit = { version = "0.1", path = "../simlin-edit" }
 simlin-formats = { version = "0.1", path = "../simlin-formats", default-features = false }
 simlin-layout = { version = "0.1", path = "../simlin-layout" }
-simlin-engine = { version = "0.1", path = "../simlin-engine", default-features = false }
+simlin-engine = { version = "0.1", path = "../simlin-engine" }
 simlin-save-check = { version = "0.1", path = "../simlin-save-check" }
 simlin-tools = { version = "0.1", path = "../simlin-tools", default-features = false, optional = true }
 serde_json = "1.0"
@@ -71,7 +71,7 @@ simlin = { path = ".", default-features = false, features = ["file_io"] }
 # shipped cdylib/staticlib; `default-features = false` mirrors the normal edge
 # above, since feature selection is a union over every edge and a defaults edge
 # here would silently re-enable them for test builds.
-simlin-engine = { version = "0.1", path = "../simlin-engine", default-features = false, features = ["test-support"] }
+simlin-engine = { version = "0.1", path = "../simlin-engine", features = ["test-support"] }
 
 [package.metadata.wasm-pack.profile.release]
 wasm-opt = false

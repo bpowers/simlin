@@ -1760,10 +1760,10 @@ fn test_patch_with_preexisting_unit_warnings_succeeds() {
     // model-level inference umbrella, both `Unit` warnings.
     {
         let contents = unsafe { (*proj).datamodel.lock().unwrap() };
-        let diags = simlin_engine::simulation::diagnostics(&contents);
+        let diags = simlin_engine::diagnostics(&contents);
         let has_unit_diags = diags.iter().any(|d| {
-            d.severity == simlin_engine::db::DiagnosticSeverity::Warning
-                && matches!(d.error, simlin_engine::db::DiagnosticError::Unit(_))
+            d.severity == simlin_engine::DiagnosticSeverity::Warning
+                && matches!(d.error, simlin_engine::DiagnosticError::Unit(_))
         });
         assert!(has_unit_diags, "expected unit warnings in the model");
     }
@@ -1845,12 +1845,12 @@ fn test_unrelated_patch_then_sim_specs_keeps_unit_warnings() {
     // Count the Warning-severity unit diagnostics the project reports.
     let unit_warning_count = |proj: *mut SimlinProject| -> usize {
         let contents = unsafe { (*proj).datamodel.lock().unwrap() };
-        let diags = simlin_engine::simulation::diagnostics(&contents);
+        let diags = simlin_engine::diagnostics(&contents);
         diags
             .iter()
             .filter(|d| {
-                d.severity == simlin_engine::db::DiagnosticSeverity::Warning
-                    && matches!(d.error, simlin_engine::db::DiagnosticError::Unit(_))
+                d.severity == simlin_engine::DiagnosticSeverity::Warning
+                    && matches!(d.error, simlin_engine::DiagnosticError::Unit(_))
             })
             .count()
     };
@@ -1995,10 +1995,10 @@ fn test_patch_introducing_new_unit_warning_rejected() {
     // The premise: no unit warnings.
     {
         let contents = unsafe { (*proj).datamodel.lock().unwrap() };
-        let diags = simlin_engine::simulation::diagnostics(&contents);
+        let diags = simlin_engine::diagnostics(&contents);
         let has_unit_diags = diags.iter().any(|d| {
-            matches!(d.error, simlin_engine::db::DiagnosticError::Unit(_))
-                && d.severity == simlin_engine::db::DiagnosticSeverity::Warning
+            matches!(d.error, simlin_engine::DiagnosticError::Unit(_))
+                && d.severity == simlin_engine::DiagnosticSeverity::Warning
         });
         assert!(!has_unit_diags, "should not have unit warnings initially");
     }
@@ -2234,8 +2234,8 @@ fn test_multiple_patches_then_sim() {
 }
 
 #[test]
-fn test_patch_then_ltm_sim_compiles_normally() {
-    let datamodel = TestProject::new("ltm_incr_bypass")
+fn test_patch_then_run() {
+    let datamodel = TestProject::new("patched")
         .with_sim_time(0.0, 10.0, 1.0)
         .stock("population", "100", &["births"], &["deaths"], None)
         .flow("births", "population * birth_rate", None)
@@ -2269,7 +2269,6 @@ fn test_patch_then_ltm_sim_compiles_normally() {
             simlin_error_free(collected);
         }
 
-        // Create LTM simulation -- simlin_sim_new uses the incremental pipeline for both LTM and non-LTM
         let model = simlin_project_get_model(proj, ptr::null(), &mut out_error);
         assert!(!model.is_null());
 

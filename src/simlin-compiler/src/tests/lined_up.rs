@@ -120,8 +120,9 @@ fn run(text: &str, names: &[String]) -> Out {
 /// both run. What is refused is refused in one of these ways, and a dimension that is
 /// named and that the equation is not over is one that a function goes through.
 fn is_same(head: &str, equation: &str, spelled: &str, names: &[String]) -> bool {
-    const REFUSED: [&str; 4] = [
+    const REFUSED: [&str; 5] = [
         "give each as many",
+        "only the order of writing says which it goes along",
         "where one value belongs",
         "a priority for each request",
         "the priorities are over more than the requests",
@@ -269,24 +270,42 @@ fn in_a_sum(r: &mut Random, head: &str) -> bool {
         );
         return is_same(head, &equation, &spelled, &names);
     }
-    // The one that is written last is what it goes along.
+    // Of an array over two, the star is one and the name the other.
+    let (wide, a, b) = r.pick(&TWICE);
     let is_last = r.one_in(2);
-    let one = if is_last {
-        format!("{star}[*] * {own}[{over}]")
+    let (named, d) = if is_last { (b, a) } else { (a, b) };
+    let over = if named == "F" && r.one_in(2) {
+        "D"
     } else {
-        format!("{own}[{over}] * {star}[*]")
+        named
     };
-    let (dims, read) = if is_last {
-        (format!("{d},{over}"), format!("*,{over}"))
+    let elements: &[&str] = if over == "E" {
+        &["p", "q"]
     } else {
-        (format!("{over},{d}"), format!("{over},*"))
+        &["a", "b", "c"]
     };
+    let names: Vec<String> = elements.iter().map(|e| format!("y[{e}]")).collect();
+    let (at, dims, read) = if is_last {
+        ([d, named], [d, over], ["*", over])
+    } else {
+        ([named, d], [over, d], [over, "*"])
+    };
+    let [at, dims, read] = [at, dims, read].map(|two| two.join(","));
+    let one = match r.below(3) {
+        0 => format!("{wide}[#]"),
+        1 => format!("{wide}[#] * {over}"),
+        _ => format!("{over} * {wide}[#]"),
+    };
+    let star = if is_last { ["*", named] } else { [named, "*"] }.join(",");
     let spelled = format!(
-        "held[{dims}] = {star}[{d}] * {own}[{over}]\nof[{dims}] = {}\n\
-         y[{over}] = SUM(of[{read}] * wt{star}[*])",
-        of(&format!("held[{dims}]"))
+        "held[{dims}] = {}\nof[{dims}] = {} * {wide}[{at}]\ny[{over}] = SUM(of[{read}])",
+        one.replace('#', &at),
+        of(&format!("held[{dims}]")),
     );
-    let equation = format!("y[{over}] = SUM({} * wt{star}[*])", of(&one));
+    let equation = format!(
+        "y[{over}] = SUM({} * {wide}[{star}])",
+        of(&one.replace('#', &star))
+    );
     is_same(head, &equation, &spelled, &names)
 }
 
@@ -347,4 +366,117 @@ fn one_request_beside_many_priorities_is_refused() {
     )]);
     let alone = format!("{head}y = ALLOCATE BY PRIORITY(20, x[a], 9, 1, 35)");
     check(&[(&alone, "y", &[20.0])]);
+}
+
+/// Where the equation is over a part of what a star goes through, the line could be
+/// all of it or what the equation has of it, whatever the two are called.
+#[test]
+fn a_line_is_as_long_as_the_equation() {
+    let head = "dim D = a b c\ndim P = a b of D\ndim E = e1 e2 e3\nmap E -> D: e1=a e2=b e3=c\n\
+        x[D] = 10 * D\nw[E.e1] = 30\nw[E.e2] = 10\nw[E.e3] = 20\n";
+    for function in [
+        "RANK(#, 1)",
+        "VECTOR SORT ORDER(#, 1)",
+        "ALLOCATE BY PRIORITY(#, x[P], 9, 1, 35)",
+        "ALLOCATE BY PRIORITY(x[P], #, 9, 1, 35)",
+        "RANK(x[P] * #, 1)",
+    ] {
+        let of = |line: &str| format!("{head}y[P] = {}", function.replace('#', line));
+        let says = "is an array over 'e' where one value belongs";
+        for line in ["w[*]", "w", "w[E]"] {
+            refuse(&[(&of(line), FindingKind::Dimensions, says)]);
+        }
+        refuse(&[(&of("x[*]"), FindingKind::Dimensions, "")]);
+    }
+    let whole = format!("{head}of[E] = RANK(w[E], 1)\ny[P] = of[*]");
+    check(&[(&whole, "y[a]", &[3.0]), (&whole, "y[b]", &[1.0])]);
+}
+
+/// A line of an array that maps is in the order of the equation's elements.
+#[test]
+fn a_line_is_in_the_order_of_the_equation() {
+    let head = "dim D = a b c\ndim G = g1 g2 g3\nmap G -> D: g1=c g2=a g3=b\n\
+        x[G.g1] = 100\nx[G.g2] = 201\nx[G.g3] = 50\n";
+    for line in ["x[G]", "x[*]", "x"] {
+        let sorted = format!("{head}y[D] = VECTOR SORT ORDER({line}, 1)");
+        let ranked = format!("{head}y[D] = RANK({line}, 1)");
+        for (name, order, rank) in [("y[a]", 1.0, 3.0), ("y[b]", 2.0, 1.0), ("y[c]", 0.0, 2.0)] {
+            check(&[(&sorted, name, &[order]), (&ranked, name, &[rank])]);
+        }
+    }
+}
+
+/// An array that goes into a person's own module, comes out of one, or is given to a
+/// function of theirs is lined up with where it goes, as in an equation. One that has
+/// more or fewer elements there is refused.
+#[test]
+fn an_array_goes_into_a_module_and_out_by_what_maps() {
+    let head = "dim D = a b c\ndim P = b c of D\ndim F = c a b\ndim G = i j k\nmap G -> D: i=b j=c k=a\n\
+        dim N = 3\ndim O = 3\nx[D] = D * 10\nw[G] = G * 100\nz[P] = P * 1000\ncount[N] = N";
+    let into = |from: &str, over: &str, out: &str| {
+        format!("module m = sub in<-{from}\nmodel sub\nin[{over}] = 0\nout[{over}] = {out}\n")
+    };
+    let function = "\nmodel f(in) = out\nin = 0\nout = in + 1";
+    for (read, rest, names, want) in [
+        (
+            "y[D] = m.out",
+            into("w", "D", "in * 2"),
+            ["a", "b", "c"],
+            [600.0, 200.0, 400.0],
+        ),
+        (
+            "y[G] = m.out[*]",
+            into("w", "D", "in * 2"),
+            ["i", "j", "k"],
+            [200.0, 400.0, 600.0],
+        ),
+        (
+            "y[G] = m.out[*]",
+            into("x", "G", "in + G"),
+            ["i", "j", "k"],
+            [21.0, 32.0, 13.0],
+        ),
+        (
+            "y[F] = m.out[F]",
+            into("x", "F", "in + 1"),
+            ["a", "b", "c"],
+            [11.0, 21.0, 31.0],
+        ),
+        (
+            "y[O] = m.out[O]",
+            into("count", "O", "in + 1"),
+            ["1", "2", "3"],
+            [2.0, 3.0, 4.0],
+        ),
+        (
+            "y[G] = RANK(m.out[*], 1)",
+            into("x", "D", "0 - in"),
+            ["i", "j", "k"],
+            [2.0, 1.0, 3.0],
+        ),
+        (
+            "y[D] = f(w[*])",
+            function.into(),
+            ["a", "b", "c"],
+            [301.0, 101.0, 201.0],
+        ),
+        (
+            "y[G] = f(x)",
+            function.into(),
+            ["i", "j", "k"],
+            [21.0, 31.0, 11.0],
+        ),
+    ] {
+        let text = format!("{head}\n{read}\n{rest}");
+        for (name, want) in names.iter().zip(want) {
+            check(&[(&text, &format!("y[{name}]"), &[want])]);
+        }
+    }
+    for (from, over, whose) in [("x", "P", "d"), ("z", "D", "p"), ("count", "D", "n")] {
+        let text = format!("{head}\ny = SUM(m.out[*])\n{}", into(from, over, "in"));
+        let says = format!(
+            "in its connection from '{from}' to 'm\u{b7}in', '{from}' is an array over '{whose}' where one value belongs"
+        );
+        refuse(&[(&text, FindingKind::Dimensions, &says)]);
+    }
 }

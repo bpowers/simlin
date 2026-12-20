@@ -16,8 +16,7 @@
 //! re-parses with the XMILE grammar, which `print_eqn` targets, so it can cover
 //! everything.
 //!
-//! "The same tree" is equality of canonical forms under [`Aliases::Spelling`]:
-//! `print_ident` canonicalizes as it prints, and a quoted name comes back from
+//! "The same tree" is [`Expr0::eq_ignoring_loc`]: `print_ident` canonicalizes as it prints, and a quoted name comes back from
 //! the parser with its quotes still attached to the `RawIdent`, so RAW ident
 //! equality is not the property `print_eqn` promises -- CANONICAL ident
 //! equality is.
@@ -27,7 +26,7 @@ use proptest::prelude::*;
 use super::expr0_strategy::{NAME_POOL, expr_strategy};
 use super::*;
 use crate::builtins::BuiltinSig;
-use crate::lexer::{LexerType, Token};
+use crate::lexer::Token;
 
 /// Does `text` lex as ONE identifier covering the whole input?
 ///
@@ -36,7 +35,7 @@ use crate::lexer::{LexerType, Token};
 /// point: `needs_quoting` restates them, and a restatement can be incomplete
 /// (GH #976).
 fn lexes_as_one_whole_ident(text: &str) -> bool {
-    let mut lexer = crate::lexer::Lexer::new(text, LexerType::Equation);
+    let mut lexer = crate::lexer::Lexer::new(text);
     match (lexer.next(), lexer.next()) {
         (Some(Ok((start, Token::Ident(word), end))), None) => {
             start == 0 && end == text.len() && word == text
@@ -50,7 +49,7 @@ fn lexes_as_one_whole_ident(text: &str) -> bool {
 /// builtin name (`pi`, `time`) as the builtin's call.
 fn parses_as_a_reference_to_itself(text: &str) -> bool {
     matches!(
-        Expr0::new(text, LexerType::Equation),
+        Expr0::new(text),
         Ok(Some(Expr0::Var(name, _))) if name.as_str() == text
     )
 }
@@ -112,8 +111,8 @@ fn a_canonical_name_containing_a_quote_is_unspellable() {
 fn nullary_builtin_names() -> Vec<&'static str> {
     BuiltinSig::ALL
         .iter()
-        .filter(|sig| sig.max_args == Some(0))
-        .flat_map(|sig| std::iter::once(sig.name).chain(sig.aliases.iter().copied()))
+        .filter(|sig| sig.is_bare())
+        .flat_map(BuiltinSig::names)
         .collect()
 }
 
@@ -130,12 +129,12 @@ fn a_reference_to_a_variable_named_like_a_builtin_prints_quoted() {
         for spelling in [name.to_string(), name.to_uppercase()] {
             assert!(needs_quoting(&spelling), "{spelling}");
             let text = format!("\"{spelling}\" * 2");
-            let parsed = Expr0::new(&text, LexerType::Equation)
+            let parsed = Expr0::new(&text)
                 .expect("the equation parses")
                 .expect("it is not empty");
             let printed = print_eqn(&parsed);
             assert_eq!(printed, format!("\"{name}\" * 2"));
-            let reparsed = Expr0::new(&printed, LexerType::Equation)
+            let reparsed = Expr0::new(&printed)
                 .expect("the printed equation parses")
                 .expect("it is not empty");
             assert!(
@@ -143,11 +142,11 @@ fn a_reference_to_a_variable_named_like_a_builtin_prints_quoted() {
                 "`{text}` printed as `{printed}`, which does not read the variable"
             );
             assert!(
-                parsed.canonical(Aliases::Spelling) == reparsed.canonical(Aliases::Spelling),
+                parsed.eq_ignoring_loc(&reparsed),
                 "`{text}` printed as `{printed}`"
             );
             // The builtin itself is printed as its call.
-            let call = Expr0::new(name, LexerType::Equation)
+            let call = Expr0::new(name)
                 .expect("the bare name parses")
                 .expect("it is not empty");
             assert_eq!(print_eqn(&call), format!("{name}()"));
@@ -159,14 +158,14 @@ proptest! {
     #[test]
     fn print_eqn_roundtrips_over_the_full_operator_set(expr in expr_strategy()) {
         let printed = print_eqn(&expr);
-        let reparsed = Expr0::new(&printed, LexerType::Equation);
+        let reparsed = Expr0::new(&printed);
         prop_assert!(
             matches!(reparsed, Ok(Some(_))),
             "print_eqn output did not re-parse: {printed:?} ({reparsed:?})"
         );
         let reparsed = reparsed.unwrap().unwrap();
         prop_assert!(
-            expr.canonical(Aliases::Spelling) == reparsed.canonical(Aliases::Spelling),
+            expr.eq_ignoring_loc(&reparsed),
             "print_eqn output {} re-parsed to a DIFFERENT tree:\n{:?}\nwas\n{:?}",
             printed,
             reparsed.strip_loc(),
@@ -182,9 +181,7 @@ proptest! {
     /// checkable: a leading digit, a keyword and a zero-argument builtin are
     /// each a rule of theirs that a restatement in the printer can miss.
     ///
-    /// The converse is deliberately not asserted. Over-quoting is always
-    /// safe, and `ltm_augment::quote_ident` relies on that to keep quoting
-    /// `·`-qualified names the lexer would happily read bare.
+    /// The converse is deliberately not asserted: quotes are always safe.
     #[test]
     fn a_bare_spellable_name_reads_back_as_that_name(name in name_strategy()) {
         let canonical = canonicalize(&name);

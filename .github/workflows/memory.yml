@@ -103,7 +103,7 @@ jobs:
         run: bash scripts/ci-report-failure.sh "The scheduled AddressSanitizer run of pysimlin fails on main"
 
   asan-full:
-    name: AddressSanitizer Testing (Full Rust Suite)
+    name: AddressSanitizer Testing (libsimlin)
     runs-on: ubuntu-24.04
 
     steps:
@@ -122,4 +122,4 @@ jobs:
         if: failure() && github.event_name == 'schedule'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash scripts/ci-report-failure.sh "The scheduled AddressSanitizer run of the Rust suite fails on main" asan-test.log
+        run: bash scripts/ci-report-failure.sh "The scheduled AddressSanitizer run of libsimlin fails on main" asan-test.log

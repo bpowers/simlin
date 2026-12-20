@@ -10,7 +10,7 @@
 use crate::ast::{BinaryOp, Expr0, IndexExpr0, Literal, UnaryOp};
 use crate::builtins::{Loc, UntypedBuiltinFn};
 use crate::common::{EquationError, ErrorCode, RawIdent};
-use crate::lexer::{Lexer, LexerType, Spanned, Token};
+use crate::lexer::{Lexer, Spanned, Token};
 
 #[cfg(test)]
 mod tests;
@@ -863,32 +863,14 @@ impl<'input> Parser<'input> {
     }
 }
 
-/// Whether `input` contains no tokens at all.
-///
-/// This is exactly the condition on which [`parse`] returns `Ok(None)` rather
-/// than an expression -- `parse_equation`'s `is_at_end()` early return -- and
-/// it lives here so the two cannot drift apart. It is a LEX, not a parse: no
-/// AST is built and nothing is resolved.
-///
-/// A caller uses it to answer "would this equation have produced an `Ast`?"
-/// without paying for one. Note the asymmetry it deliberately keeps: an input
-/// whose first token is a lexical ERROR is reported as having tokens, because
-/// `parse` answers `Err` for it and not `Ok(None)`.
-pub fn is_token_free(input: &str, lexer_type: LexerType) -> bool {
-    Lexer::new(input, lexer_type).next().is_none()
-}
-
 /// Parse an equation string into an AST.
 ///
 /// Returns:
 /// - `Ok(Some(expr))` for valid equations
 /// - `Ok(None)` for empty or comment-only input
 /// - `Err(error)` for parse errors
-pub(crate) fn parse(
-    input: &str,
-    lexer_type: LexerType,
-) -> Result<Option<Expr0>, Vec<EquationError>> {
-    let lexer = Lexer::new(input, lexer_type);
+pub(crate) fn parse(input: &str) -> Result<Option<Expr0>, Vec<EquationError>> {
+    let lexer = Lexer::new(input);
     let mut parser = match Parser::new(lexer) {
         Ok(p) => p,
         Err(e) => return Err(vec![e]),

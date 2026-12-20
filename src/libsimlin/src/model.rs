@@ -293,9 +293,8 @@ pub unsafe extern "C" fn simlin_model_get_var_names(
 /// in, or that a module is connected to. It answers for an equation in error
 /// too, by the names it has. A read of another model's variable through a module instance
 /// (`child.output`) is not a variable of this model and is not listed --
-/// neither the composite nor the instance; a diagram draws that link to the
-/// module box (`layout::rendered_dependency_ident`), this surface lists
-/// variables.
+/// neither the composite nor the instance: a diagram draws that link to the
+/// module's box, and this lists variables.
 ///
 /// # Safety
 /// - `model` must be a valid pointer to a SimlinModel
@@ -368,7 +367,7 @@ pub unsafe extern "C" fn simlin_model_get_incoming_links(
         return;
     };
     // A stock's flows are its own, and no link that a diagram draws.
-    let is_link = |read: &&simlin_engine::simulation::Read| read.inside.is_none() && !read.is_flow;
+    let is_link = |read: &&simlin_engine::Read| read.inside.is_none() && !read.is_flow;
     let own = of_variable.reads.iter().filter(is_link);
     let deps: std::collections::BTreeSet<&str> = own.map(|read| read.name.as_str()).collect();
 

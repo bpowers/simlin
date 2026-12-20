@@ -1490,7 +1490,9 @@ fn test_sim_specs_parsing() {
 }
 
 pub fn project_to_xmile(project: &datamodel::Project) -> Result<String> {
-    let file: File = crate::written_names::named_as_in_equations(project).into();
+    let mut named = crate::written_names::named_as_in_equations(project);
+    crate::written_names::quote_elements_with_commas(&mut named);
+    let file: File = named.into();
 
     let mut writer = Writer::new_with_indent(Cursor::new(Vec::new()), b' ', 4);
 
@@ -2321,9 +2323,8 @@ mod macro_tests {
     /// order (here the body var `intermediate` would sit before the ports
     /// `input`/`parameter` while canonical order interleaves them), so
     /// without the reader sorting the macro model its protobuf round-trip is
-    /// lossy and every wired `.xmile` macro fixture trips
-    /// `assert_eq!(datamodel_project, datamodel_project2)` in
-    /// `simulate_path_with`.
+    /// lossy, and simlin-tests, which holds every fixture to surviving one, says
+    /// so of every macro fixture.
     #[test]
     fn macro_import_variables_are_canonical_ident_ordered() {
         // The macro_multi_expression fixture shape: a helper body var plus a
@@ -2755,9 +2756,8 @@ mod macro_tests {
 
         // Byte-stable round-trip: a project produced by the reader (`rt`)
         // re-serializes and re-parses to a byte-identical XMILE. This is the
-        // exact invariant `simulate_path_with` enforces for wired fixtures
-        // (`serialized_xmile`/`serialized_xmile2` both derive from the
-        // reader's output). We deliberately do NOT compare against the first
+        // exact invariant simlin-tests holds every fixture to, where both texts
+        // derive from the reader's output. We deliberately do NOT compare against the first
         // `xml`: that was serialized from a hand-built project whose macro
         // body variables are not in canonical-ident order, whereas every
         // reader-produced model (`<model>` and, now, `<macro>`) is
@@ -2911,6 +2911,30 @@ mod macro_tests {
 mod options_tests {
     use super::*;
     use std::io::BufReader;
+
+    /// What Stella writes of how much of a model an AI made, in a file of its own.
+    #[test]
+    fn what_a_file_says_of_ai_is_read() {
+        let text = include_str!("../../../../test/ai-information/PureHumanModel.stmx");
+        let project = crate::open_xmile(&mut BufReader::new(text.as_bytes())).unwrap();
+        let said = project.ai_information.unwrap();
+        let status = said.status;
+        assert_eq!(
+            (&status.key_url[..], &status.algorithm[..]),
+            ("https://iseesystems.com/keys/stella01.txt", "ed25519")
+        );
+        assert!(status.signature.starts_with("hnBrID6G4q9c"));
+        assert_eq!(
+            (&status.tags["uses"][..], &status.tags["sampling"][..]),
+            ("false", "1")
+        );
+        assert!(
+            said.testing
+                .unwrap()
+                .signed_message_body
+                .ends_with("price=50")
+        );
+    }
 
     /// Wrap an `<options>` block in a minimal, valid XMILE document with a
     /// conveyor stock (so the writer's re-canonicalized header is non-empty

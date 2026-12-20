@@ -371,15 +371,7 @@ impl Lower<'_> {
         };
         let (fewest, most) = function.arity();
         if args.len() < fewest || args.len() > most {
-            let takes = match (fewest, most) {
-                (a, b) if a == b => several(a, "argument"),
-                (a, 255) => format!("{a} or more arguments"),
-                (a, b) => format!("{a} to {b} arguments"),
-            };
-            let name = function.name().to_uppercase();
-            let given = args.len();
-            let message = format!("{name} takes {takes}, but {given} {}", are_given(given));
-            return fault(FindingKind::Arguments, span, message);
+            return wrong_number(function.name(), (fewest, most), args.len(), span);
         }
         use Function as F;
         match function {
@@ -444,20 +436,22 @@ impl Lower<'_> {
         if let Some(x) = self.library_call(cx, &name, args, read, span)? {
             return Ok(x);
         }
-        let Some(v) = self.find(cx.scope, f) else {
-            return fault(
-                FindingKind::UnknownFunction,
-                span,
-                format!("there is no function named '{name}'"),
-            );
+        let table = self.find(cx.scope, f);
+        let table = table.filter(|v| self.flat.var(*v).tables.1 > 0);
+        let Some(v) = table else {
+            // In a function's own equations its name is not among what can be called.
+            let model = self.flat.scopes[cx.scope as usize].model;
+            if self.calls.get(&f) == Some(&model) {
+                let message = "this function calls itself".to_string();
+                return fault(FindingKind::Circle, span, message);
+            }
+            let message = if self.find(cx.scope, f).is_some() {
+                format!("'{name}' is a variable, not a function")
+            } else {
+                format!("there is no function named '{name}'")
+            };
+            return fault(FindingKind::UnknownFunction, span, message);
         };
-        if self.flat.var(v).tables.1 == 0 {
-            return fault(
-                FindingKind::UnknownFunction,
-                span,
-                format!("'{name}' is a variable, not a function"),
-            );
-        }
         let &[at] = args else {
             let given = args.len();
             let message = format!(
@@ -558,13 +552,7 @@ impl Lower<'_> {
             // The third argument is how many stocks there are one after
             // another.
             if !(3..=4).contains(&args.len()) {
-                let given = args.len();
-                let message = format!(
-                    "{} takes 3 or 4 arguments, but {given} {}",
-                    name.to_uppercase(),
-                    are_given(given)
-                );
-                return fault(FindingKind::Arguments, span, message);
+                return wrong_number(name, (3, 4), args.len(), span);
             }
             let order = self.expression(cx, given.remove(2), read)?;
             let most = f64::from(library::MOST_ORDER);
@@ -602,13 +590,6 @@ impl Lower<'_> {
                 self.read_model(&m)
             }
         };
-        if given.is_empty() {
-            return fault(
-                FindingKind::Arguments,
-                span,
-                format!("{} is given no arguments", name.to_uppercase()),
-            );
-        }
         self.instance(cx, (own, model), &given, read, span)
             .map(Some)
     }
@@ -707,6 +688,24 @@ pub fn several(n: usize, what: &str) -> String {
         1 => format!("1 {what}"),
         n => format!("{n} {what}s"),
     }
+}
+
+/// Says that a function is called with more or fewer arguments than it takes.
+pub fn wrong_number<T>(
+    name: &str,
+    (fewest, most): (usize, usize),
+    given: usize,
+    span: Span,
+) -> Lowered<T> {
+    let takes = match (fewest, most) {
+        (a, b) if a == b => several(a, "argument"),
+        (a, 255) => format!("{a} or more arguments"),
+        (a, b) if a + 1 == b => format!("{a} or {b} arguments"),
+        (a, b) => format!("{a} to {b} arguments"),
+    };
+    let (name, are_given) = (name.to_uppercase(), are_given(given));
+    let message = format!("{name} takes {takes}, but {given} {are_given}");
+    fault(FindingKind::Arguments, span, message)
 }
 
 /// That so many are given.

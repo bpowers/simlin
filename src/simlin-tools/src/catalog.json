@@ -432,16 +432,6 @@
                 "const": "unit_consistency"
               },
               {
-                "description": "A contradiction among the units the model's equations imply.",
-                "type": "string",
-                "const": "unit_inference"
-              },
-              {
-                "description": "A construct the compiler refuses.",
-                "type": "string",
-                "const": "assembly"
-              },
-              {
                 "description": "A value a run produces that is not a number: what an edit's gate\nfinds in the run, where the engine's diagnostics are silent.",
                 "type": "string",
                 "const": "value"
@@ -1280,16 +1270,6 @@
                 "description": "An equation whose computed units disagree with its declared units.",
                 "type": "string",
                 "const": "unit_consistency"
-              },
-              {
-                "description": "A contradiction among the units the model's equations imply.",
-                "type": "string",
-                "const": "unit_inference"
-              },
-              {
-                "description": "A construct the compiler refuses.",
-                "type": "string",
-                "const": "assembly"
               },
               {
                 "description": "A value a run produces that is not a number: what an edit's gate\nfinds in the run, where the engine's diagnostics are silent.",
@@ -5073,16 +5053,6 @@
                 "const": "unit_consistency"
               },
               {
-                "description": "A contradiction among the units the model's equations imply.",
-                "type": "string",
-                "const": "unit_inference"
-              },
-              {
-                "description": "A construct the compiler refuses.",
-                "type": "string",
-                "const": "assembly"
-              },
-              {
                 "description": "A value a run produces that is not a number: what an edit's gate\nfinds in the run, where the engine's diagnostics are silent.",
                 "type": "string",
                 "const": "value"
@@ -5706,16 +5676,6 @@
                 "const": "unit_consistency"
               },
               {
-                "description": "A contradiction among the units the model's equations imply.",
-                "type": "string",
-                "const": "unit_inference"
-              },
-              {
-                "description": "A construct the compiler refuses.",
-                "type": "string",
-                "const": "assembly"
-              },
-              {
                 "description": "A value a run produces that is not a number: what an edit's gate\nfinds in the run, where the engine's diagnostics are silent.",
                 "type": "string",
                 "const": "value"
@@ -6124,16 +6084,6 @@
             "description": "An equation whose computed units disagree with its declared units.",
             "type": "string",
             "const": "unit_consistency"
-          },
-          {
-            "description": "A contradiction among the units the model's equations imply.",
-            "type": "string",
-            "const": "unit_inference"
-          },
-          {
-            "description": "A construct the compiler refuses.",
-            "type": "string",
-            "const": "assembly"
           },
           {
             "description": "A value a run produces that is not a number: what an edit's gate\nfinds in the run, where the engine's diagnostics are silent.",

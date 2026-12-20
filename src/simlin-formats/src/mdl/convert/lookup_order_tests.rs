@@ -176,11 +176,10 @@ fn a_lookup_listed_out_of_x_order_is_imported_in_x_order_whatever_its_syntax() {
                 for gf in tables {
                     assert_eq!(gf.x_points, Some(vec![0.0, 1.0, 2.0]), "{row}");
                     assert_eq!(gf.y_points, vec![1.0, 2.0, 6.0], "{row}");
-                    assert!(
-                        simlin_engine::parse_table(Some(gf)).is_ok(),
-                        "{row}: the compiler reads the table"
-                    );
                 }
+                let told = simlin_engine::diagnostics(&project);
+                let is_error = |d: &&_| simlin_engine::Diagnostic::is_error(d);
+                assert_eq!(told.iter().find(is_error), None, "{row}");
             }
         }
     }

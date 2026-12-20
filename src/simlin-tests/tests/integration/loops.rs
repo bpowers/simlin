@@ -8,15 +8,14 @@
 
 use std::collections::HashMap;
 
-use simlin_base::datamodel::{LoopMetadata, Variable};
+use simlin_base::datamodel::{LoopMetadata, Project, Variable};
 use simlin_engine::loops::{
     LinkPolarity, LoopAnalysis, LoopPolarity, LoopSummary, analyze, links_of,
 };
-use simlin_engine::simulation::{Compilation, Simulation};
 use simlin_engine::test_common::TestProject;
+use simlin_engine::{Compilation, Simulation};
 
-use crate::test_helpers::corpus;
-use crate::two_engines::open;
+use crate::corpus::{corpus, open};
 
 fn loops_of(path: &str) -> LoopAnalysis {
     let project = open(path).expect("the model opens");
@@ -283,7 +282,7 @@ fn a_long_run_is_scored_at_some_of_its_rows_and_at_the_right_times() {
     let simulation = Simulation::compile(&project, "main").expect("it compiles");
     let mut run = simulation.run().expect("it runs");
     run.run_to_end().expect("it runs");
-    let links = links_of(&run.history().expect("it has one")).expect("links");
+    let links = links_of(&run.history()).expect("links");
     assert!(links.every > 1);
     for link in &links.links {
         assert_eq!(link.score.as_ref().map(Vec::len), Some(20_001));
@@ -358,6 +357,36 @@ fn the_simplest_loops_without_a_score_are_listed_of_a_large_model() {
     }
 }
 
+/// A model whose file gives fourteen loops their names, by the numbers of their
+/// variables: each is the name of a loop that did something, and a share that turns
+/// round goes through nothing on the way. One that only changed its sign from one row
+/// to the next would be a mistake in the sign.
+#[test]
+fn every_loop_that_a_file_names_is_there() {
+    let file = std::fs::File::open("../../test/hero_culture_ltm/hero_culture.sd.json");
+    let project = simlin_formats::json::Project::from_reader(file.expect("the model"));
+    let project: Project = project.expect("it reads").into();
+    let named = &project.default_model().expect("a model").loop_metadata;
+    // Four of them have one name.
+    let mut named: Vec<&String> = named.iter().map(|l| &l.name).collect();
+    named.sort();
+    assert_eq!(named.len(), 14);
+    assert!(simlin_engine::loop_advice(&project).is_empty());
+    let analysis = analyze(&Compilation::new(&project, "main"), None);
+    let list = analysis.list();
+    let mut told: Vec<&String> = list.loops.iter().filter_map(|l| l.name.as_ref()).collect();
+    told.sort();
+    assert_eq!(told, named);
+    for l in &list.loops {
+        assert!(l.name.is_none() || l.has_acted(), "{l:?}");
+        for (t, pair) in l.share.windows(2).enumerate() {
+            let (a, b) = (pair[0], pair[1]);
+            let is_flipped = a * b < 0.0 && (0.5..2.0).contains(&(a / b).abs());
+            assert!(!is_flipped, "{} is {a} at {t} and then {b}", l.id);
+        }
+    }
+}
+
 /// How many links and loops of a model have a sign without a run, how many have
 /// none, and each whose sign a run shows to be another, or to be both.
 #[derive(Default)]
@@ -394,7 +423,7 @@ fn signs_of(path: &str) -> Option<Signs> {
         LinkPolarity::Negative => Some(false),
         LinkPolarity::Unknown => None,
     };
-    let shown = links_of(&run.history()?).ok()?.links;
+    let shown = links_of(&run.history()).ok()?.links;
     for (stated, shown) in simulation.links().ok()?.iter().zip(&shown) {
         assert_eq!((&stated.from, &stated.to), (&shown.from, &shown.to));
         let acts = shown.score.iter().flatten().any(|s| *s != 0.0);

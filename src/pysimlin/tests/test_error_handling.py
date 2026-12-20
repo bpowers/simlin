@@ -26,16 +26,14 @@ class TestErrorStringHandling:
         """`ErrorCode` is a hand-written copy of libsimlin's `SimlinErrorCode`.
 
         The engine names each of its codes (`simlin_error_str`) and answers
-        "unknown_error" past the last, so walking the codes from zero gives the
-        engine's own list to hold the copy to: the same numbers under the same
-        names, none missing and none extra.
+        "unknown_error" to a number that is none, past the last or where there was
+        one, so asking of them all gives the engine's own list to hold the copy to:
+        the same numbers under the same names, none missing and none extra.
         """
-        names: list[str] = []
-        while (name := get_error_string(len(names))) != "unknown_error":
-            names.append(name)
-            assert len(names) < 1000, "the engine stops naming codes past its last"
-        assert [code.name.lower() for code in ErrorCode] == names
-        assert [code.value for code in ErrorCode] == list(range(len(names)))
+        names = {code: get_error_string(code) for code in range(1000)}
+        named = {code: name for code, name in names.items() if name != "unknown_error"}
+        assert named
+        assert {code.value: code.name.lower() for code in ErrorCode} == named
 
     def test_error_string_const_static(self) -> None:
         """Verify that simlin_error_str returns static strings that shouldn't be freed."""

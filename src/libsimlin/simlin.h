@@ -77,6 +77,8 @@ typedef enum {
 } SimlinPointerKind;
 
 // Error codes for the C API
+//
+// A number is one code for good: one that is missing was a code that nothing gives.
 typedef enum {
   // Success - no error
   SIMLIN_ERROR_CODE_NO_ERROR = 0,
@@ -84,7 +86,6 @@ typedef enum {
   SIMLIN_ERROR_CODE_XML_DESERIALIZATION = 2,
   SIMLIN_ERROR_CODE_VENSIM_CONVERSION = 3,
   SIMLIN_ERROR_CODE_PROTOBUF_DECODE = 4,
-  SIMLIN_ERROR_CODE_INVALID_TOKEN = 5,
   SIMLIN_ERROR_CODE_UNRECOGNIZED_EOF = 6,
   SIMLIN_ERROR_CODE_UNRECOGNIZED_TOKEN = 7,
   SIMLIN_ERROR_CODE_EXTRA_TOKEN = 8,
@@ -95,36 +96,25 @@ typedef enum {
   SIMLIN_ERROR_CODE_BAD_BUILTIN_ARGS = 13,
   SIMLIN_ERROR_CODE_EMPTY_EQUATION = 14,
   SIMLIN_ERROR_CODE_BAD_MODULE_INPUT_DST = 15,
-  SIMLIN_ERROR_CODE_BAD_MODULE_INPUT_SRC = 16,
   SIMLIN_ERROR_CODE_NOT_SIMULATABLE = 17,
   SIMLIN_ERROR_CODE_BAD_TABLE = 18,
   SIMLIN_ERROR_CODE_BAD_SIM_SPECS = 19,
-  SIMLIN_ERROR_CODE_NO_ABSOLUTE_REFERENCES = 20,
   SIMLIN_ERROR_CODE_CIRCULAR_DEPENDENCY = 21,
-  SIMLIN_ERROR_CODE_ARRAYS_NOT_IMPLEMENTED = 22,
-  SIMLIN_ERROR_CODE_MULTI_DIMENSIONAL_ARRAYS_NOT_IMPLEMENTED = 23,
   SIMLIN_ERROR_CODE_BAD_DIMENSION_NAME = 24,
   SIMLIN_ERROR_CODE_BAD_MODEL_NAME = 25,
   SIMLIN_ERROR_CODE_MISMATCHED_DIMENSIONS = 26,
-  SIMLIN_ERROR_CODE_ARRAY_REFERENCE_NEEDS_EXPLICIT_SUBSCRIPTS = 27,
   SIMLIN_ERROR_CODE_DUPLICATE_VARIABLE = 28,
   SIMLIN_ERROR_CODE_UNKNOWN_DEPENDENCY = 29,
+  // Nothing gives this one, which the editor names.
   SIMLIN_ERROR_CODE_VARIABLES_HAVE_ERRORS = 30,
   SIMLIN_ERROR_CODE_UNIT_DEFINITION_ERRORS = 31,
   SIMLIN_ERROR_CODE_GENERIC = 32,
   SIMLIN_ERROR_CODE_UNIT_MISMATCH = 33,
   SIMLIN_ERROR_CODE_BAD_OVERRIDE = 34,
+  // Nothing gives this one, which the editor names.
   SIMLIN_ERROR_CODE_NO_APP_IN_UNITS = 35,
-  SIMLIN_ERROR_CODE_NO_SUBSCRIPT_IN_UNITS = 36,
-  SIMLIN_ERROR_CODE_NO_IF_IN_UNITS = 37,
-  SIMLIN_ERROR_CODE_NO_UNARY_OP_IN_UNITS = 38,
-  SIMLIN_ERROR_CODE_BAD_BINARY_OP_IN_UNITS = 39,
-  SIMLIN_ERROR_CODE_NO_CONST_IN_UNITS = 40,
   SIMLIN_ERROR_CODE_EXPECTED_INTEGER = 41,
-  SIMLIN_ERROR_CODE_EXPECTED_INTEGER_ONE = 42,
   SIMLIN_ERROR_CODE_DUPLICATE_UNIT = 43,
-  SIMLIN_ERROR_CODE_EXPECTED_MODULE = 44,
-  SIMLIN_ERROR_CODE_EXPECTED_IDENT = 45,
   // The entry point stopped for an edit that was waiting for it and kept
   // nothing: made again once the edit is made, it answers. A host's read of a
   // tool session's run (`simlin_tool_session_get_run`) reports it, where no
@@ -153,16 +143,14 @@ typedef enum {
   SIMLIN_UNIT_ERROR_KIND_DEFINITION = 1,
   // Dimensional analysis mismatch
   SIMLIN_UNIT_ERROR_KIND_CONSISTENCY = 2,
-  // Inference error spanning multiple variables
+  // Nothing gives this one, which the editor names.
   SIMLIN_UNIT_ERROR_KIND_INFERENCE = 3,
 } SimlinUnitErrorKind;
 
 // Severity of an error detail. Distinguishes hard errors (the model cannot be
 // simulated, or a value is wrong) from advisory warnings (the model is still
-// usable, e.g. the LTM auto-flip-to-discovery advisory). Defaults to `Error`
-// so the common case (compile/parse/unit errors) keeps its meaning; the LTM
-// diagnostic pipeline marks its advisories `Warning` so callers (pysimlin's
-// `check()`, the TS engine) can present them without claiming the model is
+// usable, e.g. an element that has no equation), so that callers (pysimlin's
+// `check()`, the TS engine) can present those without claiming the model is
 // broken.
 typedef enum {
   SIMLIN_ERROR_SEVERITY_ERROR = 0,
@@ -917,9 +905,8 @@ void simlin_model_get_var_names(SimlinModel *model,
 // in, or that a module is connected to. It answers for an equation in error
 // too, by the names it has. A read of another model's variable through a module instance
 // (`child.output`) is not a variable of this model and is not listed --
-// neither the composite nor the instance; a diagram draws that link to the
-// module box (`layout::rendered_dependency_ident`), this surface lists
-// variables.
+// neither the composite nor the instance: a diagram draws that link to the
+// module's box, and this lists variables.
 //
 // # Safety
 // - `model` must be a valid pointer to a SimlinModel
@@ -1035,12 +1022,11 @@ void simlin_model_get_sim_specs_json(SimlinModel *model,
                                      uintptr_t *out_len,
                                      SimlinError **out_error);
 
-// Make the library ready: run what it has to run as it starts, and install the
-// panic hook so that subsequent panics stash their message in a buffer readable
-// via `simlin_get_panic_message()`.
+// Make the library ready: install the panic hook so that subsequent panics stash
+// their message in a buffer readable via `simlin_get_panic_message()`.
 //
-// A WASM host has to call it before any other function, once after it
-// instantiates the module.  A native one need not.
+// A WASM host calls it before any other function, once after it instantiates the
+// module.  A native one need not.
 void simlin_init(void);
 
 // Return the last panic message as a null-terminated C string, or null
@@ -1568,7 +1554,7 @@ SimlinProject *simlin_project_open_systems(const uint8_t *data,
 
 // Check if a project's model can be simulated
 //
-// Returns true if the model can be simulated (i.e., can be compiled to a VM
+// Returns true if the model can be simulated (it compiles
 // without errors), false otherwise. This is a quick check for the UI to determine
 // if the "Run Simulation" button should be enabled.
 //

@@ -414,7 +414,7 @@ pub(super) fn resolve_get_direct(
 /// Convert (x, y) pairs to a GraphicalFunction lookup table, its points put in
 /// ascending x order by the importer's one ordering rule
 /// (`variables::points_in_x_order`), since the compiler refuses a table whose
-/// x decreases (`variable::parse_table`). How Vensim reads a data file's
+/// x decreases. How Vensim reads a data file's
 /// series listed out of x order is undocumented, so reading it as the curve
 /// through its points, as Vensim reads a lookup in the model file, is the
 /// engine's rule, unverified.
@@ -472,10 +472,8 @@ pub(super) fn is_get_direct_ref(expr_str: &str) -> bool {
 /// not we can read it today, and one that cannot be resolved leaves an EMPTY
 /// equation behind. Collapsing that to `ApplyToAll(dims, "")` turns a variable
 /// that imported cleanly into an `EmptyEquation` error -- and takes its readers
-/// with it, since a variable with no parseable equation has no dimensions to
-/// offer and `SUM(v[Dim!])` then fails as `CantSubscriptScalar`. Measured on
-/// `v[DimA] := GET XLS DATA(...)` with no provider configured: clean import
-/// before, two errors after.
+/// with it (`v[DimA] := GET XLS DATA(...)` with no provider configured, read by
+/// `SUM(v[Dim!])`).
 ///
 /// The writer asks it too: a placeholder is written as the data call it holds,
 /// with `:=`.
@@ -811,10 +809,6 @@ mod tests {
                     tables += 1;
                     assert_eq!(gf.x_points, Some(vec![0.0, 1.0, 2.0, 3.0]), "{expr}");
                     assert_eq!(gf.y_points, vec![10.0, 20.0, 30.0, 40.0], "{expr}");
-                    let table = simlin_engine::parse_table(Some(&gf))
-                        .expect("the compiler accepts the table")
-                        .expect("a table");
-                    assert_eq!(table.x, vec![0.0, 1.0, 2.0, 3.0], "{expr}");
                 }
                 _ => assert!(!builds_a_table, "{expr}"),
             }

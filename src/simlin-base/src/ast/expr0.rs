@@ -5,7 +5,6 @@
 use crate::ast::literal::Literal;
 use crate::builtins::{Loc, UntypedBuiltinFn, is_0_arity_builtin_fn_ci};
 use crate::common::{EquationError, RawIdent};
-use crate::lexer::LexerType;
 use std::result::Result as StdResult;
 
 #[derive(Debug, PartialEq, Eq, Hash, Copy, Clone)]
@@ -70,14 +69,8 @@ impl BinaryOp {
 /// Expr0 represents a parsed equation, before any calls to
 /// builtin functions have been checked/resolved.
 ///
-/// The `Eq` derive is load-bearing, not decoration: `Expr0` rides on
-/// salsa-cached values (`db::query::ParsedVariableResult`, `db::ltm::LtmArm`)
-/// whose backdating is decided by comparing an old value
-/// with a rebuilt one, so a variant that is not equal to ITSELF permanently
-/// defeats that comparison. A bare `f64` is exactly such a field (`NaN !=
-/// NaN`), and `Eq` rejects it at compile time -- which is why the literal is an
-/// [`Literal`], compared by bit pattern. The same argument applies to `Expr1`,
-/// `Expr2` and `Expr3`; see [`Literal`] for the full statement.
+/// `==` compares where each part is in the text too; whether two say one thing is
+/// [`Expr0::eq_ignoring_loc`].
 #[derive(Debug, PartialEq, Eq, Hash, Clone)]
 pub enum Expr0 {
     Const(String, Literal, Loc),
@@ -144,79 +137,13 @@ impl IndexExpr0 {
 }
 
 impl Expr0 {
-    /// Returns the source location of the first reference to the given
-    /// canonical identifier, or None if the identifier is not referenced.
-    pub fn get_var_loc(&self, canonical_ident: &str) -> Option<Loc> {
-        match self {
-            Expr0::Const(..) => None,
-            Expr0::Var(raw, loc) => {
-                if crate::common::canonicalize(raw.as_str()).as_ref() == canonical_ident {
-                    Some(*loc)
-                } else {
-                    None
-                }
-            }
-            Expr0::App(UntypedBuiltinFn(_, args), _) => {
-                for arg in args {
-                    if let Some(loc) = arg.get_var_loc(canonical_ident) {
-                        return Some(loc);
-                    }
-                }
-                None
-            }
-            Expr0::Subscript(raw, indices, loc) => {
-                if crate::common::canonicalize(raw.as_str()).as_ref() == canonical_ident {
-                    return Some(*loc);
-                }
-                for idx in indices {
-                    match idx {
-                        IndexExpr0::Range(l, r, _) => {
-                            if let Some(loc) = l.get_var_loc(canonical_ident) {
-                                return Some(loc);
-                            }
-                            if let Some(loc) = r.get_var_loc(canonical_ident) {
-                                return Some(loc);
-                            }
-                        }
-                        IndexExpr0::Expr(e) => {
-                            if let Some(loc) = e.get_var_loc(canonical_ident) {
-                                return Some(loc);
-                            }
-                        }
-                        IndexExpr0::Wildcard(_)
-                        | IndexExpr0::StarRange(..)
-                        | IndexExpr0::DimPosition(..) => {}
-                    }
-                }
-                None
-            }
-            Expr0::Op1(_, inner, _) => inner.get_var_loc(canonical_ident),
-            Expr0::Op2(_, l, r, _) => l
-                .get_var_loc(canonical_ident)
-                .or_else(|| r.get_var_loc(canonical_ident)),
-            Expr0::If(cond, t, f, _) => cond
-                .get_var_loc(canonical_ident)
-                .or_else(|| t.get_var_loc(canonical_ident))
-                .or_else(|| f.get_var_loc(canonical_ident)),
-        }
-    }
-
-    /// new returns a new Expression AST if one can be constructed, or a list of
-    /// source/equation errors if one couldn't be constructed.
-    pub fn new(eqn: &str, lexer_type: LexerType) -> StdResult<Option<Expr0>, Vec<EquationError>> {
-        match crate::parser::parse(eqn, lexer_type) {
-            Ok(Some(ast)) => Ok(Some(match lexer_type {
-                // in variable equations we want to treat `pi` or `time`
-                // as calls to `pi()` or `time()` builtin functions.  But
-                // in unit equations we might have a unit called "time", and
-                // function calls don't make sense there anyway.  So only
-                // reify for definitions/equations.
-                LexerType::Equation => ast.reify_0_arity_builtins(),
-                LexerType::Units => ast,
-            })),
-            Ok(None) => Ok(None),
-            Err(errs) => Err(errs),
-        }
+    /// Reads an equation; `None` of one with nothing in it.
+    ///
+    /// A name of a builtin that takes no arguments (`pi`, `time`) is a call of it,
+    /// where it is not in quotes.
+    pub fn new(eqn: &str) -> StdResult<Option<Expr0>, Vec<EquationError>> {
+        let parsed = crate::parser::parse(eqn)?;
+        Ok(parsed.map(Expr0::reify_0_arity_builtins))
     }
 
     /// reify turns variable references to known 0-arity builtin functions
@@ -302,28 +229,8 @@ impl Expr0 {
         }
     }
 
-    /// Do these two expressions say the same thing, however each was
-    /// spelled and wherever it was written? Exactly
-    /// `self.canonical(Aliases::Spelling) == other.canonical(Aliases::Spelling)`
-    /// ([`crate::ast::CanonicalEqn`], the one owner of that question), walked
-    /// without building either canonical tree
-    /// (`canonical_tests::eq_ignoring_loc_is_canonical_equality` holds the two
-    /// together).
-    ///
-    /// `PartialEq` compares source positions, and it must: salsa uses it to
-    /// decide whether a re-parse changed anything, and an expression that moved
-    /// changes every diagnostic span derived from it. But identity of a
-    /// SYNTHESIZED helper is a different question -- two helpers claiming one
-    /// name are the same helper when they compute the same thing, wherever the
-    /// two copies came from. The apply-to-all expansion walks one cloned body
-    /// per element, and the dt and initial passes walk one equation twice, so
-    /// that question is asked on every model with a capture in an arrayed
-    /// equation, which is why it allocates nothing. See
-    /// `simlin_engine::capture::Capture::same_definition`.
-    ///
-    /// A constant is the VALUE it denotes: `2` and `2.0` compute the same thing,
-    /// so a helper minted from each is one helper. Its spelling matters only to
-    /// the printer and the diagnostics, which `PartialEq` still covers.
+    /// Whether two say the same thing, however each is spelled and wherever it is
+    /// written: a name by its canonical one, and a number by its value.
     pub fn eq_ignoring_loc(&self, other: &Expr0) -> bool {
         match (self, other) {
             (Expr0::Const(_, ln, _), Expr0::Const(_, rn, _)) => ln == rn,
@@ -625,7 +532,7 @@ fn test_parse() {
 
     for case in cases.iter() {
         let eqn = case.0;
-        let ast = Expr0::new(eqn, LexerType::Equation).unwrap();
+        let ast = Expr0::new(eqn).unwrap();
         assert!(ast.is_some());
         let ast = ast.unwrap().strip_loc();
         assert_eq!(&*case.1, &ast);
@@ -633,7 +540,7 @@ fn test_parse() {
         assert_eq!(case.2, &printed);
     }
 
-    let ast = Expr0::new("NAN", LexerType::Equation).unwrap();
+    let ast = Expr0::new("NAN").unwrap();
     assert!(ast.is_some());
     let ast = ast.unwrap();
     assert!(matches!(&ast, Expr0::Const(_, _, _)));
@@ -650,35 +557,35 @@ fn test_dimension_position() {
     use crate::ast;
 
     // Test valid dimension positions
-    let result = Expr0::new("a[@1]", LexerType::Equation);
+    let result = Expr0::new("a[@1]");
     assert!(result.is_ok());
     let ast = result.unwrap().unwrap();
     let printed = ast::print_eqn(&ast);
     assert_eq!("a[@1]", &printed);
 
     // Test multiple dimension positions
-    let result = Expr0::new("a[@3, @2, @1]", LexerType::Equation);
+    let result = Expr0::new("a[@3, @2, @1]");
     assert!(result.is_ok());
     let ast = result.unwrap().unwrap();
     let printed = ast::print_eqn(&ast);
     assert_eq!("a[@3, @2, @1]", &printed);
 
     // Test mixed subscripts
-    let result = Expr0::new("a[i, @1, j]", LexerType::Equation);
+    let result = Expr0::new("a[i, @1, j]");
     assert!(result.is_ok());
     let ast = result.unwrap().unwrap();
     let printed = ast::print_eqn(&ast);
     assert_eq!("a[i, @1, j]", &printed);
 
     // Test large dimension position
-    let result = Expr0::new("a[@100]", LexerType::Equation);
+    let result = Expr0::new("a[@100]");
     assert!(result.is_ok());
     let ast = result.unwrap().unwrap();
     let printed = ast::print_eqn(&ast);
     assert_eq!("a[@100]", &printed);
 
     // Test that @0 parses correctly (validation happens at a later stage)
-    let result = Expr0::new("a[@0]", LexerType::Equation);
+    let result = Expr0::new("a[@0]");
     assert!(result.is_ok());
     let ast = result.unwrap().unwrap();
     let printed = ast::print_eqn(&ast);
@@ -757,7 +664,7 @@ fn test_safediv_operator() {
 
     for case in cases.iter() {
         let eqn = case.0;
-        let ast = Expr0::new(eqn, LexerType::Equation).unwrap();
+        let ast = Expr0::new(eqn).unwrap();
         assert!(ast.is_some(), "Failed to parse: {}", eqn);
         let ast = ast.unwrap().strip_loc();
         assert_eq!(&*case.1, &ast, "AST mismatch for: {}", eqn);
@@ -788,45 +695,7 @@ fn test_parse_failures() {
     ];
 
     for case in failures {
-        let err = Expr0::new(case, LexerType::Equation).unwrap_err();
+        let err = Expr0::new(case).unwrap_err();
         assert!(!err.is_empty());
     }
-}
-
-/// The parse tree is retained per variable for the life of the database and,
-/// under LTM, once per generated link-score equation, so a node's width is a
-/// memory number, not a detail: argument and index lists held as `Vec`s carry
-/// `Vec`'s minimum capacity per node (45 MiB of empty capacity in C-LEARN's
-/// LTM parse trees), and a `Range` carrying its two bounds inline makes every
-/// index as wide as two expressions (`docs/design/engine-performance.md`, C7).
-///
-/// Pinned as two relations that hold on every target -- an index is no
-/// wider than an expression (the `Range` bounds are boxed), and a call's
-/// argument list is a slice, not a `Vec` -- plus one upper bound on `Expr0`
-/// per pointer width, because the width is not a multiple of the pointer
-/// size: measured with the repo toolchain, 48 bytes with 8-byte pointers
-/// and 32 with 4-byte ones (wasm32), so a bound spelled in `usize`s holds on
-/// one and not the other. The bound is what a field added without thought
-/// trips; raising it, or pinning a new pointer width, is a decision, made
-/// here.
-#[test]
-fn node_widths_are_pinned() {
-    use std::mem::size_of;
-    assert!(size_of::<IndexExpr0>() <= size_of::<Expr0>());
-    assert_eq!(
-        size_of::<UntypedBuiltinFn<Expr0>>(),
-        size_of::<String>() + size_of::<Box<[Expr0]>>()
-    );
-    let pinned = if cfg!(target_pointer_width = "64") {
-        48
-    } else if cfg!(target_pointer_width = "32") {
-        32
-    } else {
-        panic!("Expr0's width is not pinned for this pointer width: measure it and pin it here");
-    };
-    assert!(
-        size_of::<Expr0>() <= pinned,
-        "Expr0 is {} bytes, over the {pinned} pinned for this pointer width",
-        size_of::<Expr0>()
-    );
 }

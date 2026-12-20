@@ -12,6 +12,7 @@ use crate::finding::{Finding, Limits};
 use crate::lower::Models;
 use crate::project::{Project, UnitDefinition};
 use crate::tests::values::{WITH_DEEPEST, deepest};
+use crate::tests::written_out::Random;
 use crate::tests::{on_a_browsers_stack, text};
 use crate::{FindingKind, check, check_units};
 
@@ -461,6 +462,25 @@ fn an_array_has_one_unit() {
                 &[
                     "x: the equation computes to units 'w/day', but the variable's specified units are 'w'",
                     "x: the equation computes to units 'w/day', but the variable's specified units are 'w'",
+                ],
+            ),
+            // Those that have one equation have made one mistake.
+            (
+                "x[a] = rate ~ w\nx[b] = 1\nx[c] = rate",
+                &[
+                    "x: the equation computes to units 'w/day', but the variable's specified units are 'w'; and so for 'c'",
+                ],
+            ),
+            (
+                "x[a] = rate ~ w\nx[b] = rate\nx[c] = rate",
+                &[
+                    "x: the equation computes to units 'w/day', but the variable's specified units are 'w'; and so for 'b' and 'c'",
+                ],
+            ),
+            (
+                "dim E = d e f g h i j k\ny[d] = rate ~ w\ny[e] = rate\ny[f] = rate\ny[g] = rate\ny[h] = rate\ny[i] = rate\ny[j] = rate\ny[k] = rate",
+                &[
+                    "y: the equation computes to units 'w/day', but the variable's specified units are 'w'; and so for 'e', 'f', 'g', 'h', 'i' and 2 others",
                 ],
             ),
             (
@@ -1024,6 +1044,72 @@ fn texts_of_units() {
     let chain = (0..20_000).map(|i| unit(&format!("u{i}"), Some(&format!("u{}", i + 1)), &[]));
     let chain: Vec<UnitDefinition> = chain.collect();
     assert!(read(&chain, "u0").starts_with('u'));
+}
+
+/// A random text of units, as deep as `deep`, `count` taking in how often each of
+/// [`NAMED`] is in it, `times` over.
+fn random_units(r: &mut Random, deep: usize, times: i32, count: &mut [i32]) -> String {
+    let space = |r: &mut Random| r.pick(&["", "", " ", "\t", " {a / b} "]);
+    let mut text = String::new();
+    let mut sign = 1;
+    for nth in 0..1 + r.below(3) {
+        if nth > 0 {
+            let op = r.pick(&["*", "/"]);
+            sign = if op == "*" { 1 } else { -1 };
+            text += &format!("{}{op}{}", space(r), space(r));
+        }
+        let (power, n) = r.pick(&[
+            ("", 1),
+            ("", 1),
+            ("^2", 2),
+            ("^-1", -1),
+            ("^ (+3)", 3),
+            ("^0", 0),
+        ]);
+        let times = times * sign * n;
+        let of = r.below(NAMED.len() + 2);
+        text += &match NAMED.get(of) {
+            Some(named) => {
+                count[of] += times;
+                r.pick(named).to_string()
+            }
+            None if deep == 0 => "1".to_string(),
+            None => format!("({}{})", space(r), random_units(r, deep - 1, times, count)),
+        };
+        text += power;
+    }
+    text
+}
+
+/// Units, each by all the names that it has here.
+const NAMED: [&[&str]; 4] = [
+    &["widget", "Widget", "\"widget\""],
+    &["year", "yrs", "Years", "yr"],
+    &["a b", "A_B", "\"a b\"", "a  b"],
+    &["$", "Dollars", "dollar"],
+];
+
+#[test]
+fn a_text_of_units_comes_to_what_it_is_made_of() {
+    let mut r = Random(0x2545_f491_4f6c_dd1d);
+    let mut longest = 0;
+    for _ in 0..1_000 {
+        let mut count = [0; NAMED.len()];
+        let text = random_units(&mut r, 3, 1, &mut count);
+        longest = longest.max(text.len());
+        let mut d = Definitions::new(&[], None);
+        let unit = d
+            .read(&text)
+            .unwrap_or_else(|(_, why)| panic!("{text}: {why}"));
+        let got = d.units.written(unit.expect("it has units"), &d.names);
+        let all = NAMED.iter().zip(count).filter(|(_, n)| *n != 0);
+        let mut want: Vec<(String, i32)> = all.map(|(names, n)| (read(&[], names[0]), n)).collect();
+        want.sort();
+        let mut got: Vec<(String, i32)> = got.into_iter().collect();
+        got.sort();
+        assert_eq!(got, want, "{text}");
+    }
+    assert!(longest > 100, "{longest}");
 }
 
 /// Declarations, a text of units under them, and what it comes to.

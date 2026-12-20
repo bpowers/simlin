@@ -9,6 +9,11 @@ description = "Compiles a system dynamics project in one batch and runs it on an
 [lib]
 crate-type = ["rlib"]
 
+[features]
+# What the last bit of the maths library decides, for tests that hold what a model
+# gives to what it gave (`shaken.rs`). No build that ships asks for it.
+shaken = []
+
 [dependencies]
 # What a letter is, in every script a name can be written in.
 unicode-xid = "0.2"

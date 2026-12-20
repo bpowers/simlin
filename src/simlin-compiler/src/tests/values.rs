@@ -93,6 +93,11 @@ fn functions_of_one_value() {
     check(&[
         ("x = LOG(8, 2)", "x", &[3.0]),
         ("x = SSHAPE(0.5, 2, 6)", "x", &[4.0]),
+        (
+            "x = SSHAPE(1, 2, 6)",
+            "x",
+            &[2.0 + 4.0 / (1.0 + f64::exp(-4.0))],
+        ),
         ("x = PI", "x", &[std::f64::consts::PI]),
         // Any number but 0 is true, and one is taken for the other nowhere.
         (
@@ -241,6 +246,9 @@ fn delays_and_smooths() {
     check(&[
         ("y = DELAY(TIME, 2, 9)", "y", &[9.0, 9.0, 0.0]),
         ("y = DELAY(TIME + 5, 2)", "y", &[5.0]),
+        // By the nearest whole number of steps.
+        ("y = DELAY(TIME, 1.4, 9)", "y", &[9.0, 0.0, 1.0]),
+        ("y = DELAY(TIME, 1.6, 9)", "y", &[9.0, 9.0, 0.0]),
         (
             "run 0 to 4 by 1\ny = DELAY(TIME, 4, 9)",
             "y",

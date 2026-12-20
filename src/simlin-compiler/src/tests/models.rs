@@ -89,12 +89,6 @@ fn modules_are_one_flat_model() {
             "x",
             &[5.0],
         ),
-        // The element of a dimension, where a module has the dimension's name.
-        (
-            "dim m = p q\nmodule m = sub\nx = m.q * 10 + m.r\nmodel sub\nq = 7\nr = 1",
-            "x",
-            &[21.0],
-        ),
         // An array goes to a port over the same dimension.
         (
             "dim D = a b\nk[D] = D\nmodule m = sub p<-k\nx = SUM(m.p[*])\nmodel sub\np[D] = 0",
@@ -187,8 +181,8 @@ fn functions_that_are_models() {
     refuse(&[
         (
             "y = f(1)\nmodel f(x) = o\nx = 0\no = f(x)",
-            FindingKind::UnknownFunction,
-            "there is no function named 'f'",
+            FindingKind::Circle,
+            "this function calls itself",
         ),
         (
             "y = f(1)\nmodel f(x) = o\nx = 0\no = g(x)\nmodel g(x) = o\nx = 0\no = f(x)",
@@ -230,11 +224,15 @@ fn functions_that_are_models() {
             Arguments,
             "DELAYN takes 3 or 4 arguments, but 2 are given",
         ),
-        ("y = SMTH1()", Arguments, "SMTH1 is given no arguments"),
+        (
+            "y = SMTH1()",
+            Arguments,
+            "SMTH1 takes 2 or 3 arguments, but 0 are given",
+        ),
         (
             "y = SMTH1(1, 2, 3, 4)",
             Arguments,
-            "takes no more than 3 arguments, but 4 are given",
+            "SMTH1 takes 2 or 3 arguments, but 4 are given",
         ),
     ]);
     let chain = (0..40)

@@ -1030,7 +1030,7 @@ unsafe fn run_structural_loops(call: &Call) -> String {
     format!("{:?} / {:?}", loop_ids(loops), take_error(err))
 }
 
-/// A simulation of `main` under LTM, run to its end: what the analyses of a
+/// A simulation of `main`, run to its end: what the analyses of a
 /// run read.
 unsafe fn run_sim(model: *mut SimlinModel) -> *mut SimlinSim {
     let mut err = ptr::null_mut();
@@ -1921,15 +1921,15 @@ const REACHES_NO_PROJECT: &[(&str, &str)] = &[
     ("simlin_free_links", "frees a link list it is handed"),
     (
         "simlin_analyze_get_relative_loop_score",
-        "reads the simulation's results and its own LTM snapshot",
+        "reads what the simulation was made from",
     ),
     (
         "simlin_analyze_get_loop_score",
-        "reads the simulation's results and its own LTM snapshot",
+        "reads what the simulation was made from",
     ),
     (
         "simlin_analyze_get_loop_element_count",
-        "reads the simulation's own LTM snapshot",
+        "reads what the simulation was made from",
     ),
     (
         "simlin_gesture_frame",

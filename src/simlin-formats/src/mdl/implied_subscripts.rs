@@ -18,9 +18,7 @@
 
 use simlin_base::builtins::ArgKind;
 use simlin_base::common::{CanonicalDimensionName, CanonicalElementName};
-use simlin_base::dimensions::{
-    Dimension, DimensionsContext, DirectMappingsOnly, axes_of, match_axes_partial,
-};
+use simlin_base::dimensions::{Dimension, DimensionsContext, Pairing};
 
 /// One subscript of a left-hand side.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,10 +50,9 @@ pub(super) enum Implied {
 /// mapped onto the left's (which is then on the right alone, as Vensim reads it:
 /// vensim.com/documentation/ref_subscript_mapping.html). An axis that pairs with
 /// none is read whole by a call that takes an array (`argument`), and elsewhere
-/// by the names of a left's elements that it holds. The engine has more
-/// ways to read a name -- a mapping declared the other way, onto a dimension the
-/// left's is a part of, or onto one both share -- and no subscript says those:
-/// None, for the name as a whole.
+/// by the names of a left's elements that it holds. The engine reads a name by a
+/// mapping declared the other way too, and no subscript says that: None, for the name
+/// as a whole.
 pub(super) fn implied_subscripts(
     source: &[Dimension],
     over: &[Dimension],
@@ -63,9 +60,9 @@ pub(super) fn implied_subscripts(
     argument: ArgKind,
     dims: &DimensionsContext,
 ) -> Option<Vec<Implied>> {
-    let pairs = match_axes_partial(&axes_of(source), &axes_of(over), &DirectMappingsOnly(dims));
+    let pairs = dims.pair(source, over, Pairing::Reference);
     let mut free: Vec<bool> = vec![true; over.len()];
-    for (at, _) in pairs.iter().flatten() {
+    for at in pairs.iter().flatten() {
         free[*at] = false;
     }
     let holds = |axis: &Dimension, at: usize| dims.declares_every_element_of(axis, &over[at]);
@@ -73,7 +70,7 @@ pub(super) fn implied_subscripts(
         .iter()
         .zip(source)
         .map(|(pair, axis)| {
-            let Some((at, _)) = *pair else {
+            let Some(at) = *pair else {
                 if argument != ArgKind::Scalar {
                     return Some(Implied::Whole);
                 }

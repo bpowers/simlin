@@ -478,7 +478,7 @@ y = 1
     let prod_err = crate::compat::open_vensim(mdl)
         .expect_err("open_vensim must surface the unterminated-macro error");
     assert_eq!(
-        prod_err.get_details().unwrap_or_default(),
+        prod_err.reason(),
         "Failed to parse MDL: reader error: unexpected end of file inside macro",
         "open_vensim must wrap the reader error with the \"Failed to parse MDL\" prefix"
     );

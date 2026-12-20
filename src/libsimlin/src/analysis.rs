@@ -14,7 +14,7 @@ use simlin_engine::loops::{
     LinkPolarity, LoopAnalysis, LoopList, LoopPartition, LoopPolarity, LoopSummary, ModelLink,
     RunLinks,
 };
-use simlin_engine::simulation::Compilation;
+use simlin_engine::Compilation;
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_double};
 use std::ptr;
@@ -579,7 +579,7 @@ mod tests {
             .stock("level", "10", &["growth"], &[], None)
             .flow("growth", "level * 0.1", None)
             .build_datamodel();
-        let simulation = simlin_engine::simulation::Simulation::compile(&project, "main").unwrap();
+        let simulation = simlin_engine::Simulation::compile(&project, "main").unwrap();
         let mut run = simulation.run().unwrap();
         run.run_to_end().unwrap();
         let mut loops = run.loops(&simulation).unwrap();

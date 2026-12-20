@@ -68,7 +68,7 @@ Some major components are:
 - `simlin_sim_get_value`: Get current variable value
 - `simlin_sim_set_value`: Modify variable value
 - `simlin_sim_get_series`: Retrieve complete time series
-- `simlin_sim_get_varnames`: List all variables
+- `simlin_sim_get_var_names`: List all variables
 
 ### Analysis Operations
 - `simlin_analyze_get_loops`: The feedback loops that a model's equations make
@@ -82,7 +82,10 @@ Some major components are:
 
 ## Error Handling
 
-All functions that can fail return an error code corresponding to the simlin-engine `ErrorCode` enum. Use `simlin_error_str` to get human-readable error descriptions. Common error codes include:
+A function that can fail takes an `out_error`, which it sets to a `SimlinError` when it does: `simlin_error_get_code` has its code, of the engine's `ErrorCode` enum, and `simlin_error_get_message` says what is wrong.
+Free it with `simlin_error_free`.
+`simlin_error_str` describes a code by itself.
+Common codes include:
 
 - `NoError` (0): Success
 - `DoesNotExist`: Variable or model not found
@@ -103,5 +106,4 @@ The library uses reference counting to ensure memory safety across the FFI bound
 
 The engine uses canonicalized names internally (lowercase, spaces → underscores). The FFI layer handles canonicalization automatically, but be aware that:
 - `"Infectious"` and `"infectious"` resolve to the same variable (variable names are case-insensitive)
-- The API tries exact matches first, then suffix matches for module-qualified names
-- Use `simlin_sim_get_varnames()` to see the exact names the engine recognizes
+- Use `simlin_sim_get_var_names()` to see the exact names the engine recognizes

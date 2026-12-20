@@ -13,19 +13,17 @@ use simlin_base::datamodel::{
     StockFlow, Unit, Variable, View, ViewElement, Visibility, view_element,
 };
 
-/// Repair a pre-#559 2022-era stored identifier so it survives the
-/// salsa-boundary re-canonicalization unchanged (issue #690).
+/// Repair a pre-#559 2022-era stored identifier so that canonicalizing it
+/// again leaves it as it is (issue #690).
 ///
 /// The 2022 XMILE reader stored *canonical* identifiers in `project_io`, and
 /// that era's `canonicalize` left a literal period as a raw ASCII `.`. So a
 /// quoted-literal-period name like `"Goal 1.5 for Temperature"` was persisted
-/// in an ident field as `goal_1.5_for_temperature`. HEAD instead stores
-/// display names and canonicalizes at the salsa boundary, where `canonicalize`
-/// maps a raw unquoted `.` to the `·` (U+00B7) *module-hierarchy separator*.
-/// Re-canonicalizing such a stored ident therefore corrupts it
-/// (`goal_1·5_for_temperature`), and `model.rs` then splits the `·` into a
-/// phantom submodule path that fails to resolve (`DoesNotExist` ->
-/// `NotSimulatable`).
+/// in an ident field as `goal_1.5_for_temperature`. A project otherwise holds
+/// display names, which every reader canonicalizes, and `canonicalize` maps a
+/// raw unquoted `.` to the `·` (U+00B7) *module-hierarchy separator*. So such a
+/// stored ident would be `goal_1·5_for_temperature`, the path of a variable in
+/// a module that there is not.
 ///
 /// A name stored in quotes is left as it is: `canonicalize` reads a period
 /// inside them as part of the name, and a name rewritten there would no longer
@@ -625,7 +623,7 @@ impl TryFrom<project_io::variable::Equation> for Equation {
         // `dimension_names` and each element's `subscript` are STRUCTURED ident
         // references (dimension/element names), not free equation text, and are
         // matched symmetrically through `canonicalize` against the dimension
-        // DECLARATION (`get_dimensions` in variable.rs). They must be migrated
+        // DECLARATION. They must be migrated
         // exactly like the declaration so a pre-#559 raw-`.` literal period
         // resolves on both sides (#690); migrating only one side yields
         // `fig·_3 != fig‥_3` -> `BadDimensionName` / a 0.0 element fallback. The
@@ -1324,9 +1322,9 @@ fn test_aux_roundtrip() {
 /// name (e.g. `"Goal 1.5 for Temperature"`) as the *then*-canonical ident
 /// `goal_1.5_for_temperature` -- a raw ASCII `.`. On deserialize the ident
 /// field must be migrated to the literal-period sentinel (U+2024) form so the
-/// salsa-boundary re-canonicalization does NOT mistake the period for the `·`
-/// module separator (which would split it into a phantom submodule path and
-/// fail with `DoesNotExist`/`NotSimulatable`). The resulting datamodel ident
+/// name canonicalized again does NOT have the period for the `·` module
+/// separator (which would make it the path of a variable in a module that there
+/// is not). The resulting datamodel ident
 /// must contain neither a raw `.` nor a `·`.
 #[test]
 fn test_aux_ident_literal_period_migrated_on_deserialize() {
@@ -1369,8 +1367,7 @@ fn test_aux_ident_literal_period_migrated_on_deserialize() {
 /// same way the matching DECLARATION (`Dimension.name`/elements) is. These are
 /// structured ident lists (not free equation text), stored by 2022 in raw-`.`
 /// canonical form and matched symmetrically through `canonicalize` on both
-/// sides (`get_dimensions` in variable.rs compares `canonicalize(reference) ==
-/// canonicalize(dim.name())`). Migrating only the declaration would corrupt the
+/// sides. Migrating only the declaration would corrupt the
 /// reference asymmetrically (`fig·_3 != fig‥_3`) and yield `BadDimensionName`.
 #[test]
 fn test_equation_dimension_and_subscript_references_migrated_on_deserialize() {
@@ -3147,14 +3144,12 @@ fn make_test_project(variables: Vec<Variable>, dimensions: Vec<Dimension>) -> Pr
 /// End-to-end regression for issue #690. A 2022-era blob stored a
 /// quoted-literal-period variable name as its *then*-canonical ident with a
 /// raw `.` (`goal_1.5_for_temperature`), and stored equation references to it
-/// as the quoted display form (`"Goal 1.5 for Temperature"`). At HEAD, without
-/// load-time ident migration, deserializing the blob and compiling it silently
-/// fails to simulate: the salsa-boundary re-canonicalization turns the stored
-/// ident's raw `.` into the `·` module separator, which `model.rs` splits into
-/// a phantom submodule path -> `DoesNotExist` -> `NotSimulatable`.
+/// as the quoted display form (`"Goal 1.5 for Temperature"`). Without load-time
+/// ident migration the stored ident's raw `.` canonicalizes to the `·` module
+/// separator, the path of a variable in a module that there is not, and the
+/// model does not simulate.
 ///
-/// The fix migrates the raw-`.` ident field to the literal-period sentinel on
-/// deserialize, so both the period-named variable AND its quoted referrer
+/// Reading migrates the raw-`.` ident field to the literal-period sentinel, so both the period-named variable AND its quoted referrer
 /// (which canonicalizes to the same sentinel form) resolve, and the model
 /// compiles and simulates. This test drives the *real* protobuf-deserialize
 /// path (`Project::from(project_io::Project)`) that the migration lives on.
@@ -3213,9 +3208,11 @@ fn test_quoted_period_ident_simulates_after_deserialize_690() {
     // DoesNotExist/NotSimulatable error, and the period-named variable must
     // produce its expected value (1.5), with the referrer reading it (3.0).
     let project = TestProject::from_datamodel(reloaded);
-    project.assert_compiles_incremental();
-    project.assert_vm_scalar_result("goal_1\u{2024}5_for_temperature", 1.5);
-    project.assert_vm_scalar_result("referrer", 3.0);
+    assert_eq!(
+        project.series("goal_1\u{2024}5_for_temperature").last(),
+        Some(&1.5)
+    );
+    assert_eq!(project.series("referrer").last(), Some(&3.0));
 }
 
 /// The migration is idempotent and round-trip stable (#690 step 5): once a
@@ -3252,7 +3249,10 @@ fn test_quoted_period_ident_deserialize_is_idempotent_690() {
 
     // Still simulates after the second round-trip.
     let project = TestProject::from_datamodel(twice);
-    project.assert_vm_scalar_result("goal_1\u{2024}5_for_temperature", 1.5);
+    assert_eq!(
+        project.series("goal_1\u{2024}5_for_temperature").last(),
+        Some(&1.5)
+    );
 }
 
 /// Guardrail for the `ModuleReference` carve-out (#690): a raw `.` in a stored
@@ -3278,8 +3278,8 @@ fn test_module_reference_src_dst_not_migrated_690() {
 /// with a literal-period DIMENSION name "Fig. 3" (stored canonical `fig._3`)
 /// plus an Apply-to-All variable over it. The dimension DECLARATION and the
 /// equation's `dimension_names` REFERENCE must migrate consistently, or
-/// `get_dimensions` (variable.rs) sees `canonicalize(declaration)=fig‥_3 !=
-/// canonicalize(reference)=fig·_3` and fails with `BadDimensionName`.
+/// `canonicalize(declaration)=fig‥_3 != canonicalize(reference)=fig·_3` and the
+/// compiler says `BadDimensionName`.
 #[test]
 fn test_period_dimension_name_simulates_after_deserialize_690() {
     use simlin_engine::test_common::TestProject;
@@ -3321,10 +3321,9 @@ fn test_period_dimension_name_simulates_after_deserialize_690() {
     }
 
     let project = TestProject::from_datamodel(reloaded);
-    project.assert_compiles_incremental();
     // Each element of the A2A is 7 (no BadDimensionName).
-    project.assert_vm_scalar_result("arr[a1]", 7.0);
-    project.assert_vm_scalar_result("arr[a2]", 7.0);
+    assert_eq!(project.series("arr[a1]").last(), Some(&7.0));
+    assert_eq!(project.series("arr[a2]").last(), Some(&7.0));
 }
 
 /// End-to-end regression for issue #690 (element-subscript symmetry): a 2022
@@ -3371,12 +3370,11 @@ fn test_period_element_subscript_resolves_after_deserialize_690() {
     let reloaded = deserialize(serialize(&datamodel).unwrap()).unwrap();
 
     let project = TestProject::from_datamodel(reloaded);
-    project.assert_compiles_incremental();
     // The period-named element resolves to its per-element value (42), NOT the
     // 0.0 default -- proving the subscript reference migrated to match the
     // migrated element declaration.
-    project.assert_vm_scalar_result("arr[fig\u{2024}_3]", 42.0);
-    project.assert_vm_scalar_result("arr[a1]", 10.0);
+    assert_eq!(project.series("arr[fig\u{2024}_3]").last(), Some(&42.0));
+    assert_eq!(project.series("arr[a1]").last(), Some(&10.0));
 }
 
 #[test]

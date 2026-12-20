@@ -231,9 +231,3 @@ A person with Stella could settle them with a small model each.
 - What one conveyor leaks onto another by `source` is there a step later, always.
   Stella has no such delay between two conveyors of one constant transit time, for an exponential leak of the whole way whose rate does not depend on what is on the first ("Spreading Conveyor Inputs").
   It would have the second conveyor's outflow wait for the first's leaks, and no model that we know shows it.
-
-## Where the bytecode VM differs
-
-The older engine's conveyors (`src/simlin-engine/src/conveyor*.rs`) run no model for a host.
-`src/simlin-tests/tests/integration/conveyors.rs` compares random models on both, and its `Cause` lists what they differ by, each with why.
-It also refuses what this does not: a conveyor in a module, an equation that reads what leaves one, and inflows to a limit that something else reads.

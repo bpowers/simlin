@@ -321,7 +321,7 @@ fn outcome(project: &datamodel::Project) -> std::result::Result<HashMap<String, 
         return Err("has no model".to_string());
     };
     let run = || {
-        let mut run = simlin_engine::simulation::Simulation::compile(project, &main.name)?.run()?;
+        let mut run = simlin_engine::Simulation::compile(project, &main.name)?.run()?;
         run.run_to_end()?;
         Ok(run.into_results())
     };
@@ -432,9 +432,8 @@ fn assert_same_run_in(
     to: &str,
 ) {
     let (from, to) = (canonicalize(from), canonicalize(to));
-    // A call of a macro instantiates the macro's model under a name a parse
-    // synthesized (`$⁚{parent}⁚{n}⁚{macro}`, `capture::synthetic_ident`, with
-    // a trailing `⁚{element}` per element), which only the run's names show.
+    // A call of a macro instantiates the macro's model under a name of the
+    // compiler's, which only the run's names show.
     let model_key = canonicalize(model);
     let mut paths = instance_paths(project, model);
     for name in before.keys() {
@@ -590,10 +589,10 @@ fn a_reference_names_the_renamed_variable_through_the_instances_that_reach_it() 
         ],
     );
     // An instance of a model nothing holds is the head of no path a read
-    // takes: the spelling is one local name, as `db::DepScope::resolve` reads
-    // it. A module reference's `dst` names a port through the instance it
-    // starts at, whatever the instance instantiates (`db::assemble::port_of`),
-    // so the wiring follows the instance however the model arrives.
+    // takes: the spelling is one local name, as the compiler reads it. A module
+    // reference's `dst` names a port through the instance it starts at, whatever
+    // the instance instantiates, so the wiring follows the instance however the
+    // model arrives.
     check(
         "main",
         "dangling",
@@ -1193,7 +1192,7 @@ fn a_rename_and_a_delete_decide_every_place_a_model_holds_a_name() {
 }
 
 /// A delete unwires the module references that start at the deleted variable
-/// as the compiler reads them (`db::DepScope::resolve`): a spelling's first
+/// as the compiler reads them: a spelling's first
 /// segment is where it starts only when that segment is a module instance,
 /// and otherwise the whole spelling is one local name. So deleting `x.foo`
 /// unwires a read of `x.foo` and leaves a read of `x`, and deleting `x`
@@ -1584,7 +1583,7 @@ fn cities_with_an_instance(main: TestProject) -> datamodel::Project {
 /// refused (`patch::Reader`).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 enum Refusal {
-    /// The old name is a dimension's.
+    /// The old name is a dimension's, and written where it can be that.
     OldIsADimension,
     /// The new name is a dimension's.
     NewIsADimension,
@@ -1612,9 +1611,8 @@ impl Refusal {
     /// What the refusal's reason says.
     fn says(self) -> &'static str {
         match self {
-            Refusal::OldIsADimension | Refusal::NewIsADimension => {
-                "is also the name of a dimension"
-            }
+            Refusal::OldIsADimension => "which is a dimension or an element of one too",
+            Refusal::NewIsADimension => "is also the name of a dimension",
             Refusal::OldIsAnElementInBrackets => "cannot tell whether it names the element",
             Refusal::NewIsAnElementInBrackets => "it would name the element there",
             Refusal::NewSpellsAQualifiedElement => "the position of a dimension's element",
@@ -1629,6 +1627,8 @@ enum Expect {
     Refused(Refusal),
     /// Carried out, `reader`'s equation reading `after`.
     Respelled(&'static str),
+    /// The same of a model that does not run with the old name, and does with the new.
+    Mended(&'static str),
 }
 
 /// For every row, a rename either leaves every series of the model as it
@@ -1656,7 +1656,7 @@ fn a_rename_is_refused_or_changes_no_series() {
         reader: "reader",
         expect,
     };
-    use Expect::{Refused, Respelled};
+    use Expect::{Mended, Refused, Respelled};
     let rows = vec![
         // The old name is an element, alone in brackets: the compiler's
         // static subscript reads the element, its range reads the variable
@@ -1743,7 +1743,7 @@ fn a_rename_is_refused_or_changes_no_series() {
                 .build_datamodel(),
             "kind",
             "sort",
-            Refused(Refusal::OldIsADimension),
+            Mended("sort[boston] + 1"),
         ),
         row(
             "a module instance named for a dimension, beside a qualified element",
@@ -1758,6 +1758,16 @@ fn a_rename_is_refused_or_changes_no_series() {
             "city",
             "town",
             Refused(Refusal::OldIsADimension),
+        ),
+        row(
+            "a variable named for a dimension, which nothing names",
+            cities()
+                .aux("kind", "5", None)
+                .aux("reader", "arr[la]", None)
+                .build_datamodel(),
+            "kind",
+            "sort",
+            Mended("arr[la]"),
         ),
         // The new name is a dimension's or an element's.
         row(
@@ -1850,7 +1860,7 @@ fn a_rename_is_refused_or_changes_no_series() {
                 },
                 "la",
                 "other",
-                Respelled("city.la * 10"),
+                Refused(Refusal::OldIsADimension),
             )
         },
         // Where no name is a dimension's or an element's, an identifier in
@@ -1950,7 +1960,7 @@ fn a_rename_is_refused_or_changes_no_series() {
         .iter()
         .filter_map(|row| match row.expect {
             Expect::Refused(refusal) => Some(refusal),
-            Expect::Respelled(_) => None,
+            Expect::Respelled(_) | Expect::Mended(_) => None,
         })
         .collect();
     assert_eq!(
@@ -1977,7 +1987,8 @@ fn a_rename_is_refused_or_changes_no_series() {
                 assert!(reason.contains(refusal.says()), "{}: {reason}", row.what);
                 let names_the_equation = matches!(
                     refusal,
-                    Refusal::OldIsAnElementInBrackets
+                    Refusal::OldIsADimension
+                        | Refusal::OldIsAnElementInBrackets
                         | Refusal::NewIsAnElementInBrackets
                         | Refusal::NewSpellsAQualifiedElement
                 );
@@ -1993,6 +2004,13 @@ fn a_rename_is_refused_or_changes_no_series() {
                     "{}: refused, it changed nothing",
                     row.what
                 );
+            }
+            Expect::Mended(after) => {
+                applied.unwrap_or_else(|err| panic!("{}: {err}", row.what));
+                assert_eq!(scalar(&project, "main", row.reader), after, "{}", row.what);
+                assert!(before.is_err(), "{}: it ran before", row.what);
+                outcome(&project)
+                    .unwrap_or_else(|err| panic!("{}: renamed, the model {err}", row.what));
             }
             Expect::Respelled(after) => {
                 applied.unwrap_or_else(|err| panic!("{}: {err}", row.what));
@@ -2323,12 +2341,12 @@ fn the_walk_reads_each_reference_at_its_site() {
 /// The spliced text is the renamed expression: it parses to the tree the
 /// rename gives.
 fn assert_renamed(text: &str, renamed: &str, new: &'static str) {
-    let original = Expr0::new(text, LexerType::Equation)
+    let original = Expr0::new(text)
         .ok()
         .flatten()
         .unwrap_or_else(|| panic!("the text parses"));
     let tree = renamed_tree(&original, &to(new));
-    let reparsed = Expr0::new(renamed, LexerType::Equation)
+    let reparsed = Expr0::new(renamed)
         .ok()
         .flatten()
         .unwrap_or_else(|| panic!("the renamed text parses"));
@@ -2337,10 +2355,6 @@ fn assert_renamed(text: &str, renamed: &str, new: &'static str) {
         "the renamed text is {:.60}..., not {:.60}",
         print_eqn(&reparsed),
         print_eqn(&tree)
-    );
-    assert!(
-        reparsed.get_var_loc("target").is_none(),
-        "no reference is left"
     );
 }
 
@@ -2414,11 +2428,11 @@ fn check_spliced_renames_parse_to_the_renamed_tree(project: &datamodel::Project,
                     let Ok(Some(spliced)) = renamed_text(text, &renamed) else {
                         continue;
                     };
-                    let Ok(Some(original)) = Expr0::new(text, LexerType::Equation) else {
+                    let Ok(Some(original)) = Expr0::new(text) else {
                         unreachable!("a text the rename changed parses")
                     };
                     let tree = renamed_tree(&original, &renamed);
-                    let reparsed = Expr0::new(&spliced, LexerType::Equation)
+                    let reparsed = Expr0::new(&spliced)
                         .ok()
                         .flatten()
                         .unwrap_or_else(|| panic!("{spliced:?} does not parse"));

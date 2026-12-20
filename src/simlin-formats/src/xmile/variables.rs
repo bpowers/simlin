@@ -105,7 +105,7 @@ impl ToXml<XmlWriter> for DataSourceElement {
 /// function (Stella's non-A2A gf export) or other per-element attributes, so
 /// `eqn` is optional (GH #907). An absent eqn converts to an empty element
 /// equation in the datamodel -- the same "no functional input" encoding a
-/// whole lookup-only variable uses (`variable::is_lookup_only`).
+/// whole lookup-only variable uses (`datamodel::is_lookup_only`).
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct VarElement {
     #[serde(rename = "@subscript")]
@@ -2056,8 +2056,7 @@ mod queue_tests {
     }
 
     /// A stock carrying BOTH a `<conveyor>` block and a `<queue/>` marker is a
-    /// type conflict the COMPILER rejects (F12,
-    /// [`simlin_base::common::ErrorCode::StockBothConveyorAndQueue`]), but the READER
+    /// type conflict the COMPILER rejects, but the READER
     /// must stay faithful: it parses both markers onto the stock and the writer
     /// re-emits both. Rejection is deliberately a compile-time concern, not a
     /// parse-time one, so the reader never silently drops one marker (which would

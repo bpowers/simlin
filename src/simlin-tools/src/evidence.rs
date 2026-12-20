@@ -39,9 +39,9 @@ use schemars::JsonSchema;
 
 use simlin_base::common::ErrorCode;
 use simlin_base::datamodel;
-use simlin_engine::db::{Diagnostic, DiagnosticCategory, DiagnosticError, DiagnosticSeverity};
+use simlin_engine::Compilation;
 use simlin_engine::errors::{format_diagnostic_with_datamodel, variable_equation_text};
-use simlin_engine::simulation::Compilation;
+use simlin_engine::{Diagnostic, DiagnosticCategory, DiagnosticError, DiagnosticSeverity};
 
 use super::Workspace;
 
@@ -79,10 +79,6 @@ pub enum DiagnosticCategoryName {
     UnitDefinition,
     /// An equation whose computed units disagree with its declared units.
     UnitConsistency,
-    /// A contradiction among the units the model's equations imply.
-    UnitInference,
-    /// A construct the compiler refuses.
-    Assembly,
     /// A value a run produces that is not a number: what an edit's gate
     /// finds in the run, where the engine's diagnostics are silent.
     Value,
@@ -95,8 +91,6 @@ impl From<DiagnosticCategory> for DiagnosticCategoryName {
             DiagnosticCategory::Model => DiagnosticCategoryName::Model,
             DiagnosticCategory::UnitDefinition => DiagnosticCategoryName::UnitDefinition,
             DiagnosticCategory::UnitConsistency => DiagnosticCategoryName::UnitConsistency,
-            DiagnosticCategory::UnitInference => DiagnosticCategoryName::UnitInference,
-            DiagnosticCategory::Assembly => DiagnosticCategoryName::Assembly,
         }
     }
 }
@@ -257,9 +251,8 @@ impl Evidence {
             .collect()
     }
 
-    /// The model's diagnostics as the engine collects them (the model as
-    /// written, without the LTM overlay: an analysis's advisories belong to
-    /// the analysis), each under its id. Project-level diagnostics, which
+    /// The model's diagnostics as the engine collects them (an
+    /// analysis's advisories belong to the analysis), each under its id. Project-level diagnostics, which
     /// belong to no model, are the model's too, since they stop it compiling.
     /// Where none of these is an error and the model does not run all the same,
     /// for its clock or for a model that it uses, that is one.
@@ -283,7 +276,6 @@ impl Evidence {
             let row = Diagnostic {
                 model: String::new(),
                 variable: None,
-                owner: None,
                 severity: DiagnosticSeverity::Error,
                 error: DiagnosticError::Model(why),
             };
@@ -423,46 +415,6 @@ pub(crate) fn describe(
     }
 }
 
-/// `text`, an engine message, with each name of a hidden variable the
-/// compiler made said as what it stands for: one the special-stock build
-/// added (`$conv$belt$len`, "the transit time of the conveyor 'belt'",
-/// `conveyor_compile::describe_helper`), and one a parse made for a call or
-/// an argument (`$⁚x⁚0⁚smth1`, "the SMTH1 in 'x'", `capture::synthetic_parent`),
-/// with whatever of the instance it reads (`·output`). An agent can pass no
-/// such name back to a tool, and wrote none of them.
-pub(crate) fn explain_helpers(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find('$') {
-        out.push_str(&rest[..at]);
-        let tail = &rest[at..];
-        // A helper's name runs to the first character no name of one holds;
-        // it starts with the `$` itself, so it is never empty.
-        let end = tail
-            .char_indices()
-            .find(|&(_, c)| {
-                !(c.is_alphanumeric() || matches!(c, '_' | '$' | '⁚' | '\u{00B7}' | ','))
-            })
-            .map_or(tail.len(), |(i, _)| i);
-        let name = tail[..end].trim_end_matches(',');
-        let end = name.len();
-        let helper = name.split('\u{00B7}').next().unwrap_or(name);
-        let described = simlin_engine::conveyor_compile::describe_helper(name).or_else(|| {
-            simlin_engine::capture::synthetic_parent(helper).map(|(parent, part)| {
-                if part.starts_with("arg") {
-                    format!("a part of the equation of '{parent}'")
-                } else {
-                    format!("the {} in '{parent}'", part.to_uppercase())
-                }
-            })
-        });
-        out.push_str(described.as_deref().unwrap_or(name));
-        rest = &tail[end..];
-    }
-    out.push_str(rest);
-    out
-}
-
 /// A variable's name as the model spells it, for a name the engine reports
 /// canonically; the name itself when the model has no such variable.
 pub(crate) fn display_name(model: &datamodel::Model, name: &str) -> String {
@@ -488,10 +440,7 @@ fn quoted_span(
     let text = match diagnostic.category() {
         DiagnosticCategory::UnitDefinition => var.get_units()?.clone(),
         DiagnosticCategory::Equation => variable_equation_text(var, diagnostic.element())?,
-        DiagnosticCategory::Model
-        | DiagnosticCategory::UnitConsistency
-        | DiagnosticCategory::UnitInference
-        | DiagnosticCategory::Assembly => return None,
+        DiagnosticCategory::Model | DiagnosticCategory::UnitConsistency => return None,
     };
     let (start, end) = (
         formatted.start_offset as usize,

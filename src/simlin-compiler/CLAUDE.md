@@ -2,7 +2,7 @@
 
 A system dynamics compiler that does its work in one batch, and the machine that runs what it makes.
 It depends on `unicode-xid` alone (what a letter is, in any script), has no unsafe code, and reads no files: a host gives it a project as plain data (`project.rs`) and gets back a compiled project, everything there is to say of it (`check`), and what each variable reads (`reads`).
-[simlin-engine](/src/simlin-engine/CLAUDE.md) is what the products compile and run with, and [its simulation module](/src/simlin-engine/src/simulation/mod.rs) is the one place that uses this crate.
+[simlin-engine](/src/simlin-engine/CLAUDE.md) is what the products compile and run with, and the one place that uses this crate.
 The root `CLAUDE.md` holds the development rules; this file is a map of where functionality lives (paths are relative to this crate's `src/`) and of the standing invariants code in this crate keeps.
 
 ## The stages
@@ -23,6 +23,7 @@ The root `CLAUDE.md` holds the development rules; this file is a map of where fu
   A `History` is what a run was made from and every number it was given, enough to make it again.
 - `loops/`: the feedback loops of a run, which it is asked for after it is made ("Loops" below).
 - `wasm/`: WebAssembly that does what the machine does at each step, for a host that is itself WebAssembly ("Generated code" below).
+- `meaning.rs`: what the equations of a variable come to once they are lowered, as a text that two spellings of one equation share, for a host that compares two projects.
 
 ## Conveyors
 
@@ -84,6 +85,9 @@ What holds there:
   What is not told is what only comes of another fault, so a variable that is wrong is no fault of its readers.
 - **A finding is whose it is.**
   `Flat::finding` names the variable that a person wrote, in the model they wrote it in, once however many uses that model has.
+- **What a person is told does not turn on the last bit of the maths library.**
+  A sine, an exponential, a logarithm or a power has another one on another machine.
+  Each goes through `arithmetic::from_library`, where the `shaken` feature moves it, for the tests that find out what it decides.
 - **Every element is as if it had been written out.**
   An array equation means its elements' equations; `tests/written_out.rs` holds random models to that, a hundred in the suite and 50,000 as a gate.
   `tests/lined_up.rs` holds the functions that give arrays to the same with a variable for each argument, for arrays over every dimension that goes with the equation's.
@@ -128,6 +132,8 @@ What holds there:
 
 - **A score of exactly zero is no effect.**
   With nothing moved an equation worked out again gives the run's own value to the last bit, whatever the run's program shares, so what does not act is not taken for something that does.
+  A change by some tens of a value's last bits is its rounding, and none (`ROUNDING` in `score.rs`): it is another on another machine, and each such change would be a whole effect of whatever moved.
+  Nor does rounding pick which of two ways that are as strong is followed (`STRONGER` in `strong.rs`).
 - **A sign is stated without a run only where the equation settles it** (`settled.rs`): the target can only go one way as the source goes up, with a constant for its value and whatever else changes for anything that its own equation can give.
   Never try the equation at a point: that is a sign at the point, and a run can show the other.
   Of a run, what it did not move is settled in the same way by the values that it had.
@@ -192,7 +198,10 @@ Each has one meaning in the code and its comments.
 - A **phase** is one of a program's lists of instructions, and a **part** a stretch of one that is a module by itself.
 - A **row** is what a run saves at one step.
   A **line** is what a sort, a rank or an allocation works on, along the last dimension of its argument.
+  `RANK` is Vensim's `VECTOR RANK`, which gives every element's place in its line, and not XMILE's function of that name (1.0 section 3.7.1.3), which gives the index of one element.
+  So an equation for one value that calls XMILE's is refused, as one that has an array where a value belongs.
 - An **axis** is one of an equation's own numbering, and a dimension is one of the model's: an equation can have two axes over one dimension.
   A reduction **goes through** its axes.
 
 Rows of small models in a few lines of text (`tests/text.rs`) are how most of it is tested: `tests/` has a file for each subject.
+`tests/met.rs` and `tests/issues.rs` have the faults that people met in models, each by its issue: a new one gets its row there.
