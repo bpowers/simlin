@@ -58,6 +58,14 @@ fn sizes_past_what_there_is_a_number_for() {
             "has 4000000000 elements",
         ),
     ]);
+    // Once there is no room there is none for the rest, and saying so once is enough.
+    let text = "dim A = 65536\nx[A,A] = 1\ny[A,A] = 2\nz[A,A] = x[A,A]";
+    let found = compile(text, Limits::default()).unwrap_err();
+    let told: Vec<_> = found
+        .iter()
+        .map(|f| (f.kind, f.variable.as_deref()))
+        .collect();
+    assert_eq!(told, [(TooLarge, Some("x"))]);
     // Only counted, which takes no room.
     check_with(
         "dim A = 65536\ndim C = 65537\np[A] = 1\nr[C] = 1",

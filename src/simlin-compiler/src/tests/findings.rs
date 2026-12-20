@@ -97,8 +97,43 @@ fn whose_fault_it_is_and_where() {
             "a = f(1) + f(2)\nmodel f(p) = o\np = 0\no = q * p\nq = o",
             vec!["f.o Circle"],
         ),
+        // One that goes through another function too can be undone in the first.
+        (
+            "a = f(1)\nmodel f(p) = o\np = 0\no = g(o)\nmodel g(p) = o\np = 0\no = p",
+            vec!["f.o Circle"],
+        ),
+        // Two variables that there is no variable of each are two faults, and one in
+        // an equation for the elements that are not listed is one.
+        (
+            "module m = nosuch\nmodule n = nope",
+            vec!["main.m UnknownModel", "main.n UnknownModel"],
+        ),
+        (
+            "dim D = a b c\nx[a] = 1\nx[D] = nosuch",
+            vec!["main.x UnknownVariable 1 0..6"],
+        ),
     ] {
         assert_eq!(told(text), want, "{text}");
+    }
+}
+
+/// What an input would be if nothing gave it a value stops no run, and is looked at in
+/// each input that a module has and in each of its elements.
+#[test]
+fn an_input_that_is_given_is_looked_at_by_itself() {
+    for (text, want) in [
+        (
+            "k = 1\nmodule m = sub p<-k q<-k\ny = m.o\nmodel sub\np = 1 + 1\nq = nosuch\no = p + q",
+            "sub.q UnknownVariable 0 0..6: there is no variable named 'nosuch'",
+        ),
+        (
+            "dim D = a b\nk[D] = 1\nmodule m = sub p<-k\ny = m.o\nmodel sub\np[a] = 1\n\
+             p[b] = nosuch\no = p[b]",
+            "sub.p UnknownVariable 1 0..6: there is no variable named 'nosuch'",
+        ),
+    ] {
+        assert!(compile(text, Limits::default()).is_ok(), "{text}");
+        assert_eq!(all(text), [want], "{text}");
     }
 }
 

@@ -366,3 +366,248 @@ fn units_are_wrong_however_many_modules_they_go_through() {
     let says = "its input 'in' is given units 'widget', but has 'gadget'";
     assert_eq!(told, [(Some("m"), says)]);
 }
+
+/// Elements with equations of one form are worked out at once. Those that only look
+/// alike are not of one form, and those that are may not be side by side.
+#[test]
+fn elements_whose_equations_only_look_alike() {
+    met(
+        "dim D = a b c d\nz = TIME + 1\ntable t = (0,0) (10,100)",
+        &[
+            (
+                0,
+                "x[a] = z * TIME\nx[b] = z * DT",
+                "x[b]",
+                &[1.0, 2.0, 3.0],
+            ),
+            (
+                0,
+                "x[a] = z * TIME\nx[b] = z * DT",
+                "x[a]",
+                &[0.0, 2.0, 6.0],
+            ),
+            (
+                0,
+                "x[a] = INT(z / 2)\nx[b] = ABS(z / 2)",
+                "x[b]",
+                &[0.5, 1.0, 1.5],
+            ),
+            (
+                0,
+                "x[a] = IF z > 1 THEN z * 10 ELSE 3\nx[b] = IF z > 1 THEN z ELSE 4",
+                "x[b]",
+                &[4.0, 2.0, 3.0],
+            ),
+            (
+                0,
+                "x[a] = LOOKUP(t, z)\nx[b] = LOOKUP_FORWARD(t, z)",
+                "x[b]",
+                &[100.0],
+            ),
+            (
+                0,
+                "x[a] = z\nx[b] = z * 2\nx[c] = x[d] * 10\nx[d] = z * 4",
+                "x[c]",
+                &[40.0, 80.0, 120.0],
+            ),
+            (
+                0,
+                "x[a] = z * 1\nx[b] = z * 2\nx[c] = x[d] * 10\nx[d] = z * 4",
+                "x[c]",
+                &[40.0, 80.0, 120.0],
+            ),
+            // One table read by several rules at one place, past its end or not.
+            (
+                0,
+                "y = LOOKUP(t, z * 20) + 1000 * LOOKUP_EXTRAPOLATE(t, z * 20)",
+                "y",
+                &[200_100.0, 400_100.0, 600_100.0],
+            ),
+            (
+                0,
+                "y = LOOKUP(t, z) + 1000 * LOOKUP_FORWARD(t, z) + 7 * LOOKUP_BACKWARD(t, z)\n\
+                 also = LOOKUP(t, z) + LOOKUP_FORWARD(t, z) + LOOKUP_BACKWARD(t, z)",
+                "y",
+                &[100_010.0, 100_020.0, 100_030.0],
+            ),
+        ],
+    );
+}
+
+/// What is as good as 0 does not hold, whatever it is the value of.
+#[test]
+fn a_condition_that_is_all_but_zero_does_not_hold() {
+    met(
+        "tiny = (TIME + 1) / 100000000000000000",
+        &[
+            (0, "y = IF tiny THEN 1 ELSE 2", "y", &[2.0]),
+            (0, "y = IF ABS(tiny) THEN 1 ELSE 2", "y", &[2.0]),
+            (
+                0,
+                "y = IF 1 / 100000000000000000 THEN 1 ELSE 2",
+                "y",
+                &[2.0],
+            ),
+            (
+                0,
+                "y = IF tiny THEN TIME * 3 + 1 ELSE TIME * 2 + 2",
+                "y",
+                &[2.0, 4.0, 6.0],
+            ),
+            (
+                0,
+                "y = IF ABS(tiny) THEN TIME * 3 + 1 ELSE TIME * 2 + 2",
+                "y",
+                &[2.0, 4.0, 6.0],
+            ),
+            (0, "y = IF NOT tiny THEN 1 ELSE 2", "y", &[1.0]),
+            // Two numbers are one where no more than four others are between them:
+            // at this size every second whole number is one.
+            (
+                0,
+                "y = IF 10000000000000000 + TIME * 4 = 10000000000000000 THEN 1 ELSE 2",
+                "y",
+                &[1.0],
+            ),
+            (
+                0,
+                "y = IF 10000000000000000 + TIME * 10 = 10000000000000000 THEN 1 ELSE 2",
+                "y",
+                &[1.0, 2.0, 2.0],
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_function_of_time_or_of_rows_at_its_edges() {
+    const ROWS: &str = "dim E = 2\ndim D = 3\ndim F = 2\ns[E,D] = IF E = 1 THEN 1 ELSE 0\n\
+                        m[E,D] = E * 10 + D\nw[E,D,F] = E * 100 + D * 10 + F";
+    met(
+        ROWS,
+        &[
+            // One that ends before it starts is nothing yet as it starts.
+            (0, "y = RAMP(1, 1, 0)", "y", &[0.0, 0.0, -1.0]),
+            // How long a delay is has to be a number.
+            (0, "y = DELAY(TIME, 0 / 0, 5)", "y", &[5.0, NAN]),
+            // Where a row has nothing picked it is the row's own number.
+            (
+                0,
+                "y[E] = VECTOR SELECT(s[E,*], m[E,*], E * 100, 0, 0)",
+                "y[2]",
+                &[200.0],
+            ),
+            (
+                0,
+                "y[E] = VECTOR SELECT(s[E,*], m[E,*], E * 100, 0, 0)",
+                "y[1]",
+                &[36.0],
+            ),
+            // A reduction of several numbers at each of several positions, for each row.
+            (0, "y[E] = SUM(w[E,*,*])", "y[2]", &[1329.0]),
+            (0, "y[E] = MAX(w[E,*,*])", "y[1]", &[132.0]),
+            // Only some elements have another equation as the run starts.
+            (
+                0,
+                "x[E] = TIME * E\nx[E.1] = TIME + 10\ninit x[E.1] = 7\ny = INIT(x[1])",
+                "y",
+                &[7.0],
+            ),
+            (
+                0,
+                "x[E] = TIME * E\nx[E.1] = TIME + 10\ninit x[E.1] = 7\nstock y[E] = x[E]",
+                "y[1]",
+                &[7.0],
+            ),
+        ],
+    );
+}
+
+/// What one element reads by a number that is worked out is any of that row's, and
+/// none of another's.
+#[test]
+fn a_row_that_reads_another_by_a_number() {
+    met(
+        "dim E = 2\ndim D = 2\nk = 1 + TIME",
+        &[(
+            0,
+            "x[E.1,D.1] = x[2,k] + 1\nx[E.1,D.2] = x[2,k] + 2\n\
+             x[E.2,D.1] = (TIME + 1) * 10\nx[E.2,D.2] = (TIME + 1) * 20",
+            "x[1,2]",
+            &[12.0, 42.0, NAN],
+        )],
+    );
+}
+
+/// An array function goes along the last dimension of what it is given, which are
+/// those of each array in it in turn where none has all of them.
+#[test]
+fn an_argument_of_two_arrays_that_share_a_dimension() {
+    let head = "dim D = 2\ndim E = 2\ndim F = 2\ndim G = 2\np[D,E] = 3 - D\nq[E,F,G] = G\n\
+                y[D,E,F,G] = VECTOR SORT ORDER(p[D,E] * q[E,F,G], 1)";
+    check(&[
+        (head, "y[1,1,1,1]", &[0.0]),
+        (head, "y[2,1,1,1]", &[0.0]),
+        (head, "y[1,2,2,2]", &[1.0]),
+    ]);
+}
+
+/// Whether an input is given, and which table: what a name that is not there says.
+#[test]
+fn a_part_or_a_table_that_is_not_an_elements_own() {
+    met(
+        "",
+        &[
+            // As long as the whole, by numbers, and not said to be a part.
+            (
+                0,
+                "dim D = 3\ndim E = 3\nx[D] = D\ny = SUM(x[*:E])",
+                "y",
+                &[6.0],
+            ),
+            // One table is every element's, and of no element that there is not.
+            (
+                0,
+                "dim D = 3\ntable g[D] = (0,1) (1,2)\ny[D] = LOOKUP(g[D + 1], 1)",
+                "y[2]",
+                &[2.0],
+            ),
+            (
+                0,
+                "dim D = 3\ntable g[D] = (0,1) (1,2)\ny[D] = LOOKUP(g[D + 1], 1)",
+                "y[3]",
+                &[NAN],
+            ),
+            (
+                0,
+                "dim D = 3\ntable g[D] = (0,1) (1,2)\ny = LOOKUP(g[2 + 2], 1)",
+                "y",
+                &[NAN],
+            ),
+            // The equation's first dimension by its place is that by its name.
+            (
+                0,
+                "dim D = 3\nx[D] = D * 10\ny[D] = SUM(RANK(x[@1], 1))",
+                "y[3]",
+                &[3.0],
+            ),
+            (0, "y = 5 + ISMODULEINPUT(nosuch)", "y", &[5.0]),
+            // `SELF` is the variable itself only in what it was a step ago.
+            (0, "self = 5\ny = self * 2", "y", &[10.0]),
+            // One table given to a model that has one for each element.
+            (
+                0,
+                "table g = (0,1) (1,2)\ndim D = 2\nmodule m = sub t<-g\ny = m.o\nmodel sub\n\
+                 table t[D] = (0,5) (1,6)\no = LOOKUP(t[2], 1)",
+                "y",
+                &[2.0],
+            ),
+        ],
+    );
+    refuse(&[(
+        "dim D = 2\ntable g[D.1] = (0,1) (1,2)\ntable g[D.2] = (0,3) (1,4)\nmodule m = sub t<-g\n\
+         y = m.o\nmodel sub\ntable t = (0,5) (1,6)\no = LOOKUP(t, 1)",
+        Dimensions,
+        "each element has a table, and the two are not over the same dimensions",
+    )]);
+}

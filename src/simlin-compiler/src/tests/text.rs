@@ -291,15 +291,23 @@ fn variable(dims: &[Dimension], all: &mut Vec<Variable>, kind: &str, line: &str)
     let (name, subscripts) = left
         .split_once('[')
         .map_or((left.trim(), ""), |(n, s)| (n, s.trim_end_matches(']')));
-    if kind == "init" {
-        let v = all.iter_mut().find(|v| v.name == name).unwrap();
-        return v.clauses[0].initial = Some(right.to_string());
-    }
     let named = strings(subscripts, ',');
     // One over `Nosuch` is over a dimension that nobody declared.
     let whole = named
         .iter()
         .all(|s| s == "Nosuch" || dims.iter().any(|d| d.name == *s));
+    let at = if whole {
+        At::Rest
+    } else {
+        let element = |n: &String| n.rsplit('.').next().unwrap().to_string();
+        At::Element(named.iter().map(element).collect::<Vec<_>>().join(","))
+    };
+    if kind == "init" {
+        let v = all.iter_mut().find(|v| v.name == name).unwrap();
+        let clause = v.clauses.iter_mut().find(|c| c.at == at);
+        let clause = clause.unwrap_or_else(|| panic!("no equation for '{left}' before its init"));
+        return clause.initial = Some(right.to_string());
+    }
     let (right, options) = match right.split_once('|') {
         Some((right, options)) if kind == "conveyor" => (right, options),
         _ => (right, ""),
@@ -326,12 +334,6 @@ fn variable(dims: &[Dimension], all: &mut Vec<Variable>, kind: &str, line: &str)
         None => (None, equation),
     };
     let equation = Some(equation).filter(|e| !e.is_empty());
-    let at = if whole {
-        At::Rest
-    } else {
-        let element = |n: &String| n.rsplit('.').next().unwrap().to_string();
-        At::Element(named.iter().map(element).collect::<Vec<_>>().join(","))
-    };
     let clause = Clause {
         at,
         equation,

@@ -1363,6 +1363,11 @@ fn what_is_wrong_with_a_conveyor_is_told() {
             "where the leak ends on the conveyor is a number from 0 to 1, and this is 'x'",
         ),
         (
+            "conveyor s = 1 - out - a!0.5..1.5 | len 2\na = 1".into(),
+            Conveyor,
+            "where the leak ends on the conveyor is a number from 0 to 1, and this is '1.5'",
+        ),
+        (
             "conveyor s = 1 - out - a!0.5..0.2 | len 2\na = 1".into(),
             Conveyor,
             "the leak starts at 0.5 of the conveyor, after it ends at 0.2",
@@ -1444,6 +1449,11 @@ fn leaks_that_take_more_than_all_are_told_of() {
         // By way of a variable that is a number.
         (
             "conveyor s = 1 - out - a! - b!(0.4) | len 2\na = k\nk = 0.7",
+            true,
+        ),
+        // One that takes nothing is no part of it.
+        (
+            "conveyor s = 1 - out - a! - c!(0) - b!(0.4) | len 2\na = 0.7",
             true,
         ),
         (

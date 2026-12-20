@@ -265,6 +265,13 @@ fn values_have_names() {
         ["y[1,a]", "y[1,b]", "y[2,a]", "y[2,b]"].map(|n| series(&run, n)[0]),
         [1.0, 10.0, 2.0, 20.0]
     );
+    // What a function makes on the way has no name that a person knows.
+    let made = ready(
+        "dim D = a b\nx[D] = D\ny[D] = RANK(x[D] + 1, 1) + PREVIOUS(x[D], 0) + DELAY(x[D], 1, 0)",
+    );
+    let names = made.compiled().values().into_iter().skip(4).map(|v| v.0);
+    let names: Vec<String> = names.collect();
+    assert_eq!(names, ["x[a]", "x[b]", "y[a]", "y[b]"]);
     let clock = "run 1 to 2 by 0.5\nFinal Time = 9\nx = \"final time\" + STOPTIME";
     let mut run = ready(clock);
     assert!(run.set(place(&run, "final_time"), 5.0) && !run.set(place(&run, "dt"), 5.0));

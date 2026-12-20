@@ -419,6 +419,43 @@ fn functions_that_give_arrays() {
     assert!([u, v, w].iter().all(|x| x.fract() == 0.0));
 }
 
+/// Two who ask for 10 each, where there is 10: by two like curves the price is where
+/// one is as far above half of its request as the other is below.
+#[test]
+fn an_allocation_by_the_width_and_the_elasticity_of_a_curve() {
+    let text = |kind: u32, priorities: [f64; 2], width: f64, extra: f64| {
+        let [u, v] = priorities;
+        format!(
+            "dim B = u v\ndim T = 4\nr[B] = 10\np[u,T.1] = {kind}\np[u,T.2] = {u}\np[u,T.3] = {width}\np[u,T.4] = {extra}\n\
+             p[v,T.1] = {kind}\np[v,T.2] = {v}\np[v,T.3] = {width}\np[v,T.4] = {extra}\n\
+             y[B] = ALLOCATE AVAILABLE(r[B], p[B,1], 10)"
+        )
+    };
+    // Exponential, of width 2: at the price 2, which is 1 from each priority.
+    let exponential = text(4, [1.0, 3.0], 2.0, 0.0);
+    let below = 5.0 * f64::exp(-0.5);
+    // Of an elasticity of 1: at the price 0.5, where 0.25 / 0.5 is one over 1 / 0.5.
+    let elastic = text(5, [0.25, 1.0], 1.0, 1.0);
+    let nothing = text(5, [0.0, 1.0], 1.0, 1.0).replace(", 10)", ", 5)");
+    // A fixed quantity in whole numbers is what is whole of it, or nothing.
+    let fixed = "dim B = u v\ndim T = 4\nr[u] = 2.5\nr[v] = 10\n\
+                 p[B,T] = IF T = 1 THEN 10 ELSE IF T = 2 THEN 9 - 4 * B ELSE IF T = 3 THEN 1 ELSE 0\n\
+                 y[B] = ALLOCATE AVAILABLE(r[B], p[B,1], 5)";
+    check(&[
+        (&exponential, "y[u]", &[below]),
+        (&exponential, "y[v]", &[10.0 - below]),
+        (&elastic, "y[u]", &[10.0 / 3.0]),
+        (&elastic, "y[v]", &[20.0 / 3.0]),
+        (fixed, "y[u]", &[2.0]),
+        (fixed, "y[v]", &[0.0]),
+        // The part of it that is no whole one needs nothing.
+        (&fixed.replace(", 5)", ", 2.2)"), "y[u]", &[2.0]),
+        // One of no priority gets nothing while there is a price.
+        (&nothing, "y[u]", &[0.0]),
+        (&nothing, "y[v]", &[5.0]),
+    ]);
+}
+
 /// An argument of an array function means what a variable that holds it would:
 /// everything in it moves with the element.
 #[test]
@@ -910,6 +947,9 @@ fn a_part_by_a_second_name() {
     let head =
         "dim N = 5\ndim P = 3 of N\ndim E = p q\nx[E,N] = E * 10 + N + TIME * 0\ny[E,P] = x[E,P]";
     check(&[(head, "y[q,1]", &[21.0]), (head, "y[q,3]", &[23.0])]);
+    let both = "dim N = 5\ndim P = 3 of N\ndim M = 4\ndim Q = 2 of M\n\
+                x[N,M] = N * 10 + M + TIME * 0\ny[P,Q] = x[P,Q]";
+    check(&[(both, "y[2,1]", &[21.0]), (both, "y[3,2]", &[32.0])]);
 }
 
 /// What an allocation is: nobody gets more than was asked for, together they get

@@ -843,6 +843,14 @@ mod tests {
         ] {
             ends(open.repeat(200_000), "nested too deeply");
         }
+        let deep = format!("a{}", "'".repeat(200_000));
+        for text in [
+            format!("if {deep} then 1 else 2"),
+            format!("if 1 then {deep} else 2"),
+            format!("if 1 then 2 else {deep}"),
+        ] {
+            ends(text, "nested too deeply");
+        }
         ends("1+".repeat(200_000), "ends unexpectedly");
         ends(format!("a{}", "'".repeat(200_000)), "nested too deeply");
         ends(format!("{}1", "1//".repeat(200_000)), "nested too deeply");
