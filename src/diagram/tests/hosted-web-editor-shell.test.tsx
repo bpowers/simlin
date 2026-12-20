@@ -158,6 +158,18 @@ describe('HostedWebEditor shell glue', () => {
       expect([...(await captured!.importedFile!.read())]).toEqual([...file]);
     });
 
+    test('is the same one from render to render', async () => {
+      await renderLoaded(async (_url: string, init?: RequestInit) =>
+        init?.method === 'POST' ? ({ status: 200, json: async () => ({ version: 6 }) } as unknown as Response) : loaded,
+      );
+      const before = captured!;
+      await act(async () => {
+        await before.onSave(makeProject(), 5);
+      });
+      expect(captured!.initialProjectVersion).toBe(6);
+      expect(captured!.importedFile).toBe(before.importedFile);
+    });
+
     test.each([
       { what: 'the session expired', original: async () => new Response('', { status: 401 }), says: /sign in/i },
       { what: 'the file is gone', original: async () => new Response('{}', { status: 404 }), says: /new XMILE file/ },

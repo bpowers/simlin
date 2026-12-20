@@ -181,6 +181,24 @@ describeWithEngine('a download', () => {
     expect([title(), ...said()]).toEqual(['Nothing was downloaded', 'Failed to export XMILE: no.']);
   });
 
+  it.each(['Download model', 'Download as new XMILE file'])(
+    'is none once the engine is lost, and the person is told so (%s)',
+    async (button) => {
+      const person = await open({ importedFile: importedFile() });
+      // An edit lands that cannot be read back, and nothing can be opened again.
+      rs.spyOn(EngineProject.prototype, 'serializeJson').mockRejectedValue(new Error('trapped'));
+      rs.spyOn(EngineProject, 'openProtobuf').mockRejectedValue(new Error('trapped'));
+      await act(() => edit(person, setEquation('a', '7')));
+      expect(person.controller.getSnapshot().engineUnavailable).toBe(true);
+      await press(person, button);
+      expect(downloads.size).toBe(0);
+      expect([title(), ...said()]).toEqual([
+        'Nothing was downloaded',
+        'The model engine stopped working. Reload the page, and then download.',
+      ]);
+    },
+  );
+
   // Every kind of file there is to import, and whether a project is saved into it.
   const KINDS: Record<ModelFileExtension, boolean> = { mdl: false, stmx: true, itmx: true, xmile: true };
   for (const extension of MODEL_FILE_EXTENSIONS) {

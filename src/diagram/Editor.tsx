@@ -1384,6 +1384,8 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
       }
     });
     if (result === undefined) {
+      // There is no engine to ask.
+      reportNoDownload('The model engine stopped working. Reload the page, and then download.');
       return;
     }
     if ('error' in result) {

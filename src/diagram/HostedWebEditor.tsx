@@ -300,10 +300,13 @@ export function HostedWebEditor(props: HostedWebEditorProps): React.ReactElement
   };
 
   // Only its owner is given it, so there is nothing to offer anyone else.
-  const importedFile =
-    readOnlyMode || importedAs === undefined
-      ? undefined
-      : { extension: importedAs, read: () => loadImportedFile(makeEndpoint()) };
+  const importedFile = React.useMemo(
+    () =>
+      readOnlyMode || importedAs === undefined
+        ? undefined
+        : { extension: importedAs, read: () => loadImportedFile(makeEndpoint()) },
+    [readOnlyMode, importedAs, username, projectName, props.baseURL],
+  );
 
   // Version 0 is a legitimate project version (legacy rows predate server
   // version stamping and carry the proto3 default), so the loaded-gate must
