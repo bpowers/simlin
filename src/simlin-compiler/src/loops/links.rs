@@ -637,11 +637,7 @@ fn many(flat: &Flat, equation: &Equation, read: &Read) -> u64 {
 /// read pairs; one by a computed index can be any.
 fn pairs(flat: &Flat, equation: &Equation, read: &Read, f: &mut dyn FnMut(u32, u32)) {
     let var = flat.var(read.of);
-    let indexes = if read.any {
-        &[]
-    } else {
-        flat.exprs.indexes(read.access)
-    };
+    let indexes = flat.exprs.indexes(read.access);
     let own = set_of(equation.outer as usize);
     let axes = indexes.iter().fold(own & !read.across, |set, i| match *i {
         Index::Axis(a) | Index::Map(a, _) => set | 1 << a,
@@ -664,9 +660,6 @@ fn pairs(flat: &Flat, equation: &Equation, read: &Read, f: &mut dyn FnMut(u32, u
     for _ in 0..points(&equation.axes, axes) {
         from.clear();
         from.push(0);
-        if read.any {
-            step(&mut from, var.len, None);
-        }
         for (index, d) in indexes.iter().zip(&var.dims) {
             let position = match *index {
                 Index::At(e) => Some(e),
@@ -674,6 +667,8 @@ fn pairs(flat: &Flat, equation: &Equation, read: &Read, f: &mut dyn FnMut(u32, u
                 Index::Map(a, m) => Some(flat.dims.map(m)[at[a as usize] as usize]),
                 Index::Computed(_) => None,
             };
+            // From nowhere there is no other element either.
+            let position = position.filter(|&p| !read.any || p == NONE);
             step(&mut from, d.len, position);
         }
         to.clear();

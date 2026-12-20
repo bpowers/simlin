@@ -781,6 +781,12 @@ fn a_sign_is_known_without_a_run_where_the_equations_settle_it() {
         ("PROD(EXP(s) * many[*])", up),
         ("PROD(s * many[*])", none),
         ("s * PROD(EXP(other) * many[*])", up),
+        // Of three below zero one makes with the two others what it does, and of
+        // two with the other the opposite.
+        ("PROD(0 - EXP(s) * many[*])", down),
+        ("PROD(0 - EXP(s) * pair[*])", up),
+        ("s * PROD(0 - EXP(other) * many[*])", down),
+        ("s * PROD(0 - EXP(other) * pair[*])", up),
         ("STDDEV(s * many[*])", none),
         ("many[INT(s)]", none),
         ("many[INT(other)] * s", up),
@@ -790,7 +796,7 @@ fn a_sign_is_known_without_a_run_where_the_equations_settle_it() {
         ("SMTH1(s, other)", none),
     ] {
         let text = format!(
-            "dim R = a b c\nrun 0 to 6 by 1\ntwo = 2\nhalf = 0.5\nnothing = 0\nmany[R] = R\nmixed[R.a] = 1\nmixed[R.b] = 2\nmixed[R.c] = -1\ntable rising = (0,3) (5,3) (9,7)\ntable falling = (0,3) (5,1) (9,1)\ntable hump = (0,3) (5,4) (9,1)\ntable level = (0,3) (5,3)\nrises = LOOKUP(rising, other)\nwide = 2 * other\nstock other = 1 + drift\ndrift = 0.3\nstock s = 5 + f\nf = {flow}"
+            "dim R = a b c\ndim P = 2\nrun 0 to 6 by 1\ntwo = 2\nhalf = 0.5\nnothing = 0\nmany[R] = R\npair[P] = P\nmixed[R.a] = 1\nmixed[R.b] = 2\nmixed[R.c] = -1\ntable rising = (0,3) (5,3) (9,7)\ntable falling = (0,3) (5,1) (9,1)\ntable hump = (0,3) (5,4) (9,1)\ntable level = (0,3) (5,3)\nrises = LOOKUP(rising, other)\nwide = 2 * other\nstock other = 1 + drift\ndrift = 0.3\nstock s = 5 + f\nf = {flow}"
         );
         let mut search = LoopSearch::of_structure(&ready(&text).history()).unwrap();
         assert!(search.advance(u64::MAX));
@@ -899,6 +905,25 @@ fn a_sign_is_of_the_element_that_is_read() {
             own.map(|l| l.sign).collect()
         };
         assert_eq!([of("p[a]"), of("p[b]")], signs.map(|s| vec![s]), "{flow}");
+    }
+}
+
+/// A map can read any element of its source from the one it counts from, and from
+/// none where there is none to count from.
+#[test]
+fn a_map_from_no_element_reads_none() {
+    for (map, loops) in [
+        // Each its own and the other two's: three, three pairs and two rounds.
+        ("p[R]", 8),
+        ("p[R - 1]", 3),
+    ] {
+        let text = format!(
+            "dim R = a b c\nrun 0 to 6 by 1\nk = 0\nstock p[R] = R + f\nf[R] = VECTOR ELM MAP({map}, INT(k))"
+        );
+        let mut search = LoopSearch::of_structure(&ready(&text).history()).unwrap();
+        assert!(search.advance(u64::MAX));
+        let told = search.finish(&[]);
+        assert_eq!(told.found, loops, "{map}: {:?}", chains(&told));
     }
 }
 

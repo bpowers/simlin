@@ -541,7 +541,7 @@ impl Model {
 
     fn reducer(&mut self) -> &'static str {
         self.random
-            .pick(&["SUM", "SUM", "MEAN", "MAX", "MIN", "STDDEV"])
+            .pick(&["SUM", "SUM", "MEAN", "MAX", "MIN", "STDDEV", "PROD"])
     }
 
     fn expression(&mut self, me: usize, deep: usize, reduced: bool) -> X {
@@ -629,7 +629,14 @@ impl Model {
                 if dims.is_empty() {
                     x
                 } else {
-                    X::Reduce(self.reducer(), Box::new(x))
+                    let reducer = self.reducer();
+                    // What one factor does goes by the sign of the others.
+                    let x = if reducer == "PROD" && self.random.one_in(2) {
+                        X::Call("-ABS", Box::new(x), "")
+                    } else {
+                        x
+                    };
+                    X::Reduce(reducer, Box::new(x))
                 }
             }
         }
@@ -839,6 +846,7 @@ impl Model {
         let n = all.len();
         match f {
             "SUM" => sum(&all),
+            "PROD" => format!("({})", all.join(" * ")),
             "MEAN" => format!("({} / {n})", sum(&all)),
             "STDDEV" => {
                 let mean = format!("({} / {n})", sum(&all));

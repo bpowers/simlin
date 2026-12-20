@@ -101,6 +101,17 @@ impl Range {
         Range(end(self.1, ANY.0), end(self.0, ANY.1))
     }
 
+    /// The side of zero that `n` such values multiplied are on.
+    fn of_many(self, n: u64) -> Range {
+        if n == 0 || self.0 >= 0.0 || self.1 <= 0.0 && n.is_multiple_of(2) {
+            Range(0.0, ANY.1)
+        } else if self.1 <= 0.0 {
+            Range(ANY.0, 0.0)
+        } else {
+            ANY
+        }
+    }
+
     /// Every number that is on the same side of zero as all of it.
     fn side(self) -> Range {
         if self.0 >= 0.0 && self.1 > 0.0 {
@@ -401,8 +412,7 @@ impl<'a> Walk<'a> {
                 match reducer {
                     Reducer::Sum => one.times(Range(n, n)),
                     Reducer::Mean | Reducer::Max | Reducer::Min => one,
-                    Reducer::Product if one.0 >= 0.0 => Range(0.0, ANY.1),
-                    Reducer::Product => ANY,
+                    Reducer::Product => one.of_many(points(self.axes, along)),
                     Reducer::Stddev => Range(0.0, ANY.1),
                 }
             }
@@ -553,12 +563,16 @@ impl<'a> Walk<'a> {
                     (true, true) => EITHER,
                 }
             }
-            Op::Reduce(reducer, _, of) => {
+            Op::Reduce(reducer, along, of) => {
                 let goes = self.goes(of, at, source);
                 match reducer {
                     Reducer::Sum | Reducer::Mean | Reducer::Max | Reducer::Min => goes,
                     Reducer::Product if goes.is_nothing() => goes,
-                    Reducer::Product => goes.times(self.range(of, at)),
+                    // Each factor goes by what the others come to.
+                    Reducer::Product => {
+                        let others = points(self.axes, along).saturating_sub(1);
+                        goes.times(self.range(of, at).of_many(others))
+                    }
                     Reducer::Stddev => goes.either(),
                 }
             }
