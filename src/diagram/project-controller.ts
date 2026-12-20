@@ -32,10 +32,10 @@
 //   shown early, and if it fails after all, the project it leaves is run again.
 // - A failed view edit truncates every later view edit and undo/redo (each was
 //   planned on its optimistic view), renders committed, and reports one error
-//   naming how many later edits were discarded. Model-only
-//   edits survive: they derive their payload from committed state at dequeue.
-//   A failed model-only edit only reports: nothing was planned on it. A patch
-//   that applied but could not be read back resyncs committed from the engine
+//   naming how many later edits were discarded. Model-only edits survive: they
+//   derive their payload from committed state at dequeue. A failed model-only
+//   edit only reports: nothing was planned on it. A patch that applied but
+//   could not be read back resyncs committed from the engine
 //   before the item's fate is decided: a successful re-read means it landed; a
 //   reopen of the last recorded snapshot means it failed; a failed reopen
 //   latches engine-unavailable. The model and the diagram never disagree.
@@ -43,7 +43,7 @@
 //   project that the diagram is drawn from; nothing of one is worked out here.
 // - While a pending edit renames a variable, the rendered model names that
 //   variable by its new ident, and while one creates a variable, the rendered
-//   model holds the variable its create op will produce, so every rendered
+//   model holds the variable the engine will make for it, so every rendered
 //   element resolves to the variable it will name.
 //
 // The controller never owns presentation state: transient errors go to the

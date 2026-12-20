@@ -936,8 +936,8 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
 
   const handleKeyDown = React.useCallback((e: KeyboardEvent): void => {
     const { props: p, state } = latest.current;
-    // Don't handle shortcuts in editable fields (text inputs, the equation editor, and the canvas's inline name editor are
-    // all contenteditable/inputs, so typing there never triggers these).
+    // Not in a field that is typed in: text inputs, the equation editor, and
+    // the name editor over the diagram.
     if (isEditableElement(e.target)) {
       return;
     }
