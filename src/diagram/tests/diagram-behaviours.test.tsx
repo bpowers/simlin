@@ -13,7 +13,7 @@
 
 import { describe, it, expect, afterAll, beforeAll, afterEach } from '@rstest/core';
 
-import { act } from '@testing-library/react';
+import { act, fireEvent } from '@testing-library/react';
 
 import { DiagramDocument } from '@simlin/engine/diagram-document';
 
@@ -527,6 +527,29 @@ describe('a diagram', () => {
     expect(p.patches).toEqual([]);
   });
 
+  it('P13: a mouse`s other buttons do nothing, and one pressed during a drag leaves it going', async () => {
+    const p = await open();
+    for (const button of [3, 4]) {
+      p.click(Y, { button });
+      p.drag(Y, by(Y, 40, 0), { button });
+    }
+    expect([p.selections, p.windows, p.patches]).toEqual([[], [], []]);
+    // The page hears of the second one as of a move.
+    p.press(Y);
+    p.move(by(Y, 20, 0));
+    fireEvent.pointerMove(p.surface()!, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      button: 2,
+      buttons: 3,
+      clientX: Y.x + 30,
+    });
+    p.move(by(Y, 50, 0));
+    p.release(by(Y, 50, 0));
+    expect(await p.element('y')).toMatchObject({ x: 500, y: 200 });
+    expect(p.patches).toHaveLength(1);
+  });
+
   it('N4: a tool pressed where it means nothing is put down, and the press is an ordinary one', async () => {
     const p = await open();
     p.tool('Variable');
@@ -577,6 +600,15 @@ describe('a diagram', () => {
     expect(await p.element(9)).toMatchObject({ name: '"Goal 1.5"' });
     expect(await p.element(12)).toMatchObject({ type: 'alias', aliasOfUid: 9 });
     expect(p.selections[p.selections.length - 1]).toEqual([]);
+  });
+
+  it('P7: two clicks are a double click for half a second, and two of their own after that', async () => {
+    const p = await open();
+    p.doubleClick(label(p, 'y'), 510);
+    expect(p.naming()).toBeUndefined();
+    p.clock.tick(1000);
+    p.doubleClick(label(p, 'y'), 450);
+    expect(p.naming()).toBe('y');
   });
 
   it('N6, N9: a name is given up by Escape, and one closed as it was changes nothing', async () => {
@@ -823,6 +855,15 @@ describe('a diagram', () => {
     expect((440 + y) * zoom).toBeCloseTo(400, 6);
   });
 
+  it('V1: the wheel zooms with Control, which is also a pinch on a trackpad, and with Command', async () => {
+    for (const zoom of [true, 'command'] as const) {
+      const p = await open();
+      p.wheel({ x: 400, y: 400 }, { y: -100, zoom });
+      expect(p.window().zoom).toBeCloseTo(2, 6);
+      Person.leave();
+    }
+  });
+
   it('V6: a window the engine will not keep goes back to the one it has', async () => {
     const p = await open();
     p.refuseNext();
@@ -933,6 +974,24 @@ describe('a diagram', () => {
     p.doubleClick(M);
     await p.settled();
     expect([...p.names().keys()]).toEqual(['inner']);
+  });
+
+  it('R1: who becomes a viewer with a name half typed changes nothing by it', async () => {
+    const p = await open();
+    p.doubleClick(label(p, 'y'));
+    p.type('goal');
+    p.set({ readOnlyMode: true });
+    expect(p.naming()).toBeUndefined();
+    expect(p.names().has('y')).toBe(true);
+    p.set({ readOnlyMode: false });
+    p.tool('Variable');
+    p.click(NOTHING);
+    p.type('new');
+    p.set({ readOnlyMode: true });
+    expect(p.naming()).toBeUndefined();
+    await p.settled();
+    expect(p.patches).toEqual([]);
+    expect(p.names().size).toBe(9);
   });
 
   it('D9: a label under its editor is not drawn, and the element is selected meanwhile', async () => {

@@ -4,7 +4,7 @@
 
 /** A still picture of a diagram, by the real engine; how it looks on a page is in the app's browser journeys. */
 
-import { describe, it, expect, afterEach, beforeAll, rs } from '@rstest/core';
+import { describe, it, expect, afterEach, beforeAll, beforeEach, rs } from '@rstest/core';
 
 import * as React from 'react';
 import { act, cleanup, fireEvent, render, type RenderResult } from '@testing-library/react';
@@ -24,7 +24,9 @@ describe('a still diagram', () => {
   beforeAll(async () => {
     await loadEngine();
   });
+  beforeEach(() => document.documentElement.style.setProperty('--color-indicator-warning', 'warning'));
   afterEach(() => {
+    document.documentElement.removeAttribute('style');
     cleanup();
     rs.restoreAllMocks();
   });
@@ -70,10 +72,25 @@ describe('a still diagram', () => {
     }
   });
 
-  it('draws one that cannot run without results', async () => {
-    const { painted } = await show(BROKEN);
+  it('draws one that cannot run without results, and says nothing of what is wrong with it', async () => {
+    const said = rs.spyOn(console, 'error').mockImplementation(() => {});
+    const { container, painted } = await show(BROKEN);
     expect(names(painted)).toContain('A');
     expect(lines(painted)).toBe(0);
+    expect(painted.marks().map(({ style }) => style)).not.toContain('warning');
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(container.querySelector('canvas')).not.toBeNull();
+    expect(said).not.toHaveBeenCalled();
+  });
+
+  it('is an empty picture of an empty model', async () => {
+    const said = rs.spyOn(console, 'error').mockImplementation(() => {});
+    const model = { name: 'main', views: [{ elements: [] }] };
+    const { container } = await show(JSON.stringify({ ...PROJECT, models: [model] }));
+    const canvas = container.querySelector('canvas')!;
+    expect(canvas.parentElement!.style.aspectRatio).toBe('');
+    expect(canvas.parentElement!.className).toContain('empty');
+    expect(said).not.toHaveBeenCalled();
   });
 
   it('takes up what the engine`s SVG does, and is as large as fits', async () => {

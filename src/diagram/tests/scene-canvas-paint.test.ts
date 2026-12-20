@@ -20,7 +20,7 @@ import { Project } from '@simlin/engine';
 import { DiagramDocument } from '@simlin/engine/diagram-document';
 import type { Scene, SceneElement, ScenePaint } from '@simlin/engine/scene';
 
-import { paint, type Marks } from '../scene-canvas/paint';
+import { paint, warningAt, type Marks } from '../scene-canvas/paint';
 import { Picture } from '../scene-canvas/picture';
 import type { DiagramTheme } from '../scene-canvas/theme';
 import { loadEngine } from './support/engine';
@@ -242,6 +242,16 @@ describe('paint', () => {
       expect(dot(element).map(({ op }) => op)).toEqual(['fill']);
     }
     expect(dot(first('link'))).toEqual([]);
+    // Of an arrayed variable's three copies, on the one where the variable is, whichever that is painted.
+    const { left, right } = arrayed.bounds;
+    const copies = arrayed.shapes.filter((shape) => shape.type === 'circle' || shape.type === 'rect');
+    expect(copies).toHaveLength(3);
+    const on = warningAt(arrayed)!;
+    const alone = warningAt({ ...arrayed, shapes: [copies[1]] })!;
+    expect(on).toEqual(alone);
+    expect([copies[0], copies[2]].map((shape) => warningAt({ ...arrayed, shapes: [shape] }))).not.toContainEqual(on);
+    expect(on.x).toBeGreaterThan(left);
+    expect(on.x).toBeLessThan(right);
     expect(painted([first('stock')]).some(({ style }) => style === 'warning')).toBe(false);
   });
 
