@@ -189,6 +189,9 @@ impl Default for LoopAnalysis {
 #[derive(Debug)]
 pub(super) struct Named {
     loops: Loops,
+    /// By loop: what tells it from the others of its family, its element or, where
+    /// others have the same, the elements that it passes.
+    elements: Vec<String>,
     /// By family: its number, and the name the model gives it.
     numbers: Vec<usize>,
     names: Vec<Option<String>>,
@@ -252,31 +255,26 @@ impl Named {
             Some(format!("{name} ({})", round.join(", ")))
         };
         let size = |f: &Family| known.get(&f.id).map_or(f.loops, |k| k.1);
+        let elements = loops.loops.iter().map(|l| element_in(&l.chain, false));
+        let mut elements: Vec<String> = elements.collect();
+        let mut alike: HashMap<(usize, &str), usize> = HashMap::new();
+        for (l, element) in loops.loops.iter().zip(&elements) {
+            *alike.entry((l.family, element)).or_default() += 1;
+        }
+        let is_shared =
+            |(l, element): (&found::Loop, &String)| alike[&(l.family, &element[..])] > 1;
+        let shared: Vec<bool> = loops.loops.iter().zip(&elements).map(is_shared).collect();
+        for (l, _) in shared.iter().enumerate().filter(|(_, shared)| **shared) {
+            elements[l] = element_in(&loops.loops[l].chain, true);
+        }
         Named {
+            elements,
             numbers,
             names: loops.families.iter().zip(&of).map(name).collect(),
             sizes: loops.families.iter().map(size).collect(),
             whole,
             loops,
         }
-    }
-
-    /// What tells a loop from the others of its family: its element, or the
-    /// elements it passes where they are not all one.
-    fn element(&self, l: usize, all: bool) -> String {
-        let element = |s: &Step| {
-            let at = s.name.find('[')?;
-            Some(s.name[at + 1..].trim_end_matches(']').to_string())
-        };
-        let chain = &self.loops.loops[l].chain;
-        let mut elements: Vec<String> = chain.iter().filter_map(element).collect();
-        if !all {
-            elements.dedup();
-            if elements.len() > 1 && elements.first() == elements.last() {
-                elements.pop();
-            }
-        }
-        elements.join(" > ")
     }
 
     /// The id of a family, or of one of its loops as if it were all of it.
@@ -310,15 +308,7 @@ impl Named {
         if self.sizes[family] == 1 {
             return id;
         }
-        let short = self.element(l, false);
-        let told = &self.loops.families[family].told;
-        let mut others = told.iter().filter(|&&o| o != l);
-        let element = if others.any(|&o| self.element(o, false) == short) {
-            self.element(l, true)
-        } else {
-            short
-        };
-        format!("{id}[{element}]")
+        format!("{id}[{}]", self.elements[l])
     }
 
     /// The loop of a family that has an element, as a caller writes it.
@@ -327,9 +317,28 @@ impl Named {
             let part = |s: &str| canonicalize(s.trim()).into_owned();
             name == element || name.split(',').map(part).eq(element.split(',').map(part))
         };
-        let is_it = |&&l: &&usize| same(self.element(l, false)) || same(self.element(l, true));
+        let chain = |l: usize| &self.loops.loops[l].chain;
+        let is_it =
+            |&&l: &&usize| same(element_in(chain(l), false)) || same(element_in(chain(l), true));
         self.loops.families[family].told.iter().find(is_it).copied()
     }
+}
+
+/// The element that a loop is of, or the elements that it passes where they are not
+/// one, or if `all` each time that it passes one.
+fn element_in(chain: &[Step], all: bool) -> String {
+    let element = |s: &Step| {
+        let at = s.name.find('[')?;
+        Some(s.name[at + 1..].trim_end_matches(']').to_string())
+    };
+    let mut elements: Vec<String> = chain.iter().filter_map(element).collect();
+    if !all {
+        elements.dedup();
+        if elements.len() > 1 && elements.first() == elements.last() {
+            elements.pop();
+        }
+    }
+    elements.join(" > ")
 }
 
 /// One line of a list before it has its place in it.
@@ -721,7 +730,7 @@ impl LoopAnalysis {
         }
         if entry.only.is_none() {
             let told = entry.family().told.iter();
-            let mut has: Vec<String> = told.map(|&l| entry.of.element(l, false)).collect();
+            let mut has: Vec<String> = told.map(|&l| entry.of.elements[l].clone()).collect();
             has.sort();
             let more = has.len().saturating_sub(8);
             has.truncate(8);
@@ -775,12 +784,11 @@ impl LoopAnalysis {
         if entry.acted && family.told.len() == family.loops {
             let mut model = Self::families(self.model.as_deref(), false);
             if let Some(idle) = model.find(|e| e.family().id == family.id) {
-                let has = |l: usize| {
-                    let element = idle.of.element(l, true);
-                    let mut told = family.told.iter();
-                    told.any(|&l| entry.of.element(l, true) == element)
-                };
-                let told = idle.family().told.iter().filter(|l| !has(**l));
+                let passes = |of: &Named, l: usize| element_in(&of.loops.loops[l].chain, true);
+                let acted: HashSet<String> =
+                    family.told.iter().map(|&l| passes(entry.of, l)).collect();
+                let told = idle.family().told.iter();
+                let told = told.filter(|l| !acted.contains(&passes(idle.of, **l)));
                 all.extend(told.map(|&l| one(&idle, l)));
             }
         }
@@ -1390,6 +1398,7 @@ fn of_structure(detected: &crate::db::DetectedLoopsResult) -> LoopAnalysis {
         meets: false,
     };
     let named = Named {
+        elements: Vec::new(),
         numbers: (1..=detected.loops.len()).collect(),
         names: detected.loops.iter().map(|l| l.name.clone()).collect(),
         sizes: vec![1; detected.loops.len()],

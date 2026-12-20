@@ -114,7 +114,7 @@ What holds there:
 - **A link is all the ways there are** from one variable to another (`links`), as they are read and in each total of the equation, with all the elements of an array together.
   Of the ways through a function the strongest is the function's, in a link as in a loop.
 - **A loop is measured against its group:** the places that all feed each other, elements each by themselves.
-- **No loop leads where elements of an array meet in a total** (`Ready::meets`), which is one rule in one place because it may change.
+- **No loop leads where elements of an array meet in a total** (`Ready::meeting`), which is one rule in one place because it may change.
 - **A family is known by its `id`,** which is made of what its loops go through, so it is one family in every run of a model and in its structure; a group has one as well.
   The parts of an id are added up around a loop, so each has to be mixed well (`edges.rs`, `mix`): loops through the same variables in another order are another family.
 - **A family's share is all that its loops did,** with the sign of the larger part of them, so what an array's elements do is not lost where some of them go the other way.

@@ -4,7 +4,7 @@
 
 //! Loops, links and groups as a person reads them.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::Ready;
 use super::choose::{self, Found};
@@ -120,7 +120,7 @@ pub struct Group {
     /// How many loops of it ever acted.
     pub loops: usize,
     /// Whether elements of an array meet in a total here, and then no loop is
-    /// said to lead ([`Ready::meets`]).
+    /// said to lead ([`Ready::meeting`]).
     pub meets: bool,
 }
 
@@ -328,7 +328,7 @@ impl Ready {
         self.owner.iter().enumerate().map(node).collect()
     }
 
-    /// The places of the groups in which elements of an array meet in a total:
+    /// The groups in which elements of an array meet in a total:
     /// some reduction there is of more than one element of an array that it
     /// feeds in its turn.
     ///
@@ -339,7 +339,7 @@ impl Ready {
     /// that grows to a limit into parts, and the loops that limit it seem to
     /// lead later and later, and then never. What to say of an array instead is
     /// open, so this is the one place that decides it.
-    fn meets(&self, group: u32) -> bool {
+    fn meeting(&self) -> HashSet<u32> {
         let flat = self.compiled.flat();
         let is_reduction = |v: VarId| {
             let is = |x| matches!(flat.exprs.op(x), Op::Reduce(..) | Op::Select(..));
@@ -347,14 +347,16 @@ impl Ready {
                 .iter()
                 .any(|e| is(e.x))
         };
-        let of_group = |p: u32| self.links.group[p as usize] == group;
+        let group = |p: u32| self.links.group[p as usize];
         let mut first: Map<(u32, u32), u32> = Map::default();
-        self.links.links.iter().any(|l| {
-            of_group(l.from) && of_group(l.to) && {
+        let meets = |l: &&super::links::Link| {
+            group(l.from) == group(l.to) && {
                 let (from, to) = (self.owner[l.from as usize], self.owner[l.to as usize]);
                 is_reduction(to) && *first.entry((l.to, from.0)).or_insert(l.from) != l.from
             }
-        })
+        };
+        let links = self.links.links.iter().filter(meets);
+        links.map(|l| group(l.to)).collect()
     }
 
     /// Whether no stock on a loop moves by more than the rounding of what flows
@@ -430,6 +432,7 @@ impl Ready {
                 saved.whole(series)
             }
         };
+        let meeting = self.meeting();
         let mut groups: Vec<Group> = Vec::new();
         let mut known: Map<u32, usize> = Map::default();
         let mut group_of = |g: u32| {
@@ -438,7 +441,7 @@ impl Ready {
                     id: g,
                     stocks: Vec::new(),
                     loops: found.tallies[g as usize].loops,
-                    meets: self.meets(g),
+                    meets: meeting.contains(&g),
                 });
                 groups.len() - 1
             })
