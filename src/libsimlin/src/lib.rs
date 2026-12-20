@@ -25,10 +25,9 @@
 //! Shared types (enums, structs, helpers) live here in `lib.rs` and are
 //! imported by the modules via `crate::`.
 
-// The Rust global allocator, chosen per target. The engine compile path is
-// allocation-heavy (tens of millions of small, short-lived allocations on a
-// large model; see docs/design/engine-performance.md), so allocator speed is a
-// first-order term in compile time. This is independent of the
+// The Rust global allocator, chosen per target. Opening a large file and
+// finding loops make many small things and drop them, so the allocator counts
+// for about a fifth of their time (docs/dev/benchmarks.md). This is independent of the
 // `simlin_malloc`/`simlin_free` cross-boundary helpers in `memory`.
 //
 // Native consumers of this cdylib/staticlib (pysimlin via cffi, C/C++ FFI) opt

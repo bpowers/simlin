@@ -21,9 +21,9 @@ use simlin_engine::{Compilation, Simulation, loops};
 use simlin_formats::open_vensim;
 
 // Back this harness with mimalloc, the allocator every native binary that
-// embeds the engine installs. The compile path is allocation-bound, so timing
-// it against the system allocator measures one no shipped build runs and
-// over-credits any change that only moves malloc traffic.
+// embeds the engine installs. Timing against the system's allocator would measure
+// one that no shipped build runs, and over-credit any change that only moves malloc
+// traffic.
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 

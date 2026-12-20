@@ -23,11 +23,11 @@ mkdir -p core
 # name or its fingerprint (dynamic libraries keep stable file names), so in a
 # shared directory each build evicts the other's and cargo relinks simlin on
 # every run of this script, changed tree or not. Under the shipping profile
-# that relink is the whole-program optimization, ~50 s per artifact on a
-# 16-core desktop; the separate directories make an unchanged tree a no-op
-# and cost one extra copy of the browser build's dependency closure (bitcode
-# only, under LTO) on a clean build. Nesting them keeps both inside whatever
-# `cargo clean` and the CI caches cover.
+# that relink is the whole-program optimization, about a minute per artifact;
+# the separate directories make an unchanged tree a no-op and cost one extra
+# copy of the browser build's dependency closure (bitcode only, under LTO) on a
+# clean build. Nesting them keeps both inside whatever `cargo clean` and the CI
+# caches cover.
 #
 # The workspace target directory is RESOLVED, not assumed: `CARGO_TARGET_DIR`
 # and a cargo config's `build.target-dir` both move it, and a hardcoded

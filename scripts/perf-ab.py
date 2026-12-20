@@ -5,9 +5,7 @@
 
 """Interleaved A/B timing for the `clearn_profile` engine harness.
 
-Why interleaved, and why medians: `docs/design/engine-performance.md` records
-two rounds where a perf "win" turned out to be an artifact.  Machine conditions
-drift over minutes, so running all of A then all of B compares two different
+Why interleaved, and why medians: machine conditions drift over minutes, so running all of A then all of B compares two different
 machines; interleaving A,B,A,B... controls for that.  Binary layout is a second,
 independent lottery -- two builds of the *same* source can differ by several
 percent -- which interleaving does NOT control, so treat a delta under ~4% as

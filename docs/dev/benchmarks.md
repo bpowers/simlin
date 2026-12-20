@@ -15,7 +15,7 @@ cargo bench -p simlin-tests --bench array_ops
 
 # Run a specific benchmark group within a suite
 cargo bench -p simlin-tests --bench compiler -- parse_mdl
-cargo bench -p simlin-tests --bench compiler -- bytecode_compile/clearn
+cargo bench -p simlin-tests --bench compiler -- compile/clearn
 ```
 
 Criterion saves results in `target/criterion/` and generates HTML reports in `target/criterion/<group>/report/index.html`.
@@ -24,26 +24,43 @@ Criterion saves results in `target/criterion/` and generates HTML reports in `ta
 
 | Suite        | File                    | What it measures                                                  |
 | ------------ | ----------------------- | ----------------------------------------------------------------- |
-| `compiler`   | `benches/compiler.rs`   | End-to-end compiler pipeline on real models (WRLD3, C-LEARN)      |
-| `simulation` | `benches/simulation.rs` | VM execution, slider interaction, compilation of synthetic models |
+| `compiler`   | `benches/compiler.rs`   | Opening, compiling and analyzing real models (WRLD3, C-LEARN)     |
+| `simulation` | `benches/simulation.rs` | Runs, slider interaction, compilation of synthetic models         |
 | `array_ops`  | `benches/array_ops.rs`  | Array sum, element-wise add, broadcasting, multi-ref              |
 
 ### compiler benchmarks
 
-The `compiler` suite measures each stage of the compilation pipeline independently using large, real-world models checked in under `test/`:
+The `compiler` suite measures what a host does with a model, on large, real-world models checked in under `test/`:
 
 - **`parse_mdl`** — MDL text to `datamodel::Project` (lexing, parsing, conversion)
-- **`project_build`** — `datamodel::Project` to engine `Project` (unit inference, dependency resolution, topological sort)
-- **`bytecode_compile`** — engine `Project` to `CompiledSimulation` (bytecode generation)
-- **`full_pipeline`** — all stages end-to-end
+- **`compile`** — `datamodel::Project` to a `Simulation`, which runs are made from
+- **`loops`** — a run and its feedback loops
+- **`full_pipeline`** — MDL text to a `Simulation`
 
 Models used:
 
 - `wrld3` — World3 model (151 KB, ~3,800 lines), a classic system dynamics model
 - `clearn` — C-LEARN climate model (1.4 MB, ~53,000 lines), a stress test for the compiler
 
-C-LEARN currently uses builtins that are not yet implemented in the bytecode compiler, so it is automatically skipped for `bytecode_compile` and `full_pipeline`.
-It still participates in `parse_mdl` and `project_build`, which are the most allocation-heavy stages.
+## Measuring a change
+
+Each way of measuring answers one question, and none stands in for another.
+
+| Question | How |
+|---|---|
+| Is the work that was to go gone? | `valgrind --tool=callgrind`, which counts instructions by function and by line, the same every time |
+| How much work went? | `perf stat -e instructions`, which two builds of one source give within about 0.1% |
+| Is it faster? | wall clock, the two builds by turns |
+
+- `scripts/perf-ab.py` runs two builds of `src/simlin-tests/examples/clearn_profile.rs` by turns and compares the medians of each stage (reading a file, compiling, running, loops with `--loops`); `--perf` counts instructions as well.
+  Which of two builds the machine likes better is luck of up to 4% in time, so a smaller difference is no result.
+- Give the same build as both sides in the same session: what that shows is the noise of the session, and a difference that is not well beyond it is no result either.
+- A busy machine is a reason to wait and not to average more: look at the load first, and pin with `taskset`.
+- Say beforehand what the change should do to each number, and what would show that it did not work.
+- A shortcut has a cost of its own, which every input pays that it does not help: weigh the work it saves against that, and not how often it applies.
+- Say of a number which measure it is of: "1.5% of instructions" and "1.5% of the time" are different claims.
+
+What the native programs link for an allocator, mimalloc, is worth a fifth of the time to open a large Vensim file and to find loops, and less of a run; `clearn_profile` runs on it for that reason.
 
 ## Node benchmark of runs
 
@@ -74,8 +91,8 @@ Results are reported in the PR or chat, not committed: the harness is regenerabl
 
 ## Node allocator benchmark for the wasm bundle
 
-`src/engine/bench/clearn-alloc.mjs` compares two or more builds of the libsimlin wasm bundle on the full public-API pipeline for C-LEARN v77 -- `Project.openVensim` (parse + salsa sync), `Model.simulate` (the salsa compile plus `Vm::new`), `Sim.runToEnd`, every series, the link scores, and dispose -- and prints median and min per stage plus the peak `memory.size`.
-It exists to compare **global allocators**: the compile stage makes tens of millions of small, short-lived allocations on this model, so the allocator the bundle links (`src/libsimlin/src/lib.rs`) is a first-order term in its time, and a synthetic allocation loop would not show how that plays out on the real allocation mix.
+`src/engine/bench/clearn-alloc.mjs` compares two or more builds of the libsimlin wasm bundle on the full public-API pipeline for C-LEARN v77 -- `Project.openVensim`, `Model.simulate` (the compile), `Sim.runToEnd`, every series, the link scores, and dispose -- and prints median and min per stage plus the peak `memory.size`.
+It exists to compare builds: **global allocators** (`src/libsimlin/src/lib.rs`), which opening a large file rests on and a synthetic allocation loop would not show, and the profiles that the module is built with (the workspace's `Cargo.toml`).
 
 ```bash
 # Build the bundle to compare against on its branch and copy it out of

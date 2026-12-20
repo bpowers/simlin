@@ -2,9 +2,9 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
-// mimalloc is this binary's global allocator on native builds: the engine
-// compile path is allocation-heavy and mimalloc roughly halves allocator time
-// (see docs/design/engine-performance.md). Installed directly here rather than
+// mimalloc is this binary's global allocator on native builds: it opens a
+// large Vensim file and finds loops in a fifth less time than the system's
+// (docs/dev/benchmarks.md). Installed directly here rather than
 // via libsimlin so the CLI links no cdylib/staticlib crate -- libsimlin's
 // fixed-name (unhashed) rlib otherwise relinked this binary on every
 // `cargo build` <-> `cargo build -p simlin-cli` switch. wasm is never a target
