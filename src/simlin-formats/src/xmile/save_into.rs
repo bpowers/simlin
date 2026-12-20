@@ -78,7 +78,7 @@ pub fn save_into(original: &str, project: &Project) -> Result<Saved> {
         };
         before = read_back;
         was = project_to_xmile(&before)?;
-        if was == is {
+        if says_the_same(&was, &is) {
             return Ok(Saved {
                 text,
                 warnings: said.into_iter().map(ExportWarning::new).collect(),
@@ -87,4 +87,18 @@ pub fn save_into(original: &str, project: &Project) -> Result<Saved> {
         }
     }
     anew("the edit could not be made in it as it stood")
+}
+
+/// Whether two of the writer's texts are one, but for the last digits of where
+/// something is drawn. The file gives the corner of a box that it gives a size
+/// (`merge`), and no corner may have its middle at exactly the place it was put.
+fn says_the_same(was: &str, is: &str) -> bool {
+    let was: Vec<&str> = was.split('"').collect();
+    let is: Vec<&str> = is.split('"').collect();
+    let is_near = |at: usize| {
+        let is_place = at > 0 && [" x=", " y="].iter().any(|name| is[at - 1].ends_with(name));
+        let numbers = (was[at].parse::<f64>(), is[at].parse::<f64>());
+        is_place && matches!(numbers, (Ok(was), Ok(is)) if (was - is).abs() < 1e-9)
+    };
+    was.len() == is.len() && (0..is.len()).all(|at| was[at] == is[at] || is_near(at))
 }

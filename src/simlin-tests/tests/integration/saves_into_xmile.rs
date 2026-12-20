@@ -903,6 +903,17 @@ fn a_moved_box_keeps_the_size_the_file_gives_it() {
     let new = lines_beyond(&saved, &text);
     let is_of_it = |line: &&str| line.starts_with("<stock ") || line.starts_with("<pt ");
     assert!(new.iter().all(is_of_it), "{new:#?}");
+
+    // No corner has the middle at exactly this place, by the last digit of it.
+    let (x, y) = (0.1, 0.7);
+    assert!(x - 22.5 + 22.5 != x && y - 17.5 + 17.5 != y);
+    let ViewElement::Stock(mut stock) = view.elements.iter().find(is_it).unwrap().clone() else {
+        panic!("it is a stock");
+    };
+    (stock.x, stock.y) = (x, y);
+    let (saved, _) = save_edit(&text, edit_view(vec![ViewElement::Stock(stock)], vec![]));
+    let new = lines_beyond(&saved, &text);
+    assert!(new.iter().all(is_of_it), "{new:#?}");
 }
 
 /// Two drawings of one variable, and arrows from each: the file numbers them its

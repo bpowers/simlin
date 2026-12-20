@@ -27,7 +27,7 @@ Design references: [MDL parser](/docs/design/mdl-parser.md), [VDF format](/docs/
   Nothing about the file is kept in a project: the caller gives the text, and `Saved` (`saved.rs`) is the text to write, what to tell a person of it, and why it was written anew when it was.
   `xmile/merge.rs` walks three texts side by side: the file, what the writer makes of the project the file holds, and what it makes of the edited one.
   Where the last two are alike the file keeps its bytes, where they differ it takes the edit, and what only the file has stays, so no list of what is not read is kept anywhere.
-  The result is read back and must be written as the edited project is, exactly; a save that cannot be made so is the project written alone, and says so.
+  The result is read back and must be written as the edited project is, but for the rounding of a place in a drawing (a box with a size is placed by its corner); a save that cannot be made so is the project written alone, and says so.
   That check sees what the writer writes, so the writer writes all that the reader reads (`roundtrip.rs` in simlin-tests holds it to the corpus); a field that is read and not written would be an edit lost without a word.
   `xmile/source.rs` says where each part of an XML text is, by the parser the reader reads with.
   `xmile/as_in_file.rs` gives the writer's texts what the reader does not keep of the file's names, a ghost's number and the letters of a dimension.
