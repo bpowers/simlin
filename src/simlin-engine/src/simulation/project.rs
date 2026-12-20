@@ -4,22 +4,24 @@
 
 //! A `datamodel` project as [`simlin_compiler`] reads one.
 //!
-//! What a run does not read is left out: units, documentation, diagrams, and
-//! the markings that change none of it (a non-negative one, which no engine
-//! here enforces). A model with a conveyor or a queue does not come here
-//! ([`super::Simulation`] says which engine runs it).
+//! What neither a run nor a check reads is left out: documentation, diagrams,
+//! and the markings that change nothing (a non-negative one, which no engine
+//! here enforces). A model with a conveyor or a queue comes here to have its
+//! units checked, and not to run ([`super::Simulation`] says which engine runs
+//! it).
 
 use simlin_base::datamodel::{self, STDLIB_PREFIX};
 use simlin_compiler::{
     At, Call, Clause, Connection, Dimension, Elements, Kind, Mapping, Mode, Model, Project, Table,
-    Variable,
+    UnitDefinition, Variable,
 };
 
 /// `project`, to run its model `main`.
 pub fn project(project: &datamodel::Project, main: &str) -> Project {
     let mut models: Vec<Model> = project.models.iter().map(model).collect();
     // A module of a standard library model may be all there is of that model in
-    // the project, which then means the library's.
+    // the project, which then means the library's: a function's, as it is where
+    // an equation calls it.
     let mut at = 0;
     while at < models.len() {
         let missing: Vec<Model> = models[at]
@@ -28,7 +30,14 @@ pub fn project(project: &datamodel::Project, main: &str) -> Project {
             .filter_map(|v| match &v.kind {
                 Kind::Module { model, .. } if models.iter().all(|m| m.name != *model) => {
                     let name = model.strip_prefix(STDLIB_PREFIX)?;
-                    simlin_base::stdlib::get(name).map(|m| self::model(&m))
+                    let call = Call {
+                        parameters: Vec::new(),
+                        output: "output".to_string(),
+                    };
+                    simlin_base::stdlib::get(name).map(|m| Model {
+                        call: Some(call),
+                        ..self::model(&m)
+                    })
                 }
                 _ => None,
             })
@@ -43,7 +52,17 @@ pub fn project(project: &datamodel::Project, main: &str) -> Project {
     Project {
         main: datamodel::canonical_model_name(main).into_owned(),
         dimensions: project.dimensions.iter().map(dimension).collect(),
+        units: project.units.iter().map(unit).collect(),
+        time_units: project.sim_specs.time_units.clone(),
         models,
+    }
+}
+
+pub fn unit(u: &datamodel::Unit) -> UnitDefinition {
+    UnitDefinition {
+        name: u.name.clone(),
+        equation: u.equation.clone(),
+        aliases: u.aliases.clone(),
     }
 }
 
@@ -113,6 +132,7 @@ fn variable(v: &datamodel::Variable) -> Variable {
         name: v.get_ident().to_string(),
         kind,
         dimensions,
+        units: v.get_units().cloned(),
         clauses,
     }
 }

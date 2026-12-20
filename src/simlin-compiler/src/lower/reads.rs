@@ -324,7 +324,11 @@ impl Reader<'_> {
             Node::Negate(a) | Node::Plus(a) | Node::Not(a) | Node::Transpose(a) => {
                 self.node(at, a, out);
             }
-            Node::Binary(_, a, b) | Node::Range(a, b) => {
+            Node::Binary(..) => {
+                let terms = self.lower.ast.terms(n).into_iter();
+                terms.for_each(|n| self.node(at, n, out));
+            }
+            Node::Range(a, b) => {
                 [a, b].into_iter().for_each(|n| self.node(at, n, out));
             }
             Node::If(a, b, c) => {

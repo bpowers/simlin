@@ -13,9 +13,9 @@ mod models;
 mod reader;
 mod reads;
 mod runs;
-mod text;
-mod values;
-mod written_out;
+pub mod text;
+pub mod values;
+pub mod written_out;
 
 use std::sync::Arc;
 
@@ -121,6 +121,18 @@ fn refuse_within(limits: Limits, rows: &[(&str, FindingKind, &str)]) {
             "{text}\n{found:?} has no {kind:?} that says '{says}'"
         );
     }
+}
+
+/// Runs a test on the stack that Chrome's worker has. What a debug build's frames
+/// take is many times what an optimized one's do.
+pub fn on_a_browsers_stack(test: fn()) {
+    let size = if cfg!(debug_assertions) {
+        8 << 20
+    } else {
+        500 << 10
+    };
+    let thread = std::thread::Builder::new().stack_size(size).spawn(test);
+    thread.expect("a thread").join().expect("it has the room");
 }
 
 /// `head` before each model of some rows.

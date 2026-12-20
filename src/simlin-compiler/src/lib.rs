@@ -16,7 +16,8 @@
 //! take less time than deciding what to reuse. What cannot be compiled is
 //! refused with a [`Finding`] for each thing that is wrong, and there is no
 //! other way to compile. What a project that runs has wrong all the same is in
-//! [`Compiled::warnings`].
+//! [`Compiled::warnings`], and what is wrong with its units, whether it runs or
+//! not, is what [`check`] and [`check_units`] say (`units`).
 //!
 //! ```
 //! use simlin_compiler::*;
@@ -26,6 +27,7 @@
 //!     name: name.into(),
 //!     kind,
 //!     dimensions: vec![],
+//!     units: None,
 //!     clauses: vec![Clause {
 //!         at: At::Rest,
 //!         equation: Some(equation.into()),
@@ -37,6 +39,8 @@
 //! let project = Project {
 //!     main: "main".into(),
 //!     dimensions: vec![],
+//!     units: vec![],
+//!     time_units: None,
 //!     models: vec![Model {
 //!         name: "main".into(),
 //!         call: None,
@@ -79,13 +83,16 @@ mod share;
 mod table;
 #[cfg(test)]
 mod tests;
+mod units;
 
-pub use compiled::{Checked, Compiled, check, compile};
+pub use compiled::{Checked, Compiled, check, check_units, compile};
 pub use finding::{Finding, FindingKind, Misread, Place};
 pub use lower::{Read, Reads, reads};
 pub use parse::Span;
 pub use project::{
-    At, Call, Clause, Connection, Dimension, Elements, Kind, Mapping, Model, Project, Variable,
+    At, Call, Clause, Connection, Dimension, Elements, Kind, Mapping, Model, Project,
+    UnitDefinition, Variable,
 };
 pub use run::{Method, Run, Specs};
 pub use table::{Mode, Table};
+pub use units::{Unit, UnitReader};

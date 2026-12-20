@@ -59,7 +59,7 @@ pub struct Mix(u64);
 
 impl Hasher for Mix {
     fn write(&mut self, bytes: &[u8]) {
-        bytes.iter().for_each(|&b| self.write_u64(b as u64));
+        self.write_u32(hash(bytes));
     }
     fn write_u8(&mut self, n: u8) {
         self.write_u64(n as u64);

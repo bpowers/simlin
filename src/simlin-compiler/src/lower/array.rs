@@ -18,6 +18,10 @@ use crate::ir::{
 use crate::names::Sym;
 use crate::parse::{Node, NodeId, Span};
 
+/// How tall an expression may be before it gets a variable of its own. No model
+/// that a person writes has one.
+const TALLEST: u32 = 100;
+
 /// The equations of a variable that is made on the way.
 #[derive(Clone, Copy, Default)]
 struct Made {
@@ -523,7 +527,11 @@ impl Lower<'_> {
                 turned.reverse();
                 turned
             }
-            Node::Binary(_, a, b) => of_all(self, &[(a, called), (b, called)]),
+            Node::Binary(..) => {
+                let terms = self.ast.terms(n).into_iter();
+                let terms: Vec<(NodeId, bool)> = terms.map(|n| (n, called)).collect();
+                of_all(self, &terms)
+            }
             Node::If(a, b, c) => of_all(self, &[(a, called), (b, called), (c, called)]),
             Node::Star | Node::StarOf(_) | Node::Range(..) | Node::Position(_) => {
                 unreachable!("only a subscript is one of these")
@@ -614,6 +622,22 @@ impl Lower<'_> {
         let (v, used) = self.make(cx, Class::Delayed, "delayed", made)?;
         self.flat.vars[v.0 as usize].tables.0 = length.0;
         Ok(self.read_back(v, used))
+    }
+
+    /// An expression, or if it is a tall one, a read of a variable that has its
+    /// value: so none is so tall that the passes after this one cannot follow it
+    /// on the stack, whatever a long sum or a deep call is made of.
+    pub fn held(&mut self, cx: &Context, x: ExprId) -> Lowered<ExprId> {
+        // What gives a whole array stays the whole of its equation.
+        let is_whole = matches!(self.flat.exprs.op(x), Op::Array(..));
+        if self.flat.exprs.height(x) < TALLEST || is_whole {
+            return Ok(x);
+        }
+        let made = Made {
+            now: Some(x),
+            ..Made::default()
+        };
+        self.make_and_read(cx, Class::Value, "part", made)
     }
 
     /// Reads a variable that was made over some axes along those same axes.

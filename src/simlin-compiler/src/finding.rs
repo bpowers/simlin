@@ -116,6 +116,14 @@ pub enum FindingKind {
     Unwritten,
     /// A clock no run can be made by.
     Clock,
+    /// A declaration of a unit, or the text of a variable's units, that is not
+    /// one. Its place is in that text, whatever clause it says. The model runs.
+    UnitText,
+    /// A unit, or another name for one, that is declared as two things. The model
+    /// runs.
+    DuplicateUnit,
+    /// Units that disagree. The model runs.
+    Units,
     /// More than there is room for.
     TooLarge,
     /// Something this compiler does not do.

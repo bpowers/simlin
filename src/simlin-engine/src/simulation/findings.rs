@@ -13,7 +13,7 @@ use simlin_base::common::{
 };
 use simlin_base::datamodel;
 use simlin_base::results::save_step_is_on_the_step_grid;
-use simlin_compiler::{At, Finding, FindingKind, Misread, Project};
+use simlin_compiler::{At, Clause, Finding, FindingKind, Misread, Project};
 
 use crate::diagnostic::{Diagnostic, DiagnosticError, DiagnosticSeverity};
 
@@ -59,35 +59,56 @@ fn of_finding(given: &Project, f: &Finding) -> Diagnostic {
     }
 }
 
-/// A finding as an error of its variable, at its place in the equation if it
-/// has one.
-fn error(given: &Project, f: &Finding) -> DiagnosticError {
-    let (code, mut message) = (super::code(f.kind), f.message.clone());
-    if f.variable.is_none() {
-        return DiagnosticError::Model(Error::new(ErrorKind::Model, code, Some(message)));
-    }
-    let model = given.models.iter().find(|m| m.name == f.model);
-    let variable = model.and_then(|m| {
-        let named = |v: &&simlin_compiler::Variable| Some(&v.name) == f.variable.as_ref();
-        m.variables.iter().find(named)
-    });
-    let clause = f
-        .place
-        .zip(variable)
-        .and_then(|(place, v)| v.clauses.get(place.clause));
-    // Whose text the place is in: an element's own, or that of all.
-    let own = clause.and_then(|c| match &c.at {
+/// The clause of a variable whose text a finding is in, if it is in one.
+fn clause<'a>(given: &'a Project, f: &Finding) -> Option<&'a Clause> {
+    let model = given.models.iter().find(|m| m.name == f.model)?;
+    let named = |v: &&simlin_compiler::Variable| Some(&v.name) == f.variable.as_ref();
+    let variable = model.variables.iter().find(named)?;
+    variable.clauses.get(f.place?.clause)
+}
+
+/// A finding about a variable as a host shows it.
+pub(super) struct Shown {
+    pub message: String,
+    /// Its place in the text that a host shows, 0 to 0 if it is not there.
+    pub start: u16,
+    pub end: u16,
+    /// The element it is about, or whose own text it is in.
+    pub element: Option<String>,
+}
+
+/// What is shown of a finding in `given`.
+pub(super) fn shown(given: &Project, f: &Finding) -> Shown {
+    let own = clause(given, f).and_then(|c| match &c.at {
         At::Element(names) => Some(CanonicalElementName::from_subscript(names).to_string()),
         At::Rest => None,
     });
-    let mut span = f.place.map(|p| p.span).unwrap_or_default();
-    let is_initial = f.place.is_some_and(|p| p.initial);
     // The text of an initial equation is not the one a host shows.
-    if is_initial {
-        message = format!("in its initial equation, {message}");
-        span = simlin_compiler::Span::default();
-    }
+    let is_initial = f.place.is_some_and(|p| p.initial);
+    let place = f.place.filter(|_| !is_initial);
+    let span = place.map(|p| p.span).unwrap_or_default();
     let at = |offset: u32| u16::try_from(offset).unwrap_or(u16::MAX);
+    Shown {
+        message: if is_initial {
+            format!("in its initial equation, {}", f.message)
+        } else {
+            f.message.clone()
+        },
+        start: at(span.start),
+        end: at(span.end),
+        element: f.element.clone().or(own),
+    }
+}
+
+/// A finding as an error of its variable, at its place in the equation if it
+/// has one.
+fn error(given: &Project, f: &Finding) -> DiagnosticError {
+    let code = super::code(f.kind);
+    if f.variable.is_none() {
+        let message = f.message.clone();
+        return DiagnosticError::Model(Error::new(ErrorKind::Model, code, Some(message)));
+    }
+    let shown = shown(given, f);
     let (mut read_past, mut mismatched_read) = (None, None);
     match f.misread.clone() {
         None => {}
@@ -106,11 +127,11 @@ fn error(given: &Project, f: &Finding) -> DiagnosticError {
         }) => mismatched_read = Some(Box::new(MismatchedRead { variable, unpaired })),
     }
     DiagnosticError::Equation(EquationError {
-        start: at(span.start),
-        end: at(span.end),
+        start: shown.start,
+        end: shown.end,
         code,
-        details: Some(message),
-        element: f.element.clone().or(own),
+        details: Some(shown.message),
+        element: shown.element,
         read_past,
         mismatched_read,
     })

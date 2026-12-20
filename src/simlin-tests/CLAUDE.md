@@ -10,6 +10,7 @@ See the root `CLAUDE.md` for the development rules and [Rust standards](/docs/de
   `array_values.rs` holds array equations to values worked out by hand or read off Vensim's output, in a host's run, on the VM and in wasm, and says of each that one of them refuses what the others do.
   `two_engines.rs` holds simlin-compiler and the bytecode VM to each other over the corpus in everything a run has, with a list of what they differ in.
   `what_is_said.rs` holds what a host has to say of a project to what the bytecode pipeline says, over the corpus as it is and with every model broken in many ways (its `BREAKS`), each in a few places, with a list of what differs and why that fails when an entry stops differing.
+  `units_side_by_side.rs` does the same for what the two say of units, and `units_of_large_models.rs` holds C-LEARN and World3 to having nothing wrong with theirs.
 - `tests/vm_alloc.rs` -- that the VM's step loop allocates nothing; a binary of its own because it installs a counting global allocator.
 - `benches/` -- Criterion benchmarks ([benchmarks.md](/docs/dev/benchmarks.md)).
 - `examples/` -- instruments: programs that print a measurement or write a report for a person.

@@ -17,7 +17,21 @@ pub struct Project {
     /// The name of the model that runs.
     pub main: String,
     pub dimensions: Vec<Dimension>,
+    /// The units it declares. They are the same in all its models, and no other
+    /// unit has to be declared.
+    pub units: Vec<UnitDefinition>,
+    /// The units of time, `time` if it does not say.
+    pub time_units: Option<String>,
     pub models: Vec<Model>,
+}
+
+/// A unit that a project declares.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UnitDefinition {
+    pub name: String,
+    /// The units it is another name for, for one that is not a base unit.
+    pub equation: Option<String>,
+    pub aliases: Vec<String>,
 }
 
 /// A dimension that arrays are over.
@@ -72,6 +86,9 @@ pub struct Variable {
     pub kind: Kind,
     /// The dimensions it is an array over, by name; none for one value.
     pub dimensions: Vec<String>,
+    /// The text of its units. `None`, or nothing but space, is not to say what
+    /// they are.
+    pub units: Option<String>,
     pub clauses: Vec<Clause>,
 }
 

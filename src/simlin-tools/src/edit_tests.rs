@@ -2887,21 +2887,24 @@ fn a_value_not_a_number_is_judged_against_the_run_before_the_edit() {
 }
 
 /// Whether a warning of each category refuses an edit as a model's first:
-/// the unit categories do, the others are listed. A match a new category
+/// one about units does, the others are listed. A match a new category
 /// breaks says which is which.
 #[test]
-fn a_first_warning_of_each_unit_category_refuses_the_edit() {
+fn a_first_warning_about_units_refuses_the_edit() {
     let refuses = |category: DiagnosticCategoryName| match category {
-        DiagnosticCategoryName::UnitDefinition
-        | DiagnosticCategoryName::UnitConsistency
-        | DiagnosticCategoryName::UnitInference => true,
+        DiagnosticCategoryName::UnitConsistency => true,
         DiagnosticCategoryName::Equation | DiagnosticCategoryName::Model => false,
         // No warning of these categories exists without loops: an assembly
-        // diagnostic is an error, and a value that is not a number is the
-        // gate's own, an error.
-        DiagnosticCategoryName::Assembly | DiagnosticCategoryName::Value => false,
+        // diagnostic is an error, and so is a text that is no units; what is
+        // wrong between variables is a consistency warning of one of them; and a
+        // value that is not a number is the gate's own, an error.
+        DiagnosticCategoryName::UnitDefinition
+        | DiagnosticCategoryName::UnitInference
+        | DiagnosticCategoryName::Assembly
+        | DiagnosticCategoryName::Value => false,
     };
-    // (the category, an edit that gives the unit-clean model a warning of it)
+    // (the category, an edit that gives the unit-clean model a warning of it):
+    // of an equation, of a flow, and of a flow into a stock that says no units.
     let rows = [
         (
             DiagnosticCategoryName::UnitConsistency,
@@ -2909,13 +2912,13 @@ fn a_first_warning_of_each_unit_category_refuses_the_edit() {
                     "equation": "MIN(orders, Inventory)"}]),
         ),
         (
-            DiagnosticCategoryName::UnitDefinition,
+            DiagnosticCategoryName::UnitConsistency,
             json!([{"op": "add_stock", "name": "Shipped", "initial": "0", "units": "gadget"},
                    {"op": "connect_flow", "flow": "shipments", "from": "Inventory",
                     "to": "Shipped"}]),
         ),
         (
-            DiagnosticCategoryName::UnitInference,
+            DiagnosticCategoryName::UnitConsistency,
             json!([{"op": "add_stock", "name": "Shipped", "initial": "coverage"},
                    {"op": "connect_flow", "flow": "shipments", "from": "Inventory",
                     "to": "Shipped"}]),

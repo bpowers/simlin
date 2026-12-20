@@ -374,7 +374,8 @@ impl Lower<'_> {
                 true
             }
             Node::Negate(a) | Node::Plus(a) | Node::Not(a) | Node::Transpose(a) => all(&[a]),
-            Node::Binary(_, a, b) | Node::Range(a, b) => all(&[a, b]),
+            Node::Binary(..) => all(&self.ast.terms(n)),
+            Node::Range(a, b) => all(&[a, b]),
             Node::If(a, b, c) => all(&[a, b, c]),
             Node::Index(_, subscripts) => all(self.ast.list(subscripts)),
             Node::Call(f, args) => match (Function::from_sym(f), self.ast.list(args)) {

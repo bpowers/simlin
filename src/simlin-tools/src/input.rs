@@ -41,7 +41,8 @@ use serde_json::Value;
 ///
 /// The parser, and every pass that reads a parsed equation, recurse on its
 /// tree, so an equation deep enough overflows the stack of the thread the
-/// call runs on, which aborts the process. Measured through `edit_model`
+/// call runs on, which aborts the process. The parser's own limits
+/// (`simlin_base::parser::DEEPEST`) are for an optimized build. Measured through `edit_model`
 /// (the deepest path: parse, lowering, compile and run) on a 2 MiB thread,
 /// Rust's default for a spawned thread and the smallest a host gives a call:
 /// a debug build survives a chain of 133 operators (each a unit), 156 nested

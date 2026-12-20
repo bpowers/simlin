@@ -743,8 +743,12 @@ impl Visitor<String> for PrintVisitor {
             Expr0::If(cond, t, f, _) => {
                 let cond = self.walk(cond);
                 let t = self.walk(t);
+                // Brackets here would have a long row of them come back twice as
+                // deep as it was, and too deep to be read.
+                let is_else_if = matches!(**f, Expr0::If(..));
                 let f = self.walk(f);
-                format!("if ({cond}) then ({t}) else ({f})")
+                let f = if is_else_if { f } else { format!("({f})") };
+                format!("if ({cond}) then ({t}) else {f}")
             }
         }
     }

@@ -11,6 +11,8 @@
 //! 1. Line classification: split input into lines, classify each by structure
 //! 2. Expression parsing: recursive descent for formula expressions
 
+use simlin_base::parser::Extent;
+
 use super::ast::{BinOp, Expr};
 
 /// A parsed stock reference with optional parameters.
@@ -332,7 +334,7 @@ fn try_explicit_type(
 ///   binop   = '+' | '-' | '*' | '/'
 pub(crate) fn parse_formula(s: &str, line_num: usize) -> Result<Expr, LexError> {
     let tokens = tokenize_formula(s, line_num)?;
-    let (expr, rest) = parse_expr(&tokens, line_num)?;
+    let (expr, rest) = parse_expr(&tokens, line_num, &mut Extent::default())?;
     if !rest.is_empty() {
         return Err(LexError {
             line: line_num,
@@ -467,12 +469,18 @@ fn tokenize_formula(s: &str, line_num: usize) -> Result<Vec<Token>, LexError> {
 
 /// Parse a formula expression: left-to-right with no operator precedence.
 ///   formula = atom (binop atom)*
-fn parse_expr(tokens: &[Token], line_num: usize) -> Result<(Expr, &[Token]), LexError> {
-    let (mut left, mut rest) = parse_atom(tokens, line_num)?;
+fn parse_expr<'a>(
+    tokens: &'a [Token],
+    line_num: usize,
+    extent: &mut Extent,
+) -> Result<(Expr, &'a [Token]), LexError> {
+    let (mut left, mut rest) = parse_atom(tokens, line_num, extent)?;
 
     while let Some(Token::Op(op)) = rest.first() {
         let op = *op;
-        let (right, remaining) = parse_atom(&rest[1..], line_num)?;
+        let before = extent.height();
+        let (right, remaining) = parse_atom(&rest[1..], line_num, extent)?;
+        extent.over(before).map_err(|why| too_deep(why, line_num))?;
         left = Expr::BinOp(Box::new(left), op, Box::new(right));
         rest = remaining;
     }
@@ -480,16 +488,29 @@ fn parse_expr(tokens: &[Token], line_num: usize) -> Result<(Expr, &[Token]), Lex
     Ok((left, rest))
 }
 
+fn too_deep(why: &str, line: usize) -> LexError {
+    let message = why.to_string();
+    LexError { line, message }
+}
+
 /// Parse an atom: literal, reference, parenthesized expression, or
 /// unary minus (negation of the following atom as `-1 * atom`).
-fn parse_atom(tokens: &[Token], line_num: usize) -> Result<(Expr, &[Token]), LexError> {
+fn parse_atom<'a>(
+    tokens: &'a [Token],
+    line_num: usize,
+    extent: &mut Extent,
+) -> Result<(Expr, &'a [Token]), LexError> {
+    extent.leaf();
     match tokens.first() {
         Some(Token::Int(n)) => Ok((Expr::Int(*n), &tokens[1..])),
         Some(Token::Float(f)) => Ok((Expr::Float(*f), &tokens[1..])),
         Some(Token::Inf) => Ok((Expr::Inf, &tokens[1..])),
         Some(Token::Name(name)) => Ok((Expr::Ref(name.clone()), &tokens[1..])),
         Some(Token::LParen) => {
-            let (inner, rest) = parse_expr(&tokens[1..], line_num)?;
+            extent.enter().map_err(|why| too_deep(why, line_num))?;
+            let (inner, rest) = parse_expr(&tokens[1..], line_num, extent)?;
+            extent.over(0).map_err(|why| too_deep(why, line_num))?;
+            extent.leave();
             match rest.first() {
                 Some(Token::RParen) => Ok((Expr::Paren(Box::new(inner)), &rest[1..])),
                 _ => Err(LexError {
@@ -502,7 +523,10 @@ fn parse_atom(tokens: &[Token], line_num: usize) -> Result<(Expr, &[Token]), Lex
             // Unary minus: negate the following atom as `-1 * atom`.
             // The tokenizer already handles `-<digit>` as a negative literal,
             // so this branch covers `-<identifier>` and `-(<expr>)`.
-            let (inner, rest) = parse_atom(&tokens[1..], line_num)?;
+            extent.enter().map_err(|why| too_deep(why, line_num))?;
+            let (inner, rest) = parse_atom(&tokens[1..], line_num, extent)?;
+            extent.over(0).map_err(|why| too_deep(why, line_num))?;
+            extent.leave();
             Ok((
                 Expr::BinOp(Box::new(Expr::Int(-1)), BinOp::Mul, Box::new(inner)),
                 rest,
@@ -538,6 +562,23 @@ impl std::error::Error for LexError {}
 mod tests {
     use super::*;
     use crate::systems::ast::BinOp;
+
+    /// These would overflow any stack.
+    #[test]
+    fn what_is_too_deep_is_said() {
+        for (open, close) in [("(", ")"), ("- ", ""), ("a + ", ""), ("a * (", ")")] {
+            let of =
+                |n: usize| parse_formula(&format!("{}a{}", open.repeat(n), close.repeat(n)), 3);
+            assert!(of(60).is_ok(), "{open}");
+            let wrong = of(100_000).expect_err("it is too deep");
+            assert_eq!(wrong.line, 3);
+            let says = [
+                "this is nested too deeply",
+                "this is too long for one expression",
+            ];
+            assert!(says.contains(&&wrong.message[..]), "{open}: {wrong}");
+        }
+    }
 
     #[test]
     fn unary_minus_identifier() {

@@ -96,7 +96,7 @@ fn what_there_is_no_room_for() {
     let long = |n: usize| vec!["TIME"; n].join(" * ");
     run(&format!("x = {}", long(500)));
     run(&format!("x[I] = x[I - 1] + {}", long(5)));
-    refuse(&format!("x[I] = x[I - 1] + {}", long(100)));
+    refuse(&format!("x[I] = x[I - 1] + {}", long(90)));
     refuse(&format!(
         "x[H] = 1\n{}",
         (1..=30)

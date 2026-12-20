@@ -20,6 +20,33 @@ The root `CLAUDE.md` holds the development rules; this file is a map of where fu
 - `run.rs`: the one run loop, which can stop at any step, be read and given other numbers, and go on.
   Running to the end is that loop with no step to stop at.
 
+## Units
+
+`units/` checks the flat list as it is lowered, before `order.rs` takes equations apart, and whether the project runs or not.
+`check` compiles and checks units in one go, `check_units` is for a host that wants no program, and a `UnitReader` reads texts of units by what a project declares.
+
+- `define.rs` is what names of units mean and how a text of them is read; `algebra.rs` is the arithmetic, each different unit a number.
+- `check.rs` walks each equation once and claims that two units are equal wherever the language wants them to be.
+  This is the one place that has the rules.
+- `solve.rs` finds the units that nobody gave, and the claims that are false.
+  What is blamed for a contradiction is what is looked at last, so the order (`turn`) is a decision: a variable's own equation first, a function or a module by itself before what it is given, stocks and flows, and then uses.
+- `tell.rs` puts what is false into words, of the variable that a person wrote and where in its text it is.
+
+What holds there:
+
+- **Units that a person gives are never worked out.**
+  A mistake is found at the equation that contradicts them.
+- **A number has the units that are wanted of it**, and a variable that says it is dimensionless does not.
+- **A model that gives no units is not checked**, and nor is a function by itself: only as it is called.
+- **One equation that is wrong takes away what is said of its own units, and no more.**
+  A stock keeps its flows whatever is wrong with it (`Checker::flows_of`).
+- **What is right by how it is made is never told of** (`units/made_right.rs`: random models that are put together to have the units they say, any of them left out).
+  When a rule is added, add it to the generator there.
+- **One mistake is told once**, however many calls and uses of a model have it, and two are two: an element's own equation that is wrong has a finding of its own.
+  A part that is told to be wrong has the unit `ANY`, which agrees with whatever it is a part of; so has a product of more than `MOST` different units.
+- **The branch of an `IF` that is never taken is checked too**, since a person turns a part of a model off that way.
+  It is no part of the equation (`Exprs::passed_over`), so the machine does not have it.
+
 ## What holds
 
 - **Nothing runs that is refused, and nothing runs in silence.**
@@ -47,6 +74,10 @@ The root `CLAUDE.md` holds the development rules; this file is a map of where fu
   An array function's arguments are lowered where the dimensions it goes along are at axes of its own (`array.rs`, `with_own_axis`), so everything in them moves together.
 - **All sizes have a limit** (`finding.rs`, `Limits`), counted before the memory is asked for, and each has a sentence.
   A test sets its own limits; no test builds a large model to reach one.
+- **Nothing is deeper than the stack of a browser.**
+  Every pass follows an expression on the stack, so the parser refuses one that is nested deeper than `DEEPEST`, which says what that rests on; a stack that overflows breaks the whole wasm module.
+  A sum has no depth: whoever goes through a tree goes through the terms of a chain one after another (`Ast::terms`), and an expression that gets tall all the same is held in a variable of its own (`Lower::held`).
+  `the_deepest_there_can_be` runs each form at the limit on a small stack, here and for units, and `src/engine/tests/deep-equations.test.ts` does it with the module as built.
 - **What Vensim, Stella or XMILE does is cited or marked unverified** where the code depends on it.
 
 ## The words

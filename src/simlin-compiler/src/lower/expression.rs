@@ -25,7 +25,14 @@ impl Lower<'_> {
         let x = self.node(cx, n, read, span)?;
         // Lowering the arguments of a call moved on to their text; what stands
         // for the call has all of it.
+        self.whole(cx, x, span)
+    }
+
+    /// What a text came to: an operation that stands for all of it.
+    fn whole(&mut self, cx: &Context, x: ExprId, span: Span) -> Lowered<ExprId> {
         self.flat.exprs.here = span;
+        self.flat.exprs.set_span(x, span);
+        let x = self.held(cx, x)?;
         self.flat.exprs.set_span(x, span);
         Ok(x)
     }
@@ -60,11 +67,22 @@ impl Lower<'_> {
                 turned.active.reverse();
                 self.expression(&turned, a, read)
             }
-            Node::Binary(op, a, b) => {
-                let a = self.expression(cx, a, read)?;
-                let b = self.expression(cx, b, read)?;
-                self.flat.exprs.here = span;
-                Ok(self.flat.exprs.binary(op, a, b))
+            // From the first term on, however many there are.
+            Node::Binary(..) => {
+                let mut chain = Vec::new();
+                let mut first = n;
+                while let Node::Binary(op, before, last) = self.ast.node(first) {
+                    chain.push((op, last, self.ast.span(first)));
+                    first = before;
+                }
+                let mut x = self.expression(cx, first, read)?;
+                for (op, term, span) in chain.into_iter().rev() {
+                    let term = self.expression(cx, term, read)?;
+                    self.flat.exprs.here = span;
+                    let both = self.flat.exprs.binary(op, x, term);
+                    x = self.whole(cx, both, span)?;
+                }
+                Ok(x)
             }
             Node::If(c, t, f) => {
                 let c = self.expression(cx, c, read)?;
@@ -256,9 +274,9 @@ impl Lower<'_> {
             Node::Negate(a) | Node::Plus(a) | Node::Not(a) | Node::Transpose(a) => {
                 self.names_beside(a, out);
             }
-            Node::Binary(_, a, b) => {
-                self.names_beside(a, out);
-                self.names_beside(b, out);
+            Node::Binary(..) => {
+                let terms = self.ast.terms(n).into_iter();
+                terms.for_each(|n| self.names_beside(n, out));
             }
             Node::If(a, b, c) => [a, b, c].iter().for_each(|&n| self.names_beside(n, out)),
             Node::Call(_, args) => {

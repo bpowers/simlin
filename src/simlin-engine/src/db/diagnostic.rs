@@ -70,30 +70,29 @@ use simlin_base::common::{Error, IdentSet, UnitError};
 ///    cycle facts, so a cycle's row follows the rows of the variables in it:
 ///    a consumer that reads the first row (libsimlin's `SimlinError.code`)
 ///    sees a member's own failure before the cycle.
-/// 2. `check_model_units` -- accumulates unit inference/checking warnings
-/// 3. When LTM is enabled, `model_ltm_diagnostics` -- the warning facts of
+/// 2. When LTM is enabled, `model_ltm_diagnostics` -- the warning facts of
 ///    `model_ltm_variables` (the auto-flip to discovery mode, a declined
 ///    edge, an invalid pin, ...) and of `model_ltm_fragment_diagnostics` (an
 ///    LTM synthetic variable or helper whose fragment fails to compile),
 ///    each returned as data by its recursive derivation and emitted here
 ///    exactly once. Gated on the overlay so we don't run LTM synthesis for a
 ///    caller that never requested it.
-/// 4. `emit_conveyor_spec_warnings` -- the unconditional compile-time
+/// 3. `emit_conveyor_spec_warnings` -- the unconditional compile-time
 ///    conveyor advisories: `ConveyorTransitNotDtMultiple` (a constant transit
 ///    time that is not an integer multiple of dt) and
 ///    `ConveyorLeakFractionsExceedOne` (constant linear leak fractions
 ///    summing above 1), docs/design/conveyors.md §4.1 / §5.1.
-/// 4b. `emit_element_subscript_warnings` -- the unconditional arrayed-arm
+/// 3b. `emit_element_subscript_warnings` -- the unconditional arrayed-arm
 ///    advisories (GH #905): `UnknownElementSubscript`, a non-apply-to-all
 ///    arrayed variable's `<element>` entry whose subscript names no declared
 ///    element combination and is dropped everywhere downstream; and
 ///    `MissingElementEquation`, a declared element no entry names and no
 ///    EXCEPT default applies to, which the compiler assigns a fabricated 0.
-/// 4c. `emit_unfilled_equation_warnings` -- the unconditional
+/// 3c. `emit_unfilled_equation_warnings` -- the unconditional
 ///    `UnfilledEquation` advisory: a variable whose equation is nothing but
 ///    the NaN literal has no usable equation, so it simulates as NaN and that
 ///    NaN spreads through arithmetic into whatever reads it.
-/// 5. When LTM is enabled, `emit_conveyor_ltm_degraded_warnings` and
+/// 4. When LTM is enabled, `emit_conveyor_ltm_degraded_warnings` and
 ///    `emit_queue_ltm_degraded_warnings` -- one `Warning` per conveyor stock
 ///    and per queue stock in THIS model, because LTM's flow-to-stock link score
 ///    treats a stock's net flow as its rate of change (plain INTEG) but both
@@ -108,7 +107,7 @@ use simlin_base::common::{Error, IdentSet, UnitError};
 /// itself (the duplicates, the three advisories and the special-stock
 /// LTM-degraded warnings) lead, and every source that must follow the
 /// variables' rows -- the cycle facts, the LTM facts -- is a tracked child
-/// read after the fragment loop, like the unit pass and the wiring check.
+/// read after the fragment loop, like the wiring check.
 #[salsa::tracked]
 pub fn model_all_diagnostics(
     db: &dyn Db,
@@ -124,7 +123,7 @@ pub fn model_all_diagnostics(
     // 0.26's `accumulated_by` does a DFS that prunes any dependency subtree
     // whose root memo's `accumulated_inputs` flag is `Empty`. That flag is set
     // to `Any` only while the query *executes* (when it reads a child whose
-    // memo already holds accumulated values, e.g. `check_model_units`). When an
+    // memo already holds accumulated values, e.g. `compile_var_fragment`). When an
     // UNRELATED salsa input changes (a `SetLoopName` patch touching only
     // `SourceModel.pinned_loops`, a sim-spec edit, ...) the revision bumps but
     // none of this query's tracked inputs change, so salsa validates the memo
@@ -257,13 +256,6 @@ pub fn model_all_diagnostics(
             );
         }
     }
-
-    // Trigger unit checking. This is a separate tracked function so
-    // that unit inference results are individually cached and
-    // invalidated only when unit-relevant inputs change. It lives in the
-    // `db::units` submodule (kept out of `db.rs` for the per-file line
-    // cap).
-    crate::db::units::check_model_units(db, model, project);
 
     // Validate each explicit module variable's input wiring (GH #806 sibling).
     // `build_module_inputs` runs at lowering and binds only what `bound_port`
@@ -1459,18 +1451,38 @@ fn module_cycle_diagnostic(
 /// refusing it at the same span of the parent's equation, are one defect, not
 /// one per phase or per element. A row that differs in any field -- another
 /// variable, span, reason or severity -- is a distinct source and survives.
+///
+/// The rows about units are this engine's own unit pass's, which no host shows
+/// ([`collect_diagnostics_but_units`]).
 pub fn collect_model_diagnostics(
     db: &dyn Db,
     model: SourceModel,
     project: SourceProject,
     overlay: LtmOverlay,
 ) -> Vec<Diagnostic> {
+    collect_model(db, model, project, overlay, true)
+}
+
+fn collect_model(
+    db: &dyn Db,
+    model: SourceModel,
+    project: SourceProject,
+    overlay: LtmOverlay,
+    units: bool,
+) -> Vec<Diagnostic> {
     if let Some(diagnostic) = module_cycle_diagnostic(db, project, model.name(db)) {
         return vec![diagnostic];
     }
+    let mut all = model_all_diagnostics::accumulated::<Diagnostic>(db, model, project, overlay);
+    if units {
+        use crate::db::units::check_model_units;
+        all.extend(check_model_units::accumulated::<Diagnostic>(
+            db, model, project,
+        ));
+    }
     let mut seen: std::collections::HashSet<&Diagnostic> = std::collections::HashSet::new();
-    model_all_diagnostics::accumulated::<Diagnostic>(db, model, project, overlay)
-        .into_iter()
+    all.into_iter()
+        .filter(|diagnostic| units || !matches!(diagnostic.error, DiagnosticError::Unit(_)))
         .filter(|diagnostic| seen.insert(diagnostic))
         .cloned()
         .collect()
@@ -1490,12 +1502,33 @@ pub fn collect_all_diagnostics(
     project: SourceProject,
     overlay: LtmOverlay,
 ) -> Vec<Diagnostic> {
+    collect_project(db, project, overlay, true)
+}
+
+/// [`collect_all_diagnostics`] but for what is about units, which simlin-compiler
+/// checks for every host (`crate::simulation::units::check`): the unit pass
+/// does not run.
+pub fn collect_diagnostics_but_units(
+    db: &SimlinDb,
+    project: SourceProject,
+    overlay: LtmOverlay,
+) -> Vec<Diagnostic> {
+    collect_project(db, project, overlay, false)
+}
+
+fn collect_project(
+    db: &SimlinDb,
+    project: SourceProject,
+    overlay: LtmOverlay,
+    units: bool,
+) -> Vec<Diagnostic> {
     let mut all = Vec::new();
 
     // A unit declaration that failed to parse belongs to the project's `units`
     // list, not to any model. Read from the memoized derivation rather than
     // drained from the accumulator, for the reasons on `UnitsContextResult`.
-    for (unit_name, eq_errors) in &project_units_context_result(db, project).definition_errors {
+    let declared = units.then(|| project_units_context_result(db, project));
+    for (unit_name, eq_errors) in declared.into_iter().flat_map(|c| &c.definition_errors) {
         for eq_err in eq_errors {
             all.push(Diagnostic {
                 model: String::new(),
@@ -1571,12 +1604,7 @@ pub fn collect_all_diagnostics(
         // project does not hide a valid model's diagnostics (GH #806). This
         // loop carries no copy of that gate: two copies is how the per-model
         // entry point once came to be missing it.
-        all.extend(collect_model_diagnostics(
-            db,
-            *source_model,
-            project,
-            overlay,
-        ));
+        all.extend(collect_model(db, *source_model, project, overlay, units));
     }
     all
 }

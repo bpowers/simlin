@@ -10,6 +10,8 @@
 use std::borrow::Cow;
 use std::fmt;
 
+use simlin_base::parser::Extent;
+
 use crate::mdl::ast::{
     BinaryOp, CallKind, Equation, ExceptList, Expr, ExprListResult, InterpMode, Lhs, Loc,
     LookupTable, MappingEntry, SectionEnd, Subscript, SubscriptDef, SubscriptElement,
@@ -292,11 +294,37 @@ fn token_kind(tok: &Token<'_>) -> TokenKind {
 struct Parser<'input, 'tokens> {
     tokens: &'tokens [(usize, Token<'input>, usize)],
     pos: usize,
+    extent: Extent,
 }
 
 impl<'input, 'tokens> Parser<'input, 'tokens> {
     fn new(tokens: &'tokens [(usize, Token<'input>, usize)]) -> Self {
-        Parser { tokens, pos: 0 }
+        Parser {
+            tokens,
+            pos: 0,
+            extent: Extent::default(),
+        }
+    }
+
+    /// The refusal of what is read, at the token it is at.
+    fn refuse(&self, why: &str) -> ParseError {
+        let start = self.start_pos();
+        let end = self.peek().map_or(start, |t| t.2);
+        ParseError {
+            start,
+            end,
+            message: why.to_string(),
+        }
+    }
+
+    /// One more level, which has the last thing read under it and one that is
+    /// `other` tall.
+    fn over(&mut self, other: u32) -> Result<(), ParseError> {
+        self.extent.over(other).map_err(|why| self.refuse(why))
+    }
+
+    fn enter(&mut self) -> Result<(), ParseError> {
+        self.extent.enter().map_err(|why| self.refuse(why))
     }
 
     /// Peek at the current token without consuming it.
@@ -1053,174 +1081,95 @@ impl<'input, 'tokens> Parser<'input, 'tokens> {
         self.parse_add_sub()
     }
 
+    /// Operators of one level, which associate to the left, between operands of
+    /// the next: `op` has which operator a token is, if it is one of them.
+    fn parse_chain(
+        &mut self,
+        operand: impl Fn(&mut Self) -> Result<Expr<'input>, ParseError>,
+        op: impl Fn(TokenKind) -> Option<BinaryOp>,
+    ) -> Result<Expr<'input>, ParseError> {
+        let l = self.start_pos();
+        let mut left = operand(self)?;
+        while let Some(op) = self.peek_kind().and_then(&op) {
+            self.advance_pos();
+            let before = self.extent.height();
+            let right = operand(self)?;
+            self.over(before)?;
+            let loc = Loc::new(l, self.end_pos());
+            left = Expr::Op2(op, Box::new(left), Box::new(right), loc);
+        }
+        Ok(left)
+    }
+
     /// Level 1 (lowest): AddSub -- +, - (left-assoc)
     fn parse_add_sub(&mut self) -> Result<Expr<'input>, ParseError> {
-        let l = self.start_pos();
-        let mut left = self.parse_logic_or()?;
-
-        loop {
-            match self.peek_kind() {
-                Some(TokenKind::Plus) => {
-                    self.advance_pos();
-                    let right = self.parse_logic_or()?;
-                    let r = self.end_pos();
-                    left = Expr::Op2(
-                        BinaryOp::Add,
-                        Box::new(left),
-                        Box::new(right),
-                        Loc::new(l, r),
-                    );
-                }
-                Some(TokenKind::Minus) => {
-                    self.advance_pos();
-                    let right = self.parse_logic_or()?;
-                    let r = self.end_pos();
-                    left = Expr::Op2(
-                        BinaryOp::Sub,
-                        Box::new(left),
-                        Box::new(right),
-                        Loc::new(l, r),
-                    );
-                }
-                _ => break,
-            }
-        }
-
-        Ok(left)
+        self.parse_chain(Self::parse_logic_or, |kind| match kind {
+            TokenKind::Plus => Some(BinaryOp::Add),
+            TokenKind::Minus => Some(BinaryOp::Sub),
+            _ => None,
+        })
     }
 
     /// Level 2: LogicOr -- :OR: (left-assoc)
     fn parse_logic_or(&mut self) -> Result<Expr<'input>, ParseError> {
-        let l = self.start_pos();
-        let mut left = self.parse_cmp()?;
-
-        while self.peek_kind() == Some(TokenKind::Or) {
-            self.advance_pos();
-            let right = self.parse_cmp()?;
-            let r = self.end_pos();
-            left = Expr::Op2(
-                BinaryOp::Or,
-                Box::new(left),
-                Box::new(right),
-                Loc::new(l, r),
-            );
-        }
-
-        Ok(left)
+        self.parse_chain(Self::parse_cmp, |kind| match kind {
+            TokenKind::Or => Some(BinaryOp::Or),
+            _ => None,
+        })
     }
 
     /// Level 3: Cmp -- =, <, >, <=, >=, <> (left-assoc)
     fn parse_cmp(&mut self) -> Result<Expr<'input>, ParseError> {
-        let l = self.start_pos();
-        let mut left = self.parse_logic_and()?;
-
-        loop {
-            let op = match self.peek_kind() {
-                Some(TokenKind::Eq) => BinaryOp::Eq,
-                Some(TokenKind::Lt) => BinaryOp::Lt,
-                Some(TokenKind::Gt) => BinaryOp::Gt,
-                Some(TokenKind::Lte) => BinaryOp::Lte,
-                Some(TokenKind::Gte) => BinaryOp::Gte,
-                Some(TokenKind::Neq) => BinaryOp::Neq,
-                _ => break,
-            };
-            self.advance_pos();
-            let right = self.parse_logic_and()?;
-            let r = self.end_pos();
-            left = Expr::Op2(op, Box::new(left), Box::new(right), Loc::new(l, r));
-        }
-
-        Ok(left)
+        self.parse_chain(Self::parse_logic_and, |kind| match kind {
+            TokenKind::Eq => Some(BinaryOp::Eq),
+            TokenKind::Lt => Some(BinaryOp::Lt),
+            TokenKind::Gt => Some(BinaryOp::Gt),
+            TokenKind::Lte => Some(BinaryOp::Lte),
+            TokenKind::Gte => Some(BinaryOp::Gte),
+            TokenKind::Neq => Some(BinaryOp::Neq),
+            _ => None,
+        })
     }
 
     /// Level 4: LogicAnd -- :AND: (left-assoc)
     fn parse_logic_and(&mut self) -> Result<Expr<'input>, ParseError> {
-        let l = self.start_pos();
-        let mut left = self.parse_mul_div()?;
-
-        while self.peek_kind() == Some(TokenKind::And) {
-            self.advance_pos();
-            let right = self.parse_mul_div()?;
-            let r = self.end_pos();
-            left = Expr::Op2(
-                BinaryOp::And,
-                Box::new(left),
-                Box::new(right),
-                Loc::new(l, r),
-            );
-        }
-
-        Ok(left)
+        self.parse_chain(Self::parse_mul_div, |kind| match kind {
+            TokenKind::And => Some(BinaryOp::And),
+            _ => None,
+        })
     }
 
     /// Level 5: MulDiv -- *, / (left-assoc)
     fn parse_mul_div(&mut self) -> Result<Expr<'input>, ParseError> {
-        let l = self.start_pos();
-        let mut left = self.parse_unary()?;
-
-        loop {
-            match self.peek_kind() {
-                Some(TokenKind::Mul) => {
-                    self.advance_pos();
-                    let right = self.parse_unary()?;
-                    let r = self.end_pos();
-                    left = Expr::Op2(
-                        BinaryOp::Mul,
-                        Box::new(left),
-                        Box::new(right),
-                        Loc::new(l, r),
-                    );
-                }
-                Some(TokenKind::Div) => {
-                    self.advance_pos();
-                    let right = self.parse_unary()?;
-                    let r = self.end_pos();
-                    left = Expr::Op2(
-                        BinaryOp::Div,
-                        Box::new(left),
-                        Box::new(right),
-                        Loc::new(l, r),
-                    );
-                }
-                _ => break,
-            }
-        }
-
-        Ok(left)
+        self.parse_chain(Self::parse_unary, |kind| match kind {
+            TokenKind::Mul => Some(BinaryOp::Mul),
+            TokenKind::Div => Some(BinaryOp::Div),
+            _ => None,
+        })
     }
 
     /// Level 6: Unary -- :NOT:, unary +, unary - (prefix, recursive)
     fn parse_unary(&mut self) -> Result<Expr<'input>, ParseError> {
         let l = self.start_pos();
-        match self.peek_kind() {
-            Some(TokenKind::Not) => {
+        let op = match self.peek_kind() {
+            Some(TokenKind::Not) => Some(UnaryOp::Not),
+            Some(TokenKind::Minus) => Some(UnaryOp::Negative),
+            Some(TokenKind::Plus) => Some(UnaryOp::Positive),
+            _ => None,
+        };
+        // Whatever is inside something comes by here.
+        self.enter()?;
+        let expr = match op {
+            Some(op) => {
                 self.advance_pos();
                 let inner = self.parse_unary()?;
-                let r = self.end_pos();
-                Ok(Expr::Op1(UnaryOp::Not, Box::new(inner), Loc::new(l, r)))
+                self.over(0)?;
+                Expr::Op1(op, Box::new(inner), Loc::new(l, self.end_pos()))
             }
-            Some(TokenKind::Minus) => {
-                self.advance_pos();
-                let inner = self.parse_unary()?;
-                let r = self.end_pos();
-                Ok(Expr::Op1(
-                    UnaryOp::Negative,
-                    Box::new(inner),
-                    Loc::new(l, r),
-                ))
-            }
-            Some(TokenKind::Plus) => {
-                self.advance_pos();
-                let inner = self.parse_unary()?;
-                let r = self.end_pos();
-                Ok(Expr::Op1(
-                    UnaryOp::Positive,
-                    Box::new(inner),
-                    Loc::new(l, r),
-                ))
-            }
-            _ => self.parse_power(),
-        }
+            None => self.parse_power()?,
+        };
+        self.extent.leave();
+        Ok(expr)
     }
 
     /// Level 7: Power -- ^ (right-associative)
@@ -1231,7 +1180,9 @@ impl<'input, 'tokens> Parser<'input, 'tokens> {
         if self.peek_kind() == Some(TokenKind::Exp) {
             self.advance_pos();
             // Right-associative: exponent calls parse_unary (which can recurse to power)
+            let before = self.extent.height();
             let exp = self.parse_unary()?;
+            self.over(before)?;
             let r = self.end_pos();
             Ok(Expr::Op2(
                 BinaryOp::Exp,
@@ -1246,6 +1197,7 @@ impl<'input, 'tokens> Parser<'input, 'tokens> {
 
     /// Level 8 (highest): Atom -- literals, vars, calls, parens
     fn parse_atom(&mut self) -> Result<Expr<'input>, ParseError> {
+        self.extent.leaf();
         match self.peek_kind() {
             Some(TokenKind::Number) => {
                 let &(l, ref tok, r) = self.advance().unwrap();
@@ -1271,6 +1223,7 @@ impl<'input, 'tokens> Parser<'input, 'tokens> {
             Some(TokenKind::LParen) => {
                 let (l, _) = self.advance_pos().unwrap();
                 let inner = self.parse_expr()?;
+                self.over(0)?;
                 let (_, r) = self.expect(TokenKind::RParen, "')'")?;
                 Ok(Expr::Paren(Box::new(inner), Loc::new(l, r)))
             }
@@ -1347,8 +1300,10 @@ impl<'input, 'tokens> Parser<'input, 'tokens> {
                 // We parse the first expression, then loop on comma-separated args,
                 // checking for `,)` (trailing comma) at each step.
                 let mut exprs = vec![self.parse_expr()?];
+                let mut others = 0;
 
                 loop {
+                    others = others.max(self.extent.height());
                     match self.peek_kind() {
                         Some(TokenKind::Comma) => {
                             self.advance_pos(); // consume comma
@@ -1374,6 +1329,7 @@ impl<'input, 'tokens> Parser<'input, 'tokens> {
                         _ => break,
                     }
                 }
+                self.over(others)?;
 
                 // A `:` here means this builtin-tokenized name is actually a
                 // MULTI-OUTPUT MACRO invocation whose name shadows a builtin.
@@ -1419,8 +1375,10 @@ impl<'input, 'tokens> Parser<'input, 'tokens> {
     fn parse_expr_list(&mut self) -> Result<ExprListResult<'input>, ParseError> {
         let first = self.parse_expr()?;
         let mut result = ExprListResult::Single(first);
+        let mut others = 0;
 
         loop {
+            others = others.max(self.extent.height());
             match self.peek_kind() {
                 Some(TokenKind::Comma) => {
                     self.advance_pos();
@@ -1452,6 +1410,7 @@ impl<'input, 'tokens> Parser<'input, 'tokens> {
                 _ => break,
             }
         }
+        self.over(others)?;
 
         Ok(result)
     }
@@ -1692,36 +1651,33 @@ impl<'input, 'tokens> Parser<'input, 'tokens> {
     fn parse_unit_expr(&mut self) -> Result<UnitExpr<'input>, ParseError> {
         let l = self.start_pos();
         let mut left = self.parse_unit_term()?;
-
-        loop {
-            match self.peek_kind() {
-                Some(TokenKind::Div) => {
-                    self.advance_pos();
-                    let right = self.parse_unit_term()?;
-                    let r = self.end_pos();
-                    left = UnitExpr::Div(Box::new(left), Box::new(right), Loc::new(l, r));
-                }
-                Some(TokenKind::Mul) => {
-                    self.advance_pos();
-                    let right = self.parse_unit_term()?;
-                    let r = self.end_pos();
-                    left = UnitExpr::Mul(Box::new(left), Box::new(right), Loc::new(l, r));
-                }
-                _ => break,
-            }
+        while let Some(op @ (TokenKind::Div | TokenKind::Mul)) = self.peek_kind() {
+            self.advance_pos();
+            let before = self.extent.height();
+            let right = self.parse_unit_term()?;
+            self.over(before)?;
+            let (over, under) = (Box::new(left), Box::new(right));
+            let loc = Loc::new(l, self.end_pos());
+            left = if op == TokenKind::Div {
+                UnitExpr::Div(over, under, loc)
+            } else {
+                UnitExpr::Mul(over, under, loc)
+            };
         }
-
         Ok(left)
     }
 
     /// Parse a unit term: UnitsSymbol or (UnitExpr).
     fn parse_unit_term(&mut self) -> Result<UnitExpr<'input>, ParseError> {
         if self.peek_kind() == Some(TokenKind::LParen) {
+            self.enter()?;
             self.advance_pos(); // consume '('
             let inner = self.parse_unit_expr()?;
             self.expect(TokenKind::RParen, "')'")?;
+            self.extent.leave();
             Ok(inner)
         } else {
+            self.extent.leaf();
             let &(l, ref tok, r) = self.expect_ref(TokenKind::UnitsSymbol, "unit name")?;
             let name = match tok {
                 Token::UnitsSymbol(s) => s.clone(),
@@ -2221,6 +2177,50 @@ mod tests {
             );
         } else {
             panic!("Expected Add(_, Mul(_, _)), got {:?}", eq);
+        }
+    }
+
+    /// These would overflow any stack.
+    #[test]
+    fn what_is_too_deep_is_said() {
+        simlin_base::parser::on_a_small_stack(too_deep_is_said);
+    }
+
+    fn too_deep_is_said() {
+        use crate::mdl::normalizer::TokenNormalizer;
+        let read = |open: &str, close: &str, n: usize, is_units: bool| {
+            let text = format!("{}a{}", open.repeat(n), close.repeat(n));
+            let text = if is_units {
+                format!("x = 5 ~ {text} ~")
+            } else {
+                format!("x = {text} ~ widgets ~")
+            };
+            parse(&collect_tokens(TokenNormalizer::new(&text))).map(|_| ())
+        };
+        for (open, close, is_units) in [
+            ("(", ")", false),
+            ("-", "", false),
+            (":NOT: ", "", false),
+            ("2 ^ ", "", false),
+            ("ABS(", ")", false),
+            ("f(b, ", ")", false),
+            ("MAX(b + ", " * 2, 1)", false),
+            ("b + ", "", false),
+            ("b * ", "", false),
+            ("b > ", "", false),
+            ("b :AND: ", "", false),
+            ("b :OR: ", "", false),
+            ("(", ")", true),
+            ("b*", "", true),
+            ("b/", "", true),
+        ] {
+            assert!(read(open, close, 60, is_units).is_ok(), "{open}");
+            let wrong = read(open, close, 100_000, is_units).expect_err("it is too deep");
+            let says = [
+                "this is nested too deeply",
+                "this is too long for one expression",
+            ];
+            assert!(says.contains(&&wrong.message[..]), "{open}: {wrong:?}");
         }
     }
 

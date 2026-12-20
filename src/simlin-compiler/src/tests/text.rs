@@ -13,9 +13,13 @@
 //! - `model name`, `model f(x, y) = output` for a function, whose variables
 //!   follow; `module m = name port<-source ..`
 //! - `run 0 to 4 by 0.5 rk4 save 1`
+//! - `~ widget/year` at the end of a variable's line, for its units;
+//!   `unit km = 1000 m | kms, kilometer` and `clock year`, for a unit that is
+//!   declared and the units of time
 
 use crate::project::{
-    At, Call, Clause, Connection, Dimension, Elements, Kind, Mapping, Model, Project, Variable,
+    At, Call, Clause, Connection, Dimension, Elements, Kind, Mapping, Model, Project,
+    UnitDefinition, Variable,
 };
 use crate::run::{Method, Specs};
 use crate::table::{Mode, Table};
@@ -40,6 +44,8 @@ pub fn read(text: &str) -> (Project, Specs) {
     let mut project = Project {
         main: "main".into(),
         dimensions: Vec::new(),
+        units: Vec::new(),
+        time_units: None,
         models: vec![model("main", None)],
     };
     let mut specs = Specs {
@@ -56,6 +62,8 @@ pub fn read(text: &str) -> (Project, Specs) {
         match first {
             "run" => specs = clock(&words(rest)),
             "dim" => project.dimensions.push(dimension(rest)),
+            "unit" => project.units.push(unit(rest)),
+            "clock" => project.time_units = Some(rest.to_string()),
             "map" => {
                 let (from, rest) = rest.split_once(" -> ").unwrap();
                 let (target, pairs) = rest.split_once(':').unwrap_or((rest, ""));
@@ -105,6 +113,7 @@ pub fn read(text: &str) -> (Project, Specs) {
                     name: w[0].to_string(),
                     kind,
                     dimensions: Vec::new(),
+                    units: None,
                     clauses: Vec::new(),
                 };
                 project.models.last_mut().unwrap().variables.push(module);
@@ -162,6 +171,18 @@ fn dimension(line: &str) -> Dimension {
     }
 }
 
+fn unit(line: &str) -> UnitDefinition {
+    let (line, aliases) = line.split_once('|').unwrap_or((line, ""));
+    let (name, equation) = line
+        .split_once('=')
+        .map_or((line, None), |(n, e)| (n, Some(e.trim().to_string())));
+    UnitDefinition {
+        name: name.trim().to_string(),
+        equation,
+        aliases: strings(aliases, ','),
+    }
+}
+
 /// Points in brackets at the start of a text, and what comes after them.
 fn points(text: &str) -> Option<(Table, &str)> {
     let mut points: Vec<(f64, f64)> = Vec::new();
@@ -184,6 +205,9 @@ fn points(text: &str) -> Option<(Table, &str)> {
 }
 
 fn variable(dims: &[Dimension], all: &mut Vec<Variable>, kind: &str, line: &str) {
+    let (line, units) = line
+        .split_once(" ~ ")
+        .map_or((line, None), |(l, u)| (l, Some(u.to_string())));
     let (left, right) = line
         .split_once(" = ")
         .unwrap_or_else(|| panic!("no equation in '{line}'"));
@@ -263,6 +287,7 @@ fn variable(dims: &[Dimension], all: &mut Vec<Variable>, kind: &str, line: &str)
         name: name.to_string(),
         kind,
         dimensions,
+        units,
         clauses: vec![clause],
     });
 }

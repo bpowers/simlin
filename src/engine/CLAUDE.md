@@ -17,6 +17,7 @@ The two build concurrently, each in its own target directory.
   SVG rendering (pure string generation) remains available.
 
 `tests/wasm-artifacts.test.ts` pins this contract (export presence/absence and the size delta); `scripts/verify-deploy-build.sh` re-checks it on the assembled deploy.
+`WASM_STACK` in build.sh is the stack in the module's own memory, and `tests/deep-equations.test.ts` holds both artifacts to taking the deepest equations that the parsers let through, on as much of the other stack as a worker has in Chrome.
 Both files ship in the npm package; the GAE deploy excludes the browser artifact from the upload (`.gcloudignore`) because rsbuild bundles a hashed copy into the SPA's static assets.
 
 For global development standards, see the root [CLAUDE.md](/CLAUDE.md).

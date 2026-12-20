@@ -68,7 +68,10 @@ pub(crate) use var_fragment::lowered_source_variable;
 
 mod diagnostic;
 pub use crate::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticError, DiagnosticSeverity};
-pub use diagnostic::{collect_all_diagnostics, collect_model_diagnostics, model_all_diagnostics};
+pub use diagnostic::{
+    collect_all_diagnostics, collect_diagnostics_but_units, collect_model_diagnostics,
+    model_all_diagnostics,
+};
 
 mod input;
 pub use input::{

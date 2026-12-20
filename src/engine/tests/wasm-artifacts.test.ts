@@ -34,10 +34,10 @@ async function exportNames(wasmPath: string): Promise<Set<string>> {
 // themselves on a list there. A module that never calls them itself is taken by
 // the linker for a program, and then every export runs them all first, on each
 // of the thousands of calls that one edit makes. So `simlin_init` runs them, and
-// before it nothing can be compiled.
+// before it there is no database, which the loops of a model are asked of.
 describe.each(['libsimlin.wasm', 'libsimlin-browser.wasm'])('%s starts', (name) => {
-  /** What an instance says of a project with no fault in it: 0, for no errors. */
-  async function errors(init: boolean): Promise<number> {
+  /** How many loops an instance finds in a model of one stock that grows. */
+  async function loops(init: boolean): Promise<number> {
     const module = await WebAssembly.compile(fs.readFileSync(path.join(CORE_DIR, name)));
     const memory = new WebAssembly.Memory({ initial: 1 });
     const { exports } = await WebAssembly.instantiate(module, { env: { memory } });
@@ -45,25 +45,33 @@ describe.each(['libsimlin.wasm', 'libsimlin-browser.wasm'])('%s starts', (name) 
     if (init) {
       call.simlin_init();
     }
-    const model = { name: 'main', auxiliaries: [{ name: 'a', equation: '1' }] };
+    const model = {
+      name: 'main',
+      stocks: [{ name: 's', initialEquation: '1', inflows: ['f'], outflows: [] }],
+      flows: [{ name: 'f', equation: 's / 10' }],
+    };
     const project = { name: 'p', simSpecs: { startTime: 0, endTime: 1, dt: '1' }, models: [model] };
     const text = new TextEncoder().encode(JSON.stringify(project));
     const at = call.simlin_malloc(text.length);
     const err = call.simlin_malloc(4);
-    const own = (exports.memory as WebAssembly.Memory).buffer;
-    new Uint8Array(own).set(text, at);
-    new DataView(own).setUint32(err, 0, true);
+    // A buffer is of no more use once the memory has grown.
+    const memoryNow = () => (exports.memory as WebAssembly.Memory).buffer;
+    new Uint8Array(memoryNow()).set(text, at);
+    new DataView(memoryNow()).setUint32(err, 0, true);
     const handle = call.simlin_project_open_json(at, text.length, 0, err);
     expect(handle).not.toBe(0);
-    return call.simlin_project_get_errors(handle, err);
+    const found = call.simlin_analyze_get_loops(call.simlin_project_get_model(handle, 0, err), err);
+    expect(found).not.toBe(0);
+    // `SimlinLoops`: where they are, and how many.
+    return new DataView(memoryNow()).getUint32(found + 4, true);
   }
 
   it('in simlin_init', async () => {
-    expect(await errors(true)).toBe(0);
+    expect(await loops(true)).toBe(1);
   });
 
   it('in no other call', async () => {
-    await expect(errors(false)).rejects.toThrow(WebAssembly.RuntimeError);
+    await expect(loops(false)).rejects.toThrow(WebAssembly.RuntimeError);
   });
 });
 

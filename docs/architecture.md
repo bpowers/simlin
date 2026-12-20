@@ -16,6 +16,7 @@ What every simlin crate is built on: the data model and the patches to it, ident
 
 ### `src/simlin-compiler` (Rust)
 A compiler that does its work in one batch, and the machine that runs what it makes: a project as plain data in, a compiled project or every finding out, and a run that can stop at any step and go on.
+It checks the project's units too (`units/`), whether the project runs or not.
 It depends on no other crate here; simlin-engine gives it models and runs what it makes.
 
 ### `src/simlin-diagram` (Rust)
@@ -30,7 +31,7 @@ Edits to a project: the patches a host or an agent lands, the plans of a person'
 
 ### `src/simlin-engine` (Rust)
 Core simulation engine.
-Compiles, type-checks, unit-checks, and simulates SD models; [src/simlin-engine/CLAUDE.md](/src/simlin-engine/CLAUDE.md) is the map of the crate and its standing invariants.
+Compiles, type-checks, and simulates SD models, and gives hosts what simlin-compiler says of their units; [src/simlin-engine/CLAUDE.md](/src/simlin-engine/CLAUDE.md) is the map of the crate and its standing invariants.
 - `simulation/` is what every host compiles and runs a model with, and the one place that decides which engine does: simlin-compiler runs every model, except that the bytecode VM runs one with a conveyor or a queue and every run that is asked for its loops
 - Equation text becomes bytecode, and that a run, in six stages: parse (simlin-base's `parser`, `variable.rs`), module-function expansion (`builtins_visitor.rs`, `capture.rs`), AST lowering (`ast/`, `model.rs`), per-variable fragment compilation (`compiler/fragment.rs`, `compiler/`), assembly (`db/layout.rs`, `db/assemble.rs`, `compiler/symbolic.rs`) and execution (`vm.rs`, simlin-wasmgen).
   `queue_compile::compile_sim()` is the way in, over salsa tracked queries (`db.rs`, `db/`) keyed per variable so an edit recompiles the variables it touches
