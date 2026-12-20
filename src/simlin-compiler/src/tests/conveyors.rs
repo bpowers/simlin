@@ -324,8 +324,14 @@ fn an_exponential_leak_takes_a_share_of_what_is_there() {
                 "a",
                 &[0.0, 10.0, 9.0, 8.1, 0.0],
             ),
-            // Two add up, and share what there is where they come to more.
-            (much, "b", &[0.0, 75.0, 0.0]),
+            // Two add up, and share what there is where they come to more. A fraction
+            // above 1 counts as 1, though it is for a unit of time.
+            (much, "b", &[0.0, 50.0, 0.0]),
+            (
+                "run 0 to 2 by 0.5\nin = IF TIME = 0 THEN 80 ELSE 0\nconveyor s = 0 + in - out - a! | len 1.5 | exponential\na = 2",
+                "a",
+                &[0.0, 40.0, 20.0, 10.0, 0.0],
+            ),
             (much, "s", &[0.0, 100.0, 0.0]),
         ],
     );
@@ -516,9 +522,15 @@ fn a_list_says_what_leaves_in_each_unit_of_time() {
             &[11.0, 6.0, 4.0, 2.0, 0.0],
         ),
         (
-            "run 0 to 1 by 0.5\nconveyor s = 3, 7 - out | len 1",
+            "run 0 to 1 by 0.5\nconveyor s = 3, 7 - out | len t\nt = 1",
             "s",
             &[3.0, 1.5, 0.0],
+        ),
+        // A part of a unit of time at the end has one of its own.
+        (
+            "run 0 to 2 by 0.5\nconveyor s = 4, 6 - out | len 1.5",
+            "out",
+            &[4.0, 4.0, 12.0, 0.0],
         ),
         // One with a comma after it is a list, and what is in one is worked out.
         (
@@ -591,7 +603,7 @@ fn inflows_may_be_spread_along_the_belt() {
     )]);
     // A leak lands as far along the next belt as it was on its own.
     let mut run = ready(
-        "run 0 to 4 by 1\nconveyor p = 30 - o - a! | len 3 | exponential\na = 0.5\nconveyor s = 0 + a@source - out | len 3\nfirst = s[1]\nlast = s[3]\nnear = p[1]\nfar = p[3]",
+        "run 0 to 4 by 1\nconveyor p = 30 - o - a! | len 3 | exponential\na = 0.5\nconveyor s = 0 + a@source - out | len 3 + 0*TIME\nfirst = s[1]\nlast = s[3]\nnear = p[1]\nfar = p[3]",
     );
     run.to_end().unwrap();
     let at = |n: &str, i: usize| series(&run, n)[i];
@@ -605,6 +617,140 @@ fn inflows_may_be_spread_along_the_belt() {
         "out",
         &[0.0, 4.0, 0.0],
     )]);
+}
+
+/// "If the two conveyors have the same (constant) transit time and the leakage is
+/// exponential, then no delay is introduced": who enters together leaves together,
+/// by whichever way.
+#[test]
+fn what_leaks_goes_on_beside_what_it_leaked_from() {
+    let chain = |p: &str, leak: &str, s: &str| {
+        format!(
+            "run 0 to 6 by 1\nin = IF TIME = 0 THEN 80 ELSE 0\nconveyor p = 0 + in - o - a!{leak} | len {p}\na = 0.5\nconveyor s = 0 + a@source - out | len {s}\nk = 3\nn = 3"
+        )
+    };
+    let (all, at_once): (&[f64], &[f64]) =
+        (&[0.0, 40.0, 20.0, 10.0, 0.0], &[0.0, 0.0, 0.0, 70.0, 0.0]);
+    for (p, s) in [("3 | exponential", "3"), ("k | exponential", "k")] {
+        let text = chain(p, "", s);
+        check(&[
+            (&text, "a", all),
+            (&text, "o", &[0.0, 0.0, 0.0, 10.0, 0.0]),
+            (&text, "out", at_once),
+            (&text, "s", &[0.0, 0.0, 40.0, 60.0, 0.0]),
+        ]);
+    }
+    // "If leakages are linear, not on a 0 to 100 leak zone, or if transit times are
+    // variable or differ between the 2 conveyors, then a delay of approximately DT is
+    // effectively introduced."
+    let late = &[0.0, 0.0, 0.0, 0.0, 70.0, 0.0];
+    check(&[
+        (&chain("3 | exponential", "", "3 + 0*TIME"), "out", late),
+        (
+            &(chain("t | exponential", "", "t") + "\nt = 3 + 0*TIME"),
+            "out",
+            late,
+        ),
+        // One of the two can be given another number as the model runs.
+        (&chain("k | exponential", "", "n"), "out", late),
+        (
+            &chain("3 | exponential", "", "2"),
+            "out",
+            &[0.0, 0.0, 0.0, 60.0, 10.0, 0.0],
+        ),
+        (&chain("3 | exponential", "!0..0.99", "3"), "out", late),
+        (
+            &chain("3", "", "3"),
+            "out",
+            &[0.0, 0.0, 0.0, 0.0, 40.0, 0.0],
+        ),
+    ]);
+    // What the second one's flow is part of cannot wait for it, and a leak may not
+    // depend on what leaves with it: "a delay of DT will also be introduced".
+    let circle = chain("3 | exponential", "", "3").replace("a = 0.5", "a = 0.5 + 0*out");
+    check(&[(&circle, "out", late)]);
+    // Of each element its own, and from one that stands still nothing.
+    let arrayed = "run 0 to 4 by 1\ndim D = x y\nk[x] = 1\nk[y] = 3\nin[D] = IF TIME = 0 THEN 80 ELSE 0\nconveyor p[D] = 0 + in - o - a! | len k[D] | exponential | arrest TIME = 1\na[D] = 0.5\nconveyor s[D] = 0 + a@source - out | len k[D]";
+    check(&[
+        (arrayed, "out[x]", &[0.0, 0.0, 40.0, 0.0]),
+        (arrayed, "out[y]", &[0.0, 0.0, 0.0, 0.0, 70.0]),
+    ]);
+    // In a model that is used, by what it is given there.
+    let inside = |k: &str| {
+        format!(
+            "run 0 to 6 by 1\nlong = {k}\nmodule m = sub k<-long\nmodel sub\nk = 9\n{}",
+            chain("k | exponential", "", "k")
+                .replace("run 0 to 6 by 1\n", "")
+                .replace("\nk = 3", "")
+        )
+    };
+    check(&[
+        (&inside("3"), "m\u{b7}out", at_once),
+        (&inside("3 + 0*TIME"), "m\u{b7}out", late),
+    ]);
+    // One that goes onto a conveyor for each of more elements does so on each.
+    let more = "run 0 to 4 by 1\ndim D = x y\ndim E = p q\nin[D] = IF TIME = 0 THEN 80 ELSE 0\nconveyor p[D] = 0 + in - o - a! | len 3 | exponential\na[D] = 0.5\nconveyor s[E,D] = 0 + a@source - out | len 3";
+    check(&[(more, "out[q,x]", &[0.0, 0.0, 0.0, 70.0, 0.0])]);
+}
+
+/// "Every slat holds an integer quantity. Any leftover from this distribution is put
+/// in the slat that will exit first", where a leak is of whole units.
+#[test]
+fn one_that_leaks_whole_units_starts_with_whole_units() {
+    let start = |options: &str| format!("conveyor s = 10 - out - a!{options} | len 4\na = 0.4");
+    at_start(
+        &start("whole"),
+        &[
+            ("s[1]", 4.0),
+            ("s[2]", 2.0),
+            ("s[3]", 2.0),
+            ("s[4]", 2.0),
+            ("s", 10.0),
+        ],
+    );
+    let evenly = 10.0 / 3.4;
+    at_start(
+        &start(""),
+        &[("s[1]", evenly * 0.7), ("s[4]", evenly), ("s", 10.0)],
+    );
+    // The leftover may be a part, and what is no whole number of units has one.
+    at_start(
+        "conveyor s = 2.5 - out - a!whole | len 4\na = 0",
+        &[("s[1]", 2.5), ("s[2]", 0.0), ("s[4]", 0.0)],
+    );
+    // Whoever writes a list has said what is on each.
+    at_start(
+        "conveyor s = 1.5, 2.5 - out - a!whole | len 2\na = 0",
+        &[("s[1]", 1.5), ("s[2]", 2.5)],
+    );
+}
+
+/// "The initial value will be decreased to match the capacity, with individual slats
+/// scaled accordingly".
+#[test]
+fn one_starts_with_no_more_than_its_capacity() {
+    let start = |x: &str, cap: &str| {
+        format!("conveyor s = {x} - out | len 4 | capacity cap\ncap = {cap}\nn = INIT(s)")
+    };
+    at_start(
+        &start("100", "40"),
+        &[("s", 40.0), ("n", 40.0), ("s[1]", 10.0), ("s[4]", 10.0)],
+    );
+    at_start(&start("cap*2", "40"), &[("s", 40.0)]);
+    at_start(&start("30", "40"), &[("s", 30.0)]);
+    at_start(&start("30", "0 - 5"), &[("s", 0.0)]);
+    // One that is no number is no limit.
+    at_start(&start("30", "0/0"), &[("s", 30.0)]);
+    // That is said of a total, and a list says what is on each.
+    let list = start("30, 40, 50, 60", "40");
+    at_start(&list, &[("s", 180.0), ("n", 180.0)]);
+    let arrayed = "dim D = a b\nconveyor s[a] = 100 - out | len 4 | capacity cap[D]\ns[b] = 30, 30\ncap[D] = 40";
+    at_start(arrayed, &[("s[a]", 40.0), ("s[b]", 120.0)]);
+    // Nothing waits for how much there is room for nothing on.
+    at_start(
+        "conveyor s = 0 + in - out | len 4 | capacity 10 + s\nin = 4",
+        &[("s", 0.0), ("in", 4.0)],
+    );
 }
 
 /// The mean ride that is asked for is the one there is, by isee's formula for the
@@ -693,7 +839,7 @@ fn a_conveyor_is_equations_like_any_other() {
             // A capacity may depend on what leaves, a time on what is there, and a
             // leak on how much there is at the start.
             (
-                "conveyor s = 4 + in - out | len 2 | capacity 4 + out\nin = 9",
+                "conveyor s = 2, 2 + in - out | len 2 | capacity 4 + out\nin = 9",
                 "in",
                 &[4.0, 2.0, 6.0, 0.0, 9.0],
             ),
@@ -1114,6 +1260,22 @@ fn what_is_wrong_with_a_conveyor_is_told() {
     use FindingKind::*;
     let s = |options: &str| format!("conveyor s = 0 + in - out{options}\nin = 1");
     for (text, kind, says) in [
+        // More than there is time or room for, by numbers alone.
+        (
+            "conveyor s = 1, 2, 3, 4 - out | len 2".into(),
+            Conveyor,
+            "it starts with a list of 4 numbers, one for each unit of time, and its transit time is 2",
+        ),
+        (
+            "dim D = a b\nconveyor s[a] = 1, 2, 3 - out | len 1.5\ns[b] = 4".into(),
+            Conveyor,
+            "a list of 3 numbers",
+        ),
+        (
+            "conveyor s = 100 + in - out | len 4 | capacity 40\nin = 0".into(),
+            Conveyor,
+            "it starts with 100, and its capacity is 40",
+        ),
         // What it holds back of a flow from outside would be lost there.
         (
             "p = 6\nmodule m = sub q<-p\nmodel sub\nq = 0\nconveyor s = 0 + q - out | len 2 | capacity 5".to_string(),
@@ -1283,6 +1445,7 @@ fn leaks_that_take_more_than_all_are_told_of() {
         let checked = crate::check(&text::read(text).0);
         assert!(checked.compiled.is_ok(), "{checked:?}");
         let found = checked.findings.into_iter();
+        let found = found.filter(|f| f.kind != FindingKind::LeakFraction);
         found
             .map(|f| {
                 assert_eq!(f.kind, FindingKind::TooManyLeaks);
@@ -1324,5 +1487,36 @@ fn leaks_that_take_more_than_all_are_told_of() {
         ("conveyor s = 1 - out - a! - b!(-1) | len 2\na = 7", false),
     ] {
         assert_eq!(warned(text), vec![says; usize::from(is_told)], "{text}");
+    }
+}
+
+/// "Numbers outside this range will be forced to the nearest endpoint", which is told
+/// of where they are numbers.
+#[test]
+fn a_leak_fraction_that_counts_as_another_is_told_of() {
+    let told = |text: &str| -> Vec<(String, String)> {
+        let checked = crate::check(&text::read(text).0);
+        assert!(checked.compiled.is_ok(), "{checked:?}");
+        let found = checked.findings.into_iter();
+        let found = found.filter(|f| f.kind == FindingKind::LeakFraction);
+        found.map(|f| (f.variable.unwrap(), f.message)).collect()
+    };
+    let says = |fraction: &str, counts: &str, more: &str| {
+        let message = format!(
+            "its leak fraction is {fraction}, which counts as {counts}: Stella has every one between 0 and 1{more}"
+        );
+        vec![("a".to_string(), message)]
+    };
+    let rate = ". It is for a unit of time here, and in a shorter one it is less";
+    let s = |a: &str, more: &str| format!("conveyor s = 1 - out - a!{a} | len 2{more}");
+    let own = |a: &str, more: &str| s("", more) + "\na = " + a;
+    assert_eq!(told(&own("2", " | exponential")), says("2", "1", rate));
+    assert_eq!(told(&own("k\nk = 2", "")), says("2", "1", ""));
+    assert_eq!(told(&s("(1.5)", "")), says("1.5", "1", ""));
+    assert_eq!(told(&own("-0.1", " | exponential")), says("-0.1", "0", ""));
+    let arrayed = "dim D = x y\nconveyor s[D] = 1 - out - a! | len 2\na[x] = 0.5\na[y] = 3";
+    assert_eq!(told(arrayed), says("3", "1", ""));
+    for fine in ["0", "1", "0.5", "2 + TIME", "0/0"] {
+        assert_eq!(told(&own(fine, "")), [], "{fine}");
     }
 }

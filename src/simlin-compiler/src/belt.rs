@@ -20,6 +20,10 @@
 //!   <https://www.iseesystems.com/resources/help/v3/Content/08-Reference/05-Computational_Details/SpreadingConveyorInputs.htm>
 //! - "Equation Tab"
 //!   <https://www.iseesystems.com/resources/help/v3/Content/08-Reference/01-ObjectsAndProperties/01-BuildingBlocks/07-SharedProperties/Equation_tab.htm>
+//! - "Initializing Discrete Stocks"
+//!   <https://www.iseesystems.com/resources/help/v3/Content/08-Reference/05-Computational_Details/InitializingDiscreteStocks.htm>
+//! - "Flow prioritization"
+//!   <https://www.iseesystems.com/resources/help/v3/Content/08-Reference/05-Computational_Details/Flow_prioritization.htm>
 //!
 //! No run of Stella has been compared with it but the one of `depreciate`
 //! (`test/conveyors/README.md`).
@@ -43,6 +47,9 @@ pub enum Part {
     /// How much leaves by an outflow, from its number, 0 being the one that is no
     /// leak, and the leaks' fractions.
     Out,
+    /// How much of what a leak takes comes off the last slat, from the leak's number
+    /// and the leaks' fractions.
+    Last,
     /// Makes the next belt and gives its total. From how long what enters now
     /// rides, whether to heed that, whether it stands still, the leaks'
     /// fractions, and for each inflow what it brings, after which come the table
@@ -94,6 +101,10 @@ pub enum Place {
     Table,
     /// Where this leak of another belt took it from.
     Source(u32),
+    /// The same, beside what it came off, which is as many steps from the exit of a
+    /// belt as long. What comes off the last slat leaves at once, and is not put
+    /// anywhere.
+    Beside(u32),
 }
 
 /// Why a run cannot go on.
@@ -271,8 +282,8 @@ impl Belts {
 impl Leak {
     /// Whether it leaks from a slat of a belt of so many: from those whose middles
     /// are in its zone. One that is too narrow for any has the slat that its own
-    /// middle is on, so that it leaks its fraction all the same; what Stella does
-    /// with one is unverified.
+    /// middle is on, for "the total amount leaked doesn't change with the length of
+    /// the leakage zone" ("Equation Tab"); which slat Stella has is unverified.
     #[inline(always)]
     fn covers(&self, slat: f64, slats: f64) -> bool {
         // In one division, which is as near as the number that is written for it.
@@ -289,7 +300,7 @@ impl Leak {
         (to_go * slats + ROUNDING).floor().min(slats - 1.0)
     }
 
-    fn is_everywhere(&self) -> bool {
+    pub fn is_everywhere(&self) -> bool {
         self.from <= 0.0 && self.to >= 1.0
     }
 }
@@ -309,18 +320,14 @@ impl Shape {
         !self.is_exponential && !self.leaks.is_empty()
     }
 
-    /// The leaks' fractions as they can be: none is less than nothing, no share
-    /// is more than all, and one that is not a number is none.
-    ///
-    /// isee has every fraction "forced to the nearest endpoint" of 0 to 1 ("Equation
-    /// Tab"). One that is for a unit of time can be more, by the choice of the
-    /// unit; that Stella makes 1 of it is unverified. One without an end takes all,
-    /// as any that is large does.
+    /// The leaks' fractions as they can be: "the leakage fraction must be in the 0-1
+    /// range. Numbers outside this range will be forced to the nearest endpoint"
+    /// (isee's help, "Equation Tab"), one that is for a unit of time as well. One
+    /// that is not a number is none.
     fn fractions(&self, out: &mut Vec<f64>, given: &Arguments, first: usize) {
-        let most = if self.is_exponential { 1e100 } else { 1.0 };
         out.clear();
         let fractions = (0..self.leaks.len()).map(|k| given.number(first + k));
-        out.extend(fractions.map(|f| f.max(0.0).min(most)));
+        out.extend(fractions.map(|f| if f.is_nan() { 0.0 } else { f.clamp(0.0, 1.0) }));
     }
 
     /// How each leak meets what enters a belt of so many slats, and whether they
@@ -662,6 +669,27 @@ impl Slats {
                 let amounts = lot.iter_mut().enumerate().filter(|(j, _)| is_amount(*j));
                 amounts.for_each(|(_, v)| *v *= scale);
             }
+            // "If you have specified leakages as integer values the initialization
+            // process ensures that every slat holds an integer quantity. Any
+            // leftover from this distribution is put in the slat that will exit
+            // first" ("Traditional Conveyor Computation"). What each leak's fraction
+            // is of goes along.
+            if s.leaks.iter().any(|l| l.is_whole) {
+                let mut first = numbers[0];
+                for i in 1..n {
+                    let held = self.lots[i * w + HELD];
+                    let units = (held + ROUNDING).floor();
+                    let part = if held > 0.0 { units / held } else { 1.0 };
+                    for j in (0..w).filter(|&j| is_amount(j)) {
+                        let stays = self.lots[i * w + j] * part;
+                        self.lots[j] += self.lots[i * w + j] - stays;
+                        self.lots[i * w + j] = stays;
+                    }
+                    self.lots[i * w + HELD] = units;
+                    first -= units;
+                }
+                self.lots[HELD] = first;
+            }
             // A discrete one has each unit of time's together where that begins
             // (XMILE 1.0 section 3.7.2). isee's page has another way to make them
             // whole, and which Stella does is unverified.
@@ -777,13 +805,14 @@ fn one(
                 }
             }
         }
-        Part::Out => {
+        Part::Out | Part::Last => {
             let port = given.number(0) as u32;
             s.fractions(&mut belts.fractions, given, 1);
             let now = &belts.all[at].now;
             let (first, all) = (now.before(s, 1), now.lots(s).len());
             let (mut kept, mut gone) = (0.0, 0.0);
-            let n = if port == 0 { first } else { all };
+            let is_last = port == 0 || part == Part::Last;
+            let n = if is_last { first } else { all };
             let take = |_, k: usize, v| gone += if k as u32 + 1 == port { v } else { 0.0 };
             let keep = |i, left| kept += if i < first { left } else { 0.0 };
             now.leaks(s, dt, &belts.fractions, n, take, keep);
@@ -874,7 +903,7 @@ fn go_on(
     let mut entry = 0.0;
     let mut q = 3 + fractions.len();
     for place in &s.places {
-        let amount = given.number(q);
+        let mut amount = given.number(q);
         // What flows in from outside a module may be anything. One that is no number
         // makes no number of what is here, as it does outside.
         if amount < 0.0 {
@@ -899,7 +928,7 @@ fn go_on(
                 let weight = |i| table.at(table.mode, x(i), &mut 0).max(0.0);
                 weights.extend((0..depth).map(weight));
             }
-            Place::Source(leak) => {
+            Place::Source(leak) | Place::Beside(leak) => {
                 let (list, shape) = given.pair(q);
                 let (from, shape) = (&all[given.listed(list)].now, &shared.shapes[shape as usize]);
                 shape.fractions(theirs, given, q + 1);
@@ -909,13 +938,26 @@ fn go_on(
                 // where two are as near.
                 let mirrored = |i: usize| (2 * i as u64 + 1) * depth as u64;
                 let to = |i: usize| mirrored(i).div_ceil(2 * n) as usize - 1;
-                weights.resize(depth, 0.0);
+                let is_beside = matches!(place, Place::Beside(_));
+                weights.resize(if is_beside { next.len } else { depth }, 0.0);
                 let take = |i: usize, k: usize, v: f64| {
-                    if k as u32 == leak {
-                        weights[to(from.slat_of(&from.lots[i * w..]))] += v;
+                    if k as u32 != leak {
+                        return;
+                    }
+                    let slat = from.slat_of(&from.lots[i * w..]);
+                    if !is_beside {
+                        weights[to(slat)] += v;
+                    } else if slat > 0 {
+                        // Only a number that is set as a model runs makes this belt
+                        // the shorter one.
+                        weights[(slat - 1).min(next.len - 1)] += v;
                     }
                 };
                 from.leaks(shape, dt, theirs, from.lots.len() / w, take, |_, _| {});
+                // What a belt that stands still would lose it does not.
+                if is_beside && amount > 0.0 {
+                    amount = weights.iter().sum();
+                }
             }
         }
         let all: f64 = weights.iter().sum();

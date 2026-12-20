@@ -34,6 +34,8 @@ A conveyor is one state that the machine keeps, its belt (`belt.rs`: the lots of
 - Everything is in amounts and not in rates, and a flow is what it moves in a step over the time step: whole units stay whole at any time step, and what one conveyor lets go is what the next takes in.
 - What enters is never less than nothing, and what may enter is worked out before it does (`Lower::inflows`); a belt takes what it is given.
   What comes in by a port of its model has to be what it is outside, so where a conveyor may hold it back it is refused (`refuse_ports`).
+- What leaks onto another conveyor goes on beside what it leaked from where isee's pages have it so (`Place::Beside`), which makes what leaves the second wait for the first's leaks.
+  Where that goes round in a circle, all of it in the model comes a step late (`Flat::come_late`).
 - What a belt cannot go on from stops the run (`belt::Why`, `Run::stopped`), which is the one way in which a run ends before its last step: the rows up to then are there, and `Compiled::why_stopped` has a sentence for each.
 - What an isee page says is cited beside the code that does it, by the title of the page; where the pages contradict each other, or say nothing, that says so.
 - What Stella has and this does not is refused with a sentence, never left out.

@@ -7,7 +7,7 @@
 //! the crate. Whatever a model has, the two agree about all of it.
 //!
 //! Between them they have every option, up to three inflows and three leaks,
-//! transit times that change, lists to start with, every way to spread what comes
+//! transit times that change and ones that two conveyors have in common, lists to start with, every way to spread what comes
 //! on, conveyors that feed each other, also in a ring, and equations that read
 //! places, flows and reductions. What they have too little of on purpose is numbers
 //! that are the same by two ways of adding them up, for then either is right.
@@ -21,6 +21,8 @@ struct Maker {
     text: String,
     /// What an equation can read that is known before it.
     known: Vec<String>,
+    /// The transit times that are numbers, as conveyors have them.
+    lengths: Vec<(String, f64)>,
     conveyors: Vec<Line>,
 }
 
@@ -123,6 +125,7 @@ impl Maker {
             line.inflows.push(name + &put);
         }
 
+        let is_exponential = self.percent(40);
         let slats = 1 + self.random.below(12);
         let time = |m: &mut Maker, slats: usize| {
             let over = if m.percent(30) {
@@ -132,8 +135,11 @@ impl Maker {
             };
             (slats as f64 + over) * m.dt
         };
-        let mut length = time(self, slats).to_string();
-        if self.percent(50) {
+        let first = time(self, slats);
+        let mut length = first.to_string();
+        // One that is a number, or a variable that is one, may be another's too.
+        let is_constant = self.percent(60);
+        if !is_constant {
             let (when, other) = (self.between(0.0, 12.0), 1 + self.random.below(12));
             let other = time(self, other);
             let sways = if self.percent(40) { 2.0 * self.dt } else { 0.0 };
@@ -142,10 +148,17 @@ impl Maker {
                 self.dt
             );
         }
-        let length = self.add(format!("len{k}"), length);
-        line.options.push(format!("len {length}"));
-
-        let is_exponential = self.percent(30);
+        let mut length = (length, first);
+        if is_constant && !self.lengths.is_empty() && self.percent(60) {
+            let which = self.random.below(self.lengths.len());
+            length = self.lengths[which].clone();
+        } else if !is_constant || self.percent(50) {
+            length.0 = self.add(format!("len{k}"), length.0);
+        }
+        line.options.push(format!("len {}", length.0));
+        if is_constant {
+            self.lengths.push(length.clone());
+        }
         for j in 0..self.random.below(4) {
             // Some are to take more than all.
             let most = self.random.pick(&[0.5, 0.5, 0.5, 1.2]);
@@ -211,8 +224,16 @@ impl Maker {
             1 => m.between(0.0, most).round(),
             _ => m.between(0.0, most),
         };
-        line.start = if self.percent(30) {
-            let all = (0..2 + self.random.below(4)).map(|_| some(self, 50.0).to_string());
+        // A list is no longer than a number that is the time.
+        let is_number = length.0.starts_with(|c: char| c.is_ascii_digit());
+        let most = if is_number {
+            (length.1 - 1e-9).ceil() as usize
+        } else {
+            5
+        };
+        line.start = if self.percent(30) && most > 1 {
+            let all =
+                (0..2 + self.random.below(most.min(5) - 1)).map(|_| some(self, 50.0).to_string());
             all.collect::<Vec<_>>().join(", ")
         } else {
             some(self, 300.0).to_string()
@@ -245,6 +266,7 @@ impl Maker {
             dt: 1.0,
             text: String::new(),
             known: Vec::new(),
+            lengths: Vec::new(),
             conveyors: Vec::new(),
         };
         (0..8).for_each(|_| _ = m.random.below(2));

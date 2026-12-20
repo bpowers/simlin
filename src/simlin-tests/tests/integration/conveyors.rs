@@ -196,9 +196,12 @@ enum Cause {
     /// A discrete belt, where parts add up to a whole unit but for their last bit: the
     /// VM waits for another step.
     PartsOfAUnit,
-    /// A list with as many numbers as there are slats. isee: "each entry in the
-    /// list corresponds to a time unit"; the VM takes it for one a slat.
-    ListAsLongAsTheBelt,
+    /// More than the capacity to start with. isee: "the initial value will be
+    /// decreased to match the capacity"; the VM lets nothing in until it is.
+    MoreThanTheCapacity,
+    /// An exponential leak's fraction above 1. isee: "numbers outside this range will
+    /// be forced to the nearest endpoint"; the VM takes it for a rate.
+    FractionAboveOne,
     /// A leak that is put where it was on another belt, where two slats are as
     /// near. Both mean the one nearer the exit; the VM lets rounding pick.
     Mirrored,
@@ -209,8 +212,6 @@ enum Cause {
     /// A discrete belt that starts with a total and has a linear leak: whether what
     /// is drawn together leaks as one or as what it was. Nobody says.
     DrawnTogether,
-    /// Spread as what is there, where nothing is but what the VM's rounding left.
-    SpreadOnNothing,
     /// A leak of whole units from an exponential belt, which the VM has as one of
     /// any amount.
     WholeUnitsOfAnExponential,
@@ -236,7 +237,7 @@ struct Belt {
     /// For each leak a variable that is its fraction.
     fractions: Vec<String>,
     is_exponential: bool,
-    is_spread_by_content: bool,
+    has_capacity: bool,
 }
 
 /// An inflow of a conveyor, while it is made.
@@ -350,8 +351,10 @@ impl Maker {
 
         let (varies, slats) = (self.random.chance(0.3), 1 + self.random.below(12));
         let has_linear_leak = leaks > 0 && !is_exponential;
-        let is_list = !varies && self.random.chance(0.25);
         let dt = self.dt;
+        // A list has a number for a unit of time, and no more than there are.
+        let time = ((slats as f64 * dt - 1e-9).ceil() as usize).min(5);
+        let is_list = !varies && time > 1 && self.random.chance(0.4);
         let length = self.body(|r| {
             let one = |r: &mut Random, n: usize| {
                 let over = if r.chance(0.3) { r.part() * 0.4 } else { 0.0 };
@@ -376,7 +379,7 @@ impl Maker {
             outflows: vec![format!("out{k}")],
             fractions: Vec::new(),
             is_exponential,
-            is_spread_by_content: false,
+            has_capacity: false,
         };
         for (n, (f, body)) in inflows.into_iter().enumerate() {
             let mut more = String::new();
@@ -387,7 +390,6 @@ impl Maker {
                 3 => spread("even"),
                 4 => {
                     spread("dest");
-                    belt.is_spread_by_content = true;
                     if varies && has_linear_leak {
                         self.causes.insert(Cause::SpreadPastTheEntry);
                     }
@@ -460,11 +462,9 @@ impl Maker {
         let tag = |tag: &str, name: Option<String>, holds: &str| {
             name.map_or(String::new(), |n| format!("<{tag}>{n}{holds}</{tag}>"))
         };
-        options += &tag(
-            "capacity",
-            self.option(0.35, format!("cap{k}"), 5.0, 400.0),
-            "",
-        );
+        let capacity = self.option(0.35, format!("cap{k}"), 5.0, 400.0);
+        belt.has_capacity = capacity.is_some();
+        options += &tag("capacity", capacity, "");
         options += &tag(
             "in_limit",
             self.option(0.35, format!("limit{k}"), 1.0, 60.0),
@@ -483,10 +483,7 @@ impl Maker {
             );
         }
         let start = if is_list {
-            let n = 2 + self.random.below(4);
-            if n == slats && dt != 1.0 {
-                self.causes.insert(Cause::ListAsLongAsTheBelt);
-            }
+            let n = 2 + self.random.below(time - 1);
             if is_discrete {
                 self.causes.insert(Cause::PartsOfAUnit);
             }
@@ -622,17 +619,22 @@ impl Maker {
                 let of = |name: &String| series(results, &format!("{name}{end}"));
                 let fractions: Vec<Vec<f64>> = belt.fractions.iter().map(of).collect();
                 let held = of(&belt.name);
-                let outflows: Vec<Vec<f64>> = belt.outflows.iter().map(of).collect();
-                let most = held.iter().fold(1.0, |m, v| f64::max(m, *v));
+                if belt.has_capacity {
+                    let k = belt.name.trim_start_matches("belt");
+                    let most = series(results, &format!("cap{k}{end}"))[0];
+                    if held[0] >= most.max(0.0) * (1.0 - 1e-9) {
+                        self.causes.insert(Cause::MoreThanTheCapacity);
+                    }
+                }
+                let is_above = |f: &Vec<f64>| f.iter().any(|f| *f > 1.0);
+                if belt.is_exponential && fractions.iter().any(is_above) {
+                    self.causes.insert(Cause::FractionAboveOne);
+                }
                 for i in 0..held.len() {
                     let scale = if belt.is_exponential { self.dt } else { 1.0 };
                     let all: f64 = fractions.iter().map(|f| f[i].max(0.0) * scale).sum();
                     if all >= 1.0 {
                         self.causes.insert(Cause::EmptiedSlat);
-                    }
-                    let out: f64 = outflows.iter().map(|o| o[i] * self.dt).sum();
-                    if belt.is_spread_by_content && i > 0 && held[i] - out < 1e-12 * most {
-                        self.causes.insert(Cause::SpreadOnNothing);
                     }
                 }
             }
@@ -753,7 +755,7 @@ fn sweep(seeds: std::ops::RangeInclusive<u64>) -> Tally {
 
 #[test]
 fn random_conveyors_keep_what_they_are_given() {
-    let tally = sweep(1..=60);
+    let tally = sweep(1..=100);
     let same: usize = tally.values().map(|[same, _]| same).sum();
     // Many are the same though they have a cause.
     assert!(same > 20, "{same} of {tally:?}");
@@ -773,11 +775,11 @@ fn many_random_conveyors_are_what_both_engines_make_of_them() {
         ZoneOfChangingBelt,
         NarrowZone,
         PartsOfAUnit,
-        ListAsLongAsTheBelt,
+        MoreThanTheCapacity,
+        FractionAboveOne,
         Mirrored,
         SpreadPastTheEntry,
         DrawnTogether,
-        SpreadOnNothing,
         WholeUnitsOfAnExponential,
     ] {
         let alone = tally.get(&vec![cause]).copied().unwrap_or_default();

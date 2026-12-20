@@ -524,6 +524,9 @@ pub enum ErrorCode {
     /// A conveyor's constant linear leak fractions sum above 1. Warning-level;
     /// the primary outflow will be starved (docs/design/conveyors.md).
     ConveyorLeakFractionsExceedOne,
+    /// A leak's fraction is a number below 0 or above 1, and counts as the nearer of
+    /// the two.
+    ConveyorLeakFractionOutsideRange,
     /// LTM analysis was requested on a model containing conveyors; the belt's
     /// internal dynamics are not scored as INTEG. Warning-level
     /// (docs/design/conveyors.md).
@@ -839,6 +842,7 @@ impl fmt::Display for ErrorCode {
             ConveyorTransitTooLong => "conveyor_transit_too_long",
             ConveyorTransitNotDtMultiple => "conveyor_transit_not_dt_multiple",
             ConveyorLeakFractionsExceedOne => "conveyor_leak_fractions_exceed_one",
+            ConveyorLeakFractionOutsideRange => "conveyor_leak_fraction_outside_range",
             ConveyorLtmDegraded => "conveyor_ltm_degraded",
             ConveyorDrivenFlowRead => "conveyor_driven_flow_read",
             ConveyorNotExpanded => "conveyor_not_expanded",
@@ -948,6 +952,7 @@ impl ErrorCode {
                 "the conveyor's transit time is not a whole number of time steps"
             }
             ConveyorLeakFractionsExceedOne => "the conveyor's leak fractions add up to more than 1",
+            ConveyorLeakFractionOutsideRange => "the leak's fraction is not from 0 to 1",
             ConveyorLtmDegraded => "loop analysis does not score a conveyor's internal dynamics",
             ConveyorDrivenFlowRead => "an equation reads a flow that a conveyor drives",
             ConveyorNotExpanded => "internal error: a conveyor was not expanded",

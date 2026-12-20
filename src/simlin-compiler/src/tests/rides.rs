@@ -37,6 +37,10 @@ pub enum Put {
     /// Where a leak took it from another conveyor, by that one's number and the
     /// leak's.
     AsItWas(usize, usize),
+    /// The same between two of one constant length whose leak is an exponential one of
+    /// all the way: "no delay is introduced", so it goes on beside what it leaked
+    /// from.
+    Beside(usize, usize),
 }
 
 /// Material that came to one place by a ride of one length. How long that was says
@@ -49,6 +53,17 @@ struct Lot {
     ride: usize,
     /// For each leak, what its fraction is of.
     came: Vec<f64>,
+}
+
+impl Lot {
+    /// So many times as much.
+    fn times(&self, n: f64) -> Lot {
+        Lot {
+            holds: self.holds * n,
+            ride: self.ride,
+            came: self.came.iter().map(|c| c * n).collect(),
+        }
+    }
 }
 
 /// What is on a conveyor. A lot is found by how many steps it stays after this one;
@@ -134,14 +149,8 @@ impl Zone {
 
 impl Rules {
     fn fractions(&self, given: &[f64]) -> Vec<f64> {
-        // "Forced to the nearest endpoint" of 0 to 1, but for one of a unit of time.
-        // Without an end it is as good as very large.
-        let most = if self.is_exponential {
-            f64::MAX.sqrt()
-        } else {
-            1.0
-        };
-        let one = |f: &f64| if f.is_nan() { 0.0 } else { f.clamp(0.0, most) };
+        // "Numbers outside this range will be forced to the nearest endpoint."
+        let one = |f: &f64| if f.is_nan() { 0.0 } else { f.clamp(0.0, 1.0) };
         given.iter().map(one).collect()
     }
 
@@ -223,9 +232,28 @@ impl Belt {
                 one.holds -= goes(gone, one.holds);
             }
             let sum: f64 = ride.iter().map(|(_, lot)| lot.holds).sum();
-            for (stays, mut lot) in ride {
-                lot.holds *= total / sum;
-                lot.came.iter_mut().for_each(|c| *c *= total / sum);
+            let all = ride.iter_mut();
+            all.for_each(|(_, lot)| *lot = lot.times(total / sum));
+            // "Every slat holds an integer quantity. Any leftover from this
+            // distribution is put in the slat that will exit first."
+            if rules.leaks.iter().any(|zone| zone.is_whole) {
+                let (_, mut first) = ride.pop().unwrap();
+                first.holds = *total;
+                for (_, lot) in &mut ride {
+                    let units = self::units(lot.holds);
+                    let stays = lot.times(if lot.holds > 0.0 {
+                        units / lot.holds
+                    } else {
+                        1.0
+                    });
+                    let came = first.came.iter_mut().zip(lot.came.iter().zip(&stays.came));
+                    came.for_each(|(first, (all, stays))| *first += all - stays);
+                    first.holds -= units;
+                    *lot = stays;
+                }
+                ride.push((0, first));
+            }
+            for (stays, lot) in ride {
                 let at = if rules.is_discrete {
                     together(stays).1
                 } else {
@@ -364,6 +392,14 @@ impl Belt {
         let n = next.ride;
         let mut lands = vec![0.0; next.places];
         for (put, &brings) in rules.puts.iter().zip(brings) {
+            if let Put::Beside(other, leak) = put {
+                // What was at the end is gone with the rest of it.
+                let on = from(*other).0.leaks[*leak].iter().filter(|l| *l.0 > 0);
+                for (stays, gone) in on.filter(|_| brings > 0.0) {
+                    lands[(stays - 1).min(next.places - 1)] += gone;
+                }
+                continue;
+            }
             let parts: Vec<f64> = match put {
                 Put::AtTheEntry => Vec::new(),
                 Put::Evenly => vec![1.0; n],
@@ -385,6 +421,7 @@ impl Belt {
                     }
                     parts
                 }
+                Put::Beside(..) => unreachable!("that is put already"),
             };
             let sum: f64 = parts.iter().sum();
             if sum > 0.0 {

@@ -693,6 +693,7 @@ fn code(kind: simlin_compiler::FindingKind) -> ErrorCode {
         FindingKind::Units => ErrorCode::UnitMismatch,
         FindingKind::Stopped => ErrorCode::RunStopped,
         FindingKind::TooManyLeaks => ErrorCode::ConveyorLeakFractionsExceedOne,
+        FindingKind::LeakFraction => ErrorCode::ConveyorLeakFractionOutsideRange,
         FindingKind::NotRun => ErrorCode::NotSimulated,
         FindingKind::TooLarge | FindingKind::Unsupported | FindingKind::Conveyor => {
             ErrorCode::NotSimulatable

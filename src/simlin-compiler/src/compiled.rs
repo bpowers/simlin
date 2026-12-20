@@ -156,7 +156,19 @@ fn put_in_order(
     if is_whole {
         // Those that something is wrong with have no equations, and leave no
         // circle where there is none.
-        match order(&mut flat, limits) {
+        let late = flat.come_late();
+        let mut ordered = order(&mut flat, limits);
+        // "Under some circumstances, especially if leakage rates depend on the stock
+        // they are leaking from, it may not be possible to make everything line up
+        // and a delay of DT will also be introduced" (isee's help, "Spreading
+        // Conveyor Inputs").
+        if ordered.is_err()
+            && let Some(late) = late
+        {
+            flat = late;
+            ordered = order(&mut flat, limits);
+        }
+        match ordered {
             Ok(plan) if findings.is_empty() => return Ok((flat, plan)),
             Ok(_) => {}
             Err(wrong) => {

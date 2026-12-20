@@ -14,6 +14,7 @@ Both cite these sources where they use them, and `src/simlin-compiler/src/tests/
   - ["Equation Tab"](https://www.iseesystems.com/resources/help/v3/Content/08-Reference/01-ObjectsAndProperties/01-BuildingBlocks/07-SharedProperties/Equation_tab.htm)
   - ["FIFO Conveyor Computation"](https://www.iseesystems.com/resources/help/v3/Content/08-Reference/05-Computational_Details/FIFOConveyors.htm)
   - ["Initializing Discrete Stocks"](https://www.iseesystems.com/resources/help/v3/Content/08-Reference/05-Computational_Details/InitializingDiscreteStocks.htm)
+  - ["Flow prioritization"](https://www.iseesystems.com/resources/help/v3/Content/08-Reference/05-Computational_Details/Flow_prioritization.htm)
   - ["Graphical builtins"](https://www.iseesystems.com/resources/help/v3/Content/08-Reference/07-Builtins/Graphical_builtins.htm), for `LOOKUPMEAN`
 - `test/conveyors/depreciate.stmx`, the one real model with a recorded run.
 
@@ -106,10 +107,12 @@ A model with a conveyor runs by Euler's method, and is refused under another.
 - **An inflow that is an input of its model** has to be what it is outside, where it goes on as it was.
   So it is refused where the conveyor may hold some of it back, by a capacity, a limit, an arrest or as a discrete one: that would be lost.
   Put those on a conveyor outside, or let the module have the stock that the flow leaves.
-- **Room** is the capacity less what is on it, plus what leaves in this step, by leaks too.
+- **Room** is the capacity less what is on it, plus what leaves in this step, by leaks too ("Flow prioritization").
   Inflows are served in the order that the stock lists them, while there is room and the limit is not reached.
   What a flow does not bring stays in the stock that it comes from, and whatever reads the flow reads what it brought.
 - **What another conveyor delivers is never turned away**, by a capacity or by a limit, though it takes up room.
+  isee's pages differ on it: "the conveyor itself determines the value of the outflow", so that it cannot be connected to what would constrain it ("Traditional Conveyor Computation"), and the two options are not available on a conveyor that another one feeds ("Flow prioritization", "Equation Tab").
+  XMILE has no such rule, so a file can have both.
   For the same reason a conveyor that another one feeds cannot be arrested, as in Stella.
 - **A discrete conveyor** takes whole units.
   Of each inflow, what is short of a unit is remembered, and enters with what makes it whole.
@@ -126,6 +129,12 @@ A model with a conveyor runs by Euler's method, and is refused under another.
 | `dist` | By the table of the variable that `<isee:distrib_eq>` names, over how long material has to go, as a part of the whole ride. |
 | `source` | Where the conveyor that it leaks from had it: only for a leak of a conveyor. |
 
+**By `source`, what leaks goes on beside what it leaked from**, with no delay, where both conveyors have the same constant transit time and the leak is an exponential one of the whole way ("Spreading Conveyor Inputs").
+Who enters the first conveyor together leaves together, by whichever way: what leaks from the last slat leaves the second conveyor in the same step.
+The same constant is one number that both have, or one variable that is a number.
+Else it lands as far along the second as it was on the first, a step later, and so it does in the whole model where something would have to wait for itself, such as a leak's fraction that depends on what leaves the second conveyor.
+In `test/conveyors/covid19_severity.stmx`, where a stay is of 8 to 28 steps, a step more on each conveyor makes the number of those who were tested early a tenth more at its peak.
+
 A table's x is the time to go, 0 at the exit.
 isee's page has it both ways: a worked example says "the last value comes out soonest", and its formula for the transit time that gives a mean ride, `average_delay/LOOKUPMEAN(profile)`, holds only if x is the delay.
 The one real model that uses a table (`test/conveyors/sir_social_distancing_mixnot.stmx`) has that formula, and gets the mean ride that it asks for.
@@ -135,6 +144,7 @@ The one real model that uses a table (`test/conveyors/sir_social_distancing_mixn
 A leak has a zone, a part of the way from where material enters (0) to the exit (1), and leaks nowhere else.
 It leaks from the slats whose middles are in its zone.
 A zone that is too narrow for the middle of any has the slat that its own middle is on, so that its fraction leaks all the same.
+isee's pages do not say which slat that is, but that it leaks: "the total amount leaked doesn't change with the length of the leakage zone" of a linear one, and "to have the leakage occur at the end of the conveyor", start it at 99% ("Equation Tab").
 
 - **A linear leak's** fraction is of what comes in: over its zone it takes that much of it, the same in each step.
   The fraction is read at each step.
@@ -146,16 +156,22 @@ A zone that is too narrow for the middle of any has the slat that its own middle
   A slat that is emptied is empty: nothing of what was on it goes on leaking.
 - Leaks whose fractions come to more than 1 are told of, where they are numbers.
 - **A leak of whole units** (`<leak_integers/>`) adds up what is due and lets it go a unit at a time, from the slats nearest the exit.
-- A fraction below 0, or one that is not a number, is none, and a linear one above 1 is 1.
+  isee's pages differ on it: "accumulated until it exceeds 1, then one unit of material is leaked" ("Traditional Conveyor Computation"), as here, or "round leakage flow to the nearest integer value" ("Equation Tab"), by which a leak of less than half a unit a step would never leak.
+- **A fraction outside 0 to 1 counts as the nearer of the two** ("Equation Tab"), one that is for a unit of time as well, and one that is not a number counts as 0.
+  A rate of 2 a year is something a person may mean, so a number outside is told of.
 
 A slat with 10 on it and 0.5 a step to leak in 10 steps ends with nothing, and not with what rounding leaves: later material that is spread as what is there would follow it.
 
 ## What it starts with
 
 - **An amount** is laid out as it would lie had the same been coming in for long: with no leak evenly, and else less toward the exit.
+  With a leak of whole units each slat then has a whole number of them, and what is left over is on the first to leave.
   On a discrete conveyor each unit of time's material is together at that unit's start.
+- **An amount above the capacity** is an error where both are numbers, and else it is as much as the capacity ("Initializing Discrete Stocks").
+  A list stays as it is: that is said of amounts.
 - **A list**, `4, 8`, is what leaves in each unit of time, spread over the slats of that unit.
-  The last goes on where the ride is longer, and the rest are left out where it is shorter.
+  The last goes on where the ride is longer.
+  More than there are units of time are an error where the transit time is a number, and else the rest are left out ("Initializing Discrete Stocks").
   An entry can be any equation, and an element of an array can have a list of its own.
 
 ## What can be read
@@ -192,13 +208,12 @@ A person with Stella could settle them with a small model each.
 
 - Which slats a leak of whole units takes from.
 - How a discrete conveyor's first contents become whole: isee's pages and XMILE have three accounts.
-- What a leak does whose zone is too narrow for the middle of any slat.
+- Which slat a leak is on whose zone is too narrow for the middle of any.
 - What `dest` does as a conveyor shortens.
-- Whether a leak that lands on another conveyor by `source` is there a step later, as here, or at once.
 - That an arrayed flow of conveyors is summed where it joins a stock that is not arrayed, as in `test/conveyors/covid19_severity.stmx`: nothing says so, but nothing else keeps what flows.
-- Whether an exponential leak's fraction above 1 counts as 1: isee's page says so of every leak, though one per unit of time can be more.
-- What a conveyor that starts with more than its capacity does: it keeps it here.
-  isee's page on discrete stocks has an error for two numbers, and else less to start with.
+- The order in which inflows are served where the equation of one reads another.
+  They are served as the stock lists them, and in Stella "the prioritization is altered to reflect dependency relationships among inflows to a given conveyor" ("Flow prioritization"), which does not say how.
+- Whether what comes on by `source` with no delay also leaks from the second conveyor in that step: it does not here, as nothing that enters does.
 
 ## Where the bytecode VM differs
 

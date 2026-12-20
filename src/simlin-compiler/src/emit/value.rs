@@ -353,7 +353,7 @@ impl Emit<'_> {
                         stand[at] = true;
                         at += 1;
                     }
-                    Place::Source(_) => {
+                    Place::Source(_) | Place::Beside(_) => {
                         stand[at] = true;
                         let Op::Belt(_, from, ..) = exprs.op(args[at]) else {
                             unreachable!("that is what its source is given by")

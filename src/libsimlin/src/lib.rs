@@ -339,6 +339,7 @@ impl From<simlin_base::ErrorCode> for SimlinErrorCode {
             simlin_base::ErrorCode::ConveyorTransitTooLong => SimlinErrorCode::Generic,
             simlin_base::ErrorCode::ConveyorTransitNotDtMultiple => SimlinErrorCode::Generic,
             simlin_base::ErrorCode::ConveyorLeakFractionsExceedOne => SimlinErrorCode::Generic,
+            simlin_base::ErrorCode::ConveyorLeakFractionOutsideRange => SimlinErrorCode::Generic,
             simlin_base::ErrorCode::ConveyorLtmDegraded => SimlinErrorCode::Generic,
             simlin_base::ErrorCode::ConveyorDrivenFlowRead => SimlinErrorCode::Generic,
             simlin_base::ErrorCode::ConveyorNotExpanded => SimlinErrorCode::Generic,

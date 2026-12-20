@@ -44,6 +44,9 @@ impl Lower<'_> {
                 if let Some(message) = self.overdrawn(model, i) {
                     say(FindingKind::TooManyLeaks, None, message);
                 }
+                if let Some(message) = self.leak_fraction(model, i) {
+                    say(FindingKind::LeakFraction, None, message);
+                }
                 let var = &model.vars[i];
                 // Which element an equation is for is known when the dimensions
                 // are, and no array is larger than there is room for.

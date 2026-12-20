@@ -7,7 +7,7 @@
 //! something asks for it, and conveyors by the rules alone ([`super::rides`]). It
 //! has what the random models are written out in, and no more.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -290,9 +290,9 @@ struct Run<'a> {
     states: &'a [State],
     conveyors: &'a [Conveyor],
     dt: f64,
-    /// What an equation reads of a conveyor and its flows is as many times what it
-    /// is.
-    reads: f64,
+    /// What an equation reads of a conveyor and its flows is that, times 1 and a
+    /// little more or less for each: which little is by this.
+    way: u64,
     /// What is on each conveyor, once the run has started.
     belts: Vec<Rc<Belt>>,
     /// Numbers that variables are given, from now on.
@@ -303,6 +303,9 @@ struct Run<'a> {
     is: Option<Vec<f64>>,
     /// The values that were asked for since the time or a state changed.
     known: RefCell<Vec<Option<f64>>>,
+    /// Those that are being worked out, and whether one was that needs itself.
+    asked: RefCell<Vec<bool>>,
+    has_circle: Cell<bool>,
 }
 
 fn equal(a: f64, b: f64) -> bool {
@@ -314,6 +317,10 @@ impl Run<'_> {
     fn variable(&self, v: usize) -> f64 {
         let known = self.known.borrow()[v];
         known.unwrap_or_else(|| {
+            if std::mem::replace(&mut self.asked.borrow_mut()[v], true) {
+                self.has_circle.set(true);
+                return f64::NAN;
+            }
             let variable = &self.variables[v];
             let initial = variable.initial.as_ref().filter(|_| self.is.is_none());
             let given = self.given.iter().find(|g| g.0 == v);
@@ -325,13 +332,14 @@ impl Run<'_> {
                 (Some(given), _) => given.1,
                 (None, Some(stock)) => self.state(stock),
                 (None, None) => match (variable.conveyor, variable.leaves, variable.enters) {
-                    (Some(c), _, _) => self.on(c) * self.reads,
-                    (_, Some((c, port)), _) => self.leaves(c, port) / self.dt * self.reads,
-                    (_, _, Some((c, port))) => self.brings(c, port).0 / self.dt * self.reads,
+                    (Some(c), _, _) => self.on(c) * self.reads(c),
+                    (_, Some((c, port)), _) => self.leaves(c, port) / self.dt * self.reads(c),
+                    (_, _, Some((c, port))) => self.brings(c, port).0 / self.dt * self.reads(c),
                     _ => own(),
                 },
             };
             self.known.borrow_mut()[v] = Some(value);
+            self.asked.borrow_mut()[v] = false;
             value
         })
     }
@@ -344,13 +352,42 @@ impl Run<'_> {
         self.is.as_ref().map_or_else(start, |is| is[s])
     }
 
+    /// How many times what is on a conveyor an equation reads.
+    fn reads(&self, c: usize) -> f64 {
+        let part = match self.way {
+            0 => 0.0,
+            1 => 1.0,
+            2 => -1.0,
+            // In any order among themselves.
+            way => ((way * 7919 + c as u64 * 104_729) % 1009) as f64 / 504.5 - 1.0,
+        };
+        1.0 + part * 1e-12
+    }
+
     /// How much is on a conveyor. What it starts with waits for nothing else, but
     /// where a list says what.
     fn on(&self, c: usize) -> f64 {
         match &self.conveyors[c].start[..] {
-            [total] if self.is.is_none() => self.tree(total),
+            [_] if self.is.is_none() => self.start(c)[0],
             _ => self.belt(c).total(),
         }
+    }
+
+    /// What a conveyor starts with. "The initial value will be decreased to match the
+    /// capacity", which is said of a total and not of a list.
+    fn start(&self, c: usize) -> Vec<f64> {
+        let of = &self.conveyors[c];
+        let mut start: Vec<f64> = of.start.iter().map(|x| self.tree(x)).collect();
+        if let ([total], Some(capacity)) = (&mut start[..], &of.capacity)
+            && !matches!(of.start[0], Tree::Number(0.0))
+        {
+            // One that is no number is none.
+            let most = self.tree(capacity);
+            if most < *total {
+                *total = most.max(0.0);
+            }
+        }
+        start
     }
 
     /// What is on a conveyor.
@@ -359,7 +396,7 @@ impl Run<'_> {
             return self.belts[c].clone();
         }
         let of = &self.conveyors[c];
-        let start: Vec<f64> = of.start.iter().map(|x| self.tree(x)).collect();
+        let start = self.start(c);
         let (time, fractions) = (self.tree(of.time.as_ref().unwrap()), self.fractions(c));
         let mut belt = Belt::new(&of.rules, time, &fractions, &start, self.dt);
         belt.unit = unit_of(self.time / self.dt, self.dt);
@@ -407,9 +444,22 @@ impl Run<'_> {
         }
         let leaving = self.leaving(c);
         match port {
-            0 => leaving.at_the_end,
+            0 => leaving.at_the_end + self.passes(c),
             _ => leaving.leaked(port - 1),
         }
+    }
+
+    /// What leaks onto a conveyor beside what leaves another one, and leaves too.
+    fn passes(&self, c: usize) -> f64 {
+        let of = |put: &Put| match put {
+            Put::Beside(other, _) if self.is_so(&self.conveyors[*other].arrest, false) => 0.0,
+            Put::Beside(other, leak) => {
+                let leaving = self.leaving(*other);
+                leaving.leaks[*leak].get(&0).copied().unwrap_or(0.0)
+            }
+            _ => 0.0,
+        };
+        self.conveyors[c].rules.puts.iter().map(of).sum()
     }
 
     /// How much an inflow brings in this step, and how much of what its conveyor
@@ -439,7 +489,7 @@ impl Run<'_> {
             let theirs = (0..of.inflows.len()).filter(is_theirs);
             let theirs: f64 = theirs.map(|port| self.brings(c, port).0).sum();
             let capacity = self.tree(x);
-            let left = capacity - self.on(c) + self.leaving(c).all() - theirs;
+            let left = capacity - self.on(c) + self.leaving(c).all() + self.passes(c) - theirs;
             // One that is full but for rounding is full.
             let is_full = left < capacity * 1e-12;
             if is_full { 0.0 } else { or_none(left).max(0.0) }
@@ -804,21 +854,23 @@ impl Model {
             states: &self.states,
             conveyors: &self.conveyors,
             dt: self.dt,
-            reads: 1.0,
+            way: 0,
             belts: Vec::new(),
             given: Vec::new(),
             time,
             is,
+            asked: RefCell::new(vec![false; self.variables.len()]),
+            has_circle: Cell::new(false),
             known: RefCell::new(known),
         }
     }
 
     /// Every step of a run, which from step `at` on has the numbers that some
     /// variables are `given`.
-    fn run(&self, (at, given): (usize, &[(&str, f64)]), reads: f64) -> Vec<Row> {
+    fn run(&self, (at, given): (usize, &[(&str, f64)]), way: u64) -> Option<Vec<Row>> {
         let variables = &self.variables;
         let mut run = self.at(0.0, None, vec![None; variables.len()]);
-        run.reads = reads;
+        run.way = way;
         let first = (0..run.states.len()).map(|s| run.state(s)).collect();
         run.belts = (0..run.conveyors.len()).map(|c| run.belt(c)).collect();
         run.go(0.0, first);
@@ -838,19 +890,66 @@ impl Model {
             });
             run.step((n + 1) as f64 * self.dt, self.stages);
         }
-        rows
+        (!run.has_circle.get()).then_some(rows)
     }
+
+    /// Has what leaks onto a conveyor go on beside what it leaked from, where isee
+    /// has it so. Says whether there is any.
+    fn go_beside(&mut self) -> bool {
+        // "The same (constant) transit time": one number in both, or one variable that
+        // is a number. Two variables can be given different ones.
+        let is_same = |a: &Conveyor, b: &Conveyor| match (&a.time, &b.time) {
+            (Some(Tree::Number(a)), Some(Tree::Number(b))) => a == b,
+            (Some(Tree::Variable(a)), Some(Tree::Variable(b))) => {
+                a == b && matches!(self.variables[*a].equation, Some(Tree::Number(_)))
+            }
+            _ => false,
+        };
+        let is_beside = |c: &Conveyor, put: &Put| {
+            let &Put::AsItWas(other, leak) = put else {
+                return false;
+            };
+            let other = &self.conveyors[other];
+            let zone = &other.rules.leaks[leak];
+            other.rules.is_exponential && zone.from <= 0.0 && zone.to >= 1.0 && is_same(c, other)
+        };
+        let of = |c: &Conveyor| c.rules.puts.iter().map(|put| is_beside(c, put)).collect();
+        let all: Vec<Vec<bool>> = self.conveyors.iter().map(of).collect();
+        for (c, all) in self.conveyors.iter_mut().zip(&all) {
+            for (put, _) in c.rules.puts.iter_mut().zip(all).filter(|(_, is)| **is) {
+                if let Put::AsItWas(other, leak) = *put {
+                    *put = Put::Beside(other, leak);
+                }
+            }
+        }
+        all.iter().flatten().any(|is| *is)
+    }
+}
+
+/// A model and a run of it.
+fn model_and_run(text: &str, given: (usize, &[(&str, f64)]), way: u64) -> (Model, Vec<Row>) {
+    let mut beside = model(text);
+    if beside.go_beside()
+        && let Some(rows) = beside.run(given, way)
+    {
+        return (beside, rows);
+    }
+    // "It may not be possible to make everything line up and a delay of DT will also be
+    // introduced."
+    let model = model(text);
+    let rows = model.run(given, way).expect("nothing needs itself");
+    (model, rows)
 }
 
 /// The value of every variable at every step of a model's run, by their names'
 /// order, which from step `at` on has the numbers that some are `given`.
 ///
 /// What is on a conveyor is a sum, which is not to the last bit what other sums of
-/// the same are. An equation that tells 1 from a little less can so be right in two
-/// ways, and `reads` a little more or less than 1 gives the other.
-pub fn read(text: &str, given: (usize, &[(&str, f64)]), reads: f64) -> Vec<(String, Vec<f64>)> {
-    let model = model(text);
-    let rows = model.run(given, reads);
+/// the same are. An equation that tells 1 from a little less, or which of two that are
+/// the same comes first, can so be right in more than one way. Each `way` is one: 0
+/// reads what there is.
+pub fn read(text: &str, given: (usize, &[(&str, f64)]), way: u64) -> Vec<(String, Vec<f64>)> {
+    let (model, rows) = model_and_run(text, given, way);
     let named = model.variables.iter().enumerate();
     let series = |v: usize| rows.iter().map(|r| r.values[v]).collect();
     let mut out: Vec<(String, Vec<f64>)> =
@@ -923,8 +1022,7 @@ fn score(source: (f64, f64), target: (f64, f64), moved: f64) -> f64 {
 }
 
 pub fn scores(text: &str, given: (usize, &[(&str, f64)])) -> Scored {
-    let model = model(text);
-    let rows = model.run(given, 1.0);
+    let (model, rows) = model_and_run(text, given, 0);
     let n = model.variables.len();
     let mut out = Scored {
         names: model.variables.iter().map(|v| v.name.clone()).collect(),

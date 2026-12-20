@@ -131,6 +131,8 @@ pub enum FindingKind {
     Stopped,
     /// Leaks of a conveyor that are to take more than all of what enters it.
     TooManyLeaks,
+    /// A leak's fraction that is not from 0 to 1, and counts as the nearer of them.
+    LeakFraction,
     /// Something that the host says it does not run (`Variable::not_run`).
     NotRun,
     /// More than there is room for.
@@ -184,6 +186,7 @@ impl FindingKind {
                 | FindingKind::NoElementEquation
                 | FindingKind::Unwritten
                 | FindingKind::TooManyLeaks
+                | FindingKind::LeakFraction
         )
     }
 }
