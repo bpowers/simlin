@@ -776,9 +776,13 @@ fn what_is_new_is_written_as_the_file_writes() {
         [&|text| text, &|text| text.replace('\n', "\r\n"), &|text| {
             text.replace(['\n', '\t'], "")
         }];
+    // Which the header lists already.
+    let listed =
+        "\t\t<options>\n\t\t\t<uses_arrays maximum_dimensions=\"1\"/>\n\t\t</options>\n\t</header>";
+    let file = |variables: &str| file(dimensions, variables).replace("\t</header>", listed);
     for way in ways {
-        let text = way(file(dimensions, old));
-        let expected = way(file(dimensions, &format!("{old}{new}")));
+        let text = way(file(old));
+        let expected = way(file(&format!("{old}{new}")));
         assert_eq!(save_edit(&text, op.clone()).0, expected);
     }
 }
@@ -1013,6 +1017,66 @@ fn a_rename_is_followed_after_a_model_that_is_none() {
     let own = |text: &str, name: &str| text.matches(&format!("<entity name=\"{name}\"/>")).count();
     let others = own(&text, "susceptible") - own(&saved, "susceptible");
     assert_eq!((others, own(&saved, "healthy")), (1, 1));
+}
+
+/// "If a file makes use of any of the following functionality, it MUST be listed
+/// under the <options> tag" (XMILE 1.0 section 2.2.1), or where Stella lists it.
+#[test]
+fn a_file_lists_what_it_comes_to_use() {
+    let variable = "\t\t\t<aux name=\"a\"><eqn>1</eqn></aux>\n";
+    let stella = "\t\t<smile version=\"1.0\" namespace=\"std, isee\"";
+    let with =
+        |listed: &str| file("", variable).replace("\t</header>", &format!("{listed}\n\t</header>"));
+    let dimension = |name: &str| {
+        let elements = vec!["one".to_string(), "two".to_string()];
+        ProjectOperation::UpsertDimension(Dimension::named(name.to_string(), elements))
+    };
+    let of = |names: &[&str]| ModelOperation::SetDimensions {
+        ident: "a".to_string(),
+        dimensions: names.iter().map(|name| name.to_string()).collect(),
+        keep: None,
+    };
+    let header = |text: &str| text.split("</header>").next().unwrap().to_string();
+    let empty = "\t\t<options namespace=\"std\"/>";
+    let listed = |inside: &str| format!("\t\t<options namespace=\"std\">\n{inside}\t\t</options>");
+    for (was, one, two) in [
+        (
+            format!("{stella}/>"),
+            format!("{stella} uses_arrays=\"1\"/>"),
+            format!("{stella} uses_arrays=\"2\"/>"),
+        ),
+        (
+            empty.to_string(),
+            listed("\t\t\t<uses_arrays maximum_dimensions=\"1\"/>\n"),
+            listed("\t\t\t<uses_arrays maximum_dimensions=\"2\"/>\n"),
+        ),
+    ] {
+        let text = with(&was);
+        let project = open(&text);
+        let dimensions = vec![dimension("d"), dimension("e")];
+        let edited = landed(&project, dimensions, vec![of(&["d"])]).unwrap();
+        let saved = save(&text, &edited);
+        assert_eq!(header(&saved.text), header(&with(&one)));
+        let again = landed(&edited, vec![], vec![of(&["d", "e"])]).unwrap();
+        let saved = save(&saved.text, &again);
+        assert_eq!(header(&saved.text), header(&with(&two)));
+    }
+
+    // Any other model is a submodel, and a stock can be a conveyor.
+    let text = with(&format!("{stella}/>"));
+    let mut project = open(&text);
+    let mut other = project.models[0].clone();
+    other.name = "other".to_string();
+    project.models.push(other);
+    let saved = save(&text, &project).text;
+    let expected = with(&format!("{stella} uses_submodels=\"\"/>"));
+    assert_eq!(header(&saved), header(&expected));
+
+    // Stella lists no macro (`test/conveyors/depreciate.stmx`).
+    let macros = "\t<macro name=\"twice\"><parm>x</parm><eqn>x * 2</eqn></macro>\n";
+    let saved = save(&text, &open(&file(macros, variable))).text;
+    assert!(saved.contains("<macro name=\"twice\">"));
+    assert_eq!(header(&saved), header(&text));
 }
 
 /// Older files of Stella say what each variable reads, which an edit of an

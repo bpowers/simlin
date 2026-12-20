@@ -4,7 +4,8 @@
 
 //! What the reader does not keep of the names in an XMILE file, given back to what
 //! the writer makes of a project: the letters in which a dimension and its elements
-//! are written, and the number of each ghost.
+//! are written, the number of each ghost, and where the features are listed that a
+//! file uses.
 //!
 //! The number is a ghost's only name: the ends of an arrow give it, and so may what
 //! this program does not know. The reader numbers what it reads anew.
@@ -18,8 +19,8 @@ use super::merge::{Edit, Edited, in_quotes, paired, with_edits};
 use super::source::Source;
 
 /// `was` and `is`, what the writer makes of the project that `file` holds and of
-/// the one that is written into it, with the file's names. None when the file has
-/// other ghosts than it was read to have.
+/// the one that is written into it, with the file's names. None when either is not
+/// well formed.
 pub(super) fn as_in_file(
     file: &Source<'_>,
     was: &str,
@@ -29,6 +30,12 @@ pub(super) fn as_in_file(
     let (was, is) = (Source::read(was)?, Source::read(is)?);
     let spelled = spelled(file);
     let mut edits = (respelled(&was, &spelled), respelled(&is, &spelled));
+    let of_header =
+        |source: &Source<'_>, tag| source.child(source.child(Source::ROOT, "header")?, tag);
+    if of_header(file, "smile").is_some() {
+        edits.0.extend(as_smile(&was));
+        edits.1.extend(as_smile(&is));
+    }
 
     let uid = |source: &Source<'_>, e: usize| source.value(e, "uid").map(|uid| uid.into_owned());
     let taken: HashSet<String> = file.all().filter_map(|e| uid(file, e)).collect();
@@ -40,9 +47,6 @@ pub(super) fn as_in_file(
         let mut before: [Vec<(String, String)>; 2] = Default::default();
         if let (Some(&then), Some(&original)) = (of_was.get(key), of_file.get(key)) {
             let (ours, theirs) = (ghosts(&was, then), ghosts(file, original));
-            if ours.len() != theirs.len() {
-                return None;
-            }
             let theirs = theirs.into_iter();
             numbers = theirs
                 .map(|e| uid(file, e).unwrap_or_else(&mut fresh))
@@ -56,11 +60,35 @@ pub(super) fn as_in_file(
         // One that stands where it stood is itself; then they are in order.
         let ours = ghosts(&is, now);
         let (fellows, _) = paired(before, known_by(&is, &ours, &str::to_string));
-        let number = |fellow: Option<usize>| fellow.map_or_else(&mut fresh, |n| numbers[n].clone());
+        let number = |fellow: Option<usize>| {
+            let number = fellow.and_then(|n| numbers.get(n).cloned());
+            number.unwrap_or_else(&mut fresh)
+        };
         let numbers: Vec<String> = fellows.into_iter().map(number).collect();
         renumber(&is, now, &ours, &numbers, &mut edits.1);
     }
     Some((with_edits(was.text, edits.0), with_edits(is.text, edits.1)))
+}
+
+/// The edits that list the features the writer lists in an `<options>` (XMILE 1.0
+/// section 2.2.1) as Stella does, in attributes of a `<smile>`. A macro is in none
+/// of its files' lists (`test/conveyors/depreciate.stmx`); that it lists a queue as
+/// it does a conveyor is unverified.
+fn as_smile(source: &Source<'_>) -> Vec<Edit> {
+    let Some(header) = source.child(Source::ROOT, "header") else {
+        return Vec::new();
+    };
+    let options = source.child(header, "options");
+    let features = options.into_iter().flat_map(|e| source.children(e));
+    let mut smile = "<smile".to_string();
+    for feature in features.filter(|&e| source.tag(e) != "uses_macros") {
+        let most = source.value(feature, "maximum_dimensions");
+        let tag = source.tag(feature);
+        smile.push_str(&format!(" {tag}=\"{}\"", most.unwrap_or_default()));
+    }
+    let end = source.inner(header).end;
+    let place = options.map_or(end..end, |e| source.outer(e));
+    vec![(place, smile + "/>")]
 }
 
 fn ghosts(source: &Source<'_>, view: usize) -> Vec<usize> {
