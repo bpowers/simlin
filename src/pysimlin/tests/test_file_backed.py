@@ -2071,3 +2071,124 @@ class TestAbsolutePaths:
         _add_aux(model)
         assert link.is_symlink()
         assert simlin.load(target).get_variable("new_aux") is not None
+
+
+# A model with a page of controls that Simlin does not read: a slider for
+# "birth rate" and a graph of "population".
+WITH_A_PAGE = """<?xml version="1.0" encoding="utf-8"?>
+<xmile version="1.0" xmlns="http://docs.oasis-open.org/xmile/ns/XMILE/v1.0">
+\t<!-- what the page is for -->
+\t<sim_specs method="Euler" time_units="Years"><start>0</start><stop>5</stop><dt>1</dt></sim_specs>
+\t<model>
+\t\t<variables>
+\t\t\t<stock name="population">
+\t\t\t\t<eqn>100</eqn>
+\t\t\t\t<inflow>births</inflow>
+\t\t\t</stock>
+\t\t\t<flow name="births">
+\t\t\t\t<eqn>population * birth_rate</eqn>
+\t\t\t</flow>
+\t\t\t<aux name="birth rate">
+\t\t\t\t<eqn>0.1</eqn>
+\t\t\t</aux>
+\t\t\t<aux name="seen">
+\t\t\t\t<eqn>population</eqn>
+\t\t\t</aux>
+\t\t</variables>
+\t\t<views>
+\t\t\t<view type="interface">
+\t\t\t\t<slider x="1" y="1"><entity name="birth_rate"/></slider>
+\t\t\t\t<graph x="1" y="99"><plot index="0"><entity name="seen"/></plot></graph>
+\t\t\t</view>
+\t\t</views>
+\t</model>
+</xmile>
+"""
+
+
+class TestSavedIntoItsFile:
+    """An XMILE file changes where the model was edited, and nowhere else."""
+
+    def _open(self, tmp_path: Path, **options: bool) -> tuple[Path, Project]:
+        path = tmp_path / "model.stmx"
+        path.write_text(WITH_A_PAGE)
+        return path, Project.open(path, watch=False, **options)
+
+    @staticmethod
+    def _set_rate(project: Project, equation: str) -> None:
+        with project.main_model.edit() as (current, patch):
+            patch.upsert(replace(current["birth rate"], equation=equation))
+
+    @pytest.mark.parametrize("autosave", [True, False])
+    def test_an_edit_changes_its_line(self, tmp_path: Path, autosave: bool) -> None:
+        path, project = self._open(tmp_path, autosave=autosave)
+        project.save()
+        assert path.read_text() == WITH_A_PAGE
+        # The first edit draws the model, which had no diagram.
+        self._set_rate(project, "0.2")
+        project.save()
+        drawn = path.read_text()
+        assert "<eqn>0.2</eqn>" in drawn
+        for kept in ("<!-- what the page is for -->", "<slider ", 'method="Euler"', "\t\t\t<flow "):
+            assert kept in drawn
+        for equation in ("0.3", "0.4", "0.2"):
+            self._set_rate(project, equation)
+            project.save()
+            assert path.read_text() == drawn.replace("0.2", equation)
+
+    def test_a_copy_is_the_file_with_the_edits_in_it(self, tmp_path: Path) -> None:
+        path, project = self._open(tmp_path, autosave=False)
+        self._set_rate(project, "0.2")
+        copy = tmp_path / "copy.xmile"
+        project.save_as(copy)
+        assert path.read_text() == WITH_A_PAGE
+        assert "<slider " in copy.read_text()
+        assert "<eqn>0.2</eqn>" in copy.read_text()
+        # The copy is the file from here on.
+        self._set_rate(project, "0.3")
+        project.save()
+        assert "<eqn>0.3</eqn>" in copy.read_text()
+        assert path.read_text() == WITH_A_PAGE
+
+    def test_a_file_someone_else_changed_is_theirs_but_for_the_model(self, tmp_path: Path) -> None:
+        path, project = self._open(tmp_path, autosave=False)
+        self._set_rate(project, "0.2")
+        path.write_text(WITH_A_PAGE.replace("<slider ", '<slider color="red" '))
+        with pytest.raises(SimlinRuntimeError, match="changed on disk"):
+            project.save()
+        project.save(force=True)
+        saved = path.read_text()
+        assert '<slider color="red" ' in saved
+        assert "<eqn>0.2</eqn>" in saved
+
+    def test_a_file_that_is_gone_is_written_from_the_model(self, tmp_path: Path) -> None:
+        path, project = self._open(tmp_path, autosave=False)
+        path.unlink()
+        project.save()
+        assert "<slider " not in path.read_text()
+        assert simlin.load(path).get_variable("birth_rate") is not None
+
+    def test_what_still_shows_a_deleted_variable_is_told_once(self, tmp_path: Path) -> None:
+        path, project = self._open(tmp_path)
+        with (
+            pytest.warns(RuntimeWarning) as caught,
+            project.main_model.edit() as (_, patch),
+        ):
+            patch.delete_variable("seen")
+        said = [str(w.message) for w in caught]
+        assert said == [
+            "simlin: XMILE export: the model has no 'seen' any more, and 1 graph in the file "
+            "still names it"
+        ]
+        assert caught[0].filename == __file__
+        assert '<entity name="seen"/>' in path.read_text()
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            self._set_rate(project, "0.2")
+
+    def test_a_file_written_anew_is_told_with_what_it_leaves_out(self, tmp_path: Path) -> None:
+        path, project = self._open(tmp_path, autosave=False)
+        path.write_bytes(b"\xff\xfe not a model")
+        with pytest.warns(RuntimeWarning, match="XMILE export: the file was written anew"):
+            project.save(force=True)
+        assert simlin.load(path).get_variable("seen") is not None

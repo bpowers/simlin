@@ -63,12 +63,16 @@ from ._ffi import (
     replace_contents as _ffi_replace_contents,
 )
 from ._ffi import (
+    save_into_xmile as _ffi_save_into_xmile,
+)
+from ._ffi import (
     serialize_json as _ffi_serialize_json,
 )
 from ._ffi import (
     serialize_mdl as _ffi_serialize_mdl,
 )
 from ._formats import (
+    SAVED_INTO,
     FileFormat,
     is_read_only_suffix,
     read_only_suffix_message,
@@ -79,6 +83,7 @@ from ._sync import ChangeEvent, SyncState
 from ._widget_core import user_stacklevel
 from .errors import (
     ErrorDetail,
+    ErrorKind,
     SimlinError,
     SimlinImportError,
     SimlinRuntimeError,
@@ -342,8 +347,8 @@ class Project:
         self._notify_warned: set[str] = set()
         self._watcher: FileWatcher | None = None
         self._closed = False
-        # MDL lossiness messages already reported for this project (to_mdl).
-        self._mdl_warned: set[str] = set()
+        # What was already said of this project's files (_warn_once).
+        self._export_warned: set[str] = set()
         # Model handles created by get_model(); their caches are invalidated
         # on every accepted change.  Weak so a project never pins its models.
         self._models: weakref.WeakSet[Model] = weakref.WeakSet()
@@ -388,12 +393,14 @@ class Project:
         return ptr
 
     @staticmethod
-    def _warn_of_losses(data: bytes, format: FileFormat, path: Path) -> None:
-        """Warn of what the file at ``path`` holds that the project opened
-        from it does not keep, or runs otherwise than the file says.
+    def _warn_of_losses(data: bytes, format: FileFormat, path: Path, *, kept: bool) -> None:
+        """Warn of what the file at ``path`` says that the project opened from
+        it runs otherwise than, and, unless its saves are ``kept`` in that
+        file, of what it holds that the project does not.
 
-        Said once, by :func:`simlin.load` and :meth:`open`; a reload of the
-        file does not say it again.
+        Said once, by :func:`simlin.load` and :meth:`open`, and of a kept
+        file's contents when :meth:`save_as` leaves them behind; a reload of
+        the file does not say it again.
         """
         formats = {
             FileFormat.MDL: lib.SIMLIN_SAVE_FORMAT_MDL,
@@ -409,8 +416,14 @@ class Project:
             return
         try:
             summary = c_to_string(lib.simlin_error_get_message(losses_ptr[0]))
+            details = extract_error_details(losses_ptr[0])
         finally:
             lib.simlin_error_free(losses_ptr[0])
+        if kept:
+            of_the_run = [d.details for d in details if d.kind is ErrorKind.SIMULATION]
+            if not of_the_run:
+                return
+            summary = ". ".join(filter(None, of_the_run))
         warnings.warn(
             f"simlin: {path.name}: {summary}", RuntimeWarning, stacklevel=user_stacklevel()
         )
@@ -433,7 +446,9 @@ class Project:
         The format is taken from the suffix (``.stmx``/``.xmile``/``.xml``
         XMILE, ``.mdl`` Vensim, ``.sd.json``/``.json`` JSON sniffed for
         native vs SD-AI, ``.pb`` protobuf) or, for an unknown suffix, from
-        the contents.  Saves regenerate the file in that same format.  A
+        the contents.  Saves are in that same format.  An XMILE file changes
+        only where the model was edited, so its interface pages, styles and
+        comments stay; a file of any other format is written anew.  A
         relative ``path`` is anchored to the current directory now
         (:attr:`path` is absolute), so a later ``os.chdir()`` does not move
         where autosave writes or what is watched.
@@ -470,7 +485,7 @@ class Project:
             writable=not is_read_only_suffix(p),
             disk_hash=content_hash(data),
         )
-        cls._warn_of_losses(data, fmt, p)
+        cls._warn_of_losses(data, fmt, p, kept=fmt in SAVED_INTO)
         if watch:
             project.watch(True)
         return project
@@ -554,6 +569,12 @@ class Project:
     def save(self, *, force: bool = False) -> None:
         """Write the project to :attr:`path` in :attr:`format`, atomically.
 
+        An XMILE file changes only where the model was edited (see
+        :meth:`open`).  A ``RuntimeWarning`` says what else a person should
+        know of the file, once per distinct message: a graph on an interface
+        page that still shows a deleted variable, or that the file had to be
+        written anew and what that left out.
+
         A save never silently overwrites someone else's work: if the file
         on disk no longer holds the bytes this project last loaded or wrote
         (another tool changed it and, because of unsaved local changes, the
@@ -585,6 +606,10 @@ class Project:
     def save_as(self, path: _PathLike, format: FileFormat | None = None) -> None:
         """Write the project to ``path`` and adopt it as :attr:`path`.
 
+        A copy in the format of an XMILE file is that file, changed where the
+        model was edited.  In any other format it holds the model alone, and a
+        ``RuntimeWarning`` says what of the file is left behind.
+
         The format comes from ``format`` or, if omitted, the suffix of
         ``path``.  If the project was watching its previous file, it now
         watches the new one.  The new path is adopted in absolute form and
@@ -608,7 +633,8 @@ class Project:
         fmt = resolve_write_format(target, format)
         old_watcher: FileWatcher | None = None
         with self._file_lock:
-            self._write_to(target, fmt)
+            old_path, old_format = self._path, self._format
+            original = self._write_to(target, fmt)
             self._path = target
             self._format = fmt
             self._path_writable = True
@@ -616,6 +642,10 @@ class Project:
                 old_watcher = self._watcher
                 self._watcher = self._start_watcher(target, old_watcher.interval)
         self._retire_watcher(old_watcher)
+        if original is not None and old_format in SAVED_INTO and old_format is not fmt:
+            assert old_path is not None
+            assert old_format is not None
+            self._warn_of_losses(original, old_format, old_path, kept=False)
 
     def reload(self) -> bool:
         """Re-read :attr:`path` and replace the project contents in place.
@@ -800,12 +830,19 @@ class Project:
 
     # ── internal: writing ───────────────────────────────────────────────
 
-    def _serialize(self, format: FileFormat) -> bytes:
+    def _serialize(self, format: FileFormat, original: bytes | None) -> bytes:
         """The bytes for this project in ``format`` -- the single writer
-        dispatch shared by :meth:`save`, :meth:`save_as`, and autosave."""
+        dispatch shared by :meth:`save`, :meth:`save_as`, and autosave.
+        ``original`` is this project's own file, when it is in ``format``."""
         match format:
             case FileFormat.XMILE:
-                return self.to_xmile()
+                if original is None:
+                    return self.to_xmile()
+                with self._lock:
+                    self._check_alive()
+                    data, issues = _ffi_save_into_xmile(self._ptr, original)
+                self._warn_once("XMILE export", issues)
+                return data
             case FileFormat.MDL:
                 return self.to_mdl()
             case FileFormat.NATIVE_JSON:
@@ -815,38 +852,51 @@ class Project:
             case FileFormat.PROTOBUF:
                 return self.serialize_protobuf()
 
-    def _disk_conflict(self, path: Path) -> bool:
-        """Whether ``path`` (our own file) no longer holds the bytes we last
-        loaded or wrote.  A missing file is not a conflict: re-creating it
-        loses nothing.  Caller holds ``_file_lock``."""
-        known = self._sync.disk_hash
-        if known is None:
-            return False
+    def _own_file(self, saving_to: Path) -> bytes | None:
+        """What this project's own file holds now, to save into; ``None``
+        when it has none, or none is there.  Caller holds ``_file_lock``."""
+        if self._path is None:
+            return None
         try:
-            current = path.read_bytes()
+            return self._path.read_bytes()
         except FileNotFoundError:
-            return False
-        return content_hash(current) != known
+            return None
+        except OSError:
+            # save_as() is the way out when the file cannot be reached.
+            if saving_to != self._path:
+                return None
+            raise
 
-    def _write_to(self, path: Path, format: FileFormat, *, force: bool = False) -> None:
+    def _write_to(self, path: Path, format: FileFormat, *, force: bool = False) -> bytes | None:
         """Serialize and atomically write; caller holds ``_file_lock``.
+        Returns what our own file held before.
 
         Writing to our own :attr:`path` first checks that nobody else has
-        changed the file since we last read or wrote it (see :meth:`save`);
-        ``force`` skips that check.  On success the sync state records the
+        changed the file since we last read or wrote it (see :meth:`save`;
+        a missing file is no such change, since re-creating it loses
+        nothing); ``force`` skips that check.  On success the sync state records the
         written bytes' hash so the poll thread treats them as our echo.  On
         failure the exception propagates and the sync state is untouched:
         ``dirty`` already says whether memory differs from the file.
         """
-        if not force and path == self._path and self._disk_conflict(path):
+        original = self._own_file(path)
+        known = self._sync.disk_hash
+        if (
+            not force
+            and path == self._path
+            and original is not None
+            and known is not None
+            and content_hash(original) != known
+        ):
             raise SimlinRuntimeError(
                 f"{path} changed on disk since it was loaded or last saved; call "
                 f"reload() to take the on-disk version (discarding local changes) or "
                 f"save(force=True) to overwrite it"
             )
-        data = self._serialize(format)
+        data = self._serialize(format, original if format is self._format else None)
         atomic_write(path, data)
         _, self._sync = _sync.decide(self._sync, _sync.WriteCompleted(content_hash(data)))
+        return original
 
     def _snapshot(self) -> tuple[bytes, int]:
         """The current native-JSON contents and the revision they belong to,
@@ -1506,24 +1556,30 @@ class Project:
         with self._lock:
             self._check_alive()
             data, issues = _ffi_serialize_mdl(self._ptr)
-        # An autosaving .mdl project exports on every edit, and the same
-        # lossy constructs (a non-negative flag, a discrete lookup) are
-        # dropped every time; warn once per distinct message per project --
-        # the same rule the watcher applies to bad on-disk content.  A
-        # message is remembered for the project's lifetime, so a construct
-        # that disappears and later reappears does not warn again.
+        self._warn_once("Vensim export", issues)
+        return data
+
+    def _warn_once(self, what: str, issues: list[ErrorDetail]) -> None:
+        """Warn of what a writer said of a file.
+
+        An autosaving project exports on every edit, and the same lossy
+        constructs (a non-negative flag, a discrete lookup) are dropped
+        every time; warn once per distinct message per project -- the same
+        rule the watcher applies to bad on-disk content.  A message is
+        remembered for the project's lifetime, so a construct that
+        disappears and later reappears does not warn again.
+        """
         fresh: list[str] = []
         with self._file_lock:
             for issue in issues:
-                message = f"simlin: Vensim export: {issue.message}" + (
+                message = f"simlin: {what}: {issue.details or issue.message}" + (
                     f" ({issue.variable_name})" if issue.variable_name else ""
                 )
-                if message not in self._mdl_warned:
-                    self._mdl_warned.add(message)
+                if message not in self._export_warned:
+                    self._export_warned.add(message)
                     fresh.append(message)
         for message in fresh:
-            warnings.warn(message, RuntimeWarning, stacklevel=2)
-        return data
+            warnings.warn(message, RuntimeWarning, stacklevel=user_stacklevel())
 
     def set_sim_specs(self, **kwargs: Any) -> None:
         """Update the project's simulation specifications.

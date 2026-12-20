@@ -55,6 +55,7 @@ Some major components are:
 - `simlin_project_serialize_json`: Serialize a project to JSON
 - `simlin_project_serialize_xmile`: Serialize a project to XMILE/STMX
 - `simlin_project_serialize_mdl`: Serialize a project to Vensim MDL (lossiness warnings on a side channel)
+- `simlin_project_save_into`: Save a project into the XMILE/STMX file it was opened from, which changes only where the project was edited
 - `simlin_project_replace_contents`: Replace a project's contents in place from another project (live model handles observe the new contents)
 - `simlin_project_ref/unref`: Reference counting
 

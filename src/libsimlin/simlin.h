@@ -1460,9 +1460,10 @@ SimlinProject *simlin_project_open_vensim(const uint8_t *data,
 // Vensim sketch's comments, graphs, sliders and images, and the custom
 // graphs, tables and reports the file defines; an XMILE view's objects
 // besides its diagram (a graph, a text box), interface pages, story mode, a
-// standalone graphical function. So a save of the project, over the file or
-// in any other format, leaves those out, and a host that saves needs to say
-// so when the file opens. The report is of the file, whichever function
+// standalone graphical function. So a file written from the project alone
+// (`simlin_project_serialize_xmile`, or any other format) leaves those out,
+// and a host that writes one needs to say so; a save into the file
+// (`simlin_project_save_into`) keeps them. The report is of the file, whichever function
 // opens it (`simlin_project_open_xmile`, `simlin_project_open_vensim`,
 // `simlin_project_open_vensim_with_data`), so it is one function beside the
 // opens rather than a variant of each.
@@ -1485,8 +1486,11 @@ SimlinProject *simlin_project_open_vensim(const uint8_t *data,
 // reads no data.
 //
 // Each kind of loss, in each place it occurs, is one `Warning`-severity,
-// wire-`Generic`, kind-`Model` detail on the aggregate `SimlinError` stored
-// in `out_collected_errors` (NULL when the file loses nothing): for MDL, one
+// wire-`Generic` detail on the aggregate `SimlinError` stored in
+// `out_collected_errors` (NULL when the file loses nothing). Its kind is
+// `Simulation` when the model runs otherwise than the file says because of it,
+// which is so however the project is saved, and `Model` when it is only left
+// out. For MDL, one
 // per kind and sketch view for what a modeler put on a view, and one per
 // kind over the whole sketch for what follows from what the diagram does
 // not draw (see `simlin_formats::mdl::parse_mdl_with_warnings`). `message` is
@@ -1756,6 +1760,47 @@ void simlin_project_serialize_mdl(SimlinProject *project,
                                   uintptr_t *out_len,
                                   SimlinError **out_collected_errors,
                                   SimlinError **out_error);
+
+// Save a project into the file it was opened from
+//
+// Writes the project into `original`, the bytes the file holds, and returns the
+// bytes to put there: the file as it was but where the project was edited, so
+// what no project keeps of a file (`simlin_import_losses`: interface pages,
+// styles, comments, the way an equation is laid out) stays. A project that was
+// not edited gives back the same bytes. `simlin_project_serialize_xmile` writes
+// a file from the project alone.
+//
+// `format` is the file's, as `SimlinSaveFormat` numbers them: `Xmile` (1). A
+// save into a file of another format is refused with `Generic`.
+//
+// The result is read back before it is returned. When the edits cannot be made
+// in the file, or `original` is none a project opens from, the project is
+// written alone. That is said first of what is said of the file, each a
+// `Warning`-severity detail, as `simlin_project_serialize_mdl` reports them, on
+// `out_collected_errors` (NULL when there is nothing to say, and NULL may be
+// passed to discard it): `the file was written anew, because the edit could not
+// be made in it as it stood; 12 graphs in this file are not kept`, or a part of
+// the file that still names a variable the model has no more.
+//
+// The project keeps nothing of the file: a host gives the bytes that are there
+// now, which it has to read to know that nobody else changed them.
+//
+// Caller must free the output buffer with `simlin_free`.
+//
+// # Safety
+// - `project` must be a valid pointer to a SimlinProject
+// - `original` must be a valid pointer to at least `original_len` bytes
+// - `out_buffer` and `out_len` must be valid pointers
+// - `out_collected_errors` may be null
+// - `out_error` may be null
+void simlin_project_save_into(SimlinProject *project,
+                              uint32_t format,
+                              const uint8_t *original,
+                              uintptr_t original_len,
+                              uint8_t **out_buffer,
+                              uintptr_t *out_len,
+                              SimlinError **out_collected_errors,
+                              SimlinError **out_error);
 
 // Check whether saving a project in a format keeps what its model means
 //
